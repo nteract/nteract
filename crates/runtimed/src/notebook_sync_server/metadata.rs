@@ -2466,8 +2466,10 @@ async fn acquire_pool_env_for_source(
 {
     use notebook_protocol::connection::{EnvSource, PackageManager};
     let parsed = EnvSource::parse(env_source);
-    // Route to appropriate pool based on the resolved manager family.
-    if parsed.package_manager() == Some(PackageManager::Pixi) {
+    // Only exact `pixi:prewarmed` routes to the Pixi pool / on-demand `pixi exec`
+    // fallback. Unrecognized `pixi:*` sources fall through to the generic UV pool
+    // below because on-demand `pixi exec` only handles recognized Pixi variants.
+    if matches!(parsed, EnvSource::Prewarmed(PackageManager::Pixi)) {
         return match daemon.take_pixi_env().await {
             Some((env, guard)) => {
                 info!(

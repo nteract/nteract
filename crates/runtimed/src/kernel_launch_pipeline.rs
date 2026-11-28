@@ -167,18 +167,30 @@ async fn fail_environment_launch(
 
 /// Whether `env_source` acquires a prewarmed pool environment for a Python kernel.
 ///
-/// `EnvSource::Prewarmed(_)` (UV, Conda, and Pixi) and forward-compatible
-/// `EnvSource::Unknown(_)` wire strings pull from daemon pools. Self-preparing
-/// sources (`Inline`, `Pep723`, `Pyproject`, `PixiToml`, `EnvYml`), borrowed
-/// local Conda envs, installed kernelspecs, and Deno never pull from pools.
+/// `EnvSource::Prewarmed(_)` (UV, Conda, and Pixi), `EnvSource::Pep723(Conda)`
+/// (which has no dedicated inline PEP 723 builder and falls back to the Conda
+/// pool), and forward-compatible unknown sources pull from daemon pools.
+/// Self-preparing sources handled in `prepare_environment`, borrowed local Conda
+/// envs, installed kernelspecs, and Deno never pull from pools.
 pub(crate) fn should_acquire_pool_env(kernel_type: &str, env_source: &EnvSource) -> bool {
-    if kernel_type == "deno" || env_source.prepares_own_env() {
+    if kernel_type == "deno" {
         return false;
     }
-    !matches!(
-        env_source,
-        EnvSource::ExistingConda | EnvSource::Kernelspec | EnvSource::Deno
-    )
+    match env_source {
+        EnvSource::ExistingConda
+        | EnvSource::Kernelspec
+        | EnvSource::Deno
+        | EnvSource::Pyproject
+        | EnvSource::PixiToml
+        | EnvSource::EnvYml
+        | EnvSource::Inline(PackageManager::Uv | PackageManager::Conda | PackageManager::Pixi)
+        | EnvSource::Pep723(PackageManager::Uv | PackageManager::Pixi) => false,
+        EnvSource::Pep723(PackageManager::Conda)
+        | EnvSource::Prewarmed(_)
+        | EnvSource::Inline(PackageManager::Unknown(_))
+        | EnvSource::Pep723(PackageManager::Unknown(_))
+        | EnvSource::Unknown(_) => true,
+    }
 }
 
 /// Pre-flight check that a trusted `pixi.toml` declares `ipykernel`.
@@ -1145,7 +1157,15 @@ mod tests {
         ));
         assert!(should_acquire_pool_env(
             "python",
+            &EnvSource::Pep723(PackageManager::Conda)
+        ));
+        assert!(should_acquire_pool_env(
+            "python",
             &EnvSource::Unknown("conda:future".to_string())
+        ));
+        assert!(should_acquire_pool_env(
+            "python",
+            &EnvSource::Unknown("pixi:future".to_string())
         ));
 
         // Self-preparing, borrowed, kernelspec, and deno never take pool envs.
@@ -1289,5 +1309,159 @@ mod tests {
             kernel.error_details.as_deref(),
             Some("Failed to prepare inline environment: boom")
         );
+    }
+
+    fn test_daemon_config(dir: &tempfile::TempDir) -> crate::daemon::DaemonConfig {
+        #[cfg(windows)]
+        let socket_path = {
+            let unique = dir.path().file_name().unwrap_or_default().to_string_lossy();
+            std::path::PathBuf::from(format!(r"\\.\pipe\runtimed-launch-pipeline-{unique}"))
+        };
+        #[cfg(not(windows))]
+        let socket_path = dir.path().join("daemon.sock");
+
+        crate::daemon::DaemonConfig {
+            socket_path,
+            cache_dir: dir.path().join("envs"),
+            blob_store_dir: dir.path().join("daemon-blobs"),
+            execution_store_dir: dir.path().join("executions"),
+            notebook_docs_dir: dir.path().join("daemon-notebooks"),
+            trusted_packages_db_path: dir.path().join("trusted-packages.sqlite"),
+            notebook_registry_db_path: dir.path().join("notebook-registry.sqlite"),
+            uv_pool_size: 0,
+            conda_pool_size: 0,
+            pixi_pool_size: 0,
+            lock_dir: Some(dir.path().to_path_buf()),
+            use_preferred_blob_port: false,
+            settings_json_path: Some(dir.path().join("settings.json")),
+            ..Default::default()
+        }
+    }
+
+    async fn plant_pool_env(
+        daemon: &Arc<Daemon>,
+        env_type: crate::EnvType,
+        name: &str,
+    ) -> std::path::PathBuf {
+        let venv_path = daemon.config.cache_dir.join(name);
+        std::fs::create_dir_all(&venv_path).unwrap();
+        std::fs::write(venv_path.join(".warmed"), "").unwrap();
+        #[cfg(windows)]
+        let python_path = venv_path.join("Scripts").join("python.exe");
+        #[cfg(not(windows))]
+        let python_path = venv_path.join("bin").join("python");
+        std::fs::create_dir_all(python_path.parent().unwrap()).unwrap();
+        std::fs::write(&python_path, "").unwrap();
+        let env = crate::PooledEnv {
+            env_type,
+            venv_path: venv_path.clone(),
+            python_path,
+            prewarmed_packages: vec![],
+        };
+        daemon.add_test_pool_env(env).await;
+        venv_path
+    }
+
+    #[tokio::test]
+    async fn conda_pep723_manual_launch_preserves_conda_pool_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_daemon_config(&dir);
+        config.conda_pool_size = 1;
+        let daemon = Daemon::new_for_test(config).unwrap();
+        let planted_conda =
+            plant_pool_env(&daemon, crate::EnvType::Conda, "conda-pep723-pool").await;
+
+        let room = NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(dir.path().join("blobs"))),
+            false,
+        );
+        let env_source = EnvSource::parse("conda:pep723");
+        assert_eq!(env_source, EnvSource::Pep723(PackageManager::Conda));
+
+        let prepared = prepare_environment(PrepareEnvContext {
+            trigger: LaunchTrigger::Manual,
+            daemon: &daemon,
+            room: &room,
+            kernel_type: "python",
+            env_source: &env_source,
+            metadata_snapshot: None,
+            trusted_project: None,
+            notebook_path: None,
+            precomputed_pep723_deps: None,
+        })
+        .await
+        .unwrap_or_else(|_| panic!("conda:pep723 must acquire fallback Conda pool env"));
+
+        let env = prepared
+            .pooled_env
+            .expect("conda:pep723 must return a pooled Conda environment");
+        assert_eq!(env.env_type, crate::EnvType::Conda);
+        assert_eq!(env.venv_path, planted_conda);
+    }
+
+    #[tokio::test]
+    async fn unknown_pixi_source_falls_back_to_uv_pool_when_pixi_pool_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_daemon_config(&dir);
+        config.uv_pool_size = 1;
+        config.pixi_pool_size = 0; // Pixi pool empty / disabled
+        let daemon = Daemon::new_for_test(config).unwrap();
+        let planted_uv = plant_pool_env(&daemon, crate::EnvType::Uv, "uv-fallback-pool").await;
+
+        let room = NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(dir.path().join("blobs"))),
+            false,
+        );
+
+        // Recognized `pixi:prewarmed` with empty Pixi pool returns None (on-demand `pixi exec`)
+        // and must NOT consume the UV pool env.
+        let pixi_prewarmed = EnvSource::parse("pixi:prewarmed");
+        let prewarmed_res = prepare_environment(PrepareEnvContext {
+            trigger: LaunchTrigger::Manual,
+            daemon: &daemon,
+            room: &room,
+            kernel_type: "python",
+            env_source: &pixi_prewarmed,
+            metadata_snapshot: None,
+            trusted_project: None,
+            notebook_path: None,
+            precomputed_pep723_deps: None,
+        })
+        .await
+        .unwrap_or_else(|_| panic!("pixi:prewarmed should succeed with on-demand None"));
+        assert!(
+            prewarmed_res.pooled_env.is_none(),
+            "pixi:prewarmed with empty Pixi pool must stay on-demand and leave UV pool untouched"
+        );
+
+        // Unrecognized `pixi:future` cannot use on-demand `pixi exec` and must fall back
+        // to the UV pool when the Pixi pool is empty/disabled.
+        let unknown_pixi = EnvSource::parse("pixi:future");
+        assert_eq!(unknown_pixi, EnvSource::Unknown("pixi:future".to_string()));
+        let unknown_res = prepare_environment(PrepareEnvContext {
+            trigger: LaunchTrigger::Manual,
+            daemon: &daemon,
+            room: &room,
+            kernel_type: "python",
+            env_source: &unknown_pixi,
+            metadata_snapshot: None,
+            trusted_project: None,
+            notebook_path: None,
+            precomputed_pep723_deps: None,
+        })
+        .await
+        .unwrap_or_else(|_| panic!("unrecognized pixi:* source must fall back to UV pool"));
+
+        let env = unknown_res
+            .pooled_env
+            .expect("unrecognized pixi:* source must receive fallback UV env");
+        assert_eq!(env.env_type, crate::EnvType::Uv);
+        assert_eq!(env.venv_path, planted_uv);
     }
 }

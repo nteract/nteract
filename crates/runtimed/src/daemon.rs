@@ -1843,6 +1843,11 @@ impl Daemon {
         self.pool_for(env_type).lock().await.release_lease(path);
     }
 
+    #[cfg(test)]
+    pub(crate) async fn add_test_pool_env(&self, env: PooledEnv) {
+        self.pool_for(env.env_type).lock().await.add(env);
+    }
+
     fn pool_for(&self, env_type: EnvType) -> &Mutex<Pool> {
         match env_type {
             EnvType::Uv => &self.uv_pool,
