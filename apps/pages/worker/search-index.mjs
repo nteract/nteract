@@ -358,13 +358,15 @@ export async function searchPages(
     throw new SearchError(`limit must be an integer from 1 to ${SEARCH_MAX_LIMIT}`);
   const expression = ftsQuery(query);
   if (!expression) return [];
+  // bm25 scores every matching row the principal can read; snippets, the
+  // costly part, are cut only for the rows returned.
   const { results } = await db
     .prepare(
       `WITH hits AS MATERIALIZED (
-        SELECT s.page_id, s.ordinal, s.kind, s.anchor, s.node_id, s.heading, s.heading_path,
+        SELECT s.id, s.page_id, s.ordinal, s.kind, s.anchor, s.node_id, s.heading,
+          s.heading_path,
           bm25(pages_catalog_search_fts, ?5, ?6)
-            * CASE s.kind WHEN 'title' THEN ?7 ELSE 1.0 END AS rank,
-          snippet(pages_catalog_search_fts, -1, ?8, ?9, ?10, ?11) AS snippet
+            * CASE s.kind WHEN 'title' THEN ?7 ELSE 1.0 END AS rank
         FROM pages_catalog_search_fts
         JOIN pages_catalog_search_sections s ON s.id = pages_catalog_search_fts.rowid
         JOIN pages_catalog_access a ON a.page_id = s.page_id AND a.principal = ?1
@@ -382,7 +384,11 @@ export async function searchPages(
         FROM hits WHERE kind = 'section'
       )
       SELECT top.page_id, top.best, top.title_match, r.ordinal, r.anchor, r.node_id,
-        r.heading, r.heading_path, r.snippet
+        r.heading, r.heading_path,
+        (SELECT snippet(pages_catalog_search_fts, -1, ?8, ?9, ?10, ?11)
+          FROM pages_catalog_search_fts
+          WHERE pages_catalog_search_fts MATCH ?2 AND pages_catalog_search_fts.rowid = r.id)
+          AS snippet
       FROM top LEFT JOIN ranked r ON r.page_id = top.page_id AND r.n <= ?12
       ORDER BY top.best, top.page_id, r.n`,
     )
