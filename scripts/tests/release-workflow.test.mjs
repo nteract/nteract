@@ -753,6 +753,42 @@ test("stable and nightly keep publishing their own plugin slice", () => {
   }
 });
 
+test("Linux staging copies only this build's AppImage and its own updater signature", (t) => {
+  const build = parseYaml(release).jobs["build-notebook-linux"];
+  const collect = build.steps.find(step => step.name === "Collect artifacts");
+  assert.equal(collect.env.ARCH, "${{ matrix.platform.arch }}");
+  assert.equal(collect.env.VERSION, "${{ needs.compute-version.outputs.version }}");
+  const version = "2.11.0-nightly.202611290905";
+  const dir = mkdtempSync(join(tmpdir(), "appimage-collect-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const bundle = join(dir, "target/release/bundle/appimage");
+  mkdirSync(join(bundle, "tools"), {recursive: true});
+  mkdirSync(join(dir, "crates/notebook"), {recursive: true});
+  writeFileSync(join(bundle, "tools/linuxdeploy.AppImage"), "helper");
+  writeFileSync(join(bundle, "nteract Nightly_old_amd64.AppImage"), "stale");
+  writeFileSync(join(bundle, "nteract Nightly_old_amd64.AppImage.sig"), "stale signature");
+
+  for (const [channel, arch, bundleArch, product] of [
+    ["nightly", "x64", "amd64", "nteract Nightly"], ["stable", "arm64", "aarch64", "nteract"],
+  ]) {
+    const current = version.replace("nightly", channel);
+    writeFileSync(join(dir, "crates/notebook/tauri.conf.json"), JSON.stringify({productName: product, version: current}));
+    const source = join(bundle, `${product}_${current}_${bundleArch}.AppImage`);
+    const dest = join(dir, "artifacts", `nteract-${channel}-linux-${arch}.AppImage`);
+    const run = () => spawnSync("bash", ["-euo", "pipefail", "-c", collect.run], {
+      cwd: dir, env: {...process.env, RUNT_BUILD_CHANNEL: channel, ARCH: arch, VERSION: current}, encoding: "utf8",
+    });
+    assert.notEqual(run().status, 0, "nested helper and stale output are not this build");
+    writeFileSync(source, product);
+    assert.notEqual(run().status, 0, "a different file's signature must not be reused");
+    writeFileSync(source + ".sig", current);
+    const result = run();
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.equal(readFileSync(dest, "utf8"), product);
+    assert.equal(readFileSync(dest + ".sig", "utf8"), current);
+  }
+});
+
 test("Linux releases build, smoke, and publish both x64 and ARM64", () => {
   for (const id of ["build-linux", "build-notebook-linux", "smoke-fedora-appimage"]) {
     const body = jobs.get(id);
