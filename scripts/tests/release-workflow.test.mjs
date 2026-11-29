@@ -873,10 +873,11 @@ test("Linux AppImage builds install checked packaging tools and verify the cache
   }
 });
 
-// A little-endian ELF64 file with the four sections appimagetool fills and a stretch of code bytes.
+// A little-endian ELF64 file with the four sections appimagetool fills, a stretch of code bytes,
+// and a .bss that takes no bytes in the file, as the real runtime has.
 function typeTwoRuntime() {
   const filled = [[".digest_md5", 16], [".upd_info", 64], [".sha256_sig", 32], [".sig_key", 32]];
-  const names = Buffer.from(`\0${[...filled.map(([name]) => name), ".shstrtab"].join("\0")}\0`);
+  const names = Buffer.from(`\0${[...filled.map(([name]) => name), ".bss", ".shstrtab"].join("\0")}\0`);
   const code = 64;
   let offset = code + 64;
   const sections = {};
@@ -886,7 +887,8 @@ function typeTwoRuntime() {
   }
   const namesOffset = offset;
   const shoff = Math.ceil((namesOffset + names.length) / 8) * 8;
-  const headers = [{name: 0, offset: 0, size: 0}, ...Object.values(sections), {name: names.indexOf(".shstrtab"), offset: namesOffset, size: names.length}];
+  const bss = {name: names.indexOf(".bss"), type: 8, offset: namesOffset, size: 1 << 20};
+  const headers = [{name: 0, offset: 0, size: 0}, ...Object.values(sections), bss, {name: names.indexOf(".shstrtab"), offset: namesOffset, size: names.length}];
   const bytes = Buffer.alloc(shoff + headers.length * 64);
   Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]).copy(bytes);
   bytes.writeBigUInt64LE(BigInt(shoff), 0x28);
@@ -898,6 +900,7 @@ function typeTwoRuntime() {
   headers.forEach((header, index) => {
     const at = shoff + index * 64;
     bytes.writeUInt32LE(header.name, at);
+    bytes.writeUInt32LE(header.type ?? 1, at + 4);
     bytes.writeBigUInt64LE(BigInt(header.offset), at + 0x18);
     bytes.writeBigUInt64LE(BigInt(header.size), at + 0x20);
   });

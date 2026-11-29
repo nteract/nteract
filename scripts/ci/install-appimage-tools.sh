@@ -133,20 +133,30 @@ if shentsize != 64 or shoff + shnum * 64 > len(runtime) or shstrndx >= shnum:
     fail("the checked runtime has no readable section table")
 
 
+SHT_NOBITS = 8
+
+
+# A NOBITS section such as .bss has a size but no bytes in the file.
 def section(index):
-    name, _, _, _, offset, size = struct.unpack_from("<IIQQQQ", runtime, shoff + index * 64)
-    if offset + size > len(runtime):
-        fail("the checked runtime has a section past its end")
-    return name, offset, size
+    name, kind, _, _, offset, size = struct.unpack_from("<IIQQQQ", runtime, shoff + index * 64)
+    return name, kind, offset, size
 
 
-_, names_offset, names_size = section(shstrndx)
+def file_bytes(index):
+    _, kind, offset, size = section(index)
+    if kind == SHT_NOBITS or offset + size > len(runtime):
+        fail(f"section {index} of the checked runtime has no bytes in the file")
+    return offset, size
+
+
+names_offset, names_size = file_bytes(shstrndx)
 names = bytes(runtime[names_offset:names_offset + names_size])
 skipped = []
 for index in range(shnum):
-    name, offset, size = section(index)
+    name = section(index)[0]
     label = names[name:names.index(b"\0", name)]
     if label in FILLED:
+        offset, size = file_bytes(index)
         runtime[offset:offset + size] = bytes(size)
         head[offset:offset + size] = bytes(size)
         skipped.append(label.decode())
