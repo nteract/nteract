@@ -25,6 +25,7 @@
  * can't be built is dropped and counted; the next line carries the count as
  * `dropped`. */
 
+import { projectIdPattern } from "../shared/routes.mjs";
 import { MAX_ORGANIZATIONS } from "./kilo-exchange.mjs";
 import { loggedClientId } from "./oauth-clients.mjs";
 
@@ -59,10 +60,6 @@ const SCOPES = new Set(["pages:read", "pages:write", "pages:share", "offline_acc
 const API_KEY_SCOPES = ["editor", "viewer"];
 const ROLES = ["viewer", "commenter", "editor"];
 const REF = /^[0-9a-f]{12}$/;
-// The Project id shape from spaces.mjs (validSpaceId). auth.mjs imports this
-// module, and spaces.mjs imports auth.mjs, so the pattern is repeated here
-// rather than imported. Keep the two in step.
-const PROJECT_ID = /^(prj|sp)_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ENUM = /^[a-z0-9_]{1,64}$/;
 
 /** First 12 hex of SHA-256 over `id`, or undefined. Never throws. */
@@ -144,7 +141,8 @@ export function authEvent({
     phase: enumOf(phase),
     kind: enumOf(kind),
     outcome: enumOf(outcome),
-    project_id: typeof projectId === "string" && PROJECT_ID.test(projectId) ? projectId : undefined,
+    project_id:
+      typeof projectId === "string" && projectIdPattern.test(projectId) ? projectId : undefined,
     invite: refOf(invite),
     role: oneOf(ROLES)(role),
     // How many organizations an exchange reported, never which.

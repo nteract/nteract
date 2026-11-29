@@ -277,6 +277,27 @@ test("Project tools describe document_id and project_id content addressing, neve
   assert.doesNotMatch(JSON.stringify(tools), /home/i);
 });
 
+test("MCP tools advertise complete current and legacy Project IDs", () => {
+  const uuid = "55555555-5555-4555-8555-555555555555";
+  const projectTools = tools.filter(({ inputSchema }) => inputSchema.properties.project_id);
+  for (const name of ["create_page", "move_page"])
+    assert.ok(
+      projectTools.some((tool) => tool.name === name),
+      name,
+    );
+
+  for (const { name, inputSchema } of projectTools) {
+    const pattern = new RegExp(inputSchema.properties.project_id.pattern);
+    for (const prefix of ["prj_", "sp_"]) {
+      const id = prefix + uuid;
+      assert.match(id, pattern, name);
+      assert.doesNotMatch(prefix, pattern, name);
+      assert.doesNotMatch(id + "x", pattern, name);
+    }
+    assert.doesNotMatch(uuid, pattern, name);
+  }
+});
+
 test("every Page tool takes project_id in place of page_id for Project content", async () => {
   const addressed = [
     "read_page",
@@ -293,7 +314,6 @@ test("every Page tool takes project_id in place of page_id for Project content",
     const { inputSchema } = tools.find((tool) => tool.name === name);
     const { page_id, project_id } = inputSchema.properties;
     assert.equal(page_id.type, "string", name);
-    assert.equal(project_id.pattern, "^(prj|sp)_", name);
     assert.match(project_id.description, /never both \(invalid_arguments\)/i, name);
     // Exactly one of the two: neither is in required; oneOf says which.
     assert.ok(!inputSchema.required.includes("page_id"), name);
