@@ -261,3 +261,27 @@ test("/connect carries link-preview tags that name the configured origin", async
   assert.equal(meta('meta[name="description"]'), meta('meta[property="og:description"]'));
   assert.equal(dom.head.querySelectorAll('meta[name="description"]').length, 1);
 });
+
+test("authsu setup and the agent guide describe this Pages account and its sharing options", async () => {
+  const deployment = {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_AUTHSU_URL: "https://auth.example.org",
+  };
+  const setup = await worker.fetch(new Request(origin + "/connect"), deployment);
+  const guide = await worker.fetch(new Request(origin + "/llms.txt"), deployment);
+  assert.equal(setup.status, 200);
+  assert.equal(guide.status, 200);
+  const dom = new JSDOM(await setup.text()).window.document;
+  const instructions = await guide.text();
+  for (const text of [dom.body.textContent, instructions]) {
+    assert.match(text, /OAuth/);
+    assert.match(text, /kilo mcp auth pages/);
+    assert.doesNotMatch(
+      text,
+      /Anaconda|Susu account|authsu account|Kilo account|Kilo agent token|use an API key/i,
+    );
+  }
+  assert.match(instructions, /Email invitations cannot be claimed here/);
+  assert.match(instructions, /your organization appears under Link access/);
+  assert.doesNotMatch(instructions, /email is the sharing entry point/);
+});

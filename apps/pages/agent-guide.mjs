@@ -79,9 +79,11 @@ export function agentGuide(env) {
     acceptedClients: acceptedOAuthClients,
     uploadCommand: guideUploadCommand(origin),
   });
-  const emailInviteNote = provider.verifiedEmail
-    ? ""
-    : `
+  const emailInviteNote = !provider.emailInvitationsClaimable
+    ? "\n\nEmail invitations cannot be claimed here because this sign-in service does not verify email addresses. If your organization appears under Link access, choose a role for it and send the link."
+    : provider.verifiedEmail
+      ? ""
+      : `
 
 Only an account whose email address ${provider.label} has verified can accept an
 invitation by email here. Invite the address the person's ${provider.label} account uses.`;
@@ -604,7 +606,9 @@ ${part.sharingScopeParagraph}${emailInviteNote}
   milliseconds); check expiry before treating an invitation as pending. Sharing
   mutation receipts use the same public fields; an old receipt is not a fresh
   roster, so read get_project_access for current access.
-  To share, call manage_project_access with project_id,
+  ${
+    provider.emailInvitationsClaimable
+      ? `To share, call manage_project_access with project_id,
   action: invite, the recipient's exact known email, role (viewer, commenter or
   editor), expected_revision from that access read, and a nonce.
   No outbound email is sent or required. Do not search an email directory or look
@@ -615,7 +619,9 @@ ${part.sharingScopeParagraph}${emailInviteNote}
   asynchronously on sign-in. Share the Project's returned url (/project/...):
   opening that route reads the Project and can claim the invitation. A /p/...
   link to the content document does not claim a Project invitation.
-  Use action: revoke_invite with invite_id from the returned invites to cancel
+  `
+      : ""
+  }Use action: revoke_invite with invite_id from the returned invites to cancel
   a pending invitation. Use action: set_role with an accepted member's returned
   principal and role (or none to remove) to manage that membership. Project
   company-domain sharing is not supported.
@@ -640,10 +646,15 @@ revision. On conflict, read access again. After an uncertain write, reconcile
 the current access before retrying; preserve the original nonce and payload
 rather than guessing success.
 
-Open a shared Page link once while signed in to accept its pending email invitation.
+${
+  provider.emailInvitationsClaimable
+    ? `Open a shared Page link once while signed in to accept its pending email invitation.
 The email must be verified by the configured identity provider. Accepted access is
 bound to the account ID and works through browser, native sync, and MCP. Invitations
 expire after seven days. The service does not send email; the owner shares the link.
+`
+    : ""
+}
 list_pages includes owned Pages, accepted shared Pages, and company-shared Pages
 the account has opened by link while access is still allowed. No anonymous link access
 exists. A direct Page grant applies only to that Page, never its descendants.
@@ -1822,7 +1833,7 @@ or null; organizationAccessOwnerVerified: false means it still applies but you
 can't prove membership now, and you can set Restricted. A Page has one link
 audience: set a domain or organization while the other is set and you get 409
 link_audience_set. Members reach the Page only while their own membership is
-current, which a sign-in or an agent token exchange confirms for eight hours; an
+current; an
 agent connected by OAuth holds its person's organizations on the same terms.`;
 
 /** The OAuth clients a deployment admits besides the ones Pages names. */
@@ -2297,6 +2308,7 @@ Use the same authentication headers plus:`,
 
 function oauthOnlyParts({ origin, provider, acceptedClients, uploadCommand }) {
   const kilo = provider.id === "kilo";
+  const account = provider.accountLabel ?? provider.label;
   return {
     ...restGuideParts(origin, kilo ? "a Kilo agent token" : null),
     urlFieldParagraph: `A successful result for a Page carries url, the browser link: create_page,
@@ -2312,10 +2324,10 @@ label. Each worktree sets its own label, for example in its .envrc:`,
 a shell where direnv loaded the .envrc. Labels are optional: each MCP session
 already gets its own caret through Mcp-Session-Id, so two unlabeled sessions on
 one account still show separately.`,
-    humanAuthorizesParagraph: `The human follows the client's authorization link, signs in to Pages with
-${provider.label}, checks the account and requested permissions, and approves.
+    humanAuthorizesParagraph: `The human follows the client's authorization link, signs in to Pages,
+checks the account and requested permissions, and approves.
 Pages issues credentials for this deployment's MCP endpoint; the client never
-receives a ${provider.label} account credential. Do not copy browser cookies.`,
+receives the credentials you use to sign in. Do not copy browser cookies.`,
     oauthDiscoveryParagraph: `Discovery: ${origin}/.well-known/oauth-protected-resource/mcp and
 ${origin}/.well-known/oauth-authorization-server. The supported
 ChatGPT client ID is https://chatgpt.com/oauth/client.json, with callback
@@ -2401,7 +2413,7 @@ delete_page, purge_page and delete_project destructiveHint. resources/list retur
 links and resources/read reads those URLs. A supported OAuth client sends a
 Pages access token as Authorization: Bearer.`,
     opening: `Shared documents that people and agents edit together. Agents connect over MCP
-at ${origin}/mcp. This deployment signs people and agents in with ${provider.label}
+at ${origin}/mcp. This deployment signs people and agents in with ${account}
 accounts and has no API keys. Human setup: ${origin}/connect.`,
     quickStartConnect: `Connect the MCP client by OAuth: see "Connect your agent" below. Then call
 list_pages to list what this account can open. The JSON examples in this guide
@@ -2423,7 +2435,7 @@ takes that name and those arguments.`,
       : ""
   }`,
     connectRoutes: `MCP endpoint: ${origin}/mcp. Human setup: ${origin}/connect.
-This deployment signs people and agents in with ${provider.label} accounts and has
+This deployment signs people and agents in with ${account} accounts and has
 no API keys. To authorize a client over OAuth, the person signs in to Pages
 in the browser and approves the requested permissions. Choose the route by client:
 
@@ -2461,7 +2473,7 @@ request that still sends that header is refused with api_keys_unsupported. Keep
 X-Pages-Driver and any unrelated headers/settings. Leave any key file alone;
 entries for other deployments may still read it.`,
     authenticationSection: `Browser: ${origin}/ — choose Sign in, or open ${origin}/api/auth/login.
-Agents connect over MCP by OAuth, with the same ${provider.label} account as browser sign-in.
+Agents connect over MCP by OAuth, with the same ${account} account as browser sign-in.
 This deployment has no API keys. The OAuth scopes are pages:read, pages:write
 and, approved separately, pages:share. A browser sign-in cookie and an OAuth
 access token are separate credentials.

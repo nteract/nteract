@@ -4,7 +4,7 @@ import { Share2 } from "lucide-react";
 import { SharingPanel, nativePrimitives } from "../../../src/components/sharing/SharingPanel.tsx";
 import { projectPath } from "../shared/routes.mjs";
 import { ROLE_LABELS } from "./sharing-roles.mjs";
-import { linkAccessProjection } from "./sharing-projection.mjs";
+import { emailInvitationNote, linkAccessProjection } from "./sharing-projection.mjs";
 import { LinkAccess } from "./LinkAccess.jsx";
 import { MemberPicker } from "./MemberPicker.jsx";
 import "./sharing-panel.css";
@@ -350,9 +350,9 @@ export function ProjectSharing({
           )}
           {owner && !failed && (
             <p className="page-sharing-note">
-              No email is sent. Share the Project link yourself; access stays pending until they
-              open it signed in with that verified email. Changes reach open Pages within 15
-              seconds.
+              {emailInvitationNote(state.value) ??
+                "No email is sent. Share the Project link yourself; access stays pending until they open it signed in with that verified email."}{" "}
+              Changes reach open Pages within 15 seconds.
             </p>
           )}
         </section>

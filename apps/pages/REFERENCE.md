@@ -1278,11 +1278,15 @@ body because it decides no access.
 
 ## Authentication and sharing
 
-Browser sessions reuse nteract's Anaconda OIDC flow; API keys reuse its provider
-verification and capability bounds. Configure OIDC and API-key principal
-namespaces explicitly when they represent the same account. HTTP
-authentication admits a sync socket for that account, and the host checks its
-access on every frame. Disabled editor controls are not authorization.
+The Pages host owns the browser session and resolves it to the account that
+signed in with the deployment's identity provider. Deployments can use
+Anaconda OIDC, authsu passkeys, Kilo, or Tailscale. Anaconda deployments also
+accept verified API keys within the key's capability bounds. Configure the
+OIDC and API-key principal namespaces to match when they identify the same
+accounts. See [identity provider configuration](DEPLOYMENT.md#identity-provider).
+
+HTTP authentication admits a sync socket for the account. The host checks
+its access on every frame, including after a role changes.
 
 Pages also serves OAuth for `/mcp`. Every client is public and requires PKCE
 S256, resource validation, sign-in, and consent

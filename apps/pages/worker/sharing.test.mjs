@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import {
   claimInvitation,
   invitationMatches,
@@ -279,4 +280,12 @@ test("receipt retention follows revisions even with numeric idempotency keys", a
   assert.equal(result.metadata.acl.receipts["old-receipt-0"], undefined);
   assert.equal(result.metadata.acl.invites.expired, undefined);
   assert.equal((await proposeSharingMutation(result.metadata, owner, action, now)).replay, true);
+});
+
+test("authsu owners see that email invitations cannot be claimed", async (t) => {
+  const env = { DB: sqliteD1(t).open(), PAGES_AUTHSU_URL: "https://auth.example.org" };
+  const account = { ...owner, namespace: "user:authsu", principal: "user:authsu:owner" };
+  const projection = await sharingProjection({ ...base, owner: account.principal }, account, env);
+  assert.equal(projection.emailInvitationsClaimable, false);
+  assert.notEqual((await sharingProjection(base, owner)).emailInvitationsClaimable, false);
 });

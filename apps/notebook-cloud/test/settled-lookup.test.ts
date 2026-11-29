@@ -6,7 +6,7 @@ import {
   lookupTransition,
   type LookupEvent,
   type LookupState,
-} from "../src/settled-lookup.ts";
+} from "@nteract/session";
 import { deferred, track, turns, virtualTime } from "./settled-lookup-helpers.ts";
 
 class TimedOut extends Error {}

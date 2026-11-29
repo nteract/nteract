@@ -56,6 +56,7 @@
 import { identityProvider } from "../identity-provider.mjs";
 import { migrateSchema } from "./d1-schema.mjs";
 import { isolateSetup } from "./isolate-setup.mjs";
+import { authsuDirectory } from "./authsu-directory.mjs";
 import { kiloDirectory } from "./kilo-directory.mjs";
 import { knownCapabilities } from "./organization-directory.mjs";
 
@@ -69,6 +70,7 @@ export const MAX_CACHED = 1000;
 export function organizationDirectory(env) {
   const provider = identityProvider(env);
   if (!provider.organizations) return null;
+  if (provider.id === "authsu") return authsuDirectory(env);
   return provider.id === "kilo" ? kiloDirectory(env) : null;
 }
 

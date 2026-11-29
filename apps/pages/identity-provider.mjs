@@ -9,9 +9,14 @@
  * it; none of them names a provider itself (test/identity-provider.test.mjs
  * holds them to that).
  *
- * Three providers exist. A deployment with `PAGES_TAILSCALE_LOGINS` set
- * signs in with Tailscale logins, one with `PAGES_KILO_APP_URL` set signs in
- * with Kilo accounts, and every other deployment signs in with Anaconda.
+ * `emailInvitationsClaimable` means at least some accounts can supply verified
+ * addresses for accepting invitations. `verifiedEmail` means every account
+ * does. `accountLabel` overrides the provider name in user-facing account copy.
+ *
+ * Four providers exist. A deployment with `PAGES_AUTHSU_URL` set signs in
+ * with authsu accounts, one with `PAGES_TAILSCALE_LOGINS` set signs in with
+ * Tailscale logins, one with `PAGES_KILO_APP_URL` set signs in with Kilo
+ * accounts, and every other deployment signs in with Anaconda.
  * `identityProvider` picks between them from the deployment's settings.
  *
  * `apiKey` is null for a provider with no long-lived keys. Readers of the
@@ -114,6 +119,7 @@ const KILO = Object.freeze({
   id: "kilo",
   /** What people call the provider, in running text. */
   label: "Kilo",
+  emailInvitationsClaimable: true,
   /** Email domains an owner may open a Page to. Kilo has none. */
   companyDomains: reviewedDomains([]),
   /** Whether the provider reports the organizations an account belongs to.
@@ -129,10 +135,29 @@ const KILO = Object.freeze({
   verifiedEmail: false,
 });
 
+const AUTHSU = Object.freeze({
+  id: "authsu",
+  /** What people call the provider, in running text. */
+  label: "authsu",
+  accountLabel: "Pages",
+  emailInvitationsClaimable: false,
+  /** Email domains an owner may open a Page to. authsu has none. */
+  companyDomains: reviewedDomains([]),
+  /** authsu names an account's one organization in its ID token
+   * (worker/authsu-directory.mjs). */
+  organizations: true,
+  /** authsu has no long-lived key Pages accepts yet: agents connect by OAuth. */
+  apiKey: null,
+  /** authsu reports an address but doesn't verify it, so no account carries
+   * one Pages can trust for an invitation. */
+  verifiedEmail: false,
+});
+
 const TAILSCALE = Object.freeze({
   id: "tailscale",
   /** What people call the provider, in running text. */
   label: "Tailscale",
+  emailInvitationsClaimable: true,
   /** Email domains an owner may open a Page to. Tailscale has none. */
   companyDomains: reviewedDomains([]),
   /** Tailscale doesn't report organizations to Pages. */
@@ -146,6 +171,11 @@ const TAILSCALE = Object.freeze({
 
 /** The description of the provider this deployment signs in with. */
 export function identityProvider(env) {
+  if (env?.PAGES_AUTHSU_URL) {
+    if (env.PAGES_KILO_APP_URL || env.PAGES_TAILSCALE_LOGINS)
+      throw new Error("Choose one Pages sign-in provider when setting PAGES_AUTHSU_URL");
+    return AUTHSU;
+  }
   if (env?.PAGES_TAILSCALE_LOGINS) return TAILSCALE;
   if (env?.PAGES_KILO_APP_URL) return KILO;
   return anacondaProvider(env ?? {});
@@ -161,6 +191,7 @@ function anacondaProvider(env) {
     id: "anaconda",
     /** What people call the provider, in running text. */
     label: "Anaconda",
+    emailInvitationsClaimable: true,
     /** Email domains an owner may open a Page to. A deployment turns each on
      * with PAGES_COMPANY_VIEW_DOMAINS; it cannot add others. */
     companyDomains: ANACONDA_COMPANY_DOMAINS,

@@ -1,7 +1,7 @@
 import type { AuthenticatedConnection } from "./identity.ts";
 import type { D1PreparedStatement, Env } from "./cloudflare-types.ts";
 import { NOTEBOOK_HOME_SCHEMA } from "./notebook-home-schema.ts";
-import { createSettledLookup } from "./settled-lookup.ts";
+import { createSettledLookup } from "@nteract/session";
 
 export interface NotebookCatalog {
   notebook: NotebookRow;

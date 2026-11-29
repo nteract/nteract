@@ -14,7 +14,7 @@
 import { identityProvider } from "../identity-provider.mjs";
 import { MEMBER_ROLES } from "./access.mjs";
 import { configuredDomainView } from "./domain-access.mjs";
-import { kiloPrincipalNamespace } from "./kilo-config.mjs";
+import { organizationDirectory } from "./organization-memberships.mjs";
 
 /** The listing index's audience key for an organization. A company domain is
  * its own key; a domain never holds a colon, so the two can't collide. */
@@ -30,7 +30,7 @@ export function configuredOrganizationAccess(metadata, env) {
     value.id &&
     typeof value.name === "string" &&
     MEMBER_ROLES.includes(value.role) &&
-    value.namespace === kiloPrincipalNamespace(env)
+    value.namespace === organizationDirectory(env)?.namespace
     ? { id: value.id, name: value.name, namespace: value.namespace, role: value.role }
     : null;
 }

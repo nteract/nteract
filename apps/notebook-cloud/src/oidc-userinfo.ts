@@ -1,4 +1,4 @@
-import { createSettledLookup } from "./settled-lookup.ts";
+import { createSettledLookup } from "@nteract/session";
 import { normalizeInviteEmail } from "@nteract/identity";
 
 export interface OidcUserInfo {

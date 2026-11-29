@@ -1478,7 +1478,7 @@ function App() {
     await host.close(host.current, { onError: (error) => (failed = error) });
     await cleared;
     if (failed) throw failed;
-    location.href = "/";
+    location.href = "/pages";
   }
   // Comment on a selection opens the inline composer beside it. Readers
   // without comment access get the thread list instead.

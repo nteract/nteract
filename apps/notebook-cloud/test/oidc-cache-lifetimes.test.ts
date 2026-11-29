@@ -1,6 +1,6 @@
 // Each isolate-wide auth cache under virtual time: a hung first lookup stops
 // blocking later requests at its deadline, a success is still cached, and a
-// failure is not cached. See src/settled-lookup.ts.
+// failure is not cached. See the settled lookup in @nteract/session.
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
 import type { D1Database } from "../src/cloudflare-types.ts";

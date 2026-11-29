@@ -837,3 +837,14 @@ test("with several organizations the picker starts at the one the Page is shared
   await afterPause();
   assert.deepEqual(searches.at(-1), { organization_id: acme.id, query: "jes" });
 });
+
+test("a Page owner sees the sign-in service's email invitation limitation", async (t) => {
+  const f = await fixture(t, async () =>
+    json({ ...organizationLedger(null), emailInvitationsClaimable: false }),
+  );
+  await f.toggle();
+  await flush();
+  assert.match(f.container.textContent, /Email invitations cannot be claimed here/);
+  assert.match(f.container.textContent, /choose a role under Link access/);
+  assert.ok(f.container.querySelector('input[type="email"]'));
+});

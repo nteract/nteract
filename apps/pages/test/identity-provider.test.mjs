@@ -34,6 +34,7 @@ test("the provider's fixed names don't depend on the deployment", () => {
     const provider = identityProvider(env);
     assert.equal(provider.id, "anaconda");
     assert.equal(provider.label, "Anaconda");
+    assert.equal(provider.emailInvitationsClaimable, true);
     assert.deepEqual(provider.companyDomains, ["anaconda.com"]);
     assert.equal(provider.apiKey.name, "Anaconda API key");
     assert.equal(provider.apiKey.envVar, "ANACONDA_API_KEY");
@@ -79,10 +80,18 @@ test("the guide, the connect page, the recipes and the refusals say what the pro
   assert.ok(credentialRequired(production).message.includes(`Bearer <${key.name}>`));
 });
 
+test("authsu sign-in uses the Pages account label and cannot claim email invitations", () => {
+  const provider = identityProvider({ PAGES_AUTHSU_URL: "https://auth.example" });
+  assert.equal(provider.label, "authsu");
+  assert.equal(provider.accountLabel, "Pages");
+  assert.equal(provider.emailInvitationsClaimable, false);
+});
+
 test("PAGES_KILO_APP_URL selects Kilo, which has no API key and vouches for some accounts' email", () => {
   assert.deepEqual(identityProvider(kilo), {
     id: "kilo",
     label: "Kilo",
+    emailInvitationsClaimable: true,
     companyDomains: [],
     organizations: true,
     apiKey: null,
@@ -102,6 +111,7 @@ test("PAGES_TAILSCALE_LOGINS selects Tailscale, which has no API key, ahead of K
   assert.deepEqual(identityProvider(tailscale), {
     id: "tailscale",
     label: "Tailscale",
+    emailInvitationsClaimable: true,
     companyDomains: [],
     organizations: false,
     apiKey: null,

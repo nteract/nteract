@@ -1,4 +1,5 @@
 import { appSessionHasFreshVerifiedEmail } from "@nteract/session";
+import { identityProvider } from "../identity-provider.mjs";
 import { MEMBER_ROLES, pageAccess, proposeAccessUpdate } from "./access.mjs";
 import { HttpError } from "./auth.mjs";
 import { domainViewRole } from "./authz.mjs";
@@ -51,6 +52,7 @@ export async function organizationSharing(metadata, identity, env, now = Date.no
     now,
   );
   return {
+    ...(!identityProvider(env).emailInvitationsClaimable && { emailInvitationsClaimable: false }),
     organizationOptions,
     organizationProof: proof,
     // Whether the owner can pick a member of one of organizationOptions by

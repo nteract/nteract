@@ -151,6 +151,10 @@ enable. State persists under `dist/.celld`. A Page records its storage
 mode at creation; changing a persistence flag doesn't migrate local documents.
 The notebook `cargo xtask dev` workflow doesn't start Pages.
 
+For a deployment with a passkey issuer, see [authsu passkey sign-in](DEPLOYMENT.md#authsu-passkey-sign-in).
+It covers the Pages and issuer settings, the optional sign-in redirect on the
+home URL, and connecting an MCP client with the same Pages account.
+
 ## Verify changes
 
 From `apps/pages`:
