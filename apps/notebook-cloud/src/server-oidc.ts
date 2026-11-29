@@ -14,6 +14,7 @@ import {
   sealServerSecret,
   secretHash,
   serverSessionContext,
+  serializeServerSession,
   serverSessionCookie,
   touchServerSession,
   SERVER_SESSION_COOKIE,
@@ -921,7 +922,8 @@ async function refreshSession(
   }
   // An OIDC provider may issue no refresh token; that session ends with its
   // access proof. A `ServerSessionProvider` decides from its own bundle.
-  if (config && !bundle.refreshToken) return initial.access_expires_at > now ? initial : null;
+  if (config && !Object.hasOwn(bundle, "kind") && !bundle.refreshToken)
+    return initial.access_expires_at > now ? initial : null;
   const lease = randomSecret();
   // Only an unleased row can be claimed. Every release clears `lease` or
   // deletes the row, so a row that still names one has an owner that may have
@@ -939,6 +941,9 @@ async function refreshSession(
   try {
     // A provider's grant is checked before the profile callback sees its
     // identity. OIDC proves the same continuity in `validatedIdentity`.
+    // A custom grant belongs to its provider even if an older deployment
+    // wrote it under generic OIDC's context. Refuse before discovery or exchange.
+    if (config && Object.hasOwn(bundle, "kind")) throw new ServerSessionGrantRejected();
     const verified = config
       ? await refreshOidcGrant(env, config, bundle as unknown as TokenBundle)
       : checkedProviderGrant(
@@ -969,7 +974,7 @@ async function refreshSession(
       lease,
       "session_json = ?, sealed = ?, access_expires_at = ?, idle_expires_at = ?, generation = generation + 1, lease = NULL, lease_until = 0, retry_after = 0",
       [
-        JSON.stringify(session),
+        serializeServerSession(session, verified.bundle),
         await sealServerSecret(env, verified.bundle, `session:${initial.id}:${context}`),
         verified.expiresAt,
         idleExpiry,

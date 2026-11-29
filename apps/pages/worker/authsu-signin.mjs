@@ -140,10 +140,16 @@ function safeReturnTo(value, origin) {
   return url.pathname + url.search + url.hash;
 }
 
-function bindingOf(request) {
-  const value = cookieValue(request, BINDING_COOKIE);
+function bindingOf(request, name = BINDING_COOKIE) {
+  const value = cookieValue(request, name);
   return value && SECRET.test(value) ? value : null;
 }
+
+// Keep the __Host- prefix: browsers require Secure, Path=/ and no Domain,
+// so a sibling subdomain cannot set a binding on behalf of Pages.
+const bindingCookie = (name, value, maxAge) =>
+  `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+const firstVisitCookie = (stateHash) => `${BINDING_COOKIE}_${stateHash}`;
 
 async function readLimited(response) {
   if (!response.body) return "";
@@ -256,7 +262,7 @@ async function exchange(fetcher, endpoint, params) {
     !value ||
     typeof value.access_token !== "string" ||
     String(value.token_type).toLowerCase() !== "bearer" ||
-    !Number.isFinite(value.expires_in) ||
+    !Number.isSafeInteger(value.expires_in) ||
     value.expires_in <= 0 ||
     (value.id_token !== undefined && (typeof value.id_token !== "string" || !value.id_token.trim()))
   )
@@ -287,7 +293,8 @@ async function beginLogin(request, env, config, fetcher) {
     return signInFailed(error instanceof AuthsuUnavailable ? 503 : 502, "discovery_failed");
   }
   const state = randomSecret();
-  const binding = bindingOf(request) ?? randomSecret();
+  const previousBinding = bindingOf(request);
+  const binding = previousBinding ?? randomSecret();
   const transaction = {
     issuer: config.issuer,
     client: clientBinding(config),
@@ -320,15 +327,17 @@ async function beginLogin(request, env, config, fetcher) {
     code_challenge_method: "S256",
     code_challenge: await secretHash(transaction.verifier),
   }).toString();
-  return noStore(
-    new Response(null, {
-      status: 302,
-      headers: {
-        Location: url.href,
-        "Set-Cookie": `${BINDING_COOKIE}=${binding}; Path=/; Max-Age=${LOGIN_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
-      },
-    }),
-  );
+  const headers = new Headers({ Location: url.href });
+  headers.append("Set-Cookie", bindingCookie(BINDING_COOKIE, binding, LOGIN_SECONDS));
+  // Simultaneous first visits each set their own shared binding. Keep a copy
+  // for this state in case the other tab's response reaches the browser last.
+  // Once the shared cookie is present, subsequent starts need no extra cookie.
+  if (!previousBinding)
+    headers.append(
+      "Set-Cookie",
+      bindingCookie(firstVisitCookie(stateHash), binding, LOGIN_SECONDS),
+    );
+  return noStore(new Response(null, { status: 302, headers }));
 }
 
 /** Tells the person a sign-in didn't finish and offers another. The audit log
@@ -453,7 +462,10 @@ async function completeLogin(request, env, config, fetcher) {
     return signInFailed(400, "transaction_missing");
   }
   if (row.expires_at <= now) return signInFailed(400, "transaction_expired");
-  const binding = bindingOf(request);
+  const firstVisitName = firstVisitCookie(stateHash);
+  const firstVisitBinding = bindingOf(request, firstVisitName);
+  // Ordinary starts and transactions from older Workers use the shared cookie.
+  const binding = firstVisitBinding ?? bindingOf(request);
   if (!binding || (await secretHash(binding)) !== row.binding_hash)
     return signInFailed(400, "binding_mismatch");
   let transaction;
@@ -523,18 +535,11 @@ async function completeLogin(request, env, config, fetcher) {
     },
     browserSessionOptions,
   );
-  const done = noStore(
-    new Response(null, {
-      status: 303,
-      headers: { Location: returnTo, "Set-Cookie": sessionCookie },
-    }),
-  );
-  // The sign-in is over: the binding has nothing left to bind.
-  done.headers.append(
-    "Set-Cookie",
-    `${BINDING_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
-  );
-  return done;
+  const headers = new Headers({ Location: returnTo, "Set-Cookie": sessionCookie });
+  // Only this state's extra cookie is spent. Other tabs may need the shared
+  // binding until its ten-minute expiry.
+  if (firstVisitBinding) headers.append("Set-Cookie", bindingCookie(firstVisitName, "", 0));
+  return noStore(new Response(null, { status: 303, headers }));
 }
 
 /** The provider `serverOidcSessionStatus` needs for a deployment that signs in

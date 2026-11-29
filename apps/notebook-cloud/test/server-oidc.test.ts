@@ -17,6 +17,8 @@ import {
   appSessionHasFreshVerifiedEmailDomain,
   NOTEBOOK_CLOUD_IDENTITY_PROOF_MAX_AGE_SECONDS,
   readServerAppSession,
+  sealServerSecret,
+  openServerSecret,
   revokeServerSessionsFor,
   SERVER_SESSION_COOKIE,
 } from "@nteract/session";
@@ -2005,6 +2007,56 @@ describe("server sessions from a sign-in that is not OIDC", { concurrency: false
       },
     };
   }
+
+  it("ends tagged grants before generic OIDC can contact the issuer, including old session rows", async (t) => {
+    const f = await fixture(t);
+    for (const legacy of [false, true]) {
+      const login = await f.login();
+      const row = f.db.sqlite.prepare("SELECT id, context FROM oidc_server_sessions").get()!;
+      const context = JSON.stringify([
+        f.env.NOTEBOOK_CLOUD_OIDC_ISSUER,
+        f.env.NOTEBOOK_CLOUD_OIDC_CLIENT_ID,
+        ORIGIN,
+      ]);
+      assert.equal(row.context, context);
+      const fresh = f.db.sqlite.prepare("SELECT sealed FROM oidc_server_sessions").get()!;
+      assert.ok(
+        (
+          await openServerSecret<{ subject: string }>(
+            f.env,
+            String(fresh.sealed),
+            `session:${row.id}:${context}`,
+          )
+        ).subject,
+      );
+      if (legacy)
+        f.db.sqlite
+          .prepare(
+            "UPDATE oidc_server_sessions SET session_json = json_remove(session_json, '$.bundleKind')",
+          )
+          .run();
+      const bundle = { kind: "custom", refreshToken: "synthetic-existing-grant" };
+      f.db.sqlite
+        .prepare("UPDATE oidc_server_sessions SET context = ?, sealed = ?")
+        .run(context, await sealServerSecret(f.env, bundle, `session:${row.id}:${context}`));
+      f.expireAccess();
+      const calls = t.mock.method(globalThis, "fetch", () => {
+        throw new Error("unexpected issuer request");
+      });
+      try {
+        const response = await serverOidcSessionStatus(
+          f.request(undefined, login.sessionCookie),
+          f.env,
+          noopProfile,
+        );
+        assert.equal((await response.json()).session, null);
+        assert.equal(calls.mock.callCount(), 0);
+        assert.equal(f.countRows(), 0);
+      } finally {
+        calls.mock.restore();
+      }
+    }
+  });
 
   it("starts a session the app session gate reads, with the credential only in the sealed bundle", async (t) => {
     const f = providerFixture(t);

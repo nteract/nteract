@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { CookieJar } from "jsdom";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -128,7 +129,11 @@ async function begin(f, { returnTo = "/pages", cookie } = {}) {
   );
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  return { cookie: setCookie(response, BINDING), authorize: response.headers.get("location") };
+  return {
+    cookie: setCookie(response, BINDING),
+    authorize: response.headers.get("location"),
+    response,
+  };
 }
 /** What authsu does for a browser it has a session for: the callback address. */
 async function throughAuthsu(authorize) {
@@ -172,11 +177,8 @@ test("a sign-in that starts and ends in one browser makes a session for the pers
   assert.equal(session.principal, `user:authsu:${encodeURIComponent(person.id)}`);
   assert.equal(session.displayName, "Ada");
   assert.deepEqual(rows(f.env), []);
-  // The binding is spent.
-  assert.match(
-    response.headers.getSetCookie().find((value) => value.startsWith(`${BINDING}=;`)),
-    /Max-Age=0/,
-  );
+  // A callback consumes its transaction without changing the shared browser binding.
+  assert.equal(setCookie(response, BINDING), undefined);
   // Pages stored no access token and no address in the clear.
   const stored = JSON.stringify(
     f.env.DB.sqlite.prepare("SELECT * FROM oidc_server_sessions").all(),
@@ -258,14 +260,72 @@ test("a sign-in started in a second tab doesn't break the one in the first", asy
   const first = await begin(f, { returnTo: "/p/one" });
   const second = await begin(f, { returnTo: "/p/two", cookie: first.cookie });
   assert.equal(second.cookie, first.cookie);
+  assert.equal(second.response.headers.getSetCookie().length, 1);
+  let bindingCookie = second.cookie;
+  let sessionCookie = "";
   for (const [started, landing] of [
     [second, "/p/two"],
     [first, "/p/one"],
   ]) {
-    const response = await callback(f, await throughAuthsu(started.authorize), first.cookie);
+    const cookies = [bindingCookie, sessionCookie].filter(Boolean).join("; ");
+    const response = await callback(f, await throughAuthsu(started.authorize), cookies);
     assert.equal(response.status, 303);
     assert.equal(response.headers.get("location"), landing);
+    // Apply each callback's Set-Cookie before the other tab returns.
+    bindingCookie = setCookie(response, BINDING) ?? bindingCookie;
+    sessionCookie = setCookie(response, SERVER_SESSION_COOKIE);
+    assert.ok(sessionCookie);
   }
+  assert.equal(f.authsu.exchanges().length, 2);
+  assert.deepEqual(rows(f.env), []);
+});
+
+test("both tabs can finish when their first visits start before the browser receives any cookie", async (t) => {
+  const f = await fixture(t);
+  const [first, second] = await Promise.all([
+    begin(f, { returnTo: "/p/first" }),
+    begin(f, { returnTo: "/p/second" }),
+  ]);
+  assert.notEqual(first.cookie, second.cookie);
+
+  // Apply Set-Cookie like a browser on the HTTPS Pages origin. The two start
+  // requests above both left while the cookie jar was empty.
+  const jar = new CookieJar();
+  const site = f.origin.replace("http:", "https:");
+  const storeCookies = (response) => {
+    for (const value of response.headers.getSetCookie()) jar.setCookieSync(value, site);
+  };
+  storeCookies(first.response);
+  storeCookies(second.response);
+  const before = jar.getCookiesSync(site);
+  assert.equal(before.length, 3, "one shared binding and one for each first visit");
+  for (const cookie of before) {
+    assert.ok(cookie.key.startsWith("__Host-"));
+    assert.ok(cookie.secure && cookie.httpOnly && cookie.hostOnly);
+    assert.equal(cookie.path, "/");
+    assert.equal(cookie.sameSite, "lax");
+    assert.equal(cookie.maxAge, 600);
+  }
+  for (const [started, landing] of [
+    [second, "/p/second"],
+    [first, "/p/first"],
+  ]) {
+    const cookies = jar.getCookieStringSync(site);
+    const result = await callback(f, await throughAuthsu(started.authorize), cookies);
+    assert.equal(result.status, 303);
+    assert.equal(result.headers.get("location"), landing);
+    assert.ok(await sessionOf(f, result));
+    storeCookies(result);
+  }
+  assert.deepEqual(rows(f.env), []);
+  assert.equal(f.authsu.exchanges().length, 2);
+  assert.deepEqual(
+    jar
+      .getCookiesSync(site)
+      .map((cookie) => cookie.key)
+      .sort(),
+    [BINDING, SERVER_SESSION_COOKIE].sort(),
+  );
 });
 
 test("a sign-in left longer than its deadline can't finish", async (t) => {
@@ -360,6 +420,27 @@ test("an authsu that refuses, fails or answers badly ends the sign-in without a 
     assert.equal(reasons(f.lines)[0].reason, reason);
     assert.match(await failed.text(), /href="\/api\/auth\/login\?return_to=%2Fp%2Fabc"/);
     assert.deepEqual(rows(f.env), []);
+  }
+});
+
+test("the issuer must return a positive integer lifetime in seconds", async (t) => {
+  const f = await fixture(t);
+  const provider = authsuSessionProvider(f.env, f.request("/"));
+  const bundle = { kind: "authsu", issuer: f.authsu.origin, subject: person.id, refreshToken: "r" };
+  for (const expires_in of [1, 1.5, 0, -1, "900", Number.MAX_SAFE_INTEGER + 1]) {
+    f.authsu.respond((_request, response) =>
+      response.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          token_type: "Bearer",
+          access_token: "a",
+          refresh_token: "next",
+          expires_in,
+        }),
+      ),
+    );
+    if (expires_in === 1)
+      assert.equal((await provider.refresh(bundle)).bundle.refreshToken, "next");
+    else await assert.rejects(provider.refresh(bundle), { name: "AuthsuProtocolError" });
   }
 });
 

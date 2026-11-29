@@ -7,6 +7,7 @@ import {
   randomSecret,
   sealServerSecret,
   serverSessionContext,
+  serializeServerSession,
   serverSessionCookie,
   serverSessionId,
   type ServerSessionRow,
@@ -147,7 +148,7 @@ export async function insertServerSession(
     .bind(
       id,
       context,
-      JSON.stringify(session),
+      serializeServerSession(session, grant.bundle),
       await sealServerSecret(env, grant.bundle, `session:${id}:${context}`),
       grant.expiresAt,
       now + SERVER_SESSION_IDLE_SECONDS,
