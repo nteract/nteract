@@ -2,6 +2,8 @@
 // interpretation of it: draft persistence, sending, and stale results.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fc from "fast-check";
+import { fuzzParameters } from "../test/fuzz-parameters.mjs";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
 import { commentComposerMachine } from "./comment-composer-machine.mjs";
 import { CommentComposer, draftText, hasDraftText } from "./comment-composer.mjs";
@@ -204,5 +206,102 @@ test("a send that settles after the Page changed leaves the next composer alone"
   assert.equal(
     calls.some(([name]) => name === "flash"),
     false,
+  );
+});
+
+test("generated draft histories preserve ownership across new selections and late sends", async () => {
+  const actions = fc.array(
+    fc.constantFrom("dismiss", "resume", "select", "edit", "discard", "leave"),
+    {
+      minLength: 1,
+      maxLength: 35,
+    },
+  );
+  await fc.assert(
+    fc.asyncProperty(
+      actions,
+      fc.array(fc.boolean(), { minLength: 1, maxLength: 35 }),
+      fc.boolean(),
+      async (history, lateFailures, retryCurrent) => {
+        const writes = [];
+        const { composer } = harness((current, body) => {
+          const pending = deferred();
+          writes.push({ current, body, pending });
+          return pending.promise;
+        });
+        let generation = 0;
+        let original, body;
+        function startDraft() {
+          original = draft("block-" + generation++);
+          const text = "Note " + generation;
+          body = { text, spans: [{ type: "text", value: text, marks: {} }] };
+          assert.equal(composer.start(original, "repeated quote"), true);
+          assert.equal(composer.snapshot().body, "");
+          composer.change(body);
+        }
+        function checkOwner() {
+          assert.equal(composer.snapshot().composer.draft, original);
+          assert.deepEqual(composer.snapshot().body, body);
+        }
+        function submitCurrent() {
+          assert.equal(composer.submit(), true);
+          const write = writes.at(-1);
+          assert.equal(write.current.draft, original);
+          assert.deepEqual(write.body, body);
+          return write.pending;
+        }
+        startDraft();
+        for (const action of history) {
+          switch (action) {
+            case "dismiss":
+              composer.dismiss();
+              break;
+            case "resume":
+              composer.reopen();
+              break;
+            case "select":
+              composer.start(draft("different-block"), "repeated quote");
+              break;
+            case "edit":
+              composer.reopen();
+              body = "Revised " + generation;
+              composer.change(body);
+              break;
+            case "discard":
+              composer.cancel();
+              startDraft();
+              break;
+            case "leave":
+              composer.reopen();
+              submitCurrent();
+              composer.reset(); // The old Page's send is still in flight.
+              startDraft();
+              break;
+          }
+          checkOwner();
+        }
+        // Replies from Pages we left can arrive while the current draft is sending.
+        composer.reopen();
+        const oldWrites = writes.slice().reverse();
+        const active = submitCurrent();
+        for (const [index, { pending }] of oldWrites.entries()) {
+          if (lateFailures[index % lateFailures.length]) pending.reject(Error("Page closed"));
+          else pending.resolve("old-thread");
+        }
+        await settle();
+        assert.equal(composer.snapshot().state.name, "sending");
+        checkOwner();
+        if (retryCurrent) {
+          active.reject(Error("Connection lost"));
+          await settle();
+          assert.equal(composer.snapshot().state.name, "open");
+          checkOwner();
+          submitCurrent().resolve("current-thread");
+        } else active.resolve("current-thread");
+        await settle();
+        assert.equal(composer.snapshot().state.name, "idle");
+      },
+    ),
+    fuzzParameters,
   );
 });

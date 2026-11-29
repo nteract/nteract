@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fc from "fast-check";
+import { fuzzParameters } from "../test/fuzz-parameters.mjs";
 import test from "node:test";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
@@ -51,4 +53,65 @@ test("capture beyond the supported occurrence limit does not offer a broken acti
   const { selection, text, article } = fixture("a".repeat(10001));
   selection.setBaseAndExtent(text, 10000, text, 10001);
   assert.equal(selectedMobilePassage(article), null);
+});
+
+test("a native selection follows the same occurrence through edits or refuses a removed endpoint", () => {
+  const text = fc
+    .array(fc.constantFrom("a", "b", " ", "\t", "😀", "e\u0301", "ש", "👩‍💻"), {
+      maxLength: 5,
+    })
+    .map((parts) => parts.join(""));
+  fc.assert(
+    fc.property(
+      text,
+      text,
+      text,
+      fc.boolean(),
+      fc.boolean(),
+      (before, quote, after, backwards, removeHead) => {
+        // Repeating the same surrounding text makes a text-only lookup ambiguous.
+        const copy = before + quote + after;
+        const source = copy.repeat(3) + ".";
+        const start = copy.length + before.length;
+        const end = start + quote.length;
+        const { article, selection, text: node, replica } = fixture(source);
+        let doc = replica.doc;
+        try {
+          selection.setBaseAndExtent(node, backwards ? end : start, node, backwards ? start : end);
+          const passage = selectedMobilePassage(article);
+          if (!quote.trim()) {
+            assert.equal(passage, null);
+            return;
+          }
+          assert.equal(passage.quote, quote);
+          const checkAnchor = (expectedOffset) => {
+            const resolved = resolveCommentDraft(doc, passage.draft);
+            assert.equal(resolved.block_id, "block");
+            assert.equal(resolved.selected_text, quote);
+            // Count all matches including overlapping occurrences, independently of the editor map.
+            const matches = Array.from(
+              { length: doc.blocks.block.richText.length },
+              (_, i) => i,
+            ).filter((i) => doc.blocks.block.richText.startsWith(quote, i));
+            assert.equal(matches[resolved.occurrence - 1], expectedOffset);
+          };
+          checkAnchor(start);
+          const path = ["blocks", "block", "richText"];
+          doc = A.change(doc, (d) => A.splice(d, path, 0, 0, copy));
+          checkAnchor(start + copy.length);
+          // Replace an endpoint with identical text. The string and all its
+          // occurrences survive, but this draft's captured character is gone.
+          const chars = Array.from(quote);
+          const endpoint = removeHead ? chars.at(-1) : chars[0];
+          const where = copy.length + (removeHead ? end - endpoint.length : start);
+          doc = A.change(doc, (d) => A.splice(d, path, where, endpoint.length, endpoint));
+          assert.throws(() => resolveCommentDraft(doc, passage.draft), /removed or replaced/);
+        } finally {
+          article.ownerDocument.defaultView.close();
+          A.free(doc);
+        }
+      },
+    ),
+    fuzzParameters,
+  );
 });
