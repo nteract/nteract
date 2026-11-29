@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { MessageSquarePlus } from "lucide-react";
 import { animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
-import { mobilePassageRange, selectedMobilePassage } from "./mobile-passage.mjs";
+import { selectedMobilePassage } from "./mobile-passage.mjs";
 import { selectionToolbarPosition, visibleViewport } from "./selection-toolbar.mjs";
 
 // Safari owns the edit menu above or below the selection. Prefer the room
@@ -32,15 +32,21 @@ export function SelectionCommentButton({ article, onComment }) {
   const pressed = useRef(null);
   const [place, setPlace] = useState(null);
   useLayoutEffect(() => {
+    let range;
     const update = () => {
-      const selected = mobilePassageRange(article.current);
-      const next = selected && position(selected.range, button.current);
+      const next = range && position(range, button.current);
       setPlace((prev) => (prev?.left === next?.left && prev?.top === next?.top ? prev : next));
     };
-    update();
+    const readSelection = () => {
+      range = selectedMobilePassage(article.current)?.range;
+      update();
+    };
+    readSelection();
+    const selection = fromEvent(document, "selectionchange")
+      .pipe(auditTime(0, animationFrameScheduler))
+      .subscribe(readSelection);
     const viewport = window.visualViewport;
     const events = merge(
-      fromEvent(document, "selectionchange"),
       fromEvent(window, "scroll", { capture: true, passive: true }),
       fromEvent(window, "resize"),
       viewport ? fromEvent(viewport, "resize") : [],
@@ -48,7 +54,10 @@ export function SelectionCommentButton({ article, onComment }) {
     )
       .pipe(auditTime(0, animationFrameScheduler))
       .subscribe(update);
-    return () => events.unsubscribe();
+    return () => {
+      selection.unsubscribe();
+      events.unsubscribe();
+    };
   }, [article]);
   return (
     <button

@@ -1536,7 +1536,7 @@ button.anchor-chip:hover {
 .reading-comment-action [role="status"] {
   padding-inline-start: 1rem;
 }
-body:has(.mobile-bar) .reading-comment-action {
+body:has(.mobile-bar) :is(.reading-comment-action, .selection-comment-action) {
   display: none;
 }
 [data-comment-paragraph] {

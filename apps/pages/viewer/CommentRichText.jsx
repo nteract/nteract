@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "@automerge/automerge/slim";
 import { Wordgard, KeyBinding } from "wordgard/editor";
 import { GardState, Transaction } from "wordgard/state";
@@ -177,7 +177,8 @@ export function CommentRichText({
   useEffect(() => {
     if (link) linkInput.current?.focus();
   }, [link]);
-  useEffect(() => {
+  // A phone tap focuses this textbox immediately after the composer mounts.
+  useLayoutEffect(() => {
     let alive = true;
     function refreshFormatting(state) {
       if (!alive) return;

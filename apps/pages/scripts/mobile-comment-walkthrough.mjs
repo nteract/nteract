@@ -10,7 +10,26 @@ export async function mobileCommentWalkthrough(page, paragraph, phrase) {
   const cancel = page.getByRole("button", { name: "Cancel", exact: true });
   const target = prose.getByRole("button", { name: paragraph, exact: true });
 
-  const selectPhrase = () =>
+  // The document listener runs after React handles the tap, before a deferred
+  // focus could hide a broken iOS keyboard activation.
+  async function openWithKeyboard(trigger) {
+    await page.evaluate(() => {
+      document.addEventListener(
+        "click",
+        () => {
+          document.documentElement.dataset.tapFocusedComposer = String(
+            document.activeElement?.matches('#comment-popover [role="textbox"]'),
+          );
+        },
+        { once: true },
+      );
+      delete document.documentElement.dataset.tapFocusedComposer;
+    });
+    await trigger.tap();
+    await expect(page.locator("html")).toHaveAttribute("data-tap-focused-composer", "true");
+  }
+
+  const selectPhrase = (value = phrase) =>
     prose
       .locator("p")
       .filter({ hasText: paragraph })
@@ -23,7 +42,7 @@ export async function mobileCommentWalkthrough(page, paragraph, phrase) {
           return;
         }
         throw Error("Missing phrase in paragraph");
-      }, phrase);
+      }, value);
 
   await comment.tap();
   await expect(target).toBeVisible();
@@ -44,16 +63,21 @@ export async function mobileCommentWalkthrough(page, paragraph, phrase) {
   await expect(sheet.locator("blockquote")).toHaveText(paragraph);
   await expect(sheet.getByRole("textbox")).toHaveText(message);
   await expect(sheet.getByRole("textbox")).toBeFocused();
+  await page.locator(".app-header").tap({ position: { x: 1, y: 1 } });
+  await page.getByRole("button", { name: "Comments", exact: true }).tap();
+  await openWithKeyboard(panel.getByRole("button", { name: "Continue", exact: true }));
   await sheet.getByRole("button", { name: "Comment", exact: true }).tap();
   await expect(sheet).toHaveCount(0);
   await expect(prose.locator("[data-comment-thread]").first()).toBeVisible();
 
   // Exercise the selected-words shortcut with a backwards native range.
   // Playwright cannot drag iOS's system selection handles.
-  await selectPhrase();
+  await selectPhrase(" ");
   const inline = page.getByRole("button", { name: "Comment on selected text" });
+  await expect(inline).toBeHidden();
+  await selectPhrase();
   await expect(inline).toBeVisible();
-  await inline.tap();
+  await openWithKeyboard(inline);
   await expect(sheet.locator("blockquote")).toHaveText(phrase);
   await cancel.tap();
   await page.getByRole("button", { name: "Comments", exact: true }).tap();

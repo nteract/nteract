@@ -302,6 +302,7 @@ function App() {
   const sourcesOpen = sidePanel === "sources";
   const sourceOpener = useRef(null);
   function setCommentsOpen(open) {
+    if (open) setPickingParagraph(false);
     setSidePanel((current) => (open ? "comments" : current === "comments" ? null : current));
   }
   const bootPreviewState = useStore(bootPreview.store);
@@ -449,6 +450,10 @@ function App() {
   }
   useEffect(() => {
     if (!pickingParagraph) return;
+    if (!session?.canComment) {
+      setPickingParagraph(false);
+      return;
+    }
     const escape = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -457,7 +462,7 @@ function App() {
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, [pickingParagraph]);
+  }, [pickingParagraph, session?.canComment]);
   function resetDocumentUI() {
     setPickingParagraph(false);
     pressedPassage.current = null;
@@ -1543,6 +1548,7 @@ function App() {
       const draft = editor.module.captureCommentDraft(session.doc, id, selected);
       const quote = selected.label ?? selected.text.replaceAll("\ufffc", "\n");
       if (reading) return openReadingDraft({ draft, quote });
+      setPickingParagraph(false);
       readingComment.current = false;
       if (composer.start(draft, quote)) {
         activateBlock(composer.snapshot().composer.draft.blockId);
@@ -1586,7 +1592,6 @@ function App() {
     });
   }
   function toggleComments() {
-    setPickingParagraph(false);
     if (commentsOpen) closeComments();
     else setCommentsOpen(true);
   }

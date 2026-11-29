@@ -96,7 +96,7 @@ export function CommentsPanel({
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     const focused = element.contains(document.activeElement) ? document.activeElement : null;
     const selection =
