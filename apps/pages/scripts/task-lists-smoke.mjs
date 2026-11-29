@@ -335,7 +335,9 @@ try {
       getSelection().addRange(range);
     });
   await expect(mobile.locator(".rich-toolbar.is-contextual:not([hidden])")).toHaveCount(0);
-  await expect(mobile.getByRole("button", { name: "Comment on selected text" })).toBeHidden();
+  const selectionAction = mobile.locator(".selection-comment-action");
+  await expect(selectionAction).toBeHidden();
+  assert.ok(await selectionAction.evaluate((button) => button.getBoundingClientRect().width > 0));
   const bold = bar.getByRole("button", { name: "Bold", exact: true });
   await bold.tap();
   await expect(bold).toHaveAttribute("aria-pressed", "true");

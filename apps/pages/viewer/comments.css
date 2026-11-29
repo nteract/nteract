@@ -1536,8 +1536,9 @@ button.anchor-chip:hover {
 .reading-comment-action [role="status"] {
   padding-inline-start: 1rem;
 }
+/* Keep the fixed selection button measurable while the editing bar owns Comment. */
 body:has(.mobile-bar) :is(.reading-comment-action, .selection-comment-action) {
-  display: none;
+  visibility: hidden;
 }
 [data-comment-paragraph] {
   cursor: pointer;
