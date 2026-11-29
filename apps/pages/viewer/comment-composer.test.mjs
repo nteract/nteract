@@ -210,96 +210,135 @@ test("a send that settles after the Page changed leaves the next composer alone"
 });
 
 test("generated draft histories preserve ownership across new selections and late sends", async () => {
-  const actions = fc.array(
-    fc.constantFrom("dismiss", "resume", "select", "edit", "discard", "leave"),
-    {
-      minLength: 1,
-      maxLength: 35,
-    },
-  );
+  const step = fc.record({
+    action: fc.constantFrom("dismiss", "resume", "select", "edit", "discard", "leave", "deliver"),
+    rejectOld: fc.boolean(),
+    newestFirst: fc.boolean(),
+  });
   await fc.assert(
     fc.asyncProperty(
-      actions,
-      fc.array(fc.boolean(), { minLength: 1, maxLength: 35 }),
+      fc.array(step, { minLength: 1, maxLength: 35 }),
       fc.boolean(),
-      async (history, lateFailures, retryCurrent) => {
-        const writes = [];
-        const { composer } = harness((current, body) => {
-          const pending = deferred();
-          writes.push({ current, body, pending });
-          return pending.promise;
+      async (history, retryCurrent) => {
+        let sent;
+        const { composer, calls } = harness((current, body) => {
+          sent = { current, body, pending: deferred() };
+          return sent.pending.promise;
         });
-        let generation = 0;
-        let original, body;
+        const oldWrites = [];
+        const keys = new Set();
+        const empty = { state: { name: "idle" }, composer: null, body: "" };
+        let original, body, quote, key, phase;
         function startDraft() {
-          original = draft("block-" + generation++);
-          const text = "Note " + generation;
+          assert.deepEqual(composer.snapshot(), empty);
+          original = draft("block-" + keys.size);
+          quote = "Quote " + keys.size;
+          const text = "Note " + keys.size;
           body = { text, spans: [{ type: "text", value: text, marks: {} }] };
-          assert.equal(composer.start(original, "repeated quote"), true);
-          assert.equal(composer.snapshot().body, "");
+          assert.equal(composer.start(original, quote), true);
+          key = composer.snapshot().composer.key;
+          assert.equal(keys.has(key), false, "each draft owns a fresh send key");
+          keys.add(key);
           composer.change(body);
+          phase = "open";
         }
         function checkOwner() {
-          assert.equal(composer.snapshot().composer.draft, original);
-          assert.deepEqual(composer.snapshot().body, body);
+          const snapshot = composer.snapshot();
+          assert.equal(snapshot.state.name, phase);
+          assert.equal(snapshot.state.key, key);
+          assert.equal(snapshot.composer.key, key);
+          assert.equal(snapshot.composer.draft, original);
+          assert.equal(snapshot.composer.quote, quote);
+          assert.deepEqual(snapshot.body, body);
         }
-        function submitCurrent() {
+        function resume() {
+          assert.equal(composer.reopen(), true);
+          phase = "open";
+          assert.equal(composer.snapshot().state.resumed, true);
+        }
+        function submit() {
           assert.equal(composer.submit(), true);
-          const write = writes.at(-1);
-          assert.equal(write.current.draft, original);
-          assert.deepEqual(write.body, body);
-          return write.pending;
+          phase = "sending";
+          checkOwner();
+          assert.equal(sent.current.draft, original);
+          assert.deepEqual(sent.body, body);
+          assert.equal(composer.start(draft("elsewhere"), "other"), false);
+          assert.equal(composer.dismiss(), false);
+          assert.equal(composer.cancel(), false);
+          return sent.pending;
+        }
+        async function deliverOld({ rejectOld, newestFirst }) {
+          const pending = newestFirst ? oldWrites.pop() : oldWrites.shift();
+          if (!pending) return;
+          const snapshot = composer.snapshot();
+          const callCount = calls.length;
+          if (rejectOld) pending.reject(Error("Old send failed"));
+          else pending.resolve("old-thread");
+          await settle();
+          assert.equal(composer.snapshot(), snapshot);
+          assert.deepEqual(
+            calls.slice(callCount),
+            [],
+            "a stale result has no focus or flash effects",
+          );
         }
         startDraft();
-        for (const action of history) {
-          switch (action) {
+        for (const event of history) {
+          switch (event.action) {
             case "dismiss":
-              composer.dismiss();
+              assert.equal(composer.dismiss(), phase === "open");
+              phase = "dismissed";
               break;
             case "resume":
-              composer.reopen();
+              resume();
               break;
             case "select":
-              composer.start(draft("different-block"), "repeated quote");
+              assert.equal(composer.start(draft("elsewhere"), "other"), true);
+              phase = "open";
+              assert.equal(composer.snapshot().state.resumed, true);
               break;
             case "edit":
-              composer.reopen();
-              body = "Revised " + generation;
+              resume();
+              body = "Revised " + key;
               composer.change(body);
               break;
             case "discard":
-              composer.cancel();
+              assert.equal(composer.cancel(), true);
+              await deliverOld(event);
               startDraft();
               break;
             case "leave":
-              composer.reopen();
-              submitCurrent();
-              composer.reset(); // The old Page's send is still in flight.
+              resume();
+              oldWrites.push(submit());
+              assert.equal(composer.reset(), true);
               startDraft();
+              break;
+            case "deliver":
+              await deliverOld(event);
               break;
           }
           checkOwner();
         }
-        // Replies from Pages we left can arrive while the current draft is sending.
-        composer.reopen();
-        const oldWrites = writes.slice().reverse();
-        const active = submitCurrent();
-        for (const [index, { pending }] of oldWrites.entries()) {
-          if (lateFailures[index % lateFailures.length]) pending.reject(Error("Page closed"));
-          else pending.resolve("old-thread");
-        }
-        await settle();
-        assert.equal(composer.snapshot().state.name, "sending");
-        checkOwner();
+        resume();
+        let active = submit();
         if (retryCurrent) {
           active.reject(Error("Connection lost"));
           await settle();
-          assert.equal(composer.snapshot().state.name, "open");
+          phase = "open";
+          assert.equal(composer.snapshot().state.error, "Connection lost");
           checkOwner();
-          submitCurrent().resolve("current-thread");
-        } else active.resolve("current-thread");
+          active = submit();
+        }
+        for (const event of history) await deliverOld(event);
+        checkOwner();
+        const callCount = calls.length;
+        active.resolve("current-thread");
         await settle();
-        assert.equal(composer.snapshot().state.name, "idle");
+        assert.deepEqual(composer.snapshot(), empty);
+        assert.deepEqual(calls.slice(callCount), [
+          ["flash", "current-thread"],
+          ["returnFocus", original.blockId],
+        ]);
       },
     ),
     fuzzParameters,
