@@ -288,7 +288,7 @@ test("all six standalone daemon targets generate and upload attribution after bu
     const target = arch === "arm64" ? "aarch64" : "x86_64";
     assert.ok(attribution.includes(`--target ${target}-pc-windows-msvc`));
     assert.ok(attribution.includes(`ASSET="daemon/runtimed-windows-${arch}.exe"`));
-    assert.ok(windows.indexOf(attribution) > windows.indexOf("uses: tauri-apps/tauri-action@v0"), "hash the post-signing binary");
+    assert.ok(windows.indexOf(attribution) > windows.indexOf("uses: tauri-apps/tauri-action@"), "hash the post-signing binary");
     assert.ok(windows.indexOf(attribution) > windows.indexOf("- name: Stage standalone runtimed binary"));
     assert.ok(windows.indexOf(attribution) < windows.indexOf("- name: Upload standalone runtimed binary"));
     assert.ok(windows.includes(`path: daemon/runtimed-windows-${arch}.exe*\n`));
@@ -756,6 +756,8 @@ test("every Tauri build runs the pinned cargo-tauri", () => {
         assert.doesNotMatch(String(step.run ?? ""), /@tauri-apps\/cli/, `${file} ${id}`);
         if (!String(step.uses ?? "").startsWith("tauri-apps/tauri-action@")) return;
         builds.push(`${file} ${id}`);
+        // A tag can be moved to other code; this step holds the signing keys.
+        assert.equal(step.uses, "tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5", `${file} ${id} must pin tauri-action to a reviewed commit`);
         // Without tauriScript the action installs the newest @tauri-apps/cli from npm and runs that.
         assert.equal(step.with?.tauriScript, "cargo tauri", `${file} ${id}`);
         const install = steps.findIndex(candidate => candidate.uses === "./.github/actions/install-tauri-cli");
