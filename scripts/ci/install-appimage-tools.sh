@@ -13,9 +13,12 @@ set -euo pipefail
 #
 # The paths are the bundler's cache layout and move with the CLI pin. Run
 # --verify after the build: it fails on a file the bundler fetched for itself
-# and on an AppImage that starts with any other runtime. appimagetool fills the
-# runtime's data sections .digest_md5, .upd_info, .sha256_sig and .sig_key
-# after embedding it, so the comparison skips those four and nothing else.
+# and on an AppImage that starts with any other runtime. appimagetool writes the
+# AppImage's MD5 digest into the runtime's .digest_md5 section after embedding
+# it, so the comparison skips that section and nothing else. It also fills
+# .upd_info, .sha256_sig and .sig_key when LDAI_UPDATE_INFORMATION,
+# LDAI_GUESS_UPDATE_INFORMATION or LDAI_SIGN is set; the release builds set
+# none of them, so those sections must match the checked runtime.
 # Tauri and appimagetool both take the plugin and the runtime from rolling
 # "continuous" releases. When upstream republishes one, the install fails until
 # the digest here is reviewed and updated.
@@ -51,6 +54,14 @@ fi
 tools_dir="$cache_home/tauri"
 runtime="$tools_dir/type2-runtime-$arch"
 
+# A symlink in the cache could send a write, or a check, somewhere else.
+refuse_symlink() {
+  if [[ -L "$1" ]]; then
+    echo "::error::$1 is a symlink"
+    exit 1
+  fi
+}
+
 # One file per line: sha256, path in the tools cache, download URL.
 tools() {
   local tauri=https://github.com/tauri-apps/binary-releases/releases/download
@@ -75,9 +86,13 @@ case "${1:-}" in
   "")
     workdir="$(mktemp -d)"
     trap 'rm -rf "$workdir"' EXIT
+    refuse_symlink "$cache_home"
+    refuse_symlink "$tools_dir"
     while read -r sha256 path url; do
       curl --fail --silent --show-error --location --retry 3 "$url" --output "$workdir/download"
       require_sha256 "$sha256" "$workdir/download"
+      refuse_symlink "$(dirname "$tools_dir/$path")"
+      refuse_symlink "$tools_dir/$path"
       mkdir -p "$(dirname "$tools_dir/$path")"
       install -m 755 "$workdir/download" "$tools_dir/$path"
       echo "Installed $path"
@@ -92,6 +107,8 @@ case "${1:-}" in
       echo "::error::--verify takes the one AppImage the build produced"
       exit 1
     fi
+    refuse_symlink "$cache_home"
+    refuse_symlink "$tools_dir"
     while read -r sha256 path url; do
       if [[ ! -f "$tools_dir/$path" || -L "$tools_dir/$path" ]]; then
         echo "::error::$tools_dir/$path is not a regular file"
@@ -110,7 +127,7 @@ case "${1:-}" in
 import struct
 import sys
 
-FILLED = {b".digest_md5", b".upd_info", b".sha256_sig", b".sig_key"}
+DIGEST = b".digest_md5"
 runtime_path, appimage_path = sys.argv[1:]
 with open(runtime_path, "rb") as file:
     runtime = bytearray(file.read())
@@ -151,22 +168,17 @@ def file_bytes(index):
 
 names_offset, names_size = file_bytes(shstrndx)
 names = bytes(runtime[names_offset:names_offset + names_size])
-skipped = []
-for index in range(shnum):
-    name = section(index)[0]
-    label = names[name:names.index(b"\0", name)]
-    if label in FILLED:
-        offset, size = file_bytes(index)
-        runtime[offset:offset + size] = bytes(size)
-        head[offset:offset + size] = bytes(size)
-        skipped.append(label.decode())
-if ".digest_md5" not in skipped:
-    fail("the checked runtime has no .digest_md5 section")
+digests = [index for index in range(shnum) if names[section(index)[0]:names.index(b"\0", section(index)[0])] == DIGEST]
+if len(digests) != 1:
+    fail("the checked runtime does not have exactly one .digest_md5 section")
+offset, size = file_bytes(digests[0])
+runtime[offset:offset + size] = bytes(size)
+head[offset:offset + size] = bytes(size)
 if head != runtime:
     first = next(i for i, (a, b) in enumerate(zip(head, runtime)) if a != b)
-    fail(f"does not start with the checked type 2 runtime; first difference at byte {first}, outside {', '.join(sorted(skipped))}")
+    fail(f"does not start with the checked type 2 runtime; first difference at byte {first}, outside .digest_md5")
 PY
-    echo "The build used only the checked AppImage tools and runtime"
+    echo "Verified the AppImage tools cache and the embedded runtime"
     ;;
   *)
     echo "usage: install-appimage-tools.sh [--verify <AppImage>]" >&2

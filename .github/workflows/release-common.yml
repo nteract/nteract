@@ -1422,7 +1422,7 @@ jobs:
           args: --bundles appimage --config '{"build":{"beforeBuildCommand":""}}'
           includeUpdaterJson: false
 
-      - name: Verify the build used only the checked tools and runtime
+      - name: Verify the AppImage tools cache and embedded runtime
         run: bash scripts/ci/install-appimage-tools.sh --verify target/release/bundle/appimage/*.AppImage
 
       - name: Collect artifacts

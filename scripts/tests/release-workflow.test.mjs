@@ -920,7 +920,7 @@ for (const failure of ["checksum", null]) {
     // A download holds its own URL, and the digest stub answers from that URL.
     tool("curl", ['for arg; do case "$arg" in https://*) url="$arg" ;; esac; last="$arg"; done', 'echo "$url" > "$last"']);
     tool("sha256sum", [
-      `case "$1" in */type2-runtime-x86_64) echo "${runtime}  $1"; exit 0 ;; esac`,
+      `case "$1" in */type2-runtime-x86_64) if cmp -s "$1" "$FIXTURE_RUNTIME"; then echo "${runtime}  $1"; else echo "${"0".repeat(64)}  $1"; fi; exit 0 ;; esac`,
       'case "$(cat "$1")" in',
       `  */apprun-old/AppRun-x86_64) echo "${apprun}  $1" ;;`,
       `  */linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage) echo "${linuxdeploy}  $1" ;;`,
@@ -933,7 +933,10 @@ for (const failure of ["checksum", null]) {
     const run = (...args) => spawnSync("bash", [fileURLToPath(installer), ...args], {
       encoding: "utf8",
       timeout: 10_000,
-      env: {PATH: `${bin}:${process.env.PATH}`, HOME: fixture, XDG_CACHE_HOME: "relative-cache", GITHUB_ENV: join(fixture, "github-env")},
+      env: {
+        PATH: `${bin}:${process.env.PATH}`, HOME: fixture, XDG_CACHE_HOME: "relative-cache",
+        GITHUB_ENV: join(fixture, "github-env"), FIXTURE_RUNTIME: join(fixture, "runtime.reference"),
+      },
     });
     const cache = join(fixture, ".cache", "tauri");
     const result = run();
@@ -950,16 +953,37 @@ for (const failure of ["checksum", null]) {
     }
     assert.equal(readFileSync(join(fixture, "github-env"), "utf8"), `LDAI_RUNTIME_FILE=${join(cache, "type2-runtime-x86_64")}\n`);
 
-    // appimagetool writes its digest and update information into these sections after it embeds the runtime.
+    // appimagetool writes the AppImage's MD5 digest into .digest_md5 after it embeds the runtime.
     const runtimeElf = typeTwoRuntime();
+    writeFileSync(join(fixture, "runtime.reference"), runtimeElf.bytes);
     writeFileSync(join(cache, "type2-runtime-x86_64"), runtimeElf.bytes);
     const embedded = Buffer.from(runtimeElf.bytes);
     embedded.fill(0xab, runtimeElf.sections[".digest_md5"].offset, runtimeElf.sections[".digest_md5"].offset + 16);
-    embedded.write("gh-releases-zsync|nteract", runtimeElf.sections[".upd_info"].offset);
     const appimage = join(fixture, "nteract.AppImage");
     writeFileSync(appimage, Buffer.concat([embedded, Buffer.from("squashfs")]));
-    assert.equal(run("--verify", appimage).status, 0);
+    const verified = run("--verify", appimage);
+    assert.equal(verified.status, 0, verified.stderr + verified.stdout);
     assert.equal(run("--verify").status, 1, "verification needs the built AppImage");
+
+    // The release builds set no update information or signing key, so those sections stay as shipped.
+    const updated = Buffer.from(embedded);
+    updated.write("gh-releases-zsync|nteract", runtimeElf.sections[".upd_info"].offset);
+    writeFileSync(join(fixture, "updated.AppImage"), Buffer.concat([updated, Buffer.from("squashfs")]));
+    const updatedResult = run("--verify", join(fixture, "updated.AppImage"));
+    assert.equal(updatedResult.status, 1, "update information the release did not ask for must fail");
+    assert.match(updatedResult.stdout, new RegExp(`first difference at byte ${runtimeElf.sections[".upd_info"].offset}, outside \\.digest_md5`));
+
+    // The section table that sets the mask comes from the cached runtime, so that file is checked first.
+    const tampered = Buffer.from(runtimeElf.bytes);
+    tampered[runtimeElf.code] ^= 0xff;
+    writeFileSync(join(cache, "type2-runtime-x86_64"), tampered);
+    const tamperedImage = Buffer.from(embedded);
+    tamperedImage[runtimeElf.code] ^= 0xff;
+    writeFileSync(join(fixture, "tampered.AppImage"), Buffer.concat([tamperedImage, Buffer.from("squashfs")]));
+    const tamperedResult = run("--verify", join(fixture, "tampered.AppImage"));
+    assert.equal(tamperedResult.status, 1, "a changed runtime in the cache must fail even when the AppImage matches it");
+    assert.match(tamperedResult.stdout, /::error::\S+type2-runtime-x86_64 sha256 is 0{64}/);
+    writeFileSync(join(cache, "type2-runtime-x86_64"), runtimeElf.bytes);
 
     const other = join(fixture, "other.AppImage");
     const changed = Buffer.from(embedded);
@@ -983,6 +1007,26 @@ for (const failure of ["checksum", null]) {
     assert.equal(run("--verify", appimage).status, 0);
   });
 }
+
+test("AppImage tools refuse a symlinked cache before they write to it", (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), "appimage-tools-link-"));
+  t.after(() => rmSync(fixture, {recursive: true, force: true}));
+  const bin = join(fixture, "bin");
+  const elsewhere = join(fixture, "elsewhere");
+  mkdirSync(bin);
+  mkdirSync(elsewhere);
+  mkdirSync(join(fixture, ".cache"));
+  symlinkSync(elsewhere, join(fixture, ".cache", "tauri"));
+  writeFileSync(join(bin, "uname"), '#!/bin/sh\n[ "$1" = "-s" ] && echo Linux || echo x86_64\n', {mode: 0o755});
+  writeFileSync(join(bin, "curl"), "#!/bin/sh\nexit 99\n", {mode: 0o755});
+  const installer = fileURLToPath(new URL("../ci/install-appimage-tools.sh", import.meta.url));
+  for (const args of [[], ["--verify", installer]]) {
+    const result = spawnSync("bash", [installer, ...args], {encoding: "utf8", timeout: 10_000, env: {PATH: `${bin}:${process.env.PATH}`, HOME: fixture}});
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.match(result.stdout, /::error::\S+\/\.cache\/tauri is a symlink/);
+  }
+  assert.deepEqual(readdirSync(elsewhere), [], "nothing is written through the link");
+});
 
 test("stable and nightly keep publishing their own plugin slice", () => {
   const plugin = jobs.get("publish-plugin");
