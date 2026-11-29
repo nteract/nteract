@@ -1420,18 +1420,28 @@ jobs:
       - name: Collect artifacts
         env:
           ARCH: ${{ matrix.platform.arch }}
+          VERSION: ${{ needs.compute-version.outputs.version }}
         run: |
-          mkdir -p artifacts
           CHANNEL="${RUNT_BUILD_CHANNEL:-stable}"
-          APPIMAGE_PATH=$(find target/release/bundle/appimage -name "*.AppImage" | head -1)
-          if [ -z "$APPIMAGE_PATH" ]; then
-            echo "::error::No AppImage found in target/release/bundle/appimage"
-            exit 1
-          fi
-          cp "$APPIMAGE_PATH" "artifacts/nteract-${CHANNEL}-linux-${ARCH}.AppImage"
-          for f in target/release/bundle/appimage/*.AppImage.sig; do
-            [ -f "$f" ] && cp "$f" "artifacts/nteract-${CHANNEL}-linux-${ARCH}.AppImage.sig"
+          case "$ARCH" in
+            x64) BUNDLE_ARCH=amd64 ;;
+            arm64) BUNDLE_ARCH=aarch64 ;;
+            *) echo "::error::Unsupported AppImage architecture: $ARCH"; exit 1 ;;
+          esac
+          # Tauri's bundle directory also contains linuxdeploy's helper AppImages.
+          PRODUCT_NAME=$(jq -er '.productName' crates/notebook/tauri.conf.json)
+          APPIMAGE="target/release/bundle/appimage/${PRODUCT_NAME}_${VERSION}_${BUNDLE_ARCH}.AppImage"
+          for file in "$APPIMAGE" "$APPIMAGE.sig"; do
+            if [ ! -f "$file" ] || [ ! -s "$file" ] || [ -L "$file" ]; then
+              echo "::error::Expected a nonempty regular file: $file"
+              exit 1
+            fi
           done
+          echo "Staging $APPIMAGE and its updater signature"
+          mkdir -p artifacts
+          DEST="artifacts/nteract-${CHANNEL}-linux-${ARCH}.AppImage"
+          cp "$APPIMAGE" "$DEST"
+          cp "$APPIMAGE.sig" "$DEST.sig"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7

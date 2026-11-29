@@ -8,7 +8,7 @@
  * - Deno install prompt (only on error with deno runtime)
  */
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { KERNEL_ERROR_REASON, type EnvProgressState } from "runtimed";
@@ -21,6 +21,7 @@ import {
 } from "../../lib/kernel-status";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { LocalEnvironmentSelector } from "@/components/environment";
 import { NotebookConnectionIdentity } from "@/components/notebook";
 import { desktopNotebookShellCapabilities } from "../../lib/desktop-shell-capabilities";
 import { NotebookToolbar } from "../NotebookToolbar";
@@ -216,6 +217,107 @@ describe("NotebookToolbar", () => {
       });
       await userEvent.click(screen.getByTestId("start-kernel-button"));
       expect(onStartKernel).toHaveBeenCalledWith("ir");
+    });
+  });
+
+  describe("installed Jupyter kernel", () => {
+    const a = { name: "qa-a", display_name: "QA A", language: "python" };
+    const b = { name: "ir", display_name: "R 4.4", language: "R" };
+
+    it("keeps the running name while another kernel is staged, then switches with the daemon", async () => {
+      const user = userEvent.setup();
+      const select = vi.fn();
+      const apply = vi.fn();
+      function view(running: typeof a, next: typeof a, revision: number) {
+        return (
+          <>
+            <NotebookToolbar
+              {...baseProps}
+              runtime="python"
+              envSource="kernelspec"
+              environmentName={running.display_name}
+              packagesPanelOpen
+            />
+            <LocalEnvironmentSelector
+              available
+              condaAvailable={false}
+              blocked={false}
+              selection={{
+                revision,
+                selected: null,
+                applied: null,
+                applying: false,
+                selected_kernelspec: next,
+                applied_kernelspec: running,
+              }}
+              running={{
+                id: `kernelspec:${running.name}`,
+                name: running.display_name,
+                language: running.language,
+                pythonVersion: null,
+              }}
+              kernelspecCatalog={{
+                status: "ready",
+                inventory: { kernelspecs: [a, b], truncated: false, warnings: [] },
+              }}
+              inventory={null}
+              loadingSelection={false}
+              loadingInventory={false}
+              mutating={false}
+              error={null}
+              onLoadInventory={vi.fn()}
+              onSelect={select}
+              onApply={apply}
+              onRetrySelection={vi.fn()}
+            />
+          </>
+        );
+      }
+      const { rerender } = render(view(a, a, 1));
+      const chip = screen.getByTestId("runtime-environment-indicator");
+      expect(chip).toHaveAccessibleName("Jupyter kernel · QA A - close packages panel");
+      await user.click(screen.getByRole("button", { name: "Change" }));
+      await user.click(
+        within(screen.getByRole("list", { name: "Installed Jupyter kernels" })).getByRole(
+          "button",
+          { name: /R 4.4/ },
+        ),
+      );
+      expect(select).toHaveBeenCalledWith({ kind: "kernelspec", name: "ir" });
+      rerender(view(a, b, 2));
+      expect(screen.getByText(/Next: R 4.4/)).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Apply and restart" }));
+      expect(apply).toHaveBeenCalledWith(2);
+      expect(chip).toHaveAccessibleName("Jupyter kernel · QA A - close packages panel");
+      rerender(view(b, b, 3));
+      expect(within(chip).getByText("R 4.4")).toBeVisible();
+      expect(chip).toHaveAccessibleName("Jupyter kernel · R 4.4 - close packages panel");
+      expect(chip).not.toHaveAttribute("data-env-manager");
+    });
+
+    it.each(["Launching", "Error", "Shutdown"] as const)(
+      "does not name a previous kernel during %s",
+      (phase) => {
+        render(
+          <NotebookToolbar
+            {...baseProps}
+            lifecycle={{ lifecycle: phase }}
+            runtime="python"
+            envSource="kernelspec"
+            environmentName="Stale kernel"
+          />,
+        );
+        expect(screen.getByTestId("runtime-environment-indicator")).toHaveAccessibleName(
+          "Jupyter kernel - open packages panel",
+        );
+      },
+    );
+
+    it("handles a running installed kernel without metadata or a display name", () => {
+      render(<NotebookToolbar {...baseProps} runtime={null} envSource="kernelspec" />);
+      const chip = screen.getByTestId("runtime-environment-indicator");
+      expect(chip).toHaveAccessibleName("Jupyter kernel - open packages panel");
+      expect(chip).not.toHaveAttribute("data-env-manager");
     });
   });
 
