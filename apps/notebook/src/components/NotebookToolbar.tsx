@@ -32,6 +32,7 @@ interface NotebookToolbarProps {
   errorReason: string | null;
   kernelErrorMessage?: string | null;
   envSource: string | null;
+  environmentName?: string;
   condaPython?: string | null;
   condaChannels?: string[] | null;
   projectContext?: ProjectContext | null;
@@ -73,6 +74,7 @@ export function NotebookToolbar({
   errorReason,
   kernelErrorMessage,
   envSource,
+  environmentName,
   condaPython = null,
   condaChannels = null,
   projectContext = null,
@@ -173,9 +175,11 @@ export function NotebookToolbar({
   const hasNotebookToolbarNotices =
     showDenoInstallNotice || showIpykernelErrorNotice || showCondaEnvYmlMissingBanner;
 
-  // Derive env manager label for the runtime pill (e.g. "uv", "conda", "pixi")
+  // The picker can stage a replacement before the daemon has switched.
+  // Only name an installed kernel once the daemon reports it running.
+  const installedKernel = envSource === "kernelspec";
   const envManager: EnvBadgeVariant | null =
-    runtime === "python"
+    runtime === "python" && !installedKernel
       ? envSource && (kernelStatus === KERNEL_STATUS.IDLE || kernelStatus === KERNEL_STATUS.BUSY)
         ? envSource.startsWith("pixi:")
           ? "pixi"
@@ -249,7 +253,10 @@ export function NotebookToolbar({
     <NotebookToolbarFrame notices={notices}>
       <NotebookCommandToolbar
         capabilities={capabilities}
-        runtime={runtime}
+        runtime={installedKernel ? "kernelspec" : runtime}
+        installedKernelName={
+          installedKernel && lifecycle.lifecycle === "Running" ? environmentName : null
+        }
         environmentManager={envManager}
         environmentPanelOpen={packagesPanelOpen}
         environmentOutOfSync={depsOutOfSync}
