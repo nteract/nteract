@@ -10,7 +10,7 @@ import "./comments.css";
 
 export const COMMENT_POPOVER_LABEL = "Comment on selection";
 export const PASSAGE_REMOVED_NOTE =
-  "The text this comment was on was removed. Select other text and choose Comment to move this draft there, or Cancel.";
+  "The original passage was removed or replaced. Copy any text you want to keep before discarding this draft.";
 // Placement when the passage and its block are gone: the composer docks at
 // the bottom center of the window so its text, note and Cancel stay usable.
 const DETACHED = Object.freeze({ placement: "detached" });
@@ -277,7 +277,10 @@ function PopoverSurface({ composer, session, containerRef, state, current, body 
           if (canSend) composer.submit();
         }}
       >
-        {sheet && quote && <blockquote className="composer-context">{quote}</blockquote>}
+        {state.resumed && <p className="muted comment-kept-draft-label">Unsent comment</p>}
+        {(sheet || state.resumed) && quote && (
+          <blockquote className="composer-context">{quote}</blockquote>
+        )}
         <CommentRichText
           label={COMMENT_POPOVER_LABEL}
           value={body}
@@ -299,7 +302,7 @@ function PopoverSurface({ composer, session, containerRef, state, current, body 
             disabled={sending}
             onClick={() => composer.cancel()}
           >
-            Cancel
+            {state.resumed ? "Discard draft" : "Cancel"}
           </button>
           <button className="primary" disabled={!canSend}>
             {sending ? "Commenting…" : state.error ? "Retry" : "Comment"}

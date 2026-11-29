@@ -10,10 +10,10 @@ const TABLE = new URL("../test/fixtures/machines/comment-composer.json", import.
 
 test("the comment-composer table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(commentComposerMachine, loadTable(TABLE)), {
-    rows: 32,
+    rows: 33,
     pairs: 28,
     unreachable: 0,
-    cases: 8,
+    cases: 10,
   });
 });
 
@@ -87,7 +87,7 @@ test("closing with text keeps the draft; Continue reopens the same text and pass
     spans: [{ type: "text", value: "Keep me", marks: {} }],
   });
   assert.equal(composer.reopen(), true);
-  assert.deepEqual(state().state, { name: "open", key: "key-1" });
+  assert.deepEqual(state().state, { name: "open", key: "key-1", resumed: true });
   assert.equal(state().composer.quote, "passage");
   assert.deepEqual(state().body, {
     text: "Keep me",
@@ -105,16 +105,25 @@ test("closing an empty popover drops the composer without moving focus", () => {
   assert.deepEqual(calls, [["focusComposer"]]);
 });
 
-test("choosing Comment on another passage keeps the text under a new key", () => {
-  const { composer, state } = harness();
-  composer.start(draft("block-a"), "first");
-  composer.change("Carry this");
+test("choosing another passage resumes and sends the draft on its original cursors", async () => {
+  const original = draft("block-a");
+  const { composer, state } = harness((current, body) => {
+    assert.equal(current.draft, original);
+    assert.equal(body, "Keep this here");
+    return "thread-1";
+  });
+  composer.start(original, "first");
+  composer.change("Keep this here");
   composer.dismiss();
   composer.start(draft("block-b"), "second");
-  assert.deepEqual(state().state, { name: "open", key: "key-2" });
-  assert.equal(state().composer.draft.blockId, "block-b");
+  assert.equal(state().composer.quote, "first");
+  assert.equal(state().state.resumed, true);
+  assert.equal(composer.submit(), true);
+  await settle();
+  assert.equal(state().state.name, "idle");
+  composer.start(draft("block-b"), "second");
   assert.equal(state().composer.quote, "second");
-  assert.equal(state().body, "Carry this");
+  assert.equal(state().body, "");
 });
 
 test("Cancel discards the draft and returns focus to the passage's block", () => {

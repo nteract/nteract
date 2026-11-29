@@ -1507,14 +1507,15 @@ function App() {
   }
   // Comment on a selection opens the inline composer beside it. Readers
   // without comment access get the thread list instead.
-  function openReadingDraft({ draft, quote }) {
+  function openReadingDraft(passage) {
     readingComment.current = true;
     // Mount the rich textbox and focus it during the tap that chose the
     // passage. Safari can decline to open the keyboard from a later frame.
     flushSync(() => {
       setPickingParagraph(false);
-      activateBlock(draft.blockId);
-      composer.start(draft, quote);
+      if (passage) composer.start(passage.draft, passage.quote);
+      else composer.reopen();
+      activateBlock(composer.snapshot().composer.draft.blockId);
       setTarget(null);
     });
     document.querySelector('#comment-popover [role="textbox"]')?.focus({ preventScroll: true });
@@ -1523,7 +1524,8 @@ function App() {
     if (!session?.canComment) return;
     pressedPassage.current = null;
     setSidePanel(null);
-    if (passage) openReadingDraft(passage);
+    if (composer.snapshot().state.name === "dismissed") openReadingDraft(null);
+    else if (passage) openReadingDraft(passage);
     else {
       document.activeElement?.blur?.();
       setPickingParagraph(true);
@@ -1531,8 +1533,8 @@ function App() {
   }
   function startComment(id, selected, reading = false) {
     if (!session || !id || !selected) return;
-    activateBlock(id);
     if (!session.canComment) {
+      activateBlock(id);
       setCommentsOpen(true);
       return;
     }
@@ -1541,7 +1543,10 @@ function App() {
       const quote = selected.label ?? selected.text.replaceAll("\ufffc", "\n");
       if (reading) return openReadingDraft({ draft, quote });
       readingComment.current = false;
-      if (composer.start(draft, quote)) setTarget(null);
+      if (composer.start(draft, quote)) {
+        activateBlock(composer.snapshot().composer.draft.blockId);
+        setTarget(null);
+      }
     } catch (error) {
       showError(error);
     }
@@ -2331,7 +2336,7 @@ function App() {
                         }
                       >
                         <MessageSquarePlus size={18} aria-hidden="true" />
-                        Comment
+                        {composerState.state.name === "dismissed" ? "Resume draft" : "Comment"}
                       </button>
                     )}
                   </div>
@@ -2346,7 +2351,7 @@ function App() {
                 principal={account?.principal ?? null}
                 hovered={hoveredThread}
                 onClose={closeComments}
-                onNewComment={
+                onComposeFromReading={
                   phoneHeader && session.canComment ? () => beginReadingComment(null) : null
                 }
                 onReveal={revealComment}

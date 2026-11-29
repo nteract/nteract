@@ -250,8 +250,9 @@ try {
   await expect(documentText).toBeFocused();
   await expect(panel).toBeHidden();
   checkpoint("Comment on selection opens an anchored composer; Escape keeps it and refocuses");
-  await select(documentText, "discussion");
+  await select(documentText, "for");
   await page.keyboard.press("ControlOrMeta+Alt+m");
+  await expect(popover.locator("blockquote")).toHaveText("discussion");
   await expect(inline).toBeFocused();
   await expect(inline).toHaveText("Inline note");
   await inline.press("ControlOrMeta+End");
