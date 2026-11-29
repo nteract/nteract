@@ -1431,8 +1431,9 @@ metadata, opaque access token and organization claim.
 With a registered issuer and no Anaconda key verifier, Pages offers agent
 connections through OAuth. Email invitations require verified address
 evidence. The issuer supplies no Pages organization directory. Company-domain
-sharing is off by default. An existing deployment that explicitly enables
-its reviewed domain and principal namespace retains its grants. The standard
+sharing is off by default. Existing OIDC deployments that explicitly enable
+`anaconda.com`, the reviewed company domain, and set their principal
+namespace retain their domain grants. The standard
 Anaconda deployment configures its key verifier explicitly.
 
 ### authsu passkey sign-in
@@ -1459,11 +1460,18 @@ D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
 and issuer paired with the same accounts to preserve document ownership. A
-different issuer needs a distinct principal namespace. Upgrading from the initial authsu adapter requires one fresh browser sign-in.
+different issuer needs a distinct principal namespace.
+
+When upgrading from the initial authsu adapter, switch traffic to the new
+version in one cutover. Users sign in once after the cutover. During a
+split rollout the two versions can clear each other's session cookies. Rolling
+back to the old version also requires signing in again.
 New authsu sessions are bound to the issuer, Pages origin, login resource
 and namespace. Changing one requires signing in again. Pages OAuth agent
-grants have their own lifetime. Revoke them before switching account
-directories. Signing in again preserves document ownership under the same
+grants have their own lifetime. Before switching account directories, each
+account can revoke its grants and sessions on the old deployment through
+**Connected agents → Sign out everywhere**. See the
+[account revocation procedure](REFERENCE.md#authentication-and-sharing). Signing in again preserves document ownership under the same
 issuer and namespace.
 
 Configure the issuer and its passkey UI as well:

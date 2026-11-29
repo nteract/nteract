@@ -86,7 +86,7 @@ export function agentGuide(env) {
       : `
 
 Only an account whose email address ${provider.label} has verified can accept an
-invitation by email here. Invite the address the person's ${provider.label} account uses.`;
+invitation by email here. Invite the verified address on the recipient's account.`;
   return `# ${PRODUCT_NAME}
 
 ${part.opening}

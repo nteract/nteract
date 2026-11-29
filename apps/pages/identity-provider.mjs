@@ -171,7 +171,8 @@ const TAILSCALE = Object.freeze({
 // organization membership and API keys need a separate source of evidence.
 const OIDC = Object.freeze({
   id: "oidc",
-  label: "Pages",
+  label: "the configured identity provider",
+  accountLabel: "Pages",
   emailInvitationsClaimable: true,
   verifiedEmail: false,
   // Existing OIDC deployments can explicitly enable this reviewed domain.

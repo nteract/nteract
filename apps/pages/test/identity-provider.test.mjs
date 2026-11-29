@@ -83,6 +83,10 @@ test("a registered OIDC client describes Pages sign-in and offers OAuth to agent
     assert.match(text, /OAuth/);
     assert.doesNotMatch(text, /Anaconda/i);
   }
+  assert.match(
+    agentGuide(env),
+    /whose email address the configured identity provider has verified/,
+  );
   assert.equal(identityProvider({ ...env, ...production }).id, "anaconda");
   assert.equal(identityProvider({ ...env, PAGES_AUTHSU_URL: "https://auth.example" }).id, "authsu");
 });
