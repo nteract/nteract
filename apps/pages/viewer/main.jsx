@@ -10,6 +10,7 @@ import {
   LogOut,
   Link,
   MessageSquare,
+  MessageSquarePlus,
   Database,
   Plug,
   RotateCcw,
@@ -283,6 +284,7 @@ function App() {
     [toolbarOpen, setToolbarOpen] = useState(false),
     [active, setActive] = useState(null),
     [sidePanel, setSidePanel] = useState(null),
+    [pickingParagraph, setPickingParagraph] = useState(false),
     [sourceSelection, setSourceSelection] = useState(null),
     [target, setTarget] = useState(null),
     // The passage under the pointer, so the comments list can mark its row.
@@ -300,6 +302,7 @@ function App() {
   const sourcesOpen = sidePanel === "sources";
   const sourceOpener = useRef(null);
   function setCommentsOpen(open) {
+    if (open) setPickingParagraph(false);
     setSidePanel((current) => (open ? "comments" : current === "comments" ? null : current));
   }
   const bootPreviewState = useStore(bootPreview.store);
@@ -319,6 +322,7 @@ function App() {
   // Rendered only beside a session; handlers read editor.module when they run.
   const {
     WordgardEditor,
+    SelectionCommentButton,
     CommentsPanel,
     SourcesPanel,
     CommentPopover,
@@ -347,7 +351,10 @@ function App() {
     // read by event handlers; the state re-renders the value an IME shows.
     titleCompositionRef = useRef(null),
     activeBlock = useRef(null),
-    commentsButton = useRef(null);
+    commentsButton = useRef(null),
+    readingCommentButton = useRef(null),
+    pressedPassage = useRef(null),
+    readingComment = useRef(false);
   screen.current = { index, projectOpen, trashOpen, opening, placement, unopened, noAccess };
   // The inline comment composer. It outlives Pages; resetDocumentUI resets it,
   // and a send that settles after the reset is ignored by its key.
@@ -369,10 +376,13 @@ function App() {
         // pointer put it. The draft's block may be gone by now.
         returnFocus: (current) =>
           requestAnimationFrame(() =>
-            focusReturnTarget(article.current, {
-              blockIds: [current?.draft.blockId, activeBlock.current],
-              title: titleInput.current,
-            })?.focus({ preventScroll: true }),
+            (readingComment.current && readingCommentButton.current
+              ? readingCommentButton.current
+              : focusReturnTarget(article.current, {
+                  blockIds: [current?.draft.blockId, activeBlock.current],
+                  title: titleInput.current,
+                })
+            )?.focus({ preventScroll: true }),
           ),
         flash: (threadId) =>
           setTarget({ id: threadId, state: "open", request: performance.now(), source: "created" }),
@@ -438,7 +448,25 @@ function App() {
       showFormatting(true, true);
     }
   }
+  useEffect(() => {
+    if (!pickingParagraph) return;
+    if (!session?.canComment) {
+      setPickingParagraph(false);
+      return;
+    }
+    const escape = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPickingParagraph(false);
+      }
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [pickingParagraph, session?.canComment]);
   function resetDocumentUI() {
+    setPickingParagraph(false);
+    pressedPassage.current = null;
+    readingComment.current = false;
     setActive(null);
     setToolbarOpen(false);
     composer.reset();
@@ -927,7 +955,10 @@ function App() {
   const [phoneHeader, setPhoneHeader] = useState(() => matchMedia(MOBILE_EDITOR_QUERY).matches);
   useEffect(() => {
     const media = matchMedia(MOBILE_EDITOR_QUERY);
-    const change = () => setPhoneHeader(media.matches);
+    const change = () => {
+      setPhoneHeader(media.matches);
+      if (!media.matches) setPickingParagraph(false);
+    };
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
@@ -1482,17 +1513,47 @@ function App() {
   }
   // Comment on a selection opens the inline composer beside it. Readers
   // without comment access get the thread list instead.
-  function startComment(id, selected) {
+  function openReadingDraft(passage) {
+    readingComment.current = true;
+    // Mount the rich textbox and focus it during the tap that chose the
+    // passage. Safari can decline to open the keyboard from a later frame.
+    flushSync(() => {
+      setPickingParagraph(false);
+      if (passage) composer.start(passage.draft, passage.quote);
+      else composer.reopen();
+      activateBlock(composer.snapshot().composer.draft.blockId);
+      setTarget(null);
+    });
+    document.querySelector('#comment-popover [role="textbox"]')?.focus({ preventScroll: true });
+  }
+  function beginReadingComment(passage) {
+    if (!session?.canComment) return;
+    pressedPassage.current = null;
+    setSidePanel(null);
+    if (composer.snapshot().state.name === "dismissed") openReadingDraft(null);
+    else if (passage) openReadingDraft(passage);
+    else {
+      document.activeElement?.blur?.();
+      setPickingParagraph(true);
+    }
+  }
+  function startComment(id, selected, reading = false) {
     if (!session || !id || !selected) return;
-    activateBlock(id);
     if (!session.canComment) {
+      activateBlock(id);
       setCommentsOpen(true);
       return;
     }
     try {
       const draft = editor.module.captureCommentDraft(session.doc, id, selected);
-      if (composer.start(draft, selected.label ?? selected.text.replaceAll("\ufffc", "\n")))
+      const quote = selected.label ?? selected.text.replaceAll("\ufffc", "\n");
+      if (reading) return openReadingDraft({ draft, quote });
+      setPickingParagraph(false);
+      readingComment.current = false;
+      if (composer.start(draft, quote)) {
+        activateBlock(composer.snapshot().composer.draft.blockId);
         setTarget(null);
+      }
     } catch (error) {
       showError(error);
     }
@@ -1535,6 +1596,7 @@ function App() {
     else setCommentsOpen(true);
   }
   function openSources(id, trigger) {
+    setPickingParagraph(false);
     sourceOpener.current = trigger;
     setSourceSelection({ id });
     setSidePanel("sources");
@@ -2184,7 +2246,8 @@ function App() {
                       editable={session.canWrite}
                       commentable={session.canComment}
                       onError={setError}
-                      onComment={(selected) => startComment(block.id, selected)}
+                      pickingParagraph={phoneHeader && session.canComment && pickingParagraph}
+                      onComment={(selected, reading) => startComment(block.id, selected, reading)}
                       onRevealComment={selectComment}
                       toolbarHost={active === block.id ? toolbar : null}
                       toolbarOpen={toolbarOpen}
@@ -2243,6 +2306,52 @@ function App() {
                   onReveal={revealSourceUse}
                 />
               )}
+              {phoneHeader &&
+                session.canComment &&
+                !sidePanel &&
+                !["open", "sending"].includes(composerState.state.name) && (
+                  <>
+                    {composerState.state.name === "idle" && !pickingParagraph && (
+                      <SelectionCommentButton article={article} onComment={openReadingDraft} />
+                    )}
+                    <div className="reading-comment-action">
+                      {pickingParagraph ? (
+                        <>
+                          <span role="status">Tap a paragraph</span>
+                          <button
+                            className="subtle-button"
+                            onClick={() => setPickingParagraph(false)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className="subtle-button"
+                          ref={readingCommentButton}
+                          onPointerDown={(event) => {
+                            pressedPassage.current = editor.module.selectedMobilePassage(
+                              article.current,
+                            );
+                            event.preventDefault();
+                          }}
+                          onPointerCancel={() => {
+                            pressedPassage.current = null;
+                          }}
+                          onClick={(event) =>
+                            beginReadingComment(
+                              (event.detail && pressedPassage.current) ||
+                                editor.module.selectedMobilePassage(article.current),
+                            )
+                          }
+                        >
+                          <MessageSquarePlus size={18} aria-hidden="true" />
+                          {composerState.state.name === "dismissed" ? "Resume draft" : "Comment"}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
               <CommentsPanel
                 key={session.pageId}
                 open={commentsOpen}
@@ -2253,6 +2362,9 @@ function App() {
                 principal={account?.principal ?? null}
                 hovered={hoveredThread}
                 onClose={closeComments}
+                onComposeFromReading={
+                  phoneHeader && session.canComment ? () => beginReadingComment(null) : null
+                }
                 onReveal={revealComment}
                 onSelect={(id) => {
                   // Panel selections highlight the passage without drilling in.

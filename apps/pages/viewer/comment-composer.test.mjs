@@ -2,6 +2,8 @@
 // interpretation of it: draft persistence, sending, and stale results.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fc from "fast-check";
+import { fuzzParameters } from "../test/fuzz-parameters.mjs";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
 import { commentComposerMachine } from "./comment-composer-machine.mjs";
 import { CommentComposer, draftText, hasDraftText } from "./comment-composer.mjs";
@@ -10,10 +12,10 @@ const TABLE = new URL("../test/fixtures/machines/comment-composer.json", import.
 
 test("the comment-composer table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(commentComposerMachine, loadTable(TABLE)), {
-    rows: 32,
+    rows: 33,
     pairs: 28,
     unreachable: 0,
-    cases: 8,
+    cases: 10,
   });
 });
 
@@ -87,7 +89,7 @@ test("closing with text keeps the draft; Continue reopens the same text and pass
     spans: [{ type: "text", value: "Keep me", marks: {} }],
   });
   assert.equal(composer.reopen(), true);
-  assert.deepEqual(state().state, { name: "open", key: "key-1" });
+  assert.deepEqual(state().state, { name: "open", key: "key-1", resumed: true });
   assert.equal(state().composer.quote, "passage");
   assert.deepEqual(state().body, {
     text: "Keep me",
@@ -105,16 +107,25 @@ test("closing an empty popover drops the composer without moving focus", () => {
   assert.deepEqual(calls, [["focusComposer"]]);
 });
 
-test("choosing Comment on another passage keeps the text under a new key", () => {
-  const { composer, state } = harness();
-  composer.start(draft("block-a"), "first");
-  composer.change("Carry this");
+test("choosing another passage resumes and sends the draft on its original cursors", async () => {
+  const original = draft("block-a");
+  const { composer, state } = harness((current, body) => {
+    assert.equal(current.draft, original);
+    assert.equal(body, "Keep this here");
+    return "thread-1";
+  });
+  composer.start(original, "first");
+  composer.change("Keep this here");
   composer.dismiss();
   composer.start(draft("block-b"), "second");
-  assert.deepEqual(state().state, { name: "open", key: "key-2" });
-  assert.equal(state().composer.draft.blockId, "block-b");
+  assert.equal(state().composer.quote, "first");
+  assert.equal(state().state.resumed, true);
+  assert.equal(composer.submit(), true);
+  await settle();
+  assert.equal(state().state.name, "idle");
+  composer.start(draft("block-b"), "second");
   assert.equal(state().composer.quote, "second");
-  assert.equal(state().body, "Carry this");
+  assert.equal(state().body, "");
 });
 
 test("Cancel discards the draft and returns focus to the passage's block", () => {
@@ -195,5 +206,141 @@ test("a send that settles after the Page changed leaves the next composer alone"
   assert.equal(
     calls.some(([name]) => name === "flash"),
     false,
+  );
+});
+
+test("generated draft histories preserve ownership across new selections and late sends", async () => {
+  const step = fc.record({
+    action: fc.constantFrom("dismiss", "resume", "select", "edit", "discard", "leave", "deliver"),
+    rejectOld: fc.boolean(),
+    newestFirst: fc.boolean(),
+  });
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(step, { minLength: 1, maxLength: 35 }),
+      fc.boolean(),
+      async (history, retryCurrent) => {
+        let sent;
+        const { composer, calls } = harness((current, body) => {
+          sent = { current, body, pending: deferred() };
+          return sent.pending.promise;
+        });
+        const oldWrites = [];
+        const keys = new Set();
+        const empty = { state: { name: "idle" }, composer: null, body: "" };
+        let original, body, quote, key, phase;
+        function startDraft() {
+          assert.deepEqual(composer.snapshot(), empty);
+          original = draft("block-" + keys.size);
+          quote = "Quote " + keys.size;
+          const text = "Note " + keys.size;
+          body = { text, spans: [{ type: "text", value: text, marks: {} }] };
+          assert.equal(composer.start(original, quote), true);
+          key = composer.snapshot().composer.key;
+          assert.equal(keys.has(key), false, "each draft owns a fresh send key");
+          keys.add(key);
+          composer.change(body);
+          phase = "open";
+        }
+        function checkOwner() {
+          const snapshot = composer.snapshot();
+          assert.equal(snapshot.state.name, phase);
+          assert.equal(snapshot.state.key, key);
+          assert.equal(snapshot.composer.key, key);
+          assert.equal(snapshot.composer.draft, original);
+          assert.equal(snapshot.composer.quote, quote);
+          assert.deepEqual(snapshot.body, body);
+        }
+        function resume() {
+          assert.equal(composer.reopen(), true);
+          phase = "open";
+          assert.equal(composer.snapshot().state.resumed, true);
+        }
+        function submit() {
+          assert.equal(composer.submit(), true);
+          phase = "sending";
+          checkOwner();
+          assert.equal(sent.current.draft, original);
+          assert.deepEqual(sent.body, body);
+          assert.equal(composer.start(draft("elsewhere"), "other"), false);
+          assert.equal(composer.dismiss(), false);
+          assert.equal(composer.cancel(), false);
+          return sent.pending;
+        }
+        async function deliverOld({ rejectOld, newestFirst }) {
+          const pending = newestFirst ? oldWrites.pop() : oldWrites.shift();
+          if (!pending) return;
+          const snapshot = composer.snapshot();
+          const callCount = calls.length;
+          if (rejectOld) pending.reject(Error("Old send failed"));
+          else pending.resolve("old-thread");
+          await settle();
+          assert.equal(composer.snapshot(), snapshot);
+          assert.deepEqual(
+            calls.slice(callCount),
+            [],
+            "a stale result has no focus or flash effects",
+          );
+        }
+        startDraft();
+        for (const event of history) {
+          switch (event.action) {
+            case "dismiss":
+              assert.equal(composer.dismiss(), phase === "open");
+              phase = "dismissed";
+              break;
+            case "resume":
+              resume();
+              break;
+            case "select":
+              assert.equal(composer.start(draft("elsewhere"), "other"), true);
+              phase = "open";
+              assert.equal(composer.snapshot().state.resumed, true);
+              break;
+            case "edit":
+              resume();
+              body = "Revised " + key;
+              composer.change(body);
+              break;
+            case "discard":
+              assert.equal(composer.cancel(), true);
+              await deliverOld(event);
+              startDraft();
+              break;
+            case "leave":
+              resume();
+              oldWrites.push(submit());
+              assert.equal(composer.reset(), true);
+              startDraft();
+              break;
+            case "deliver":
+              await deliverOld(event);
+              break;
+          }
+          checkOwner();
+        }
+        resume();
+        let active = submit();
+        if (retryCurrent) {
+          active.reject(Error("Connection lost"));
+          await settle();
+          phase = "open";
+          assert.equal(composer.snapshot().state.error, "Connection lost");
+          checkOwner();
+          active = submit();
+        }
+        for (const event of history) await deliverOld(event);
+        checkOwner();
+        const callCount = calls.length;
+        active.resolve("current-thread");
+        await settle();
+        assert.deepEqual(composer.snapshot(), empty);
+        assert.deepEqual(calls.slice(callCount), [
+          ["flash", "current-thread"],
+          ["returnFocus", original.blockId],
+        ]);
+      },
+    ),
+    fuzzParameters,
   );
 });

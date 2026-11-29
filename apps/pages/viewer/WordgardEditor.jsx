@@ -29,6 +29,7 @@ const TABLE_COMMANDS = {
 };
 import { CODE_LANGUAGES, codeHighlighting } from "./code-highlight.mjs";
 import { MobileBar } from "./MobileBar.jsx";
+import { paragraphTargets, registerMobilePassages } from "./mobile-passage.mjs";
 import { mobileCommentScope } from "./mobile-comment.mjs";
 import { MOBILE_EDITOR_QUERY } from "./visual-viewport.mjs";
 import {
@@ -196,6 +197,7 @@ export function WordgardEditor(props) {
     editable,
     // A commenter's read-only block still offers Comment on a selection.
     commentable = editable,
+    pickingParagraph = false,
     toolbarHost,
     toolbarOpen = false,
     threads,
@@ -304,6 +306,21 @@ export function WordgardEditor(props) {
     if (comment()) return true;
     editor.dispatch({ selection: { anchor, head } });
     return false;
+  }
+  function pickParagraph(event) {
+    if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
+    const paragraph = event.target.closest?.("[data-comment-paragraph]");
+    if (!paragraph) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const editor = view.current;
+    const hit = editor?.nodeFromDOM(paragraph);
+    if (!hit?.node.isTextblock) return;
+    const selected = wordgardCommentSelection(replica, id, editor, binding.current.current.map, {
+      anchor: hit.pos + 1,
+      head: hit.pos + hit.node.length - 1,
+    });
+    if (selected) latest.current.onComment?.(selected, true);
   }
   function openLink(position) {
     const editor = view.current,
@@ -654,6 +671,7 @@ export function WordgardEditor(props) {
     view.current = editor;
     // A card or menu that closes gives focus back here (editor-focus.mjs).
     const forgetEditor = registerEditor(editor);
+    const forgetPassages = registerMobilePassages(editor, replica, id, () => bound.current.map);
     setImageStatus(null);
     imageTarget.current = null;
     const uploader = createImageUploader({
@@ -1133,6 +1151,7 @@ export function WordgardEditor(props) {
       bound.destroy();
       if (replica.presenceValue?.block_id === id) replica.publishPresence(null);
       forgetEditor();
+      forgetPassages();
       editor.contentDOM.removeEventListener("focusout", focusout);
       editor.contentDOM.removeEventListener("pointerdown", pointerdown);
       editor.contentDOM.removeEventListener("click", click);
@@ -1155,12 +1174,13 @@ export function WordgardEditor(props) {
         dataframeCopier.current.cancel();
     }
     editor.dispatch({
-      effects: permissions.current.reconfigure(
-        editConfig(editable && !binding.current?.current.lossy),
-      ),
+      effects: permissions.current.reconfigure([
+        editConfig(editable && !pickingParagraph && !binding.current?.current.lossy),
+        ...(pickingParagraph ? [paragraphTargets] : []),
+      ]),
       annotations: remoteAnnotations(),
     });
-  }, [editable, generation]);
+  }, [editable, generation, pickingParagraph]);
   useEffect(() => {
     for (const button of view.current?.dom.querySelectorAll(
       "[data-chart-comment], [data-image-comment]",
@@ -1403,7 +1423,11 @@ export function WordgardEditor(props) {
     );
   }
   return (
-    <div className="rich-editor wordgard-editor">
+    <div
+      className="rich-editor wordgard-editor"
+      onClickCapture={pickingParagraph ? pickParagraph : undefined}
+      onKeyDownCapture={pickingParagraph ? pickParagraph : undefined}
+    >
       {toolbarHost &&
         createPortal(
           <div
@@ -1571,7 +1595,7 @@ export function WordgardEditor(props) {
           </button>
         </div>
       )}
-      {mobile && editable && (format?.focused || barFocus) && (
+      {mobile && editable && !pickingParagraph && (format?.focused || barFocus) && (
         <MobileBar
           barRef={mobileBar}
           format={format}

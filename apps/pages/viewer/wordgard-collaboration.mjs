@@ -25,9 +25,8 @@ const mapped = (mapping, position) => {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 };
 
-function selectionRange(replica, id, editor, map) {
+function selectionRange(replica, id, selection, map) {
   const source = replica.doc?.blocks?.[id]?.richText;
-  const selection = editor?.state.selection;
   if (typeof source !== "string" || !selection) return null;
   const anchor = mapped(map?.wgToAm, selection.anchor);
   const head = mapped(map?.wgToAm, selection.head);
@@ -38,7 +37,7 @@ function selectionRange(replica, id, editor, map) {
 
 export function publishWordgardSelection(replica, id, editor, map) {
   if (!editor?.hasFocus) return;
-  const range = selectionRange(replica, id, editor, map);
+  const range = selectionRange(replica, id, editor?.state.selection, map);
   if (!range) return;
   const path = pathFor(id);
   replica.publishPresence({
@@ -52,8 +51,14 @@ export function publishWordgardSelection(replica, id, editor, map) {
 
 // Keep the existing tool/comment contract: captureCommentDraft immediately
 // turns this occurrence into native cursors before a composer can lose focus.
-export function wordgardCommentSelection(replica, id, editor, map) {
-  const range = selectionRange(replica, id, editor, map);
+export function wordgardCommentSelection(
+  replica,
+  id,
+  editor,
+  map,
+  selection = editor?.state.selection,
+) {
+  const range = selectionRange(replica, id, selection, map);
   if (!range || range.from === range.to) return null;
   const source = replica.doc.blocks[id].richText;
   const text = source.slice(range.from, range.to);

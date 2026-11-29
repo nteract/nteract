@@ -14,6 +14,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
 import { plainPeer } from "./plain-peer.mjs";
+import { mobileCommentWalkthrough } from "./mobile-comment-walkthrough.mjs";
 import { expectPendingInvite } from "./sharing-rows.mjs";
 
 const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
@@ -406,6 +407,21 @@ try {
   await expect(commenter.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
   commenter.off("response", observeReceipt);
   checkpoint("Alice applied a receipt for the latest Page and comment frontiers");
+
+  const phone = await browser.newContext({
+    storageState: await commenter.context().storageState(),
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    const reader = await phone.newPage();
+    await reader.goto(origin + "/p/" + pageId);
+    await mobileCommentWalkthrough(reader, settled.blocks[0].markdown, "worth");
+  } finally {
+    await phone.close();
+  }
+  checkpoint("a phone commenter can target a paragraph, select words and reply");
 
   // The clean tab reconnects on the new grant without login or manual reload.
   const current = await api(owner, `/api/access?page=${pageId}`);

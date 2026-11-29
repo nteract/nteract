@@ -10,14 +10,14 @@
  * States:
  * - idle: no composer.
  * - open: the popover shows the draft for `key`. `error` is the last send's
- *   failure, shown until the next send or retarget.
+ *   failure, shown until the next send.
  * - dismissed: the popover closed with text still in it. The comments panel
  *   offers Continue and Discard, and the reload gate counts the draft.
  * - sending: the popover is disabled while `key`'s comment is written.
  *
  * Events:
- * - start: Comment was chosen. A new `key` retargets the draft to a new
- *   passage and keeps its text; the same `key` reopens a dismissed draft.
+ * - start: Comment was chosen. An idle composer opens for `key`. A draft in progress
+ *   can only reopen with its original key and captured passage.
  * - dismiss: Escape or a pointer outside the popover. `empty` says whether the
  *   draft has text; `returnFocus` is true when focus should go back to the
  *   Page (Escape), false when the pointer already chose where it goes.
@@ -68,7 +68,8 @@ export const commentComposerSpec = Object.freeze({
   states: ["idle", "open", "dismissed", "sending"],
   events: ["start", "dismiss", "cancel", "submit", "sent", "failed", "reset"],
   cases: {
-    "open/start": ["retarget", "same"],
+    "open/start": ["other", "same"],
+    "dismissed/start": ["other", "same"],
     "open/dismiss": ["keep", "empty"],
     "sending/sent": ["current", "stale"],
     "sending/failed": ["current", "stale"],
@@ -77,7 +78,8 @@ export const commentComposerSpec = Object.freeze({
     states: {
       idle: named(),
       open: (value) => {
-        keyedState(["error"])(value);
+        keyedState(["error", "resumed"])(value);
+        check(value.resumed === undefined || value.resumed === true, "resumed must be true");
         check(
           value.error === undefined || (typeof value.error === "string" && value.error !== ""),
           "error must be a message",
@@ -122,6 +124,7 @@ export const REJECT = Object.freeze({
   notOpen: "The composer is not open",
   sending: "A comment is being sent",
   notSending: "No comment is being sent",
+  otherDraft: "Finish or discard the current draft first",
   stale: "The result belongs to an earlier composer",
 });
 
@@ -134,7 +137,10 @@ function transition(state, event) {
   switch (event.type) {
     case "start":
       if (state.name === "sending") return reject(state, REJECT.sending);
-      return { state: { name: "open", key: event.key }, effects: [focus] };
+      if (state.name === "idle")
+        return { state: { name: "open", key: event.key }, effects: [focus] };
+      if (state.key !== event.key) return reject(state, REJECT.otherDraft);
+      return { state: { ...state, name: "open", resumed: true }, effects: [focus] };
     case "dismiss":
       if (state.name === "sending") return reject(state, REJECT.sending);
       if (state.name !== "open") return reject(state, REJECT.notOpen);

@@ -1504,3 +1504,50 @@ button.anchor-chip:hover {
     transparent
   );
 }
+
+/* WebKit collapses the flex panes in an auto-height modal dialog. Keep
+   the thread list and its reply form inside the visible viewport. */
+.comments.comments-sheet[open] {
+  height: min(78dvh, 680px, var(--vv-height, 100dvh));
+  bottom: var(--vv-bottom, 0px);
+}
+
+.reading-comment-action,
+.selection-comment-action {
+  position: fixed;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  box-shadow: 0 2px 10px #0002;
+}
+.reading-comment-action {
+  right: 1rem;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+}
+.reading-comment-action button,
+.selection-comment-action {
+  min-height: 44px;
+  padding-inline: 0.9rem;
+}
+.reading-comment-action [role="status"] {
+  padding-inline-start: 1rem;
+}
+/* Keep the fixed selection button measurable while the editing bar owns Comment. */
+body:has(.mobile-bar) :is(.reading-comment-action, .selection-comment-action) {
+  visibility: hidden;
+}
+[data-comment-paragraph] {
+  cursor: pointer;
+}
+[data-comment-paragraph]:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.comment-popover-sheet .composer-context {
+  margin: 0 0 0.6rem;
+  max-height: 3.75em;
+  overflow-wrap: anywhere;
+}

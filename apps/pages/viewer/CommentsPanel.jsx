@@ -59,6 +59,7 @@ export function CommentsPanel({
   principal = null,
   hovered = null,
   onClose,
+  onComposeFromReading,
   onReveal,
   onSelect,
 }) {
@@ -95,7 +96,7 @@ export function CommentsPanel({
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     const focused = element.contains(document.activeElement) ? document.activeElement : null;
     const selection =
@@ -199,6 +200,7 @@ export function CommentsPanel({
     }
   }
   function continueDraft() {
+    if (onComposeFromReading) return onComposeFromReading();
     if (mobile) {
       onClose();
       requestAnimationFrame(() => composer.reopen());
@@ -499,6 +501,11 @@ export function CommentsPanel({
                     onClick={() => setExpanded(!expanded)}
                   />
                 )}
+                {onComposeFromReading && !keptDraft && (
+                  <button className="subtle-button" onClick={onComposeFromReading}>
+                    New comment
+                  </button>
+                )}
                 <PaneClose label="Close comments" onClick={onClose} />
               </PaneHeader>
               <div className="comments-filters">
@@ -560,8 +567,8 @@ export function CommentsPanel({
                     {quote && <blockquote className="composer-context">{quote}</blockquote>}
                     {draftProblem && (
                       <p className="error" role="alert">
-                        {draftProblem}. Copy the text, then select a passage and choose Comment
-                        again.
+                        The original passage is unavailable. Copy the text before discarding this
+                        draft.
                       </p>
                     )}
                     <p className="comment-kept-draft-text">{draftText(keptDraft.body)}</p>
@@ -583,7 +590,7 @@ export function CommentsPanel({
                 )}
                 {!visible.length && (
                   <p className="muted comments-empty">
-                    {emptyText(filter, threads.length, session.canComment)}
+                    {emptyText(filter, threads.length, session.canComment && !onComposeFromReading)}
                   </p>
                 )}
                 {groups.map((group) => (

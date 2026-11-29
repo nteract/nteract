@@ -4,13 +4,14 @@ import { resolveCommentDraft } from "./comment-draft.mjs";
 import { hasDraftText } from "./comment-composer.mjs";
 import { COMMENTS_SHEET_QUERY } from "./comments-layout.mjs";
 import { commentPopoverPosition, commentSheetPosition, passageRect } from "./comment-popover.mjs";
+import { visibleViewport } from "./selection-toolbar.mjs";
 import { CommentRichText } from "./CommentRichText.jsx";
 import { useStore } from "./store.mjs";
 import "./comments.css";
 
 export const COMMENT_POPOVER_LABEL = "Comment on selection";
 export const PASSAGE_REMOVED_NOTE =
-  "The text this comment was on was removed. Select other text and choose Comment to move this draft there, or Cancel.";
+  "The original passage was removed or replaced. Copy any text you want to keep before discarding this draft.";
 // Placement when the passage and its block are gone: the composer docks at
 // the bottom center of the window so its text, note and Cancel stay usable.
 const DETACHED = Object.freeze({ placement: "detached" });
@@ -70,18 +71,6 @@ function focusStops(root) {
   return [...(root?.querySelectorAll(FOCUSABLE) ?? [])].filter(
     (element) => !element.closest("[hidden]") && !element.closest("[inert]"),
   );
-}
-
-function visibleViewport() {
-  const viewport = window.visualViewport;
-  const left = viewport?.offsetLeft ?? 0,
-    top = viewport?.offsetTop ?? 0;
-  return {
-    left,
-    top: Math.max(document.querySelector(".app-header")?.getBoundingClientRect().bottom ?? 0, top),
-    right: left + (viewport?.width ?? innerWidth),
-    bottom: top + (viewport?.height ?? innerHeight),
-  };
 }
 
 /**
@@ -206,8 +195,11 @@ function PopoverSurface({ composer, session, containerRef, state, current, body 
   }, [composer]);
 
   let draftProblem = "";
+  let quote = current.quote;
   try {
-    resolveCommentDraft(session.doc, current.draft);
+    const resolved = resolveCommentDraft(session.doc, current.draft);
+    if (resolved.selected_text && !resolved.selected_text.includes("\ufffc"))
+      quote = resolved.selected_text;
   } catch (error) {
     draftProblem = error.message;
   }
@@ -274,6 +266,10 @@ function PopoverSurface({ composer, session, containerRef, state, current, body 
           if (canSend) composer.submit();
         }}
       >
+        {state.resumed && <p className="muted comment-kept-draft-label">Unsent comment</p>}
+        {(sheet || state.resumed) && quote && (
+          <blockquote className="composer-context">{quote}</blockquote>
+        )}
         <CommentRichText
           label={COMMENT_POPOVER_LABEL}
           value={body}
@@ -295,7 +291,7 @@ function PopoverSurface({ composer, session, containerRef, state, current, body 
             disabled={sending}
             onClick={() => composer.cancel()}
           >
-            Cancel
+            {state.resumed ? "Discard draft" : "Cancel"}
           </button>
           <button className="primary" disabled={!canSend}>
             {sending ? "Commenting…" : state.error ? "Retry" : "Comment"}

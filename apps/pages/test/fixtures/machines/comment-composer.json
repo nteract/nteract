@@ -19,7 +19,7 @@
   "unreachable": [],
   "cases": {
     "open/start": [
-      "retarget",
+      "other",
       "same"
     ],
     "open/dismiss": [
@@ -33,6 +33,10 @@
     "sending/failed": [
       "current",
       "stale"
+    ],
+    "dismissed/start": [
+      "other",
+      "same"
     ]
   },
   "rows": [
@@ -161,9 +165,8 @@
       }
     },
     {
-      "label": "Comment on another selection retargets and keeps the text",
-      "note": "CommentComposer keeps the body; only the key and captured passage change, so an older send can't clear the new draft.",
-      "case": "retarget",
+      "label": "An open draft refuses a different passage key",
+      "case": "other",
       "state": {
         "name": "open",
         "key": "k1"
@@ -175,13 +178,10 @@
       "expect": {
         "state": {
           "name": "open",
-          "key": "k2"
+          "key": "k1"
         },
-        "effects": [
-          {
-            "type": "focusComposer"
-          }
-        ]
+        "effects": [],
+        "rejected": "Finish or discard the current draft first"
       }
     },
     {
@@ -198,7 +198,8 @@
       "expect": {
         "state": {
           "name": "open",
-          "key": "k1"
+          "key": "k1",
+          "resumed": true
         },
         "effects": [
           {
@@ -374,14 +375,16 @@
       "expect": {
         "state": {
           "name": "open",
-          "key": "k1"
+          "key": "k1",
+          "resumed": true
         },
         "effects": [
           {
             "type": "focusComposer"
           }
         ]
-      }
+      },
+      "case": "same"
     },
     {
       "label": "Escape after the popover closed does nothing",
@@ -692,6 +695,26 @@
             "type": "discardDraft"
           }
         ]
+      }
+    },
+    {
+      "label": "A dismissed draft refuses a different passage key",
+      "case": "other",
+      "state": {
+        "name": "dismissed",
+        "key": "k1"
+      },
+      "event": {
+        "type": "start",
+        "key": "k2"
+      },
+      "expect": {
+        "state": {
+          "name": "dismissed",
+          "key": "k1"
+        },
+        "effects": [],
+        "rejected": "Finish or discard the current draft first"
       }
     }
   ]

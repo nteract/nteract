@@ -49,6 +49,12 @@ export class CommentComposer {
   }
   /** Comment was chosen on `draft` (from captureCommentDraft). */
   start(draft, quote = "") {
+    const current = this.snapshot();
+    if (current.state.name === "sending") return false;
+    if (current.composer) {
+      if (hasDraftText(current.body)) return this.reopen();
+      this.dismiss();
+    }
     const key = this.#newKey();
     return this.#dispatch({ type: "start", key }, (current) => ({
       ...current,
