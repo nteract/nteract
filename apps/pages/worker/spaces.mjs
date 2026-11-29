@@ -20,6 +20,7 @@
  */
 import { HttpError, authenticate, json, readJson, requireWrite, errorResponse } from "./auth.mjs";
 import { fingerprint, operationKey } from "./mutations.mjs";
+import { projectIdPattern } from "../shared/routes.mjs";
 import { validPageId } from "./registration.mjs";
 import { NO_ACTOR_CHAIN, decide, heldRelation, principalOf, projectObject } from "./authz.mjs";
 import { AfterQueue, serialQueue } from "./serial-queue.mjs";
@@ -57,9 +58,7 @@ const indexedAction = (action) => action === "invite" || action === "revoke_invi
 /** New Projects get `prj_` IDs. `sp_` IDs were minted before Projects had
  * their name and stay valid. IDs are not storage keys' names, so either shape
  * is stored under `space/<id>`. */
-const spaceIdPattern =
-  /^(prj|sp)_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-export const validSpaceId = (id) => typeof id === "string" && spaceIdPattern.test(id);
+export const validSpaceId = (id) => typeof id === "string" && projectIdPattern.test(id);
 export const newSpaceId = () => `prj_${crypto.randomUUID()}`;
 
 /** Space and Page IDs have different shapes, so a mix-up is a structural
