@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync} from "node:fs";
+import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
@@ -795,7 +795,7 @@ for (const [name, {cached = tauriCliPin, download = true, digestMatches = true, 
   "rejects an archive with the wrong digest": {digestMatches: false},
   "fails when the download and the crates.io build both fail": {download: false, cratesStatus: 23},
   "fails when a crates.io build leaves an older binary in place": {download: false, cached: "2.11.0"},
-  "builds a version without a digest from crates.io": {version: "0.0.1"},
+  "builds a version without a digest from crates.io, even when the cache has that version": {version: "0.0.1", cached: "0.0.1"},
 })) {
   test(`Tauri CLI install ${name}`, (t) => {
     const fixture = mkdtempSync(join(tmpdir(), "tauri-cli-install-"));
@@ -833,24 +833,28 @@ for (const [name, {cached = tauriCliPin, download = true, digestMatches = true, 
     assert.ifError(result.error);
     const calls = readFileSync(join(fixture, "calls"), "utf8").split("\n");
     const installed = readFileSync(join(cargoBin, "cargo-tauri"), "utf8");
-    const succeeds = download && digestMatches && !version;
+    const requested = version ?? tauriCliPin;
+    const fromArchive = download && digestMatches && !version;
     assert.equal(calls.includes("curl"), !version, "only a version with a digest is downloaded");
-    assert.equal(calls.includes("tar"), succeeds, "only a checked archive is unpacked");
-    assert.equal(installed.includes("# from the archive"), succeeds);
+    assert.equal(calls.includes("tar"), fromArchive, "only a checked archive is unpacked");
+    assert.equal(installed.includes("# from the archive"), fromArchive);
     if (download && !version) {
       assert.throws(() => readFileSync(join(fixture, "cargo-install")), {code: "ENOENT"}, "a downloaded archive never falls back to crates.io");
     } else {
-      assert.equal(readFileSync(join(fixture, "cargo-install"), "utf8"), `install tauri-cli --version ${version ?? tauriCliPin} --locked --force\n`);
+      assert.equal(readFileSync(join(fixture, "cargo-install"), "utf8"), `install tauri-cli --version ${requested} --locked --force\n`);
     }
-    if (succeeds) {
-      assert.equal(result.status, 0, result.stderr + result.stdout);
-      assert.match(result.stdout, new RegExp(`^tauri-cli ${tauriCliPin}$`, "m"));
-      assert.equal(readFileSync(join(fixture, "github-path"), "utf8"), `${cargoBin}\n`);
+    if (!digestMatches) {
+      assert.equal(result.status, 1, result.stderr + result.stdout);
+      assert.match(result.stdout, /::error::cargo-tauri-x86_64-unknown-linux-gnu\.tgz sha256 is 0{64}/);
     } else if (cratesStatus) {
       assert.equal(result.status, cratesStatus, result.stderr + result.stdout);
+    } else if (fromArchive || cached === requested) {
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      assert.match(result.stdout, new RegExp(`^tauri-cli ${requested}$`, "m"));
+      assert.equal(readFileSync(join(fixture, "github-path"), "utf8"), `${cargoBin}\n`);
     } else {
       assert.equal(result.status, 1, result.stderr + result.stdout);
-      assert.match(result.stdout, digestMatches ? new RegExp(`::error::cargo tauri reports 'tauri-cli ${cached}', expected 'tauri-cli ${version ?? tauriCliPin}'`) : /::error::cargo-tauri-x86_64-unknown-linux-gnu\.tgz sha256 is 0{64}/);
+      assert.match(result.stdout, new RegExp(`::error::cargo tauri reports 'tauri-cli ${cached}', expected 'tauri-cli ${requested}'`));
     }
   });
 }
@@ -861,20 +865,20 @@ test("Linux AppImage builds install checked packaging tools and verify the cache
     const steps = parseYaml(workflow(file)).jobs[id].steps;
     const installed = steps.findIndex(step => step.run === install);
     const built = steps.findIndex(step => String(step.uses ?? "").startsWith("tauri-apps/tauri-action@") || String(step.run ?? "").startsWith("cargo tauri build "));
-    const verified = steps.findIndex(step => step.run === `${install} --verify`);
+    const verified = steps.findIndex(step => step.run === `${install} --verify target/release/bundle/appimage/*.AppImage`);
     assert.ok(installed >= 0 && installed < built && built < verified, `${file} ${id} must install, build, then verify`);
     for (const index of [installed, verified]) assert.equal(steps[index].if, undefined, `${file} ${id} must cover every matrix leg`);
   }
 });
 
 for (const failure of ["checksum", null]) {
-  test(`AppImage tools ${failure ? "reject a helper with the wrong digest" : "fill the cache, and verification rejects a file the bundler fetched"}`, (t) => {
+  test(`AppImage tools ${failure ? "reject a helper with the wrong digest" : "fill the cache, and verification rejects what the build fetched for itself"}`, (t) => {
     const fixture = mkdtempSync(join(tmpdir(), "appimage-tools-"));
     t.after(() => rmSync(fixture, {recursive: true, force: true}));
     const bin = join(fixture, "bin");
     mkdirSync(bin);
     const installer = new URL("../ci/install-appimage-tools.sh", import.meta.url);
-    const [apprun, linuxdeploy, plugin] = ["apprun", "linuxdeploy", "plugin"].map(name => new RegExp(`${name}_sha256=([0-9a-f]{64})`).exec(readFileSync(installer, "utf8"))[1]);
+    const [apprun, linuxdeploy, plugin, runtime] = ["apprun", "linuxdeploy", "plugin", "runtime"].map(name => new RegExp(`${name}_sha256=([0-9a-f]{64})`).exec(readFileSync(installer, "utf8"))[1]);
     const tool = (name, lines) => writeFileSync(join(bin, name), ["#!/bin/sh", ...lines].join("\n"), {mode: 0o755});
     tool("uname", ['[ "$1" = "-s" ] && echo Linux || echo x86_64']);
     // A download holds its own URL, and the digest stub answers from that URL.
@@ -883,30 +887,51 @@ for (const failure of ["checksum", null]) {
       'case "$(cat "$1")" in',
       `  */apprun-old/AppRun-x86_64) echo "${apprun}  $1" ;;`,
       `  */linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage) echo "${linuxdeploy}  $1" ;;`,
-      `  */continuous/linuxdeploy-plugin-appimage-x86_64.AppImage) echo "${failure ? "0".repeat(64) : plugin}  $1" ;;`,
+      `  */linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage) echo "${failure ? "0".repeat(64) : plugin}  $1" ;;`,
+      `  */type2-runtime/releases/download/continuous/runtime-x86_64) echo "${runtime}  $1" ;;`,
       '  *) echo "unexpected  $1" ;;',
       "esac",
     ]);
+    // The bundler ignores a relative XDG_CACHE_HOME and falls back to ~/.cache.
     const run = (...args) => spawnSync("bash", [fileURLToPath(installer), ...args], {
       encoding: "utf8",
       timeout: 10_000,
-      env: {PATH: `${bin}:${process.env.PATH}`, HOME: fixture, XDG_CACHE_HOME: join(fixture, "cache")},
+      env: {PATH: `${bin}:${process.env.PATH}`, HOME: fixture, XDG_CACHE_HOME: "relative-cache", GITHUB_ENV: join(fixture, "github-env")},
     });
-    const cache = join(fixture, "cache", "tauri");
+    const cache = join(fixture, ".cache", "tauri");
     const result = run();
     if (failure) {
       assert.equal(result.status, 1, result.stderr + result.stdout);
       assert.throws(() => readFileSync(join(cache, "linuxdeploy-plugin-appimage-x86_64", "linuxdeploy-plugin-appimage.AppImage")), {code: "ENOENT"});
+      assert.throws(() => readFileSync(join(fixture, "github-env")), {code: "ENOENT"});
       return;
     }
     assert.equal(result.status, 0, result.stderr + result.stdout);
-    // The bundler looks for exactly these paths before it downloads anything.
-    for (const path of ["AppRun-x86_64", "linuxdeploy-07333c6-x86_64/linuxdeploy-07333c6-x86_64.AppImage", "linuxdeploy-plugin-appimage-x86_64/linuxdeploy-plugin-appimage.AppImage"]) {
+    // The bundler looks for exactly the first three paths before it downloads anything.
+    for (const path of ["AppRun-x86_64", "linuxdeploy-07333c6-x86_64/linuxdeploy-07333c6-x86_64.AppImage", "linuxdeploy-plugin-appimage-x86_64/linuxdeploy-plugin-appimage.AppImage", "type2-runtime-x86_64"]) {
       assert.match(readFileSync(join(cache, path), "utf8"), /^https:\/\/github\.com\//);
     }
-    assert.equal(run("--verify").status, 0);
-    writeFileSync(join(cache, "linuxdeploy-x86_64.AppImage"), "fetched by the bundler");
-    assert.equal(run("--verify").status, 1, "a file outside the checked set must fail verification");
+    assert.equal(readFileSync(join(fixture, "github-env"), "utf8"), `LDAI_RUNTIME_FILE=${join(cache, "type2-runtime-x86_64")}\n`);
+
+    const appimage = join(fixture, "nteract.AppImage");
+    writeFileSync(appimage, readFileSync(join(cache, "type2-runtime-x86_64"), "utf8") + "squashfs");
+    assert.equal(run("--verify", appimage).status, 0);
+    assert.equal(run("--verify").status, 1, "verification needs the built AppImage");
+
+    const other = join(fixture, "other.AppImage");
+    writeFileSync(other, "another runtime, then squashfs padded past the checked runtime's length".padEnd(200));
+    assert.equal(run("--verify", other).status, 1, "an AppImage with another runtime must fail");
+
+    for (const fetched of [
+      path => writeFileSync(path, "fetched by the bundler"),
+      path => symlinkSync(join(cache, "AppRun-x86_64"), path),
+    ]) {
+      const extra = join(cache, "linuxdeploy-x86_64.AppImage");
+      fetched(extra);
+      assert.equal(run("--verify", appimage).status, 1, "an entry outside the checked set must fail");
+      rmSync(extra);
+    }
+    assert.equal(run("--verify", appimage).status, 0);
   });
 }
 

@@ -677,7 +677,7 @@ jobs:
       - name: Build AppImage without release signing
         working-directory: crates/notebook
         run: cargo tauri build --ci --bundles appimage --config '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'
-      - run: bash scripts/ci/install-appimage-tools.sh --verify
+      - run: bash scripts/ci/install-appimage-tools.sh --verify target/release/bundle/appimage/*.AppImage
       - name: Smoke AppImage in Fedora ARM64
         run: |
           APPIMAGES=(target/release/bundle/appimage/*.AppImage)

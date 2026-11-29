@@ -391,12 +391,11 @@ jobs:
           }
 
       - name: Generate throwaway updater keypair
-        # tauri.conf.json declares an updater pubkey for production releases,
-        # so the NSIS build needs a private key to write an updater
-        # signature. --config overrides can't skip this (an empty pubkey
-        # still counts as "set"). Generate a single-use keypair on the
-        # runner. Its signature does not verify against the production
-        # pubkey, which matches the install-and-throw-away smoke shape.
+        # The smoke keeps updater signing on, as a release build has it, so
+        # the NSIS build needs a private key. Generate a single-use keypair
+        # on the runner. Its signature does not verify against the
+        # production pubkey in tauri.conf.json, which matches the
+        # install-and-throw-away smoke shape.
         shell: pwsh
         run: |
           $keyPath = "$env:RUNNER_TEMP\tauri-smoke.key"
