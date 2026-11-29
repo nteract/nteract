@@ -50,10 +50,6 @@ sha256_of() {
   fi
 }
 
-installed_version() {
-  cargo tauri --version 2>/dev/null | awk '{print $2}'
-}
-
 install_from_crates() {
   cargo install tauri-cli --version "$version" --locked --force
 }
@@ -88,17 +84,18 @@ if [[ -n "$expected_sha256" ]]; then
     echo "::warning::Tauri CLI download failed; building tauri-cli $version from crates.io"
     install_from_crates
   fi
-elif [[ -x "$cargo_bin/cargo-tauri" && "$(installed_version)" == "$version" ]]; then
-  echo "Tauri CLI v$version is already installed at $cargo_bin/cargo-tauri"
 else
   echo "No checked Tauri CLI archive for v$version on $(uname -s)-$(uname -m); building tauri-cli from crates.io"
   install_from_crates
 fi
 
 # A failed replacement must not leave an older cargo-tauri to do the build.
-found="$(installed_version || true)"
-if [[ "$found" != "$version" ]]; then
-  echo "::error::cargo tauri reports '${found:-nothing}', expected $version"
+if ! reported="$(cargo tauri --version)"; then
+  echo "::error::cargo tauri --version failed"
   exit 1
 fi
-cargo tauri --version
+if [[ "$reported" != "tauri-cli $version" ]]; then
+  echo "::error::cargo tauri reports '$reported', expected 'tauri-cli $version'"
+  exit 1
+fi
+echo "$reported"

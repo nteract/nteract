@@ -1407,6 +1407,9 @@ jobs:
           cp target/release/nteract-cli "crates/notebook/binaries/nteract-cli-$TARGET"
           cp target/release/nteract-mcp "crates/notebook/binaries/nteract-mcp-$TARGET"
 
+      - name: Install checked AppImage packaging tools
+        run: bash scripts/ci/install-appimage-tools.sh
+
       - name: Build with tauri-action
         uses: tauri-apps/tauri-action@v0
         env:
@@ -1418,6 +1421,9 @@ jobs:
           tauriScript: cargo tauri
           args: --bundles appimage --config '{"build":{"beforeBuildCommand":""}}'
           includeUpdaterJson: false
+
+      - name: Verify the bundler used only the checked tools
+        run: bash scripts/ci/install-appimage-tools.sh --verify
 
       - name: Collect artifacts
         env:

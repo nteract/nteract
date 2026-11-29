@@ -742,6 +742,8 @@ test("no workflow or composite action splices inputs or event fields into a run 
   }
 });
 
+const tauriCliPin = parseYaml(readFileSync(new URL("../../.github/actions/install-tauri-cli/action.yml", import.meta.url), "utf8")).inputs.version.default;
+
 test("every Tauri build runs the pinned cargo-tauri", () => {
   const directory = new URL("../../.github/", import.meta.url);
   const builds = [];
@@ -771,66 +773,140 @@ test("every Tauri build runs the pinned cargo-tauri", () => {
     "release-common.yml build-notebook-windows-x64",
     "smoke.yml windows-smoke",
   ]);
-  const pin = parseYaml(readFileSync(new URL("actions/install-tauri-cli/action.yml", directory), "utf8")).inputs.version.default;
-  assert.match(pin, /^\d+\.\d+\.\d+$/);
+  assert.match(tauriCliPin, /^\d+\.\d+\.\d+$/);
   const script = name => readFileSync(new URL(`../ci/${name}`, import.meta.url), "utf8");
-  assert.ok(script("install-tauri-cli.sh").includes(`version="\${TAURI_CLI_VERSION:-${pin}}"\n`), "the shell default must match the action's pin");
-  assert.ok(script("install-tauri-cli.ps1").includes(`  $Version = "${pin}"\n`), "the PowerShell default must match the action's pin");
-  const listed = pin.replaceAll(".", "\\.") + "/[a-z0-9_-]+";
-  assert.match(script("install-tauri-cli.sh"), new RegExp(`^  ${listed}\\) expected_sha256=[0-9a-f]{64} ;;$`, "m"), "the shell installer must list a digest for the pin");
-  assert.match(script("install-tauri-cli.ps1"), new RegExp(`^  "${listed}" += "[0-9a-f]{64}"$`, "m"), "the PowerShell installer must list a digest for the pin");
+  assert.ok(script("install-tauri-cli.sh").includes(`version="\${TAURI_CLI_VERSION:-${tauriCliPin}}"\n`), "the shell default must match the action's pin");
+  assert.ok(script("install-tauri-cli.ps1").includes(`  $Version = "${tauriCliPin}"\n`), "the PowerShell default must match the action's pin");
+  for (const target of ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]) {
+    assert.match(script("install-tauri-cli.sh"), new RegExp(`^  ${tauriCliPin}/${target}\\) expected_sha256=[0-9a-f]{64} ;;$`, "m"), `no digest for ${target}`);
+  }
+  for (const target of ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]) {
+    assert.match(script("install-tauri-cli.ps1"), new RegExp(`^  "${tauriCliPin}/${target}" += "[0-9a-f]{64}"$`, "m"), `no digest for ${target}`);
+  }
   const paths = validation.split("\n  workflow_dispatch:")[0];
-  for (const path of [".github/actions/install-tauri-cli/**", "scripts/ci/install-tauri-cli.sh", "scripts/ci/install-tauri-cli.ps1"]) {
+  for (const path of [".github/actions/install-tauri-cli/**", "scripts/ci/install-tauri-cli.sh", "scripts/ci/install-tauri-cli.ps1", "scripts/ci/install-appimage-tools.sh"]) {
     assert.ok(paths.includes(`      - ${path}\n`), `release validation must run when ${path} changes`);
   }
 });
 
-for (const failure of ["checksum", "failed replacement", "unlisted version", null]) {
-  test(`Tauri CLI install ${failure ? `handles ${failure}` : "replaces a cached binary from the checked archive"}`, (t) => {
+// Each case starts with a cargo-tauri already in CARGO_HOME, as rust-cache leaves one.
+for (const [name, {cached = tauriCliPin, download = true, digestMatches = true, cratesStatus = 0, version}] of Object.entries({
+  "replaces a cached binary of the same version from the checked archive": {},
+  "rejects an archive with the wrong digest": {digestMatches: false},
+  "fails when the download and the crates.io build both fail": {download: false, cratesStatus: 23},
+  "fails when a crates.io build leaves an older binary in place": {download: false, cached: "2.11.0"},
+  "builds a version without a digest from crates.io": {version: "0.0.1"},
+})) {
+  test(`Tauri CLI install ${name}`, (t) => {
     const fixture = mkdtempSync(join(tmpdir(), "tauri-cli-install-"));
     t.after(() => rmSync(fixture, {recursive: true, force: true}));
     const bin = join(fixture, "bin");
     const cargoBin = join(fixture, "cargo", "bin");
     mkdirSync(bin);
     mkdirSync(cargoBin, {recursive: true});
-    const source = readFileSync(new URL("../ci/install-tauri-cli.sh", import.meta.url), "utf8");
-    const digest = /2\.13\.0\/x86_64-unknown-linux-gnu\) expected_sha256=([0-9a-f]{64})/.exec(source)[1];
-    const tool = (name, lines) => writeFileSync(join(bin, name), ["#!/bin/sh", `echo ${name} >> "$FIXTURE/calls"`, ...lines].join("\n"), {mode: 0o755});
+    const installer = new URL("../ci/install-tauri-cli.sh", import.meta.url);
+    const digest = new RegExp(`${tauriCliPin}/x86_64-unknown-linux-gnu\\) expected_sha256=([0-9a-f]{64})`).exec(readFileSync(installer, "utf8"))[1];
+    const tool = (tool, lines) => writeFileSync(join(bin, tool), ["#!/bin/sh", `echo ${tool} >> "$FIXTURE/calls"`, ...lines].join("\n"), {mode: 0o755});
     tool("uname", ['[ "$1" = "-s" ] && echo Linux || echo x86_64']);
     tool("curl", [
-      `[ ${failure === "failed replacement" ? 1 : 0} = 0 ] || exit 22`,
+      `[ ${download} = true ] || exit 22`,
       'while [ $# -gt 1 ]; do [ "$1" = "-o" ] && out="$2"; shift; done',
       'echo archive > "$out"',
     ]);
-    tool("sha256sum", [`echo "${failure === "checksum" ? "0".repeat(64) : digest}  $1"`]);
-    tool("tar", ['printf "#!/bin/sh\\necho tauri-cli 2.13.0\\n" > "$4/cargo-tauri"']);
-    // `cargo tauri` dispatches to the installed plugin. `cargo install` succeeds without replacing it.
-    tool("cargo", ['[ "$1" = "tauri" ] || exit 0', 'shift', 'exec "$CARGO_HOME/bin/cargo-tauri" "$@"']);
-    writeFileSync(join(cargoBin, "cargo-tauri"), "#!/bin/sh\necho tauri-cli 2.11.0\n", {mode: 0o755});
-    const result = spawnSync("bash", [fileURLToPath(new URL("../ci/install-tauri-cli.sh", import.meta.url))], {
+    tool("sha256sum", [`echo "${digestMatches ? digest : "0".repeat(64)}  $1"`]);
+    tool("tar", [`printf "#!/bin/sh\\necho tauri-cli ${tauriCliPin}\\n# from the archive\\n" > "$4/cargo-tauri"`]);
+    // `cargo tauri` dispatches to the installed plugin. `cargo install` never writes one.
+    tool("cargo", [
+      `if [ "$1" = "install" ]; then echo "$*" > "$FIXTURE/cargo-install"; exit ${cratesStatus}; fi`,
+      "shift",
+      'exec "$CARGO_HOME/bin/cargo-tauri" "$@"',
+    ]);
+    writeFileSync(join(cargoBin, "cargo-tauri"), `#!/bin/sh\necho tauri-cli ${cached}\n# from the cache\n`, {mode: 0o755});
+    const result = spawnSync("bash", [fileURLToPath(installer)], {
       encoding: "utf8",
       timeout: 10_000,
       env: {
         PATH: `${bin}:${process.env.PATH}`, HOME: fixture, CARGO_HOME: join(fixture, "cargo"), FIXTURE: fixture,
-        GITHUB_PATH: join(fixture, "github-path"), ...(failure === "unlisted version" ? {TAURI_CLI_VERSION: "2.12.6"} : {}),
+        GITHUB_PATH: join(fixture, "github-path"), ...(version ? {TAURI_CLI_VERSION: version} : {}),
       },
     });
     assert.ifError(result.error);
     const calls = readFileSync(join(fixture, "calls"), "utf8").split("\n");
     const installed = readFileSync(join(cargoBin, "cargo-tauri"), "utf8");
-    if (failure === null) {
+    const succeeds = download && digestMatches && !version;
+    assert.equal(calls.includes("curl"), !version, "only a version with a digest is downloaded");
+    assert.equal(calls.includes("tar"), succeeds, "only a checked archive is unpacked");
+    assert.equal(installed.includes("# from the archive"), succeeds);
+    if (download && !version) {
+      assert.throws(() => readFileSync(join(fixture, "cargo-install")), {code: "ENOENT"}, "a downloaded archive never falls back to crates.io");
+    } else {
+      assert.equal(readFileSync(join(fixture, "cargo-install"), "utf8"), `install tauri-cli --version ${version ?? tauriCliPin} --locked --force\n`);
+    }
+    if (succeeds) {
       assert.equal(result.status, 0, result.stderr + result.stdout);
-      assert.match(installed, /tauri-cli 2\.13\.0/);
-      assert.match(result.stdout, /^tauri-cli 2\.13\.0$/m);
+      assert.match(result.stdout, new RegExp(`^tauri-cli ${tauriCliPin}$`, "m"));
       assert.equal(readFileSync(join(fixture, "github-path"), "utf8"), `${cargoBin}\n`);
+    } else if (cratesStatus) {
+      assert.equal(result.status, cratesStatus, result.stderr + result.stdout);
+    } else {
+      assert.equal(result.status, 1, result.stderr + result.stdout);
+      assert.match(result.stdout, digestMatches ? new RegExp(`::error::cargo tauri reports 'tauri-cli ${cached}', expected 'tauri-cli ${version ?? tauriCliPin}'`) : /::error::cargo-tauri-x86_64-unknown-linux-gnu\.tgz sha256 is 0{64}/);
+    }
+  });
+}
+
+test("Linux AppImage builds install checked packaging tools and verify the cache afterward", () => {
+  const install = "bash scripts/ci/install-appimage-tools.sh";
+  for (const [file, id] of [["release-common", "build-notebook-linux"], ["release-validation", "linux-arm64-appimage"]]) {
+    const steps = parseYaml(workflow(file)).jobs[id].steps;
+    const installed = steps.findIndex(step => step.run === install);
+    const built = steps.findIndex(step => String(step.uses ?? "").startsWith("tauri-apps/tauri-action@") || String(step.run ?? "").startsWith("cargo tauri build "));
+    const verified = steps.findIndex(step => step.run === `${install} --verify`);
+    assert.ok(installed >= 0 && installed < built && built < verified, `${file} ${id} must install, build, then verify`);
+    for (const index of [installed, verified]) assert.equal(steps[index].if, undefined, `${file} ${id} must cover every matrix leg`);
+  }
+});
+
+for (const failure of ["checksum", null]) {
+  test(`AppImage tools ${failure ? "reject a helper with the wrong digest" : "fill the cache, and verification rejects a file the bundler fetched"}`, (t) => {
+    const fixture = mkdtempSync(join(tmpdir(), "appimage-tools-"));
+    t.after(() => rmSync(fixture, {recursive: true, force: true}));
+    const bin = join(fixture, "bin");
+    mkdirSync(bin);
+    const installer = new URL("../ci/install-appimage-tools.sh", import.meta.url);
+    const [apprun, linuxdeploy, plugin] = ["apprun", "linuxdeploy", "plugin"].map(name => new RegExp(`${name}_sha256=([0-9a-f]{64})`).exec(readFileSync(installer, "utf8"))[1]);
+    const tool = (name, lines) => writeFileSync(join(bin, name), ["#!/bin/sh", ...lines].join("\n"), {mode: 0o755});
+    tool("uname", ['[ "$1" = "-s" ] && echo Linux || echo x86_64']);
+    // A download holds its own URL, and the digest stub answers from that URL.
+    tool("curl", ['for arg; do case "$arg" in https://*) url="$arg" ;; esac; last="$arg"; done', 'echo "$url" > "$last"']);
+    tool("sha256sum", [
+      'case "$(cat "$1")" in',
+      `  */apprun-old/AppRun-x86_64) echo "${apprun}  $1" ;;`,
+      `  */linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage) echo "${linuxdeploy}  $1" ;;`,
+      `  */continuous/linuxdeploy-plugin-appimage-x86_64.AppImage) echo "${failure ? "0".repeat(64) : plugin}  $1" ;;`,
+      '  *) echo "unexpected  $1" ;;',
+      "esac",
+    ]);
+    const run = (...args) => spawnSync("bash", [fileURLToPath(installer), ...args], {
+      encoding: "utf8",
+      timeout: 10_000,
+      env: {PATH: `${bin}:${process.env.PATH}`, HOME: fixture, XDG_CACHE_HOME: join(fixture, "cache")},
+    });
+    const cache = join(fixture, "cache", "tauri");
+    const result = run();
+    if (failure) {
+      assert.equal(result.status, 1, result.stderr + result.stdout);
+      assert.throws(() => readFileSync(join(cache, "linuxdeploy-plugin-appimage-x86_64", "linuxdeploy-plugin-appimage.AppImage")), {code: "ENOENT"});
       return;
     }
-    assert.notEqual(result.status, 0, "a cached 2.11.0 binary must not satisfy the pin");
-    assert.match(installed, /tauri-cli 2\.11\.0/);
-    assert.equal(calls.includes("tar"), false, "an unchecked archive is never unpacked");
-    assert.equal(calls.includes("curl"), failure !== "unlisted version", "a version without a digest is never downloaded");
-    if (failure === "checksum") assert.match(result.stdout, /::error::cargo-tauri-x86_64-unknown-linux-gnu\.tgz sha256 is 0{64}/);
-    else assert.match(result.stdout, /::error::cargo tauri reports '2\.11\.0', expected 2\.1[23]\.\d+/);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    // The bundler looks for exactly these paths before it downloads anything.
+    for (const path of ["AppRun-x86_64", "linuxdeploy-07333c6-x86_64/linuxdeploy-07333c6-x86_64.AppImage", "linuxdeploy-plugin-appimage-x86_64/linuxdeploy-plugin-appimage.AppImage"]) {
+      assert.match(readFileSync(join(cache, path), "utf8"), /^https:\/\/github\.com\//);
+    }
+    assert.equal(run("--verify").status, 0);
+    writeFileSync(join(cache, "linuxdeploy-x86_64.AppImage"), "fetched by the bundler");
+    assert.equal(run("--verify").status, 1, "a file outside the checked set must fail verification");
   });
 }
 
