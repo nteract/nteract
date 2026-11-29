@@ -59,6 +59,7 @@ export function CommentsPanel({
   principal = null,
   hovered = null,
   onClose,
+  onNewComment,
   onReveal,
   onSelect,
 }) {
@@ -499,6 +500,11 @@ export function CommentsPanel({
                     onClick={() => setExpanded(!expanded)}
                   />
                 )}
+                {onNewComment && (
+                  <button className="subtle-button" onClick={onNewComment}>
+                    New comment
+                  </button>
+                )}
                 <PaneClose label="Close comments" onClick={onClose} />
               </PaneHeader>
               <div className="comments-filters">
@@ -583,7 +589,7 @@ export function CommentsPanel({
                 )}
                 {!visible.length && (
                   <p className="muted comments-empty">
-                    {emptyText(filter, threads.length, session.canComment)}
+                    {emptyText(filter, threads.length, session.canComment && !onNewComment)}
                   </p>
                 )}
                 {groups.map((group) => (

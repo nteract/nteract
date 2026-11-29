@@ -206,8 +206,11 @@ function PopoverSurface({ composer, session, containerRef, state, current, body 
   }, [composer]);
 
   let draftProblem = "";
+  let quote = current.quote;
   try {
-    resolveCommentDraft(session.doc, current.draft);
+    const resolved = resolveCommentDraft(session.doc, current.draft);
+    if (resolved.selected_text && !resolved.selected_text.includes("\ufffc"))
+      quote = resolved.selected_text;
   } catch (error) {
     draftProblem = error.message;
   }
@@ -274,6 +277,7 @@ function PopoverSurface({ composer, session, containerRef, state, current, body 
           if (canSend) composer.submit();
         }}
       >
+        {sheet && quote && <blockquote className="composer-context">{quote}</blockquote>}
         <CommentRichText
           label={COMMENT_POPOVER_LABEL}
           value={body}
