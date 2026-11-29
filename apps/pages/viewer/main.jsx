@@ -321,6 +321,7 @@ function App() {
   // Rendered only beside a session; handlers read editor.module when they run.
   const {
     WordgardEditor,
+    SelectionCommentButton,
     CommentsPanel,
     SourcesPanel,
     CommentPopover,
@@ -2304,42 +2305,47 @@ function App() {
                 session.canComment &&
                 !sidePanel &&
                 !["open", "sending"].includes(composerState.state.name) && (
-                  <div className="reading-comment-action">
-                    {pickingParagraph ? (
-                      <>
-                        <span role="status">Tap a paragraph</span>
+                  <>
+                    {composerState.state.name === "idle" && !pickingParagraph && (
+                      <SelectionCommentButton article={article} onComment={openReadingDraft} />
+                    )}
+                    <div className="reading-comment-action">
+                      {pickingParagraph ? (
+                        <>
+                          <span role="status">Tap a paragraph</span>
+                          <button
+                            className="subtle-button"
+                            onClick={() => setPickingParagraph(false)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
                         <button
                           className="subtle-button"
-                          onClick={() => setPickingParagraph(false)}
+                          ref={readingCommentButton}
+                          onPointerDown={(event) => {
+                            pressedPassage.current = editor.module.selectedMobilePassage(
+                              article.current,
+                            );
+                            event.preventDefault();
+                          }}
+                          onPointerCancel={() => {
+                            pressedPassage.current = null;
+                          }}
+                          onClick={(event) =>
+                            beginReadingComment(
+                              (event.detail && pressedPassage.current) ||
+                                editor.module.selectedMobilePassage(article.current),
+                            )
+                          }
                         >
-                          Cancel
+                          <MessageSquarePlus size={18} aria-hidden="true" />
+                          {composerState.state.name === "dismissed" ? "Resume draft" : "Comment"}
                         </button>
-                      </>
-                    ) : (
-                      <button
-                        className="subtle-button"
-                        ref={readingCommentButton}
-                        onPointerDown={(event) => {
-                          pressedPassage.current = editor.module.selectedMobilePassage(
-                            article.current,
-                          );
-                          event.preventDefault();
-                        }}
-                        onPointerCancel={() => {
-                          pressedPassage.current = null;
-                        }}
-                        onClick={(event) =>
-                          beginReadingComment(
-                            (event.detail && pressedPassage.current) ||
-                              editor.module.selectedMobilePassage(article.current),
-                          )
-                        }
-                      >
-                        <MessageSquarePlus size={18} aria-hidden="true" />
-                        {composerState.state.name === "dismissed" ? "Resume draft" : "Comment"}
-                      </button>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  </>
                 )}
               <CommentsPanel
                 key={session.pageId}

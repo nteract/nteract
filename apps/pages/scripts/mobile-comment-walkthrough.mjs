@@ -51,7 +51,9 @@ export async function mobileCommentWalkthrough(page, paragraph, phrase) {
   // Exercise the selected-words shortcut with a backwards native range.
   // Playwright cannot drag iOS's system selection handles.
   await selectPhrase();
-  await comment.tap();
+  const inline = page.getByRole("button", { name: "Comment on selected text" });
+  await expect(inline).toBeVisible();
+  await inline.tap();
   await expect(sheet.locator("blockquote")).toHaveText(phrase);
   await cancel.tap();
   await page.getByRole("button", { name: "Comments", exact: true }).tap();

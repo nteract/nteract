@@ -36,16 +36,23 @@ export function registerMobilePassages(editor, replica, id, getMap) {
 
 // Read Safari's native range before the Comment button takes focus. A
 // read-only Wordgard doesn't have to be focused or own this selection.
-export function selectedMobilePassage(article) {
+export function mobilePassageRange(article) {
   const selection = article?.ownerDocument.getSelection();
   if (!selection?.rangeCount || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
   const start = range.startContainer;
   const content = (start.nodeType === 1 ? start : start.parentElement)?.closest("wg-content");
-  const passage = passages.get(content);
-  if (!passage || !article.contains(content) || !content.contains(range.endContainer)) return null;
+  if (!passages.has(content) || !article.contains(content) || !content.contains(range.endContainer))
+    return null;
+  return { range, passage: passages.get(content) };
+}
+
+export function selectedMobilePassage(article) {
+  const selected = mobilePassageRange(article);
+  if (!selected) return null;
+  const { range, passage } = selected;
   return passage.capture({
-    anchor: passage.editor.posAtDOM(start, range.startOffset),
+    anchor: passage.editor.posAtDOM(range.startContainer, range.startOffset),
     head: passage.editor.posAtDOM(range.endContainer, range.endOffset),
   });
 }

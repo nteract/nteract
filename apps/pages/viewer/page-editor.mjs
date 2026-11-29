@@ -13,6 +13,7 @@ export {
   placeContinuationCaret,
   writingContinuation,
 } from "./writing-continuation.mjs";
+export { SelectionCommentButton } from "./SelectionCommentButton.jsx";
 export { selectedMobilePassage } from "./mobile-passage.mjs";
 export { WordgardEditor } from "./WordgardEditor.jsx";
 export { onRendererUnavailable } from "./wordgard-widgets.mjs";

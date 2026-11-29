@@ -4,6 +4,7 @@ import { resolveCommentDraft } from "./comment-draft.mjs";
 import { hasDraftText } from "./comment-composer.mjs";
 import { COMMENTS_SHEET_QUERY } from "./comments-layout.mjs";
 import { commentPopoverPosition, commentSheetPosition, passageRect } from "./comment-popover.mjs";
+import { visibleViewport } from "./selection-toolbar.mjs";
 import { CommentRichText } from "./CommentRichText.jsx";
 import { useStore } from "./store.mjs";
 import "./comments.css";
@@ -70,18 +71,6 @@ function focusStops(root) {
   return [...(root?.querySelectorAll(FOCUSABLE) ?? [])].filter(
     (element) => !element.closest("[hidden]") && !element.closest("[inert]"),
   );
-}
-
-function visibleViewport() {
-  const viewport = window.visualViewport;
-  const left = viewport?.offsetLeft ?? 0,
-    top = viewport?.offsetTop ?? 0;
-  return {
-    left,
-    top: Math.max(document.querySelector(".app-header")?.getBoundingClientRect().bottom ?? 0, top),
-    right: left + (viewport?.width ?? innerWidth),
-    bottom: top + (viewport?.height ?? innerHeight),
-  };
 }
 
 /**

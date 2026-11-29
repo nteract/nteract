@@ -45,3 +45,15 @@ export function selectionToolbarPosition({ start, end, width, height, viewport, 
     top: Math.round(y),
   };
 }
+
+export function visibleViewport() {
+  const viewport = window.visualViewport;
+  const left = viewport?.offsetLeft ?? 0,
+    top = viewport?.offsetTop ?? 0;
+  return {
+    left,
+    top: Math.max(document.querySelector(".app-header")?.getBoundingClientRect().bottom ?? 0, top),
+    right: left + (viewport?.width ?? innerWidth),
+    bottom: top + (viewport?.height ?? innerHeight),
+  };
+}
