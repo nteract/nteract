@@ -77,7 +77,7 @@ export const pageLinkPath = (page) => pagePath(page.page_id, pageTitleSlug(page.
 export const pageUrl = (origin, page) => new URL(pageLinkPath(page), origin).href;
 
 // New Projects get prj_ IDs; sp_ IDs predate the Project name and stay valid.
-const projectIdPattern =
+export const projectIdPattern =
   /^(prj|sp)_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const isProjectId = (id) => projectIdPattern.test(id ?? "");
 

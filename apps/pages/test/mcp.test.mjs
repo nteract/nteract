@@ -6,6 +6,7 @@ import { handleMcp as handleMcpRequest, tools } from "../mcp.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 import { logUsage } from "../worker/usage.mjs";
 import { CURSOR_MAX_LENGTH } from "../worker/catalog-index.mjs";
+import { projectIdPattern } from "../shared/routes.mjs";
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
 const handleMcp = (request, invoke) => handleMcpRequest(request, invoke, env);
 const request = (method, params = {}, id = 1) =>
@@ -293,7 +294,7 @@ test("every Page tool takes project_id in place of page_id for Project content",
     const { inputSchema } = tools.find((tool) => tool.name === name);
     const { page_id, project_id } = inputSchema.properties;
     assert.equal(page_id.type, "string", name);
-    assert.equal(project_id.pattern, "^(prj|sp)_", name);
+    assert.equal(project_id.pattern, projectIdPattern.source, name);
     assert.match(project_id.description, /never both \(invalid_arguments\)/i, name);
     // Exactly one of the two: neither is in required; oneOf says which.
     assert.ok(!inputSchema.required.includes("page_id"), name);
