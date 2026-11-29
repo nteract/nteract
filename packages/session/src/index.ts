@@ -34,6 +34,7 @@ export {
   secretHash,
   serverOidcEnabled,
   serverSessionContext,
+  serializeServerSession,
   serverSessionCookie,
   serverSessionId,
   serverSessionIds,

@@ -52,7 +52,8 @@ import {
   recordOrganizationMemberships,
 } from "./organization-memberships.mjs";
 
-const BINDING_COOKIE = "__Host-pages_authsu_login";
+const LEGACY_BINDING_COOKIE = "__Host-pages_authsu_login";
+const STATE_BINDING_PREFIX = "state:";
 const LOGIN_PATH = "/api/auth/login";
 const CALLBACK_PATH = "/oidc";
 // How long a person has to get through authsu's sign-in page.
@@ -140,10 +141,16 @@ function safeReturnTo(value, origin) {
   return url.pathname + url.search + url.hash;
 }
 
-function bindingOf(request) {
-  const value = cookieValue(request, BINDING_COOKIE);
+function bindingOf(request, name) {
+  const value = cookieValue(request, name);
   return value && SECRET.test(value) ? value : null;
 }
+
+// Keep the __Host- prefix: browsers require Secure, Path=/ and no Domain,
+// so a sibling subdomain cannot set a binding on behalf of Pages.
+const bindingCookie = (name, value, maxAge) =>
+  `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+const transactionCookie = (stateHash) => `${LEGACY_BINDING_COOKIE}_${stateHash}`;
 
 async function readLimited(response) {
   if (!response.body) return "";
@@ -256,7 +263,7 @@ async function exchange(fetcher, endpoint, params) {
     !value ||
     typeof value.access_token !== "string" ||
     String(value.token_type).toLowerCase() !== "bearer" ||
-    !Number.isFinite(value.expires_in) ||
+    !Number.isSafeInteger(value.expires_in) ||
     value.expires_in <= 0 ||
     (value.id_token !== undefined && (typeof value.id_token !== "string" || !value.id_token.trim()))
   )
@@ -271,8 +278,8 @@ async function exchange(fetcher, endpoint, params) {
 }
 
 /** `GET /api/auth/login`: stores the transaction under a new `state` and sends
- * the browser to authsu. A browser that already has a binding keeps it, so a
- * sign-in started in a second tab doesn't break the one in the first. */
+ * the browser to authsu. Each login gets its own binding cookie, including
+ * overlapping starts before either response reaches the browser. */
 async function beginLogin(request, env, config, fetcher) {
   const supplied = request.headers.get("origin");
   if (
@@ -287,7 +294,7 @@ async function beginLogin(request, env, config, fetcher) {
     return signInFailed(error instanceof AuthsuUnavailable ? 503 : 502, "discovery_failed");
   }
   const state = randomSecret();
-  const binding = bindingOf(request) ?? randomSecret();
+  const binding = randomSecret();
   const transaction = {
     issuer: config.issuer,
     client: clientBinding(config),
@@ -303,7 +310,7 @@ async function beginLogin(request, env, config, fetcher) {
       "INSERT INTO authsu_login_transactions (state_hash, binding_hash, sealed, expires_at) VALUES (?, ?, ?, ?)",
     ).bind(
       stateHash,
-      await secretHash(binding),
+      STATE_BINDING_PREFIX + (await secretHash(binding)),
       await sealServerSecret(env, transaction, `authsu-login:${stateHash}`),
       now + LOGIN_SECONDS,
     ),
@@ -320,15 +327,11 @@ async function beginLogin(request, env, config, fetcher) {
     code_challenge_method: "S256",
     code_challenge: await secretHash(transaction.verifier),
   }).toString();
-  return noStore(
-    new Response(null, {
-      status: 302,
-      headers: {
-        Location: url.href,
-        "Set-Cookie": `${BINDING_COOKIE}=${binding}; Path=/; Max-Age=${LOGIN_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
-      },
-    }),
-  );
+  const headers = new Headers({
+    Location: url.href,
+    "Set-Cookie": bindingCookie(transactionCookie(stateHash), binding, LOGIN_SECONDS),
+  });
+  return noStore(new Response(null, { status: 302, headers }));
 }
 
 /** Tells the person a sign-in didn't finish and offers another. The audit log
@@ -453,8 +456,13 @@ async function completeLogin(request, env, config, fetcher) {
     return signInFailed(400, "transaction_missing");
   }
   if (row.expires_at <= now) return signInFailed(400, "transaction_expired");
-  const binding = bindingOf(request);
-  if (!binding || (await secretHash(binding)) !== row.binding_hash)
+  // Only transactions started by an older Worker have an unprefixed hash.
+  // A new transaction never accepts the shared cookie.
+  const scoped = row.binding_hash.startsWith(STATE_BINDING_PREFIX);
+  const name = scoped ? transactionCookie(stateHash) : LEGACY_BINDING_COOKIE;
+  const expected = scoped ? row.binding_hash.slice(STATE_BINDING_PREFIX.length) : row.binding_hash;
+  const binding = bindingOf(request, name);
+  if (!binding || (await secretHash(binding)) !== expected)
     return signInFailed(400, "binding_mismatch");
   let transaction;
   try {
@@ -523,18 +531,10 @@ async function completeLogin(request, env, config, fetcher) {
     },
     browserSessionOptions,
   );
-  const done = noStore(
-    new Response(null, {
-      status: 303,
-      headers: { Location: returnTo, "Set-Cookie": sessionCookie },
-    }),
-  );
-  // The sign-in is over: the binding has nothing left to bind.
-  done.headers.append(
-    "Set-Cookie",
-    `${BINDING_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
-  );
-  return done;
+  const headers = new Headers({ Location: returnTo, "Set-Cookie": sessionCookie });
+  // Older transactions may still share their binding until its ten-minute expiry.
+  if (scoped) headers.append("Set-Cookie", bindingCookie(name, "", 0));
+  return noStore(new Response(null, { status: 303, headers }));
 }
 
 /** The provider `serverOidcSessionStatus` needs for a deployment that signs in
@@ -549,10 +549,7 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
       if (
         bundle?.kind !== "authsu" ||
         bundle.issuer !== config.issuer ||
-        // Sessions from the original adapter carried only the issuer. Their
-        // refresh is still bound to client_id at authsu and the principal in
-        // the Pages session row. Save the current settings on first renewal.
-        (bundle.client !== undefined && !sameClient(bundle.client, config)) ||
+        !sameClient(bundle.client, config) ||
         typeof bundle.refreshToken !== "string" ||
         !bundle.refreshToken.trim() ||
         typeof bundle.subject !== "string"

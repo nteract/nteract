@@ -1386,8 +1386,9 @@ shows the new slot registering its connections before the old one logs
 
 ## Identity provider
 
-Pages uses Anaconda sign-in by default. To use another provider, choose one:
+The standard Pages deployment uses Anaconda. Other deployments can use one of these sign-in methods:
 
+- A pre-registered OIDC client can use [server OIDC sign-in](#server-oidc-sign-in).
 - `PAGES_AUTHSU_URL` enables [authsu passkey sign-in](#authsu-passkey-sign-in).
 - `PAGES_KILO_APP_URL` enables [Kilo redirect sign-in](worker/kilo-handoff.mjs).
 - `PAGES_TAILSCALE_LOGINS` enables [Tailscale sign-in](#tailscale-sign-in) on a tailnet.
@@ -1402,6 +1403,38 @@ D1 for at most 10 seconds, and never past the session's expiry
 isolate that handles the sign-out. After sign-out or sign out everywhere,
 another isolate may accept the session for up to 10 seconds. The bound is a
 constant, not a setting.
+
+### Server OIDC sign-in
+
+Register the Pages origin's `/oidc` callback with the issuer. Set
+`NOTEBOOK_CLOUD_OIDC_FLOW=server`, `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`,
+`NOTEBOOK_CLOUD_OIDC_ISSUER` and `NOTEBOOK_CLOUD_OIDC_CLIENT_ID`. Set
+`NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE` to a stable value unique to that
+account directory before creating documents. Pages uses it with the subject
+to identify the owner. Configure the deployment's D1 binding and session
+signing key as for other browser sessions.
+
+The server flow uses authorization code with PKCE. It validates the ID token
+and a signed JWT access token whose audience includes the Pages client ID
+or a configured `NOTEBOOK_CLOUD_OIDC_AUDIENCE`. A confidential client also
+needs `NOTEBOOK_CLOUD_OIDC_CLIENT_SECRET` as a deployment secret.
+For a Keycloak public client, enable the standard authorization-code flow
+and PKCE S256, and register the exact callback URI. Make the realm's
+`offline_access` role available to the user and the `offline_access` client
+scope available to the client. Pages requests it to renew sessions. Add an
+audience mapper that includes the Pages client ID in the **access token**.
+The ID token already names the client.
+
+The [authsu adapter](#authsu-passkey-sign-in) supports authsu's public client
+metadata, opaque access token and organization claim.
+
+With a registered issuer and no Anaconda key verifier, Pages offers agent
+connections through OAuth. Email invitations require verified address
+evidence. The issuer supplies no Pages organization directory. Company-domain
+sharing is off by default. Existing OIDC deployments that explicitly enable
+`anaconda.com`, the reviewed company domain, and set their principal
+namespace retain their domain grants. The standard
+Anaconda deployment configures its key verifier explicitly.
 
 ### authsu passkey sign-in
 
@@ -1427,10 +1460,19 @@ D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
 and issuer paired with the same accounts to preserve document ownership. A
-different issuer needs a distinct principal namespace. Changing the issuer
-setting alone leaves existing Pages credentials active until their own expiry
-or revocation. Revoke existing sessions and agent grants when moving to a
-different account directory.
+different issuer needs a distinct principal namespace.
+
+When upgrading from the initial authsu adapter, switch traffic to the new
+version in one cutover. Users sign in once after the cutover. During a
+split rollout the two versions can clear each other's session cookies. Rolling
+back to the old version also requires signing in again.
+New authsu sessions are bound to the issuer, Pages origin, login resource
+and namespace. Changing one requires signing in again. Pages OAuth agent
+grants have their own lifetime. Before switching account directories, each
+account can revoke its grants and sessions on the old deployment through
+**Connected agents → Sign out everywhere**. See the
+[account revocation procedure](REFERENCE.md#authentication-and-sharing). Signing in again preserves document ownership under the same
+issuer and namespace.
 
 Configure the issuer and its passkey UI as well:
 

@@ -17,6 +17,9 @@ export interface ServerSessionEnvironment {
   NOTEBOOK_CLOUD_PUBLIC_ORIGIN?: string;
   NOTEBOOK_CLOUD_OIDC_ISSUER?: string;
   NOTEBOOK_CLOUD_OIDC_CLIENT_ID?: string;
+  PAGES_AUTHSU_URL?: string;
+  PAGES_AUTHSU_RESOURCE?: string;
+  PAGES_AUTHSU_PRINCIPAL_NAMESPACE?: string;
 }
 
 export const SERVER_SESSION_COOKIE = "__Host-nteract_cloud_server_session";
@@ -110,11 +113,33 @@ export interface ServerSessionRow {
 }
 
 export function serverSessionContext(env: ServerSessionEnvironment, origin: string): string {
+  if (env.PAGES_AUTHSU_URL) {
+    return JSON.stringify([
+      "authsu",
+      env.PAGES_AUTHSU_URL.replace(/\/$/, ""),
+      origin,
+      env.PAGES_AUTHSU_RESOURCE?.trim() || origin,
+      env.PAGES_AUTHSU_PRINCIPAL_NAMESPACE?.trim() || "user:authsu",
+    ]);
+  }
   return JSON.stringify([
     env.NOTEBOOK_CLOUD_OIDC_ISSUER?.trim(),
     env.NOTEBOOK_CLOUD_OIDC_CLIENT_ID?.trim(),
     origin,
   ]);
+}
+
+/** Record the kind of the verified grant next to its session projection.
+ * Older readers ignore this field; its absence means the sealed bundle must
+ * establish provenance before this reader accepts a legacy shared context. */
+export function serializeServerSession(
+  session: CloudAppSession,
+  bundle: Record<string, unknown>,
+): string {
+  return JSON.stringify({
+    ...session,
+    bundleKind: typeof bundle.kind === "string" ? bundle.kind : null,
+  });
 }
 
 export interface ServerSessionLookupEntry {
@@ -148,7 +173,32 @@ async function loadServerSessionByIds(
     AND idle_expires_at > ? AND absolute_expires_at > ?`)
     .bind(...ids, now, now)
     .first<ServerSessionRow>();
-  return row?.context === context ? row : null;
+  if (!row || row.context !== context) return null;
+  const { bundleKind } = JSON.parse(row.session_json) as { bundleKind?: string | null };
+  if (env.PAGES_AUTHSU_URL) {
+    // The low-level lookup by IDs may be handed a previously computed
+    // context. Bind it to the issuer that this deployment expects today.
+    const origin = JSON.parse(context)[2];
+    return bundleKind === "authsu" &&
+      typeof origin === "string" &&
+      serverSessionContext(env, origin) === context
+      ? row
+      : null;
+  }
+  if (bundleKind !== undefined) return bundleKind === "authsu" ? null : row;
+
+  // Before authsu had its own context its rows shared generic OIDC's binding.
+  // Never accept those old rows as a different provider, even with fresh proof.
+  try {
+    const bundle = await openServerSecret<Record<string, unknown>>(
+      env,
+      row.sealed,
+      `session:${row.id}:${row.context}`,
+    );
+    return bundle.kind === "authsu" ? null : row;
+  } catch {
+    return null;
+  }
 }
 
 /**

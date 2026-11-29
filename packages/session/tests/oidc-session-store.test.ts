@@ -259,6 +259,71 @@ describe("server session rows", () => {
     assert.equal(session?.provider, "oidc");
   });
 
+  it("binds even fresh cookie and socket lookups to authsu's issuer, resource and namespace", async () => {
+    const { env, db } = setup();
+    const authsu = { ...env, PAGES_AUTHSU_URL: "https://issuer-a.example" };
+    const { token, id } = await insertSession(authsu, NOW);
+    db.sqlite
+      .prepare(
+        "UPDATE oidc_server_sessions SET session_json = json_set(session_json, '$.bundleKind', 'authsu') WHERE id = ?",
+      )
+      .run(id);
+    const savedContext = serverSessionContext(authsu, ORIGIN);
+    const lookup = (await serverSessionLookup(authsu, request(token)))!;
+    assert.ok(
+      await readServerAppSession(
+        { ...authsu, PAGES_AUTHSU_URL: "https://issuer-a.example/" },
+        request(token),
+        NOW,
+      ),
+    );
+    for (const changed of [
+      env,
+      { ...authsu, PAGES_AUTHSU_URL: "https://issuer-b.example" },
+      { ...authsu, PAGES_AUTHSU_RESOURCE: "https://other-resource.example" },
+      { ...authsu, PAGES_AUTHSU_PRINCIPAL_NAMESPACE: "user:different" },
+    ]) {
+      assert.equal(await loadServerSession(changed, request(token), NOW), null);
+      assert.equal(await readServerAppSessionByIds(changed, [id], savedContext, NOW), null);
+      assert.equal(await readServerAppSessionByLookup(changed, lookup, NOW), null);
+      assert.equal(await revokeServerSessionsFor(changed, "user-1", ORIGIN), 0);
+    }
+    assert.equal(await revokeServerSessionsFor(authsu, "user-1", ORIGIN), 1);
+  });
+
+  it("keeps legacy generic sessions and declines old authsu proof in their shared context", async () => {
+    const { env, db } = setup();
+    const context = JSON.stringify([
+      env.NOTEBOOK_CLOUD_OIDC_ISSUER,
+      env.NOTEBOOK_CLOUD_OIDC_CLIENT_ID,
+      ORIGIN,
+    ]);
+    assert.equal(serverSessionContext(env, ORIGIN), context);
+    for (const bundle of [
+      { subject: "local-user" },
+      { kind: "authsu", issuer: "https://issuer-a.example" },
+    ]) {
+      const { token, id } = await insertSession(env, NOW);
+      db.set(
+        id,
+        "context = ?, sealed = ?",
+        context,
+        await sealServerSecret(env, bundle, `session:${id}:${context}`),
+      );
+      const row = await loadServerSession(env, request(token), NOW);
+      assert.equal(row?.id ?? null, bundle.kind ? null : id);
+      assert.equal(
+        await loadServerSession(
+          { ...env, PAGES_AUTHSU_URL: "https://issuer-b.example" },
+          request(token),
+          NOW,
+        ),
+        null,
+      );
+    }
+    assert.equal(await revokeServerSessionsFor(env, "user-1", ORIGIN), 2);
+  });
+
   it("finds nothing for a missing, malformed or unknown token", async () => {
     const { env } = setup();
     await insertSession(env, NOW);

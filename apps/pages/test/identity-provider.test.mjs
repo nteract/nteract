@@ -58,6 +58,39 @@ test("the provider's fixed names don't depend on the deployment", () => {
   }
 });
 
+test("a registered OIDC client describes Pages sign-in and offers OAuth to agents", async () => {
+  const env = {
+    ...origin,
+    NOTEBOOK_CLOUD_OIDC_ISSUER: "https://identity.example/realms/pages",
+    NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "pages",
+    NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE: "realm-pages",
+  };
+  const provider = identityProvider(env);
+  assert.equal(provider.id, "oidc");
+  assert.equal(provider.apiKey, null);
+  assert.equal(provider.organizations, false);
+  assert.equal(provider.verifiedEmail, false);
+  assert.equal(provider.emailInvitationsClaimable, true);
+  assert.deepEqual(companyViewDomains(env), []);
+  assert.deepEqual(companyViewDomains({ ...env, PAGES_COMPANY_VIEW_DOMAINS: "example.com" }), []);
+  assert.deepEqual(companyViewDomains({ ...env, PAGES_COMPANY_VIEW_DOMAINS: "anaconda.com" }), [
+    "anaconda.com",
+  ]);
+  const page = await (
+    await connectAgentResponse(new Request("https://pages.example/connect"), env)
+  ).text();
+  for (const text of [page, agentGuide(env), credentialRequired(env).message]) {
+    assert.match(text, /OAuth/);
+    assert.doesNotMatch(text, /Anaconda/i);
+  }
+  assert.match(
+    agentGuide(env),
+    /whose email address the configured identity provider has verified/,
+  );
+  assert.equal(identityProvider({ ...env, ...production }).id, "anaconda");
+  assert.equal(identityProvider({ ...env, PAGES_AUTHSU_URL: "https://auth.example" }).id, "authsu");
+});
+
 test("only the production account service has a page for creating a key", () => {
   const live = identityProvider(production).apiKey;
   assert.equal(live.createUrl, "https://anaconda.com/app/profile/api-keys");

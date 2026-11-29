@@ -6,6 +6,7 @@ import {
   oidcDatabase,
   randomSecret,
   SERVER_SESSION_COOKIE,
+  sealServerSecret,
   serverSessionContext,
   serverSessionId,
 } from "@nteract/session";
@@ -128,15 +129,17 @@ async function fixture(t) {
     now + 300,
     now,
   );
+  const id = await serverSessionId(env, token);
+  const context = serverSessionContext(env, publicOrigin);
   sqlite
     .prepare(`INSERT INTO oidc_server_sessions
     (id, context, session_json, sealed, access_expires_at, idle_expires_at, absolute_expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)`)
     .run(
-      await serverSessionId(env, token),
-      serverSessionContext(env, publicOrigin),
+      id,
+      context,
       JSON.stringify(session),
-      "unused",
+      await sealServerSecret(env, {}, `session:${id}:${context}`),
       now + 300,
       now + 300,
       now + 300,

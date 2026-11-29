@@ -13,11 +13,9 @@
  * addresses for accepting invitations. `verifiedEmail` means every account
  * does. `accountLabel` overrides the provider name in user-facing account copy.
  *
- * Four providers exist. A deployment with `PAGES_AUTHSU_URL` set signs in
- * with authsu accounts, one with `PAGES_TAILSCALE_LOGINS` set signs in with
- * Tailscale logins, one with `PAGES_KILO_APP_URL` set signs in with Kilo
- * accounts, and every other deployment signs in with Anaconda.
- * `identityProvider` picks between them from the deployment's settings.
+ * Authsu, Tailscale and Kilo have dedicated sign-in adapters. A deployment
+ * using server OIDC gets the neutral Pages profile unless it also configures
+ * the Anaconda key verifier. The legacy unconfigured profile is Anaconda.
  *
  * `apiKey` is null for a provider with no long-lived keys. Readers of the
  * description branch on it: the guide and the connect page leave out their
@@ -169,6 +167,21 @@ const TAILSCALE = Object.freeze({
   verifiedEmail: false,
 });
 
+// An OIDC sign-in proves an account. A verified address is optional, and
+// organization membership and API keys need a separate source of evidence.
+const OIDC = Object.freeze({
+  id: "oidc",
+  label: "the configured identity provider",
+  accountLabel: "Pages",
+  emailInvitationsClaimable: true,
+  verifiedEmail: false,
+  // Existing OIDC deployments can explicitly enable this reviewed domain.
+  // domain-access.mjs also requires the deployment namespace and domain setting.
+  companyDomains: ANACONDA_COMPANY_DOMAINS,
+  organizations: false,
+  apiKey: null,
+});
+
 /** The description of the provider this deployment signs in with. */
 export function identityProvider(env) {
   if (env?.PAGES_AUTHSU_URL) {
@@ -178,6 +191,11 @@ export function identityProvider(env) {
   }
   if (env?.PAGES_TAILSCALE_LOGINS) return TAILSCALE;
   if (env?.PAGES_KILO_APP_URL) return KILO;
+  if (
+    env?.NOTEBOOK_CLOUD_OIDC_ISSUER?.trim() &&
+    !env.NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL?.trim()
+  )
+    return OIDC;
   return anacondaProvider(env ?? {});
 }
 
