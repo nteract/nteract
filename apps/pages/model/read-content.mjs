@@ -105,14 +105,20 @@ const visibleText = readVisibleText;
 
 const markdownFor = readMarkdown;
 
-// Every top-level rich-text node of this captured document version, in
-// order; lists, tables and other containers stay intact. node_id
-// (model/node-ids.mjs) is the node's stable name, where it has one, and
-// block its block's (model/addresses.mjs).
-function indexNodes(doc) {
-  const nodes = [],
-    trees = new Map(),
-    headings = [],
+/**
+ * Every top-level rich-text node of this captured document version, in
+ * order, one block at a time; lists, tables and other containers stay
+ * intact. Each entry carries `blockId`, `block` (the block's address),
+ * `nodeIndex`, `node`, `nodeId` (model/node-ids.mjs, null where the node has
+ * no stable name), `headingPath` (the headings it sits under, itself last
+ * when it is one), and for a top-level heading `heading` (visible text),
+ * `level` and `anchor` (model/heading-anchors.mjs; undefined when the block's
+ * tree and spans disagree on its headings). A block is read only when the
+ * caller asks for its first entry, so a caller that stops early reads no
+ * further. `trees`, when given, collects each read block's tree by id.
+ */
+export function* readNodeEntries(doc, trees) {
+  const headings = [],
     anchorsByBlock = headingAnchorsByBlock(doc);
   for (const blockId of orderedBlockIds(doc)) {
     const tree = nativeRead(doc.blocks[blockId], doc.page_id),
@@ -120,8 +126,9 @@ function indexNodes(doc) {
       ids = readableNodeIds(doc, blockId, tree),
       imageIds = readableImageIds(doc, blockId, tree),
       anchors = blockAnchors(tree, anchorsByBlock.get(blockId) ?? []);
-    trees.set(blockId, tree);
-    tree.nodes.forEach((node, nodeIndex) => {
+    trees?.set(blockId, tree);
+    for (let nodeIndex = 0; nodeIndex < tree.nodes.length; nodeIndex++) {
+      const node = tree.nodes[nodeIndex];
       const entry = {
         blockId,
         block,
@@ -139,9 +146,14 @@ function indexNodes(doc) {
         headings.push(entry);
       }
       entry.headingPath = headings.map((heading) => heading.heading);
-      nodes.push(entry);
-    });
+      yield entry;
+    }
   }
+}
+
+function indexNodes(doc) {
+  const trees = new Map();
+  const nodes = [...readNodeEntries(doc, trees)];
   return { nodes, trees };
 }
 
