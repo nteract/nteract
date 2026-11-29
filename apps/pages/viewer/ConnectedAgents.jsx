@@ -64,8 +64,7 @@ export function ConnectedAgents({ onClose, onSignedOut, onUnavailable, returnFoc
     >
       <div className="container-form">
         <p className="muted container-note">
-          Agents connected through Pages sign-in act for you until you disconnect them. Agents using
-          an Anaconda API key aren't listed here; manage API keys in your Anaconda account.
+          These agents can act for you with the permissions you approved through Pages sign-in.
         </p>
         {list.status === "loading" && <p role="status">Loading…</p>}
         {list.status === "unavailable" && (
@@ -122,7 +121,7 @@ export function ConnectedAgents({ onClose, onSignedOut, onUnavailable, returnFoc
               <>
                 <p className="muted container-note">
                   Sign out of Pages in every browser and disconnect every agent connected through
-                  Pages sign-in. API keys keep working until you revoke them in Anaconda.
+                  Pages sign-in.
                 </p>
                 <div className="container-actions">
                   <button
