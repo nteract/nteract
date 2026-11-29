@@ -742,6 +742,31 @@ test("no workflow or composite action splices inputs or event fields into a run 
   }
 });
 
+test("every tauri-action step runs the pinned cargo-tauri", () => {
+  const directory = new URL("../../.github/", import.meta.url);
+  let builds = 0;
+  for (const file of readdirSync(new URL("workflows/", directory)).filter(file => file.endsWith(".yml"))) {
+    const parsed = parseYaml(readFileSync(new URL(`workflows/${file}`, directory), "utf8"));
+    for (const [id, job] of Object.entries(parsed.jobs ?? {})) {
+      const steps = job.steps ?? [];
+      steps.forEach((step, index) => {
+        if (!String(step.uses ?? "").startsWith("tauri-apps/tauri-action@")) return;
+        builds += 1;
+        // Without tauriScript the action installs the newest @tauri-apps/cli from npm and runs that.
+        assert.equal(step.with?.tauriScript, "cargo tauri", `${file} ${id}`);
+        const install = steps.findIndex(candidate => candidate.uses === "./.github/actions/install-tauri-cli");
+        assert.ok(install >= 0 && install < index, `${file} ${id} must install the pinned CLI before it builds`);
+        assert.equal(steps[install].with?.version, undefined, `${file} ${id} must take the action's default pin`);
+      });
+    }
+  }
+  assert.equal(builds, 6, "five release notebook builds and the Windows smoke");
+  const [, pin] = /^    default: "(\d+\.\d+\.\d+)"$/m.exec(readFileSync(new URL("actions/install-tauri-cli/action.yml", directory), "utf8"));
+  const script = name => readFileSync(new URL(`../ci/${name}`, import.meta.url), "utf8");
+  assert.ok(script("install-tauri-cli.sh").includes(`version="\${TAURI_CLI_VERSION:-${pin}}"\n`), "the shell default must match the action's pin");
+  assert.ok(script("install-tauri-cli.ps1").includes(`  $Version = "${pin}"\n`), "the PowerShell default must match the action's pin");
+});
+
 test("stable and nightly keep publishing their own plugin slice", () => {
   const plugin = jobs.get("publish-plugin");
   assert.match(plugin, /--channel "\$RELEASE_PLUGIN_CHANNEL"/);

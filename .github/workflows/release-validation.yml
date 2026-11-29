@@ -31,7 +31,6 @@ on:
       - scripts/ci/smoke-windows-wheel.py
       - scripts/ci/smoke-linux-arm64-wheel.py
       - scripts/ci/stage-notebook-sidecars.sh
-      - scripts/ci/install-linuxdeploy.sh
       - scripts/ci/install-tauri-cli.sh
       - scripts/ci/fedora-appimage-smoke.sh
       - scripts/ci/*notebook-cloud-assets*
@@ -671,7 +670,6 @@ jobs:
           cargo build --release -p runtimed -p runt -p nteract-mcp
           test "$(rustc --print host-tuple)" = aarch64-unknown-linux-gnu
           bash scripts/ci/stage-notebook-sidecars.sh aarch64-unknown-linux-gnu
-      - run: bash scripts/ci/install-linuxdeploy.sh
       - name: Build AppImage without release signing
         working-directory: crates/notebook
         run: cargo tauri build --ci --bundles appimage --config '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'

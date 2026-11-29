@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version="${TAURI_CLI_VERSION:-2.11.0}"
+version="${TAURI_CLI_VERSION:-2.13.0}"
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 cargo_bin="$cargo_home/bin"
 mkdir -p "$cargo_bin"

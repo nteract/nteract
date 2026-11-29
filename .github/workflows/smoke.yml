@@ -415,6 +415,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: crates/notebook
+          tauriScript: cargo tauri
           args: --bundles nsis --config '{"build":{"beforeBuildCommand":""},"bundle":{"windows":{"signCommand":null}}}'
           includeUpdaterJson: false
 
