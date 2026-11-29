@@ -742,30 +742,97 @@ test("no workflow or composite action splices inputs or event fields into a run 
   }
 });
 
-test("every tauri-action step runs the pinned cargo-tauri", () => {
+test("every Tauri build runs the pinned cargo-tauri", () => {
   const directory = new URL("../../.github/", import.meta.url);
-  let builds = 0;
+  const builds = [];
   for (const file of readdirSync(new URL("workflows/", directory)).filter(file => file.endsWith(".yml"))) {
     const parsed = parseYaml(readFileSync(new URL(`workflows/${file}`, directory), "utf8"));
     for (const [id, job] of Object.entries(parsed.jobs ?? {})) {
       const steps = job.steps ?? [];
       steps.forEach((step, index) => {
+        // npx or npm would resolve the newest CLI on the registry at run time.
+        assert.doesNotMatch(String(step.run ?? ""), /@tauri-apps\/cli/, `${file} ${id}`);
         if (!String(step.uses ?? "").startsWith("tauri-apps/tauri-action@")) return;
-        builds += 1;
+        builds.push(`${file} ${id}`);
         // Without tauriScript the action installs the newest @tauri-apps/cli from npm and runs that.
         assert.equal(step.with?.tauriScript, "cargo tauri", `${file} ${id}`);
         const install = steps.findIndex(candidate => candidate.uses === "./.github/actions/install-tauri-cli");
         assert.ok(install >= 0 && install < index, `${file} ${id} must install the pinned CLI before it builds`);
+        assert.equal(steps[install].if, undefined, `${file} ${id} must install the pinned CLI on every matrix leg`);
         assert.equal(steps[install].with?.version, undefined, `${file} ${id} must take the action's default pin`);
       });
     }
   }
-  assert.equal(builds, 6, "five release notebook builds and the Windows smoke");
-  const [, pin] = /^    default: "(\d+\.\d+\.\d+)"$/m.exec(readFileSync(new URL("actions/install-tauri-cli/action.yml", directory), "utf8"));
+  assert.deepEqual(builds.sort(), [
+    "release-common.yml build-notebook-linux",
+    "release-common.yml build-notebook-macos-arm64",
+    "release-common.yml build-notebook-macos-x64",
+    "release-common.yml build-notebook-windows-arm64",
+    "release-common.yml build-notebook-windows-x64",
+    "smoke.yml windows-smoke",
+  ]);
+  const pin = parseYaml(readFileSync(new URL("actions/install-tauri-cli/action.yml", directory), "utf8")).inputs.version.default;
+  assert.match(pin, /^\d+\.\d+\.\d+$/);
   const script = name => readFileSync(new URL(`../ci/${name}`, import.meta.url), "utf8");
   assert.ok(script("install-tauri-cli.sh").includes(`version="\${TAURI_CLI_VERSION:-${pin}}"\n`), "the shell default must match the action's pin");
   assert.ok(script("install-tauri-cli.ps1").includes(`  $Version = "${pin}"\n`), "the PowerShell default must match the action's pin");
+  const listed = pin.replaceAll(".", "\\.") + "/[a-z0-9_-]+";
+  assert.match(script("install-tauri-cli.sh"), new RegExp(`^  ${listed}\\) expected_sha256=[0-9a-f]{64} ;;$`, "m"), "the shell installer must list a digest for the pin");
+  assert.match(script("install-tauri-cli.ps1"), new RegExp(`^  "${listed}" += "[0-9a-f]{64}"$`, "m"), "the PowerShell installer must list a digest for the pin");
+  const paths = validation.split("\n  workflow_dispatch:")[0];
+  for (const path of [".github/actions/install-tauri-cli/**", "scripts/ci/install-tauri-cli.sh", "scripts/ci/install-tauri-cli.ps1"]) {
+    assert.ok(paths.includes(`      - ${path}\n`), `release validation must run when ${path} changes`);
+  }
 });
+
+for (const failure of ["checksum", "failed replacement", "unlisted version", null]) {
+  test(`Tauri CLI install ${failure ? `handles ${failure}` : "replaces a cached binary from the checked archive"}`, (t) => {
+    const fixture = mkdtempSync(join(tmpdir(), "tauri-cli-install-"));
+    t.after(() => rmSync(fixture, {recursive: true, force: true}));
+    const bin = join(fixture, "bin");
+    const cargoBin = join(fixture, "cargo", "bin");
+    mkdirSync(bin);
+    mkdirSync(cargoBin, {recursive: true});
+    const source = readFileSync(new URL("../ci/install-tauri-cli.sh", import.meta.url), "utf8");
+    const digest = /2\.13\.0\/x86_64-unknown-linux-gnu\) expected_sha256=([0-9a-f]{64})/.exec(source)[1];
+    const tool = (name, lines) => writeFileSync(join(bin, name), ["#!/bin/sh", `echo ${name} >> "$FIXTURE/calls"`, ...lines].join("\n"), {mode: 0o755});
+    tool("uname", ['[ "$1" = "-s" ] && echo Linux || echo x86_64']);
+    tool("curl", [
+      `[ ${failure === "failed replacement" ? 1 : 0} = 0 ] || exit 22`,
+      'while [ $# -gt 1 ]; do [ "$1" = "-o" ] && out="$2"; shift; done',
+      'echo archive > "$out"',
+    ]);
+    tool("sha256sum", [`echo "${failure === "checksum" ? "0".repeat(64) : digest}  $1"`]);
+    tool("tar", ['printf "#!/bin/sh\\necho tauri-cli 2.13.0\\n" > "$4/cargo-tauri"']);
+    // `cargo tauri` dispatches to the installed plugin. `cargo install` succeeds without replacing it.
+    tool("cargo", ['[ "$1" = "tauri" ] || exit 0', 'shift', 'exec "$CARGO_HOME/bin/cargo-tauri" "$@"']);
+    writeFileSync(join(cargoBin, "cargo-tauri"), "#!/bin/sh\necho tauri-cli 2.11.0\n", {mode: 0o755});
+    const result = spawnSync("bash", [fileURLToPath(new URL("../ci/install-tauri-cli.sh", import.meta.url))], {
+      encoding: "utf8",
+      timeout: 10_000,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`, HOME: fixture, CARGO_HOME: join(fixture, "cargo"), FIXTURE: fixture,
+        GITHUB_PATH: join(fixture, "github-path"), ...(failure === "unlisted version" ? {TAURI_CLI_VERSION: "2.12.6"} : {}),
+      },
+    });
+    assert.ifError(result.error);
+    const calls = readFileSync(join(fixture, "calls"), "utf8").split("\n");
+    const installed = readFileSync(join(cargoBin, "cargo-tauri"), "utf8");
+    if (failure === null) {
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      assert.match(installed, /tauri-cli 2\.13\.0/);
+      assert.match(result.stdout, /^tauri-cli 2\.13\.0$/m);
+      assert.equal(readFileSync(join(fixture, "github-path"), "utf8"), `${cargoBin}\n`);
+      return;
+    }
+    assert.notEqual(result.status, 0, "a cached 2.11.0 binary must not satisfy the pin");
+    assert.match(installed, /tauri-cli 2\.11\.0/);
+    assert.equal(calls.includes("tar"), false, "an unchecked archive is never unpacked");
+    assert.equal(calls.includes("curl"), failure !== "unlisted version", "a version without a digest is never downloaded");
+    if (failure === "checksum") assert.match(result.stdout, /::error::cargo-tauri-x86_64-unknown-linux-gnu\.tgz sha256 is 0{64}/);
+    else assert.match(result.stdout, /::error::cargo tauri reports '2\.11\.0', expected 2\.1[23]\.\d+/);
+  });
+}
 
 test("stable and nightly keep publishing their own plugin slice", () => {
   const plugin = jobs.get("publish-plugin");

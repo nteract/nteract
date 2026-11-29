@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - .github/actions/install-cargo-about/**
+      - .github/actions/install-tauri-cli/**
       - .github/actions/pin-msvc-linker/**
       - .github/workflows/release-common.yml
       - .github/workflows/release-nightly.yml
@@ -31,6 +32,7 @@ on:
       - scripts/ci/smoke-windows-wheel.py
       - scripts/ci/smoke-linux-arm64-wheel.py
       - scripts/ci/stage-notebook-sidecars.sh
+      - scripts/ci/install-tauri-cli.ps1
       - scripts/ci/install-tauri-cli.sh
       - scripts/ci/fedora-appimage-smoke.sh
       - scripts/ci/*notebook-cloud-assets*

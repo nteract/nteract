@@ -400,7 +400,7 @@ jobs:
         shell: pwsh
         run: |
           $keyPath = "$env:RUNNER_TEMP\tauri-smoke.key"
-          npx -y @tauri-apps/cli signer generate -w $keyPath --ci
+          cargo tauri signer generate -w $keyPath --ci
           $keyContent = Get-Content $keyPath -Raw
           "TAURI_SIGNING_PRIVATE_KEY<<EOF" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
           "$keyContent" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
