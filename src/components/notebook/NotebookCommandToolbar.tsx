@@ -8,6 +8,7 @@ import {
   RotateCcw,
   ServerCog,
   Square,
+  SquareTerminal,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -60,6 +61,8 @@ export interface NotebookCommandToolbarProps {
     | "auth"
   >;
   runtime?: string | null;
+  /** Local notebooks only. Hosted rooms don't launch installed kernelspecs. */
+  installedKernelName?: string | null;
   runtimeTarget?: NotebookShellRuntimeTargetProjection | null;
   environmentManager?: NotebookEnvironmentManager | null;
   environmentPanelOpen?: boolean;
@@ -116,6 +119,7 @@ export function NotebookCommandToolbar(props: NotebookCommandToolbarProps) {
 function NotebookCommandToolbarRow({
   capabilities,
   runtime = null,
+  installedKernelName = null,
   runtimeTarget = null,
   environmentManager = null,
   environmentPanelOpen = false,
@@ -406,6 +410,7 @@ function NotebookCommandToolbarRow({
       {runtime ? (
         <RuntimeEnvironmentIndicator
           environmentManager={environmentManager}
+          installedKernelName={installedKernelName}
           canTogglePackages={canViewPackages && Boolean(onTogglePackages)}
           environmentPanelOpen={environmentPanelOpen}
           onTogglePackages={onTogglePackages}
@@ -523,6 +528,7 @@ function ToolbarTooltip({
  */
 function RuntimeEnvironmentIndicator({
   environmentManager,
+  installedKernelName,
   canTogglePackages,
   environmentPanelOpen,
   onTogglePackages,
@@ -532,6 +538,7 @@ function RuntimeEnvironmentIndicator({
   runtimePeerCount,
 }: {
   environmentManager: NotebookEnvironmentManager | null;
+  installedKernelName: string | null;
   canTogglePackages: boolean;
   environmentPanelOpen: boolean;
   onTogglePackages?: () => void;
@@ -540,11 +547,23 @@ function RuntimeEnvironmentIndicator({
   showRuntimePeerIndicator: boolean;
   runtimePeerCount: number;
 }) {
-  const description = runtimeChipDescription({ environmentManager, runtime, runtimeTarget });
+  const description = runtimeChipDescription({
+    environmentManager,
+    installedKernelName,
+    runtime,
+    runtimeTarget,
+  });
   const indicatorContent = (
     <span className="flex items-center gap-1">
       <span className="sr-only">{description}</span>
-      {runtime === "deno" ? (
+      {runtime === "kernelspec" ? (
+        <>
+          <SquareTerminal className="size-3 shrink-0" aria-hidden="true" />
+          <span className="max-w-32 truncate" aria-hidden="true">
+            {installedKernelName || "Jupyter kernel"}
+          </span>
+        </>
+      ) : runtime === "deno" ? (
         <>
           <DenoIcon className="size-3" aria-hidden="true" />
           <span aria-hidden="true">Deno</span>
@@ -632,14 +651,23 @@ function RuntimeEnvironmentIndicator({
 
 function runtimeChipDescription({
   environmentManager,
+  installedKernelName,
   runtime,
   runtimeTarget,
 }: {
   environmentManager: NotebookEnvironmentManager | null;
+  installedKernelName: string | null;
   runtime: string;
   runtimeTarget: NotebookShellRuntimeTargetProjection | null;
 }): string {
-  const parts = [runtime === "deno" ? "Deno/TypeScript runtime" : "Python runtime"];
+  const parts = [
+    runtime === "kernelspec"
+      ? "Jupyter kernel"
+      : runtime === "deno"
+        ? "Deno/TypeScript runtime"
+        : "Python runtime",
+  ];
+  if (runtime === "kernelspec" && installedKernelName) parts.push(installedKernelName);
   if (environmentManager) {
     parts.push(`${environmentManager} environment`);
   }

@@ -2291,6 +2291,7 @@ function AppContent() {
               errorReason={errorReason}
               kernelErrorMessage={errorDetails}
               envSource={envSource}
+              environmentName={kernelInfo.environmentName}
               condaPython={condaDependencies?.python ?? null}
               condaChannels={condaDependencies?.channels ?? null}
               projectContext={runtimeState.project_context}
