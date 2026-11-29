@@ -1534,12 +1534,10 @@ test("the account menu lists connected agents, disconnects one and signs out eve
   await click(menuButton("Connected agents"));
   await settle();
   assert.deepEqual(listed(), ["Kilo", "ChatGPT"]);
-  // API-key agents aren't listed or signed out; the copy says so.
+  // The list and the sign-out action cover grants approved through Pages.
   const copy = document.querySelector(".connected-agents-dialog").textContent;
-  assert.match(copy, /connected through Pages sign-in/);
-  assert.match(copy, /Anaconda API key aren't listed here/);
-  assert.match(copy, /API keys keep working until you revoke them in Anaconda/);
-  assert.doesNotMatch(copy, /disconnect every agent\./);
+  assert.match(copy, /permissions you approved through Pages sign-in/);
+  assert.match(copy, /disconnect every agent connected through Pages sign-in/);
   assert.match(
     document.querySelector(".connected-agents").textContent,
     /Read and edit.*Connected earlier · Read only/,

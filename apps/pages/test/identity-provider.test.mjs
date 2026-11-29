@@ -179,6 +179,28 @@ test("the guide and the connect page for a provider with no API key describe OAu
     assert.ok(page.includes(`id="${id}"`), `copy target ${id}`);
 });
 
+test("the guide describes only the agent credentials and REST routes available here", () => {
+  const tailscale = agentGuide({ ...origin, PAGES_TAILSCALE_LOGINS: "person@example.test" });
+  const kiloGuide = agentGuide(kilo);
+  const keyed = agentGuide(production);
+
+  assert.match(tailscale, /Use list_pages over MCP/);
+  assert.match(tailscale, /kilo mcp auth pages/);
+  assert.doesNotMatch(tailscale, /invalid_kilo_token|short-lived agent token|a Kilo agent token/);
+
+  for (const [guide, credential] of [
+    [keyed, "an API key"],
+    [kiloGuide, "a Kilo agent token"],
+  ]) {
+    assert.ok(guide.includes(`With ${credential}, \`GET https://pages.example/api/pages\``));
+    assert.ok(guide.includes(`these REST routes using ${credential}`));
+  }
+  assert.match(kiloGuide, /invalid_kilo_token/);
+  assert.match(kiloGuide, /short-lived agent token/);
+  assert.doesNotMatch(keyed, /invalid_kilo_token|a Kilo agent token/);
+  assert.doesNotMatch(tailscale, /PUT +https:\/\/pages\.example\/api\/pages\/.*\/tags/);
+});
+
 test("the guide keeps the same error codes, email note and client list for each provider", () => {
   for (const env of [kilo, production])
     assert.match(agentGuide(env), /client ID is the https URL of its client ID metadata/);
@@ -311,7 +333,6 @@ const NAMES_THE_PROVIDER = new Map([
   ],
   ["worker/api-key-verifier.mjs", "calls the provider's verifier"],
   ["worker/usage.mjs", "a comment on why this operator may record principals"],
-  ["viewer/ConnectedAgents.jsx", "viewer text; needs the provider in the session it loads"],
   ["worker/catalog-fixture.mjs", "a test namespace"],
   ["worker/gateway-fixture.mjs", "a test namespace"],
   ["worker/projects-fixture.mjs", "a test namespace"],
