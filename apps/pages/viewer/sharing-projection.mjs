@@ -9,6 +9,17 @@
 // A stored company audience the owner cannot currently prove still applies to
 // readers. It stays visible with `unverified: true` so the owner can see it
 // and switch to Restricted; choosing it again needs fresh proof.
+/** Authsu can share by organization when the signed-in owner has membership proof. */
+export function emailInvitationNote(value) {
+  if (value?.emailInvitationsClaimable !== false) return null;
+  const limitation =
+    "Email invitations cannot be claimed here because this sign-in service does not verify email addresses.";
+  return value.organizationOptions?.length
+    ? limitation +
+        " To share with your organization, choose a role under Link access and send the link."
+    : limitation;
+}
+
 const domainName = (domain) => typeof domain === "string" && !!domain;
 /** The roles a link audience grants, weakest first. */
 const LINK_ROLES = ["viewer", "commenter", "editor"];

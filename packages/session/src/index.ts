@@ -82,3 +82,19 @@ export type {
   SessionDatabaseStatement,
   SessionDatabaseValue,
 } from "./session-database.ts";
+export * from "./settled-lookup.ts";
+export {
+  AuthError,
+  decodeBase64Url,
+  evictOidcMetadata,
+  IDENTITY_SUBJECT_MAX_LENGTH,
+  JWT_CLOCK_TOLERANCE_SECONDS,
+  loadOidcMetadata,
+  OIDC_DISCOVERY_ATTEMPT_MS,
+  OIDC_JWKS_ATTEMPT_MS,
+  verifyOidcIdTokenClaims,
+  verifyOidcJwtSignature,
+  type JwtPayload,
+  type OidcIdTokenVerificationOptions,
+  type VerifiedOidcIdTokenClaims,
+} from "./oidc-token.ts";

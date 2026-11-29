@@ -21,7 +21,7 @@ const primitives = {
 };
 import "./sharing-panel.css";
 import { createSharingAccess, sharingAvailable, SHARING_FRESH_MS } from "./sharing-access.mjs";
-import { linkAccessProjection } from "./sharing-projection.mjs";
+import { emailInvitationNote, linkAccessProjection } from "./sharing-projection.mjs";
 import { LinkAccess } from "./LinkAccess.jsx";
 import { MemberPicker } from "./MemberPicker.jsx";
 import { pageMarkdown } from "../model/markdown-export.mjs";
@@ -306,7 +306,7 @@ function PageSharing({
                 title="Share Page"
                 description={
                   showInvite
-                    ? "Invite by email, then share the link."
+                    ? (emailInvitationNote(value) ?? "Invite by email, then share the link.")
                     : session.access?.role === "viewer"
                       ? "You can view this Page. Only the owner can invite people."
                       : session.access?.role === "commenter"

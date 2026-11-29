@@ -1386,15 +1386,15 @@ shows the new slot registering its connections before the old one logs
 
 ## Identity provider
 
-A deployment signs people and agents in with Anaconda, unless
-`PAGES_KILO_APP_URL` or `PAGES_TAILSCALE_LOGINS` is set. `PAGES_KILO_APP_URL`
-turns on the Kilo redirect sign-in
-([worker/kilo-handoff.mjs](worker/kilo-handoff.mjs)) and also selects Kilo as
-the identity provider ([identity-provider.mjs](identity-provider.mjs)).
-`PAGES_TAILSCALE_LOGINS` turns on [Tailscale sign-in](#tailscale-sign-in) for
-a deployment on a tailnet. A deployment that sets both refuses to sign anyone
-in, and refuses Kilo agent tokens. Both sign-ins plug into the gateway through
-[worker/custom-providers.mjs](worker/custom-providers.mjs).
+Pages uses Anaconda sign-in by default. To use another provider, choose one:
+
+- `PAGES_AUTHSU_URL` enables [authsu passkey sign-in](#authsu-passkey-sign-in).
+- `PAGES_KILO_APP_URL` enables [Kilo redirect sign-in](worker/kilo-handoff.mjs).
+- `PAGES_TAILSCALE_LOGINS` enables [Tailscale sign-in](#tailscale-sign-in) on a tailnet.
+
+The [provider registry](worker/custom-providers.mjs) connects these sign-ins
+to the gateway. The [identity profile](identity-provider.mjs) describes the
+credentials and sharing capabilities available to people and agents.
 
 With any provider, each isolate remembers a browser session it read from
 D1 for at most 10 seconds, and never past the session's expiry
@@ -1402,6 +1402,76 @@ D1 for at most 10 seconds, and never past the session's expiry
 isolate that handles the sign-out. After sign-out or sign out everywhere,
 another isolate may accept the session for up to 10 seconds. The bound is a
 constant, not a setting.
+
+### authsu passkey sign-in
+
+Pages is a public OIDC client of [authsu](https://github.com/susu-dot-dev/authsu).
+People register a passkey and sign in on the issuer's frontend. Pages opens its
+own browser session after the authorization code exchange. MCP clients connect
+to the Pages OAuth server at the Pages origin and receive a Pages token for
+the scopes the person approves.
+
+For a Pages site at `https://pages.example.org`, configure these Pages variables:
+
+```json
+{
+  "NOTEBOOK_CLOUD_PUBLIC_ORIGIN": "https://pages.example.org",
+  "PAGES_AUTHSU_URL": "https://auth.example.org"
+}
+```
+
+`PAGES_AUTHSU_URL` is the authsu API's bare HTTPS origin. The login resource
+defaults to `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`. Set `PAGES_AUTHSU_RESOURCE` only if
+the issuer has registered a different login resource. Keep the existing Pages
+D1 binding, migrations and [session signing key](#session-key-rotation).
+Pages issues principals under `user:authsu` by default. An installation can
+set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
+and issuer paired with the same accounts to preserve document ownership. A
+different issuer needs a distinct principal namespace. Changing the issuer
+setting alone leaves existing Pages credentials active until their own expiry
+or revocation. Revoke existing sessions and agent grants when moving to a
+different account directory.
+
+Configure the issuer and its passkey UI as well:
+
+1. In authsu, set `API_ORIGIN` to the issuer URL and `UI_ORIGIN` to the origin
+   serving its registration, passkey sign-in and authorization screens. authsu uses the
+   UI's full origin for WebAuthn and the UI hostname as its relying party ID.
+   Changing that hostname requires people to register new passkeys. Follow the
+   [authsu operator runbook](https://github.com/susu-dot-dev/authsu/blob/8829b3eb72423946c138a8aa9aa5de0550633af4/docs/runbook.md)
+   to initialize the issuer and authorize registrations.
+2. Register the Pages origin as the first-party **login resource** and the
+   exact URL `https://pages.example.org/oauth/client.json` as its trusted
+   client. In the referenced authsu implementation these are reviewed entries
+   in the issuer's [resource table](https://github.com/susu-dot-dev/authsu/blob/8829b3eb72423946c138a8aa9aa5de0550633af4/internal/resource/resource.go).
+   Update the production table for your deployment and deploy that issuer.
+   The separate MCP resource at the issuer serves a different audience.
+3. Check the issuer's `/.well-known/openid-configuration` returns its exact
+   issuer origin. The issuer must be able to fetch the public Pages client
+   document. Check that the document lists `https://pages.example.org/oidc`
+   as its redirect URI and `none` for token endpoint authentication. Operators
+   with an older tunnel allowlist must publish the current tunnel routes or
+   admit `/oauth/client.json` before enabling authsu.
+4. Visit `https://pages.example.org/api/auth/login`. Sign in with a passkey
+   on the issuer's UI and confirm the browser returns to Pages and opens the
+   library. To connect an agent, open `/connect` on the Pages site, approve
+   the client's OAuth request in the browser and call `list_pages`. For clients
+   with a public metadata document, configure [outbound HTTPS](#outbound-requests).
+
+The optional Pages variable `PAGES_SIGNED_OUT_HOME=sign-in` sends a browser
+navigation to the bare home URL straight to sign-in, then to `/pages`.
+An existing session goes directly to `/pages`. Leave it unset for the default
+home screen. A direct Page or Project link keeps its own sign-in destination.
+Closing the device's passkey prompt leaves the sign-in attempt with the
+issuer's frontend. If the issuer returns an OAuth error to the Pages callback,
+Pages shows **Try again**. A cancelled sign-in creates no Pages session.
+
+The issuer can supply an organization ID, which Pages can offer under **Link
+access** on Pages and Projects. authsu supplies no verified email address for
+claiming email invitations. Its native bearer tokens cannot authorize the
+Pages MCP endpoint. Use the OAuth credentials issued by Pages.
+
+### Kilo sign-in
 
 A Kilo deployment needs two more settings, and refuses to sign anyone in
 without them:

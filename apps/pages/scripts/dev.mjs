@@ -14,6 +14,9 @@ const host = process.env.PAGES_HOST || "localhost";
 if (!["localhost", "127.0.0.1"].includes(host))
   throw new Error("PAGES_HOST must be localhost or 127.0.0.1");
 const origin = `http://${host}:${port}`;
+// A real local authsu can replace the loopback OIDC fixture. Use the Pages
+// origin registered with that issuer (upstream's default is localhost:9894).
+const authsuUrl = process.env.PAGES_AUTHSU_URL;
 // The build serves its view libraries from this origin. A frame host on
 // another origin admits them only over https, so module views that import a
 // library need a local frame host that admits this origin:
@@ -41,11 +44,21 @@ await writeFile(
     "NOTEBOOK_CLOUD_OIDC_CLIENT_ID=pages-next-local",
     "NOTEBOOK_CLOUD_OIDC_AUDIENCE=pages-next-local",
     "NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE=pages-next-local",
+    ...[
+      "PAGES_AUTHSU_URL",
+      "PAGES_AUTHSU_RESOURCE",
+      "PAGES_AUTHSU_PRINCIPAL_NAMESPACE",
+      "PAGES_SIGNED_OUT_HOME",
+    ]
+      .filter((key) => process.env[key])
+      .map((key) => `${key}=${JSON.stringify(process.env[key])}`),
   ].join("\n") + "\n",
   { mode: 0o600 },
 );
 console.log(
-  `Pages: ${origin}. Local OIDC signs in as dev@localhost. State persists under dist/.celld.`,
+  authsuUrl
+    ? `Pages: ${origin}. Signs in with authsu at ${authsuUrl}. State persists under dist/.celld.`
+    : `Pages: ${origin}. Local OIDC signs in as dev@localhost. State persists under dist/.celld.`,
 );
 const child = spawn(
   "celld",

@@ -187,10 +187,10 @@ function apiKeyContent(setup, provider) {
 }
 
 // The page for a provider with no API keys. Every client connects by OAuth.
-function oauthOnlyContent(setup, provider, env) {
+function oauthOnlyContent(setup) {
   const otherClientsParagraph = `<p>Add a remote MCP server using <strong>Streamable HTTP</strong> and the server URL above, and choose OAuth. A client whose client ID is the https URL of its client ID metadata document can connect. Pages reads the document after you sign in and accepts only a callback it lists. A client that offers only dynamic client registration cannot connect, because Pages has no registration endpoint.</p>`;
   return {
-    intro: `<p>Agents sign in with your ${provider.label} account through OAuth. This deployment has no API keys. Your agent can prepare the settings while you authorize access.</p>`,
+    intro: `<p>Agents sign in through OAuth. This deployment has no API keys. Your agent can prepare the settings while you authorize access.</p>`,
     sections: `  <section aria-labelledby="setup-client"><h2 id="setup-client"><span>1</span> Add the server to your client</h2>
     <p>Your agent can apply the matching recipe below. It should preserve your other settings. Every client uses this server URL.</p>
     <div class="setup-field-label"><h3>Server URL</h3><button type="button" class="setup-copy" data-copy="mcp-endpoint" aria-label="Copy server URL" hidden>Copy</button></div>
@@ -230,7 +230,7 @@ function oauthOnlyContent(setup, provider, env) {
     ${CLIENT_MODEL_DETAILS}
   </section>
   <section aria-labelledby="setup-authorize"><h2 id="setup-authorize"><span>2</span> Authorize in the browser</h2>
-    <p>Follow the client's sign-in link. Kilo prints one when you run the login command. Sign in with your ${provider.label} account, check your Pages account and permissions, then approve access.</p>
+    <p>Follow the client's sign-in link. Kilo prints one when you run the login command. Sign in, review the Pages account and permissions shown, then approve access.</p>
     <p>Access tokens last 10 minutes. Each refresh token is replaced on use. The client refreshes on its next request, so nothing has to run in the background. The connection ends 30 days after you approve it, however often it refreshes. After that, authorize again.</p>
     <p><strong>Several processes can share one OAuth connection.</strong> Kilo Desktop, the CLI, and your worktrees use the same stored tokens, and when two of them refresh in the same moment each gets its own. Don't copy the stored tokens to another machine. A refresh token used more than ${OAUTH_REFRESH_REUSE_SECONDS} seconds after another process spent it is treated as replayed, and Pages revokes the whole connection. If that happens, authorize again.</p>
   </section>
@@ -250,7 +250,7 @@ const CONNECT_DESCRIPTION = "Let your agent read, edit, and comment on your Page
 function connectPage(setup, provider, env) {
   const { intro, sections } = provider.apiKey
     ? apiKeyContent(setup, provider)
-    : oauthOnlyContent(setup, provider, env);
+    : oauthOnlyContent(setup);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(tabTitle("Connect an agent"))}</title>

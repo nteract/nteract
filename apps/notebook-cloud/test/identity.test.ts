@@ -54,6 +54,29 @@ describe("OIDC ID token verification", () => {
     });
   });
 
+  it("passes through only the extension claims the caller names, and only as strings", async () => {
+    const fixture = await oidcTokenFixture({
+      subject,
+      extraPayload: { ...claims, oid: " org-1 ", custom: "not exposed", sub2: "x" },
+    });
+    const named = await verifyOidcIdToken(fixture.env, fixture.token, {
+      nonce,
+      nowSeconds: now,
+      extensionClaims: ["oid", "absent"],
+    });
+    assert.deepEqual(named.extensionClaims, { oid: " org-1 " });
+    assert.equal("custom" in named, false);
+    assert.equal("absent" in named, false);
+    assert.equal(named.iss, fixture.env.NOTEBOOK_CLOUD_OIDC_ISSUER);
+    const typed = await oidcTokenFixture({ subject, extraPayload: { ...claims, oid: { a: 1 } } });
+    const rejected = await verifyOidcIdToken(typed.env, typed.token, {
+      nonce,
+      nowSeconds: now,
+      extensionClaims: ["oid"],
+    });
+    assert.deepEqual(rejected.extensionClaims, {});
+  });
+
   it("requires the client audience independently of accepted resource audiences", async () => {
     const fixture = await oidcTokenFixture({
       subject,

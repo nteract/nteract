@@ -6,6 +6,7 @@ keyring, the server session store, and the app session a request carries.
 - `session-keyring.ts`: the keys behind app-session HMACs and sealed sign-in
   state, read from `NOTEBOOK_CLOUD_APP_SESSION_KEYS` or the single
   `NOTEBOOK_CLOUD_APP_SESSION_SECRET`.
+- `oidc-token.ts` verifies signed ID tokens against the configured issuer and client. Hosted notebooks and Pages share its discovery and signing-key lookups.
 - `oidc-session-store.ts`: the `oidc_login_transactions` and
   `oidc_server_sessions` tables (`OIDC_SESSION_SCHEMA`), session ids, sealing,
   idle and absolute expiry. Before saving a refresh, the store checks that

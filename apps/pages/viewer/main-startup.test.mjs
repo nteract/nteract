@@ -1386,7 +1386,7 @@ test("sign-out forgets the rows remembered for the account", async (t) => {
     ),
   );
   await settle();
-  // jsdom can't leave for /, so this tab stays; what it shows next must not
+  // jsdom keeps this tab after sign-out; what it shows next must not
   // come from memory.
   await leaveForPage(PLAN);
   Object.assign(gate, closed());

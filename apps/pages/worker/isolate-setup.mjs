@@ -208,10 +208,12 @@ const sessionSchema = isolateSetup((db, env) => oidcDatabase(env));
 /** Sign-in routes always read the D1 session store. Other routes read it only
  * for a session cookie. Bearer credentials use the OAuth store instead, which
  * sets up its own schema through `isolateSetup`. */
-function readsSessionStore(request) {
+function readsSessionStore(request, signInHome) {
   const { pathname } = new URL(request.url);
   if (pathname.startsWith("/api/auth/") || pathname === "/oidc") return true;
-  return request.headers.has("cookie") && /^\/(?:api\/|oauth\/|mcp$)/.test(pathname);
+  return (
+    request.headers.has("cookie") && (signInHome || /^\/(?:api\/|oauth\/|mcp$)/.test(pathname))
+  );
 }
 
 /**
@@ -220,6 +222,6 @@ function readsSessionStore(request) {
  * concurrent requests in a fresh isolate would otherwise all await. Without a
  * D1 binding this does nothing, and the route reports the missing store.
  */
-export async function sessionStoreReady(request, env) {
-  if (env.DB && readsSessionStore(request)) await sessionSchema(env.DB, env);
+export async function sessionStoreReady(request, env, signInHome = false) {
+  if (env.DB && readsSessionStore(request, signInHome)) await sessionSchema(env.DB, env);
 }

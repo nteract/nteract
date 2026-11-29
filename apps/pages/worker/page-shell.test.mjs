@@ -88,6 +88,27 @@ function harness(t, extra = {}) {
   return { send, asked, previewLookups, env };
 }
 
+test("the sign-in home redirects only a browser opening the bare root", async (t) => {
+  const { send, env } = harness(t);
+  const browser = { headers: { accept: "text/html" } };
+  assert.equal((await send("/", browser)).status, 200);
+  env.PAGES_SIGNED_OUT_HOME = "sign-in";
+  const home = await send("/", browser);
+  assert.equal(home.status, 302);
+  assert.equal(home.headers.location, "/api/auth/login?return_to=%2Fpages");
+  assert.equal(home.headers["cache-control"], "private, no-store");
+  for (const [path, init] of [
+    ["/pages", browser],
+    ["/?page=" + known, browser],
+    ["/p/" + known, browser],
+    ["/", { method: "HEAD", ...browser }],
+    ["/", { headers: { accept: "application/json, text/html;q=0.1" } }],
+    ["/", { headers: { accept: "text/html", authorization: "Bearer example" } }],
+  ]) {
+    assert.equal((await send(path, init)).status, 200, path);
+  }
+});
+
 test("a slugged Page link's shell carries the slug's words as its title and og:title", async (t) => {
   const { send } = harness(t);
   const answer = await send(`/p/${known}/My-Dashboard`);

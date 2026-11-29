@@ -514,3 +514,13 @@ test("a Project owner without member search sees no picker", async (t) => {
   await ownerPanel(t, async () => ({ ...projectLedger(null), memberSearch: false }));
   assert.equal(document.querySelector(".member-picker"), null);
 });
+
+test("a Project owner sees the sign-in service's email invitation limitation", async (t) => {
+  await ownerPanel(t, async () => ({
+    ...projectLedger(null, { proof: "missing" }),
+    emailInvitationsClaimable: false,
+  }));
+  assert.match(document.body.textContent, /Email invitations cannot be claimed here/);
+  assert.doesNotMatch(document.body.textContent, /choose a role under Link access/);
+  assert.ok(document.querySelector('input[type="email"]'));
+});

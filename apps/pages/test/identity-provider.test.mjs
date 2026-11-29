@@ -14,6 +14,7 @@ import {
 } from "../agent-client-setup.mjs";
 import { companyDomainValid, identityProvider } from "../identity-provider.mjs";
 import { credentialRequired } from "../worker/auth.mjs";
+import { authsuSignIn } from "../worker/authsu-config.mjs";
 import { companyViewDomains } from "../worker/domain-access.mjs";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,11 +30,26 @@ const staging = {
     "https://auth.stage.anaconda.com/api/auth/sessions/whoami",
 };
 
+test("the authsu resource is an absolute identifier and keeps its registered spelling", () => {
+  const config = (resource) =>
+    authsuSignIn(
+      { ...origin, PAGES_AUTHSU_URL: "https://auth.example", PAGES_AUTHSU_RESOURCE: resource },
+      new Request(origin.NOTEBOOK_CLOUD_PUBLIC_ORIGIN),
+    );
+  for (const value of ["pages", "/pages", "https://pages.example/#section"])
+    assert.throws(() => config(value), /PAGES_AUTHSU_RESOURCE/);
+  assert.equal(
+    config("https://pages.example/workspace/").resource,
+    "https://pages.example/workspace/",
+  );
+});
+
 test("the provider's fixed names don't depend on the deployment", () => {
   for (const env of [undefined, {}, production, staging]) {
     const provider = identityProvider(env);
     assert.equal(provider.id, "anaconda");
     assert.equal(provider.label, "Anaconda");
+    assert.equal(provider.emailInvitationsClaimable, true);
     assert.deepEqual(provider.companyDomains, ["anaconda.com"]);
     assert.equal(provider.apiKey.name, "Anaconda API key");
     assert.equal(provider.apiKey.envVar, "ANACONDA_API_KEY");
@@ -79,10 +95,18 @@ test("the guide, the connect page, the recipes and the refusals say what the pro
   assert.ok(credentialRequired(production).message.includes(`Bearer <${key.name}>`));
 });
 
+test("authsu sign-in uses the Pages account label and cannot claim email invitations", () => {
+  const provider = identityProvider({ PAGES_AUTHSU_URL: "https://auth.example" });
+  assert.equal(provider.label, "authsu");
+  assert.equal(provider.accountLabel, "Pages");
+  assert.equal(provider.emailInvitationsClaimable, false);
+});
+
 test("PAGES_KILO_APP_URL selects Kilo, which has no API key and vouches for some accounts' email", () => {
   assert.deepEqual(identityProvider(kilo), {
     id: "kilo",
     label: "Kilo",
+    emailInvitationsClaimable: true,
     companyDomains: [],
     organizations: true,
     apiKey: null,
@@ -102,6 +126,7 @@ test("PAGES_TAILSCALE_LOGINS selects Tailscale, which has no API key, ahead of K
   assert.deepEqual(identityProvider(tailscale), {
     id: "tailscale",
     label: "Tailscale",
+    emailInvitationsClaimable: true,
     companyDomains: [],
     organizations: false,
     apiKey: null,
