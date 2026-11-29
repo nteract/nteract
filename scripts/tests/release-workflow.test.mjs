@@ -873,6 +873,37 @@ test("Linux AppImage builds install checked packaging tools and verify the cache
   }
 });
 
+// A little-endian ELF64 file with the four sections appimagetool fills and a stretch of code bytes.
+function typeTwoRuntime() {
+  const filled = [[".digest_md5", 16], [".upd_info", 64], [".sha256_sig", 32], [".sig_key", 32]];
+  const names = Buffer.from(`\0${[...filled.map(([name]) => name), ".shstrtab"].join("\0")}\0`);
+  const code = 64;
+  let offset = code + 64;
+  const sections = {};
+  for (const [name, size] of filled) {
+    sections[name] = {offset, size, name: names.indexOf(name)};
+    offset += size;
+  }
+  const namesOffset = offset;
+  const shoff = Math.ceil((namesOffset + names.length) / 8) * 8;
+  const headers = [{name: 0, offset: 0, size: 0}, ...Object.values(sections), {name: names.indexOf(".shstrtab"), offset: namesOffset, size: names.length}];
+  const bytes = Buffer.alloc(shoff + headers.length * 64);
+  Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]).copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(shoff), 0x28);
+  bytes.writeUInt16LE(64, 0x3a);
+  bytes.writeUInt16LE(headers.length, 0x3c);
+  bytes.writeUInt16LE(headers.length - 1, 0x3e);
+  bytes.fill(0x90, code, code + 64);
+  names.copy(bytes, namesOffset);
+  headers.forEach((header, index) => {
+    const at = shoff + index * 64;
+    bytes.writeUInt32LE(header.name, at);
+    bytes.writeBigUInt64LE(BigInt(header.offset), at + 0x18);
+    bytes.writeBigUInt64LE(BigInt(header.size), at + 0x20);
+  });
+  return {bytes, sections, code: code + 10};
+}
+
 for (const failure of ["checksum", null]) {
   test(`AppImage tools ${failure ? "reject a helper with the wrong digest" : "fill the cache, and verification rejects what the build fetched for itself"}`, (t) => {
     const fixture = mkdtempSync(join(tmpdir(), "appimage-tools-"));
@@ -886,6 +917,7 @@ for (const failure of ["checksum", null]) {
     // A download holds its own URL, and the digest stub answers from that URL.
     tool("curl", ['for arg; do case "$arg" in https://*) url="$arg" ;; esac; last="$arg"; done', 'echo "$url" > "$last"']);
     tool("sha256sum", [
+      `case "$1" in */type2-runtime-x86_64) echo "${runtime}  $1"; exit 0 ;; esac`,
       'case "$(cat "$1")" in',
       `  */apprun-old/AppRun-x86_64) echo "${apprun}  $1" ;;`,
       `  */linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage) echo "${linuxdeploy}  $1" ;;`,
@@ -915,14 +947,26 @@ for (const failure of ["checksum", null]) {
     }
     assert.equal(readFileSync(join(fixture, "github-env"), "utf8"), `LDAI_RUNTIME_FILE=${join(cache, "type2-runtime-x86_64")}\n`);
 
+    // appimagetool writes its digest and update information into these sections after it embeds the runtime.
+    const runtimeElf = typeTwoRuntime();
+    writeFileSync(join(cache, "type2-runtime-x86_64"), runtimeElf.bytes);
+    const embedded = Buffer.from(runtimeElf.bytes);
+    embedded.fill(0xab, runtimeElf.sections[".digest_md5"].offset, runtimeElf.sections[".digest_md5"].offset + 16);
+    embedded.write("gh-releases-zsync|nteract", runtimeElf.sections[".upd_info"].offset);
     const appimage = join(fixture, "nteract.AppImage");
-    writeFileSync(appimage, readFileSync(join(cache, "type2-runtime-x86_64"), "utf8") + "squashfs");
+    writeFileSync(appimage, Buffer.concat([embedded, Buffer.from("squashfs")]));
     assert.equal(run("--verify", appimage).status, 0);
     assert.equal(run("--verify").status, 1, "verification needs the built AppImage");
 
     const other = join(fixture, "other.AppImage");
-    writeFileSync(other, "another runtime, then squashfs padded past the checked runtime's length".padEnd(200));
-    assert.equal(run("--verify", other).status, 1, "an AppImage with another runtime must fail");
+    const changed = Buffer.from(embedded);
+    changed[runtimeElf.code] ^= 0xff;
+    writeFileSync(other, Buffer.concat([changed, Buffer.from("squashfs")]));
+    const otherResult = run("--verify", other);
+    assert.equal(otherResult.status, 1, "an AppImage with other runtime code must fail");
+    assert.match(otherResult.stdout, new RegExp(`first difference at byte ${runtimeElf.code},`));
+    writeFileSync(other, embedded.subarray(0, 100));
+    assert.equal(run("--verify", other).status, 1, "an AppImage shorter than the runtime must fail");
 
     for (const fetched of [
       path => writeFileSync(path, "fetched by the bundler"),

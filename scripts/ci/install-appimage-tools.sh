@@ -13,7 +13,9 @@ set -euo pipefail
 #
 # The paths are the bundler's cache layout and move with the CLI pin. Run
 # --verify after the build: it fails on a file the bundler fetched for itself
-# and on an AppImage that starts with any other runtime.
+# and on an AppImage that starts with any other runtime. appimagetool fills the
+# runtime's data sections .digest_md5, .upd_info, .sha256_sig and .sig_key
+# after embedding it, so the comparison skips those four and nothing else.
 # Tauri and appimagetool both take the plugin and the runtime from rolling
 # "continuous" releases. When upstream republishes one, the install fails until
 # the digest here is reviewed and updated.
@@ -104,11 +106,56 @@ case "${1:-}" in
       echo "$present"
       exit 1
     fi
-    runtime_bytes="$(wc -c <"$runtime" | tr -d ' ')"
-    if ! head -c "$runtime_bytes" "$appimage" | cmp -s - "$runtime"; then
-      echo "::error::$appimage does not start with the checked type 2 runtime"
-      exit 1
-    fi
+    python3 -I - "$runtime" "$appimage" <<'PY'
+import struct
+import sys
+
+FILLED = {b".digest_md5", b".upd_info", b".sha256_sig", b".sig_key"}
+runtime_path, appimage_path = sys.argv[1:]
+with open(runtime_path, "rb") as file:
+    runtime = bytearray(file.read())
+with open(appimage_path, "rb") as file:
+    head = bytearray(file.read(len(runtime)))
+
+
+def fail(message):
+    print(f"::error::{appimage_path}: {message}")
+    sys.exit(1)
+
+
+if runtime[:6] != b"\x7fELF\x02\x01":
+    fail("the checked runtime is not a little-endian ELF64 file")
+if len(head) != len(runtime):
+    fail("shorter than the checked type 2 runtime")
+shoff, = struct.unpack_from("<Q", runtime, 0x28)
+shentsize, shnum, shstrndx = struct.unpack_from("<HHH", runtime, 0x3A)
+if shentsize != 64 or shoff + shnum * 64 > len(runtime) or shstrndx >= shnum:
+    fail("the checked runtime has no readable section table")
+
+
+def section(index):
+    name, _, _, _, offset, size = struct.unpack_from("<IIQQQQ", runtime, shoff + index * 64)
+    if offset + size > len(runtime):
+        fail("the checked runtime has a section past its end")
+    return name, offset, size
+
+
+_, names_offset, names_size = section(shstrndx)
+names = bytes(runtime[names_offset:names_offset + names_size])
+skipped = []
+for index in range(shnum):
+    name, offset, size = section(index)
+    label = names[name:names.index(b"\0", name)]
+    if label in FILLED:
+        runtime[offset:offset + size] = bytes(size)
+        head[offset:offset + size] = bytes(size)
+        skipped.append(label.decode())
+if ".digest_md5" not in skipped:
+    fail("the checked runtime has no .digest_md5 section")
+if head != runtime:
+    first = next(i for i, (a, b) in enumerate(zip(head, runtime)) if a != b)
+    fail(f"does not start with the checked type 2 runtime; first difference at byte {first}, outside {', '.join(sorted(skipped))}")
+PY
     echo "The build used only the checked AppImage tools and runtime"
     ;;
   *)
