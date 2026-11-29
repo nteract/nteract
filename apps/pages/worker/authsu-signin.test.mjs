@@ -306,6 +306,32 @@ test("three overlapping first and subsequent visits each keep their own login co
   );
 });
 
+test("a superseded authsu callback leaves the newer browser session untouched", async (t) => {
+  const f = await fixture(t);
+  const older = await begin(f, { returnTo: "/p/older" });
+  const olderCallback = await throughAuthsu(older.authorize);
+  const newer = await begin(f, { returnTo: "/p/newer", cookie: older.cookie });
+  const newerCallback = await throughAuthsu(newer.authorize);
+
+  // Consent was older first; the newer tab exchanges its code first.
+  const done = await callback(f, newerCallback, `${older.cookie}; ${newer.cookie}`);
+  assert.equal(done.status, 303);
+  assert.equal(done.headers.get("location"), "/p/newer");
+  const sessionCookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const sessionRequest = f.request("/", { cookie: sessionCookie });
+  const now = Math.floor(Date.now() / 1000);
+  const session = await readServerAppSession(f.env, sessionRequest, now);
+  assert.equal(session.principal, `user:authsu:${encodeURIComponent(person.id)}`);
+
+  const stale = await callback(f, olderCallback, `${older.cookie}; ${sessionCookie}`);
+  assert.equal(stale.status, 400);
+  assert.equal(reasons(f.lines).at(-1).reason, "code_refused");
+  assert.match(await stale.text(), /Try again/);
+  assert.deepEqual(stale.headers.getSetCookie(), []);
+  assert.deepEqual(await readServerAppSession(f.env, sessionRequest, now), session);
+  assert.deepEqual(rows(f.env), []);
+});
+
 test("only a transaction created before per-state cookies can finish with the shared cookie", async (t) => {
   const f = await fixture(t);
   const started = await begin(f);

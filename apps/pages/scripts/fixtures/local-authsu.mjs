@@ -4,10 +4,9 @@
 // It follows authsu's contract (docs/oauth_design.md in that repository), not
 // a looser one: the client is a metadata document it fetches and whose
 // callback it compares, PKCE S256 is required, a code is single use, the
-// refresh token rotates once only, and an ID token is issued at the code
-// exchange and never at a refresh. ID tokens are real RS256 JWTs signed with a
-// key only the fake holds, so Pages verifies them against the published key
-// set.
+// refresh token rotates once only, newer consent supersedes older grants,
+// and an ID token is issued at the code exchange, never at a refresh. The
+// fixture signs real RS256 ID tokens for Pages to verify against its key set.
 //
 // An account is `{ id, name?, email?, orgId? }`; `orgId` is the `oid` claim, authsu's
 // extension claim for the account's one organization. `signIn(account)` sets who the browser
@@ -32,6 +31,8 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
   };
   const codes = new Map();
   const refreshTokens = new Map();
+  const newestExchanged = new Map();
+  let consentOrder = 0;
   const exchanges = [];
   const authorizations = [];
   let account = null;
@@ -39,6 +40,8 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
   let rewriteClaims = null;
   let override = null;
   const revoked = new Set();
+
+  const grantKey = (grant) => JSON.stringify([grant.account.id, grant.clientId, grant.resource]);
 
   const issue = (grant, { withIdToken }) => {
     const at = Math.floor(now() / 1000);
@@ -111,6 +114,8 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
       codes.set(code, {
         account,
         clientId: p.get("client_id"),
+        resource: p.get("resource"),
+        consentOrder: ++consentOrder,
         redirectUri: p.get("redirect_uri"),
         challenge: p.get("code_challenge"),
         nonce: p.get("nonce"),
@@ -145,6 +150,11 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
           grant.challenge !== challenge
         )
           return send(res, 400, { error: "invalid_grant" });
+        // Match authsu consent order, not the order callbacks reach Pages.
+        const key = grantKey(grant);
+        if (grant.consentOrder < (newestExchanged.get(key) ?? 0))
+          return send(res, 400, { error: "invalid_grant" });
+        newestExchanged.set(key, grant.consentOrder);
         return send(res, 200, issue(grant, { withIdToken: true }));
       }
       if (form.get("grant_type") === "refresh_token") {
@@ -152,7 +162,11 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
         const grant = refreshTokens.get(token);
         // Once only, and no history: a token already spent is unknown.
         refreshTokens.delete(token);
-        if (!grant || revoked.has(grant.account.id))
+        if (
+          !grant ||
+          revoked.has(grant.account.id) ||
+          grant.consentOrder !== newestExchanged.get(grantKey(grant))
+        )
           return send(res, 400, { error: "invalid_grant" });
         return send(res, 200, issue(grant, { withIdToken: false }));
       }

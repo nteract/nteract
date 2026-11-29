@@ -1474,6 +1474,11 @@ account can revoke its grants and sessions on the old deployment through
 [account revocation procedure](REFERENCE.md#authentication-and-sharing). Signing in again preserves document ownership under the same
 issuer and namespace.
 
+Separate tabs have independent sign-in attempts, but authsu permits only one
+live grant for the same account, client, and resource. If the newer grant is
+exchanged first, the older tab can show **Sign-in didn't finish**. That
+response does not sign the newer tab out.
+
 Configure the issuer and its passkey UI as well:
 
 1. In authsu, set `API_ORIGIN` to the issuer URL and `UI_ORIGIN` to the origin
