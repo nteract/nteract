@@ -337,7 +337,12 @@ test("an authsu that refuses, fails or answers badly ends the sign-in without a 
     [json(400, { error: "invalid_client" }), 502, "authsu_protocol_error"],
     [json(200, { ...ok, token_type: "mac" }), 502, "authsu_protocol_error"],
     [json(200, { ...ok, expires_in: 0 }), 502, "authsu_protocol_error"],
-    [json(200, ok), 502, "authsu_protocol_error"],
+    [json(200, { ...ok, refresh_token: "refresh" }), 502, "authsu_protocol_error"],
+    ...[undefined, "", "  "].map((refresh_token) => [
+      json(200, { ...ok, id_token: "unused", refresh_token }),
+      502,
+      "authsu_protocol_error",
+    ]),
     [(req, res) => res.writeHead(200).end("not json"), 502, "authsu_protocol_error"],
     [
       (req, res) => res.writeHead(302, { location: "https://evil.example/" }).end(),
@@ -387,6 +392,7 @@ test("an ID token that fails any check signs nobody in", async (t) => {
         access_token: "a",
         token_type: "Bearer",
         expires_in: 900,
+        refresh_token: "refresh",
         id_token: forged,
       }),
     );
@@ -512,6 +518,20 @@ test("a renewal whose ID token names another person ends the session", async (t)
   const grant = await provider.refresh(bundle);
   assert.equal(grant.bundle.refreshToken, "susu_rt_next");
   assert.equal(grant.identity.principal, `user:authsu:${encodeURIComponent(person.id)}`);
+  // Older sessions have no stored nonce. New sessions may accept the original
+  // nonce or its omission, and all sessions reject a nonce they cannot match.
+  const nonce = "n".repeat(43);
+  for (const [held, returned, accepts] of [
+    [nonce, nonce, true],
+    [nonce, undefined, true],
+    [nonce, "other", false],
+    [undefined, nonce, false],
+  ]) {
+    f.authsu.respond(answer(token({ sub: person.id, nonce: returned })));
+    const result = provider.refresh({ ...bundle, nonce: held });
+    if (accepts) assert.equal((await result).bundle.nonce, held);
+    else await assert.rejects(result, ServerSessionGrantRejected);
+  }
   // Another person's token is refused as an identity, not retried as an outage.
   f.authsu.respond(answer(token({ sub: "someone-else" })));
   await assert.rejects(provider.refresh(bundle), ServerSessionGrantRejected);
@@ -817,6 +837,7 @@ test("the organization id is kept in the sealed session bundle and never in the 
   assert.doesNotMatch(JSON.stringify(row.session_json), new RegExp(orgId));
   const bundle = await openServerSecret(f.env, row.sealed, `session:${row.id}:${row.context}`);
   assert.equal(bundle.profile.oid, orgId);
+  assert.equal(bundle.nonce, f.authsu.authorizations()[0].nonce);
   // No name is kept either: authsu's token carries only the id.
   assert.equal("orgName" in bundle.profile, false);
   assert.equal("accessToken" in bundle, false, "the access token is never stored");
@@ -844,6 +865,87 @@ test("a renewal, which brings no ID token, keeps the organization and renews its
   const identity = await authenticate(f.request("/", { cookie }), f.env);
   assert.deepEqual(leaseNames(identity), [{ id: orgId, name: AUTHSU_ORGANIZATION_NAME }]);
   assert.equal(f.authsu.exchanges().filter((e) => e.grant_type === "refresh_token").length, 1);
+});
+
+test("a membership write outage preserves the rotated grant and the previous evidence expiry", async (t) => {
+  const f = await fixture(t);
+  const cookie = await signInWithOrg(f);
+  const sql = f.env.DB.sqlite;
+  const evidence = () =>
+    sql.prepare("SELECT verified_at_ms FROM pages_organization_memberships").get().verified_at_ms;
+  const expired = Date.now() - (organizationDirectory(f.env).evidenceSeconds + 5) * 1000;
+  sql.prepare("UPDATE pages_organization_memberships SET verified_at_ms = ?").run(expired);
+  sql.exec(`CREATE TRIGGER unavailable BEFORE INSERT ON pages_organization_memberships
+    BEGIN SELECT RAISE(FAIL, 'membership write unavailable'); END`);
+  assert.equal((await renew(f, cookie)).identity.principal, principalFor(person));
+  assert.equal(evidence(), expired);
+  assert.deepEqual(leaseNames(await authenticate(f.request("/", { cookie }), f.env)), []);
+
+  sql.exec("DROP TRIGGER unavailable");
+  assert.equal((await renew(f, cookie)).identity.principal, principalFor(person));
+  assert.ok(evidence() > expired);
+  assert.deepEqual(leaseNames(await authenticate(f.request("/", { cookie }), f.env)), [
+    { id: orgId, name: AUTHSU_ORGANIZATION_NAME },
+  ]);
+  const spent = f.authsu.exchanges().filter((exchange) => exchange.grant_type === "refresh_token");
+  assert.equal(spent.length, 2);
+  assert.notEqual(spent[0].refresh_token, spent[1].refresh_token);
+});
+
+test("a changed or removed membership that cannot be stored ends the renewing session", async (t) => {
+  const f = await fixture(t);
+  for (const next of ["different", undefined]) {
+    const cookie = await signInWithOrg(f);
+    const now = Math.floor(Date.now() / 1000);
+    f.authsu.respond((_req, res) =>
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          token_type: "Bearer",
+          access_token: "a",
+          refresh_token: "rotated",
+          expires_in: 900,
+          id_token: f.authsu.sign({
+            iss: f.authsu.origin,
+            aud: f.origin + AUTHSU_CLIENT_PATH,
+            sub: person.id,
+            iat: now,
+            exp: now + 300,
+            oid: next,
+          }),
+        }),
+      ),
+    );
+    f.env.DB.sqlite.exec(`CREATE TRIGGER unavailable BEFORE INSERT ON pages_organization_memberships
+      BEGIN SELECT RAISE(FAIL, 'membership write unavailable'); END`);
+    assert.equal((await renew(f, cookie)).identity, null);
+    assert.equal(
+      f.env.DB.sqlite.prepare("SELECT count(*) AS n FROM oidc_server_sessions").get().n,
+      0,
+    );
+    f.env.DB.sqlite.exec("DROP TRIGGER unavailable");
+  }
+});
+
+test("a successful rotation with no usable replacement ends the spent grant", async (t) => {
+  const f = await fixture(t);
+  for (const refresh_token of [undefined, "", "  "]) {
+    const cookie = await signInWithOrg(f);
+    f.authsu.respond((_req, res) =>
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          token_type: "Bearer",
+          access_token: "a",
+          expires_in: 900,
+          refresh_token,
+        }),
+      ),
+    );
+    assert.equal((await renew(f, cookie)).identity, null);
+    assert.equal(
+      f.env.DB.sqlite.prepare("SELECT count(*) AS n FROM oidc_server_sessions").get().n,
+      0,
+    );
+  }
 });
 
 test("a Pages OAuth agent holds its person's organization from the evidence, with no field in its grant", async (t) => {

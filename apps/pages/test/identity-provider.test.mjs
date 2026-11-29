@@ -14,6 +14,7 @@ import {
 } from "../agent-client-setup.mjs";
 import { companyDomainValid, identityProvider } from "../identity-provider.mjs";
 import { credentialRequired } from "../worker/auth.mjs";
+import { authsuSignIn } from "../worker/authsu-config.mjs";
 import { companyViewDomains } from "../worker/domain-access.mjs";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -28,6 +29,20 @@ const staging = {
   NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL:
     "https://auth.stage.anaconda.com/api/auth/sessions/whoami",
 };
+
+test("the authsu resource is an absolute identifier and keeps its registered spelling", () => {
+  const config = (resource) =>
+    authsuSignIn(
+      { ...origin, PAGES_AUTHSU_URL: "https://auth.example", PAGES_AUTHSU_RESOURCE: resource },
+      new Request(origin.NOTEBOOK_CLOUD_PUBLIC_ORIGIN),
+    );
+  for (const value of ["pages", "/pages", "https://pages.example/#section"])
+    assert.throws(() => config(value), /PAGES_AUTHSU_RESOURCE/);
+  assert.equal(
+    config("https://pages.example/workspace/").resource,
+    "https://pages.example/workspace/",
+  );
+});
 
 test("the provider's fixed names don't depend on the deployment", () => {
   for (const env of [undefined, {}, production, staging]) {

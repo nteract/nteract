@@ -1426,7 +1426,11 @@ the issuer has registered a different login resource. Keep the existing Pages
 D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
-and issuer paired with the same accounts to preserve document ownership.
+and issuer paired with the same accounts to preserve document ownership. A
+different issuer needs a distinct principal namespace. Changing the issuer
+setting alone leaves existing Pages credentials active until their own expiry
+or revocation. Revoke existing sessions and agent grants when moving to a
+different account directory.
 
 Configure the issuer and its passkey UI as well:
 
@@ -1445,7 +1449,9 @@ Configure the issuer and its passkey UI as well:
 3. Check the issuer's `/.well-known/openid-configuration` returns its exact
    issuer origin. The issuer must be able to fetch the public Pages client
    document. Check that the document lists `https://pages.example.org/oidc`
-   as its redirect URI and `none` for token endpoint authentication.
+   as its redirect URI and `none` for token endpoint authentication. Operators
+   with an older tunnel allowlist must publish the current tunnel routes or
+   admit `/oauth/client.json` before enabling authsu.
 4. Visit `https://pages.example.org/api/auth/login`. Sign in with a passkey
    on the issuer's UI and confirm the browser returns to Pages and opens the
    library. To connect an agent, open `/connect` on the Pages site, approve

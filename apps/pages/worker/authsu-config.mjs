@@ -50,6 +50,10 @@ export function authsuSignIn(env, request) {
     throw new Error("authsu sign-in is misconfigured");
   const origin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
   const resource = env.PAGES_AUTHSU_RESOURCE?.trim() || origin;
+  // A resource indicator is an absolute URI without a fragment. Preserve its
+  // spelling because the issuer compares the entire identifier.
+  if (!URL.canParse(resource) || /[\s#]/u.test(resource))
+    throw new Error("PAGES_AUTHSU_RESOURCE must be an absolute URI without a fragment");
   return {
     issuer: issuer.origin,
     origin,

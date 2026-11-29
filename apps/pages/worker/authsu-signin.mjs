@@ -258,10 +258,15 @@ async function exchange(fetcher, endpoint, params) {
     String(value.token_type).toLowerCase() !== "bearer" ||
     !Number.isFinite(value.expires_in) ||
     value.expires_in <= 0 ||
-    (value.refresh_token !== undefined && typeof value.refresh_token !== "string") ||
-    (value.id_token !== undefined && typeof value.id_token !== "string")
+    (value.id_token !== undefined && (typeof value.id_token !== "string" || !value.id_token.trim()))
   )
     throw new AuthsuProtocolError();
+  // authsu rotates on every successful exchange. After a refresh the old
+  // credential is spent, even if a malformed success omits its replacement.
+  if (typeof value.refresh_token !== "string" || !value.refresh_token.trim()) {
+    if (params.get("grant_type") === "refresh_token") throw new AuthsuGrantRefused();
+    throw new AuthsuProtocolError();
+  }
   return value;
 }
 
@@ -509,6 +514,7 @@ async function completeLogin(request, env, config, fetcher) {
         issuer: config.issuer,
         client: clientBinding(config),
         subject: grant.subject,
+        nonce: transaction.nonce,
         refreshToken: tokens.refresh_token,
         // authsu issues an ID token only at the code exchange, so a renewal has
         // no name or address of its own: it reuses these.
@@ -548,9 +554,11 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
         // the Pages session row. Save the current settings on first renewal.
         (bundle.client !== undefined && !sameClient(bundle.client, config)) ||
         typeof bundle.refreshToken !== "string" ||
+        !bundle.refreshToken.trim() ||
         typeof bundle.subject !== "string"
       )
         throw new ServerSessionGrantRejected();
+      const sentAt = Date.now();
       let tokens;
       try {
         const endpoints = await authsuEndpoints(config, fetcher);
@@ -574,6 +582,7 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
         ? await verifyOidcIdTokenClaims(config, tokens.id_token, {
             extensionClaims: [AUTHSU_ORGANIZATION_CLAIM],
             subject: bundle.subject,
+            nonce: bundle.nonce,
             allowMissingNonce: true,
           }).catch((error) => {
             // Only a token that fails a check names someone else. A key set
@@ -585,13 +594,16 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
           })
         : { ...profileOf(bundle.profile ?? {}), sub: bundle.subject };
       const identity = authsuIdentity(config, claims);
-      // authsu's refresh answer carries no ID token, so the organization is the
-      // one kept at sign-in. Recording it renews the evidence for as long as
-      // the session lives. A failed write is an outage: the renewal is retried.
+      // A failed evidence write leaves the previous lease and its expiry in
+      // place. When the organization is unchanged, save the rotated token so
+      // the next renewal can write fresh evidence. If a new ID token changed
+      // or removed the organization, the old lease cannot authorize this session.
+      const organizationId = authsuOrganizationId(claims);
       try {
-        await recordOrganization(env, identity, authsuOrganizationId(claims), Date.now());
+        await recordOrganization(env, identity, organizationId, sentAt);
       } catch {
-        throw new AuthsuUnavailable();
+        if (organizationId !== authsuOrganizationId(bundle.profile))
+          throw new ServerSessionGrantRejected();
       }
       return {
         identity,
@@ -599,7 +611,7 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
         bundle: {
           ...bundle,
           client: clientBinding(config),
-          refreshToken: tokens.refresh_token ?? bundle.refreshToken,
+          refreshToken: tokens.refresh_token,
           // A renewal that does carry an ID token updates what is kept.
           ...(tokens.id_token && { profile: profileOf(claims) }),
         },
