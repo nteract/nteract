@@ -467,6 +467,7 @@ import { holdUntilSettled } from "./request-hold.mjs";
 import { CARDS_LANE, CARDS_LANE_HEADER, catalogLane } from "./catalog-lanes.mjs";
 import { locationScanMemo } from "./catalog-scan-memo.mjs";
 import { accessBasis, projectReads } from "./project-read-memo.mjs";
+import { listCommentActivity, readCommentActivity } from "./comment-activity.mjs";
 import { boundedMap } from "./bounded-map.mjs";
 import { legibleEnv, overloadRetryAfterMs, withRepeatSafety } from "./host-busy.mjs";
 import { readTool } from "./tool-reads.mjs";
@@ -525,6 +526,7 @@ const operations = new Set([
   "read_page",
   "read_page_changes",
   "list_page_comments",
+  "list_comment_activity",
   "read_page_presence",
   "report_page_progress",
   ASSET_UPLOAD_OPERATION,
@@ -1229,6 +1231,7 @@ const READ_OPERATIONS = [
   "read_page",
   "read_page_changes",
   "list_page_comments",
+  "list_comment_activity",
   "read_page_presence",
   "list_spaces",
   "get_space",
@@ -1291,6 +1294,17 @@ async function invoke(request, env, operation, args = {}, seen, call) {
   if (call) checkArguments(call, identity);
   if (["get_space", "update_space", "delete_project"].includes(operation))
     requireSpaceIdArgument(args.space_id);
+  if (operation === "list_comment_activity") {
+    return listCommentActivity(args, {
+      list: (listing) => invoke(request, env, "list_pages", listing),
+      fetchPage: (entry, signal) =>
+        env.PAGES.getByName(entry.page_id).fetch(
+          forwarded(request, "/internal/tool", { operation, arguments: entry }),
+          { signal },
+        ),
+      onError: (error) => logFailure(error, "comment-activity"),
+    });
+  }
   if (operation === "page_cards") return await pageCards(request, env, identity, args);
   if (
     [
@@ -8018,6 +8032,23 @@ export class Page {
       }
       if (url.pathname === "/internal/tool") {
         const body = await readJson(request);
+        if (body.operation === "list_comment_activity") {
+          if (state !== "active") throw new HttpError(404, "Page unavailable");
+          const doc = this.handle.doc();
+          const revisions = this.revisionTable();
+          const activity = await readCommentActivity(
+            this.commentsView(),
+            body.arguments.comment_revision,
+            revisions,
+          );
+          return json({
+            title: catalogTitle(doc.title),
+            ...activity,
+            ...(activity.omitted_messages && {
+              revision: await revisions.handle(PAGE_DOC, A.getHeads(doc)),
+            }),
+          });
+        }
         if (body.operation === "read_page_presence") {
           const args = body.arguments;
           if (

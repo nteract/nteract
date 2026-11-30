@@ -3578,6 +3578,28 @@ html:has(main.workspace.document) {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.comment-activity-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: 60dvh;
+}
+.comment-activity-results a {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.65rem 0.5rem;
+  text-decoration: none;
+  color: inherit;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.comment-activity-results time {
+  font-size: 0.85em;
+}
+.comment-activity footer {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .container-form {
   display: flex;
   flex-direction: column;
