@@ -471,6 +471,22 @@ test("searchAccount widens its window up to the cap, checking each candidate onc
   assert.deepEqual(answer.results, []);
   assert.equal(asked.length, SEARCH_CANDIDATE_WINDOW_MAX, "the cap stops the loop");
   assert.equal(new Set(asked).size, asked.length, "no candidate is checked twice");
+  // The index held more than the cap let it check: the answer says so.
+  assert.equal(answer.partial, true);
+});
+
+test("searchAccount is not partial when the index runs out below the cap", async () => {
+  const answer = await searchAccount({
+    storage: fakeIndex(SEARCH_CANDIDATE_WINDOW_MAX - 1),
+    query: "",
+    limit: 1,
+    sort: "recent",
+    confirm: async () => ({ status: "denied" }),
+    map: allAtOnce,
+    concurrency: 4,
+  });
+  assert.deepEqual(answer.results, []);
+  assert.equal(answer.partial, false);
 });
 
 test("searchAccount stops when the index runs out, and still reports an unanswered host", async () => {
@@ -541,13 +557,49 @@ test("parseSearchArguments defaults and refusals", () => {
     limit: 20,
     sort: "relevance",
     spaceId: null,
+    source: undefined,
   });
-  assert.deepEqual(parseSearchArguments({ query: null, limit: null, sort: null }), {
+  assert.deepEqual(parseSearchArguments({ query: null, limit: null, sort: null, access: null }), {
     query: "",
     limit: 20,
     sort: "relevance",
     spaceId: null,
+    source: undefined,
   });
-  for (const args of [{ query: 7 }, { limit: 0 }, { limit: 1.5 }, { sort: "title" }])
+  assert.equal(parseSearchArguments({ access: "shared" }).source, "shared");
+  assert.equal(parseSearchArguments({ access: "owned", space_id: PROJECT }).source, "owned");
+  for (const args of [
+    { query: 7 },
+    { limit: 0 },
+    { limit: 1.5 },
+    { sort: "title" },
+    { access: "project" },
+    { access: 1 },
+    { access: "shared", space_id: PROJECT },
+  ])
     assert.throws(() => parseSearchArguments(args), { code: "invalid_arguments" });
+});
+
+test("access keeps owned or shared hits before the limit", async (t) => {
+  const w = await searchWorld(t);
+  await w.own(1, "Owned plan");
+  await w.own(2, "Owned notes");
+  await w.push(owner, "owned", plan(1, { text: "egret egret egret" }));
+  await w.push(owner, "owned", plan(2, { text: "egret egret" }));
+  // The owner's index also holds a Page the member shared with them.
+  const friend = w.served(id(300), "From a friend", {
+    revision: 1,
+    members: { [owner]: { role: "viewer", generation: 1 } },
+  });
+  friend.metadata.owner = member;
+  await w.push(owner, "shared", plan(300, { text: "one egret", time: at(0) }));
+  assert.deepEqual(ids(await w.search(owner, { query: "egret", limit: 1 })), [id(1)]);
+  const shared = await w.search(owner, { query: "egret", limit: 1, access: "shared" });
+  assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  assert.deepEqual(ids(shared), [id(300)]);
+  const owned = await w.search(owner, { query: "egret", access: "owned" });
+  assert.deepEqual(ids(owned).sort(), [id(1), id(2)]);
+  const refused = await w.search(owner, { query: "egret", access: "shared", space_id: PROJECT });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.code, "invalid_arguments");
 });

@@ -81,8 +81,11 @@ export function searchRefusal(error) {
 const invalidArgument = (message) => new HttpError(400, message, "invalid_arguments");
 
 /** search_pages' arguments, in the Catalog's names: `{ query, limit, sort,
- * spaceId }`. An absent or null `query` is the empty query, which lists by
- * newest content; `space_id` is the public `project_id` (project-api.mjs). */
+ * spaceId, source }`. An absent or null `query` is the empty query, which
+ * lists by newest content; `space_id` is the public `project_id`
+ * (project-api.mjs). `access` (`owned` or `shared`) becomes `source`, the
+ * index's filter, or undefined without one. A Project's Pages are its
+ * owner's, so `access: "shared"` with a Project is refused. */
 export function parseSearchArguments(args) {
   const query = args.query ?? "";
   if (typeof query !== "string") throw invalidArgument("query must be a string");
@@ -92,7 +95,13 @@ export function parseSearchArguments(args) {
   const sort = args.sort ?? "relevance";
   if (!SEARCH_SORTS.includes(sort))
     throw invalidArgument(`sort must be one of ${SEARCH_SORTS.join(", ")}`);
-  return { query, limit, sort, spaceId: args.space_id ?? null };
+  const access = args.access ?? undefined;
+  if (access !== undefined && !SEARCH_PUSH_SOURCES.includes(access))
+    throw invalidArgument(`access must be one of ${SEARCH_PUSH_SOURCES.join(", ")}`);
+  const spaceId = args.space_id ?? null;
+  if (access === "shared" && spaceId !== null)
+    throw invalidArgument("access shared doesn't combine with project_id");
+  return { query, limit, sort, spaceId, source: access };
 }
 
 /** The Page ids of this account's active Pages in Project `spaceId`, from
@@ -126,7 +135,11 @@ export function searchResult(hit, { title, contentUpdatedAt }) {
 }
 
 /**
- * search_pages' results: `{ results, partial }`. `confirm(hit)` answers
+ * search_pages' results: `{ results, partial }`. `partial` is true when a
+ * Page's host did not answer its check, or when the candidate cap
+ * (SEARCH_CANDIDATE_WINDOW_MAX) was reached before `limit` results were
+ * confirmed and the index held more: a better match may be missing either
+ * way. `confirm(hit)` answers
  * `{ status: "ok", title, contentUpdatedAt }`, `{ status: "denied" }` or `{ status:
  * "unavailable" }` for one candidate; the checks run `concurrency` at a time
  * through `map` (boundedMap). Candidates come in widening windows (see the
@@ -138,6 +151,7 @@ export async function searchAccount({
   query,
   limit,
   sort,
+  source,
   pageIds,
   confirm,
   map,
@@ -146,17 +160,23 @@ export async function searchAccount({
 }) {
   const checks = new Map();
   let hits;
+  // Whether the cap stopped the widening while the index had more.
+  let capped = false;
   for (let window = Math.min(SEARCH_MAX_LIMIT, limit * 2); ; ) {
-    hits = searchIndex(storage, { query, pageIds, limit, window, sort, activity: [], now });
+    hits = searchIndex(storage, { query, pageIds, limit, window, sort, source, activity: [], now });
     const fresh = hits.filter((hit) => !checks.has(hit.page_id));
     const answers = await map(fresh, concurrency, confirm);
     for (const [index, hit] of fresh.entries()) checks.set(hit.page_id, answers[index]);
     const confirmed = hits.filter((hit) => checks.get(hit.page_id).status === "ok").length;
-    if (confirmed >= limit || hits.length < window || window >= SEARCH_CANDIDATE_WINDOW_MAX) break;
+    if (confirmed >= limit || hits.length < window) break;
+    if (window >= SEARCH_CANDIDATE_WINDOW_MAX) {
+      capped = true;
+      break;
+    }
     window = Math.min(SEARCH_CANDIDATE_WINDOW_MAX, window * 2);
   }
   const results = [];
-  let partial = false;
+  let partial = capped;
   for (const hit of hits) {
     const check = checks.get(hit.page_id);
     if (check.status === "unavailable") partial = true;

@@ -729,7 +729,7 @@ function validateActivity(activity) {
   }
 }
 
-function validateSearch({ query, pageIds, limit, window, sort, activity, now }) {
+function validateSearch({ query, pageIds, limit, window, sort, source, activity, now }) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_MAX_LIMIT)
     throw new SearchError(`limit must be an integer from 1 to ${SEARCH_MAX_LIMIT}`);
   if (
@@ -744,6 +744,8 @@ function validateSearch({ query, pageIds, limit, window, sort, activity, now }) 
     (!Array.isArray(pageIds) || !pageIds.every((id) => typeof id === "string"))
   )
     throw new SearchError("pageIds must be an array of Page ids");
+  if (source !== undefined && !SEARCH_PUSH_SOURCES.includes(source))
+    throw new SearchError(`source must be one of ${SEARCH_PUSH_SOURCES.join(", ")}`);
   if (!Number.isFinite(now)) throw new SearchError("now must be a time in ms");
   return ftsQuery(query);
 }
@@ -759,13 +761,22 @@ function idFilter(column, ...lists) {
   };
 }
 
+/** The SQL condition keeping rows whose push `source` is `source`, with its
+ * binding; nothing when `source` is undefined. */
+const sourceFilter = (source) =>
+  source === undefined
+    ? { where: "", bindings: [] }
+    : { where: " AND p.source = ?", bindings: [source] };
+
 const PAGE_COLUMNS = "p.page_id, p.title, p.source, p.content_updated_at, p.content_ms";
 
 /** Matching Pages with their best row score, in `order`, at most `limit`
- * (-1 for all). `only` restricts them to those ids. */
-function matchingPages(sql, expression, { pageIds, only, order, limit }) {
+ * (-1 for all). `only` restricts them to those ids, `source` to that push
+ * source. */
+function matchingPages(sql, expression, { pageIds, only, source, order, limit }) {
   if (only?.length === 0) return [];
   const filter = idFilter("s.page_id", pageIds, only);
+  const bySource = sourceFilter(source);
   return sql
     .exec(
       `WITH hits AS MATERIALIZED (
@@ -777,7 +788,7 @@ function matchingPages(sql, expression, { pageIds, only, order, limit }) {
       )
       SELECT ${PAGE_COLUMNS}, min(h.score) AS text_rank, max(h.kind = 'title') AS title_match
       FROM hits h JOIN search_pages p ON p.page_id = h.page_id
-      WHERE p.removed = 0
+      WHERE p.removed = 0${bySource.where}
       GROUP BY h.page_id
       ORDER BY ${order}
       LIMIT ?`,
@@ -786,23 +797,26 @@ function matchingPages(sql, expression, { pageIds, only, order, limit }) {
       SEARCH_TITLE_BOOST,
       expression,
       ...filter.bindings,
+      ...bySource.bindings,
       limit,
     )
     .toArray();
 }
 
 /** Indexed Pages, newest content first, at most `limit` (-1 for all). */
-function listedPages(sql, { pageIds, only, limit }) {
+function listedPages(sql, { pageIds, only, source, limit }) {
   if (only?.length === 0) return [];
   const filter = idFilter("p.page_id", pageIds, only);
+  const bySource = sourceFilter(source);
   return sql
     .exec(
       `SELECT ${PAGE_COLUMNS}, NULL AS text_rank, 0 AS title_match
       FROM search_pages p
-      WHERE p.removed = 0${filter.where}
+      WHERE p.removed = 0${filter.where}${bySource.where}
       ORDER BY p.content_ms DESC, p.page_id
       LIMIT ?`,
       ...filter.bindings,
+      ...bySource.bindings,
       limit,
     )
     .toArray();
@@ -904,6 +918,9 @@ function compareHits(sort) {
  *   this index sends its own (an empty array is none).
  * - `pageIds` keeps the listed Pages. A Project search passes the Page ids
  *   the Project owner's Catalog derives from its location entries.
+ * - `source`, `owned` or `shared`, keeps the Pages pushed with that source,
+ *   before ranking and the limit, so a filtered search still fills its
+ *   limit.
  * - `sort: 'relevance'`: the SEARCH_CANDIDATE_LIMIT best text matches plus
  *   every match in the activity list, ranked by rankScore with text
  *   positions counted over that set.
@@ -926,6 +943,7 @@ export function searchIndex(
     limit: requested = SEARCH_DEFAULT_LIMIT,
     window,
     sort = "relevance",
+    source,
     activity = "own",
     now = Date.now(),
   },
@@ -936,6 +954,7 @@ export function searchIndex(
     limit: requested,
     window,
     sort,
+    source,
     activity,
     now,
   });
@@ -965,18 +984,23 @@ export function searchIndex(
   let hits;
   if (!expression) {
     hits = union(
-      listedPages(sql, { pageIds, limit }),
-      listedPages(sql, { pageIds, only, limit: -1 }),
+      listedPages(sql, { pageIds, source, limit }),
+      listedPages(sql, { pageIds, only, source, limit: -1 }),
     ).map((row) => hitOf(row, null));
   } else if (sort === "recent") {
     hits = union(
-      matchingPages(sql, expression, { pageIds, order: NEWEST_ORDER, limit }),
-      matchingPages(sql, expression, { pageIds, only, order: TEXT_ORDER, limit: -1 }),
+      matchingPages(sql, expression, { pageIds, source, order: NEWEST_ORDER, limit }),
+      matchingPages(sql, expression, { pageIds, only, source, order: TEXT_ORDER, limit: -1 }),
     ).map((row) => hitOf(row, null));
   } else {
     hits = union(
-      matchingPages(sql, expression, { pageIds, order: TEXT_ORDER, limit: SEARCH_CANDIDATE_LIMIT }),
-      matchingPages(sql, expression, { pageIds, only, order: TEXT_ORDER, limit: -1 }),
+      matchingPages(sql, expression, {
+        pageIds,
+        source,
+        order: TEXT_ORDER,
+        limit: SEARCH_CANDIDATE_LIMIT,
+      }),
+      matchingPages(sql, expression, { pageIds, only, source, order: TEXT_ORDER, limit: -1 }),
     )
       .sort(byText)
       .map((row, index, rows) =>

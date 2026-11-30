@@ -275,6 +275,10 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
 test("search_pages is listed and callable only where the search gate is set", async () => {
   // Gate off: the tool list is `tools`, and a call names no tool.
   assert.equal(listedTools(env), tools);
+  assert.equal(JSON.stringify(listedTools(env)), JSON.stringify(tools));
+  const queryOf = (list) =>
+    list.find((tool) => tool.name === "list_pages").inputSchema.properties.query.description;
+  assert.equal(queryOf(listedTools(env)).includes("search_pages"), false);
   assert.equal(
     tools.some((tool) => tool.name === "search_pages"),
     false,
@@ -292,6 +296,13 @@ test("search_pages is listed and callable only where the search gate is set", as
   const names = listedTools(gated).map((tool) => tool.name);
   assert.equal(names.length, tools.length + 1);
   assert.equal(names[names.indexOf("list_pages") + 1], "search_pages");
+  // list_pages points to search_pages there, in a descriptor of its own.
+  assert.match(queryOf(listedTools(gated)), /search_pages/);
+  assert.equal(queryOf(tools).includes("search_pages"), false);
+  assert.notEqual(
+    listedTools(gated).find((tool) => tool.name === "list_pages"),
+    tools.find((tool) => tool.name === "list_pages"),
+  );
   const listing = await handleMcpRequest(
     request("tools/list"),
     async () => assert.fail("listing invoked an operation"),
@@ -301,11 +312,13 @@ test("search_pages is listed and callable only where the search gate is set", as
   assert.deepEqual(listed.securitySchemes, [{ type: "oauth2", scopes: ["pages:read"] }]);
   assert.equal(listed.annotations.readOnlyHint, true);
   assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), [
+    "access",
     "limit",
     "project_id",
     "query",
     "sort",
   ]);
+  assert.deepEqual(listed.inputSchema.properties.access.enum, ["owned", "shared"]);
   assert.deepEqual(listed.inputSchema.required, []);
   assert.equal(listed.inputSchema.additionalProperties, false);
   assert.equal(SEARCH_TOOL.name, "search_pages");

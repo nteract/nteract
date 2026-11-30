@@ -453,6 +453,38 @@ test("pageIds restricts a search and the recency listing", async (t) => {
   assert.deepEqual(ids(search(storage, "", { pageIds: some })), [id(2), id(3)]);
 });
 
+test("source keeps one push source before the limit, in every search shape", async (t) => {
+  const storage = index(t);
+  // The owned Pages match better and are newer, so without the filter they
+  // fill a limit of 2.
+  for (const n of [1, 2])
+    await indexPage(t, storage, { n, title: "Lemur", markdown: "lemur lemur", time: ago(n) });
+  for (const n of [3, 4])
+    await indexPage(
+      t,
+      storage,
+      { n, title: `Shared ${n}`, markdown: "one lemur", time: ago(n + 5) },
+      { source: "shared" },
+    );
+  assert.deepEqual(ids(search(storage, "lemur", { limit: 2 })), [id(1), id(2)]);
+  for (const sort of ["relevance", "recent"]) {
+    assert.deepEqual(ids(search(storage, "lemur", { limit: 2, sort, source: "shared" })), [
+      id(3),
+      id(4),
+    ]);
+    assert.deepEqual(ids(search(storage, "lemur", { limit: 2, sort, source: "owned" })).sort(), [
+      id(1),
+      id(2),
+    ]);
+  }
+  assert.deepEqual(ids(search(storage, "", { limit: 2, source: "shared" })), [id(3), id(4)]);
+  // A shared Page in the activity list stays out of an owned search.
+  recordPageActivity(storage, { pageId: id(4), openedAt: ago(0) });
+  assert.deepEqual(ids(search(storage, "lemur", { source: "owned" })).sort(), [id(1), id(2)]);
+  assert.deepEqual(ids(search(storage, "", { source: "owned" })).sort(), [id(1), id(2)]);
+  assert.throws(() => search(storage, "lemur", { source: "project" }), SearchError);
+});
+
 test("recency: what this person touched ranks first; an empty activity ignores it", async (t) => {
   const storage = index(t);
   for (const n of [1, 2, 3])

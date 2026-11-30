@@ -4911,6 +4911,7 @@ export class Catalog {
           query: options.query,
           limit: options.limit,
           sort: options.sort,
+          source: options.source,
           pageIds,
           confirm: (hit) => this.confirmSearchHit(request, entries, hit),
           map: boundedMap,

@@ -688,16 +688,36 @@ export const SEARCH_TOOL = tool(
       description: "relevance (default) or recent (newest content first).",
     },
     project_id: { ...project, description: "Only this Project's Pages; a Project you own." },
+    access: { ...choice("owned", "shared"), description: "shared excludes project_id." },
   },
   [],
   READ,
 );
 
-/** The tools a deployment lists and calls: `tools`, with SEARCH_TOOL after
- * list_pages where the search gate is set. */
+/** list_pages' `query` description where search_pages is listed beside it. */
+const SEARCHED_QUERY_DESCRIPTION = "Title substring; search_pages searches body text.";
+
+/** The tools a deployment lists and calls. Without the search gate it is
+ * `tools` itself. With it, SEARCH_TOOL follows list_pages, and list_pages is
+ * a new descriptor whose `query` description points to it; the shared
+ * `tools` entry is never changed. */
 export function listedTools(env) {
   if (!searchIndexEnabled(env)) return tools;
-  return tools.flatMap((entry) => (entry.name === "list_pages" ? [entry, SEARCH_TOOL] : [entry]));
+  return tools.flatMap((entry) => {
+    if (entry.name !== "list_pages") return [entry];
+    const { properties } = entry.inputSchema;
+    const listPages = {
+      ...entry,
+      inputSchema: {
+        ...entry.inputSchema,
+        properties: {
+          ...properties,
+          query: { ...properties.query, description: SEARCHED_QUERY_DESCRIPTION },
+        },
+      },
+    };
+    return [listPages, SEARCH_TOOL];
+  });
 }
 
 const SERVER_INFO = Object.freeze({ name: PRODUCT_NAME, version: "0.1.0" });
