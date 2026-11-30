@@ -11,7 +11,7 @@ import {
 import { agentGuide } from "../agent-guide.mjs";
 import { validateSourceOperation } from "../model/sources-doc.mjs";
 import { inspectOutputAsset } from "../shared/output-assets.mjs";
-import { INLINE_SOURCE_MAX_BYTES, INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.mjs";
+import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.mjs";
 import { validateViewOperation } from "../model/view-doc.mjs";
 import { validateEditFields, validateNodeInsertion } from "../model/page.mjs";
 import { compileAnywidgetSpec } from "../shared/anywidget-spec.mjs";
@@ -305,7 +305,7 @@ test("every guide that describes data uploads says which format to choose, Parqu
   assert.match(
     tools.find(({ name }) => name === "edit_page").inputSchema.properties.operations.items
       .properties.data.description,
-    /\.csv\(\) for rows/,
+    /\.csv/,
   );
   for (const text of [views, assets, main]) assert.doesNotMatch(text, /csv\(\) is not/i);
 });
@@ -313,10 +313,9 @@ test("every guide that describes data uploads says which format to choose, Parqu
 test("edit_page and the guides state the inline text form, its types and its cap", () => {
   const operation = tools.find(({ name }) => name === "edit_page").inputSchema.properties.operations
     .items.properties;
-  assert.equal(operation.text.maxLength, INLINE_SOURCE_MAX_BYTES);
-  assert.match(operation.text.description, /256 KiB UTF-8\. Upload larger files\./);
+  assert.match(operation.text.description, /256 KiB UTF-8/);
   assert.deepEqual(operation.media_type.enum, INLINE_SOURCE_MEDIA_TYPES);
-  assert.match(operation.op.description, /asset_id or text with media_type/);
+  assert.match(operation.op.description, /\/llms\/views\.txt/);
   const main = agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin });
   const assets = mediaGuide("/llms/assets-and-sources.txt", origin);
   const views = mediaGuide("/llms/views.txt", origin);
@@ -368,9 +367,8 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
   for (const [name, text] of Object.entries({ views, assets, main }))
     assert.ok(text.includes(VISUAL_CHOICE_ADVICE), name);
   const uploadDesc = tools.find(({ name }) => name === "create_page_asset_upload").description;
-  assert.match(uploadDesc, /Prefer a view \(\/llms\/views\.txt\) or Mermaid over an image/);
-  assert.match(uploadDesc, /transparent background with dark_asset_id/);
+  assert.match(uploadDesc, /Prefer a view \(\/llms\/views\.txt\) or Mermaid over images/);
   const darkAssetDesc = tools.find(({ name }) => name === "edit_page").inputSchema.properties
     .operations.items.properties.dark_asset_id.description;
-  assert.match(darkAssetDesc, /transparent backgrounds on generated diagrams/);
+  assert.match(darkAssetDesc, /transparent backgrounds on diagrams/);
 });

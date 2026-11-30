@@ -88,7 +88,7 @@ export function markdownSyntax() {
  * sentences. The MCP server instructions carry this; the full syntax list
  * stays in /llms.txt. */
 export function markdownRules() {
-  return `Write ordinary Markdown; Pages stores it as native rich text. Pages-specific: highlights are ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join(", ")} or #rrggbb). ${diagram}. ${headingLinks()} ${pageLinks()} Math ($…$) and raw HTML are refused with unsupported_markdown; escape a literal $ or < with a backslash.`;
+  return `Pages Markdown: highlights ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join(", ")} or #rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, heading links [text](#anchor), and Page/Project autolinks <https://…/p/<id>> or <https://…/project/<id>> (shown as live title chips; don't label with title). Math ($…$) and raw HTML fail with unsupported_markdown; escape literal $ or < with \\.`;
 }
 
 /** The typed fields read_page's outline entries and read_page_changes'
@@ -105,7 +105,7 @@ export function richEditOperations() {
 
 /** The rich-content paragraph for the MCP server instructions. */
 export function richContentInstructions(origin) {
-  return `${markdownRules()} Full guide, including typed read fields and node operations: ${origin}/llms.txt.`;
+  return `${markdownRules()} Full guide: ${origin}/llms.txt.`;
 }
 
 /** The rich-content section of /llms.txt. */
