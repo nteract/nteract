@@ -21,7 +21,11 @@ const primitives = {
 };
 import "./sharing-panel.css";
 import { createSharingAccess, sharingAvailable, SHARING_FRESH_MS } from "./sharing-access.mjs";
-import { emailInvitationNote, linkAccessProjection } from "./sharing-projection.mjs";
+import {
+  directMemberLabel,
+  emailInvitationNote,
+  linkAccessProjection,
+} from "./sharing-projection.mjs";
 import { LinkAccess } from "./LinkAccess.jsx";
 import { MemberPicker } from "./MemberPicker.jsx";
 import { pageMarkdown } from "../model/markdown-export.mjs";
@@ -55,8 +59,7 @@ function projection(value, manage) {
         id: member.principal,
         kind: "acl",
         principal: member.principal,
-        label: member.displayName || member.email || "Collaborator",
-        detail: member.email || "",
+        ...directMemberLabel(member.principal, member),
         badge: roleLabel(member.role),
         removable: manage,
       }),

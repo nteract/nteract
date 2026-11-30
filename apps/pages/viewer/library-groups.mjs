@@ -1,3 +1,5 @@
+import { fnv1a } from "./string-hash.mjs";
+
 // Group sections for the Pages library: a presentation over the rows it has
 // loaded (pageRow in listing.mjs), never a request of its own. Load more
 // appends rows, and they join their groups. Groups keep the order their first
@@ -83,16 +85,6 @@ export function projectGroup(row) {
 
 /** How many accents Project groups share: --chart-1 to --chart-6 (style.css). */
 export const PROJECT_ACCENTS = 6;
-
-/** 32-bit FNV-1a over `text`'s UTF-16 code units: small, stable everywhere. */
-function fnv1a(text) {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index++) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash;
-}
 
 /** How fresh a date group is, 0 (Today) to 5 (a year, or no date). */
 function recency(key) {

@@ -4,7 +4,11 @@ import { Share2 } from "lucide-react";
 import { SharingPanel, nativePrimitives } from "../../../src/components/sharing/SharingPanel.tsx";
 import { projectPath } from "../shared/routes.mjs";
 import { ROLE_LABELS } from "./sharing-roles.mjs";
-import { emailInvitationNote, linkAccessProjection } from "./sharing-projection.mjs";
+import {
+  directMemberLabel,
+  emailInvitationNote,
+  linkAccessProjection,
+} from "./sharing-projection.mjs";
 import { LinkAccess } from "./LinkAccess.jsx";
 import { MemberPicker } from "./MemberPicker.jsx";
 import "./sharing-panel.css";
@@ -71,8 +75,7 @@ export function projectAccessRows(value, identity, now = Date.now()) {
         id: principal,
         kind: "acl",
         principal,
-        label: member.displayName || member.email || "Collaborator",
-        detail: member.displayName ? member.email || "" : "",
+        ...directMemberLabel(principal, member),
         badge: ROLE_LABELS[member.role],
         role: member.role,
         removable: true,

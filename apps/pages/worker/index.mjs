@@ -242,6 +242,7 @@ import {
 
 import {
   claimInvitation,
+  rememberDirectMemberName,
   pickNeedsResolving,
   proposeSharingMutation,
   sharingProjection,
@@ -4472,7 +4473,7 @@ export class Catalog {
         "project_pending",
       );
     const response = await this.env.PROJECTS.getByName(spaceId).fetch(
-      forwarded(request, "/internal/space/read", { space_id: spaceId }),
+      forwarded(request, "/internal/space/read", { space_id: spaceId, opened: true }),
     );
     if (!response.ok) return response;
     const space = await response.json();
@@ -7420,6 +7421,16 @@ export class Page {
       await deletePageTags(this.env, this.ctx, this.metadata.pageId);
   }
 
+  // Called only on the Page's admission queue, after an explicit, authorized open.
+  async observeMemberName(identity) {
+    this.metadata = await rememberDirectMemberName(
+      this.ctx.storage,
+      "host/document",
+      this.metadata,
+      identity,
+    );
+  }
+
   async installAccess(metadata) {
     // Restrict immediately, but make no new grant visible before the single
     // host record containing the ACL and receipt has crossed durability.
@@ -7936,6 +7947,7 @@ export class Page {
         });
       }
       if (url.pathname === "/api/connect" && request.method === "GET") {
+        if (state === "active") await this.observeMemberName(identity);
         this.cacheTitle(identity);
         const commentsId = this.commentsHandle ? commentsDocumentId(this.commentsUuid) : undefined;
         return json({
@@ -8040,6 +8052,7 @@ export class Page {
             state !== "trashed" &&
             Array.isArray(result.heads)
           ) {
+            await this.observeMemberName(identity);
             // Browser edits can land while the revision is named. Capture the
             // targets on the revision the agent read; cursors carry them forward.
             const heads = result.heads;

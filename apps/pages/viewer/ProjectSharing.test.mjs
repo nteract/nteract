@@ -112,7 +112,7 @@ test("owner shares Project by email with revision fencing; members never fetch t
     const rows = [...document.querySelectorAll("[data-sharing-row]")];
     assert.deepEqual(
       rows.map((row) => row.querySelector("strong").textContent),
-      ["Kyle Kelley", "Collaborator", "p•••@example.com", "e•••@example.com"],
+      ["Kyle Kelley", "Account 79b9bdec", "p•••@example.com", "e•••@example.com"],
       "owner first, then members, then invites; emails masked until hover",
     );
     assert.doesNotMatch(document.body.textContent, /pending@example\.com/);
@@ -128,7 +128,7 @@ test("owner shares Project by email with revision fencing; members never fetch t
     assert.equal(document.querySelector('select[aria-label="Role for removed"]'), null);
     assert.doesNotMatch(document.body.textContent, /removed:/);
     await act(async () =>
-      document.querySelector('button[aria-label="Remove Collaborator"]').click(),
+      document.querySelector('button[aria-label="Remove Account 79b9bdec"]').click(),
     );
     assert.equal(calls[1][0], "manage_project_access");
     assert.deepEqual(
@@ -176,7 +176,7 @@ test("owner shares Project by email with revision fencing; members never fetch t
         .dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
     );
     assert.equal(calls.length, beforeInvalid, "invalid email never reaches sharing API");
-    const memberRole = document.querySelector('select[aria-label="Role for Collaborator"]');
+    const memberRole = document.querySelector('select[aria-label="Role for Account 79b9bdec"]');
     await act(async () => {
       memberRole.value = "commenter";
       memberRole.dispatchEvent(new dom.window.Event("change", { bubbles: true }));

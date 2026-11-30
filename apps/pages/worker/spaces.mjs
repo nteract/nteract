@@ -28,6 +28,7 @@ import {
   GRANT_ORGANIZATION_MEMBER,
   checkPick,
   claimInvitation,
+  rememberDirectMemberName,
   organizationSharing,
   proposeSharingMutation,
 } from "./sharing.mjs";
@@ -319,6 +320,10 @@ export class Space {
       // A Space the caller cannot read looks exactly like a missing one.
       if (!record || !can("read", record, identity)) throw spaceNotFound();
       if (path === "/internal/space/read") {
+        // get_project opens a specific Project. Listing discovery candidates and
+        // checking inherited Page access must never disclose a profile name.
+        if (args.opened === true)
+          record = await rememberDirectMemberName(this.ctx.storage, RECORD, record, identity);
         // An organization has no member list to fan out to, so a person who
         // opens the Project through its organization grant records an opened
         // hint (project-opened.mjs) in their own Catalog. Like every hint it
