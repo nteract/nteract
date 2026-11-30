@@ -1,5 +1,5 @@
 import { randomSecret, secretHash } from "@nteract/session";
-import { pagesPublicOrigin } from "../agent-guide.mjs";
+import { pagesPublicOrigin } from "../shared/public-origin.mjs";
 import { isolateSetup } from "./isolate-setup.mjs";
 import { logAuthEvent } from "./auth-events.mjs";
 import { OAUTH_REFRESH_REUSE_SECONDS, OAUTH_REFRESH_SECONDS } from "../shared/oauth-grant.mjs";

@@ -161,3 +161,12 @@ test("the output Worker run unbundled reports the bare version, with no build id
   const health = await worker.fetch(new Request("https://outputs.example/health"));
   assert.equal(await health.text(), "pages-output-v2");
 });
+
+test("bundleOutputWorker with skipFrameHtml throws when frame-html.mjs is missing", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pages-missing-frame-html-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await assert.rejects(
+    bundleOutputWorker(dir, {}, { skipFrameHtml: true }),
+    /\.output-dist\/frame-html\.mjs.*writeFrameHtml/,
+  );
+});

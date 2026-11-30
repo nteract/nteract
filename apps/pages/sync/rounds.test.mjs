@@ -357,3 +357,221 @@ test("compaction also fires on chunk count, whatever the bytes", async () => {
     await store.append(small, new Uint8Array(100), heads);
   assert.equal(store.wantsCompaction(small), true);
 });
+
+test("overlapping store() calls keep sync held until every persist completes", async () => {
+  const bytes = new TestByteStore();
+  const scheduled = [];
+  const backend = await AutomergeSyncBackend.load({
+    store: new DocStore(bytes),
+    scheduleLocalSync: (_id, run) => {
+      scheduled.push(run);
+    },
+  });
+  const id = newId();
+  let local = A.change(A.init({ actor: "01".repeat(16) }), { time: 0 }, (d) => {
+    d.n = 0;
+  });
+  const storeLast = () => {
+    const blob = A.getLastLocalChange(local);
+    const { hash, deps } = A.decodeChange(blob);
+    return backend.store(id, [{ kind: "commit", id: hash, parents: deps, blob }]);
+  };
+  let peer = A.clone(local, { actor: "02".repeat(16) });
+  let state = A.initSyncState();
+  let receive;
+  const sent = [];
+  const answer = () => {
+    const frame = sent.shift();
+    if (frame.m) [peer, state] = A.receiveSyncMessage(peer, state, frame.m);
+    let m;
+    [state, m] = A.generateSyncMessage(peer, state);
+    receive({ t: "sync", doc: id, m, r: frame.r, has: true, heads: A.getHeads(peer) });
+  };
+  let release1;
+  let release2;
+  let store1;
+  let store2;
+  try {
+    await storeLast();
+    backend.addConnection({
+      send: (frame) => sent.push(frame),
+      onMessage: (run) => {
+        receive = run;
+      },
+      onClose: () => {},
+      close: () => {},
+    });
+    scheduled.shift()();
+    while (sent.length) answer();
+    await backend.flush();
+
+    // Start store 1 while persistence is gated.
+    release1 = bytes.hold();
+    local = A.change(local, { time: 0 }, (d) => {
+      d.n = 1;
+    });
+    store1 = storeLast();
+    await until(() => bytes.waiting === 1, { label: "store 1 persisting" });
+
+    // Start overlapping store 2 while store 1 is still persisting.
+    local = A.change(local, { time: 0 }, (d) => {
+      d.n = 2;
+    });
+    store2 = storeLast();
+
+    // Re-arm a second gate before releasing store 1 so store 2 blocks in saveMany.
+    let unlock2;
+    const gate2 = new Promise((resolve) => (unlock2 = resolve));
+    const finish1 = release1;
+    release1 = null;
+    release2 = () => {
+      bytes.gate = null;
+      unlock2();
+    };
+    finish1();
+    bytes.gate = gate2;
+
+    await store1;
+    await until(() => bytes.waiting === 1, { label: "store 2 persisting" });
+    assert.equal(scheduled.length, 1, "store 1 scheduled its release");
+
+    // Firing store 1's scheduled release must NOT clear the hold while store 2 persists.
+    scheduled.shift()();
+    assert.equal(sent.length, 0, "store 1 release must not send while store 2 is persisting");
+
+    // Incoming remote fan-out must also stay held while store 2 is persisting.
+    peer = A.change(peer, { time: 0 }, (d) => {
+      d.remote = "during-store-2";
+    });
+    let m;
+    [state, m] = A.generateSyncMessage(peer, state);
+    receive({ t: "sync", doc: id, m, has: true, heads: A.getHeads(peer) });
+    assert.equal(sent.length, 0, "reply must stay held while store 2 is persisting");
+
+    // Finish store 2; sync stays held until store 2's scheduled start runs.
+    release2();
+    release2 = null;
+    await store2;
+    assert.equal(sent.length, 0, "durability alone must not bypass store 2's scheduler");
+    assert.equal(scheduled.length, 1);
+
+    scheduled.shift()();
+    assert.equal(sent.length, 1, "store 2 release starts sync once both persists finish");
+    while (sent.length) answer();
+    assert.equal(peer.n, 2, "both overlapping edits reach the peer");
+
+    // Coalescing scheduler (latest callback replaces earlier one) must never strand the hold.
+    let latest;
+    const coalescing = await AutomergeSyncBackend.load({
+      store: new DocStore(bytes),
+      scheduleLocalSync: (_id, run) => {
+        latest = run;
+      },
+    });
+    const sent2 = [];
+    try {
+      coalescing.addConnection({
+        send: (frame) => sent2.push(frame),
+        onMessage: () => {},
+        onClose: () => {},
+        close: () => {},
+      });
+      const releaseBoth = bytes.hold();
+      local = A.change(local, { time: 0 }, (d) => {
+        d.n = 3;
+      });
+      const p1 = coalescing.store(id, [
+        (() => {
+          const blob = A.getLastLocalChange(local);
+          const { hash, deps } = A.decodeChange(blob);
+          return { kind: "commit", id: hash, parents: deps, blob };
+        })(),
+      ]);
+      local = A.change(local, { time: 0 }, (d) => {
+        d.n = 4;
+      });
+      const p2 = coalescing.store(id, [
+        (() => {
+          const blob = A.getLastLocalChange(local);
+          const { hash, deps } = A.decodeChange(blob);
+          return { kind: "commit", id: hash, parents: deps, blob };
+        })(),
+      ]);
+      releaseBoth();
+      await Promise.all([p1, p2]);
+      assert.equal(sent2.length, 0);
+      latest();
+      assert.equal(sent2.length, 1, "single coalesced release unblocks sync");
+    } finally {
+      await coalescing.close().catch(() => {});
+    }
+  } finally {
+    release1?.();
+    release2?.();
+    await store1?.catch(() => {});
+    await store2?.catch(() => {});
+    await backend.close().catch(() => {});
+  }
+});
+
+test("a synchronously throwing scheduleLocalSync clears the sync hold", async () => {
+  const bytes = new TestByteStore();
+  let shouldThrow = false;
+  let start;
+  const backend = await AutomergeSyncBackend.load({
+    store: new DocStore(bytes),
+    scheduleLocalSync: (_id, run) => {
+      if (shouldThrow) throw new Error("scheduler blew up");
+      start = run;
+    },
+  });
+  const id = newId();
+  let local = A.change(A.init({ actor: "03".repeat(16) }), { time: 0 }, (d) => {
+    d.n = 0;
+  });
+  const storeLast = () => {
+    const blob = A.getLastLocalChange(local);
+    const { hash, deps } = A.decodeChange(blob);
+    return backend.store(id, [{ kind: "commit", id: hash, parents: deps, blob }]);
+  };
+  let peer = A.clone(local, { actor: "04".repeat(16) });
+  let state = A.initSyncState();
+  let receive;
+  const sent = [];
+  const answer = () => {
+    const frame = sent.shift();
+    if (frame.m) [peer, state] = A.receiveSyncMessage(peer, state, frame.m);
+    let m;
+    [state, m] = A.generateSyncMessage(peer, state);
+    receive({ t: "sync", doc: id, m, r: frame.r, has: true, heads: A.getHeads(peer) });
+  };
+  try {
+    await storeLast();
+    backend.addConnection({
+      send: (frame) => sent.push(frame),
+      onMessage: (run) => {
+        receive = run;
+      },
+      onClose: () => {},
+      close: () => {},
+    });
+    start();
+    while (sent.length) answer();
+    await backend.flush();
+
+    shouldThrow = true;
+    local = A.change(local, { time: 0 }, (d) => {
+      d.n = 1;
+    });
+    await assert.rejects(storeLast(), /scheduler blew up/);
+
+    // Hold must be cleared so an explicit sync round runs without hanging.
+    const round = backend.synchronizeTree(id);
+    assert.equal(sent.length, 1, "synchronizeTree sends immediately when hold was cleared");
+    while (sent.length) answer();
+    assert.equal((await round).outcome, "complete");
+    assert.equal(peer.n, 1);
+  } finally {
+    await backend.close().catch(() => {});
+  }
+});

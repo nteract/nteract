@@ -1,4 +1,4 @@
-import { pagesPublicOrigin } from "../agent-guide.mjs";
+import { pagesPublicOrigin } from "../shared/public-origin.mjs";
 import { FAVICON_LINK } from "../shared/favicon.mjs";
 import { PRODUCT_NAME, tabTitle } from "../shared/product.mjs";
 import { STYLESHEET, THEME_SCRIPT } from "../shared/shell-assets.mjs";

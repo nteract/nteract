@@ -1,4 +1,3 @@
-import { dataframeLine } from "../shared/dataset-assets.mjs";
 // Page block writers and readers: a block's Markdown projection, and the
 // writes that replace a block's rich text from Markdown, an image or a node.
 import { markerType } from "./node-registry.mjs";
@@ -9,6 +8,7 @@ import { imageAttrs } from "./image-attrs.mjs";
 import {
   DATAFRAME_BLOCK,
   dataframeAttrs,
+  dataframeLine,
   parseAssetPath,
   readDataframe,
 } from "../shared/dataset-assets.mjs";

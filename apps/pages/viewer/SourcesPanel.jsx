@@ -2,23 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Observable, distinctUntilChanged, map } from "rxjs";
 import { sourceSchemaStore } from "./source-schema-store.mjs";
 import { SOURCE_PREVIEW_TYPES, sourcePreviewStore } from "./source-preview-store.mjs";
-import {
-  ArrowUpRight,
-  ChartNoAxesCombined,
-  ChevronRight,
-  Database,
-  History,
-  Library,
-  Puzzle,
-  Search,
-  Table2,
-} from "lucide-react";
+import { ArrowUpRight, ChevronRight, Database, History, Library, Search } from "lucide-react";
 import { COMMENTS_SHEET_QUERY } from "./comments-layout.mjs";
 import { sourceTime } from "./source-line.mjs";
 import { sourceMatchesQuery, sourceMediaLabel, sourcesPanelStore } from "./sources-panel-store.mjs";
 import { dataframeFrame, dataframeLifecycle } from "./wordgard-dataframes.mjs";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
 import { useStore } from "./store.mjs";
 import { PaneBack, PaneClose, PaneExpand, PaneHeader, PaneNavigation } from "./PaneHeader.jsx";
 import { SourceIcon } from "./SourceIcon.jsx";

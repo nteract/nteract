@@ -23,7 +23,7 @@ import { imageIds, spanImageIds } from "./image-ids.mjs";
 import { addressIndex, blockAddress, nodeAddresses, resolveAddressFor } from "./addresses.mjs";
 import { blockReads } from "./block-reads.mjs";
 import { updateSpansConfig } from "./marks.mjs";
-import { stampSpans } from "./schema-features.mjs";
+import { stampFeatures, stampSpans } from "./schema-features.mjs";
 import { imageAssetUrl, validAssetId } from "../shared/image-assets.mjs";
 import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
 import {
@@ -40,7 +40,6 @@ import { REFUSED_FIELDS, setNode } from "./set-node.mjs";
 import { listStartWarning } from "./list-start-warning.mjs";
 import { insertOperation, insertedTypes, validAlignment } from "./node-registry.mjs";
 import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.mjs";
-import { stampFeatures } from "./schema-features.mjs";
 import { forOperation, refused } from "./edit-refusals.mjs";
 export { orderedBlockIds } from "./order.mjs";
 // A stored block holds its order and its text. Its id is its key in `blocks`.

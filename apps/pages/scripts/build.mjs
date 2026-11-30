@@ -226,7 +226,10 @@ await build({
 // The output Worker, with the same build id: the module the release package
 // ships as output/worker.js and wrangler.output.toml deploys.
 await mkdir(path.join(dist, "output"), { recursive: true });
-await writeFile(path.join(dist, OUTPUT_WORKER), await bundleOutputWorker(app, buildDefine));
+await writeFile(
+  path.join(dist, OUTPUT_WORKER),
+  await bundleOutputWorker(app, buildDefine, { skipFrameHtml: true }),
+);
 await copyFile(path.join(app, "viewer/connect-agent.js"), path.join(dist, "public/connect.js"));
 await writeFile(
   path.join(dist, "public/index.html"),

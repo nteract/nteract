@@ -577,7 +577,39 @@ test("--create-only never replaces a rule", async (t) => {
   assert.equal(calls.length, before + 1, "only the preflight ran");
   assert.match(
     err.join("\n"),
-    /already exists on page10 \(s3:\/\/[^)]+\/standalone\/page10\)\. --create-only left it unchanged:\nemail\t"a@example\.com"\t300\t/,
+    /An email rule for a@example\.com already exists on page10 \(s3:\/\/[^)]+\/standalone\/page10\)\. --create-only left it unchanged:\nemail\t"a@example\.com"\t300\t/,
+  );
+
+  // Domain and principal rules use "A", not "An".
+  assert.equal(
+    await main([...TARGET, "set", "domain", "example.com", "300"], { transport, ...capture().io }),
+    0,
+  );
+  const domainDup = capture();
+  assert.equal(
+    await main([...TARGET, "set", "domain", "example.com", "251", "--create-only"], {
+      transport,
+      ...domainDup.io,
+    }),
+    1,
+  );
+  assert.match(domainDup.err.join("\n"), /A domain rule for example\.com already exists on page10/);
+
+  assert.equal(
+    await main([...TARGET, "set", "principal", "user:ns:1", "300"], { transport, ...capture().io }),
+    0,
+  );
+  const principalDup = capture();
+  assert.equal(
+    await main([...TARGET, "set", "principal", "user:ns:1", "251", "--create-only"], {
+      transport,
+      ...principalDup.io,
+    }),
+    1,
+  );
+  assert.match(
+    principalDup.err.join("\n"),
+    /A principal rule for user:ns:1 already exists on page10/,
   );
 
   // A stored row the Worker reads as the same email counts as existing.
@@ -593,7 +625,7 @@ test("--create-only never replaces a rule", async (t) => {
     1,
   );
   assert.match(other.err.join("\n"), /" B@Example\.com"\t5\t.*not canonical/);
-  assert.equal(calls.filter(isWrite).length, 1);
+  assert.equal(calls.filter(isWrite).length, 3);
 });
 
 test("nothing is written when a table or the database cell is missing", async (t) => {

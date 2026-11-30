@@ -241,7 +241,7 @@ export class AutomergeSyncBackend {
     const pending = A.getMissingDeps(next, []).length > 0;
     // The mirror already contains these edits. Hold reply follow-ups across
     // persistence too, until the app's scheduler can start their batch.
-    if (added.length) tree.held = true;
+    if (added.length) tree.held += 1;
     try {
       if (added.length) this.#announce(tree, staged);
       if (added.length || pending) {
@@ -252,15 +252,22 @@ export class AutomergeSyncBackend {
       }
     } finally {
       if (added.length) {
+        tree.held = Math.max(0, tree.held - 1);
         tree.sync.recovery = dependencyRecoveryStep(tree.sync.recovery, "start");
         tree.dirty = true;
         // Even a rejected store must release its hold through the scheduler:
         // a duplicate-record retry repairs persistence without adding edits.
-        tree.held = true;
-        this.#opts.scheduleLocalSync(id, () => {
-          tree.held = false;
-          this.#kick(tree, false);
-        });
+        const token = ++tree.scheduleSeq;
+        tree.scheduledSync = token;
+        try {
+          this.#opts.scheduleLocalSync(id, () => {
+            if (tree.scheduledSync === token) tree.scheduledSync = 0;
+            this.#kick(tree, false);
+          });
+        } catch (error) {
+          if (tree.scheduledSync === token) tree.scheduledSync = 0;
+          throw error;
+        }
       }
     }
   }
@@ -397,7 +404,7 @@ export class AutomergeSyncBackend {
     if (tree.deleted || tree.opaque || this.#closed) return;
     this.#settle(tree);
     if (!this.#conn) return this.#finishRound(tree, "no-peers");
-    if (tree.held) {
+    if (isHeld(tree)) {
       tree.sync.recovery = dependencyRecoveryStep(tree.sync.recovery, "suspend");
       tree.sync.again ||= force;
       return;
@@ -408,16 +415,20 @@ export class AutomergeSyncBackend {
       return;
     }
     let m;
-    let mirror = tree.mirror ?? A.init();
-    if (tree.refusedTerminal) {
-      // Acknowledge the host's history without advertising refused local heads.
-      // Sync reads the underlying handle, so a view alone does not isolate it.
-      const heads = tree.sync.state.theirHeads ?? tree.sync.state.sharedHeads;
-      mirror = A.clone(
-        A.view(mirror, A.hasHeads(mirror, heads) ? heads : tree.sync.state.sharedHeads),
-      );
-    }
+    let tempInit = null;
+    let tempClone = null;
     try {
+      const base = tree.mirror ?? (tempInit = A.init());
+      let mirror = base;
+      if (tree.refusedTerminal) {
+        // Acknowledge the host's history without advertising refused local heads.
+        // Sync reads the underlying handle, so a view alone does not isolate it.
+        const heads = tree.sync.state.theirHeads ?? tree.sync.state.sharedHeads;
+        tempClone = A.clone(
+          A.view(base, A.hasHeads(base, heads) ? heads : tree.sync.state.sharedHeads),
+        );
+        mirror = tempClone;
+      }
       if (tree.sync.recovery === "retrying" && tree.sync.state.theirHave !== null) {
         // Ignore probabilistic membership only. The peer's actual lastSync and
         // empty/reset advertisements must retain their native meaning.
@@ -428,7 +439,8 @@ export class AutomergeSyncBackend {
       }
       [tree.sync.state, m] = A.generateSyncMessage(mirror, tree.sync.state);
     } finally {
-      if (tree.refusedTerminal) A.free(mirror);
+      if (tempClone) A.free(tempClone);
+      if (tempInit) A.free(tempInit);
     }
     if (!m && !force) return this.#finishRound(tree, "complete");
     const r = ++this.#frame;
@@ -529,7 +541,7 @@ export class AutomergeSyncBackend {
     // A reply continues the round, unless local edits are waiting for their
     // scheduled start: that start sends them with this round's follow-up, and
     // ends the round.
-    if ((reply || frame.m) && !tree.held) this.#kick(tree, tree.sync.again);
+    if ((reply || frame.m) && !isHeld(tree)) this.#kick(tree, tree.sync.again);
   }
 
   /** True when the mirror update is deferred; the deferred step kicks. */
@@ -765,6 +777,9 @@ export class AutomergeSyncBackend {
         deferred: null,
         failure: null,
         refusedTerminal: false,
+        held: 0,
+        scheduledSync: 0,
+        scheduleSeq: 0,
         dirty: false,
         deleted: false,
         log: this.#log(),
@@ -832,6 +847,10 @@ class Session {
 }
 
 // ---- Helpers ------------------------------------------------------------------
+
+function isHeld(tree) {
+  return tree.held > 0 || tree.scheduledSync !== 0;
+}
 
 function hasData(tree) {
   return tree.opaque

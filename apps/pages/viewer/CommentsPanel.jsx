@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react"
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   ChevronUp,
   CircleCheck,
@@ -18,7 +17,7 @@ import { Store, useStore } from "./store.mjs";
 import { PaneBack, PaneClose, PaneExpand, PaneHeader, PaneNavigation } from "./PaneHeader.jsx";
 import { COMMENTS_SHEET_QUERY } from "./comments-layout.mjs";
 import { CommentRichText } from "./CommentRichText.jsx";
-import { AnchorChip, Avatar, Message, MessageRuns, useNow } from "./CommentThreadParts.jsx";
+import { Avatar, Message, MessageRuns, useNow } from "./CommentThreadParts.jsx";
 import {
   attribution,
   passageExcerpt,

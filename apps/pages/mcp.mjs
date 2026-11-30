@@ -1,6 +1,6 @@
 import { pagePath, readPageRoute, projectIdPattern } from "./shared/routes.mjs";
 import { hasNonce } from "./model/nonce.mjs";
-import { pagesPublicOrigin } from "./agent-guide.mjs";
+import { pagesPublicOrigin } from "./shared/public-origin.mjs";
 import { PRODUCT_NAME } from "./shared/product.mjs";
 import { HIGHLIGHT_COLORS, MARK_NAMES, formatAddSchema } from "./model/marks.mjs";
 import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.mjs";
@@ -962,7 +962,6 @@ export const tools = [
       project_id: project,
       action: {
         ...string,
-        type: "string",
         enum: ["preview", "confirm"],
         description: "preview changes nothing; confirm deletes.",
       },
