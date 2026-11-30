@@ -1089,6 +1089,23 @@ function App() {
   }, []);
   const page = session?.snapshot(),
     threads = page?.comments ?? [];
+  const [linkedThread, setLinkedThread] = useState(() => ({
+    pageId: readPageRoute(location.href).pageId,
+    id: new URL(location.href).searchParams.get("thread"),
+  }));
+  useEffect(() => {
+    if (!linkedThread.id || linkedThread.pageId !== session?.pageId) return;
+    const thread = threads.find((item) => item.id === linkedThread.id);
+    if (!thread) return;
+    setTarget({
+      id: thread.id,
+      state: thread.state,
+      request: performance.now(),
+      source: "passage",
+    });
+    setCommentsOpen(true);
+    setLinkedThread({ id: null });
+  }, [linkedThread, session?.pageId, threads]);
   const targetedThreadState = target && threads.find((thread) => thread.id === target.id)?.state;
   // Resolving clears the passage. Reopening a selected thread from history
   // keeps it highlighted until it is resolved again or another thread is selected.

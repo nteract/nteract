@@ -717,6 +717,27 @@ export const tools = [
     READ,
   ),
   tool(
+    "list_comment_activity",
+    "Find recent comment messages and replies across Pages. Start with no arguments to discover up to 8 library Pages (or pass project_id for Project Pages), following next_cursor until null. To poll a working set in one call, pass watch entries with page_id and the comment_revision from that Page's last successful result. Only new messages appear, newest first, up to 8 previews per Page. If omitted_messages is present on a poll, call read_page_changes with that Page's returned revision as since_revision, its previous comment_revision as since_comment_revision, and comments:all before advancing its baseline. For resync_required omit that Page's baseline once. Retry unavailable Pages with their prior baseline.",
+    {
+      watch: {
+        type: "array",
+        minItems: 1,
+        maxItems: 8,
+        items: {
+          type: "object",
+          properties: { page_id: page, comment_revision: { type: ["string", "null"] } },
+          required: ["page_id"],
+          additionalProperties: false,
+        },
+      },
+      cursor: { ...string, description: "next_cursor from discovery with the same project_id" },
+      project_id: project,
+    },
+    [],
+    READ,
+  ),
+  tool(
     "list_page_comments",
     "Read comment threads without the body. Defaults to open threads. Returns revision and comment_revision. Author labels, including author.agent {name, model} when the client asserted them, are what the client said about itself under the authenticated account: not verified identity, and they grant nothing.",
     {

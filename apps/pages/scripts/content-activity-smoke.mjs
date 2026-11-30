@@ -146,6 +146,43 @@ async function tabEdits(pageId) {
     timeout: 60000,
   });
   await sleep(SETTLE_MS);
+  const { blocks } = await mcp("read_page", { page_id: pageId });
+  const opened = await mcp("manage_page_comment", {
+    page_id: pageId,
+    action: "add",
+    node_id: blocks[0].node_id,
+    body: "Can we ship?",
+    nonce: crypto.randomUUID(),
+  });
+  const discovered = await mcp("list_comment_activity");
+  const watch = discovered.pages.map(({ page_id, comment_revision }) => ({
+    page_id,
+    comment_revision,
+  }));
+  await mcp("manage_page_comment", {
+    page_id: pageId,
+    action: "reply",
+    thread_id: opened.result.thread_id,
+    body: "Ready for Friday",
+    nonce: crypto.randomUUID(),
+  });
+  const polled = await mcp("list_comment_activity", { watch });
+  assert.deepEqual(
+    polled.pages.flatMap((page) => page.messages.map((message) => message.preview)),
+    ["Ready for Friday"],
+  );
+  for (const width of [390, 1280]) {
+    await tab.setViewportSize({ width, height: 850 });
+    await tab.goto(origin + "/pages");
+    await tab.getByRole("button", { name: "Recent comments", exact: true }).click();
+    const reply = tab.getByRole("link").filter({ hasText: "Ready for Friday" });
+    await expect(reply).toBeVisible();
+    await reply.click();
+    await expect(tab.locator(".thread-messages")).toContainText("Ready for Friday");
+  }
+  complete(
+    "one poll returns only the new reply, and Recent comments opens its thread on phone and desktop",
+  );
   await tab.goto(`${origin}/p/${pageId}`);
   const content = tab.locator("wg-content");
   await expect(content).toContainText("We ship on Friday.");

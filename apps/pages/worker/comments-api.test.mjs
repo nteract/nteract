@@ -225,3 +225,27 @@ test("a comment receipt's revision is the Page revision it read, stable across r
   const retry = await f.tool("owner", "manage_page_comment", args);
   assert.deepEqual(retry.body, first.body);
 });
+
+test("comment activity advances only new messages, and refuses a reader without Page access", async (t) => {
+  const f = await fixture(t);
+  const activity = async (who, since) =>
+    f.tool(who, "list_comment_activity", { comment_revision: since });
+  const initial = await activity("owner");
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
+  const thread = initial.body.messages[0].thread_id;
+  const reply = await comment(f, "member", {
+    action: "reply",
+    thread_id: thread,
+    body: "The new reply",
+  });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  const delta = await activity("owner", initial.body.comment_revision);
+  assert.deepEqual(
+    delta.body.messages.map((message) => message.preview),
+    ["The new reply"],
+  );
+  assert.deepEqual((await activity("owner", delta.body.comment_revision)).body.messages, []);
+  const refused = await activity("stranger", initial.body.comment_revision);
+  assert.equal(refused.status, 403);
+  assert.doesNotMatch(JSON.stringify(refused.body), /The new reply|Launch plan/);
+});

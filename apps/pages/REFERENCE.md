@@ -5452,3 +5452,22 @@ same projection. Peer identity comes from authenticated admission, while driver
 labels and progress text remain claims. Selection is not proof of typing, and
 progress is not proof of a completed edit. Counts, message sizes, and wire bytes
 are bounded. The UI clears its quiet activity disclosure on connection/access loss.
+
+
+### Recent comments across Pages
+
+Open **Recent comments** in the Pages library to see recent messages, their authors
+and the Page each came from. Select a message to open its thread. A message
+opened here shows as read in this browser for the current account. **Check more
+Pages** continues through the library; a Project filter limits the scan to its Pages.
+
+Agents can call `list_comment_activity` with no arguments to discover up to eight
+library Pages, or pass `project_id` for Pages inherited through a Project. Pass
+`next_cursor` as `cursor` to continue discovery. To follow specific Pages, send
+`watch: [{page_id, comment_revision}, …]` with each Page's last successful
+baseline. The Page host checks current access on each read. Each Page returns up
+to eight new message previews. Edits, removals and resolution do not count as
+new replies. If `omitted_messages` is present, `read_page_changes` with the
+returned `revision`, the previous comments baseline and `comments: "all"` reads
+the delta with its own byte budget. On `unavailable` retain the prior baseline;
+on `resync_required` omit that Page's baseline once for a fresh snapshot.
