@@ -36,9 +36,11 @@
 //
 // A non-empty query also asks search_pages (body-search.mjs) for each request
 // the Listing lists, so both searches share its debounce. Its matches show
-// as the "In the text" section above the rows (BodySearchSection.jsx). A
-// deployment without body search shows nothing of it and is never asked
-// again in this tab.
+// as the "In the text" section above the rows (BodySearchSection.jsx). Body
+// search is bound to `principal`, the account the library shows: it asks
+// nothing while that is unknown, and the section shows only answers for it.
+// A deployment without body search shows nothing of it and is never asked
+// again in this tab for that account.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowDownUp,
@@ -191,7 +193,9 @@ export function Library({
     return created;
   });
   // search_pages beside the title search, for each request the listing lists.
-  const bodySearch = useConnected(() => new BodySearch({ call: tool, memory: searchMemory }));
+  const bodySearch = useConnected(
+    () => new BodySearch({ call: tool, memory: searchMemory, principal }),
+  );
   // The request the address last showed. Mounting lists the route's own view,
   // so it never reports a change; a choice reports itself before it loads, and
   // a typed search is reported once it lists.
@@ -234,6 +238,10 @@ export function Library({
     reported.current = libraryRequest(next);
     listing.load(next);
   }, [shownKey, listing]);
+  // Body search follows the account the library shows.
+  useEffect(() => {
+    bodySearch.bind(principal);
+  }, [bodySearch, principal]);
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
   const bodyState = useStore(bodySearch.store);
@@ -380,8 +388,13 @@ export function Library({
     : EMPTY;
   const Rows = display === "grid" ? PageGrid : PageList;
   // The section shows only while the box holds a query, so clearing it
-  // takes the section away before the listing lists the empty query.
-  const body = bodySearchView(bodyState, params.access);
+  // takes the section away before the listing lists the empty query, and
+  // only for the account shown, so another account's render before the
+  // rebind shows none of it.
+  const body =
+    bodySearch.principal === (principal || null)
+      ? bodySearchView(bodyState, params.access)
+      : NO_BODY_SEARCH;
   const textSection = normalizePagesQuery(text) ? body.section : null;
   const empty = view.empty && rows.length === 0 && !unknownProject && !textSection?.results.length;
   // A request for another view: the bar runs and the rows it replaces dim.
@@ -572,6 +585,7 @@ export function Library({
 }
 
 const EMPTY = Object.freeze([]);
+const NO_BODY_SEARCH = Object.freeze({ section: null, available: false });
 
 /** The window whose localStorage holds the display mode, when there is one. */
 const browser = () => (typeof window === "undefined" ? undefined : window);
