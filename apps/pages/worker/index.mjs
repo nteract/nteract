@@ -477,7 +477,6 @@ import {
   SEARCH_LANE,
   catalogLane,
 } from "./catalog-lanes.mjs";
-import { searchIndexEnabled } from "./search-gate.mjs";
 import { migrateSearchIndex } from "./user-search-index.mjs";
 import {
   activePageIds,
