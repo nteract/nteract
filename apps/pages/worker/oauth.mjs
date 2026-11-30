@@ -391,11 +391,11 @@ async function authorize(request, env, context, ctx, sessionProvider) {
     const permissions = ["Read the Pages your account can access."];
     if (scopes.has(SHARE))
       permissions.push(
-        "Manage who can access your Pages and Projects, including all Pages in a shared Project.",
+        "Manage sharing for your Pages and Projects. Adding someone to a Project gives them access to every Page in it.",
       );
     if (scopes.has(WRITE))
       permissions.push("Create Pages, edit or comment where allowed, and delete Pages you own.");
-    permissions.push("Stay connected for up to 30 days. You can disconnect anytime.");
+    permissions.push("Stay connected for up to 30 days. Disconnect anytime from Connected agents.");
     return html(
       `Connect ${auth.client.name} to Pages`,
       `${consentParties(auth.client, auth.request.redirectUri, origin)}<p>Signed in as <strong>${escape(current.session.displayName || "your Pages account")}</strong>.</p><ul>${permissions.map((permission) => `<li>${escape(permission)}</li>`).join("")}</ul><form method="post" action="/oauth/authorize"><input type="hidden" name="consent_id" value="${escape(consent.consentId)}"><input type="hidden" name="csrf_token" value="${escape(consent.csrfToken)}"><button class="primary setup-action" name="decision" value="approve" type="submit">Allow access</button> <button name="decision" value="cancel" type="submit">Cancel</button></form>`,

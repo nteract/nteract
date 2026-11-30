@@ -181,7 +181,7 @@ function apiKeyContent(setup, provider, metadataEnabled) {
       <pre class="setup-value"><code id="kilo-login">kilo mcp auth pages</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-login" data-copy-message="Login command copied. Run it and follow the browser sign-in link." hidden>Copy login command</button>
       <p>Complete the browser sign-in and approve access. Reload the Pages server or restart Kilo Desktop, then ask it to list your Pages. If it later needs authorization, run the login command again.</p>
-      <p class="setup-note">${metadataEnabled ? "Leave the client ID and secret empty. Kilo supplies its published identity." : "Use the fixed client ID shown above. Leave the client secret empty."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
+      <p class="setup-note">${metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
     </details>
   </section>`,
   };
@@ -205,7 +205,7 @@ function oauthOnlyContent(setup, metadataEnabled) {
       <pre class="setup-value"><code id="kilo-login">kilo mcp auth pages</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-login" data-copy-message="Login command copied. Run it and follow the browser sign-in link." hidden>Copy login command</button>
       <p>Reload the Pages server or restart Kilo Desktop, then ask it to list your Pages. If it later needs authorization, run the login command again.</p>
-      <p class="setup-note">${metadataEnabled ? "Leave the client ID and secret empty. Kilo supplies its published identity." : "Use the fixed client ID shown above. Leave the client secret empty."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
+      <p class="setup-note">${metadataEnabled ? "Omit clientId and clientSecret. Kilo supplies its published identity." : "Use the fixed client ID shown above and omit clientSecret."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
     </details>
     <details class="setup-details" id="claude"><summary>Claude (web, desktop, mobile)</summary>
       <p>Add a custom connector with the server URL above. Leave the client ID and secret empty. In the connector dialog the defaults are right: <strong>Sign in now</strong> and <strong>Use Claude's published identity</strong>.</p>
@@ -262,6 +262,7 @@ ${FAVICON_LINK}<script src="${THEME_SCRIPT}"></script><link rel="stylesheet" hre
   <h1>${CONNECT_TITLE}</h1>
   <p class="setup-intro">${CONNECT_DESCRIPTION}</p>
   ${intro}
+  ${metadataEgressConfigured(env) ? "" : '<p class="setup-note">Client metadata discovery is disabled on this server. For OAuth, use a configured client such as the Kilo recipe below.</p>'}
   <details class="setup-details"><summary>Give your agent the setup steps</summary>
     <pre class="setup-value setup-prose"><code id="setup-prompt">${escapeHtml(setupPrompt(setup.origin, provider))}</code></pre>
     <button type="button" class="setup-copy" data-copy="setup-prompt" data-copy-message="Setup instructions copied. Paste them into your agent chat." hidden>Copy setup instructions</button>

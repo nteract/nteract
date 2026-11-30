@@ -490,7 +490,7 @@ labels is a conflict.
 
 ### ChatGPT / cloud connection (OAuth)
 
-Add a custom MCP server in the client's connection or plugin settings:
+${metadataEgressConfigured(env) ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe below, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}Add a custom MCP server in the client's connection or plugin settings:
 
 - Server URL: ${origin}/mcp
 - Authentication: OAuth with discovery / client metadata (CIMD)
@@ -562,7 +562,7 @@ ${part.kiloAuthorizeParagraph}
 ${
   metadataEgressConfigured(env)
     ? "Leave clientId and clientSecret unset. Kilo supplies its published client metadata."
-    : "This deployment uses the fixed pages-kilo client because client metadata fetching is disabled."
+    : "This deployment uses the fixed pages-kilo client with PKCE S256 and callback http://127.0.0.1:19876/mcp/oauth/callback. Metadata fetching and dynamic registration are disabled."
 } Request
 pages:read pages:write offline_access for editing and reconnect after expiry.
 Do not inspect binaries to set up this recipe.
