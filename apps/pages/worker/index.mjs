@@ -4943,16 +4943,31 @@ export class Catalog {
   }
 
   /** Whether the caller may see one search candidate, with its title and
-   * content time (search-catalog.mjs searchAccount's `confirm`). An owned
-   * hit needs this Catalog's own entry active in the location scan
-   * `entries`; a shared one the Page host's check with the caller's
-   * credentials. A shared hit's title and content time come from that
-   * check, never from the index row, as a listing's do. */
+   * content time (search-catalog.mjs searchAccount's `confirm`). Every hit
+   * needs the Page host's check with the caller's credentials to find the
+   * Page active and its documents opened (`documents_unopened` absent), so
+   * no snippet shows for a Page whose body read_page refuses. An owned hit
+   * also needs this Catalog's own entry active in the location scan
+   * `entries`, and takes its title and content time from that entry. A
+   * shared hit's title and content time come from the check, never from
+   * the index row, as a listing's do. */
   async confirmSearchHit(request, entries, hit) {
+    if (hit.source !== "owned" && hit.source !== "shared") return { status: "denied" };
+    let entry;
     if (hit.source === "owned") {
       if (entries.get(hit.page_id)?.state !== "active") return { status: "denied" };
-      const entry = await this.storage.get(`page/${hit.page_id}`);
+      entry = await this.storage.get(`page/${hit.page_id}`);
       if (!entry || entry.pending || entry.reservation) return { status: "denied" };
+    }
+    const check = await this.verifyShared(request, hit.page_id);
+    if (check.status === "unavailable") return { status: "unavailable" };
+    if (
+      check.status !== "ok" ||
+      (check.page?.state && check.page.state !== "active") ||
+      check.page?.documents_unopened === true
+    )
+      return { status: "denied" };
+    if (entry)
       return {
         status: "ok",
         title: entry.title ?? hit.title,
@@ -4960,12 +4975,6 @@ export class Catalog {
           ? entry.content_updated_at
           : hit.content_updated_at,
       };
-    }
-    if (hit.source !== "shared") return { status: "denied" };
-    const check = await this.verifyShared(request, hit.page_id);
-    if (check.status === "unavailable") return { status: "unavailable" };
-    if (check.status !== "ok" || (check.page?.state && check.page.state !== "active"))
-      return { status: "denied" };
     return {
       status: "ok",
       title: check.page.title ?? hit.title,
@@ -5572,7 +5581,10 @@ export class Catalog {
  * one answered by the loaded host both build it here. Fields after title let
  * the caller's Catalog index this grant; the listing returns only page_id,
  * title and content_updated_at from it. `observed` is the title's observation
- * (`{ at, keep }`). */
+ * (`{ at, keep }`). `documents_unopened: true` marks a record whose documents
+ * this build does not open (formatRefusal): its body is served to no one,
+ * so search shows none of its text (search-catalog.mjs). Listings ignore
+ * it. */
 function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt }) {
   const access = pageAccess(metadata, identity);
   const audience = openedAudienceKey(metadata, identity, access);
@@ -5593,6 +5605,7 @@ function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt }
     ...(observed?.keep && { title_keep_time: true }),
     // When this host last accepted a content change, or null.
     content_updated_at: contentUpdatedAt ?? null,
+    ...(!recordFormatsWritten(metadata) && { documents_unopened: true }),
   };
 }
 

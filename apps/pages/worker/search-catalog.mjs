@@ -11,21 +11,24 @@
  * Reads. `search_pages` asks the index for candidates and shows only the
  * ones the caller can still reach (searchAccount):
  *
- * - An `owned` hit needs this Catalog's own active entry for the Page; its
- *   title and content time are that entry's.
- * - A `shared` hit needs the Page host's check with the caller's own
- *   credentials (the Catalog's verifyShared) to find the Page active; its
- *   title and content time are the checked ones, never the index row's, as
- *   a listing takes them. A refusal drops it; a check that does not answer
- *   drops it and marks the answer `partial`.
+ * - Every hit needs the Page host's check with the caller's own
+ *   credentials (the Catalog's verifyShared) to find the Page active, with
+ *   documents the host opens: a Page whose body read_page refuses shows no
+ *   snippet. A refusal drops the hit; a check that does not answer drops it
+ *   and marks the answer `partial`.
+ * - An `owned` hit also needs this Catalog's own active entry for the Page;
+ *   its title and content time are that entry's.
+ * - A `shared` hit's title and content time are the checked ones, never the
+ *   index row's, as a listing takes them.
  *
  * A search asks the index for twice its limit, at most SEARCH_MAX_LIMIT, so
  * the next candidate in rank order can replace a dropped one. While fewer
  * than `limit` are confirmed and the index filled the window it was asked
  * for, it asks again for twice as many, up to SEARCH_CANDIDATE_WINDOW_MAX,
- * and confirms only the candidates not yet checked. Nothing here writes a
- * Catalog key or prunes an entry: the `search` lane (catalog-lanes.mjs)
- * reads them only. A push that applies drops its Page's backfill row
+ * and confirms only the candidates not yet checked. A full window at the cap
+ * with fewer than `limit` confirmed marks the answer `partial`, as an
+ * unanswered check does. Nothing here writes a Catalog key or prunes an
+ * entry: the `search` lane (catalog-lanes.mjs) reads them only. A push that applies drops its Page's backfill row
  * (search_backfill), which is search bookkeeping, not a Catalog key.
  *
  * A search for a Project passes the Page ids the Catalog derives from its

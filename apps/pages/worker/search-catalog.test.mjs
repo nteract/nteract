@@ -3,6 +3,7 @@ import { test } from "node:test";
 import worker from "./index.mjs";
 import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.mjs";
 import { at, catalogFixture, id, member, owner, viewerAcl } from "./catalog-fixture.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.mjs";
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
 import { SEARCH_MAX_LIMIT } from "./search-text.mjs";
 import { parseSearchArguments, searchAccount } from "./search-catalog.mjs";
@@ -43,15 +44,25 @@ async function searchWorld(t, { gate = true } = {}) {
     );
     return { status: response.status, body: await response.json() };
   };
-  const own = async (n, title, fields = {}) =>
-    f.catalog(owner).ctx.storage.put(`page/${id(n)}`, {
+  /** A Page host whose record names `formats` (this build's by default),
+   * owned by the fixture's owner and readable under `acl`. */
+  const served = (pageId, title, acl, formats = MEMBER_FORMATS) => {
+    const page = f.addPage(pageId, title, acl);
+    page.metadata.documentFormats = { ...formats };
+    return page;
+  };
+  /** An owned Page: its Catalog entry and its host. */
+  const own = async (n, title, fields = {}) => {
+    served(id(n), title);
+    await f.catalog(owner).ctx.storage.put(`page/${id(n)}`, {
       page_id: id(n),
       title,
       created_at: at(0),
       updated_at: at(n),
       ...fields,
     });
-  return { ...f, tokens, host, push, search, own };
+  };
+  return { ...f, tokens, host, push, search, own, served };
 }
 
 /** A complete push of one section for Page `n`. */
@@ -218,12 +229,12 @@ test("a removal hides the Page; an older removal is not applied", async (t) => {
 
 test("a shared hit shows only after its host's check: dropped when denied, partial when unavailable", async (t) => {
   const w = await searchWorld(t);
-  w.addPage(id(200), "Shared plan", viewerAcl);
-  w.addPage(id(201), "Revoked", {
+  w.served(id(200), "Shared plan", viewerAcl);
+  w.served(id(201), "Revoked", {
     revision: 2,
     members: { [member]: { role: "none", generation: 2 } },
   });
-  const flaky = w.addPage(id(202), "Flaky", viewerAcl);
+  const flaky = w.served(id(202), "Flaky", viewerAcl);
   for (const n of [200, 201, 202])
     await w.push(member, "shared", plan(n, { title: "Pushed title", text: "shared egret" }));
 
@@ -242,6 +253,39 @@ test("a shared hit shows only after its host's check: dropped when denied, parti
   const second = await w.search(member, { query: "egret" });
   assert.deepEqual(ids(second).sort(), [id(200), id(202)]);
   assert.equal(second.body.partial, false);
+});
+
+test("a hit shows no text for a Page whose record names a format this build does not open", async (t) => {
+  const w = await searchWorld(t);
+  const unopened = { "pages.page": 99, "pages.comments": 1 };
+  // Owned: the Catalog's entry is active, but the host serves no body.
+  await w.own(1, "Owned plan");
+  w.pages.get(id(1)).metadata.documentFormats = unopened;
+  await w.own(2, "Readable plan");
+  await w.push(owner, "owned", plan(1, { text: "owned egret" }));
+  await w.push(owner, "owned", plan(2, { text: "owned egret" }));
+  // Shared: the member may open the record, but not its documents.
+  w.served(id(200), "Shared plan", viewerAcl, unopened);
+  await w.push(member, "shared", plan(200, { text: "shared egret" }));
+
+  const read = await w.pages.get(id(200)).fetch(
+    new Request("https://pages.invalid/internal/tool", {
+      method: "POST",
+      headers: { authorization: `Bearer ${w.tokens[member]}` },
+      body: JSON.stringify({ operation: "read_page", arguments: { page_id: id(200) } }),
+    }),
+  );
+  assert.equal(read.status >= 400, true, "read_page refuses the Page's body");
+  await read.body?.cancel();
+
+  const owned = await w.search(owner, { query: "egret" });
+  assert.equal(owned.status, 200, JSON.stringify(owned.body));
+  assert.deepEqual(ids(owned), [id(2)]);
+  assert.equal(owned.body.partial, false);
+  const shared = await w.search(member, { query: "egret" });
+  assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  assert.deepEqual(ids(shared), []);
+  assert.equal(shared.body.partial, false);
 });
 
 test("a search compares entries with the index only until the backfill is complete", async (t) => {
