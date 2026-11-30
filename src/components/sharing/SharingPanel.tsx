@@ -107,6 +107,7 @@ export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessR
   concealEmails?: boolean;
   /** Roles a row with `role` set can switch between. */
   roleOptions?: readonly SharingRoleOption[];
+  renderAccessRowDetail?: (row: Row) => ReactNode;
   onChangeAccessRowRole?: (row: Row, role: string) => void;
 }
 
@@ -193,6 +194,7 @@ export function SharingPanel<Row extends SharingAccessRow>({
   concealEmails = false,
   roleOptions,
   onChangeAccessRowRole,
+  renderAccessRowDetail,
 }: SharingPanelProps<Row>) {
   const { Button, Input, Label, ScopeSelect, Separator } = primitives;
   const RoleSelect = primitives.RoleSelect ?? nativePrimitives.RoleSelect!;
@@ -382,6 +384,7 @@ export function SharingPanel<Row extends SharingAccessRow>({
                 key={row.id}
                 row={row}
                 conceal={concealEmails}
+                extraDetail={renderAccessRowDetail?.(row)}
                 badge={
                   row.role !== undefined && roleOptions && onChangeAccessRowRole ? (
                     <RoleSelect
@@ -465,11 +468,13 @@ function SharingRow({
   row,
   conceal = false,
   badge,
+  extraDetail,
   children,
 }: {
   row: SharingAccessRow;
   conceal?: boolean;
   badge?: ReactNode;
+  extraDetail?: ReactNode;
   children?: ReactNode;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -498,6 +503,7 @@ function SharingRow({
       <div data-sharing-person className="min-w-0">
         <strong className="block truncate text-sm font-medium">{show(row.label)}</strong>
         <span className="block truncate text-xs text-muted-foreground">{show(row.detail)}</span>
+        {extraDetail}
       </div>
       <div data-sharing-badges className="flex items-center gap-1.5">
         {badge ?? <span className="text-xs font-medium text-muted-foreground">{row.badge}</span>}

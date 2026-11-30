@@ -23,6 +23,7 @@ import "./sharing-panel.css";
 import { createSharingAccess, sharingAvailable, SHARING_FRESH_MS } from "./sharing-access.mjs";
 import {
   directMemberLabel,
+  directMemberName,
   emailInvitationNote,
   linkAccessProjection,
 } from "./sharing-projection.mjs";
@@ -60,6 +61,8 @@ function projection(value, manage) {
         kind: "acl",
         principal: member.principal,
         ...directMemberLabel(member.principal, member),
+        editableLabel: !member.email && !directMemberName(member.principal, member),
+        ownerLabel: member.ownerLabel ?? "",
         badge: roleLabel(member.role),
         removable: manage,
       }),
@@ -84,6 +87,44 @@ function projection(value, manage) {
     runtimeAccessRows: [],
     runtimeAccessSummary: null,
   };
+}
+function MemberLabelEditor({ row, busy, save }) {
+  const [draft, setDraft] = useState(null);
+  const account = row.actionLabel || row.label;
+  if (draft === null)
+    return (
+      <button
+        type="button"
+        data-variant="ghost"
+        disabled={busy}
+        aria-label={`Edit name for ${account}`}
+        onClick={() => setDraft(row.ownerLabel)}
+      >
+        {row.ownerLabel ? "Edit name" : "Add name"}
+      </button>
+    );
+  return (
+    <form
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (await save(draft)) setDraft(null);
+      }}
+    >
+      <input
+        autoFocus
+        aria-label={`Name for ${account}`}
+        maxLength={128}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      <button type="submit" disabled={busy}>
+        Save
+      </button>
+      <button type="button" disabled={busy} onClick={() => setDraft(null)}>
+        Cancel
+      </button>
+    </form>
+  );
 }
 /**
  * Share for one Page. By default it renders its own Share button and owns its
@@ -215,6 +256,7 @@ function PageSharing({
         setEmail("");
         setMessage("Access updated. Copy the link to share it.");
       }
+      return true;
     } catch {
       // The resource retains the error and invalidates/reloads stale access.
     }
@@ -346,6 +388,22 @@ function PageSharing({
                   event.preventDefault();
                   void mutate({ action: "invite", email, role }, "invite");
                 }}
+                renderAccessRowDetail={(row) =>
+                  manage &&
+                  row.editableLabel && (
+                    <MemberLabelEditor
+                      key={row.principal}
+                      row={row}
+                      busy={!!busy}
+                      save={(label) =>
+                        mutate(
+                          { action: "set_member_label", principal: row.principal, label },
+                          row.id,
+                        )
+                      }
+                    />
+                  )
+                }
                 onRemoveAccessRow={(row) =>
                   void mutate(
                     row.kind === "invite"

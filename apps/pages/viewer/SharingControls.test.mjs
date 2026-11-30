@@ -910,7 +910,7 @@ test("the owner can distinguish bare account grants and people who share a name"
   );
   assert.deepEqual(
     rows.map((e) => e.querySelector("span").textContent),
-    ids.map((id) => `Account ${id}`),
+    ids.map((id) => `Account ending in ${id.slice(-8)}`),
   );
   assert.deepEqual(
     [...named.container.querySelectorAll('button[aria-label^="Remove Alex"]')].map((button) =>
@@ -918,4 +918,35 @@ test("the owner can distinguish bare account grants and people who share a name"
     ),
     ids.map((id) => `Remove Alex, Account ${id}`),
   );
+});
+
+test("the owner can label an existing account from Current access", async (t) => {
+  const principal = "user:external:aaaaaaaa-0000-4000-8000-000000000009";
+  const member = { principal, role: "viewer" };
+  const f = await fixture(t, async (_url, options) => {
+    if (options.method === "POST") {
+      const body = JSON.parse(options.body);
+      assert.equal(body.action, "set_member_label");
+      assert.equal(body.principal, principal);
+      assert.equal(body.expected_revision, 1);
+      member.ownerLabel = body.label;
+    }
+    return json({ ...ledger(member.ownerLabel ? 2 : 1), members: [member] });
+  });
+  await f.toggle();
+  await act(() => f.container.querySelector('button[aria-label^="Edit name for"]').click());
+  const input = f.container.querySelector('input[aria-label^="Name for"]');
+  await act(() => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(
+      input,
+      "River",
+    );
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  await act(() => input.form.requestSubmit());
+  assert.equal(
+    f.container.querySelectorAll("[data-sharing-person] strong")[1].textContent,
+    "River",
+  );
+  assert.ok(f.container.querySelector('button[aria-label^="Remove River, Account"]'));
 });

@@ -1,17 +1,23 @@
 import { fnv1a } from "./string-hash.mjs";
 
+/** A blank legacy value or the principal itself isn't a display name. */
+export function directMemberName(principal, member) {
+  const name = typeof member.displayName === "string" ? member.displayName.trim() : "";
+  return name === principal ? "" : name.slice(0, 128);
+}
+
 /** Owners can compare an authsu account id with the directory picker. Other
  * providers may encode an email in the principal, so show a stable reference
  * for opaque principals without displaying their contents. */
 export function directMemberLabel(principal, member) {
   const uuid = /:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu.exec(principal)?.[1];
   const reference = `Account ${uuid ?? fnv1a(principal).toString(16).padStart(8, "0")}`;
-  const storedName = typeof member.displayName === "string" ? member.displayName.trim() : "";
-  const name = storedName !== principal && storedName.slice(0, 128);
+  const providerName = directMemberName(principal, member);
+  const name = providerName || (!member.email && member.ownerLabel);
   return {
     label: name || member.email || reference,
     ...(name && { actionLabel: `${name}, ${reference}`, title: `${name}, ${reference}` }),
-    detail: name ? member.email || reference : "",
+    detail: name ? member.email || (uuid ? `Account ending in ${uuid.slice(-8)}` : reference) : "",
   };
 }
 

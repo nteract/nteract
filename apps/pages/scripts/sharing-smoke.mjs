@@ -213,12 +213,30 @@ try {
       "Synthetic API keys use verified provider identities; invalid/unscoped keys and private reads denied",
     );
   }
+  const bareAccount = "user:fixture:aaaaaaaa-0000-4000-8000-000000000009";
+  assert.equal(
+    (await access({ action: "set_role", principal: bareAccount, role: "viewer" })).status,
+    200,
+  );
   await owner.goto(`${origin}/p/${pageId}`);
   await expect(content(owner)).toContainText("shared garden");
   await owner.getByRole("button", { name: "Share", exact: true }).click();
   await expect(
     owner.getByRole("dialog", { name: "Share Page" }).getByLabel("Invite by email"),
   ).toBeVisible();
+  const grant = owner
+    .locator("[data-sharing-row]")
+    .filter({ hasText: bareAccount.split(":").at(-1) });
+  await grant.getByRole("button", { name: /^Edit name/ }).click();
+  await grant.getByRole("textbox").fill("River Park");
+  await grant.getByRole("button", { name: "Save", exact: true }).click();
+  const namedGrant = owner.locator("[data-sharing-row]").filter({ hasText: "River Park" });
+  await expect(namedGrant.getByText("Account ending in 00000009")).toBeVisible();
+  await namedGrant.getByRole("button", { name: /^Remove River Park/ }).click();
+  await expect(namedGrant).toHaveCount(0);
+  report.completed.push(
+    "Named an existing direct grant and removed the selected account by its label",
+  );
   await owner.getByLabel("Invite by email").fill("alice@localhost");
   await owner.getByLabel("Access", { exact: true }).selectOption("editor");
   await owner.getByRole("button", { name: "Invite", exact: true }).click();

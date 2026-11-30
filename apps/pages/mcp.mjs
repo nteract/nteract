@@ -549,18 +549,30 @@ export const tools = [
   ),
   tool(
     "manage_page_access",
-    "Change direct Page sharing as its owner, at access.revision from get_page_access. invite: email and role. set_role: principal and role (none removes). revoke_invite: invite_id. set_domain_view: a domainOptions domain (or domainView's to lower) and role, or null. set_organization_access: organization_id from organizationOptions and role, or null. Grants never cover sub-pages. Needs pages:share consent.",
+    "Change direct Page sharing as its owner, at access.revision from get_page_access. invite: email and role. set_role: principal and role (none removes). set_member_label: principal and label for an existing direct grant. revoke_invite: invite_id. set_domain_view: a domainOptions domain (or domainView's to lower) and role, or null. set_organization_access: organization_id from organizationOptions and role, or null. Grants never cover sub-pages. Needs pages:share consent.",
     {
       page_id: page,
       action: {
         type: "string",
-        enum: ["invite", "set_role", "revoke_invite", "set_domain_view", "set_organization_access"],
+        enum: [
+          "invite",
+          "set_role",
+          "set_member_label",
+          "revoke_invite",
+          "set_domain_view",
+          "set_organization_access",
+        ],
       },
       email: {
         ...string,
         description: "For invite. No email is sent.",
       },
       principal: accessPrincipal,
+      label: {
+        type: "string",
+        maxLength: 128,
+        description: "Page owner’s fallback name for this grant. An empty string clears it.",
+      },
       role: accessRole,
       invite_id: string,
       domain: { type: ["string", "null"] },

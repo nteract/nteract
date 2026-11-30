@@ -253,3 +253,17 @@ test("blank legacy names fall back to an account reference and named rows stay b
   });
   assert.equal(directMemberLabel(principal, { displayName: "n".repeat(200) }).label.length, 128);
 });
+
+test("an owner label fills a bare grant until the recipient supplies their name", () => {
+  const principal = "user:authsu:cccccccc-0000-4000-8000-000000000009";
+  const member = { ownerLabel: "River" };
+  assert.equal(directMemberLabel(principal, member).label, "River");
+  assert.equal(
+    directMemberLabel(principal, { ...member, displayName: "R. Park" }).label,
+    "R. Park",
+  );
+  assert.equal(
+    directMemberLabel(principal, { ...member, email: "river@example.org" }).label,
+    "river@example.org",
+  );
+});

@@ -1,6 +1,11 @@
 import { appSessionHasFreshVerifiedEmail } from "@nteract/session";
 import { identityProvider } from "../identity-provider.mjs";
-import { MEMBER_ROLES, pageAccess, proposeAccessUpdate } from "./access.mjs";
+import {
+  MEMBER_ROLES,
+  pageAccess,
+  proposeAccessUpdate,
+  validateAccessPrincipal,
+} from "./access.mjs";
 import { HttpError } from "./auth.mjs";
 import { domainViewRole } from "./authz.mjs";
 import { inviteEmail } from "./invite-email.mjs";
@@ -348,6 +353,23 @@ export async function proposeSharingMutation(
     acl.revision++;
   } else if (args.action === "set_organization_access") {
     acl.organizationAccess = await organizationGrant(acl, identity, args, env, now);
+    acl.revision++;
+  } else if (args.action === "set_member_label") {
+    const principal = validateAccessPrincipal(args.principal);
+    const member = acl.members?.[principal];
+    if (!roleValid(member?.role)) throw new HttpError(404, "Direct member not found");
+    if (
+      typeof args.label !== "string" ||
+      args.label.length > 128 ||
+      /[@＠\p{Cc}\p{Cf}]/u.test(args.label)
+    )
+      throw new HttpError(
+        400,
+        "Use a name of up to 128 characters without an email address or control characters",
+      );
+    const label = args.label.trim();
+    if (label) member.ownerLabel = label;
+    else delete member.ownerLabel;
     acl.revision++;
   } else if (args.action === "set_role") {
     const update = proposeAccessUpdate(metadata, identity, args, { now });

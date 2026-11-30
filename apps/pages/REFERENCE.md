@@ -1500,6 +1500,14 @@ can't answer, that search fails and the next one tries again. A pick the directo
 `member_search_unavailable`. The MCP sharing
 tools don't offer the picker.
 
+In a Page’s **Current access** list, an owner can use **Add name** on a direct
+grant with no directory name, recipient name or claimed email. The label belongs
+to that Page and account. The owner can edit it or clear it with an empty name.
+The equivalent tool call is `manage_page_access` with `action: "set_member_label"`,
+`principal`, `label`, `expected_revision` and `nonce`. The recipient’s
+provider name takes precedence when they later open the Page. Removing access
+also clears the owner’s label.
+
 Company-domain sharing is optional. Deployment configuration and the owner's Page
 setting must both allow it; only `anaconda.com` is currently recognized
 ([Company domains](DEPLOYMENT.md#company-domains)). The owner picks the

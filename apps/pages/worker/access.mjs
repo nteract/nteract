@@ -191,13 +191,15 @@ export function proposeAccessUpdate(metadata, identity, input, options) {
   const generation = (previous?.generation ?? 0) + 1;
   if (!Number.isSafeInteger(generation) || !Number.isSafeInteger(revision + 1))
     throw new AccessError(409, "Page access revision limit reached");
+  const member = { ...previous, role, generation, changedAtRevision: revision + 1 };
+  if (role === "none") delete member.ownerLabel;
   return {
     acl: {
       ...acl,
       revision: revision + 1,
       members: {
         ...members,
-        [principal]: { ...previous, role, generation, changedAtRevision: revision + 1 },
+        [principal]: member,
       },
     },
     changed: true,

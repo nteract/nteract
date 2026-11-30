@@ -169,3 +169,39 @@ for (const resource of ["page", "project"]) {
     );
   });
 }
+
+test("only a Page owner can label an existing direct grant; labels confer no access", async (t) => {
+  const w = await world(t);
+  const { page_id } = (await w.createPage({ title: "Shared" })).body;
+  const change = (who, action, revision, fields) =>
+    w.call(who, "manage_page_access", {
+      page_id,
+      principal: w.member,
+      action,
+      expected_revision: revision,
+      nonce: w.key(),
+      ...fields,
+    });
+  const label = (who, revision, value) =>
+    change(who, "set_member_label", revision, { label: value });
+  assert.equal((await label("owner", 0, "River")).status, 404);
+  assert.equal((await change("owner", "set_role", 0, { role: "viewer" })).status, 200);
+  assert.equal((await label("member", 1, "River")).status, 403);
+  assert.equal((await label("owner", 0, "River")).status, 409);
+  for (const invalid of [null, "private@example.invalid", "name\u202e", "x".repeat(129)])
+    assert.equal((await label("owner", 1, invalid)).status, 400);
+  const result = await label("owner", 1, "  River  ");
+  assert.equal(result.status, 200);
+  const [row] = result.body.members;
+  assert.equal(row.ownerLabel, "River");
+  assert.equal(row.displayName, undefined);
+  assert.equal(row.role, "viewer");
+  assert.equal(row.generation, 1);
+  assert.equal((await w.call("member", "get_page_access", { page_id })).body.members, undefined);
+  assert.equal((await label("owner", 2, "")).body.members[0].ownerLabel, undefined);
+  assert.equal((await label("owner", 3, "River")).status, 200);
+  assert.equal((await change("owner", "set_role", 4, { role: "none" })).status, 200);
+  assert.equal((await label("owner", 5, "Former member")).status, 404);
+  const regrant = await change("owner", "set_role", 5, { role: "viewer" });
+  assert.equal(regrant.body.members[0].ownerLabel, undefined);
+});
