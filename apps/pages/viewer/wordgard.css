@@ -332,9 +332,23 @@
 /* A Page image (wordgard-images.mjs): the img, with Comment and Expand in its
    top-right corner while it is hovered, holds focus, or is selected in the
    focused editor (an unfocused block keeps its selection undrawn). The
-   widget's own element stays inline: Wordgard measures it for vertical caret
+   unaligned widget stays inline: Wordgard measures it for vertical caret
    motion, and an inline-block there stops ArrowDown leaving the last line. The
    box inside it is inline-block so the corner is the image's. */
+.wordgard-document [data-image-align] {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-left: 0;
+  margin-right: auto;
+}
+.wordgard-document [data-image-align="center"] {
+  margin-left: auto;
+}
+.wordgard-document [data-image-align="right"] {
+  margin-left: auto;
+  margin-right: 0;
+}
 .wordgard-document .pages-image-box {
   position: relative;
   display: inline-block;
@@ -352,6 +366,10 @@
   transition: opacity 120ms ease-out;
 }
 .wordgard-document .pages-image:is(:hover, :focus-within) .pages-image-actions,
+.wordgard-document .pages-image-actions:has(.embed-comment-count:not([hidden])),
+.wordgard-document
+  .pages-image-node:is(.comment-draft-passage, .comment-passage-active)
+  .pages-image-actions,
 .wordgard-editor:focus-within .wg-selected-node > .pages-image .pages-image-actions {
   opacity: 1;
   pointer-events: auto;
@@ -909,17 +927,17 @@
 .wordgard-diagram-actions .wordgard-diagram-action[hidden] {
   display: none;
 }
-.chart-discussion {
+.embed-discussion {
   display: flex;
   align-items: center;
   border-radius: 999px;
   background: var(--background);
   box-shadow: inset 0 0 0 1px var(--border);
 }
-.chart-discussion[hidden] {
+.embed-discussion[hidden] {
   display: none;
 }
-.wordgard-diagram-actions .chart-discussion > .wordgard-diagram-action {
+.wordgard-diagram-actions .embed-discussion > .wordgard-diagram-action {
   min-width: 30px;
   width: auto;
   padding-inline: 6px 8px;
@@ -928,25 +946,23 @@
   border-radius: 0 999px 999px 0;
   color: var(--muted-foreground);
 }
-.wordgard-diagram-actions .chart-discussion > .chart-comment-count {
+.wordgard-diagram-actions .embed-discussion > .embed-comment-count {
   padding-inline: 10px 6px;
   justify-content: flex-end;
   border-radius: 999px 0 0 999px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.chart-discussion:has([data-chart-threads][hidden]) {
+.embed-discussion:has(.embed-comment-count[hidden]) {
   box-shadow: none;
 }
-.wordgard-diagram-actions
-  .chart-discussion:has([data-chart-threads][hidden])
-  > [data-chart-comment] {
+.wordgard-diagram-actions .embed-discussion:has(.embed-comment-count[hidden]) > .embed-comment {
   min-width: 32px;
   padding-inline: 8px;
   justify-content: center;
   border-radius: 999px;
 }
-.chart-discussion > .wordgard-diagram-action:focus-visible {
+.embed-discussion > .wordgard-diagram-action:focus-visible {
   outline-offset: -2px;
 }
 .wordgard-diagram-action svg {
@@ -958,7 +974,7 @@
   background: var(--accent);
   color: var(--accent-foreground);
 }
-.wordgard-diagram-actions .chart-discussion > .wordgard-diagram-action:is(:hover, :focus-visible) {
+.wordgard-diagram-actions .embed-discussion > .wordgard-diagram-action:is(:hover, :focus-visible) {
   background: var(--accent);
   color: var(--foreground);
 }
@@ -1132,10 +1148,8 @@
     height: 44px;
     min-height: 44px;
   }
-  .wordgard-diagram-actions .chart-discussion > .wordgard-diagram-action,
-  .wordgard-diagram-actions
-    .chart-discussion:has([data-chart-threads][hidden])
-    > [data-chart-comment] {
+  .wordgard-diagram-actions .embed-discussion > .wordgard-diagram-action,
+  .wordgard-diagram-actions .embed-discussion:has(.embed-comment-count[hidden]) > .embed-comment {
     min-width: 44px;
   }
   .diagram-viewer-bar {

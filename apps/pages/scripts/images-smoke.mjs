@@ -113,8 +113,8 @@ async function access(action) {
   assert.equal(result.status, 200, JSON.stringify(result.body));
   return result;
 }
-async function signIn(email) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+async function signIn(email, { hasTouch = false } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch });
   const page = await context.newPage();
   people.set(email, page);
   page.on("pageerror", (error) => report.errors.push(error.message));
@@ -184,7 +184,7 @@ async function imageEvent(page, kind, base64, name) {
 }
 try {
   owner = await signIn("dev@localhost");
-  editor = await signIn("alice@localhost");
+  editor = await signIn("alice@localhost", { hasTouch: true });
   viewer = await signIn("bob@localhost");
   pageId = await createPage("Private images qualification");
   report.pageId = pageId;
@@ -513,6 +513,10 @@ try {
   const composer = owner.locator("#comment-popover");
   await expect(composer).toBeVisible();
   await expect(owner.locator("[data-comment-draft] .pages-image")).toHaveCount(1);
+  const draftImage = owner.locator(".document .pages-image-node[data-comment-draft]");
+  await expect(draftImage).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(draftImage).toHaveCSS("border-bottom-width", "0px");
+  await expect(draftImage.locator(".pages-image-box")).toHaveCSS("outline-style", "none");
   await composer
     .getByRole("textbox", { name: "Comment on selection", exact: true })
     .fill("Can we crop this tighter?");
@@ -525,7 +529,54 @@ try {
       return read.comments?.filter((thread) => thread.selectionContext?.text === "Image").length;
     })
     .toBe(1);
-  complete("Expand opens the image in the viewer; Comment on image anchors a thread on it");
+  const count = content(owner).getByRole("button", { name: "Show 1 open comment thread on image" });
+  await count.click();
+  const snippet = owner.locator(".passage-snippet .pages-image-node.copy-passage-active");
+  await expect(snippet).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(snippet).toHaveCSS("border-bottom-width", "0px");
+  await owner.getByRole("button", { name: "Comments", exact: true }).click();
+  await images(owner).first().click();
+  const alignment = owner.getByRole("combobox", { name: "Image alignment" });
+  await expect(alignment).toHaveValue("inline");
+  const imageNode = content(viewer).locator(".pages-image-node").first();
+  for (const align of ["center", "right", "left"]) {
+    await alignment.selectOption(align);
+    await expect(imageNode).toHaveAttribute("data-image-align", align);
+    await expect
+      .poll(() =>
+        imageNode.evaluate((node, align) => {
+          const img = node.querySelector("img").getBoundingClientRect();
+          const paragraph = node.closest("p").getBoundingClientRect();
+          const left = img.left - paragraph.left,
+            right = paragraph.right - img.right;
+          return Math.abs(align === "left" ? left : align === "right" ? right : left - right);
+        }, align),
+      )
+      .toBeLessThan(2);
+    await expect(count).toHaveCount(1);
+  }
+  await owner.keyboard.press("ControlOrMeta+z");
+  await expect(imageNode).toHaveAttribute("data-image-align", "right");
+  await images(owner).first().click();
+  await alignment.selectOption("inline");
+  await expect(imageNode).not.toHaveAttribute("data-image-align");
+  await editor.setViewportSize({ width: 390, height: 844 });
+  await images(editor).first().tap();
+  const phoneAlign = editor
+    .locator(".mobile-bar")
+    .getByRole("combobox", { name: "Image alignment" });
+  await phoneAlign.selectOption("center");
+  await expect(imageNode).toHaveAttribute("data-image-align", "center");
+  await editor.screenshot({ path: `${output}/image-alignment-phone.png` });
+  await viewer.reload();
+  await expect(imageNode).toHaveAttribute("data-image-align", "center");
+  await expect(viewer.getByRole("combobox", { name: "Image alignment" })).toHaveCount(0);
+  await phoneAlign.selectOption("inline");
+  await editor.setViewportSize({ width: 1280, height: 900 });
+  await expect(imageNode).not.toHaveAttribute("data-image-align");
+  complete(
+    "Image threads use an untinted passage and counter; alignment syncs and undoes without detaching the thread",
+  );
 
   await atEnd(editor);
   await imageEvent(editor, "paste", fixtures[1], "pasted-screenshot.png");
@@ -585,7 +636,7 @@ try {
 
   const beforeContinuation = await owner.locator(".page-block").count();
   await owner.getByRole("button", { name: "Continue writing", exact: true }).click();
-  const trailing = owner.locator("wg-content").last();
+  const trailing = owner.locator(".document .page-block wg-content").last();
   await expect(trailing).toBeFocused();
   // The empty paragraph goes inside the last block: no new block.
   await expect(owner.locator(".page-block")).toHaveCount(beforeContinuation);
@@ -594,7 +645,7 @@ try {
   await expect(owner.locator(".page-block")).toHaveCount(beforeContinuation);
   await owner.keyboard.insertText("Writing continues naturally below the images.");
   for (const page of [owner, editor, viewer])
-    await expect(page.locator("wg-content").last()).toContainText(
+    await expect(page.locator(".document .page-block wg-content").last()).toContainText(
       "Writing continues naturally below the images.",
     );
   // The caret was at the end of the last block, so the text ends it.

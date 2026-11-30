@@ -77,12 +77,19 @@ export function readOnlyCopy(block, threadId) {
   for (const passage of copy.querySelectorAll(".comment-passage")) {
     const id = passage.dataset.commentThread;
     passage.removeAttribute("data-comment-thread");
-    passage.className = "copy-passage" + (id === threadId ? " copy-passage-active" : "");
+    passage.classList.remove(
+      "comment-passage",
+      "comment-passage-active",
+      "comment-passage-created",
+    );
+    passage.classList.add("copy-passage");
+    if (id === threadId) passage.classList.add("copy-passage-active");
   }
-  for (const draft of copy.querySelectorAll(".comment-draft-passage")) draft.className = "";
+  for (const draft of copy.querySelectorAll(".comment-draft-passage"))
+    draft.classList.remove("comment-draft-passage");
   // Editing chrome (carets, selection, block handles) isn't part of the Page.
   for (const chrome of copy.querySelectorAll(
-    ".peer-caret, .remote-caret, .block-handle, .block-actions, [data-editor-chrome]",
+    ".peer-caret, .remote-caret, .block-handle, .block-actions, [data-editor-chrome], .wordgard-diagram-actions",
   ))
     chrome.remove();
   return copy;

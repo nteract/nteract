@@ -1253,17 +1253,6 @@ dialog::backdrop {
   background: color-mix(in srgb, var(--warning) 28%, transparent);
   border-bottom: 2px solid var(--warning);
 }
-/* An atomic chart or image has no text for the passage fill. Outline its own
-   frame so the comment target stays visible while the composer has focus. */
-.comment-passage :is(.wordgard-view-embed, .pages-image-box) {
-  outline: 1px solid var(--comment-anchor-line);
-  outline-offset: 4px;
-}
-.comment-draft-passage :is(.wordgard-view-embed, .pages-image-box),
-.comment-passage-active :is(.wordgard-view-embed, .pages-image-box) {
-  outline: 2px solid var(--warning);
-  outline-offset: 4px;
-}
 /* A thread the inline composer just created pulses once, then rests. */
 .comment-passage-created {
   animation: comment-created 1.6s ease-out;
@@ -1273,16 +1262,12 @@ dialog::backdrop {
     background: color-mix(in srgb, var(--warning) 48%, transparent);
   }
 }
-/* Charts carry their discussions in the existing comment control. Keep the
-   plot readable while composing, reading, and after posting a comment. The
-   anchor attributes stay in place for the composer and passage navigation. */
-.wordgard-view-node:is(.comment-passage, .comment-draft-passage) {
+/* Images and charts carry discussions in the corner control. The node still
+   carries the passage attributes used for navigation and composer placement. */
+:is(.wordgard-view-node, .pages-image-node):is(.comment-passage, .comment-draft-passage) {
   background: transparent;
   border-bottom: 0;
   animation: none;
-}
-:is(.comment-passage, .comment-draft-passage) .wordgard-view-embed {
-  outline: none;
 }
 /* A node from a newer build: a notice in place of the node. */
 .unknown-node {

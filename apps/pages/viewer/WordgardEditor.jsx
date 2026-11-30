@@ -28,6 +28,7 @@ const TABLE_COMMANDS = {
   "column-delete": [deleteColumn],
 };
 import { CODE_LANGUAGES, codeHighlighting } from "./code-highlight.mjs";
+import { validAlignment, ALIGNMENTS } from "../model/node-registry.mjs";
 import { MobileBar } from "./MobileBar.jsx";
 import { paragraphTargets, registerMobilePassages } from "./mobile-passage.mjs";
 import { mobileCommentScope } from "./mobile-comment.mjs";
@@ -107,7 +108,8 @@ import {
 import { wordgardWidgets, wordgardCodeLanguages } from "./wordgard-widgets.mjs";
 import { wordgardDataframes } from "./wordgard-dataframes.mjs";
 import { storedBinding } from "./dataframe-binding.mjs";
-import { COMMENT_ACCESS_EVENT, wordgardImages } from "./wordgard-images.mjs";
+import { COMMENT_ACCESS_EVENT } from "./embed-discussion.mjs";
+import { wordgardImages } from "./wordgard-images.mjs";
 import { pageNodes } from "./wordgard-page-config.mjs";
 import { selectionToolbarPosition } from "./selection-toolbar.mjs";
 import { linkDestination, openInNewTab, wantsNewTab } from "./link-destination.mjs";
@@ -272,7 +274,7 @@ export function WordgardEditor(props) {
       allowed,
       count(dom) {
         const editor = view.current;
-        if (!editor || type !== PagesView) return 0;
+        if (!editor || !editor.dom.contains(dom)) return 0;
         return collaboration.current?.commentsAtPosition(editor.posAtDOM(dom, 0)).length ?? 0;
       },
       show(dom) {
@@ -994,8 +996,10 @@ export function WordgardEditor(props) {
         }
       }
       const block = state.sel.head.textblockParent?.node;
+      const image = selectedImage(state);
       const snapshot = {
-        image: !!selectedImage(state),
+        image: !!image,
+        imageAlign: validAlignment(image?.node.param.align) ? image.node.param.align : "inline",
         // A selected image or dataframe: text style, marks and lists don't apply.
         atom:
           selectedAtom(state)?.node.type === PagesDataframe
@@ -1048,7 +1052,7 @@ export function WordgardEditor(props) {
       );
       positionToolbar.current();
       measureCarets();
-      for (const button of editor.dom.querySelectorAll("[data-chart-comment]"))
+      for (const button of editor.dom.querySelectorAll(".embed-comment"))
         button.dispatchEvent(new Event(COMMENT_ACCESS_EVENT));
     };
     const timer = setInterval(repaint, 1000);
@@ -1182,9 +1186,7 @@ export function WordgardEditor(props) {
     });
   }, [editable, generation, pickingParagraph]);
   useEffect(() => {
-    for (const button of view.current?.dom.querySelectorAll(
-      "[data-chart-comment], [data-image-comment]",
-    ) ?? [])
+    for (const button of view.current?.dom.querySelectorAll(".embed-comment") ?? [])
       button.dispatchEvent(new Event(COMMENT_ACCESS_EVENT));
   }, [commentable, threads, generation]);
   useEffect(() => {
@@ -1245,9 +1247,9 @@ export function WordgardEditor(props) {
       const contextual =
         !mobile &&
         !selection.empty &&
-        // Selected nodes have no floating text-formatting toolbar. Charts
-        // keep their comment action beside Maximize.
-        !(selection instanceof GardSelection.Node) &&
+        // Images have a placement control. Other atoms keep their own actions.
+        (!(selection instanceof GardSelection.Node) ||
+          (editable && !!selectedImage(editor.state))) &&
         !editor.composing &&
         (editor.hasFocus ||
           selectedHere ||
@@ -1393,6 +1395,38 @@ export function WordgardEditor(props) {
           : (index + (event.key === "ArrowRight" ? 1 : -1) + controls.length) % controls.length
     ].focus();
   }
+  const imageAlignmentControl = (
+    <select
+      className={mobile ? "mobile-bar-style" : "toolbar-select"}
+      aria-label="Image alignment"
+      title="Image alignment"
+      value={format?.imageAlign ?? "inline"}
+      onChange={(event) => {
+        const editor = view.current;
+        const selection = editor && selectedImage(editor.state);
+        if (!editor?.editable || !selection) return;
+        const align = event.target.value;
+        const attrs = { ...selection.node.param };
+        if (align === "inline") delete attrs.align;
+        else attrs.align = align;
+        const node = PagesImage.of(attrs, selection.node.marks);
+        editor.dispatch({
+          changes: { from: selection.from, to: selection.to, insert: [node] },
+          selection: GardSelection.node(selection.from, node),
+          userEvent: "input.align",
+          annotations: history.isolate.of(true),
+        });
+        editor.focus();
+      }}
+    >
+      <option value="inline">Inline</option>
+      {ALIGNMENTS.map((align) => (
+        <option key={align} value={align}>
+          Align {align}
+        </option>
+      ))}
+    </select>
+  );
   const insertImageButton = (
     <button
       className="toolbar-button"
@@ -1488,6 +1522,7 @@ export function WordgardEditor(props) {
                         ? "Image"
                         : "Block"}
                 </span>
+                {format.image && imageAlignmentControl}
                 {toolbarOpen && insertImageButton}
                 {formatButton(commentControl)}
               </>
@@ -1597,6 +1632,7 @@ export function WordgardEditor(props) {
       )}
       {mobile && editable && !pickingParagraph && (format?.focused || barFocus) && (
         <MobileBar
+          imageAlignmentControl={imageAlignmentControl}
           barRef={mobileBar}
           format={format}
           editable={editable}

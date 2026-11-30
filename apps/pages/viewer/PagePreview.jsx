@@ -45,6 +45,7 @@ const TAGS = new Set([
 ]);
 const VOID = new Set(["img", "hr", "br", "input"]);
 const DATA = new Set([
+  "data-image-align",
   "data-task-list",
   "data-task-checked",
   "data-align",
@@ -200,14 +201,14 @@ function drawNodes(
   });
 }
 
-function PreviewImage({ src, dark_src, alt, title }) {
+function PreviewImage({ src, dark_src, alt, title, "data-image-align": align }) {
   const ref = useRef(null);
   useEffect(() => {
     const lifecycle = imageLifecycle(ref.current, { src, dark_src, alt, title });
     lifecycle.connect();
     return () => lifecycle.disconnect();
   }, [src, dark_src, alt, title]);
-  return <span className="pages-image" ref={ref} />;
+  return <span className="pages-image" data-image-align={align} ref={ref} />;
 }
 
 /** The preview of one Page, laid out like the open Page. `pageId` is the

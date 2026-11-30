@@ -1,8 +1,8 @@
 import { Decoration } from "wordgard/editor";
-import { PagesView } from "./wordgard-model.mjs";
+import { PagesImage, PagesView } from "./wordgard-model.mjs";
 
-// Text needs a wrapper to carry a range highlight. Views already have a stable
-// element: wrapping or unwrapping it reparents and reloads its iframe.
+// Text needs a wrapper. Images and views carry decorations on their own
+// element, keeping the media in place and letting it style its comment anchor.
 export function rangeHighlights(doc, from, to, attributes) {
   const entries = [];
   let start = from;
@@ -10,12 +10,12 @@ export function rangeHighlights(doc, from, to, attributes) {
     if (start < end) entries.push([Decoration.Range.wrapper("span", { attributes }), start, end]);
   };
   doc.iterate(from, to, (node, pos) => {
-    if (node.type !== PagesView) return;
+    if (node.type !== PagesView && node.type !== PagesImage) return;
     text(pos);
     const end = Math.min(to, pos + node.length);
     for (const [name, value] of Object.entries(attributes))
       entries.push([
-        Decoration.Range.attribute(name, value, { query: PagesView }),
+        Decoration.Range.attribute(name, value, { query: node.type }),
         Math.max(from, pos),
         end,
       ]);

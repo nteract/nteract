@@ -1,3 +1,4 @@
+import { validAlignment } from "./node-registry.mjs";
 import { orderedBlockIds } from "./order.mjs";
 import { readableNodeIds } from "./node-ids.mjs";
 import { readableImageIds } from "./image-ids.mjs";
@@ -208,6 +209,7 @@ export function nodeFields(
         const darkAsset = parseAssetPath(dark_src);
         images.push({
           path,
+          ...(validAlignment(child.param.align) && { align: child.param.align }),
           node_id: imageIds?.get(child) ?? null,
           src: String(src ?? "").slice(0, 4096),
           alt: String(alt ?? "").slice(0, 2048),
