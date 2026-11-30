@@ -224,13 +224,13 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
       .getByRole("button", { name: cancel ? "Cancel" : "Allow access", exact: true })
       .click();
     assert.equal((await approval).status(), 200);
+    await expect(
+      page.getByRole("heading", { name: cancel ? "Connection canceled" : "Access approved" }),
+    ).toBeVisible();
     assert.ok(
       page.url() === origin + "/oauth/authorize",
       "Expected same-origin consent completion",
     );
-    await expect(
-      page.getByRole("heading", { name: cancel ? "Connection canceled" : "Access approved" }),
-    ).toBeVisible();
     const link = page.getByRole("link", {
       name: `Return to ${new URL(fixture.callback).host}`,
       exact: true,
