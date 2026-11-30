@@ -377,6 +377,8 @@ try {
     await expect(editor.locator(".wg-symbol")).toHaveAttribute("data-symbol", "←");
     await a.keyboard.press("Shift+Tab");
     await expect(editor.locator("ol > li")).toHaveText(["First", "Second <- item"]);
+    await a.keyboard.press("Shift+Tab");
+    await expect(editor).not.toBeFocused();
     if (width === 1280) {
       const check = a.locator(".save-status--saved svg");
       await expect(check).toBeAttached();
@@ -385,7 +387,7 @@ try {
         // Restart the CSS animation in case the host receipt landed before
         // Playwright picked up the icon on a busy runner.
         icon.style.animationName = "none";
-        getComputedStyle(icon).animationName;
+        icon.getAnimations();
         icon.style.removeProperty("animation-name");
         const animation = icon.getAnimations()[0];
         animation.pause();

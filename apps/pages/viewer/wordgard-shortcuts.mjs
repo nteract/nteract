@@ -20,6 +20,7 @@ import {
   Emphasis,
   Heading,
   ListItem,
+  OrderedList,
   Paragraph,
   Strikethrough,
   Strong,
@@ -175,12 +176,19 @@ export const lineBlockCommands = [
 // this rule fires on the space after it.
 export const bulletListOnStarOrPlus = InputRule.wrapping(/^ ?[*+] $/, BulletList, true);
 
-// Reuse Wordgard’s numbering and wrapping, allowing prose after the prefix.
+// Pages stores every ordered list with a start of one. Wrap with that tag
+// immediately so Wordgard can join adjacent lists, including after "2. ".
+const numberedParagraph = InputRule.wrapping(orderedList.createOnNumber.expr, OrderedList.default);
 const orderedParagraphPrefix = InputRule.define({
-  expr: orderedList.createOnNumber.expr,
+  expr: numberedParagraph.expr,
   apply(state, match) {
-    if (match[0].from.textblockParent?.node.type !== Paragraph.type) return null;
-    return orderedList.createOnNumber.apply(state, match);
+    const paragraph = match[0].from.textblockParent;
+    if (paragraph?.node.type !== Paragraph.type) return null;
+    // An existing item's label already has a marker. Keep a prefix typed in
+    // front of its text literal. Empty items retain Wordgard's list shortcut.
+    if (paragraph.parent?.node.type === ListItem.type && match[0].to.pos < paragraph.end)
+      return null;
+    return numberedParagraph.apply(state, match);
   },
 });
 

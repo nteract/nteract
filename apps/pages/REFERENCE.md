@@ -480,6 +480,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   wrap its text in a numbered list. In a bulleted or numbered list, Tab nests
   the current item under its preceding sibling. Shift+Tab promotes it when
   the parent list has the same kind and the nested list ends its parent item.
+  At the outermost level, Shift+Tab moves keyboard focus out of the editor.
 - **Task lists:** use Task list or type `- [ ] ` / `- [x] `. Enter creates an
   unchecked item; an empty item returns to prose. Native list-item markers store
   checked state independently of the text, so checkbox and text edits can merge.

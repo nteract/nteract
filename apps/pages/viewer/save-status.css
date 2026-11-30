@@ -15,7 +15,7 @@
   min-height: 24px;
   color: var(--muted-foreground);
 }
-/* Wait for typing to settle before showing the check. Its accessible label
+/* Show the check after Saved holds for 1.5 seconds. Its accessible label
    and tooltip reflect the host receipt immediately. */
 .save-status--saved svg {
   animation: save-status-confirmed 1.5s step-end;

@@ -156,9 +156,14 @@ export function outdentListItem({ state }) {
   if (!list.isLast) return false;
   // Close the parent before this item. Later siblings become this item's
   // children, preserving the reading order of the outline.
-  const before = item.isFirst
-    ? { from: list.before, to: item.before, insert: [Plot.End] }
-    : { from: item.before, insert: [Plot.End, Plot.End] };
+  let before = { from: item.before, insert: [Plot.End, Plot.End] };
+  if (item.isFirst) {
+    // A list may be its parent item's only content. Remove that empty
+    // wrapper when promoting its first child.
+    before = list.isFirst
+      ? { from: list.parent.before, to: item.before }
+      : { from: list.before, to: item.before, insert: [Plot.End] };
+  }
   const after = item.nextSibling
     ? openChildList(item.node, item.after, list.node.type.default)
     : { from: item.after, to: list.parent.after };
