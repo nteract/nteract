@@ -12,7 +12,8 @@
  *   rebuild calls clearSearchText and the hosts push again. The
  *   `search_pages` fence columns and tombstones are not rebuildable (no
  *   host can regenerate a revocation it already delivered), so nothing
- *   drops `search_pages`.
+ *   drops `search_pages`. `search_backfill` is the backfill's per-Page
+ *   backoff (worker/search-backfill.mjs); it can be cleared at any time.
  * - Normative (`page_activity_schema`): `page_activity`, when this account's
  *   person last edited and last opened a Page. It is the only copy. No
  *   rebuild, removal or migration of the projection may clear it.
@@ -155,6 +156,22 @@ export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
           INSERT INTO search_fts (rowid, heading, body)
             VALUES (new.id, new.heading, new.body);
         END`,
+    ]),
+  }),
+  Object.freeze({
+    version: 2,
+    name: "search_backfill",
+    statements: Object.freeze([
+      // Projection bookkeeping for the Catalog's backfill
+      // (worker/search-backfill.mjs): one row per Page its host was asked to
+      // index and still isn't, with how many asks went unanswered and the
+      // time in ms before which no pass asks again. Clearing it only causes
+      // another ask.
+      `CREATE TABLE IF NOT EXISTS search_backfill (
+        page_id TEXT PRIMARY KEY,
+        attempts INTEGER NOT NULL,
+        retry_ms INTEGER NOT NULL
+      )`,
     ]),
   }),
 ]);
@@ -597,6 +614,50 @@ export function pagesToIndex(storage, pageIds, builderVersion) {
     )
     .toArray()
     .map((row) => row.page_id);
+}
+
+/** The backfill backoff of each of `pageIds` that has a row: a Map from
+ * Page id to `{ attempts, retryMs }`. */
+export function backfillBackoff(storage, pageIds) {
+  return new Map(
+    storage.sql
+      .exec(
+        `SELECT page_id, attempts, retry_ms FROM search_backfill
+        WHERE page_id IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(pageIds),
+      )
+      .toArray()
+      .map((row) => [row.page_id, { attempts: row.attempts, retryMs: row.retry_ms }]),
+  );
+}
+
+/** Record one more unanswered ask for each of `pageIds`, in one
+ * transaction: its attempts go up by one, and `retryAt(attempts)` gives the
+ * time in ms before which no pass asks again, for the new attempt count. */
+export function raiseBackfillBackoff(storage, pageIds, retryAt) {
+  if (!pageIds.length) return;
+  storage.transactionSync(() => {
+    const known = backfillBackoff(storage, pageIds);
+    for (const pageId of pageIds) {
+      const attempts = (known.get(pageId)?.attempts ?? 0) + 1;
+      storage.sql.exec(
+        `INSERT INTO search_backfill (page_id, attempts, retry_ms) VALUES (?, ?, ?)
+        ON CONFLICT (page_id) DO UPDATE SET attempts = excluded.attempts, retry_ms = excluded.retry_ms`,
+        pageId,
+        attempts,
+        retryAt(attempts),
+      );
+    }
+  });
+}
+
+/** Drop the backfill backoff of `pageIds`. */
+export function clearBackfillBackoff(storage, pageIds) {
+  if (!pageIds.length) return;
+  storage.sql.exec(
+    "DELETE FROM search_backfill WHERE page_id IN (SELECT value FROM json_each(?))",
+    JSON.stringify(pageIds),
+  );
 }
 
 /** Row counts without tombstones: `{ pages, sections, incomplete }`,
