@@ -14,10 +14,22 @@
  *   person last edited and last opened a Page. It is the only copy. No
  *   rebuild, removal or migration of the projection may clear it.
  *
- * A push is fenced by the Page host's content time: a push older than the
- * stored one changes nothing, so a late flush can't replace newer text.
- * Section rows are keyed by their section hash; a kept row keeps its id and
- * FTS entry and takes only its new ordinal.
+ * The write fence. Each push and removal carries the Page host's
+ * `acl_revision` and `lifecycle_revision`, and a push also its
+ * `content_updated_at` and a `snapshot` naming its title and section order.
+ * The host is single-threaded and none of the three values ever decreases,
+ * so a delivery with any one lower than the stored value is stale and
+ * changes nothing. At equal values a push with the stored snapshot is a
+ * follow-up or a replay and applies; a different snapshot applies only when
+ * it is lexically greater, so replays in any order converge. A removal
+ * leaves a tombstone holding its revisions, and a tombstoned Page takes a
+ * push only at a higher ACL or lifecycle revision: a replayed push can't
+ * bring a removed Page back. Section rows are keyed by their section hash; a
+ * kept row keeps its id and FTS entry and takes only its new ordinal.
+ *
+ * The index stores no Project. A Page's Project is derived in its owner's
+ * Catalog from location entries; a Project search passes that Catalog's
+ * Page ids for the Project as `pageIds`.
  *
  * searchIndex and mergeHits return CANDIDATES. A row can outlive the access
  * that put it here: a `shared` hit must be confirmed with its Page host
@@ -25,20 +37,20 @@
  * from another owner's index needs the caller's Project membership
  * confirmed. This module does neither.
  *
- * Ranking is the text score (bm25, lower is better) scaled up by recency:
- * when the searching person last touched the Page and when its content last
- * changed. boostedRank is that one definition; SQL only orders by text.
- * Times are integer milliseconds and every date calculation is in JS.
- *
- * Every index ranks with the searching person's activity. In their own
- * Catalog that is the `page_activity` table. A Project member's Catalog
- * searching the Project owner's index sends its own recent activity
- * (recentPageActivity) in the search request; those times reach the owner's
- * Catalog object only inside that request and are never stored there. Lists
- * from several indexes are then ranked alike, and mergeHits only combines
- * them.
+ * Ranking. bm25 scores depend on each index's own statistics, so they only
+ * order Pages within one index. A Page's text position (1 for the best text
+ * match among the search's candidates) enters rankScore with two decaying
+ * recency terms: when the searching person last touched the Page and when
+ * its content last changed. Scores from different indexes compare, and
+ * mergeHits only combines lists. Every search ranks with at most
+ * SEARCH_ACTIVITY_MAX activity entries. In a person's own Catalog they come
+ * from `page_activity`; a Project member's Catalog searching the Project
+ * owner's index sends its own recentPageActivity in the request, and those
+ * times reach the owner's Catalog object only inside that request and are
+ * never stored there. Times are integer milliseconds and every date
+ * calculation is in JS.
  */
-import { validTime } from "./content-activity.mjs";
+import { acceptedTime, validTime } from "./content-activity.mjs";
 import { migrateObjectSchema } from "./object-sql-schema.mjs";
 import {
   SEARCH_DEFAULT_LIMIT,
@@ -65,21 +77,26 @@ export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
     version: 1,
     name: "search_index",
     statements: Object.freeze([
-      // Projection: one row per indexed Page, the write fence. `complete` is
-      // 0 until every key of the last applied push's order has a row.
+      // Projection: one row per Page the index has heard of, the write fence.
+      // `complete` is 0 until every key of the last applied push's order has
+      // a row. `removed` marks a tombstone: no sections, kept only for its
+      // revisions. A tombstone for a Page never pushed has the defaults.
       `CREATE TABLE IF NOT EXISTS search_pages (
         page_id TEXT PRIMARY KEY,
-        source TEXT NOT NULL CHECK (source IN ('owned', 'shared')),
-        project_id TEXT,
-        title TEXT NOT NULL,
-        content_updated_at TEXT NOT NULL,
-        content_ms INTEGER NOT NULL,
-        builder_version INTEGER NOT NULL,
+        source TEXT CHECK (source IN ('owned', 'shared')),
+        title TEXT NOT NULL DEFAULT '',
+        content_updated_at TEXT NOT NULL DEFAULT '',
+        content_ms INTEGER NOT NULL DEFAULT 0,
+        acl_revision INTEGER NOT NULL DEFAULT 0,
+        lifecycle_revision INTEGER NOT NULL DEFAULT 0,
+        snapshot TEXT NOT NULL DEFAULT '',
+        builder_version INTEGER NOT NULL DEFAULT 0,
         truncated INTEGER NOT NULL DEFAULT 0,
         complete INTEGER NOT NULL DEFAULT 0,
+        removed INTEGER NOT NULL DEFAULT 0,
         indexed_at INTEGER NOT NULL
       )`,
-      `CREATE INDEX IF NOT EXISTS search_pages_project ON search_pages (project_id)`,
+      `CREATE INDEX IF NOT EXISTS search_pages_content ON search_pages (content_ms)`,
       // Projection: the title row at ordinal 0 (`kind = 'title'`, the title
       // in `heading`, `hash` 'title'), then the sections from ordinal 1. A
       // section's `hash` is its push key; section writes filter on `kind`,
@@ -132,13 +149,16 @@ export const PAGE_ACTIVITY_MIGRATIONS = Object.freeze([
     name: "page_activity",
     statements: Object.freeze([
       // Normative: the only record of when this account's person last edited
-      // and opened each Page, in ms (0 for never). A row may name a Page whose
-      // text is in another account's index.
+      // and opened each Page, in ms (0 for never), and `touched_ms`, the
+      // later of the two. A row may name a Page whose text is in another
+      // account's index.
       `CREATE TABLE IF NOT EXISTS page_activity (
         page_id TEXT PRIMARY KEY,
         edited_ms INTEGER NOT NULL DEFAULT 0,
-        opened_ms INTEGER NOT NULL DEFAULT 0
+        opened_ms INTEGER NOT NULL DEFAULT 0,
+        touched_ms INTEGER NOT NULL DEFAULT 0
       )`,
+      `CREATE INDEX IF NOT EXISTS page_activity_touched ON page_activity (touched_ms, page_id)`,
     ]),
   }),
 ]);
@@ -161,19 +181,23 @@ export function migratePageActivity(storage, now) {
   });
 }
 
-/** The most Pages phase 1 of a search keeps, by text score, before recency
- * reorders them. A Page whose text ranks below this cut is not returned even
- * when recency would lift it. */
+/** The most Pages a relevance search takes by text score alone. Pages in the
+ * activity list that match are added beyond it. */
 export const SEARCH_CANDIDATE_LIMIT = 500;
-/** The most activity entries a search request carries, and the default
- * count recentPageActivity returns. */
+/** The most activity entries a search ranks with, and the default count
+ * recentPageActivity returns. */
 export const SEARCH_ACTIVITY_MAX = 200;
-/** Recency weights. `mine` scales when this account's person last edited or
+/** rankScore's text depth: roughly how many text positions a Page touched
+ * just now can climb over untouched ones. */
+export const SEARCH_RANK_DEPTH = 20;
+/** Recency weights. `mine` scales when the searching person last edited or
  * opened the Page, `content` when anyone last changed it; each term halves
  * after `halfLifeDays`. */
 export const SEARCH_RECENCY = Object.freeze({ mine: 1, content: 0.5, halfLifeDays: 14 });
 export const SEARCH_SOURCES = Object.freeze(["owned", "shared"]);
 export const SEARCH_SORTS = Object.freeze(["relevance", "recent"]);
+/** The longest snapshot a push may carry. */
+const SNAPSHOT_MAX_LENGTH = 128;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TITLE_KEY = "title";
@@ -181,6 +205,7 @@ const encoder = new TextEncoder();
 const utf8 = (text) => encoder.encode(text).length;
 const invalid = (message) => new SearchError(message, "invalid_push");
 const nullableString = (value) => value === null || typeof value === "string";
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 /** One recency term: `weight` at age 0, half of it after the half-life. A
  * time of 0 is "never" and gives nothing; a future time counts as now. */
@@ -190,14 +215,15 @@ function recencyTerm(weight, ms, now) {
   return weight / (1 + days / SEARCH_RECENCY.halfLifeDays);
 }
 
-/** A Page's rank from its text score and times (all ms; 0 for never).
- * bm25 scores are negative, so the larger multiplier ranks higher. */
-export function boostedRank(textRank, { contentMs, editedMs, openedMs }, now) {
+/** A Page's relevance score, higher is better, from its text position (1
+ * for the best text match among the candidates) and its times (all ms; 0
+ * for never). */
+export function rankScore(textPosition, { contentMs, editedMs, openedMs }, now) {
   return (
-    textRank *
     (1 +
       recencyTerm(SEARCH_RECENCY.mine, Math.max(editedMs, openedMs), now) +
-      recencyTerm(SEARCH_RECENCY.content, contentMs, now))
+      recencyTerm(SEARCH_RECENCY.content, contentMs, now)) /
+    (SEARCH_RANK_DEPTH + textPosition)
   );
 }
 
@@ -207,11 +233,24 @@ export function recencyMs({ contentMs, editedMs, openedMs }) {
   return Math.max(contentMs, editedMs, openedMs);
 }
 
-function validatePush(push, source) {
+function validateRevisions(value) {
+  if (!isCount(value?.acl_revision) || !isCount(value?.lifecycle_revision))
+    throw invalid("acl_revision and lifecycle_revision must be non-negative integers");
+}
+
+function validatePush(push, source, now) {
   if (!SEARCH_SOURCES.includes(source)) throw invalid("source must be 'owned' or 'shared'");
   if (typeof push?.page_id !== "string" || !push.page_id) throw invalid("page_id is required");
   if (typeof push.title !== "string") throw invalid("title must be a string");
-  if (!validTime(push.content_updated_at)) throw invalid("content_updated_at must be an ISO time");
+  if (acceptedTime(push.content_updated_at, now) === null)
+    throw invalid("content_updated_at must be an ISO time no later than the clock allows");
+  validateRevisions(push);
+  if (
+    typeof push.snapshot !== "string" ||
+    !push.snapshot ||
+    push.snapshot.length > SNAPSHOT_MAX_LENGTH
+  )
+    throw invalid("snapshot is required");
   if (!Number.isSafeInteger(push.builder_version) || push.builder_version < 1)
     throw invalid("builder_version must be a positive integer");
   if (!Array.isArray(push.order) || push.order.length > SEARCH_MAX_ROWS)
@@ -240,6 +279,32 @@ function validatePush(push, source) {
   }
   if (total > SEARCH_PAGE_MAX_BYTES)
     throw invalid(`the text is over ${SEARCH_PAGE_MAX_BYTES} bytes`);
+}
+
+const fenceOf = (sql, pageId) =>
+  sql
+    .exec(
+      `SELECT content_updated_at, acl_revision, lifecycle_revision, snapshot, removed
+      FROM search_pages WHERE page_id = ?`,
+      pageId,
+    )
+    .toArray()[0];
+
+/** True when `push` may replace the `stored` fence (see the module
+ * header). */
+function pushPasses(stored, push) {
+  if (!stored) return true;
+  if (
+    push.lifecycle_revision < stored.lifecycle_revision ||
+    push.acl_revision < stored.acl_revision ||
+    push.content_updated_at < stored.content_updated_at
+  )
+    return false;
+  const newerRevision =
+    push.lifecycle_revision > stored.lifecycle_revision || push.acl_revision > stored.acl_revision;
+  if (stored.removed) return newerRevision;
+  if (newerRevision || push.content_updated_at > stored.content_updated_at) return true;
+  return push.snapshot >= stored.snapshot;
 }
 
 /** Write the title row when it is absent or its text changed. Returns the
@@ -299,26 +364,21 @@ function keepSections(sql, pageId, ordinals) {
 
 /**
  * Apply one Page host push (see worker/search-push.mjs):
- * `{ page_id, title, content_updated_at, builder_version, truncated, order,
- * rows }`, as one transaction. `source` is `owned` or `shared`;
- * `projectId` sets the Page's Project, null clears it, and undefined keeps
- * the stored one. Returns `{ applied, missing, written, removed }`:
- * `applied` is false, and nothing changed, when the index holds a later
- * content time; `missing` lists the keys of `order` still without a row,
- * which the host answers with rowsForMissing. Throws SearchError
- * `invalid_push` for a push outside the section builder's budgets.
+ * `{ page_id, title, content_updated_at, acl_revision, lifecycle_revision,
+ * snapshot, builder_version, truncated, order, rows }`, as one
+ * transaction. `source` is `owned` or `shared`; `now` (ms) bounds how far
+ * ahead `content_updated_at` may be. Returns `{ applied, missing, written,
+ * removed }`: `applied` is false, and nothing changed, when the fence
+ * refuses the push (see the module header); `missing` lists the keys of
+ * `order` still without a row, which the host answers with rowsForMissing.
+ * Throws SearchError `invalid_push` for a malformed push, one outside the
+ * section builder's budgets, or one dated ahead of the clock.
  */
-export function applyPagePush(storage, push, { source, projectId, now = Date.now() }) {
-  validatePush(push, source);
+export function applyPagePush(storage, push, { source, now = Date.now() }) {
+  validatePush(push, source, now);
   const { sql } = storage;
   return storage.transactionSync(() => {
-    const [stored] = sql
-      .exec(
-        "SELECT content_updated_at, project_id FROM search_pages WHERE page_id = ?",
-        push.page_id,
-      )
-      .toArray();
-    if (stored && stored.content_updated_at > push.content_updated_at)
+    if (!pushPasses(fenceOf(sql, push.page_id), push))
       return { applied: false, missing: [], written: 0, removed: 0 };
     const ordinals = new Map(push.order.map((key, index) => [key, index + 1]));
     let written = writeTitleRow(sql, push.page_id, push.title);
@@ -343,20 +403,25 @@ export function applyPagePush(storage, push, { source, projectId, now = Date.now
     }
     const missing = push.order.filter((key) => !present.has(key));
     sql.exec(
-      `INSERT INTO search_pages (page_id, source, project_id, title, content_updated_at,
-        content_ms, builder_version, truncated, complete, indexed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO search_pages (page_id, source, title, content_updated_at, content_ms,
+        acl_revision, lifecycle_revision, snapshot, builder_version, truncated, complete,
+        removed, indexed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT (page_id) DO UPDATE SET
-        source = excluded.source, project_id = excluded.project_id, title = excluded.title,
+        source = excluded.source, title = excluded.title,
         content_updated_at = excluded.content_updated_at, content_ms = excluded.content_ms,
-        builder_version = excluded.builder_version, truncated = excluded.truncated,
-        complete = excluded.complete, indexed_at = excluded.indexed_at`,
+        acl_revision = excluded.acl_revision, lifecycle_revision = excluded.lifecycle_revision,
+        snapshot = excluded.snapshot, builder_version = excluded.builder_version,
+        truncated = excluded.truncated, complete = excluded.complete, removed = 0,
+        indexed_at = excluded.indexed_at`,
       push.page_id,
       source,
-      projectId === undefined ? (stored?.project_id ?? null) : projectId,
       push.title,
       push.content_updated_at,
       Date.parse(push.content_updated_at),
+      push.acl_revision,
+      push.lifecycle_revision,
+      push.snapshot,
       push.builder_version,
       push.truncated ? 1 : 0,
       missing.length ? 0 : 1,
@@ -366,30 +431,45 @@ export function applyPagePush(storage, push, { source, projectId, now = Date.now
   });
 }
 
-/** Drop a Page's index rows. Its `page_activity` row stays. */
-export function removePage(storage, pageId) {
-  storage.transactionSync(() => {
-    storage.sql.exec("DELETE FROM search_sections WHERE page_id = ?", pageId);
-    storage.sql.exec("DELETE FROM search_pages WHERE page_id = ?", pageId);
+/**
+ * Remove a Page from the index at the Page host's revisions, when access
+ * ends or the Page leaves the active state. Its section rows go; its
+ * `search_pages` row stays as a tombstone holding the revisions, so a
+ * delayed or replayed push at those revisions or lower can't bring it
+ * back. A removal for a Page the index never held writes the tombstone too.
+ * Refused when either revision is lower than the stored one. Returns
+ * `{ applied }`. The Page's `page_activity` row stays.
+ */
+export function removePage(storage, { pageId, aclRevision, lifecycleRevision, now = Date.now() }) {
+  if (typeof pageId !== "string" || !pageId) throw new TypeError("pageId is required");
+  validateRevisions({ acl_revision: aclRevision, lifecycle_revision: lifecycleRevision });
+  const { sql } = storage;
+  return storage.transactionSync(() => {
+    const stored = fenceOf(sql, pageId);
+    if (
+      stored &&
+      (aclRevision < stored.acl_revision || lifecycleRevision < stored.lifecycle_revision)
+    )
+      return { applied: false };
+    sql.exec("DELETE FROM search_sections WHERE page_id = ?", pageId);
+    sql.exec(
+      `INSERT INTO search_pages (page_id, acl_revision, lifecycle_revision, removed, indexed_at)
+      VALUES (?, ?, ?, 1, ?)
+      ON CONFLICT (page_id) DO UPDATE SET
+        acl_revision = excluded.acl_revision, lifecycle_revision = excluded.lifecycle_revision,
+        removed = 1, complete = 0, indexed_at = excluded.indexed_at`,
+      pageId,
+      aclRevision,
+      lifecycleRevision,
+      now,
+    );
+    return { applied: true };
   });
 }
 
 /** Drop this account's activity for a purged Page. */
 export function forgetPageActivity(storage, pageId) {
   storage.sql.exec("DELETE FROM page_activity WHERE page_id = ?", pageId);
-}
-
-/**
- * Set or clear (null) the Project of an indexed Page. Returns whether the
- * index holds the Page. A Page's Project is derived from the owner's
- * Catalog location entries by walking parents to the root, so a move must
- * set it on every Page in the moved subtree.
- */
-export function setPageProject(storage, pageId, projectId) {
-  return (
-    storage.sql.exec("UPDATE search_pages SET project_id = ? WHERE page_id = ?", projectId, pageId)
-      .rowsWritten > 0
-  );
 }
 
 /** Record that this account's person edited or opened a Page, at ISO
@@ -401,14 +481,18 @@ export function recordPageActivity(storage, { pageId, editedAt, openedAt }) {
     if (!validTime(value)) throw new TypeError(`${label} must be an ISO time`);
     return Date.parse(value);
   };
+  const edited = ms(editedAt, "editedAt");
+  const opened = ms(openedAt, "openedAt");
   storage.sql.exec(
-    `INSERT INTO page_activity (page_id, edited_ms, opened_ms) VALUES (?, ?, ?)
+    `INSERT INTO page_activity (page_id, edited_ms, opened_ms, touched_ms) VALUES (?, ?, ?, ?)
     ON CONFLICT (page_id) DO UPDATE SET
       edited_ms = max(edited_ms, excluded.edited_ms),
-      opened_ms = max(opened_ms, excluded.opened_ms)`,
+      opened_ms = max(opened_ms, excluded.opened_ms),
+      touched_ms = max(touched_ms, excluded.touched_ms)`,
     pageId,
-    ms(editedAt, "editedAt"),
-    ms(openedAt, "openedAt"),
+    edited,
+    opened,
+    Math.max(edited, opened),
   );
 }
 
@@ -422,7 +506,7 @@ export function recentPageActivity(storage, limit = SEARCH_ACTIVITY_MAX) {
   return storage.sql
     .exec(
       `SELECT page_id, edited_ms, opened_ms FROM page_activity
-      ORDER BY max(edited_ms, opened_ms) DESC, page_id LIMIT ?`,
+      ORDER BY touched_ms DESC, page_id DESC LIMIT ?`,
       limit,
     )
     .toArray()
@@ -430,7 +514,8 @@ export function recentPageActivity(storage, limit = SEARCH_ACTIVITY_MAX) {
 }
 
 /** The ids from `pageIds`, in order, that have no complete row built at
- * `builderVersion`: the Pages a backfill pass must ask their hosts for. */
+ * `builderVersion`: the Pages a backfill pass must ask their hosts for. A
+ * tombstoned Page is among them; its host decides whether to push it. */
 export function pagesToIndex(storage, pageIds, builderVersion) {
   return storage.sql
     .exec(
@@ -445,47 +530,18 @@ export function pagesToIndex(storage, pageIds, builderVersion) {
     .map((row) => row.page_id);
 }
 
-/** Row counts: `{ pages, sections, incomplete }`, sections without title
- * rows. */
+/** Row counts without tombstones: `{ pages, sections, incomplete }`,
+ * sections without title rows. */
 export function indexStats(storage) {
   return storage.sql
     .exec(
       `SELECT
-        (SELECT count(*) FROM search_pages) AS pages,
+        (SELECT count(*) FROM search_pages WHERE removed = 0) AS pages,
         (SELECT count(*) FROM search_sections WHERE kind = 'section') AS sections,
-        (SELECT count(*) FROM search_pages WHERE complete = 0) AS incomplete`,
+        (SELECT count(*) FROM search_pages WHERE removed = 0 AND complete = 0) AS incomplete`,
     )
     .one();
 }
-
-/** SQL conditions on `search_pages p` for the optional filters, with their
- * bindings. */
-function pageFilter({ projectId, pageIds }) {
-  const where = [];
-  const bindings = [];
-  if (projectId !== undefined) {
-    where.push("p.project_id = ?");
-    bindings.push(projectId);
-  }
-  if (pageIds !== undefined) {
-    where.push("p.page_id IN (SELECT value FROM json_each(?))");
-    bindings.push(JSON.stringify(pageIds));
-  }
-  return { where: where.length ? `AND ${where.join(" AND ")}` : "", bindings };
-}
-
-/** The activity relation a search joins as `a`: this account's table for
- * `"own"`, otherwise the caller's triples bound through json_each. */
-function activityRelation(activity) {
-  if (activity === "own") return { relation: "page_activity", bindings: [] };
-  return {
-    relation: `(SELECT value ->> 0 AS page_id, value ->> 1 AS edited_ms, value ->> 2 AS opened_ms
-      FROM json_each(?))`,
-    bindings: [JSON.stringify(activity)],
-  };
-}
-
-const isTime = (value) => Number.isSafeInteger(value) && value >= 0;
 
 function validateActivity(activity) {
   if (activity === "own") return;
@@ -499,52 +555,19 @@ function validateActivity(activity) {
       typeof entry[0] !== "string" ||
       !entry[0] ||
       seen.has(entry[0]) ||
-      !isTime(entry[1]) ||
-      !isTime(entry[2])
+      !isCount(entry[1]) ||
+      !isCount(entry[2])
     )
       throw new SearchError("each activity entry must be [page_id, edited_ms, opened_ms], once");
     seen.add(entry[0]);
   }
 }
 
-const timesOf = (row) => ({
-  contentMs: row.content_ms,
-  editedMs: row.edited_ms,
-  openedMs: row.opened_ms,
-});
-
-const hitOf = (row, text_rank, rank) => ({
-  page_id: row.page_id,
-  title: row.title,
-  source: row.source,
-  project_id: row.project_id,
-  content_updated_at: row.content_updated_at,
-  text_rank,
-  rank,
-  recency_ms: recencyMs(timesOf(row)),
-  title_match: Boolean(row.title_match),
-  sections: [],
-});
-
-/** Best first: by rank under `relevance` (a null rank last), by recency_ms
- * under `recent`, then by Page id. */
-function compareHits(sort) {
-  const rankOf = (hit) => hit.rank ?? Infinity;
-  const byRank = (a, b) => (rankOf(a) < rankOf(b) ? -1 : rankOf(a) > rankOf(b) ? 1 : 0);
-  const byRecency = (a, b) => b.recency_ms - a.recency_ms;
-  const byId = (a, b) => (a.page_id < b.page_id ? -1 : a.page_id > b.page_id ? 1 : 0);
-  return sort === "recent"
-    ? (a, b) => byRecency(a, b) || byRank(a, b) || byId(a, b)
-    : (a, b) => byRank(a, b) || byRecency(a, b) || byId(a, b);
-}
-
-function validateSearch({ query, projectId, pageIds, limit, sort, activity, now }) {
+function validateSearch({ query, pageIds, limit, sort, activity, now }) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_MAX_LIMIT)
     throw new SearchError(`limit must be an integer from 1 to ${SEARCH_MAX_LIMIT}`);
   if (!SEARCH_SORTS.includes(sort)) throw new SearchError("sort must be 'relevance' or 'recent'");
   validateActivity(activity);
-  if (projectId !== undefined && typeof projectId !== "string")
-    throw new SearchError("projectId must be a string");
   if (
     pageIds !== undefined &&
     (!Array.isArray(pageIds) || !pageIds.every((id) => typeof id === "string"))
@@ -554,12 +577,24 @@ function validateSearch({ query, projectId, pageIds, limit, sort, activity, now 
   return ftsQuery(query);
 }
 
-const PAGE_COLUMNS = `p.page_id, p.title, p.source, p.project_id, p.content_updated_at,
-  p.content_ms, coalesce(a.edited_ms, 0) AS edited_ms, coalesce(a.opened_ms, 0) AS opened_ms`;
+/** SQL conditions on `column` keeping the listed Page ids (`pageIds`, and
+ * `only` when given), with their bindings. Each is a keyed lookup through
+ * json_each. */
+function idFilter(column, ...lists) {
+  const kept = lists.filter((list) => list !== undefined);
+  return {
+    where: kept.map(() => ` AND ${column} IN (SELECT value FROM json_each(?))`).join(""),
+    bindings: kept.map((list) => JSON.stringify(list)),
+  };
+}
 
-/** Phase 1: each matching Page's best row score, best first, capped at
- * SEARCH_CANDIDATE_LIMIT. */
-function matchingPages(sql, expression, filter, activity) {
+const PAGE_COLUMNS = "p.page_id, p.title, p.source, p.content_updated_at, p.content_ms";
+
+/** Matching Pages with their best row score, in `order`, at most `limit`
+ * (-1 for all). `only` restricts them to those ids. */
+function matchingPages(sql, expression, { pageIds, only, order, limit }) {
+  if (only?.length === 0) return [];
+  const filter = idFilter("s.page_id", pageIds, only);
   return sql
     .exec(
       `WITH hits AS MATERIALIZED (
@@ -567,45 +602,52 @@ function matchingPages(sql, expression, filter, activity) {
           bm25(search_fts, ?, ?) * CASE s.kind WHEN 'title' THEN ? ELSE 1.0 END AS score
         FROM search_fts
         JOIN search_sections s ON s.id = search_fts.rowid
-        JOIN search_pages p ON p.page_id = s.page_id
-        WHERE search_fts MATCH ? ${filter.where}
+        WHERE search_fts MATCH ?${filter.where}
       )
       SELECT ${PAGE_COLUMNS}, min(h.score) AS text_rank, max(h.kind = 'title') AS title_match
-      FROM hits h
-      JOIN search_pages p ON p.page_id = h.page_id
-      LEFT JOIN ${activity.relation} a ON a.page_id = h.page_id
+      FROM hits h JOIN search_pages p ON p.page_id = h.page_id
+      WHERE p.removed = 0
       GROUP BY h.page_id
-      ORDER BY text_rank, h.page_id
+      ORDER BY ${order}
       LIMIT ?`,
       SEARCH_WEIGHTS.heading,
       SEARCH_WEIGHTS.body,
       SEARCH_TITLE_BOOST,
       expression,
       ...filter.bindings,
-      ...activity.bindings,
-      SEARCH_CANDIDATE_LIMIT,
+      limit,
     )
     .toArray();
 }
 
-/** The `limit` most recent Pages the filters allow, for a query with
- * nothing to match. The ORDER BY states recencyMs's rule in SQL: the latest
- * of the content, edit and open times, then the Page id. */
-function listedPages(sql, filter, activity, limit) {
+/** Indexed Pages, newest content first, at most `limit` (-1 for all). */
+function listedPages(sql, { pageIds, only, limit }) {
+  if (only?.length === 0) return [];
+  const filter = idFilter("p.page_id", pageIds, only);
   return sql
     .exec(
-      `SELECT ${PAGE_COLUMNS}, 0 AS title_match
-      FROM search_pages p LEFT JOIN ${activity.relation} a ON a.page_id = p.page_id
-      WHERE 1 ${filter.where}
-      ORDER BY max(p.content_ms, coalesce(a.edited_ms, 0), coalesce(a.opened_ms, 0)) DESC,
-        p.page_id
+      `SELECT ${PAGE_COLUMNS}, NULL AS text_rank, 0 AS title_match
+      FROM search_pages p
+      WHERE p.removed = 0${filter.where}
+      ORDER BY p.content_ms DESC, p.page_id
       LIMIT ?`,
-      ...activity.bindings,
       ...filter.bindings,
       limit,
     )
     .toArray();
 }
+
+/** `parts`' rows, each Page once. */
+function union(...parts) {
+  const byPage = new Map();
+  for (const row of parts.flat()) if (!byPage.has(row.page_id)) byPage.set(row.page_id, row);
+  return [...byPage.values()];
+}
+
+const TEXT_ORDER = "text_rank, h.page_id";
+const NEWEST_ORDER = "p.content_ms DESC, h.page_id";
+const byText = (a, b) =>
+  a.text_rank - b.text_rank || (a.page_id < b.page_id ? -1 : a.page_id > b.page_id ? 1 : 0);
 
 /** Phase 2: the best `section` rows of `hits`' Pages, with snippets, added
  * to each hit's `sections`. */
@@ -654,20 +696,40 @@ function attachSections(sql, expression, hits) {
     });
 }
 
+/** Best first: under `relevance` by score (a null score last), then
+ * recency_ms; under `recent` by recency_ms; then by Page id. */
+function compareHits(sort) {
+  const scoreOf = (hit) => hit.score ?? -Infinity;
+  const byScore = (a, b) => (scoreOf(a) > scoreOf(b) ? -1 : scoreOf(a) < scoreOf(b) ? 1 : 0);
+  const byRecency = (a, b) => b.recency_ms - a.recency_ms;
+  const byId = (a, b) => (a.page_id < b.page_id ? -1 : a.page_id > b.page_id ? 1 : 0);
+  return sort === "recent"
+    ? (a, b) => byRecency(a, b) || byId(a, b)
+    : (a, b) => byScore(a, b) || byRecency(a, b) || byId(a, b);
+}
+
 /**
  * Candidate Pages for `query`, best first: `[{ page_id, title, source,
- * project_id, content_updated_at, text_rank, rank, recency_ms, title_match,
- * sections }]`, each section `{ ordinal, anchor, node_id, heading,
- * heading_path, snippet }`.
+ * content_updated_at, text_rank, score, recency_ms, title_match, sections
+ * }]`, each section `{ ordinal, anchor, node_id, heading, heading_path,
+ * snippet }`. `text_rank` is bm25's score in this index (lower is better);
+ * `score` is rankScore (higher is better), null when the hits have no text
+ * order; `recency_ms` is recencyMs.
  *
- * - `sort`: `relevance` orders by boostedRank, `recent` by recency_ms
- *   (recencyMs).
- * - `activity`: the searching person's activity. `"own"` reads this
- *   account's page_activity; a member's Catalog searching this index sends
- *   its own recentPageActivity triples instead (an empty array is none).
- * - `projectId` keeps one Project's Pages; `pageIds` keeps the listed ones.
- * - A query with nothing searchable lists the most recent Pages, with null
- *   ranks and no sections.
+ * - `activity`: the searching person's activity, at most
+ *   SEARCH_ACTIVITY_MAX `[page_id, edited_ms, opened_ms]` triples. `"own"`
+ *   reads this account's recentPageActivity; a member's Catalog searching
+ *   this index sends its own (an empty array is none).
+ * - `pageIds` keeps the listed Pages. A Project search passes the Page ids
+ *   the Project owner's Catalog derives from its location entries.
+ * - `sort: 'relevance'`: the SEARCH_CANDIDATE_LIMIT best text matches plus
+ *   every match in the activity list, ranked by rankScore with text
+ *   positions counted over that set.
+ * - `sort: 'recent'`: the `limit` matches with the newest content plus every
+ *   match in the activity list, ordered by recencyMs.
+ * - A query with nothing searchable: the `limit` Pages with the newest
+ *   content plus the indexed Pages in the activity list, ordered by
+ *   recencyMs, with no sections.
  *
  * Candidates only: see the module header.
  */
@@ -675,7 +737,6 @@ export function searchIndex(
   storage,
   {
     query,
-    projectId,
     pageIds,
     limit = SEARCH_DEFAULT_LIMIT,
     sort = "relevance",
@@ -683,25 +744,58 @@ export function searchIndex(
     now = Date.now(),
   },
 ) {
-  const expression = validateSearch({ query, projectId, pageIds, limit, sort, activity, now });
+  const expression = validateSearch({ query, pageIds, limit, sort, activity, now });
   const { sql } = storage;
-  const filter = pageFilter({ projectId, pageIds });
-  const relation = activityRelation(activity);
-  if (!expression)
-    return listedPages(sql, filter, relation, limit).map((row) => hitOf(row, null, null));
-  const hits = matchingPages(sql, expression, filter, relation)
-    .map((row) => hitOf(row, row.text_rank, boostedRank(row.text_rank, timesOf(row), now)))
-    .sort(compareHits(sort))
-    .slice(0, limit);
-  attachSections(sql, expression, hits);
+  const entries = activity === "own" ? recentPageActivity(storage) : activity;
+  const touched = new Map(
+    entries.map(([pageId, editedMs, openedMs]) => [pageId, { editedMs, openedMs }]),
+  );
+  const only = [...touched.keys()];
+  const timesOf = (row) => ({
+    contentMs: row.content_ms,
+    editedMs: touched.get(row.page_id)?.editedMs ?? 0,
+    openedMs: touched.get(row.page_id)?.openedMs ?? 0,
+  });
+  const hitOf = (row, score) => ({
+    page_id: row.page_id,
+    title: row.title,
+    source: row.source,
+    content_updated_at: row.content_updated_at,
+    text_rank: row.text_rank,
+    score,
+    recency_ms: recencyMs(timesOf(row)),
+    title_match: Boolean(row.title_match),
+    sections: [],
+  });
+  let hits;
+  if (!expression) {
+    hits = union(
+      listedPages(sql, { pageIds, limit }),
+      listedPages(sql, { pageIds, only, limit: -1 }),
+    ).map((row) => hitOf(row, null));
+  } else if (sort === "recent") {
+    hits = union(
+      matchingPages(sql, expression, { pageIds, order: NEWEST_ORDER, limit }),
+      matchingPages(sql, expression, { pageIds, only, order: TEXT_ORDER, limit: -1 }),
+    ).map((row) => hitOf(row, null));
+  } else {
+    hits = union(
+      matchingPages(sql, expression, { pageIds, order: TEXT_ORDER, limit: SEARCH_CANDIDATE_LIMIT }),
+      matchingPages(sql, expression, { pageIds, only, order: TEXT_ORDER, limit: -1 }),
+    )
+      .sort(byText)
+      .map((row, index) => hitOf(row, rankScore(index + 1, timesOf(row), now)));
+  }
+  hits = hits.sort(compareHits(expression ? sort : "recent")).slice(0, limit);
+  if (expression) attachSections(sql, expression, hits);
   return hits;
 }
 
 /**
  * Combine hit lists from several indexes, each searched with the same
- * person's activity, into one list. Every list was ranked by the same
- * formula, so this only drops a repeated Page (its better hit stays), sorts
- * as searchIndex sorts and cuts to `limit`. Pure.
+ * person's activity, into one list. Scores compare across indexes (see
+ * rankScore), so this only drops a repeated Page (its better hit stays),
+ * sorts as searchIndex sorts and cuts to `limit`. Pure.
  */
 export function mergeHits(lists, { limit = SEARCH_DEFAULT_LIMIT, sort = "relevance" } = {}) {
   const compare = compareHits(sort);
