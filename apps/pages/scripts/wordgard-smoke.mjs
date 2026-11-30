@@ -741,7 +741,7 @@ try {
   }
   checkpoint(stage);
 
-  stage = "inline draft keeps its original passage through dismissal and a new selection";
+  stage = "inline draft follows a newly selected passage";
   const popover = a.getByRole("dialog", {
     name: "Comment on selection",
     exact: true,
@@ -779,8 +779,8 @@ try {
   await expect(content(a)).toBeFocused();
   await a.getByRole("button", { name: "Comment on selection", exact: true }).click();
   await expect(draft).toHaveText("Keep this unsent passage draft.");
-  await expect(popover.locator(".composer-context")).toHaveText("fox");
-  await expect(a.locator(".comment-draft-passage")).toHaveText("fox");
+  await expect(popover.locator(".composer-context")).toHaveText("Second writer");
+  await expect(a.locator(".comment-draft-passage")).toHaveText("Second writer");
   await popover.getByRole("button", { name: "Discard draft", exact: true }).click();
   await expect(popover).toHaveCount(0);
   await commentsToggle.click();

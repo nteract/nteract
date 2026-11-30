@@ -11,7 +11,7 @@ import "./comments.css";
 
 export const COMMENT_POPOVER_LABEL = "Comment on selection";
 export const PASSAGE_REMOVED_NOTE =
-  "The original passage was removed or replaced. Copy any text you want to keep before discarding this draft.";
+  "The original passage was removed or replaced. Select another passage and choose Comment to move this draft there.";
 // Placement when the passage and its block are gone: the composer docks at
 // the bottom center of the window so its text, note and Cancel stay usable.
 const DETACHED = Object.freeze({ placement: "detached" });

@@ -215,7 +215,13 @@ export const MARKDOWN_UNAVAILABLE =
   "This copy couldn't be shown as Markdown. Its Automerge snapshots are in this download.";
 /** One comment draft's identity, for merging drafts read at different times. */
 const draftKey = (draft) =>
-  JSON.stringify([draft.kind, draft.body, draft.quote ?? null, draft.thread_id ?? null]);
+  JSON.stringify([
+    draft.kind,
+    draft.body,
+    draft.quote ?? null,
+    draft.thread_id ?? null,
+    draft.message_id ?? null,
+  ]);
 /** A document's heads, or undefined when it can't report them. */
 const headsOf = (doc) => {
   try {
@@ -1020,10 +1026,11 @@ export class PageSession {
         for (const draft of read() ?? [])
           if (typeof draft?.body === "string" && draft.body.trim())
             drafts.push({
-              kind: draft.kind === "reply" ? "reply" : "comment",
+              kind: ["reply", "edit"].includes(draft.kind) ? draft.kind : "comment",
               body: draft.body,
               ...(draft.quote && { quote: String(draft.quote) }),
               ...(draft.thread_id && { thread_id: String(draft.thread_id) }),
+              ...(draft.message_id && { message_id: String(draft.message_id) }),
             });
       } catch {}
     return drafts;

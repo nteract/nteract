@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
+import { BUILD_FEATURES } from "../model/schema-features.mjs";
 import { plainPeer } from "./plain-peer.mjs";
 import { mobileCommentWalkthrough } from "./mobile-comment-walkthrough.mjs";
 import { expectPendingInvite } from "./sharing-rows.mjs";
@@ -79,8 +80,7 @@ async function rawCommentsPeer(page) {
     headers,
   }).then((r) => r.json());
   assert.ok(discovery.commentsDocumentId, JSON.stringify(discovery));
-  const features = ["comments-doc", "horizontal-rule", "preserved-markdown-converted", "strike"];
-  const plain = await plainPeer({ origin, pageId, cookie, discovery, features });
+  const plain = await plainPeer({ origin, pageId, cookie, discovery, features: BUILD_FEATURES });
   const handle = await plain.repo.find(discovery.commentsDocumentId);
   return {
     handle,

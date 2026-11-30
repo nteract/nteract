@@ -762,6 +762,28 @@ test("a message without author.agent is unchanged, and an existing author's agen
   A.free(next);
 });
 
+test("a passage comment saves its quote under a schema stamp", () => {
+  const { doc } = seed();
+  let id;
+  const changes = changesOf(doc, (d) => {
+    id = applyComment(
+      d,
+      { block_id: "b1", selected_text: "One", body: "Look here" },
+      who(ALICE),
+      null,
+      { page, role: "commenter" },
+    ).thread_id;
+  });
+  const { next } = admitCommentChanges(doc, changes, ALICE, { role: "commenter" });
+  assert.equal(next.threads[id].target.quote, "One");
+  assert.deepEqual(next.schema.features, ["comment-quote"]);
+  const tooLong = admit(next, ALICE, "commenter", (d) => {
+    d.threads[id].target.quote = "x".repeat(321);
+  });
+  assert.equal(tooLong.reason.code, REJECTION.INVALID_VALUE);
+  A.free(next);
+});
+
 test("a tool write with an agent stamps comment-agent; one without does not", () => {
   const { doc, ids } = seed();
   const stamped = changesOf(doc, (d) =>

@@ -1,7 +1,13 @@
 import * as A from "@automerge/automerge/slim";
 import { authorOf } from "./author.mjs";
 import { commentBodyProjection, setCommentContent } from "./comment-content.mjs";
-import { COMMENTS_FEATURE, COMMENT_AGENT_FEATURE, commentThreads } from "./comments-doc.mjs";
+import {
+  COMMENTS_FEATURE,
+  COMMENT_AGENT_FEATURE,
+  COMMENT_QUOTE_FEATURE,
+  COMMENT_QUOTE_LENGTH,
+  commentThreads,
+} from "./comments-doc.mjs";
 import { commentDecision, requireCommentDecision } from "./comment-rules.mjs";
 import { documentFeatures, stampFeatures } from "./schema-features.mjs";
 import { storedFormUnsupported } from "./stored-form.mjs";
@@ -252,6 +258,17 @@ export function applyComment(
       if (target.anchor?.blockId !== id) throw Error("Selected passage changed; select it again");
     } else if (input.selected_text)
       target = captureSelectionTarget(page, id, String(input.selected_text), input.occurrence ?? 1);
+    if (target.kind === "selection") {
+      const text = selectionContext(page, target)?.text;
+      if (text) {
+        const excerpt =
+          text.length <= COMMENT_QUOTE_LENGTH
+            ? text
+            : text.slice(0, COMMENT_QUOTE_LENGTH - 1).replace(/[\uD800-\uDBFF]$/u, "") + "…";
+        target = { ...target, quote: excerpt };
+        stampFeatures(commentsDoc, [COMMENT_QUOTE_FEATURE]);
+      }
+    }
     threads[threadId] = {
       target,
       author,

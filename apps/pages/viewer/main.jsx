@@ -2311,9 +2311,10 @@ function App() {
                 !sidePanel &&
                 !["open", "sending"].includes(composerState.state.name) && (
                   <>
-                    {composerState.state.name === "idle" && !pickingParagraph && (
-                      <SelectionCommentButton article={article} onComment={openReadingDraft} />
-                    )}
+                    {["idle", "dismissed"].includes(composerState.state.name) &&
+                      !pickingParagraph && (
+                        <SelectionCommentButton article={article} onComment={openReadingDraft} />
+                      )}
                     <div className="reading-comment-action">
                       {pickingParagraph ? (
                         <>

@@ -214,7 +214,12 @@ export function commentDraftsMarkdown(drafts) {
     .map((draft) => {
       const anchor = singleLine(draft.quote ?? "").slice(0, 120);
       const heading = anchor ? `### On “${anchor}”` : "### On this Page";
-      const kind = draft.kind === "reply" ? `Reply to thread ${draft.thread_id}` : "New comment";
+      const kind =
+        draft.kind === "edit"
+          ? `Edit to message ${draft.message_id} in thread ${draft.thread_id}`
+          : draft.kind === "reply"
+            ? `Reply to thread ${draft.thread_id}`
+            : "New comment";
       return [heading, kind, quoted(draft.body)].join("\n\n");
     });
   if (!sections.length) return "";
