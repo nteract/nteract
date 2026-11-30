@@ -1,3 +1,7 @@
+import { useEffect, useState } from "react";
+import { ListingFooter, useConnected } from "./IndexViews.jsx";
+import { Listing, listingView, PAGES_PER_REQUEST } from "./listing.mjs";
+import { useStore } from "./store.mjs";
 import { Boxes, FileText, Plus } from "lucide-react";
 import { pageLinkPath, pageTitleSlug, projectPath, isPlainNavigation } from "../shared/routes.mjs";
 import { projectTree } from "./projects.mjs";
@@ -99,6 +103,55 @@ export function Breadcrumbs({ crumbs, onOpenProject, onOpenPage }) {
           </li>
         ))}
       </ol>
+    </nav>
+  );
+}
+
+/** Fetch the current host-authorized children only while navigation is expanded. */
+export function SubPages({ pageId, principal, call, onOpen }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details className="sub-page-nav" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>Sub-pages</summary>
+      {expanded && (
+        <SubPageLinks pageId={pageId} principal={principal} call={call} onOpen={onOpen} />
+      )}
+    </details>
+  );
+}
+
+function SubPageLinks({ pageId, principal, call, onOpen }) {
+  const listing = useConnected(
+    () =>
+      new Listing({
+        fetch: async ({ cursor }) => {
+          const result = await call("list_pages", {
+            parent_id: pageId,
+            limit: PAGES_PER_REQUEST,
+            ...(cursor ? { cursor } : {}),
+          });
+          if (result.principal !== principal) throw new Error("Your account changed.");
+          return { items: result.pages, cursor: result.next_cursor ?? null };
+        },
+        idOf: (page) => page.page_id,
+      }),
+  );
+  useEffect(() => {
+    listing.load();
+  }, [listing]);
+  const snapshot = useStore(listing.store);
+  const view = listingView(snapshot);
+  return (
+    <nav aria-label="Sub-pages">
+      {view.loading && <p role="status">Loading sub-pages…</p>}
+      {view.empty && <p>No sub-pages you can open.</p>}
+      {view.failed && <button onClick={() => listing.load()}>Retry loading sub-pages</button>}
+      {snapshot.items.length > 0 && (
+        <ul className="page-list page-cards">
+          <PageRows rows={projectTree(snapshot.items)} onOpen={onOpen} />
+        </ul>
+      )}
+      <ListingFooter view={view} listing={listing} label="sub-pages" onRetry={(retry) => retry()} />
     </nav>
   );
 }

@@ -447,6 +447,11 @@ try {
     topPageRead.breadcrumbs.map((crumb) => [crumb.kind, crumb.title]),
     [["project", title]],
   );
+  await owner.goto(`${origin}/p/${roadmap.page_id}`);
+  await owner.getByText("Sub-pages", { exact: true }).click();
+  const subPages = owner.getByRole("navigation", { name: "Sub-pages", exact: true });
+  await subPages.getByRole("link", { name: "Q4 plan" }).click();
+  await expect(owner).toHaveURL(pageAddress(origin, plan.page_id));
   await owner.goto(`${origin}/p/${topPage.page_id}`);
   await expect(owner.locator("wg-content").first()).toContainText("How the pieces fit.", {
     timeout: 30000,
@@ -833,6 +838,10 @@ try {
   const [sub] = (await ok("owner", "list_pages", { parent_id: rowCreated.page_id })).pages;
   await expect(phone).toHaveURL(pageAddress(origin, sub.page_id), { timeout: 30000 });
   await expect(phone.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
+  await phone.getByText("Sub-pages", { exact: true }).tap();
+  await expect(phone.getByRole("navigation", { name: "Sub-pages", exact: true })).toContainText(
+    "No sub-pages you can open.",
+  );
   await fitsScreen("a new sub-page at 640px");
   complete(
     "At 640px the Project shows its chip, Pages and New Page; Document actions adds a sub-page",

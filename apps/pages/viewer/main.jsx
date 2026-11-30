@@ -65,7 +65,7 @@ import { MoveDialog } from "./MoveDialog.jsx";
 import { ConnectedAgents } from "./ConnectedAgents.jsx";
 import { moveOrigin } from "./container-dialog-machine.mjs";
 import { TrashView } from "./TrashView.jsx";
-import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.jsx";
+import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.jsx";
 import { pageCreations } from "./page-create-machine.mjs";
 import { ProjectsIndex } from "./IndexViews.jsx";
 import { Library } from "./Library.jsx";
@@ -2092,6 +2092,19 @@ function App() {
                     onOpenPage={open}
                   />
                 )}
+                {placement?.kind === "page" &&
+                  !session.authRequired &&
+                  !session.accessProblem &&
+                  session.identity?.principal &&
+                  session.identity.principal === account?.principal && (
+                    <SubPages
+                      key={JSON.stringify([session.pageId, session.identity.principal])}
+                      pageId={session.pageId}
+                      principal={session.identity.principal}
+                      call={tool}
+                      onOpen={open}
+                    />
+                  )}
                 {session.authRequired && (
                   <p className="error" role="alert">
                     {session.authProblem}{" "}
