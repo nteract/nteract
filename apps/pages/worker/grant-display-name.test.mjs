@@ -110,3 +110,58 @@ for (const resource of ["page", "project"]) {
     assert.equal(memberOf(await roster()).role, "commenter");
   });
 }
+
+for (const resource of ["page", "project"]) {
+  test(`an owner can revoke while a ${resource} recipient's first name write is pending`, async (t) => {
+    const w = await world(t);
+    const id =
+      resource === "page"
+        ? (await w.createPage({ title: "Shared" })).body.page_id
+        : (await w.createProject("Shared")).project_id;
+    const address = { [`${resource}_id`]: id };
+    const update = (role, expected_revision) =>
+      w.call("owner", `manage_${resource}_access`, {
+        ...address,
+        action: "set_role",
+        principal: w.member,
+        role,
+        expected_revision,
+        nonce: w.key(),
+      });
+    assert.equal((await update("viewer", 0)).status, 200);
+    const host = resource === "page" ? w.page(id) : w.projects.get(id);
+    const storage = host.ctx.storage;
+    const original = storage.put.bind(storage);
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    t.mock.method(storage, "put", async (key, record) => {
+      if (
+        record?.acl?.revision === 1 &&
+        record.acl.members[w.member]?.displayName === "Fixture Person"
+      ) {
+        started.resolve();
+        await release.promise;
+      }
+      return original(key, record);
+    });
+    const open =
+      resource === "page"
+        ? w.rest("member", "GET", `/api/connect?page=${id}&sync=automerge`)
+        : w.call("member", "read_page", address);
+    // A refused open must fail this test rather than leave the gate waiting.
+    await Promise.race([
+      started.promise,
+      open.then((result) => assert.fail(`open returned ${result.status} without recording a name`)),
+    ]);
+    const revoke = update(null, 1);
+    release.resolve();
+    assert.equal((await open).status, 200);
+    assert.equal((await revoke).status, 200);
+    const after = (await w.call("owner", `get_${resource}_access`, address)).body;
+    assert.equal(after.revision ?? after.access.revision, 2);
+    assert.equal(
+      Object.values(after.members).some((member) => member.displayName === "Fixture Person"),
+      false,
+    );
+  });
+}

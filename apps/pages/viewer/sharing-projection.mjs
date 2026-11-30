@@ -9,6 +9,7 @@ export function directMemberLabel(principal, member) {
   const name = member.displayName !== principal && member.displayName;
   return {
     label: name || member.email || reference,
+    ...(name && { actionLabel: `${name}, ${reference}`, title: `${name}, ${reference}` }),
     detail: name ? member.email || reference : "",
   };
 }

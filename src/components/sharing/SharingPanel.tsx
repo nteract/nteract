@@ -19,6 +19,8 @@ export interface SharingAccessRow {
   kind: "acl" | "invite" | "access_request";
   icon?: "person" | "public" | "runtime";
   label: string;
+  /** Identifies the account when several rows have the same visible name. */
+  actionLabel?: string;
   detail: string;
   title: string;
   badge: string;
@@ -386,7 +388,7 @@ export function SharingPanel<Row extends SharingAccessRow>({
                       value={row.role}
                       options={roleOptions}
                       disabled={busyAction !== null}
-                      aria-label={`Role for ${row.label}`}
+                      aria-label={`Role for ${row.actionLabel ?? row.label}`}
                       onValueChange={(role) => onChangeAccessRowRole(row, role)}
                     />
                   ) : undefined
@@ -395,7 +397,7 @@ export function SharingPanel<Row extends SharingAccessRow>({
                 {row.removable ? (
                   <SharingRowAction
                     Button={Button}
-                    label={`Remove ${row.label}`}
+                    label={`Remove ${row.actionLabel ?? row.label}`}
                     disabled={busyAction === row.id}
                     onClick={() => onRemoveAccessRow(row)}
                   >

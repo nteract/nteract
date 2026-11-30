@@ -552,10 +552,14 @@ const REST_OPERATIONS = new Set(["put_page_tag", "delete_page_tag"]);
  * own credentials, as every Project read is. A project_id content address
  * never widens access: a direct grant on the document alone is not a
  * Project reader and gets not-found. */
-async function requireProjectReader(request, env, spaceId) {
+async function requireProjectReader(request, env, spaceId, { opened = false } = {}) {
   requireSpaceIdArgument(spaceId);
   const response = await env.PROJECTS.getByName(spaceId).fetch(
-    forwarded(request, "/internal/space/read", { space_id: spaceId, claim: false }),
+    forwarded(request, "/internal/space/read", {
+      space_id: spaceId,
+      claim: false,
+      ...(opened && { opened }),
+    }),
   );
   if (response.ok) return void (await response.body?.cancel());
   if (response.status === 404 || response.status === 403) throw spaceNotFound();
@@ -1332,7 +1336,10 @@ async function invoke(request, env, operation, args = {}, seen, call) {
   return withinToolDeadline(
     async (signal) => {
       if (projectId) {
-        await untilAborted(requireProjectReader(request, env, projectId), signal);
+        await untilAborted(
+          requireProjectReader(request, env, projectId, { opened: operation === "read_page" }),
+          signal,
+        );
         args = await resolveProjectContent(env, args, signal);
       }
       if (operation === ASSET_UPLOAD_OPERATION && Object.hasOwn(args, "file")) {

@@ -912,4 +912,10 @@ test("the owner can distinguish bare account grants and people who share a name"
     rows.map((e) => e.querySelector("span").textContent),
     ids.map((id) => `Account ${id}`),
   );
+  assert.deepEqual(
+    [...named.container.querySelectorAll('button[aria-label^="Remove Alex"]')].map((button) =>
+      button.getAttribute("aria-label"),
+    ),
+    ids.map((id) => `Remove Alex, Account ${id}`),
+  );
 });
