@@ -6721,7 +6721,8 @@ export class Page {
     await this.ctx.storage.delete(TITLE_PROJECTION_KEY);
     await this.ctx.storage.delete(PROJECTION_PENDING);
     await this.ctx.storage.delete(PAGE_CARD_KEY);
-    if (searchIndexEnabled(this.env)) await this.ctx.storage.delete(SEARCH_PUSH_KEY);
+    // Whatever the gate says now: a record written while it was on goes too.
+    await this.ctx.storage.delete(SEARCH_PUSH_KEY);
     await this.deleteCard();
   }
 
