@@ -718,7 +718,7 @@ export const tools = [
   ),
   tool(
     "list_comment_activity",
-    "Find recent comment messages and replies across Pages. Start with no arguments to discover up to 8 library Pages (or pass project_id for Project Pages), following next_cursor until null. To poll a working set in one call, pass watch entries with page_id and the comment_revision from that Page's last successful result. Only new messages appear, newest first, up to 8 previews per Page. If omitted_messages is present on a poll, call read_page_changes with that Page's returned revision as since_revision, its previous comment_revision as since_comment_revision, and comments:all before advancing its baseline. For resync_required omit that Page's baseline once. Retry unavailable Pages with their prior baseline.",
+    "Discover recent comments across library Pages; project_id limits discovery to a Project. Follow next_cursor until null. Poll up to 8 Pages in one call with watch: [{page_id, comment_revision}] from your last successful reads. Returns up to 8 new previews per Page. For omitted_messages, use read_page_changes with the returned revision as since_revision, the previous comment_revision as since_comment_revision, and comments:all. Keep baselines on unavailable; omit an expired baseline on resync_required.",
     {
       watch: {
         type: "array",
@@ -731,8 +731,9 @@ export const tools = [
           additionalProperties: false,
         },
       },
-      cursor: { ...string, description: "next_cursor from discovery with the same project_id" },
+      cursor: { ...string, description: "next_cursor from discovery with the same filters" },
       project_id: project,
+      access: choice("owned", "shared"),
     },
     [],
     READ,

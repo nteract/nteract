@@ -5457,9 +5457,9 @@ are bounded. The UI clears its quiet activity disclosure on connection/access lo
 ### Recent comments across Pages
 
 Open **Recent comments** in the Pages library to see recent messages, their authors
-and the Page each came from. Select a message to open its thread. A message
-opened here shows as read in this browser for the current account. **Check more
-Pages** continues through the library; a Project filter limits the scan to its Pages.
+and the Page each came from. Select a message to open its thread. The dialog checks the library in batches while it is open. A Project filter
+limits the scan to its Pages. **New** marks a message added since this browser
+last checked that Page for this account. Pages it has never checked have no baseline.
 
 Agents can call `list_comment_activity` with no arguments to discover up to eight
 library Pages, or pass `project_id` for Pages inherited through a Project. Pass

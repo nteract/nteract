@@ -154,6 +154,10 @@ async function tabEdits(pageId) {
     body: "Can we ship?",
     nonce: crypto.randomUUID(),
   });
+  await tab.goto(origin + "/pages");
+  await tab.getByRole("button", { name: "Recent comments", exact: true }).click();
+  await expect(tab.getByRole("link").filter({ hasText: "Can we ship?" })).toBeVisible();
+  await tab.getByRole("button", { name: "Close Recent comments" }).click();
   const discovered = await mcp("list_comment_activity");
   const watch = discovered.pages.map(({ page_id, comment_revision }) => ({
     page_id,
@@ -171,12 +175,20 @@ async function tabEdits(pageId) {
     polled.pages.flatMap((page) => page.messages.map((message) => message.preview)),
     ["Ready for Friday"],
   );
+  // Eight newer Pages put this quiet one outside discovery's first batch.
+  for (let i = 0; i < 8; i++)
+    await mcp("create_page", { title: "Recent library item " + i, nonce: crypto.randomUUID() });
+  const firstBatch = await mcp("list_comment_activity");
+  assert.ok(firstBatch.next_cursor);
+  assert.ok(!firstBatch.pages.some((page) => page.page_id === pageId));
   for (const width of [390, 1280]) {
     await tab.setViewportSize({ width, height: 850 });
     await tab.goto(origin + "/pages");
     await tab.getByRole("button", { name: "Recent comments", exact: true }).click();
     const reply = tab.getByRole("link").filter({ hasText: "Ready for Friday" });
     await expect(reply).toBeVisible();
+    if (width === 390) await expect(reply).toContainText("New ·");
+    else await expect(reply).not.toContainText("New ·");
     await reply.click();
     await expect(tab.locator(".thread-messages")).toContainText("Ready for Friday");
   }

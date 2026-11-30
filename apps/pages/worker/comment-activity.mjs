@@ -10,14 +10,14 @@ const invalid = (message) => new HttpError(400, message, "invalid_arguments");
 
 /** With no watch, discover the next catalog page. A returned watch can be
  * polled separately, even after a Page moves in catalog order. */
-export function activityRequest({ watch, cursor, space_id }) {
+export function activityRequest({ watch, cursor, space_id, access }) {
   if (watch === undefined) {
     if (cursor !== undefined && (typeof cursor !== "string" || cursor.length > 8192))
       throw invalid("Invalid catalog cursor");
-    return { listing: { limit: ACTIVITY_PAGES, cursor, space_id } };
+    return { listing: { limit: ACTIVITY_PAGES, cursor, space_id, access } };
   }
-  if (cursor !== undefined || space_id !== undefined)
-    throw invalid("Use watch alone, or discover Pages with project_id and cursor");
+  if (cursor !== undefined || space_id !== undefined || access !== undefined)
+    throw invalid("Use watch alone, or discover Pages with catalog filters and cursor");
   if (!Array.isArray(watch) || !watch.length || watch.length > ACTIVITY_PAGES)
     throw invalid(`watch takes 1 to ${ACTIVITY_PAGES} Pages`);
   const ids = new Set();

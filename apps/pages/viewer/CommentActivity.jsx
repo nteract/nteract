@@ -1,26 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { pageLinkPath } from "../shared/routes.mjs";
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.jsx";
+import { recentComments } from "./comment-activity-seen.mjs";
 import * as activity from "./comment-activity-machine.mjs";
 
-export function CommentActivity({ tool, principal, projectId, onClose, returnFocus }) {
-  // Keep only identifiers, local to the account and browser that opened the message.
-  const readKey = principal && "pages.recent-comments.read." + principal;
-  const [read, setRead] = useState(() => {
-    try {
-      const ids = readKey && JSON.parse(localStorage.getItem(readKey));
-      return new Set(Array.isArray(ids) ? ids : []);
-    } catch {
-      return new Set();
-    }
-  });
-  function markRead(id) {
-    const next = new Set([...read, id].slice(-500));
-    setRead(next);
-    try {
-      if (readKey) localStorage.setItem(readKey, JSON.stringify([...next]));
-    } catch {}
-  }
+export function CommentActivity({ tool, principal, projectId, access, onClose, returnFocus }) {
+  const [visible, setVisible] = useState(50);
   const controller = useRef(null);
   useEffect(() => () => controller.current?.abort(), []);
   const [state, dispatch] = useContainerDialog(
@@ -30,13 +15,15 @@ export function CommentActivity({ tool, principal, projectId, onClose, returnFoc
       const request = new AbortController();
       controller.current?.abort();
       controller.current = request;
-      tool(
-        "list_comment_activity",
+      recentComments(
+        tool,
         {
           ...(effect.cursor && { cursor: effect.cursor }),
           ...(projectId && { project_id: projectId }),
+          ...(access && { access }),
         },
-        { signal: request.signal },
+        principal,
+        request.signal,
       ).then(
         (answer) => {
           if (!request.signal.aborted) send({ type: "loaded", answer });
@@ -66,15 +53,16 @@ export function CommentActivity({ tool, principal, projectId, onClose, returnFoc
       className="comment-activity"
     >
       <div className="comment-activity-results">
-        {messages.map(({ page, message, id }) => (
+        {messages.slice(0, visible).map(({ page, message, id }) => (
           <a
             key={id}
-            onClick={() => markRead(id)}
             href={pageLinkPath(page) + "?thread=" + encodeURIComponent(message.thread_id)}
           >
             <strong>{page.title || "Untitled"}</strong>
             <span>
-              {read.has(id) ? "Read · " : ""}
+              {message.fresh && (
+                <strong title="New since this browser last checked this Page">New · </strong>
+              )}
               {message.author} ·{" "}
               <time dateTime={message.created_at}>
                 {new Date(message.created_at).toLocaleString()}
@@ -83,21 +71,29 @@ export function CommentActivity({ tool, principal, projectId, onClose, returnFoc
             <span>{message.preview}</span>
           </a>
         ))}
-        {state.name === "loading" && <p role="status">Loading comments…</p>}
+        {messages.length > visible && (
+          <button onClick={() => setVisible(visible + 50)}>Show more messages</button>
+        )}
+        {state.name === "loading" && <p role="status">Checking Pages…</p>}
+        {!!state.pages.length && (
+          <p>
+            {state.pages.length} {state.pages.length === 1 ? "Page" : "Pages"} checked
+          </p>
+        )}
+        {state.pages.some((page) => page.omitted_messages) && (
+          <p>Showing the latest eight messages per Page. Open a thread to see its conversation.</p>
+        )}
         {state.name === "failed" && <p role="alert">Couldn’t load comments.</p>}
         {state.name === "ready" && !messages.length && (
           <p>No recent comments on the Pages checked.</p>
         )}
-        {state.pages.some((page) => page.error === "unavailable") && (
+        {state.pages.some((page) => page.error && page.error !== "inaccessible") && (
           <p>Some Pages couldn’t be checked.</p>
         )}
       </div>
       <footer>
         {state.name === "failed" && (
           <button onClick={() => dispatch({ type: "retry" })}>Retry</button>
-        )}
-        {state.cursor && state.name === "ready" && (
-          <button onClick={() => dispatch({ type: "more" })}>Check more Pages</button>
         )}
         {state.name === "ready" && (
           <button onClick={() => dispatch({ type: "refresh" })}>Refresh</button>

@@ -416,6 +416,7 @@ export function Library({
               principal={principal}
               tool={tool}
               projectId={chosen.projectId}
+              access={chosen.access}
               onClose={() => setActivityOpen(false)}
               returnFocus={() => activityButton.current}
             />
