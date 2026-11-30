@@ -263,7 +263,30 @@ try {
   complete("Local OIDC, PKCE consent and MCP expose the file-input tool");
 
   const first = imageFile();
+  const refused = await importImage(
+    ownerGrant.client,
+    {
+      file: { ...first.file, download_url: "https://attachments.example/private?sig=redacted" },
+    },
+    false,
+  );
+  assert.equal(refused.code, "unsupported_file_download_host");
+  assert.doesNotMatch(JSON.stringify(refused), /attachments\.example|sig=redacted/);
+  const capability = await call(ownerGrant.client, "create_page_asset_upload", {
+    page_id: pageId,
+    content_type: "image/png",
+  });
+  const transfer = await localFetch(capability.upload_url, {
+    method: "POST",
+    headers: capability.headers,
+    body: imagePng(),
+  });
+  assert.equal(transfer.status, 201);
+  const receipt = await transfer.json();
+  complete("A refused attachment can use the OAuth upload capability with the original bytes");
+
   asset = await importImage(ownerGrant.client, first);
+  assert.deepEqual(receipt.insert, asset.insert);
   assert.equal(asset.page_id, pageId);
   assert.equal(asset.asset_id, createHash("sha256").update(imagePng()).digest("hex"));
   assert.equal(asset.asset_url, `/api/pages/${pageId}/assets/${asset.asset_id}`);
@@ -288,7 +311,7 @@ try {
   for (const field of ["asset_id", "asset_url", "mime_type", "size", "width", "height"])
     assert.deepEqual(byteAsset[field], asset[field], field);
   assert.equal(byteAsset.url, asset.asset_url);
-  complete("ChatGPT file handoff and API-key byte upload resolve to the same private asset");
+  complete("Synthetic file handoff and API-key byte upload resolve to the same private asset");
 
   const read = await call(ownerGrant.client, "read_page", { page_id: pageId });
   const insertion = {
@@ -297,8 +320,7 @@ try {
     ...retry(read),
     operations: [
       {
-        op: "insert_image",
-        asset_id: asset.asset_id,
+        ...receipt.insert,
         alt: "Imported private image",
         after_node_id: read.blocks[0].node_id,
       },

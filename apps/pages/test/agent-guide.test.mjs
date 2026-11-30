@@ -416,12 +416,11 @@ test("the Images section teaches which path to use and the end-to-end workflow",
     images.indexOf("### Add images"),
   );
   for (const fact of [
-    /^- A client that attaches the file to the tool call itself: pass it as$/m,
-    /^ {2}create_page_asset_upload's file argument\. ChatGPT does, for an attached or$/m,
-    /^- Any agent with a shell or HTTP client, signed in with an API key or OAuth$/m,
-    /call create_page_asset_upload,\s+then send the file to the upload_url it returns with curl/,
+    /workspace image you can read.*HTTP access to Pages/,
+    /POST the raw bytes to upload_url with the returned headers/,
+    /page_id and the client-supplied file alone/,
+    /generated image also needs to be available to the tool as a file/,
     /^- An API-key script may also POST the file directly to$/m,
-    /^- No shell and no file parameters .*: ask the person to$/m,
     /use Insert image in the browser/,
   ])
     assert.match(paths, fact);

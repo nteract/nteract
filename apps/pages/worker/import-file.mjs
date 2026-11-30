@@ -29,6 +29,9 @@ const boundedText = (value, max) =>
   // eslint-disable-next-line no-control-regex
   !/[\u0000-\u001f\u007f]/.test(value);
 
+const fileTransferHelp =
+  "If you can read the file bytes, call create_page_asset_upload without file and POST the bytes to upload_url using the returned headers. For an image you can also use Insert image in the Page editor.";
+
 function fileDownloadUrl(file) {
   if (
     !file ||
@@ -40,16 +43,22 @@ function fileDownloadUrl(file) {
     (file.mime_type !== undefined && !boundedText(file.mime_type, 127)) ||
     (file.file_name !== undefined && !boundedText(file.file_name, 512))
   )
-    throw new HttpError(400, "file takes the download_url and file_id your client supplied");
+    throw new HttpError(
+      400,
+      `file takes the download_url and file_id your client supplied. ${fileTransferHelp}`,
+    );
   let url;
   try {
     url = new URL(file.download_url);
   } catch {
-    throw new HttpError(400, "Invalid file download URL");
+    throw new HttpError(
+      400,
+      `Invalid file download URL. ${fileTransferHelp}`,
+      "invalid_file_download_url",
+    );
   }
   if (
     url.protocol !== "https:" ||
-    !FILE_HOSTS.has(url.hostname) ||
     url.port !== "" ||
     url.username ||
     url.password ||
@@ -58,7 +67,14 @@ function fileDownloadUrl(file) {
   )
     throw new HttpError(
       400,
-      "Pages doesn't import from this file host; use create_page_asset_upload",
+      `The attachment needs a direct HTTPS file URL on the default port. ${fileTransferHelp}`,
+      "invalid_file_download_url",
+    );
+  if (!FILE_HOSTS.has(url.hostname))
+    throw new HttpError(
+      400,
+      `Pages cannot import attachments from this download host. ${fileTransferHelp}`,
+      "unsupported_file_download_host",
     );
   return url;
 }

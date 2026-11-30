@@ -552,6 +552,8 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "account_unavailable",
   "unknown_operation",
   "invalid_arguments",
+  "invalid_file_download_url",
+  "unsupported_file_download_host",
   "invalid_page_id",
   "page_not_found",
   "oauth_invalid_token",

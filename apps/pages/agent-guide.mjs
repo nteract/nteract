@@ -2,6 +2,7 @@ import { metadataEgressConfigured } from "./worker/oauth-clients.mjs";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.mjs";
 import {
   DATA_FORMAT_ADVICE,
+  IMAGE_TRANSFER_PATHS,
   VISUAL_CHOICE_ADVICE,
   mediaGuide,
   mediaGuideIndex,
@@ -323,6 +324,9 @@ ${part.authErrorItems}
 - document_conflict (409): this Page's own document id is the one the host
   derives for its comments, sources or a view, so that document can't be made.
   Nothing changed; report it.
+- unsupported_file_download_host (400): the attachment uses a download host Pages cannot import from.
+- invalid_file_download_url (400): the attachment URL failed the direct HTTPS URL checks.
+  For either refusal, see the image transfer paths in /llms/assets-and-sources.txt.
 - unsupported_media_type (415): an upload or a file import got bytes that
   do not match the declared file type, or Pages could not identify the type.
   For JSON, declare application/json and send valid UTF-8 JSON. Correct
@@ -667,13 +671,8 @@ ${VISUAL_CHOICE_ADVICE}
 
 ### Which path to use
 
-- A client that attaches the file to the tool call itself: pass it as
-  create_page_asset_upload's file argument. ChatGPT does, for an attached or
-  generated file.
+${IMAGE_TRANSFER_PATHS}
 ${part.uploadPathItems}
-- No shell and no file parameters (for example a web chat): ask the person to
-  use Insert image in the browser, or to paste or drop the file into the Page.
-  Don't insert a placeholder link.
 - A shell that cannot reach this host (a hosted sandbox behind a network
   allowlist): the POST to upload_url fails before it reaches Pages, usually as
   a proxy 403 or a failed CONNECT. Do not retry it, and do not put the file's
@@ -2073,10 +2072,7 @@ author name; driver and agent labels are self-declared, not proof of a vendor
 or a permission grant. Keys need cloud:read for
 reading or cloud:write for reading and editing. API clients can omit Origin;
 a foreign Origin is rejected. Browser cookie writes require this site's Origin.`,
-    uploadPathItems: `- Any agent with a shell or HTTP client, signed in with an API key or OAuth
-  (Kilo, Claude Code, Codex, Cursor, scripts): call create_page_asset_upload,
-  then send the file to the upload_url it returns with curl.
-- An API-key script may also POST the file directly to
+    uploadPathItems: `- An API-key script may also POST the file directly to
   ${origin}/api/pages/<page_id>/assets with its own bearer header.`,
     apiKeyConnectionSections: `### API-key connection: first ask the human
 
@@ -2258,7 +2254,8 @@ in the client's secret settings, never as a literal in a shared or project
 config.
 
 `,
-    uploadStep: `2. Upload it. Call create_page_asset_upload with page_id (or project_id). It
+    uploadStep: `2. For a client-attached image, pass page_id and file alone and continue with the returned asset.
+   For a byte upload, call create_page_asset_upload with page_id (or project_id). It
    needs write access (pages:write for OAuth, cloud:write for an API key) and
    edit access to the Page. Its example field is a ready curl command; put in
    your file's path and run it:
@@ -2509,11 +2506,10 @@ label. X-Pages-Client and X-Pages-Model are optional usage labels; see "Name
 your client and model" above. The signed-in account supplies the account and
 author name; driver and agent labels are self-declared, not proof of a vendor
 or a permission grant.`,
-    uploadPathItems: `- Any agent with a shell or HTTP client, connected by OAuth (Kilo, Claude Code,
-  Cursor): call create_page_asset_upload, then send the file to the upload_url
-  it returns with curl.`,
+    uploadPathItems: "",
     apiKeyConnectionSections: ``,
-    uploadStep: `2. Upload it. Call create_page_asset_upload with page_id (or project_id). It
+    uploadStep: `2. For a client-attached image, pass page_id and file alone and continue with the returned asset.
+   For a byte upload, call create_page_asset_upload with page_id (or project_id). It
    needs write access (pages:write) and edit access
    to the Page. Its example field is a ready curl command; put in your file's
    path and run it:
