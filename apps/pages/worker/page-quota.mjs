@@ -8,9 +8,10 @@
  *
  * The limit comes from the first match of:
  *
- * 1. an `email` rule equal to the account's server-verified email;
- * 2. a `domain` rule equal to that email's domain, lowercased;
- * 3. the deploy target's default, `PAGES_DEFAULT_PAGE_QUOTA` (250 when unset).
+ * 1. a `principal` rule equal to the authenticated account ID;
+ * 2. an `email` rule equal to the account's server-verified email;
+ * 3. a `domain` rule equal to that email's domain, lowercased;
+ * 4. the deploy target's default, `PAGES_DEFAULT_PAGE_QUOTA` (250 when unset).
  *
  * A matching rule replaces the default, so it may be lower, including 0,
  * which pauses the account: it can't create or restore Pages, but it can still
@@ -72,6 +73,24 @@ export const QUOTA_MIGRATIONS = Object.freeze([
       )`,
     ]),
   }),
+  Object.freeze({
+    version: 2,
+    name: "principal_quota_rules",
+    statements: Object.freeze([
+      `CREATE TABLE pages_quota_rules_v2 (
+        match_kind TEXT NOT NULL CHECK (match_kind IN ('principal', 'email', 'domain')),
+        match_value TEXT NOT NULL,
+        page_limit INTEGER NOT NULL CHECK (page_limit >= 0),
+        note TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (match_kind, match_value)
+      )`,
+      `INSERT INTO pages_quota_rules_v2 (match_kind, match_value, page_limit, note, updated_at)
+        SELECT match_kind, match_value, page_limit, note, updated_at FROM pages_quota_rules`,
+      "DROP TABLE pages_quota_rules",
+      "ALTER TABLE pages_quota_rules_v2 RENAME TO pages_quota_rules",
+    ]),
+  }),
 ]);
 
 export function migrateQuotaRules(db, now) {
@@ -93,10 +112,10 @@ export function forwardedPageLimit(value, env) {
   return validPageLimit(value) ? value : defaultPageQuota(env);
 }
 
-/** Rows as two lookup maps. Values are normalized again, so a row written by
+/** Rows indexed by rule kind and match value. Values are normalized again, so a row written by
  * hand still matches; of two rows that normalize alike, the newer wins. */
 function ruleSet(rows) {
-  const rules = { email: new Map(), domain: new Map() };
+  const rules = { principal: new Map(), email: new Map(), domain: new Map() };
   const sorted = [...rows].sort((a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0));
   for (const row of sorted) {
     const value = normalizeRuleMatch(row.match_kind, row.match_value);
@@ -193,32 +212,28 @@ async function matchRules(env, identity, evidence, rules) {
 
 /**
  * The page limit for an authenticated identity: `{ limit, source }`, where
- * source is "email", "domain" or "default". It never throws.
+ * source is "principal", "email", "domain" or "default". It never throws.
  */
 export async function resolvePageQuota(env, identity, now = Date.now()) {
-  const fallback = (default_reason) => ({
-    limit: defaultPageQuota(env),
-    source: "default",
-    default_reason,
-  });
+  const fallback = { limit: defaultPageQuota(env), source: "default" };
   try {
-    const evidence = quotaEvidence(identity);
-    // Without verified email no rule can match, so D1 is never read.
-    if (!evidence) return fallback("no_email_proof");
-    if (!env?.DB?.prepare) return fallback("rules_unavailable");
+    if (!identity?.principal || !env?.DB?.prepare) return fallback;
     const current = await snapshot(env.DB, now);
-    if (!current.rules) return fallback("rules_unavailable");
+    if (!current.rules) return fallback;
+    const accountLimit = current.rules.principal.get(identity.principal);
+    if (accountLimit !== undefined) return { limit: accountLimit, source: "principal" };
+    const evidence = quotaEvidence(identity);
+    if (!evidence) return fallback;
     const key = `${identity.principal}\u0000${evidence.key}`;
     const known = current.answers.get(key);
     if (known) return known;
-    const answer =
-      (await matchRules(env, identity, evidence, current.rules)) ?? fallback("no_matching_rule");
+    const answer = (await matchRules(env, identity, evidence, current.rules)) ?? fallback;
     if (current.answers.size >= 10_000) current.answers.clear();
     current.answers.set(key, answer);
     return answer;
   } catch (error) {
     logFailure(error, "page-quota");
-    return fallback("rules_unavailable");
+    return fallback;
   }
 }
 

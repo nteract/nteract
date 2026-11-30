@@ -1899,13 +1899,7 @@ test("a shared parent's hidden children never show through pagination", async (t
     pages: [],
     limit: 1,
     next_cursor: null,
-    quota: {
-      limit: 250,
-      source: "default",
-      default_reason: "no_matching_rule",
-      count: 0,
-      trash_count: 0,
-    },
+    quota: { limit: 250, count: 0, trash_count: 0 },
     principal: w.member,
     account: {
       principal: w.member,

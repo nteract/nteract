@@ -3403,6 +3403,7 @@ it from the first match of:
 
 | Rule | Matches |
 | --- | --- |
+| `principal` | the exact, case-sensitive authenticated account ID across all its credentials |
 | `email` | the account's server-verified email, normalized as invites normalize it |
 | `domain` | that email's domain, lowercased; subdomains don't match |
 | default | `PAGES_DEFAULT_PAGE_QUOTA` for the deploy target, 250 when unset |
@@ -3410,8 +3411,7 @@ it from the first match of:
 A matching rule replaces the default, so it can lower it. `0` pauses the
 account: it can't create or restore Pages, but it can still move them to Trash. A quota never deletes or hides existing Pages. Only server-verified email
 counts: an API key's whoami email, or the HMAC bindings a browser session or
-OAuth grant carries. An identity without one gets the default without reading
-D1. Rules live in D1's `pages_quota_rules` table, which the gateway reads whole
+OAuth grant carries. Without email evidence, the account gets its principal rule or the default. Rules live in D1's `pages_quota_rules` table, which the gateway reads whole
 (at most 1,000 rows) once per isolate every five minutes. A failed or slow read
 gives every account the default for 30 seconds and logs the failure; it never
 lifts a limit.
@@ -3437,14 +3437,9 @@ each kept scan once, since nothing can change either until a write drops it.
 
 At the limit, creating or restoring returns `409 page_quota_exceeded` and moving
 to Trash returns `409 trash_capacity`, each with `limit` and `count`.
-`list_pages` returns `quota: {limit, source, count, trash_count}` for the caller's own
+`list_pages` returns `quota: {limit, count, trash_count}` for the caller's own
 account, whatever the listing's filters, and `principal`, the account that
-answered. Both REST and MCP report the effective limit for the credential used.
-`source` is `email` or `domain` for a matching rule. When it is `default`,
-`default_reason` distinguishes missing email evidence (`no_email_proof`),
-an evaluated rule set with no match (`no_matching_rule`), and a lookup that
-could not complete (`rules_unavailable`). Earlier hosts may omit these fields.
-`list_projects` returns `principal` too. The Pages library shows usage from 90% of the limit.
+answered. `list_projects` returns `principal` too. The Pages library shows usage from 90% of the limit.
 
 A Page a Project editor adds counts against the Project owner's limit, never the
 editor's. The owner's verified email never reaches an editor's request, so the

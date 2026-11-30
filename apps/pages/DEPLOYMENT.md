@@ -868,7 +868,7 @@ Rules in D1 override the default for one account or one email domain:
 
 ```sql
 CREATE TABLE pages_quota_rules (
-  match_kind TEXT NOT NULL CHECK (match_kind IN ('email', 'domain')),
+  match_kind TEXT NOT NULL CHECK (match_kind IN ('principal', 'email', 'domain')),
   match_value TEXT NOT NULL,
   page_limit INTEGER NOT NULL CHECK (page_limit >= 0),
   note TEXT,
@@ -879,9 +879,10 @@ CREATE TABLE pages_quota_rules (
 
 | Precedence | Rule | Example |
 | --- | --- | --- |
-| 1 | `email` equal to the account's server-verified email | `('email', 'rgbkrk@gmail.com', 1000)` |
-| 2 | `domain` equal to that email's domain, lowercased | `('domain', 'anaconda.com', 500)` |
-| 3 | the target default | `PAGES_DEFAULT_PAGE_QUOTA` |
+| 1 | `principal` equal to the authenticated account ID | `('principal', 'user:example:Member42', 1000)` |
+| 2 | `email` equal to the account's server-verified email | `('email', 'rgbkrk@gmail.com', 1000)` |
+| 3 | `domain` equal to that email's domain, lowercased | `('domain', 'anaconda.com', 500)` |
+| 4 | the target default | `PAGES_DEFAULT_PAGE_QUOTA` |
 
 A rule replaces the default and may be lower. Setting `0` pauses the account:
 it cannot create, restore, or add sub-pages or Projects, while existing Pages
@@ -890,8 +891,9 @@ the default.
 
 - **Normalization.** Store emails lowercased and trimmed, and domains
   lowercased without `@`; the resolver normalizes the same way and ignores
-  values that cannot match. An account with no verified email always gets the
-  default.
+  values that cannot match. For a principal rule, copy the exact case-sensitive
+  `principal` from the account’s `list_pages` result. It applies across credentials,
+  including older OAuth grants without verified email.
 - **Caching and D1 failures.** The Worker creates the table on first use (via
   its own `pages_quota_schema` version table) and refreshes it once per isolate
   every 5 minutes, so changes take up to 5 minutes to apply. If D1 fails,
@@ -915,6 +917,7 @@ A command without `--target` exits 2 before it sends anything.
 ```bash
 node scripts/quota-rules.mjs --target page10 check      # tables, schema version, rule count
 node scripts/quota-rules.mjs --target page10 list
+node scripts/quota-rules.mjs --target page10 set principal user:example:Member42 1000
 node scripts/quota-rules.mjs --target page10 get    email rgbkrk@gmail.com
 node scripts/quota-rules.mjs --target page10 set    email rgbkrk@gmail.com 1000 --note "design partner"
 node scripts/quota-rules.mjs --target page10 set    domain anaconda.com 500
@@ -935,7 +938,7 @@ The SSH user must be root or able to `sudo -n -u` the target's service user
 (`nteract-page10`, `nteract-pages2`, and so on): the service's
 loopback firewall resets connections from any other uid.
 
-- **Values.** The script never accepts SQL. The kind is `email` or `domain`.
+- **Values.** The script never accepts SQL. The kind is `principal`, `email`, or `domain`.
   Values are normalized as the Worker normalizes them
   (`worker/quota-rule-match.mjs`, shared by both), and a value no account could
   match is refused. The limit is a whole number from 0 to 10,000. Values and
@@ -958,7 +961,7 @@ loopback firewall resets connections from any other uid.
   target's bucket. celld creates an empty database for a `database_id` it
   hasn't seen, so a wrong id would otherwise write somewhere no Worker reads.
   Before every write, `set` and `delete` run the `check` query: both
-  `pages_quota_rules` and `pages_quota_schema` must exist, at schema version 1.
+  `pages_quota_rules` and `pages_quota_schema` must exist, at schema version 2.
   The script never creates a table. The Worker's migration owns both, so after
   deploying a quota build, call `list_pages` once before the first rule.
 - **Receipts name the target.** Every `set` and `delete` result, every
@@ -1577,7 +1580,7 @@ its own grant's lifetime. Quota rules read the proof at its own verification
 time, so they apply for the session's whole life and the grant's. A Kilo
 agent token (below) carries the address for its lease and claims
 invitations with it; quota rules read only API-key addresses and browser or
-OAuth proof, so a Kilo token gets the default quota. Company-domain view
+OAuth proof. A Kilo token gets its principal quota or the deployment default. Company-domain view
 stays off on a Kilo deployment whatever Kilo sends: the Kilo provider
 reviews no company domains.
 
