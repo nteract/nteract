@@ -422,3 +422,24 @@ test("the scan reaches nested directories and skips tests and tooling", (t) => {
     writeFileSync(path.join(root, file), "");
   assert.deepEqual(shippedFiles(root), ["guide.mjs", "viewer/panels/deep/Provider.jsx"]);
 });
+
+test("the published Kilo config follows the host's metadata egress setting", async () => {
+  for (const profile of [kilo, production]) {
+    for (const enabled of [false, true]) {
+      const env = { ...profile, PAGES_OAUTH_METADATA_EGRESS: enabled ? "public-https" : undefined };
+      const page = await (
+        await connectAgentResponse(new Request("https://pages.example/connect"), env)
+      ).text();
+      const snippet = page.match(/id="kilo-config">([^<]+)<\/code>/)[1].replaceAll("&quot;", '"');
+      const guide = agentGuide(env);
+      const guideConfig = guide
+        .split("### Kilo Desktop / CLI (OAuth)")[1]
+        .match(/```json\s+([\s\S]*?)```/)[1];
+      for (const config of [snippet, guideConfig]) {
+        const { oauth } = JSON.parse(config).mcp.pages;
+        assert.equal(oauth.clientId, enabled ? undefined : "pages-kilo");
+        assert.equal(oauth.clientSecret, undefined);
+      }
+    }
+  }
+});
