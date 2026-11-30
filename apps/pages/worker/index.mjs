@@ -2253,12 +2253,12 @@ export class Catalog {
     if (lane === "discovery") return this.run(request);
     // A gateway forward that asks for phase timings gets them back in an
     // internal header (server-timing.mjs). `queue` is the wait for this
-    // Catalog's serial queue; a `cards` request never waits there and
-    // records no `queue` phase.
+    // Catalog's serial queue; a `cards` or `search` request never waits
+    // there and records no `queue` phase.
     const timing = request.headers.has(TIMING_REQUEST_HEADER) ? createTiming() : NO_TIMING;
     attachTiming(request, timing);
     let started;
-    if (lane === "cards") started = this.run(request, { lane });
+    if (lane === "cards" || lane === "search") started = this.run(request, { lane });
     else {
       const endQueue = timing.start("queue");
       started = this.queue(() => {
@@ -2267,8 +2267,8 @@ export class Catalog {
       });
     }
     // A request whose `run` returns `AfterQueue` finishes after the queue has
-    // released it, and holds itself open until then (request-hold.mjs). Both
-    // lanes hold the request open until its answer settles.
+    // released it, and holds itself open until then (request-hold.mjs). Every
+    // lane here holds the request open until its answer settles.
     const answer = started
       .then((result) => (result instanceof AfterQueue ? result.finish() : result))
       .then((response) => withPhaseTimings(response, timing));
@@ -2481,8 +2481,10 @@ export class Catalog {
   async locationShape() {
     return migrateLocationShape(this.storage);
   }
-  /** One Catalog request. `lane` is `cards` for a request that runs outside
-   * the serial queue (catalog-lanes.mjs); it may only name `page_cards`. */
+  /** One Catalog request. `lane` is `cards` or `search` for a request that
+   * runs outside the serial queue (catalog-lanes.mjs); a `cards` request may
+   * only name `page_cards`, a `search` one only `search_pages` or a search
+   * route. */
   async run(request, { lane = "queued" } = {}) {
     try {
       const pathname = new URL(request.url).pathname;
@@ -2629,10 +2631,12 @@ export class Catalog {
       if (this.ctx.id.name && this.ctx.id.name !== identity.principal)
         throw new HttpError(403, "Account access denied");
       const body = await readJson(request);
-      // Only page_cards writes nothing to this Catalog, so only it may run
-      // outside the queue.
+      // Only page_cards and search_pages write no Catalog key, so only they
+      // may run outside the queue, each in its own lane.
       if (lane === "cards" && body.operation !== "page_cards")
         throw new HttpError(400, "Only page_cards runs in the cards lane");
+      if (lane === "search" && body.operation !== "search_pages")
+        throw new HttpError(400, "Only search_pages runs in the search lane");
       if (new URL(request.url).pathname === "/internal/title") {
         if (
           !validPageId(body.page_id) ||
