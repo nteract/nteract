@@ -146,8 +146,21 @@ function deferred() {
   const promise = new Promise((yes, no) => ((resolve = yes), (reject = no)));
   return { promise, resolve, reject };
 }
+/** `answer()` a task later, as a network reply lands: inside the act()
+ * that settle() opens, not between a render and the next await. */
+const later = (answer) => new Promise((resolve) => setTimeout(resolve, 0)).then(answer);
+/** search_pages where the deployment has no body search. */
+const noBodySearch = () =>
+  later(() => {
+    throw Object.assign(Error("Body-text search is not available here."), {
+      status: 404,
+      code: "search_unavailable",
+    });
+  });
 const libraryProps = (overrides) => ({
   view: {},
+  // Each mount's own memory of search_pages, as a fresh tab has.
+  searchMemory: { available: null },
   projects: [],
   onNavigate: () => {},
   onViewChange: () => {},
@@ -188,6 +201,7 @@ const CATALOG = [
  * server applies them. Records each call's arguments. */
 function catalogTool(calls = [], pages = CATALOG) {
   return async (name, args) => {
+    if (name === "search_pages") return noBodySearch();
     calls.push(args);
     let listed = pages.filter(
       (page) =>
@@ -203,6 +217,7 @@ function catalogTool(calls = [], pages = CATALOG) {
 test("the library lists every Page with Project labels, opens rows and Projects separately, and loads more", async () => {
   const calls = [];
   const tool = async (name, args) => {
+    if (name === "search_pages") return noBodySearch();
     calls.push([name, args]);
     if (args.cursor === "next")
       return {
@@ -1188,7 +1203,8 @@ test("mounting the library never reports a view change; only a typed search does
   const requests = [];
   const props = libraryProps({
     view: { query: "  road  ", access: "owned", sort: "title", group: "project" },
-    tool: async (_, args) => (requests.push(args), { pages: [] }),
+    tool: async (name, args) =>
+      name === "search_pages" ? noBodySearch() : (requests.push(args), { pages: [] }),
     onViewChange: (view, how) => changes.push([view, how]),
   });
   const app = await mount(createElement(Library, props));
@@ -1224,7 +1240,8 @@ test("a pasted search longer than list_pages allows is cut once, everywhere", as
     createElement(
       Library,
       libraryProps({
-        tool: async (_, args) => (queries.push(args.query), { pages: [] }),
+        tool: async (name, args) =>
+          name === "search_pages" ? noBodySearch() : (queries.push(args.query), { pages: [] }),
         onViewChange: (view) => changes.push(view.query),
       }),
     ),
@@ -1307,7 +1324,8 @@ test("199 ASCII characters and an emoji, typed or pasted, leave one string every
       createElement(
         Library,
         libraryProps({
-          tool: async (_, args) => (queries.push(args.query), { pages: [] }),
+          tool: async (name, args) =>
+            name === "search_pages" ? noBodySearch() : (queries.push(args.query), { pages: [] }),
           onViewChange: (view) => changes.push(view.query),
         }),
       ),
@@ -1791,4 +1809,321 @@ test("Recent comments surfaces watchUnavailable without hiding messages and boun
     if (storageDescriptor) Object.defineProperty(globalThis, "localStorage", storageDescriptor);
     else delete globalThis.localStorage;
   }
+});
+
+/** search_pages results as the server answers them. */
+const bodyHit = (n, extra = {}) => ({
+  page_id: id(n),
+  title: `Field notes ${n}`,
+  url: `http://localhost/p/${id(n)}`,
+  source: "owned",
+  content_updated_at: ago(2 * HOUR),
+  sections: [
+    {
+      anchor: "birds",
+      node_id: `n${n}`,
+      heading: "Birds",
+      heading_path: ["Survey"],
+      snippet: { text: "The heron nested by the reservoir.", marks: [[4, 9]] },
+    },
+  ],
+  ...extra,
+});
+const bodyAnswer = (results, extra = {}) => ({
+  results,
+  limit: 10,
+  sort: "relevance",
+  partial: false,
+  indexing: null,
+  principal: "user:alice",
+  ...extra,
+});
+/** A library tool: list_pages over `pages` by title, and search_pages from
+ * `answer(args)`. Records each call as [operation, args]. */
+function searchingTool(calls, answer, pages = []) {
+  const listing = catalogTool([], pages);
+  return async (name, args) => {
+    calls.push([name, args]);
+    return name === "search_pages" ? later(() => answer(args)) : listing(name, args);
+  };
+}
+const searchFor = async (host, value) => {
+  await setInput(host.querySelector('input[type="search"]'), value);
+  await submitSearch(host);
+  await settle();
+};
+const searches = (calls) => calls.filter(([name]) => name === "search_pages");
+
+test("a search shows matches in Page text above the title matches, and opens a Page at its heading", async () => {
+  const calls = [];
+  const opened = [];
+  const warmed = [];
+  const tool = searchingTool(
+    calls,
+    () =>
+      bodyAnswer([
+        bodyHit(7),
+        bodyHit(8, {
+          source: "shared",
+          title: "Their survey",
+          content_updated_at: null,
+          sections: [
+            {
+              anchor: null,
+              node_id: "n0",
+              heading: null,
+              heading_path: [],
+              snippet: {
+                text: "A heron and another heron.",
+                marks: [
+                  [2, 7],
+                  [20, 25],
+                ],
+              },
+            },
+          ],
+        }),
+        // Title only: the title listing shows it.
+        bodyHit(1, { title: "Heron roadmap", sections: [] }),
+      ]),
+    [{ page_id: id(1), title: "Heron roadmap", updated_at: ago(HOUR) }],
+  );
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool,
+        clock: fixedClock(),
+        onOpen: (pageId, link) => opened.push([pageId, link]),
+        onWarm: () => warmed.push(true),
+      }),
+    ),
+  );
+  const { host } = app;
+  assert.equal(host.querySelector(".library-text"), null, "no query, no section");
+  assert.deepEqual(searches(calls), [], "no query asks nothing");
+  await searchFor(host, "heron");
+  assert.deepEqual(searches(calls), [["search_pages", { query: "heron", limit: 10 }]]);
+  const section = host.querySelector("section.library-text");
+  const heading = section.querySelector("h2");
+  assert.equal(heading.textContent, "In the text");
+  assert.equal(section.getAttribute("aria-labelledby"), heading.id);
+  assert.equal(section.getAttribute("data-stale"), "false");
+  assert.deepEqual(text(section, ".library-text-title"), ["Field notes 7", "Their survey"]);
+  assert.deepEqual(
+    [...section.querySelectorAll(".library-text-title")].map((link) => link.getAttribute("href")),
+    [`/p/${id(7)}/Field-notes-7`, `/p/${id(8)}/Their-survey`],
+  );
+  assert.deepEqual(text(section, ".library-text-shared"), ["Shared with you"]);
+  assert.deepEqual(
+    text(section, ".library-text-meta [aria-hidden=true]"),
+    ["2h"],
+    "a Page with no content time shows none",
+  );
+  assert.deepEqual(text(section, ".library-text-trail"), ["Survey › Birds"], "no path, no line");
+  assert.deepEqual(text(section, "mark"), ["heron", "heron", "heron"]);
+  assert.deepEqual(text(section, ".library-text-snippet"), [
+    "The heron nested by the reservoir.",
+    "A heron and another heron.",
+  ]);
+  const matches = [...section.querySelectorAll(".library-text-match")];
+  assert.deepEqual(
+    matches.map((link) => link.getAttribute("href")),
+    [`/p/${id(7)}/Field-notes-7#birds`, `/p/${id(8)}/Their-survey`],
+  );
+  assert.equal(
+    section.querySelector('ul[aria-label="Matches in Field notes 7"] a').textContent,
+    "Survey › BirdsThe heron nested by the reservoir.",
+    "a match's link is named by its path and snippet",
+  );
+  // The title match still lists below, once.
+  assert.deepEqual(text(host, ".index-row-link"), ["Heron roadmap"]);
+  assert.equal(
+    section.compareDocumentPosition(host.querySelector(".library-results")) &
+      window.Node.DOCUMENT_POSITION_FOLLOWING,
+    window.Node.DOCUMENT_POSITION_FOLLOWING,
+    "the section sits above the rows",
+  );
+
+  act(() => matches[0].dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
+  await click(matches[0]);
+  await click(matches[1]);
+  await click(section.querySelector(".library-text-title"));
+  await click(matches[0], { metaKey: true });
+  assert.equal(warmed.length, 1);
+  assert.deepEqual(opened, [
+    [id(7), { slug: "Field-notes-7", anchor: "birds" }],
+    [id(8), { slug: "Their-survey", anchor: null }],
+    [id(7), { slug: "Field-notes-7", anchor: null }],
+  ]);
+  await app.unmount();
+});
+
+test("an empty search says what search covers, and a body match replaces the empty message", async () => {
+  const calls = [];
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: searchingTool(calls, (args) =>
+          bodyAnswer(args.query === "heron" ? [bodyHit(7)] : []),
+        ),
+      }),
+    ),
+  );
+  const { host } = app;
+  await searchFor(host, "heron");
+  assert.ok(host.querySelector(".library-text"));
+  assert.equal(host.querySelector(".library-empty"), null, "no “No Pages match” over matches");
+  await searchFor(host, "zzz");
+  assert.equal(host.querySelector(".library-text"), null);
+  assert.equal(host.querySelector(".library-empty").textContent, "No Pages match “zzz”.");
+  assert.equal(
+    host.querySelector(".library-empty-note").textContent,
+    "Search covers titles, and text in Pages you own or that are shared with you directly.",
+  );
+  await app.unmount();
+});
+
+test("a deployment without body search is asked once per tab and looks as it always has", async () => {
+  const calls = [];
+  const memory = { available: null };
+  const errors = [];
+  const tool = async (name, args) => {
+    calls.push([name, args]);
+    return name === "search_pages" ? noBodySearch() : { pages: [], next_cursor: null };
+  };
+  const props = libraryProps({
+    tool,
+    searchMemory: memory,
+    onError: (message) => errors.push(message),
+  });
+  const app = await mount(createElement(Library, props));
+  await searchFor(app.host, "heron");
+  assert.equal(searches(calls).length, 1);
+  assert.equal(memory.available, false);
+  assert.equal(app.host.querySelector(".library-text"), null);
+  assert.equal(
+    app.host.querySelector("p.library-empty.library-state").textContent,
+    "No Pages match “heron”.",
+  );
+  assert.equal(app.host.querySelector(".library-empty-note"), null);
+  await searchFor(app.host, "egret");
+  await app.unmount();
+  // Another visit in the same tab asks nothing either.
+  const again = await mount(createElement(Library, { ...props, view: { query: "osprey" } }));
+  await searchFor(again.host, "kestrel");
+  assert.equal(searches(calls).length, 1, "one search_pages request for the tab");
+  assert.deepEqual(errors, [], "nothing reaches the banner");
+  await again.unmount();
+});
+
+test("clearing the box takes the section away at once; a newer search dims it until it lands", async () => {
+  const calls = [];
+  const replies = [];
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: searchingTool(calls, () => {
+          const reply = deferred();
+          replies.push(reply);
+          return reply.promise;
+        }),
+      }),
+    ),
+  );
+  const { host } = app;
+  await searchFor(host, "heron");
+  replies[0].resolve(bodyAnswer([bodyHit(7)]));
+  await settle();
+  assert.equal(host.querySelector(".library-text").getAttribute("data-stale"), "false");
+
+  await searchFor(host, "egret");
+  const stale = host.querySelector(".library-text");
+  assert.equal(stale.getAttribute("data-stale"), "true", "the old matches stay, dimmed");
+  assert.equal(stale.getAttribute("aria-busy"), "true");
+  assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7"]);
+  // The egret answer takes its place.
+  replies[1].resolve(bodyAnswer([bodyHit(8)]));
+  await settle();
+  assert.deepEqual(text(host, ".library-text-title"), ["Field notes 8"]);
+
+  await setInput(host.querySelector('input[type="search"]'), "");
+  assert.equal(host.querySelector(".library-text"), null, "gone before the debounce");
+  await app.unmount();
+});
+
+test("a Project filter scopes the text search, and a Project the account doesn't own shows nothing", async () => {
+  const calls = [];
+  const errors = [];
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: searchingTool(calls, (args) =>
+          args.project_id === prjNotes
+            ? Promise.reject(
+                Object.assign(Error("No such Project."), {
+                  status: 404,
+                  code: "search_scope_unavailable",
+                }),
+              )
+            : bodyAnswer([bodyHit(7)]),
+        ),
+        projects: PROJECTS,
+        view: { query: "heron", projectId },
+        onError: (message) => errors.push(message),
+      }),
+    ),
+  );
+  const { host } = app;
+  assert.deepEqual(searches(calls).at(-1), [
+    "search_pages",
+    { query: "heron", limit: 10, project_id: projectId },
+  ]);
+  assert.ok(host.querySelector(".library-text"));
+  await pick(host, "Project", "Notes");
+  assert.deepEqual(searches(calls).at(-1)[1], { query: "heron", limit: 10, project_id: prjNotes });
+  assert.equal(host.querySelector(".library-text"), null);
+  assert.deepEqual(errors, [], "a refused scope is not an error");
+  await app.unmount();
+});
+
+test("the tabs keep matches from their own source, and the status lines say what is missing", async () => {
+  const calls = [];
+  let answer = bodyAnswer([bodyHit(7), bodyHit(8, { source: "shared", title: "Their survey" })], {
+    partial: true,
+    indexing: { pending: 1 },
+  });
+  const app = await mount(
+    createElement(Library, libraryProps({ tool: searchingTool(calls, () => answer) })),
+  );
+  const { host } = app;
+  await searchFor(host, "heron");
+  assert.deepEqual(text(host, ".library-text-status"), [
+    "Indexing 1 more Page. Some matches may be missing.",
+    "Some shared Pages could not be checked.",
+  ]);
+  assert.deepEqual(
+    [...host.querySelectorAll(".library-text-status")].map((line) => line.getAttribute("role")),
+    ["status", "status"],
+  );
+  assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7", "Their survey"]);
+  await click(tab(host, "Shared with you"));
+  await settle();
+  assert.deepEqual(text(host, ".library-text-title"), ["Their survey"]);
+  await click(tab(host, "Your items"));
+  await settle();
+  assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7"]);
+  assert.equal(searches(calls).length, 1, "a tab change asks nothing new");
+
+  // Pages still indexing show the section before any match does.
+  answer = bodyAnswer([], { indexing: { pending: 4 } });
+  await searchFor(host, "egret");
+  assert.deepEqual(text(host, ".library-text-status"), [
+    "Indexing 4 more Pages. Some matches may be missing.",
+  ]);
+  assert.equal(host.querySelector(".library-text-list"), null);
+  await app.unmount();
 });
