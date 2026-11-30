@@ -37,13 +37,16 @@ import {
  * Only a `search_pages` request notices the backfill, so an account that
  * never searches never asks its Page hosts for anything. A push arriving
  * does not. A write to the Catalog's `page/` or `shared/` keys makes a
- * complete backfill compare again at the next search (`changed`).
+ * complete backfill compare again at the next search (`changed`). A write
+ * during a pass marks the pass: it may have compared the entries before the
+ * write, so with nothing left to ask it ends in `unknown`, not `complete`.
  *
  * States:
  * - unknown: this object has not compared its entries with its index.
  * - scheduled: an alarm is armed for `at` (ms); `attempt` counts the passes
  *   that failed in a row.
- * - running: a pass is running; `attempt` as above.
+ * - running: a pass is running; `attempt` as above. `changed` is true once
+ *   the account's entries changed while it ran.
  * - complete: nothing is left to ask, now or after a backoff, until the
  *   account's entries change.
  *
@@ -110,7 +113,8 @@ export const searchBackfillMachine = defineMachine({
     "unknown/noticed": ["due", "waiting", "nothing"],
     "complete/noticed": ["due", "waiting", "nothing"],
     "scheduled/noticed": ["sooner", "not-sooner"],
-    "running/passed": ["more", "waiting", "done"],
+    "running/passed": ["more", "waiting", "done", "changed"],
+    "running/changed": ["first", "again"],
   },
   validate: {
     states: {
@@ -119,7 +123,10 @@ export const searchBackfillMachine = defineMachine({
         time(state.at, "at");
         count(state.attempt, "attempt");
       },
-      running: (state) => count(state.attempt, "attempt"),
+      running: (state) => {
+        count(state.attempt, "attempt");
+        if (typeof state.changed !== "boolean") throw Error("changed must be a boolean");
+      },
       complete: () => {},
     },
     events: {
@@ -166,14 +173,20 @@ export const searchBackfillMachine = defineMachine({
         if (state.name === "complete") return reject(state, "nothing is left to ask");
         // A freshly loaded object (unknown) compares its entries in the pass.
         return {
-          state: { name: "running", attempt: state.name === "scheduled" ? state.attempt : 0 },
+          state: {
+            name: "running",
+            attempt: state.name === "scheduled" ? state.attempt : 0,
+            changed: false,
+          },
           effects: [{ type: "pass" }],
         };
       case "passed":
         // running only (see unreachable).
         if (event.remaining > 0) return schedule(event.now + SEARCH_BACKFILL_PAUSE_MS, 0);
         if (event.retryAt !== null) return schedule(Math.max(event.retryAt, event.now), 0);
-        return { state: { name: "complete" }, effects: [] };
+        // The pass compared entries that have changed since: the next search
+        // compares them again.
+        return { state: { name: state.changed ? "unknown" : "complete" }, effects: [] };
       case "failed": {
         // running only (see unreachable).
         const attempt = state.attempt + 1;
@@ -183,8 +196,12 @@ export const searchBackfillMachine = defineMachine({
         // scheduled only (see unreachable).
         return { state: { name: "unknown" }, effects: [] };
       case "changed":
-        // A scheduled or running pass, and the next search from unknown,
-        // compare the entries as they are then.
+        if (state.name === "running")
+          return state.changed
+            ? reject(state, "the pass is already marked")
+            : { state: { ...state, changed: true }, effects: [] };
+        // A scheduled pass, and the next search from unknown, compare the
+        // entries as they are then.
         if (state.name !== "complete")
           return reject(state, "the next pass or search compares the entries");
         return { state: { name: "unknown" }, effects: [] };
@@ -300,7 +317,8 @@ export class SearchBackfill {
   }
 
   /** A write touched the account's `page/` or `shared/` keys: a complete
-   * backfill compares again at the next search. Starts nothing. */
+   * backfill compares again at the next search, and a running pass ends in
+   * `unknown`. Starts nothing. */
   changed() {
     this.#state = searchBackfillMachine.step(this.#state, { type: "changed" }).state;
   }

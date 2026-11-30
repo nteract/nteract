@@ -16,7 +16,8 @@ import {
 const unknown = { name: "unknown" };
 const complete = { name: "complete" };
 const scheduled = { name: "scheduled", at: 5_000, attempt: 2 };
-const running = { name: "running", attempt: 1 };
+const running = { name: "running", attempt: 1, changed: false };
+const runningChanged = { ...running, changed: true };
 const arm = (at) => [{ type: "arm", at }];
 const rejected = (state, reason) => ({ state, effects: [], rejected: reason });
 
@@ -44,7 +45,10 @@ test("search backfill machine: every state and event", async () => {
       label: "an alarm on a freshly loaded object runs a pass",
       state: unknown,
       event: { type: "alarm", now: 1_000 },
-      expect: { state: { name: "running", attempt: 0 }, effects: [{ type: "pass" }] },
+      expect: {
+        state: { name: "running", attempt: 0, changed: false },
+        effects: [{ type: "pass" }],
+      },
     },
     {
       case: "sooner",
@@ -61,7 +65,10 @@ test("search backfill machine: every state and event", async () => {
     {
       state: scheduled,
       event: { type: "alarm", now: 5_000 },
-      expect: { state: { name: "running", attempt: 2 }, effects: [{ type: "pass" }] },
+      expect: {
+        state: { name: "running", attempt: 2, changed: false },
+        effects: [{ type: "pass" }],
+      },
     },
     {
       label: "arming failed: the next search compares again",
@@ -101,6 +108,33 @@ test("search backfill machine: every state and event", async () => {
       expect: { state: complete, effects: [] },
     },
     {
+      case: "changed",
+      label: "entries changed during the pass: the next search compares again",
+      state: runningChanged,
+      event: { type: "passed", now: 1_000, remaining: 0, retryAt: null },
+      expect: { state: unknown, effects: [] },
+    },
+    {
+      case: "waiting",
+      label: "a changed pass with Pages left schedules as any other",
+      state: runningChanged,
+      event: { type: "passed", now: 1_000, remaining: 0, retryAt: 9_000 },
+      expect: { state: { name: "scheduled", at: 9_000, attempt: 0 }, effects: arm(9_000) },
+    },
+    {
+      case: "first",
+      label: "a change during a pass marks it",
+      state: running,
+      event: { type: "changed" },
+      expect: { state: runningChanged, effects: [] },
+    },
+    {
+      case: "again",
+      state: runningChanged,
+      event: { type: "changed" },
+      expect: rejected(runningChanged, "the pass is already marked"),
+    },
+    {
       state: running,
       event: { type: "failed", now: 1_000 },
       expect: {
@@ -137,7 +171,7 @@ test("search backfill machine: every state and event", async () => {
       event: { type: "changed" },
       expect: { state: unknown, effects: [] },
     },
-    ...[unknown, scheduled, running].map((state) => ({
+    ...[unknown, scheduled].map((state) => ({
       state,
       event: { type: "changed" },
       expect: rejected(state, "the next pass or search compares the entries"),
@@ -468,4 +502,31 @@ test("a complete row older than its entry's content time is asked for; equal or 
     Date.parse(at(9)),
   );
   assert.deepEqual(w.catalog.searchBackfill.state, { name: "complete" });
+});
+
+test("an entry written while a pass waits on a host makes the next search compare again", async (t) => {
+  const w = await backfillWorld(t);
+  await w.storage.put(`page/${id(1)}`, { page_id: id(1), title: "First" });
+  let release;
+  const paused = new Promise((resolve) => (release = resolve));
+  let reached;
+  const asked = new Promise((resolve) => (reached = resolve));
+  w.host(1, async () => {
+    reached();
+    await paused;
+    await w.push(1);
+    return Response.json({ outcome: "synced", recipient: true, state: "active" });
+  });
+  assert.deepEqual((await w.search()).indexing, { pending: 1 });
+  const pass = w.catalog.alarm();
+  await asked;
+  // A Page created while the pass waits: the pass compared without it.
+  await w.catalog.storage.put(`page/${id(2)}`, { page_id: id(2), title: "Second" });
+  assert.equal(w.catalog.searchBackfill.state.changed, true);
+  release();
+  await pass;
+  assert.deepEqual(w.catalog.searchBackfill.state, { name: "unknown" });
+  const next = await w.search();
+  assert.deepEqual(next.indexing, { pending: 1 });
+  assert.equal(w.catalog.searchBackfill.state.name, "scheduled");
 });
