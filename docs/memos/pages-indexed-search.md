@@ -3,10 +3,11 @@
 **Status:** Research, 2026-11-29, and a first wiring, 2026-11-30. Scope is
 decided (see [Decisions](#decisions)). The per-user index is wired into the
 Page host and the Catalog behind the `PAGES_SEARCH_INDEX` gate, which is off
-everywhere. With the gate set, `search_pages` on `/api/tools` searches the
-bodies of the Pages a person owns and the Pages shared with them directly. No
-MCP tool or viewer surface calls it yet (see [Open questions](#open-questions)).
-With the gate off, search in Pages is title-only.
+everywhere. With the gate set, `search_pages`, an MCP tool and an `/api/tools`
+operation, searches the bodies of the Pages a person owns and the Pages
+shared with them directly. No viewer surface calls it yet (see
+[Open questions](#open-questions)). With the gate off, search in Pages is
+title-only and the tool is not listed.
 
 ## The need
 
@@ -452,14 +453,19 @@ Made 2026-11-30.
 6. **Wire the smallest usable slice.** Page host pushes, a search route with
    the access check, and a backfill, behind one gate that is off by default.
    Opens, Project members and link-audience readers come later.
+7. **Search is its own MCP tool, `search_pages`.** Not a mode on
+   `list_pages`. It takes four arguments, each with one meaning, and returns
+   ranked Pages with passages and no cursor. A mode would have left seven of
+   `list_pages`' eleven arguments without meaning and put two result shapes
+   under one name, and the portable schema subset cannot say "only in this
+   mode". The cost is one more tool, 24 where the gate is set, and about
+   1.5 KB on 38 KB of tool definitions. The tool is listed only where the
+   gate is set.
 
 ## Open questions
 
-1. **The tool.** A new MCP tool, or `list_pages` with a body-text mode? Pages
-   has 23 tools and 38 KB of tool definitions. `list_pages` has 11 arguments,
-   a cursor and three sorts, and returns Pages; a search returns ranked
-   passages with no cursor. `search_pages` is on `/api/tools` only until this
-   is decided.
+1. **The agent guide.** `llms.txt` does not describe `search_pages`. The
+   tool's own description is all an agent gets.
 2. **The viewer.** The library's search box lists by title through
    `list_pages`. What a body hit looks like there is not designed.
 3. **A Project's Pages for members.** The design searches the Project owner's
