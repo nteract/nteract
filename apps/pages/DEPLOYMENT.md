@@ -43,6 +43,8 @@ state, find out which kind it is.
 | Normative, in a Durable Object | Page host, per-account Catalog, Project (`Space`) objects | The Page's host record, access list, lifecycle, receipts and its documents; each account's `page/<id>`, `shared/<id>`, `trash/<id>` and `space/<id>` entries | Restore point only ([Restore points](#restore-points)) |
 | Projection, in D1 | `pages_catalog_pages`, `pages_catalog_access`, `pages_catalog_spaces`, `pages_catalog_accounts` | A copy of the Durable Object state above, written from it for listing and search | Rebuild: reconciliation regenerates the rows from the Durable Objects. Never edit by hand |
 | Normative, in D1 only | `page_tags` | Every Page's tags | Restore point only. Nothing can rebuild it |
+| Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill` | Each account's full-text index of the Pages it reads, and the backfill's backoff, written only while `PAGES_SEARCH_INDEX` is set | Rebuild: clear the text and the Page hosts push it again |
+| Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text | Restore point only. A Page host re-sends no removal, and an index refuses a lower revision |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Restore point. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
 For the first two rows the Durable Object is the source of truth and D1 is kept
@@ -76,6 +78,34 @@ searchable reads, so D1 is their source of truth.
 Where `page_tags` is read together with the projection, the projection only
 supplies candidates (Pages the caller can see) and `page_tags` decides whether
 a candidate matches. See [Page tags](REFERENCE.md#page-tags).
+
+The search index is the first SQL in a Durable Object. It exists only where
+`PAGES_SEARCH_INDEX` is set ([Body-text search](REFERENCE.md#body-text-search)).
+No profile sets it.
+
+- **Gate off.** No Page host reads or writes `host/search-push`, no Catalog
+  runs SQL or arms an alarm, and `search_pages` answers 404
+  `search_unavailable`.
+- **Gate set.** Each Page host pushes its Page to its readers' Catalogs when it
+  next loads, and each Catalog creates its search tables on the first push or
+  search it receives.
+- **What setting it costs.** An account's first search starts its backfill.
+  Each pass loads up to 20 of that account's Page hosts, four at a time, a
+  second apart, until every Page the account owns or has shared with it is
+  indexed. Each load opens the Page's document, and each Page then calls the
+  Catalog of every direct reader. On a deployment with existing Pages, expect
+  one such wave per person who searches. Watch Durable Object request and
+  duration counts for the Page class, `search-push` and `search-backfill`
+  failures in the Worker log, and each Catalog object's storage size: an index
+  measured about three times the size of the text it holds.
+- **Gate unset again.** Pushes, searches and the backfill stop. The tables and
+  `host/search-push` records stay where they are and are not read. A Page
+  deleted while the gate is off keeps its record, which names the people it
+  was shared with. Set the gate again before deleting such Pages if that
+  matters.
+- **An index is a set of candidates.** A search shows a row only after the
+  access check a listing makes, so a row that outlives its access shows
+  nothing.
 
 ## Optional Slack Work Objects
 

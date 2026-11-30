@@ -5430,6 +5430,70 @@ string, so `list_pages` refuses it with its own `invalid_list_arguments`. A
 repeated parameter is 400 `invalid_arguments`, as is an unknown one. Any method
 but GET is 405. In a tag expression, write spaces as `+` or `%20`.
 
+### Body-text search
+
+Off unless the Worker has `PAGES_SEARCH_INDEX` set
+([search-gate.mjs](worker/search-gate.mjs)). With the gate off, no Page host
+or Catalog reads or writes anything described here, and `search_pages` answers
+404 `search_unavailable`. The design record is the
+[indexed search memo](../../docs/memos/pages-indexed-search.md).
+
+**The index.** Each account's Catalog object holds a full-text index of the
+Pages that account owns and the Pages shared with it directly, in the object's
+SQLite storage ([user-search-index.mjs](worker/user-search-index.mjs)). It
+holds each Page's title and its body text cut into sections at headings
+([search-sections.mjs](model/search-sections.mjs)). Comments are not indexed.
+A person who reaches a Page only through a Project or a link audience has no
+copy of it.
+
+**How a Page reaches it.** The Page host keeps a search push record,
+`host/search-push`, and brings its readers' indexes up to date in passes
+([search-push-writer.mjs](worker/search-push-writer.mjs)). A pass pushes the
+Page's section rows to the owner and to each person with a direct grant of a
+reading role, and sends a removal to anyone who held the Page and no longer
+reads it. A pass runs after each content-activity flush (at most once a
+minute per Page), after an access change, after a move to Trash or a restore,
+and when the host loads and finds something pending. Trash removes a Page
+from every index; a restore pushes it back. A failed pass retries with
+backoff on the Page's next request. Pushes and removals carry the host's
+access, lifecycle and push revisions, and an index refuses one that is behind.
+
+**`search_pages`.** An `/api/tools` operation. No MCP tool describes it.
+
+| Argument | Meaning |
+| --- | --- |
+| `query` | Words to find in titles and bodies. Every word must match, by its stem; a `"quoted phrase"` matches as a phrase; the last word matches as a prefix. Empty or absent lists Pages by newest content. At most 200 characters and 16 terms. |
+| `limit` | 1 to 50, default 20. |
+| `sort` | `relevance` (default) or `recent`. |
+| `project_id` | Only Pages in this Project. Only a Project the caller owns; any other answers 404 `search_scope_unavailable`. |
+
+The answer is `{ results, limit, sort, partial, indexing, principal }`. Each
+result has `page_id`, `title`, `url`, `source` (`owned` or `shared`),
+`content_updated_at` and up to three `sections`, each with the heading's
+`anchor` and `node_id` as `read_page` reports them, `heading`, `heading_path`
+and a `snippet` of `{ text, marks }`, where `marks` are the `[start, end]`
+ranges of `text` that matched. There is no cursor.
+
+An index row is a candidate, never a grant. The Catalog shows an owned hit
+only while its own entry for the Page is active, and a shared hit only after
+the Page's host has checked the caller's own credentials, the check a listing
+makes. A host that does not answer drops the hit and sets `partial`. The
+operation runs in the Catalog's `search` lane, outside its serial queue
+([catalog-lanes.mjs](worker/catalog-lanes.mjs)), and writes no Catalog key.
+
+Relevance ranks by text match and by how recently the Page's content
+changed. Nothing records who opened a Page, so a person's own activity does
+not enter the ranking.
+
+**Backfill.** A Page that has not been pushed since the gate was set is
+missing from the index. `indexing` is `{ pending }` while this account has
+such Pages, and null otherwise. A search arms the Catalog's alarm; each alarm
+asks the hosts of up to 20 missing Pages to sync (`/internal/search-sync`)
+and arms the next ([search-backfill.mjs](worker/search-backfill.mjs)). A Page
+that stays missing is asked again after a backoff that doubles from one
+minute to one day. An account that never searches is never backfilled; its
+Pages still arrive as their hosts load.
+
 ### Progress and presence
 
 `report_page_progress` creates an independent host-memory session with a private
