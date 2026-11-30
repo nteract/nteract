@@ -225,3 +225,70 @@ test("a comment receipt's revision is the Page revision it read, stable across r
   const retry = await f.tool("owner", "manage_page_comment", args);
   assert.deepEqual(retry.body, first.body);
 });
+
+test("comment activity advances only new messages, and refuses a reader without Page access", async (t) => {
+  const f = await fixture(t);
+  const activity = async (who, since) =>
+    f.tool(who, "list_comment_activity", { comment_revision: since });
+  const initial = await activity("owner");
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
+  const thread = initial.body.messages[0].thread_id;
+  const reply = await comment(f, "member", {
+    action: "reply",
+    thread_id: thread,
+    body: "The new reply",
+  });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  const delta = await activity("owner", initial.body.comment_revision);
+  assert.deepEqual(
+    delta.body.messages.map((message) => message.preview),
+    ["The new reply"],
+  );
+  assert.deepEqual((await activity("owner", delta.body.comment_revision)).body.messages, []);
+  const refused = await activity("stranger", initial.body.comment_revision);
+  assert.equal(refused.status, 403);
+  assert.doesNotMatch(JSON.stringify(refused.body), /The new reply|Launch plan/);
+});
+
+test("activity reports overflow and an unknown baseline, and excludes edits or deleted replies", async (t) => {
+  const f = await fixture(t);
+  const read = (since) => f.tool("owner", "list_comment_activity", { comment_revision: since });
+  const baseline = (await read()).body;
+  const thread_id = baseline.messages[0].thread_id;
+  // Browser sync can advance the document before any tool mints its next handle.
+  await f.page.commentsHandle.update((doc) =>
+    A.change(doc, (draft) => {
+      draft.threads[thread_id].status.at = new Date().toISOString();
+    }),
+  );
+  const unknown = await read("c" + (Number(baseline.comment_revision.slice(1)) + 1));
+  assert.equal(unknown.status, 409);
+  assert.equal(unknown.body.code, "resync_required");
+  const reply = async (body) => {
+    const result = await comment(f, "owner", { action: "reply", thread_id, body });
+    assert.equal(result.status, 200);
+    return result.body.result.message_id;
+  };
+  const first = await reply("Before edit");
+  const beforeEdit = (await read()).body.comment_revision;
+  const edited = await comment(f, "owner", {
+    action: "edit",
+    thread_id,
+    message_id: first,
+    body: "After edit",
+  });
+  assert.equal(edited.status, 200);
+  assert.deepEqual((await read(beforeEdit)).body.messages, []);
+  const deleted = await comment(f, "owner", {
+    action: "delete_message",
+    thread_id,
+    message_id: first,
+  });
+  assert.equal(deleted.status, 200);
+  for (let i = 0; i < 10; i++) await reply("Reply " + i);
+  const delta = (await read(baseline.comment_revision)).body;
+  assert.equal(delta.messages.length, 8);
+  assert.equal(delta.omitted_messages, 2);
+  assert.match(delta.revision, /^r[0-9]+$/);
+  assert.doesNotMatch(JSON.stringify(delta.messages), /Before edit|After edit/);
+});

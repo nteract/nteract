@@ -115,32 +115,30 @@ export const taskListInputRule = InputRule.define({
   },
 });
 
-// A task label is its first paragraph. Checkboxes retain native Tab/Space,
-// and other blocks inside a task keep their own keyboard behavior.
-function taskAtCaret(state) {
+// A list item’s label is its first paragraph. Checkboxes retain native Tab/Space,
+// and other blocks inside the item keep their own keyboard behavior.
+function listItemAtCaret(state) {
   if (state.readOnly || !state.selection.isCursor) return null;
   const label = state.sel.head.textblockParent;
   if (label?.node.type !== Paragraph.type || !label.isFirst) return null;
   const item = label.parent;
-  return item?.node.type === ListItem.type && item.parent?.node.type === TaskList.type
-    ? item
-    : null;
+  return item?.node.type === ListItem.type ? item : null;
 }
 
-// Extend a trailing task list if it exists, otherwise open one before the
+// Extend a trailing list of the same kind if it exists, otherwise open one before the
 // item's closing tag. All label text and task markers stay in the document.
-function openChildList(item, after) {
-  return item.content.at(-1)?.type === TaskList.type
+function openChildList(item, after, tag) {
+  return item.content.at(-1)?.type === tag.type
     ? { from: after - 2, to: after }
-    : { from: after - 1, to: after, insert: [TaskList] };
+    : { from: after - 1, to: after, insert: [tag] };
 }
 
-export function indentTask({ state }) {
-  const item = taskAtCaret(state);
+export function indentListItem({ state }) {
+  const item = listItemAtCaret(state);
   if (!item?.previousSibling) return false;
   return {
     changes: [
-      openChildList(item.previousSibling, item.before),
+      openChildList(item.previousSibling, item.before, item.parent.node.type.default),
       { from: item.after, insert: [Plot.End, Plot.End] },
     ],
     scrollIntoView: true,
@@ -148,21 +146,26 @@ export function indentTask({ state }) {
   };
 }
 
-export function outdentTask({ state }) {
-  const item = taskAtCaret(state);
+export function outdentListItem({ state }) {
+  const item = listItemAtCaret(state);
   const list = item?.parent;
-  if (list?.parent?.node.type !== ListItem.type || list.parent.parent?.node.type !== TaskList.type)
+  if (list?.parent?.node.type !== ListItem.type || list.parent.parent?.node.type !== list.node.type)
     return false;
-  // Moving a task past its parent's later blocks would reorder native text
+  // Moving an item past its parent's later blocks would reorder native text
   // and detach passage comments. Leave Shift+Tab to the browser there.
   if (!list.isLast) return false;
   // Close the parent before this item. Later siblings become this item's
   // children, preserving the reading order of the outline.
-  const before = item.isFirst
-    ? { from: list.before, to: item.before, insert: [Plot.End] }
-    : { from: item.before, insert: [Plot.End, Plot.End] };
+  let before = { from: item.before, insert: [Plot.End, Plot.End] };
+  if (item.isFirst) {
+    // A list may be its parent item's only content. Remove that empty
+    // wrapper when promoting its first child.
+    before = list.isFirst
+      ? { from: list.parent.before, to: item.before }
+      : { from: list.before, to: item.before, insert: [Plot.End] };
+  }
   const after = item.nextSibling
-    ? openChildList(item.node, item.after)
+    ? openChildList(item.node, item.after, list.node.type.default)
     : { from: item.after, to: list.parent.after };
   return { changes: [before, after], scrollIntoView: true, userEvent: "input.outdent" };
 }
@@ -171,6 +174,6 @@ export const taskLists = () => [
   normalizeTaskItems,
   taskPresentation,
   taskListInputRule,
-  KeyBinding.of({ key: "Tab", run: indentTask, allowDefault: true }),
-  KeyBinding.of({ key: "Shift-Tab", run: outdentTask, allowDefault: true }),
+  KeyBinding.of({ key: "Tab", run: indentListItem, allowDefault: true }),
+  KeyBinding.of({ key: "Shift-Tab", run: outdentListItem, allowDefault: true }),
 ];

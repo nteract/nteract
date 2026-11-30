@@ -170,6 +170,7 @@ test("two moves in one batch carry a thread on a node neither names", () => {
   );
   assert.equal(markdown(moved.doc), "Gamma\n\nAlpha\n\nDelta\n\nBeta note");
   assert.deepEqual(contexts(moved.doc, moved.comments), [{ status: "attached", text: "note" }]);
+  assert.equal(Object.values(moved.comments.threads)[0].target.quote, "note");
 });
 
 test("a second move of the same node carries its thread again", () => {

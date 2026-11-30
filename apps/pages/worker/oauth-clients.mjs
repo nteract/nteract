@@ -65,6 +65,7 @@ const CLIENT_NAMES = new Map([
   [CHATGPT_CLIENT, "ChatGPT"],
   [CODEX_CLIENT, "Codex"],
   ["pages-kilo", "Kilo"],
+  ["https://kilo.ai/docs/oauth/kilo/client.json", "Kilo"],
   [LOCAL_TEST_CLIENT, "Local test client"],
   ["https://claude.ai/oauth/mcp-oauth-client-metadata", "Claude"],
   ["https://claude.ai/oauth/claude-code-client-metadata", "Claude Code"],

@@ -210,6 +210,7 @@ test("Pages names its own clients; any other is called by the host of its id", (
   assert.equal(oauthClientName("pages-chatgpt"), "ChatGPT");
   assert.equal(oauthClientName(CHATGPT_CLIENT), "ChatGPT");
   assert.equal(oauthClientName("pages-kilo"), "Kilo");
+  assert.equal(oauthClientName("https://kilo.ai/docs/oauth/kilo/client.json"), "Kilo");
   assert.equal(oauthClientName("pages-local-e2e"), "Local test client");
   assert.equal(oauthClientName(CLAUDE), "Claude");
   assert.equal(oauthClientName(CLAUDE_CODE), "Claude Code");

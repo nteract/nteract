@@ -1,13 +1,12 @@
 // The pieces every comments layout shares: avatars, the author line, the
-// anchor chip, a clamped message body and runs of replies. Display only.
-import { useEffect, useId, useState } from "react";
-import { ChevronDown, ChevronUp, ListChecks, Table, Text, Unlink } from "lucide-react";
+// anchor chip, a message body and runs of replies. Display only.
+import { useEffect, useState } from "react";
+import { ListChecks, Table, Text, Unlink } from "lucide-react";
 import { CommentContent } from "./CommentRichText.jsx";
 import { AgentMark, agentMarkFor, markHasTile, modelMarkFor } from "./AgentMark.jsx";
 import {
   attribution,
   fullTime,
-  isLongBody,
   messageRuns,
   modelLabel,
   modelNote,
@@ -145,39 +144,9 @@ export function AnchorChip({ anchor, onReveal, className = "" }) {
   );
 }
 
-/** A message body that clamps when long, with Show more. */
-export function MessageBody({ message, source }) {
-  const long = isLongBody(message.body);
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
-  return (
-    <>
-      <div id={id} className={"message-body" + (long && !expanded ? " message-body-clamped" : "")}>
-        <CommentContent message={message} source={source} />
-      </div>
-      {long && (
-        <button
-          type="button"
-          className="subtle-button message-more"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? "Show less" : "Show more"}
-          {expanded ? (
-            <ChevronUp size={14} aria-hidden="true" />
-          ) : (
-            <ChevronDown size={14} aria-hidden="true" />
-          )}
-        </button>
-      )}
-    </>
-  );
-}
-
 /** One message with its avatar column. `continued` hides the avatar and
  * author line for a message in the same author's run. */
-export function Message({ message, source, now, continued = false, clamp = true }) {
+export function Message({ message, source, now, continued = false, editFor }) {
   const who = attribution(message.author);
   return (
     <div
@@ -197,22 +166,19 @@ export function Message({ message, source, now, continued = false, clamp = true 
       </div>
       <div className="message-main">
         {!continued && <MessageAuthor message={message} now={now} />}
-        {clamp ? (
-          <MessageBody message={message} source={source} />
-        ) : (
-          <div className="message-body">
-            <CommentContent message={message} source={source} />
-          </div>
-        )}
+
+        <div className="message-body">
+          <CommentContent message={message} source={source} />
+        </div>
+        {editFor?.(message, source)}
       </div>
     </div>
   );
 }
 
 /** Messages grouped into same-author runs, joined by a thin line in each
- * author's color. `sourceOf(message)` gives each message's stored source.
- * `clamp` puts long bodies behind Show more. */
-export function MessageRuns({ messages, sourceOf, now, clamp = true }) {
+ * author's color. `sourceOf(message)` gives each message's stored source. */
+export function MessageRuns({ messages, sourceOf, now, editFor }) {
   const runs = messageRuns(messages);
   return runs.map((run, index) => (
     <div
@@ -228,7 +194,7 @@ export function MessageRuns({ messages, sourceOf, now, clamp = true }) {
           source={sourceOf(message)}
           now={now}
           continued={position > 0}
-          clamp={clamp}
+          editFor={editFor}
         />
       ))}
     </div>

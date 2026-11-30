@@ -64,6 +64,11 @@ export async function mobileCommentWalkthrough(page, paragraph, phrase) {
   await expect(sheet.getByRole("textbox")).toHaveText(message);
   await expect(sheet.getByRole("textbox")).toBeFocused();
   await page.locator(".app-header").tap({ position: { x: 1, y: 1 } });
+  await selectPhrase();
+  await openWithKeyboard(page.getByRole("button", { name: "Comment on selected text" }));
+  await expect(sheet.locator("blockquote")).toHaveText(phrase);
+  await expect(sheet.getByRole("textbox")).toHaveText(message);
+  await page.locator(".app-header").tap({ position: { x: 1, y: 1 } });
   await page.getByRole("button", { name: "Comments", exact: true }).tap();
   await openWithKeyboard(panel.getByRole("button", { name: "Continue", exact: true }));
   await sheet.getByRole("button", { name: "Comment", exact: true }).tap();

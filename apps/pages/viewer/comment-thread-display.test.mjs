@@ -9,7 +9,6 @@ import {
   bylineText,
   byDocumentOrder,
   initials,
-  isLongBody,
   messageRuns,
   modelLabel,
   modelNote,
@@ -57,12 +56,6 @@ test("plain text drops Markdown syntax but keeps words", () => {
     "Hi bold and code and lit",
   );
   assert.equal(plainText("a\\*b"), "a*b");
-});
-
-test("long bodies clamp by length or by line count", () => {
-  assert.equal(isLongBody("short"), false);
-  assert.equal(isLongBody("x".repeat(321)), true);
-  assert.equal(isLongBody("1\n2\n3\n4\n5\n6"), true);
 });
 
 test("people and agents read differently, with the full form kept for tooltips", () => {
