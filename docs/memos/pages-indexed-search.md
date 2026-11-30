@@ -1,7 +1,8 @@
 # Indexed search for Pages
 
-**Status:** Research and a prototype, 2026-11-29. No decision. The prototype is
-in the tree and nothing calls it. Search in Pages is still title-only.
+**Status:** Research and a prototype, 2026-11-29. Scope is decided (see
+[Decisions](#decisions)); the architecture is not. The prototype is in the tree
+and nothing calls it. Search in Pages is still title-only.
 
 ## The need
 
@@ -49,8 +50,8 @@ An embedding is one more column on a section row.
 
 | Option | celld | Cloudflare | Assessment |
 | --- | --- | --- | --- |
-| FTS5 in D1, one index for everyone | Yes | Not verified | Simple. Query cost follows global matches, and Project Pages are missing (see findings). |
-| FTS5 inside a Durable Object, one index per user or per audience | Yes | Not verified | Each index holds one tenant's text. The leading shape. |
+| FTS5 in D1, one index for everyone | Yes | Expected, not run | Simple. Query cost follows global matches, and Project Pages are missing (see findings). |
+| FTS5 inside a Durable Object, one index per user or per audience | Yes | Expected, not run | Each index holds one tenant's text. The leading shape. |
 | Index shipped to the browser | Yes | Yes | Fast in the viewer. Does nothing for agents over MCP. |
 | Vector index: Vectorize with a hosted model | No | Yes | For semantic search later. celld has no model endpoint. |
 | External search service | Yes | Yes | Content leaves the service boundary and access lists must be copied there. Not justified at this size. |
@@ -175,23 +176,51 @@ somewhere in the hundreds of thousands of vectors. Plan for a swap to an
 approximate index. The 250-Page quota is provisional and is not a ceiling to
 design against.
 
-## Not verified
+## Cloudflare
 
-- FTS5 on Cloudflare D1 and in Cloudflare's SQLite Durable Objects. Only celld
-  was run.
+celld follows Cloudflare's Workers surface, so a feature celld accepts is
+taken as supported on Cloudflare. celld's
+[D1 page](https://celld.dev/docs/services/d1) names the `fts5` and `fts5vocab`
+virtual tables as allowed. Its Durable Objects page does not mention FTS5; the
+probe is the evidence there. Nothing here was run on Cloudflare itself.
+
+Still not known:
+
 - Whether a D1 export accepts a database that holds virtual tables.
 - What D1 bills for an FTS5 write.
 
+celld's compatibility page lists a `sqlite_vec` flag. It was not tried. It
+bears on where vectors are stored later.
+
+## Decisions
+
+Made 2026-11-29.
+
+1. **One index per user comes first.** A per-audience index is not built now.
+   Searching inside one Project is a case the design has to serve.
+2. **Recency and "I touched this" enter the ranking.** A person can also sort
+   the matches instead of taking the ranked order.
+3. **Every Page is indexed, whether or not it is edited again.** Pages that
+   exist before search ships get a backfill.
+4. **Comments are not searched.** The index holds Page titles and bodies.
+5. **The D1 prototype is a prototype.** It is not kept as a fallback or a
+   second path beside the per-user index.
+
 ## Open questions
 
-1. Per user, or per audience with a read-time merge? Where does a large
-   Project fall?
-2. How do recency and "I touched this" enter the ranking? The catalog has
-   `content_updated_at`. It has no per-person record of opening or editing a
-   Page.
-3. How does a Page that is never edited again get indexed? Cards have the same
-   gap.
-4. Are comments searched? They are a separate document with separate readers.
-5. Is search a new MCP tool, or `list_pages` with a body-text mode?
-6. Does the D1 prototype stay as the fallback for Pages shared directly, or
-   does the per-user index replace it?
+1. How do a Project's Pages reach a member's search? The Page host holds no
+   member list, and the Project object calls neither Pages nor Catalogs. A
+   Project's owner owns every Page in it, so the owner's index already holds
+   them. Two shapes: copy rows into each member's index, or have a member's
+   search also ask each Project owner's Catalog, the way `list_pages` with
+   `project_id` reaches Project Pages today.
+2. What happens when a person gains or loses access to a Page shared with them
+   directly?
+3. Which per-person facts feed the ranking, and where do they live? The
+   Catalog has `content_updated_at`. The Page host knows who wrote each
+   change. Nothing records who opened a Page.
+4. What drives the backfill, and what re-indexes every Page when the section
+   builder's version changes?
+5. Is search a new MCP tool, or `list_pages` with a body-text mode? Pages has
+   22 tools. `list_pages` has 11 arguments, a cursor and three sorts, and
+   returns Pages; a search returns ranked passages.
