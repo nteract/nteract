@@ -10,15 +10,20 @@
  * agent) read the same organization.
  *
  * authsu gives the organization no name in the token, so Pages names it
- * `AUTHSU_ORGANIZATION_NAME`. authsu has no member lookup, so there is no
- * member search.
- *
- * TODO: Show the organization's live name (authsu's `GET /api/org/{id}`), and
- * revisit this when authentication for agents and sandbox organizations is
- * implemented: token introspection may replace this ID-token snapshot. */
-import { DirectoryUnavailable, knownCapabilities } from "./organization-directory.mjs";
-import { authsuPrincipalNamespace } from "./authsu-config.mjs";
+ * `AUTHSU_ORGANIZATION_NAME`. Issuers offering directory:read also let
+ * members search and re-resolve colleagues using their own access grant. */
+import { openServerSecret, sealServerSecret } from "@nteract/session";
+import {
+  DirectoryUnavailable,
+  DirectoryProtocolError,
+  DirectoryRateLimited,
+  MEMBER_SEARCH,
+} from "./organization-directory.mjs";
+import { authsuPrincipal, authsuPrincipalNamespace } from "./authsu-config.mjs";
+import { authsuFetch, readLimited } from "./authsu-http.mjs";
 
+export const DIRECTORY_SCOPE = "directory:read";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 /** What Pages calls an authsu organization: the token carries only its id,
  * which a person wouldn't recognise. */
 export const AUTHSU_ORGANIZATION_NAME = "Your organization";
@@ -44,29 +49,108 @@ export function authsuOrganizationId(claims) {
   return id && id.length <= MAX_ORGANIZATION_ID_LENGTH ? id : undefined;
 }
 
+const credentialBinding = (issuer, principal, organizationId) =>
+  JSON.stringify(["authsu-directory", issuer, principal, organizationId]);
+
+// Only the short-lived access token is needed by the directory. The refresh
+// token stays with the browser session that owns its rotation.
+export async function sealDirectoryAccess(env, config, principal, organizationId, tokens, sentAt) {
+  if (
+    !organizationId ||
+    !tokens.access_token ||
+    typeof tokens.scope !== "string" ||
+    !tokens.scope.split(" ").includes(DIRECTORY_SCOPE)
+  )
+    return null;
+  return sealServerSecret(
+    env,
+    { token: tokens.access_token, expiresAt: sentAt + tokens.expires_in * 1000 },
+    credentialBinding(config.issuer, principal, organizationId),
+  );
+}
+
+async function lookup(env, fetcher, { principal, organizationId, credential }, selector) {
+  if (!credential) throw new DirectoryUnavailable();
+  if (!UUID.test(organizationId)) return { refused: "request" };
+  // A credential can only be opened for the issuer that signed the session.
+  const issuer = new URL(env.PAGES_AUTHSU_URL).origin;
+  let grant;
+  try {
+    grant = await openServerSecret(
+      env,
+      credential,
+      credentialBinding(issuer, principal, organizationId),
+    );
+  } catch {
+    return { refused: "credential" };
+  }
+  if (grant.expiresAt <= Date.now()) return { refused: "credential" };
+  let response;
+  try {
+    response = await authsuFetch(fetcher, `${issuer}/api/org/${organizationId}/directory`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${grant.token}`, "content-type": "application/json" },
+      body: JSON.stringify(selector),
+    });
+  } catch {
+    throw new DirectoryUnavailable();
+  }
+  if (response.status === 401 || response.status === 403) return { refused: "credential" };
+  if (response.status === 400) return { refused: "request" };
+  if (response.status === 429)
+    throw new DirectoryRateLimited(Number(response.headers.get("retry-after")) * 1000);
+  if (!response.ok) throw new DirectoryUnavailable();
+  let members;
+  try {
+    ({ members } = JSON.parse(await readLimited(response)));
+  } catch {
+    throw new DirectoryProtocolError();
+  }
+  if (
+    !Array.isArray(members) ||
+    members.length > 10 ||
+    members.some(
+      (m) =>
+        typeof m?.id !== "string" ||
+        !UUID.test(m.id) ||
+        typeof m.name !== "string" ||
+        !m.name.trim() ||
+        m.name.length > 128 ||
+        /[@＠]/u.test(m.name),
+    )
+  )
+    throw new DirectoryProtocolError();
+  return { members: members.map(({ id, name }) => ({ id, name, imageUrl: null, accountId: id })) };
+}
+
 /** authsu's organization directory for `env`. `memberships(account)` reads
  * `account.organizationId`, which authsu-signin.mjs sets from the session. */
-export function authsuDirectory(env) {
+export function authsuDirectory(env, fetcher = fetch) {
+  const namespace = authsuPrincipalNamespace(env);
   return Object.freeze({
     provider: "authsu",
-    namespace: authsuPrincipalNamespace(env),
+    namespace,
     evidenceSeconds: AUTHSU_MEMBERSHIP_SECONDS,
     memberships(account) {
       const id = authsuOrganizationId({ [AUTHSU_ORGANIZATION_CLAIM]: account?.organizationId });
       return {
         organizations: id ? [{ id, name: AUTHSU_ORGANIZATION_NAME }] : [],
-        credential: null,
-        capabilities: knownCapabilities([]),
+        credential: id ? (account?.directoryCredential ?? null) : null,
+        capabilities: id && account?.directoryCredential ? [MEMBER_SEARCH] : [],
       };
     },
-    memberPrincipal: () => {
-      throw new DirectoryUnavailable();
+    memberPrincipal: (id) => authsuPrincipal(namespace, id),
+    search(input) {
+      return lookup(env, fetcher, input, { query: input.query });
     },
-    async search() {
-      throw new DirectoryUnavailable();
-    },
-    async resolve() {
-      throw new DirectoryUnavailable();
+    async resolve(input) {
+      if (!input.credential) throw new DirectoryUnavailable();
+      if (!UUID.test(input.memberId)) return { member: null };
+      const answer = await lookup(env, fetcher, input, { memberId: input.memberId });
+      if (answer.refused) return answer;
+      if (answer.members.length > 1 || answer.members.some((m) => m.id !== input.memberId))
+        throw new DirectoryProtocolError();
+      return { member: answer.members[0] ?? null };
     },
   });
 }

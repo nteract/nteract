@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openServerSecret, readServerAppSession, SERVER_SESSION_COOKIE } from "@nteract/session";
+import { world } from "./projects-fixture.mjs";
 import worker from "./index.mjs";
 import { ServerSessionGrantRejected } from "@nteract/session";
 import { startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
@@ -85,14 +86,15 @@ async function startPagesDocument(getEnv) {
   return server;
 }
 
-async function fixture(t, extra = {}) {
-  const authsu = await startLocalAuthsu();
+async function fixture(t, extra = {}, issuerOptions) {
+  const authsu = await startLocalAuthsu(issuerOptions);
   authsu.signIn(person);
   let env;
   const pages = await startPagesDocument(() => env);
   const origin = `http://127.0.0.1:${pages.address().port}`;
+  const db = new SqliteD1();
   env = {
-    DB: new SqliteD1(),
+    DB: db,
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
     NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
     NOTEBOOK_CLOUD_OIDC_FLOW: "server",
@@ -106,7 +108,7 @@ async function fixture(t, extra = {}) {
     restore.mock.restore();
     await authsu.close();
     await new Promise((resolve) => pages.close(resolve));
-    env.DB.sqlite.close();
+    db.sqlite.close();
   });
   const request = (path, { method = "GET", cookie } = {}) =>
     new Request(new URL(path, origin), { method, headers: cookie ? { cookie } : {} });
@@ -933,7 +935,7 @@ test("authsu reports organizations, through its own directory", async (t) => {
   // An account authsu named no usable organization for holds none.
   for (const organizationId of [undefined, "", "  ", 7, "x".repeat(200)])
     assert.deepEqual(directory.memberships({ organizationId }).organizations, []);
-  // authsu has no member lookup: nothing is advertised and nothing is searched.
+  // A sign-in without directory consent offers no picker.
   assert.deepEqual(authsuDirectory(f.env).memberships({}).capabilities, []);
   await assert.rejects(directory.search({}), { name: "DirectoryUnavailable" });
   await assert.rejects(directory.resolve({}), { name: "DirectoryUnavailable" });
@@ -964,7 +966,7 @@ test("the organization id is kept in the sealed session bundle and never in the 
   assert.equal(bundle.nonce, f.authsu.authorizations()[0].nonce);
   // No name is kept either: authsu's token carries only the id.
   assert.equal("orgName" in bundle.profile, false);
-  assert.equal("accessToken" in bundle, false, "the access token is never stored");
+  assert.equal("accessToken" in bundle, false, "the session bundle contains no access token");
   assert.doesNotMatch(
     JSON.stringify(f.env.DB.sqlite.prepare("SELECT * FROM pages_organization_memberships").all()),
     /Ada/,
@@ -1177,4 +1179,81 @@ test("private home starts sign-in for guests and opens Pages for a returning ses
   const returning = await visit(setCookie(completed, SERVER_SESSION_COOKIE));
   assert.equal(returning.status, 302);
   assert.equal(returning.headers.get("location"), "/pages");
+});
+
+test("a directory pick grants viewer on one Page to one enrolled account", async (t) => {
+  const first = { id: "0190a0b0-0000-7000-8000-00000000a001", name: "River Park", orgId };
+  const second = { ...first, id: "0190a0b0-0000-7000-8000-00000000a002" };
+  const f = await fixture(
+    t,
+    { PAGES_AUTHSU_PRINCIPAL_NAMESPACE: "user:passkey" },
+    { directoryMembers: [first, second] },
+  );
+  const w = await world(t, { authsu: f.env });
+  f.env.DB = w.env.DB;
+  const owner = await signInWithOrg(f);
+  const call = async (cookie, path, body) => {
+    const response = await worker.fetch(
+      new Request(new URL(path, f.origin), {
+        method: body ? "POST" : "GET",
+        headers: { cookie, origin: f.origin, "content-type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      }),
+      w.env,
+    );
+    return { status: response.status, data: await response.json() };
+  };
+  const tool = (cookie, operation, args) =>
+    call(cookie, "/api/tools", { operation, arguments: args });
+  const create = async (title) => {
+    const r = await tool(owner, "create_page", { title, nonce: w.key() });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    return r.data.page_id;
+  };
+  const page = await create("Walkthrough");
+  const sibling = await create("Private notes");
+  const search = (query) =>
+    call(owner, "/api/organization-members", { organization_id: orgId, query });
+  assert.deepEqual((await search("Unknown")).data, { members: [] });
+  assert.deepEqual(
+    (await search("River")).data.members.map((m) => [m.name, m.account_id]),
+    [
+      [first.name, first.id],
+      [second.name, second.id],
+    ],
+  );
+  const renewed = await renew(f, owner);
+  assert.equal(renewed.identity.principal, `user:passkey:${person.id}`);
+  const path = `/api/access?page=${page}`;
+  const ledger = await call(owner, path);
+  assert.equal(ledger.data.memberSearch, true);
+  const grant = (member_id) =>
+    call(owner, path, {
+      action: "grant_organization_member",
+      organization_id: orgId,
+      member_id,
+      role: "viewer",
+      expected_revision: ledger.data.access.revision,
+      nonce: w.key(),
+    });
+  f.authsu.revoke(first.id);
+  assert.equal((await grant(first.id)).data.code, "member_not_found");
+  const granted = await grant(second.id);
+  assert.equal(granted.status, 200, JSON.stringify(granted.data));
+  assert.deepEqual(
+    granted.data.members.map((m) => [m.principal, m.role]),
+    [[`user:passkey:${second.id}`, "viewer"]],
+  );
+  const reader = await signInWithOrg(f, second);
+  assert.equal((await tool(reader, "read_page", { page_id: page })).status, 200);
+  const edit = await tool(reader, "edit_page", {
+    page_id: page,
+    nonce: w.key(),
+    revision: await w.revision(page),
+    operations: [{ op: "set_title", title: "Updated" }],
+  });
+  assert.equal(edit.status, 403, JSON.stringify(edit.data));
+  const privateSibling = await tool(reader, "read_page", { page_id: sibling });
+  assert.equal(privateSibling.status, 403, JSON.stringify(privateSibling.data));
+  assert.equal((await call(owner, `/api/access?page=${sibling}`)).data.members.length, 0);
 });

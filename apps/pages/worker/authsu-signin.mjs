@@ -13,10 +13,9 @@
  * session is created only if the callback carries the cookie the sign-in
  * started with, so a callback opened in another browser signs nobody in.
  *
- * Pages keeps authsu's refresh token sealed in the session row, and nothing
- * else of authsu's but the account's organization id (`oid`): the access token
- * is not needed once the ID token proves who signed in, so it is never
- * stored. The session renews by exchanging the
+ * Pages seals the refresh token in the session row. A directory-scoped
+ * access token is sealed separately in the organization's membership record.
+ * The session renews by exchanging the
  * refresh token; authsu rotates it on every exchange, so a renewal whose
  * answer was lost can't be repeated, and authsu ending the grant (a revoked
  * Pages agent or account) ends the session here at its next renewal.
@@ -45,8 +44,19 @@ import {
   authsuIdentity,
   authsuSignIn,
 } from "./authsu-config.mjs";
+import {
+  authsuFetch,
+  readLimited,
+  AuthsuUnavailable,
+  AuthsuProtocolError,
+} from "./authsu-http.mjs";
 import { html } from "./oauth.mjs";
-import { AUTHSU_ORGANIZATION_CLAIM, authsuOrganizationId } from "./authsu-directory.mjs";
+import {
+  AUTHSU_ORGANIZATION_CLAIM,
+  DIRECTORY_SCOPE,
+  authsuOrganizationId,
+  sealDirectoryAccess,
+} from "./authsu-directory.mjs";
 import {
   organizationDirectory,
   recordOrganizationMemberships,
@@ -59,8 +69,6 @@ const CALLBACK_PATH = "/oidc";
 // How long a person has to get through authsu's sign-in page.
 const LOGIN_SECONDS = 600;
 const MAX_CODE_LENGTH = 2048;
-const FETCH_TIMEOUT_MS = 10_000;
-const MAX_BODY_BYTES = 64 * 1024;
 // The shape `randomSecret` gives a state and a binding.
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 
@@ -84,22 +92,6 @@ const ready = isolateSetup((db) =>
   migrateSchema(db, { table: "authsu_login_schema", migrations: MIGRATIONS }),
 );
 
-/** authsu's endpoints could not be reached, or answered 429 or 5xx. Signing in
- * again may work. */
-class AuthsuUnavailable extends Error {
-  constructor(status) {
-    super("authsu is temporarily unavailable");
-    this.name = "AuthsuUnavailable";
-    this.status = status;
-  }
-}
-/** authsu answered with something this module doesn't accept. */
-class AuthsuProtocolError extends Error {
-  constructor(message = "authsu returned an invalid response") {
-    super(message);
-    this.name = "AuthsuProtocolError";
-  }
-}
 /** authsu refused the code or the refresh token: the grant is over. */
 class AuthsuGrantRefused extends Error {}
 
@@ -152,58 +144,6 @@ const bindingCookie = (name, value, maxAge) =>
   `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 const transactionCookie = (stateHash) => `${LEGACY_BINDING_COOKIE}_${stateHash}`;
 
-async function readLimited(response) {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        try {
-          await reader.cancel();
-        } catch {}
-        throw new AuthsuProtocolError();
-      }
-      chunks.push(value);
-    }
-  } catch (error) {
-    if (error instanceof AuthsuProtocolError) throw error;
-    throw new AuthsuUnavailable();
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
-
-/** A request to authsu. Redirects are refused: a code, a verifier or a
- * refresh token must stay at the endpoint discovery named. */
-async function authsuFetch(fetcher, url, init = {}) {
-  let response;
-  try {
-    response = await fetcher(url, {
-      ...init,
-      headers: { Accept: "application/json", ...init.headers },
-      redirect: "manual",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-  } catch {
-    throw new AuthsuUnavailable();
-  }
-  if (response.status >= 300 && response.status < 400) {
-    void response.body?.cancel().catch(() => {});
-    throw new AuthsuProtocolError();
-  }
-  return response;
-}
-
 /** authsu's authorize and token endpoints, from its discovery document. Both
  * must be on the issuer's own origin. */
 export async function authsuEndpoints(config, fetcher = fetch) {
@@ -232,6 +172,9 @@ export async function authsuEndpoints(config, fetcher = fetch) {
   if (document?.issuer !== config.issuer) throw new AuthsuProtocolError();
   return {
     authorization: endpoint("authorization_endpoint"),
+    directory:
+      Array.isArray(document.scopes_supported) &&
+      document.scopes_supported.includes(DIRECTORY_SCOPE),
     token: endpoint("token_endpoint"),
   };
 }
@@ -320,7 +263,7 @@ async function beginLogin(request, env, config, fetcher) {
     response_type: "code",
     client_id: config.clientId,
     redirect_uri: config.callback,
-    scope: AUTHSU_SCOPE,
+    scope: endpoints.directory ? `${AUTHSU_SCOPE} ${DIRECTORY_SCOPE}` : AUTHSU_SCOPE,
     resource: config.resource,
     state,
     nonce: transaction.nonce,
@@ -400,10 +343,20 @@ async function grantFrom(config, tokens, { nonce, subject, expiresInCap }) {
  * lease for it (organization-memberships.mjs). An account authsu named no
  * organization for records none. A failed write is the caller's to handle:
  * a session over a missing record would read an older listing. */
-async function recordOrganization(env, identity, organizationId, sentAt) {
+async function recordOrganization(env, identity, organizationId, sentAt, tokens, config) {
   const directory = organizationDirectory(env);
   if (!directory) return;
-  const { organizations, credential, capabilities } = directory.memberships({ organizationId });
+  const { organizations, credential, capabilities } = directory.memberships({
+    organizationId,
+    directoryCredential: await sealDirectoryAccess(
+      env,
+      config,
+      identity.principal,
+      organizationId,
+      tokens,
+      sentAt,
+    ),
+  });
   await recordOrganizationMemberships(
     env,
     identity.principal,
@@ -475,6 +428,7 @@ async function completeLogin(request, env, config, fetcher) {
   const returnTo = safeReturnTo(transaction.returnTo, config.origin);
   let grant;
   let tokens;
+  const sentAt = Date.now();
   try {
     const endpoints = await authsuEndpoints(config, fetcher);
     tokens = await exchange(
@@ -507,7 +461,7 @@ async function completeLogin(request, env, config, fetcher) {
   }
   // A session is created only over a stored answer, as for Kilo.
   try {
-    await recordOrganization(env, grant.identity, grant.organizationId, Date.now());
+    await recordOrganization(env, grant.identity, grant.organizationId, sentAt, tokens, config);
   } catch {
     return signInFailed(503, "membership_unrecorded", returnTo);
   }
@@ -597,7 +551,7 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
       // or removed the organization, the old lease cannot authorize this session.
       const organizationId = authsuOrganizationId(claims);
       try {
-        await recordOrganization(env, identity, organizationId, sentAt);
+        await recordOrganization(env, identity, organizationId, sentAt, tokens, config);
       } catch {
         if (organizationId !== authsuOrganizationId(bundle.profile))
           throw new ServerSessionGrantRejected();

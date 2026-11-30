@@ -19,7 +19,7 @@ export const AUTHSU_CLIENT_PATH = "/oauth/client.json";
  * Pages sign-in uses. */
 export const AUTHSU_CALLBACK_PATH = "/oidc";
 /** What authsu is asked for: who signed in, their name and address, and a
- * refresh token so a session can be renewed. */
+ * refresh token so a session can be renewed. Discovery can also offer directory:read. */
 export const AUTHSU_SCOPE = "openid email profile offline_access";
 
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
@@ -64,12 +64,16 @@ export function authsuSignIn(env, request) {
   };
 }
 
+/** The same account must receive the same principal at sign-in and when picked from the directory. */
+export const authsuPrincipal = (namespace, subject) =>
+  `${namespace}:${encodeURIComponent(subject)}`;
+
 /** The identity an authsu account stands for: its id and, when authsu sent
  * them, its name and address. The address is reported as authsu reports it.
  * authsu doesn't verify addresses, so it is never marked verified here, and
  * the session carries no email proof (app-session.ts). */
 export function authsuIdentity(config, claims) {
-  const principal = `${config.namespace}:${encodeURIComponent(claims.sub)}`;
+  const principal = authsuPrincipal(config.namespace, claims.sub);
   const name = typeof claims.name === "string" ? claims.name.trim() : "";
   const email = typeof claims.email === "string" ? claims.email.trim() : "";
   return {

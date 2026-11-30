@@ -40,12 +40,12 @@ export function memberSearchStatus(state, organizationName) {
   if (state.name === "results")
     return state.members.length
       ? `${state.members.length} ${state.members.length === 1 ? "person" : "people"} found.`
-      : `No one in ${organizationName} matches.`;
+      : "No matching members. Check the name they registered with and whether they’ve joined this organization.";
   if (state.name === "failed")
     return state.rateLimited
       ? "Too many searches. Wait a moment, then keep typing."
       : state.unavailable
-        ? `Searching ${organizationName} isn't available right now. Keep typing to try again, or invite by email.`
+        ? `Searching ${organizationName} isn't available right now. Keep typing to try again.`
         : "Search failed. Keep typing to try again.";
   if (state.name === "limited")
     return `Too many searches. Searching again in ${Math.ceil(state.retryAfterMs / 1000)} seconds.`;
@@ -172,11 +172,16 @@ export function MemberPicker({ organizations, preferred, busy, onGrant, search }
             <button
               type="button"
               disabled={!!busy || !!granting}
-              aria-label={`Add ${member.name}, ${ROLE_LABELS[role]}`}
+              aria-label={`Add ${member.name}${member.accountId ? `, account ${member.accountId}` : ""}, ${ROLE_LABELS[role]}`}
               onClick={() => void grant(member)}
             >
               <Avatar name={member.name} imageUrl={member.imageUrl} />
-              <span className="member-picker-name">{member.name}</span>
+              <span className="member-picker-name">
+                {member.name}
+                {member.accountId && (
+                  <small className="member-picker-account">Account {member.accountId}</small>
+                )}
+              </span>
               <span className="member-picker-add" aria-hidden="true">
                 {granting === member.id ? "Adding…" : "Add"}
               </span>

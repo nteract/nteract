@@ -1518,6 +1518,10 @@ access** on Pages and Projects. authsu supplies no verified email address for
 claiming email invitations. Its native bearer tokens cannot authorize the
 Pages MCP endpoint. Use the OAuth credentials issued by Pages.
 
+For individual access, an authsu issuer can advertise `directory:read` in OIDC discovery and allow it on the first-party login resource. After a fresh sign-in, open the Page’s **Share** menu, search the person’s registered display name, check their account ID when names coincide, and select **Can view** and add them. The person must have enrolled in the same authsu organization. They can open the Page on their first Pages sign-in. An organization invitation alone creates no Page access.
+
+Pages asks authsu to confirm the selected account at grant time. The grant applies to that Page and persists until its owner removes it. A short-lived access token is sealed in the owner’s membership record for directory requests and replaced on session renewal. An older issuer keeps the existing sign-in flow.
+
 ### Kilo sign-in
 
 A Kilo deployment needs two more settings, and refuses to sign anyone in

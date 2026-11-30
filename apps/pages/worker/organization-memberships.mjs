@@ -384,9 +384,7 @@ async function writeLegacy(env, principal, stored, sentAt) {
  * longer counts or `identity` isn't an account of this deployment's
  * directory. `credential` is null when the exchange carried none (one an
  * older build handled carries none); `capabilities` is the known names the
- * directory advertised. A directory issues its credential with the exchange
- * and honors it for as long as Pages trusts the evidence, so a credential
- * this returns is one the directory still accepts, clocks aside. Reads D1
+ * directory advertised. The issuer may expire or revoke a credential before the organization evidence expires. Reads D1
  * every time: it is never cached. */
 export async function directoryAccess(env, identity, now = Date.now()) {
   const directory = directoryAccount(env, identity, now);

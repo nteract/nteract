@@ -29,7 +29,9 @@
  * - `memberPrincipal(memberId)`: the principal a member's grant names.
  *
  * `search` answers `{ members }` and `resolve` answers `{ member }` (null for
- * nobody), each member `{ id, name, imageUrl }` with no address. Either may
+ * nobody), each member `{ id, name, imageUrl }` with no address. A directory may
+ * also set `accountId` to the public account ID the picker should display
+ * for disambiguation. Either may
  * answer `{ refused }` instead: `"credential"` when the directory doesn't
  * accept the person's credential, `"membership"` when the person isn't a
  * member of the organization now, or `"request"` when it doesn't accept the

@@ -1921,6 +1921,12 @@ span.unknown-node {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.member-picker-account {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+}
 .member-picker-add {
   color: var(--muted-foreground);
   font-size: 12px;
