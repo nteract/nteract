@@ -12,11 +12,12 @@
 // Scenario: account A owns every Page, about a third of them in Project P.
 // Account B owns nothing, is a member of P, and has every tenth Page outside
 // P shared with it directly, so those Pages are in B's own index. B's search
-// reads B's object, which asks A's object for P's Pages and sends B's
-// recent activity with the request, so both indexes rank with B's activity;
-// no Page object is read. P's Pages are asked for two ways, timed in
-// alternating rounds: by `projectId`, and by passing P's Page ids as
-// `pageIds`, the set an owner's Catalog derives from its location entries.
+// reads B's object, which asks A's object for P's Pages by passing P's Page
+// ids as `pageIds` (the set an owner's Catalog derives from its location
+// entries) and sends B's recent activity with the request, so both indexes
+// rank with B's activity; no Page object is read. B opens up to
+// SEARCH_ACTIVITY_MAX Pages first, so its searches carry a full activity
+// list.
 //
 // The corpus is scripts/search-corpus.mjs's; --scale N replicates it to N
 // Pages for A, with distinct ids and titles.
@@ -52,6 +53,7 @@ if (!process.env.PAGES_USER_SEARCH_PROTOTYPE_CHILD) {
 const { loadCorpus } = await import("./search-corpus.mjs");
 const { startCelld } = await import("./celld-dev.mjs");
 const { planPush, rowsForMissing } = await import("../worker/search-push.mjs");
+const { SEARCH_ACTIVITY_MAX } = await import("../worker/user-search-index.mjs");
 const { SEARCH_BUILDER_VERSION } = await import("../model/search-sections.mjs");
 const { SNIPPET_CLOSE, SNIPPET_OPEN } = await import("../worker/search-text.mjs");
 
@@ -64,7 +66,6 @@ const SCALE = option("--scale", 0);
 const REPEAT = option("--repeat", 20);
 const OWNER = "A";
 const MEMBER = "B";
-const PROJECT = "P";
 const pageId = (n) => `${String(n).padStart(8, "0")}-0000-4000-8000-${"0".repeat(12)}`;
 const DAY = 24 * 60 * 60 * 1000;
 const BASE_MS = Date.parse("2026-11-01T00:00:00.000Z");
@@ -126,10 +127,9 @@ export class SearchCatalog {
     const storage = this.storage;
     switch (pathname) {
       case "/push":
-        return index.applyPagePush(storage, body.push, { source: body.source, projectId: body.projectId });
+        return index.applyPagePush(storage, body.push, { source: body.source });
       case "/remove":
-        index.removePage(storage, body.pageId);
-        return { ok: true };
+        return index.removePage(storage, body);
       case "/activity":
         index.recordPageActivity(storage, body);
         return { ok: true };
@@ -148,7 +148,7 @@ export class SearchCatalog {
   }
 
   /** This account's own index, then each Project owner's index searched for
-   * that Project's Pages with this account's recent activity, merged. One
+   * that Project's Page ids with this account's recent activity, merged. One
    * object per distinct owner, and no Page object. \`withActivity: false\`
    * ranks every index with no activity, for comparison. */
   async memberSearch({ query, projects, limit, sort, withActivity = true }) {
@@ -162,11 +162,11 @@ export class SearchCatalog {
       activity: withActivity ? "own" : [],
     });
     const foreign = await Promise.all(
-      projects.map(async ({ owner, projectId, pageIds }) => {
+      projects.map(async ({ owner, pageIds }) => {
         const response = await this.env.CATALOG.getByName(owner).fetch(
           new Request("https://catalog.internal/search", {
             method: "POST",
-            body: JSON.stringify({ query, projectId, pageIds, limit, sort, activity, now }),
+            body: JSON.stringify({ query, pageIds, limit, sort, activity, now }),
           }),
         );
         const value = await response.json();
@@ -255,7 +255,9 @@ const pages = Array.from({ length: count }, (_, n) => {
     truncated: source.truncated,
     // Content times spread over the 90 days before BASE_MS.
     contentUpdatedAt: new Date(BASE_MS - (n % 90) * DAY).toISOString(),
-    projectId: inProject ? PROJECT : null,
+    inProject,
+    aclRevision: 1,
+    lifecycleRevision: 1,
     recipients: [
       { principal: OWNER, source: "owned" },
       ...(shared ? [{ principal: MEMBER, source: "shared" }] : []),
@@ -263,7 +265,7 @@ const pages = Array.from({ length: count }, (_, n) => {
   };
 });
 const titles = new Map(pages.map((page) => [page.pageId, page.title]));
-const projectIds = pages.filter((page) => page.projectId).map((page) => page.pageId);
+const projectIds = pages.filter((page) => page.inProject).map((page) => page.pageId);
 const textBytes = (list) =>
   list.reduce(
     (sum, page) =>
@@ -289,18 +291,15 @@ const call = (account, route, body = {}) => celld.post(`/a/${account}${route}`, 
 /** Deliver one push the way a host does: the push, then the follow-up when
  * the recipient answers with missing keys. */
 async function deliver(page, recipient, known) {
-  const body = {
-    source: recipient.source,
-    projectId: recipient.source === "owned" ? page.projectId : undefined,
-  };
+  const { source } = recipient;
   const first = await call(recipient.principal, "/push", {
-    ...body,
-    push: planPush({ ...page, known }),
+    source,
+    push: await planPush({ ...page, known }),
   });
   if (!first.missing.length) return { first, second: null };
   const second = await call(recipient.principal, "/push", {
-    ...body,
-    push: rowsForMissing(page, first.missing),
+    source,
+    push: await rowsForMissing(page, first.missing),
   });
   return { first, second };
 }
@@ -362,71 +361,92 @@ try {
   );
 
   // One section of one Project Page changes; the host knows what it sent.
-  const edited = pages.find((page) => page.projectId && page.sections.length > 2);
-  const known = new Set(planPush({ ...edited, known: null }).order);
-  const section = edited.sections[1];
-  const text = `${section.text} An added sentence about a pangolin.`;
-  edited.sections = edited.sections.map((row) =>
-    row === section ? { ...row, text, hash: createHash("sha256").update(text).digest("hex") } : row,
-  );
-  edited.contentUpdatedAt = new Date(Date.parse(edited.contentUpdatedAt) + 60_000).toISOString();
-  const edit = await deliver(edited, edited.recipients[0], known);
-  console.log(
-    `one section of one Page changed: ${edit.first.written} row written, ${edit.first.removed} removed, ${edit.first.missing.length} missing (${edited.sections.length} sections)`,
-  );
+  const edited = pages.find((page) => page.inProject && page.sections.length > 2);
+  if (edited) {
+    const known = new Set((await planPush({ ...edited, known: null })).order);
+    const section = edited.sections[1];
+    const text = `${section.text} An added sentence about a pangolin.`;
+    edited.sections = edited.sections.map((row) =>
+      row === section
+        ? { ...row, text, hash: createHash("sha256").update(text).digest("hex") }
+        : row,
+    );
+    edited.contentUpdatedAt = new Date(Date.parse(edited.contentUpdatedAt) + 60_000).toISOString();
+    const edit = await deliver(edited, edited.recipients[0], known);
+    console.log(
+      `one section of one Page changed: ${edit.first.written} row written, ${edit.first.removed} removed, ${edit.first.missing.length} missing (${edited.sections.length} sections)`,
+    );
+  } else
+    console.log("one section of one Page changed: skipped, no Project Page has three sections");
 
-  // Activity: A opened two Pages. B opened one shared Page and one Project
-  // Page that, without B's activity, ranks low for LIFT_QUERY: the last of
-  // A's 50 best P hits for it, leaving out the Page just edited.
-  const now = new Date().toISOString();
-  const lowInProject = (
+  // B's lift Page: a Project Page that ranks low for LIFT_QUERY without B's
+  // activity, the last of A's 20 best P matches besides the edited Page.
+  const lowMatches = (
     await call(OWNER, "/search", {
       query: LIFT_QUERY,
-      projectId: PROJECT,
+      pageIds: projectIds,
       activity: [],
-      limit: 50,
+      limit: 20,
     })
-  )
-    .filter((hit) => hit.page_id !== edited.pageId)
-    .at(-1).page_id;
-  const touchedByA = [pages[count - 1], pages[count - 2]];
-  const touchedByB = [pages.find((page) => page.pageId === lowInProject), sharedPages.at(-1)];
-  for (const page of touchedByA)
-    await call(OWNER, "/activity", { pageId: page.pageId, openedAt: now });
-  for (const page of touchedByB)
-    await call(MEMBER, "/activity", { pageId: page.pageId, openedAt: now });
+  ).filter((hit) => hit.page_id !== edited?.pageId);
+  const lowInProject = lowMatches.length > 10 ? lowMatches.at(-1).page_id : null;
 
-  // Where B's opened Project Page lands in B's search, with B's activity
-  // sent and with none.
-  const position = async (query, withActivity) => {
-    const hits = await call(MEMBER, "/member-search", {
+  // Activity: A opened two Pages. B opened up to SEARCH_ACTIVITY_MAX Pages it
+  // can read, one a day going back from yesterday, and the lift Page now.
+  const nowMs = Date.now();
+  const touchedByA = pages.slice(-2);
+  for (const page of touchedByA)
+    await call(OWNER, "/activity", {
+      pageId: page.pageId,
+      openedAt: new Date(nowMs).toISOString(),
+    });
+  const readableByB = pages.filter(
+    (page) => (page.inProject || page.recipients.length > 1) && page.pageId !== lowInProject,
+  );
+  const opensByB = readableByB.slice(0, SEARCH_ACTIVITY_MAX - (lowInProject ? 1 : 0));
+  for (const [day, page] of opensByB.entries())
+    await call(MEMBER, "/activity", {
+      pageId: page.pageId,
+      openedAt: new Date(nowMs - (day + 1) * DAY).toISOString(),
+    });
+  if (lowInProject)
+    await call(MEMBER, "/activity", {
+      pageId: lowInProject,
+      openedAt: new Date(nowMs).toISOString(),
+    });
+  const activityCount = opensByB.length + (lowInProject ? 1 : 0);
+  console.log(
+    `B opened ${activityCount} Pages; its searches carry ${activityCount} activity entries`,
+  );
+
+  const memberSearch = (query, withActivity = true) =>
+    call(MEMBER, "/member-search", {
       query,
       limit: 10,
       withActivity,
-      projects: [{ owner: OWNER, projectId: PROJECT }],
+      projects: [{ owner: OWNER, pageIds: projectIds }],
     });
-    const at = hits.findIndex((hit) => hit.page_id === lowInProject);
-    return at === -1 ? "not in the top 10" : `#${at + 1} of 10`;
-  };
-  for (const query of [LIFT_QUERY, ""])
+  if (lowInProject) {
+    // Where B's opened Project Page lands in B's search, with B's activity
+    // sent and with none.
+    const position = async (query, withActivity) => {
+      const at = (await memberSearch(query, withActivity)).findIndex(
+        (hit) => hit.page_id === lowInProject,
+      );
+      return at === -1 ? "not in the top 10" : `#${at + 1} of 10`;
+    };
+    for (const query of [LIFT_QUERY, ""])
+      console.log(
+        `B's Project Page opened now (${titles.get(lowInProject)}) for ${query ? query : "the empty query"}: ${await position(query, true)} with B's activity, ${await position(query, false)} without`,
+      );
+  } else
     console.log(
-      `B's opened Project Page (${titles.get(lowInProject)}) for ${query ? query : "the empty query"}: ${await position(query, true)} with B's activity, ${await position(query, false)} without`,
+      `lift check skipped: A's index has ${lowMatches.length} Project matches for ${LIFT_QUERY} besides the edited Page; the check needs more than 10`,
     );
 
   const searches = {
     A: (query) => call(OWNER, "/search", { query, limit: 10 }),
-    "B by projectId": (query) =>
-      call(MEMBER, "/member-search", {
-        query,
-        limit: 10,
-        projects: [{ owner: OWNER, projectId: PROJECT }],
-      }),
-    "B by pageIds": (query) =>
-      call(MEMBER, "/member-search", {
-        query,
-        limit: 10,
-        projects: [{ owner: OWNER, pageIds: projectIds }],
-      }),
+    B: (query) => memberSearch(query),
   };
   // Rounds alternate between the searches, so warm-up favours none.
   const answers = new Map();
@@ -441,8 +461,9 @@ try {
   for (const [label, run] of Object.entries(searches)) {
     for (const query of SHOW.filter((query) => !QUERIES.includes(query)))
       answers.set(`${label} ${query}`, await run(query));
+    const carried = label === "B" ? `, ${activityCount} activity entries sent to A` : "";
     console.log(
-      `search ${label}: ${p50p95(timings.get(label))} over ${QUERIES.length} queries x ${REPEAT} rounds, limit 10`,
+      `search ${label}: ${p50p95(timings.get(label))} over ${QUERIES.length} queries x ${REPEAT} rounds, limit 10${carried}`,
     );
   }
 
@@ -463,19 +484,40 @@ try {
   );
 
   for (const query of SHOW)
-    for (const label of ["A", "B by projectId"]) {
+    for (const label of ["A", "B"]) {
       const hits = answers.get(`${label} ${query}`);
       console.log(`top hits for ${query === "" ? "(empty query)" : query}, ${label}:`);
       for (const hit of hits.slice(0, 3)) {
         console.log(
-          `  ${titles.get(hit.page_id)}  ${hit.source}${hit.project_id ? ` ${hit.project_id}` : ""}  ${hit.rank === null ? `recent ${new Date(hit.recency_ms).toISOString()}` : `rank ${hit.rank.toFixed(3)} (text ${hit.text_rank.toFixed(3)})`}${hit.title_match ? "  (title)" : ""}`,
+          `  ${titles.get(hit.page_id)}  ${hit.source}${projectIds.includes(hit.page_id) ? " P" : ""}  ${hit.score === null ? `recent ${new Date(hit.recency_ms).toISOString()}` : `score ${hit.score.toFixed(4)} (text ${hit.text_rank.toFixed(3)})`}${hit.title_match ? "  (title)" : ""}`,
         );
         for (const found of hit.sections.slice(0, 1))
           console.log(`    #${found.anchor ?? "(lead)"}: ${mark(found.snippet)}`);
       }
     }
-  const touched = (list) => list.map((page) => titles.get(page.pageId)).join(", ");
-  console.log(`  (A opened: ${touched(touchedByA)}; B opened: ${touched(touchedByB)})`);
+  console.log(
+    `  (A opened: ${touchedByA.map((page) => titles.get(page.pageId)).join(", ")}; B opened ${activityCount} Pages)`,
+  );
+
+  // B loses a shared Page at ACL revision 2; the push from revision 1,
+  // replayed, must not bring it back.
+  const revoked = sharedPages.at(-1);
+  if (revoked) {
+    const removal = await call(MEMBER, "/remove", {
+      pageId: revoked.pageId,
+      aclRevision: 2,
+      lifecycleRevision: 1,
+    });
+    const replay = await call(MEMBER, "/push", {
+      source: "shared",
+      push: await planPush({ ...revoked, known: new Set() }),
+    });
+    const listed = await call(MEMBER, "/search", { query: "", pageIds: [revoked.pageId] });
+    console.log(
+      `replayed push after a removal: removal applied ${removal.applied}, replay applied ${replay.applied}; the Page is ${listed.length ? "BACK in" : "still out of"} B's index`,
+    );
+    if (!removal.applied || replay.applied || listed.length) failures++;
+  } else console.log("replay after a removal: skipped, nothing is shared with B");
 } catch (error) {
   failures++;
   console.error(`FAIL: ${error.message}`);

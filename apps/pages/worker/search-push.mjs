@@ -11,6 +11,11 @@
  * stays loaded; without that knowledge it sends the order alone, and the
  * recipient answers with the keys it is missing, which `rowsForMissing`
  * turns into a second push at the same content time.
+ *
+ * Every push carries the host's ACL and lifecycle revisions and a snapshot
+ * of its title and order, which the recipient's index fences on
+ * (worker/user-search-index.mjs). When access changes, `removedRecipients`
+ * names who must remove the Page at the new revisions.
  */
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
 
@@ -52,13 +57,30 @@ const pushRow = (key, section) => ({
   text: section.text,
 });
 
+/** The snapshot a push names: SHA-256 hex of its title and section order.
+ * The index orders two snapshots at one content time lexically, so every
+ * recipient settles on the same one. */
+async function snapshotOf(title, order) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify([title, order])),
+  );
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** The push for `sections` carrying the rows whose key `include` accepts. */
-function push({ pageId, title, sections, truncated, contentUpdatedAt }, include) {
+async function push(
+  { pageId, title, sections, truncated, contentUpdatedAt, aclRevision, lifecycleRevision },
+  include,
+) {
   const order = pushKeys(sections);
   return {
     page_id: pageId,
     title,
     content_updated_at: contentUpdatedAt,
+    acl_revision: aclRevision,
+    lifecycle_revision: lifecycleRevision,
+    snapshot: await snapshotOf(title, order),
     builder_version: SEARCH_BUILDER_VERSION,
     truncated: Boolean(truncated),
     order,
@@ -68,18 +90,30 @@ function push({ pageId, title, sections, truncated, contentUpdatedAt }, include)
 
 /**
  * The push for one Page: `{ pageId, title, sections, truncated,
- * contentUpdatedAt, known }`, where `sections` is model/search-sections.mjs's
- * output and `known` the Set of keys this host last pushed, or null when it
- * does not know. With `known`, the push carries the rows outside it; with
- * null, it carries none.
+ * contentUpdatedAt, aclRevision, lifecycleRevision, known }`, where
+ * `sections` is model/search-sections.mjs's output, the revisions are the
+ * Page host's `metadata.acl.revision` and `metadata.lifecycleRevision`, and
+ * `known` is the Set of keys this host last pushed, or null when it does
+ * not know. With `known`, the push carries the rows outside it; with null,
+ * it carries none.
  */
 export function planPush({ known, ...inputs }) {
   return push(inputs, known ? (key) => !known.has(key) : () => false);
 }
 
 /** The follow-up to a push the recipient answered with `missing`: the same
- * order and content time, carrying exactly those rows. */
+ * order, revisions, content time and snapshot, carrying exactly those rows. */
 export function rowsForMissing(inputs, missing) {
   const wanted = new Set(missing);
   return push(inputs, (key) => wanted.has(key));
+}
+
+/** The principals whose index must remove the Page when its metadata moves
+ * from `previous` to `next`: recipients of `previous` that `next` no longer
+ * lists. */
+export function removedRecipients(previous, next) {
+  const kept = new Set(searchRecipients(next).map((recipient) => recipient.principal));
+  return searchRecipients(previous)
+    .map((recipient) => recipient.principal)
+    .filter((principal) => !kept.has(principal));
 }
