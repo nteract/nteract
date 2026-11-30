@@ -2023,6 +2023,30 @@ function App() {
         <>
           <PagePicker
             open={pickerOpen}
+            subPages={
+              pickerOpen &&
+              placement?.kind === "page" &&
+              session &&
+              !session.authRequired &&
+              !session.accessProblem &&
+              !session.accessDenied &&
+              !session.accessReloadRequired &&
+              !session.trash &&
+              session.identity?.principal &&
+              session.identity.principal === account?.principal && (
+                <SubPages
+                  key={JSON.stringify([session.pageId, session.identity.principal])}
+                  pageId={session.pageId}
+                  principal={session.identity.principal}
+                  call={tool}
+                  onOtherAccount={() => accountHooks.otherAccount()}
+                  onOpen={(id, options) => {
+                    picker.close();
+                    return open(id, options);
+                  }}
+                />
+              )
+            }
             pages={listedPages}
             loading={pickerLoading}
             currentId={page?.page_id}
@@ -2092,23 +2116,6 @@ function App() {
                     onOpenPage={open}
                   />
                 )}
-                {placement?.kind === "page" &&
-                  !session.authRequired &&
-                  !session.accessProblem &&
-                  !session.accessDenied &&
-                  !session.accessReloadRequired &&
-                  !session.trash &&
-                  session.identity?.principal &&
-                  session.identity.principal === account?.principal && (
-                    <SubPages
-                      key={JSON.stringify([session.pageId, session.identity.principal])}
-                      pageId={session.pageId}
-                      principal={session.identity.principal}
-                      call={tool}
-                      onOtherAccount={() => accountHooks.otherAccount()}
-                      onOpen={open}
-                    />
-                  )}
                 {session.authRequired && (
                   <p className="error" role="alert">
                     {session.authProblem}{" "}

@@ -448,6 +448,7 @@ try {
     [["project", title]],
   );
   await owner.goto(`${origin}/p/${roadmap.page_id}`);
+  await owner.getByRole("button", { name: /, switch page$/ }).click();
   await owner.getByText("Sub-pages", { exact: true }).click();
   const subPages = owner.getByRole("navigation", { name: "Sub-pages", exact: true });
   await subPages.getByRole("link", { name: "Q4 plan" }).click();
@@ -838,10 +839,12 @@ try {
   const [sub] = (await ok("owner", "list_pages", { parent_id: rowCreated.page_id })).pages;
   await expect(phone).toHaveURL(pageAddress(origin, sub.page_id), { timeout: 30000 });
   await expect(phone.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
+  await phone.getByRole("button", { name: /, switch page$/ }).tap();
   await phone.getByText("Sub-pages", { exact: true }).tap();
   await expect(phone.getByRole("navigation", { name: "Sub-pages", exact: true })).toContainText(
     "No sub-pages you can open.",
   );
+  await phone.getByRole("button", { name: "Close Pages" }).tap();
   await fitsScreen("a new sub-page at 640px");
   complete(
     "At 640px the Project shows its chip, Pages and New Page; Document actions adds a sub-page",
