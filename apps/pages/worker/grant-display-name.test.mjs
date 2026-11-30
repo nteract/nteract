@@ -15,6 +15,10 @@ test("only a recipient's provider name fills a bare active grant", () => {
     observeDirectMemberName(record({ displayName: principal }), identity),
     record({ displayName: "Recipient" }),
   );
+  assert.deepEqual(
+    observeDirectMemberName(record({ displayName: "  " }), identity),
+    record({ displayName: "Recipient" }),
+  );
   for (const member of [
     { role: "none" },
     { displayName: "Directory name" },

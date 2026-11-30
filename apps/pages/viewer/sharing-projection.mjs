@@ -6,7 +6,8 @@ import { fnv1a } from "./string-hash.mjs";
 export function directMemberLabel(principal, member) {
   const uuid = /:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu.exec(principal)?.[1];
   const reference = `Account ${uuid ?? fnv1a(principal).toString(16).padStart(8, "0")}`;
-  const name = member.displayName !== principal && member.displayName;
+  const storedName = typeof member.displayName === "string" ? member.displayName.trim() : "";
+  const name = storedName !== principal && storedName.slice(0, 128);
   return {
     label: name || member.email || reference,
     ...(name && { actionLabel: `${name}, ${reference}`, title: `${name}, ${reference}` }),

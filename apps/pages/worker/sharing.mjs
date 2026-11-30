@@ -94,15 +94,17 @@ export async function sharingProjection(metadata, identity, env = {}, now = Date
 }
 /** An explicit open can fill just the authenticated recipient's active, bare grant.
  * accountDisplayName comes from the host's identity provider. ACL revision and
- * member generation fence changes to access, which this observation preserves. */
+ * member generation fence changes to access, which this observation preserves.
+ * A saved name is a snapshot, like a directory pick. Later visits keep it. */
 export function observeDirectMemberName(record, identity) {
   const principal = identity.principal;
   const member = record.acl?.members?.[principal];
+  const storedName = typeof member?.displayName === "string" && member.displayName.trim();
   const name =
     typeof identity.accountDisplayName === "string" && identity.accountDisplayName.trim();
   if (
     !roleValid(member?.role) ||
-    (member.displayName && member.displayName !== principal) ||
+    (storedName && storedName !== principal) ||
     member.email ||
     !name ||
     name === principal ||
