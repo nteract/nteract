@@ -48,6 +48,13 @@ export async function readLimited(response) {
   return new TextDecoder().decode(bytes);
 }
 
+/** Cancels an unread response body so its stream does not linger. */
+export async function discardBody(response) {
+  try {
+    await response?.body?.cancel?.();
+  } catch {}
+}
+
 /** A request to authsu. Redirects are refused: a code, a verifier or a
  * refresh token must stay at the endpoint discovery named. */
 export async function authsuFetch(fetcher, url, init = {}) {
@@ -63,7 +70,7 @@ export async function authsuFetch(fetcher, url, init = {}) {
     throw new AuthsuUnavailable();
   }
   if (response.status >= 300 && response.status < 400) {
-    void response.body?.cancel().catch(() => {});
+    await discardBody(response);
     throw new AuthsuProtocolError();
   }
   return response;

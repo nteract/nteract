@@ -18,8 +18,9 @@
  * move them to Trash, which no limit caps at 0. A quota never deletes or hides
  * a Page the account already has.
  *
- * Only server-verified email counts. An API key's identity carries the email
- * the identity provider's account endpoint verified. A browser session or OAuth grant carries only HMAC
+ * Only server-verified email counts. An API key's or Kilo agent token's
+ * identity carries the email the identity provider's account endpoint verified.
+ * A browser session or OAuth grant carries only HMAC
  * bindings of the verified email and its domain (app-session.ts), so each rule
  * is checked against those bindings at the time they were verified. Nothing a
  * caller sends is read as an email.
@@ -164,7 +165,7 @@ async function snapshot(db, now) {
 
 /** What an identity proves about its email, or null when it proves nothing. */
 export function quotaEvidence(identity) {
-  if (identity?.credentialKind === "api-key") {
+  if (["api-key", "kilo-token"].includes(identity?.credentialKind)) {
     if (typeof identity.verifiedEmail !== "string") return null;
     let email;
     try {

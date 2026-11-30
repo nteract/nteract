@@ -18,9 +18,10 @@ import {
   DirectoryProtocolError,
   DirectoryRateLimited,
   MEMBER_SEARCH,
+  retryAfterMs,
 } from "./organization-directory.mjs";
-import { authsuPrincipal, authsuPrincipalNamespace } from "./authsu-config.mjs";
-import { authsuFetch, readLimited } from "./authsu-http.mjs";
+import { authsuIssuer, authsuPrincipal, authsuPrincipalNamespace } from "./authsu-config.mjs";
+import { authsuFetch, discardBody, readLimited } from "./authsu-http.mjs";
 
 export const DIRECTORY_SCOPE = "directory:read";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -52,16 +53,27 @@ export function authsuOrganizationId(claims) {
 const credentialBinding = (issuer, principal, organizationId) =>
   JSON.stringify(["authsu-directory", issuer, principal, organizationId]);
 
+/** Whether a token response grants `directory:read`. Per RFC 6749 §5.1, a
+ * refresh response may omit `scope` when unchanged; `inheritedDirectoryScope`
+ * carries forward an already-granted capability in that case, while an
+ * explicit `scope` without `directory:read` drops it. */
+export function hasDirectoryScope(tokens, { inheritedDirectoryScope = false } = {}) {
+  if (tokens?.scope === undefined) return inheritedDirectoryScope === true;
+  return typeof tokens.scope === "string" && tokens.scope.split(" ").includes(DIRECTORY_SCOPE);
+}
+
 // Only the short-lived access token is needed by the directory. The refresh
 // token stays with the browser session that owns its rotation.
-export async function sealDirectoryAccess(env, config, principal, organizationId, tokens, sentAt) {
-  if (
-    !organizationId ||
-    !tokens.access_token ||
-    typeof tokens.scope !== "string" ||
-    !tokens.scope.split(" ").includes(DIRECTORY_SCOPE)
-  )
-    return null;
+export async function sealDirectoryAccess(
+  env,
+  config,
+  principal,
+  organizationId,
+  tokens,
+  sentAt,
+  options,
+) {
+  if (!organizationId || !tokens?.access_token || !hasDirectoryScope(tokens, options)) return null;
   return sealServerSecret(
     env,
     { token: tokens.access_token, expiresAt: sentAt + tokens.expires_in * 1000 },
@@ -69,11 +81,22 @@ export async function sealDirectoryAccess(env, config, principal, organizationId
   );
 }
 
+function configuredIssuer(env) {
+  let issuer;
+  try {
+    issuer = authsuIssuer(env);
+  } catch {
+    throw new DirectoryUnavailable();
+  }
+  if (!issuer) throw new DirectoryUnavailable();
+  return issuer;
+}
+
 async function lookup(env, fetcher, { principal, organizationId, credential }, selector) {
   if (!credential) throw new DirectoryUnavailable();
   if (!UUID.test(organizationId)) return { refused: "request" };
   // A credential can only be opened for the issuer that signed the session.
-  const issuer = new URL(env.PAGES_AUTHSU_URL).origin;
+  const issuer = configuredIssuer(env);
   let grant;
   try {
     grant = await openServerSecret(
@@ -95,11 +118,22 @@ async function lookup(env, fetcher, { principal, organizationId, credential }, s
   } catch {
     throw new DirectoryUnavailable();
   }
-  if (response.status === 401 || response.status === 403) return { refused: "credential" };
-  if (response.status === 400) return { refused: "request" };
-  if (response.status === 429)
-    throw new DirectoryRateLimited(Number(response.headers.get("retry-after")) * 1000);
-  if (!response.ok) throw new DirectoryUnavailable();
+  if (response.status === 401 || response.status === 403) {
+    await discardBody(response);
+    return { refused: "credential" };
+  }
+  if (response.status === 400) {
+    await discardBody(response);
+    return { refused: "request" };
+  }
+  if (response.status === 429) {
+    await discardBody(response);
+    throw new DirectoryRateLimited(retryAfterMs(response.headers.get("retry-after")));
+  }
+  if (!response.ok) {
+    await discardBody(response);
+    throw new DirectoryUnavailable();
+  }
   let members;
   try {
     ({ members } = JSON.parse(await readLimited(response)));

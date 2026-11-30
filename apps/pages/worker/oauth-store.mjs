@@ -1,5 +1,9 @@
 import { randomSecret, secretHash } from "@nteract/session";
 import { pagesPublicOrigin } from "../agent-guide.mjs";
+import { identityProvider } from "../identity-provider.mjs";
+import { authsuPrincipalNamespace } from "./authsu-config.mjs";
+import { kiloPrincipalNamespace } from "./kilo-config.mjs";
+import { tailscalePrincipalNamespace } from "./tailscale-config.mjs";
 import { isolateSetup } from "./isolate-setup.mjs";
 import { logAuthEvent } from "./auth-events.mjs";
 import { OAUTH_REFRESH_REUSE_SECONDS, OAUTH_REFRESH_SECONDS } from "../shared/oauth-grant.mjs";
@@ -89,7 +93,12 @@ function narrowedScope(requested, previous) {
     throw new OAuthStoreError("invalid_scope");
   return scope;
 }
-function contextFor(env) {
+const normalizedOrigin = (value) =>
+  String(value ?? "")
+    .trim()
+    .replace(/\/$/, "");
+
+function legacyContextFor(env) {
   return JSON.stringify([
     pagesPublicOrigin(env),
     env.NOTEBOOK_CLOUD_OIDC_ISSUER?.trim() ?? "",
@@ -97,6 +106,39 @@ function contextFor(env) {
     env.NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE?.trim() ?? "",
     env.NOTEBOOK_CLOUD_OIDC_USERINFO_URL?.trim() ?? "",
   ]);
+}
+
+function contextFor(env) {
+  const origin = pagesPublicOrigin(env);
+  const provider = identityProvider(env).id;
+  if (provider === "authsu") {
+    return JSON.stringify([
+      "authsu",
+      origin,
+      normalizedOrigin(env.PAGES_AUTHSU_URL),
+      env.PAGES_AUTHSU_RESOURCE?.trim() || origin,
+      authsuPrincipalNamespace(env),
+    ]);
+  }
+  if (provider === "kilo") {
+    return JSON.stringify([
+      "kilo",
+      origin,
+      normalizedOrigin(env.PAGES_KILO_APP_URL),
+      env.PAGES_KILO_AUDIENCE?.trim() ?? "",
+      kiloPrincipalNamespace(env),
+    ]);
+  }
+  if (provider === "tailscale") {
+    return JSON.stringify(["tailscale", origin, tailscalePrincipalNamespace(env)]);
+  }
+  return legacyContextFor(env);
+}
+
+function revocationContextsFor(env) {
+  const current = contextFor(env);
+  const legacy = legacyContextFor(env);
+  return current === legacy ? [current] : [current, legacy];
 }
 function authorizationRequest(env, input) {
   const clientId = boundedString(input.clientId);
@@ -755,14 +797,15 @@ async function accountDatabase(env, principal) {
   return db;
 }
 
-async function liveGrantsFor(db, env, principal, now, limit) {
+async function liveGrantsFor(db, contexts, principal, now, limit) {
+  const contextClause = contexts.length === 1 ? "context = ?" : "context IN (?, ?)";
   const rows = await statement(
     db,
     `SELECT id, client_id, scope, created_at, expires_at FROM pages_oauth_grants
-    WHERE principal = ? AND context = ? AND revoked_at IS NULL AND expires_at > ?
+    WHERE principal = ? AND ${contextClause} AND revoked_at IS NULL AND expires_at > ?
     ORDER BY created_at IS NULL, created_at DESC, expires_at DESC LIMIT ?`,
     principal,
-    contextFor(env),
+    ...contexts,
     now,
     limit,
   ).all();
@@ -776,7 +819,7 @@ async function liveGrantsFor(db, env, principal, now, limit) {
 export async function listGrantsFor(env, principal, { now } = {}) {
   now = seconds(now);
   const db = await accountDatabase(env, principal);
-  const rows = await liveGrantsFor(db, env, principal, now, LISTED_GRANTS);
+  const rows = await liveGrantsFor(db, [contextFor(env)], principal, now, LISTED_GRANTS);
   return Promise.all(
     rows.map(async (row) => ({
       handle: await grantHandle(row.id),
@@ -811,17 +854,19 @@ export async function revokeGrantFor(env, principal, handle, { now } = {}) {
   now = seconds(now);
   if (typeof handle !== "string" || !secretPattern.test(handle)) return false;
   const db = await accountDatabase(env, principal);
+  const contexts = revocationContextsFor(env);
+  const contextClause = contexts.length === 1 ? "context = ?" : "context IN (?, ?)";
   let target;
-  for (const row of await liveGrantsFor(db, env, principal, now, SEARCHED_GRANTS))
+  for (const row of await liveGrantsFor(db, contexts, principal, now, SEARCHED_GRANTS))
     if ((await grantHandle(row.id)) === handle) target = row.id;
   if (!target) return false;
   const count = await revokeGrantRows(
     db,
     env,
     `UPDATE pages_oauth_grants SET revoked_at = ?
-    WHERE id = ? AND principal = ? AND context = ? AND revoked_at IS NULL
+    WHERE id = ? AND principal = ? AND ${contextClause} AND revoked_at IS NULL
     RETURNING id, client_id, identity_json`,
-    [now, target, principal, contextFor(env)],
+    [now, target, principal, ...contexts],
     "disconnected",
   );
   return count === 1;
@@ -847,20 +892,21 @@ export async function revokeGrantsFor(
 ) {
   now = seconds(now);
   const db = await accountDatabase(env, principal);
-  const context = contextFor(env);
+  const contexts = revocationContextsFor(env);
+  const contextClause = contexts.length === 1 ? "context = ?" : "context IN (?, ?)";
   await db.batch([
     statement(
       db,
-      "DELETE FROM pages_oauth_consents WHERE principal = ? AND context = ?",
+      `DELETE FROM pages_oauth_consents WHERE principal = ? AND ${contextClause}`,
       principal,
-      context,
+      ...contexts,
     ),
     // consumed_by IS NULL is served by pages_oauth_codes_grant.
     statement(
       db,
-      `DELETE FROM pages_oauth_codes WHERE consumed_by IS NULL AND context = ?
+      `DELETE FROM pages_oauth_codes WHERE consumed_by IS NULL AND ${contextClause}
       AND CASE WHEN json_valid(identity_json) THEN json_extract(identity_json, '$.principal') END = ?`,
-      context,
+      ...contexts,
       principal,
     ),
   ]);
@@ -868,9 +914,9 @@ export async function revokeGrantsFor(
     db,
     env,
     `UPDATE pages_oauth_grants SET revoked_at = ?
-    WHERE principal = ? AND context = ? AND revoked_at IS NULL AND expires_at > ?
+    WHERE principal = ? AND ${contextClause} AND revoked_at IS NULL AND expires_at > ?
     RETURNING id, client_id, identity_json`,
-    [now, principal, context, now],
+    [now, principal, ...contexts, now],
     reason,
   );
 }

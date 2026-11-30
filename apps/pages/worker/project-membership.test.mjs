@@ -607,3 +607,109 @@ test("accepting an invitation drops its index row and leaves other invitations",
   assert.equal((await w.call("member", "list_projects")).body.projects.length, 1);
   assert.equal(capture.find("invitation.accepted").length, 1);
 });
+
+test("Space sharing mutations keep host/receipt/ keys bounded to 64 entries in batches without blocking side effects", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Bounded receipts");
+  const storage = w.projects.get(project.project_id).ctx.storage;
+  // Seed > 128 excess receipts to exercise batched deletes (<= 128 keys per batch).
+  for (let i = 0; i < 200; i++)
+    await storage.put(`host/receipt/seed-${String(i).padStart(3, "0")}`, {
+      fingerprint: "f",
+      receipt: {},
+      at: i,
+    });
+  const deleteBatches = [];
+  const origDelete = storage.delete.bind(storage);
+  storage.delete = async (key) => {
+    deleteBatches.push(key);
+    return origDelete(key);
+  };
+  const granted = await w.call("owner", "manage_project_access", {
+    project_id: project.project_id,
+    action: "set_role",
+    principal: w.member,
+    role: "viewer",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(granted.status, 200, JSON.stringify(granted.body));
+  const receipts = await storage.list({ prefix: "host/receipt/" });
+  assert.equal(receipts.size, 64);
+  assert.ok(deleteBatches.every((batch) => Array.isArray(batch) && batch.length <= 128));
+  assert.equal(
+    deleteBatches.reduce((sum, batch) => sum + batch.length, 0),
+    201 - 64,
+  );
+
+  // A failure in receipt pruning must not fail a committed mutation or skip side effects.
+  await storage.put("host/receipt/extra-to-prune", { fingerprint: "f", receipt: {}, at: 0 });
+  storage.delete = async () => {
+    throw new Error("prune delete failed");
+  };
+  const revoked = await w.call("owner", "manage_project_access", {
+    project_id: project.project_id,
+    action: "set_role",
+    principal: w.member,
+    role: null,
+    expected_revision: granted.body.revision,
+    nonce: w.key(),
+  });
+  assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+  assert.deepEqual(revoked.body.members, {});
+  assert.equal((await w.catalogStorage(w.member).list({ prefix: "project-discovery/" })).size, 0);
+});
+
+test("a failing Catalog discovery removal does not turn a committed member removal into a 500", async (t) => {
+  for (const mode of ["throw", "status-500"]) {
+    const w = await world(t);
+    const project = await w.createProject(`Resilient ${mode}`);
+    const granted = await w.call("owner", "manage_project_access", {
+      project_id: project.project_id,
+      action: "set_role",
+      principal: w.member,
+      role: "viewer",
+      expected_revision: 0,
+      nonce: w.key(),
+    });
+    assert.equal(granted.status, 200);
+    const getByName = w.env.CATALOGS.getByName.bind(w.env.CATALOGS);
+    let canceled = false;
+    t.mock.method(w.env.CATALOGS, "getByName", (principal) => {
+      const stub = getByName(principal);
+      if (principal !== w.member) return stub;
+      return {
+        fetch: async (request) => {
+          if (new URL(request.url).pathname === "/internal/project-discovery") {
+            if (mode === "throw") throw new Error("catalog transient outage");
+            return {
+              ok: false,
+              status: 500,
+              body: {
+                cancel: async () => {
+                  canceled = true;
+                },
+              },
+            };
+          }
+          return stub.fetch(request);
+        },
+      };
+    });
+    const revoked = await w.call("owner", "manage_project_access", {
+      project_id: project.project_id,
+      action: "set_role",
+      principal: w.member,
+      role: null,
+      expected_revision: 1,
+      nonce: w.key(),
+    });
+    assert.equal(revoked.status, 200, `${mode}: ${JSON.stringify(revoked.body)}`);
+    assert.deepEqual(revoked.body.members, {});
+    if (mode === "status-500") assert.equal(canceled, true);
+    assert.equal(
+      (await w.call("member", "get_project", { project_id: project.project_id })).status,
+      404,
+    );
+  }
+});

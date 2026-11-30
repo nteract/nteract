@@ -69,6 +69,14 @@ export class DirectoryRateLimited extends Error {
   }
 }
 
+/** A directory's `Retry-After`, as whole seconds, in milliseconds, at most an
+ * hour; undefined for anything else. */
+export function retryAfterMs(header) {
+  if (!/^\d{1,4}$/.test(header?.trim() ?? "")) return undefined;
+  const seconds = Number(header.trim());
+  return seconds > 0 ? Math.min(seconds, 3600) * 1000 : undefined;
+}
+
 /** The directory answered with something Pages doesn't accept. */
 export class DirectoryProtocolError extends Error {
   constructor() {

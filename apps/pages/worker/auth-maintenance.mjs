@@ -11,6 +11,8 @@
 // cleanupOAuthStore), rows of grants revoked more than REVOKED_GRANT_GRACE_SECONDS
 // ago, and invitation index rows past their expiry.
 import { deleteExpiredOidcRows } from "@nteract/session";
+import { deleteExpiredAuthsuLoginTransactions } from "./authsu-signin.mjs";
+import { deleteExpiredKiloHandoffs } from "./kilo-handoff.mjs";
 import {
   cleanupOAuthTable,
   deleteRevokedGrantRows,
@@ -55,6 +57,15 @@ export const AUTH_SWEEP_PHASES = Object.freeze([
     name: `expired:${table}`,
     run: (env, { now, limit }) => cleanupOAuthTable(env, table, { now: seconds(now), limit }),
   })),
+  {
+    name: "authsu_login_transactions",
+    run: (env, { now, limit }) =>
+      deleteExpiredAuthsuLoginTransactions(env, { now: seconds(now), limit }),
+  },
+  {
+    name: "kilo_handoffs",
+    run: (env, { now, limit }) => deleteExpiredKiloHandoffs(env, { now: seconds(now), limit }),
+  },
   {
     name: "pages_project_invitations",
     run: (env, { now, limit }) => deleteExpiredProjectInvitations(env, { now, limit }),
