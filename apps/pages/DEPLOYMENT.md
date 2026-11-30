@@ -44,7 +44,7 @@ state, find out which kind it is.
 | Projection, in D1 | `pages_catalog_pages`, `pages_catalog_access`, `pages_catalog_spaces`, `pages_catalog_accounts` | A copy of the Durable Object state above, written from it for listing and search | Rebuild: reconciliation regenerates the rows from the Durable Objects. Never edit by hand |
 | Normative, in D1 only | `page_tags` | Every Page's tags | Restore point only. Nothing can rebuild it |
 | Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill` | Each account's full-text index of the Pages it reads, and the backfill's backoff, written only while `PAGES_SEARCH_INDEX` is set | Rebuild: clear the text and the Page hosts push it again |
-| Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text | Restore point only. A Page host re-sends no removal, and an index refuses a lower revision |
+| Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text | Restore point only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Restore point. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
 For the first two rows the Durable Object is the source of truth and D1 is kept
@@ -97,7 +97,14 @@ No profile sets it.
   one such wave per person who searches. Watch Durable Object request and
   duration counts for the Page class, `search-push` and `search-backfill`
   failures in the Worker log, and each Catalog object's storage size: an index
-  measured about three times the size of the text it holds.
+  measured about three times the size of the text it holds. After the wave,
+  each content flush sends one small push to each direct reader, and a search
+  that follows a change to the account's entries lists them once to compare
+  them with the index.
+- **Deleting a Page waits for its readers.** With the gate set, a permanent
+  deletion repeats its last step until every Catalog that may hold the Page's
+  text has answered the removal. A Catalog that stays unreachable holds that
+  Page's deletion open.
 - **Gate unset again.** Pushes, searches and the backfill stop. The tables and
   `host/search-push` records stay where they are and are not read. A Page
   deleted while the gate is off keeps its record, which names the people it

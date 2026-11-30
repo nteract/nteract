@@ -121,20 +121,25 @@ directly, the same list the title projection delivers to. A direct share
 holds at most 100 people.
 
 The Page host keeps a record, `host/search-push`: its push revision, the
-snapshot that names the pushed content, the document heads it was built from,
-and for each principal the revision that principal's index acknowledged. One
-pass builds the sections, pushes to each recipient that is behind, and sends
-a removal to each principal in the record that is no longer a recipient. The
-record is stored before the first call leaves, with a zero for each new
-recipient, so a push that lands without an acknowledgement still gets its
-removal later.
+snapshot that names the pushed content, the content time it pushed, the
+document heads it was built from, and for each principal the revision that
+principal's index acknowledged. One pass builds the sections, pushes to each
+recipient that is behind, and sends a removal to each principal in the
+record that is no longer a recipient. The record is stored before the first
+call leaves, with a zero for each new recipient and each removal target. A
+push that lands without an acknowledgement still gets its removal later, and
+a removal that lands without one does not hide a later grant.
 
 A pass runs after each content-activity flush, after an access change, after
 a move to Trash or a restore, and when a host loads and its record shows
-something pending: no record, changed heads, or a recipient that is behind. A
-Page created or opened after the gate is set therefore indexes itself. A
-failed pass waits with backoff and retries on the Page's next request; no
-timer is armed.
+something pending: no record, changed heads or content time, a recipient
+that is behind, or a principal to remove. A Page created or opened after the
+gate is set therefore indexes itself. A failed pass waits with backoff and
+retries on the Page's next request; no timer is armed.
+
+A permanent deletion sends the removals again as its own step and repeats
+that step until every Catalog in the record has answered. Only then does the
+record go. A purge cannot leave a Page's text in a reader's index.
 
 A push names every section of the Page in order by its hash and carries text
 only for the rows the host believes the recipient lacks. The recipient answers
@@ -144,7 +149,7 @@ and the backfill.
 
 A push carries three revisions from the Page host: its access revision, its
 lifecycle revision, and a push revision the host raises each time the Page's
-search rows change. The index refuses a push that is behind on any of them. A
+search rows change or its content time moves. The index refuses a push that is behind on any of them. A
 removal carries the access and lifecycle revisions and no content. It leaves a
 tombstone with those revisions and nothing else, so a push that was already on
 its way cannot bring the Page back; a later grant or a restore, at a higher
@@ -237,21 +242,30 @@ waits behind either.
 An index row is a candidate. An owned hit is shown only while the Catalog's
 own entry for the Page is active. A shared hit is shown only after the Page's
 host checks the caller's credentials, which wakes at most one Page object per
-shared hit. The search asks the index for twice its limit so the next
-candidate can replace a dropped one.
+shared hit. The search asks the index for twice its limit, then for wider
+windows up to 200 candidates, until the limit is filled or the matches run
+out.
 
 ### The backfill
 
-A Page that no host has pushed since the gate was set is missing.
-`pagesToIndex` names the missing among the account's active owned Pages and
-its `shared/` entries. A search arms the Catalog's alarm. Each alarm asks the
-hosts of up to 20 missing Pages to run a pass, four at a time, then reads the
-index again and arms the next alarm. A Page that stays missing gets a
-backoff that doubles from one minute to one day. A change to the section
-builder's version makes every Page missing again and reuses the same pass.
+A Page is behind when the index has no complete row for it, or its row is
+older than the content time on the account's own entry. `pagesToIndex` names
+those among the account's active owned Pages and its `shared/` entries. A
+search arms the Catalog's alarm. Each alarm asks the hosts of up to 20 of
+them to run a pass, four at a time, then reads the index again and arms the
+next alarm. A change to the section builder's version puts every Page behind
+and reuses the same pass.
+
+The ask names the account. The host pushes to it whatever its record says,
+which is how an index that lost its text gets it back, and answers whether
+the account is a direct reader. A Page whose host says no, or cannot open
+its documents, is marked and not asked again; a link-audience reader's
+entries end there. A host that does not answer gets a backoff that doubles
+from one minute to one day.
 
 Only a search starts it, so an account that never searches loads no Page
-hosts. The Catalog had no alarm before this one.
+hosts. Once nothing is left, a search compares again only after one of the
+account's entries changes. The Catalog had no alarm before this one.
 
 ### The wiring on celld
 
@@ -289,10 +303,13 @@ changes.
   no copy and finds nothing.
 - Nothing calls `recordPageActivity`, and `page_activity` is not created.
   Ranking uses the text match and the content time only.
-- A Page purged before its Trash removals were delivered leaves rows in its
-  readers' indexes. The access check hides them; nothing deletes them.
-- A Page whose documents its host cannot open is never indexed, and keeps
-  `indexing.pending` above zero for its owner.
+- A permanent deletion waits for every Catalog that may hold the Page. One
+  that stays unreachable holds the deletion open.
+- A Page whose documents its host cannot open is never indexed.
+- A Project's content document is in its owner's index and is never shown:
+  the Catalog does not list it as a Page.
+- An entry written while a backfill pass runs is compared at the next change
+  to the account's entries, not at once.
 - A host evicted before its trailing content flush loses up to a minute of
   edits from the index until the Page is next loaded, when the changed heads
   queue a pass.
