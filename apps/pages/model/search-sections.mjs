@@ -1,7 +1,7 @@
 // A Page's search sections: its body text cut at headings, as rows a search
 // index stores. This is a pure projection of a loaded Page document; it does
-// no I/O, and nothing it returns is normative. worker/search-index.mjs writes
-// the rows to D1.
+// no I/O, and nothing it returns is normative. The Page host pushes the rows
+// to its readers' indexes (worker/search-push.mjs).
 //
 // A section runs from one top-level heading to the next one of any level.
 // Content before the first heading is the lead section, with a null anchor
