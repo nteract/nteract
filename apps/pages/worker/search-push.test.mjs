@@ -7,6 +7,7 @@ import {
   nextPushState,
   planPush,
   pushKeys,
+  pushRevisions,
   pushSnapshot,
   removedRecipients,
   rowsForMissing,
@@ -39,11 +40,13 @@ test("searchRecipients: the owner, then direct members with a reading role", () 
     owner: "user:o",
     acl: {
       members: {
-        "user:v": { role: "viewer" },
-        "user:c": { role: "commenter" },
-        "user:e": { role: "editor" },
-        "user:x": { role: "none" },
-        "user:o": { role: "editor" },
+        "user:v": { role: "viewer", generation: 1 },
+        "user:c": { role: "commenter", generation: 1 },
+        "user:e": { role: "editor", generation: 1 },
+        "user:x": { role: "none", generation: 1 },
+        "user:o": { role: "editor", generation: 1 },
+        // A row the host would not honour: no generation.
+        "user:u": { role: "viewer" },
       },
     },
   };
@@ -113,6 +116,7 @@ test("pushSnapshot names the builder version, title and order", async (t) => {
     { ...page, title: "Other" },
     { ...page, sections: [...page.sections].reverse() },
     { ...page, builderVersion: SEARCH_BUILDER_VERSION + 1 },
+    { ...page, truncated: true },
   ])
     assert.notEqual(await pushSnapshot(changed), snapshot);
 });
@@ -132,12 +136,22 @@ test("nextPushState: first, same snapshot, changed snapshot", () => {
 test("removedRecipients names who loses the Page when access changes", () => {
   const previous = {
     owner: "user:o",
-    acl: { members: { "user:a": { role: "viewer" }, "user:b": { role: "editor" } } },
+    acl: {
+      members: {
+        "user:a": { role: "viewer", generation: 1 },
+        "user:b": { role: "editor", generation: 1 },
+      },
+    },
   };
   assert.deepEqual(removedRecipients(previous, previous), []);
   const next = {
     owner: "user:o",
-    acl: { members: { "user:a": { role: "none" }, "user:c": { role: "viewer" } } },
+    acl: {
+      members: {
+        "user:a": { role: "none", generation: 1 },
+        "user:c": { role: "viewer", generation: 1 },
+      },
+    },
   };
   assert.deepEqual(removedRecipients(previous, next), ["user:a", "user:b"]);
   assert.deepEqual(removedRecipients(next, previous), ["user:c"]);
@@ -148,7 +162,7 @@ test("removedRecipients names who loses the Page when access changes", () => {
 test("trash removes the Page from every recipient and a restore brings them back", () => {
   const active = {
     owner: "user:o",
-    acl: { members: { "user:a": { role: "viewer" } } },
+    acl: { members: { "user:a": { role: "viewer", generation: 1 } } },
   };
   const trashed = { ...active, deleted: true, trash: true };
   const purged = { ...trashed, purged: true };
@@ -160,4 +174,13 @@ test("trash removes the Page from every recipient and a restore brings them back
     searchRecipients(active).map((recipient) => recipient.principal),
     ["user:o", "user:a"],
   );
+});
+
+test("pushRevisions reads absent host revisions as zero", () => {
+  assert.deepEqual(pushRevisions({ owner: "user:o" }), { aclRevision: 0, lifecycleRevision: 0 });
+  assert.deepEqual(pushRevisions(undefined), { aclRevision: 0, lifecycleRevision: 0 });
+  assert.deepEqual(pushRevisions({ acl: { revision: 4 }, lifecycleRevision: 2 }), {
+    aclRevision: 4,
+    lifecycleRevision: 2,
+  });
 });
