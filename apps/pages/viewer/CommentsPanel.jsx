@@ -1248,9 +1248,13 @@ function EditMessage({ session, threadId, messageId, initial, initialFormat, ope
     form.current.querySelector('[role="textbox"]')?.focus();
   }, []);
   function close() {
+    const panel = form.current.parentElement;
     form.current.close();
     onClose();
-    requestAnimationFrame(() => opener.isConnected && opener.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      const target = opener.isConnected ? opener : panel.querySelector("button:not(:disabled)");
+      target?.focus({ preventScroll: true });
+    });
   }
   const dirty = value.spans !== initial && hasDraftText(value);
   function cancel() {
@@ -1276,6 +1280,8 @@ function EditMessage({ session, threadId, messageId, initial, initialFormat, ope
     };
   }, [session, threadId, messageId, dirty]);
   const live = () => session.commentMessage(threadId, messageId);
+  const message = live();
+  const removed = !message || Boolean(message.deletedAt);
   return (
     <dialog
       ref={form}
@@ -1287,13 +1293,14 @@ function EditMessage({ session, threadId, messageId, initial, initialFormat, ope
         if (!busy) cancel();
       }}
     >
+      {removed && <p role="status">This comment was removed. You can copy your changes.</p>}
       <CommentForm
         label="Edit comment"
         submitLabel="Save"
         value={value}
         onChange={setValue}
         onBusyChange={setBusy}
-        disabled={!session.canComment}
+        disabled={removed || !session.canComment}
         onCancel={cancel}
         copyOnError
         onSuccess={close}

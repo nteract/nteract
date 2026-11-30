@@ -283,14 +283,12 @@ test("an edit can still be copied if the thread disappears while the dialog is o
   f.props.threads = f.props.threads.slice(1);
   f.props.session.commentMessage = () => undefined;
   await f.render();
-  await f.click(f.container.querySelector(".message-edit-dialog .comment-send"));
   assert.equal(editor.isConnected, true);
   assert.equal(editor.value, "Keep my unsent edit");
-  assert.match(
-    f.container.querySelector(".message-edit-dialog [role=alert]").textContent,
-    /removed/,
-  );
-  assert.match(f.container.querySelector(".message-edit-dialog").textContent, /Copy/);
+  const dialog = f.container.querySelector(".message-edit-dialog");
+  assert.equal(dialog.querySelector(".comment-send").disabled, true);
+  assert.match(dialog.querySelector("[role=status]").textContent, /removed/);
+  assert.ok([...dialog.querySelectorAll("button")].some((b) => b.textContent === "Copy"));
   assert.deepEqual(f.calls, []);
 });
 
