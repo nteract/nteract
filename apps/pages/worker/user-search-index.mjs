@@ -165,12 +165,16 @@ export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
       // Projection bookkeeping for the Catalog's backfill
       // (worker/search-backfill.mjs): one row per Page its host was asked to
       // index and still isn't, with how many asks went unanswered and the
-      // time in ms before which no pass asks again. Clearing it only causes
-      // another ask.
+      // time in ms before which no pass asks again. `eligible` is 0 for a
+      // Page whose host answered that this account is not a recipient, or
+      // that it cannot open the Page: no pass asks for it again, and it is
+      // not pending, until a push for it applies and drops the row.
+      // Clearing it only causes another ask.
       `CREATE TABLE IF NOT EXISTS search_backfill (
         page_id TEXT PRIMARY KEY,
         attempts INTEGER NOT NULL,
-        retry_ms INTEGER NOT NULL
+        retry_ms INTEGER NOT NULL,
+        eligible INTEGER NOT NULL DEFAULT 1
       )`,
     ]),
   }),
@@ -219,6 +223,10 @@ export function migratePageActivity(storage, now) {
 /** The most Pages a relevance search takes by text score alone. Pages in the
  * activity list that match are added beyond it. */
 export const SEARCH_CANDIDATE_LIMIT = 500;
+/** The most candidates searchIndex returns for a caller that confirms them
+ * and asks for a wider `window` when the confirmation drops some
+ * (search-catalog.mjs searchAccount). */
+export const SEARCH_CANDIDATE_WINDOW_MAX = 4 * SEARCH_MAX_LIMIT;
 /** The most activity entries a search ranks with, and the default count
  * recentPageActivity returns. */
 export const SEARCH_ACTIVITY_MAX = 200;
@@ -599,17 +607,28 @@ export function recentPageActivity(storage, limit = SEARCH_ACTIVITY_MAX) {
     .map((row) => [row.page_id, row.edited_ms, row.opened_ms]);
 }
 
-/** The ids from `pageIds`, in order, that have no complete row built at
- * `builderVersion`: the Pages a backfill pass must ask their hosts for. A
- * tombstoned Page is among them; its host decides whether to push it. */
-export function pagesToIndex(storage, pageIds, builderVersion) {
+/** The Page ids of `candidates`, in order, whose index row is missing,
+ * incomplete, built before `builderVersion`, or older than the candidate's
+ * content time: the Pages a backfill pass must ask their hosts for. Each
+ * candidate is `{ pageId, contentMs }`, `contentMs` the content time the
+ * Catalog's entry holds in ms or null when it has none, or a bare Page id,
+ * which has none. A tombstoned Page is among them; its host decides whether
+ * to push it. One statement, a keyed lookup per candidate. */
+export function pagesToIndex(storage, candidates, builderVersion) {
   return storage.sql
     .exec(
-      `SELECT j.value AS page_id FROM json_each(?) j
+      `SELECT j.value ->> '$.pageId' AS page_id FROM json_each(?) j
       WHERE NOT EXISTS (SELECT 1 FROM search_pages p
-        WHERE p.page_id = j.value AND p.complete = 1 AND p.builder_version = ?)
+        WHERE p.page_id = j.value ->> '$.pageId' AND p.complete = 1 AND p.builder_version = ?
+          AND p.content_ms >= coalesce(j.value ->> '$.contentMs', 0))
       ORDER BY j.key`,
-      JSON.stringify(pageIds),
+      JSON.stringify(
+        candidates.map((candidate) =>
+          typeof candidate === "string"
+            ? { pageId: candidate, contentMs: null }
+            : { pageId: candidate.pageId, contentMs: candidate.contentMs ?? null },
+        ),
+      ),
       builderVersion,
     )
     .toArray()
@@ -617,17 +636,33 @@ export function pagesToIndex(storage, pageIds, builderVersion) {
 }
 
 /** The backfill backoff of each of `pageIds` that has a row: a Map from
- * Page id to `{ attempts, retryMs }`. */
+ * Page id to `{ attempts, retryMs, eligible }`. */
 export function backfillBackoff(storage, pageIds) {
   return new Map(
     storage.sql
       .exec(
-        `SELECT page_id, attempts, retry_ms FROM search_backfill
+        `SELECT page_id, attempts, retry_ms, eligible FROM search_backfill
         WHERE page_id IN (SELECT value FROM json_each(?))`,
         JSON.stringify(pageIds),
       )
       .toArray()
-      .map((row) => [row.page_id, { attempts: row.attempts, retryMs: row.retry_ms }]),
+      .map((row) => [
+        row.page_id,
+        { attempts: row.attempts, retryMs: row.retry_ms, eligible: row.eligible === 1 },
+      ]),
+  );
+}
+
+/** Record that the hosts of `pageIds` answered that this account is not a
+ * recipient, or that they cannot open the Page: no backfill pass asks for
+ * them again until a push for them applies (clearBackfillBackoff). */
+export function markBackfillIneligible(storage, pageIds) {
+  if (!pageIds.length) return;
+  storage.sql.exec(
+    `INSERT INTO search_backfill (page_id, attempts, retry_ms, eligible)
+      SELECT value, 0, 0, 0 FROM json_each(?) WHERE true
+    ON CONFLICT (page_id) DO UPDATE SET eligible = 0`,
+    JSON.stringify(pageIds),
   );
 }
 
@@ -693,9 +728,14 @@ function validateActivity(activity) {
   }
 }
 
-function validateSearch({ query, pageIds, limit, sort, activity, now }) {
+function validateSearch({ query, pageIds, limit, window, sort, activity, now }) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_MAX_LIMIT)
     throw new SearchError(`limit must be an integer from 1 to ${SEARCH_MAX_LIMIT}`);
+  if (
+    window !== undefined &&
+    (!Number.isSafeInteger(window) || window < 1 || window > SEARCH_CANDIDATE_WINDOW_MAX)
+  )
+    throw new SearchError(`window must be an integer from 1 to ${SEARCH_CANDIDATE_WINDOW_MAX}`);
   if (!SEARCH_SORTS.includes(sort)) throw new SearchError("sort must be 'relevance' or 'recent'");
   validateActivity(activity);
   if (
@@ -871,6 +911,9 @@ function compareHits(sort) {
  * - A query with nothing searchable: the `limit` Pages with the newest
  *   content plus the indexed Pages in the activity list, ordered by
  *   recencyMs, with no sections.
+ * - `window`, when given, takes the place of `limit` as the number of
+ *   candidates, up to SEARCH_CANDIDATE_WINDOW_MAX. The order does not
+ *   depend on it, so a wider window extends a narrower one.
  *
  * Candidates only: see the module header.
  */
@@ -879,13 +922,23 @@ export function searchIndex(
   {
     query,
     pageIds,
-    limit = SEARCH_DEFAULT_LIMIT,
+    limit: requested = SEARCH_DEFAULT_LIMIT,
+    window,
     sort = "relevance",
     activity = "own",
     now = Date.now(),
   },
 ) {
-  const expression = validateSearch({ query, pageIds, limit, sort, activity, now });
+  const expression = validateSearch({
+    query,
+    pageIds,
+    limit: requested,
+    window,
+    sort,
+    activity,
+    now,
+  });
+  const limit = window ?? requested;
   const { sql } = storage;
   const entries = activity === "own" ? recentPageActivity(storage) : activity;
   const touched = new Map(

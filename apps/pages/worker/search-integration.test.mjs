@@ -7,6 +7,7 @@ import { DocumentPolicy } from "./policy.mjs";
 import { plainStub } from "./plain-stub.mjs";
 import { Storage, immutableHeaders, world } from "./projects-fixture.mjs";
 import { SEARCH_PUSH_KEY } from "./search-push.mjs";
+import { clearSearchText } from "./user-search-index.mjs";
 
 // Body-text search end to end in one process: real Page hosts push to real
 // Catalogs (SQLite behind each Catalog's storage), and search_pages goes
@@ -260,6 +261,24 @@ test("Pages made with the gate off reach the index through the backfill once it 
   assert.equal(after.status, 200, JSON.stringify(after.body));
   assert.deepEqual(after.body.results.map((result) => result.page_id).sort(), [...pageIds].sort());
   assert.equal(after.body.indexing, null);
+});
+
+test("a Catalog that cleared its text gets it back in one backfill pass", async (t) => {
+  const w = await searchWorld(t);
+  const { page_id: pageId } = await w.create("Delta ledger", "The curlew calls at dusk.");
+  const catalog = w.catalog(w.owner);
+  const storage = w.catalogStorage(w.owner);
+  // A rebuild clears the text; the host's record still says it is current.
+  clearSearchText(storage);
+  const before = await w.search("owner", { query: "curlew" });
+  assert.deepEqual(before.body.results, []);
+  assert.deepEqual(before.body.indexing, { pending: 1 });
+  storage.alarmAt = null;
+  await catalog.alarm();
+  await w.settle();
+  assert.equal(catalog.searchBackfill.state.name, "complete");
+  assert.deepEqual(storage.rows("SELECT * FROM search_backfill"), []);
+  assert.deepEqual(await w.found("owner", "curlew"), [pageId]);
 });
 
 test("with the gate off no host keeps a push record, no Catalog runs SQL, and search is refused", async (t) => {

@@ -13,7 +13,7 @@ import {
   SEARCH_ROW_MAX_BYTES,
   pageSearchSections,
 } from "../model/search-sections.mjs";
-import { SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-text.mjs";
+import { SEARCH_MAX_LIMIT, SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-text.mjs";
 import {
   nextPushState,
   planPush,
@@ -24,6 +24,7 @@ import {
 import {
   SEARCH_ACTIVITY_MAX,
   SEARCH_CANDIDATE_LIMIT,
+  SEARCH_CANDIDATE_WINDOW_MAX,
   SEARCH_RANK_DEPTH,
   SEARCH_RECENCY,
   applyPagePush,
@@ -33,6 +34,7 @@ import {
   clearSearchText,
   forgetPageActivity,
   indexStats,
+  markBackfillIneligible,
   mergeHits,
   migratePageActivity,
   migrateSearchIndex,
@@ -738,6 +740,22 @@ test("pagesToIndex returns absent, incomplete and old-version Pages", async (t) 
   assert.deepEqual(indexStats(storage), { pages: 2, sections: 1, incomplete: 1 });
 });
 
+test("pagesToIndex asks for a complete row older than the entry's content time", async (t) => {
+  const storage = index(t);
+  await indexPage(t, storage, { n: 1, title: "Edited", markdown: "words", time: ago(5) });
+  const at = (days) => Date.parse(ago(days));
+  const asked = (contentMs) =>
+    pagesToIndex(storage, [{ pageId: id(1), contentMs }], SEARCH_BUILDER_VERSION);
+  // The entry moved on while the gate was off, or the push was lost.
+  assert.deepEqual(asked(at(1)), [id(1)]);
+  // Equal or older, or no content time at all: the row is current.
+  assert.deepEqual(asked(at(5)), []);
+  assert.deepEqual(asked(at(9)), []);
+  assert.deepEqual(asked(null), []);
+  // A bare id has no content time.
+  assert.deepEqual(pagesToIndex(storage, [id(1)], SEARCH_BUILDER_VERSION), []);
+});
+
 test("every invalid_push bound", async (t) => {
   const storage = index(t);
   const inputs = await page(t, { n: 1, title: "Bounds", markdown: "# A\n\nfine" });
@@ -881,6 +899,26 @@ test("a replay at the same revision keeps the later content time", async (t) => 
   assert.equal(push(storage, planPush({ ...inputs, known: null })).applied, true);
   assert.equal(contentTime(), ago(1));
   assert.equal(search(storage, "fixed")[0].recency_ms, NOW - DAY);
+});
+
+test("an unchanged snapshot at a higher revision applies with no rows and keeps the later time", async (t) => {
+  const storage = index(t);
+  const inputs = await indexPage(t, storage, {
+    n: 1,
+    title: "Times",
+    markdown: "fixed text",
+    time: ago(5),
+  });
+  // The host's content time moved without a new snapshot: the next revision.
+  const later = { ...inputs, contentUpdatedAt: ago(1) };
+  later.state = nextPushState(inputs.state, inputs.state.snapshot, ago(1));
+  assert.equal(later.state.revision, inputs.state.revision + 1);
+  // The host knows every key the index holds.
+  const plan = planPush({ ...later, known: new Set(planPush({ ...inputs, known: null }).order) });
+  assert.equal(plan.rows.length, 0);
+  assert.deepEqual(push(storage, plan), { applied: true, missing: [], written: 0, removed: 0 });
+  const [row] = storage.rows("SELECT revision, content_ms, complete FROM search_pages");
+  assert.deepEqual(row, { revision: later.state.revision, content_ms: NOW - DAY, complete: 1 });
 });
 
 test("clearSearchText keeps tombstones: a delayed pre-removal push stays out", async (t) => {
@@ -1051,8 +1089,8 @@ test("the backfill backoff counts unanswered asks per Page and clears on request
   assert.deepEqual(
     backfillBackoff(storage, [id(1), id(2), id(3)]),
     new Map([
-      [id(1), { attempts: 2, retryMs: NOW + 2000 }],
-      [id(2), { attempts: 1, retryMs: NOW + 1000 }],
+      [id(1), { attempts: 2, retryMs: NOW + 2000, eligible: true }],
+      [id(2), { attempts: 1, retryMs: NOW + 1000, eligible: true }],
     ]),
   );
   clearBackfillBackoff(storage, [id(1), id(3)]);
@@ -1060,5 +1098,38 @@ test("the backfill backoff counts unanswered asks per Page and clears on request
   // An empty list writes nothing.
   raiseBackfillBackoff(storage, [], retryAt);
   clearBackfillBackoff(storage, []);
+  markBackfillIneligible(storage, []);
   assert.equal(storage.rows("SELECT count(*) AS n FROM search_backfill")[0].n, 1);
+});
+
+test("a Page marked ineligible keeps its row until a clear drops it", (t) => {
+  const storage = index(t);
+  raiseBackfillBackoff(storage, [id(1)], () => NOW + 1000);
+  markBackfillIneligible(storage, [id(1), id(2)]);
+  assert.deepEqual(
+    backfillBackoff(storage, [id(1), id(2)]),
+    new Map([
+      [id(1), { attempts: 1, retryMs: NOW + 1000, eligible: false }],
+      [id(2), { attempts: 0, retryMs: 0, eligible: false }],
+    ]),
+  );
+  clearBackfillBackoff(storage, [id(2)]);
+  assert.deepEqual([...backfillBackoff(storage, [id(1), id(2)]).keys()], [id(1)]);
+});
+
+test("a window widens the candidates past SEARCH_MAX_LIMIT, up to its own cap", async (t) => {
+  const storage = index(t);
+  const count = SEARCH_MAX_LIMIT + 5;
+  await indexMany(t, storage, { from: 1, count, markdown: "egret everywhere" });
+  assert.equal(search(storage, "egret", { limit: 1, window: count }).length, count);
+  assert.equal(search(storage, "egret", { limit: 1 }).length, 1);
+  assert.equal(search(storage, "", { limit: 1, window: count }).length, count);
+  assert.throws(() => search(storage, "egret", { limit: SEARCH_MAX_LIMIT + 1 }), SearchError);
+  assert.throws(
+    () => search(storage, "egret", { limit: 1, window: SEARCH_CANDIDATE_WINDOW_MAX + 1 }),
+    SearchError,
+  );
+  // A wider window extends a narrower one.
+  const narrow = ids(search(storage, "egret", { limit: 1, window: 10 }));
+  assert.deepEqual(ids(search(storage, "egret", { limit: 1, window: 40 })).slice(0, 10), narrow);
 });

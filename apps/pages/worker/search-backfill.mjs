@@ -5,6 +5,7 @@ import { retryDelay } from "./content-activity.mjs";
 import {
   backfillBackoff,
   clearBackfillBackoff,
+  markBackfillIneligible,
   pagesToIndex,
   raiseBackfillBackoff,
 } from "./user-search-index.mjs";
@@ -14,32 +15,45 @@ import {
  *
  * A Page reaches an account's index when its host pushes it
  * (search-push.mjs). A Page whose host has not pushed since the index
- * existed, or pushed with an older section builder, is missing. The backfill
- * finds those among the account's listable Pages (its active owned Pages and
- * its `shared/` entries) with pagesToIndex, and asks each one's host to sync
- * (`POST /internal/search-sync`), a bounded batch per pass. The host pushes
- * into this Catalog's `search` lane while the pass waits, and the pass then
- * reads the index again: a Page still missing gets a longer per-Page backoff
- * (`search_backfill`, user-search-index.mjs) and is not asked again until it
- * expires; a Page now indexed loses its backoff row.
+ * existed, pushed with an older section builder, or pushed before the
+ * content time this Catalog's entry holds, is missing. The backfill finds
+ * those among the account's listable Pages (its active owned Pages and its
+ * `shared/` entries, each with its entry's content time) with pagesToIndex,
+ * and asks each one's host to sync (`POST /internal/search-sync`, naming
+ * this Catalog's principal as `recipient`), a bounded batch per pass. The
+ * host pushes into this Catalog's `search` lane while the pass waits,
+ * treating this account's index as holding nothing, and the pass then
+ * reads the index again:
+ *
+ * - A Page now indexed loses its backoff row.
+ * - A Page whose host answered `recipient: false` (this account reads it
+ *   through a link or a Project, not a direct grant) or `outcome:
+ *   "unavailable"` (the host cannot open it) is recorded ineligible: it is
+ *   not pending and no pass asks for it again until a push for it applies.
+ * - Any other Page still missing (the host did not answer, or its pass
+ *   failed) gets a longer per-Page backoff (`search_backfill`,
+ *   user-search-index.mjs) and is not asked again until it expires.
  *
  * Only a `search_pages` request notices the backfill, so an account that
  * never searches never asks its Page hosts for anything. A push arriving
- * does not.
+ * does not. A write to the Catalog's `page/` or `shared/` keys makes a
+ * complete backfill compare again at the next search (`changed`).
  *
  * States:
  * - unknown: this object has not compared its entries with its index.
  * - scheduled: an alarm is armed for `at` (ms); `attempt` counts the passes
  *   that failed in a row.
  * - running: a pass is running; `attempt` as above.
- * - complete: nothing is left to ask, now or after a backoff.
+ * - complete: nothing is left to ask, now or after a backoff, until the
+ *   account's entries change.
  *
  * Events: `noticed` (a search at `now` found `due` Pages to ask now, and the
  * earliest backoff among the rest ends at `retryAt`, or null), `alarm` (the
  * alarm fired at `now`), `passed` (the pass ended at `now` with `remaining`
  * Pages to ask now and the earliest backoff at `retryAt`), `failed` (the pass
  * threw at `now`), `unarmed` (arming the alarm threw: no alarm is known to be
- * armed, so the next search compares again).
+ * armed, so the next search compares again), `changed` (a write touched the
+ * account's `page/` or `shared/` keys).
  *
  * Effects: `arm` the alarm for `at`; `pass`.
  *
@@ -79,7 +93,7 @@ const retryTime = (value) => {
 export const searchBackfillMachine = defineMachine({
   name: "search-backfill",
   states: ["unknown", "scheduled", "running", "complete"],
-  events: ["noticed", "alarm", "passed", "failed", "unarmed"],
+  events: ["noticed", "alarm", "passed", "failed", "unarmed", "changed"],
   initial: { name: "unknown" },
   unreachable: [
     ["unknown", "passed", "only a running pass reports an outcome"],
@@ -122,6 +136,7 @@ export const searchBackfillMachine = defineMachine({
       },
       failed: (event) => time(event.now, "now"),
       unarmed: () => {},
+      changed: () => {},
     },
     effects: { arm: (effect) => time(effect.at, "at"), pass: () => {} },
   },
@@ -167,21 +182,29 @@ export const searchBackfillMachine = defineMachine({
       case "unarmed":
         // scheduled only (see unreachable).
         return { state: { name: "unknown" }, effects: [] };
+      case "changed":
+        // A scheduled or running pass, and the next search from unknown,
+        // compare the entries as they are then.
+        if (state.name !== "complete")
+          return reject(state, "the next pass or search compares the entries");
+        return { state: { name: "unknown" }, effects: [] };
     }
   },
 });
 
 /**
- * Where an account's backfill stands for `pageIds`, its listable Pages, at
- * `now` (ms): `{ pending, due, dueIds, retryAt }`. `pending` counts the Pages
- * the index does not hold complete at the current section builder version;
- * `dueIds` are those whose backoff has ended or that have none, in order,
- * and `due` their count; `retryAt` is the earliest backoff end among the
- * rest, or null.
+ * Where an account's backfill stands for `candidates`, its listable Pages as
+ * `[{ pageId, contentMs }]` (contentMs: its entry's content time in ms, or
+ * null), at `now` (ms): `{ pending, due, dueIds, retryAt }`. `pending`
+ * counts the eligible Pages pagesToIndex names; `dueIds` are those whose
+ * backoff has ended or that have none, in order, and `due` their count;
+ * `retryAt` is the earliest backoff end among the rest, or null. A Page
+ * recorded ineligible counts nowhere.
  */
-export function backfillStatus(storage, pageIds, now) {
-  const todo = pagesToIndex(storage, pageIds, SEARCH_BUILDER_VERSION);
-  const backoff = backfillBackoff(storage, todo);
+export function backfillStatus(storage, candidates, now) {
+  const missing = pagesToIndex(storage, candidates, SEARCH_BUILDER_VERSION);
+  const backoff = backfillBackoff(storage, missing);
+  const todo = missing.filter((pageId) => backoff.get(pageId)?.eligible !== false);
   const dueIds = [];
   let retryAt = null;
   for (const pageId of todo) {
@@ -192,38 +215,54 @@ export function backfillStatus(storage, pageIds, now) {
   return { pending: todo.length, due: dueIds.length, dueIds, retryAt };
 }
 
+/** Whether a host's `/internal/search-sync` answer says this account's
+ * index is not its to fill: not a recipient, or a Page it cannot open. */
+const declined = (answer) => answer?.recipient === false || answer?.outcome === "unavailable";
+
 /**
- * One backfill pass over `pageIds`, the account's listable Pages: ask the
- * hosts of the first `bounds.batch` due Pages to sync, `bounds.concurrency`
- * at a time, then read the index again. A Page still missing has its
- * backoff raised; one now indexed has it cleared. Returns `{ remaining,
- * retryAt }` from backfillStatus after the pass.
+ * One backfill pass over `candidates`, the account's listable Pages as
+ * backfillStatus takes them: ask the hosts of the first `bounds.batch` due
+ * Pages to sync, `bounds.concurrency` at a time, then read the index again.
+ * A Page now indexed has its backoff cleared; one still missing whose host
+ * declined it (not a recipient, or unavailable) is recorded ineligible; any
+ * other still missing has its backoff raised. Returns `{ remaining, retryAt
+ * }` from backfillStatus after the pass.
  *
- * `ask(pageId)` asks one host and settles when it answers or gives up; its
- * own outcome is not read, and a rejection counts as an unanswered ask.
+ * `ask(pageId)` asks one host and resolves its answer, `{ outcome,
+ * recipient }`; a rejection counts as an unanswered ask.
  */
 export async function backfillPass({
   storage,
-  pageIds,
+  candidates,
   ask,
   now = () => Date.now(),
   bounds = searchBackfillBounds,
   map = boundedMap,
 }) {
-  const batch = backfillStatus(storage, pageIds, now()).dueIds.slice(0, bounds.batch);
-  await map(batch, bounds.concurrency, (pageId) => ask(pageId).catch(() => {}));
+  const due = new Set(backfillStatus(storage, candidates, now()).dueIds.slice(0, bounds.batch));
+  const batch = candidates.filter(({ pageId }) => due.has(pageId));
+  const answers = await map(batch, bounds.concurrency, ({ pageId }) =>
+    ask(pageId).catch(() => null),
+  );
   const missing = new Set(pagesToIndex(storage, batch, SEARCH_BUILDER_VERSION));
   const at = now();
+  const still = batch.flatMap(({ pageId }, index) =>
+    missing.has(pageId) ? [{ pageId, answer: answers[index] }] : [],
+  );
+  markBackfillIneligible(
+    storage,
+    still.filter(({ answer }) => declined(answer)).map(({ pageId }) => pageId),
+  );
   raiseBackfillBackoff(
     storage,
-    batch.filter((pageId) => missing.has(pageId)),
+    still.filter(({ answer }) => !declined(answer)).map(({ pageId }) => pageId),
     (attempts) => at + backfillPageDelay(attempts),
   );
   clearBackfillBackoff(
     storage,
-    batch.filter((pageId) => !missing.has(pageId)),
+    batch.filter(({ pageId }) => !missing.has(pageId)).map(({ pageId }) => pageId),
   );
-  const after = backfillStatus(storage, pageIds, at);
+  const after = backfillStatus(storage, candidates, at);
   return { remaining: after.due, retryAt: after.retryAt };
 }
 
@@ -258,6 +297,12 @@ export class SearchBackfill {
    * next. Settles when the pass and the arm have. */
   async alarm() {
     await this.#step({ type: "alarm", now: this.now() });
+  }
+
+  /** A write touched the account's `page/` or `shared/` keys: a complete
+   * backfill compares again at the next search. Starts nothing. */
+  changed() {
+    this.#state = searchBackfillMachine.step(this.#state, { type: "changed" }).state;
   }
 
   async #step(event) {

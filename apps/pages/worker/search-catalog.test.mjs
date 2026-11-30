@@ -6,6 +6,7 @@ import { at, catalogFixture, id, member, owner, viewerAcl } from "./catalog-fixt
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
 import { SEARCH_MAX_LIMIT } from "./search-text.mjs";
 import { parseSearchArguments, searchAccount } from "./search-catalog.mjs";
+import { SEARCH_CANDIDATE_WINDOW_MAX } from "./user-search-index.mjs";
 
 const PROJECT = "prj_00000000-0000-4000-8000-000000000001";
 const OTHER_PROJECT = "prj_00000000-0000-4000-8000-000000000002";
@@ -272,6 +273,39 @@ test("a search compares entries with the index only until the backfill is comple
   assert.equal(sharedLists, 1);
 });
 
+test("a complete backfill compares again once an entry changes", async (t) => {
+  const w = await searchWorld(t);
+  await w.own(1, "Plan");
+  await w.push(owner, "owned", plan(1, { text: "egret" }));
+  const catalog = w.catalog(owner);
+  const storage = catalog.ctx.storage;
+  assert.equal((await w.search(owner, { query: "egret" })).body.indexing, null);
+  assert.equal(catalog.searchBackfill.state.name, "complete");
+  assert.equal(storage.alarmAt, null);
+  // A Page created since, whose first push never arrived.
+  await catalog.storage.put(`page/${id(2)}`, { page_id: id(2), title: "New", created_at: at(0) });
+  assert.equal(catalog.searchBackfill.state.name, "unknown");
+  const before = Date.now();
+  const next = await w.search(owner, { query: "egret" });
+  assert.deepEqual(next.body.indexing, { pending: 1 });
+  assert.ok(storage.alarmAt >= before, "armed for the new Page");
+  // A write elsewhere changes nothing.
+  const g = await searchWorld(t);
+  await g.own(1, "Plan");
+  await g.push(owner, "owned", plan(1, { text: "egret" }));
+  await g.search(owner, { query: "egret" });
+  await g.catalog(owner).storage.put("space/x", { space_id: "x" });
+  assert.equal(g.catalog(owner).searchBackfill.state.name, "complete");
+});
+
+test("with the gate off a write never creates the backfill", async (t) => {
+  const w = await searchWorld(t, { gate: false });
+  const catalog = w.catalog(owner);
+  await catalog.storage.put(`page/${id(1)}`, { page_id: id(1), title: "Plan" });
+  assert.equal(catalog.backfill, undefined);
+  assert.equal(catalog.ctx.storage.executed, 0);
+});
+
 test("project_id keeps an owned Project's Pages and refuses any other Project", async (t) => {
   const w = await searchWorld(t);
   const storage = w.catalog(owner).ctx.storage;
@@ -343,6 +377,84 @@ test("an over-fetched hit replaces one the confirmation drops", async (t) => {
   assert.deepEqual(ids(await w.search(owner, { query: "egret", limit: 1 })), [id(1)]);
   await w.catalog(owner).ctx.storage.delete(`page/${id(1)}`);
   assert.deepEqual(ids(await w.search(owner, { query: "egret", limit: 1 })), [id(2)]);
+});
+
+test("a search keeps asking for candidates while confirmations drop the better ones", async (t) => {
+  const w = await searchWorld(t);
+  // Page 1 is a Project's content document: its owner's index holds it, the
+  // location scan lists no Page. Page 2's entry is gone. Page 3 matches less.
+  await w.own(1, "Launch", { project_content: PROJECT });
+  await w.own(3, "Lower");
+  await w.push(owner, "owned", plan(1, { title: "Egret", text: "egret egret egret" }));
+  await w.push(owner, "owned", plan(2, { title: "Egret", text: "egret egret" }));
+  await w.push(owner, "owned", plan(3, { title: "Other", text: "one egret" }));
+  const found = await w.search(owner, { query: "egret", limit: 1 });
+  assert.deepEqual(ids(found), [id(3)]);
+  assert.equal(found.body.partial, false);
+});
+
+/** A fake index holding `count` candidates, newest first. */
+const fakeIndex = (count) => {
+  const hits = Array.from({ length: count }, (_, index) => id(index + 1));
+  return {
+    sql: {
+      exec: (_query, ...bindings) => ({
+        toArray: () =>
+          hits.slice(0, bindings.at(-1)).map((pageId, index) => ({
+            page_id: pageId,
+            title: "t",
+            source: "owned",
+            content_updated_at: null,
+            content_ms: 1_000_000 - index,
+            text_rank: null,
+            title_match: 0,
+          })),
+      }),
+    },
+  };
+};
+const allAtOnce = async (items, _limit, fn) => Promise.all(items.map((item) => fn(item)));
+
+test("searchAccount widens its window up to the cap, checking each candidate once", async () => {
+  const asked = [];
+  const answer = await searchAccount({
+    storage: fakeIndex(SEARCH_CANDIDATE_WINDOW_MAX + 50),
+    query: "",
+    limit: 1,
+    sort: "recent",
+    confirm: async (hit) => {
+      asked.push(hit.page_id);
+      return { status: "denied" };
+    },
+    map: allAtOnce,
+    concurrency: 4,
+  });
+  assert.deepEqual(answer.results, []);
+  assert.equal(asked.length, SEARCH_CANDIDATE_WINDOW_MAX, "the cap stops the loop");
+  assert.equal(new Set(asked).size, asked.length, "no candidate is checked twice");
+});
+
+test("searchAccount stops when the index runs out, and still reports an unanswered host", async () => {
+  const asked = [];
+  const answer = await searchAccount({
+    storage: fakeIndex(5),
+    query: "",
+    limit: 2,
+    sort: "recent",
+    confirm: async (hit) => {
+      asked.push(hit.page_id);
+      if (hit.page_id === id(1)) return { status: "unavailable" };
+      return hit.page_id === id(5) ? { status: "ok", title: "found" } : { status: "denied" };
+    },
+    map: allAtOnce,
+    concurrency: 4,
+  });
+  assert.deepEqual(
+    answer.results.map((result) => result.page_id),
+    [id(5)],
+  );
+  assert.equal(answer.partial, true);
+  assert.equal(asked.length, 5);
 });
 
 test("searchAccount confirms in rank order and stops at the limit", async (t) => {
