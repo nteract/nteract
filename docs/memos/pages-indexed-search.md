@@ -1,10 +1,12 @@
 # Indexed search for Pages
 
-**Status:** Research and two prototypes, 2026-11-29. Scope is decided (see
-[Decisions](#decisions)). The per-user index is built and measured in a
-Durable Object on celld; how it is wired into the Page host and the Catalog is
-not decided. Nothing calls either prototype. Search in Pages is still
-title-only.
+**Status:** Research, 2026-11-29, and a first wiring, 2026-11-30. Scope is
+decided (see [Decisions](#decisions)). The per-user index is wired into the
+Page host and the Catalog behind the `PAGES_SEARCH_INDEX` gate, which is off
+everywhere. With the gate set, `search_pages` on `/api/tools` searches the
+bodies of the Pages a person owns and the Pages shared with them directly. No
+MCP tool or viewer surface calls it yet (see [Open questions](#open-questions)).
+With the gate off, search in Pages is title-only.
 
 ## The need
 
@@ -60,44 +62,45 @@ An embedding is one more column on a section row.
 
 ## The D1 prototype
 
+The first prototype put one FTS5 index for everyone in D1, as a
+`pages_catalog_search_*` projection joined to the caller's
+`pages_catalog_access` rows. It produced the D1 numbers and the findings
+below. It was a prototype and not a fallback, so its module and timing script
+are deleted. What it shared with the per-user index stays:
+
 | File | What it does |
 | --- | --- |
 | [celld-fts5-probe.mjs](../../apps/pages/scripts/celld-fts5-probe.mjs) | Runs FTS5 through a D1 binding and through Durable Object SQL on celld. |
 | [search-sections.mjs](../../apps/pages/model/search-sections.mjs) | Projects a loaded Page into search rows, one per heading-to-heading section, with the anchors and node ids `read_page` reports. |
-| [search-index.mjs](../../apps/pages/worker/search-index.mjs) | The `pages_catalog_search_*` projection in D1: a fenced per-Page write that rewrites only changed sections, a removal, and `searchPages`. |
-| [search-text.mjs](../../apps/pages/worker/search-text.mjs) | What both prototypes share: the query parser, the text cleaner, the limits, weights and snippet marks. |
-| [search-prototype.mjs](../../apps/pages/scripts/search-prototype.mjs) | Imports the repository's Markdown docs as real Pages, then times writes and queries. `--celld` uses celld's D1; `--scale N` replicates the corpus. |
+| [search-text.mjs](../../apps/pages/worker/search-text.mjs) | The query parser, the text cleaner, the limits, weights and snippet marks. |
 
-Run from `apps/pages`:
+User text never reaches `MATCH` raw: the parser turns it into quoted FTS5
+terms.
 
-```bash
-node scripts/celld-fts5-probe.mjs
-node scripts/search-prototype.mjs
-node scripts/search-prototype.mjs --celld
-node scripts/search-prototype.mjs --scale 5000
-```
-
-`searchPages` returns candidates. A caller must have each Page's host confirm
-access before it returns a title, heading or snippet. User text never reaches
-`MATCH` raw: a small parser turns it into quoted FTS5 terms.
-
-## The per-user index prototype
+## The per-user index
 
 One index per account, in the SQLite storage of that account's Catalog
 object. It is the first Durable Object SQL in Pages.
 
 | File | What it does |
 | --- | --- |
+| [search-gate.mjs](../../apps/pages/worker/search-gate.mjs) | The `PAGES_SEARCH_INDEX` gate. |
 | [user-search-index.mjs](../../apps/pages/worker/user-search-index.mjs) | The index: tables, a fenced push, a fenced removal, activity, `searchIndex` and `mergeHits`. |
-| [search-push.mjs](../../apps/pages/worker/search-push.mjs) | The Page host's side, with no I/O: who receives a Page's rows, who gets a removal, and what one push carries. |
+| [search-push.mjs](../../apps/pages/worker/search-push.mjs) | The Page host's side, with no I/O: who receives a Page's rows, what one push carries, and the plan for one sync pass. |
+| [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs) | The Page host's sync passes as a state machine: when one runs, what it stores before it sends, how it retries. |
+| [search-catalog.mjs](../../apps/pages/worker/search-catalog.mjs) | The Catalog's search routes: applying a push or removal, and `search_pages` with its access checks. |
+| [search-backfill.mjs](../../apps/pages/worker/search-backfill.mjs) | The Catalog's alarm-driven backfill as a state machine. |
 | [object-sql-schema.mjs](../../apps/pages/worker/object-sql-schema.mjs) | Versioned migrations for Durable Object SQL, the twin of `d1-schema.mjs`. |
 | [sqlite-object.mjs](../../apps/pages/test/sqlite-object.mjs) | A test double for `ctx.storage.sql` and `transactionSync` on `node:sqlite`. |
-| [user-search-prototype.mjs](../../apps/pages/scripts/user-search-prototype.mjs) | Runs the index in a real Durable Object under celld with two accounts and a Project, and times it. |
+| [user-search-prototype.mjs](../../apps/pages/scripts/user-search-prototype.mjs) | Runs the index alone in a Durable Object under celld with two accounts and a Project, and times it. |
 
 ```bash
 node scripts/user-search-prototype.mjs
 node scripts/user-search-prototype.mjs --scale 2000
 ```
+
+[REFERENCE.md](../../apps/pages/REFERENCE.md#body-text-search) states the
+behavior with the gate set.
 
 ### What it holds
 
@@ -116,6 +119,22 @@ node scripts/user-search-prototype.mjs --scale 2000
 The recipients are the owner and each person the Page is shared with
 directly, the same list the title projection delivers to. A direct share
 holds at most 100 people.
+
+The Page host keeps a record, `host/search-push`: its push revision, the
+snapshot that names the pushed content, the document heads it was built from,
+and for each principal the revision that principal's index acknowledged. One
+pass builds the sections, pushes to each recipient that is behind, and sends
+a removal to each principal in the record that is no longer a recipient. The
+record is stored before the first call leaves, with a zero for each new
+recipient, so a push that lands without an acknowledgement still gets its
+removal later.
+
+A pass runs after each content-activity flush, after an access change, after
+a move to Trash or a restore, and when a host loads and its record shows
+something pending: no record, changed heads, or a recipient that is behind. A
+Page created or opened after the gate is set therefore indexes itself. A
+failed pass waits with backoff and retries on the Page's next request; no
+timer is armed.
 
 A push names every section of the Page in order by its hash and carries text
 only for the rows the host believes the recipient lacks. The recipient answers
@@ -136,6 +155,10 @@ edited has none and is indexed without one. A time ahead of the clock is
 refused, as the Catalog's title projection refuses it.
 
 ### How a Project's Pages are searched
+
+Wired for the Project's owner only: `search_pages` with `project_id` filters
+the owner's own index to the Page ids of that Project. The rest of this
+section is the design for members, which is not wired.
 
 They are not copied to members. A Project's owner owns every Page in it, so
 the owner's index holds them. A member's Catalog asks each Project owner's
@@ -203,7 +226,57 @@ HTTP, so they include celld's routing.
   at an older revision replayed after an edit is refused, and the edit stays.
 - `transactionSync` commits, rolls back and nests on celld.
 
-### Limits of the prototype
+### How a search is answered
+
+`search_pages` runs in the caller's own Catalog, in a `search` lane outside
+the Catalog's serial queue. The lane writes only the search tables, each
+write one synchronous transaction, and reads Catalog keys without writing
+them, so a search never waits behind a listing and a Page host's push never
+waits behind either.
+
+An index row is a candidate. An owned hit is shown only while the Catalog's
+own entry for the Page is active. A shared hit is shown only after the Page's
+host checks the caller's credentials, which wakes at most one Page object per
+shared hit. The search asks the index for twice its limit so the next
+candidate can replace a dropped one.
+
+### The backfill
+
+A Page that no host has pushed since the gate was set is missing.
+`pagesToIndex` names the missing among the account's active owned Pages and
+its `shared/` entries. A search arms the Catalog's alarm. Each alarm asks the
+hosts of up to 20 missing Pages to run a pass, four at a time, then reads the
+index again and arms the next alarm. A Page that stays missing gets a
+backoff that doubles from one minute to one day. A change to the section
+builder's version makes every Page missing again and reuses the same pass.
+
+Only a search starts it, so an account that never searches loads no Page
+hosts. The Catalog had no alarm before this one.
+
+### The wiring on celld
+
+`node scripts/local-sharing-e2e.mjs --search` from `apps/pages` runs the real
+Worker under celld 0.6.3 with the gate set
+([search-smoke.mjs](../../apps/pages/scripts/search-smoke.mjs)). Durable
+Object SQL in the Catalog, `transactionSync` and the Catalog's alarm all ran
+there, and celld refused nothing. Two runs on a development Mac, each step
+polled until the search showed it:
+
+| Step | Run 1 | Run 2 |
+| --- | --- | --- |
+| Create to searchable | 15 ms | 13 ms |
+| Edit to searchable | 97 ms | 328 ms |
+| Share to searchable by the new reader | 260 ms | 241 ms |
+| Restore to searchable | 236 ms | 18 ms |
+| Backfill of two Pages after a restart with the gate set | 265 ms | 263 ms |
+| `search_pages`, 14 calls, p50 / p95 | 22 / 59 ms | 20 / 56 ms |
+
+The edit time is the first change after a quiet minute, which flushes at
+once. A later change in the same minute waits for the window to end. The
+suite does not cover a purge or a host that stays loaded while the gate
+changes.
+
+### Limits
 
 - Recency lifts a Page about 20 text positions. A Page touched today with a
   much weaker match stays below.
@@ -211,12 +284,18 @@ HTTP, so they include celld's routing.
   Pages near the top of a merge with a large Project.
 - A tombstone stays for every Page removed from an index, and a marker for
   every purged Page a person had touched.
-- The Page host does not yet keep a push revision. It has to store one beside
-  its content time.
-- A person who reaches a Page only through a link audience (a company domain
-  or an organization grant) is not a recipient.
-- Nothing calls `recordPageActivity`. The Page host knows who wrote each
-  change. It does not yet tell anyone's Catalog that a person opened a Page.
+- A person who reaches a Page only through a Project they do not own, or
+  through a link audience (a company domain or an organization grant), has
+  no copy and finds nothing.
+- Nothing calls `recordPageActivity`, and `page_activity` is not created.
+  Ranking uses the text match and the content time only.
+- A Page purged before its Trash removals were delivered leaves rows in its
+  readers' indexes. The access check hides them; nothing deletes them.
+- A Page whose documents its host cannot open is never indexed, and keeps
+  `indexing.pending` above zero for its owner.
+- A host evicted before its trailing content flush loses up to a minute of
+  edits from the index until the Page is next loaded, when the changed heads
+  queue a pass.
 
 ## Findings
 
@@ -348,35 +427,32 @@ Made 2026-11-29.
    exist before search ships get a backfill.
 4. **Comments are not searched.** The index holds Page titles and bodies.
 5. **The D1 prototype is a prototype.** It is not kept as a fallback or a
-   second path beside the per-user index.
+   second path beside the per-user index. It was deleted with the first
+   wiring.
+
+Made 2026-11-30.
+
+6. **Wire the smallest usable slice.** Page host pushes, a search route with
+   the access check, and a backfill, behind one gate that is off by default.
+   Opens, Project members and link-audience readers come later.
 
 ## Open questions
 
-The prototype takes a position on the first four. None of it is wired, so
-each is still a choice.
-
-1. **A Project's Pages.** The prototype searches the Project owner's index at
-   read time, with the Page ids from the owner's location scan. The member's
-   Catalog has to learn which Projects to ask and who owns them, and the
-   Project object has to confirm membership, as it does for a listing.
-2. **Access changes on a direct share.** A grant sends the order and the new
-   reader's index answers with every key. A revoke sends a removal. The Page
-   host has to send both when its access list changes. A row that outlives its
-   access is still only a candidate: a shared hit is confirmed with its Page
-   host before anything is shown, which wakes at most one Page object per
-   shared hit returned.
-3. **Recording activity.** Who tells a person's Catalog that they opened or
+1. **The tool.** A new MCP tool, or `list_pages` with a body-text mode? Pages
+   has 23 tools and 38 KB of tool definitions. `list_pages` has 11 arguments,
+   a cursor and three sorts, and returns Pages; a search returns ranked
+   passages with no cursor. `search_pages` is on `/api/tools` only until this
+   is decided.
+2. **The viewer.** The library's search box lists by title through
+   `list_pages`. What a body hit looks like there is not designed.
+3. **A Project's Pages for members.** The design searches the Project owner's
+   index at read time, with the Page ids from the owner's location scan. The
+   member's Catalog has to learn which Projects to ask and who owns them, and
+   the Project object has to confirm membership, as it does for a listing.
+4. **Recording activity.** Who tells a person's Catalog that they opened or
    edited a Page, and how often? An open already passes through the Page host
    with the person's identity. `page_activity` is a new stored fact about a
    person.
-4. **The backfill.** `pagesToIndex` answers which Pages lack current rows.
-   What walks an account's Pages, how fast, and what wakes each Page host to
-   push is not built. A change to the section builder's version reuses the
-   same pass.
-5. **Link-audience readers.** They get rows from neither path above.
-6. **The tool.** A new MCP tool, or `list_pages` with a body-text mode? Pages
-   has 22 tools. `list_pages` has 11 arguments, a cursor and three sorts, and
-   returns Pages; a search returns ranked passages with no stable cursor.
-7. **Where a search runs in the Catalog.** Most Catalog requests wait in its
-   serial queue. A search is a synchronous read and could skip it, as the
-   location and card requests do.
+5. **Link-audience readers.** They get rows from no path.
+6. **Turning the gate on for a deployment.** No profile sets
+   `PAGES_SEARCH_INDEX`. Nothing here has run on Cloudflare.
