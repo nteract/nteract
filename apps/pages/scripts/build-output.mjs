@@ -6,7 +6,7 @@
 // scripts/output-smoke.mjs, which runs the Worker unbundled.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { BOOTSTRAP_HTML, BOOTSTRAP_SCRIPT } from "@nteract/output-frame/bootstrap";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -66,9 +66,23 @@ export const bootstrapSha256 = () => createHash("sha256").update(BOOTSTRAP_SCRIP
 
 /** The output Worker as one ES module with no imports, its bytes. `define`
  * carries __PAGES_BUILD__, which /health reports. Paths in the bundle's
- * comments are relative to `app`, so the bytes do not depend on the machine. */
-export async function bundleOutputWorker(app = root, define = {}) {
-  await writeFrameHtml(app);
+ * comments are relative to `app`, so the bytes do not depend on the machine.
+ * Pass `{ skipFrameHtml: true }` when `writeFrameHtml(app)` already ran in
+ * the same build. */
+export async function bundleOutputWorker(app = root, define = {}, { skipFrameHtml = false } = {}) {
+  if (!skipFrameHtml) {
+    await writeFrameHtml(app);
+  } else {
+    const frameHtmlPath = path.join(app, ".output-dist/frame-html.mjs");
+    try {
+      await access(frameHtmlPath);
+    } catch (error) {
+      throw new Error(
+        "bundleOutputWorker(..., { skipFrameHtml: true }) requires .output-dist/frame-html.mjs; run writeFrameHtml(app) first",
+        { cause: error },
+      );
+    }
+  }
   const result = await build({
     entryPoints: [path.join(app, "output/worker.mjs")],
     absWorkingDir: app,

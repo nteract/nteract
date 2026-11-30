@@ -1,4 +1,3 @@
-import * as A from "@automerge/automerge";
 import {
   createProgressTargets,
   resolveProgressTargets,

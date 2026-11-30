@@ -1,5 +1,5 @@
 import { readServerAppSessionByLookup, serverSessionLookup } from "@nteract/session";
-import { pagesPublicOrigin } from "../agent-guide.mjs";
+import { pagesPublicOrigin } from "../shared/public-origin.mjs";
 import { readAccessToken } from "./oauth-store.mjs";
 import { oauthDriverName } from "./oauth-clients.mjs";
 import { domainAccessForIdentity } from "./domain-access.mjs";

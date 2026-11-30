@@ -135,6 +135,45 @@ test("authsu sign-in uses the Pages account label and cannot claim email invitat
   assert.equal(provider.emailInvitationsClaimable, false);
 });
 
+test("OAuth-only access endpoint instructions gate email invites and company domains on the provider", () => {
+  const accessParagraph = (env) => {
+    const guide = agentGuide(env);
+    const start = guide.indexOf("\nget_page_access returns your effective access;");
+    assert.notEqual(start, -1);
+    const end = guide.indexOf("\n\n", start + 1);
+    return guide.slice(start + 1, end === -1 ? undefined : end).replace(/\s+/g, " ");
+  };
+
+  const authsuParagraph = accessParagraph({
+    ...origin,
+    PAGES_AUTHSU_URL: "https://auth.example",
+  });
+  assert.doesNotMatch(authsuParagraph, /\binvite \(email\b/);
+  assert.doesNotMatch(
+    authsuParagraph,
+    /\b(?:domainOptions|domainProof|domainView|set_domain_view)\b/,
+  );
+  assert.match(authsuParagraph, /Actions are set_role .* and revoke_invite \(invite_id\)\./);
+  assert.match(authsuParagraph, /\bset_organization_access\b/);
+
+  const kiloParagraph = accessParagraph(kilo);
+  assert.match(kiloParagraph, /\binvite \(email\b/);
+  assert.doesNotMatch(
+    kiloParagraph,
+    /\b(?:domainOptions|domainProof|domainView|set_domain_view)\b/,
+  );
+
+  const oidcParagraph = accessParagraph({
+    ...origin,
+    NOTEBOOK_CLOUD_OIDC_ISSUER: "https://identity.example/realms/pages",
+    NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "pages",
+    NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE: "realm-pages",
+  });
+  assert.match(oidcParagraph, /\binvite \(email\b/);
+  assert.match(oidcParagraph, /\bdomainOptions\b/);
+  assert.match(oidcParagraph, /\bset_domain_view\b/);
+});
+
 test("PAGES_KILO_APP_URL selects Kilo, which has no API key and vouches for some accounts' email", () => {
   assert.deepEqual(identityProvider(kilo), {
     id: "kilo",

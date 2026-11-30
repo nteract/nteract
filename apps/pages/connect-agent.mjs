@@ -1,5 +1,5 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.mjs";
-import { pagesPublicOrigin } from "./agent-guide.mjs";
+import { pagesPublicOrigin } from "./shared/public-origin.mjs";
 import { identityProvider } from "./identity-provider.mjs";
 import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.mjs";
 import {

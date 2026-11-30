@@ -468,6 +468,8 @@ const missingTable = (error) =>
 // --- Commands ---------------------------------------------------------------
 
 const describe = ({ kind, value }) => `${kind} rule for ${value}`;
+const describeIndefinite = (rule) =>
+  `${/^[aeiou]/i.test(rule.kind) ? "An" : "A"} ${describe(rule)}`;
 
 /** The target and its storage prefix, named in every write's output. */
 export const targetLabel = (config) => `${config.target} (${config.bucket})`;
@@ -682,7 +684,7 @@ async function set({ transport, config, args, now, out, err }) {
   const current = effectiveRow(before.matches);
   if (createOnly && before.matches.length)
     throw new QuotaRulesError(
-      `An ${describe(rule)} already exists on ${targetLabel(config)}. --create-only left it unchanged:\n${formatMatches(before.matches).join("\n")}`,
+      `${describeIndefinite(rule)} already exists on ${targetLabel(config)}. --create-only left it unchanged:\n${formatMatches(before.matches).join("\n")}`,
     );
   const canonical = before.matches.some((row) => row.match_value === rule.value);
   if (!canonical && before.count >= QUOTA_RULE_LIMIT)
@@ -710,7 +712,7 @@ async function set({ transport, config, args, now, out, err }) {
   if (!landed(matches)) {
     if (createOnly)
       throw new QuotaRulesError(
-        `An ${describe(rule)} was added to ${targetLabel(config)} by someone else first and was left unchanged:\n${formatMatches(matches).join("\n")}`,
+        `${describeIndefinite(rule)} was added to ${targetLabel(config)} by someone else first and was left unchanged:\n${formatMatches(matches).join("\n")}`,
       );
     return notObserved({ err, config, args, matches, command: "set" });
   }

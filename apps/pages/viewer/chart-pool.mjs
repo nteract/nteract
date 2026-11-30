@@ -376,6 +376,7 @@ function workerError(error) {
   const text = typeof error?.message === "string" ? error.message : "";
   const line = text.length <= WORKER_MESSAGE_MAX * 4 ? text.replace(/\s+/g, " ").trim() : "";
   const message =
+    // eslint-disable-next-line no-control-regex
     line && line.length <= WORKER_MESSAGE_MAX && !/[\u0000-\u001f\u007f]/.test(line) ? line : "";
   return { message, refusal: error?.refusal === true && message !== "" };
 }

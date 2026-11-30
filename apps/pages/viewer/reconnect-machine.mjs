@@ -280,7 +280,7 @@ const keep = (name, state) => ({
   refusals: state.refusals,
   ...parkOf(state),
 });
-const unflag = ({ park, ...state }) => state;
+const unflag = ({ park: _park, ...state }) => state;
 const PARKED = Object.freeze({ name: "parked" });
 const PARK = Object.freeze({ type: "park" });
 // What a state drops on its way to `parked`: its pending retry or

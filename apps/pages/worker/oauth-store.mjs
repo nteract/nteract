@@ -1,5 +1,5 @@
 import { randomSecret, secretHash } from "@nteract/session";
-import { pagesPublicOrigin } from "../agent-guide.mjs";
+import { pagesPublicOrigin } from "../shared/public-origin.mjs";
 import { identityProvider } from "../identity-provider.mjs";
 import { authsuPrincipalNamespace } from "./authsu-config.mjs";
 import { kiloPrincipalNamespace } from "./kilo-config.mjs";

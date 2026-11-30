@@ -8,7 +8,6 @@ import * as vl from "vega-lite";
 import { expressionInterpreter } from "vega-interpreter";
 import {
   CHART_EXPRESSION_FUNCTIONS,
-  CHART_MAX_CELLS,
   CHART_MAX_ROWS,
   chartNumber,
   checkChartSpec,

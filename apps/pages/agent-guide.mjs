@@ -30,20 +30,7 @@ import {
   INLINE_SOURCE_MEDIA_TYPES,
 } from "./shared/sources.mjs";
 import { richContentGuide, typedReadFields } from "./model/rich-content-guide.mjs";
-
-/** Public onboarding contains no account or document data. URLs come only from
- * deployment configuration, never a request Host or forwarded header. */
-export function pagesPublicOrigin(env) {
-  const url = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN);
-  if (
-    url.username ||
-    url.password ||
-    (url.protocol !== "https:" &&
-      !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-  )
-    throw new Error("Configure the public Pages origin before serving agent instructions");
-  return url.origin;
-}
+import { pagesPublicOrigin } from "./shared/public-origin.mjs";
 
 /** The guide's upload line, built as create_page_asset_upload builds its
  * example field. */
@@ -2314,6 +2301,38 @@ Use the same authentication headers plus:`,
 function oauthOnlyParts({ origin, provider, acceptedClients, uploadCommand }) {
   const kilo = provider.id === "kilo";
   const account = provider.accountLabel ?? provider.label;
+  const hasCompanyDomains = (provider.companyDomains?.length ?? 0) > 0;
+  const pageAccessActions = [
+    ...(provider.emailInvitationsClaimable
+      ? ["invite (email, role: viewer, commenter or editor)"]
+      : []),
+    "set_role (principal, role: viewer, commenter, editor or none to remove)",
+    "revoke_invite (invite_id)",
+    ...(hasCompanyDomains ? ["set_domain_view"] : []),
+  ];
+  const pageAccessActionsList =
+    pageAccessActions.length === 2
+      ? pageAccessActions.join(" and ")
+      : `${pageAccessActions.slice(0, -1).join(", ")}, and ${pageAccessActions.at(-1)}`;
+  const accessEndpointParagraph = [
+    hasCompanyDomains
+      ? `get_page_access returns your effective access; owners also receive members,
+pending invitations, domainOptions, and domainView. domainOptions lists only
+company domains your own credential proves with a fresh verified email; it is
+empty otherwise. domainProof maps each company domain to verified, expired (sign
+in again with the same account), or missing. domainViewOwnerVerified: false
+means the Page is still shared with that company but you cannot currently prove
+it; you can set Restricted.`
+      : `get_page_access returns your effective access; owners also receive members
+and pending invitations.`,
+    `Owners call manage_page_access with an action,
+expected_revision from access.revision, and a new nonce. Actions are
+${pageAccessActionsList}.`,
+    ...(hasCompanyDomains ? [companyDomainSharing] : []),
+    organizationSharing,
+    `A 409 requires reading access again. An uncertain request can be
+retried with its identical nonce and body.`,
+  ].join(" ");
   return {
     ...restGuideParts(origin, kilo ? "a Kilo agent token" : null),
     urlFieldParagraph: `A successful result for a Page carries url, the browser link: create_page,
@@ -2360,18 +2379,7 @@ mutations also require pages:write, and all require pages:read. Only the owner
 can manage access. Editing consent alone never authorizes sharing. An OAuth
 scope refusal requires fresh consent, not a different account or a guessed
 credential.`,
-    accessEndpointParagraph: `get_page_access returns your effective access; owners also receive members,
-pending invitations, domainOptions, and domainView. domainOptions lists only
-company domains your own credential proves with a fresh verified email; it is
-empty otherwise. domainProof maps each company domain to verified, expired (sign
-in again with the same account), or missing. domainViewOwnerVerified: false
-means the Page is still shared with that company but you cannot currently prove
-it; you can set Restricted. Owners call manage_page_access with an action,
-expected_revision from access.revision, and a new nonce. Actions are
-invite (email, role: viewer, commenter or editor), set_role (principal, role:
-viewer, commenter, editor or none to remove), revoke_invite (invite_id), and
-set_domain_view. ${companyDomainSharing} ${organizationSharing} A 409 requires reading access again. An uncertain request can be
-retried with its identical nonce and body.`,
+    accessEndpointParagraph,
     fileImportParagraph: `A file import requires pages:read and pages:write plus current Page edit
 access. It does not insert content. It copies the file into private Page storage and returns asset_id,
 asset_url, mime_type and size. Images also return width and height. For an

@@ -106,7 +106,8 @@ import {
   unknownOperation,
   withRefusalCode,
 } from "./project-api.mjs";
-import { agentGuideResponse, pagesPublicOrigin } from "../agent-guide.mjs";
+import { agentGuideResponse } from "../agent-guide.mjs";
+import { pagesPublicOrigin } from "../shared/public-origin.mjs";
 import { connectAgentResponse } from "../connect-agent.mjs";
 import { handleOAuth, mcpAuthChallenge } from "./oauth.mjs";
 import { oauthGrantActive } from "./oauth-store.mjs";
