@@ -5480,7 +5480,10 @@ A permanent deletion finishes only when every Catalog that may hold the Page
 has answered its removal. The step repeats, as a failed tag delete does,
 while a Catalog does not answer; the record goes with the last answer.
 
-**`search_pages`.** An `/api/tools` operation. No MCP tool describes it.
+**`search_pages`.** An MCP tool and an `/api/tools` operation. The MCP tool
+is listed after `list_pages` only where the gate is set
+(`listedTools` in [mcp.mjs](mcp.mjs)); elsewhere the tool list is unchanged
+and a call answers `unknown_tool`.
 
 | Argument | Meaning |
 | --- | --- |
