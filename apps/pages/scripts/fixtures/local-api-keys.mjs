@@ -1,6 +1,15 @@
 // Synthetic whoami responses for the isolated E2E bundle only. No real IdP I/O.
 export const fixtureWhoamiUrl = "https://pages-e2e.invalid/api/auth/sessions/whoami";
 
+// Only fixtureFetch serves this metadata document. Chromium intercepts both
+// callback hosts locally in oauth-smoke.mjs.
+export const redirectingClient = {
+  client_id: "https://agent.example/client.json",
+  client_name: "Fixture agent",
+  redirect_uris: ["https://www.agent.example/callback"],
+  token_endpoint_auth_method: "none",
+};
+
 export function generateFixtureKeys() {
   const keys = {},
     responses = {};
@@ -42,6 +51,7 @@ export function fixtureFetch(origin, responses, realFetch) {
     throw new Error("E2E fixture requires a bare localhost HTTP origin");
   return async (input, init) => {
     const request = new Request(input, init);
+    if (request.url === redirectingClient.client_id) return Response.json(redirectingClient);
     if (request.url === fixtureWhoamiUrl) {
       const key = request.headers.get("authorization")?.replace(/^Bearer /, "");
       return Object.hasOwn(responses, key)

@@ -159,6 +159,7 @@ async function oauthGrant(page) {
   await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("button", { name: "Allow access", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Allow access", exact: true }).click();
+  await page.getByRole("link", { name: /^Return to / }).click();
   await page.waitForURL((url) => url.pathname === "/oauth/test/callback");
   const returned = new URL(page.url());
   assert.equal(returned.searchParams.get("state"), state);

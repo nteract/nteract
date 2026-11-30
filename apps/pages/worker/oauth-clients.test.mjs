@@ -6,7 +6,6 @@ import {
   KILO_REDIRECT,
   OAuthError,
   clientFromMetadata,
-  formActionSource,
   loggedClientId,
   loopbackNameClash,
   loopbackRedirect,
@@ -413,7 +412,7 @@ test("a callback matches a listed one exactly, except the port of a loopback cal
       "http://[::1]/callback",
       "https://pages.example/oauth/authorize",
       "http://10.0.0.8/callback",
-      // A path the consent page's policy could not name.
+      // A path outside the supported callback alphabet.
       "https://app.example/cb;script-src%20*",
       "https://app.example/cb,https://evil.example",
       "https://app.example/cb'unsafe-inline'",
@@ -462,34 +461,6 @@ test("a callback on the Pages hostname is refused on every port, on a loopback o
   // Not a callback at all.
   for (const uri of ["http://localhost:3118/cb#f", "http://user@localhost/cb", "", undefined])
     assert.equal(loopbackNameClash(uri, "http://localhost:9894"), null, String(uri));
-});
-
-test("the consent form may be sent to the callback's origin and path", () => {
-  assert.equal(formActionSource(CHATGPT_REDIRECT, origin), CHATGPT_REDIRECT);
-  assert.equal(formActionSource(KILO_REDIRECT, origin), KILO_REDIRECT);
-  assert.equal(
-    formActionSource("http://localhost:3118/callback", origin),
-    "http://localhost:3118/callback",
-  );
-  // A policy source has no query. The URL parser has already encoded a space.
-  assert.equal(
-    formActionSource("https://app.example/cb?kind=mcp", origin),
-    "https://app.example/cb",
-  );
-  assert.equal(formActionSource("https://app.example/a b", origin), "https://app.example/a%20b");
-  // A callback that is refused has no source, and the policy is never widened
-  // to its origin.
-  for (const uri of [
-    "https://app.example/cb;script-src%20*",
-    "https://app.example/cb;script-src *",
-    "https://app.example/cb,https://evil.example",
-    "https://app.example/cb'unsafe-inline'",
-    "javascript:alert(1)",
-  ]) {
-    assert.equal(formActionSource(uri, origin), "", uri);
-    assert.equal(loopbackRedirect(uri), false, uri);
-  }
-  assert.equal(formActionSource(origin + "/oauth/test/callback", origin), "");
 });
 
 test("a document is fetched without redirects, bounded in size and time, and only as JSON", async (t) => {

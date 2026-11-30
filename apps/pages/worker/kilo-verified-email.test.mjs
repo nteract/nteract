@@ -2,6 +2,7 @@
 // the exchange's parse, a browser session's email proof, a Kilo agent
 // token's verified address and an OAuth grant made from a Kilo session.
 import assert from "node:assert/strict";
+import { consentReturn } from "../test/consent-return.mjs";
 import { test } from "node:test";
 import {
   NOTEBOOK_CLOUD_IDENTITY_PROOF_MAX_AGE_SECONDS,
@@ -359,8 +360,7 @@ test("an OAuth client approved from a Kilo session keeps the session's email pro
     }),
     env,
   );
-  assert.equal(approved.status, 303, await approved.clone().text());
-  const code = new URL(approved.headers.get("location")).searchParams.get("code");
+  const code = (await consentReturn(approved)).searchParams.get("code");
   const issued = await handleOAuth(
     new Request(`${origin}/oauth/token`, {
       method: "POST",

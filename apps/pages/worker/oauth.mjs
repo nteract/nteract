@@ -20,7 +20,6 @@ import { forgetServerAppSession } from "./session-memo.mjs";
 import {
   OAuthError,
   boundedText,
-  formActionSource,
   loopbackRedirect,
   metadataClient,
   metadataClientUrl,
@@ -69,19 +68,16 @@ function json(body, status = 200) {
   });
 }
 /** A Pages-styled HTML document. `body` is trusted markup; escape any input in
- * it. `formTarget` is one more place the page's forms may be sent. Only the
- * consent page passes it, as `formActionSource()` wrote it for the callback
- * validated for that request. */
-export function html(title, body, status = 200, formTarget = "") {
+ * it. */
+export function html(title, body, status = 200) {
   // img-src admits data: only, for the inlined tab icon (shared/favicon.mjs).
-  const formAction = "'self'" + (formTarget && " " + formTarget);
   return response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(tabTitle(title))}</title>${FAVICON_LINK}<script src="${THEME_SCRIPT}"></script><link rel="stylesheet" href="${STYLESHEET}"></head><body><header class="app-header"><a class="brand" href="/">${escape(PRODUCT_NAME)}</a></header><main class="agent-setup"><h1>${escape(title)}</h1>${body}</main></body></html>`,
     {
       status,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action ${formAction}; frame-ancestors 'none'`,
+        "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
         "X-Frame-Options": "DENY",
         // Chromium sends Origin:null for form POSTs under no-referrer. Keep
         // same-origin consent requests verifiable without leaking cross-site.
@@ -90,12 +86,27 @@ export function html(title, body, status = 200, formTarget = "") {
     },
   );
 }
-function redirect(authorization, issuer, fields) {
+function authorizationResponse(request, authorization, issuer, fields) {
   const url = new URL(authorization.redirectUri);
   for (const [name, value] of Object.entries(fields)) url.searchParams.set(name, value);
   if (authorization.state !== undefined) url.searchParams.set("state", authorization.state);
   url.searchParams.set("iss", issuer);
-  return response(null, { status: 303, headers: { Location: url.href } });
+  if (request.method === "GET")
+    return response(null, { status: 303, headers: { Location: url.href } });
+
+  // End the consent POST here. Chromium applies form-action to the whole
+  // redirect chain, including any redirects made by the client's callback.
+  const title = fields.code
+    ? "Access approved"
+    : fields.error === "access_denied" && !fields.error_description
+      ? "Connection canceled"
+      : "Connection not completed";
+  const page = html(
+    title,
+    `<p><a class="primary setup-action" rel="noreferrer" href="${escape(url.href)}">Return to ${escape(url.host)}</a></p>`,
+  );
+  page.headers.set("Referrer-Policy", "no-referrer");
+  return page;
 }
 function methodResponse(allow) {
   return response(null, { status: 405, headers: { Allow: allow } });
@@ -392,8 +403,6 @@ async function authorize(request, env, context, ctx, sessionProvider) {
     return html(
       `Connect ${auth.client.name} to Pages`,
       `${consentParties(auth.client, auth.request.redirectUri, origin)}<p>Signed in as <strong>${escape(current.session.displayName || "your Pages account")}</strong>.</p><ul>${permissions.map((permission) => `<li>${escape(permission)}</li>`).join("")}</ul><p>The client receives a Pages access token for the permissions you approve.</p><form method="post" action="/oauth/authorize"><input type="hidden" name="consent_id" value="${escape(consent.consentId)}"><input type="hidden" name="csrf_token" value="${escape(consent.csrfToken)}"><button class="primary setup-action" name="decision" value="approve" type="submit">Allow access</button> <button name="decision" value="cancel" type="submit">Cancel</button></form>`,
-      200,
-      formActionSource(auth.request.redirectUri, origin),
     );
   }
   const params = await form(request);
@@ -422,7 +431,7 @@ async function authorize(request, env, context, ctx, sessionProvider) {
   };
   if (decision === "cancel") {
     await logAuthEvent({ action: "oauth.consent_denied", ...audit });
-    return redirect(saved, origin, { error: "access_denied" });
+    return authorizationResponse(request, saved, origin, { error: "access_denied" });
   }
   let code;
   try {
@@ -440,7 +449,7 @@ async function authorize(request, env, context, ctx, sessionProvider) {
   }
   await logAuthEvent({ action: "oauth.consent_granted", ...audit });
   await logAuthEvent({ action: "oauth.code_issued", ...audit });
-  return redirect(saved, origin, { code });
+  return authorizationResponse(request, saved, origin, { code });
 }
 async function token(request, env, context) {
   if (request.method !== "POST") return methodResponse("POST");
@@ -542,7 +551,7 @@ export async function handleOAuth(request, env, ctx, sessionProvider) {
       });
     if (url.pathname === "/oauth/authorize" && context.authorization)
       return withSessionCookie(
-        redirect(context.authorization, pagesPublicOrigin(env), {
+        authorizationResponse(request, context.authorization, pagesPublicOrigin(env), {
           error: code,
           error_description: message,
         }),

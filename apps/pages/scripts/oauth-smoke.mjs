@@ -6,8 +6,16 @@ import { chromium, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { redirectingClient } from "./fixtures/local-api-keys.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import { OAUTH_REFRESH_REUSE_SECONDS } from "../shared/oauth-grant.mjs";
+
+// A failed browser navigation can include the callback URL in its diagnostics.
+function redactOAuth(message) {
+  return message
+    .replace(/([?&]code=)[^&\s"'<>]+/gi, "$1[redacted]")
+    .replace(/pages_(?:at|rt)_[A-Za-z0-9_-]+/g, "[redacted]");
+}
 
 export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) {
   const base = new URL(origin);
@@ -42,8 +50,18 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
   const clientId = "pages-local-e2e";
   const chatgptCallback = "https://chatgpt.com/connector_platform_oauth_redirect";
   const kiloCallback = "http://127.0.0.1:19876/mcp/oauth/callback";
-  let interceptedChatgptCallbacks = 0;
-  let interceptedKiloCallbacks = 0;
+  const registeredCallback = redirectingClient.redirect_uris[0];
+  const canonicalCallback = "https://agent.example/callback";
+  const local = { id: clientId, name: "Local test client", callback };
+  const chatgpt = { id: "pages-chatgpt", name: "ChatGPT", callback: chatgptCallback };
+  const kilo = { id: "pages-kilo", name: "Kilo", callback: kiloCallback };
+  const redirecting = {
+    id: redirectingClient.client_id,
+    name: "agent.example",
+    callback: registeredCallback,
+    landing: canonicalCallback,
+  };
+  const callbackHits = new Map();
   // Match ChatGPT's ordinary resource scopes: refresh eligibility comes from
   // the explicit connection consent, not an offline_access resource permission.
   const fullScope = "pages:read pages:write";
@@ -65,7 +83,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
       serviceWorkers: "block",
     });
     const page = await context.newPage();
-    page.on("pageerror", (error) => report.errors.push(error.message));
+    page.on("pageerror", (error) => report.errors.push(redactOAuth(error.message)));
     page.on("request", (request) => {
       if (new URL(request.url()).pathname === "/oauth/authorize" && request.method() === "POST")
         report.lastConsentRequest = {
@@ -73,32 +91,43 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
           fetchSite: request.headers()["sec-fetch-site"] ?? null,
         };
     });
-    // Playwright route handlers cover the initial request of a redirect chain.
-    // CDP Fetch interception pauses each request, including the cross-origin
-    // callback after the form POST. A DNS deny rule independently prevents any
-    // public fetch if this handler ever misses a request.
+    // CDP pauses each hop, so Chromium follows the fixture's 308 itself.
     const network = await context.newCDPSession(page);
     network.on("Fetch.requestPaused", async ({ requestId, request, resourceType }) => {
       try {
         const url = new URL(request.url);
         const destination = url.origin + url.pathname;
-        if ([callback, chatgptCallback, kiloCallback].includes(destination)) {
+        if (
+          [callback, chatgptCallback, kiloCallback, registeredCallback, canonicalCallback].includes(
+            destination,
+          )
+        ) {
           assert.equal(request.method, "GET");
           assert.equal(resourceType, "Document");
-          if (destination === chatgptCallback) interceptedChatgptCallbacks++;
-          if (destination === kiloCallback) interceptedKiloCallbacks++;
-          await network.send("Fetch.fulfillRequest", {
-            requestId,
-            responseCode: 200,
-            responseHeaders: [{ name: "Content-Type", value: "text/html" }],
-            body: Buffer.from(
-              destination === kiloCallback
-                ? "<h1>Intercepted Kilo callback</h1>"
-                : destination === chatgptCallback
-                  ? "<h1>Intercepted ChatGPT callback</h1>"
-                  : "<h1>Local OAuth callback received</h1>",
-            ).toString("base64"),
-          });
+          if (url.searchParams.has("code") || url.searchParams.has("error")) {
+            assert.ok(
+              !new Headers(request.headers).has("referer"),
+              "OAuth callback received a referrer",
+            );
+          }
+          callbackHits.set(destination, (callbackHits.get(destination) ?? 0) + 1);
+          if (destination === registeredCallback) {
+            await network.send("Fetch.fulfillRequest", {
+              requestId,
+              responseCode: 308,
+              responseHeaders: [
+                { name: "Location", value: canonicalCallback + url.search },
+                { name: "Cache-Control", value: "no-store" },
+              ],
+            });
+          } else {
+            await network.send("Fetch.fulfillRequest", {
+              requestId,
+              responseCode: 200,
+              responseHeaders: [{ name: "Content-Type", value: "text/html" }],
+              body: Buffer.from("<h1>Local OAuth callback received</h1>").toString("base64"),
+            });
+          }
         } else if (url.origin === origin) {
           // A page that navigates or closes drops its paused requests, such as
           // the viewer's /health check on a visibility change. Releasing one
@@ -122,10 +151,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     });
     return page;
   }
-  function provider(scope, { external = false, kilo = false } = {}) {
-    assert.equal(external && kilo, false);
-    const redirectUrl = kilo ? kiloCallback : external ? chatgptCallback : callback;
-    const id = kilo ? "pages-kilo" : external ? "pages-chatgpt" : clientId;
+  function provider(scope, { id, callback: redirectUrl }) {
     const data = { state: crypto.randomUUID() };
     return {
       data,
@@ -160,10 +186,10 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
   async function startGrant(
     page,
     scope,
-    { fresh = false, cancel = false, screenshots = false, external = false, kilo = false } = {},
+    { fresh = false, cancel = false, screenshots = false, fixture = local } = {},
   ) {
-    const client = provider(scope, { external, kilo });
-    const callbackCount = kilo ? interceptedKiloCallbacks : interceptedChatgptCallbacks;
+    const client = provider(scope, fixture);
+    const countBefore = callbackHits.get(fixture.callback) ?? 0;
     const result = await auth(client, { serverUrl: endpoint, scope, fetchFn: localFetch });
     assert.equal(result, "REDIRECT");
     assert.equal(client.data.authorization.searchParams.get("resource"), endpoint);
@@ -175,11 +201,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     }
     await expect(
       page.getByRole("heading", {
-        name: kilo
-          ? "Connect Kilo to Pages"
-          : external
-            ? "Connect ChatGPT to Pages"
-            : "Connect Local test client to Pages",
+        name: `Connect ${fixture.name} to Pages`,
       }),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Allow access", exact: true })).toBeVisible();
@@ -201,26 +223,40 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     await page
       .getByRole("button", { name: cancel ? "Cancel" : "Allow access", exact: true })
       .click();
-    assert.equal(
-      (await approval).status(),
-      303,
-      "Consent must redirect after approval/cancellation",
+    assert.equal((await approval).status(), 200);
+    await expect(
+      page.getByRole("heading", { name: cancel ? "Connection canceled" : "Access approved" }),
+    ).toBeVisible();
+    assert.ok(
+      page.url() === origin + "/oauth/authorize",
+      "Expected same-origin consent completion",
     );
-    await page.waitForURL((url) => url.origin + url.pathname === client.redirectUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: 15000,
+    const link = page.getByRole("link", {
+      name: `Return to ${new URL(fixture.callback).host}`,
+      exact: true,
     });
-    if (external || kilo) {
-      assert.equal(
-        kilo ? interceptedKiloCallbacks : interceptedChatgptCallbacks,
-        callbackCount + 1,
-      );
-      await expect(
-        page.getByRole("heading", {
-          name: kilo ? "Intercepted Kilo callback" : "Intercepted ChatGPT callback",
-        }),
-      ).toBeVisible();
+    if (screenshots) {
+      for (const [width, height, size] of [
+        [390, 844, "narrow"],
+        [1280, 900, "wide"],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await expect(link).toBeInViewport();
+        await page.screenshot({ path: `${output}/oauth-return-${size}.png` });
+      }
     }
+    await link.click();
+    await page.waitForURL(
+      (url) => url.origin + url.pathname === (fixture.landing ?? fixture.callback),
+      {
+        waitUntil: "domcontentloaded",
+        timeout: 15000,
+      },
+    );
+    await expect(
+      page.getByRole("heading", { name: "Local OAuth callback received" }),
+    ).toBeVisible();
+    assert.equal(callbackHits.get(fixture.callback), countBefore + 1);
     const returned = new URL(page.url());
     assert.equal(returned.searchParams.get("state"), client.data.state);
     assert.equal(returned.searchParams.get("iss"), origin);
@@ -395,26 +431,33 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     );
     await startGrant(owner, "pages:read", { cancel: true });
     complete("Canceled consent returns access_denied, state and issuer without a code");
-    const chatgptGrant = await startGrant(owner, fullScope, { external: true });
+    const chatgptGrant = await startGrant(owner, fullScope, { fixture: chatgpt });
     const chatgptClient = await sdkConnection(chatgptGrant);
     await call(chatgptClient, "read_page", { page_id: pageId });
-    await startGrant(owner, "pages:read", { external: true, cancel: true });
-    assert.equal(interceptedChatgptCallbacks, 2);
+    await startGrant(owner, "pages:read", { fixture: chatgpt, cancel: true });
+    assert.equal(callbackHits.get(chatgptCallback), 2);
     report.crossOriginCallbacks = {
-      intercepted: interceptedChatgptCallbacks,
+      intercepted: callbackHits.get(chatgptCallback),
       allowed: 1,
       canceled: 1,
     };
     complete(
       "Chromium Allow and Cancel navigate to exact ChatGPT callback under CSP; callback requests intercepted locally",
     );
-    const kiloGrant = await startGrant(owner, fullScope, { kilo: true });
+    const redirectedGrant = await startGrant(owner, "pages:read", { fixture: redirecting });
+    await call(await sdkConnection(redirectedGrant), "read_page", { page_id: pageId });
+    await startGrant(owner, "pages:read", { fixture: redirecting, cancel: true });
+    assert.equal(callbackHits.get(canonicalCallback), 2);
+    complete(
+      "Chromium followed the fixture callback's cross-host 308 on Allow and Cancel. The SDK exchanged the code using the registered URI and read the Page.",
+    );
+    const kiloGrant = await startGrant(owner, fullScope, { fixture: kilo });
     const kiloClient = await sdkConnection(kiloGrant);
     await call(kiloClient, "read_page", { page_id: pageId });
-    await startGrant(owner, "pages:read", { kilo: true, cancel: true });
-    assert.equal(interceptedKiloCallbacks, 2);
+    await startGrant(owner, "pages:read", { fixture: kilo, cancel: true });
+    assert.equal(callbackHits.get(kiloCallback), 2);
     report.kiloCallbacks = {
-      intercepted: interceptedKiloCallbacks,
+      intercepted: callbackHits.get(kiloCallback),
       allowed: 1,
       canceled: 1,
       callback: kiloCallback,
@@ -549,7 +592,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     // Never record SDK exceptions containing a request, code or bearer credential.
     report.failure = {
       name: error.name,
-      message: error.message.replace(/pages_(?:at|rt)_[A-Za-z0-9_-]+/g, "[redacted]"),
+      message: redactOAuth(error.message),
     };
     for (const [name, page] of [
       ["owner", owner],
@@ -559,7 +602,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
         await page
           .screenshot({ path: `${output}/failure-${name}.png`, fullPage: true })
           .catch(() => {});
-    throw error;
+    throw new Error(report.failure.message);
   } finally {
     await Promise.all([...clients].map((client) => client.close().catch(() => {})));
     if (owner && pageId) {

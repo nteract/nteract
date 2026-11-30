@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { consentReturn } from "../test/consent-return.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
@@ -302,7 +303,7 @@ test("an OAuth grant stops working once its login leaves the list", async (t) =>
     }),
     env,
   );
-  const code = new URL(approve.headers.get("location")).searchParams.get("code");
+  const code = (await consentReturn(approve)).searchParams.get("code");
   const token = await (
     await worker.fetch(
       new Request(`${origin}/oauth/token`, {
