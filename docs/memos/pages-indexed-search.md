@@ -153,8 +153,9 @@ With the gate off, nothing reaches the indexes: an edit, a revocation or a
 purge leaves each reader's rows as they were, and a purged Page keeps its
 record. The gate's value is an epoch label for that reason. Each Catalog
 stores the label it last brought its index current under. Under a new label
-it marks every live row incomplete, so its backfill asks every Page's host
-again (see the backfill below). A deleted Page's host, asked by any Catalog,
+it marks every live row incomplete and deletes every `search_backfill` row,
+so its backfill asks every Page's host again, settled ones included (see the
+backfill below). A deleted Page's host, asked by any Catalog,
 sends the removals its record still names before it answers.
 
 A push names every section of the Page in order by its hash and carries text
@@ -255,10 +256,11 @@ write one synchronous transaction, and reads Catalog keys without writing
 them, so a search never waits behind a listing and a Page host's push never
 waits behind either.
 
-An index row is a candidate. Every hit is shown only after the Page's host
-checks the caller's credentials and finds the Page active, with documents it
-opens, which wakes at most one Page object per hit. An owned hit also needs
-the Catalog's own entry for the Page to be active. `access` (`owned` or
+An index row is a candidate. An owned hit is shown only while the Catalog's
+own entry for the Page is active, and wakes no Page object. A shared hit is
+shown only after the Page's host checks the caller's credentials and finds
+the Page active, with documents it opens, which wakes at most one Page object
+per shared hit. `access` (`owned` or
 `shared`) filters on each row's push source inside the index query, before
 ranking and the limit. The search asks the index for twice its limit, then
 for wider windows up to 200 candidates, until the limit is filled or the
@@ -335,8 +337,10 @@ loaded while the gate changes.
   Ranking uses the text match and the content time only.
 - A permanent deletion waits for every Catalog that may hold the Page. One
   that stays unreachable holds the deletion open.
-- A Page whose documents its host cannot open is never indexed, and a row
-  pushed before that shows no text.
+- A Page whose documents its host cannot open is never indexed. A shared
+  row pushed before that shows no text. An owned one still shows its snippet
+  to its owner, since an owned hit wakes no Page object; opening it shows the
+  refusal.
 - A Project's content document is in its owner's index and is never shown:
   the Catalog does not list it as a Page. Each push for it makes the sweep
   ask its host once more at the next comparison.
@@ -344,7 +348,6 @@ loaded while the gate changes.
   keeps whatever the gate-off period left behind until its host next pushes.
   Only the sweep of unlisted rows runs.
 - A new label asks every Page's host again for each account that searches.
-- Every hit, owned ones included, costs one host check.
 - A host evicted before its trailing content flush loses up to a minute of
   edits from the index until the Page is next loaded, when the changed heads
   queue a pass.

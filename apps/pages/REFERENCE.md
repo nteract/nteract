@@ -5456,8 +5456,9 @@ answers 404 `search_unavailable`. The design record is the
 [indexed search memo](../../docs/memos/pages-indexed-search.md).
 
 Each Catalog stores the label its index was last brought current under. A
-Catalog that finds a different label marks every live row incomplete, so its
-next backfill asks every Page's host again. Nothing reaches the indexes while
+Catalog that finds a different label marks every live row incomplete and
+forgets every Page its backfill settled or backed off, so its next backfill
+asks every Page's host again. Nothing reaches the indexes while
 the gate is off, so turning search back on after it was off takes a new label.
 
 **The index.** Each account's Catalog object holds a full-text index of the
@@ -5511,13 +5512,14 @@ result has `page_id`, `title`, `url`, `source` (`owned` or `shared`),
 and a `snippet` of `{ text, marks }`, where `marks` are the `[start, end]`
 ranges of `text` that matched. There is no cursor.
 
-An index row is a candidate, never a grant. The Catalog shows a hit only
-after the Page's host has checked the caller's own credentials, the check a
-listing makes for a shared Page, and found the Page active with documents it
-opens. A Page whose stored document format this build does not open shows no
-text, as `read_page` serves it none. An owned hit also needs the Catalog's own
-entry for the Page to be active. A host that does not answer drops the hit and
-sets `partial`. When checks drop hits, the search asks the index for more
+An index row is a candidate, never a grant. The Catalog shows an owned hit
+only while its own entry for the Page is active; it wakes no Page object. A
+shared hit shows only after the Page's host has checked the caller's own
+credentials, the check a listing makes, and found the Page active with
+documents it opens. A shared Page whose stored document format this build does
+not open shows no text, as `read_page` serves it none. An owned one still
+shows its snippet to its owner, and opening it shows the refusal. A host that
+does not answer drops the hit and sets `partial`. When checks drop hits, the search asks the index for more
 candidates, up to 200, until the limit is filled or the matches run out. If
 the 200th candidate is reached with the limit unfilled and more matches left,
 `partial` is set too. The operation runs in the Catalog's `search` lane,

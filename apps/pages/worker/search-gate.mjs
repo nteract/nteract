@@ -10,8 +10,8 @@
  *
  * Each Catalog stores the label its index was last brought current under
  * (user-search-index.mjs `search_epoch`). A Catalog that finds another label
- * marks every live row incomplete, so its next backfill asks every Page's
- * host again, and sweeps rows for Pages its account no longer lists. While
+ * marks every live row incomplete and clears its backfill bookkeeping, so
+ * its next backfill asks every Page's host again, and sweeps rows for Pages its account no longer lists. While
  * the gate is off nothing reaches the indexes: an edit, a revocation or a
  * purge in that time leaves a reader's rows as they were. An operator who
  * turns search back on after it was off sets a new label, so every index

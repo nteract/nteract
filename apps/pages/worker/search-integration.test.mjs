@@ -482,3 +482,54 @@ test("a Project's content document is asked about once and then left alone", asy
   await w.backfill(w.owner);
   assert.equal(asked(), 1);
 });
+
+test("a settled Page is asked again under a new label: an edit to a Project's content made with the gate off arrives", async (t) => {
+  const w = await searchWorld(t);
+  const project = await w.createProject("Launch", "Kickoff with the sanderling crew.");
+  await w.settle();
+  const contentId = project.document_id;
+  assert.equal((await w.search("owner", { query: "sanderling" })).body.indexing.pending, 1);
+  await w.backfill(w.owner);
+  const asked = () => w.syncs.filter(([pageId]) => pageId === contentId).length;
+  assert.equal(asked(), 1);
+  const settled = () =>
+    w
+      .catalogStorage(w.owner)
+      .rows("SELECT eligible FROM search_backfill WHERE page_id = ?", contentId);
+  assert.deepEqual(settled(), [{ eligible: 0 }]);
+
+  // With the gate off, the Project's content changes; nothing is pushed.
+  w.setGate(false);
+  await w.restart(contentId);
+  const read = await w.call("owner", "read_page", {
+    project_id: project.project_id,
+    comments: "none",
+  });
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  const edited = await w.call("owner", "edit_page", {
+    project_id: project.project_id,
+    revision: read.body.revision,
+    nonce: w.key(),
+    operations: [{ op: "insert_markdown", markdown: "A turnstone joins the crew." }],
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  await w.settle();
+  const turnstone = () =>
+    w
+      .catalogStorage(w.owner)
+      .rows(
+        "SELECT count(*) AS n FROM search_sections WHERE page_id = ? AND body LIKE '%turnstone%'",
+        contentId,
+      )[0].n;
+  assert.equal(turnstone(), 0);
+
+  // Back on under a new label: the settled content document is asked again,
+  // brought current, and settled again.
+  w.setGate("2");
+  await w.restart(contentId);
+  assert.equal((await w.search("owner", { query: "turnstone" })).body.indexing.pending, 1);
+  await w.backfill(w.owner);
+  assert.equal(asked(), 2);
+  assert.ok(turnstone() > 0);
+  assert.deepEqual(settled(), [{ eligible: 0 }]);
+});

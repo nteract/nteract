@@ -394,3 +394,23 @@ test("a deleted Page answers from its record and sends the removals its record s
   assert.equal(h.indexed(VIEWER), "removed");
   assert.equal(await h.storage.get(SEARCH_PUSH_KEY), undefined);
 });
+
+test("a host with no writer still says whether the asker is a recipient", async (t) => {
+  const h = await host(t, { gate: true });
+  await h.create();
+  const owner = h.page.metadata.owner;
+  h.page.searchPush.stop();
+  h.page.searchPush = null;
+  const asked = await h.hostSync({}, { recipient: owner });
+  assert.deepEqual(await asked.json(), {
+    outcome: "unavailable",
+    recipient: true,
+    state: "active",
+  });
+  const stranger = await h.hostSync({}, { recipient: VIEWER });
+  assert.deepEqual(await stranger.json(), {
+    outcome: "unavailable",
+    recipient: false,
+    state: "active",
+  });
+});

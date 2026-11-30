@@ -8042,17 +8042,20 @@ export class Page {
         // A Catalog's backfill names itself (`recipient`): the pass pushes
         // to it whatever this host's record says it holds, and the answer
         // says whether it is a recipient, so a Catalog that is not stops
-        // asking.
-        const state = pageState(this.metadata);
-        if (!this.searchPush) return json({ outcome: "unavailable", recipient: false, state });
+        // asking. A host with no writer (its documents are not open, or the
+        // handle has no event API) still answers who the recipients are, so
+        // a sweeping Catalog never tombstones a real reader's row.
+        const recipient = () =>
+          body.recipient !== undefined &&
+          searchRecipients(this.metadata).some(({ principal }) => principal === body.recipient);
+        if (!this.searchPush)
+          return json({
+            outcome: "unavailable",
+            recipient: recipient(),
+            state: pageState(this.metadata),
+          });
         const outcome = await this.searchPush.sync({ refresh: body.recipient });
-        return json({
-          outcome,
-          recipient:
-            body.recipient !== undefined &&
-            searchRecipients(this.metadata).some(({ principal }) => principal === body.recipient),
-          state: pageState(this.metadata),
-        });
+        return json({ outcome, recipient: recipient(), state: pageState(this.metadata) });
       }
       // A shared-Page check of a host that hasn't booted answers from its
       // record when it can (page-startup.mjs).

@@ -114,8 +114,8 @@ No profile sets it. Its value is an epoch label: 1 to 32 letters, digits, `.`,
   shared with.
 - **Gate set again: use a new label.** Each Catalog stores the label its index
   was last brought current under. On its first search or push under a
-  different label, a Catalog marks every row it holds incomplete, and its
-  backfill asks every Page's host again: the host pushes current text, or
+  different label, a Catalog marks every row it holds incomplete and clears
+  its backfill bookkeeping, and its backfill asks every Page's host again: the host pushes current text, or
   answers that the account no longer reads the Page. The backfill also
   sweeps every row whose Page the account's entries no longer list. A Page
   deleted while the gate was off loses its rows, and its host sends the
@@ -125,8 +125,8 @@ No profile sets it. Its value is an epoch label: 1 to 32 letters, digits, `.`,
   its host next pushes. The new label costs one more wave
   per person who searches.
 - **An index is a set of candidates.** A search shows a row only after the
-  access check a listing makes, and only for a Page whose documents the host
-  opens, so a row that outlives its access shows nothing.
+  access check a listing makes, so a row that outlives its access shows
+  nothing. A shared Page shows no text unless its host opens its documents.
 
 ## Optional Slack Work Objects
 

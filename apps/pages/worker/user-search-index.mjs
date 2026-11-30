@@ -235,7 +235,9 @@ export function migrateSearchIndex(storage, now) {
  * `label`. When the stored label differs, or none is stored and the index
  * already has live rows (an index from before labels), every live row is
  * marked incomplete in the same transaction, so the backfill asks each
- * Page's host again and the host's push replaces the text. No text is
+ * Page's host again and the host's push replaces the text. A label change
+ * also deletes every `search_backfill` row in that transaction: a Page
+ * settled or backed off under the old label is asked again too. No text is
  * deleted here. Returns true when rows were marked.
  */
 export function adoptSearchEpoch(storage, label) {
@@ -247,6 +249,7 @@ export function adoptSearchEpoch(storage, label) {
     const live = sql.exec("SELECT 1 FROM search_pages WHERE removed = 0 LIMIT 1").toArray();
     const marked = Boolean(stored) || live.length > 0;
     if (marked) sql.exec("UPDATE search_pages SET complete = 0 WHERE removed = 0");
+    sql.exec("DELETE FROM search_backfill");
     sql.exec(
       `INSERT INTO search_epoch (id, label) VALUES (1, ?)
       ON CONFLICT (id) DO UPDATE SET label = excluded.label`,

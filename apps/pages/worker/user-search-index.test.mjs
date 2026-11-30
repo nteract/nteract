@@ -1180,7 +1180,14 @@ test("adoptSearchEpoch marks live rows incomplete once per new label, and keeps 
   removePage(storage, { pageId: id(2), aclRevision: 2, lifecycleRevision: 1, now: NOW });
   assert.equal(adoptSearchEpoch(storage, "1"), false);
   assert.deepEqual(pagesToIndex(storage, [id(1)], SEARCH_BUILDER_VERSION), []);
+  // Settled and backed-off Pages: the same label keeps them, a new one
+  // clears them, so every Page is asked again.
+  markBackfillIneligible(storage, [id(1)]);
+  raiseBackfillBackoff(storage, [id(2)], () => NOW + 1000);
+  assert.equal(adoptSearchEpoch(storage, "1"), false);
+  assert.equal(storage.rows("SELECT count(*) AS n FROM search_backfill")[0].n, 2);
   assert.equal(adoptSearchEpoch(storage, "2"), true);
+  assert.deepEqual(storage.rows("SELECT * FROM search_backfill"), []);
   assert.deepEqual(
     storage.rows("SELECT page_id, complete, removed FROM search_pages ORDER BY page_id"),
     [
