@@ -182,37 +182,46 @@ test("Comment on image follows comment access and opens on its own node", () => 
   }
 });
 
-test("read-only viewer sees and can open existing image thread counts", () => {
+test("image thread count refreshes asynchronously after connect and stays hidden from viewers", async () => {
+  let allowed = false;
   let count = 2;
   const shown = [];
   const opened = [];
   const { editor, frame } = mount({
     editable: false,
     comments: {
-      allowed: () => false,
+      allowed: () => allowed,
       count: (target) => (target.isConnected ? count : 0),
       show: (target) => shown.push(target),
       open: (target) => opened.push(target),
     },
   });
   try {
+    await new Promise((resolve) => queueMicrotask(resolve));
     const group = frame.querySelector(".embed-discussion");
     const badge = frame.querySelector("[data-image-threads]");
     const add = frame.querySelector("[data-image-comment]");
     assert.equal(group.getAttribute("aria-label"), "Image comments");
     assert.equal(add.hidden, true);
-    assert.equal(badge.hidden, false, "connect refreshes count once in editor.dom");
+    assert.equal(badge.hidden, true, "viewers cannot see comment counts");
+    assert.equal(group.hidden, true);
+    click(badge);
+    click(add);
+    assert.deepEqual(shown, []);
+    assert.deepEqual(opened, []);
+    allowed = true;
+    add.dispatchEvent(new dom.window.Event(COMMENT_ACCESS_EVENT));
     assert.equal(group.hidden, false);
+    assert.equal(add.hidden, false);
+    assert.equal(badge.hidden, false);
     assert.equal(badge.textContent, "2");
     assert.equal(badge.getAttribute("aria-label"), "Show 2 open comment threads on image");
     click(badge);
-    click(add);
     assert.deepEqual(shown, [frame]);
-    assert.deepEqual(opened, []);
     count = 0;
     add.dispatchEvent(new dom.window.Event(COMMENT_ACCESS_EVENT));
     assert.equal(badge.hidden, true);
-    assert.equal(group.hidden, true);
+    assert.equal(group.hidden, false);
   } finally {
     editor.dom.remove();
   }

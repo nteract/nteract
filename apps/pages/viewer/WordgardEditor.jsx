@@ -279,7 +279,7 @@ export function WordgardEditor(props) {
       },
       show(dom) {
         const editor = view.current;
-        if (!editor || !editor.dom.contains(dom)) return;
+        if (!editor || !editor.dom.contains(dom) || !allowed()) return;
         const thread = collaboration.current?.commentAtPosition(editor.posAtDOM(dom, 0));
         if (thread) latest.current.onRevealComment?.(thread, "passage");
       },

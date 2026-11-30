@@ -1017,7 +1017,7 @@ for (const [name, answers] of [
     assert.deepEqual(mounts[0].payload.libraries, d3At(pinnedRevision, "d3.js"));
   });
 
-test("interactive views mount View comments and let read-only viewers open existing threads", (t) => {
+test("interactive views mount View comments gated on comment access", (t) => {
   const { window } = new JSDOM("<!doctype html><html><body></body></html>", {
     url: "https://pages.example/p/1",
   });
@@ -1049,16 +1049,20 @@ test("interactive views mount View comments and let read-only viewers open exist
   const add = container.querySelector("[data-view-comment]");
   assert.equal(group.getAttribute("aria-label"), "View comments");
   assert.equal(add.hidden, true);
-  assert.equal(counter.hidden, false);
+  assert.equal(counter.hidden, true);
+  assert.equal(group.hidden, true);
+  counter.click();
+  add.click();
+  assert.equal(shown, 0);
+  assert.equal(opened, 0);
+  allowed = true;
+  add.dispatchEvent(new window.Event("pages-comment-access"));
   assert.equal(group.hidden, false);
+  assert.equal(add.hidden, false);
+  assert.equal(counter.hidden, false);
   assert.equal(counter.textContent, "2");
   counter.click();
   add.click();
   assert.equal(shown, 1);
-  assert.equal(opened, 0);
-  allowed = true;
-  add.dispatchEvent(new window.Event("pages-comment-access"));
-  assert.equal(add.hidden, false);
-  add.click();
   assert.equal(opened, 1);
 });

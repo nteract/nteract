@@ -20,16 +20,15 @@ export function embedDiscussion(actions, kind, comments, target) {
 
   group.addEventListener("pointerdown", (event) => event.preventDefault());
   count.addEventListener("click", () => {
-    if ((comments.count?.(target) ?? 0) > 0) comments.show?.(target);
+    if (comments.allowed()) comments.show?.(target);
   });
   add.addEventListener("click", () => {
     if (comments.allowed()) comments.open(target);
   });
   const refresh = () => {
-    add.hidden = !comments.allowed();
-    const n = comments.count?.(target) ?? 0;
+    group.hidden = add.hidden = !comments.allowed();
+    const n = group.hidden ? 0 : (comments.count?.(target) ?? 0);
     count.hidden = n === 0;
-    group.hidden = add.hidden && count.hidden;
     if (count.textContent === String(n)) return;
     const label = `Show ${n} open comment ${n === 1 ? "thread" : "threads"} on ${kind}`;
     count.setAttribute("aria-label", label);

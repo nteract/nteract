@@ -110,9 +110,13 @@ const image = Widget.define({
   connect(_value, dom) {
     const state = mounted.get(dom);
     state?.lifecycle.connect();
-    // Refresh once connected so comments.count(dom) sees editor.dom.contains(dom).
+    // Defer the post-connect refresh until after Wordgard finishes updating its
+    // DOM/change-set mapping; calling posAtDOM synchronously inside connect()
+    // flushes mid-patch DOM state and triggers Mismatched change set lengths.
     const EventCtor = dom.ownerDocument.defaultView?.Event ?? Event;
-    state?.comment?.dispatchEvent(new EventCtor(COMMENT_ACCESS_EVENT));
+    queueMicrotask(() => {
+      if (dom.isConnected) state?.comment?.dispatchEvent(new EventCtor(COMMENT_ACCESS_EVENT));
+    });
   },
   disconnect(_value, dom) {
     const state = mounted.get(dom);
