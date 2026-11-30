@@ -248,7 +248,7 @@ const plainValue = (value) =>
   });
 /** Whether two span lists store the same content: adjacent text runs with
  * the same marks are one run. */
-function sameSpans(a, b) {
+export function sameSpans(a, b) {
   const runs = (spans) => {
     const out = [];
     for (const span of spans) {

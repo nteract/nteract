@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import * as A from "@automerge/automerge/slim";
 import { commentDecision } from "../model/comment-rules.mjs";
+import { sameSpans } from "./wordgard-binding.mjs";
 import { commentDraftText } from "../model/comment-text.mjs";
 import { resolveCommentDraft } from "./comment-draft.mjs";
 import { reloadGate } from "./build-freshness.mjs";
@@ -1277,11 +1278,7 @@ function EditMessage({ session, threadId, messageId }) {
         images={{ pageId: session.pageId, canUpload: session.canComment && session.canWrite }}
         submit={(draft) => {
           const current = live();
-          if (
-            !current ||
-            current.deletedAt ||
-            JSON.stringify(A.spans(current, ["richText"])) !== JSON.stringify(initial)
-          )
+          if (!current || current.deletedAt || !sameSpans(A.spans(current, ["richText"]), initial))
             throw Error(
               "This comment changed while you were editing. Copy your changes and reopen the editor.",
             );
