@@ -889,16 +889,30 @@ test("agent edits containing -- are not rewritten", () => {
   f.binding.destroy();
 });
 
-test("!= and -> are drawn as symbols but stored as typed", () => {
+test("prefixing existing prose with an ordered-list marker keeps its text and anchors", () => {
+  const f = fixture("Keep *these* words", { comment: "words" });
+  const before = cursorsFor(f, ["Keep", "words"]);
+  f.editor.select(at(f.editor.state, "Keep"));
+  f.editor.type("1. ");
+  assert.equal(f.markdownOf(), "1. Keep *these* words");
+  assertSameCharacters(f, before);
+  assert.equal(projectComments(f.replica.doc, f.comments)[0].selectionContext.status, "attached");
+  f.binding.destroy();
+});
+
+test("!=, <- and -> are drawn as symbols but stored as typed", () => {
   const f = fixture("a != b `x != y` c", { extra: displaySymbols });
   const pairs = symbolRanges(f.editor.state.doc).map(([, , pair]) => pair);
   assert.deepEqual(pairs, ["!="]);
   assert.equal(f.markdownOf(), "a != b `x != y` c");
   f.editor.select(at(f.editor.state, " c", 2));
-  f.editor.type(" d->e");
-  assert.equal(f.markdownOf(), "a != b `x != y` c d->e");
-  assert.equal(f.editor.state.doc.textContent(), "a != b x != y c d->e");
-  assert.equal(symbolRanges(f.editor.state.doc).length, 2);
+  f.editor.type(" d->e<-f");
+  assert.equal(f.markdownOf(), "a != b `x != y` c d->e<-f");
+  assert.equal(f.editor.state.doc.textContent(), "a != b x != y c d->e<-f");
+  assert.deepEqual(
+    symbolRanges(f.editor.state.doc).map(([, , pair]) => pair),
+    ["!=", "->", "<-"],
+  );
   f.binding.destroy();
   const c = fixture("```\na != b\n```", { extra: displaySymbols });
   assert.equal(symbolRanges(c.editor.state.doc).length, 0);

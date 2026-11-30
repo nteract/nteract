@@ -17,7 +17,12 @@ import {
   Paragraph,
 } from "./wordgard-model.mjs";
 import { createWordgardBinding } from "./wordgard-binding.mjs";
-import { indentTask, outdentTask, taskLists, toggleTaskItem } from "./wordgard-task-lists.mjs";
+import {
+  indentListItem,
+  outdentListItem,
+  taskLists,
+  toggleTaskItem,
+} from "./wordgard-task-lists.mjs";
 
 const path = textPath("one");
 
@@ -223,7 +228,7 @@ test("indenting and outdenting a checked task preserve its subtree, caret and na
     editor.dispatch({ selection: { anchor: caret } });
     const cursor = A.getCursor(replica.doc, path, binding.current.map.wgToAm[caret]);
 
-    assert.equal(Command.dispatch(editor, indentTask), true);
+    assert.equal(Command.dispatch(editor, indentListItem), true);
     const [parent, later] = editor.state.doc.content[0].content;
     assert.equal(later.textContent(), "Later");
     const moved = parent.content.at(-1).content.at(-1);
@@ -236,9 +241,25 @@ test("indenting and outdenting a checked task preserve its subtree, caret and na
       A.getCursorPosition(replica.doc, path, cursor),
       binding.current.map.wgToAm[movedCaret],
     );
-    assert.equal(Command.dispatch(editor, outdentTask), true);
+    assert.equal(Command.dispatch(editor, outdentListItem), true);
     assert.ok(editor.state.doc.eq(original));
     assert.equal(editor.state.selection.head, caret);
+    binding.destroy();
+  }
+});
+
+test("Tab and Shift+Tab nest and promote ordinary bullet and numbered items", () => {
+  for (const source of ["- First\n- Second", "4. First\n5. Second"]) {
+    const { editor, binding } = fixture(source);
+    const original = editor.state.doc;
+    editor.dispatch({ selection: { anchor: textPosition(original, "Second") } });
+    assert.equal(Command.dispatch(editor, indentListItem), true);
+    const list = editor.state.doc.content[0];
+    const nested = list.content[0].content[1];
+    assert.equal(nested.type, list.type);
+    assert.equal(nested.textContent(), "Second");
+    assert.equal(Command.dispatch(editor, outdentListItem), true);
+    assert.ok(editor.state.doc.eq(original));
     binding.destroy();
   }
 });
@@ -248,7 +269,7 @@ test("outdenting a middle task keeps later children in reading order", () => {
     "- [ ] Parent\n  - [ ] First\n  - [x] Middle\n    - [x] Grandchild\n  - [ ] Last",
   );
   editor.dispatch({ selection: { anchor: textPosition(editor.state.doc, "Middle") } });
-  assert.equal(Command.dispatch(editor, outdentTask), true);
+  assert.equal(Command.dispatch(editor, outdentListItem), true);
   const [parent, middle] = editor.state.doc.content[0].content;
   assert.equal(parent.content[1].textContent(), "First");
   assert.equal(middle.mark(TaskChecked), true);
@@ -263,14 +284,13 @@ test("Tab falls through on the first sibling, at the top level, and outside an e
   for (const [source, label, readOnly] of [
     ["- [ ] First", "First", false],
     ["- [ ] First\n- [x] Second", "Second", true],
-    ["- Ordinary\n- Bullet", "Bullet", false],
     ["- Ordinary\n  - [x] Nested", "Nested", false],
     ["- [ ] First\n- [x] Second\n\n  Notes", "Notes", false],
   ]) {
     const { binding, editor } = fixture(source, readOnly);
     editor.dispatch({ selection: { anchor: textPosition(editor.state.doc, label) } });
-    assert.equal(Command.dispatch(editor, indentTask), false);
-    assert.equal(Command.dispatch(editor, outdentTask), false);
+    assert.equal(Command.dispatch(editor, indentListItem), false);
+    assert.equal(Command.dispatch(editor, outdentListItem), false);
     binding.destroy();
   }
 });
@@ -282,7 +302,7 @@ test("outdent keeps native text positions when parent notes follow a nested list
     );
     const before = A.getHeads(replica.doc);
     editor.dispatch({ selection: { anchor: textPosition(editor.state.doc, "Child") + 2 } });
-    assert.equal(Command.dispatch(editor, outdentTask), false);
+    assert.equal(Command.dispatch(editor, outdentListItem), false);
     assert.deepEqual(A.getHeads(replica.doc), before);
     binding.destroy();
   }

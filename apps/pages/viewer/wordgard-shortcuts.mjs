@@ -175,15 +175,23 @@ export const lineBlockCommands = [
 // this rule fires on the space after it.
 export const bulletListOnStarOrPlus = InputRule.wrapping(/^ ?[*+] $/, BulletList, true);
 
-// Paragraph-start Markdown shortcuts this editor installs. A typed prefix right
-// after a LineBreak isolates that line and replays the same rule there.
+// Reuse Wordgard’s numbering and wrapping, allowing prose after the prefix.
+const orderedParagraphPrefix = InputRule.define({
+  expr: orderedList.createOnNumber.expr,
+  apply(state, match) {
+    if (match[0].from.textblockParent?.node.type !== Paragraph.type) return null;
+    return orderedList.createOnNumber.apply(state, match);
+  },
+});
+
+// A typed prefix after a LineBreak isolates that line and replays its rule.
 export const blockInputRules = [
   heading.createOnHash,
   blockquote.createOnGT,
   taskListInputRule,
   bulletList.createOnDash,
   bulletListOnStarOrPlus,
-  orderedList.createOnNumber,
+  orderedParagraphPrefix,
 ];
 
 function docMatch(state, map, match) {
@@ -558,6 +566,7 @@ export const strikethroughKey = KeyBinding.of({
 
 export const markdownShortcuts = () => [
   lineStartInputRule(),
+  orderedParagraphPrefix,
   lineCodeFence,
   lineBlockCommands,
   inlineCodeInputRule,

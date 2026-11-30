@@ -476,6 +476,10 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   Insert table chooses dimensions; Table options changes rows and columns. Tab
   moves between cells and appends a row at the end. The first row is the header.
   Column resizing/moving and merged cells are not implemented.
+- **List shortcuts:** at the start of an existing paragraph, type `1. ` to
+  wrap its text in a numbered list. In a bulleted or numbered list, Tab nests
+  the current item under its preceding sibling. Shift+Tab promotes it when
+  the parent list has the same kind and the nested list ends its parent item.
 - **Task lists:** use Task list or type `- [ ] ` / `- [x] `. Enter creates an
   unchecked item; an empty item returns to prose. Native list-item markers store
   checked state independently of the text, so checkbox and text edits can merge.
