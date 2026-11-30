@@ -3,8 +3,10 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
 import {
   SEARCH_BUILDER_VERSION,
+  SEARCH_HEADING_MAX_BYTES,
   SEARCH_MAX_ROWS,
   SEARCH_PAGE_MAX_BYTES,
   SEARCH_PATH_HEADING_MAX_BYTES,
@@ -72,6 +74,15 @@ async function page(t, { n, title, markdown, time = ago(30), acl = 1, lifecycle 
     state: nextPushState(null, await pushSnapshot(inputs)),
   };
 }
+
+test("among equal text scores the candidate cut keeps the newest content", async (t) => {
+  const storage = index(t);
+  const last = SEARCH_CANDIDATE_LIMIT + 1;
+  const markdown = "identical egret text";
+  await indexMany(t, storage, { from: 1, count: last - 1, markdown });
+  await indexMany(t, storage, { from: last, count: 1, markdown, time: ago(0) });
+  assert.deepEqual(ids(search(storage, "egret", { limit: 1 })), [id(last)]);
+});
 
 /** `inputs` after the host's content changes by `changes`, with the push
  * state the host moves to. */
@@ -775,6 +786,24 @@ test("every invalid_push bound", async (t) => {
     rows: keys(32).map((key) => row(key, "x".repeat(SEARCH_ROW_MAX_BYTES - 2))),
   };
   assert.equal(push(storage, atBounds).written, 33);
+});
+
+test("a title or a heading over its bound is refused", async (t) => {
+  const storage = index(t);
+  const inputs = await page(t, { n: 1, title: "Bounds", markdown: "# A\n\nfine" });
+  const base = planPush({ ...inputs, known: new Set() });
+  const refused = (plan) =>
+    assert.throws(
+      () => push(storage, plan),
+      (error) => error instanceof SearchError && error.code === "invalid_push",
+    );
+  refused({ ...base, title: "t".repeat(MAX_PAGE_TITLE + 1) });
+  refused({
+    ...base,
+    rows: base.rows.map((row) => ({ ...row, heading: "h".repeat(SEARCH_HEADING_MAX_BYTES + 1) })),
+  });
+  assert.equal(indexStats(storage).pages, 0);
+  assert.equal(push(storage, { ...base, title: "t".repeat(MAX_PAGE_TITLE) }).applied, true);
 });
 
 test("a follow-up that would take the stored text over the Page budget rolls back", async (t) => {

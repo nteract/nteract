@@ -159,6 +159,27 @@ test("removedRecipients names who loses the Page when access changes", () => {
   assert.deepEqual(removedRecipients(previous, { ...previous, owner: "user:n" }), ["user:o"]);
 });
 
+test("a revoked direct share stops being a recipient while Project access remains", () => {
+  // The Project still gives user:v a viewer role on this Page.
+  const projectAccess = {
+    id: "project:p",
+    valid_until: Date.now() + 60_000,
+    relations: { viewer: [{ id: "user:v" }] },
+  };
+  const shared = {
+    owner: "user:o",
+    acl: { members: { "user:v": { role: "editor", generation: 1 } } },
+    projectAccess,
+  };
+  const revoked = { ...shared, acl: { members: { "user:v": { role: "none", generation: 1 } } } };
+  assert.deepEqual(removedRecipients(shared, revoked), ["user:v"]);
+  assert.deepEqual(searchRecipients(revoked), [{ principal: "user:o", source: "owned" }]);
+  // Project access alone never makes a recipient.
+  assert.deepEqual(searchRecipients({ owner: "user:o", projectAccess }), [
+    { principal: "user:o", source: "owned" },
+  ]);
+});
+
 test("trash removes the Page from every recipient and a restore brings them back", () => {
   const active = {
     owner: "user:o",
