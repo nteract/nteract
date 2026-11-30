@@ -38,7 +38,8 @@ document.addEventListener("click", (event) => event.preventDefault());
 const require = createRequire(import.meta.url);
 const bundle = await build({
   stdin: {
-    contents: 'export * from "./IndexViews.jsx"; export * from "./Library.jsx";',
+    contents:
+      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export { SubPages } from "./ProjectView.jsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -59,7 +60,7 @@ const bundle = await build({
     },
   ],
 });
-const { IndexNav, Library, ProjectsIndex } = await import(
+const { IndexNav, Library, ProjectsIndex, SubPages } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement, act, StrictMode } = await import("react");
@@ -1591,4 +1592,43 @@ test("a page answered for another account shows but is never remembered for this
     });
   await settle();
   assert.equal(answers.length, before, "no quota from a library that left");
+});
+
+test("sub-pages disclose on demand and check account on each batch", async () => {
+  let calls = 0,
+    mismatches = 0;
+  const { host, unmount } = await mount(
+    createElement(SubPages, {
+      pageId: id(1),
+      principal: "reader",
+      onOpen() {},
+      onOtherAccount() {
+        mismatches++;
+      },
+      async call(name, args) {
+        calls++;
+        assert.equal(name, "list_pages");
+        assert.equal(args.parent_id, id(1));
+        return args.cursor
+          ? { principal: "someone-else", pages: [{ page_id: id(2), title: "Private child" }] }
+          : { principal: "reader", pages: [], next_cursor: "more" };
+      },
+    }),
+  );
+  try {
+    assert.equal(calls, 0);
+    await act(async () => {
+      host.querySelector("details").open = true;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+    assert.doesNotMatch(host.textContent, /No sub-pages/);
+    await click(button(host, "Load more sub-pages"));
+    await settle();
+    assert.match(host.querySelector('[role="alert"]').textContent, /account changed/);
+    assert.equal(mismatches, 1);
+    assert.doesNotMatch(host.textContent, /Private child/);
+  } finally {
+    await unmount();
+  }
 });

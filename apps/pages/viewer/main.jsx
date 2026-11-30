@@ -2095,6 +2095,9 @@ function App() {
                 {placement?.kind === "page" &&
                   !session.authRequired &&
                   !session.accessProblem &&
+                  !session.accessDenied &&
+                  !session.accessReloadRequired &&
+                  !session.trash &&
                   session.identity?.principal &&
                   session.identity.principal === account?.principal && (
                     <SubPages
@@ -2102,6 +2105,7 @@ function App() {
                       pageId={session.pageId}
                       principal={session.identity.principal}
                       call={tool}
+                      onOtherAccount={() => accountHooks.otherAccount()}
                       onOpen={open}
                     />
                   )}

@@ -108,19 +108,27 @@ export function Breadcrumbs({ crumbs, onOpenProject, onOpenPage }) {
 }
 
 /** Fetch the current host-authorized children only while navigation is expanded. */
-export function SubPages({ pageId, principal, call, onOpen }) {
+export function SubPages({ pageId, principal, call, onOpen, onOtherAccount }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <details className="sub-page-nav" onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>Sub-pages</summary>
       {expanded && (
-        <SubPageLinks pageId={pageId} principal={principal} call={call} onOpen={onOpen} />
+        <SubPageLinks
+          pageId={pageId}
+          principal={principal}
+          call={call}
+          onOpen={onOpen}
+          onOtherAccount={onOtherAccount}
+        />
       )}
     </details>
   );
 }
 
-function SubPageLinks({ pageId, principal, call, onOpen }) {
+const accountChanged = "Your account changed. Checking your sign-in…";
+
+function SubPageLinks({ pageId, principal, call, onOpen, onOtherAccount }) {
   const listing = useConnected(
     () =>
       new Listing({
@@ -130,8 +138,11 @@ function SubPageLinks({ pageId, principal, call, onOpen }) {
             limit: PAGES_PER_REQUEST,
             ...(cursor ? { cursor } : {}),
           });
-          if (result.principal !== principal) throw new Error("Your account changed.");
+          if (result.principal !== principal) throw new Error(accountChanged);
           return { items: result.pages, cursor: result.next_cursor ?? null };
+        },
+        report: (message) => {
+          if (message === accountChanged) onOtherAccount();
         },
         idOf: (page) => page.page_id,
       }),
@@ -144,11 +155,12 @@ function SubPageLinks({ pageId, principal, call, onOpen }) {
   return (
     <nav aria-label="Sub-pages">
       {view.loading && <p role="status">Loading sub-pages…</p>}
-      {view.empty && <p>No sub-pages you can open.</p>}
+      {view.empty && !view.canLoadMore && <p>No sub-pages you can open.</p>}
+      {(view.failed || view.stalled) && <p role="alert">{snapshot.state.message}</p>}
       {view.failed && <button onClick={() => listing.load()}>Retry loading sub-pages</button>}
-      {snapshot.items.length > 0 && (
+      {!view.failed && !view.stalled && snapshot.items.length > 0 && (
         <ul className="page-list page-cards">
-          <PageRows rows={projectTree(snapshot.items)} onOpen={onOpen} />
+          <PageRows rows={snapshot.items.map((page) => ({ page, depth: 0 }))} onOpen={onOpen} />
         </ul>
       )}
       <ListingFooter view={view} listing={listing} label="sub-pages" onRetry={(retry) => retry()} />
