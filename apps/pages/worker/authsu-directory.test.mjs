@@ -169,15 +169,9 @@ test("sealDirectoryAccess honors inheritedDirectoryScope only when scope is omit
   );
   for (const scope of ["openid profile", "", null, {}]) {
     assert.equal(
-      await sealDirectoryAccess(
-        env,
-        config,
-        principal,
-        organizationId,
-        { ...base, scope },
-        now,
-        { inheritedDirectoryScope: true },
-      ),
+      await sealDirectoryAccess(env, config, principal, organizationId, { ...base, scope }, now, {
+        inheritedDirectoryScope: true,
+      }),
       null,
       `explicit scope ${JSON.stringify(scope)} must drop directory access`,
     );

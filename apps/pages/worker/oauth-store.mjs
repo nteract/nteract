@@ -93,7 +93,10 @@ function narrowedScope(requested, previous) {
     throw new OAuthStoreError("invalid_scope");
   return scope;
 }
-const normalizedOrigin = (value) => String(value ?? "").trim().replace(/\/$/, "");
+const normalizedOrigin = (value) =>
+  String(value ?? "")
+    .trim()
+    .replace(/\/$/, "");
 
 function legacyContextFor(env) {
   return JSON.stringify([

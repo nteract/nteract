@@ -1315,7 +1315,10 @@ test("OAuth grants are isolated across authsu, kilo, tailscale, and provider con
   }
 
   // tailscale grant cannot cross namespace or providers, but adding a login keeps it valid.
-  const tailscaleWho = { principal: "user:tailscale:ada%40example.test", namespace: "user:tailscale" };
+  const tailscaleWho = {
+    principal: "user:tailscale:ada%40example.test",
+    namespace: "user:tailscale",
+  };
   const tailscaleGrant = await issueGrantFor(tailscaleEnv, tailscaleWho);
   assert.ok(
     await readAccessToken(
@@ -1350,7 +1353,11 @@ test("revokeGrantsFor and revokeGrantFor also revoke pre-cutover legacy-context 
 
   // Issue a current-context grant for Ada (also initializes schema).
   const input = { ...(await request()), allowRefresh: true };
-  const { code } = await issueAuthorizationCode(authsuEnv, { ...input, identity: ada }, { now: start });
+  const { code } = await issueAuthorizationCode(
+    authsuEnv,
+    { ...input, identity: ada },
+    { now: start },
+  );
   const currentTokens = await exchangeAuthorizationCode(
     authsuEnv,
     {

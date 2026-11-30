@@ -539,7 +539,12 @@ export class Space {
                   method: "POST",
                   body: JSON.stringify(
                     next.acl.organizationAccess
-                      ? { space_id: record.space_id, owner: record.owner, remove: true, opened: true }
+                      ? {
+                          space_id: record.space_id,
+                          owner: record.owner,
+                          remove: true,
+                          opened: true,
+                        }
                       : { space_id: record.space_id, remove: true },
                   ),
                 }),

@@ -204,7 +204,10 @@ export async function authsuEndpoints(config, fetcher = fetch) {
       throw new AuthsuUnavailable();
     }
   } else {
-    const response = await authsuFetch(fetcher, `${config.issuer}/.well-known/openid-configuration`);
+    const response = await authsuFetch(
+      fetcher,
+      `${config.issuer}/.well-known/openid-configuration`,
+    );
     if (response.status === 429 || response.status >= 500) {
       await discardBody(response);
       throw new AuthsuUnavailable(response.status);
@@ -458,16 +461,12 @@ async function completeLogin(request, env, config, fetcher) {
   const scopedName = stateHash ? transactionCookie(stateHash) : null;
   const hadScopedCookie = scopedName ? hasCookie(request, scopedName) : false;
   const clearScoped = (response, clear = true) => {
-    if (clear && scopedName) response.headers.append("Set-Cookie", bindingCookie(scopedName, "", 0));
+    if (clear && scopedName)
+      response.headers.append("Set-Cookie", bindingCookie(scopedName, "", 0));
     return response;
   };
   if (params.has("error")) return clearScoped(signInFailed(400, "provider_error"), hadScopedCookie);
-  if (
-    !validState ||
-    !code ||
-    code.length > MAX_CODE_LENGTH ||
-    params.getAll("code").length !== 1
-  )
+  if (!validState || !code || code.length > MAX_CODE_LENGTH || params.getAll("code").length !== 1)
     return signInFailed(400, "callback_malformed");
   // RFC 9207: a response that names another issuer is a mix-up attempt.
   if (params.has("iss") && params.get("iss") !== config.issuer)
@@ -503,7 +502,9 @@ async function completeLogin(request, env, config, fetcher) {
   try {
     if (row.expires_at <= now) return finish(signInFailed(400, "transaction_expired"));
     const name = scoped ? scopedName : LEGACY_BINDING_COOKIE;
-    const expected = scoped ? row.binding_hash.slice(STATE_BINDING_PREFIX.length) : row.binding_hash;
+    const expected = scoped
+      ? row.binding_hash.slice(STATE_BINDING_PREFIX.length)
+      : row.binding_hash;
     const binding = bindingOf(request, name);
     if (!binding || (await secretHash(binding)) !== expected)
       return finish(signInFailed(400, "binding_mismatch"));
