@@ -8,6 +8,7 @@ import {
   SearchError,
   cleanText,
   ftsQuery,
+  snippetMarks,
 } from "./search-text.mjs";
 
 test("ftsQuery quotes terms and makes only a trailing word a prefix", () => {
@@ -36,4 +37,20 @@ test("cleanText turns control characters and snippet marks into spaces", () => {
   assert.equal(cleanText(`a${SNIPPET_OPEN}b${SNIPPET_CLOSE}c\u0000d`), "a b c d");
   assert.equal(cleanText("tab\tline\nreturn\r"), "tab\tline\nreturn\r");
   assert.equal(cleanText(null), "");
+});
+
+test("snippetMarks strips the marks and reports the UTF-16 ranges they enclosed", () => {
+  const [o, c] = [SNIPPET_OPEN, SNIPPET_CLOSE];
+  assert.deepEqual(snippetMarks(`…the ${o}lazy${c} fox ${o}jumps${c}`), {
+    text: "…the lazy fox jumps",
+    marks: [
+      [5, 9],
+      [14, 19],
+    ],
+  });
+  // Ranges count UTF-16 code units, as a browser string indexes them.
+  assert.deepEqual(snippetMarks(`😀 ${o}é${c}`), { text: "😀 é", marks: [[3, 4]] });
+  assert.deepEqual(snippetMarks(`${o}a${o}b${c}c${c}`), { text: "abc", marks: [[0, 2]] });
+  assert.deepEqual(snippetMarks(`a${c}b${o}${c}c${o}d`), { text: "abcd", marks: [] });
+  assert.deepEqual(snippetMarks(null), { text: "", marks: [] });
 });
