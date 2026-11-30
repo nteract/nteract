@@ -26,9 +26,17 @@
  * confirmed. This module does neither.
  *
  * Ranking is the text score (bm25, lower is better) scaled up by recency:
- * when this account's person last touched the Page and when its content last
+ * when the searching person last touched the Page and when its content last
  * changed. boostedRank is that one definition; SQL only orders by text.
  * Times are integer milliseconds and every date calculation is in JS.
+ *
+ * Every index ranks with the searching person's activity. In their own
+ * Catalog that is the `page_activity` table. A Project member's Catalog
+ * searching the Project owner's index sends its own recent activity
+ * (recentPageActivity) in the search request; those times reach the owner's
+ * Catalog object only inside that request and are never stored there. Lists
+ * from several indexes are then ranked alike, and mergeHits only combines
+ * them.
  */
 import { validTime } from "./content-activity.mjs";
 import { migrateObjectSchema } from "./object-sql-schema.mjs";
@@ -43,8 +51,9 @@ import {
   SNIPPET_OPEN,
   SNIPPET_TOKENS,
   SearchError,
+  cleanText,
   ftsQuery,
-} from "./search-index.mjs";
+} from "./search-text.mjs";
 import {
   SEARCH_MAX_ROWS,
   SEARCH_PAGE_MAX_BYTES,
@@ -156,6 +165,9 @@ export function migratePageActivity(storage, now) {
  * reorders them. A Page whose text ranks below this cut is not returned even
  * when recency would lift it. */
 export const SEARCH_CANDIDATE_LIMIT = 500;
+/** The most activity entries a search request carries, and the default
+ * count recentPageActivity returns. */
+export const SEARCH_ACTIVITY_MAX = 200;
 /** Recency weights. `mine` scales when this account's person last edited or
  * opened the Page, `content` when anyone last changed it; each term halves
  * after `halfLifeDays`. */
@@ -167,10 +179,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const TITLE_KEY = "title";
 const encoder = new TextEncoder();
 const utf8 = (text) => encoder.encode(text).length;
-// Control characters, the snippet marks among them, read as spaces; tabs and
-// newlines stay.
-const clean = (text) =>
-  String(text ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, " ");
 const invalid = (message) => new SearchError(message, "invalid_push");
 const nullableString = (value) => value === null || typeof value === "string";
 
@@ -193,10 +201,10 @@ export function boostedRank(textRank, { contentMs, editedMs, openedMs }, now) {
   );
 }
 
-/** The time a `recent` sort orders by: the latest content time, and with
- * `personal` this account's own edit and open times too. */
-export function recencyMs({ contentMs, editedMs, openedMs }, personal) {
-  return personal ? Math.max(contentMs, editedMs, openedMs) : contentMs;
+/** The time a `recent` sort orders by: the latest of the content time and
+ * the searching person's edit and open times. */
+export function recencyMs({ contentMs, editedMs, openedMs }) {
+  return Math.max(contentMs, editedMs, openedMs);
 }
 
 function validatePush(push, source) {
@@ -237,7 +245,7 @@ function validatePush(push, source) {
 /** Write the title row when it is absent or its text changed. Returns the
  * rows written. */
 function writeTitleRow(sql, pageId, title) {
-  const heading = clean(title);
+  const heading = cleanText(title);
   const [row] = sql
     .exec("SELECT id, heading FROM search_sections WHERE page_id = ? AND kind = 'title'", pageId)
     .toArray();
@@ -325,9 +333,9 @@ export function applyPagePush(storage, push, { source, projectId, now = Date.now
         ordinals.get(row.key),
         row.anchor,
         row.node_id,
-        clean(row.heading ?? ""),
+        cleanText(row.heading ?? ""),
         JSON.stringify(row.heading_path),
-        clean(row.text),
+        cleanText(row.text),
         row.key,
       );
       present.add(row.key);
@@ -404,17 +412,21 @@ export function recordPageActivity(storage, { pageId, editedAt, openedAt }) {
   );
 }
 
-/** This account's activity for `pageIds`: Map(page_id → { edited_ms,
- * opened_ms }), with no entry for a Page it never touched. */
-export function readPageActivity(storage, pageIds) {
-  const rows = storage.sql
+/**
+ * This account's most recently touched Pages, newest first, as
+ * `[page_id, edited_ms, opened_ms]` triples: the activity a member's Catalog
+ * sends with a search of another owner's index, and the record of recently
+ * touched Pages whose text is outside this index.
+ */
+export function recentPageActivity(storage, limit = SEARCH_ACTIVITY_MAX) {
+  return storage.sql
     .exec(
       `SELECT page_id, edited_ms, opened_ms FROM page_activity
-      WHERE page_id IN (SELECT value FROM json_each(?))`,
-      JSON.stringify(pageIds),
+      ORDER BY max(edited_ms, opened_ms) DESC, page_id LIMIT ?`,
+      limit,
     )
-    .toArray();
-  return new Map(rows.map(({ page_id, ...times }) => [page_id, times]));
+    .toArray()
+    .map((row) => [row.page_id, row.edited_ms, row.opened_ms]);
 }
 
 /** The ids from `pageIds`, in order, that have no complete row built at
@@ -462,10 +474,43 @@ function pageFilter({ projectId, pageIds }) {
   return { where: where.length ? `AND ${where.join(" AND ")}` : "", bindings };
 }
 
-const timesOf = (row, personal) => ({
+/** The activity relation a search joins as `a`: this account's table for
+ * `"own"`, otherwise the caller's triples bound through json_each. */
+function activityRelation(activity) {
+  if (activity === "own") return { relation: "page_activity", bindings: [] };
+  return {
+    relation: `(SELECT value ->> 0 AS page_id, value ->> 1 AS edited_ms, value ->> 2 AS opened_ms
+      FROM json_each(?))`,
+    bindings: [JSON.stringify(activity)],
+  };
+}
+
+const isTime = (value) => Number.isSafeInteger(value) && value >= 0;
+
+function validateActivity(activity) {
+  if (activity === "own") return;
+  if (!Array.isArray(activity) || activity.length > SEARCH_ACTIVITY_MAX)
+    throw new SearchError(`activity must be "own" or at most ${SEARCH_ACTIVITY_MAX} entries`);
+  const seen = new Set();
+  for (const entry of activity) {
+    if (
+      !Array.isArray(entry) ||
+      entry.length !== 3 ||
+      typeof entry[0] !== "string" ||
+      !entry[0] ||
+      seen.has(entry[0]) ||
+      !isTime(entry[1]) ||
+      !isTime(entry[2])
+    )
+      throw new SearchError("each activity entry must be [page_id, edited_ms, opened_ms], once");
+    seen.add(entry[0]);
+  }
+}
+
+const timesOf = (row) => ({
   contentMs: row.content_ms,
-  editedMs: personal ? row.edited_ms : 0,
-  openedMs: personal ? row.opened_ms : 0,
+  editedMs: row.edited_ms,
+  openedMs: row.opened_ms,
 });
 
 const hitOf = (row, text_rank, rank) => ({
@@ -476,28 +521,28 @@ const hitOf = (row, text_rank, rank) => ({
   content_updated_at: row.content_updated_at,
   text_rank,
   rank,
+  recency_ms: recencyMs(timesOf(row)),
   title_match: Boolean(row.title_match),
   sections: [],
 });
 
-/** Best first: by rank under `relevance` (a null rank last), by recency
- * under `recent`, then by Page id. Each entry is `{ hit, recency }`. */
+/** Best first: by rank under `relevance` (a null rank last), by recency_ms
+ * under `recent`, then by Page id. */
 function compareHits(sort) {
-  const rankOf = (entry) => entry.hit.rank ?? Infinity;
+  const rankOf = (hit) => hit.rank ?? Infinity;
   const byRank = (a, b) => (rankOf(a) < rankOf(b) ? -1 : rankOf(a) > rankOf(b) ? 1 : 0);
-  const byRecency = (a, b) => b.recency - a.recency;
-  const byId = (a, b) =>
-    a.hit.page_id < b.hit.page_id ? -1 : a.hit.page_id > b.hit.page_id ? 1 : 0;
+  const byRecency = (a, b) => b.recency_ms - a.recency_ms;
+  const byId = (a, b) => (a.page_id < b.page_id ? -1 : a.page_id > b.page_id ? 1 : 0);
   return sort === "recent"
     ? (a, b) => byRecency(a, b) || byRank(a, b) || byId(a, b)
     : (a, b) => byRank(a, b) || byRecency(a, b) || byId(a, b);
 }
 
-function validateSearch({ query, projectId, pageIds, limit, sort, personal, now }) {
+function validateSearch({ query, projectId, pageIds, limit, sort, activity, now }) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_MAX_LIMIT)
     throw new SearchError(`limit must be an integer from 1 to ${SEARCH_MAX_LIMIT}`);
   if (!SEARCH_SORTS.includes(sort)) throw new SearchError("sort must be 'relevance' or 'recent'");
-  if (typeof personal !== "boolean") throw new SearchError("personal must be a boolean");
+  validateActivity(activity);
   if (projectId !== undefined && typeof projectId !== "string")
     throw new SearchError("projectId must be a string");
   if (
@@ -514,7 +559,7 @@ const PAGE_COLUMNS = `p.page_id, p.title, p.source, p.project_id, p.content_upda
 
 /** Phase 1: each matching Page's best row score, best first, capped at
  * SEARCH_CANDIDATE_LIMIT. */
-function matchingPages(sql, expression, filter) {
+function matchingPages(sql, expression, filter, activity) {
   return sql
     .exec(
       `WITH hits AS MATERIALIZED (
@@ -528,7 +573,7 @@ function matchingPages(sql, expression, filter) {
       SELECT ${PAGE_COLUMNS}, min(h.score) AS text_rank, max(h.kind = 'title') AS title_match
       FROM hits h
       JOIN search_pages p ON p.page_id = h.page_id
-      LEFT JOIN page_activity a ON a.page_id = h.page_id
+      LEFT JOIN ${activity.relation} a ON a.page_id = h.page_id
       GROUP BY h.page_id
       ORDER BY text_rank, h.page_id
       LIMIT ?`,
@@ -537,19 +582,27 @@ function matchingPages(sql, expression, filter) {
       SEARCH_TITLE_BOOST,
       expression,
       ...filter.bindings,
+      ...activity.bindings,
       SEARCH_CANDIDATE_LIMIT,
     )
     .toArray();
 }
 
-/** Every Page the filters allow, for a query with nothing to match. */
-function listedPages(sql, filter) {
+/** The `limit` most recent Pages the filters allow, for a query with
+ * nothing to match. The ORDER BY states recencyMs's rule in SQL: the latest
+ * of the content, edit and open times, then the Page id. */
+function listedPages(sql, filter, activity, limit) {
   return sql
     .exec(
       `SELECT ${PAGE_COLUMNS}, 0 AS title_match
-      FROM search_pages p LEFT JOIN page_activity a ON a.page_id = p.page_id
-      WHERE 1 ${filter.where}`,
+      FROM search_pages p LEFT JOIN ${activity.relation} a ON a.page_id = p.page_id
+      WHERE 1 ${filter.where}
+      ORDER BY max(p.content_ms, coalesce(a.edited_ms, 0), coalesce(a.opened_ms, 0)) DESC,
+        p.page_id
+      LIMIT ?`,
+      ...activity.bindings,
       ...filter.bindings,
+      limit,
     )
     .toArray();
 }
@@ -603,15 +656,17 @@ function attachSections(sql, expression, hits) {
 
 /**
  * Candidate Pages for `query`, best first: `[{ page_id, title, source,
- * project_id, content_updated_at, text_rank, rank, title_match, sections }]`,
- * each section `{ ordinal, anchor, node_id, heading, heading_path, snippet }`.
+ * project_id, content_updated_at, text_rank, rank, recency_ms, title_match,
+ * sections }]`, each section `{ ordinal, anchor, node_id, heading,
+ * heading_path, snippet }`.
  *
- * - `sort`: `relevance` orders by boostedRank, `recent` by recencyMs.
- * - `personal`: whether this account's page_activity enters the order. A
- *   search run for a Project member in the Project owner's index passes
- *   false, and the caller re-ranks with mergeHits.
+ * - `sort`: `relevance` orders by boostedRank, `recent` by recency_ms
+ *   (recencyMs).
+ * - `activity`: the searching person's activity. `"own"` reads this
+ *   account's page_activity; a member's Catalog searching this index sends
+ *   its own recentPageActivity triples instead (an empty array is none).
  * - `projectId` keeps one Project's Pages; `pageIds` keeps the listed ones.
- * - A query with nothing searchable lists the Pages by recencyMs, with null
+ * - A query with nothing searchable lists the most recent Pages, with null
  *   ranks and no sections.
  *
  * Candidates only: see the module header.
@@ -624,64 +679,36 @@ export function searchIndex(
     pageIds,
     limit = SEARCH_DEFAULT_LIMIT,
     sort = "relevance",
-    personal = true,
+    activity = "own",
     now = Date.now(),
   },
 ) {
-  const expression = validateSearch({ query, projectId, pageIds, limit, sort, personal, now });
+  const expression = validateSearch({ query, projectId, pageIds, limit, sort, activity, now });
   const { sql } = storage;
   const filter = pageFilter({ projectId, pageIds });
-  const entries = (
-    expression ? matchingPages(sql, expression, filter) : listedPages(sql, filter)
-  ).map((row) => {
-    const times = timesOf(row, personal);
-    const rank = expression ? boostedRank(row.text_rank, times, now) : null;
-    return {
-      hit: hitOf(row, expression ? row.text_rank : null, rank),
-      recency: recencyMs(times, personal),
-    };
-  });
-  const hits = entries
-    .sort(compareHits(expression ? sort : "recent"))
-    .slice(0, limit)
-    .map((entry) => entry.hit);
-  if (expression) attachSections(sql, expression, hits);
+  const relation = activityRelation(activity);
+  if (!expression)
+    return listedPages(sql, filter, relation, limit).map((row) => hitOf(row, null, null));
+  const hits = matchingPages(sql, expression, filter, relation)
+    .map((row) => hitOf(row, row.text_rank, boostedRank(row.text_rank, timesOf(row), now)))
+    .sort(compareHits(sort))
+    .slice(0, limit);
+  attachSections(sql, expression, hits);
   return hits;
 }
 
 /**
- * Combine hit lists from this account's index and other owners' indexes
- * (searched with `personal: false`) into one list. Every hit's rank is
- * recomputed with `activity`, this account's times from readPageActivity (a
- * Page absent from it counts as never touched), so the caller reads activity
- * for every hit's Page. A Page in more than one list keeps its better hit.
- * Sorted as searchIndex sorts and cut to `limit`. Pure.
+ * Combine hit lists from several indexes, each searched with the same
+ * person's activity, into one list. Every list was ranked by the same
+ * formula, so this only drops a repeated Page (its better hit stays), sorts
+ * as searchIndex sorts and cuts to `limit`. Pure.
  */
-export function mergeHits(
-  lists,
-  { activity, now, limit = SEARCH_DEFAULT_LIMIT, sort = "relevance" },
-) {
+export function mergeHits(lists, { limit = SEARCH_DEFAULT_LIMIT, sort = "relevance" } = {}) {
   const compare = compareHits(sort);
   const best = new Map();
   for (const hit of lists.flat()) {
-    const touched = activity.get(hit.page_id);
-    const times = {
-      contentMs: Date.parse(hit.content_updated_at),
-      editedMs: touched?.edited_ms ?? 0,
-      openedMs: touched?.opened_ms ?? 0,
-    };
-    const entry = {
-      hit: {
-        ...hit,
-        rank: hit.text_rank === null ? null : boostedRank(hit.text_rank, times, now),
-      },
-      recency: recencyMs(times, true),
-    };
     const kept = best.get(hit.page_id);
-    if (!kept || compare(entry, kept) < 0) best.set(hit.page_id, entry);
+    if (!kept || compare(hit, kept) < 0) best.set(hit.page_id, hit);
   }
-  return [...best.values()]
-    .sort(compare)
-    .slice(0, limit)
-    .map((entry) => entry.hit);
+  return [...best.values()].sort(compare).slice(0, limit);
 }
