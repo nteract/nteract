@@ -165,7 +165,12 @@ export async function searchOrganizationMembers(env, identity, args, now = Date.
   return {
     members: answer.members
       .filter(({ id }) => directory.memberPrincipal(id) !== identity.principal)
-      .map(({ id, name, imageUrl }) => ({ id, name, image_url: imageUrl })),
+      .map(({ id, name, imageUrl, accountId }) => ({
+        id,
+        name,
+        image_url: imageUrl,
+        ...(accountId && { account_id: accountId }),
+      })),
   };
 }
 

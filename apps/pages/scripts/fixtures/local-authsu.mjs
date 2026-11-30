@@ -21,7 +21,12 @@ const send = (res, status, value, headers = {}) =>
     .writeHead(status, { "content-type": "application/json", ...headers })
     .end(JSON.stringify(value));
 
-export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds = 900 } = {}) {
+export async function startLocalAuthsu({
+  port = 0,
+  now = Date.now,
+  accessSeconds = 900,
+  directoryMembers,
+} = {}) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: "fake-1", use: "sig", alg: "RS256" };
   const sign = (claims) => {
@@ -30,6 +35,7 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
     return `${input}.${signature}`;
   };
   const codes = new Map();
+  const accessTokens = new Map();
   const refreshTokens = new Map();
   const newestExchanged = new Map();
   let consentOrder = 0;
@@ -61,12 +67,14 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
     };
     const rewritten = rewriteClaims ? rewriteClaims(claims) : claims;
     rewriteClaims = null;
+    const access = `susu_at_${randomBytes(32).toString("base64url")}`;
+    if (grant.directory) accessTokens.set(access, grant);
     return {
-      access_token: `susu_at_${randomBytes(32).toString("base64url")}`,
+      access_token: access,
       token_type: "Bearer",
       expires_in: accessSeconds,
       refresh_token: refresh,
-      scope: "openid profile",
+      scope: grant.directory ? "openid profile directory:read" : "openid profile",
       ...(withIdToken ? { id_token: sign(rewritten) } : {}),
     };
   };
@@ -78,6 +86,7 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
         issuer: origin,
         authorization_endpoint: `${origin}/oauth/authorize`,
         token_endpoint: `${origin}/oauth/token`,
+        ...(directoryMembers && { scopes_supported: ["openid", "profile", "directory:read"] }),
         jwks_uri: `${origin}/.well-known/jwks.json`,
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
@@ -115,6 +124,7 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
         account,
         clientId: p.get("client_id"),
         resource: p.get("resource"),
+        directory: !!directoryMembers && p.get("scope")?.split(" ").includes("directory:read"),
         consentOrder: ++consentOrder,
         redirectUri: p.get("redirect_uri"),
         challenge: p.get("code_challenge"),
@@ -126,6 +136,21 @@ export async function startLocalAuthsu({ port = 0, now = Date.now, accessSeconds
       back.searchParams.set("state", p.get("state"));
       back.searchParams.set("iss", origin);
       return res.writeHead(302, { location: back.href }).end();
+    }
+    if (directoryMembers && req.method === "POST" && url.pathname.endsWith("/directory")) {
+      const grant = accessTokens.get(req.headers.authorization?.split(" ")[1]);
+      if (!grant || revoked.has(grant.account.id)) return send(res, 401, {});
+      if (url.pathname !== `/api/org/${grant.account.orgId}/directory`) return send(res, 403, {});
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const selector = JSON.parse(Buffer.concat(chunks).toString());
+      const members = directoryMembers.filter(
+        (m) =>
+          m.orgId === grant.account.orgId &&
+          !revoked.has(m.id) &&
+          (selector.memberId ? m.id === selector.memberId : m.name.includes(selector.query)),
+      );
+      return send(res, 200, { members: members.map(({ id, name }) => ({ id, name })) });
     }
     if (req.method === "POST" && url.pathname === "/oauth/token") {
       const chunks = [];

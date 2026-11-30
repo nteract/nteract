@@ -139,7 +139,12 @@ export function shownMembers(value) {
       if (typeof entry.image_url === "string" && new URL(entry.image_url).protocol === "https:")
         imageUrl = entry.image_url;
     } catch {}
-    members.push({ id: entry.id, name, imageUrl });
+    members.push({
+      id: entry.id,
+      name,
+      imageUrl,
+      ...(entry.account_id === entry.id && { accountId: entry.id }),
+    });
   }
   return members;
 }

@@ -72,6 +72,7 @@ export async function world(
     index = "1",
     storage: newStorage = () => new Storage(),
     kilo: kiloPeople,
+    authsu,
     memberSearch = false,
     capabilities,
   } = {},
@@ -94,7 +95,7 @@ export async function world(
         ? send(input, init)
         : auth.fetch(input, init),
     );
-  } else t.mock.method(globalThis, "fetch", auth.fetch);
+  } else if (!authsu) t.mock.method(globalThis, "fetch", auth.fetch);
   const owner = kilo ? "user:kilo:owner-person" : `user:anaconda-fixture:${auth.subject}`;
   const member = kilo ? "user:kilo:member-person" : "user:anaconda-fixture:member-user";
   let minted = 0;
@@ -151,7 +152,7 @@ export async function world(
     },
   });
   const env = {
-    ...auth.env,
+    ...(authsu ?? auth.env),
     ...(kilo && {
       NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
       NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
