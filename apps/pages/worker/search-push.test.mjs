@@ -4,8 +4,10 @@ import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { SEARCH_BUILDER_VERSION, pageSearchSections } from "../model/search-sections.mjs";
 import {
+  nextPushState,
   planPush,
   pushKeys,
+  pushSnapshot,
   removedRecipients,
   rowsForMissing,
   searchRecipients,
@@ -28,6 +30,7 @@ async function inputs(t, markdown) {
     contentUpdatedAt,
     aclRevision: 3,
     lifecycleRevision: 1,
+    state: { revision: 4, snapshot: "s".repeat(64) },
   };
 }
 
@@ -64,14 +67,15 @@ test("pushKeys makes repeated hashes unique by their repeat count", () => {
 
 test("planPush sends the order always and rows only outside `known`", async (t) => {
   const page = await inputs(t, "# One\n\nfirst\n\n# Two\n\nsecond");
-  const full = await planPush({ ...page, known: new Set() });
+  const full = planPush({ ...page, known: new Set() });
   assert.equal(full.page_id, pageId);
   assert.equal(full.content_updated_at, contentUpdatedAt);
   assert.equal(full.builder_version, SEARCH_BUILDER_VERSION);
   assert.equal(full.truncated, false);
   assert.equal(full.acl_revision, 3);
   assert.equal(full.lifecycle_revision, 1);
-  assert.match(full.snapshot, /^[0-9a-f]{64}$/);
+  assert.equal(full.revision, 4);
+  assert.equal(full.snapshot, page.state.snapshot);
   assert.deepEqual(
     full.order,
     page.sections.map((section) => section.hash),
@@ -84,27 +88,45 @@ test("planPush sends the order always and rows only outside `known`", async (t) 
     heading_path: [],
     text: "second",
   });
-  const blind = await planPush({ ...page, known: null });
+  const blind = planPush({ ...page, known: null });
   assert.deepEqual(blind.order, full.order);
   assert.deepEqual(blind.rows, []);
-  const one = await planPush({ ...page, known: new Set([full.order[0]]) });
+  const one = planPush({ ...page, known: new Set([full.order[0]]) });
   assert.deepEqual(
     one.rows.map((row) => row.key),
     [full.order[1]],
   );
-  const followUp = await rowsForMissing(page, [full.order[0]]);
+  const followUp = rowsForMissing(page, [full.order[0]]);
   assert.deepEqual(followUp.order, full.order);
   assert.deepEqual(followUp.rows, [full.rows[0]]);
-  // Every push for the same title and order names the same snapshot; a new
-  // title or order names another.
-  assert.equal(blind.snapshot, full.snapshot);
+  assert.equal(followUp.revision, full.revision);
   assert.equal(followUp.snapshot, full.snapshot);
-  assert.notEqual(
-    (await planPush({ ...page, title: "Other", known: null })).snapshot,
-    full.snapshot,
-  );
-  const reordered = { ...page, sections: [...page.sections].reverse() };
-  assert.notEqual((await planPush({ ...reordered, known: null })).snapshot, full.snapshot);
+  assert.equal(planPush({ ...page, contentUpdatedAt: null, known: null }).content_updated_at, null);
+});
+
+test("pushSnapshot names the builder version, title and order", async (t) => {
+  const page = await inputs(t, "# One\n\nfirst\n\n# Two\n\nsecond");
+  const snapshot = await pushSnapshot(page);
+  assert.match(snapshot, /^[0-9a-f]{64}$/);
+  assert.equal(await pushSnapshot({ ...page, builderVersion: SEARCH_BUILDER_VERSION }), snapshot);
+  for (const changed of [
+    { ...page, title: "Other" },
+    { ...page, sections: [...page.sections].reverse() },
+    { ...page, builderVersion: SEARCH_BUILDER_VERSION + 1 },
+  ])
+    assert.notEqual(await pushSnapshot(changed), snapshot);
+});
+
+test("nextPushState: first, same snapshot, changed snapshot", () => {
+  const first = nextPushState(null, "a");
+  assert.deepEqual(first, { revision: 1, snapshot: "a" });
+  assert.equal(nextPushState(first, "a"), first);
+  assert.deepEqual(nextPushState(first, "b"), { revision: 2, snapshot: "b" });
+  // A change back to an earlier snapshot still moves forward.
+  assert.deepEqual(nextPushState({ revision: 2, snapshot: "b" }, "a"), {
+    revision: 3,
+    snapshot: "a",
+  });
 });
 
 test("removedRecipients names who loses the Page when access changes", () => {
@@ -121,4 +143,21 @@ test("removedRecipients names who loses the Page when access changes", () => {
   assert.deepEqual(removedRecipients(next, previous), ["user:c"]);
   // An ownership change removes the old owner too.
   assert.deepEqual(removedRecipients(previous, { ...previous, owner: "user:n" }), ["user:o"]);
+});
+
+test("trash removes the Page from every recipient and a restore brings them back", () => {
+  const active = {
+    owner: "user:o",
+    acl: { members: { "user:a": { role: "viewer" } } },
+  };
+  const trashed = { ...active, deleted: true, trash: true };
+  const purged = { ...trashed, purged: true };
+  assert.deepEqual(searchRecipients(trashed), []);
+  assert.deepEqual(searchRecipients(purged), []);
+  assert.deepEqual(removedRecipients(active, trashed), ["user:o", "user:a"]);
+  assert.deepEqual(removedRecipients(trashed, active), []);
+  assert.deepEqual(
+    searchRecipients(active).map((recipient) => recipient.principal),
+    ["user:o", "user:a"],
+  );
 });
