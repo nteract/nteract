@@ -14,12 +14,19 @@
 //   first search reports them pending and arms the Catalog's alarm; the
 //   alarm's pass asks their hosts to sync, and searches find them once
 //   `indexing` is null.
+// - The library: a signed-in browser types a body word into the search box
+//   and sees the "In the text" section with the word marked; a match opens
+//   the Page at its heading. A word that matches nothing shows the empty
+//   message with what search covers. Screenshots at 1280 and 390 px wide.
+//   With the gate off, typing asks search_pages once for the tab and the
+//   library shows nothing of it.
 //
 // Run through `local-sharing-e2e.mjs --search`, which turns the gate on for
 // this suite only and restarts celld on request.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { chromium, expect } from "@playwright/test";
 
 const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
 assert.equal(new URL(origin).hostname, "localhost");
@@ -38,6 +45,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long a check polls before it fails. */
 const DEADLINE_MS = 30_000;
 const searchLatencies = [];
+const WIDE = { width: 1280, height: 900 };
+const NARROW = { width: 390, height: 844 };
 
 function restartCelld(vars) {
   return new Promise((resolve, reject) => {
@@ -112,6 +121,61 @@ async function setRole(pageId, principal, role) {
   revision = answer.access?.revision ?? answer.revision ?? revision + 1;
 }
 
+/** A browser signed in as `email` through the local OIDC flow, on the
+ * library. Every search_pages request it sends is counted. */
+async function signIn(browser, email) {
+  const context = await browser.newContext({ viewport: WIDE });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => report.errors.push(error.message));
+  const searched = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/tools") && request.postData()?.includes('"search_pages"'))
+      searched.push(JSON.parse(request.postData()).arguments);
+  });
+  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
+  assert.equal(begin.status(), 302);
+  const authorize = new URL(begin.headers().location);
+  authorize.searchParams.set("login_hint", email);
+  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+    timeout: 60000,
+  });
+  return { page, searched };
+}
+
+/** One /api/tools call with the browser's session. */
+const browserTool = (page, operation, args = {}) =>
+  page.evaluate(
+    async ({ operation, args }) => {
+      const response = await fetch("/api/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation, arguments: args }),
+      });
+      return { status: response.status, body: await response.json() };
+    },
+    { operation, args },
+  );
+
+/** Type `query` into the library's search box, from an empty box. */
+async function typeSearch(page, query) {
+  const box = page.getByRole("searchbox", { name: "Search Pages" });
+  await box.fill("");
+  await box.pressSequentially(query, { delay: 20 });
+}
+
+/** The library at `viewport`, with no horizontal scroll, saved as `name`. */
+async function shoot(page, viewport, name) {
+  await page.setViewportSize(viewport);
+  await page.waitForTimeout(300);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert.ok(overflow <= 0, `${name}: the page scrolls sideways by ${overflow}px`);
+  await page.screenshot({ path: path.join(output, name), fullPage: false });
+}
+
+const browser = await chromium.launch({ headless: true });
 try {
   const pageId = await create(
     `Quarterly zephyr review ${Date.now()}`,
@@ -170,6 +234,91 @@ try {
   report.timings.restore_to_searchable_ms = back.ms;
   complete("a restored Page is found again");
 
+  // The library, in a signed-in browser.
+  const reader = await signIn(browser, "alice@localhost");
+  const survey = await browserTool(reader.page, "create_page", {
+    title: `Survey log ${Date.now()}`,
+    markdown: [
+      "Notes from the spring count.",
+      "## Shoreline",
+      "### Wading birds",
+      "A sandpiper probed the mud at low tide, then a second sandpiper joined it.",
+    ].join("\n\n"),
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(survey.status, 200, JSON.stringify(survey.body));
+  const surveyId = survey.body.page_id;
+  // A Page the owner shares with the reader and edits, so it has a content
+  // time: a shared match with its chip and time.
+  const readerPrincipal = (await browserTool(reader.page, "search_pages", { query: "sandpiper" }))
+    .body.principal;
+  assert.notEqual(readerPrincipal, (await search("owner", "sandpiper")).principal);
+  const estuaryId = await create(
+    `Estuary notes ${Date.now()}`,
+    "## Mudflats\n\nA sandpiper fed beside the channel.",
+  );
+  await ok("owner", "manage_page_access", {
+    page_id: estuaryId,
+    action: "set_role",
+    principal: readerPrincipal,
+    role: "viewer",
+    expected_revision: 0,
+    nonce: crypto.randomUUID(),
+  });
+  const estuary = await ok("owner", "read_page", { page_id: estuaryId, comments: "none" });
+  await ok("owner", "edit_page", {
+    page_id: estuaryId,
+    revision: estuary.revision,
+    nonce: crypto.randomUUID(),
+    operations: [{ op: "insert_markdown", markdown: "Two more came in at dusk." }],
+  });
+  let match;
+  for (let started = Date.now(), found; ; await sleep(200)) {
+    found = await browserTool(reader.page, "search_pages", { query: "sandpiper" });
+    match = found.body.results?.find((result) => result.page_id === surveyId);
+    const shared = found.body.results?.find((result) => result.page_id === estuaryId);
+    if (match && shared?.source === "shared" && shared.content_updated_at) break;
+    if (Date.now() - started >= DEADLINE_MS)
+      throw Error(`the reader's Pages never became searchable: ${JSON.stringify(found.body)}`);
+  }
+  const anchor = match.sections[0].anchor;
+  assert.ok(anchor, JSON.stringify(match));
+  await reader.page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+  await typeSearch(reader.page, "sandpiper");
+  const textSection = reader.page.getByRole("region", { name: "In the text" });
+  await expect(textSection).toBeVisible({ timeout: 15000 });
+  await expect(textSection.locator("mark").first()).toHaveText(/sandpiper/i);
+  await expect(textSection.getByText("Shared with you")).toBeVisible();
+  const surveyHit = textSection.locator(".library-text-result", { hasText: "Survey log" });
+  await expect(surveyHit.locator(".library-text-trail")).toHaveText("Shoreline › Wading birds");
+  await shoot(reader.page, WIDE, "search-results-1280.png");
+  await shoot(reader.page, NARROW, "search-results-390.png");
+  await reader.page.setViewportSize(WIDE);
+  complete("the library shows matches in Page text with the word marked");
+
+  await surveyHit.locator(".library-text-match").click();
+  await reader.page.waitForURL((url) => url.pathname.startsWith(`/p/${surveyId}`), {
+    timeout: 15000,
+  });
+  assert.equal(new URL(reader.page.url()).hash, `#${encodeURIComponent(anchor)}`);
+  const heading = reader.page.getByRole("heading", { name: "Wading birds" });
+  await expect(heading).toBeInViewport({ timeout: 30000 });
+  complete("a match opens the Page at its heading");
+
+  await reader.page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+  await typeSearch(reader.page, "qzxwvy");
+  await expect(reader.page.getByText("No Pages match “qzxwvy”.")).toBeVisible({ timeout: 15000 });
+  await expect(
+    reader.page.getByText(
+      "Search covers titles, and text in Pages you own or that are shared with you directly.",
+    ),
+  ).toBeVisible();
+  await expect(textSection).toHaveCount(0);
+  await shoot(reader.page, WIDE, "search-empty-1280.png");
+  await shoot(reader.page, NARROW, "search-empty-390.png");
+  await reader.page.setViewportSize(WIDE);
+  complete("a search with no match says what search covers");
+
   // Backfill: Pages made while the gate is off.
   await restartCelld({ PAGES_SEARCH_INDEX: "false" });
   const off = await tool("owner", "search_pages", { query: "osprey" });
@@ -180,6 +329,26 @@ try {
     await create(`Beta ledger ${Date.now()}`, "The osprey dives at noon."),
   ];
   complete("with the gate off, search_pages is unavailable and Pages are created unindexed");
+
+  // The same browser, after a reload, on a deployment without body search.
+  await reader.page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+  await expect(reader.page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+    timeout: 60000,
+  });
+  const before = reader.searched.length;
+  await typeSearch(reader.page, "sandpiper");
+  await expect(reader.page.getByRole("link", { name: /^Survey log/ })).toHaveCount(0);
+  await expect(reader.page.getByText("No Pages match “sandpiper”.")).toBeVisible({
+    timeout: 15000,
+  });
+  await typeSearch(reader.page, "qzxwvy");
+  await expect(reader.page.getByText("No Pages match “qzxwvy”.")).toBeVisible({ timeout: 15000 });
+  await reader.page.waitForTimeout(1000);
+  assert.equal(reader.searched.length - before, 1, JSON.stringify(reader.searched.slice(before)));
+  await expect(reader.page.getByRole("region", { name: "In the text" })).toHaveCount(0);
+  await expect(reader.page.getByText(/^Search covers titles/)).toHaveCount(0);
+  await reader.page.screenshot({ path: path.join(output, "search-gate-off-1280.png") });
+  complete("with the gate off, the library asks search_pages once and shows nothing of it");
   await restartCelld({ PAGES_SEARCH_INDEX: "1" });
   const first = await search("owner", "osprey");
   assert.ok(first.indexing?.pending >= unindexed.length, JSON.stringify(first));
@@ -204,6 +373,7 @@ try {
   report.errors.push(error.message);
   throw error;
 } finally {
+  await browser.close();
   const sorted = [...searchLatencies].sort((a, b) => a - b);
   const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
   if (sorted.length)
