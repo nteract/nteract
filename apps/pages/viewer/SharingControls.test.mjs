@@ -888,3 +888,34 @@ test("the picker distinguishes equal names and adds the selected account as view
   assert.equal(posts[0].member_id, ids[1]);
   assert.equal(posts[0].role, "viewer");
 });
+
+test("the owner can distinguish bare account grants and people who share a name", async (t) => {
+  const ids = ["0a500000-0000-4000-8000-000000000001", "0a500000-0000-4000-8000-000000000002"];
+  const members = ids.map((id) => ({ principal: `user:authsu:${id}`, role: "viewer" }));
+  const f = await fixture(t, () => json({ ...ledger(), members }));
+  await f.toggle();
+  const names = () =>
+    [...f.container.querySelectorAll("[data-sharing-person] strong")].map((e) => e.textContent);
+  assert.deepEqual(
+    names().slice(1),
+    ids.map((id) => `Account ${id}`),
+  );
+  for (const member of members) member.displayName = "Alex";
+  const named = await fixture(t, () => json({ ...ledger(), members }));
+  await named.toggle();
+  const rows = [...named.container.querySelectorAll("[data-sharing-person]")].slice(1);
+  assert.deepEqual(
+    rows.map((e) => e.querySelector("strong").textContent),
+    ["Alex", "Alex"],
+  );
+  assert.deepEqual(
+    rows.map((e) => e.querySelector("span").textContent),
+    ids.map((id) => `Account ${id}`),
+  );
+  assert.deepEqual(
+    [...named.container.querySelectorAll('button[aria-label^="Remove Alex"]')].map((button) =>
+      button.getAttribute("aria-label"),
+    ),
+    ids.map((id) => `Remove Alex, Account ${id}`),
+  );
+});

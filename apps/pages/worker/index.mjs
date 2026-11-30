@@ -242,6 +242,7 @@ import {
 
 import {
   claimInvitation,
+  rememberDirectMemberName,
   pickNeedsResolving,
   proposeSharingMutation,
   sharingProjection,
@@ -551,10 +552,14 @@ const REST_OPERATIONS = new Set(["put_page_tag", "delete_page_tag"]);
  * own credentials, as every Project read is. A project_id content address
  * never widens access: a direct grant on the document alone is not a
  * Project reader and gets not-found. */
-async function requireProjectReader(request, env, spaceId) {
+async function requireProjectReader(request, env, spaceId, { opened = false } = {}) {
   requireSpaceIdArgument(spaceId);
   const response = await env.PROJECTS.getByName(spaceId).fetch(
-    forwarded(request, "/internal/space/read", { space_id: spaceId, claim: false }),
+    forwarded(request, "/internal/space/read", {
+      space_id: spaceId,
+      claim: false,
+      ...(opened && { opened }),
+    }),
   );
   if (response.ok) return void (await response.body?.cancel());
   if (response.status === 404 || response.status === 403) throw spaceNotFound();
@@ -1331,7 +1336,10 @@ async function invoke(request, env, operation, args = {}, seen, call) {
   return withinToolDeadline(
     async (signal) => {
       if (projectId) {
-        await untilAborted(requireProjectReader(request, env, projectId), signal);
+        await untilAborted(
+          requireProjectReader(request, env, projectId, { opened: operation === "read_page" }),
+          signal,
+        );
         args = await resolveProjectContent(env, args, signal);
       }
       if (operation === ASSET_UPLOAD_OPERATION && Object.hasOwn(args, "file")) {
@@ -4472,7 +4480,7 @@ export class Catalog {
         "project_pending",
       );
     const response = await this.env.PROJECTS.getByName(spaceId).fetch(
-      forwarded(request, "/internal/space/read", { space_id: spaceId }),
+      forwarded(request, "/internal/space/read", { space_id: spaceId, opened: true }),
     );
     if (!response.ok) return response;
     const space = await response.json();
@@ -7420,6 +7428,16 @@ export class Page {
       await deletePageTags(this.env, this.ctx, this.metadata.pageId);
   }
 
+  // Called only on the Page's admission queue, after an explicit, authorized open.
+  async observeMemberName(identity) {
+    this.metadata = await rememberDirectMemberName(
+      this.ctx.storage,
+      "host/document",
+      this.metadata,
+      identity,
+    );
+  }
+
   async installAccess(metadata) {
     // Restrict immediately, but make no new grant visible before the single
     // host record containing the ACL and receipt has crossed durability.
@@ -7936,6 +7954,7 @@ export class Page {
         });
       }
       if (url.pathname === "/api/connect" && request.method === "GET") {
+        if (state === "active") await this.observeMemberName(identity);
         this.cacheTitle(identity);
         const commentsId = this.commentsHandle ? commentsDocumentId(this.commentsUuid) : undefined;
         return json({
@@ -8040,6 +8059,7 @@ export class Page {
             state !== "trashed" &&
             Array.isArray(result.heads)
           ) {
+            await this.observeMemberName(identity);
             // Browser edits can land while the revision is named. Capture the
             // targets on the revision the agent read; cursors carry them forward.
             const heads = result.heads;

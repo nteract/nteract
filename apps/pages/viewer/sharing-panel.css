@@ -154,9 +154,8 @@
 }
 .page-sharing-popover .sharing-panel [data-sharing-person] :is(strong, span) {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .page-sharing-popover .sharing-panel [data-sharing-person] strong {
   font-size: 14px;

@@ -1,3 +1,20 @@
+import { fnv1a } from "./string-hash.mjs";
+
+/** Owners can compare an authsu account id with the directory picker. Other
+ * providers may encode an email in the principal, so show a stable reference
+ * for opaque principals without displaying their contents. */
+export function directMemberLabel(principal, member) {
+  const uuid = /:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu.exec(principal)?.[1];
+  const reference = `Account ${uuid ?? fnv1a(principal).toString(16).padStart(8, "0")}`;
+  const storedName = typeof member.displayName === "string" ? member.displayName.trim() : "";
+  const name = storedName !== principal && storedName.slice(0, 128);
+  return {
+    label: name || member.email || reference,
+    ...(name && { actionLabel: `${name}, ${reference}`, title: `${name}, ${reference}` }),
+    detail: name ? member.email || reference : "",
+  };
+}
+
 // Host-owned options only. The host offers a company domain only when the
 // owner's own verified email proves it; the viewer never derives a choice from
 // an email or provider, and the server remains the authorization authority.

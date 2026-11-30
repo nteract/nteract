@@ -581,5 +581,8 @@ test("reading content by project_id never claims a member's pending invitation",
     assert.equal(read.status, 200, JSON.stringify(read.body));
     assert.equal(read.body.kind, "project");
   }
-  assert.deepEqual(await storage.get("space/record"), before, "no claim, no ACL change");
+  // The explicit Project read can fill the existing viewer grant's name.
+  // The pending editor invitation, role, revision and generation all survive.
+  before.acl.members[w.member].displayName = "Fixture Person";
+  assert.deepEqual(await storage.get("space/record"), before);
 });

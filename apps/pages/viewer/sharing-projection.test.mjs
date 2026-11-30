@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  directMemberLabel,
   domainSharingProjection,
   linkAccessProjection,
   organizationSharingProjection,
@@ -242,4 +243,13 @@ test("one Link access control lists Restricted, organizations, then domains, one
     }).expired,
     { kind: "organization", name: acme.name },
   );
+});
+
+test("blank legacy names fall back to an account reference and named rows stay bounded", () => {
+  const principal = "user:authsu:cccccccc-0000-4000-8000-000000000009";
+  assert.deepEqual(directMemberLabel(principal, { displayName: "  " }), {
+    label: "Account cccccccc-0000-4000-8000-000000000009",
+    detail: "",
+  });
+  assert.equal(directMemberLabel(principal, { displayName: "n".repeat(200) }).label.length, 128);
 });
