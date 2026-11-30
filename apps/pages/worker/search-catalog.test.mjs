@@ -1,0 +1,375 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import worker from "./index.mjs";
+import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.mjs";
+import { at, catalogFixture, id, member, owner, viewerAcl } from "./catalog-fixture.mjs";
+import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
+import { SEARCH_MAX_LIMIT } from "./search-text.mjs";
+import { parseSearchArguments, searchAccount } from "./search-catalog.mjs";
+
+const PROJECT = "prj_00000000-0000-4000-8000-000000000001";
+const OTHER_PROJECT = "prj_00000000-0000-4000-8000-000000000002";
+
+/** A Catalog with the search gate on and SQLite storage. */
+async function searchWorld(t, { gate = true } = {}) {
+  const f = await catalogFixture(t, { sql: true });
+  if (gate) f.env.PAGES_SEARCH_INDEX = "1";
+  const tokens = { [owner]: f.auth.apiKey(), [member]: f.auth.apiKey({ userId: "member" }) };
+  /** A host-to-host request to `principal`'s Catalog. */
+  const host = async (principal, path, body, headers = {}) => {
+    const response = await f.catalog(principal).fetch(
+      new Request(`https://pages.internal${path}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      }),
+    );
+    return { status: response.status, body: await response.json() };
+  };
+  const push = (principal, source, plan) =>
+    host(principal, "/internal/search-push", { source, push: plan });
+  /** search_pages in the search lane, as the gateway forwards it. */
+  const search = async (principal, args = {}) => {
+    const response = await f.catalog(principal).fetch(
+      new Request("https://pages.invalid/internal/catalog", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${tokens[principal]}`,
+          [CATALOG_LANE_HEADER]: SEARCH_LANE,
+        },
+        body: JSON.stringify({ operation: "search_pages", arguments: args }),
+      }),
+    );
+    return { status: response.status, body: await response.json() };
+  };
+  const own = async (n, title, fields = {}) =>
+    f.catalog(owner).ctx.storage.put(`page/${id(n)}`, {
+      page_id: id(n),
+      title,
+      created_at: at(0),
+      updated_at: at(n),
+      ...fields,
+    });
+  return { ...f, tokens, host, push, search, own };
+}
+
+/** A complete push of one section for Page `n`. */
+const plan = (n, { title = `Page ${n}`, text, revision = 1, time = at(n) } = {}) => ({
+  page_id: id(n),
+  title,
+  content_updated_at: time,
+  acl_revision: 1,
+  lifecycle_revision: 1,
+  revision,
+  snapshot: `snapshot-${revision}`,
+  builder_version: SEARCH_BUILDER_VERSION,
+  truncated: false,
+  order: ["k1"],
+  rows: [
+    {
+      key: "k1",
+      anchor: "intro",
+      node_id: "node-1",
+      heading: "Intro",
+      heading_path: ["Intro"],
+      text,
+    },
+  ],
+});
+
+const ids = (answer) => answer.body.results.map((result) => result.page_id);
+
+test("with the gate off the search routes are unknown and no SQL runs", async (t) => {
+  const w = await searchWorld(t, { gate: false });
+  await w.own(1, "Plan");
+  assert.equal((await w.push(owner, "owned", plan(1, { text: "egret" }))).status, 404);
+  const removed = await w.host(owner, "/internal/search-remove", {
+    page_id: id(1),
+    acl_revision: 1,
+    lifecycle_revision: 1,
+  });
+  assert.equal(removed.status, 404);
+  const searched = await w.search(owner, { query: "egret" });
+  assert.equal(searched.status, 404);
+  assert.equal(searched.body.code, "search_unavailable");
+  await w.catalog(owner).alarm();
+  const storage = w.catalog(owner).ctx.storage;
+  assert.equal(storage.executed, 0);
+  assert.equal(storage.alarmAt, null);
+});
+
+test("search routes are host only", async (t) => {
+  const w = await searchWorld(t);
+  const refused = await w.host(
+    owner,
+    "/internal/search-push",
+    { source: "owned", push: plan(1, { text: "egret" }) },
+    { authorization: `Bearer ${w.tokens[owner]}` },
+  );
+  assert.equal(refused.status, 403);
+  const cookie = await w.host(
+    owner,
+    "/internal/search-remove",
+    { page_id: id(1), acl_revision: 1, lifecycle_revision: 1 },
+    { cookie: "session=x" },
+  );
+  assert.equal(cookie.status, 403);
+});
+
+test("a pushed owned Page is found with marked snippets, and never once its entry leaves", async (t) => {
+  const w = await searchWorld(t);
+  await w.own(1, "Plan");
+  await w.own(2, "Notes");
+  const first = await w.push(owner, "owned", plan(1, { text: "the lazy egret sleeps" }));
+  assert.deepEqual(first, { status: 200, body: { applied: true, missing: [] } });
+  await w.push(owner, "owned", plan(2, { text: "an egret flies" }));
+
+  const found = await w.search(owner, { query: "egret", sort: "recent" });
+  assert.equal(found.status, 200, JSON.stringify(found.body));
+  assert.deepEqual(ids(found), [id(2), id(1)]);
+  assert.equal(found.body.partial, false);
+  assert.equal(found.body.limit, 20);
+  assert.equal(found.body.sort, "recent");
+  assert.equal(found.body.principal, owner);
+  const [, plan1] = found.body.results;
+  // The title is the Catalog entry's, not the pushed one.
+  assert.equal(plan1.title, "Plan");
+  assert.equal(plan1.source, "owned");
+  assert.equal(plan1.content_updated_at, at(1));
+  assert.deepEqual(plan1.sections, [
+    {
+      anchor: "intro",
+      node_id: "node-1",
+      heading: "Intro",
+      heading_path: ["Intro"],
+      snippet: { text: "the lazy egret sleeps", marks: [[9, 14]] },
+    },
+  ]);
+  for (const key of ["score", "text_rank", "recency_ms", "title_match", "ordinal"])
+    assert.equal(JSON.stringify(found.body).includes(`"${key}"`), false, key);
+
+  // Trashed, gone, or pending: the index still holds the rows, but the
+  // Catalog's entry decides.
+  const storage = w.catalog(owner).ctx.storage;
+  const entry = await storage.get(`page/${id(1)}`);
+  await storage.delete(`page/${id(1)}`);
+  await storage.put(`trash/${id(1)}`, entry);
+  await storage.delete(`page/${id(2)}`);
+  assert.deepEqual(ids(await w.search(owner, { query: "egret" })), []);
+  await storage.put(`page/${id(2)}`, { page_id: id(2), title: "Notes", pending: true });
+  assert.deepEqual(ids(await w.search(owner, { query: "egret" })), []);
+});
+
+test("an empty or absent query lists by newest content", async (t) => {
+  const w = await searchWorld(t);
+  for (const n of [1, 2, 3]) {
+    await w.own(n, `Page ${n}`);
+    await w.push(owner, "owned", plan(n, { text: `text ${n}` }));
+  }
+  const listed = await w.search(owner);
+  assert.equal(listed.status, 200);
+  assert.deepEqual(ids(listed), [id(3), id(2), id(1)]);
+  assert.deepEqual(listed.body.results[0].sections, []);
+  assert.deepEqual(ids(await w.search(owner, { query: "  ", limit: 2 })), [id(3), id(2)]);
+});
+
+test("a stale push is not applied; a malformed one is refused with its code", async (t) => {
+  const w = await searchWorld(t);
+  await w.own(1, "Plan");
+  await w.push(owner, "owned", plan(1, { text: "newer heron", revision: 2 }));
+  const stale = await w.push(owner, "owned", plan(1, { text: "older egret", revision: 1 }));
+  assert.deepEqual(stale, { status: 200, body: { applied: false, missing: [] } });
+  assert.deepEqual(ids(await w.search(owner, { query: "egret" })), []);
+  assert.deepEqual(ids(await w.search(owner, { query: "heron" })), [id(1)]);
+
+  const badSource = await w.push(owner, "project", plan(1, { text: "x", revision: 3 }));
+  assert.equal(badSource.status, 400);
+  assert.equal(badSource.body.code, "invalid_push");
+  const noPush = await w.host(owner, "/internal/search-push", { source: "owned" });
+  assert.equal(noPush.status, 400);
+  assert.equal(noPush.body.code, "invalid_push");
+  const badRows = await w.push(owner, "owned", { ...plan(1, { text: "x", revision: 3 }), rows: 7 });
+  assert.equal(badRows.status, 400);
+  assert.equal(badRows.body.code, "invalid_push");
+  const badRemoval = await w.host(owner, "/internal/search-remove", { acl_revision: 1 });
+  assert.equal(badRemoval.status, 400);
+  assert.equal(badRemoval.body.code, "invalid_push");
+});
+
+test("a removal hides the Page; an older removal is not applied", async (t) => {
+  const w = await searchWorld(t);
+  await w.own(1, "Plan");
+  await w.push(owner, "owned", plan(1, { text: "egret" }));
+  const removed = await w.host(owner, "/internal/search-remove", {
+    page_id: id(1),
+    acl_revision: 2,
+    lifecycle_revision: 1,
+  });
+  assert.deepEqual(removed, { status: 200, body: { applied: true } });
+  assert.deepEqual(ids(await w.search(owner, { query: "egret" })), []);
+  const older = await w.host(owner, "/internal/search-remove", {
+    page_id: id(1),
+    acl_revision: 1,
+    lifecycle_revision: 1,
+  });
+  assert.deepEqual(older, { status: 200, body: { applied: false } });
+});
+
+test("a shared hit shows only after its host's check: dropped when denied, partial when unavailable", async (t) => {
+  const w = await searchWorld(t);
+  w.addPage(id(200), "Shared plan", viewerAcl);
+  w.addPage(id(201), "Revoked", {
+    revision: 2,
+    members: { [member]: { role: "none", generation: 2 } },
+  });
+  const flaky = w.addPage(id(202), "Flaky", viewerAcl);
+  for (const n of [200, 201, 202])
+    await w.push(member, "shared", plan(n, { title: "Pushed title", text: "shared egret" }));
+
+  flaky.fetch = async () => Response.json({ error: "busy" }, { status: 503 });
+  const first = await w.search(member, { query: "egret" });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.deepEqual(ids(first), [id(200)]);
+  assert.equal(first.body.results[0].title, "Shared plan");
+  assert.equal(first.body.results[0].source, "shared");
+  assert.equal(first.body.partial, true);
+
+  flaky.fetch = flaky.run.bind(flaky);
+  w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = "https://pages.invalid";
+  const second = await w.search(member, { query: "egret" });
+  assert.deepEqual(ids(second).sort(), [id(200), id(202)]);
+  assert.equal(second.body.partial, false);
+  // A result links as a list_pages row does, with the confirmed title.
+  const linked = second.body.results.find((result) => result.page_id === id(200));
+  assert.match(linked.url, new RegExp(`^https://pages\\.invalid/p/${id(200)}`));
+  assert.match(linked.url, /shared-plan/i);
+});
+
+test("project_id keeps an owned Project's Pages and refuses any other Project", async (t) => {
+  const w = await searchWorld(t);
+  const storage = w.catalog(owner).ctx.storage;
+  await storage.put(`space/${PROJECT}`, { space_id: PROJECT, title: "Launch" });
+  await w.own(1, "In the Project", { parent_id: null, space_id: PROJECT });
+  await w.own(2, "Nested", { parent_id: id(1) });
+  await w.own(3, "Your items", { parent_id: null });
+  for (const n of [1, 2, 3]) await w.push(owner, "owned", plan(n, { text: "launch egret" }));
+
+  const scoped = await w.search(owner, { query: "egret", space_id: PROJECT });
+  assert.equal(scoped.status, 200, JSON.stringify(scoped.body));
+  assert.deepEqual(ids(scoped).sort(), [id(1), id(2)]);
+  assert.equal((await w.search(owner, { query: "egret" })).body.results.length, 3);
+
+  for (const spaceId of [OTHER_PROJECT]) {
+    const refused = await w.search(owner, { query: "egret", space_id: spaceId });
+    assert.equal(refused.status, 404);
+    assert.equal(refused.body.code, "search_scope_unavailable");
+  }
+  await storage.put(`space/${OTHER_PROJECT}`, { space_id: OTHER_PROJECT, pending: true });
+  const pending = await w.search(owner, { query: "egret", space_id: OTHER_PROJECT });
+  assert.equal(pending.body.code, "search_scope_unavailable");
+  // A Project this account only reads is not its to search here.
+  const memberAnswer = await w.search(member, { query: "egret", space_id: PROJECT });
+  assert.equal(memberAnswer.status, 404);
+  assert.equal(memberAnswer.body.code, "search_scope_unavailable");
+});
+
+test("the gateway maps project_id and sends search_pages to the caller's search lane", async (t) => {
+  const w = await searchWorld(t);
+  const storage = w.catalog(owner).ctx.storage;
+  await storage.put(`space/${PROJECT}`, { space_id: PROJECT, title: "Launch" });
+  await w.own(1, "In the Project", { parent_id: null, space_id: PROJECT });
+  await w.own(2, "Your items", { parent_id: null });
+  for (const n of [1, 2]) await w.push(owner, "owned", plan(n, { text: "launch egret" }));
+  const call = async (args) => {
+    const response = await worker.fetch(
+      new Request("https://pages.invalid/api/tools", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${w.tokens[owner]}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ operation: "search_pages", arguments: args }),
+      }),
+      w.env,
+    );
+    return { status: response.status, body: await response.json() };
+  };
+  const scoped = await call({ query: "egret", project_id: PROJECT });
+  assert.equal(scoped.status, 200, JSON.stringify(scoped.body));
+  assert.deepEqual(ids(scoped), [id(1)]);
+  const refused = await call({ query: "egret", project: PROJECT });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.code, "invalid_arguments");
+  const badLimit = await call({ query: "egret", limit: SEARCH_MAX_LIMIT + 1 });
+  assert.equal(badLimit.status, 400);
+  const longQuery = await call({ query: "x".repeat(500) });
+  assert.equal(longQuery.status, 400);
+  assert.equal(longQuery.body.code, "invalid_search");
+});
+
+test("an over-fetched hit replaces one the confirmation drops", async (t) => {
+  const w = await searchWorld(t);
+  await w.own(1, "Egret");
+  await w.own(2, "Other");
+  await w.push(owner, "owned", plan(1, { title: "Egret", text: "egret egret" }));
+  await w.push(owner, "owned", plan(2, { title: "Other", text: "one egret" }));
+  assert.deepEqual(ids(await w.search(owner, { query: "egret", limit: 1 })), [id(1)]);
+  await w.catalog(owner).ctx.storage.delete(`page/${id(1)}`);
+  assert.deepEqual(ids(await w.search(owner, { query: "egret", limit: 1 })), [id(2)]);
+});
+
+test("searchAccount confirms in rank order and stops at the limit", async (t) => {
+  const asked = [];
+  const hits = Array.from({ length: 6 }, (_, index) => id(index + 1));
+  const storage = {
+    sql: {
+      exec: () => ({
+        toArray: () =>
+          hits.map((pageId, index) => ({
+            page_id: pageId,
+            title: "t",
+            source: "owned",
+            content_updated_at: null,
+            content_ms: 100 - index,
+            text_rank: null,
+            title_match: 0,
+          })),
+      }),
+    },
+  };
+  const answer = await searchAccount({
+    storage,
+    query: "",
+    limit: 3,
+    sort: "recent",
+    confirm: async (hit) => {
+      asked.push(hit.page_id);
+      return hit.page_id === id(2) ? { status: "denied" } : { status: "ok", title: hit.page_id };
+    },
+    map: async (items, _limit, fn) => Promise.all(items.map((item) => fn(item))),
+    concurrency: 4,
+  });
+  assert.deepEqual(
+    answer.results.map((result) => result.page_id),
+    [id(1), id(3), id(4)],
+  );
+  assert.equal(asked.length, 6, "the index was asked for twice the limit");
+  assert.equal(answer.partial, false);
+});
+
+test("parseSearchArguments defaults and refusals", () => {
+  assert.deepEqual(parseSearchArguments({}), {
+    query: "",
+    limit: 20,
+    sort: "relevance",
+    spaceId: null,
+  });
+  assert.deepEqual(parseSearchArguments({ query: null, limit: null, sort: null }), {
+    query: "",
+    limit: 20,
+    sort: "relevance",
+    spaceId: null,
+  });
+  for (const args of [{ query: 7 }, { limit: 0 }, { limit: 1.5 }, { sort: "title" }])
+    assert.throws(() => parseSearchArguments(args), { code: "invalid_arguments" });
+});

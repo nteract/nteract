@@ -1,0 +1,322 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runTable } from "../shared/machine-test.mjs";
+import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
+import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.mjs";
+import { at, catalogFixture, id, owner } from "./catalog-fixture.mjs";
+import { retryDelay } from "./content-activity.mjs";
+import {
+  SEARCH_BACKFILL_BACKOFF,
+  SEARCH_BACKFILL_PAUSE_MS,
+  backfillPageDelay,
+  searchBackfillBounds,
+  searchBackfillMachine,
+} from "./search-backfill.mjs";
+
+const unknown = { name: "unknown" };
+const complete = { name: "complete" };
+const scheduled = { name: "scheduled", at: 5_000, attempt: 2 };
+const running = { name: "running", attempt: 1 };
+const arm = (at) => [{ type: "arm", at }];
+const rejected = (state, reason) => ({ state, effects: [], rejected: reason });
+
+test("search backfill machine: every state and event", async () => {
+  await runTable(searchBackfillMachine, [
+    {
+      case: "due",
+      state: unknown,
+      event: { type: "noticed", now: 1_000, due: 2, retryAt: 9_000 },
+      expect: { state: { name: "scheduled", at: 1_000, attempt: 0 }, effects: arm(1_000) },
+    },
+    {
+      case: "waiting",
+      state: unknown,
+      event: { type: "noticed", now: 1_000, due: 0, retryAt: 9_000 },
+      expect: { state: { name: "scheduled", at: 9_000, attempt: 0 }, effects: arm(9_000) },
+    },
+    {
+      case: "nothing",
+      state: unknown,
+      event: { type: "noticed", now: 1_000, due: 0, retryAt: null },
+      expect: { state: complete, effects: [] },
+    },
+    {
+      label: "an alarm on a freshly loaded object runs a pass",
+      state: unknown,
+      event: { type: "alarm", now: 1_000 },
+      expect: { state: { name: "running", attempt: 0 }, effects: [{ type: "pass" }] },
+    },
+    {
+      case: "sooner",
+      state: scheduled,
+      event: { type: "noticed", now: 1_000, due: 1, retryAt: null },
+      expect: { state: { name: "scheduled", at: 1_000, attempt: 2 }, effects: arm(1_000) },
+    },
+    {
+      case: "not-sooner",
+      state: scheduled,
+      event: { type: "noticed", now: 1_000, due: 0, retryAt: 7_000 },
+      expect: rejected(scheduled, "the alarm is already armed as soon"),
+    },
+    {
+      state: scheduled,
+      event: { type: "alarm", now: 5_000 },
+      expect: { state: { name: "running", attempt: 2 }, effects: [{ type: "pass" }] },
+    },
+    {
+      label: "arming failed: the next search compares again",
+      state: scheduled,
+      event: { type: "unarmed" },
+      expect: { state: unknown, effects: [] },
+    },
+    {
+      state: running,
+      event: { type: "noticed", now: 1_000, due: 3, retryAt: null },
+      expect: rejected(running, "a pass is running; its outcome schedules the next"),
+    },
+    {
+      state: running,
+      event: { type: "alarm", now: 1_000 },
+      expect: rejected(running, "a pass is already running"),
+    },
+    {
+      case: "more",
+      state: running,
+      event: { type: "passed", now: 1_000, remaining: 4, retryAt: 9_000 },
+      expect: {
+        state: { name: "scheduled", at: 1_000 + SEARCH_BACKFILL_PAUSE_MS, attempt: 0 },
+        effects: arm(1_000 + SEARCH_BACKFILL_PAUSE_MS),
+      },
+    },
+    {
+      case: "waiting",
+      state: running,
+      event: { type: "passed", now: 1_000, remaining: 0, retryAt: 9_000 },
+      expect: { state: { name: "scheduled", at: 9_000, attempt: 0 }, effects: arm(9_000) },
+    },
+    {
+      case: "done",
+      state: running,
+      event: { type: "passed", now: 1_000, remaining: 0, retryAt: null },
+      expect: { state: complete, effects: [] },
+    },
+    {
+      state: running,
+      event: { type: "failed", now: 1_000 },
+      expect: {
+        state: { name: "scheduled", at: 1_000 + retryDelay(2), attempt: 2 },
+        effects: arm(1_000 + retryDelay(2)),
+      },
+    },
+    {
+      case: "due",
+      state: complete,
+      event: { type: "noticed", now: 1_000, due: 1, retryAt: null },
+      expect: { state: { name: "scheduled", at: 1_000, attempt: 0 }, effects: arm(1_000) },
+    },
+    {
+      case: "waiting",
+      state: complete,
+      event: { type: "noticed", now: 1_000, due: 0, retryAt: 3_000 },
+      expect: { state: { name: "scheduled", at: 3_000, attempt: 0 }, effects: arm(3_000) },
+    },
+    {
+      case: "nothing",
+      state: complete,
+      event: { type: "noticed", now: 1_000, due: 0, retryAt: null },
+      expect: rejected(complete, "nothing is left to ask"),
+    },
+    {
+      state: complete,
+      event: { type: "alarm", now: 1_000 },
+      expect: rejected(complete, "nothing is left to ask"),
+    },
+  ]);
+});
+
+test("backfillPageDelay doubles from the base and stops at one day", () => {
+  assert.equal(backfillPageDelay(1), SEARCH_BACKFILL_BACKOFF.baseMs);
+  assert.equal(backfillPageDelay(2), SEARCH_BACKFILL_BACKOFF.baseMs * 2);
+  assert.equal(backfillPageDelay(40), SEARCH_BACKFILL_BACKOFF.maxMs);
+  assert.equal(SEARCH_BACKFILL_BACKOFF.maxMs, 24 * 60 * 60 * 1000);
+});
+
+const within = (promise, ms, message) => {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error(message)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+};
+
+/** One section for Page `n`, complete. */
+const plan = (n, text) => ({
+  page_id: id(n),
+  title: `Page ${n}`,
+  content_updated_at: at(n),
+  acl_revision: 1,
+  lifecycle_revision: 1,
+  revision: 1,
+  snapshot: "snapshot-1",
+  builder_version: SEARCH_BUILDER_VERSION,
+  truncated: false,
+  order: ["k1"],
+  rows: [{ key: "k1", anchor: null, node_id: null, heading: null, heading_path: [], text }],
+});
+
+test("the alarm asks Page hosts to sync; a Page that stays missing backs off until its backoff ends", async (t) => {
+  const f = await catalogFixture(t, { sql: true });
+  f.env.PAGES_SEARCH_INDEX = "1";
+  const catalog = f.catalog(owner);
+  const storage = catalog.ctx.storage;
+  const token = f.auth.apiKey();
+  for (const n of [1, 2, 3])
+    await storage.put(`page/${id(n)}`, {
+      page_id: id(n),
+      title: `Page ${n}`,
+      created_at: at(0),
+      updated_at: at(n),
+    });
+  await storage.put(`shared/${id(4)}`, { page_id: id(4), title: "Shared", shared: true });
+  // A trashed Page is not listable, so nothing asks its host.
+  await storage.put(`trash/${id(5)}`, { page_id: id(5), title: "Trashed" });
+
+  const asked = [];
+  // Page 3's host answers and never indexes until `ready`.
+  let ready = false;
+  for (const n of [1, 2, 3, 4, 5])
+    f.pages.set(id(n), {
+      async fetch(request) {
+        // The shared Page's check, with the caller's credentials.
+        if (new URL(request.url).pathname === "/internal/catalog")
+          return Response.json({ page_id: id(n), title: "Shared", state: "active" });
+        assert.equal(new URL(request.url).pathname, "/internal/search-sync");
+        assert.equal(request.headers.has("authorization"), false);
+        asked.push(n);
+        if (n === 3 && !ready) return Response.json({ outcome: "failed" });
+        // The host pushes into the Catalog's search lane while the pass
+        // waits on this answer.
+        const pushed = await catalog.fetch(
+          new Request("https://pages.internal/internal/search-push", {
+            method: "POST",
+            body: JSON.stringify({ source: n === 4 ? "shared" : "owned", push: plan(n, "egret") }),
+          }),
+        );
+        assert.equal(pushed.status, 200);
+        return Response.json({ outcome: "synced" });
+      },
+    });
+  const search = async () => {
+    const response = await catalog.fetch(
+      new Request("https://pages.invalid/internal/catalog", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, [CATALOG_LANE_HEADER]: SEARCH_LANE },
+        body: JSON.stringify({ operation: "search_pages", arguments: { query: "egret" } }),
+      }),
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+
+  // Nothing asks a host before a search notices the backfill.
+  assert.equal(storage.alarmAt, null);
+  const before = Date.now();
+  const first = await search();
+  assert.deepEqual(first.indexing, { pending: 4 });
+  assert.deepEqual(first.results, []);
+  assert.ok(storage.alarmAt >= before && storage.alarmAt <= Date.now(), "armed for now");
+  assert.deepEqual(asked, []);
+
+  await within(catalog.alarm(), 2000, "the pass waited on a push into its own Catalog");
+  assert.deepEqual(asked.sort(), [1, 2, 3, 4]);
+  const [backoff] = storage.rows("SELECT * FROM search_backfill");
+  assert.equal(backoff.page_id, id(3));
+  assert.equal(backoff.attempts, 1);
+  const firstWait = backoff.retry_ms - Date.now();
+  assert.ok(firstWait > 0 && firstWait <= SEARCH_BACKFILL_BACKOFF.baseMs);
+  // Nothing is due, so the alarm waits for Page 3's backoff.
+  assert.deepEqual(catalog.searchBackfill.state, {
+    name: "scheduled",
+    at: backoff.retry_ms,
+    attempt: 0,
+  });
+  assert.equal(storage.alarmAt, backoff.retry_ms);
+  const second = await search();
+  assert.deepEqual(second.indexing, { pending: 1 });
+  assert.deepEqual(second.results.map((result) => result.page_id).sort(), [id(1), id(2), id(4)]);
+
+  // Before its backoff ends, a pass asks nobody.
+  asked.length = 0;
+  await catalog.alarm();
+  assert.deepEqual(asked, []);
+
+  // Once it ends, Page 3 is asked again and waits twice as long.
+  storage.sqlite.sql.exec("UPDATE search_backfill SET retry_ms = 0");
+  await catalog.alarm();
+  assert.deepEqual(asked, [3]);
+  const [raised] = storage.rows("SELECT * FROM search_backfill");
+  assert.equal(raised.attempts, 2);
+  assert.ok(raised.retry_ms - Date.now() > SEARCH_BACKFILL_BACKOFF.baseMs);
+
+  // A host that indexes clears its backoff, and the backfill completes.
+  ready = true;
+  storage.sqlite.sql.exec("UPDATE search_backfill SET retry_ms = 0");
+  await catalog.alarm();
+  assert.deepEqual(storage.rows("SELECT * FROM search_backfill"), []);
+  assert.deepEqual(catalog.searchBackfill.state, { name: "complete" });
+  const last = await search();
+  assert.equal(last.indexing, null);
+  assert.equal(last.partial, false);
+  assert.equal(last.results.length, 4);
+});
+
+test("a pass asks at most one batch, and a backlog arms the next pass after a pause", async (t) => {
+  const f = await catalogFixture(t, { sql: true });
+  f.env.PAGES_SEARCH_INDEX = "1";
+  const catalog = f.catalog(owner);
+  const storage = catalog.ctx.storage;
+  const count = searchBackfillBounds.batch + 5;
+  let inFlight = 0;
+  let most = 0;
+  for (let n = 1; n <= count; n++) {
+    await storage.put(`page/${id(n)}`, { page_id: id(n), title: `Page ${n}` });
+    f.pages.set(id(n), {
+      async fetch() {
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        await catalog.fetch(
+          new Request("https://pages.internal/internal/search-push", {
+            method: "POST",
+            body: JSON.stringify({ source: "owned", push: plan(n, "text") }),
+          }),
+        );
+        inFlight--;
+        return Response.json({ outcome: "synced" });
+      },
+    });
+  }
+  const start = Date.now();
+  await catalog.alarm();
+  assert.equal(most, searchBackfillBounds.concurrency);
+  assert.equal(
+    storage.rows("SELECT count(*) AS n FROM search_pages")[0].n,
+    searchBackfillBounds.batch,
+  );
+  assert.equal(catalog.searchBackfill.state.name, "scheduled");
+  assert.ok(storage.alarmAt >= start + SEARCH_BACKFILL_PAUSE_MS);
+  await catalog.alarm();
+  assert.equal(storage.rows("SELECT count(*) AS n FROM search_pages")[0].n, count);
+  assert.deepEqual(catalog.searchBackfill.state, { name: "complete" });
+});
+
+test("with the gate off the alarm does nothing", async (t) => {
+  const f = await catalogFixture(t, { sql: true });
+  const catalog = f.catalog(owner);
+  await catalog.ctx.storage.put(`page/${id(1)}`, { page_id: id(1), title: "Plan" });
+  await catalog.alarm();
+  assert.equal(catalog.ctx.storage.executed, 0);
+  assert.equal(catalog.ctx.storage.alarmAt, null);
+});

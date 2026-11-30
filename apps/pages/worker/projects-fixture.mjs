@@ -49,6 +49,18 @@ export class Storage {
     return this.values.delete(key);
   }
   async sync() {}
+  /** The armed alarm's time in ms, or null; a test fires it by calling the
+   * object's `alarm()`. */
+  alarmAt = null;
+  async setAlarm(at) {
+    this.alarmAt = at instanceof Date ? at.getTime() : at;
+  }
+  async getAlarm() {
+    return this.alarmAt;
+  }
+  async deleteAlarm() {
+    this.alarmAt = null;
+  }
   async list({ prefix = "", startAfter, limit = Infinity } = {}) {
     return new Map(
       [...this.values]

@@ -470,7 +470,33 @@ import {
 import { AfterQueue, serialQueue, serialQueueBounds } from "./serial-queue.mjs";
 import { opensIndex } from "./account-index-machine.mjs";
 import { holdUntilSettled } from "./request-hold.mjs";
-import { CARDS_LANE, CARDS_LANE_HEADER, catalogLane } from "./catalog-lanes.mjs";
+import {
+  CARDS_LANE,
+  CARDS_LANE_HEADER,
+  CATALOG_LANE_HEADER,
+  SEARCH_LANE,
+  catalogLane,
+} from "./catalog-lanes.mjs";
+import { searchIndexEnabled } from "./search-gate.mjs";
+import { migrateSearchIndex } from "./user-search-index.mjs";
+import {
+  activePageIds,
+  applySearchPush,
+  applySearchRemoval,
+  parseSearchArguments,
+  projectPageIds,
+  searchAccount,
+  searchRefusal,
+  searchScopeUnavailable,
+  searchUnavailable,
+} from "./search-catalog.mjs";
+import {
+  SearchBackfill,
+  backfillPass,
+  backfillStatus,
+  searchBackfillBounds,
+} from "./search-backfill.mjs";
+import { pageUrl } from "../shared/routes.mjs";
 import { locationScanMemo } from "./catalog-scan-memo.mjs";
 import { accessBasis, projectReads } from "./project-read-memo.mjs";
 import { listCommentActivity, readCommentActivity } from "./comment-activity.mjs";
@@ -528,6 +554,9 @@ const operations = new Set([
   "list_pages",
   // The library grid's cards. /api/tools only: no MCP tool describes it.
   "page_cards",
+  // Body-text search (search-catalog.mjs). /api/tools only until the MCP
+  // tool's shape is decided: no MCP tool describes it.
+  "search_pages",
   "create_page",
   "read_page",
   "read_page_changes",
@@ -1219,6 +1248,7 @@ const READ_OPERATIONS = [
   "get_page_access",
   "list_pages",
   "page_cards",
+  "search_pages",
   "read_page",
   "read_page_changes",
   "list_page_comments",
@@ -1297,6 +1327,7 @@ async function invoke(request, env, operation, args = {}, seen, call) {
     });
   }
   if (operation === "page_cards") return await pageCards(request, env, identity, args);
+  if (operation === "search_pages") return await searchPages(request, env, identity, args);
   if (
     [
       "list_pages",
@@ -1496,6 +1527,42 @@ async function pageCards(request, env, identity, args) {
     onError: (error) => logFailure(error, "page-cards"),
   });
   return json({ cards, principal: decided.body.principal ?? identity.principal });
+}
+
+/**
+ * search_pages (search-catalog.mjs), in the caller's own Catalog. It reads
+ * the account's search index and never writes a Catalog key, so it runs in
+ * the Catalog's `search` lane, outside its serial queue (catalog-lanes.mjs),
+ * under the tool deadline list_pages runs under. `args.space_id` is the
+ * public `project_id` (project-api.mjs).
+ */
+async function searchPages(request, env, identity, args) {
+  const timing = timingFor(request);
+  const internal = askCatalogPhases(
+    forwarded(request, "/internal/catalog", { operation: "search_pages", arguments: args }),
+    timing,
+  );
+  // `forwarded` drops every caller header outside its allowlist, so only
+  // this line can set the lane.
+  internal.headers.set(CATALOG_LANE_HEADER, SEARCH_LANE);
+  return timing.measure("catalog", () =>
+    withinToolDeadline(async (signal) =>
+      takeCatalogPhases(
+        await bufferedResponse(
+          await withRepeatSafety(
+            await untilAborted(
+              env.CATALOGS.getByName(identity.principal).fetch(internal, { signal }),
+              signal,
+            ),
+            true,
+            signal,
+          ),
+          signal,
+        ),
+        timing,
+      ),
+    ),
+  );
 }
 
 /**
@@ -2236,6 +2303,18 @@ const gateway = {
   },
 };
 
+/** `work()`'s answer, or a search refusal as search-catalog.mjs answers it;
+ * any other error is thrown for errorResponse. */
+async function refusingSearch(work) {
+  try {
+    return await work();
+  } catch (error) {
+    const refused = searchRefusal(error);
+    if (refused) return refused;
+    throw error;
+  }
+}
+
 /** Small, private per-account index. Document ownership stays in each Page DO. */
 export class Catalog {
   constructor(ctx, env) {
@@ -2504,6 +2583,8 @@ export class Catalog {
         else void push;
         return json({ ok: true, notified: pageIds.length });
       }
+      if (pathname === "/internal/search-push" || pathname === "/internal/search-remove")
+        return await this.searchWrite(request, pathname);
       if (pathname === "/internal/project-discovery") {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
@@ -2658,6 +2739,7 @@ export class Catalog {
         return await this.listPages(request, identity, args, limit);
       }
       if (body.operation === "page_cards") return await this.pageCards(request, identity, args);
+      if (body.operation === "search_pages") return await this.searchPages(request, identity, args);
       if (body.operation === "list_spaces") return await this.listSpaces(request, identity, args);
       if (body.operation === "get_project_access") {
         requireSpaceIdArgument(args.space_id);
@@ -4758,6 +4840,156 @@ export class Catalog {
       if (error?.overloaded === true) return { status: "unavailable", overloaded: true };
     }
     return { status: "unavailable" };
+  }
+
+  /** This object's raw storage with the search index's schema current, or
+   * null while the search gate is off (search-gate.mjs), when no SQL runs
+   * at all. The schema is brought current once per object life. Search SQL
+   * goes through `ctx.storage`, never the counted `storage`, which keeps the
+   * Catalog's key counts. */
+  searchIndexStorage() {
+    if (!searchIndexEnabled(this.env)) return null;
+    if (!this.searchSchemaReady) {
+      migrateSearchIndex(this.ctx.storage);
+      this.searchSchemaReady = true;
+    }
+    return this.ctx.storage;
+  }
+
+  /** `/internal/search-push` and `/internal/search-remove` from a Page host
+   * (search-catalog.mjs). Unknown while the gate is off; host only. */
+  async searchWrite(request, pathname) {
+    const storage = this.searchIndexStorage();
+    if (!storage) throw new HttpError(404, "Not found");
+    if (request.headers.has("authorization") || request.headers.has("cookie"))
+      throw new HttpError(403, "Host only");
+    const body = await readJson(request);
+    return refusingSearch(() =>
+      json(
+        pathname === "/internal/search-push"
+          ? applySearchPush(storage, body)
+          : applySearchRemoval(storage, body),
+      ),
+    );
+  }
+
+  /** search_pages (search-catalog.mjs), in the `search` lane: read-only for
+   * Catalog keys. Each search notices the backfill (search-backfill.mjs). */
+  async searchPages(request, identity, args) {
+    return refusingSearch(async () => {
+      const storage = this.searchIndexStorage();
+      if (!storage) throw searchUnavailable();
+      const options = parseSearchArguments(args);
+      const { entries } = (await this.scans.read(this.storage)).scan;
+      let pageIds;
+      if (options.spaceId !== null) {
+        requireSpaceIdArgument(options.spaceId);
+        // Only a Project this account owns, as list_pages' owner path reads it.
+        const space = await this.storage.get(`space/${options.spaceId}`);
+        if (!space || space.pending || space.deletion) throw searchScopeUnavailable();
+        pageIds = projectPageIds(entries, options.spaceId);
+      }
+      let origin = null;
+      try {
+        origin = pagesPublicOrigin(this.env);
+      } catch {
+        // No configured origin: results carry no url.
+      }
+      const found = await timingFor(request).measure("search", () =>
+        searchAccount({
+          storage,
+          query: options.query,
+          limit: options.limit,
+          sort: options.sort,
+          pageIds,
+          confirm: (hit) => this.confirmSearchHit(request, entries, hit),
+          link: (hit, title) => origin && pageUrl(origin, { page_id: hit.page_id, title }),
+          map: boundedMap,
+          concurrency: sharedCheckBounds.concurrency,
+        }),
+      );
+      const status = backfillStatus(
+        storage,
+        await this.searchBackfillCandidates(entries),
+        Date.now(),
+      );
+      await this.searchBackfill.notice(status);
+      return json({
+        results: found.results,
+        limit: options.limit,
+        sort: options.sort,
+        partial: found.partial,
+        indexing: status.pending > 0 ? { pending: status.pending } : null,
+        principal: identity.principal,
+      });
+    });
+  }
+
+  /** Whether the caller may see one search candidate, and its title
+   * (search-catalog.mjs searchAccount's `confirm`). An owned hit needs this
+   * Catalog's own entry active in the location scan `entries`; a shared one
+   * the Page host's check with the caller's credentials. */
+  async confirmSearchHit(request, entries, hit) {
+    if (hit.source === "owned") {
+      if (entries.get(hit.page_id)?.state !== "active") return { status: "denied" };
+      const entry = await this.storage.get(`page/${hit.page_id}`);
+      if (!entry || entry.pending || entry.reservation) return { status: "denied" };
+      return { status: "ok", title: entry.title ?? hit.title };
+    }
+    if (hit.source !== "shared") return { status: "denied" };
+    const check = await this.verifyShared(request, hit.page_id);
+    if (check.status === "unavailable") return { status: "unavailable" };
+    if (check.status !== "ok" || (check.page?.state && check.page.state !== "active"))
+      return { status: "denied" };
+    return { status: "ok", title: check.page.title ?? hit.title };
+  }
+
+  /** The Pages the backfill keeps in this account's index: its active owned
+   * Pages from the location scan `entries`, then its `shared/` entries. */
+  async searchBackfillCandidates(entries) {
+    const shared = [...(await listAll(this.storage, "shared/")).values()]
+      .map((entry) => entry?.page_id)
+      .filter((pageId) => validPageId(pageId) && !entries.has(pageId));
+    return [...activePageIds(entries), ...shared];
+  }
+
+  /** The search index backfill (search-backfill.mjs), one per object life. */
+  get searchBackfill() {
+    return (this.backfill ??= new SearchBackfill({
+      pass: async () => {
+        const storage = this.searchIndexStorage();
+        if (!storage) return { remaining: 0, retryAt: null };
+        const { entries } = (await this.scans.read(this.storage)).scan;
+        return backfillPass({
+          storage,
+          pageIds: await this.searchBackfillCandidates(entries),
+          ask: (pageId) => this.askSearchSync(pageId),
+        });
+      },
+      arm: (at) => this.ctx.storage.setAlarm(at),
+      onError: (error) => logFailure(error, "search-backfill"),
+    }));
+  }
+
+  /** Ask a Page host to bring its readers' indexes up to date
+   * (`/internal/search-sync`), waiting at most searchBackfillBounds.timeoutMs.
+   * The answer is not read: the pass reads the index afterwards. */
+  async askSearchSync(pageId) {
+    const response = await withTimeout(
+      this.env.PAGES.getByName(pageId).fetch(
+        new Request("https://pages.internal/internal/search-sync", { method: "POST" }),
+      ),
+      searchBackfillBounds.timeoutMs,
+      "Search sync timed out",
+    );
+    await response.body?.cancel();
+  }
+
+  /** The Durable Object alarm. Only the search backfill arms it
+   * (search-backfill.mjs); with the search gate off it does nothing. */
+  async alarm() {
+    if (!searchIndexEnabled(this.env)) return;
+    await this.searchBackfill.alarm();
   }
 
   /** Child IDs of a Page another account owns, from that account's

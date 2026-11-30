@@ -1,0 +1,183 @@
+/**
+ * Body-text search in an account's own Catalog: the search routes' logic,
+ * outside the Catalog class. The index is user-search-index.mjs, in the
+ * Catalog object's SQLite; every function that takes `storage` takes that
+ * raw `ctx.storage`.
+ *
+ * Writes. `/internal/search-push` and `/internal/search-remove` come from
+ * Page hosts (search-push.mjs) and apply one push or removal each, as one
+ * synchronous transaction (applySearchPush, applySearchRemoval).
+ *
+ * Reads. `search_pages` asks the index for candidates and shows only the
+ * ones the caller can still reach (searchAccount):
+ *
+ * - An `owned` hit needs this Catalog's own active entry for the Page; its
+ *   title is that entry's.
+ * - A `shared` hit needs the Page host's check with the caller's own
+ *   credentials (the Catalog's verifyShared) to find the Page active; its
+ *   title is the checked one. A refusal drops it; a check that does not
+ *   answer drops it and marks the answer `partial`.
+ *
+ * A search asks the index for twice its limit, at most SEARCH_MAX_LIMIT, so
+ * the next candidate in rank order can replace a dropped one. Nothing here writes a
+ * Catalog key or prunes an entry: the `search` lane (catalog-lanes.mjs)
+ * reads them only.
+ *
+ * A search for a Project passes the Page ids the Catalog derives from its
+ * location entries (projectPageIds); the index stores no Project.
+ */
+import { HttpError } from "./auth.mjs";
+import { projectOf } from "./catalog-location.mjs";
+import {
+  SEARCH_DEFAULT_LIMIT,
+  SEARCH_MAX_LIMIT,
+  SearchError,
+  snippetMarks,
+} from "./search-text.mjs";
+import {
+  SEARCH_PUSH_SOURCES,
+  SEARCH_SORTS,
+  applyPagePush,
+  removePage,
+  searchIndex,
+} from "./user-search-index.mjs";
+
+/** search_pages while the search gate (search-gate.mjs) is off. */
+export const searchUnavailable = () =>
+  new HttpError(404, "Search is not available", "search_unavailable");
+
+/** search_pages for a Project this account does not own: the same answer
+ * whether or not the Project exists. */
+export const searchScopeUnavailable = () =>
+  new HttpError(404, "Project not found", "search_scope_unavailable");
+
+/** The codes the search routes answer that errorResponse does not carry
+ * (auth.mjs CLIENT_ERROR_CODES). */
+const SEARCH_REFUSAL_CODES = Object.freeze(["search_unavailable", "search_scope_unavailable"]);
+
+/** A search refusal as its JSON response, with its code: a SearchError
+ * (400), or an HttpError with a code in SEARCH_REFUSAL_CODES. Null for any
+ * other error, which errorResponse answers. */
+export function searchRefusal(error) {
+  const status =
+    error instanceof SearchError
+      ? 400
+      : error instanceof HttpError && SEARCH_REFUSAL_CODES.includes(error.code)
+        ? error.status
+        : null;
+  return status && Response.json({ error: error.message, code: error.code }, { status });
+}
+
+const invalidArgument = (message) => new HttpError(400, message, "invalid_arguments");
+
+/** search_pages' arguments, in the Catalog's names: `{ query, limit, sort,
+ * spaceId }`. An absent or null `query` is the empty query, which lists by
+ * newest content; `space_id` is the public `project_id` (project-api.mjs). */
+export function parseSearchArguments(args) {
+  const query = args.query ?? "";
+  if (typeof query !== "string") throw invalidArgument("query must be a string");
+  const limit = args.limit ?? SEARCH_DEFAULT_LIMIT;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_MAX_LIMIT)
+    throw invalidArgument(`limit must be an integer from 1 to ${SEARCH_MAX_LIMIT}`);
+  const sort = args.sort ?? "relevance";
+  if (!SEARCH_SORTS.includes(sort))
+    throw invalidArgument(`sort must be one of ${SEARCH_SORTS.join(", ")}`);
+  return { query, limit, sort, spaceId: args.space_id ?? null };
+}
+
+/** The Page ids of this account's active Pages in Project `spaceId`, from
+ * its location entries. */
+export const projectPageIds = (entries, spaceId) =>
+  [...entries.values()]
+    .filter((entry) => entry.state === "active" && projectOf(entries, entry.page_id) === spaceId)
+    .map((entry) => entry.page_id);
+
+/** This account's active owned Page ids, from its location entries. */
+export const activePageIds = (entries) =>
+  [...entries.values()].filter((entry) => entry.state === "active").map((entry) => entry.page_id);
+
+/** One result as search_pages answers it. `title` is the confirmed title;
+ * `url` is added when the deployment has a public origin. */
+export function searchResult(hit, { title, url }) {
+  return {
+    page_id: hit.page_id,
+    title,
+    ...(url && { url }),
+    source: hit.source,
+    content_updated_at: hit.content_updated_at,
+    sections: hit.sections.map((section) => ({
+      anchor: section.anchor,
+      node_id: section.node_id,
+      heading: section.heading,
+      heading_path: section.heading_path,
+      snippet: snippetMarks(section.snippet),
+    })),
+  };
+}
+
+/**
+ * search_pages' results: `{ results, partial }`. `confirm(hit)` answers
+ * `{ status: "ok", title }`, `{ status: "denied" }` or `{ status:
+ * "unavailable" }` for one candidate; the checks run `concurrency` at a time
+ * through `map` (boundedMap). Results keep the index's rank order. `link(hit,
+ * title)` gives a result's url, or null. Throws SearchError for a query the
+ * index refuses.
+ */
+export async function searchAccount({
+  storage,
+  query,
+  limit,
+  sort,
+  pageIds,
+  confirm,
+  link = () => null,
+  map,
+  concurrency,
+  now = Date.now(),
+}) {
+  const hits = searchIndex(storage, {
+    query,
+    pageIds,
+    limit: Math.min(SEARCH_MAX_LIMIT, limit * 2),
+    sort,
+    activity: [],
+    now,
+  });
+  const checks = await map(hits, concurrency, confirm);
+  const results = [];
+  let partial = false;
+  for (const [index, check] of checks.entries()) {
+    if (check.status === "unavailable") partial = true;
+    if (check.status !== "ok" || results.length === limit) continue;
+    results.push(
+      searchResult(hits[index], { title: check.title, url: link(hits[index], check.title) }),
+    );
+  }
+  return { results, partial };
+}
+
+const invalidPush = (message) => new SearchError(message, "invalid_push");
+const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+
+/** `/internal/search-push`: `{ source, push }`, `push` as planPush builds it.
+ * Answers `{ applied, missing }`; throws SearchError `invalid_push`. */
+export function applySearchPush(storage, body, now = Date.now()) {
+  if (!isRecord(body) || !SEARCH_PUSH_SOURCES.includes(body.source))
+    throw invalidPush(`source must be one of ${SEARCH_PUSH_SOURCES.join(", ")}`);
+  if (!isRecord(body.push)) throw invalidPush("push is required");
+  const { applied, missing } = applyPagePush(storage, body.push, { source: body.source, now });
+  return { applied, missing };
+}
+
+/** `/internal/search-remove`: `{ page_id, acl_revision, lifecycle_revision }`.
+ * Answers `{ applied }`; throws SearchError `invalid_push`. */
+export function applySearchRemoval(storage, body, now = Date.now()) {
+  if (!isRecord(body) || typeof body.page_id !== "string" || !body.page_id)
+    throw invalidPush("page_id is required");
+  return removePage(storage, {
+    pageId: body.page_id,
+    aclRevision: body.acl_revision,
+    lifecycleRevision: body.lifecycle_revision,
+    now,
+  });
+}
