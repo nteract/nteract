@@ -89,6 +89,7 @@ import { Clock } from "./clock.mjs";
 import { PageCardPreview } from "./PageCardPreview.jsx";
 import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.mjs";
 import { CardShrinkOffers } from "./card-shrink-offers.mjs";
+import { CommentActivity } from "./CommentActivity.jsx";
 import { ChoiceMenu } from "./ChoiceMenu.jsx";
 import { IndexNav, ListingFooter, follow, useConnected } from "./IndexViews.jsx";
 
@@ -151,6 +152,8 @@ export function Library({
   clock: givenClock,
 }) {
   const start = useMemo(() => normalizeLibraryView(shown), []);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const activityButton = useRef(null);
   const [text, setText] = useState(start.query);
   const [group, setGroup] = useState(start.group);
   const clock = useConnected(() => givenClock ?? new Clock());
@@ -400,6 +403,24 @@ export function Library({
           </label>
         </form>
         <div className="library-actions">
+          <button
+            className="subtle-button"
+            ref={activityButton}
+            onClick={() => setActivityOpen(true)}
+          >
+            Recent comments
+          </button>
+          {activityOpen && (
+            <CommentActivity
+              key={JSON.stringify([principal, chosen.projectId, chosen.access])}
+              principal={principal}
+              tool={tool}
+              projectId={chosen.projectId}
+              access={chosen.access}
+              onClose={() => setActivityOpen(false)}
+              returnFocus={() => activityButton.current}
+            />
+          )}
           <button className="subtle-button" onClick={onTrash}>
             <Trash2 size={16} aria-hidden="true" /> Trash
           </button>

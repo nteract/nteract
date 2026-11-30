@@ -1363,7 +1363,7 @@
   background: var(--accent);
 }
 
-/* `!=` and `->` drawn as ≠ and →. The typed characters stay in the DOM (for
+/* `!=`, `->` and `<-` drawn as ≠, → and ←. The typed characters stay in the DOM (for
    the caret, selection and copy) but are transparent; the symbol is painted
    over their two-character box. See wordgard-symbols.mjs. */
 .wordgard-document wg-content .wg-symbol {

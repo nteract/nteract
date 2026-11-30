@@ -44,12 +44,6 @@ export function threadTitle(markdown) {
   return { title: ellipsis(sentence.replace(/\.$/, ""), TITLE_MAX), lead: false };
 }
 
-/** Whether a message body is long enough to clamp behind Show more. */
-export function isLongBody(markdown, { characters = 320, lines = 5 } = {}) {
-  const source = String(markdown ?? "");
-  return source.length > characters || source.split("\n").filter(Boolean).length > lines;
-}
-
 const firstName = (name) => name.split(/\s+/)[0] || name;
 
 export function initials(name) {

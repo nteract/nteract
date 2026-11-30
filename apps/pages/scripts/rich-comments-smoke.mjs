@@ -252,14 +252,14 @@ try {
   checkpoint("Comment on selection opens an anchored composer; Escape keeps it and refocuses");
   await select(documentText, "for");
   await page.keyboard.press("ControlOrMeta+Alt+m");
-  await expect(popover.locator("blockquote")).toHaveText("discussion");
+  await expect(popover.locator("blockquote")).toHaveText("for");
   await expect(inline).toBeFocused();
   await expect(inline).toHaveText("Inline note");
   await inline.press("ControlOrMeta+End");
   await inline.pressSequentially(" here");
   await inline.press("ControlOrMeta+Enter");
   await expect(popover).toHaveCount(0);
-  await expect(page.locator(".comment-passage-created")).toHaveText("discussion");
+  await expect(page.locator(".comment-passage-created")).toHaveText("for");
   await page.screenshot({ path: output + "/inline-composer-sent.png" });
   await expect(panel).toBeHidden();
   await expect(documentText).toBeFocused();
@@ -272,7 +272,7 @@ try {
     .toBe(true);
   await page.getByRole("button", { name: /^Comments/ }).click();
   const inlineThread = page.locator(".thread-row", { hasText: "Inline note here" });
-  await expect(inlineThread.locator(".thread-row-chip")).toHaveText("discussion");
+  await expect(inlineThread.locator(".thread-row-chip")).toHaveText("for");
   await page.getByRole("button", { name: "Close comments", exact: true }).click();
   await expect(panel).toBeHidden();
   // The new passage's emphasis fades on its own.
@@ -283,6 +283,18 @@ try {
   await expect(page.locator(".thread-view .message-body").first()).toHaveText(
     "**Legacy literal** | value |",
   );
+  await page.locator(".thread-view .message-edit").first().click();
+  const editDialog = page.getByRole("dialog", { name: "Edit comment", exact: true });
+  const editBox = editDialog.getByRole("textbox", { name: "Edit comment", exact: true });
+  await expect(editBox).toBeFocused();
+  await editBox.press("ControlOrMeta+End");
+  await editBox.pressSequentially(" revised");
+  await editDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editDialog).toHaveCount(0);
+  await expect(page.locator(".thread-view .message-body").first()).toHaveText(
+    "**Legacy literal** | value | revised",
+  );
+  checkpoint("editing a posted message preserves literal text and saves the revision");
   await page.getByRole("button", { name: "All comments" }).click();
   await page.locator(`.thread-row[data-thread-id="${added.thread_id}"]`).click();
   const thread = page.locator(`.thread-view[data-thread-id="${added.thread_id}"]`);

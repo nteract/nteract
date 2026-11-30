@@ -3,20 +3,19 @@ import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { Decoration } from "wordgard/editor";
 import { Code } from "./wordgard-model.mjs";
 
-// `!=` and `->` are drawn as `≠` and `→`, but only drawn: the document keeps
-// the two typed characters, so Markdown export, copy and agent reads see `!=`
-// and `->`. A range decoration wraps each pair in a span carrying the symbol
+// Draw `!=`, `->` and `<-` as symbols. The document keeps the typed pair
+// for Markdown export, copy and agent reads. A decoration carries the symbol
 // in `data-symbol`; wordgard.css makes the two characters transparent and
 // paints the symbol over them with a pseudo-element. The DOM text stays the
-// typed pair, so a native selection copies `!=` / `->` too.
+// typed pair, so native selections copy it too.
 //
 // The pair is still two characters, so there is a caret position between
 // them. The appender below never leaves the caret there: it moves on to the
 // far side in the direction the caret came from, so arrow keys step over the
 // symbol as one unit and a click in the middle snaps to the nearer side.
 
-export const SYMBOLS = { "!=": "\u2260", "->": "\u2192" };
-const PAIR = /!=|->/g;
+export const SYMBOLS = { "!=": "\u2260", "->": "\u2192", "<-": "\u2190" };
+const PAIR = /!=|->|<-/g;
 
 const decos = new Map(
   Object.entries(SYMBOLS).map(([pair, symbol]) => [

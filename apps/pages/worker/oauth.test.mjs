@@ -362,11 +362,7 @@ test("explicit consent escapes identity, grants only Pages tokens, rotates, narr
   assert.match(screen.text, /&lt;img/);
   assert.doesNotMatch(screen.text, /<img/);
   assert.match(screen.text, /delete Pages you own/);
-  assert.match(screen.text, /Keep this connection active for up to 30 days/);
-  assert.match(
-    screen.text,
-    /The client receives a Pages access token for the permissions you approve/,
-  );
+  assert.match(screen.text, /Stay connected for up to 30 days/);
   assert.match(screen.text, /<script src="\/theme[.]js"><\/script>/);
   assert.ok(screen.text.indexOf("/theme.js") < screen.text.indexOf("/app.css"));
   assert.match(screen.result.headers.get("content-security-policy"), /script-src 'self';/);

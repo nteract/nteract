@@ -3578,6 +3578,28 @@ html:has(main.workspace.document) {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.comment-activity-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: 60dvh;
+}
+.comment-activity-results a {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.65rem 0.5rem;
+  text-decoration: none;
+  color: inherit;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.comment-activity-results time {
+  font-size: 0.85em;
+}
+.comment-activity footer {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .container-form {
   display: flex;
   flex-direction: column;
@@ -3697,4 +3719,19 @@ html:has(main.workspace.document) {
   gap: 0.3rem;
   min-height: 32px;
   font-size: 0.8rem;
+}
+
+.sub-page-nav {
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+  margin-block: 0.25rem;
+}
+.sub-page-nav summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.sub-page-nav nav {
+  max-height: 40vh;
+  overflow: auto;
+  overscroll-behavior: contain;
 }

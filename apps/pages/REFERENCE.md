@@ -476,6 +476,11 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   Insert table chooses dimensions; Table options changes rows and columns. Tab
   moves between cells and appends a row at the end. The first row is the header.
   Column resizing/moving and merged cells are not implemented.
+- **List shortcuts:** at the start of an existing paragraph, type `1. ` to
+  wrap its text in a numbered list. In a bulleted or numbered list, Tab nests
+  the current item under its preceding sibling. Shift+Tab promotes it when
+  the parent list has the same kind and the nested list ends its parent item.
+  At the outermost level, Shift+Tab moves keyboard focus out of the editor.
 - **Task lists:** use Task list or type `- [ ] ` / `- [x] `. Enter creates an
   unchecked item; an empty item returns to prose. Native list-item markers store
   checked state independently of the text, so checkbox and text edits can merge.
@@ -1729,7 +1734,11 @@ Shape ([model/comments-doc.mjs](model/comments-doc.mjs)):
 A message's `author` is `{ principal, displayName, driver, agent? }`; `agent` is `{ name?, model? }`
 in the `_meta.agent` bounds, set when the message is created and admitted on any message.
 `target` is a cursor anchor into the Page document, `{ kind: "block", blockId }`
-or `{ kind: "selection", anchor, head }`, resolved against the Page on read.
+or `{ kind: "selection", anchor, head, quote? }`, resolved against the Page on read.
+New passage comments carry the `comment-quote` schema feature. The sidebar
+shows the live passage while its anchor survives, and its saved excerpt (up
+to 320 UTF-16 code units) if the passage is removed. Earlier selection anchors
+without an excerpt show the removal notice.
 The Page's rich text carries no comment marks and no hint. Its first change is
 a pure function of the id, so a host that creates it twice stores one document.
 Reactions aren't implemented; the shape leaves room for a per-thread
@@ -5452,3 +5461,22 @@ same projection. Peer identity comes from authenticated admission, while driver
 labels and progress text remain claims. Selection is not proof of typing, and
 progress is not proof of a completed edit. Counts, message sizes, and wire bytes
 are bounded. The UI clears its quiet activity disclosure on connection/access loss.
+
+
+### Recent comments across Pages
+
+Open **Recent comments** in the Pages library to see recent messages, their authors
+and the Page each came from. Select a message to open its thread. The dialog checks the library in batches while it is open. A Project filter
+limits the scan to its Pages. **New** marks a message added since this browser
+last checked that Page for this account. Pages it has never checked have no baseline.
+
+Agents can call `list_comment_activity` with no arguments to discover up to eight
+library Pages, or pass `project_id` for Pages inherited through a Project. Pass
+`next_cursor` as `cursor` to continue discovery. To follow specific Pages, send
+`watch: [{page_id, comment_revision}, …]` with each Page's last successful
+baseline. The Page host checks current access on each read. Each Page returns up
+to eight new message previews. Edits, removals and resolution do not count as
+new replies. If `omitted_messages` is present, `read_page_changes` with the
+returned `revision`, the previous comments baseline and `comments: "all"` reads
+the delta with its own byte budget. On `unavailable` retain the prior baseline;
+on `resync_required` omit that Page's baseline once for a fresh snapshot.

@@ -249,19 +249,64 @@ test("opening a row shows the thread; Back restores the list scroll and focus", 
   assert.equal(document.activeElement, f.row("next"));
 });
 
+test("only the author can edit a posted message from the sidebar", async (t) => {
+  const f = await fixture(t, { principal: "me" });
+  const source = A.from({ richText: "Original message" });
+  f.props.threads[0].messages[0].author.principal = "me";
+  f.props.threads[0].messages[1].author.principal = "peer";
+  f.props.session.access = { role: "commenter" };
+  f.props.session.commentMessage = () => source;
+  await f.render();
+  await f.open("first");
+  const buttons = f.view().querySelectorAll(".message-edit");
+  assert.equal(buttons.length, 1);
+  await f.click(buttons[0]);
+  const editor = f.container.querySelector('[role="textbox"][aria-label="Edit comment"]');
+  assert.equal(editor.value, "Original message");
+  await f.type(editor, "Revised");
+  await f.click(f.container.querySelector(".message-edit-dialog .comment-send"));
+  assert.deepEqual(f.calls, [{ action: "edit", thread_id: "first", message_id: "first-0" }]);
+  assert.equal(f.container.querySelector('[role="textbox"][aria-label="Edit comment"]'), null);
+});
+
+test("an edit can still be copied if the thread disappears while the dialog is open", async (t) => {
+  const f = await fixture(t, { principal: "me" });
+  const source = A.from({ richText: "Before" });
+  f.props.threads[0].messages[0].author.principal = "me";
+  f.props.session.access = { role: "editor" };
+  f.props.session.commentMessage = () => source;
+  await f.render();
+  await f.open("first");
+  await f.click(f.view().querySelector(".message-edit"));
+  const editor = f.container.querySelector(".message-edit-dialog textarea");
+  await f.type(editor, "Keep my unsent edit");
+  f.props.threads = f.props.threads.slice(1);
+  f.props.session.commentMessage = () => undefined;
+  await f.render();
+  assert.equal(editor.isConnected, true);
+  assert.equal(editor.value, "Keep my unsent edit");
+  const dialog = f.container.querySelector(".message-edit-dialog");
+  assert.equal(dialog.querySelector(".comment-send").disabled, true);
+  assert.match(dialog.querySelector("[role=status]").textContent, /removed/);
+  assert.ok([...dialog.querySelectorAll("button")].some((b) => b.textContent === "Copy"));
+  assert.deepEqual(f.calls, []);
+});
+
 test("Jump to passage reveals the passage; a detached thread says so", async (t) => {
   const f = await fixture(t);
   f.props.threads[1] = {
     ...f.props.threads[1],
-    target: { kind: "selection" },
+    target: { kind: "selection", quote: "Earlier draft" },
     selectionContext: { status: "detached" },
   };
   await f.render();
   await f.open("first");
   await f.click(f.view().querySelector(".thread-passage-jump"));
   assert.deepEqual(f.revealed, ["first"]);
-  await f.click(f.container.querySelector('[aria-label="Next thread"]'));
+  await f.click(f.container.querySelector(".comments-back"));
+  await f.open("next");
   assert.match(f.view().querySelector(".thread-passage-removed").textContent, /removed/);
+  assert.equal(f.view().querySelector(".thread-passage blockquote").textContent, "Earlier draft");
   assert.equal(f.view().querySelector(".thread-passage-jump"), null);
 });
 
@@ -379,21 +424,20 @@ test("reply drafts are readable by the session, so a retirement can archive them
   ]);
 });
 
-test("resolving in Open follows the remaining queue and finishes on the caught-up list", async (t) => {
+test("resolving in the sidebar keeps the thread available to reopen at the same position", async (t) => {
   const f = await fixture(t);
   await f.open("next");
+  const position = () => f.container.querySelector(".comments-position").textContent;
+  assert.match(position(), /2 of 2/);
   await f.click(f.view().querySelector(".thread-state-action"));
-  assert.deepEqual(f.calls, [{ action: "resolve", thread_id: "next" }]);
-  assert.equal(f.view().dataset.threadId, "first", "the last item steps back to the remaining one");
-  assert.match(f.container.querySelector(".comments-position").textContent, /1 of 1/);
-  assert.equal(f.props.target.id, "first");
-  assert.ok(dialogOf(f).contains(document.activeElement));
-
+  assert.equal(f.view().dataset.threadId, "next");
+  assert.match(position(), /2 of 2/);
+  assert.match(f.view().querySelector(".thread-state-action").textContent, /Reopen/);
   await f.click(f.view().querySelector(".thread-state-action"));
-  assert.equal(f.view(), null);
-  assert.match(f.container.querySelector(".comments-empty").textContent, /All caught up/);
-  assert.equal(f.props.target.id, null);
-  assert.ok(dialogOf(f).contains(document.activeElement));
+  assert.deepEqual(
+    f.calls.map((call) => call.action),
+    ["resolve", "reopen"],
+  );
 });
 
 test("a delayed review resolution respects navigation that happened while saving", async (t) => {
@@ -558,7 +602,7 @@ test("review is a workspace: navigator, passage, conversation; J/K move, E resol
   assert.ok(f.view(), "exit lands on the thread in the panel");
 });
 
-test("review shows long messages whole; the panel's thread view still clamps them", async (t) => {
+test("long messages scroll in both the panel and review", async (t) => {
   const long = (id) => {
     const value = thread(id, "open", 1);
     value.messages = value.messages.map((message) => ({
@@ -569,8 +613,8 @@ test("review shows long messages whole; the panel's thread view still clamps the
   };
   const f = await fixture(t, { threads: [long("first"), long("next")] });
   await f.open("first");
-  assert.equal(f.view().querySelectorAll(".message-body-clamped").length, 2);
-  assert.equal(f.view().querySelectorAll(".message-more").length, 2);
+  assert.equal(f.view().querySelectorAll(".message-body-clamped").length, 0);
+  assert.equal(f.view().querySelectorAll(".message-more").length, 0);
   await f.key("Escape", f.view());
   await f.click(f.container.querySelector(".comments-review-start"));
   const whole = () => [
@@ -585,7 +629,11 @@ test("review shows long messages whole; the panel's thread view still clamps the
   assert.deepEqual(whole(), [0, 0], "after resolve and next");
   await f.key("Escape", f.view());
   assert.equal(dialogOf(f).classList.contains("comments-review"), false);
-  assert.equal(f.view().querySelectorAll(".message-body-clamped").length, 2, "exit clamps again");
+  assert.equal(
+    f.view().querySelectorAll(".message-body-clamped").length,
+    0,
+    "exit keeps messages readable",
+  );
 });
 
 test("Resolve and next button and Open in Page", async (t) => {
@@ -621,7 +669,7 @@ test("a kept inline-composer draft shows as Unsent comment with Continue and Dis
   assert.match(kept.textContent, /Unsent comment/);
   assert.match(kept.textContent, /Half a thought/);
   // This draft no longer resolves against the Page, so it can only be discarded.
-  assert.match(kept.querySelector('[role="alert"]').textContent, /Copy the text/);
+  assert.match(kept.querySelector('[role="alert"]').textContent, /Select another passage/);
   const buttons = [...kept.querySelectorAll("button")].map((b) => b.textContent);
   assert.deepEqual(buttons, ["Discard"]);
   await f.click(kept.querySelector("button"));

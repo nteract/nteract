@@ -52,7 +52,13 @@ export class CommentComposer {
     const current = this.snapshot();
     if (current.state.name === "sending") return false;
     if (current.composer) {
-      if (hasDraftText(current.body)) return this.reopen();
+      if (hasDraftText(current.body)) {
+        const { key } = current.composer;
+        return this.#dispatch({ type: "start", key }, (snapshot) => ({
+          ...snapshot,
+          composer: Object.freeze({ key, draft, quote }),
+        }));
+      }
       this.dismiss();
     }
     const key = this.#newKey();

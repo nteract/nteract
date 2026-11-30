@@ -133,19 +133,7 @@ async function agentEdits(pageId) {
 /** Two typed edits in one window, then the tab closes: the trailing flush
  * runs after its socket is gone. */
 async function tabEdits(pageId) {
-  browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  tab = await context.newPage();
-  tab.on("pageerror", (error) => report.errors.push(error.message));
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", "dev@localhost");
-  await tab.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(tab.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
-  });
-  await sleep(SETTLE_MS);
+  const context = await signedInTab();
   await tab.goto(`${origin}/p/${pageId}`);
   const content = tab.locator("wg-content");
   await expect(content).toContainText("We ship on Friday.");
@@ -172,6 +160,76 @@ async function tabEdits(pageId) {
   return trailing;
 }
 
+async function signedInTab() {
+  browser ??= await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  tab = await context.newPage();
+  tab.on("pageerror", (error) => report.errors.push(error.message));
+  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
+  assert.equal(begin.status(), 302);
+  const authorize = new URL(begin.headers().location);
+  authorize.searchParams.set("login_hint", "dev@localhost");
+  await tab.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await expect(tab.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+    timeout: 60000,
+  });
+  await sleep(SETTLE_MS);
+  return context;
+}
+
+async function checkCommentActivity(pageId) {
+  await signedInTab();
+  const { blocks } = await mcp("read_page", { page_id: pageId });
+  const opened = await mcp("manage_page_comment", {
+    page_id: pageId,
+    action: "add",
+    node_id: blocks[0].node_id,
+    body: "Can we ship?",
+    nonce: crypto.randomUUID(),
+  });
+  await tab.goto(origin + "/pages");
+  await tab.getByRole("button", { name: "Recent comments", exact: true }).click();
+  await expect(tab.getByRole("link").filter({ hasText: "Can we ship?" })).toBeVisible();
+  await tab.getByRole("button", { name: "Close Recent comments" }).click();
+  const discovered = await mcp("list_comment_activity");
+  const watch = discovered.pages.map(({ page_id, comment_revision }) => ({
+    page_id,
+    comment_revision,
+  }));
+  await mcp("manage_page_comment", {
+    page_id: pageId,
+    action: "reply",
+    thread_id: opened.result.thread_id,
+    body: "Ready for Friday",
+    nonce: crypto.randomUUID(),
+  });
+  const polled = await mcp("list_comment_activity", { watch });
+  assert.deepEqual(
+    polled.pages.flatMap((page) => page.messages.map((message) => message.preview)),
+    ["Ready for Friday"],
+  );
+  // Eight newer Pages put this quiet one outside discovery's first batch.
+  for (let i = 0; i < 8; i++)
+    await mcp("create_page", { title: "Recent library item " + i, nonce: crypto.randomUUID() });
+  const firstBatch = await mcp("list_comment_activity");
+  assert.ok(firstBatch.next_cursor);
+  assert.ok(!firstBatch.pages.some((page) => page.page_id === pageId));
+  for (const width of [390, 1280]) {
+    await tab.setViewportSize({ width, height: 850 });
+    await tab.goto(origin + "/pages");
+    await tab.getByRole("button", { name: "Recent comments", exact: true }).click();
+    const reply = tab.getByRole("link").filter({ hasText: "Ready for Friday" });
+    await expect(reply).toBeVisible();
+    if (width === 390) await expect(reply).toContainText("New ·");
+    else await expect(reply).not.toContainText("New ·");
+    await reply.click();
+    await expect(tab.locator(".thread-messages")).toContainText("Ready for Friday");
+  }
+  complete(
+    "one poll returns only the new reply, and Recent comments opens its thread on phone and desktop",
+  );
+}
+
 let browser, tab;
 try {
   const agentPage = await create(`Agent edits ${Date.now()}`);
@@ -189,6 +247,7 @@ try {
     "the edited Pages lead sort: activity, newest first",
   );
   complete("the edited Pages lead sort: activity");
+  await checkCommentActivity(tabPage);
 } catch (error) {
   report.failure = error.stack ?? String(error);
   report.errors.push(error.message);

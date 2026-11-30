@@ -65,7 +65,7 @@ import { MoveDialog } from "./MoveDialog.jsx";
 import { ConnectedAgents } from "./ConnectedAgents.jsx";
 import { moveOrigin } from "./container-dialog-machine.mjs";
 import { TrashView } from "./TrashView.jsx";
-import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.jsx";
+import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.jsx";
 import { pageCreations } from "./page-create-machine.mjs";
 import { ProjectsIndex } from "./IndexViews.jsx";
 import { Library } from "./Library.jsx";
@@ -1089,6 +1089,23 @@ function App() {
   }, []);
   const page = session?.snapshot(),
     threads = page?.comments ?? [];
+  const [linkedThread, setLinkedThread] = useState(() => ({
+    pageId: readPageRoute(location.href).pageId,
+    id: new URL(location.href).searchParams.get("thread"),
+  }));
+  useEffect(() => {
+    if (!linkedThread.id || linkedThread.pageId !== session?.pageId) return;
+    const thread = threads.find((item) => item.id === linkedThread.id);
+    if (!thread) return;
+    setTarget({
+      id: thread.id,
+      state: thread.state,
+      request: performance.now(),
+      source: "passage",
+    });
+    setCommentsOpen(true);
+    setLinkedThread({ id: null });
+  }, [linkedThread, session?.pageId, threads]);
   const targetedThreadState = target && threads.find((thread) => thread.id === target.id)?.state;
   // Resolving clears the passage. Reopening a selected thread from history
   // keeps it highlighted until it is resolved again or another thread is selected.
@@ -2026,6 +2043,30 @@ function App() {
         <>
           <PagePicker
             open={pickerOpen}
+            subPages={
+              pickerOpen &&
+              placement?.kind === "page" &&
+              session &&
+              !session.authRequired &&
+              !session.accessProblem &&
+              !session.accessDenied &&
+              !session.accessReloadRequired &&
+              !session.trash &&
+              session.identity?.principal &&
+              session.identity.principal === account?.principal && (
+                <SubPages
+                  key={JSON.stringify([session.pageId, session.identity.principal])}
+                  pageId={session.pageId}
+                  principal={session.identity.principal}
+                  call={tool}
+                  onOtherAccount={() => accountHooks.otherAccount()}
+                  onOpen={(id, options) => {
+                    picker.close();
+                    return open(id, options);
+                  }}
+                />
+              )
+            }
             pages={listedPages}
             loading={pickerLoading}
             currentId={page?.page_id}
@@ -2314,9 +2355,10 @@ function App() {
                 !sidePanel &&
                 !["open", "sending"].includes(composerState.state.name) && (
                   <>
-                    {composerState.state.name === "idle" && !pickingParagraph && (
-                      <SelectionCommentButton article={article} onComment={openReadingDraft} />
-                    )}
+                    {["idle", "dismissed"].includes(composerState.state.name) &&
+                      !pickingParagraph && (
+                        <SelectionCommentButton article={article} onComment={openReadingDraft} />
+                      )}
                     <div className="reading-comment-action">
                       {pickingParagraph ? (
                         <>
