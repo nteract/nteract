@@ -1906,6 +1906,12 @@ try {
   memberAuthorize.searchParams.set("login_hint", "alice@localhost");
   await member.goto(memberAuthorize.href, { waitUntil: "domcontentloaded" });
   await expect(member.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  // The app shell can paint before the signed-in browser has listed its Projects.
+  // Opening the invitation's Project waits for the normal claim on Project access.
+  await member.goto(`${origin}/project/${leaseProject.project_id}`);
+  await expect(
+    member.getByRole("link", { name: "Inherited lease Page", exact: true }),
+  ).toBeVisible();
   const claimed = await ok("owner", "get_project_access", { project_id: leaseProject.project_id });
   const memberPrincipal = (await browserApi(member, "/api/auth/session")).body.identity.principal;
   assert.equal(claimed.members[memberPrincipal]?.role, "editor");

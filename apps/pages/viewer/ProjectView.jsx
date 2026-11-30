@@ -1,3 +1,4 @@
+import { SERVER_UNREACHABLE_ACTION } from "./alerts.mjs";
 import { useEffect, useState } from "react";
 import { ListingFooter, useConnected } from "./IndexViews.jsx";
 import { Listing, listingView, PAGES_PER_REQUEST } from "./listing.mjs";
@@ -158,11 +159,13 @@ function SubPageLinks({ pageId, principal, call, onOpen, onOtherAccount }) {
       {view.empty && !view.canLoadMore && <p>No sub-pages you can open.</p>}
       {(view.failed || view.stalled) && <p role="alert">{snapshot.state.message}</p>}
       {view.failed && <button onClick={() => listing.load()}>Retry loading sub-pages</button>}
-      {!view.failed && !view.stalled && snapshot.items.length > 0 && (
-        <ul className="page-list page-cards">
-          <PageRows rows={snapshot.items.map((page) => ({ page, depth: 0 }))} onOpen={onOpen} />
-        </ul>
-      )}
+      {!view.failed &&
+        (!view.stalled || snapshot.state.message === SERVER_UNREACHABLE_ACTION) &&
+        snapshot.items.length > 0 && (
+          <ul className="page-list page-cards">
+            <PageRows rows={snapshot.items.map((page) => ({ page, depth: 0 }))} onOpen={onOpen} />
+          </ul>
+        )}
       <ListingFooter view={view} listing={listing} label="sub-pages" onRetry={(retry) => retry()} />
     </nav>
   );

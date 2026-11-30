@@ -1632,3 +1632,35 @@ test("sub-pages disclose on demand and check account on each batch", async () =>
     await unmount();
   }
 });
+
+test("sub-pages that were already listed stay readable while the next batch is offline", async () => {
+  const { host, unmount } = await mount(
+    createElement(SubPages, {
+      pageId: id(1),
+      principal: "reader",
+      onOpen() {},
+      onOtherAccount() {},
+      async call(_name, args) {
+        if (args.cursor) throw Object.assign(new Error("Unavailable"), { status: 503 });
+        return {
+          principal: "reader",
+          pages: [{ page_id: id(2), title: "A child" }],
+          next_cursor: "more",
+        };
+      },
+    }),
+  );
+  try {
+    await act(async () => {
+      host.querySelector("details").open = true;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+    await click(button(host, "Load more sub-pages"));
+    await settle();
+    assert.ok(host.querySelector('[role="alert"]'));
+    assert.equal(host.querySelector("nav a").textContent, "A child");
+  } finally {
+    await unmount();
+  }
+});
