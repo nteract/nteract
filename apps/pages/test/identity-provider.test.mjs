@@ -149,13 +149,19 @@ test("OAuth-only access endpoint instructions gate email invites and company dom
     PAGES_AUTHSU_URL: "https://auth.example",
   });
   assert.doesNotMatch(authsuParagraph, /\binvite \(email\b/);
-  assert.doesNotMatch(authsuParagraph, /\b(?:domainOptions|domainProof|domainView|set_domain_view)\b/);
+  assert.doesNotMatch(
+    authsuParagraph,
+    /\b(?:domainOptions|domainProof|domainView|set_domain_view)\b/,
+  );
   assert.match(authsuParagraph, /Actions are set_role .* and revoke_invite \(invite_id\)\./);
   assert.match(authsuParagraph, /\bset_organization_access\b/);
 
   const kiloParagraph = accessParagraph(kilo);
   assert.match(kiloParagraph, /\binvite \(email\b/);
-  assert.doesNotMatch(kiloParagraph, /\b(?:domainOptions|domainProof|domainView|set_domain_view)\b/);
+  assert.doesNotMatch(
+    kiloParagraph,
+    /\b(?:domainOptions|domainProof|domainView|set_domain_view)\b/,
+  );
 
   const oidcParagraph = accessParagraph({
     ...origin,

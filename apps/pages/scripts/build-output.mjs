@@ -69,11 +69,7 @@ export const bootstrapSha256 = () => createHash("sha256").update(BOOTSTRAP_SCRIP
  * comments are relative to `app`, so the bytes do not depend on the machine.
  * Pass `{ skipFrameHtml: true }` when `writeFrameHtml(app)` already ran in
  * the same build. */
-export async function bundleOutputWorker(
-  app = root,
-  define = {},
-  { skipFrameHtml = false } = {},
-) {
+export async function bundleOutputWorker(app = root, define = {}, { skipFrameHtml = false } = {}) {
   if (!skipFrameHtml) {
     await writeFrameHtml(app);
   } else {
