@@ -242,6 +242,8 @@ export class AutomergeSyncBackend {
     // The mirror already contains these edits. Hold reply follow-ups across
     // persistence too, until the app's scheduler can start their batch.
     if (added.length) tree.held += 1;
+    let persistError;
+    let hadPersistError = false;
     try {
       if (added.length) this.#announce(tree, staged);
       if (added.length || pending) {
@@ -250,26 +252,33 @@ export class AutomergeSyncBackend {
       } else if (tree.failure) {
         await this.#enqueue(tree, async () => {});
       }
-    } finally {
-      if (added.length) {
-        tree.held = Math.max(0, tree.held - 1);
-        tree.sync.recovery = dependencyRecoveryStep(tree.sync.recovery, "start");
-        tree.dirty = true;
-        // Even a rejected store must release its hold through the scheduler:
-        // a duplicate-record retry repairs persistence without adding edits.
-        const token = ++tree.scheduleSeq;
-        tree.scheduledSync = token;
-        try {
-          this.#opts.scheduleLocalSync(id, () => {
-            if (tree.scheduledSync === token) tree.scheduledSync = 0;
-            this.#kick(tree, false);
-          });
-        } catch (error) {
+    } catch (error) {
+      persistError = error;
+      hadPersistError = true;
+    }
+    let scheduleError;
+    let hadScheduleError = false;
+    if (added.length) {
+      tree.held = Math.max(0, tree.held - 1);
+      tree.sync.recovery = dependencyRecoveryStep(tree.sync.recovery, "start");
+      tree.dirty = true;
+      // Even a rejected store must release its hold through the scheduler:
+      // a duplicate-record retry repairs persistence without adding edits.
+      const token = ++tree.scheduleSeq;
+      tree.scheduledSync = token;
+      try {
+        this.#opts.scheduleLocalSync(id, () => {
           if (tree.scheduledSync === token) tree.scheduledSync = 0;
-          throw error;
-        }
+          this.#kick(tree, false);
+        });
+      } catch (error) {
+        if (tree.scheduledSync === token) tree.scheduledSync = 0;
+        scheduleError = error;
+        hadScheduleError = true;
       }
     }
+    if (hadPersistError) throw persistError;
+    if (hadScheduleError) throw scheduleError;
   }
 
   async flush(ids) {
