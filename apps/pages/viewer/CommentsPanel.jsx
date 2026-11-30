@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import * as A from "@automerge/automerge/slim";
+import { decode } from "../model/wordgard-doc.mjs";
 import { commentDecision } from "../model/comment-rules.mjs";
 import { sameSpans } from "./wordgard-binding.mjs";
 import { commentDraftText } from "../model/comment-text.mjs";
@@ -71,6 +72,7 @@ export function CommentsPanel({
     list = useRef(null);
   const [nav, dispatch] = useReducer(navigate, LIST);
   const [filter, setFilter] = useState("open");
+  const [editing, setEditing] = useState(null);
   const returnTo = useRef(null);
   // The inline composer (CommentPopover) owns new comments. The panel shows a
   // draft only after the popover closed with text in it.
@@ -391,6 +393,42 @@ export function CommentsPanel({
     }
   }
 
+  function editFor(thread, message, source) {
+    if (
+      !source ||
+      !session.canComment ||
+      !commentDecision({
+        action: "edit",
+        role: session.access?.role,
+        principal,
+        message,
+      }).allowed
+    )
+      return null;
+    return (
+      <button
+        type="button"
+        className="subtle-button message-edit"
+        onClick={(event) => {
+          const initial = A.spans(source, ["richText"]);
+          const decoded = decode(initial);
+          if (decoded.lossy || decoded.newer) {
+            setProblem("This message contains formatting this editor cannot preserve.");
+            return;
+          }
+          setEditing({
+            threadId: thread.id,
+            messageId: message.id,
+            initial,
+            opener: event.currentTarget,
+          });
+        }}
+      >
+        Edit
+      </button>
+    );
+  }
+
   const threadView = (thread) => (
     <ThreadView
       key={thread.id}
@@ -399,7 +437,7 @@ export function CommentsPanel({
       now={now}
       excerpt={passageExcerpt(session.doc, thread)}
       location={locate(thread)}
-      principal={principal}
+      editFor={(message, source) => editFor(thread, message, source)}
       changing={changing === thread.id}
       sending={Boolean(sending[thread.id])}
       value={drafts[thread.id] || ""}
@@ -697,6 +735,7 @@ export function CommentsPanel({
           )}
         </>
       )}
+      {editing && <EditMessage session={session} {...editing} onClose={() => setEditing(null)} />}
     </dialog>
   );
 }
@@ -1018,7 +1057,7 @@ function ThreadView({
   now,
   excerpt,
   location,
-  principal,
+  editFor,
   changing,
   sending,
   value,
@@ -1049,20 +1088,6 @@ function ThreadView({
     );
     return () => cancelAnimationFrame(frame);
   }, [replying, replyRequest]);
-  function editFor(message, source) {
-    if (
-      !source ||
-      !session.canComment ||
-      !commentDecision({
-        action: "edit",
-        role: session.access?.role,
-        principal,
-        message,
-      }).allowed
-    )
-      return null;
-    return <EditMessage session={session} threadId={thread.id} messageId={message.id} />;
-  }
   return (
     <div className="thread-view" data-thread-id={thread.id} tabIndex={-1}>
       <div className="thread-view-scroll">
@@ -1208,24 +1233,21 @@ function ThreadView({
   );
 }
 
-function EditMessage({ session, threadId, messageId }) {
-  const [initial, setInitial] = useState(null);
-  const [value, setValue] = useState("");
-  const button = useRef(null);
+function EditMessage({ session, threadId, messageId, initial, opener, onClose }) {
+  const [value, setValue] = useState(() => ({ spans: initial, text: commentDraftText(initial) }));
   const form = useRef(null);
-  useEffect(() => {
-    if (initial) {
-      form.current?.showModal();
-      form.current?.querySelector('[role="textbox"]')?.focus();
-    }
-  }, [initial]);
+  const [busy, setBusy] = useState(false);
+  useLayoutEffect(() => {
+    form.current.showModal();
+    form.current.querySelector('[role="textbox"]')?.focus();
+  }, []);
   function close() {
-    form.current?.close();
-    setInitial(null);
-    requestAnimationFrame(() => button.current?.focus({ preventScroll: true }));
+    form.current.close();
+    onClose();
+    requestAnimationFrame(() => opener.isConnected && opener.focus({ preventScroll: true }));
   }
   useEffect(() => {
-    if (!initial || value.spans === initial || !hasDraftText(value)) return;
+    if (value.spans === initial || !hasDraftText(value)) return;
     const gate = reloadGate.watchDrafts();
     gate.set(true);
     const stop = session.watchCommentDrafts?.(() => [
@@ -1242,21 +1264,6 @@ function EditMessage({ session, threadId, messageId }) {
     };
   }, [session, threadId, messageId, initial, value]);
   const live = () => session.commentMessage(threadId, messageId);
-  if (!initial)
-    return (
-      <button
-        type="button"
-        ref={button}
-        className="subtle-button message-edit"
-        onClick={() => {
-          const spans = A.spans(live(), ["richText"]);
-          setInitial(spans);
-          setValue({ spans, text: commentDraftText(spans) });
-        }}
-      >
-        Edit
-      </button>
-    );
   return (
     <dialog
       ref={form}
@@ -1265,7 +1272,7 @@ function EditMessage({ session, threadId, messageId }) {
       onKeyDown={(event) => event.stopPropagation()}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        if (!busy) close();
       }}
     >
       <CommentForm
@@ -1273,6 +1280,8 @@ function EditMessage({ session, threadId, messageId }) {
         submitLabel="Save"
         value={value}
         onChange={setValue}
+        onBusyChange={setBusy}
+        disabled={!session.canComment}
         onCancel={close}
         onSuccess={close}
         images={{ pageId: session.pageId, canUpload: session.canComment && session.canWrite }}

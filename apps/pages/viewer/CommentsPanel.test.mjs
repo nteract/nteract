@@ -261,12 +261,36 @@ test("only the author can edit a posted message from the sidebar", async (t) => 
   const buttons = f.view().querySelectorAll(".message-edit");
   assert.equal(buttons.length, 1);
   await f.click(buttons[0]);
-  const editor = f.view().querySelector('[role="textbox"][aria-label="Edit comment"]');
+  const editor = f.container.querySelector('[role="textbox"][aria-label="Edit comment"]');
   assert.equal(editor.value, "Original message");
   await f.type(editor, "Revised");
-  await f.click(f.view().querySelector(".comment-send"));
+  await f.click(f.container.querySelector(".message-edit-dialog .comment-send"));
   assert.deepEqual(f.calls, [{ action: "edit", thread_id: "first", message_id: "first-0" }]);
-  assert.equal(f.view().querySelector('[role="textbox"][aria-label="Edit comment"]'), null);
+  assert.equal(f.container.querySelector('[role="textbox"][aria-label="Edit comment"]'), null);
+});
+
+test("an edit can still be copied if the thread disappears while the dialog is open", async (t) => {
+  const f = await fixture(t, { principal: "me" });
+  const source = A.from({ richText: "Before" });
+  f.props.threads[0].messages[0].author.principal = "me";
+  f.props.session.access = { role: "editor" };
+  f.props.session.commentMessage = () => source;
+  await f.render();
+  await f.open("first");
+  await f.click(f.view().querySelector(".message-edit"));
+  const editor = f.container.querySelector(".message-edit-dialog textarea");
+  await f.type(editor, "Keep my unsent edit");
+  f.props.threads = f.props.threads.slice(1);
+  f.props.session.commentMessage = () => undefined;
+  await f.render();
+  await f.click(f.container.querySelector(".message-edit-dialog .comment-send"));
+  assert.equal(editor.isConnected, true);
+  assert.equal(editor.value, "Keep my unsent edit");
+  assert.match(
+    f.container.querySelector(".message-edit-dialog [role=alert]").textContent,
+    /changed/,
+  );
+  assert.deepEqual(f.calls, []);
 });
 
 test("Jump to passage reveals the passage; a detached thread says so", async (t) => {

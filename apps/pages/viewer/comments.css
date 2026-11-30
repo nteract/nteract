@@ -1399,7 +1399,7 @@ button.anchor-chip:hover {
 }
 /* The middle column already shows the passage in its Page. */
 @media (min-width: 1201px) {
-  .review-conversation .thread-passage {
+  .review-conversation .thread-passage:not(.thread-passage-detached) {
     display: none;
   }
 }
