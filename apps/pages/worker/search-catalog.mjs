@@ -104,13 +104,12 @@ export const activePageIds = (entries) =>
   [...entries.values()].filter((entry) => entry.state === "active").map((entry) => entry.page_id);
 
 /** One result as search_pages answers it. `title` and `contentUpdatedAt`
- * are the confirmed ones; `url` is added when the deployment has a public
- * origin. */
-export function searchResult(hit, { title, url, contentUpdatedAt }) {
+ * are the confirmed ones. The gateway adds each result's `url`
+ * (project-api.mjs withBrowserLinks), as it does for a listed Page. */
+export function searchResult(hit, { title, contentUpdatedAt }) {
   return {
     page_id: hit.page_id,
     title,
-    ...(url && { url }),
     source: hit.source,
     content_updated_at: contentUpdatedAt ?? null,
     sections: hit.sections.map((section) => ({
@@ -129,8 +128,7 @@ export function searchResult(hit, { title, url, contentUpdatedAt }) {
  * "unavailable" }` for one candidate; the checks run `concurrency` at a time
  * through `map` (boundedMap). Candidates come in widening windows (see the
  * module header), each candidate checked once. Results keep the index's
- * rank order. `link(hit, title)` gives a result's url, or null. Throws
- * SearchError for a query the index refuses.
+ * rank order. Throws SearchError for a query the index refuses.
  */
 export async function searchAccount({
   storage,
@@ -139,7 +137,6 @@ export async function searchAccount({
   sort,
   pageIds,
   confirm,
-  link = () => null,
   map,
   concurrency,
   now = Date.now(),
@@ -164,7 +161,6 @@ export async function searchAccount({
     results.push(
       searchResult(hit, {
         title: check.title,
-        url: link(hit, check.title),
         contentUpdatedAt: check.contentUpdatedAt,
       }),
     );

@@ -217,7 +217,7 @@ test("every /api/tools operation declares the arguments it takes", () => {
   const schemaless = Object.keys(API_ARGUMENTS).filter(
     (name) => !tools.some((tool) => tool.name === name),
   );
-  assert.deepEqual(schemaless.sort(), ["page_cards", "reply_page_comment", "search_pages"]);
+  assert.deepEqual(schemaless.sort(), ["page_cards", "reply_page_comment"]);
   for (const name of schemaless) assert.ok(allowedArguments(name, "http-tools").size > 0, name);
   // Over MCP an operation takes exactly its schema.
   for (const tool of tools)

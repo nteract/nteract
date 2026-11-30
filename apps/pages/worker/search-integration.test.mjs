@@ -173,6 +173,11 @@ test("an owner finds a Page by body and title; sharing, revoking, Trash and rest
   const [hit] = body.body.results;
   assert.equal(hit?.page_id, pageId, JSON.stringify(body.body));
   assert.equal(hit.source, "owned");
+  // The same search over /mcp, where the tool is listed with the gate set.
+  const overMcp = await w.mcp("owner", "search_pages", { query: "kingfisher" });
+  assert.equal(overMcp.isError, false, JSON.stringify(overMcp.body));
+  assert.equal(overMcp.body.results[0]?.page_id, pageId);
+  assert.match(overMcp.body.results[0].url, new RegExp(`/p/${pageId}`));
   assert.equal(hit.title, "Quarterly zephyr review");
   const section = hit.sections.find((candidate) =>
     candidate.snippet.text.toLowerCase().includes("kingfisher"),
@@ -298,6 +303,10 @@ test("with the gate off no host keeps a push record, no Catalog runs SQL, and se
     assert.equal(refused.status, 404, JSON.stringify(refused.body));
     assert.equal(refused.body.code, "search_unavailable");
   }
+  // Over /mcp the tool is not listed, so a call names no tool.
+  const unlisted = await w.mcp("owner", "search_pages", { query: "plover" });
+  assert.equal(unlisted.isError, true);
+  assert.equal(unlisted.body.code, "unknown_tool");
   for (const [id, page] of w.pages) {
     assert.equal(page.searchPush ?? null, null, id);
     assert.equal(page.ctx.storage.values.has(SEARCH_PUSH_KEY), false, id);

@@ -500,7 +500,6 @@ import {
   backfillStatus,
   searchBackfillBounds,
 } from "./search-backfill.mjs";
-import { pageUrl } from "../shared/routes.mjs";
 import { locationScanMemo } from "./catalog-scan-memo.mjs";
 import { accessBasis, projectReads } from "./project-read-memo.mjs";
 import { listCommentActivity, readCommentActivity } from "./comment-activity.mjs";
@@ -558,8 +557,8 @@ const operations = new Set([
   "list_pages",
   // The library grid's cards. /api/tools only: no MCP tool describes it.
   "page_cards",
-  // Body-text search (search-catalog.mjs). /api/tools only until the MCP
-  // tool's shape is decided: no MCP tool describes it.
+  // Body-text search (search-catalog.mjs). Its MCP tool is listed only
+  // where the search gate is set (mcp.mjs listedTools).
   "search_pages",
   "create_page",
   "read_page",
@@ -4906,12 +4905,6 @@ export class Catalog {
         if (!space || space.pending || space.deletion) throw searchScopeUnavailable();
         pageIds = projectPageIds(entries, options.spaceId);
       }
-      let origin = null;
-      try {
-        origin = pagesPublicOrigin(this.env);
-      } catch {
-        // No configured origin: results carry no url.
-      }
       const found = await timingFor(request).measure("search", () =>
         searchAccount({
           storage,
@@ -4920,7 +4913,6 @@ export class Catalog {
           sort: options.sort,
           pageIds,
           confirm: (hit) => this.confirmSearchHit(request, entries, hit),
-          link: (hit, title) => origin && pageUrl(origin, { page_id: hit.page_id, title }),
           map: boundedMap,
           concurrency: sharedCheckBounds.concurrency,
         }),
