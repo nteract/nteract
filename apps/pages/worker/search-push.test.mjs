@@ -127,15 +127,38 @@ test("pushSnapshot names the builder version, title and order", async (t) => {
     assert.notEqual(await pushSnapshot(changed), snapshot);
 });
 
-test("nextPushState: first, same snapshot, changed snapshot", () => {
+test("nextPushState: first, same snapshot, changed snapshot, moved content time", () => {
+  const T1 = "2026-11-29T10:00:00.000Z";
+  const T2 = "2026-11-29T11:00:00.000Z";
   const first = nextPushState(null, "a");
-  assert.deepEqual(first, { revision: 1, snapshot: "a" });
-  assert.equal(nextPushState(first, "a"), first);
-  assert.deepEqual(nextPushState(first, "b"), { revision: 2, snapshot: "b" });
+  assert.deepEqual(first, { revision: 1, snapshot: "a", contentUpdatedAt: null });
+  assert.deepEqual(nextPushState(first, "a"), first);
+  assert.deepEqual(nextPushState(first, "b"), {
+    revision: 2,
+    snapshot: "b",
+    contentUpdatedAt: null,
+  });
   // A change back to an earlier snapshot still moves forward.
   assert.deepEqual(nextPushState({ revision: 2, snapshot: "b" }, "a"), {
     revision: 3,
     snapshot: "a",
+    contentUpdatedAt: null,
+  });
+  // The same snapshot at a later content time takes the next revision; the
+  // same pair keeps it.
+  const timed = nextPushState(first, "a", T1);
+  assert.deepEqual(timed, { revision: 2, snapshot: "a", contentUpdatedAt: T1 });
+  assert.deepEqual(nextPushState(timed, "a", T1), timed);
+  assert.deepEqual(nextPushState(timed, "a", T2), {
+    revision: 3,
+    snapshot: "a",
+    contentUpdatedAt: T2,
+  });
+  // A stored state without a content time reads as null.
+  assert.deepEqual(nextPushState({ revision: 4, snapshot: "a" }, "a", null), {
+    revision: 4,
+    snapshot: "a",
+    contentUpdatedAt: null,
   });
 });
 
@@ -214,7 +237,13 @@ test("pushRevisions reads absent host revisions as zero", () => {
 
 const owner = { principal: "user:o", source: "owned" };
 const viewer = { principal: "user:v", source: "shared" };
-const record = (held, revision = 2) => ({ revision, snapshot: "s2", heads: ["h2"], held });
+const record = (held, revision = 2) => ({
+  revision,
+  snapshot: "s2",
+  contentUpdatedAt: null,
+  heads: ["h2"],
+  held,
+});
 
 test("SEARCH_PUSH_KEY names the host record", () => {
   assert.equal(SEARCH_PUSH_KEY, "host/search-push");
@@ -244,6 +273,18 @@ test("planSync pushes to recipients not at the revision and removes the rest of 
     pushes: [],
     removals: [],
   });
+  // A recipient whose Catalog asked is pushed whatever `held` says; a
+  // principal that is not a recipient is not.
+  const current = record({ "user:o": 2, "user:v": 2 });
+  const refresh = new Set(["user:v", "user:z"]);
+  assert.deepEqual(
+    planSync(current, { recipients: [owner, viewer], revision: 2, built: true, refresh }),
+    { pushes: [viewer], removals: [] },
+  );
+  assert.deepEqual(
+    planSync(current, { recipients: [owner, viewer], revision: null, built: false, refresh }),
+    { pushes: [], removals: [] },
+  );
 });
 
 test("syncPending: no record, moved heads, a recipient behind, or a principal to remove", () => {
@@ -268,27 +309,67 @@ test("syncPending: no record, moved heads, a recipient behind, or a principal to
     false,
     "heads compare in any order",
   );
+  const T1 = "2026-11-29T10:00:00.000Z";
+  const timed = { ...settled, contentUpdatedAt: T1 };
+  assert.equal(syncPending(timed, { heads: ["h2"], recipients, contentUpdatedAt: T1 }), false);
+  assert.equal(
+    syncPending(timed, { heads: ["h2"], recipients, contentUpdatedAt: null }),
+    true,
+    "the content time moved",
+  );
+  assert.equal(
+    syncPending(settled, { heads: ["h2"], recipients, contentUpdatedAt: T1 }),
+    true,
+    "a record without a content time",
+  );
+  assert.equal(
+    syncPending(timed, { heads: null, recipients, contentUpdatedAt: null }),
+    false,
+    "no document, no comparison",
+  );
 });
 
-test("aheadRecord takes the built state and holds 0 for new push targets", () => {
-  const state = { revision: 3, snapshot: "s3" };
+test("aheadRecord takes the built state and holds 0 for new push targets and removal targets", () => {
+  const state = { revision: 3, snapshot: "s3", contentUpdatedAt: "2026-11-29T10:00:00.000Z" };
   const before = record({ "user:o": 2, "user:x": 2 });
   assert.deepEqual(aheadRecord(before, { state, heads: ["h3"], pushes: [owner, viewer] }), {
     revision: 3,
     snapshot: "s3",
+    contentUpdatedAt: "2026-11-29T10:00:00.000Z",
     heads: ["h3"],
     held: { "user:o": 2, "user:x": 2, "user:v": 0 },
   });
   assert.deepEqual(aheadRecord(null, { state, heads: ["h3"], pushes: [owner] }), {
     revision: 3,
     snapshot: "s3",
+    contentUpdatedAt: "2026-11-29T10:00:00.000Z",
     heads: ["h3"],
     held: { "user:o": 0 },
   });
+  // A removal target holds 0, with or without a build.
+  assert.deepEqual(
+    aheadRecord(before, { state, heads: ["h3"], pushes: [owner], removals: ["user:x"] }).held,
+    { "user:o": 2, "user:x": 0 },
+  );
+  assert.deepEqual(
+    aheadRecord(before, { state: null, heads: null, pushes: [], removals: ["user:x"] }),
+    { ...before, held: { "user:o": 2, "user:x": 0 } },
+  );
+  const removing = record({ "user:o": 2, "user:x": 0 });
+  assert.equal(
+    aheadRecord(removing, { state: null, heads: null, pushes: [], removals: ["user:x"] }),
+    removing,
+    "already at 0: nothing to store",
+  );
+  assert.equal(aheadRecord(null, { state: null, heads: null, pushes: [], removals: [] }), null);
   // Nothing built, or nothing new: the same record, nothing to store.
   assert.equal(aheadRecord(before, { state: null, heads: undefined, pushes: [] }), before);
   assert.equal(
-    aheadRecord(before, { state: { revision: 2, snapshot: "s2" }, heads: ["h2"], pushes: [owner] }),
+    aheadRecord(before, {
+      state: { revision: 2, snapshot: "s2", contentUpdatedAt: null },
+      heads: ["h2"],
+      pushes: [owner],
+    }),
     before,
   );
   // Heads move on an edit that leaves the snapshot alone.
@@ -314,9 +395,13 @@ test("searchPushRecord reads absence as null and refuses a malformed record", ()
   const valid = record({ "user:o": 0 });
   assert.equal(searchPushRecord(valid), valid);
   assert.equal(searchPushRecord({ ...valid, heads: null }).heads, null);
+  // A record stored without a content time reads with it null.
+  const { contentUpdatedAt: _, ...untimed } = valid;
+  assert.deepEqual(searchPushRecord(untimed), valid);
   for (const bad of [
     { ...valid, revision: 0 },
     { ...valid, snapshot: null },
+    { ...valid, contentUpdatedAt: 7 },
     { ...valid, held: { "user:o": -1 } },
     { ...valid, held: null },
     "record",

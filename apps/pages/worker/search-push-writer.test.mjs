@@ -8,11 +8,18 @@ import { pageSearchSections } from "../model/search-sections.mjs";
 import { retryDelay } from "./content-activity.mjs";
 import { SEARCH_PUSH_KEY } from "./search-push.mjs";
 import {
+  SearchCallRefused,
   SearchPushWriter,
+  removeDeletedPage,
   searchPushBounds,
   searchPushWriterMachine,
 } from "./search-push-writer.mjs";
-import { applyPagePush, migrateSearchIndex, removePage } from "./user-search-index.mjs";
+import {
+  applyPagePush,
+  clearSearchText,
+  migrateSearchIndex,
+  removePage,
+} from "./user-search-index.mjs";
 
 const NOW = Date.parse("2026-11-30T00:00:00.000Z");
 const unread = { name: "unread" };
@@ -168,6 +175,7 @@ const pageId = "00000005-0000-4000-8000-000000000000";
 const OWNER = "user:o";
 const VIEWER = "user:v";
 const T1 = "2026-11-29T10:00:00.000Z";
+const T2 = "2026-11-29T11:00:00.000Z";
 
 /** A Page document with `markdown`, freed after the test. */
 function page(t, markdown, title = "Plan") {
@@ -201,7 +209,15 @@ function harness(t, { doc, metadata = metadataFor() }) {
   const errors = [];
   const calls = [];
   const indexes = new Map();
-  const state = { doc, metadata, now: NOW, fail: new Set(), refuse: new Set(), drop: new Set() };
+  const state = {
+    doc,
+    metadata,
+    now: NOW,
+    contentTime: T1,
+    fail: new Set(),
+    refuse: new Set(),
+    drop: new Set(),
+  };
   const indexOf = (principal) => {
     if (!indexes.has(principal)) {
       const storage = sqliteObject(t);
@@ -226,12 +242,13 @@ function harness(t, { doc, metadata = metadataFor() }) {
         title: state.doc.title,
         sections,
         truncated,
-        contentUpdatedAt: T1,
+        contentUpdatedAt: state.contentTime,
         heads: A.getHeads(state.doc),
       };
     },
     metadata: () => state.metadata,
     heads: () => (state.doc ? A.getHeads(state.doc) : null),
+    contentTime: () => state.contentTime,
     send: async (principal, path, body) => {
       calls.push({ principal, path, body, stored: structuredClone(values.get(SEARCH_PUSH_KEY)) });
       await state.before?.(principal, path, body);
@@ -272,7 +289,13 @@ function harness(t, { doc, metadata = metadataFor() }) {
       pageId,
     );
     return (
-      row && { removed: row.removed, revision: row.revision, complete: row.complete, sections }
+      row && {
+        removed: row.removed,
+        revision: row.revision,
+        complete: row.complete,
+        contentMs: row.content_ms,
+        sections,
+      }
     );
   };
   return {
@@ -286,6 +309,7 @@ function harness(t, { doc, metadata = metadataFor() }) {
     settle,
     pass,
     held,
+    index: indexOf,
     record: () => values.get(SEARCH_PUSH_KEY),
     pushes: () => calls.filter((call) => call.path === "/internal/search-push"),
     removals: () => calls.filter((call) => call.path === "/internal/search-remove"),
@@ -319,11 +343,13 @@ test("restoring starts nothing; the first pass stores the record before the push
     removed: 0,
     revision: 1,
     complete: 1,
+    contentMs: Date.parse(T1),
     sections: [{ body: "first" }, { body: "second" }],
   });
   assert.deepEqual(h.record(), {
     revision: 1,
     snapshot: push.body.push.snapshot,
+    contentUpdatedAt: T1,
     heads: A.getHeads(h.state.doc),
     held: { [OWNER]: 1 },
   });
@@ -466,6 +492,128 @@ test("a push whose acknowledgement is lost still gets its removal", async (t) =>
   assert.deepEqual(h.record().held, { [OWNER]: 1 });
 });
 
+test("a removal whose answer is lost still gets a push when the reader is granted again", async (t) => {
+  const h = harness(t, { doc: page(t, "Granted twice"), metadata: metadataFor([VIEWER]) });
+  await h.writer.restore();
+  await h.pass();
+  h.state.metadata = metadataFor([], { revision: 2 });
+  h.state.drop.add(VIEWER);
+  assert.equal(await h.pass(), "failed");
+  assert.equal(h.held(VIEWER).removed, 1, "the removal landed");
+  assert.deepEqual(h.removals()[0].stored.held, { [OWNER]: 1, [VIEWER]: 0 }, "written ahead");
+  assert.deepEqual(h.record().held, { [OWNER]: 1, [VIEWER]: 0 });
+  // Granted again before the retry: a push, at the new ACL revision.
+  h.state.drop.clear();
+  h.state.metadata = metadataFor([VIEWER], { revision: 3 });
+  assert.equal(await h.pass(), "synced");
+  assert.equal(h.held(VIEWER).removed, 0);
+  assert.deepEqual(h.held(VIEWER).sections, [{ body: "Granted twice" }]);
+  assert.deepEqual(h.record().held, { [OWNER]: 1, [VIEWER]: 1 });
+});
+
+test("a refresh pushes the order alone to a current recipient, and nothing to anyone else", async (t) => {
+  const h = harness(t, { doc: page(t, "Lost and found"), metadata: metadataFor([VIEWER]) });
+  await h.writer.restore();
+  await h.pass();
+  // The viewer's Catalog cleared its text; the host's record can't know.
+  clearSearchText(h.index(VIEWER));
+  let before = h.calls.length;
+  assert.equal(await h.pass(), "synced");
+  assert.equal(h.calls.length, before, "the record says it is current");
+  const refreshed = h.writer.sync({ refresh: VIEWER });
+  await h.settle();
+  assert.equal(await refreshed, "synced");
+  const sent = h.calls.slice(before);
+  assert.deepEqual(
+    sent.map((call) => [call.principal, call.body.push.rows.length]),
+    [
+      [VIEWER, 0],
+      [VIEWER, 1],
+    ],
+  );
+  assert.deepEqual(h.held(VIEWER).sections, [{ body: "Lost and found" }]);
+  // The refresh lasts one pass.
+  before = h.calls.length;
+  assert.equal(await h.pass(), "synced");
+  assert.equal(h.calls.length, before);
+  // A principal that is not a recipient gets nothing.
+  const stranger = h.writer.sync({ refresh: "user:z" });
+  await h.settle();
+  assert.equal(await stranger, "synced");
+  assert.equal(h.calls.length, before);
+});
+
+test("a later content time with the same sections takes a revision and moves every index's time", async (t) => {
+  const h = harness(t, { doc: page(t, "Same words"), metadata: metadataFor([VIEWER]) });
+  await h.writer.restore();
+  await h.pass();
+  const before = h.calls.length;
+  h.state.contentTime = T2;
+  assert.equal(await h.pass(), "synced");
+  const sent = h.calls.slice(before);
+  assert.deepEqual(sent.map((call) => call.principal).sort(), [OWNER, VIEWER]);
+  for (const call of sent) {
+    assert.equal(call.body.push.revision, 2);
+    assert.equal(call.body.push.content_updated_at, T2);
+    assert.equal(call.body.push.rows.length, 0, "the host knows every key");
+  }
+  for (const principal of [OWNER, VIEWER]) {
+    assert.equal(h.held(principal).contentMs, Date.parse(T2));
+    assert.equal(h.held(principal).revision, 2);
+  }
+  assert.deepEqual(h.record().held, { [OWNER]: 2, [VIEWER]: 2 });
+  assert.equal(h.record().contentUpdatedAt, T2);
+  // Unchanged again: nothing to send.
+  assert.equal(await h.pass(), "synced");
+  assert.equal(h.calls.length, before + 2);
+});
+
+test("removeDeletedPage drops each principal whose Catalog answered and throws while any has not", async (t) => {
+  const values = new Map([
+    [
+      SEARCH_PUSH_KEY,
+      {
+        revision: 3,
+        snapshot: "s",
+        contentUpdatedAt: null,
+        heads: [],
+        held: { [OWNER]: 3, [VIEWER]: 0, "user:r": 3, "user:x": 2 },
+      },
+    ],
+  ]);
+  const storage = {
+    get: async (key) => structuredClone(values.get(key)),
+    put: async (key, value) => void values.set(key, structuredClone(value)),
+    delete: async (key) => void values.delete(key),
+  };
+  const metadata = { ...metadataFor([], { revision: 4, lifecycleRevision: 7 }), purged: true };
+  const sent = [];
+  let down = new Set([VIEWER, "user:x"]);
+  const send = async (principal, path, body) => {
+    sent.push({ principal, path, body });
+    if (principal === "user:r") throw new SearchCallRefused(404);
+    if (principal === "user:x" && down.has(principal)) throw Error("Search push failed with 503");
+    if (down.has(principal)) throw Error("Search push timed out");
+    return { applied: principal === OWNER };
+  };
+  await assert.rejects(removeDeletedPage({ storage, metadata, send }), /2 search indexes/);
+  assert.deepEqual(sent[0], {
+    principal: OWNER,
+    path: "/internal/search-remove",
+    body: { page_id: pageId, acl_revision: 4, lifecycle_revision: 7 },
+  });
+  assert.deepEqual(values.get(SEARCH_PUSH_KEY).held, { [VIEWER]: 0, "user:x": 2 });
+  sent.length = 0;
+  down = new Set();
+  await removeDeletedPage({ storage, metadata, send });
+  assert.deepEqual(sent.map((call) => call.principal).sort(), [VIEWER, "user:x"]);
+  assert.equal(values.has(SEARCH_PUSH_KEY), false);
+  // No record: nothing to send.
+  sent.length = 0;
+  await removeDeletedPage({ storage, metadata, send });
+  assert.deepEqual(sent, []);
+});
+
 test("a restarted host restores what is pending and sends the order alone", async (t) => {
   const h = harness(t, { doc: page(t, "# A\n\none\n\n# B\n\ntwo") });
   await h.writer.restore();
@@ -480,6 +628,12 @@ test("a restarted host restores what is pending and sends the order alone", asyn
   for (const [key, value] of h.values) edited.values.set(key, value);
   await edited.writer.restore();
   assert.deepEqual(edited.writer.state, queued());
+  // The same heads, and a content time the first host never pushed.
+  const timed = harness(t, { doc: h.state.doc });
+  for (const [key, value] of h.values) timed.values.set(key, value);
+  timed.state.contentTime = T2;
+  await timed.writer.restore();
+  assert.deepEqual(timed.writer.state, queued());
 });
 
 test("sync() answers the next pass to start, never one already running", async (t) => {
