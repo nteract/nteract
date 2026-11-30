@@ -5473,6 +5473,12 @@ and when the host loads and finds something pending. Trash removes a Page
 from every index; a restore pushes it back. A failed pass retries with
 backoff on the Page's next request. Pushes and removals carry the host's
 access, lifecycle and push revisions, and an index refuses one that is behind.
+The push revision rises when the Page's search rows change or its content
+time moves, so a formatting-only edit still updates each index's time.
+
+A permanent deletion finishes only when every Catalog that may hold the Page
+has answered its removal. The step repeats, as a failed tag delete does,
+while a Catalog does not answer; the record goes with the last answer.
 
 **`search_pages`.** An `/api/tools` operation. No MCP tool describes it.
 
@@ -5493,22 +5499,30 @@ ranges of `text` that matched. There is no cursor.
 An index row is a candidate, never a grant. The Catalog shows an owned hit
 only while its own entry for the Page is active, and a shared hit only after
 the Page's host has checked the caller's own credentials, the check a listing
-makes. A host that does not answer drops the hit and sets `partial`. The
-operation runs in the Catalog's `search` lane, outside its serial queue
+makes. A host that does not answer drops the hit and sets `partial`. When
+checks drop hits, the search asks the index for more candidates, up to 200,
+until the limit is filled or the matches run out. The operation runs in the Catalog's `search` lane, outside its serial queue
 ([catalog-lanes.mjs](worker/catalog-lanes.mjs)), and writes no Catalog key.
 
 Relevance ranks by text match and by how recently the Page's content
 changed. Nothing records who opened a Page, so a person's own activity does
 not enter the ranking.
 
-**Backfill.** A Page that has not been pushed since the gate was set is
-missing from the index. `indexing` is `{ pending }` while this account has
-such Pages, and null otherwise. A search arms the Catalog's alarm; each alarm
-asks the hosts of up to 20 missing Pages to sync (`/internal/search-sync`)
-and arms the next ([search-backfill.mjs](worker/search-backfill.mjs)). A Page
-that stays missing is asked again after a backoff that doubles from one
-minute to one day. An account that never searches is never backfilled; its
-Pages still arrive as their hosts load.
+**Backfill.** A Page is behind when the index has no complete row for it,
+or the row is older than the content time on the account's own entry for the
+Page. `indexing` is `{ pending }` while this account has such Pages, and null
+otherwise. A search arms the Catalog's alarm; each alarm asks the hosts of up
+to 20 of them to sync (`/internal/search-sync`, naming this account) and
+arms the next ([search-backfill.mjs](worker/search-backfill.mjs)). The host
+pushes to the account that asked whatever its record says, so an index that
+lost its text gets it back. A host that answers that the account is not a
+direct reader, or that it cannot open the Page's documents, is not asked
+again and its Page stops counting as pending; a later push for the Page
+makes it ordinary again. A host that does not answer is asked again after a
+backoff that doubles from one minute to one day. Once nothing is left, a
+search compares again only after one of the account's entries changes. An
+account that never searches is never backfilled; its Pages still arrive as
+their hosts load.
 
 ### Progress and presence
 
