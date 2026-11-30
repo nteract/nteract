@@ -133,7 +133,35 @@ async function agentEdits(pageId) {
 /** Two typed edits in one window, then the tab closes: the trailing flush
  * runs after its socket is gone. */
 async function tabEdits(pageId) {
-  browser = await chromium.launch({ headless: true });
+  const context = await signedInTab();
+  await tab.goto(`${origin}/p/${pageId}`);
+  const content = tab.locator("wg-content");
+  await expect(content).toContainText("We ship on Friday.");
+  await expect(content).toHaveAttribute("contenteditable", "true");
+  // Let the socket's own setup finish, so the edit arrives on a resident one.
+  await sleep(SETTLE_MS);
+  await content.getByText("We ship on Friday.").click();
+  await tab.keyboard.press("End");
+  const typed = new Date().toISOString();
+  await tab.keyboard.type(" Typed in a tab.");
+  await expect(content).toContainText("Typed in a tab.");
+  const first = await contentTime("a native edit", pageId, typed);
+  complete("typing in a tab records a content time list_pages returns");
+  const again = new Date().toISOString();
+  await tab.keyboard.type(" Twice.");
+  await expect(content).toContainText("Twice.");
+  // Long enough for the edit to reach the host over the socket.
+  await sleep(SETTLE_MS);
+  await context.close();
+  tab = undefined;
+  assert.equal((await listed(pageId)).content_updated_at, first, "the second edit waits");
+  const trailing = await contentTime("typing again, then closing", pageId, again, TRAILING_MS);
+  complete("typing again, then closing the tab, flushes at the window's end");
+  return trailing;
+}
+
+async function signedInTab() {
+  browser ??= await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   tab = await context.newPage();
   tab.on("pageerror", (error) => report.errors.push(error.message));
@@ -146,6 +174,11 @@ async function tabEdits(pageId) {
     timeout: 60000,
   });
   await sleep(SETTLE_MS);
+  return context;
+}
+
+async function checkCommentActivity(pageId) {
+  await signedInTab();
   const { blocks } = await mcp("read_page", { page_id: pageId });
   const opened = await mcp("manage_page_comment", {
     page_id: pageId,
@@ -195,30 +228,6 @@ async function tabEdits(pageId) {
   complete(
     "one poll returns only the new reply, and Recent comments opens its thread on phone and desktop",
   );
-  await tab.goto(`${origin}/p/${pageId}`);
-  const content = tab.locator("wg-content");
-  await expect(content).toContainText("We ship on Friday.");
-  await expect(content).toHaveAttribute("contenteditable", "true");
-  // Let the socket's own setup finish, so the edit arrives on a resident one.
-  await sleep(SETTLE_MS);
-  await content.getByText("We ship on Friday.").click();
-  await tab.keyboard.press("End");
-  const typed = new Date().toISOString();
-  await tab.keyboard.type(" Typed in a tab.");
-  await expect(content).toContainText("Typed in a tab.");
-  const first = await contentTime("a native edit", pageId, typed);
-  complete("typing in a tab records a content time list_pages returns");
-  const again = new Date().toISOString();
-  await tab.keyboard.type(" Twice.");
-  await expect(content).toContainText("Twice.");
-  // Long enough for the edit to reach the host over the socket.
-  await sleep(SETTLE_MS);
-  await context.close();
-  tab = undefined;
-  assert.equal((await listed(pageId)).content_updated_at, first, "the second edit waits");
-  const trailing = await contentTime("typing again, then closing", pageId, again, TRAILING_MS);
-  complete("typing again, then closing the tab, flushes at the window's end");
-  return trailing;
 }
 
 let browser, tab;
@@ -238,6 +247,7 @@ try {
     "the edited Pages lead sort: activity, newest first",
   );
   complete("the edited Pages lead sort: activity");
+  await checkCommentActivity(tabPage);
 } catch (error) {
   report.failure = error.stack ?? String(error);
   report.errors.push(error.message);

@@ -95,7 +95,7 @@ export function CommentActivity({ tool, principal, projectId, access, onClose, r
         {state.name === "failed" && (
           <button onClick={() => dispatch({ type: "retry" })}>Retry</button>
         )}
-        {state.name === "ready" && (
+        {state.name !== "loading" && (
           <button onClick={() => dispatch({ type: "refresh" })}>Refresh</button>
         )}
       </footer>

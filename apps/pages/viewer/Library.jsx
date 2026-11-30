@@ -412,7 +412,7 @@ export function Library({
           </button>
           {activityOpen && (
             <CommentActivity
-              key={principal}
+              key={JSON.stringify([principal, chosen.projectId, chosen.access])}
               principal={principal}
               tool={tool}
               projectId={chosen.projectId}

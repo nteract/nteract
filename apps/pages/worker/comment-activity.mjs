@@ -1,7 +1,10 @@
 import * as A from "@automerge/automerge";
 import { commentBodyProjection } from "../model/comment-read.mjs";
 import { commentThreads } from "../model/comments-doc.mjs";
-import { HttpError } from "./auth.mjs";
+import { HttpError, json } from "./auth.mjs";
+import { boundedMap } from "./bounded-map.mjs";
+import { parseRevision } from "./revisions.mjs";
+import { readResponseJson, untilAborted, withinToolDeadline } from "./tool-deadline.mjs";
 import { validPageId } from "./registration.mjs";
 
 export const ACTIVITY_PAGES = 8;
@@ -26,32 +29,81 @@ export function activityRequest({ watch, cursor, space_id, access }) {
       !entry ||
       !validPageId(entry.page_id) ||
       ids.has(entry.page_id) ||
-      Object.keys(entry).some((key) => !["page_id", "comment_revision"].includes(key)) ||
-      (entry.comment_revision != null &&
-        (typeof entry.comment_revision !== "string" ||
-          !/^c[1-9][0-9]{0,15}$/.test(entry.comment_revision)))
+      Object.keys(entry).some((key) => !["page_id", "comment_revision"].includes(key))
     )
       throw invalid("Each watch entry needs a unique page_id and optional comment_revision");
+    if (entry.comment_revision != null)
+      parseRevision(entry.comment_revision, "comments", "comment_revision");
     ids.add(entry.page_id);
   }
   return { watch };
+}
+
+/** Discover in catalog order, or check a known working set. Cold or stalled
+ * hosts get a budget of their own so another Page's reply can still arrive. */
+export async function listCommentActivity(
+  args,
+  { list, fetchPage, onError, pageTimeoutMs = 8000 },
+) {
+  const selection = activityRequest(args);
+  return withinToolDeadline(
+    async (signal) => {
+      let watch = selection.watch;
+      let next_cursor = null;
+      if (!watch) {
+        const response = await untilAborted(list(selection.listing), signal);
+        if (!response.ok) return response;
+        const listed = await readResponseJson(response, signal);
+        watch = listed.pages.map(({ page_id }) => ({ page_id }));
+        next_cursor = listed.next_cursor;
+      }
+      const pages = await boundedMap(watch, 3, async (entry) => {
+        const { page_id } = entry;
+        const perPage = new AbortController();
+        const cancel = () => perPage.abort(signal.reason);
+        signal.throwIfAborted();
+        signal.addEventListener("abort", cancel, { once: true });
+        const timer = setTimeout(() => perPage.abort(), pageTimeoutMs);
+        try {
+          const response = await untilAborted(fetchPage(entry, perPage.signal), perPage.signal);
+          if (response.ok)
+            return { page_id, ...(await readResponseJson(response, perPage.signal)) };
+          if (response.status === 409) {
+            const body = await readResponseJson(response, perPage.signal);
+            if (body.code === "resync_required") return { page_id, error: "resync_required" };
+          } else {
+            if (response.body) await untilAborted(response.body.cancel(), perPage.signal);
+            if (response.status === 401) throw new HttpError(401, "Authentication required");
+            if ([403, 404, 410].includes(response.status))
+              return { page_id, error: "inaccessible" };
+          }
+        } catch (error) {
+          if (signal.aborted || error.status === 401) throw error;
+          onError(error);
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", cancel);
+        }
+        return { page_id, error: "unavailable" };
+      });
+      return json({ pages, next_cursor });
+    },
+    { safe: true },
+  );
 }
 
 /** Only new messages belong in the activity list. Existing messages edited,
  * resolved, or deleted never become new replies. Time orders their display;
  * the comments revision determines which messages arrived. */
 export async function readCommentActivity(doc, since, revisions) {
+  const prior = since == null ? null : await revisions.heads("comments", since, "comment_revision");
+  if (prior && (!doc || !A.hasHeads(doc, prior)))
+    throw new HttpError(409, "The comments baseline is unavailable", "resync_required");
   if (!doc) return { comment_revision: null, messages: [] };
   const heads = A.getHeads(doc);
   const comment_revision = await revisions.handle("comments", heads);
   if (since === comment_revision) return { comment_revision, messages: [] };
-  let baseline;
-  if (since != null) {
-    const prior = await revisions.heads("comments", since, "comment_revision");
-    if (!A.hasHeads(doc, prior))
-      throw new HttpError(409, "The comments baseline is unavailable", "resync_required");
-    baseline = commentThreads(A.view(doc, prior));
-  }
+  const baseline = prior && commentThreads(A.view(doc, prior));
   const recent = [];
   let count = 0;
   for (const [thread_id, thread] of Object.entries(commentThreads(doc))) {

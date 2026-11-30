@@ -467,7 +467,7 @@ import { holdUntilSettled } from "./request-hold.mjs";
 import { CARDS_LANE, CARDS_LANE_HEADER, catalogLane } from "./catalog-lanes.mjs";
 import { locationScanMemo } from "./catalog-scan-memo.mjs";
 import { accessBasis, projectReads } from "./project-read-memo.mjs";
-import { activityRequest, readCommentActivity } from "./comment-activity.mjs";
+import { listCommentActivity, readCommentActivity } from "./comment-activity.mjs";
 import { boundedMap } from "./bounded-map.mjs";
 import { legibleEnv, overloadRetryAfterMs, withRepeatSafety } from "./host-busy.mjs";
 import { readTool } from "./tool-reads.mjs";
@@ -1295,49 +1295,15 @@ async function invoke(request, env, operation, args = {}, seen, call) {
   if (["get_space", "update_space", "delete_project"].includes(operation))
     requireSpaceIdArgument(args.space_id);
   if (operation === "list_comment_activity") {
-    const selection = activityRequest(args);
-    let watch = selection.watch;
-    let next_cursor = null;
-    if (!watch) {
-      const response = await invoke(request, env, "list_pages", selection.listing);
-      if (!response.ok) return response;
-      const listed = await response.json();
-      watch = listed.pages.map(({ page_id }) => ({ page_id }));
-      next_cursor = listed.next_cursor;
-    }
-    return withinToolDeadline(
-      async (signal) => {
-        const pages = await boundedMap(watch, 3, async ({ page_id, comment_revision }) => {
-          try {
-            const response = await untilAborted(
-              env.PAGES.getByName(page_id).fetch(
-                forwarded(request, "/internal/tool", {
-                  operation,
-                  arguments: { page_id, comment_revision },
-                }),
-                { signal },
-              ),
-              signal,
-            );
-            if (response.ok) return { page_id, ...(await readResponseJson(response, signal)) };
-            if (response.status === 401) throw new HttpError(401, "Authentication required");
-            if ([403, 404, 410].includes(response.status))
-              return { page_id, error: "inaccessible" };
-            if (
-              response.status === 409 &&
-              (await readResponseJson(response, signal)).code === "resync_required"
-            )
-              return { page_id, error: "resync_required" };
-          } catch (error) {
-            if (signal.aborted || error.status === 401) throw error;
-            logFailure(error, "comment-activity");
-          }
-          return { page_id, error: "unavailable" };
-        });
-        return json({ pages, next_cursor });
-      },
-      { safe: true },
-    );
+    return listCommentActivity(args, {
+      list: (listing) => invoke(request, env, "list_pages", listing),
+      fetchPage: (entry, signal) =>
+        env.PAGES.getByName(entry.page_id).fetch(
+          forwarded(request, "/internal/tool", { operation, arguments: entry }),
+          { signal },
+        ),
+      onError: (error) => logFailure(error, "comment-activity"),
+    });
   }
   if (operation === "page_cards") return await pageCards(request, env, identity, args);
   if (
