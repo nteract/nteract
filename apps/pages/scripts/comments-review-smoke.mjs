@@ -269,6 +269,7 @@ try {
 
     const cdp = await context.newCDPSession(page);
     const conversation = await centerOf(".review-conversation .thread-view-scroll");
+    entry.touchPoint = conversation;
     entry.touch.conversation = [];
     for (const distance of [-1200, 1200, -1200])
       entry.touch.conversation.push(await touchDrag(cdp, conversation, distance));

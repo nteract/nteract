@@ -1729,7 +1729,11 @@ Shape ([model/comments-doc.mjs](model/comments-doc.mjs)):
 A message's `author` is `{ principal, displayName, driver, agent? }`; `agent` is `{ name?, model? }`
 in the `_meta.agent` bounds, set when the message is created and admitted on any message.
 `target` is a cursor anchor into the Page document, `{ kind: "block", blockId }`
-or `{ kind: "selection", anchor, head }`, resolved against the Page on read.
+or `{ kind: "selection", anchor, head, quote? }`, resolved against the Page on read.
+New passage comments carry the `comment-quote` schema feature. The sidebar
+shows the live passage while its anchor survives, and its saved excerpt (up
+to 320 UTF-16 code units) if the passage is removed. Earlier selection anchors
+without an excerpt show the removal notice.
 The Page's rich text carries no comment marks and no hint. Its first change is
 a pure function of the id, so a host that creates it twice stores one document.
 Reactions aren't implemented; the shape leaves room for a per-thread

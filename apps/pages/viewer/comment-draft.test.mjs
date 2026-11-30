@@ -38,7 +38,11 @@ test("drafts keep their passage through concurrent duplicate text insertions", (
     identity,
   );
   const comment = projectComments(merged, comments)[0];
-  assert.deepEqual(comment.target, draft.target, "submission anchors the original characters");
+  assert.deepEqual(
+    comment.target,
+    { ...draft.target, quote: "echo" },
+    "submission anchors the original characters",
+  );
   assert.equal(
     comment.selectionContext.start.offsetUtf16,
     merged.blocks[id].richText.lastIndexOf("echo"),
@@ -175,7 +179,10 @@ test("a surviving Unicode passage includes edits inside its anchors and submits 
     identity,
   );
   assert.equal(projectComments(doc, comments)[0].selectionContext.status, "attached");
-  assert.deepEqual(projectComments(doc, comments)[0].target, draft.target);
+  assert.deepEqual(projectComments(doc, comments)[0].target, {
+    ...draft.target,
+    quote: "🌊 living passage\nafter 🌊",
+  });
 });
 
 test("capture rejects a stale passage rather than creating a block-only comment", () => {
@@ -234,7 +241,7 @@ test("sending a draft adds one thread anchored to the captured characters", asyn
   ]);
   const [thread] = projectComments(session.doc, session.commentsDoc);
   assert.equal(thread.id, threadId);
-  assert.deepEqual(thread.target, draft.target);
+  assert.deepEqual(thread.target, { ...draft.target, quote: "echo" });
   assert.equal(thread.selectionContext.text, "echo");
   assert.equal(
     thread.selectionContext.start.offsetUtf16,

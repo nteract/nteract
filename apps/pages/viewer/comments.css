@@ -1223,6 +1223,7 @@ button.anchor-chip:hover {
   flex: 1;
   min-height: 0;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(240px, 300px) minmax(0, 1fr) minmax(360px, 440px);
 }
 .review-navigator,
@@ -1384,7 +1385,8 @@ button.anchor-chip:hover {
 @media (max-width: 900px) {
   .comments.comments-review[open],
   .document.with-comments > .comments.comments-review[open] {
-    inset: auto 0 0 0;
+    inset: auto 0 var(--vv-bottom, 0px);
+    height: min(78dvh, 680px, var(--vv-height, 100dvh));
   }
   .review-grid {
     grid-template-columns: minmax(0, 1fr);
