@@ -80,9 +80,11 @@ import {
 import {
   SEARCH_MAX_ROWS,
   SEARCH_PAGE_MAX_BYTES,
+  SEARCH_HEADING_MAX_BYTES,
   SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
 } from "../model/search-sections.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
 
 export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
   Object.freeze({
@@ -264,7 +266,8 @@ function validateRevisions(value) {
 function validatePush(push, source, now) {
   if (!SEARCH_PUSH_SOURCES.includes(source)) throw invalid("source must be 'owned' or 'shared'");
   if (typeof push?.page_id !== "string" || !push.page_id) throw invalid("page_id is required");
-  if (typeof push.title !== "string") throw invalid("title must be a string");
+  if (typeof push.title !== "string" || push.title.length > MAX_PAGE_TITLE)
+    throw invalid(`title must be a string of at most ${MAX_PAGE_TITLE} characters`);
   if (push.content_updated_at !== null && acceptedTime(push.content_updated_at, now) === null)
     throw invalid("content_updated_at must be null or an ISO time the clock allows");
   validateRevisions(push);
@@ -300,6 +303,8 @@ function validatePush(push, source, now) {
     const bytes = utf8(row.text);
     if (bytes > SEARCH_ROW_MAX_BYTES)
       throw invalid(`a row's text is over ${SEARCH_ROW_MAX_BYTES} bytes`);
+    if (utf8(row.heading ?? "") > SEARCH_HEADING_MAX_BYTES)
+      throw invalid(`a row's heading is over ${SEARCH_HEADING_MAX_BYTES} bytes`);
     if (row.heading_path.some((heading) => utf8(heading) > SEARCH_PATH_HEADING_MAX_BYTES))
       throw invalid(`a heading_path entry is over ${SEARCH_PATH_HEADING_MAX_BYTES} bytes`);
     total += bytes + utf8(row.heading ?? "") + utf8(JSON.stringify(row.heading_path));
@@ -708,7 +713,9 @@ function union(...parts) {
   return [...byPage.values()];
 }
 
-const TEXT_ORDER = "text_rank, h.page_id";
+// Equal text scores share a position (textPosition), so the newest content
+// among them is the one the candidate cut keeps.
+const TEXT_ORDER = "text_rank, p.content_ms DESC, h.page_id";
 const NEWEST_ORDER = "p.content_ms DESC, h.page_id";
 /** The text position of `rows[index]` in text order, from 1. Rows with the
  * same text score share the position of the first of them; Page id breaks

@@ -69,7 +69,10 @@ const OWNER = "A";
 const MEMBER = "B";
 const pageId = (n) => `${String(n).padStart(8, "0")}-0000-4000-8000-${"0".repeat(12)}`;
 const DAY = 24 * 60 * 60 * 1000;
-const BASE_MS = Date.parse("2026-11-01T00:00:00.000Z");
+// Content times count back from this run's clock, the clock the opens and
+// the searches use, so content and personal recency weigh the same on any
+// day the script runs.
+const BASE_MS = Date.now() - 28 * DAY;
 const QUERIES = [
   "automerge",
   "kernel",
