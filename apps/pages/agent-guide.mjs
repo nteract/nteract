@@ -1041,7 +1041,9 @@ Pass next_cursor back as cursor, with the same other arguments, until it is null
 snapshot: concurrent title or sharing changes can move Pages across the cursor, and so can
 content edits under the activity sort. A short or
 empty result does not prove a Page is absent. Its quota object is your own account's Page
-limit: {limit, count, trash_count}. quota.count counts active owned Pages, excluding
+limit for this credential. quota.source is email, domain, or default. For the default,
+quota.default_reason is no_email_proof, no_matching_rule, or rules_unavailable.
+Read quota.limit again after a rule or sign-in change. quota.count counts active owned Pages, excluding
 shared Pages; quota.trash_count counts your trashed Pages separately. These are
 account-wide counts, not the number of results shown, even with filters or pagination.
 Counts include pending creations and lifecycle reservations in the owned catalog slots.

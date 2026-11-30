@@ -196,23 +196,29 @@ async function matchRules(env, identity, evidence, rules) {
  * source is "email", "domain" or "default". It never throws.
  */
 export async function resolvePageQuota(env, identity, now = Date.now()) {
-  const fallback = { limit: defaultPageQuota(env), source: "default" };
+  const fallback = (default_reason) => ({
+    limit: defaultPageQuota(env),
+    source: "default",
+    default_reason,
+  });
   try {
     const evidence = quotaEvidence(identity);
     // Without verified email no rule can match, so D1 is never read.
-    if (!evidence || !env?.DB?.prepare) return fallback;
+    if (!evidence) return fallback("no_email_proof");
+    if (!env?.DB?.prepare) return fallback("rules_unavailable");
     const current = await snapshot(env.DB, now);
-    if (!current.rules) return fallback;
+    if (!current.rules) return fallback("rules_unavailable");
     const key = `${identity.principal}\u0000${evidence.key}`;
     const known = current.answers.get(key);
     if (known) return known;
-    const answer = (await matchRules(env, identity, evidence, current.rules)) ?? fallback;
+    const answer =
+      (await matchRules(env, identity, evidence, current.rules)) ?? fallback("no_matching_rule");
     if (current.answers.size >= 10_000) current.answers.clear();
     current.answers.set(key, answer);
     return answer;
   } catch (error) {
     logFailure(error, "page-quota");
-    return fallback;
+    return fallback("rules_unavailable");
   }
 }
 

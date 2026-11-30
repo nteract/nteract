@@ -1174,9 +1174,12 @@ const QUOTA_OPERATIONS = new Set([
  * /internal/catalog is reachable only through the host. Timed as `quota`. */
 async function quotaFields(env, identity, operation, timing = NO_TIMING) {
   if (!QUOTA_OPERATIONS.has(operation)) return {};
-  return {
-    page_limit: (await timing.measure("quota", () => resolvePageQuota(env, identity))).limit,
-  };
+  const { limit, ...details } = await timing.measure("quota", () =>
+    resolvePageQuota(env, identity),
+  );
+  return operation === "list_pages"
+    ? { page_limit: limit, quota_details: details }
+    : { page_limit: limit };
 }
 
 /** Ask the Catalog to time its phases on `internal`, a gateway forward, when
@@ -2655,7 +2658,7 @@ export class Catalog {
       if (body.operation === "list_pages") {
         // The owner's listing is where a forwarded creation learns its limit.
         await this.rememberPageLimit(body.page_limit);
-        return await this.listPages(request, identity, args, limit);
+        return await this.listPages(request, identity, args, { limit, ...body.quota_details });
       }
       if (body.operation === "page_cards") return await this.pageCards(request, identity, args);
       if (body.operation === "list_spaces") return await this.listSpaces(request, identity, args);
@@ -4794,7 +4797,7 @@ export class Catalog {
    * come back in the candidate source's order; a title sort orders by the
    * source's title snapshot, not the verified title shown.
    */
-  async listPages(request, identity, args, limit) {
+  async listPages(request, identity, args, resolvedQuota) {
     const timing = timingFor(request);
     const options = parseListArguments(args);
     const storage = this.storage;
@@ -4824,7 +4827,7 @@ export class Catalog {
       this.scans.verified(scanned.token);
     }
     endScan();
-    const quota = { limit, count: counts["page/"], trash_count: counts["trash/"] };
+    const quota = { ...resolvedQuota, count: counts["page/"], trash_count: counts["trash/"] };
     // Child IDs of a shared parent, from its owner's Catalog.
     let sharedChildren;
     if (typeof options.parentId === "string") {

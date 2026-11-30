@@ -3437,9 +3437,14 @@ each kept scan once, since nothing can change either until a write drops it.
 
 At the limit, creating or restoring returns `409 page_quota_exceeded` and moving
 to Trash returns `409 trash_capacity`, each with `limit` and `count`.
-`list_pages` returns `quota: {limit, count, trash_count}` for the caller's own
+`list_pages` returns `quota: {limit, source, count, trash_count}` for the caller's own
 account, whatever the listing's filters, and `principal`, the account that
-answered. `list_projects` returns `principal` too. The Pages library shows usage from 90% of the limit.
+answered. Both REST and MCP report the effective limit for the credential used.
+`source` is `email` or `domain` for a matching rule. When it is `default`,
+`default_reason` distinguishes missing email evidence (`no_email_proof`),
+an evaluated rule set with no match (`no_matching_rule`), and a lookup that
+could not complete (`rules_unavailable`). Earlier hosts may omit these fields.
+`list_projects` returns `principal` too. The Pages library shows usage from 90% of the limit.
 
 A Page a Project editor adds counts against the Project owner's limit, never the
 editor's. The owner's verified email never reaches an editor's request, so the

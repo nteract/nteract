@@ -160,10 +160,16 @@ test("an exact verified email beats its domain, which beats the default", async 
     // The domain compares lowercased, however the provider spelled it.
     [" Someone@ANACONDA.com ", { limit: 500, source: "domain" }],
     ["RGBKRK@GMAIL.COM", { limit: 1000, source: "email" }],
-    ["someone@gmail.com", { limit: 250, source: "default" }],
+    ["someone@gmail.com", { limit: 250, source: "default", default_reason: "no_matching_rule" }],
     // Only the exact domain matches: no subdomains or suffixes.
-    ["someone@eng.anaconda.com", { limit: 250, source: "default" }],
-    ["someone@notanaconda.com", { limit: 250, source: "default" }],
+    [
+      "someone@eng.anaconda.com",
+      { limit: 250, source: "default", default_reason: "no_matching_rule" },
+    ],
+    [
+      "someone@notanaconda.com",
+      { limit: 250, source: "default", default_reason: "no_matching_rule" },
+    ],
   ];
   for (const [email, expected] of cases)
     assert.deepEqual(await resolvePageQuota(env, apiKeyIdentity(email), now), expected, email);
@@ -179,11 +185,16 @@ test("browser and OAuth proofs match rules through their verified-email bindings
     resolvePageQuota(env, await browserIdentity(email, options), now);
   assert.deepEqual(await resolve("rgbkrk@gmail.com"), { limit: 1000, source: "email" });
   assert.deepEqual(await resolve("Person@Anaconda.com"), { limit: 500, source: "domain" });
-  assert.deepEqual(await resolve("person@gmail.com"), { limit: 250, source: "default" });
+  assert.deepEqual(await resolve("person@gmail.com"), {
+    limit: 250,
+    source: "default",
+    default_reason: "no_matching_rule",
+  });
   // The provider didn't verify this email, so the session binds nothing.
   assert.deepEqual(await resolve("rgbkrk@gmail.com", { verified: false }), {
     limit: 250,
     source: "default",
+    default_reason: "no_email_proof",
   });
   // An OAuth grant carries the same proof.
   const oauth = { ...(await browserIdentity("person@anaconda.com")), credentialKind: "oauth" };
@@ -193,7 +204,11 @@ test("browser and OAuth proofs match rules through their verified-email bindings
     ...(await browserIdentity("rgbkrk@gmail.com")),
     principal: `${namespace}:other`,
   };
-  assert.deepEqual(await resolvePageQuota(env, borrowed, now), { limit: 250, source: "default" });
+  assert.deepEqual(await resolvePageQuota(env, borrowed, now), {
+    limit: 250,
+    source: "default",
+    default_reason: "no_matching_rule",
+  });
 });
 
 test("without server-verified email the default applies and D1 is never read", async (t) => {
@@ -220,7 +235,11 @@ test("without server-verified email the default applies and D1 is never read", a
     },
     undefined,
   ])
-    assert.deepEqual(await resolvePageQuota(env, identity, now), { limit: 250, source: "default" });
+    assert.deepEqual(await resolvePageQuota(env, identity, now), {
+      limit: 250,
+      source: "default",
+      default_reason: "no_email_proof",
+    });
   assert.equal(db.calls, before);
 });
 
@@ -241,6 +260,7 @@ test("a rule replaces the default, so 0 turns creation off and a lower rule lowe
   assert.deepEqual(await resolvePageQuota(env, apiKeyIdentity("a@other.example"), now), {
     limit: 1000,
     source: "default",
+    default_reason: "no_matching_rule",
   });
 });
 
@@ -287,6 +307,7 @@ test("when D1 fails or hangs every account gets the default, and the failure is 
     assert.deepEqual(await advance(t, resolvePageQuota(env, identity, Date.now())), {
       limit: 300,
       source: "default",
+      default_reason: "rules_unavailable",
     });
     // A hung read gives up at its own deadline.
     assert.ok(Date.now() - started <= pageQuotaBounds.readMs, mode);
@@ -304,6 +325,7 @@ test("when D1 fails or hangs every account gets the default, and the failure is 
   assert.deepEqual(await resolvePageQuota({}, apiKeyIdentity("rgbkrk@gmail.com"), now), {
     limit: 250,
     source: "default",
+    default_reason: "rules_unavailable",
   });
 });
 
@@ -318,6 +340,7 @@ test("a schema setup that hangs is abandoned, and a 0 rule applies once D1 recov
   assert.deepEqual(await advance(t, resolvePageQuota(env, identity, Date.now())), {
     limit: 250,
     source: "default",
+    default_reason: "rules_unavailable",
   });
   // D1 recovers and an operator pauses the account.
   db.mode = "ok";
@@ -446,6 +469,13 @@ test("the gateway forwards the resolved limit beside the caller's arguments", as
     assert.equal(forged.body.code, "invalid_arguments");
   }
   assert.equal(g.forwarded.length, 0);
+  const listing = await g.mcp("list_pages");
+  assert.deepEqual(listing.structuredContent.quota, {
+    limit: 2,
+    source: "domain",
+    count: 0,
+    trash_count: 0,
+  });
   const first = await g.create();
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.equal(g.forwarded.at(-1).page_limit, 2);
@@ -466,6 +496,8 @@ test("list_pages reports the caller's own quota", async (t) => {
   const g = await gateway(t, { env: { PAGES_DEFAULT_PAGE_QUOTA: "10" } });
   assert.deepEqual((await g.call("list_pages")).body.quota, {
     limit: 10,
+    source: "default",
+    default_reason: "no_matching_rule",
     count: 0,
     trash_count: 0,
   });
@@ -482,7 +514,13 @@ test("list_pages reports the caller's own quota", async (t) => {
     (await g.call("list_pages", { kind: "notebook" })).body.account,
     listed.body.account,
   );
-  assert.deepEqual(listed.body.quota, { limit: 10, count: 2, trash_count: 0 });
+  assert.deepEqual(listed.body.quota, {
+    limit: 10,
+    source: "default",
+    default_reason: "no_matching_rule",
+    count: 2,
+    trash_count: 0,
+  });
   // A filtered listing reports the same account-wide numbers.
   assert.deepEqual(
     (await g.call("list_pages", { query: "nothing" })).body.quota,
@@ -528,7 +566,7 @@ test("a 0 rule refuses creates and restores but keeps existing Pages", async (t)
     listed.body.pages.map((page) => page.page_id),
     [kept],
   );
-  assert.deepEqual(listed.body.quota, { limit: 0, count: 1, trash_count: 0 });
+  assert.deepEqual(listed.body.quota, { limit: 0, source: "email", count: 1, trash_count: 0 });
 });
 
 test("concurrent creates in the serial queue stop exactly at the limit", async (t) => {
