@@ -3720,3 +3720,18 @@ html:has(main.workspace.document) {
   min-height: 32px;
   font-size: 0.8rem;
 }
+
+.sub-page-nav {
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+  margin-block: 0.25rem;
+}
+.sub-page-nav summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.sub-page-nav nav {
+  max-height: 40vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}

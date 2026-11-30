@@ -19,6 +19,7 @@ export function PagePicker({
   pages,
   loading = false,
   currentId,
+  subPages,
   onClose,
   onOpen,
   onCreate,
@@ -85,6 +86,7 @@ export function PagePicker({
             ))}
           </nav>
         )}
+        {subPages}
         <label className="picker-search">
           <Search size={18} aria-hidden="true" />
           <input

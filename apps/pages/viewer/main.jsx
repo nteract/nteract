@@ -65,7 +65,7 @@ import { MoveDialog } from "./MoveDialog.jsx";
 import { ConnectedAgents } from "./ConnectedAgents.jsx";
 import { moveOrigin } from "./container-dialog-machine.mjs";
 import { TrashView } from "./TrashView.jsx";
-import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.jsx";
+import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.jsx";
 import { pageCreations } from "./page-create-machine.mjs";
 import { ProjectsIndex } from "./IndexViews.jsx";
 import { Library } from "./Library.jsx";
@@ -2040,6 +2040,30 @@ function App() {
         <>
           <PagePicker
             open={pickerOpen}
+            subPages={
+              pickerOpen &&
+              placement?.kind === "page" &&
+              session &&
+              !session.authRequired &&
+              !session.accessProblem &&
+              !session.accessDenied &&
+              !session.accessReloadRequired &&
+              !session.trash &&
+              session.identity?.principal &&
+              session.identity.principal === account?.principal && (
+                <SubPages
+                  key={JSON.stringify([session.pageId, session.identity.principal])}
+                  pageId={session.pageId}
+                  principal={session.identity.principal}
+                  call={tool}
+                  onOtherAccount={() => accountHooks.otherAccount()}
+                  onOpen={(id, options) => {
+                    picker.close();
+                    return open(id, options);
+                  }}
+                />
+              )
+            }
             pages={listedPages}
             loading={pickerLoading}
             currentId={page?.page_id}
