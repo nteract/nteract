@@ -255,10 +255,29 @@ test("a shared hit shows only after its host's check: dropped when denied, parti
   assert.equal(second.body.partial, false);
 });
 
-test("a hit shows no text for a Page whose record names a format this build does not open", async (t) => {
+test("a search of one's own Pages wakes no Page host", async (t) => {
+  const w = await searchWorld(t);
+  for (const n of [1, 2, 3]) {
+    await w.own(n, `Plan ${n}`);
+    await w.push(owner, "owned", plan(n, { text: "owned egret" }));
+  }
+  const hosts = w.env.PAGES.getByName;
+  const woken = [];
+  w.env.PAGES.getByName = (pageId) => {
+    woken.push(pageId);
+    return hosts(pageId);
+  };
+  const found = await w.search(owner, { query: "egret" });
+  assert.equal(found.status, 200, JSON.stringify(found.body));
+  assert.deepEqual(ids(found).sort(), [id(1), id(2), id(3)]);
+  assert.deepEqual(woken, []);
+});
+
+test("a shared hit shows no text for a Page whose record names a format this build does not open", async (t) => {
   const w = await searchWorld(t);
   const unopened = { "pages.page": 99, "pages.comments": 1 };
-  // Owned: the Catalog's entry is active, but the host serves no body.
+  // Owned: the Catalog's entry decides, without the host. The owner still
+  // sees the snippet; opening the Page shows the refusal.
   await w.own(1, "Owned plan");
   w.pages.get(id(1)).metadata.documentFormats = unopened;
   await w.own(2, "Readable plan");
@@ -280,12 +299,28 @@ test("a hit shows no text for a Page whose record names a format this build does
 
   const owned = await w.search(owner, { query: "egret" });
   assert.equal(owned.status, 200, JSON.stringify(owned.body));
-  assert.deepEqual(ids(owned), [id(2)]);
+  assert.deepEqual(ids(owned).sort(), [id(1), id(2)]);
   assert.equal(owned.body.partial, false);
   const shared = await w.search(member, { query: "egret" });
   assert.equal(shared.status, 200, JSON.stringify(shared.body));
   assert.deepEqual(ids(shared), []);
   assert.equal(shared.body.partial, false);
+});
+
+test("the shared-Page check marks unopened documents only with the gate on", async (t) => {
+  const unopened = { "pages.page": 99, "pages.comments": 1 };
+  for (const gate of [false, true]) {
+    const w = await searchWorld(t, { gate });
+    const page = w.served(id(200), "Shared plan", viewerAcl, unopened);
+    const response = await page.fetch(
+      new Request("https://pages.invalid/internal/catalog", {
+        headers: { authorization: `Bearer ${w.tokens[member]}` },
+      }),
+    );
+    assert.equal(response.status, 200);
+    const answer = await response.json();
+    assert.equal(answer.documents_unopened, gate ? true : undefined, String(gate));
+  }
 });
 
 test("a search compares entries with the index only until the backfill is complete", async (t) => {

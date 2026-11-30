@@ -11,15 +11,16 @@
  * Reads. `search_pages` asks the index for candidates and shows only the
  * ones the caller can still reach (searchAccount):
  *
- * - Every hit needs the Page host's check with the caller's own
+ * - An `owned` hit needs this Catalog's own active entry for the Page; its
+ *   title and content time are that entry's. It wakes no Page object, so an
+ *   owned Page whose documents this build does not open still shows its
+ *   snippet to its owner; opening it shows the refusal.
+ * - A `shared` hit needs the Page host's check with the caller's own
  *   credentials (the Catalog's verifyShared) to find the Page active, with
- *   documents the host opens: a Page whose body read_page refuses shows no
- *   snippet. A refusal drops the hit; a check that does not answer drops it
- *   and marks the answer `partial`.
- * - An `owned` hit also needs this Catalog's own active entry for the Page;
- *   its title and content time are that entry's.
- * - A `shared` hit's title and content time are the checked ones, never the
- *   index row's, as a listing takes them.
+ *   documents the host opens: a shared Page whose body read_page refuses
+ *   shows no snippet. Its title and content time are the checked ones,
+ *   never the index row's, as a listing takes them. A refusal drops it; a
+ *   check that does not answer drops it and marks the answer `partial`.
  *
  * A search asks the index for twice its limit, at most SEARCH_MAX_LIMIT, so
  * the next candidate in rank order can replace a dropped one. While fewer
@@ -136,7 +137,7 @@ export function searchResult(hit, { title, contentUpdatedAt }) {
 
 /**
  * search_pages' results: `{ results, partial }`. `partial` is true when a
- * Page's host did not answer its check, or when the candidate cap
+ * shared Page's host did not answer its check, or when the candidate cap
  * (SEARCH_CANDIDATE_WINDOW_MAX) was reached before `limit` results were
  * confirmed and the index held more: a better match may be missing either
  * way. `confirm(hit)` answers
