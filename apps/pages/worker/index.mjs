@@ -7804,12 +7804,19 @@ export class Page {
     // as the tag delete is: a Catalog that does not answer fails it and the
     // lifecycle repeats it. With the search gate off it reads and writes
     // nothing (search-gate.mjs).
-    if (searchIndexEnabled(this.env) && this.env.CATALOGS)
-      await removeDeletedPage({
-        storage: this.ctx.storage,
-        metadata: this.metadata,
-        send: (principal, path, body) => this.searchSend(principal, path, body),
-      });
+    if (searchIndexEnabled(this.env) && this.env.CATALOGS) await this.removeFromSearchIndexes();
+  }
+
+  /** removeDeletedPage (search-push-writer.mjs) for this deleted Page: its
+   * readers' indexes remove it at the deleted record's revisions. Only with
+   * the search gate on. */
+  removeFromSearchIndexes() {
+    return removeDeletedPage({
+      storage: this.ctx.storage,
+      metadata: this.metadata,
+      send: (principal, path, body) => this.searchSend(principal, path, body),
+      onError: (error) => logFailure(error, "search-remove"),
+    });
   }
 
   // Called only on the Page's admission queue, after an explicit, authorized open.

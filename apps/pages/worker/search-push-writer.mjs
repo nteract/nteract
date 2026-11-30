@@ -458,16 +458,33 @@ export class SearchCallRefused extends Error {
  *
  * Sends `/internal/search-remove` at `metadata`'s revisions (the deleted
  * record's) to every principal in `held`, `bounds.concurrency` at a time,
- * through `send` (the writer's contract). A principal whose Catalog
- * decided leaves `held`: a 200, whether it applied the removal or not, or a
- * SearchCallRefused other than a 404. A 404 is a Catalog that does not know
- * the route, one whose gate is still off while a deploy rolls out, so it
- * counts as unanswered like a throw, a timeout or a 5xx. The reduced record
- * is stored; once `held` is empty the record is deleted. Throws while any
- * Catalog has not decided, so the lifecycle repeats the step, as it repeats
- * a failed tag delete. No record: nothing to do.
+ * through `send` (the writer's contract). A principal leaves `held` only
+ * when its Catalog removed the Page or can never take this removal:
+ *
+ * - A 200 with `applied: true`: the rows are gone and a tombstone holds the
+ *   deleted record's revisions.
+ * - A 200 with `applied: false`, logged through `onError`. removePage
+ *   refuses only a removal below the revisions it stores, and the deleted
+ *   record holds the highest ACL and lifecycle revisions this Page ever
+ *   had, so no push or removal from this host is above them. A refusal
+ *   means a fence this host never sent; repeating the removal cannot pass
+ *   it either.
+ * - A 400 (SearchCallRefused), logged: the Catalog read the removal and
+ *   refused its form. Repeating the same body cannot change that.
+ *
+ * Every other outcome keeps the principal: any other 4xx (a 404 from a
+ * Catalog whose gate is still off, a 403, a 429), a 5xx, a throw or a
+ * timeout. The reduced record is stored; once `held` is empty the record is
+ * deleted. Throws while any principal is kept, so the lifecycle repeats the
+ * step, as it repeats a failed tag delete. No record: nothing to do.
  */
-export async function removeDeletedPage({ storage, metadata, send, bounds = searchPushBounds }) {
+export async function removeDeletedPage({
+  storage,
+  metadata,
+  send,
+  onError = () => {},
+  bounds = searchPushBounds,
+}) {
   const record = searchPushRecord(await storage.get(SEARCH_PUSH_KEY));
   if (!record) return;
   const principals = Object.keys(record.held);
@@ -480,10 +497,15 @@ export async function removeDeletedPage({ storage, metadata, send, bounds = sear
   let unanswered;
   const answered = await boundedMap(principals, bounds.concurrency, async (principal) => {
     try {
-      await send(principal, "/internal/search-remove", body);
+      const answer = await send(principal, "/internal/search-remove", body);
+      if (answer?.applied !== true)
+        onError(Error("A search index refused a deleted Page's removal at its final revisions"));
       return true;
     } catch (error) {
-      if (error instanceof SearchCallRefused && error.status !== 404) return true;
+      if (error instanceof SearchCallRefused && error.status === 400) {
+        onError(error);
+        return true;
+      }
       unanswered ??= error;
       return false;
     }

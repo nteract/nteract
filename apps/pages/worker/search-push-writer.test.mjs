@@ -568,7 +568,7 @@ test("a later content time with the same sections takes a revision and moves eve
   assert.equal(h.calls.length, before + 2);
 });
 
-test("removeDeletedPage drops each principal whose Catalog answered and throws while any has not", async (t) => {
+test("removeDeletedPage drops each principal whose Catalog removed the Page or refused its form, and throws while any has not", async (t) => {
   const values = new Map([
     [
       SEARCH_PUSH_KEY,
@@ -588,25 +588,35 @@ test("removeDeletedPage drops each principal whose Catalog answered and throws w
   };
   const metadata = { ...metadataFor([], { revision: 4, lifecycleRevision: 7 }), purged: true };
   const sent = [];
-  let down = new Set([VIEWER, "user:x"]);
+  let down = new Set([VIEWER, "user:x", "user:q"]);
+  values.get(SEARCH_PUSH_KEY).held["user:q"] = 1;
+  values.get(SEARCH_PUSH_KEY).held["user:n"] = 1;
   const send = async (principal, path, body) => {
     sent.push({ principal, path, body });
     if (principal === "user:r") throw new SearchCallRefused(400);
+    if (principal === "user:q" && down.has(principal)) throw new SearchCallRefused(429);
     if (principal === "user:x" && down.has(principal)) throw Error("Search push failed with 503");
     if (down.has(principal)) throw Error("Search push timed out");
-    return { applied: principal === OWNER };
+    return { applied: principal !== "user:n" };
   };
-  await assert.rejects(removeDeletedPage({ storage, metadata, send }), /2 search indexes/);
+  const logged = [];
+  await assert.rejects(
+    removeDeletedPage({ storage, metadata, send, onError: (error) => logged.push(error) }),
+    /3 search indexes/,
+  );
+  // The 400 and the refused removal leave `held`, and each is logged.
+  assert.equal(logged.length, 2);
+  assert.ok(logged.some((error) => error instanceof SearchCallRefused && error.status === 400));
   assert.deepEqual(sent[0], {
     principal: OWNER,
     path: "/internal/search-remove",
     body: { page_id: pageId, acl_revision: 4, lifecycle_revision: 7 },
   });
-  assert.deepEqual(values.get(SEARCH_PUSH_KEY).held, { [VIEWER]: 0, "user:x": 2 });
+  assert.deepEqual(values.get(SEARCH_PUSH_KEY).held, { [VIEWER]: 0, "user:x": 2, "user:q": 1 });
   sent.length = 0;
   down = new Set();
   await removeDeletedPage({ storage, metadata, send });
-  assert.deepEqual(sent.map((call) => call.principal).sort(), [VIEWER, "user:x"]);
+  assert.deepEqual(sent.map((call) => call.principal).sort(), [VIEWER, "user:q", "user:x"].sort());
   assert.equal(values.has(SEARCH_PUSH_KEY), false);
   // No record: nothing to send.
   sent.length = 0;
@@ -614,24 +624,30 @@ test("removeDeletedPage drops each principal whose Catalog answered and throws w
   assert.deepEqual(sent, []);
 });
 
-test("removeDeletedPage keeps a principal whose Catalog does not know the route", async () => {
-  const values = new Map([
-    [
-      SEARCH_PUSH_KEY,
-      { revision: 1, snapshot: "s", contentUpdatedAt: null, heads: [], held: { [OWNER]: 1 } },
-    ],
-  ]);
-  const storage = {
-    get: async (key) => structuredClone(values.get(key)),
-    put: async (key, value) => void values.set(key, structuredClone(value)),
-    delete: async (key) => void values.delete(key),
-  };
-  const metadata = { ...metadataFor([], { revision: 1, lifecycleRevision: 3 }), purged: true };
-  const send = async () => {
-    throw new SearchCallRefused(404);
-  };
-  await assert.rejects(removeDeletedPage({ storage, metadata, send }), /1 search indexes/);
-  assert.deepEqual(values.get(SEARCH_PUSH_KEY).held, { [OWNER]: 1 });
+test("removeDeletedPage keeps a principal whose Catalog refused with any 4xx but 400", async () => {
+  for (const status of [403, 404, 409, 429]) {
+    const values = new Map([
+      [
+        SEARCH_PUSH_KEY,
+        { revision: 1, snapshot: "s", contentUpdatedAt: null, heads: [], held: { [OWNER]: 1 } },
+      ],
+    ]);
+    const storage = {
+      get: async (key) => structuredClone(values.get(key)),
+      put: async (key, value) => void values.set(key, structuredClone(value)),
+      delete: async (key) => void values.delete(key),
+    };
+    const metadata = { ...metadataFor([], { revision: 1, lifecycleRevision: 3 }), purged: true };
+    const send = async () => {
+      throw new SearchCallRefused(status);
+    };
+    await assert.rejects(
+      removeDeletedPage({ storage, metadata, send }),
+      /1 search indexes/,
+      String(status),
+    );
+    assert.deepEqual(values.get(SEARCH_PUSH_KEY).held, { [OWNER]: 1 }, String(status));
+  }
 });
 
 test("a restarted host restores what is pending and sends the order alone", async (t) => {
