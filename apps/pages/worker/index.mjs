@@ -6956,8 +6956,9 @@ export class Page {
     await this.ctx.storage.delete(TITLE_PROJECTION_KEY);
     await this.ctx.storage.delete(PROJECTION_PENDING);
     await this.ctx.storage.delete(PAGE_CARD_KEY);
-    // Whatever the gate says now: a record written while it was on goes too.
-    await this.ctx.storage.delete(SEARCH_PUSH_KEY);
+    // The search push record exists only where the search gate is set
+    // (search-gate.mjs); with it off, a deletion writes nothing for search.
+    if (searchIndexEnabled(this.env)) await this.ctx.storage.delete(SEARCH_PUSH_KEY);
     await this.deleteCard();
   }
 
