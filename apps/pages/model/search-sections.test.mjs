@@ -6,6 +6,7 @@ import { pageHeadingAnchors } from "./heading-anchors.mjs";
 import { projectReadContent } from "./read-content.mjs";
 import {
   SEARCH_MAX_ROWS,
+  SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
   pageSearchSections,
   splitBytes,
@@ -178,7 +179,8 @@ test("budgets stop the projection and say so", async (t) => {
   const byBytes = await pageSearchSections(big, { pageMaxBytes: 10_000, rowMaxBytes: 4096 });
   assert.equal(byBytes.truncated, true);
   const total = byBytes.sections.reduce(
-    (sum, row) => sum + bytes(row.text) + bytes(row.heading ?? ""),
+    (sum, row) =>
+      sum + bytes(row.text) + bytes(row.heading ?? "") + bytes(JSON.stringify(row.heading_path)),
     0,
   );
   assert.ok(total <= 10_000, `total ${total}`);
@@ -221,4 +223,27 @@ test("splitBytes cuts on a code point and prefers whitespace", () => {
   assert.equal(head, "東京");
   assert.equal(rest, "東京");
   assert.deepEqual(splitBytes("🌊🌊", 5), ["🌊", "🌊"]);
+});
+
+test("each heading_path entry keeps at most SEARCH_PATH_HEADING_MAX_BYTES", async (t) => {
+  const long = `${"word ".repeat(1700)}end`;
+  const doc = page(
+    [`# ${long}`, ...Array.from({ length: 100 }, (_, i) => `## Sub ${i}\n\nbody ${i}`)].join(
+      "\n\n",
+    ),
+  );
+  t.after(() => A.free(doc));
+  const { sections } = await pageSearchSections(doc);
+  const children = sections.filter((section) => section.heading_path.length);
+  assert.equal(children.length, 100);
+  for (const section of children) {
+    assert.equal(section.heading_path.length, 1);
+    assert.ok(bytes(section.heading_path[0]) <= SEARCH_PATH_HEADING_MAX_BYTES);
+    assert.ok(long.startsWith(section.heading_path[0]));
+  }
+  const pathBytes = children.reduce(
+    (sum, section) => sum + bytes(JSON.stringify(section.heading_path)),
+    0,
+  );
+  assert.ok(pathBytes < 100 * (SEARCH_PATH_HEADING_MAX_BYTES + 8), `${pathBytes}`);
 });

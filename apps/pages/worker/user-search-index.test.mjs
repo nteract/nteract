@@ -7,11 +7,18 @@ import {
   SEARCH_BUILDER_VERSION,
   SEARCH_MAX_ROWS,
   SEARCH_PAGE_MAX_BYTES,
+  SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
   pageSearchSections,
 } from "../model/search-sections.mjs";
 import { SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-text.mjs";
-import { nextPushState, planPush, pushSnapshot, rowsForMissing } from "./search-push.mjs";
+import {
+  nextPushState,
+  planPush,
+  pushRevisions,
+  pushSnapshot,
+  rowsForMissing,
+} from "./search-push.mjs";
 import {
   SEARCH_ACTIVITY_MAX,
   SEARCH_CANDIDATE_LIMIT,
@@ -19,6 +26,7 @@ import {
   SEARCH_RECENCY,
   applyPagePush,
   asProjectHits,
+  clearSearchText,
   forgetPageActivity,
   indexStats,
   mergeHits,
@@ -60,8 +68,7 @@ async function page(t, { n, title, markdown, time = ago(30), acl = 1, lifecycle 
   return {
     ...inputs,
     contentUpdatedAt: time,
-    aclRevision: acl,
-    lifecycleRevision: lifecycle,
+    ...pushRevisions({ acl: { revision: acl }, lifecycleRevision: lifecycle }),
     state: nextPushState(null, await pushSnapshot(inputs)),
   };
 }
@@ -760,11 +767,12 @@ test("every invalid_push bound", async (t) => {
       (error) => error instanceof SearchError && error.code === "invalid_push",
     );
   assert.deepEqual(indexStats(storage), { pages: 0, sections: 0, incomplete: 0 });
-  // At the bounds, a push applies.
+  // At the bounds, a push applies: 32 rows whose text and "[]" path fill
+  // the budget exactly.
   const atBounds = {
     ...base,
     order: keys(32),
-    rows: keys(32).map((key) => row(key, "x".repeat(SEARCH_ROW_MAX_BYTES))),
+    rows: keys(32).map((key) => row(key, "x".repeat(SEARCH_ROW_MAX_BYTES - 2))),
   };
   assert.equal(push(storage, atBounds).written, 33);
 });
@@ -779,7 +787,8 @@ test("a follow-up that would take the stored text over the Page budget rolls bac
     node_id: null,
     heading: null,
     heading_path: [],
-    text: "x".repeat(SEARCH_ROW_MAX_BYTES),
+    // With its "[]" path, each row is 1/32 of the Page budget.
+    text: "x".repeat(SEARCH_ROW_MAX_BYTES - 2),
   });
   const base = { ...planPush({ ...inputs, known: null }), order: keys };
   const first = push(storage, { ...base, rows: keys.slice(0, 32).map(row) });
@@ -795,17 +804,167 @@ test("a follow-up that would take the stored text over the Page budget rolls bac
   integrity(storage);
 });
 
-test("asProjectHits labels another owner's hits with how the caller reaches them", () => {
+test("asProjectHits labels the owner's hits in the asked Projects and drops the rest", () => {
   const hits = [
     { page_id: id(1), source: "owned", score: 0.1 },
     { page_id: id(2), source: "owned", score: 0.05 },
   ];
+  // Page 2 moved out of the Project: the owner's placement no longer has it.
   const projectOf = new Map([[id(1), "project-a"]]);
   assert.deepEqual(asProjectHits(hits, { owner: "user:a", projectOf }), [
     { page_id: id(1), source: "project", owner: "user:a", project_id: "project-a", score: 0.1 },
-    { page_id: id(2), source: "project", owner: "user:a", project_id: null, score: 0.05 },
   ]);
   assert.equal(hits[0].source, "owned");
+});
+
+test("a first push from fresh Page metadata, with no revisions yet, applies", async (t) => {
+  const storage = index(t);
+  const inputs = {
+    ...(await page(t, { n: 1, title: "Fresh", markdown: "fresh kiwi" })),
+    ...pushRevisions({ owner: "user:o" }),
+  };
+  assert.equal(inputs.aclRevision, 0);
+  assert.equal(inputs.lifecycleRevision, 0);
+  assert.equal(push(storage, planPush({ ...inputs, known: new Set() })).applied, true);
+  assert.deepEqual(ids(search(storage, "kiwi")), [id(1)]);
+});
+
+test("a replay at the same revision keeps the later content time", async (t) => {
+  const storage = index(t);
+  const inputs = await indexPage(t, storage, {
+    n: 1,
+    title: "Times",
+    markdown: "fixed text",
+    time: ago(5),
+  });
+  const contentTime = () =>
+    storage.rows("SELECT content_updated_at FROM search_pages")[0].content_updated_at;
+  // A formatting-only edit: a later time, the same snapshot and revision.
+  assert.equal(
+    push(storage, planPush({ ...inputs, contentUpdatedAt: ago(1), known: null })).applied,
+    true,
+  );
+  assert.equal(contentTime(), ago(1));
+  // The earlier delivery, replayed, applies but can't move the time back.
+  assert.equal(push(storage, planPush({ ...inputs, known: null })).applied, true);
+  assert.equal(contentTime(), ago(1));
+  assert.equal(search(storage, "fixed")[0].recency_ms, NOW - DAY);
+});
+
+test("clearSearchText keeps tombstones: a delayed pre-removal push stays out", async (t) => {
+  const storage = index(t);
+  const shared = await indexPage(
+    t,
+    storage,
+    { n: 1, title: "Gone", markdown: "revoked tapir" },
+    { source: "shared" },
+  );
+  assert.equal(
+    removePage(storage, { pageId: id(1), aclRevision: 2, lifecycleRevision: 1 }).applied,
+    true,
+  );
+  clearSearchText(storage);
+  assert.deepEqual(push(storage, planPush({ ...shared, known: new Set() }), "shared"), REFUSED);
+  assert.deepEqual(search(storage, "tapir"), []);
+});
+
+test("clearSearchText empties the text; a same-revision push refills it", async (t) => {
+  const storage = index(t);
+  const inputs = await indexPage(t, storage, {
+    n: 1,
+    title: "Refill",
+    markdown: "# A\n\nrefilled emu\n\n# B\n\nmore",
+  });
+  recordPageActivity(storage, { pageId: id(1), openedAt: ago(1) });
+  clearSearchText(storage);
+  assert.deepEqual(search(storage, "emu"), []);
+  assert.deepEqual(indexStats(storage), { pages: 1, sections: 0, incomplete: 1 });
+  assert.deepEqual(pagesToIndex(storage, [id(1)], SEARCH_BUILDER_VERSION), [id(1)]);
+  // The host, not knowing what the index lost, sends its current state.
+  const first = push(
+    storage,
+    planPush({ ...inputs, known: new Set(planPush({ ...inputs, known: null }).order) }),
+  );
+  assert.equal(first.applied, true);
+  assert.deepEqual(first.missing, planPush({ ...inputs, known: null }).order);
+  assert.equal(push(storage, rowsForMissing(inputs, first.missing)).written, 2);
+  assert.deepEqual(ids(search(storage, "emu")), [id(1)]);
+  assert.deepEqual(recentPageActivity(storage), [[id(1), 0, NOW - DAY]]);
+  integrity(storage);
+});
+
+test("heading paths count toward the Page budget and each entry is bounded", async (t) => {
+  const storage = index(t);
+  const inputs = await page(t, { n: 1, title: "Paths", markdown: "fine" });
+  const base = planPush({ ...inputs, known: null });
+  const row = (key, heading_path, text = "x") => ({
+    key,
+    anchor: null,
+    node_id: null,
+    heading: "Sub",
+    heading_path,
+    text,
+  });
+  const refused = (bad) =>
+    assert.throws(
+      () => push(storage, bad),
+      (error) => error instanceof SearchError && error.code === "invalid_push",
+    );
+  // One entry over the bound.
+  refused({
+    ...base,
+    order: ["a"],
+    rows: [row("a", ["p".repeat(SEARCH_PATH_HEADING_MAX_BYTES + 1)])],
+  });
+  // Paths at the bound that take the push total over the Page budget.
+  const path = Array.from({ length: 8 }, () => "p".repeat(SEARCH_PATH_HEADING_MAX_BYTES));
+  const keys = Array.from({ length: 120 }, (_, i) => `k${i}`);
+  const text = "x".repeat(200);
+  assert.ok(120 * (text.length + JSON.stringify(path).length) > SEARCH_PAGE_MAX_BYTES);
+  assert.ok(120 * text.length < SEARCH_PAGE_MAX_BYTES);
+  refused({ ...base, order: keys, rows: keys.map((key) => row(key, path, text)) });
+  // The same total reached across a push and its follow-up rolls back too.
+  const first = push(storage, {
+    ...base,
+    order: keys,
+    rows: keys.slice(0, 60).map((key) => row(key, path, text)),
+  });
+  assert.equal(first.missing.length, 60);
+  refused({ ...base, order: keys, rows: keys.slice(60).map((key) => row(key, path, text)) });
+  assert.equal(indexStats(storage).sections, 60);
+});
+
+test("Pages with the same text score share a text position; recency then decides", async (t) => {
+  const storage = index(t);
+  const count = 101;
+  await indexMany(t, storage, { from: 1, count, markdown: "identical heron text" });
+  recordPageActivity(storage, { pageId: id(count), openedAt: ago(0), now: NOW });
+  const hits = search(storage, "heron", { limit: 20 });
+  assert.equal(hits[0].page_id, id(count));
+  assert.ok(hits[0].score > hits[1].score);
+  // The untouched rest tie on score and fall back to Page id.
+  assert.equal(hits[1].score, hits[19].score);
+  assert.deepEqual(ids(hits.slice(1, 4)), [id(1), id(2), id(3)]);
+});
+
+test("a Page the builder truncates at its budget is accepted whole", async (t) => {
+  const storage = index(t);
+  const markdown = Array.from(
+    { length: 60 },
+    (_, i) => `# Part ${i}\n\n## Detail ${i}\n\n${`budget${i} `.repeat(700)}`,
+  ).join("\n\n");
+  const inputs = await page(t, { n: 1, title: "Huge", markdown });
+  assert.equal(inputs.truncated, true);
+  const result = push(storage, planPush({ ...inputs, known: new Set() }));
+  assert.equal(result.applied, true);
+  assert.deepEqual(result.missing, []);
+  assert.deepEqual(ids(search(storage, "budget0")), [id(1)]);
+});
+
+test("recordPageActivity with neither time writes nothing", (t) => {
+  const storage = index(t);
+  recordPageActivity(storage, { pageId: id(1) });
+  assert.deepEqual(storage.rows("SELECT * FROM page_activity"), []);
 });
 
 test("FTS operators in a query are plain words", async (t) => {
@@ -838,21 +997,14 @@ test("migrations are idempotent and the two chains are independent", async (t) =
   const storage = index(t);
   assert.equal(migrateSearchIndex(storage), 1);
   assert.equal(migratePageActivity(storage), 1);
-  await indexPage(t, storage, { n: 1, title: "Rebuilt", markdown: "quokka" });
   recordPageActivity(storage, { pageId: id(1), editedAt: ago(1) });
-  // Dropping the projection and its version table, as a rebuild does,
-  // leaves the activity table and its chain.
-  for (const statement of [
-    "DROP TABLE search_fts",
-    "DROP TABLE search_sections",
-    "DROP TABLE search_pages",
-    "DROP TABLE search_schema",
-  ])
-    storage.sql.exec(statement);
+  // Dropping the activity chain's version table reruns only its idempotent
+  // statements; the projection's chain is untouched.
+  storage.sql.exec("DROP TABLE page_activity_schema");
   assert.equal(migratePageActivity(storage), 1);
   assert.equal(migrateSearchIndex(storage), 1);
-  assert.deepEqual(search(storage, "quokka"), []);
   assert.deepEqual(recentPageActivity(storage), [[id(1), NOW - DAY, 0]]);
-  await indexPage(t, storage, { n: 1, title: "Rebuilt", markdown: "quokka" });
-  assert.deepEqual(ids(search(storage, "quokka")), [id(1)]);
+  assert.deepEqual(storage.rows("SELECT version, name FROM search_schema"), [
+    { version: 1, name: "search_index" },
+  ]);
 });

@@ -20,13 +20,16 @@
  * the active state, `removedRecipients` names who must remove it.
  */
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
-import { pageState } from "./authz.mjs";
+import { pageGrant, pageState } from "./access.mjs";
 
 const READER_ROLES = new Set(["viewer", "commenter", "editor"]);
 
 /**
  * The principals whose index holds this Page, `[{ principal, source }]`: the
- * owner as `owned`, then each direct member with a reading role as `shared`.
+ * owner as `owned`, then each member the host's grant check (pageGrant)
+ * gives a reading role as `shared`, chosen as catalog-index.mjs's
+ * accessRows chooses them. A member row the host would not honour is not a
+ * recipient.
  * None while the Page is not active (trashed or deleted), the same check
  * the title projection makes before it delivers. Project members are not in
  * it; a Project's Pages reach them through the Project owner's index.
@@ -34,8 +37,8 @@ const READER_ROLES = new Set(["viewer", "commenter", "editor"]);
 export function searchRecipients(metadata) {
   if (pageState(metadata) !== "active") return [];
   const recipients = [{ principal: metadata.owner, source: "owned" }];
-  for (const [principal, member] of Object.entries(metadata.acl?.members ?? {}))
-    if (principal !== metadata.owner && READER_ROLES.has(member?.role))
+  for (const principal of Object.keys(metadata.acl?.members ?? {}))
+    if (principal !== metadata.owner && READER_ROLES.has(pageGrant(metadata, principal).role))
       recipients.push({ principal, source: "shared" });
   return recipients;
 }
@@ -61,16 +64,32 @@ const pushRow = (key, section) => ({
   text: section.text,
 });
 
+/** The host's ACL and lifecycle revisions for a push, read from Page
+ * metadata as catalog-index.mjs reads them: an absent field is 0. */
+export function pushRevisions(metadata) {
+  return {
+    aclRevision: metadata?.acl?.revision ?? 0,
+    lifecycleRevision: metadata?.lifecycleRevision ?? 0,
+  };
+}
+
 /**
  * The snapshot naming a Page's pushed content: SHA-256 hex of the section
- * builder's version, the title and the section keys in order. It
- * identifies a replay; it does not order two contents (nextPushState
- * does).
+ * builder's version, the title, whether the builder truncated, and the
+ * section keys in order. It identifies a replay; it does not order two
+ * contents (nextPushState does).
  */
-export async function pushSnapshot({ title, sections, builderVersion = SEARCH_BUILDER_VERSION }) {
+export async function pushSnapshot({
+  title,
+  sections,
+  truncated,
+  builderVersion = SEARCH_BUILDER_VERSION,
+}) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(JSON.stringify([builderVersion, title, pushKeys(sections)])),
+    new TextEncoder().encode(
+      JSON.stringify([builderVersion, title, Boolean(truncated), pushKeys(sections)]),
+    ),
   );
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

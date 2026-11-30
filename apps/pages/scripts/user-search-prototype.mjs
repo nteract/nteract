@@ -52,7 +52,7 @@ if (!process.env.PAGES_USER_SEARCH_PROTOTYPE_CHILD) {
 
 const { loadCorpus } = await import("./search-corpus.mjs");
 const { startCelld } = await import("./celld-dev.mjs");
-const { nextPushState, planPush, pushSnapshot, rowsForMissing } =
+const { nextPushState, planPush, pushRevisions, pushSnapshot, rowsForMissing } =
   await import("../worker/search-push.mjs");
 const { SEARCH_ACTIVITY_MAX } = await import("../worker/user-search-index.mjs");
 const { SEARCH_BUILDER_VERSION } = await import("../model/search-sections.mjs");
@@ -112,6 +112,11 @@ export class SearchCatalog {
     this.env = env;
     index.migrateSearchIndex(this.storage);
     index.migratePageActivity(this.storage);
+    // Prototype stand-in for the placement an owner's Catalog derives from
+    // its location entries: which of its Pages each of its Projects holds.
+    this.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS prototype_placement (page_id TEXT PRIMARY KEY, project_id TEXT NOT NULL)",
+    );
   }
 
   async fetch(request) {
@@ -138,6 +143,14 @@ export class SearchCatalog {
         return index.searchIndex(storage, body);
       case "/member-search":
         return this.memberSearch(body);
+      case "/place":
+        storage.sql.exec(
+          "INSERT OR REPLACE INTO prototype_placement (page_id, project_id) SELECT value ->> 0, value ->> 1 FROM json_each(?)",
+          JSON.stringify(body.placement),
+        );
+        return { ok: true };
+      case "/project-search":
+        return this.projectSearch(body);
       case "/pages-to-index":
         return index.pagesToIndex(storage, body.pageIds, body.builderVersion);
       case "/stats":
@@ -149,17 +162,14 @@ export class SearchCatalog {
   }
 
   /** This account's own index, then each Project owner's index searched once
-   * for the union of that owner's Projects' Page ids, with this account's
-   * recent activity, labelled with asProjectHits and merged. One object per
-   * distinct owner, and no Page object. \`withActivity: false\` ranks every
-   * index with no activity, for comparison. */
+   * for all of this account's Projects that owner holds, with this account's
+   * recent activity, merged. One object per distinct owner, and no Page
+   * object. \`withActivity: false\` ranks every index with no activity, for
+   * comparison. */
   async memberSearch({ query, projects, limit, sort, withActivity = true }) {
     const owners = new Map();
-    for (const { owner, projectId, pageIds } of projects) {
-      const projectOf = owners.get(owner) ?? new Map();
-      for (const pageId of pageIds) projectOf.set(pageId, projectId);
-      owners.set(owner, projectOf);
-    }
+    for (const { owner, projectId } of projects)
+      owners.set(owner, [...(owners.get(owner) ?? []), projectId]);
     const now = Date.now();
     const activity = withActivity ? index.recentPageActivity(this.storage) : [];
     const own = index.searchIndex(this.storage, {
@@ -170,20 +180,43 @@ export class SearchCatalog {
       activity: withActivity ? "own" : [],
     });
     const foreign = await Promise.all(
-      [...owners].map(async ([owner, projectOf]) => {
-        const pageIds = [...projectOf.keys()];
+      [...owners].map(async ([owner, projectIds]) => {
         const response = await this.env.CATALOG.getByName(owner).fetch(
-          new Request("https://catalog.internal/search", {
+          new Request("https://catalog.internal/project-search", {
             method: "POST",
-            body: JSON.stringify({ query, pageIds, limit, sort, activity, now }),
+            body: JSON.stringify({ query, owner, projectIds, limit, sort, activity, now }),
           }),
         );
         const value = await response.json();
         if (!response.ok) throw new Error(owner + ": " + value.error);
-        return index.asProjectHits(value, { owner, projectOf });
+        return value;
       }),
     );
     return index.mergeHits([own, ...foreign], { limit, sort });
+  }
+
+  /** A member's search of this owner's Projects: the Projects' Page ids from
+   * this Catalog's current placement, searched with the member's activity
+   * and labelled with asProjectHits. */
+  projectSearch({ query, owner, projectIds, limit, sort, activity, now }) {
+    const projectOf = new Map(
+      this.storage.sql
+        .exec(
+          "SELECT page_id, project_id FROM prototype_placement WHERE project_id IN (SELECT value FROM json_each(?))",
+          JSON.stringify(projectIds),
+        )
+        .toArray()
+        .map((row) => [row.page_id, row.project_id]),
+    );
+    const hits = index.searchIndex(this.storage, {
+      query,
+      pageIds: [...projectOf.keys()],
+      limit,
+      sort,
+      activity,
+      now,
+    });
+    return index.asProjectHits(hits, { owner, projectOf });
   }
 
   /** transactionSync commits a returned block, rolls back a thrown one, and
@@ -268,8 +301,7 @@ const pages = Array.from({ length: count }, (_, n) => {
     contentUpdatedAt: new Date(BASE_MS - (n % 90) * DAY).toISOString(),
     inProject,
     inSmallProject,
-    aclRevision: 1,
-    lifecycleRevision: 1,
+    ...pushRevisions({ acl: { revision: 1 }, lifecycleRevision: 1 }),
     recipients: [
       { principal: OWNER, source: "owned" },
       ...(shared ? [{ principal: MEMBER, source: "shared" }] : []),
@@ -282,8 +314,8 @@ const titles = new Map(pages.map((page) => [page.pageId, page.title]));
 const projectIds = pages.filter((page) => page.inProject).map((page) => page.pageId);
 const smallProjectIds = pages.filter((page) => page.inSmallProject).map((page) => page.pageId);
 const bProjects = [
-  { owner: OWNER, projectId: "P", pageIds: projectIds },
-  { owner: OWNER, projectId: "Q", pageIds: smallProjectIds },
+  { owner: OWNER, projectId: "P" },
+  { owner: OWNER, projectId: "Q" },
 ];
 const textBytes = (list) =>
   list.reduce(
@@ -369,14 +401,17 @@ try {
   );
 
   // A host that knows nothing sends the order alone; the index asks for rows.
+  await call(OWNER, "/place", {
+    placement: [...projectIds.map((id) => [id, "P"]), ...smallProjectIds.map((id) => [id, "Q"])],
+  });
   const cold = await pushAll(null);
   console.log(
-    `push, host without memory (order, then missing rows): ${p50p95(cold.times)} per Page per recipient; ${cold.followUps} of ${deliveries} needed the second round trip; ${cold.written} rows written`,
+    `push, host without memory (order, then missing rows): ${p50p95(cold.times)} per Page per recipient; ${cold.followUps} of ${deliveries} needed the second round trip; ${cold.written} section rows written`,
   );
   // The same content again: the index has every row, so one round trip.
   const warm = await pushAll(null);
   console.log(
-    `push, same content again (order only): ${p50p95(warm.times)}; ${warm.followUps} of ${deliveries} needed the second round trip; ${warm.written} rows written`,
+    `push, same content again (order only): ${p50p95(warm.times)}; ${warm.followUps} of ${deliveries} needed the second round trip; ${warm.written} section rows written`,
   );
 
   // One section of one Project Page changes; the host knows what it sent.
@@ -395,7 +430,7 @@ try {
     edited.state = nextPushState(older.state, await pushSnapshot(edited));
     const edit = await deliver(edited, edited.recipients[0], known);
     console.log(
-      `one section of one Page changed: ${edit.first.written} row written, ${edit.first.removed} removed, ${edit.first.missing.length} missing (${edited.sections.length} sections)`,
+      `one section of one Page changed: ${edit.first.written} section row written, ${edit.first.removed} removed, ${edit.first.missing.length} missing (${edited.sections.length} sections)`,
     );
     // The push from before the edit, replayed late and dated later still.
     const replay = await call(OWNER, "/push", {
@@ -553,8 +588,7 @@ try {
   if (revoked) {
     const removal = await call(MEMBER, "/remove", {
       pageId: revoked.pageId,
-      aclRevision: 2,
-      lifecycleRevision: 1,
+      ...pushRevisions({ acl: { revision: 2 }, lifecycleRevision: 1 }),
     });
     const replay = await call(MEMBER, "/push", {
       source: "shared",

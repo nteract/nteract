@@ -23,7 +23,9 @@
 // The work is bounded like the card's (model/page-card.mjs): a row holds at
 // most SEARCH_ROW_MAX_BYTES of text, and a longer section continues in rows
 // with the same anchor, heading and node id and a rising `part`. A Page
-// gives at most SEARCH_MAX_ROWS rows and SEARCH_PAGE_MAX_BYTES of text.
+// gives at most SEARCH_MAX_ROWS rows and SEARCH_PAGE_MAX_BYTES of text,
+// counting each row's heading, its serialized `heading_path` and its text,
+// as worker/user-search-index.mjs counts a stored Page.
 // When a budget stops the projection, `truncated` is true and the blocks
 // after it are not read.
 //
@@ -39,7 +41,7 @@ import { DATAFRAME_TITLE_MAX } from "../shared/dataset-assets.mjs";
  * the budgets, where a row splits), so each Page's next write replaces every
  * row.
  */
-export const SEARCH_BUILDER_VERSION = 1;
+export const SEARCH_BUILDER_VERSION = 2;
 /** The most UTF-8 bytes of `text` one row holds. */
 export const SEARCH_ROW_MAX_BYTES = 8 * 1024;
 /** The most rows one Page gives, continuation rows included. */
@@ -48,6 +50,9 @@ export const SEARCH_MAX_ROWS = 128;
 export const SEARCH_PAGE_MAX_BYTES = 256 * 1024;
 /** The longest heading a row keeps, in UTF-8 bytes. */
 export const SEARCH_HEADING_MAX_BYTES = 1024;
+/** The longest entry a row's `heading_path` keeps, in UTF-8 bytes. Every row
+ * under a heading repeats it, so it is bounded tighter than the heading. */
+export const SEARCH_PATH_HEADING_MAX_BYTES = 256;
 
 const encoder = new TextEncoder();
 const utf8 = (text) => encoder.encode(text).length;
@@ -123,7 +128,9 @@ export async function pageSearchSections(
   // Starts a row; false when a budget refuses it.
   const open = (fields, part) => {
     if (rows.length >= maxRows) return false;
-    const headingBytes = fields.heading === null ? 0 : utf8(fields.heading);
+    const headingBytes =
+      (fields.heading === null ? 0 : utf8(fields.heading)) +
+      utf8(JSON.stringify(fields.heading_path));
     if (headingBytes > budget) return false;
     budget -= headingBytes;
     current = { ...fields, part, text: "", bytes: 0 };
@@ -157,7 +164,9 @@ export async function pageSearchSections(
           {
             anchor: entry.anchor ?? null,
             heading,
-            heading_path: entry.headingPath.slice(0, -1),
+            heading_path: entry.headingPath
+              .slice(0, -1)
+              .map((path) => splitBytes(path, SEARCH_PATH_HEADING_MAX_BYTES)[0]),
             node_id: entry.nodeId,
           },
           0,

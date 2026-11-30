@@ -6,10 +6,13 @@
  * Two table families, each with its own migration chain and version table:
  *
  * - Projection (`search_schema`): `search_pages`, `search_sections` and
- *   `search_fts`. Derived from the Page hosts, which push each Page's
+ *   `search_fts`, derived from the Page hosts, which push each Page's
  *   section rows (worker/search-push.mjs) to every account that can read
- *   it. Any of it can be dropped and rebuilt by asking the Page hosts to
- *   push again; nothing here is the only copy of a fact.
+ *   it. The section rows and the FTS index are the rebuildable part: a
+ *   rebuild calls clearSearchText and the hosts push again. The
+ *   `search_pages` fence columns and tombstones are not rebuildable (no
+ *   host can regenerate a revocation it already delivered), so nothing
+ *   drops `search_pages`.
  * - Normative (`page_activity_schema`): `page_activity`, when this account's
  *   person last edited and last opened a Page. It is the only copy. No
  *   rebuild, removal or migration of the projection may clear it.
@@ -26,8 +29,10 @@
  * takes a push only at a higher ACL or lifecycle revision: a replayed push
  * can't bring a removed Page back. `content_updated_at` is not part of the
  * fence; it may be null for a Page never edited since content times
- * existed. After a push, the Page's stored section text stays within
- * SEARCH_PAGE_MAX_BYTES or the push rolls back. Section rows are keyed by
+ * existed, and an applied push keeps the later of the stored and pushed
+ * times, since a formatting-only edit moves it without a new snapshot.
+ * After a push, the Page's stored section text, heading paths included,
+ * stays within SEARCH_PAGE_MAX_BYTES or the push rolls back. Section rows are keyed by
  * their section hash; a kept row keeps its id and FTS entry and takes only
  * its new ordinal.
  *
@@ -56,7 +61,7 @@
  * never stored there. Times are integer milliseconds and every date
  * calculation is in JS.
  */
-import { acceptedTime } from "./content-activity.mjs";
+import { acceptedTime, laterTime } from "./content-activity.mjs";
 import { migrateObjectSchema } from "./object-sql-schema.mjs";
 import {
   SEARCH_DEFAULT_LIMIT,
@@ -75,6 +80,7 @@ import {
 import {
   SEARCH_MAX_ROWS,
   SEARCH_PAGE_MAX_BYTES,
+  SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
 } from "../model/search-sections.mjs";
 
@@ -294,7 +300,9 @@ function validatePush(push, source, now) {
     const bytes = utf8(row.text);
     if (bytes > SEARCH_ROW_MAX_BYTES)
       throw invalid(`a row's text is over ${SEARCH_ROW_MAX_BYTES} bytes`);
-    total += bytes + utf8(row.heading ?? "");
+    if (row.heading_path.some((heading) => utf8(heading) > SEARCH_PATH_HEADING_MAX_BYTES))
+      throw invalid(`a heading_path entry is over ${SEARCH_PATH_HEADING_MAX_BYTES} bytes`);
+    total += bytes + utf8(row.heading ?? "") + utf8(JSON.stringify(row.heading_path));
   }
   if (total > SEARCH_PAGE_MAX_BYTES)
     throw invalid(`the text is over ${SEARCH_PAGE_MAX_BYTES} bytes`);
@@ -303,7 +311,7 @@ function validatePush(push, source, now) {
 const fenceOf = (sql, pageId) =>
   sql
     .exec(
-      `SELECT acl_revision, lifecycle_revision, revision, snapshot, removed
+      `SELECT acl_revision, lifecycle_revision, revision, snapshot, removed, content_updated_at
       FROM search_pages WHERE page_id = ?`,
       pageId,
     )
@@ -326,11 +334,13 @@ function pushPasses(stored, push) {
   return push.snapshot === stored.snapshot;
 }
 
-/** The UTF-8 bytes of a Page's stored section text, headings and bodies. */
+/** The UTF-8 bytes of a Page's stored section text: headings, heading paths
+ * and bodies. */
 const storedTextBytes = (sql, pageId) =>
   sql
     .exec(
-      `SELECT coalesce(sum(length(CAST(heading AS BLOB)) + length(CAST(body AS BLOB))), 0) AS bytes
+      `SELECT coalesce(sum(length(CAST(heading AS BLOB)) + length(CAST(heading_path AS BLOB))
+        + length(CAST(body AS BLOB))), 0) AS bytes
       FROM search_sections WHERE page_id = ? AND kind = 'section'`,
       pageId,
     )
@@ -409,8 +419,9 @@ export function applyPagePush(storage, push, { source, now = Date.now() }) {
   validatePush(push, source, now);
   const { sql } = storage;
   return storage.transactionSync(() => {
-    if (!pushPasses(fenceOf(sql, push.page_id), push))
-      return { applied: false, missing: [], written: 0, removed: 0 };
+    const stored = fenceOf(sql, push.page_id);
+    if (!pushPasses(stored, push)) return { applied: false, missing: [], written: 0, removed: 0 };
+    const contentUpdatedAt = laterTime(stored?.content_updated_at, push.content_updated_at);
     const ordinals = new Map(push.order.map((key, index) => [key, index + 1]));
     let written = writeTitleRow(sql, push.page_id, push.title);
     const { present, removed } = keepSections(sql, push.page_id, ordinals);
@@ -451,8 +462,8 @@ export function applyPagePush(storage, push, { source, now = Date.now() }) {
       push.page_id,
       source,
       push.title,
-      push.content_updated_at,
-      push.content_updated_at === null ? 0 : Date.parse(push.content_updated_at),
+      contentUpdatedAt,
+      contentUpdatedAt === null ? 0 : Date.parse(contentUpdatedAt),
       push.acl_revision,
       push.lifecycle_revision,
       push.revision,
@@ -518,9 +529,10 @@ export function forgetPageActivity(storage, pageId) {
 }
 
 /** Record that this account's person edited or opened a Page, at ISO
- * times; either may be omitted. Each time must be one a writer whose clock
- * reads `now` (ms) may store (content-activity.mjs's acceptedTime), so a
- * future time can't pin a Page to the top. Each stored time only moves
+ * times; either may be omitted, and with neither nothing is written. Each
+ * time must be one a writer whose clock reads `now` (ms) may store
+ * (content-activity.mjs's acceptedTime), so a future time can't pin a Page
+ * to the top. Each stored time only moves
  * forward, and a purged Page's marker takes nothing. */
 export function recordPageActivity(storage, { pageId, editedAt, openedAt, now = Date.now() }) {
   if (typeof pageId !== "string" || !pageId) throw new TypeError("pageId is required");
@@ -532,6 +544,7 @@ export function recordPageActivity(storage, { pageId, editedAt, openedAt, now = 
   };
   const edited = ms(editedAt, "editedAt");
   const opened = ms(openedAt, "openedAt");
+  if (!edited && !opened) return;
   storage.sql.exec(
     `INSERT INTO page_activity (page_id, edited_ms, opened_ms, touched_ms) VALUES (?, ?, ?, ?)
     ON CONFLICT (page_id) DO UPDATE SET
@@ -697,6 +710,15 @@ function union(...parts) {
 
 const TEXT_ORDER = "text_rank, h.page_id";
 const NEWEST_ORDER = "p.content_ms DESC, h.page_id";
+/** The text position of `rows[index]` in text order, from 1. Rows with the
+ * same text score share the position of the first of them; Page id breaks
+ * the tie only after recency (compareHits). */
+function textPosition(rows, index) {
+  let first = index;
+  while (first > 0 && rows[first - 1].text_rank === rows[index].text_rank) first--;
+  return first + 1;
+}
+
 const byText = (a, b) =>
   a.text_rank - b.text_rank || (a.page_id < b.page_id ? -1 : a.page_id > b.page_id ? 1 : 0);
 
@@ -835,7 +857,9 @@ export function searchIndex(
       matchingPages(sql, expression, { pageIds, only, order: TEXT_ORDER, limit: -1 }),
     )
       .sort(byText)
-      .map((row, index) => hitOf(row, rankScore(index + 1, timesOf(row), now)));
+      .map((row, index, rows) =>
+        hitOf(row, rankScore(textPosition(rows, index), timesOf(row), now)),
+      );
   }
   hits = hits.sort(compareHits(expression ? sort : "recent")).slice(0, limit);
   if (expression) attachSections(sql, expression, hits);
@@ -859,17 +883,32 @@ export function mergeHits(lists, { limit = SEARCH_DEFAULT_LIMIT, sort = "relevan
 }
 
 /**
- * `hits` from another owner's index, labelled with how the caller reaches
- * them: `source: "project"`, the index's `owner`, and each Page's
- * `project_id` from `projectOf` (Map of Page id to Project id, from the
- * caller's view of that owner's Projects). Pure. The caller still confirms
- * its membership of each Project before showing a hit.
+ * `hits` from this owner's index, labelled for a Project member: `source:
+ * "project"`, `owner`, and each Page's `project_id` from `projectOf` (Map
+ * of Page id to Project id). The owner's Catalog applies it with the
+ * placement it derives now from its location entries, so a hit whose Page
+ * is in none of the asked Projects, one that moved out since, is dropped.
+ * Pure. The member's Catalog still confirms its membership of each Project
+ * before showing a hit.
  */
 export function asProjectHits(hits, { owner, projectOf }) {
-  return hits.map((hit) => ({
-    ...hit,
-    source: "project",
-    owner,
-    project_id: projectOf.get(hit.page_id) ?? null,
-  }));
+  return hits.flatMap((hit) =>
+    projectOf.has(hit.page_id)
+      ? [{ ...hit, source: "project", owner, project_id: projectOf.get(hit.page_id) }]
+      : [],
+  );
+}
+
+/**
+ * Clear the rebuildable part of the index: every section row and so every
+ * FTS entry, with every live Page marked incomplete. Each `search_pages`
+ * row keeps its revisions, snapshot and `removed`, and tombstones stay, so
+ * no revocation is lost. A host re-pushing its current state then passes
+ * the fence at the equal revision and is answered with every key missing.
+ */
+export function clearSearchText(storage) {
+  storage.transactionSync(() => {
+    storage.sql.exec("DELETE FROM search_sections");
+    storage.sql.exec("UPDATE search_pages SET complete = 0 WHERE removed = 0");
+  });
 }
