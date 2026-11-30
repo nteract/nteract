@@ -4907,40 +4907,61 @@ export class Catalog {
           concurrency: sharedCheckBounds.concurrency,
         }),
       );
-      const status = backfillStatus(
-        storage,
-        await this.searchBackfillCandidates(entries),
-        Date.now(),
-      );
-      await this.searchBackfill.notice(status);
+      // Once this object's backfill has nothing left to ask, a search no
+      // longer lists the account's entries to compare them with the index:
+      // a Page shared or created since reaches the index from its own host.
+      let pending = 0;
+      if (this.searchBackfill.state.name !== "complete") {
+        const status = backfillStatus(
+          storage,
+          await this.searchBackfillCandidates(entries),
+          Date.now(),
+        );
+        await this.searchBackfill.notice(status);
+        pending = status.pending;
+      }
       return json({
         results: found.results,
         limit: options.limit,
         sort: options.sort,
         partial: found.partial,
-        indexing: status.pending > 0 ? { pending: status.pending } : null,
+        indexing: pending > 0 ? { pending } : null,
         principal: identity.principal,
       });
     });
   }
 
-  /** Whether the caller may see one search candidate, and its title
-   * (search-catalog.mjs searchAccount's `confirm`). An owned hit needs this
-   * Catalog's own entry active in the location scan `entries`; a shared one
-   * the Page host's check with the caller's credentials. */
+  /** Whether the caller may see one search candidate, with its title and
+   * content time (search-catalog.mjs searchAccount's `confirm`). An owned
+   * hit needs this Catalog's own entry active in the location scan
+   * `entries`; a shared one the Page host's check with the caller's
+   * credentials. A shared hit's title and content time come from that
+   * check, never from the index row, as a listing's do. */
   async confirmSearchHit(request, entries, hit) {
     if (hit.source === "owned") {
       if (entries.get(hit.page_id)?.state !== "active") return { status: "denied" };
       const entry = await this.storage.get(`page/${hit.page_id}`);
       if (!entry || entry.pending || entry.reservation) return { status: "denied" };
-      return { status: "ok", title: entry.title ?? hit.title };
+      return {
+        status: "ok",
+        title: entry.title ?? hit.title,
+        contentUpdatedAt: validTime(entry.content_updated_at)
+          ? entry.content_updated_at
+          : hit.content_updated_at,
+      };
     }
     if (hit.source !== "shared") return { status: "denied" };
     const check = await this.verifyShared(request, hit.page_id);
     if (check.status === "unavailable") return { status: "unavailable" };
     if (check.status !== "ok" || (check.page?.state && check.page.state !== "active"))
       return { status: "denied" };
-    return { status: "ok", title: check.page.title ?? hit.title };
+    return {
+      status: "ok",
+      title: check.page.title ?? hit.title,
+      contentUpdatedAt: validTime(check.page.content_updated_at)
+        ? check.page.content_updated_at
+        : null,
+    };
   }
 
   /** The Pages the backfill keeps in this account's index: its active owned

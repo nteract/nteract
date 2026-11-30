@@ -232,6 +232,9 @@ test("a shared hit shows only after its host's check: dropped when denied, parti
   assert.deepEqual(ids(first), [id(200)]);
   assert.equal(first.body.results[0].title, "Shared plan");
   assert.equal(first.body.results[0].source, "shared");
+  // Its content time is the check's too, and this host has none: the pushed
+  // row's time is never shown for a shared Page.
+  assert.equal(first.body.results[0].content_updated_at, null);
   assert.equal(first.body.partial, true);
 
   flaky.fetch = flaky.run.bind(flaky);
@@ -243,6 +246,30 @@ test("a shared hit shows only after its host's check: dropped when denied, parti
   const linked = second.body.results.find((result) => result.page_id === id(200));
   assert.match(linked.url, new RegExp(`^https://pages\\.invalid/p/${id(200)}`));
   assert.match(linked.url, /shared-plan/i);
+});
+
+test("a search compares entries with the index only until the backfill is complete", async (t) => {
+  const w = await searchWorld(t);
+  await w.own(1, "Plan");
+  await w.push(owner, "owned", plan(1, { text: "egret" }));
+  const catalog = w.catalog(owner);
+  const storage = catalog.ctx.storage;
+  let sharedLists = 0;
+  const list = storage.list.bind(storage);
+  storage.list = (options) => {
+    if (options?.prefix === "shared/") sharedLists++;
+    return list(options);
+  };
+
+  const first = await w.search(owner, { query: "egret" });
+  assert.equal(first.body.indexing, null);
+  assert.equal(catalog.searchBackfill.state.name, "complete");
+  assert.equal(sharedLists, 1);
+
+  const second = await w.search(owner, { query: "egret" });
+  assert.deepEqual(ids(second), [id(1)]);
+  assert.equal(second.body.indexing, null);
+  assert.equal(sharedLists, 1);
 });
 
 test("project_id keeps an owned Project's Pages and refuses any other Project", async (t) => {
