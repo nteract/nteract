@@ -18,6 +18,10 @@
  * recipient's index fences on all three revisions
  * (worker/user-search-index.mjs). When access changes or the Page leaves
  * the active state, `removedRecipients` names who must remove it.
+ *
+ * The host's search push record (`SEARCH_PUSH_KEY`) says what each
+ * recipient's index holds; `planSync`, `aheadRecord` and `settledRecord`
+ * plan one sync pass over it, which worker/search-push-writer.mjs runs.
  */
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
 import { memberRow, pageState } from "./authz.mjs";
@@ -155,6 +159,116 @@ export function planPush({ known, ...inputs }) {
 export function rowsForMissing(inputs, missing) {
   const wanted = new Set(missing);
   return push(inputs, (key) => wanted.has(key));
+}
+
+/**
+ * The Page host's search push record, normative in the Page host's storage:
+ * `{ revision, snapshot, heads, held }`.
+ *
+ * - `revision`, `snapshot`: nextPushState's state for the content last
+ *   built. Recipients fence on `revision`, so it never decreases.
+ * - `heads`: the Page document's Automerge heads when `snapshot` was built.
+ * - `held[principal]`: the push revision that principal's index acknowledged
+ *   complete. `0` means a push may have landed without an acknowledgement.
+ *   A principal absent from `held` holds nothing from this host.
+ *
+ * Nothing can regenerate it: a lower revision would be refused by every
+ * index, and a lost `held` entry would leave a revoked reader's copy in
+ * place. Only the Page's deletion removes it.
+ */
+export const SEARCH_PUSH_KEY = "host/search-push";
+
+const isRevision = (value) => Number.isSafeInteger(value) && value >= 0;
+
+/** The stored record, or null when there is none. Throws for a malformed
+ * one: reading it as absent would restart its revision. */
+export function searchPushRecord(value) {
+  if (value === undefined || value === null) return null;
+  const valid =
+    typeof value === "object" &&
+    Number.isSafeInteger(value.revision) &&
+    value.revision >= 1 &&
+    typeof value.snapshot === "string" &&
+    (value.heads === null || Array.isArray(value.heads)) &&
+    value.held !== null &&
+    typeof value.held === "object" &&
+    Object.values(value.held).every(isRevision);
+  if (!valid) throw Error("The search push record is malformed");
+  return value;
+}
+
+/** Whether two head lists name the same document state, in any order. */
+function sameHeads(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  const sorted = [...b].sort();
+  return [...a].sort().every((head, index) => head === sorted[index]);
+}
+
+/**
+ * One sync pass's deliveries: `{ pushes: [{ principal, source }], removals:
+ * [principal] }`. `recipients` is searchRecipients for the Page now,
+ * `revision` the push revision of the content this pass built, and `built`
+ * whether it built any. Pushes go to recipients whose `held` value is not
+ * `revision`, and only when something was built. Removals go to every
+ * principal in `held` that is not a recipient.
+ */
+export function planSync(record, { recipients, revision, built }) {
+  const held = record?.held ?? {};
+  const listed = new Set(recipients.map((recipient) => recipient.principal));
+  return {
+    pushes: built ? recipients.filter(({ principal }) => held[principal] !== revision) : [],
+    removals: Object.keys(held).filter((principal) => !listed.has(principal)),
+  };
+}
+
+/**
+ * Whether a host restoring `record` has a pass to run: there is no record,
+ * the document's `heads` differ from the record's (null `heads`: no open
+ * document, so no comparison), a recipient's `held` value is not the
+ * record's revision, or a principal in `held` is no longer a recipient.
+ */
+export function syncPending(record, { heads, recipients }) {
+  if (!record) return true;
+  if (heads !== null && !sameHeads(heads, record.heads)) return true;
+  const listed = new Set(recipients.map((recipient) => recipient.principal));
+  return (
+    recipients.some(({ principal }) => record.held[principal] !== record.revision) ||
+    Object.keys(record.held).some((principal) => !listed.has(principal))
+  );
+}
+
+/**
+ * The record a pass stores before its first delivery. With `state` (the
+ * pass built content) it takes that push state and `heads`, and holds `0`
+ * for each push target not yet in `held`, so a push that lands without an
+ * acknowledgement still gets its removal. Without `state` the record is
+ * unchanged. Returns `record` itself when nothing changes.
+ */
+export function aheadRecord(record, { state, heads, pushes }) {
+  if (!state) return record;
+  const held = { ...record?.held };
+  for (const { principal } of pushes) held[principal] ??= 0;
+  const next = { revision: state.revision, snapshot: state.snapshot, heads, held };
+  return record &&
+    record.revision === next.revision &&
+    record.snapshot === next.snapshot &&
+    sameHeads(record.heads, heads) &&
+    Object.keys(held).length === Object.keys(record.held).length
+    ? record
+    : next;
+}
+
+/**
+ * The record after a pass's acknowledgements: `held[p]` is the record's
+ * revision for each principal in `pushed`, and each principal in `removed`
+ * leaves `held`. Returns `record` itself when nothing changes.
+ */
+export function settledRecord(record, { pushed, removed }) {
+  if (!pushed.length && !removed.length) return record;
+  const held = { ...record.held };
+  for (const principal of pushed) held[principal] = record.revision;
+  for (const principal of removed) delete held[principal];
+  return { ...record, held };
 }
 
 /** The principals whose index must remove the Page when its metadata moves

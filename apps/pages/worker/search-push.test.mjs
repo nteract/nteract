@@ -4,14 +4,20 @@ import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { SEARCH_BUILDER_VERSION, pageSearchSections } from "../model/search-sections.mjs";
 import {
+  SEARCH_PUSH_KEY,
+  aheadRecord,
   nextPushState,
   planPush,
+  planSync,
   pushKeys,
   pushRevisions,
   pushSnapshot,
   removedRecipients,
   rowsForMissing,
+  searchPushRecord,
   searchRecipients,
+  settledRecord,
+  syncPending,
 } from "./search-push.mjs";
 
 const pageId = "00000001-0000-4000-8000-000000000000";
@@ -204,4 +210,116 @@ test("pushRevisions reads absent host revisions as zero", () => {
     aclRevision: 4,
     lifecycleRevision: 2,
   });
+});
+
+const owner = { principal: "user:o", source: "owned" };
+const viewer = { principal: "user:v", source: "shared" };
+const record = (held, revision = 2) => ({ revision, snapshot: "s2", heads: ["h2"], held });
+
+test("SEARCH_PUSH_KEY names the host record", () => {
+  assert.equal(SEARCH_PUSH_KEY, "host/search-push");
+});
+
+test("planSync pushes to recipients not at the revision and removes the rest of held", () => {
+  assert.deepEqual(planSync(null, { recipients: [owner, viewer], revision: 1, built: true }), {
+    pushes: [owner, viewer],
+    removals: [],
+  });
+  const held = record({ "user:o": 2, "user:v": 1, "user:x": 2, "user:y": 0 });
+  assert.deepEqual(planSync(held, { recipients: [owner, viewer], revision: 2, built: true }), {
+    pushes: [viewer],
+    removals: ["user:x", "user:y"],
+  });
+  // A changed content's revision pushes to everyone.
+  assert.deepEqual(
+    planSync(held, { recipients: [owner, viewer], revision: 3, built: true }).pushes,
+    [owner, viewer],
+  );
+  // Nothing built (no document, or a Page that is not active): removals only.
+  assert.deepEqual(planSync(held, { recipients: [], revision: null, built: false }), {
+    pushes: [],
+    removals: ["user:o", "user:v", "user:x", "user:y"],
+  });
+  assert.deepEqual(planSync(null, { recipients: [owner], revision: null, built: false }), {
+    pushes: [],
+    removals: [],
+  });
+});
+
+test("syncPending: no record, moved heads, a recipient behind, or a principal to remove", () => {
+  const settled = record({ "user:o": 2, "user:v": 2 });
+  const recipients = [owner, viewer];
+  assert.equal(syncPending(null, { heads: null, recipients }), true);
+  assert.equal(syncPending(settled, { heads: ["h2"], recipients }), false);
+  assert.equal(syncPending(settled, { heads: null, recipients }), false, "no document");
+  assert.equal(syncPending(settled, { heads: ["h3"], recipients }), true);
+  assert.equal(syncPending(settled, { heads: ["h2"], recipients: [owner] }), true);
+  assert.equal(
+    syncPending(record({ "user:o": 2, "user:v": 0 }), { heads: ["h2"], recipients }),
+    true,
+  );
+  assert.equal(
+    syncPending(record({ "user:o": 2 }), { heads: ["h2"], recipients }),
+    true,
+    "a new recipient",
+  );
+  assert.equal(
+    syncPending({ ...settled, heads: ["b", "a"] }, { heads: ["a", "b"], recipients }),
+    false,
+    "heads compare in any order",
+  );
+});
+
+test("aheadRecord takes the built state and holds 0 for new push targets", () => {
+  const state = { revision: 3, snapshot: "s3" };
+  const before = record({ "user:o": 2, "user:x": 2 });
+  assert.deepEqual(aheadRecord(before, { state, heads: ["h3"], pushes: [owner, viewer] }), {
+    revision: 3,
+    snapshot: "s3",
+    heads: ["h3"],
+    held: { "user:o": 2, "user:x": 2, "user:v": 0 },
+  });
+  assert.deepEqual(aheadRecord(null, { state, heads: ["h3"], pushes: [owner] }), {
+    revision: 3,
+    snapshot: "s3",
+    heads: ["h3"],
+    held: { "user:o": 0 },
+  });
+  // Nothing built, or nothing new: the same record, nothing to store.
+  assert.equal(aheadRecord(before, { state: null, heads: undefined, pushes: [] }), before);
+  assert.equal(
+    aheadRecord(before, { state: { revision: 2, snapshot: "s2" }, heads: ["h2"], pushes: [owner] }),
+    before,
+  );
+  // Heads move on an edit that leaves the snapshot alone.
+  assert.deepEqual(
+    aheadRecord(before, { state: { revision: 2, snapshot: "s2" }, heads: ["h4"], pushes: [] })
+      .heads,
+    ["h4"],
+  );
+});
+
+test("settledRecord holds acknowledged pushes at the revision and drops acknowledged removals", () => {
+  const ahead = record({ "user:o": 1, "user:v": 0, "user:x": 2 });
+  assert.deepEqual(settledRecord(ahead, { pushed: ["user:o", "user:v"], removed: ["user:x"] }), {
+    ...ahead,
+    held: { "user:o": 2, "user:v": 2 },
+  });
+  assert.equal(settledRecord(ahead, { pushed: [], removed: [] }), ahead);
+  assert.deepEqual(ahead.held, { "user:o": 1, "user:v": 0, "user:x": 2 }, "not mutated");
+});
+
+test("searchPushRecord reads absence as null and refuses a malformed record", () => {
+  assert.equal(searchPushRecord(undefined), null);
+  const valid = record({ "user:o": 0 });
+  assert.equal(searchPushRecord(valid), valid);
+  assert.equal(searchPushRecord({ ...valid, heads: null }).heads, null);
+  for (const bad of [
+    { ...valid, revision: 0 },
+    { ...valid, snapshot: null },
+    { ...valid, held: { "user:o": -1 } },
+    { ...valid, held: null },
+    "record",
+  ])
+    assert.throws(() => searchPushRecord(bad), /malformed/);
 });
