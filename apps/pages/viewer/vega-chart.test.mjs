@@ -556,6 +556,48 @@ test("adding a chart comment stays separate from opening counted threads", () =>
     counter.click();
     assert.equal(added, 5);
     assert.equal(shown, 3);
+    // Read-only viewer with existing threads still sees and opens the thread count.
+    count = 2;
+    add.dispatchEvent(new window.Event("pages-comment-access"));
+    assert.equal(add.hidden, true);
+    assert.equal(counter.hidden, false);
+    assert.equal(add.parentElement.hidden, false);
+    assert.equal(counter.textContent, "2");
+    counter.click();
+    add.click();
+    assert.equal(shown, 4);
+    assert.equal(added, 5);
+    chart.destroy();
+  }));
+
+test("read-only viewer keeps untitled failed chart header visible when open threads exist", () =>
+  withWindow(async (window) => {
+    const { element } = container(window);
+    let count = 1,
+      shown = 0;
+    const chart = mount(element, {
+      spec: stacked,
+      datasets: {},
+      comments: {
+        allowed: () => false,
+        count: () => count,
+        show: () => shown++,
+        open() {},
+      },
+    });
+    assert.equal(await drawn(element), "error");
+    const header = element.querySelector(".pages-chart-header");
+    const counter = element.querySelector("[data-chart-threads]");
+    const add = element.querySelector("[data-chart-comment]");
+    assert.equal(header.hidden, false);
+    assert.equal(add.hidden, true);
+    assert.equal(counter.hidden, false);
+    counter.click();
+    assert.equal(shown, 1);
+    count = 0;
+    add.dispatchEvent(new window.Event("pages-comment-access"));
+    assert.equal(counter.hidden, true);
+    assert.equal(header.hidden, true);
     chart.destroy();
   }));
 

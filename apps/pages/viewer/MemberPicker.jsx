@@ -16,8 +16,8 @@ export function initials(name) {
  * load. The image is requested without a referrer, so the avatar's host
  * doesn't learn which Page is open. */
 function Avatar({ name, imageUrl }) {
-  const [broken, setBroken] = useState(false);
-  return imageUrl && !broken ? (
+  const [brokenUrl, setBrokenUrl] = useState(null);
+  return imageUrl && brokenUrl !== imageUrl ? (
     <img
       className="member-picker-avatar"
       src={imageUrl}
@@ -25,7 +25,7 @@ function Avatar({ name, imageUrl }) {
       referrerPolicy="no-referrer"
       loading="lazy"
       decoding="async"
-      onError={() => setBroken(true)}
+      onError={() => setBrokenUrl(imageUrl)}
     />
   ) : (
     <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
@@ -70,7 +70,10 @@ export function memberSearchStatus(state, organizationName) {
 export function MemberPicker({ organizations, preferred, busy, onGrant, search }) {
   const id = useId();
   const picker = useMemo(() => createMemberSearch(search ? { search } : {}), [search]);
-  useEffect(() => () => picker.dispose(), [picker]);
+  useEffect(() => {
+    picker.activate();
+    return () => picker.dispose();
+  }, [picker]);
   const state = useSyncExternalStore((listener) => {
     const subscription = picker.state$.subscribe(listener);
     return () => subscription.unsubscribe();

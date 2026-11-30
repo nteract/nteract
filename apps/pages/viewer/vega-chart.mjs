@@ -466,7 +466,7 @@ export function mount(container, { spec, datasets = {}, title = "", comments = n
   message.className = "pages-chart-message";
   message.hidden = true;
   const showHeader = () =>
-    (header.hidden = !title && maximize.hidden && (!comment || comment.hidden));
+    (header.hidden = !title && maximize.hidden && (!comment || comment.parentElement.hidden));
   // Permission changes can arrive after a failed draw, when no further
   // render will refresh the header. Keep both pieces of visibility here.
   comment?.addEventListener(COMMENT_ACCESS_EVENT, showHeader);

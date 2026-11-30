@@ -1016,3 +1016,49 @@ for (const [name, answers] of [
     assert.deepEqual(asked.slice(before), [manifestUrl(pinnedRevision)]);
     assert.deepEqual(mounts[0].payload.libraries, d3At(pinnedRevision, "d3.js"));
   });
+
+test("interactive views mount View comments and let read-only viewers open existing threads", (t) => {
+  const { window } = new JSDOM("<!doctype html><html><body></body></html>", {
+    url: "https://pages.example/p/1",
+  });
+  t.after(() => window.close());
+  const container = window.document.body.appendChild(window.document.createElement("div"));
+  const sources = new PageSourceStore({
+    pageId: PAGE,
+    doc$: new BehaviorSubject(sourcesDoc),
+    request: async () => new Response(null, { status: 404 }),
+  });
+  let allowed = false,
+    count = 2,
+    shown = 0,
+    opened = 0;
+  const view = mount(container, {
+    view$: new BehaviorSubject({ status: "loading" }),
+    sources,
+    frameUrl: FRAME,
+    comments: {
+      allowed: () => allowed,
+      count: () => count,
+      show: () => shown++,
+      open: () => opened++,
+    },
+  });
+  t.after(() => view.destroy());
+  const group = container.querySelector(".embed-discussion");
+  const counter = container.querySelector("[data-view-threads]");
+  const add = container.querySelector("[data-view-comment]");
+  assert.equal(group.getAttribute("aria-label"), "View comments");
+  assert.equal(add.hidden, true);
+  assert.equal(counter.hidden, false);
+  assert.equal(group.hidden, false);
+  assert.equal(counter.textContent, "2");
+  counter.click();
+  add.click();
+  assert.equal(shown, 1);
+  assert.equal(opened, 0);
+  allowed = true;
+  add.dispatchEvent(new window.Event("pages-comment-access"));
+  assert.equal(add.hidden, false);
+  add.click();
+  assert.equal(opened, 1);
+});

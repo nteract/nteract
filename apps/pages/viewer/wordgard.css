@@ -374,6 +374,12 @@
   opacity: 1;
   pointer-events: auto;
 }
+@media (hover: none), (pointer: coarse) {
+  .wordgard-document .pages-image-actions:has(> .embed-discussion:not([hidden])) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 /* An image that hasn't drawn is a line of text: no controls over it. */
 .wordgard-document .pages-image:not([data-image-state="ready"]) .pages-image-actions,
 .wordgard-document .pages-image-actions:not(:has(> :not([hidden]))) {
@@ -743,6 +749,11 @@
   position: static;
   margin-inline-start: auto;
 }
+.pages-anywidget-view .pages-chart-header > h3 {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
 .pages-chart-frame {
   min-width: 0;
   padding: 12px 12px 8px;
@@ -959,6 +970,14 @@
 .wordgard-diagram-actions .embed-discussion:has(.embed-comment-count[hidden]) > .embed-comment {
   min-width: 32px;
   padding-inline: 8px;
+  justify-content: center;
+  border-radius: 999px;
+}
+.wordgard-diagram-actions
+  .embed-discussion:has(.embed-comment[hidden])
+  > .embed-comment-count {
+  min-width: 32px;
+  padding-inline: 10px;
   justify-content: center;
   border-radius: 999px;
 }

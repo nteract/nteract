@@ -202,46 +202,74 @@ export function createMemberSearch({
 } = {}) {
   const state$ = new BehaviorSubject(MEMBER_SEARCH_IDLE);
   const input$ = new Subject();
-  const waits = new Subscription();
+  let waits = null;
+  let subscription = null;
+  let limitDeadline = null;
+  const scheduleWait = (delayMs) => {
+    waits?.add(
+      timer(delayMs, scheduler).subscribe(() => {
+        limitDeadline = null;
+        dispatch({ type: "resumed" });
+        const resumed = state$.value;
+        if (resumed.name === "idle" && resumed.query)
+          input$.next({ organizationId: resumed.organizationId, query: resumed.query });
+      }),
+    );
+  };
   const dispatch = (event) => {
     const previous = state$.value;
     const next = memberSearchTransition(previous, event);
     if (next === previous) return;
+    if (next.name !== "limited") limitDeadline = null;
     state$.next(next);
     // The host's wait: when it ends, the latest query searches.
-    if (next.name === "limited" && previous.name !== "limited")
-      waits.add(
-        timer(next.retryAfterMs, scheduler).subscribe(() => {
-          dispatch({ type: "resumed" });
-          const resumed = state$.value;
-          if (resumed.name === "idle" && resumed.query)
-            input$.next({ organizationId: resumed.organizationId, query: resumed.query });
-        }),
-      );
+    if (next.name === "limited" && previous.name !== "limited") {
+      limitDeadline = scheduler.now() + next.retryAfterMs;
+      scheduleWait(next.retryAfterMs);
+    }
   };
-  const subscription = input$
-    .pipe(
-      tap((input) => dispatch({ type: "typed", ...input })),
-      debounceTime(debounceMs, scheduler),
-      map(({ organizationId, query }) => ({ organizationId, query: trimmed(query) })),
-      filter((input) => state$.value.name === "waiting" && same(state$.value, input)),
-      switchMap(({ organizationId, query }) =>
-        defer(() => {
-          dispatch({ type: "started", organizationId, query });
-          return asked(search, { organizationId, query });
-        }).pipe(
-          take(1),
-          map((value) => ({
-            type: "answered",
-            organizationId,
-            query,
-            members: shownMembers(value),
-          })),
-          catchError((error) => [{ type: "failed", organizationId, query, error }]),
-        ),
+  const pipeline$ = input$.pipe(
+    tap((input) => dispatch({ type: "typed", ...input })),
+    debounceTime(debounceMs, scheduler),
+    map(({ organizationId, query }) => ({ organizationId, query: trimmed(query) })),
+    filter((input) => state$.value.name === "waiting" && same(state$.value, input)),
+    switchMap(({ organizationId, query }) =>
+      defer(() => {
+        dispatch({ type: "started", organizationId, query });
+        return asked(search, { organizationId, query });
+      }).pipe(
+        take(1),
+        map((value) => ({
+          type: "answered",
+          organizationId,
+          query,
+          members: shownMembers(value),
+        })),
+        catchError((error) => [{ type: "failed", organizationId, query, error }]),
       ),
-    )
-    .subscribe(dispatch);
+    ),
+  );
+  function activate() {
+    if (subscription && !subscription.closed) return;
+    waits = new Subscription();
+    subscription = pipeline$.subscribe(dispatch);
+    // Re-activating after a dispose() clears any search or debounce that
+    // dispose() aborted, and re-arms a host wait timer for its remaining time.
+    const current = state$.value;
+    if (current.name === "waiting" || current.name === "searching") dispatch({ type: "reset" });
+    else if (current.name === "limited") {
+      const remaining =
+        limitDeadline === null ? current.retryAfterMs : Math.max(0, limitDeadline - scheduler.now());
+      scheduleWait(remaining);
+    }
+  }
+  function dispose() {
+    subscription?.unsubscribe();
+    subscription = null;
+    waits?.unsubscribe();
+    waits = null;
+  }
+  activate();
   return {
     state$,
     getState: () => state$.value,
@@ -251,10 +279,7 @@ export function createMemberSearch({
     reset() {
       dispatch({ type: "reset" });
     },
-    dispose() {
-      subscription.unsubscribe();
-      waits.unsubscribe();
-      state$.complete();
-    },
+    activate,
+    dispose,
   };
 }

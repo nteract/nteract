@@ -2,7 +2,7 @@ import { Elt } from "wordgard/doc";
 import { Decoration, Widget } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
 import { validAlignment } from "../model/node-registry.mjs";
-import { embedDiscussion } from "./embed-discussion.mjs";
+import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.mjs";
 import { PagesImage } from "./wordgard-model.mjs";
 import { imageLifecycle } from "./image-lifecycle.mjs";
 import { maximizeButton } from "./diagram-icons.mjs";
@@ -53,7 +53,7 @@ const image = Widget.define({
         if (expandButton) expandButton.hidden = phase !== "ready";
       },
     });
-    const state = { lifecycle, viewer: null };
+    const state = { lifecycle, viewer: null, comment: null };
     mounted.set(dom, state);
 
     const open = (opener) => {
@@ -98,7 +98,7 @@ const image = Widget.define({
     actions.className = "wordgard-diagram-actions pages-image-actions";
     actions.setAttribute("role", "group");
     actions.setAttribute("aria-label", "Image actions");
-    if (comments) embedDiscussion(actions, "image", comments, dom);
+    if (comments) state.comment = embedDiscussion(actions, "image", comments, dom);
     if (expandButton) {
       actions.append(expandButton);
       expandButton.addEventListener("pointerdown", (event) => event.preventDefault());
@@ -108,7 +108,11 @@ const image = Widget.define({
     return dom;
   },
   connect(_value, dom) {
-    mounted.get(dom)?.lifecycle.connect();
+    const state = mounted.get(dom);
+    state?.lifecycle.connect();
+    // Refresh once connected so comments.count(dom) sees editor.dom.contains(dom).
+    const EventCtor = dom.ownerDocument.defaultView?.Event ?? Event;
+    state?.comment?.dispatchEvent(new EventCtor(COMMENT_ACCESS_EVENT));
   },
   disconnect(_value, dom) {
     const state = mounted.get(dom);

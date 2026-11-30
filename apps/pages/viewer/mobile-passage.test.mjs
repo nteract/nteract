@@ -5,7 +5,11 @@ import test from "node:test";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
 import { resolveCommentDraft } from "./comment-draft.mjs";
-import { registerMobilePassages, selectedMobilePassage } from "./mobile-passage.mjs";
+import {
+  registerMobilePassages,
+  selectedMobilePassage,
+  selectedMobileRange,
+} from "./mobile-passage.mjs";
 
 function fixture(source) {
   const dom = new JSDOM("<article><wg-content></wg-content><wg-content></wg-content></article>");
@@ -38,21 +42,62 @@ test("a backwards phone selection captures the chosen occurrence in its original
 
 test("only native ranges that can anchor a comment offer the selection action", () => {
   const { selection, text, article, other } = fixture("a b");
+  selection.setBaseAndExtent(text, 1, text, 1);
+  assert.equal(selectedMobileRange(article), null, "collapsed");
+  assert.equal(selectedMobilePassage(article), null, "collapsed");
   selection.setBaseAndExtent(text, 1, text, 2);
+  assert.equal(selectedMobileRange(article), null, "whitespace");
   assert.equal(selectedMobilePassage(article), null, "whitespace");
   selection.setBaseAndExtent(text, 0, other.firstChild, 3);
+  assert.equal(selectedMobileRange(article), null, "cross-block");
   assert.equal(selectedMobilePassage(article), null, "cross-block");
   const label = article.firstElementChild.appendChild(
     article.ownerDocument.createTextNode("widget caption"),
   );
   selection.setBaseAndExtent(label, 0, label, 6);
+  assert.equal(selectedMobileRange(article), null, "widget text maps to a single position");
   assert.equal(selectedMobilePassage(article), null, "widget text maps to a single position");
+});
+
+test("selectedMobileRange returns the native Range without calling Automerge cursor capture", () => {
+  const dom = new JSDOM("<article><wg-content></wg-content><wg-content></wg-content></article>");
+  try {
+    const article = dom.window.document.querySelector("article");
+    const [contentDOM, other] = article.children;
+    const source = "echo echo";
+    contentDOM.textContent = source;
+    other.textContent = "another block";
+    const text = contentDOM.firstChild;
+    const selection = dom.window.getSelection();
+    // Plain object (not an Automerge doc): A.getObjectId / A.getCursor would throw.
+    const replica = { doc: { blocks: { block: { richText: source } } } };
+    const wgToAm = Array.from({ length: source.length + 1 }, (_, pos) => pos);
+    const editor = { contentDOM, posAtDOM: (node, offset) => (node === text ? offset : 0) };
+    const forget = registerMobilePassages(editor, replica, "block", () => ({ wgToAm }));
+    selection.setBaseAndExtent(text, 5, text, 9);
+    const result = selectedMobileRange(article);
+    assert.ok(result?.range instanceof dom.window.Range);
+    assert.equal(result.range.toString(), "echo");
+    assert.equal(
+      selectedMobilePassage(article),
+      null,
+      "full capture fails without Automerge object ids",
+    );
+    forget();
+    assert.equal(selectedMobileRange(article), null);
+  } finally {
+    dom.window.close();
+  }
 });
 
 test("capture beyond the supported occurrence limit does not offer a broken action", () => {
   const { selection, text, article } = fixture("a".repeat(10001));
   selection.setBaseAndExtent(text, 10000, text, 10001);
+  assert.equal(selectedMobileRange(article), null);
   assert.equal(selectedMobilePassage(article), null);
+  selection.setBaseAndExtent(text, 9999, text, 10000);
+  assert.ok(selectedMobileRange(article));
+  assert.ok(selectedMobilePassage(article));
 });
 
 test("a native selection follows the same occurrence through edits or refuses a removed endpoint", () => {

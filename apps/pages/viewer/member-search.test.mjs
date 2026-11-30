@@ -416,3 +416,92 @@ test("after the host's wait the latest query searches, and not before", () => {
   assert.ok(seen.includes("100 limited:jess"));
   assert.equal(seen.at(-1), "1050 results:jess");
 });
+
+test("dispose then activate (StrictMode remount) aborts in-flight work and still emits results cleanly", () => {
+  const scheduler = new TestScheduler((actual, expected) => assert.deepEqual(actual, expected));
+  const searched = [];
+  const aborted = [];
+  const seen = [];
+  scheduler.run(({ cold, flush }) => {
+    const search = ({ query }, signal) => {
+      searched.push({ query, at: scheduler.now() });
+      signal.addEventListener("abort", () => aborted.push(query));
+      return timer(20, scheduler).pipe(
+        map(() => ({ members: [{ id: `${query}-id`, name: `Match ${query}` }] })),
+      );
+    };
+    const picker = createMemberSearch({ search, debounceMs: 25, scheduler });
+    const sub = picker.state$.subscribe((state) => seen.push({ at: scheduler.now(), ...state }));
+    // Initial StrictMode double-mount cycle before typing.
+    picker.dispose();
+    picker.activate();
+    cold("0ms a").subscribe(() => picker.type(org, "jes"));
+    // Dispose mid-flight while searching "jes", then re-activate and type the same query.
+    cold("30ms a").subscribe(() => picker.dispose());
+    cold("40ms a").subscribe(() => {
+      picker.activate();
+      picker.type(org, "jes");
+    });
+    flush();
+    sub.unsubscribe();
+    picker.dispose();
+  });
+  assert.deepEqual(searched, [
+    { query: "jes", at: 25 },
+    { query: "jes", at: 65 },
+  ]);
+  assert.deepEqual(aborted, ["jes"]);
+  assert.deepEqual(seen.at(-1), {
+    at: 85,
+    name: "results",
+    organizationId: org,
+    query: "jes",
+    members: [{ id: "jes-id", name: "Match jes", imageUrl: null }],
+  });
+});
+
+test("dispose then activate during a rate-limit wait preserves the remaining deadline", () => {
+  const runCase = (activateAt) => {
+    const scheduler = new TestScheduler((actual, expected) => assert.deepEqual(actual, expected));
+    const searched = [];
+    const seen = [];
+    scheduler.run(({ cold, flush }) => {
+      const search = ({ query }) => {
+        searched.push({ query, at: scheduler.now() });
+        return searched.length === 1
+          ? throwError(() => Object.assign(Error("Too many"), { status: 429, retryAfterMs: 1000 }))
+          : of({ members: [] });
+      };
+      const picker = createMemberSearch({ search, debounceMs: 25, scheduler });
+      const sub = picker.state$.subscribe((state) =>
+        seen.push(`${scheduler.now()} ${state.name}:${state.query}`),
+      );
+      cold("0ms a").subscribe(() => picker.type(org, "jes"));
+      cold("100ms a").subscribe(() => picker.type(org, "jess"));
+      cold("400ms a").subscribe(() => picker.dispose());
+      cold(`${activateAt}ms a`).subscribe(() => picker.activate());
+      flush();
+      sub.unsubscribe();
+      picker.dispose();
+    });
+    return { searched, seen };
+  };
+
+  // Re-activating at 500ms while the wait ends at 1025ms waits only the remaining 525ms.
+  const midWait = runCase(500);
+  assert.deepEqual(midWait.searched, [
+    { query: "jes", at: 25 },
+    { query: "jess", at: 1050 },
+  ]);
+  assert.ok(midWait.seen.includes("1025 idle:jess"));
+  assert.equal(midWait.seen.at(-1), "1050 results:jess");
+
+  // Re-activating after the original 1025ms deadline resumes immediately.
+  const pastDeadline = runCase(1200);
+  assert.deepEqual(pastDeadline.searched, [
+    { query: "jes", at: 25 },
+    { query: "jess", at: 1225 },
+  ]);
+  assert.ok(pastDeadline.seen.includes("1200 idle:jess"));
+  assert.equal(pastDeadline.seen.at(-1), "1225 results:jess");
+});
