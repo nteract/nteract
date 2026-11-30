@@ -219,7 +219,10 @@ test("a title change rewrites only the title row, and a title match outranks a b
   });
   assert.deepEqual(result, { applied: true, missing: [], written: 1, removed: 0 });
   assert.deepEqual(sectionRows(storage, id(1)), before);
-  assert.equal(storage.rows("SELECT title FROM search_pages WHERE page_id = ?", id(1))[0].title, "Capybaras");
+  assert.equal(
+    storage.rows("SELECT title FROM search_pages WHERE page_id = ?", id(1))[0].title,
+    "Capybaras",
+  );
   const hits = search(storage, "capybaras");
   assert.deepEqual(ids(hits), [id(1), id(2)]);
   assert.equal(hits[0].title_match, true);
@@ -235,7 +238,10 @@ test("removePage leaves activity; forgetPageActivity removes it", async (t) => {
   removePage(storage, id(1));
   assert.deepEqual(ids(search(storage, "axolotl")), [id(2)]);
   assert.deepEqual(indexStats(storage), { pages: 1, sections: 1, incomplete: 0 });
-  assert.deepEqual(readPageActivity(storage, [id(1)]), new Map([[id(1), { edited_ms: 0, opened_ms: NOW - DAY }]]));
+  assert.deepEqual(
+    readPageActivity(storage, [id(1)]),
+    new Map([[id(1), { edited_ms: 0, opened_ms: NOW - DAY }]]),
+  );
   forgetPageActivity(storage, id(1));
   assert.deepEqual(readPageActivity(storage, [id(1)]), new Map());
   integrity(storage);
@@ -310,7 +316,10 @@ test("boostedRank and recencyMs edge cases", () => {
   const never = { contentMs: 0, editedMs: 0, openedMs: 0 };
   assert.equal(boostedRank(-2, never, NOW), -2);
   // Content changed now, never touched: only the content term.
-  assert.equal(boostedRank(-2, { ...never, contentMs: NOW }, NOW), -2 * (1 + SEARCH_RECENCY.content));
+  assert.equal(
+    boostedRank(-2, { ...never, contentMs: NOW }, NOW),
+    -2 * (1 + SEARCH_RECENCY.content),
+  );
   // A future time counts as age 0.
   assert.equal(
     boostedRank(-2, { contentMs: NOW + DAY, editedMs: NOW + DAY, openedMs: 0 }, NOW),
@@ -350,12 +359,20 @@ test("mergeHits re-ranks foreign hits with the caller's activity and keeps the b
   const activity = new Map([[id(2), { edited_ms: 0, opened_ms: NOW }]]);
   const merged = mergeHits([own, foreign], { activity, now: NOW });
   assert.deepEqual(ids(merged), [id(2), id(1), id(3)]);
-  assert.equal(merged[0].rank, boostedRank(-2, { contentMs: Date.parse(ago(30)), editedMs: 0, openedMs: NOW }, NOW));
+  assert.equal(
+    merged[0].rank,
+    boostedRank(-2, { contentMs: Date.parse(ago(30)), editedMs: 0, openedMs: NOW }, NOW),
+  );
   assert.deepEqual(ids(mergeHits([own, foreign], { activity, now: NOW, limit: 1 })), [id(2)]);
   // Recency listings merge by time.
   const listed = (n, days) => ({ ...hit(n, null, days), rank: null });
   assert.deepEqual(
-    ids(mergeHits([[listed(1, 10)], [listed(2, 5), listed(3, 20)]], { activity: new Map(), now: NOW })),
+    ids(
+      mergeHits([[listed(1, 10)], [listed(2, 5), listed(3, 20)]], {
+        activity: new Map(),
+        now: NOW,
+      }),
+    ),
     [id(2), id(1), id(3)],
   );
 });
@@ -365,8 +382,14 @@ test("activity times only move forward", (t) => {
   recordPageActivity(storage, { pageId: id(1), editedAt: ago(2), openedAt: ago(1) });
   recordPageActivity(storage, { pageId: id(1), editedAt: ago(5), openedAt: ago(0) });
   recordPageActivity(storage, { pageId: id(1) });
-  assert.deepEqual(readPageActivity(storage, [id(1), id(2)]), new Map([[id(1), { edited_ms: NOW - 2 * DAY, opened_ms: NOW }]]));
-  assert.throws(() => recordPageActivity(storage, { pageId: id(1), openedAt: "yesterday" }), TypeError);
+  assert.deepEqual(
+    readPageActivity(storage, [id(1), id(2)]),
+    new Map([[id(1), { edited_ms: NOW - 2 * DAY, opened_ms: NOW }]]),
+  );
+  assert.throws(
+    () => recordPageActivity(storage, { pageId: id(1), openedAt: "yesterday" }),
+    TypeError,
+  );
 });
 
 test("pagesToIndex returns absent, incomplete and old-version Pages", async (t) => {
@@ -384,7 +407,14 @@ test("every invalid_push bound", async (t) => {
   const storage = index(t);
   const inputs = await page(t, { n: 1, title: "Bounds", markdown: "# A\n\nfine" });
   const base = planPush({ ...inputs, known: new Set() });
-  const row = (key, text) => ({ key, anchor: null, node_id: null, heading: null, heading_path: [], text });
+  const row = (key, text) => ({
+    key,
+    anchor: null,
+    node_id: null,
+    heading: null,
+    heading_path: [],
+    text,
+  });
   const keys = (n) => Array.from({ length: n }, (_, i) => `k${i}`);
   const cases = [
     [{ ...base, order: keys(SEARCH_MAX_ROWS + 1) }, "owned"],
@@ -426,7 +456,18 @@ test("FTS operators in a query are plain words", async (t) => {
     title: "Ops",
     markdown: "near and or not the heading column with stars",
   });
-  for (const query of ["AND", "a OR b", "NOT heading", "NEAR(a b, 2)", "*", "heading:column", "(", '"', "^x", "-column"])
+  for (const query of [
+    "AND",
+    "a OR b",
+    "NOT heading",
+    "NEAR(a b, 2)",
+    "*",
+    "heading:column",
+    "(",
+    '"',
+    "^x",
+    "-column",
+  ])
     assert.doesNotThrow(() => search(storage, query), query);
   assert.deepEqual(ids(search(storage, "near and or not")), [id(1)]);
   assert.deepEqual(ids(search(storage, "heading:column")), [id(1)]);

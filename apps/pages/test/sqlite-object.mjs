@@ -66,7 +66,9 @@ export class SqliteObjectStorage {
       },
       get databaseSize() {
         return sqlite
-          .prepare("SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()")
+          .prepare(
+            "SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()",
+          )
           .get().bytes;
       },
     };
