@@ -36,7 +36,9 @@ test("searchRecipients: the owner, then direct members with a reading role", () 
     { principal: "user:c", source: "shared" },
     { principal: "user:e", source: "shared" },
   ]);
-  assert.deepEqual(searchRecipients({ owner: "user:o" }), [{ principal: "user:o", source: "owned" }]);
+  assert.deepEqual(searchRecipients({ owner: "user:o" }), [
+    { principal: "user:o", source: "owned" },
+  ]);
 });
 
 test("pushKeys makes repeated hashes unique by their repeat count", () => {
@@ -53,7 +55,10 @@ test("planPush sends the order always and rows only outside `known`", async (t) 
   assert.equal(full.content_updated_at, contentUpdatedAt);
   assert.equal(full.builder_version, SEARCH_BUILDER_VERSION);
   assert.equal(full.truncated, false);
-  assert.deepEqual(full.order, page.sections.map((section) => section.hash));
+  assert.deepEqual(
+    full.order,
+    page.sections.map((section) => section.hash),
+  );
   assert.deepEqual(full.rows[1], {
     key: page.sections[1].hash,
     anchor: "two",

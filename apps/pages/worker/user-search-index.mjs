@@ -203,8 +203,7 @@ function validatePush(push, source) {
   if (!SEARCH_SOURCES.includes(source)) throw invalid("source must be 'owned' or 'shared'");
   if (typeof push?.page_id !== "string" || !push.page_id) throw invalid("page_id is required");
   if (typeof push.title !== "string") throw invalid("title must be a string");
-  if (!validTime(push.content_updated_at))
-    throw invalid("content_updated_at must be an ISO time");
+  if (!validTime(push.content_updated_at)) throw invalid("content_updated_at must be an ISO time");
   if (!Number.isSafeInteger(push.builder_version) || push.builder_version < 1)
     throw invalid("builder_version must be a positive integer");
   if (!Array.isArray(push.order) || push.order.length > SEARCH_MAX_ROWS)
@@ -231,7 +230,8 @@ function validatePush(push, source) {
       throw invalid(`a row's text is over ${SEARCH_ROW_MAX_BYTES} bytes`);
     total += bytes + utf8(row.heading ?? "");
   }
-  if (total > SEARCH_PAGE_MAX_BYTES) throw invalid(`the text is over ${SEARCH_PAGE_MAX_BYTES} bytes`);
+  if (total > SEARCH_PAGE_MAX_BYTES)
+    throw invalid(`the text is over ${SEARCH_PAGE_MAX_BYTES} bytes`);
 }
 
 /** Write the title row when it is absent or its text changed. Returns the
@@ -305,7 +305,10 @@ export function applyPagePush(storage, push, { source, projectId, now = Date.now
   const { sql } = storage;
   return storage.transactionSync(() => {
     const [stored] = sql
-      .exec("SELECT content_updated_at, project_id FROM search_pages WHERE page_id = ?", push.page_id)
+      .exec(
+        "SELECT content_updated_at, project_id FROM search_pages WHERE page_id = ?",
+        push.page_id,
+      )
       .toArray();
     if (stored && stored.content_updated_at > push.content_updated_at)
       return { applied: false, missing: [], written: 0, removed: 0 };
@@ -483,7 +486,8 @@ function compareHits(sort) {
   const rankOf = (entry) => entry.hit.rank ?? Infinity;
   const byRank = (a, b) => (rankOf(a) < rankOf(b) ? -1 : rankOf(a) > rankOf(b) ? 1 : 0);
   const byRecency = (a, b) => b.recency - a.recency;
-  const byId = (a, b) => (a.hit.page_id < b.hit.page_id ? -1 : a.hit.page_id > b.hit.page_id ? 1 : 0);
+  const byId = (a, b) =>
+    a.hit.page_id < b.hit.page_id ? -1 : a.hit.page_id > b.hit.page_id ? 1 : 0;
   return sort === "recent"
     ? (a, b) => byRecency(a, b) || byRank(a, b) || byId(a, b)
     : (a, b) => byRank(a, b) || byRecency(a, b) || byId(a, b);
@@ -627,16 +631,16 @@ export function searchIndex(
   const expression = validateSearch({ query, projectId, pageIds, limit, sort, personal, now });
   const { sql } = storage;
   const filter = pageFilter({ projectId, pageIds });
-  const entries = (expression ? matchingPages(sql, expression, filter) : listedPages(sql, filter)).map(
-    (row) => {
-      const times = timesOf(row, personal);
-      const rank = expression ? boostedRank(row.text_rank, times, now) : null;
-      return {
-        hit: hitOf(row, expression ? row.text_rank : null, rank),
-        recency: recencyMs(times, personal),
-      };
-    },
-  );
+  const entries = (
+    expression ? matchingPages(sql, expression, filter) : listedPages(sql, filter)
+  ).map((row) => {
+    const times = timesOf(row, personal);
+    const rank = expression ? boostedRank(row.text_rank, times, now) : null;
+    return {
+      hit: hitOf(row, expression ? row.text_rank : null, rank),
+      recency: recencyMs(times, personal),
+    };
+  });
   const hits = entries
     .sort(compareHits(expression ? sort : "recent"))
     .slice(0, limit)
@@ -653,7 +657,10 @@ export function searchIndex(
  * for every hit's Page. A Page in more than one list keeps its better hit.
  * Sorted as searchIndex sorts and cut to `limit`. Pure.
  */
-export function mergeHits(lists, { activity, now, limit = SEARCH_DEFAULT_LIMIT, sort = "relevance" }) {
+export function mergeHits(
+  lists,
+  { activity, now, limit = SEARCH_DEFAULT_LIMIT, sort = "relevance" },
+) {
   const compare = compareHits(sort);
   const best = new Map();
   for (const hit of lists.flat()) {
