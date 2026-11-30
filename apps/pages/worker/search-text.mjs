@@ -1,9 +1,8 @@
 /**
- * What every Pages search index shares: the query parser, the result and
- * snippet limits, the bm25 weights and the text cleaning a write applies.
- * worker/search-index.mjs (D1) and worker/user-search-index.mjs (a Catalog
- * object's SQLite) import it, so both parse a query and mark a snippet the
- * same way. Pure; imports nothing.
+ * The text rules of Pages search: the query parser, the result and snippet
+ * limits, the bm25 weights and the text cleaning a write applies.
+ * worker/user-search-index.mjs, the index in a Catalog object's SQLite,
+ * imports it. Pure; imports nothing.
  */
 
 /** The longest query, in UTF-16 code units, as list_pages allows. */

@@ -38,6 +38,10 @@ await writeFile(
       : []),
     ...(process.env.PAGES_E2E_ONLY === "true" ? ["PAGES_E2E_ONLY=true"] : []),
     `PAGES_CATALOG_INDEX=${process.env.PAGES_CATALOG_INDEX ?? "1"}`,
+    // Body-text search (worker/search-gate.mjs) is off unless asked for.
+    ...(process.env.PAGES_SEARCH_INDEX
+      ? [`PAGES_SEARCH_INDEX=${process.env.PAGES_SEARCH_INDEX}`]
+      : []),
     "NOTEBOOK_CLOUD_OIDC_FLOW=server",
     `NOTEBOOK_CLOUD_PUBLIC_ORIGIN=${origin}`,
     `NOTEBOOK_CLOUD_OIDC_ISSUER=${origin}/dev/oidc`,
