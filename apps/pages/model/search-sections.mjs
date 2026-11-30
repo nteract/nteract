@@ -41,7 +41,7 @@ import { DATAFRAME_TITLE_MAX } from "../shared/dataset-assets.mjs";
  * the budgets, where a row splits), so each Page's next write replaces every
  * row.
  */
-export const SEARCH_BUILDER_VERSION = 2;
+export const SEARCH_BUILDER_VERSION = 1;
 /** The most UTF-8 bytes of `text` one row holds. */
 export const SEARCH_ROW_MAX_BYTES = 8 * 1024;
 /** The most rows one Page gives, continuation rows included. */
