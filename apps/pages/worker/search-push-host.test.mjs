@@ -5,7 +5,13 @@ import { sqliteObject } from "../test/sqlite-object.mjs";
 import { SEARCH_PUSH_KEY } from "./search-push.mjs";
 import { Page } from "./index.mjs";
 import { Storage } from "./trash-fixture.mjs";
-import { applyPagePush, migrateSearchIndex, removePage } from "./user-search-index.mjs";
+import { pageState } from "./authz.mjs";
+import {
+  applyPagePush,
+  clearSearchText,
+  migrateSearchIndex,
+  removePage,
+} from "./user-search-index.mjs";
 
 // Search push on a real Page host: real tool, sharing and lifecycle paths,
 // in-memory host storage, and a Catalog namespace whose search routes apply
@@ -33,6 +39,8 @@ async function host(t, { gate }) {
   const calls = [];
   const held = [];
   const indexes = new Map();
+  /** Principals whose Catalog answers 503. */
+  const down = new Set();
   const indexOf = (principal) => {
     if (!indexes.has(principal)) {
       const index = sqliteObject(t);
@@ -65,6 +73,7 @@ async function host(t, { gate }) {
           const path = new URL(request.url).pathname;
           const body = await request.json();
           calls.push({ principal, path, body });
+          if (down.has(principal)) return Response.json({ error: "busy" }, { status: 503 });
           return answer(principal, path, body);
         },
       }),
@@ -148,10 +157,24 @@ async function host(t, { gate }) {
     assert.equal(response.status, 200, JSON.stringify(response.body));
     await settle();
   };
-  const hostSync = (headers = {}) =>
+  const hostSync = (headers = {}, body) =>
     page.fetch(
-      new Request("https://pages.internal/internal/search-sync", { method: "POST", headers }),
+      new Request("https://pages.internal/internal/search-sync", {
+        method: "POST",
+        headers,
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      }),
     );
+  const trash = async () => {
+    const read = await tool("read_page", { comments: "none" });
+    const trashed = await call("/internal/trash", {
+      page_id: pageId,
+      revision: read.body.revision,
+      nonce: "search-push-host-trash",
+    });
+    assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+    await settle();
+  };
   return {
     page,
     storage,
@@ -165,6 +188,9 @@ async function host(t, { gate }) {
     call,
     settle,
     hostSync,
+    trash,
+    down,
+    indexOf,
   };
 }
 
@@ -227,25 +253,80 @@ test("with the gate on, edits, shares, revocations, Trash and restore reach the 
   assert.deepEqual(h.indexed(owner), ["We ship on Monday."]);
 });
 
-test("/internal/search-sync answers the pass outcome and refuses credentials", async (t) => {
+test("/internal/search-sync answers the pass outcome and whether the asker is a recipient", async (t) => {
   const h = await host(t, { gate: true });
   await h.create();
+  const owner = h.page.metadata.owner;
   const synced = await h.hostSync();
   assert.equal(synced.status, 200);
-  assert.deepEqual(await synced.json(), { outcome: "synced" });
+  assert.deepEqual(await synced.json(), { outcome: "synced", recipient: false });
+  // The owner's Catalog lost its rows; it names itself and gets them back.
+  clearSearchText(h.indexOf(owner));
+  const before = h.searchCalls().length;
+  const asked = await h.hostSync({}, { recipient: owner });
+  assert.deepEqual(await asked.json(), { outcome: "synced", recipient: true });
+  assert.equal(h.searchCalls().length > before, true);
+  assert.deepEqual(h.indexed(owner), ["We ship on Friday."]);
+  // A Catalog that is not a recipient is told so and gets nothing.
+  const stranger = await h.hostSync({}, { recipient: VIEWER });
+  assert.deepEqual(await stranger.json(), { outcome: "synced", recipient: false });
+  assert.equal(
+    h.searchCalls().some(({ principal }) => principal === VIEWER),
+    false,
+  );
+  assert.equal((await h.hostSync({}, { recipient: 7 })).status, 400);
   for (const headers of [{ authorization: "Bearer token" }, { cookie: "session=1" }]) {
     const refused = await h.hostSync(headers);
     assert.equal(refused.status, 403);
   }
 });
 
-test("a purge stops the writer and deletes its record", async (t) => {
+test("a purge stops the writer; the record stays for the removals", async (t) => {
   const h = await host(t, { gate: true });
   await h.create();
   assert.ok(await h.storage.get(SEARCH_PUSH_KEY));
   await h.page.applyLifecycle([{ type: "closePolicy" }, { type: "deleteDocument" }], {});
   assert.equal(h.page.searchPush.state.name, "stopped");
-  assert.equal(await h.storage.get(SEARCH_PUSH_KEY), undefined);
+  assert.ok(await h.storage.get(SEARCH_PUSH_KEY));
   const synced = await h.hostSync();
-  assert.deepEqual(await synced.json(), { outcome: "stopped" });
+  assert.deepEqual(await synced.json(), { outcome: "stopped", recipient: false });
+});
+
+test("a purge repeats until every reader's index has removed the Page", async (t) => {
+  const h = await host(t, { gate: true });
+  await h.create();
+  const owner = h.page.metadata.owner;
+  await h.setRole("viewer", "search-push-host-purge-share");
+  assert.deepEqual(h.indexed(VIEWER), ["We ship on Friday."]);
+  // The viewer's Catalog is down when the Page goes to Trash.
+  h.down.add(VIEWER);
+  await h.trash();
+  assert.equal(h.indexed(owner), "removed");
+  assert.deepEqual(h.indexed(VIEWER), ["We ship on Friday."]);
+  assert.deepEqual((await h.storage.get(SEARCH_PUSH_KEY)).held, { [VIEWER]: 0 });
+
+  const preview = await h.call("/internal/purge", { page_id: pageId, action: "preview" });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  const confirm = () =>
+    h.call("/internal/purge", {
+      page_id: pageId,
+      action: "confirm",
+      preview_token: preview.body.preview_token,
+      nonce: "search-push-host-purge",
+    });
+  const failed = await confirm();
+  assert.ok(failed.status >= 500, JSON.stringify(failed));
+  assert.deepEqual(h.indexed(VIEWER), ["We ship on Friday."]);
+  assert.deepEqual((await h.storage.get(SEARCH_PUSH_KEY)).held, { [VIEWER]: 0 });
+
+  h.down.delete(VIEWER);
+  const retried = await confirm();
+  assert.equal(retried.status, 200, JSON.stringify(retried.body));
+  assert.equal(pageState(h.page.metadata), "deleted");
+  assert.equal(h.indexed(VIEWER), "removed");
+  const [row] = h
+    .indexOf(VIEWER)
+    .rows("SELECT lifecycle_revision FROM search_pages WHERE page_id = ?", pageId);
+  assert.equal(row.lifecycle_revision, h.page.metadata.lifecycleRevision);
+  assert.equal(await h.storage.get(SEARCH_PUSH_KEY), undefined);
 });

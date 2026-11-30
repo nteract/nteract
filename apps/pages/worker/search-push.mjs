@@ -13,8 +13,9 @@
  * turns into a second push at the same content time.
  *
  * Every push carries the host's ACL and lifecycle revisions and its search
- * push state: a `revision` that rises each time the pushed content changes,
- * and the `snapshot` that names that content (pushSnapshot). The
+ * push state: a `revision` that rises each time the pushed content or its
+ * content time changes, and the `snapshot` that names that content
+ * (pushSnapshot). The
  * recipient's index fences on all three revisions
  * (worker/user-search-index.mjs). When access changes or the Page leaves
  * the active state, `removedRecipients` names who must remove it.
@@ -104,16 +105,21 @@ export async function pushSnapshot({
 }
 
 /**
- * The Page host's search push state after naming `snapshot`: `{ revision,
- * snapshot }`. The same snapshot keeps `previous`; a different one takes the
- * next revision; with no previous state the revision starts at 1. The host
+ * The Page host's search push state after naming `snapshot` at content time
+ * `contentUpdatedAt` (ISO, or null): `{ revision, snapshot, contentUpdatedAt
+ * }`. The same snapshot and content time keep `previous`'s revision; a
+ * change to either takes the next revision; with no previous state the
+ * revision starts at 1. A content time that moves without a new snapshot (a
+ * formatting-only edit, a changed link target) still takes a revision, so
+ * every recipient is behind and its index takes the later time. The host
  * stores this state with the Page and reads it before each push, so the
  * revision never decreases and orders two contents for every recipient.
  */
-export function nextPushState(previous, snapshot) {
-  if (!previous) return { revision: 1, snapshot };
-  if (previous.snapshot === snapshot) return previous;
-  return { revision: previous.revision + 1, snapshot };
+export function nextPushState(previous, snapshot, contentUpdatedAt = null) {
+  if (!previous) return { revision: 1, snapshot, contentUpdatedAt };
+  if (previous.snapshot === snapshot && (previous.contentUpdatedAt ?? null) === contentUpdatedAt)
+    return { revision: previous.revision, snapshot, contentUpdatedAt };
+  return { revision: previous.revision + 1, snapshot, contentUpdatedAt };
 }
 
 /** The push for `sections` carrying the rows whose key `include` accepts. */
@@ -163,25 +169,34 @@ export function rowsForMissing(inputs, missing) {
 
 /**
  * The Page host's search push record, normative in the Page host's storage:
- * `{ revision, snapshot, heads, held }`.
+ * `{ revision, snapshot, contentUpdatedAt, heads, held }`.
  *
- * - `revision`, `snapshot`: nextPushState's state for the content last
- *   built. Recipients fence on `revision`, so it never decreases.
+ * - `revision`, `snapshot`, `contentUpdatedAt`: nextPushState's state for
+ *   the content last built. Recipients fence on `revision`, so it never
+ *   decreases. A record stored without `contentUpdatedAt` reads as null
+ *   (searchPushRecord), so its first pass with a content time takes the
+ *   next revision.
  * - `heads`: the Page document's Automerge heads when `snapshot` was built.
  * - `held[principal]`: the push revision that principal's index acknowledged
- *   complete. `0` means a push may have landed without an acknowledgement.
- *   A principal absent from `held` holds nothing from this host.
+ *   complete, or the removal it acknowledged has not happened yet. `0`
+ *   means a push or a removal may have landed without an acknowledgement,
+ *   so the principal gets a push while it is a recipient and a removal
+ *   while it is not. A principal absent from `held` holds nothing from this
+ *   host.
  *
  * Nothing can regenerate it: a lower revision would be refused by every
  * index, and a lost `held` entry would leave a revoked reader's copy in
- * place. Only the Page's deletion removes it.
+ * place. Only the Page's deletion removes it, once every principal in
+ * `held` has answered its removal (removeDeletedPage in
+ * search-push-writer.mjs).
  */
 export const SEARCH_PUSH_KEY = "host/search-push";
 
 const isRevision = (value) => Number.isSafeInteger(value) && value >= 0;
 
-/** The stored record, or null when there is none. Throws for a malformed
- * one: reading it as absent would restart its revision. */
+/** The stored record, or null when there is none. A record without
+ * `contentUpdatedAt` reads with it null. Throws for a malformed one: reading
+ * it as absent would restart its revision. */
 export function searchPushRecord(value) {
   if (value === undefined || value === null) return null;
   const valid =
@@ -189,12 +204,15 @@ export function searchPushRecord(value) {
     Number.isSafeInteger(value.revision) &&
     value.revision >= 1 &&
     typeof value.snapshot === "string" &&
+    (value.contentUpdatedAt === undefined ||
+      value.contentUpdatedAt === null ||
+      typeof value.contentUpdatedAt === "string") &&
     (value.heads === null || Array.isArray(value.heads)) &&
     value.held !== null &&
     typeof value.held === "object" &&
     Object.values(value.held).every(isRevision);
   if (!valid) throw Error("The search push record is malformed");
-  return value;
+  return value.contentUpdatedAt === undefined ? { ...value, contentUpdatedAt: null } : value;
 }
 
 /** Whether two head lists name the same document state, in any order. */
@@ -209,27 +227,37 @@ function sameHeads(a, b) {
  * [principal] }`. `recipients` is searchRecipients for the Page now,
  * `revision` the push revision of the content this pass built, and `built`
  * whether it built any. Pushes go to recipients whose `held` value is not
- * `revision`, and only when something was built. Removals go to every
- * principal in `held` that is not a recipient.
+ * `revision`, and to every recipient in `refresh` (a Set of principals
+ * whose Catalog asked for the Page, whatever `held` says), and only when
+ * something was built. Removals go to every principal in `held` that is not
+ * a recipient.
  */
-export function planSync(record, { recipients, revision, built }) {
+export function planSync(record, { recipients, revision, built, refresh = new Set() }) {
   const held = record?.held ?? {};
   const listed = new Set(recipients.map((recipient) => recipient.principal));
   return {
-    pushes: built ? recipients.filter(({ principal }) => held[principal] !== revision) : [],
+    pushes: built
+      ? recipients.filter(({ principal }) => refresh.has(principal) || held[principal] !== revision)
+      : [],
     removals: Object.keys(held).filter((principal) => !listed.has(principal)),
   };
 }
 
 /**
  * Whether a host restoring `record` has a pass to run: there is no record,
- * the document's `heads` differ from the record's (null `heads`: no open
- * document, so no comparison), a recipient's `held` value is not the
- * record's revision, or a principal in `held` is no longer a recipient.
+ * the document's `heads` or the host's content time `contentUpdatedAt`
+ * differ from the record's (null `heads`: no open document, so neither is
+ * compared; an undefined `contentUpdatedAt` is not compared), a
+ * recipient's `held` value is not the record's revision, or a principal in
+ * `held` is no longer a recipient.
  */
-export function syncPending(record, { heads, recipients }) {
+export function syncPending(record, { heads, recipients, contentUpdatedAt }) {
   if (!record) return true;
-  if (heads !== null && !sameHeads(heads, record.heads)) return true;
+  if (heads !== null) {
+    if (!sameHeads(heads, record.heads)) return true;
+    if (contentUpdatedAt !== undefined && contentUpdatedAt !== (record.contentUpdatedAt ?? null))
+      return true;
+  }
   const listed = new Set(recipients.map((recipient) => recipient.principal));
   return (
     recipients.some(({ principal }) => record.held[principal] !== record.revision) ||
@@ -237,23 +265,41 @@ export function syncPending(record, { heads, recipients }) {
   );
 }
 
+/** Whether two `held` maps name the same principals at the same values. */
+function sameHeld(a, b) {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
 /**
- * The record a pass stores before its first delivery. With `state` (the
- * pass built content) it takes that push state and `heads`, and holds `0`
- * for each push target not yet in `held`, so a push that lands without an
- * acknowledgement still gets its removal. Without `state` the record is
- * unchanged. Returns `record` itself when nothing changes.
+ * The record a pass stores before its first delivery. It holds `0` for each
+ * push target not yet in `held`, so a push that lands without an
+ * acknowledgement still gets its removal, and `0` for each removal target
+ * (`removals`), so a removal that lands without an acknowledgement still
+ * gets a push if the principal becomes a recipient again. With `state` (the
+ * pass built content) it takes that push state and `heads`; without it,
+ * the record keeps its own. Returns `record` itself when nothing changes.
  */
-export function aheadRecord(record, { state, heads, pushes }) {
-  if (!state) return record;
+export function aheadRecord(record, { state, heads, pushes, removals = [] }) {
+  if (!state && !record) return record;
   const held = { ...record?.held };
-  for (const { principal } of pushes) held[principal] ??= 0;
-  const next = { revision: state.revision, snapshot: state.snapshot, heads, held };
+  if (state) for (const { principal } of pushes) held[principal] ??= 0;
+  for (const principal of removals) held[principal] = 0;
+  const next = state
+    ? {
+        revision: state.revision,
+        snapshot: state.snapshot,
+        contentUpdatedAt: state.contentUpdatedAt ?? null,
+        heads,
+        held,
+      }
+    : { ...record, held };
   return record &&
     record.revision === next.revision &&
     record.snapshot === next.snapshot &&
-    sameHeads(record.heads, heads) &&
-    Object.keys(held).length === Object.keys(record.held).length
+    (record.contentUpdatedAt ?? null) === next.contentUpdatedAt &&
+    (record.heads === next.heads || sameHeads(record.heads, next.heads)) &&
+    sameHeld(record.held, held)
     ? record
     : next;
 }

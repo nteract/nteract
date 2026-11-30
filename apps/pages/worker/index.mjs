@@ -292,8 +292,13 @@ import {
 import { PAGE_CARD_KEY, PageCardWriter } from "./page-card-writer.mjs";
 import { pageSearchSections } from "../model/search-sections.mjs";
 import { searchIndexEnabled } from "./search-gate.mjs";
-import { SEARCH_PUSH_KEY } from "./search-push.mjs";
-import { SearchPushWriter, searchPushBounds } from "./search-push-writer.mjs";
+import { searchRecipients } from "./search-push.mjs";
+import {
+  SearchCallRefused,
+  SearchPushWriter,
+  removeDeletedPage,
+  searchPushBounds,
+} from "./search-push-writer.mjs";
 import { allowedPageCards, parsePageCardIds, readPageCards } from "./page-cards.mjs";
 import {
   CARD_IMAGE_REVISION_KEY,
@@ -5566,6 +5571,26 @@ function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt }
 export const alarmRetryDelay = (failures) =>
   Math.min(60_000, 2_000 * 2 ** Math.max(0, failures - 1));
 
+/** `/internal/search-sync`'s body: `{ recipient }`, the asking Catalog's
+ * principal, optional. No body is `{}`. */
+async function searchSyncBody(request) {
+  const text = await request.text();
+  let body = {};
+  try {
+    if (text) body = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "Search sync body must be JSON");
+  }
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    (body.recipient !== undefined && (typeof body.recipient !== "string" || !body.recipient))
+  )
+    throw new HttpError(400, "recipient must be a principal");
+  return body;
+}
+
 export class Page {
   constructor(ctx, env) {
     // Every storage user this host builds reaches storage through this one
@@ -6873,26 +6898,37 @@ export class Page {
       },
       metadata: () => this.metadata,
       heads: () => (this.handle ? A.getHeads(this.handle.doc()) : null),
-      // The answer is read inside the deadline too: a body that never ends
-      // is a timeout.
-      send: (principal, path, body) =>
-        withTimeout(
-          (async () => {
-            const response = await this.env.CATALOGS.getByName(principal).fetch(
-              new Request(`https://pages.internal${path}`, {
-                method: "POST",
-                body: JSON.stringify(body),
-              }),
-            );
-            if (!response.ok) throw Error(`Search push failed with ${response.status}`);
-            return await response.json();
-          })(),
-          searchPushBounds.timeoutMs,
-          "Search push timed out",
-        ),
+      contentTime: () => this.contentActivity?.value ?? null,
+      send: (principal, path, body) => this.searchSend(principal, path, body),
       hold: (work) => holdUntilSettled(this.ctx, work),
       onError: (error) => logFailure(error, "search-push"),
     });
+  }
+
+  /** POST `body` to `principal`'s Catalog search route `path`, under
+   * searchPushBounds.timeoutMs: the search push writer's `send`
+   * (search-push-writer.mjs). The answer is read inside the deadline too: a
+   * body that never ends is a timeout. A 4xx rejects with SearchCallRefused
+   * (the Catalog answered); a 5xx, a throw or a timeout with another error. */
+  searchSend(principal, path, body) {
+    return withTimeout(
+      (async () => {
+        const response = await this.env.CATALOGS.getByName(principal).fetch(
+          new Request(`https://pages.internal${path}`, {
+            method: "POST",
+            body: JSON.stringify(body),
+          }),
+        );
+        if (response.status >= 400 && response.status < 500) {
+          await response.body?.cancel();
+          throw new SearchCallRefused(response.status);
+        }
+        if (!response.ok) throw Error(`Search push failed with ${response.status}`);
+        return await response.json();
+      })(),
+      searchPushBounds.timeoutMs,
+      "Search push timed out",
+    );
   }
 
   /** Remove this Page's card object and card images (card-images.mjs),
@@ -6959,7 +6995,9 @@ export class Page {
   }
 
   /** Stop recording for good and forget the stored content time, title
-   * projection, card and search push record: the Page is being deleted. A flush already storing
+   * projection and card: the Page is being deleted. The search push record
+   * stays for `retireIndex`, which deletes it once every reader's index has
+   * answered its removal. A flush already storing
    * its time lands before this delete. A card write still running when it
    * stops deletes the object again as it ends, whether its put landed or
    * timed out (page-card-writer.mjs); a delete that still misses leaves an
@@ -6977,9 +7015,6 @@ export class Page {
     await this.ctx.storage.delete(TITLE_PROJECTION_KEY);
     await this.ctx.storage.delete(PROJECTION_PENDING);
     await this.ctx.storage.delete(PAGE_CARD_KEY);
-    // The search push record exists only where the search gate is set
-    // (search-gate.mjs); with it off, a deletion writes nothing for search.
-    if (searchIndexEnabled(this.env)) await this.ctx.storage.delete(SEARCH_PUSH_KEY);
     await this.deleteCard();
   }
 
@@ -7731,8 +7766,19 @@ export class Page {
     // index is on. Unlike the projection it is not best-effort: the rows are
     // the only record, so a failure fails this step and the lifecycle repeats
     // it. Trash keeps tags.
-    if (pageState(this.metadata) === "deleted")
-      await deletePageTags(this.env, this.ctx, this.metadata.pageId);
+    if (pageState(this.metadata) !== "deleted") return;
+    await deletePageTags(this.env, this.ctx, this.metadata.pageId);
+    // Every reader's search index removes the Page, at the deleted record's
+    // revisions, before the search push record goes. It is a deletion step
+    // as the tag delete is: a Catalog that does not answer fails it and the
+    // lifecycle repeats it. With the search gate off it reads and writes
+    // nothing (search-gate.mjs).
+    if (searchIndexEnabled(this.env) && this.env.CATALOGS)
+      await removeDeletedPage({
+        storage: this.ctx.storage,
+        metadata: this.metadata,
+        send: (principal, path, body) => this.searchSend(principal, path, body),
+      });
   }
 
   async installAccess(metadata) {
@@ -7906,8 +7952,19 @@ export class Page {
           throw new HttpError(403, "Host only");
         await this.documentReady();
         await this.ensureRehydrated();
-        if (!this.searchPush) return json({ outcome: "unavailable" });
-        return json({ outcome: await this.searchPush.sync() });
+        // A Catalog's backfill names itself (`recipient`): the pass pushes
+        // to it whatever this host's record says it holds, and the answer
+        // says whether it is a recipient, so a Catalog that is not stops
+        // asking.
+        const body = await searchSyncBody(request);
+        if (!this.searchPush) return json({ outcome: "unavailable", recipient: false });
+        const outcome = await this.searchPush.sync({ refresh: body.recipient });
+        return json({
+          outcome,
+          recipient:
+            body.recipient !== undefined &&
+            searchRecipients(this.metadata).some(({ principal }) => principal === body.recipient),
+        });
       }
       // A shared-Page check of a host that hasn't booted answers from its
       // record when it can (page-startup.mjs).
@@ -9616,7 +9673,7 @@ export class Page {
         await this.retireIndex();
         // A trashed Page leaves its readers' search indexes once its record
         // is durable. A deletion stopped the writer at `closePolicy` or
-        // `dropDocument`, and its record is gone.
+        // `dropDocument`; retireIndex sends its removals.
         if (pageState(this.metadata) === "trashed") {
           this.searchPush?.request();
           this.searchPush?.pump();

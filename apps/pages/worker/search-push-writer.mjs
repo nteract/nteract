@@ -26,9 +26,14 @@ import {
  * from the loaded document, and plans its deliveries (planSync): a push to
  * each recipient whose index is behind, a removal to each principal that
  * holds the Page and is no longer a recipient. The record, with `held[p] =
- * 0` for each new push target, is stored and synced before the first call
- * leaves, so a push that lands without an acknowledgement still gets its
- * removal later. Deliveries run `searchPushBounds.concurrency` at a time.
+ * 0` for each new push target and each removal target, is stored and synced
+ * before the first call leaves, so a push that lands without an
+ * acknowledgement still gets its removal later, and a removal that lands
+ * without one still gets a push if the principal is a recipient again.
+ * A recipient named by `sync({ refresh })` (its Catalog's backfill asking)
+ * gets a push with the order alone in the pass that call starts or joins,
+ * whatever `held` says, and answers with the rows it is missing.
+ * Deliveries run `searchPushBounds.concurrency` at a time.
  * A push answered with `missing` is followed by rowsForMissing; a second
  * `missing` answer, an `applied: false` answer, or a rejected call fails
  * that delivery. The acknowledged ones are stored as the outcome, and any
@@ -177,8 +182,11 @@ export const searchPushWriterMachine = defineMachine({
  * - `metadata()` returns the Page's current host metadata.
  * - `heads()` returns the open document's heads, or null without one.
  * - `send(principal, path, body)` POSTs `body` to that principal's Catalog
- *   and resolves its parsed JSON answer; it rejects on a non-OK answer or a
- *   timeout.
+ *   and resolves its parsed JSON answer. It rejects with SearchCallRefused
+ *   when the Catalog answered with a 4xx, and with any other error when it
+ *   did not answer: the call threw, timed out, or got a 5xx.
+ * - `contentTime()` returns the host's content time (ISO, or null), the
+ *   one `build()` would report, for the restore's comparison.
  * - `hold(work)` keeps the calling request running until `work` settles.
  * - `now()` is this host's clock, in ms.
  */
@@ -196,12 +204,18 @@ export class SearchPushWriter {
   #started = 0;
   /** `sync()` calls waiting for pass `pass` to end. */
   #waiters = [];
+  /** Principals whose Catalog asked for the Page (`sync({ refresh })`), for
+   * the next pass to start. In memory, beside the machine: the transition
+   * never branches on it, and one lost with this object is asked for again
+   * by that Catalog's backfill. */
+  #refresh = new Set();
   constructor({
     storage,
     build,
     metadata,
     heads,
     send,
+    contentTime = () => undefined,
     hold = () => {},
     onError = () => {},
     now = () => Date.now(),
@@ -211,6 +225,7 @@ export class SearchPushWriter {
     this.metadata = metadata;
     this.heads = heads;
     this.send = send;
+    this.contentTime = contentTime;
     this.hold = hold;
     this.onError = onError;
     this.now = now;
@@ -231,6 +246,7 @@ export class SearchPushWriter {
         pending = syncPending(record, {
           heads: this.heads(),
           recipients: searchRecipients(this.metadata()),
+          contentUpdatedAt: this.contentTime(),
         });
       } catch (error) {
         this.onError(error);
@@ -256,9 +272,11 @@ export class SearchPushWriter {
   /** From a live request: ask for a pass and start it. Resolves with the
    * outcome of the next pass to start, `synced`, `failed` or `stopped`. A
    * pass already running may have built before this call, so it never
-   * answers one. */
-  sync() {
+   * answers one. `refresh`, a principal, is pushed in that pass while it is
+   * a recipient, as if its index held nothing (planSync). */
+  sync({ refresh } = {}) {
     if (this.#stopped) return Promise.resolve("stopped");
+    if (typeof refresh === "string") this.#refresh.add(refresh);
     const pass = this.#started + 1;
     const outcome = new Promise((resolve) => this.#waiters.push({ pass, resolve }));
     this.request();
@@ -281,7 +299,11 @@ export class SearchPushWriter {
     this.#state = result.state;
     if (this.#stopped) this.#answer(Infinity, "stopped");
     for (const effect of result.effects)
-      if (effect.type === "sync") this.hold(this.#sync(++this.#started));
+      if (effect.type === "sync") {
+        const refresh = this.#refresh;
+        this.#refresh = new Set();
+        this.hold(this.#sync(++this.#started, refresh));
+      }
   }
 
   /** Resolve the `sync()` calls waiting for pass `pass` or an earlier one. */
@@ -291,10 +313,10 @@ export class SearchPushWriter {
     for (const waiter of waiting) if (waiter.pass <= pass) waiter.resolve(outcome);
   }
 
-  async #sync(pass) {
+  async #sync(pass, refresh) {
     let outcome;
     try {
-      outcome = await this.#pass();
+      outcome = await this.#pass(refresh);
     } catch (error) {
       if (this.#stopped) return;
       this.onError(error);
@@ -307,8 +329,9 @@ export class SearchPushWriter {
     this.pump();
   }
 
-  /** One pass. Returns `synced` or `failed`, or nothing once stopped. */
-  async #pass() {
+  /** One pass, pushing to the recipients in `refresh` whatever `held`
+   * says. Returns `synced` or `failed`, or nothing once stopped. */
+  async #pass(refresh) {
     const record = searchPushRecord(await this.storage.get(SEARCH_PUSH_KEY));
     const built = await this.build();
     if (this.#stopped) return;
@@ -316,17 +339,20 @@ export class SearchPushWriter {
     // Without a record every principal in `held` would read as revoked.
     if (!metadata) throw Error("Search push has no Page record");
     const state = built
-      ? nextPushState(
-          record && { revision: record.revision, snapshot: record.snapshot },
-          await pushSnapshot(built),
-        )
+      ? nextPushState(record, await pushSnapshot(built), built.contentUpdatedAt ?? null)
       : null;
     const plan = planSync(record, {
       recipients: searchRecipients(metadata),
       revision: state?.revision ?? null,
       built: Boolean(state),
+      refresh,
     });
-    const ahead = aheadRecord(record, { state, heads: built?.heads ?? null, pushes: plan.pushes });
+    const ahead = aheadRecord(record, {
+      state,
+      heads: built?.heads ?? null,
+      pushes: plan.pushes,
+      removals: plan.removals,
+    });
     if (this.#stopped) return;
     if (ahead !== record) {
       await this.storage.put(SEARCH_PUSH_KEY, ahead);
@@ -353,7 +379,10 @@ export class SearchPushWriter {
         run: () =>
           this.#push(principal, source, {
             ...inputs,
-            known: sent && ahead.held[principal] === sent.revision ? sent.keys : null,
+            known:
+              sent && !refresh.has(principal) && ahead.held[principal] === sent.revision
+                ? sent.keys
+                : null,
           }),
       })),
       ...plan.removals.map((principal) => ({
@@ -408,4 +437,66 @@ export class SearchPushWriter {
     });
     return second?.applied === true && !second.missing?.length;
   }
+}
+
+/** A Catalog's 4xx answer to a host call. `send` rejects with it: the
+ * Catalog was reached and has decided, unlike a call that threw, timed out
+ * or got a 5xx. */
+export class SearchCallRefused extends Error {
+  constructor(status) {
+    super(`Search call refused with ${status}`);
+    this.name = "SearchCallRefused";
+    this.status = status;
+  }
+}
+
+/**
+ * The search step of a permanent deletion (purge or tombstone), run by the
+ * Page host's `retireIndex` lifecycle effect while the search gate is on.
+ * The writer is stopped by then; the record (`SEARCH_PUSH_KEY`) still names
+ * every principal whose index may hold the Page.
+ *
+ * Sends `/internal/search-remove` at `metadata`'s revisions (the deleted
+ * record's) to every principal in `held`, `bounds.concurrency` at a time,
+ * through `send` (the writer's contract). A principal whose Catalog
+ * answered leaves `held`: a 200, whether it applied the removal or not, or
+ * a SearchCallRefused (4xx). The reduced record is stored; once `held` is
+ * empty the record is deleted. Throws while any Catalog has not answered,
+ * so the lifecycle repeats the step, as it repeats a failed tag delete. No
+ * record: nothing to do.
+ */
+export async function removeDeletedPage({ storage, metadata, send, bounds = searchPushBounds }) {
+  const record = searchPushRecord(await storage.get(SEARCH_PUSH_KEY));
+  if (!record) return;
+  const principals = Object.keys(record.held);
+  const { aclRevision, lifecycleRevision } = pushRevisions(metadata);
+  const body = {
+    page_id: metadata.pageId,
+    acl_revision: aclRevision,
+    lifecycle_revision: lifecycleRevision,
+  };
+  let unanswered;
+  const answered = await boundedMap(principals, bounds.concurrency, async (principal) => {
+    try {
+      await send(principal, "/internal/search-remove", body);
+      return true;
+    } catch (error) {
+      if (error instanceof SearchCallRefused) return true;
+      unanswered ??= error;
+      return false;
+    }
+  });
+  const left = principals.filter((_, index) => !answered[index]);
+  if (!left.length) {
+    await storage.delete(SEARCH_PUSH_KEY);
+    return;
+  }
+  if (left.length < principals.length)
+    await storage.put(SEARCH_PUSH_KEY, {
+      ...record,
+      held: Object.fromEntries(left.map((principal) => [principal, record.held[principal]])),
+    });
+  throw Error(`${left.length} search indexes did not answer the Page's removal`, {
+    cause: unanswered,
+  });
 }
