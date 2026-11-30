@@ -41,6 +41,11 @@ export class Storage {
     this.values.set(key, structuredClone(value));
   }
   async delete(key) {
+    if (Array.isArray(key)) {
+      let count = 0;
+      for (const name of key) if (this.values.delete(name)) count++;
+      return count;
+    }
     return this.values.delete(key);
   }
   async sync() {}

@@ -78,6 +78,14 @@ const apiKeyIdentity = (email, principal = "user:anaconda:api") => ({
   ...(email !== undefined && { verifiedEmail: email }),
 });
 
+const kiloTokenIdentity = (email, principal = "user:kilo:agent") => ({
+  principal,
+  credentialKind: "kilo-token",
+  canWrite: true,
+  expiresAt: now + 60_000,
+  ...(email !== undefined && { verifiedEmail: email }),
+});
+
 /** A browser identity whose proof binds `email`, as auth.mjs builds it. */
 async function browserIdentity(
   email,
@@ -231,6 +239,36 @@ test("browser and OAuth proofs match rules through their verified-email bindings
     principal: `${namespace}:other`,
   };
   assert.deepEqual(await resolvePageQuota(env, borrowed, now), { limit: 250, source: "default" });
+});
+
+test("kilo-token identities match email and domain quota rules only when verifiedEmail is present", async (t) => {
+  const db = await rulesDb(t, [
+    ["domain", "kilo.example", 500],
+    ["email", "paused@kilo.example", 0],
+    ["email", "member@gmail.com", 1000],
+  ]);
+  const env = { DB: db };
+  assert.deepEqual(await resolvePageQuota(env, kiloTokenIdentity("paused@kilo.example"), now), {
+    limit: 0,
+    source: "email",
+  });
+  assert.deepEqual(await resolvePageQuota(env, kiloTokenIdentity("MEMBER@Gmail.com"), now), {
+    limit: 1000,
+    source: "email",
+  });
+  assert.deepEqual(await resolvePageQuota(env, kiloTokenIdentity("someone@KILO.example"), now), {
+    limit: 500,
+    source: "domain",
+  });
+  // Without verifiedEmail (or with a malformed address), kilo-token falls back to default.
+  assert.deepEqual(await resolvePageQuota(env, kiloTokenIdentity(undefined), now), {
+    limit: 250,
+    source: "default",
+  });
+  assert.deepEqual(await resolvePageQuota(env, kiloTokenIdentity("not-an-email"), now), {
+    limit: 250,
+    source: "default",
+  });
 });
 
 test("email-based rules require server-verified email", async (t) => {

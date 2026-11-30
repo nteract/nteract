@@ -141,6 +141,22 @@ function invitation(db, inviteId, expiresAtMs, email = "invitee@example.com") {
     expiresAtMs,
   );
 }
+function authsuLogin(db, id, expiresAt) {
+  db.exec(
+    `INSERT INTO authsu_login_transactions (state_hash, binding_hash, sealed, expires_at)
+    VALUES (?, 'b', 's', ?)`,
+    id,
+    expiresAt,
+  );
+}
+function kiloHandoff(db, id, expiresAt) {
+  db.exec(
+    `INSERT INTO kilo_handoffs (state_hash, binding_hash, return_to, expires_at)
+    VALUES (?, 'b', '/', ?)`,
+    id,
+    expiresAt,
+  );
+}
 
 test("expired auth rows go and live rows stay", async () => {
   const { db, env } = await fixture();
@@ -555,4 +571,37 @@ test("cron selection keeps the daily usage rollup on any non-auth trigger", () =
 test("a Worker without the auth database skips the sweep", async () => {
   const state = await runAuthMaintenance({}, { log: quiet });
   assert.equal(state.outcome, "unavailable");
+});
+
+test("expired authsu login transactions and kilo handoffs are swept with indexed expiry queries", async () => {
+  const { db, env } = await fixture();
+  authsuLogin(db, "authsu-expired", NOW);
+  authsuLogin(db, "authsu-live", NOW + 60);
+  kiloHandoff(db, "kilo-expired", NOW - 1);
+  kiloHandoff(db, "kilo-live", NOW + 60);
+
+  const state = await runAuthMaintenance(env, { now: NOW_MS, log: quiet });
+  assert.equal(state.outcome, "complete");
+  assert.deepEqual(db.ids("authsu_login_transactions", "state_hash"), ["authsu-live"]);
+  assert.deepEqual(db.ids("kilo_handoffs", "state_hash"), ["kilo-live"]);
+  assert.equal(state.counts.authsu_login_transactions, 1);
+  assert.equal(state.counts.kilo_handoffs, 1);
+
+  const authsuPlan = db.sqlite
+    .prepare(
+      "EXPLAIN QUERY PLAN SELECT state_hash FROM authsu_login_transactions WHERE expires_at <= ? ORDER BY expires_at LIMIT 10",
+    )
+    .all(NOW)
+    .map((row) => row.detail)
+    .join(" ");
+  assert.match(authsuPlan, /authsu_login_transactions_expiry/);
+
+  const kiloPlan = db.sqlite
+    .prepare(
+      "EXPLAIN QUERY PLAN SELECT state_hash FROM kilo_handoffs WHERE expires_at <= ? ORDER BY expires_at LIMIT 10",
+    )
+    .all(NOW)
+    .map((row) => row.detail)
+    .join(" ");
+  assert.match(kiloPlan, /kilo_handoffs_expiry/);
 });

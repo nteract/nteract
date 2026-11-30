@@ -47,8 +47,19 @@ export const SPACE_LIMIT = 50;
 export const SPACE_TITLE_LIMIT = 200;
 export const SPACE_DESCRIPTION_LIMIT = 2000;
 const RECEIPT_LIMIT = 64;
+const RECEIPT_DELETE_BATCH = 128;
 const RECORD = "space/record";
 const receiptKey = (operationKey) => `host/receipt/${operationKey.slice("host/operation/".length)}`;
+async function pruneReceipts(storage) {
+  const receipts = await storage.list({ prefix: "host/receipt/" });
+  if (receipts.size <= RECEIPT_LIMIT) return;
+  const excess = [...receipts]
+    .sort(([, a], [, b]) => a.at - b.at)
+    .slice(0, receipts.size - RECEIPT_LIMIT)
+    .map(([name]) => name);
+  for (let i = 0; i < excess.length; i += RECEIPT_DELETE_BATCH)
+    await storage.delete(excess.slice(i, i + RECEIPT_DELETE_BATCH));
+}
 /** Invitations in `after` that `before` lacks, as [id, invite] pairs. */
 const addedInvites = (before, after) =>
   Object.entries(after?.acl?.invites ?? {}).filter(([id]) => !before?.acl?.invites?.[id]);
@@ -521,17 +532,26 @@ export class Space {
             if (typeof this.ctx.waitUntil === "function") this.ctx.waitUntil(push);
             else void push;
           }
-          if (args.action === "set_role" && args.role === null)
-            await this.env.CATALOGS.getByName(args.principal).fetch(
-              new Request("https://pages.internal/internal/project-discovery", {
-                method: "POST",
-                body: JSON.stringify(
-                  next.acl.organizationAccess
-                    ? { space_id: record.space_id, owner: record.owner, remove: true, opened: true }
-                    : { space_id: record.space_id, remove: true },
-                ),
-              }),
-            );
+          if (args.action === "set_role" && args.role === null) {
+            try {
+              const removed = await this.env.CATALOGS.getByName(args.principal).fetch(
+                new Request("https://pages.internal/internal/project-discovery", {
+                  method: "POST",
+                  body: JSON.stringify(
+                    next.acl.organizationAccess
+                      ? { space_id: record.space_id, owner: record.owner, remove: true, opened: true }
+                      : { space_id: record.space_id, remove: true },
+                  ),
+                }),
+              );
+              await removed.body?.cancel?.();
+            } catch {}
+          }
+          try {
+            await pruneReceipts(this.ctx.storage);
+          } catch {
+            /* bounded on next mutation */
+          }
           return answer(receipt, next);
         }
         return answer(record, record);
@@ -748,12 +768,11 @@ export class Space {
       [receiptKey(key)]: { fingerprint: digest, receipt, at: Date.now() },
     });
     await this.ctx.storage.sync();
-    const receipts = await this.ctx.storage.list({ prefix: "host/receipt/" });
-    if (receipts.size > RECEIPT_LIMIT)
-      for (const [name] of [...receipts]
-        .sort(([, a], [, b]) => a.at - b.at)
-        .slice(0, receipts.size - RECEIPT_LIMIT))
-        await this.ctx.storage.delete(name);
+    try {
+      await pruneReceipts(this.ctx.storage);
+    } catch {
+      /* bounded on next mutation */
+    }
     return json(receipt);
   }
 }
