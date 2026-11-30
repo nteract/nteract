@@ -3,13 +3,12 @@
 //
 //   node scripts/search-prototype.mjs [--celld] [--scale N] [--repeat R]
 //
-// Each Markdown file in apps/pages/*.md and docs/**/*.md is imported through
-// Pages' Markdown import into a Page document (model/page.mjs), projected
-// into search sections (model/search-sections.mjs) and written with
-// worker/search-index.mjs. The catalog tables come from the real catalog
-// migrations, with access rows spread over several principals: each Page has
-// an owner, every fourth is shared with the next principal, and every
-// twenty-fifth with everyone. A ninth principal, the broad reader, holds a
+// The corpus (scripts/search-corpus.mjs) is the repository's Markdown docs,
+// each imported as a Page document and projected into search sections; this
+// script writes them with worker/search-index.mjs. The catalog tables come
+// from the real catalog migrations, with access rows spread over several
+// principals: each Page has an owner, every fourth is shared with the next
+// principal, and every twenty-fifth with everyone. A ninth principal, the broad reader, holds a
 // row for every Page. Queries run as the first principal (narrow: about a
 // sixth of the Pages) and as the broad reader.
 //
@@ -21,15 +20,13 @@
 //
 // It prints corpus and index sizes, write time per Page, query p50/p95, the
 // top hits for three queries, and the same corpus under a trigram tokenizer.
-import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import net from "node:net";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const root = path.resolve(app, "../..");
 
 // The catalog migrations import modules that need the tsconfig paths, so the
 // script runs itself under tsx.
@@ -47,9 +44,8 @@ if (!process.env.PAGES_SEARCH_PROTOTYPE_CHILD) {
   process.exit(result.status ?? 1);
 }
 
-const A = await import("@automerge/automerge");
-const { createPageData, initializePage } = await import("../model/page.mjs");
-const { pageSearchSections } = await import("../model/search-sections.mjs");
+const { loadCorpus } = await import("./search-corpus.mjs");
+const { startCelld } = await import("./celld-dev.mjs");
 const { CATALOG_MIGRATIONS, migrateCatalogIndex } = await import("../worker/catalog-index.mjs");
 const search = await import("../worker/search-index.mjs");
 const { SqliteD1 } = await import("../test/sqlite-d1.mjs");
@@ -101,43 +97,7 @@ const mark = (snippet) =>
 
 // --- Corpus ---------------------------------------------------------------
 
-async function markdownFiles(directory) {
-  const out = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const file = path.join(directory, entry.name);
-    if (entry.isDirectory()) out.push(...(await markdownFiles(file)));
-    else if (entry.name.endsWith(".md")) out.push(file);
-  }
-  return out;
-}
-
-const files = [
-  ...(await readdir(app))
-    .filter((name) => name.endsWith(".md"))
-    .map((name) => path.join(app, name)),
-  ...(await markdownFiles(path.join(root, "docs"))),
-].sort();
-
-const corpus = [];
-const failed = [];
-let importMs = 0;
-for (const file of files) {
-  const markdown = await readFile(file, "utf8");
-  const title = path.relative(root, file);
-  const started = performance.now();
-  try {
-    const doc = A.change(
-      A.from(createPageData({ pageId: pageId(corpus.length), title })),
-      (draft) => initializePage(draft, markdown),
-    );
-    const projected = await pageSearchSections(doc);
-    A.free(doc);
-    corpus.push({ title, ...projected });
-  } catch (error) {
-    failed.push(`${title}: ${error.message}`);
-  }
-  importMs += performance.now() - started;
-}
+const { corpus, failed, importMs } = await loadCorpus(pageId);
 const count = SCALE || corpus.length;
 const pages = Array.from({ length: count }, (_, n) => {
   const source = corpus[n % corpus.length];
@@ -248,17 +208,6 @@ export default {
 };
 `;
 
-const freePort = () =>
-  new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 async function filesUnder(directory) {
   const out = [];
   for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
@@ -271,60 +220,11 @@ async function filesUnder(directory) {
 
 /** The celld backend: the Worker above under `celld dev`, over HTTP. */
 async function celldBackend(directory) {
-  const celld = process.env.CELLD_BIN || "celld";
-  const { build } = await import("esbuild");
-  await build({
-    stdin: { contents: WORKER, resolveDir: app, sourcefile: "search-worker.mjs", loader: "js" },
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    target: "es2022",
-    conditions: ["workerd"],
-    tsconfig: path.join(app, "tsconfig.json"),
-    external: ["node:*"],
-    outfile: path.join(directory, "index.js"),
-    logLevel: "error",
+  const { version, post, close } = await startCelld(directory, {
+    name: "pages-search-prototype",
+    worker: WORKER,
+    config: { d1_databases: [{ binding: "DB", database_name: "search", database_id: "search" }] },
   });
-  await writeFile(
-    path.join(directory, "wrangler.json"),
-    JSON.stringify({
-      name: "pages-search-prototype",
-      main: "index.js",
-      no_bundle: true,
-      compatibility_date: "2026-10-01",
-      d1_databases: [{ binding: "DB", database_name: "search", database_id: "search" }],
-    }),
-  );
-  const version = execFileSync(celld, ["--version"], { encoding: "utf8" })
-    .split("\n")
-    .find((line) => line.startsWith("celld "));
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
-  const env = Object.fromEntries(
-    ["PATH", "HOME", "TMPDIR"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]),
-  );
-  const child = spawn(
-    celld,
-    ["dev", directory, "--host", "127.0.0.1", "--port", String(port), "--no-watch"],
-    { env, stdio: "ignore", detached: true },
-  );
-  for (let i = 0; ; i++) {
-    if (i > 300) throw new Error("celld did not start");
-    try {
-      if ((await fetch(`${base}/`, { signal: AbortSignal.timeout(500) })).ok) break;
-    } catch {}
-    await sleep(100);
-  }
-  const post = async (route, body) => {
-    const response = await fetch(`${base}${route}`, {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
-    });
-    const value = await response.json();
-    if (!response.ok) throw Object.assign(new Error(`${route}: ${value.error}`), value);
-    return value;
-  };
   // celld keeps each D1 database as `db.sqlite` with its WAL, a Litestream
   // log of LTX files (one per write transaction), and its own object store
   // (`objects.sqlite3`). The last size reading, by kind.
@@ -370,15 +270,7 @@ async function celldBackend(directory) {
         return sqlFiles();
       }
     },
-    async close() {
-      try {
-        process.kill(-child.pid, "SIGTERM");
-      } catch {}
-      await sleep(1000);
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {}
-    },
+    close,
   };
 }
 
