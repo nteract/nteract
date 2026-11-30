@@ -187,6 +187,8 @@ const SUITES = Object.freeze([
     harness: sharing("--content-activity"),
     timeout: 3 * minute,
   },
+  // Two celld restarts, for the backfill.
+  { name: "search", harness: sharing("--search"), timeout: 4 * minute },
   { name: "cards", harness: sharing("--cards"), timeout: 4 * minute },
   { name: "home-boot", harness: sharing("--home-boot"), timeout: 3 * minute },
   // Its shrink check waits out the host's one upload per theme a minute.
