@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
+import { sqliteObject } from "../test/sqlite-object.mjs";
 import { Catalog, Page } from "./index.mjs";
 import { DocumentPolicy } from "./policy.mjs";
 import { plainStub } from "./plain-stub.mjs";
@@ -18,7 +19,38 @@ export const id = (n) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000
 export const at = (n) => new Date(Date.UTC(2026, 9, 1, 0, 0, n)).toISOString();
 export const viewerAcl = { revision: 1, members: { [member]: { role: "viewer", generation: 1 } } };
 
-export async function catalogFixture(t, { index = "1" } = {}) {
+/** In-memory Catalog storage with real SQLite behind `sql` and
+ * `transactionSync` (test/sqlite-object.mjs). `executed` counts every SQL
+ * statement and transaction, so a test can prove none ran. */
+export class SqlStorage extends Storage {
+  executed = 0;
+  constructor(t) {
+    super();
+    const sqlite = sqliteObject(t);
+    const count = () => this.executed++;
+    this.sqlite = sqlite;
+    this.sql = {
+      exec(query, ...bindings) {
+        count();
+        return sqlite.sql.exec(query, ...bindings);
+      },
+      get databaseSize() {
+        return sqlite.sql.databaseSize;
+      },
+    };
+  }
+  transactionSync(fn) {
+    this.executed++;
+    return this.sqlite.transactionSync(fn);
+  }
+  /** Direct read for assertions; not counted. */
+  rows(query, ...values) {
+    return this.sqlite.rows(query, ...values);
+  }
+}
+
+/** With `sql`, each Catalog's storage is a SqlStorage. */
+export async function catalogFixture(t, { index = "1", sql = false } = {}) {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
   const db = sqliteD1(t).open();
@@ -43,7 +75,7 @@ export async function catalogFixture(t, { index = "1" } = {}) {
             new Catalog(
               {
                 id: { name: principal },
-                storage: new Storage(),
+                storage: sql ? new SqlStorage(t) : new Storage(),
                 waitUntil: (promise) => jobs.push(promise),
               },
               env,

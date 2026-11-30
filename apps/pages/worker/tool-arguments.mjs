@@ -34,6 +34,8 @@ const browserSession = (identity) => identity?.credentialKind === "oidc";
 export const API_ARGUMENTS = Object.freeze({
   // The library grid's cards. No MCP tool describes it.
   page_cards: ["page_ids"],
+  // Body-text search (search-catalog.mjs). No MCP tool describes it yet.
+  search_pages: ["query", "limit", "sort", "project_id"],
   // A reply by thread_id; manage_page_comment's reply action takes the same.
   reply_page_comment: [
     "page_id",
