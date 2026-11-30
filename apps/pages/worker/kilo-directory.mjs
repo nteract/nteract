@@ -44,6 +44,7 @@ import {
   DirectoryRateLimited,
   DirectoryUnavailable,
   knownCapabilities,
+  retryAfterMs,
 } from "./organization-directory.mjs";
 
 /** Where Pages searches an organization's members. */
@@ -78,14 +79,6 @@ async function readJson(response) {
     if (error instanceof KiloUnavailable) throw new DirectoryUnavailable();
     throw new DirectoryProtocolError();
   }
-}
-
-/** Kilo's `Retry-After`, as whole seconds, in milliseconds, at most an hour;
- * undefined for anything else. */
-function retryAfterMs(header) {
-  if (!/^\d{1,4}$/.test(header?.trim() ?? "")) return undefined;
-  const seconds = Number(header.trim());
-  return seconds > 0 ? Math.min(seconds, 3600) * 1000 : undefined;
 }
 
 function imageUrl(value) {

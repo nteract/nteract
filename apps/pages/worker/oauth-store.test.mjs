@@ -1219,3 +1219,199 @@ test("disconnecting one agent revokes only the caller's matching grant", async (
     [{ principal: identity.principal, revoked_by: "user", reason: "disconnected" }],
   );
 });
+
+test("OAuth grants are isolated across authsu, kilo, tailscale, and provider config changes", async (t) => {
+  const f = fixture(t);
+  const base = { DB: f.env.DB, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin };
+  const authsuEnv = {
+    ...base,
+    PAGES_AUTHSU_URL: "https://auth-a.example",
+  };
+  const kiloEnv = {
+    ...base,
+    PAGES_KILO_APP_URL: "https://kilo-a.example",
+    PAGES_KILO_AUDIENCE: "pages-prod",
+  };
+  const tailscaleEnv = {
+    ...base,
+    PAGES_TAILSCALE_LOGINS: "ada@example.test",
+  };
+  const issueGrantFor = async (env, who) => {
+    const input = { ...(await request()), allowRefresh: true };
+    const { code } = await issueAuthorizationCode(env, { ...input, identity: who }, { now: start });
+    const tokens = await exchangeAuthorizationCode(
+      env,
+      {
+        code,
+        clientId: input.clientId,
+        redirectUri: input.redirectUri,
+        resource,
+        codeVerifier: verifier,
+      },
+      { now: start },
+    );
+    return { input, tokens };
+  };
+
+  // authsu grant cannot cross PAGES_AUTHSU_URL, PAGES_AUTHSU_RESOURCE, namespace, or providers.
+  const authsuWho = { principal: "user:authsu:ada", namespace: "user:authsu" };
+  const authsuGrant = await issueGrantFor(authsuEnv, authsuWho);
+  assert.ok(
+    await readAccessToken(
+      { ...authsuEnv, PAGES_AUTHSU_URL: "https://auth-a.example/" },
+      authsuGrant.tokens.access_token,
+      { resource, now: start },
+    ),
+    "trailing slash normalizes to the same issuer origin",
+  );
+  for (const otherEnv of [
+    { ...authsuEnv, PAGES_AUTHSU_URL: "https://auth-b.example" },
+    { ...authsuEnv, PAGES_AUTHSU_RESOURCE: "https://other.example/resource" },
+    { ...authsuEnv, PAGES_AUTHSU_PRINCIPAL_NAMESPACE: "user:other-authsu" },
+    kiloEnv,
+    tailscaleEnv,
+    base,
+  ]) {
+    assert.equal(
+      await readAccessToken(otherEnv, authsuGrant.tokens.access_token, { resource, now: start }),
+      null,
+    );
+    await assert.rejects(
+      rotateRefreshToken(
+        otherEnv,
+        {
+          refreshToken: authsuGrant.tokens.refresh_token,
+          clientId: authsuGrant.input.clientId,
+          resource,
+        },
+        { now: start + 1 },
+      ),
+      invalidGrant,
+    );
+  }
+
+  // kilo grant cannot cross PAGES_KILO_APP_URL, PAGES_KILO_AUDIENCE, namespace, or providers.
+  const kiloWho = { principal: "user:kilo:ada", namespace: "user:kilo" };
+  const kiloGrant = await issueGrantFor(kiloEnv, kiloWho);
+  assert.ok(
+    await readAccessToken(
+      { ...kiloEnv, PAGES_KILO_APP_URL: "https://kilo-a.example/" },
+      kiloGrant.tokens.access_token,
+      { resource, now: start },
+    ),
+  );
+  for (const otherEnv of [
+    { ...kiloEnv, PAGES_KILO_APP_URL: "https://kilo-b.example" },
+    { ...kiloEnv, PAGES_KILO_AUDIENCE: "pages-staging" },
+    { ...kiloEnv, PAGES_KILO_PRINCIPAL_NAMESPACE: "user:other-kilo" },
+    authsuEnv,
+    tailscaleEnv,
+    base,
+  ]) {
+    assert.equal(
+      await readAccessToken(otherEnv, kiloGrant.tokens.access_token, { resource, now: start }),
+      null,
+    );
+  }
+
+  // tailscale grant cannot cross namespace or providers, but adding a login keeps it valid.
+  const tailscaleWho = {
+    principal: "user:tailscale:ada%40example.test",
+    namespace: "user:tailscale",
+  };
+  const tailscaleGrant = await issueGrantFor(tailscaleEnv, tailscaleWho);
+  assert.ok(
+    await readAccessToken(
+      { ...tailscaleEnv, PAGES_TAILSCALE_LOGINS: "ada@example.test,grace@example.test" },
+      tailscaleGrant.tokens.access_token,
+      { resource, now: start },
+    ),
+  );
+  for (const otherEnv of [
+    { ...tailscaleEnv, PAGES_TAILSCALE_PRINCIPAL_NAMESPACE: "user:other-tailscale" },
+    authsuEnv,
+    kiloEnv,
+    base,
+  ]) {
+    assert.equal(
+      await readAccessToken(otherEnv, tailscaleGrant.tokens.access_token, { resource, now: start }),
+      null,
+    );
+  }
+});
+
+test("revokeGrantsFor and revokeGrantFor also revoke pre-cutover legacy-context grants", async (t) => {
+  const f = fixture(t);
+  const authsuEnv = {
+    DB: f.env.DB,
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_AUTHSU_URL: "https://auth-a.example",
+  };
+  const ada = { principal: "user:authsu:ada", namespace: "user:authsu" };
+  const grace = { principal: "user:authsu:grace", namespace: "user:authsu" };
+  const legacyContext = JSON.stringify([origin, "", "", "", ""]);
+
+  // Issue a current-context grant for Ada (also initializes schema).
+  const input = { ...(await request()), allowRefresh: true };
+  const { code } = await issueAuthorizationCode(
+    authsuEnv,
+    { ...input, identity: ada },
+    { now: start },
+  );
+  const currentTokens = await exchangeAuthorizationCode(
+    authsuEnv,
+    {
+      code,
+      clientId: input.clientId,
+      redirectUri: input.redirectUri,
+      resource,
+      codeVerifier: verifier,
+    },
+    { now: start },
+  );
+
+  // Insert pre-cutover legacy-context grants for Ada and Grace.
+  const insertLegacyGrant = (id, who) =>
+    f.env.DB.sqlite
+      .prepare(
+        `INSERT INTO pages_oauth_grants
+        (id, context, client_id, resource, scope, identity_json, expires_at, principal, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        legacyContext,
+        "pages-kilo",
+        resource,
+        "pages:read",
+        JSON.stringify(who),
+        start + 3600,
+        who.principal,
+        start - 10,
+      );
+  const adaLegacyOne = legacyId(101);
+  const adaLegacyTwo = legacyId(102);
+  const graceLegacy = legacyId(103);
+  insertLegacyGrant(adaLegacyOne, ada);
+  insertLegacyGrant(adaLegacyTwo, ada);
+  insertLegacyGrant(graceLegacy, grace);
+
+  // Individual revocation disconnects a legacy-context grant by handle.
+  assert.equal(
+    await revokeGrantFor(authsuEnv, ada.principal, await grantHandle(adaLegacyOne), {
+      now: start + 1,
+    }),
+    true,
+  );
+  assert.equal(grantColumn(f, "revoked_at", adaLegacyOne), start + 1);
+  assert.equal(grantColumn(f, "revoked_at", adaLegacyTwo), null);
+
+  // Sign-out-everywhere revokes both current-context and remaining legacy-context grants for Ada.
+  assert.equal(await revokeGrantsFor(authsuEnv, ada.principal, { now: start + 2 }), 2);
+  assert.equal(
+    await readAccessToken(authsuEnv, currentTokens.access_token, { resource, now: start + 2 }),
+    null,
+  );
+  assert.equal(grantColumn(f, "revoked_at", adaLegacyTwo), start + 2);
+  assert.equal(grantColumn(f, "revoked_at", graceLegacy), null);
+});

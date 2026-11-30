@@ -24,14 +24,12 @@ export const AUTHSU_SCOPE = "openid email profile offline_access";
 
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
-/** This deployment's authsu sign-in settings, or null when it doesn't use
- * authsu. `PAGES_AUTHSU_URL` turns it on and must be a bare `https:` origin;
- * a loopback `http:` origin is accepted only beside the local test issuer
- * flag. `PAGES_AUTHSU_RESOURCE` is the login resource authsu knows this
- * deployment by; it defaults to the Pages origin. A set but unusable value
- * throws, so a misconfigured deployment fails loudly and never falls back to
- * another sign-in. */
-export function authsuSignIn(env, request) {
+/** This deployment's authsu issuer origin, or null when it doesn't use authsu.
+ * `PAGES_AUTHSU_URL` turns it on and must be a bare `https:` origin; a
+ * loopback `http:` origin is accepted only beside the local test issuer flag.
+ * A set but unusable value throws, so a misconfigured deployment fails loudly
+ * and never falls back to another sign-in. */
+export function authsuIssuer(env) {
   const configured = env?.PAGES_AUTHSU_URL;
   if (!configured || identityProvider(env).id !== "authsu") return null;
   let issuer;
@@ -48,6 +46,17 @@ export function authsuSignIn(env, request) {
     issuer.password
   )
     throw new Error("authsu sign-in is misconfigured");
+  return issuer.origin;
+}
+
+/** This deployment's authsu sign-in settings, or null when it doesn't use
+ * authsu. `PAGES_AUTHSU_RESOURCE` is the login resource authsu knows this
+ * deployment by; it defaults to the Pages origin. A set but unusable value
+ * throws, so a misconfigured deployment fails loudly and never falls back to
+ * another sign-in. */
+export function authsuSignIn(env, request) {
+  const issuer = authsuIssuer(env);
+  if (!issuer) return null;
   const origin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
   const resource = env.PAGES_AUTHSU_RESOURCE?.trim() || origin;
   // A resource indicator is an absolute URI without a fragment. Preserve its
@@ -55,7 +64,7 @@ export function authsuSignIn(env, request) {
   if (!URL.canParse(resource) || /[\s#]/u.test(resource))
     throw new Error("PAGES_AUTHSU_RESOURCE must be an absolute URI without a fragment");
   return {
-    issuer: issuer.origin,
+    issuer,
     origin,
     clientId: `${origin}${AUTHSU_CLIENT_PATH}`,
     callback: `${origin}${AUTHSU_CALLBACK_PATH}`,
