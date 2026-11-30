@@ -8,7 +8,7 @@ export function embedDiscussion(actions, kind, comments, target) {
   const group = actions.appendChild(doc.createElement("span"));
   group.className = "embed-discussion";
   group.setAttribute("role", "group");
-  group.setAttribute("aria-label", kind === "image" ? "Image comments" : "Chart comments");
+  group.setAttribute("aria-label", `${kind[0].toUpperCase()}${kind.slice(1)} comments`);
   const count = group.appendChild(doc.createElement("button"));
   count.type = "button";
   count.className = "icon-button wordgard-diagram-action embed-comment-count";

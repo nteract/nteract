@@ -40,4 +40,44 @@ test("mixed selections preserve prose wrappers but apply attributes directly to 
   assert.equal(prose.length, 3);
 
   assert.deepEqual(rangeHighlights(doc, 0, 0, attributes), []);
+  assert.deepEqual(rangeHighlights(doc, 5, 5, attributes), []);
+  assert.deepEqual(rangeHighlights(doc, 8, 4, attributes), []);
+});
+
+test("rangeHighlights prunes subtrees outside [from, to] without visiting their children", () => {
+  const doc = schema.doc([
+    Blockquote.create([Paragraph.create([Leaf.text("Early")]), PagesView.of({ view_id: "one" })]),
+    Paragraph.create([Leaf.text("Middle")]),
+    Blockquote.create([PagesView.of({ view_id: "two" }), Paragraph.create([Leaf.text("Late")])]),
+  ]);
+  // Find the "Middle" paragraph's [from, to] range.
+  let middleFrom, middleTo;
+  doc.iterate((node, pos) => {
+    if (node.isTextblock && node.textContent() === "Middle") {
+      middleFrom = pos + 1;
+      middleTo = pos + node.length - 1;
+    }
+  });
+  const attributes = { class: "comment-passage" };
+  const entries = rangeHighlights(doc, middleFrom, middleTo, attributes);
+  assert.equal(entries.length, 1);
+  assert.ok(entries[0][0].eq(Decoration.Range.wrapper("span", { attributes })));
+  assert.equal(entries[0][1], middleFrom);
+  assert.equal(entries[0][2], middleTo);
+
+  // Also verify explicit pruning when iterate surfaces a node outside [from, to].
+  let descended = false;
+  const mockDoc = {
+    iterate(_from, _to, fn) {
+      const result = fn({ type: Blockquote, length: 4 }, 0);
+      if (result !== false) descended = true;
+      const after = fn({ type: Blockquote, length: 4 }, 12);
+      if (after !== false) descended = true;
+    },
+  };
+  const mockEntries = rangeHighlights(mockDoc, 4, 10, attributes);
+  assert.equal(descended, false);
+  assert.equal(mockEntries.length, 1);
+  assert.equal(mockEntries[0][1], 4);
+  assert.equal(mockEntries[0][2], 10);
 });

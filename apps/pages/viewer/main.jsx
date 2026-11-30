@@ -1531,17 +1531,20 @@ function App() {
   // Comment on a selection opens the inline composer beside it. Readers
   // without comment access get the thread list instead.
   function openReadingDraft(passage) {
-    readingComment.current = true;
+    let opened = false;
     // Mount the rich textbox and focus it during the tap that chose the
     // passage. Safari can decline to open the keyboard from a later frame.
     flushSync(() => {
+      opened = passage ? composer.start(passage.draft, passage.quote) : composer.reopen();
+      if (!opened) return;
+      readingComment.current = true;
       setPickingParagraph(false);
-      if (passage) composer.start(passage.draft, passage.quote);
-      else composer.reopen();
-      activateBlock(composer.snapshot().composer.draft.blockId);
+      const blockId = composer.snapshot().composer?.draft?.blockId;
+      if (blockId) activateBlock(blockId);
       setTarget(null);
     });
-    document.querySelector('#comment-popover [role="textbox"]')?.focus({ preventScroll: true });
+    if (opened)
+      document.querySelector('#comment-popover [role="textbox"]')?.focus({ preventScroll: true });
   }
   function beginReadingComment(passage) {
     if (!session?.canComment) return;

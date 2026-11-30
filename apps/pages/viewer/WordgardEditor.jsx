@@ -111,7 +111,7 @@ import { storedBinding } from "./dataframe-binding.mjs";
 import { COMMENT_ACCESS_EVENT } from "./embed-discussion.mjs";
 import { wordgardImages } from "./wordgard-images.mjs";
 import { pageNodes } from "./wordgard-page-config.mjs";
-import { selectionToolbarPosition } from "./selection-toolbar.mjs";
+import { selectionToolbarPosition, visibleViewport } from "./selection-toolbar.mjs";
 import { linkDestination, openInNewTab, wantsNewTab } from "./link-destination.mjs";
 import { pagesLinkShape } from "./page-link-shape.mjs";
 import { linkAnchorRect, pageChits } from "./page-chits.mjs";
@@ -279,13 +279,13 @@ export function WordgardEditor(props) {
       },
       show(dom) {
         const editor = view.current;
-        if (!editor || !allowed()) return;
+        if (!editor || !editor.dom.contains(dom) || !allowed()) return;
         const thread = collaboration.current?.commentAtPosition(editor.posAtDOM(dom, 0));
         if (thread) latest.current.onRevealComment?.(thread, "passage");
       },
       open(dom) {
         const editor = view.current;
-        if (!editor || !allowed()) return;
+        if (!editor || !editor.dom.contains(dom) || !allowed()) return;
         const position = editor.posAtDOM(dom, 0);
         const node = editor.state.doc.nodeAt(position);
         if (node?.type !== type) return;
@@ -930,6 +930,12 @@ export function WordgardEditor(props) {
           effects: editor.state.field(uploadPreview) ? resolveUploadPreview.of(null) : [],
           annotations: [...remoteAnnotations(), history.isolate.of(true)],
         });
+        if (!event.changes.empty && latest.current.threads?.length)
+          queueMicrotask(() => {
+            if (!alive) return;
+            for (const button of editor.dom.querySelectorAll(".embed-comment"))
+              button.dispatchEvent(new Event(COMMENT_ACCESS_EVENT));
+          });
       } catch (error) {
         report(error);
       }
@@ -1052,8 +1058,6 @@ export function WordgardEditor(props) {
       );
       positionToolbar.current();
       measureCarets();
-      for (const button of editor.dom.querySelectorAll(".embed-comment"))
-        button.dispatchEvent(new Event(COMMENT_ACCESS_EVENT));
     };
     const timer = setInterval(repaint, 1000);
     // Keep remote carets out of Wordgard's document DOM: point widgets can be
@@ -1159,6 +1163,7 @@ export function WordgardEditor(props) {
       editor.contentDOM.removeEventListener("focusout", focusout);
       editor.contentDOM.removeEventListener("pointerdown", pointerdown);
       editor.contentDOM.removeEventListener("click", click);
+      editor.contentDOM.removeEventListener("auxclick", auxclick);
       // Removing Wordgard's custom element disconnects its observer, plugins,
       // input handlers, and widgets. It has no separate destroy() method.
       editor.dom.remove();
@@ -1188,7 +1193,7 @@ export function WordgardEditor(props) {
   useEffect(() => {
     for (const button of view.current?.dom.querySelectorAll(".embed-comment") ?? [])
       button.dispatchEvent(new Event(COMMENT_ACCESS_EVENT));
-  }, [commentable, threads, generation]);
+  }, [editable, commentable, threads, generation]);
   useEffect(() => {
     if (view.current && !view.current.composing)
       view.current.dispatch({ annotations: remoteAnnotations() });
@@ -1257,8 +1262,7 @@ export function WordgardEditor(props) {
           !!element.querySelector('[aria-expanded="true"]'));
       setContextualToolbar(contextual);
       if (contextual && !toolbarOpen) {
-        const viewport = window.visualViewport,
-          box = element.getBoundingClientRect(),
+        const box = element.getBoundingClientRect(),
           code = selectedCodeBlock(editor.state);
         next = selectionToolbarPosition({
           start: editor.coordsAtPos(selection.from),
@@ -1266,15 +1270,7 @@ export function WordgardEditor(props) {
           width: box.width,
           height: box.height,
           block: code ? editor.nodeDOM(code.before)?.getBoundingClientRect() : undefined,
-          viewport: {
-            left: viewport?.offsetLeft ?? 0,
-            top: Math.max(
-              document.querySelector(".app-header")?.getBoundingClientRect().bottom ?? 0,
-              viewport?.offsetTop ?? 0,
-            ),
-            right: (viewport?.offsetLeft ?? 0) + (viewport?.width ?? innerWidth),
-            bottom: (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight),
-          },
+          viewport: visibleViewport(),
         });
       }
       setFloating((previous) =>

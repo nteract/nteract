@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { MessageSquarePlus } from "lucide-react";
-import { animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
-import { selectedMobilePassage } from "./mobile-passage.mjs";
+import { animationFrameScheduler, auditTime, filter, fromEvent, merge } from "rxjs";
+import { selectedMobilePassage, selectedMobileRange } from "./mobile-passage.mjs";
 import { selectionToolbarPosition, visibleViewport } from "./selection-toolbar.mjs";
 
 // Safari owns the edit menu above or below the selection. Prefer the room
@@ -38,7 +38,7 @@ export function SelectionCommentButton({ article, onComment }) {
       setPlace((prev) => (prev?.left === next?.left && prev?.top === next?.top ? prev : next));
     };
     const readSelection = () => {
-      range = selectedMobilePassage(article.current)?.range;
+      range = selectedMobileRange(article.current)?.range;
       update();
     };
     readSelection();
@@ -54,9 +54,19 @@ export function SelectionCommentButton({ article, onComment }) {
     )
       .pipe(auditTime(0, animationFrameScheduler))
       .subscribe(update);
+    const release = merge(
+      fromEvent(window, "pointerup", { capture: true }).pipe(
+        filter((event) => !button.current?.contains(event.target)),
+      ),
+      fromEvent(window, "blur"),
+    ).subscribe(() => {
+      pressed.current = null;
+    });
     return () => {
       selection.unsubscribe();
       events.unsubscribe();
+      release.unsubscribe();
+      pressed.current = null;
     };
   }, [article]);
   return (
