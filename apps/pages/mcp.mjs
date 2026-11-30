@@ -383,20 +383,19 @@ export const tools = [
   ),
   tool(
     "list_comment_activity",
-    "Discover recent comments across library Pages; project_id limits discovery to a Project. Follow next_cursor until null. Poll up to 8 Pages in one call with watch: [{page_id, comment_revision}] from your last successful reads. Returns up to 8 new previews per Page. For omitted_messages, use read_page_changes with the returned revision as since_revision, the previous comment_revision as since_comment_revision, and comments:all. Keep baselines on unavailable; omit an expired baseline on resync_required.",
+    "Discover recent comments across Pages (or one Project via project_id), or poll up to 8 Pages with watch: [{page_id, comment_revision}]. See /llms.txt.",
     {
       watch: {
         type: "array",
-        minItems: 1,
-        maxItems: 8,
         items: {
           type: "object",
-          properties: { page_id: page, comment_revision: { type: ["string", "null"] } },
+          properties: { page_id: page, comment_revision: nullableString },
           required: ["page_id"],
           additionalProperties: false,
         },
+        description: "Up to 8 Pages to poll from last comment_revision.",
       },
-      cursor: { ...string, description: "next_cursor from discovery with the same filters" },
+      cursor: string,
       project_id: project,
       access: choice("owned", "shared"),
     },

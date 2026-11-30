@@ -1045,7 +1045,7 @@ page_quota_exceeded with limit and count; tell the person rather than retrying.
 - read_page: page_id (or project_id for a Project's content), optional node_ids,
   section/section_occurrence, search/context_nodes, include_content,
   include_presence, comments, outline_offset/outline_limit and max_bytes.
-- list_comment_activity: discover recent messages across library Pages, or pass project_id for a Project’s Pages. For a working set, poll once with watch: [{page_id, comment_revision}, …]. Save each successful revision. Results include up to eight new previews per Page; an unavailable Page keeps its previous baseline.
+- list_comment_activity: discover recent messages across library Pages, or pass project_id for a Project’s Pages. Follow next_cursor until null. For a working set, poll up to 8 Pages in one call with watch: [{page_id, comment_revision}, …]. Save each successful revision. Results include up to eight new previews per Page; for omitted_messages, call read_page_changes with the returned revision as since_revision, the previous comment_revision as since_comment_revision, and comments:all. Keep baselines on unavailable; omit an expired baseline on resync_required.
 - list_page_comments: page_id, optional state (open by default), node_id, thread_ids,
   include_messages and max_bytes. Returns revision and comment_revision without document content.
 - read_page_presence: page_id. Recent browser selections and temporary agent progress,
