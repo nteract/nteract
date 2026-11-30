@@ -142,7 +142,7 @@ test("a rule the script sets is the rule the Worker resolves", async (t) => {
     [" O'BRIEN+PAGES@EXAMPLE.COM", { limit: 251, source: "email" }],
     ["zoë@example.com", { limit: 7, source: "email" }],
     ["someone@anaconda.com", { limit: 0, source: "domain" }],
-    ["someone@example.com", { limit: 250, source: "default" }],
+    ["someone@example.com", { limit: 250, source: "default", default_reason: "no_matching_rule" }],
   ])
     assert.deepEqual(await pageQuota.resolvePageQuota(env, identity(email), NOW), expected, email);
 });
@@ -793,6 +793,7 @@ test("rules stored in a noncanonical form are found, flagged and deleted", async
   assert.deepEqual(await pageQuota.resolvePageQuota(env, identity, NOW), {
     limit: 250,
     source: "default",
+    default_reason: "no_matching_rule",
   });
 });
 
