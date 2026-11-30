@@ -43,7 +43,7 @@ state, find out which kind it is.
 | Normative, in a Durable Object | Page host, per-account Catalog, Project (`Space`) objects | The Page's host record, access list, lifecycle, receipts and its documents; each account's `page/<id>`, `shared/<id>`, `trash/<id>` and `space/<id>` entries | Restore point only ([Restore points](#restore-points)) |
 | Projection, in D1 | `pages_catalog_pages`, `pages_catalog_access`, `pages_catalog_spaces`, `pages_catalog_accounts` | A copy of the Durable Object state above, written from it for listing and search | Rebuild: reconciliation regenerates the rows from the Durable Objects. Never edit by hand |
 | Normative, in D1 only | `page_tags` | Every Page's tags | Restore point only. Nothing can rebuild it |
-| Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill` | Each account's full-text index of the Pages it reads, and the backfill's backoff, written only while `PAGES_SEARCH_INDEX` is set | Rebuild: clear the text and the Page hosts push it again |
+| Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill`, `search_epoch` | Each account's full-text index of the Pages it reads, the backfill's backoff, and the gate label the index was last brought current under, written only while `PAGES_SEARCH_INDEX` is set | Rebuild: clear the text and the Page hosts push it again. Clearing `search_epoch` asks every host again |
 | Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text | Restore point only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Restore point. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
@@ -81,7 +81,8 @@ a candidate matches. See [Page tags](REFERENCE.md#page-tags).
 
 The search index is the first SQL in a Durable Object. It exists only where
 `PAGES_SEARCH_INDEX` is set ([Body-text search](REFERENCE.md#body-text-search)).
-No profile sets it.
+No profile sets it. Its value is an epoch label: 1 to 32 letters, digits, `.`,
+`_` or `-`, such as `1`. Unset, empty, `false` or any other value is off.
 
 - **Gate off.** No Page host reads or writes `host/search-push`, no Catalog
   runs SQL or arms an alarm, and `search_pages` answers 404
@@ -103,16 +104,29 @@ No profile sets it.
   them with the index.
 - **Deleting a Page waits for its readers.** With the gate set, a permanent
   deletion repeats its last step until every Catalog that may hold the Page's
-  text has answered the removal. A Catalog that stays unreachable holds that
-  Page's deletion open.
+  text has removed it, or refused the removal's form with a 400. A Catalog
+  that stays unreachable, or answers any other refusal, holds that Page's
+  deletion open.
 - **Gate unset again.** Pushes, searches and the backfill stop. The tables and
-  `host/search-push` records stay where they are and are not read. A Page
-  deleted while the gate is off keeps its record, which names the people it
-  was shared with. Set the gate again before deleting such Pages if that
-  matters.
+  `host/search-push` records stay where they are and are not read. Edits,
+  revocations and deletions in that time reach no index, and a Page deleted
+  while the gate is off keeps its record, which names the people it was
+  shared with.
+- **Gate set again: use a new label.** Each Catalog stores the label its index
+  was last brought current under. On its first search or push under a
+  different label, a Catalog marks every row it holds incomplete, and its
+  backfill asks every Page's host again: the host pushes current text, or
+  answers that the account no longer reads the Page. The backfill also
+  sweeps every row whose Page the account's entries no longer list. A Page
+  deleted while the gate was off loses its rows, and its host sends the
+  removals its record still names, then deletes the record. Under the same
+  label nothing is marked: the sweep still runs, but a row whose Page the
+  entries still list keeps whatever the gate-off period left behind until
+  its host next pushes. The new label costs one more wave
+  per person who searches.
 - **An index is a set of candidates.** A search shows a row only after the
-  access check a listing makes, so a row that outlives its access shows
-  nothing.
+  access check a listing makes, and only for a Page whose documents the host
+  opens, so a row that outlives its access shows nothing.
 
 ## Optional Slack Work Objects
 

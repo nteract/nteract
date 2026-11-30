@@ -5448,11 +5448,17 @@ but GET is 405. In a tag expression, write spaces as `+` or `%20`.
 
 ### Body-text search
 
-Off unless the Worker has `PAGES_SEARCH_INDEX` set
-([search-gate.mjs](worker/search-gate.mjs)). With the gate off, no Page host
-or Catalog reads or writes anything described here, and `search_pages` answers
-404 `search_unavailable`. The design record is the
+Off unless the Worker has `PAGES_SEARCH_INDEX` set to an epoch label: 1 to
+32 letters, digits, `.`, `_` or `-` ([search-gate.mjs](worker/search-gate.mjs)).
+Unset, empty, `false` or any other value is off. With the gate off, no Page
+host or Catalog reads or writes anything described here, and `search_pages`
+answers 404 `search_unavailable`. The design record is the
 [indexed search memo](../../docs/memos/pages-indexed-search.md).
+
+Each Catalog stores the label its index was last brought current under. A
+Catalog that finds a different label marks every live row incomplete, so its
+next backfill asks every Page's host again. Nothing reaches the indexes while
+the gate is off, so turning search back on after it was off takes a new label.
 
 **The index.** Each account's Catalog object holds a full-text index of the
 Pages that account owns and the Pages shared with it directly, in the object's
@@ -5477,13 +5483,18 @@ The push revision rises when the Page's search rows change or its content
 time moves, so a formatting-only edit still updates each index's time.
 
 A permanent deletion finishes only when every Catalog that may hold the Page
-has answered its removal. The step repeats, as a failed tag delete does,
-while a Catalog does not answer; the record goes with the last answer.
+has removed it. A Catalog leaves the record on a 200 answer or a 400 (it read
+the removal and refused its form); any other answer, or none, keeps it. The
+step repeats, as a failed tag delete does, while any Catalog is kept; the
+record goes with the last one. A Page deleted while the gate was off keeps its
+record. When a Catalog's backfill later asks about it, the host sends the
+removals the record still names before it answers.
 
 **`search_pages`.** An MCP tool and an `/api/tools` operation. The MCP tool
 is listed after `list_pages` only where the gate is set
-(`listedTools` in [mcp.mjs](mcp.mjs)); elsewhere the tool list is unchanged
-and a call answers `unknown_tool`.
+(`listedTools` in [mcp.mjs](mcp.mjs)), and there `list_pages`' `query`
+description points to it. Elsewhere the tool list is unchanged and a call
+answers `unknown_tool`.
 
 | Argument | Meaning |
 | --- | --- |
@@ -5491,6 +5502,7 @@ and a call answers `unknown_tool`.
 | `limit` | 1 to 50, default 20. |
 | `sort` | `relevance` (default) or `recent`. |
 | `project_id` | Only Pages in this Project. Only a Project the caller owns; any other answers 404 `search_scope_unavailable`. |
+| `access` | `owned` or `shared`: only results of that `source`, filtered before ranking and the limit. `shared` with `project_id` answers 400 `invalid_arguments`, since a Project's Pages are its owner's. |
 
 The answer is `{ results, limit, sort, partial, indexing, principal }`. Each
 result has `page_id`, `title`, `url`, `source` (`owned` or `shared`),
@@ -5499,32 +5511,49 @@ result has `page_id`, `title`, `url`, `source` (`owned` or `shared`),
 and a `snippet` of `{ text, marks }`, where `marks` are the `[start, end]`
 ranges of `text` that matched. There is no cursor.
 
-An index row is a candidate, never a grant. The Catalog shows an owned hit
-only while its own entry for the Page is active, and a shared hit only after
-the Page's host has checked the caller's own credentials, the check a listing
-makes. A host that does not answer drops the hit and sets `partial`. When
-checks drop hits, the search asks the index for more candidates, up to 200,
-until the limit is filled or the matches run out. The operation runs in the Catalog's `search` lane, outside its serial queue
-([catalog-lanes.mjs](worker/catalog-lanes.mjs)), and writes no Catalog key.
+An index row is a candidate, never a grant. The Catalog shows a hit only
+after the Page's host has checked the caller's own credentials, the check a
+listing makes for a shared Page, and found the Page active with documents it
+opens. A Page whose stored document format this build does not open shows no
+text, as `read_page` serves it none. An owned hit also needs the Catalog's own
+entry for the Page to be active. A host that does not answer drops the hit and
+sets `partial`. When checks drop hits, the search asks the index for more
+candidates, up to 200, until the limit is filled or the matches run out. If
+the 200th candidate is reached with the limit unfilled and more matches left,
+`partial` is set too. The operation runs in the Catalog's `search` lane,
+outside its serial queue ([catalog-lanes.mjs](worker/catalog-lanes.mjs)), and
+writes no Catalog key.
 
 Relevance ranks by text match and by how recently the Page's content
 changed. Nothing records who opened a Page, so a person's own activity does
 not enter the ranking.
 
-**Backfill.** A Page is behind when the index has no complete row for it,
-or the row is older than the content time on the account's own entry for the
-Page. `indexing` is `{ pending }` while this account has such Pages, and null
-otherwise. A search arms the Catalog's alarm; each alarm asks the hosts of up
-to 20 of them to sync (`/internal/search-sync`, naming this account) and
-arms the next ([search-backfill.mjs](worker/search-backfill.mjs)). The host
-pushes to the account that asked whatever its record says, so an index that
-lost its text gets it back. A host that answers that the account is not a
-direct reader, or that it cannot open the Page's documents, is not asked
-again and its Page stops counting as pending; a later push for the Page
-makes it ordinary again. A host that does not answer is asked again after a
-backoff that doubles from one minute to one day. Once nothing is left, a
-search compares again only after one of the account's entries changes. An
-account that never searches is never backfilled; its Pages still arrive as
+**Backfill.** A listed Page is behind when the index has no complete row
+for it, or the row is older than the content time on the account's own entry
+for the Page. The backfill also sweeps: every live row whose Page the
+account's entries do not list is asked about too. `indexing` is `{ pending }`
+while this account has Pages to ask, and null otherwise. A search arms the
+Catalog's alarm; each alarm asks the hosts of up to 20 of them to sync
+(`/internal/search-sync`, naming this account) and arms the next
+([search-backfill.mjs](worker/search-backfill.mjs)). The host pushes to the
+account that asked whatever its record says, so an index that lost its text
+gets it back, and answers with the Page's state.
+
+- A deleted Page, or one with no record, loses every row in the index.
+- A listed Page whose host answers that the account is not a direct reader,
+  or that it cannot open the Page's documents, is not asked again and stops
+  counting as pending. A later push for the Page makes it ordinary again.
+- An unlisted row whose host answers that the account is not a reader is
+  removed at the revisions it held when asked. A later grant passes that
+  removal.
+- An unlisted row whose host still pushes to the account, such as a
+  Project's content document, is not asked again.
+- A host that does not answer is asked again after a backoff that doubles
+  from one minute to one day.
+
+Once nothing is left, a search compares again only after one of the account's
+entries changes; a change during a pass makes the next search compare again.
+An account that never searches is never backfilled; its Pages still arrive as
 their hosts load.
 
 **In the library.** A non-empty query in the library's search box also asks

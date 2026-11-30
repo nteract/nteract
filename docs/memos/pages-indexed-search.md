@@ -86,7 +86,7 @@ object. It is the first Durable Object SQL in Pages.
 
 | File | What it does |
 | --- | --- |
-| [search-gate.mjs](../../apps/pages/worker/search-gate.mjs) | The `PAGES_SEARCH_INDEX` gate. |
+| [search-gate.mjs](../../apps/pages/worker/search-gate.mjs) | The `PAGES_SEARCH_INDEX` gate, whose value is an epoch label. |
 | [user-search-index.mjs](../../apps/pages/worker/user-search-index.mjs) | The index: tables, a fenced push, a fenced removal, activity, `searchIndex` and `mergeHits`. |
 | [search-push.mjs](../../apps/pages/worker/search-push.mjs) | The Page host's side, with no I/O: who receives a Page's rows, what one push carries, and the plan for one sync pass. |
 | [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs) | The Page host's sync passes as a state machine: when one runs, what it stores before it sends, how it retries. |
@@ -111,6 +111,9 @@ behavior with the gate set.
 - `search_pages` holds one row for each Page with its revisions. Those rows
   and the tombstones are not rebuildable, because no Page host re-sends a
   removal. A rebuild clears the text and keeps them.
+- `search_backfill` holds the backfill's per-Page backoff, and
+  `search_epoch` the gate label the index was last brought current under.
+  Both are bookkeeping; clearing either causes more asks.
 - `page_activity` is normative: when this account's person last edited and
   last opened each Page. It has its own migration chain, so clearing the
   projection never touches it. A row can name a Page whose text is in another
@@ -140,8 +143,19 @@ gate is set therefore indexes itself. A failed pass waits with backoff and
 retries on the Page's next request; no timer is armed.
 
 A permanent deletion sends the removals again as its own step and repeats
-that step until every Catalog in the record has answered. Only then does the
-record go. A purge cannot leave a Page's text in a reader's index.
+that step until every Catalog in the record has removed the Page. A Catalog
+leaves the record on a 200 answer, or on a 400, which no retry can change.
+Any other refusal, a 5xx, a throw or a timeout keeps it. Only an empty record
+goes. With the gate set, a purge cannot leave a Page's text in a reader's
+index.
+
+With the gate off, nothing reaches the indexes: an edit, a revocation or a
+purge leaves each reader's rows as they were, and a purged Page keeps its
+record. The gate's value is an epoch label for that reason. Each Catalog
+stores the label it last brought its index current under. Under a new label
+it marks every live row incomplete, so its backfill asks every Page's host
+again (see the backfill below). A deleted Page's host, asked by any Catalog,
+sends the removals its record still names before it answers.
 
 A push names every section of the Page in order by its hash and carries text
 only for the rows the host believes the recipient lacks. The recipient answers
@@ -241,33 +255,45 @@ write one synchronous transaction, and reads Catalog keys without writing
 them, so a search never waits behind a listing and a Page host's push never
 waits behind either.
 
-An index row is a candidate. An owned hit is shown only while the Catalog's
-own entry for the Page is active. A shared hit is shown only after the Page's
-host checks the caller's credentials, which wakes at most one Page object per
-shared hit. The search asks the index for twice its limit, then for wider
-windows up to 200 candidates, until the limit is filled or the matches run
-out.
+An index row is a candidate. Every hit is shown only after the Page's host
+checks the caller's credentials and finds the Page active, with documents it
+opens, which wakes at most one Page object per hit. An owned hit also needs
+the Catalog's own entry for the Page to be active. `access` (`owned` or
+`shared`) filters on each row's push source inside the index query, before
+ranking and the limit. The search asks the index for twice its limit, then
+for wider windows up to 200 candidates, until the limit is filled or the
+matches run out. An unanswered check, or a full window at 200 with the limit
+unfilled, marks the answer `partial`.
 
 ### The backfill
 
 A Page is behind when the index has no complete row for it, or its row is
 older than the content time on the account's own entry. `pagesToIndex` names
-those among the account's active owned Pages and its `shared/` entries. A
-search arms the Catalog's alarm. Each alarm asks the hosts of up to 20 of
-them to run a pass, four at a time, then reads the index again and arms the
-next alarm. A change to the section builder's version puts every Page behind
-and reuses the same pass.
+those among the account's active owned Pages and its `shared/` entries. The
+backfill also sweeps: `unlistedPages` names every live row whose Page those
+entries do not list. A search arms the Catalog's alarm. Each alarm asks the
+hosts of up to 20 Pages to run a pass, four at a time, then reads the index
+again and arms the next alarm. A change to the section builder's version, or
+to the gate's label, puts every Page behind and reuses the same pass.
 
 The ask names the account. The host pushes to it whatever its record says,
-which is how an index that lost its text gets it back, and answers whether
-the account is a direct reader. A Page whose host says no, or cannot open
-its documents, is marked and not asked again; a link-audience reader's
-entries end there. A host that does not answer gets a backoff that doubles
-from one minute to one day.
+which is how an index that lost its text gets it back. It answers whether the
+account is a direct reader and the Page's state: `active`, `trashed`,
+`deleted`, or `missing` for no record. A deleted or missing Page has every
+row dropped; Page ids are never reused, so no fence is kept for it. A listed
+Page whose host says the account is not a reader, or cannot open its
+documents, is marked and not asked again; a link-audience reader's entries
+end there. An unlisted row whose host says the account is not a reader is
+tombstoned at the revisions it held when the pass asked, so a grant whose
+push lands during the ask stays. An unlisted row whose host still pushes to
+the account, a Project's content document in its owner's index, is marked
+and not asked again. A host that does not answer gets a backoff that doubles
+from one minute to one day. Unlisted rows count as pending until answered.
 
 Only a search starts it, so an account that never searches loads no Page
 hosts. Once nothing is left, a search compares again only after one of the
-account's entries changes. The Catalog had no alarm before this one.
+account's entries changes; a change while a pass runs makes the next search
+compare. The Catalog had no alarm before this one.
 
 ### The wiring on celld
 
@@ -289,8 +315,10 @@ polled until the search showed it:
 
 The edit time is the first change after a quiet minute, which flushes at
 once. A later change in the same minute waits for the window to end. The
-suite does not cover a purge or a host that stays loaded while the gate
-changes.
+runs above restarted with the same label. The suite now restarts under a new
+label, which asks every Page the owner's index held again; its backfill time
+is not measured here. The suite does not cover a purge or a host that stays
+loaded while the gate changes.
 
 ### Limits
 
@@ -307,11 +335,16 @@ changes.
   Ranking uses the text match and the content time only.
 - A permanent deletion waits for every Catalog that may hold the Page. One
   that stays unreachable holds the deletion open.
-- A Page whose documents its host cannot open is never indexed.
+- A Page whose documents its host cannot open is never indexed, and a row
+  pushed before that shows no text.
 - A Project's content document is in its owner's index and is never shown:
-  the Catalog does not list it as a Page.
-- An entry written while a backfill pass runs is compared at the next change
-  to the account's entries, not at once.
+  the Catalog does not list it as a Page. Each push for it makes the sweep
+  ask its host once more at the next comparison.
+- Turning the gate back on under the same label marks nothing: a listed row
+  keeps whatever the gate-off period left behind until its host next pushes.
+  Only the sweep of unlisted rows runs.
+- A new label asks every Page's host again for each account that searches.
+- Every hit, owned ones included, costs one host check.
 - A host evicted before its trailing content flush loses up to a minute of
   edits from the index until the Page is next loaded, when the changed heads
   queue a pass.
