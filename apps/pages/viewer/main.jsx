@@ -2481,7 +2481,12 @@ function App() {
               creating={creating}
               onNavigate={navigateIndex}
               onViewChange={index ? followLibrary(index.visit, index.principal) : followAddress}
-              onOpen={(id, link) => open(id, { slug: link?.slug ?? null })}
+              onOpen={(id, link) => {
+                // A match in the text opens its Page at the match's heading.
+                const anchor = link?.anchor ?? null;
+                if (anchor) headingScroll.request(id, anchor);
+                void open(id, { slug: link?.slug ?? null, anchor });
+              }}
               onOpenProject={(id) => openProject(id)}
               onCreate={create}
               onTrash={showTrash}

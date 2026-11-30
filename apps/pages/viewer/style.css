@@ -3384,6 +3384,121 @@ html:has(main.workspace.document) {
   color: var(--muted-foreground);
   font-size: 0.9rem;
 }
+/* The "In the text" section (BodySearchSection.jsx): Pages whose text
+   matched the search, above the title matches, on the list rows' rhythm.
+   A newer search dims it as it dims the rows. */
+.library-text {
+  margin: 0 0 1.25rem;
+  transition: opacity 120ms;
+}
+.library-text[data-stale="true"] {
+  opacity: 0.55;
+  transition-delay: 150ms;
+}
+.library-text-heading {
+  margin: 0;
+  padding: 0 0.6rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.library-text-status {
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.library-text-list,
+.library-text-sections {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.library-text-result {
+  padding: 0.75rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+.library-text-page {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.library-text-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: inherit;
+  font-weight: 500;
+  line-height: 1.35;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.library-text-title:hover {
+  text-decoration: underline;
+}
+.library-text-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.library-text-shared {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  font-size: 0.75rem;
+}
+/* Matches line up under the title, past the row icon. */
+.library-text-sections {
+  display: grid;
+  gap: 0.1rem;
+  margin: 0.35rem 0 0 calc(19px + 0.25rem);
+}
+.library-text-match {
+  display: block;
+  padding: 0.4rem 0.5rem;
+  border-radius: 0.5rem;
+  color: inherit;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.library-text-match:hover {
+  background: var(--accent);
+}
+.library-text-match:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+.library-text-trail {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+/* An empty search's message, and under it what search covers. */
+.library-empty-state {
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.library-empty-state > p {
+  margin: 0;
+}
+.library-empty-note {
+  max-width: 34rem;
+  font-size: 0.85rem;
+}
 .library-filter-notice .subtle-button {
   min-height: 36px;
   border: 1px solid var(--border);
@@ -3449,6 +3564,24 @@ html:has(main.workspace.document) {
   }
   .library-search-key {
     display: none;
+  }
+}
+/* Phones: the "In the text" chip and time wrap under the title, and each
+   match is a 44px target. */
+@media (max-width: 640px) {
+  .library-text-page {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+  }
+  .library-text-meta {
+    flex-basis: 100%;
+    padding-inline-start: calc(19px + 0.75rem);
+  }
+  .library-text-sections {
+    margin-inline-start: 0;
+  }
+  .library-text-match {
+    min-height: 44px;
   }
 }
 /* Phones: the tabs take a row that scrolls sideways when it doesn't fit, the
