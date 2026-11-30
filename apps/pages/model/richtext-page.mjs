@@ -86,8 +86,14 @@ export function setRichMarkdown(doc, id, source, { literal = false } = {}) {
 export const markdownSpans = (source) => pageSpans(parseAgentMarkdown(source));
 /** The encoded spans of one paragraph holding one image. Alt text is
  * content, never Markdown syntax, so the embed is built directly. */
-export function imageSpans({ src, dark_src = null, alt, title = null }) {
-  const attrs = { src, alt, title, ...(dark_src == null ? {} : { dark_src }) };
+export function imageSpans({ src, dark_src = null, alt, title = null, align = "inline" }) {
+  const attrs = {
+    src,
+    alt,
+    title,
+    ...(align === "inline" ? {} : { align }),
+    ...(dark_src == null ? {} : { dark_src }),
+  };
   return pageSpans(schema.doc([Paragraph.create([PagesImage.of(attrs)])]));
 }
 /** The encoded spans of one node with no Markdown form: a dataframe or a

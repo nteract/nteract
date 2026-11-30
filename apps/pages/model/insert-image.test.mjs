@@ -146,6 +146,7 @@ test("malformed or unplaceable images reject the entire structural batch", () =>
     { after_node_id: "" },
     { after_node_id: "999@abcdef" },
     { after_block_id: null },
+    { align: "justify" },
     { src: "https://elsewhere.example" },
   ]) {
     assert.throws(() =>
@@ -166,6 +167,7 @@ test("two sources share metadata, preserve marker identity and stamp monotonical
       op: "insert_image",
       asset_id,
       dark_asset_id: "b".repeat(64),
+      align: "center",
       alt: "",
       title: "Chart",
     }),
@@ -173,13 +175,14 @@ test("two sources share metadata, preserve marker identity and stamp monotonical
   const { node_id: block, image } = result.edits[0];
   const key = keyOf(after, block);
   assert.equal(imageIds(after, key)[0].id, image);
+  assert.equal(richDoc(after.blocks[key]).firstChild.firstChild.param.align, "center");
   assert.ok(documentFeatures(after).includes("image-theme-variants"));
   assert.equal(
     richDoc(after.blocks[key]).firstChild.firstChild.param.dark_src,
     `/api/pages/${pageId}/assets/${"b".repeat(64)}`,
   );
   const changed = apply(after, [
-    { op: "set_image", node_id: image, dark_asset_id: null, alt: "Updated" },
+    { op: "set_image", node_id: image, dark_asset_id: null, alt: "Updated", align: "right" },
   ]).after;
   assert.equal(imageIds(changed, key)[0].id, image);
   assert.ok(documentFeatures(changed).includes("image-theme-variants"));
@@ -187,6 +190,10 @@ test("two sources share metadata, preserve marker identity and stamp monotonical
   assert.equal(node.param.dark_src, undefined);
   assert.equal(node.param.alt, "Updated");
   assert.equal(node.param.title, "Chart");
+  assert.equal(node.param.align, "right");
+  const reset = apply(changed, [{ op: "set_image", node_id: image, align: "inline" }]).after;
+  assert.equal(richDoc(reset.blocks[key]).firstChild.firstChild.param.align, undefined);
+  assert.equal(imageIds(reset, key)[0].id, image);
   assert.throws(
     () =>
       apply(changed, [

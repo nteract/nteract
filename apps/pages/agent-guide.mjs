@@ -799,7 +799,8 @@ no third source. The reader's resolved Pages appearance chooses the variant,
 with one fallback to the default source when the dark image fails.
 
 Use edit_page set_image with the image's node_id from summary.images to
-change asset_id, dark_asset_id, alt or title. dark_asset_id:null removes the
+change asset_id, dark_asset_id, alt, title or align. On insert_image or set_image,
+align accepts left, center or right for an image on its own line, or inline to place it in the text. dark_asset_id:null removes the
 alternate; omitted fields stay unchanged. An image's node_id names its inline
 marker, not the top-level node holding it. It survives in-place edits; a
 deleted marker never slides to another image. The current revision is

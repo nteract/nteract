@@ -134,6 +134,7 @@ export const NODE_TYPES = Object.freeze([
       src: { type: "string", agent: "asset_id" },
       alt: { type: "string" },
       title: { type: "string" },
+      align: { type: "enum", values: ALIGNMENTS },
     }),
     insert: Object.freeze({ op: "insert_image", asset: "image" }),
   }),
@@ -192,7 +193,7 @@ export const nodeLabel = (block) => nodeType(block)?.label ?? `a ${block} node`;
 export const validHeadingLevel = (level) =>
   Number.isInteger(level) && level >= HEADING_LEVELS.min && level <= HEADING_LEVELS.max;
 
-/** Whether `value` is a stored table alignment (null clears it). */
+/** Whether `value` is a stored image or table-column alignment. */
 export const validAlignment = (value) => ALIGNMENTS.includes(value);
 
 /** Each node-creating operation, and for each block type it creates, what

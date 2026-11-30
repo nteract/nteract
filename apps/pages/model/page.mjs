@@ -38,7 +38,7 @@ import { orderedBlockIds, positionForInsertion } from "./order.mjs";
 import { anchorOccurrence, formatMatch, replaceMatch, withinNode } from "./replace-match.mjs";
 import { REFUSED_FIELDS, setNode } from "./set-node.mjs";
 import { listStartWarning } from "./list-start-warning.mjs";
-import { insertOperation, insertedTypes } from "./node-registry.mjs";
+import { insertOperation, insertedTypes, validAlignment } from "./node-registry.mjs";
 import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.mjs";
 import { stampFeatures } from "./schema-features.mjs";
 import { forOperation, refused } from "./edit-refusals.mjs";
@@ -93,6 +93,7 @@ const afterAnchor = (value) => value === undefined || value === null || typeof v
 export function validateImageInsertion(op) {
   if (
     !validAssetId(op.asset_id) ||
+    (op.align !== undefined && op.align !== "inline" && !validAlignment(op.align)) ||
     (op.dark_asset_id !== undefined && !validAssetId(op.dark_asset_id)) ||
     (op.title !== undefined &&
       op.title !== null &&
@@ -101,7 +102,10 @@ export function validateImageInsertion(op) {
     op.alt.length > 2048 ||
     !afterAnchor(op.after_node_id) ||
     Object.keys(op).some(
-      (key) => !["op", "asset_id", "dark_asset_id", "alt", "title", "after_node_id"].includes(key),
+      (key) =>
+        !["op", "asset_id", "dark_asset_id", "align", "alt", "title", "after_node_id"].includes(
+          key,
+        ),
     )
   )
     throw refused(
@@ -113,10 +117,12 @@ export function validateImageChange(op) {
   if (
     !op ||
     Object.keys(op).some(
-      (key) => !["op", "node_id", "asset_id", "dark_asset_id", "alt", "title"].includes(key),
+      (key) =>
+        !["op", "node_id", "asset_id", "dark_asset_id", "align", "alt", "title"].includes(key),
     ) ||
     typeof op.node_id !== "string" ||
-    !["asset_id", "dark_asset_id", "alt", "title"].some((key) => Object.hasOwn(op, key)) ||
+    !["asset_id", "dark_asset_id", "align", "alt", "title"].some((key) => Object.hasOwn(op, key)) ||
+    (op.align !== undefined && op.align !== "inline" && !validAlignment(op.align)) ||
     (op.asset_id !== undefined && !validAssetId(op.asset_id)) ||
     (op.dark_asset_id !== undefined &&
       op.dark_asset_id !== null &&
@@ -128,7 +134,7 @@ export function validateImageChange(op) {
   )
     throw refused(
       "field_invalid",
-      "set_image requires an image's node_id and asset_id, dark_asset_id (null removes), alt or title",
+      "set_image requires an image's node_id and asset_id, dark_asset_id (null removes), align, alt or title",
     );
 }
 const NODE_INSERTION_USAGE =
@@ -469,7 +475,7 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
     validateImageInsertion(op);
     const asset_url = imageAssetUrl(doc.page_id, op.asset_id);
     const dark_src = op.dark_asset_id ? imageAssetUrl(doc.page_id, op.dark_asset_id) : null;
-    const image = { src: asset_url, dark_src, alt: op.alt, title: op.title };
+    const image = { src: asset_url, dark_src, align: op.align, alt: op.alt, title: op.title };
     let placed;
     const spans = imageSpans(image);
     const anchor = insertAnchor(doc, op, at, spans, context);
@@ -504,6 +510,7 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
       asset_id: op.asset_id,
       asset_url,
       ...(dark_src && { dark_asset_id: op.dark_asset_id, dark_src }),
+      ...(op.align !== undefined && { align: op.align }),
       ...(op.title !== undefined && { title: op.title }),
       alt: op.alt,
     };
@@ -624,6 +631,8 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
     if (op.dark_asset_id === null) delete attrs.dark_src;
     else if (op.dark_asset_id !== undefined)
       attrs.dark_src = new A.ImmutableString(imageAssetUrl(doc.page_id, op.dark_asset_id));
+    if (op.align === "inline") delete attrs.align;
+    else if (op.align !== undefined) attrs.align = new A.ImmutableString(op.align);
     for (const key of ["alt", "title"])
       if (op[key] !== undefined)
         attrs[key] = op[key] === null ? null : new A.ImmutableString(op[key]);

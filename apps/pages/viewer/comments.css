@@ -1505,6 +1505,12 @@ button.anchor-chip:hover {
   );
 }
 
+.document-copy :is(.pages-image-node, .wordgard-view-node).copy-passage,
+.passage-snippet :is(.pages-image-node, .wordgard-view-node).copy-passage {
+  background: transparent;
+  border-bottom: 0;
+}
+
 /* WebKit collapses the flex panes in an auto-height modal dialog. Keep
    the thread list and its reply form inside the visible viewport. */
 .comments.comments-sheet[open] {

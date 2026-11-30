@@ -65,6 +65,7 @@ export function MobileBar({
   onRun,
   onStyle,
   onImage,
+  imageAlignmentControl,
   onComment,
   onFocusChange,
   barRef,
@@ -135,19 +136,23 @@ export function MobileBar({
         onFocusChange?.(false);
       }}
     >
-      <select
-        className="mobile-bar-style"
-        aria-label="Text style"
-        disabled={!editable || format?.table || nodeSelected}
-        value={format?.style ?? "p"}
-        onChange={(event) => onStyle(event.target.value)}
-      >
-        {styles.map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
+      {format?.image ? (
+        imageAlignmentControl
+      ) : (
+        <select
+          className="mobile-bar-style"
+          aria-label="Text style"
+          disabled={!editable || format?.table || nodeSelected}
+          value={format?.style ?? "p"}
+          onChange={(event) => onStyle(event.target.value)}
+        >
+          {styles.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      )}
       {[
         ["bold", "Bold", Bold],
         ["italic", "Italic", Italic],

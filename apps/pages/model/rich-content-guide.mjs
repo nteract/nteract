@@ -120,7 +120,7 @@ Mermaid diagrams render from the code block's source when people view the
 Page; the rendered SVG is never stored. Upload images to the Page and place
 them with insert_image (see Images below). Its optional dark_asset_id names
 a second image uploaded to the same Page. summary.images includes bounded
-src, dark_src, asset_id, dark_asset_id, alt, title and node_id facts;
+src, dark_src, asset_id, dark_asset_id, alt, title, optional align and node_id facts;
 images_truncated or truncated explicitly signals omitted data. An image's
 node_id names its inline marker, not the top-level node holding it. Pass it to
 edit_page set_image at the current revision to change a source or shared metadata;

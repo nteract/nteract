@@ -2774,7 +2774,14 @@ in the same full-screen viewer as diagrams and charts; it fits at no more than
 its natural size. While editing, a click selects the image and a double-click
 expands it; while reading, a click expands it. A comment on an image anchors to
 its embed marker the way a chart comment does, quotes `Image`, and detaches when
-the image is deleted. Clipboard
+the image is deleted. Its corner control shows the open thread count. The count
+opens an existing thread and the speech bubble starts another. The image and
+its passage preview stay untinted.
+
+Selecting an image in the editor exposes **Image alignment**. Inline is the
+default. Left, center and right place that occurrence on its own line within
+its text column. Both `insert_image` and `set_image` accept `align`. Choosing
+inline clears the stored alignment. Clipboard
 serialization still emits one canonical image with inert preservation metadata.
 Project-transfer bundle v5 (`BUNDLE_VERSION = 5` in
 [project-transfer.mjs](scripts/project-transfer.mjs)) carries dark-image

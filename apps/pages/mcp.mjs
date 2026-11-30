@@ -3,7 +3,7 @@ import { hasNonce } from "./model/nonce.mjs";
 import { pagesPublicOrigin } from "./agent-guide.mjs";
 import { PRODUCT_NAME } from "./shared/product.mjs";
 import { HIGHLIGHT_COLORS, MARK_NAMES, formatAddSchema } from "./model/marks.mjs";
-import { SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.mjs";
+import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.mjs";
 import { richContentInstructions } from "./model/rich-content-guide.mjs";
 import {
   INLINE_SOURCE_MAX_BYTES,
@@ -377,6 +377,11 @@ const editOperation = {
     view_revision: {
       type: ["string", "null"],
       description: "Observed view revision; null creates. Else stale_view.",
+    },
+    align: {
+      ...choice("inline", ...ALIGNMENTS),
+      description:
+        "Image ops: place the image on its own line aligned left, center or right. Inline restores its position in the text.",
     },
     dark_asset_id: {
       ...assetId,

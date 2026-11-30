@@ -1,3 +1,4 @@
+import { validAlignment } from "./node-registry.mjs";
 // A read-only rendering of a Page the viewer can show before its WASM
 // runtimes load and its first sync finishes. The host projects Wordgard's
 // native read tree into the preview's stable tags and attributes. Each element is
@@ -149,6 +150,7 @@ export function renderNode(node, overrides, metadata) {
           {
             src,
             alt: alt ?? "",
+            ...(validAlignment(node.param.align) && { "data-image-align": node.param.align }),
             ...(title != null && { title }),
             ...(dark_src != null && safeUrl(dark_src) && { dark_src }),
           },
