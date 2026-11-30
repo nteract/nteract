@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - .github/actions/install-cargo-about/**
+      - .github/actions/install-tauri-cli/**
       - .github/actions/pin-msvc-linker/**
       - .github/workflows/release-common.yml
       - .github/workflows/release-nightly.yml
@@ -31,7 +32,8 @@ on:
       - scripts/ci/smoke-windows-wheel.py
       - scripts/ci/smoke-linux-arm64-wheel.py
       - scripts/ci/stage-notebook-sidecars.sh
-      - scripts/ci/install-linuxdeploy.sh
+      - scripts/ci/install-appimage-tools.sh
+      - scripts/ci/install-tauri-cli.ps1
       - scripts/ci/install-tauri-cli.sh
       - scripts/ci/fedora-appimage-smoke.sh
       - scripts/ci/*notebook-cloud-assets*
@@ -671,10 +673,11 @@ jobs:
           cargo build --release -p runtimed -p runt -p nteract-mcp
           test "$(rustc --print host-tuple)" = aarch64-unknown-linux-gnu
           bash scripts/ci/stage-notebook-sidecars.sh aarch64-unknown-linux-gnu
-      - run: bash scripts/ci/install-linuxdeploy.sh
+      - run: bash scripts/ci/install-appimage-tools.sh
       - name: Build AppImage without release signing
         working-directory: crates/notebook
         run: cargo tauri build --ci --bundles appimage --config '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'
+      - run: bash scripts/ci/install-appimage-tools.sh --verify target/release/bundle/appimage/*.AppImage
       - name: Smoke AppImage in Fedora ARM64
         run: |
           APPIMAGES=(target/release/bundle/appimage/*.AppImage)

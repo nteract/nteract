@@ -391,16 +391,15 @@ jobs:
           }
 
       - name: Generate throwaway updater keypair
-        # tauri.conf.json declares an updater pubkey for production releases,
-        # so Tauri's config validator requires a matching private key at
-        # build time. --config overrides can't skip this (an empty pubkey
-        # still counts as "set"). Generate a single-use keypair on the
-        # runner. The signature it produces is meaningless once the runner
-        # tears down, which matches the install-and-throw-away smoke shape.
+        # The smoke keeps updater signing on, as a release build has it, so
+        # the NSIS build needs a private key. Generate a single-use keypair
+        # on the runner. Its signature does not verify against the
+        # production pubkey in tauri.conf.json, which matches the
+        # install-and-throw-away smoke shape.
         shell: pwsh
         run: |
           $keyPath = "$env:RUNNER_TEMP\tauri-smoke.key"
-          npx -y @tauri-apps/cli signer generate -w $keyPath --ci
+          cargo tauri signer generate -w $keyPath --ci
           $keyContent = Get-Content $keyPath -Raw
           "TAURI_SIGNING_PRIVATE_KEY<<EOF" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
           "$keyContent" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
@@ -408,13 +407,14 @@ jobs:
           "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
 
       - name: Build NSIS installer
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ env.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: crates/notebook
+          tauriScript: cargo tauri
           args: --bundles nsis --config '{"build":{"beforeBuildCommand":""},"bundle":{"windows":{"signCommand":null}}}'
           includeUpdaterJson: false
 

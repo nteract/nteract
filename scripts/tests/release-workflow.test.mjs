@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync} from "node:fs";
+import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
@@ -288,7 +288,7 @@ test("all six standalone daemon targets generate and upload attribution after bu
     const target = arch === "arm64" ? "aarch64" : "x86_64";
     assert.ok(attribution.includes(`--target ${target}-pc-windows-msvc`));
     assert.ok(attribution.includes(`ASSET="daemon/runtimed-windows-${arch}.exe"`));
-    assert.ok(windows.indexOf(attribution) > windows.indexOf("uses: tauri-apps/tauri-action@v0"), "hash the post-signing binary");
+    assert.ok(windows.indexOf(attribution) > windows.indexOf("uses: tauri-apps/tauri-action@"), "hash the post-signing binary");
     assert.ok(windows.indexOf(attribution) > windows.indexOf("- name: Stage standalone runtimed binary"));
     assert.ok(windows.indexOf(attribution) < windows.indexOf("- name: Upload standalone runtimed binary"));
     assert.ok(windows.includes(`path: daemon/runtimed-windows-${arch}.exe*\n`));
@@ -740,6 +740,292 @@ test("no workflow or composite action splices inputs or event fields into a run 
       assert.doesNotMatch(String(step.run ?? ""), /\$\{\{[^}]*\b(inputs\.|github\.event\.|github\.head_ref)/, `${file.pathname} step ${step.name ?? step.id ?? "?"}`);
     }
   }
+});
+
+const tauriCliPin = parseYaml(readFileSync(new URL("../../.github/actions/install-tauri-cli/action.yml", import.meta.url), "utf8")).inputs.version.default;
+
+test("every Tauri build runs the pinned cargo-tauri", () => {
+  const directory = new URL("../../.github/", import.meta.url);
+  const builds = [];
+  for (const file of readdirSync(new URL("workflows/", directory)).filter(file => file.endsWith(".yml"))) {
+    const parsed = parseYaml(readFileSync(new URL(`workflows/${file}`, directory), "utf8"));
+    for (const [id, job] of Object.entries(parsed.jobs ?? {})) {
+      const steps = job.steps ?? [];
+      steps.forEach((step, index) => {
+        // npx or npm would resolve the newest CLI on the registry at run time.
+        assert.doesNotMatch(String(step.run ?? ""), /@tauri-apps\/cli/, `${file} ${id}`);
+        if (!String(step.uses ?? "").startsWith("tauri-apps/tauri-action@")) return;
+        builds.push(`${file} ${id}`);
+        // A tag can be moved to other code; this step holds the signing keys.
+        assert.equal(step.uses, "tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5", `${file} ${id} must pin tauri-action to a reviewed commit`);
+        // Without tauriScript the action installs the newest @tauri-apps/cli from npm and runs that.
+        assert.equal(step.with?.tauriScript, "cargo tauri", `${file} ${id}`);
+        const install = steps.findIndex(candidate => candidate.uses === "./.github/actions/install-tauri-cli");
+        assert.ok(install >= 0 && install < index, `${file} ${id} must install the pinned CLI before it builds`);
+        assert.equal(steps[install].if, undefined, `${file} ${id} must install the pinned CLI on every matrix leg`);
+        assert.equal(steps[install].with?.version, undefined, `${file} ${id} must take the action's default pin`);
+      });
+    }
+  }
+  assert.deepEqual(builds.sort(), [
+    "release-common.yml build-notebook-linux",
+    "release-common.yml build-notebook-macos-arm64",
+    "release-common.yml build-notebook-macos-x64",
+    "release-common.yml build-notebook-windows-arm64",
+    "release-common.yml build-notebook-windows-x64",
+    "smoke.yml windows-smoke",
+  ]);
+  assert.match(tauriCliPin, /^\d+\.\d+\.\d+$/);
+  const script = name => readFileSync(new URL(`../ci/${name}`, import.meta.url), "utf8");
+  assert.ok(script("install-tauri-cli.sh").includes(`version="\${TAURI_CLI_VERSION:-${tauriCliPin}}"\n`), "the shell default must match the action's pin");
+  assert.ok(script("install-tauri-cli.ps1").includes(`  $Version = "${tauriCliPin}"\n`), "the PowerShell default must match the action's pin");
+  for (const target of ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]) {
+    assert.match(script("install-tauri-cli.sh"), new RegExp(`^  ${tauriCliPin}/${target}\\) expected_sha256=[0-9a-f]{64} ;;$`, "m"), `no digest for ${target}`);
+  }
+  for (const target of ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]) {
+    assert.match(script("install-tauri-cli.ps1"), new RegExp(`^  "${tauriCliPin}/${target}" += "[0-9a-f]{64}"$`, "m"), `no digest for ${target}`);
+  }
+  const paths = validation.split("\n  workflow_dispatch:")[0];
+  for (const path of [".github/actions/install-tauri-cli/**", "scripts/ci/install-tauri-cli.sh", "scripts/ci/install-tauri-cli.ps1", "scripts/ci/install-appimage-tools.sh"]) {
+    assert.ok(paths.includes(`      - ${path}\n`), `release validation must run when ${path} changes`);
+  }
+});
+
+// Each case starts with a cargo-tauri already in CARGO_HOME, as rust-cache leaves one.
+for (const [name, {cached = tauriCliPin, download = true, digestMatches = true, cratesStatus = 0, version}] of Object.entries({
+  "replaces a cached binary of the same version from the checked archive": {},
+  "rejects an archive with the wrong digest": {digestMatches: false},
+  "fails when the download and the crates.io build both fail": {download: false, cratesStatus: 23},
+  "fails when a crates.io build leaves an older binary in place": {download: false, cached: "2.11.0"},
+  "builds a version without a digest from crates.io, even when the cache has that version": {version: "0.0.1", cached: "0.0.1"},
+})) {
+  test(`Tauri CLI install ${name}`, (t) => {
+    const fixture = mkdtempSync(join(tmpdir(), "tauri-cli-install-"));
+    t.after(() => rmSync(fixture, {recursive: true, force: true}));
+    const bin = join(fixture, "bin");
+    const cargoBin = join(fixture, "cargo", "bin");
+    mkdirSync(bin);
+    mkdirSync(cargoBin, {recursive: true});
+    const installer = new URL("../ci/install-tauri-cli.sh", import.meta.url);
+    const digest = new RegExp(`${tauriCliPin}/x86_64-unknown-linux-gnu\\) expected_sha256=([0-9a-f]{64})`).exec(readFileSync(installer, "utf8"))[1];
+    const tool = (tool, lines) => writeFileSync(join(bin, tool), ["#!/bin/sh", `echo ${tool} >> "$FIXTURE/calls"`, ...lines].join("\n"), {mode: 0o755});
+    tool("uname", ['[ "$1" = "-s" ] && echo Linux || echo x86_64']);
+    tool("curl", [
+      `[ ${download} = true ] || exit 22`,
+      'while [ $# -gt 1 ]; do [ "$1" = "-o" ] && out="$2"; shift; done',
+      'echo archive > "$out"',
+    ]);
+    tool("sha256sum", [`echo "${digestMatches ? digest : "0".repeat(64)}  $1"`]);
+    tool("tar", [`printf "#!/bin/sh\\necho tauri-cli ${tauriCliPin}\\n# from the archive\\n" > "$4/cargo-tauri"`]);
+    // `cargo tauri` dispatches to the installed plugin. `cargo install` never writes one.
+    tool("cargo", [
+      `if [ "$1" = "install" ]; then echo "$*" > "$FIXTURE/cargo-install"; exit ${cratesStatus}; fi`,
+      "shift",
+      'exec "$CARGO_HOME/bin/cargo-tauri" "$@"',
+    ]);
+    writeFileSync(join(cargoBin, "cargo-tauri"), `#!/bin/sh\necho tauri-cli ${cached}\n# from the cache\n`, {mode: 0o755});
+    const result = spawnSync("bash", [fileURLToPath(installer)], {
+      encoding: "utf8",
+      timeout: 10_000,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`, HOME: fixture, CARGO_HOME: join(fixture, "cargo"), FIXTURE: fixture,
+        GITHUB_PATH: join(fixture, "github-path"), ...(version ? {TAURI_CLI_VERSION: version} : {}),
+      },
+    });
+    assert.ifError(result.error);
+    const calls = readFileSync(join(fixture, "calls"), "utf8").split("\n");
+    const installed = readFileSync(join(cargoBin, "cargo-tauri"), "utf8");
+    const requested = version ?? tauriCliPin;
+    const fromArchive = download && digestMatches && !version;
+    assert.equal(calls.includes("curl"), !version, "only a version with a digest is downloaded");
+    assert.equal(calls.includes("tar"), fromArchive, "only a checked archive is unpacked");
+    assert.equal(installed.includes("# from the archive"), fromArchive);
+    if (download && !version) {
+      assert.throws(() => readFileSync(join(fixture, "cargo-install")), {code: "ENOENT"}, "a downloaded archive never falls back to crates.io");
+    } else {
+      assert.equal(readFileSync(join(fixture, "cargo-install"), "utf8"), `install tauri-cli --version ${requested} --locked --force\n`);
+    }
+    if (!digestMatches) {
+      assert.equal(result.status, 1, result.stderr + result.stdout);
+      assert.match(result.stdout, /::error::cargo-tauri-x86_64-unknown-linux-gnu\.tgz sha256 is 0{64}/);
+    } else if (cratesStatus) {
+      assert.equal(result.status, cratesStatus, result.stderr + result.stdout);
+    } else if (fromArchive || cached === requested) {
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      assert.match(result.stdout, new RegExp(`^tauri-cli ${requested}$`, "m"));
+      assert.equal(readFileSync(join(fixture, "github-path"), "utf8"), `${cargoBin}\n`);
+    } else {
+      assert.equal(result.status, 1, result.stderr + result.stdout);
+      assert.match(result.stdout, new RegExp(`::error::cargo tauri reports 'tauri-cli ${cached}', expected 'tauri-cli ${requested}'`));
+    }
+  });
+}
+
+test("Linux AppImage builds install checked packaging tools and verify the cache afterward", () => {
+  const install = "bash scripts/ci/install-appimage-tools.sh";
+  for (const [file, id] of [["release-common", "build-notebook-linux"], ["release-validation", "linux-arm64-appimage"]]) {
+    const steps = parseYaml(workflow(file)).jobs[id].steps;
+    const installed = steps.findIndex(step => step.run === install);
+    const built = steps.findIndex(step => String(step.uses ?? "").startsWith("tauri-apps/tauri-action@") || String(step.run ?? "").startsWith("cargo tauri build "));
+    const verified = steps.findIndex(step => step.run === `${install} --verify target/release/bundle/appimage/*.AppImage`);
+    assert.ok(installed >= 0 && installed < built && built < verified, `${file} ${id} must install, build, then verify`);
+    for (const index of [installed, verified]) assert.equal(steps[index].if, undefined, `${file} ${id} must cover every matrix leg`);
+  }
+});
+
+// A little-endian ELF64 file with the four sections appimagetool fills, a stretch of code bytes,
+// and a .bss that takes no bytes in the file, as the real runtime has.
+function typeTwoRuntime() {
+  const filled = [[".digest_md5", 16], [".upd_info", 64], [".sha256_sig", 32], [".sig_key", 32]];
+  const names = Buffer.from(`\0${[...filled.map(([name]) => name), ".bss", ".shstrtab"].join("\0")}\0`);
+  const code = 64;
+  let offset = code + 64;
+  const sections = {};
+  for (const [name, size] of filled) {
+    sections[name] = {offset, size, name: names.indexOf(name)};
+    offset += size;
+  }
+  const namesOffset = offset;
+  const shoff = Math.ceil((namesOffset + names.length) / 8) * 8;
+  const bss = {name: names.indexOf(".bss"), type: 8, offset: namesOffset, size: 1 << 20};
+  const headers = [{name: 0, offset: 0, size: 0}, ...Object.values(sections), bss, {name: names.indexOf(".shstrtab"), offset: namesOffset, size: names.length}];
+  const bytes = Buffer.alloc(shoff + headers.length * 64);
+  Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]).copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(shoff), 0x28);
+  bytes.writeUInt16LE(64, 0x3a);
+  bytes.writeUInt16LE(headers.length, 0x3c);
+  bytes.writeUInt16LE(headers.length - 1, 0x3e);
+  bytes.fill(0x90, code, code + 64);
+  names.copy(bytes, namesOffset);
+  headers.forEach((header, index) => {
+    const at = shoff + index * 64;
+    bytes.writeUInt32LE(header.name, at);
+    bytes.writeUInt32LE(header.type ?? 1, at + 4);
+    bytes.writeBigUInt64LE(BigInt(header.offset), at + 0x18);
+    bytes.writeBigUInt64LE(BigInt(header.size), at + 0x20);
+  });
+  return {bytes, sections, code: code + 10};
+}
+
+for (const failure of ["checksum", null]) {
+  test(`AppImage tools ${failure ? "reject a helper with the wrong digest" : "fill the cache, and verification rejects what the build fetched for itself"}`, (t) => {
+    const fixture = mkdtempSync(join(tmpdir(), "appimage-tools-"));
+    t.after(() => rmSync(fixture, {recursive: true, force: true}));
+    const bin = join(fixture, "bin");
+    mkdirSync(bin);
+    const installer = new URL("../ci/install-appimage-tools.sh", import.meta.url);
+    const [apprun, linuxdeploy, plugin, runtime] = ["apprun", "linuxdeploy", "plugin", "runtime"].map(name => new RegExp(`${name}_sha256=([0-9a-f]{64})`).exec(readFileSync(installer, "utf8"))[1]);
+    const tool = (name, lines) => writeFileSync(join(bin, name), ["#!/bin/sh", ...lines].join("\n"), {mode: 0o755});
+    tool("uname", ['[ "$1" = "-s" ] && echo Linux || echo x86_64']);
+    // A download holds its own URL, and the digest stub answers from that URL.
+    tool("curl", ['for arg; do case "$arg" in https://*) url="$arg" ;; esac; last="$arg"; done', 'echo "$url" > "$last"']);
+    tool("sha256sum", [
+      `case "$1" in */type2-runtime-x86_64) if cmp -s "$1" "$FIXTURE_RUNTIME"; then echo "${runtime}  $1"; else echo "${"0".repeat(64)}  $1"; fi; exit 0 ;; esac`,
+      'case "$(cat "$1")" in',
+      `  */apprun-old/AppRun-x86_64) echo "${apprun}  $1" ;;`,
+      `  */linuxdeploy-07333c6/linuxdeploy-x86_64.AppImage) echo "${linuxdeploy}  $1" ;;`,
+      `  */linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage) echo "${failure ? "0".repeat(64) : plugin}  $1" ;;`,
+      `  */type2-runtime/releases/download/continuous/runtime-x86_64) echo "${runtime}  $1" ;;`,
+      '  *) echo "unexpected  $1" ;;',
+      "esac",
+    ]);
+    // The bundler ignores a relative XDG_CACHE_HOME and falls back to ~/.cache.
+    const run = (...args) => spawnSync("bash", [fileURLToPath(installer), ...args], {
+      encoding: "utf8",
+      timeout: 10_000,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`, HOME: fixture, XDG_CACHE_HOME: "relative-cache",
+        GITHUB_ENV: join(fixture, "github-env"), FIXTURE_RUNTIME: join(fixture, "runtime.reference"),
+      },
+    });
+    const cache = join(fixture, ".cache", "tauri");
+    const result = run();
+    if (failure) {
+      assert.equal(result.status, 1, result.stderr + result.stdout);
+      assert.throws(() => readFileSync(join(cache, "linuxdeploy-plugin-appimage-x86_64", "linuxdeploy-plugin-appimage.AppImage")), {code: "ENOENT"});
+      assert.throws(() => readFileSync(join(fixture, "github-env")), {code: "ENOENT"});
+      return;
+    }
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    // The bundler looks for exactly the first three paths before it downloads anything.
+    for (const path of ["AppRun-x86_64", "linuxdeploy-07333c6-x86_64/linuxdeploy-07333c6-x86_64.AppImage", "linuxdeploy-plugin-appimage-x86_64/linuxdeploy-plugin-appimage.AppImage", "type2-runtime-x86_64"]) {
+      assert.match(readFileSync(join(cache, path), "utf8"), /^https:\/\/github\.com\//);
+    }
+    assert.equal(readFileSync(join(fixture, "github-env"), "utf8"), `LDAI_RUNTIME_FILE=${join(cache, "type2-runtime-x86_64")}\n`);
+
+    // appimagetool writes the AppImage's MD5 digest into .digest_md5 after it embeds the runtime.
+    const runtimeElf = typeTwoRuntime();
+    writeFileSync(join(fixture, "runtime.reference"), runtimeElf.bytes);
+    writeFileSync(join(cache, "type2-runtime-x86_64"), runtimeElf.bytes);
+    const embedded = Buffer.from(runtimeElf.bytes);
+    embedded.fill(0xab, runtimeElf.sections[".digest_md5"].offset, runtimeElf.sections[".digest_md5"].offset + 16);
+    const appimage = join(fixture, "nteract.AppImage");
+    writeFileSync(appimage, Buffer.concat([embedded, Buffer.from("squashfs")]));
+    const verified = run("--verify", appimage);
+    assert.equal(verified.status, 0, verified.stderr + verified.stdout);
+    assert.equal(run("--verify").status, 1, "verification needs the built AppImage");
+
+    // The release builds set no update information or signing key, so those sections stay as shipped.
+    const updated = Buffer.from(embedded);
+    updated.write("gh-releases-zsync|nteract", runtimeElf.sections[".upd_info"].offset);
+    writeFileSync(join(fixture, "updated.AppImage"), Buffer.concat([updated, Buffer.from("squashfs")]));
+    const updatedResult = run("--verify", join(fixture, "updated.AppImage"));
+    assert.equal(updatedResult.status, 1, "update information the release did not ask for must fail");
+    assert.match(updatedResult.stdout, new RegExp(`first difference at byte ${runtimeElf.sections[".upd_info"].offset}, outside \\.digest_md5`));
+
+    // The section table that sets the mask comes from the cached runtime, so that file is checked first.
+    const tampered = Buffer.from(runtimeElf.bytes);
+    tampered[runtimeElf.code] ^= 0xff;
+    writeFileSync(join(cache, "type2-runtime-x86_64"), tampered);
+    const tamperedImage = Buffer.from(embedded);
+    tamperedImage[runtimeElf.code] ^= 0xff;
+    writeFileSync(join(fixture, "tampered.AppImage"), Buffer.concat([tamperedImage, Buffer.from("squashfs")]));
+    const tamperedResult = run("--verify", join(fixture, "tampered.AppImage"));
+    assert.equal(tamperedResult.status, 1, "a changed runtime in the cache must fail even when the AppImage matches it");
+    assert.match(tamperedResult.stdout, /::error::\S+type2-runtime-x86_64 sha256 is 0{64}/);
+    writeFileSync(join(cache, "type2-runtime-x86_64"), runtimeElf.bytes);
+
+    const other = join(fixture, "other.AppImage");
+    const changed = Buffer.from(embedded);
+    changed[runtimeElf.code] ^= 0xff;
+    writeFileSync(other, Buffer.concat([changed, Buffer.from("squashfs")]));
+    const otherResult = run("--verify", other);
+    assert.equal(otherResult.status, 1, "an AppImage with other runtime code must fail");
+    assert.match(otherResult.stdout, new RegExp(`first difference at byte ${runtimeElf.code},`));
+    writeFileSync(other, embedded.subarray(0, 100));
+    assert.equal(run("--verify", other).status, 1, "an AppImage shorter than the runtime must fail");
+
+    for (const fetched of [
+      path => writeFileSync(path, "fetched by the bundler"),
+      path => symlinkSync(join(cache, "AppRun-x86_64"), path),
+    ]) {
+      const extra = join(cache, "linuxdeploy-x86_64.AppImage");
+      fetched(extra);
+      assert.equal(run("--verify", appimage).status, 1, "an entry outside the checked set must fail");
+      rmSync(extra);
+    }
+    assert.equal(run("--verify", appimage).status, 0);
+  });
+}
+
+test("AppImage tools refuse a symlinked cache before they write to it", (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), "appimage-tools-link-"));
+  t.after(() => rmSync(fixture, {recursive: true, force: true}));
+  const bin = join(fixture, "bin");
+  const elsewhere = join(fixture, "elsewhere");
+  mkdirSync(bin);
+  mkdirSync(elsewhere);
+  mkdirSync(join(fixture, ".cache"));
+  symlinkSync(elsewhere, join(fixture, ".cache", "tauri"));
+  writeFileSync(join(bin, "uname"), '#!/bin/sh\n[ "$1" = "-s" ] && echo Linux || echo x86_64\n', {mode: 0o755});
+  writeFileSync(join(bin, "curl"), "#!/bin/sh\nexit 99\n", {mode: 0o755});
+  const installer = fileURLToPath(new URL("../ci/install-appimage-tools.sh", import.meta.url));
+  for (const args of [[], ["--verify", installer]]) {
+    const result = spawnSync("bash", [installer, ...args], {encoding: "utf8", timeout: 10_000, env: {PATH: `${bin}:${process.env.PATH}`, HOME: fixture}});
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.match(result.stdout, /::error::\S+\/\.cache\/tauri is a symlink/);
+  }
+  assert.deepEqual(readdirSync(elsewhere), [], "nothing is written through the link");
 });
 
 test("stable and nightly keep publishing their own plugin slice", () => {

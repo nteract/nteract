@@ -551,7 +551,7 @@ jobs:
           cp target/release/nteract-mcp "crates/notebook/binaries/nteract-mcp-$TARGET"
 
       - name: Build with tauri-action
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -562,6 +562,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: crates/notebook
+          tauriScript: cargo tauri
           args: --bundles app,dmg --config '{"build":{"beforeBuildCommand":""}}'
           includeUpdaterJson: false
 
@@ -741,7 +742,7 @@ jobs:
           cp target/x86_64-apple-darwin/release/nteract-mcp "crates/notebook/binaries/nteract-mcp-$TARGET"
 
       - name: Build with tauri-action
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -752,6 +753,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: crates/notebook
+          tauriScript: cargo tauri
           args: --target x86_64-apple-darwin --bundles app,dmg --config '{"build":{"beforeBuildCommand":""}}'
           includeUpdaterJson: false
 
@@ -944,7 +946,7 @@ jobs:
         uses: ./.github/actions/prepare-artifact-signing
 
       - name: Build with tauri-action
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -953,6 +955,7 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
         with:
           projectPath: crates/notebook
+          tauriScript: cargo tauri
           args: --bundles nsis --config ${{ steps.signing.outputs.tauri-config }}
           includeUpdaterJson: false
 
@@ -1174,7 +1177,7 @@ jobs:
         uses: ./.github/actions/prepare-artifact-signing
 
       - name: Build with tauri-action
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -1183,6 +1186,7 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
         with:
           projectPath: crates/notebook
+          tauriScript: cargo tauri
           args: --bundles nsis --config ${{ steps.signing.outputs.tauri-config }}
           includeUpdaterJson: false
 
@@ -1403,19 +1407,23 @@ jobs:
           cp target/release/nteract-cli "crates/notebook/binaries/nteract-cli-$TARGET"
           cp target/release/nteract-mcp "crates/notebook/binaries/nteract-mcp-$TARGET"
 
-      - name: Install linuxdeploy with library exclusion support
-        run: bash scripts/ci/install-linuxdeploy.sh
+      - name: Install checked AppImage packaging tools
+        run: bash scripts/ci/install-appimage-tools.sh
 
       - name: Build with tauri-action
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: crates/notebook
+          tauriScript: cargo tauri
           args: --bundles appimage --config '{"build":{"beforeBuildCommand":""}}'
           includeUpdaterJson: false
+
+      - name: Verify the AppImage tools cache and embedded runtime
+        run: bash scripts/ci/install-appimage-tools.sh --verify target/release/bundle/appimage/*.AppImage
 
       - name: Collect artifacts
         env:
