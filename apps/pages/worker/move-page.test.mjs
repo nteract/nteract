@@ -70,7 +70,7 @@ test("the move_page tool declares its keys and positions, and the guide its refu
     "trashed_descendants",
   ])
     assert.match(guide, new RegExp(word), word);
-  for (const word of ["project_content_protected", "Your items", "sub-pages"])
+  for (const word of ["Project content", "Your items", "sub-pages"])
     assert.match(tool.description, new RegExp(word), word);
 });
 

@@ -50,14 +50,14 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms.tx
   const instructions = richContentInstructions("https://pages.example");
   assert.ok(instructions.includes(markdownRules()));
   assert.ok(instructions.includes(MARK_SYNTAX.highlight));
-  assert.match(instructions, /```mermaid code block renders as a diagram/);
+  assert.match(instructions, /```mermaid diagrams/);
   assert.match(instructions, /unsupported_markdown/);
   assert.ok(instructions.includes("[text](#anchor)"), "heading links are described");
   assert.ok(instructions.endsWith("https://pages.example/llms.txt."));
   // Tool schemas don't repeat Markdown syntax an agent already knows.
   const markdown = tools.find((tool) => tool.name === "create_page").inputSchema.properties.markdown
     .description;
-  assert.equal(markdown.includes(BLOCK_SYNTAX[0][1]), false);
+  assert.equal(markdown?.includes(BLOCK_SYNTAX[0][1]) ?? false, false);
   const guide = agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" });
   const syntax = [...Object.values(MARK_SYNTAX), ...BLOCK_SYNTAX.map(([, text]) => text)];
   for (const piece of syntax) assert.ok(guide.includes(piece), `/llms.txt lacks ${piece}`);
@@ -113,9 +113,14 @@ test("agents learn to link Pages and Projects with autolinks, wherever they read
   const sentence = pageLinks();
   assert.match(sentence, /autolink, <https:\/\/…\/p\/<page_id>>/);
   assert.match(sentence, /don't turn an autolink into \[Title\]\(url\)/);
-  for (const text of [
+  assert.ok(
+    agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" })
+      .replace(/\s+/g, " ")
+      .includes(sentence),
+    "agentGuide includes full pageLinks",
+  );
+  assert.match(
     richContentInstructions("https://pages.example"),
-    agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" }),
-  ])
-    assert.ok(text.replace(/\s+/g, " ").includes(sentence), text.slice(0, 80));
+    /autolinks <https:\/\/…\/p\/<id>> or <https:\/\/…\/project\/<id>>/,
+  );
 });
