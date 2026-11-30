@@ -39,6 +39,27 @@ export class SearchError extends Error {
 export const cleanText = (text) =>
   String(text ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, " ");
 
+/**
+ * A snippet as `{ text, marks }`: `text` is `snippet` without its
+ * SNIPPET_OPEN and SNIPPET_CLOSE marks, and `marks` lists, in order, the
+ * `[start, end]` UTF-16 ranges of `text` each pair enclosed. An open mark
+ * inside an open pair, a close mark with no open one, an empty pair and a
+ * pair left open at the end add no range. A null snippet is empty text.
+ */
+export function snippetMarks(snippet) {
+  let text = "";
+  const marks = [];
+  let open = null;
+  for (const char of String(snippet ?? "")) {
+    if (char === SNIPPET_OPEN) open ??= text.length;
+    else if (char === SNIPPET_CLOSE) {
+      if (open !== null && text.length > open) marks.push([open, text.length]);
+      open = null;
+    } else text += char;
+  }
+  return { text, marks };
+}
+
 const quote = (text) => `"${text.replaceAll('"', '""')}"`;
 const searchable = (text) => /[\p{L}\p{N}]/u.test(text);
 
