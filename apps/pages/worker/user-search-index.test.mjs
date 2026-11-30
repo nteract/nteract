@@ -28,6 +28,8 @@ import {
   SEARCH_RECENCY,
   applyPagePush,
   asProjectHits,
+  backfillBackoff,
+  clearBackfillBackoff,
   clearSearchText,
   forgetPageActivity,
   indexStats,
@@ -35,6 +37,7 @@ import {
   migratePageActivity,
   migrateSearchIndex,
   pagesToIndex,
+  raiseBackfillBackoff,
   rankScore,
   recencyMs,
   recentPageActivity,
@@ -1024,16 +1027,38 @@ test("FTS operators in a query are plain words", async (t) => {
 
 test("migrations are idempotent and the two chains are independent", async (t) => {
   const storage = index(t);
-  assert.equal(migrateSearchIndex(storage), 1);
+  assert.equal(migrateSearchIndex(storage), 2);
   assert.equal(migratePageActivity(storage), 1);
   recordPageActivity(storage, { pageId: id(1), editedAt: ago(1) });
   // Dropping the activity chain's version table reruns only its idempotent
   // statements; the projection's chain is untouched.
   storage.sql.exec("DROP TABLE page_activity_schema");
   assert.equal(migratePageActivity(storage), 1);
-  assert.equal(migrateSearchIndex(storage), 1);
+  assert.equal(migrateSearchIndex(storage), 2);
   assert.deepEqual(recentPageActivity(storage), [[id(1), NOW - DAY, 0]]);
   assert.deepEqual(storage.rows("SELECT version, name FROM search_schema"), [
     { version: 1, name: "search_index" },
+    { version: 2, name: "search_backfill" },
   ]);
+});
+
+test("the backfill backoff counts unanswered asks per Page and clears on request", (t) => {
+  const storage = index(t);
+  const retryAt = (attempts) => NOW + attempts * 1000;
+  assert.deepEqual(backfillBackoff(storage, [id(1)]), new Map());
+  raiseBackfillBackoff(storage, [id(1), id(2)], retryAt);
+  raiseBackfillBackoff(storage, [id(1)], retryAt);
+  assert.deepEqual(
+    backfillBackoff(storage, [id(1), id(2), id(3)]),
+    new Map([
+      [id(1), { attempts: 2, retryMs: NOW + 2000 }],
+      [id(2), { attempts: 1, retryMs: NOW + 1000 }],
+    ]),
+  );
+  clearBackfillBackoff(storage, [id(1), id(3)]);
+  assert.deepEqual([...backfillBackoff(storage, [id(1), id(2)]).keys()], [id(2)]);
+  // An empty list writes nothing.
+  raiseBackfillBackoff(storage, [], retryAt);
+  clearBackfillBackoff(storage, []);
+  assert.equal(storage.rows("SELECT count(*) AS n FROM search_backfill")[0].n, 1);
 });
