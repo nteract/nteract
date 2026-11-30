@@ -45,7 +45,7 @@ const PROJECT_CONTENT_TOOLS = PROJECT_CONTENT_OPERATIONS;
 const contentPage = { ...page, description: "Page ID (or use project_id)." };
 const contentProject = {
   ...project,
-  description: "Project content ID (instead of page_id; never both).",
+  description: "Project ID (prj_…) for Project content instead of page_id; never both.",
 };
 const readBudget = { ...integer, description: "Max response bytes (default 131072)." };
 /** A Page revision handle (r…) from a read or receipt. since_comment_revision
@@ -143,7 +143,11 @@ const editOperation = {
     through_node_id: { ...string, description: "move_nodes: last node in run." },
     title: nullableString,
     markdown: string,
-    after_node_id: { ...nullableString, description: "Anchor ID (null=start, omit=end)." },
+    after_node_id: {
+      ...nullableString,
+      description:
+        "Anchor ID (null=start; omit=end for inserts; move_nodes requires a node ID or null).",
+    },
     asset_id: { ...string, description: "From create_page_asset_upload." },
     text: { ...string, description: "set_source inline content (<=256 KiB UTF-8)." },
     media_type: choice(...INLINE_SOURCE_MEDIA_TYPES),
@@ -562,7 +566,7 @@ export const tools = [
   ),
   tool(
     "delete_project",
-    "Permanently delete an empty Project you own. Call action:'preview' first, show the user, then 'confirm' with preview_token and nonce.",
+    "Permanently delete an empty Project you own. Call action:'preview' first, show the user, and only after they agree call 'confirm' with preview_token and nonce.",
     {
       project_id: project,
       action: choice("preview", "confirm"),
@@ -606,7 +610,7 @@ export const tools = [
   ),
   tool(
     "purge_page",
-    "Permanently delete a trashed Page you own. Call action:'preview' first, show the user, then 'confirm' with preview_token and nonce.",
+    "Permanently delete a trashed Page you own. Call action:'preview' first, show the user, and only after they agree call 'confirm' with preview_token and nonce.",
     {
       page_id: page,
       action: choice("preview", "confirm"),
