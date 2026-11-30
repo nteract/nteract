@@ -29,8 +29,9 @@
  * and confirms only the candidates not yet checked. A full window at the cap
  * with fewer than `limit` confirmed marks the answer `partial`, as an
  * unanswered check does. Nothing here writes a Catalog key or prunes an
- * entry: the `search` lane (catalog-lanes.mjs) reads them only. A push that applies drops its Page's backfill row
- * (search_backfill), which is search bookkeeping, not a Catalog key.
+ * entry: the `search` lane (catalog-lanes.mjs) reads them only. A push that
+ * applies drops its Page's backfill row (search_backfill), which is search
+ * bookkeeping, not a Catalog key.
  *
  * A search for a Project passes the Page ids the Catalog derives from its
  * location entries (projectPageIds); the index stores no Project.

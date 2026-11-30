@@ -5561,18 +5561,25 @@ their hosts load.
 **In the library.** A non-empty query in the library's search box also asks
 `search_pages` for ten results, on the title search's debounce and in its
 Project; a newer query aborts the request in flight
-([body-search.mjs](viewer/body-search.mjs)). Results with a section match
+([body-search.mjs](viewer/body-search.mjs)). Body search is bound to the
+account the library shows: it asks nothing while the account is unknown, and
+an answer whose `principal` is another account, or none, is discarded before
+any of its text is kept. Results with a section match
 show as an "In the text" section above the rows: the Page title, a "Shared
 with you" chip, the content time, and up to three matches, each with its
 heading trail and the matched words marked. A match opens the Page at its
 heading ([BodySearchSection.jsx](viewer/BodySearchSection.jsx)). The Your
-items and Shared with you tabs keep the results from their own source.
+items and Shared with you tabs send `access`, so the server filters before
+it ranks, and a tab change is a new request; the section also drops any
+result from another source.
 Status lines say when Pages are still indexing or shared Pages could not be
 checked. When neither search finds anything, the empty message adds what
 search covers. Nothing shows for a title-only hit (the rows list it), a
-Project the person does not own, or a failed request. A deployment that
-answers `search_unavailable` is asked once per tab; the library then looks
-and requests as it does without body search.
+Project the person does not own, or a failed request. Until `search_pages`
+has answered for the account, one request is in flight at a time and a newer
+query waits for it instead of aborting it. So a deployment that answers
+`search_unavailable` is asked once per tab and account; the library then
+looks and requests as it does without body search.
 
 ### Progress and presence
 
