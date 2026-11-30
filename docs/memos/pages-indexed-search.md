@@ -5,9 +5,10 @@ decided (see [Decisions](#decisions)). The per-user index is wired into the
 Page host and the Catalog behind the `PAGES_SEARCH_INDEX` gate, which is off
 everywhere. With the gate set, `search_pages`, an MCP tool and an `/api/tools`
 operation, searches the bodies of the Pages a person owns and the Pages
-shared with them directly. No viewer surface calls it yet (see
-[Open questions](#open-questions)). With the gate off, search in Pages is
-title-only and the tool is not listed.
+shared with them directly. The library's search box asks it beside the title
+search and shows body matches as an "In the text" section above the rows.
+With the gate off, search in Pages is title-only, the tool is not listed, and
+the library asks once per tab and then looks as it did before.
 
 ## The need
 
@@ -314,6 +315,8 @@ changes.
 - A host evicted before its trailing content flush loses up to a minute of
   edits from the index until the Page is next loaded, when the changed heads
   queue a pass.
+- The library shows at most ten body hits and has no Load more for them.
+  The Browse picker searches titles only.
 
 ## Findings
 
@@ -467,7 +470,12 @@ Made 2026-11-30.
 1. **The agent guide.** `llms.txt` does not describe `search_pages`. The
    tool's own description is all an agent gets.
 2. **The viewer.** The library's search box lists by title through
-   `list_pages`. What a body hit looks like there is not designed.
+   `list_pages` and, for a non-empty query, asks `search_pages` for ten
+   results in step with it. Pages with a section match show above the rows
+   with their heading trail and marked snippet, and open at the heading.
+   Title-only hits stay with the title listing. Still open: a search inside a
+   Page, body hits in the Browse picker, and ranking body and title hits as
+   one list.
 3. **A Project's Pages for members.** The design searches the Project owner's
    index at read time, with the Page ids from the owner's location scan. The
    member's Catalog has to learn which Projects to ask and who owns them, and
