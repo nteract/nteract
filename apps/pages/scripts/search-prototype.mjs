@@ -48,6 +48,7 @@ const { loadCorpus } = await import("./search-corpus.mjs");
 const { startCelld } = await import("./celld-dev.mjs");
 const { CATALOG_MIGRATIONS, migrateCatalogIndex } = await import("../worker/catalog-index.mjs");
 const search = await import("../worker/search-index.mjs");
+const { SNIPPET_CLOSE, SNIPPET_OPEN } = await import("../worker/search-text.mjs");
 const { SqliteD1 } = await import("../test/sqlite-d1.mjs");
 
 const args = process.argv.slice(2);
@@ -90,10 +91,7 @@ const percentile = (values, p) => {
 const ms = (value) => `${value.toFixed(2)} ms`;
 const kib = (bytes) => `${(bytes / 1024).toFixed(0)} KiB`;
 const mark = (snippet) =>
-  snippet
-    .replaceAll(search.SNIPPET_OPEN, "«")
-    .replaceAll(search.SNIPPET_CLOSE, "»")
-    .replace(/\s+/g, " ");
+  snippet.replaceAll(SNIPPET_OPEN, "«").replaceAll(SNIPPET_CLOSE, "»").replace(/\s+/g, " ");
 
 // --- Corpus ---------------------------------------------------------------
 

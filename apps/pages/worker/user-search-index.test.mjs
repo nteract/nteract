@@ -10,9 +10,10 @@ import {
   SEARCH_ROW_MAX_BYTES,
   pageSearchSections,
 } from "../model/search-sections.mjs";
-import { SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-index.mjs";
+import { SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-text.mjs";
 import { planPush, rowsForMissing } from "./search-push.mjs";
 import {
+  SEARCH_ACTIVITY_MAX,
   SEARCH_RECENCY,
   applyPagePush,
   boostedRank,
@@ -22,7 +23,7 @@ import {
   migratePageActivity,
   migrateSearchIndex,
   pagesToIndex,
-  readPageActivity,
+  recentPageActivity,
   recencyMs,
   recordPageActivity,
   removePage,
@@ -238,12 +239,9 @@ test("removePage leaves activity; forgetPageActivity removes it", async (t) => {
   removePage(storage, id(1));
   assert.deepEqual(ids(search(storage, "axolotl")), [id(2)]);
   assert.deepEqual(indexStats(storage), { pages: 1, sections: 1, incomplete: 0 });
-  assert.deepEqual(
-    readPageActivity(storage, [id(1)]),
-    new Map([[id(1), { edited_ms: 0, opened_ms: NOW - DAY }]]),
-  );
+  assert.deepEqual(recentPageActivity(storage), [[id(1), 0, NOW - DAY]]);
   forgetPageActivity(storage, id(1));
-  assert.deepEqual(readPageActivity(storage, [id(1)]), new Map());
+  assert.deepEqual(recentPageActivity(storage), []);
   integrity(storage);
 });
 
@@ -270,7 +268,7 @@ test("projectId and pageIds restrict a search and the recency listing", async (t
   assert.deepEqual(search(storage, "lemur", { pageIds: [] }), []);
 });
 
-test("recency: what this person touched ranks first; personal false ignores it", async (t) => {
+test("recency: what this person touched ranks first; an empty activity ignores it", async (t) => {
   const storage = index(t);
   for (const n of [1, 2, 3])
     await indexPage(t, storage, { n, title: `Same ${n}`, markdown: "identical marmot text" });
@@ -279,7 +277,7 @@ test("recency: what this person touched ranks first; personal false ignores it",
   const mine = search(storage, "marmot");
   assert.deepEqual(ids(mine), [id(3), id(2), id(1)]);
   assert.equal(mine[0].text_rank, mine[2].text_rank);
-  const plain = search(storage, "marmot", { personal: false });
+  const plain = search(storage, "marmot", { activity: [] });
   assert.deepEqual(ids(plain), [id(1), id(2), id(3)]);
   assert.equal(plain[0].rank, plain[2].rank);
 
@@ -289,7 +287,10 @@ test("recency: what this person touched ranks first; personal false ignores it",
   assert.equal(listed[0].text_rank, null);
   assert.equal(listed[0].rank, null);
   assert.deepEqual(listed[0].sections, []);
-  assert.deepEqual(ids(search(storage, "", { personal: false })), [id(1), id(2), id(3)]);
+  assert.equal(listed[0].recency_ms, NOW - DAY);
+  assert.deepEqual(ids(search(storage, "", { activity: [] })), [id(1), id(2), id(3)]);
+  // The listing is cut in SQL.
+  assert.deepEqual(ids(search(storage, "", { limit: 2 })), [id(3), id(2)]);
 });
 
 test("sort recent orders matches by time over text score", async (t) => {
@@ -332,49 +333,109 @@ test("boostedRank and recencyMs edge cases", () => {
     -(1 + SEARCH_RECENCY.mine / 2),
   );
   const times = { contentMs: 5, editedMs: 9, openedMs: 7 };
-  assert.equal(recencyMs(times, true), 9);
-  assert.equal(recencyMs(times, false), 5);
-  assert.equal(recencyMs(never, true), 0);
+  assert.equal(recencyMs(times), 9);
+  assert.equal(recencyMs({ ...times, contentMs: 10 }), 10);
+  assert.equal(recencyMs(never), 0);
 });
 
-test("mergeHits re-ranks foreign hits with the caller's activity and keeps the better duplicate", () => {
-  const hit = (n, text_rank, days = 30) => ({
+test("a caller's activity ranks another owner's index the way it ranks their own", async (t) => {
+  const owner = index(t);
+  // Page 1's text matches best and its content is newest; the caller
+  // opened Page 4 an hour ago.
+  await indexPage(
+    t,
+    owner,
+    { n: 1, title: "A", markdown: "# Ibis\n\nibis ibis", time: ago(2) },
+    { projectId: "p" },
+  );
+  for (const n of [2, 3, 4])
+    await indexPage(
+      t,
+      owner,
+      { n, title: `B${n}`, markdown: "an ibis among many other words here", time: ago(20 + n) },
+      { projectId: "p" },
+    );
+  recordPageActivity(owner, { pageId: id(3), openedAt: ago(0) });
+  const caller = index(t);
+  recordPageActivity(caller, { pageId: id(4), openedAt: new Date(NOW - 3_600_000).toISOString() });
+  const activity = recentPageActivity(caller);
+  assert.deepEqual(activity, [[id(4), 0, NOW - 3_600_000]]);
+
+  // Without the caller's activity Page 4 is outside the cut; with it, it
+  // passes Pages 2 and 3, whose text scores the same. The owner's own
+  // activity on Page 3 never enters.
+  const options = { projectId: "p", limit: 2 };
+  assert.deepEqual(ids(search(owner, "ibis", { ...options, activity: [] })), [id(1), id(2)]);
+  const lifted = search(owner, "ibis", { ...options, activity });
+  assert.deepEqual(ids(lifted), [id(1), id(4)]);
+  assert.equal(lifted[1].text_rank, search(owner, "ibis", { activity: [] })[1].text_rank);
+  assert.equal(lifted[1].recency_ms, NOW - 3_600_000);
+  assert.deepEqual(ids(search(owner, "", { ...options, activity: [] })), [id(1), id(2)]);
+  assert.deepEqual(ids(search(owner, "", { ...options, activity })), [id(4), id(1)]);
+});
+
+test("activity bounds: own or at most SEARCH_ACTIVITY_MAX unique triples", (t) => {
+  const storage = index(t);
+  const triples = (n) => Array.from({ length: n }, (_, i) => [id(i), 0, NOW]);
+  assert.doesNotThrow(() => search(storage, "x", { activity: triples(SEARCH_ACTIVITY_MAX) }));
+  for (const activity of [
+    triples(SEARCH_ACTIVITY_MAX + 1),
+    "theirs",
+    [{ page_id: id(1) }],
+    [[id(1), 0]],
+    [["", 0, 0]],
+    [[id(1), -1, 0]],
+    [[id(1), 0, 1.5]],
+    [[id(1), 0, "1"]],
+    [
+      [id(1), 0, 0],
+      [id(1), 0, 1],
+    ],
+  ])
+    assert.throws(() => search(storage, "x", { activity }), SearchError, JSON.stringify(activity));
+  for (let n = 0; n < SEARCH_ACTIVITY_MAX + 5; n++)
+    recordPageActivity(storage, { pageId: id(n), openedAt: ago(n) });
+  const recent = recentPageActivity(storage);
+  assert.equal(recent.length, SEARCH_ACTIVITY_MAX);
+  assert.deepEqual(recent[0], [id(0), 0, NOW]);
+  assert.deepEqual(
+    recentPageActivity(storage, 2).map(([pageId]) => pageId),
+    [id(0), id(1)],
+  );
+});
+
+test("mergeHits keeps a repeated Page's better hit, sorts and cuts", () => {
+  const hit = (n, rank, days = 30) => ({
     page_id: id(n),
     title: `P${n}`,
     source: "owned",
     project_id: "p",
     content_updated_at: ago(days),
-    text_rank,
-    rank: text_rank,
+    text_rank: rank,
+    rank,
+    recency_ms: NOW - days * DAY,
     title_match: false,
     sections: [],
   });
-  const own = [hit(1, -3)];
-  const foreign = [hit(2, -2), hit(3, -2.5), { ...hit(1, -1), source: "owned" }];
-  const plain = mergeHits([own, foreign], { activity: new Map(), now: NOW });
-  assert.deepEqual(ids(plain), [id(1), id(3), id(2)]);
-  // Page 1 kept its own index's better hit.
-  assert.equal(plain[0].text_rank, -3);
-  // The caller opened Page 2 today: it rises past both.
-  const activity = new Map([[id(2), { edited_ms: 0, opened_ms: NOW }]]);
-  const merged = mergeHits([own, foreign], { activity, now: NOW });
-  assert.deepEqual(ids(merged), [id(2), id(1), id(3)]);
-  assert.equal(
-    merged[0].rank,
-    boostedRank(-2, { contentMs: Date.parse(ago(30)), editedMs: 0, openedMs: NOW }, NOW),
-  );
-  assert.deepEqual(ids(mergeHits([own, foreign], { activity, now: NOW, limit: 1 })), [id(2)]);
+  const own = [hit(1, -3), hit(5, -1, 1)];
+  const foreign = [hit(2, -2), hit(3, -2.5), { ...hit(1, -1), source: "shared" }];
+  const merged = mergeHits([own, foreign]);
+  assert.deepEqual(ids(merged), [id(1), id(3), id(2), id(5)]);
+  assert.equal(merged[0].rank, -3);
+  assert.deepEqual(ids(mergeHits([own, foreign], { limit: 1 })), [id(1)]);
+  assert.deepEqual(ids(mergeHits([own, foreign], { sort: "recent" })), [
+    id(5),
+    id(1),
+    id(3),
+    id(2),
+  ]);
   // Recency listings merge by time.
-  const listed = (n, days) => ({ ...hit(n, null, days), rank: null });
-  assert.deepEqual(
-    ids(
-      mergeHits([[listed(1, 10)], [listed(2, 5), listed(3, 20)]], {
-        activity: new Map(),
-        now: NOW,
-      }),
-    ),
-    [id(2), id(1), id(3)],
-  );
+  const listed = (n, days) => ({ ...hit(n, null, days) });
+  assert.deepEqual(ids(mergeHits([[listed(1, 10)], [listed(2, 5), listed(3, 20)]])), [
+    id(2),
+    id(1),
+    id(3),
+  ]);
 });
 
 test("activity times only move forward", (t) => {
@@ -382,10 +443,7 @@ test("activity times only move forward", (t) => {
   recordPageActivity(storage, { pageId: id(1), editedAt: ago(2), openedAt: ago(1) });
   recordPageActivity(storage, { pageId: id(1), editedAt: ago(5), openedAt: ago(0) });
   recordPageActivity(storage, { pageId: id(1) });
-  assert.deepEqual(
-    readPageActivity(storage, [id(1), id(2)]),
-    new Map([[id(1), { edited_ms: NOW - 2 * DAY, opened_ms: NOW }]]),
-  );
+  assert.deepEqual(recentPageActivity(storage), [[id(1), NOW - 2 * DAY, NOW]]);
   assert.throws(
     () => recordPageActivity(storage, { pageId: id(1), openedAt: "yesterday" }),
     TypeError,
@@ -493,7 +551,7 @@ test("migrations are idempotent and the two chains are independent", async (t) =
   assert.equal(migratePageActivity(storage), 1);
   assert.equal(migrateSearchIndex(storage), 1);
   assert.deepEqual(search(storage, "quokka"), []);
-  assert.equal(readPageActivity(storage, [id(1)]).get(id(1)).edited_ms, NOW - DAY);
+  assert.deepEqual(recentPageActivity(storage), [[id(1), NOW - DAY, 0]]);
   await indexPage(t, storage, { n: 1, title: "Rebuilt", markdown: "quokka" });
   assert.deepEqual(ids(search(storage, "quokka")), [id(1)]);
 });

@@ -37,6 +37,20 @@
  * 2 MB string limits.
  */
 import { migrateSchema } from "./d1-schema.mjs";
+import {
+  SEARCH_DEFAULT_LIMIT,
+  SEARCH_MAX_LIMIT,
+  SEARCH_SECTIONS_PER_PAGE,
+  SEARCH_TITLE_BOOST,
+  SEARCH_WEIGHTS,
+  SNIPPET_CLOSE,
+  SNIPPET_ELLIPSIS,
+  SNIPPET_OPEN,
+  SNIPPET_TOKENS,
+  SearchError,
+  cleanText,
+  ftsQuery,
+} from "./search-text.mjs";
 
 export const SEARCH_MIGRATIONS = Object.freeze([
   Object.freeze({
@@ -102,42 +116,8 @@ export function migrateSearchIndex(db, now) {
 
 /** The most UTF-8 bytes of JSON one write statement binds. */
 export const SEARCH_WRITE_CHUNK_BYTES = 48 * 1024;
-/** The longest query, in UTF-16 code units, as list_pages allows. */
-export const SEARCH_QUERY_MAX_LENGTH = 200;
-/** The most terms and phrases a query keeps. */
-export const SEARCH_QUERY_MAX_TERMS = 16;
-/** The most Pages one search returns, and the default. */
-export const SEARCH_MAX_LIMIT = 50;
-export const SEARCH_DEFAULT_LIMIT = 20;
-/** The most matching sections each Page carries. */
-export const SEARCH_SECTIONS_PER_PAGE = 3;
-/** bm25 column weights, heading then body. A title row's score is then
- * multiplied by SEARCH_TITLE_BOOST. */
-export const SEARCH_WEIGHTS = Object.freeze({ heading: 8, body: 1 });
-export const SEARCH_TITLE_BOOST = 2;
-/** The marks around each match in a snippet. They are control characters,
- * never HTML, and a write strips them from stored text, so a caller can
- * escape the snippet and then turn these into its own marks. */
-export const SNIPPET_OPEN = "\u0002";
-export const SNIPPET_CLOSE = "\u0003";
-export const SNIPPET_ELLIPSIS = "…";
-/** The most tokens a snippet spans. */
-export const SNIPPET_TOKENS = 16;
-
-export class SearchError extends Error {
-  constructor(message, code = "invalid_search") {
-    super(message);
-    this.code = code;
-  }
-}
-
 const encoder = new TextEncoder();
 const utf8 = (text) => encoder.encode(text).length;
-// Control characters, the snippet marks among them, read as spaces; tabs and
-// newlines stay.
-const clean = (text) =>
-  String(text ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, " ");
-
 /** `items` as JSON arrays of at most `maxBytes` UTF-8 bytes each. An item
  * larger than that goes alone in its own chunk. */
 export function jsonChunks(items, maxBytes = SEARCH_WRITE_CHUNK_BYTES) {
@@ -193,7 +173,7 @@ export async function writePageSearch(
       kind: "title",
       anchor: null,
       node_id: null,
-      heading: clean(title),
+      heading: cleanText(title),
       heading_path: "[]",
       body: "",
     },
@@ -202,9 +182,9 @@ export async function writePageSearch(
       kind: "section",
       anchor: section.anchor ?? null,
       node_id: section.node_id ?? null,
-      heading: clean(section.heading ?? ""),
+      heading: cleanText(section.heading ?? ""),
       heading_path: JSON.stringify(section.heading_path ?? []),
-      body: clean(section.text),
+      body: cleanText(section.text),
       hash: section.hash,
     })),
   ].map((row) => {
@@ -281,59 +261,6 @@ export async function removePageSearch(db, pageId) {
     db.prepare("DELETE FROM pages_catalog_search_sections WHERE page_id = ?").bind(pageId),
     db.prepare("DELETE FROM pages_catalog_search_pages WHERE page_id = ?").bind(pageId),
   ]);
-}
-
-const quote = (text) => `"${text.replaceAll('"', '""')}"`;
-const searchable = (text) => /[\p{L}\p{N}]/u.test(text);
-
-/**
- * A user's query as a safe FTS5 expression, or null when it holds nothing
- * to search for. Every term is an FTS5 string, so operators (`AND`, `OR`,
- * `NOT`, `NEAR`), `*`, `:`, `^`, `+`, `-` and parentheses in the text are
- * plain characters the tokenizer drops or reads as words.
- *
- * - A `"quoted phrase"` stays a phrase. An unmatched quote reads as a space.
- * - Every other run of non-space characters is one term.
- * - The last term, when it ends the query and has at least two characters,
- *   matches as a prefix.
- * - Terms with no letter or digit are dropped; at most
- *   SEARCH_QUERY_MAX_TERMS are kept. All terms must match.
- */
-export function ftsQuery(query) {
-  if (typeof query !== "string") throw new SearchError("query must be a string");
-  if (query.length > SEARCH_QUERY_MAX_LENGTH)
-    throw new SearchError(`query must be at most ${SEARCH_QUERY_MAX_LENGTH} characters`);
-  const terms = [];
-  const text = query.normalize("NFC");
-  const pattern = /"([^"]*)"|([^\s"]+)/gu;
-  let match;
-  let lastEnd = 0;
-  while ((match = pattern.exec(text))) {
-    const [whole, phrase, word] = match;
-    lastEnd = match.index + whole.length;
-    const value = phrase ?? word;
-    if (!searchable(value)) continue;
-    terms.push({
-      value: value.trim().replace(/\s+/gu, " "),
-      word: word !== undefined,
-      end: lastEnd,
-    });
-  }
-  const kept = terms.slice(0, SEARCH_QUERY_MAX_TERMS);
-  if (!kept.length) return null;
-  const last = kept.at(-1);
-  const tail = text.slice(last.end);
-  const prefix =
-    last.word &&
-    kept.length === terms.length &&
-    tail.trim() === "" &&
-    !/\s$/u.test(text) &&
-    [...last.value].length >= 2;
-  return kept
-    .map((term, index) =>
-      index === kept.length - 1 && prefix ? `${quote(term.value)}*` : quote(term.value),
-    )
-    .join(" ");
 }
 
 /**

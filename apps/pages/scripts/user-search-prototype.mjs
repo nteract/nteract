@@ -12,11 +12,11 @@
 // Scenario: account A owns every Page, about a third of them in Project P.
 // Account B owns nothing, is a member of P, and has every tenth Page outside
 // P shared with it directly, so those Pages are in B's own index. B's search
-// reads B's object, which asks A's object for P's Pages with
-// `personal: false` and merges with B's own activity; no Page object is
-// read. P's Pages are asked for two ways: by `projectId`, and by passing
-// P's Page ids as `pageIds`, the set an owner's Catalog derives from its
-// location entries.
+// reads B's object, which asks A's object for P's Pages and sends B's
+// recent activity with the request, so both indexes rank with B's activity;
+// no Page object is read. P's Pages are asked for two ways, timed in
+// alternating rounds: by `projectId`, and by passing P's Page ids as
+// `pageIds`, the set an owner's Catalog derives from its location entries.
 //
 // The corpus is scripts/search-corpus.mjs's; --scale N replicates it to N
 // Pages for A, with distinct ids and titles.
@@ -53,7 +53,7 @@ const { loadCorpus } = await import("./search-corpus.mjs");
 const { startCelld } = await import("./celld-dev.mjs");
 const { planPush, rowsForMissing } = await import("../worker/search-push.mjs");
 const { SEARCH_BUILDER_VERSION } = await import("../model/search-sections.mjs");
-const { SNIPPET_CLOSE, SNIPPET_OPEN } = await import("../worker/search-index.mjs");
+const { SNIPPET_CLOSE, SNIPPET_OPEN } = await import("../worker/search-text.mjs");
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -79,6 +79,7 @@ const QUERIES = [
   "D1",
   "xyzzyplugh",
 ];
+const LIFT_QUERY = "migrat";
 const SHOW = ["content_updated_at", '"page host"', "migrat", ""];
 
 const utf8 = (text) => Buffer.byteLength(text ?? "", "utf8");
@@ -147,17 +148,25 @@ export class SearchCatalog {
   }
 
   /** This account's own index, then each Project owner's index searched for
-   * that Project's Pages without the owner's activity, merged with this
-   * account's activity. One object per distinct owner, and no Page object. */
-  async memberSearch({ query, projects, limit, sort }) {
+   * that Project's Pages with this account's recent activity, merged. One
+   * object per distinct owner, and no Page object. \`withActivity: false\`
+   * ranks every index with no activity, for comparison. */
+  async memberSearch({ query, projects, limit, sort, withActivity = true }) {
     const now = Date.now();
-    const own = index.searchIndex(this.storage, { query, limit, sort, now });
+    const activity = withActivity ? index.recentPageActivity(this.storage) : [];
+    const own = index.searchIndex(this.storage, {
+      query,
+      limit,
+      sort,
+      now,
+      activity: withActivity ? "own" : [],
+    });
     const foreign = await Promise.all(
       projects.map(async ({ owner, projectId, pageIds }) => {
         const response = await this.env.CATALOG.getByName(owner).fetch(
           new Request("https://catalog.internal/search", {
             method: "POST",
-            body: JSON.stringify({ query, projectId, pageIds, limit, sort, personal: false, now }),
+            body: JSON.stringify({ query, projectId, pageIds, limit, sort, activity, now }),
           }),
         );
         const value = await response.json();
@@ -165,9 +174,7 @@ export class SearchCatalog {
         return value;
       }),
     );
-    const lists = [own, ...foreign];
-    const activity = index.readPageActivity(this.storage, lists.flat().map((hit) => hit.page_id));
-    return index.mergeHits(lists, { activity, now, limit, sort });
+    return index.mergeHits([own, ...foreign], { limit, sort });
   }
 
   /** transactionSync commits a returned block, rolls back a thrown one, and
@@ -368,14 +375,43 @@ try {
     `one section of one Page changed: ${edit.first.written} row written, ${edit.first.removed} removed, ${edit.first.missing.length} missing (${edited.sections.length} sections)`,
   );
 
-  // Activity: A opened two Pages; B opened one Project Page and one shared Page.
+  // Activity: A opened two Pages. B opened one shared Page and one Project
+  // Page that, without B's activity, ranks low for LIFT_QUERY: the last of
+  // A's 50 best P hits for it, leaving out the Page just edited.
   const now = new Date().toISOString();
+  const lowInProject = (
+    await call(OWNER, "/search", {
+      query: LIFT_QUERY,
+      projectId: PROJECT,
+      activity: [],
+      limit: 50,
+    })
+  )
+    .filter((hit) => hit.page_id !== edited.pageId)
+    .at(-1).page_id;
   const touchedByA = [pages[count - 1], pages[count - 2]];
-  const touchedByB = [pages.find((page) => page.projectId && page !== edited), sharedPages.at(-1)];
+  const touchedByB = [pages.find((page) => page.pageId === lowInProject), sharedPages.at(-1)];
   for (const page of touchedByA)
     await call(OWNER, "/activity", { pageId: page.pageId, openedAt: now });
   for (const page of touchedByB)
     await call(MEMBER, "/activity", { pageId: page.pageId, openedAt: now });
+
+  // Where B's opened Project Page lands in B's search, with B's activity
+  // sent and with none.
+  const position = async (query, withActivity) => {
+    const hits = await call(MEMBER, "/member-search", {
+      query,
+      limit: 10,
+      withActivity,
+      projects: [{ owner: OWNER, projectId: PROJECT }],
+    });
+    const at = hits.findIndex((hit) => hit.page_id === lowInProject);
+    return at === -1 ? "not in the top 10" : `#${at + 1} of 10`;
+  };
+  for (const query of [LIFT_QUERY, ""])
+    console.log(
+      `B's opened Project Page (${titles.get(lowInProject)}) for ${query ? query : "the empty query"}: ${await position(query, true)} with B's activity, ${await position(query, false)} without`,
+    );
 
   const searches = {
     A: (query) => call(OWNER, "/search", { query, limit: 10 }),
@@ -392,18 +428,21 @@ try {
         projects: [{ owner: OWNER, pageIds: projectIds }],
       }),
   };
+  // Rounds alternate between the searches, so warm-up favours none.
   const answers = new Map();
+  const timings = new Map(Object.keys(searches).map((label) => [label, []]));
+  for (let round = 0; round < REPEAT; round++)
+    for (const query of QUERIES)
+      for (const [label, run] of Object.entries(searches)) {
+        const { value, ms: elapsed } = await timed(() => run(query));
+        timings.get(label).push(elapsed);
+        answers.set(`${label} ${query}`, value);
+      }
   for (const [label, run] of Object.entries(searches)) {
-    const all = [];
-    for (const query of QUERIES) {
-      const { times, last } = await sample(() => run(query));
-      all.push(...times);
-      answers.set(`${label} ${query}`, last);
-    }
     for (const query of SHOW.filter((query) => !QUERIES.includes(query)))
       answers.set(`${label} ${query}`, await run(query));
     console.log(
-      `search ${label}: ${p50p95(all)} over ${QUERIES.length} queries x ${REPEAT} rounds, limit 10`,
+      `search ${label}: ${p50p95(timings.get(label))} over ${QUERIES.length} queries x ${REPEAT} rounds, limit 10`,
     );
   }
 
@@ -429,7 +468,7 @@ try {
       console.log(`top hits for ${query === "" ? "(empty query)" : query}, ${label}:`);
       for (const hit of hits.slice(0, 3)) {
         console.log(
-          `  ${titles.get(hit.page_id)}  ${hit.source}${hit.project_id ? ` ${hit.project_id}` : ""}  ${hit.rank === null ? `content ${hit.content_updated_at}` : `rank ${hit.rank.toFixed(3)} (text ${hit.text_rank.toFixed(3)})`}${hit.title_match ? "  (title)" : ""}`,
+          `  ${titles.get(hit.page_id)}  ${hit.source}${hit.project_id ? ` ${hit.project_id}` : ""}  ${hit.rank === null ? `recent ${new Date(hit.recency_ms).toISOString()}` : `rank ${hit.rank.toFixed(3)} (text ${hit.text_rank.toFixed(3)})`}${hit.title_match ? "  (title)" : ""}`,
         );
         for (const found of hit.sections.slice(0, 1))
           console.log(`    #${found.anchor ?? "(lead)"}: ${mark(found.snippet)}`);

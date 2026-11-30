@@ -6,17 +6,19 @@ import { createPageData, initializePage } from "../model/page.mjs";
 import { pageSearchSections } from "../model/search-sections.mjs";
 import { migrateCatalogIndex } from "./catalog-index.mjs";
 import {
-  SEARCH_QUERY_MAX_LENGTH,
-  SNIPPET_CLOSE,
-  SNIPPET_OPEN,
-  SearchError,
-  ftsQuery,
   jsonChunks,
   migrateSearchIndex,
   removePageSearch,
   searchPages,
   writePageSearch,
 } from "./search-index.mjs";
+import {
+  SEARCH_QUERY_MAX_LENGTH,
+  SNIPPET_CLOSE,
+  SNIPPET_OPEN,
+  SearchError,
+  ftsQuery,
+} from "./search-text.mjs";
 
 const owner = "user:test:owner";
 const reader = "user:test:reader";
@@ -331,17 +333,6 @@ test("empty, blank and over-long queries", async (t) => {
   await assert.rejects(search(db, "a".repeat(SEARCH_QUERY_MAX_LENGTH + 1)), SearchError);
   await assert.rejects(search(db, "words", owner, { limit: 0 }), SearchError);
   await assert.rejects(search(db, 7), SearchError);
-});
-
-test("ftsQuery quotes terms and makes only a trailing word a prefix", () => {
-  assert.equal(ftsQuery("alpha beta"), '"alpha" "beta"*');
-  assert.equal(ftsQuery("alpha beta "), '"alpha" "beta"');
-  assert.equal(ftsQuery('"exact phrase" tail'), '"exact phrase" "tail"*');
-  assert.equal(ftsQuery('tail "exact phrase"'), '"tail" "exact phrase"');
-  assert.equal(ftsQuery("a"), '"a"');
-  assert.equal(ftsQuery('say "hi'), '"say" "hi"*');
-  assert.equal(ftsQuery("content_updated_at"), '"content_updated_at"*');
-  assert.equal(ftsQuery("x".repeat(3) + ' "'), '"xxx"');
 });
 
 test("large Pages write in chunks inside D1's statement limits", async (t) => {
