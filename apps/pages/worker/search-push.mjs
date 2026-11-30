@@ -12,23 +12,27 @@
  * recipient answers with the keys it is missing, which `rowsForMissing`
  * turns into a second push at the same content time.
  *
- * Every push carries the host's ACL and lifecycle revisions and a snapshot
- * of its title and order, which the recipient's index fences on
- * (worker/user-search-index.mjs). When access changes, `removedRecipients`
- * names who must remove the Page at the new revisions.
+ * Every push carries the host's ACL and lifecycle revisions and its search
+ * push state: a `revision` that rises each time the pushed content changes,
+ * and the `snapshot` that names that content (pushSnapshot). The
+ * recipient's index fences on all three revisions
+ * (worker/user-search-index.mjs). When access changes or the Page leaves
+ * the active state, `removedRecipients` names who must remove it.
  */
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
+import { pageState } from "./authz.mjs";
 
 const READER_ROLES = new Set(["viewer", "commenter", "editor"]);
 
 /**
  * The principals whose index holds this Page, `[{ principal, source }]`: the
  * owner as `owned`, then each direct member with a reading role as `shared`.
- * It is the same list the Page host's title projection delivers to. Project
- * members are not in it; a Project's Pages reach them through the Project
- * owner's index.
+ * None while the Page is not active (trashed or deleted), the same check
+ * the title projection makes before it delivers. Project members are not in
+ * it; a Project's Pages reach them through the Project owner's index.
  */
 export function searchRecipients(metadata) {
+  if (pageState(metadata) !== "active") return [];
   const recipients = [{ principal: metadata.owner, source: "owned" }];
   for (const [principal, member] of Object.entries(metadata.acl?.members ?? {}))
     if (principal !== metadata.owner && READER_ROLES.has(member?.role))
@@ -57,20 +61,36 @@ const pushRow = (key, section) => ({
   text: section.text,
 });
 
-/** The snapshot a push names: SHA-256 hex of its title and section order.
- * The index orders two snapshots at one content time lexically, so every
- * recipient settles on the same one. */
-async function snapshotOf(title, order) {
+/**
+ * The snapshot naming a Page's pushed content: SHA-256 hex of the section
+ * builder's version, the title and the section keys in order. It
+ * identifies a replay; it does not order two contents (nextPushState
+ * does).
+ */
+export async function pushSnapshot({ title, sections, builderVersion = SEARCH_BUILDER_VERSION }) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(JSON.stringify([title, order])),
+    new TextEncoder().encode(JSON.stringify([builderVersion, title, pushKeys(sections)])),
   );
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * The Page host's search push state after naming `snapshot`: `{ revision,
+ * snapshot }`. The same snapshot keeps `previous`; a different one takes the
+ * next revision; with no previous state the revision starts at 1. The host
+ * stores this state with the Page and reads it before each push, so the
+ * revision never decreases and orders two contents for every recipient.
+ */
+export function nextPushState(previous, snapshot) {
+  if (!previous) return { revision: 1, snapshot };
+  if (previous.snapshot === snapshot) return previous;
+  return { revision: previous.revision + 1, snapshot };
+}
+
 /** The push for `sections` carrying the rows whose key `include` accepts. */
-async function push(
-  { pageId, title, sections, truncated, contentUpdatedAt, aclRevision, lifecycleRevision },
+function push(
+  { pageId, title, sections, truncated, contentUpdatedAt, aclRevision, lifecycleRevision, state },
   include,
 ) {
   const order = pushKeys(sections);
@@ -80,7 +100,8 @@ async function push(
     content_updated_at: contentUpdatedAt,
     acl_revision: aclRevision,
     lifecycle_revision: lifecycleRevision,
-    snapshot: await snapshotOf(title, order),
+    revision: state.revision,
+    snapshot: state.snapshot,
     builder_version: SEARCH_BUILDER_VERSION,
     truncated: Boolean(truncated),
     order,
@@ -90,19 +111,21 @@ async function push(
 
 /**
  * The push for one Page: `{ pageId, title, sections, truncated,
- * contentUpdatedAt, aclRevision, lifecycleRevision, known }`, where
- * `sections` is model/search-sections.mjs's output, the revisions are the
- * Page host's `metadata.acl.revision` and `metadata.lifecycleRevision`, and
- * `known` is the Set of keys this host last pushed, or null when it does
- * not know. With `known`, the push carries the rows outside it; with null,
- * it carries none.
+ * contentUpdatedAt, aclRevision, lifecycleRevision, state, known }`, where
+ * `sections` is model/search-sections.mjs's output, `contentUpdatedAt` the
+ * host's content time or null when it has none, the revisions are the Page
+ * host's `metadata.acl.revision` and `metadata.lifecycleRevision`, `state`
+ * the host's nextPushState for this content, and `known` the Set of keys
+ * this host last pushed, or null when it does not know. With `known`, the
+ * push carries the rows outside it; with null, it carries none.
  */
 export function planPush({ known, ...inputs }) {
   return push(inputs, known ? (key) => !known.has(key) : () => false);
 }
 
 /** The follow-up to a push the recipient answered with `missing`: the same
- * order, revisions, content time and snapshot, carrying exactly those rows. */
+ * order, revisions, push state and content time, carrying exactly those
+ * rows. */
 export function rowsForMissing(inputs, missing) {
   const wanted = new Set(missing);
   return push(inputs, (key) => wanted.has(key));
@@ -110,7 +133,7 @@ export function rowsForMissing(inputs, missing) {
 
 /** The principals whose index must remove the Page when its metadata moves
  * from `previous` to `next`: recipients of `previous` that `next` no longer
- * lists. */
+ * lists. Trashing a Page names every recipient. */
 export function removedRecipients(previous, next) {
   const kept = new Set(searchRecipients(next).map((recipient) => recipient.principal));
   return searchRecipients(previous)

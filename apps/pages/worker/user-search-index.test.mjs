@@ -11,13 +11,14 @@ import {
   pageSearchSections,
 } from "../model/search-sections.mjs";
 import { SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-text.mjs";
-import { planPush, rowsForMissing } from "./search-push.mjs";
+import { nextPushState, planPush, pushSnapshot, rowsForMissing } from "./search-push.mjs";
 import {
   SEARCH_ACTIVITY_MAX,
   SEARCH_CANDIDATE_LIMIT,
   SEARCH_RANK_DEPTH,
   SEARCH_RECENCY,
   applyPagePush,
+  asProjectHits,
   forgetPageActivity,
   indexStats,
   mergeHits,
@@ -47,7 +48,7 @@ function index(t) {
 }
 
 /** The section-builder output for a real Page document, with the host's
- * revisions. */
+ * revisions and a first search push state. */
 async function page(t, { n, title, markdown, time = ago(30), acl = 1, lifecycle = 1 }) {
   const pageId = id(n);
   const doc = A.change(A.from(createPageData({ pageId, title })), (draft) =>
@@ -55,15 +56,21 @@ async function page(t, { n, title, markdown, time = ago(30), acl = 1, lifecycle 
   );
   t.after(() => A.free(doc));
   const { sections, truncated } = await pageSearchSections(doc);
+  const inputs = { pageId, title, sections, truncated };
   return {
-    pageId,
-    title,
-    sections,
-    truncated,
+    ...inputs,
     contentUpdatedAt: time,
     aclRevision: acl,
     lifecycleRevision: lifecycle,
+    state: nextPushState(null, await pushSnapshot(inputs)),
   };
+}
+
+/** `inputs` after the host's content changes by `changes`, with the push
+ * state the host moves to. */
+async function changed(inputs, changes) {
+  const next = { ...inputs, ...changes };
+  return { ...next, state: nextPushState(inputs.state, await pushSnapshot(next)) };
 }
 
 const push = (storage, plan, source = "owned") =>
@@ -71,15 +78,15 @@ const push = (storage, plan, source = "owned") =>
 
 /** A host delivering `inputs` with what it knows, then the follow-up a
  * missing answer asks for. */
-async function deliver(storage, inputs, { known = new Set(), source = "owned" } = {}) {
-  const first = push(storage, await planPush({ ...inputs, known }), source);
+function deliver(storage, inputs, { known = new Set(), source = "owned" } = {}) {
+  const first = push(storage, planPush({ ...inputs, known }), source);
   if (!first.missing.length) return { first };
-  return { first, second: push(storage, await rowsForMissing(inputs, first.missing), source) };
+  return { first, second: push(storage, rowsForMissing(inputs, first.missing), source) };
 }
 
 async function indexPage(t, storage, fields, options) {
   const inputs = await page(t, fields);
-  await deliver(storage, inputs, options);
+  deliver(storage, inputs, options);
   return inputs;
 }
 
@@ -88,7 +95,7 @@ async function indexPage(t, storage, fields, options) {
 async function indexMany(t, storage, { from, count, markdown, time = ago(30) }) {
   const template = await page(t, { n: from, title: "Template", markdown, time });
   for (let n = from; n < from + count; n++)
-    await deliver(storage, { ...template, pageId: id(n), title: `Page ${n}` });
+    deliver(storage, { ...template, pageId: id(n), title: `Page ${n}` });
 }
 
 const search = (storage, query, options = {}) =>
@@ -109,7 +116,7 @@ test("a full push is complete and searchable, with marked snippets", async (t) =
     title: "Kernels",
     markdown: "# Launch\n\nThe kernel launches lazily.\n\n# Stop\n\nIdle kernels stop.",
   });
-  const { first, second } = await deliver(storage, inputs);
+  const { first, second } = deliver(storage, inputs);
   assert.equal(second, undefined);
   assert.deepEqual(first, { applied: true, missing: [], written: 3, removed: 0 });
   assert.deepEqual(indexStats(storage), { pages: 1, sections: 2, incomplete: 0 });
@@ -134,13 +141,13 @@ test("a full push is complete and searchable, with marked snippets", async (t) =
 test("an order-only push for an unknown Page asks for every row, and the follow-up completes it", async (t) => {
   const storage = index(t);
   const inputs = await page(t, { n: 1, title: "Blind", markdown: "# A\n\nokapi\n\n# B\n\nzebra" });
-  const blind = await planPush({ ...inputs, known: null });
+  const blind = planPush({ ...inputs, known: null });
   const first = push(storage, blind, "shared");
   assert.equal(first.applied, true);
   assert.deepEqual(first.missing, blind.order);
   assert.equal(first.written, 1);
   assert.equal(storage.rows("SELECT complete FROM search_pages")[0].complete, 0);
-  const second = push(storage, await rowsForMissing(inputs, first.missing), "shared");
+  const second = push(storage, rowsForMissing(inputs, first.missing), "shared");
   assert.deepEqual(second, { applied: true, missing: [], written: 2, removed: 0 });
   assert.deepEqual(indexStats(storage), { pages: 1, sections: 2, incomplete: 0 });
   assert.deepEqual(ids(search(storage, "okapi")), [id(1)]);
@@ -153,14 +160,17 @@ test("an edit sends and writes one row; unchanged and moved rows keep their ids"
     title: "Edits",
     markdown: "# Alpha\n\nalpha walrus\n\n# Beta\n\nbeta narwhal\n\n# Gamma\n\ngamma heron",
   });
-  const { first } = await deliver(storage, inputs);
-  const known = new Set((await planPush({ ...inputs, known: null })).order);
+  const { first } = deliver(storage, inputs);
+  const known = new Set(planPush({ ...inputs, known: null }).order);
   const before = sectionRows(storage, id(1));
   // Beta's text changes.
   const [alpha, beta, gamma] = inputs.sections;
   const edited = { ...beta, text: "beta penguin", hash: "e".repeat(64) };
-  const edit = { ...inputs, sections: [alpha, edited, gamma], contentUpdatedAt: ago(29) };
-  const editPush = await planPush({ ...edit, known });
+  const edit = await changed(inputs, {
+    sections: [alpha, edited, gamma],
+    contentUpdatedAt: ago(29),
+  });
+  const editPush = planPush({ ...edit, known });
   assert.deepEqual(
     editPush.rows.map((row) => row.key),
     [edited.hash],
@@ -173,8 +183,11 @@ test("an edit sends and writes one row; unchanged and moved rows keep their ids"
   assert.deepEqual(search(storage, "narwhal"), []);
   assert.deepEqual(ids(search(storage, "penguin")), [id(1)]);
   // Gamma moves to the front: nothing is sent or written.
-  const moved = { ...edit, sections: [gamma, alpha, edited], contentUpdatedAt: ago(28) };
-  const movePush = await planPush({ ...moved, known: new Set(editPush.order) });
+  const moved = await changed(edit, {
+    sections: [gamma, alpha, edited],
+    contentUpdatedAt: ago(28),
+  });
+  const movePush = planPush({ ...moved, known: new Set(editPush.order) });
   assert.deepEqual(movePush.rows, []);
   assert.deepEqual(push(storage, movePush), {
     applied: true,
@@ -197,31 +210,48 @@ test("an edit sends and writes one row; unchanged and moved rows keep their ids"
   integrity(storage);
 });
 
-test("a push with any of its three fence values lower is refused and changes nothing", async (t) => {
+test("a push with any of its three revisions lower is refused, whatever its content time", async (t) => {
   const storage = index(t);
-  const current = await indexPage(t, storage, {
+  const first = await indexPage(t, storage, {
     n: 1,
     title: "Fence",
-    markdown: "current giraffe",
-    time: ago(2),
+    markdown: "first giraffe",
     acl: 5,
     lifecycle: 3,
   });
+  const current = await changed(first, { title: "Fence 2", contentUpdatedAt: ago(2) });
+  assert.equal(current.state.revision, 2);
+  deliver(storage, current);
   const before = storage.rows("SELECT * FROM search_sections ORDER BY id");
   const stale = [
-    { time: ago(3), acl: 5, lifecycle: 3 },
-    // A newer content time does not outweigh an older revision.
-    { time: ago(1), acl: 4, lifecycle: 3 },
-    { time: ago(1), acl: 5, lifecycle: 2 },
+    // The older push state, dated later.
+    { ...first, contentUpdatedAt: ago(1) },
+    { ...current, aclRevision: 4, contentUpdatedAt: ago(1) },
+    { ...current, lifecycleRevision: 2, contentUpdatedAt: ago(1) },
   ];
-  for (const fields of stale) {
-    const older = await page(t, { n: 1, title: "Old", markdown: "stale okapi", ...fields });
-    assert.deepEqual(push(storage, await planPush({ ...older, known: new Set() })), REFUSED);
-  }
+  for (const inputs of stale)
+    assert.deepEqual(push(storage, planPush({ ...inputs, known: new Set() })), REFUSED);
   assert.deepEqual(storage.rows("SELECT * FROM search_sections ORDER BY id"), before);
-  assert.deepEqual(search(storage, "okapi"), []);
-  // The same push again is a replay and applies, writing nothing.
-  assert.deepEqual(push(storage, await planPush({ ...current, known: new Set() })), {
+  assert.equal(storage.rows("SELECT title FROM search_pages")[0].title, "Fence 2");
+});
+
+test("at equal revisions only the stored snapshot applies: the follow-up or a replay", async (t) => {
+  const storage = index(t);
+  const inputs = await page(t, { n: 1, title: "Equal", markdown: "# A\n\nokapi\n\n# B\n\nzebra" });
+  const first = push(storage, planPush({ ...inputs, known: null }));
+  assert.equal(first.missing.length, 2);
+  // Another snapshot at the same revision is refused.
+  const other = { ...inputs, state: { ...inputs.state, snapshot: "f".repeat(64) } };
+  assert.deepEqual(push(storage, rowsForMissing(other, first.missing)), REFUSED);
+  // The follow-up with the stored snapshot applies the missing rows.
+  assert.deepEqual(push(storage, rowsForMissing(inputs, first.missing)), {
+    applied: true,
+    missing: [],
+    written: 2,
+    removed: 0,
+  });
+  // A replay writes nothing.
+  assert.deepEqual(push(storage, planPush({ ...inputs, known: new Set() })), {
     applied: true,
     missing: [],
     written: 0,
@@ -229,30 +259,41 @@ test("a push with any of its three fence values lower is refused and changes not
   });
 });
 
-test("two snapshots at one content time converge whichever arrives last", async (t) => {
-  const first = await page(t, { n: 1, title: "One", markdown: "first lynx", time: ago(1) });
-  const other = await page(t, { n: 1, title: "Two", markdown: "second puma", time: ago(1) });
-  const plans = [
-    await planPush({ ...first, known: new Set() }),
-    await planPush({ ...other, known: new Set() }),
-  ];
-  assert.notEqual(plans[0].snapshot, plans[1].snapshot);
-  const winner = plans[0].snapshot > plans[1].snapshot ? plans[0] : plans[1];
-  const state = (storage) => ({
-    page: storage.rows("SELECT title, snapshot FROM search_pages"),
-    sections: storage.rows(
-      "SELECT ordinal, kind, heading, body, hash FROM search_sections ORDER BY ordinal",
-    ),
+test("a builder upgrade at the next revision replaces the rows; the older state is then refused", async (t) => {
+  const storage = index(t);
+  const before = await indexPage(t, storage, {
+    n: 1,
+    title: "Upgrade",
+    markdown: "# A\n\nold rows",
   });
-  const states = [];
-  for (const order of [plans, [...plans].reverse()]) {
-    const storage = index(t);
-    const results = order.map((plan) => push(storage, plan));
-    assert.equal(results[1].applied, order[1] === winner);
-    states.push(state(storage));
-  }
-  assert.deepEqual(states[0], states[1]);
-  assert.equal(states[0].page[0].snapshot, winner.snapshot);
+  const builderVersion = SEARCH_BUILDER_VERSION + 1;
+  // The new builder hashes every row differently; nothing else changes.
+  const sections = before.sections.map((section) => ({ ...section, hash: `${section.hash}v2` }));
+  const after = { ...before, sections };
+  after.state = nextPushState(before.state, await pushSnapshot({ ...after, builderVersion }));
+  assert.equal(after.state.revision, 2);
+  const upgrade = { ...planPush({ ...after, known: new Set() }), builder_version: builderVersion };
+  assert.deepEqual(push(storage, upgrade), { applied: true, missing: [], written: 1, removed: 1 });
+  assert.deepEqual(
+    storage.rows("SELECT hash FROM search_sections WHERE kind = 'section'").map((row) => row.hash),
+    sections.map((section) => section.hash),
+  );
+  assert.deepEqual(pagesToIndex(storage, [id(1)], builderVersion), []);
+  assert.deepEqual(push(storage, planPush({ ...before, known: new Set() })), REFUSED);
+});
+
+test("a Page with no content time is indexed, listed last and complete", async (t) => {
+  const storage = index(t);
+  await indexPage(t, storage, { n: 1, title: "Undated", markdown: "undated ocelot", time: null });
+  await indexPage(t, storage, { n: 2, title: "Dated", markdown: "dated ocelot", time: ago(300) });
+  const [hit] = search(storage, "undated");
+  assert.equal(hit.page_id, id(1));
+  assert.equal(hit.content_updated_at, null);
+  assert.equal(hit.recency_ms, 0);
+  assert.equal(hit.score, rankScore(1, { contentMs: 0, editedMs: 0, openedMs: 0 }, NOW));
+  assert.deepEqual(ids(search(storage, "")), [id(2), id(1)]);
+  assert.deepEqual(ids(search(storage, "ocelot", { sort: "recent" })), [id(2), id(1)]);
+  assert.deepEqual(pagesToIndex(storage, [id(1), id(2)], SEARCH_BUILDER_VERSION), []);
 });
 
 test("a push dated ahead of the clock is refused", async (t) => {
@@ -263,7 +304,7 @@ test("a push dated ahead of the clock is refused", async (t) => {
     markdown: "tomorrow",
     time: new Date(NOW + 365 * DAY).toISOString(),
   });
-  const plan = await planPush({ ...future, known: new Set() });
+  const plan = planPush({ ...future, known: new Set() });
   assert.throws(
     () => push(storage, plan),
     (error) => error instanceof SearchError && error.code === "invalid_push",
@@ -280,8 +321,8 @@ test("a title change rewrites only the title row, and a title match outranks a b
   });
   await indexPage(t, storage, { n: 2, title: "Other", markdown: "about capybaras here" });
   const before = sectionRows(storage, id(1));
-  const renamed = { ...inputs, title: "Capybaras", contentUpdatedAt: ago(29) };
-  const result = push(storage, await planPush({ ...renamed, known: null }));
+  const renamed = await changed(inputs, { title: "Capybaras", contentUpdatedAt: ago(29) });
+  const result = push(storage, planPush({ ...renamed, known: null }));
   assert.deepEqual(result, { applied: true, missing: [], written: 1, removed: 0 });
   assert.deepEqual(sectionRows(storage, id(1)), before);
   const hits = search(storage, "capybaras");
@@ -312,20 +353,47 @@ test("a removal leaves a tombstone a replayed push can't pass; a higher revision
   assert.deepEqual(ids(search(storage, "")), [id(2)]);
   assert.deepEqual(indexStats(storage), { pages: 1, sections: 1, incomplete: 0 });
   assert.deepEqual(pagesToIndex(storage, [id(1), id(2)], SEARCH_BUILDER_VERSION), [id(1)]);
+  // The tombstone keeps the revisions and nothing of the Page.
+  assert.deepEqual(
+    storage.rows(
+      `SELECT source, title, snapshot, content_updated_at, content_ms, builder_version, truncated,
+        acl_revision, lifecycle_revision, revision, removed FROM search_pages WHERE page_id = ?`,
+      id(1),
+    ),
+    [
+      {
+        source: null,
+        title: "",
+        snapshot: "",
+        content_updated_at: null,
+        content_ms: 0,
+        builder_version: 0,
+        truncated: 0,
+        acl_revision: 3,
+        lifecycle_revision: 1,
+        revision: 1,
+        removed: 1,
+      },
+    ],
+  );
   // The pre-removal push, replayed, and the same revisions again stay out.
-  assert.deepEqual(push(storage, await planPush({ ...shared, known: new Set() })), REFUSED);
+  assert.deepEqual(push(storage, planPush({ ...shared, known: new Set() })), REFUSED);
   const sameRevision = { ...shared, aclRevision: 3, contentUpdatedAt: ago(1) };
-  assert.deepEqual(push(storage, await planPush({ ...sameRevision, known: new Set() })), REFUSED);
+  assert.deepEqual(push(storage, planPush({ ...sameRevision, known: new Set() })), REFUSED);
   assert.deepEqual(ids(search(storage, "axolotl")), [id(2)]);
   // Shared again: the next ACL revision brings it back.
   const regranted = { ...shared, aclRevision: 4 };
-  const back = push(storage, await planPush({ ...regranted, known: new Set() }), "shared");
+  const back = push(storage, planPush({ ...regranted, known: new Set() }), "shared");
   assert.equal(back.applied, true);
   assert.deepEqual(ids(search(storage, "ephemeral")), [id(1)]);
-  // Activity outlives the removal; forgetPageActivity drops it.
+  // Activity outlives the removal; forgetPageActivity drops it for good.
   assert.deepEqual(recentPageActivity(storage), [[id(1), 0, NOW - DAY]]);
   forgetPageActivity(storage, id(1));
   assert.deepEqual(recentPageActivity(storage), []);
+  recordPageActivity(storage, { pageId: id(1), openedAt: ago(0), now: NOW });
+  assert.deepEqual(recentPageActivity(storage), []);
+  const listed = search(storage, "").find((hit) => hit.page_id === id(1));
+  assert.equal(listed.recency_ms, NOW - 30 * DAY);
   integrity(storage);
 });
 
@@ -335,12 +403,12 @@ test("a removal for a Page never pushed blocks a delayed first push", async (t) 
     applied: true,
   });
   const delayed = await page(t, { n: 1, title: "Late", markdown: "late heron", acl: 2 });
-  assert.deepEqual(push(storage, await planPush({ ...delayed, known: new Set() })), REFUSED);
+  assert.deepEqual(push(storage, planPush({ ...delayed, known: new Set() })), REFUSED);
   assert.deepEqual(search(storage, "heron"), []);
   assert.deepEqual(indexStats(storage), { pages: 0, sections: 0, incomplete: 0 });
   // A lifecycle revision past the tombstone's applies.
   const restored = { ...delayed, lifecycleRevision: 2 };
-  assert.equal(push(storage, await planPush({ ...restored, known: new Set() })).applied, true);
+  assert.equal(push(storage, planPush({ ...restored, known: new Set() })).applied, true);
   assert.deepEqual(ids(search(storage, "heron")), [id(1)]);
 });
 
@@ -625,13 +693,24 @@ test("activity times only move forward", (t) => {
     () => recordPageActivity(storage, { pageId: id(1), openedAt: "yesterday" }),
     TypeError,
   );
+  // A time ahead of the clock is refused and changes nothing.
+  assert.throws(
+    () =>
+      recordPageActivity(storage, {
+        pageId: id(1),
+        openedAt: new Date(NOW + 365 * DAY).toISOString(),
+        now: NOW,
+      }),
+    TypeError,
+  );
+  assert.deepEqual(recentPageActivity(storage), [[id(1), NOW - 2 * DAY, NOW]]);
 });
 
 test("pagesToIndex returns absent, incomplete and old-version Pages", async (t) => {
   const storage = index(t);
   await indexPage(t, storage, { n: 1, title: "Done", markdown: "complete" });
   const partial = await page(t, { n: 2, title: "Partial", markdown: "incomplete" });
-  push(storage, await planPush({ ...partial, known: null }), "shared");
+  push(storage, planPush({ ...partial, known: null }), "shared");
   const all = [id(3), id(2), id(1)];
   assert.deepEqual(pagesToIndex(storage, all, SEARCH_BUILDER_VERSION), [id(3), id(2)]);
   assert.deepEqual(pagesToIndex(storage, all, SEARCH_BUILDER_VERSION + 1), all);
@@ -641,7 +720,7 @@ test("pagesToIndex returns absent, incomplete and old-version Pages", async (t) 
 test("every invalid_push bound", async (t) => {
   const storage = index(t);
   const inputs = await page(t, { n: 1, title: "Bounds", markdown: "# A\n\nfine" });
-  const base = await planPush({ ...inputs, known: new Set() });
+  const base = planPush({ ...inputs, known: new Set() });
   const row = (key, text) => ({
     key,
     anchor: null,
@@ -668,6 +747,8 @@ test("every invalid_push bound", async (t) => {
     [{ ...base, rows: [{ ...base.rows[0], heading_path: "A" }] }, "owned"],
     [{ ...base, acl_revision: -1 }, "owned"],
     [{ ...base, lifecycle_revision: 1.5 }, "owned"],
+    [{ ...base, revision: 0 }, "owned"],
+    [{ ...base, content_updated_at: undefined }, "owned"],
     [{ ...base, snapshot: "" }, "owned"],
     [{ ...base, snapshot: "s".repeat(129) }, "owned"],
     [base, "public"],
@@ -686,6 +767,45 @@ test("every invalid_push bound", async (t) => {
     rows: keys(32).map((key) => row(key, "x".repeat(SEARCH_ROW_MAX_BYTES))),
   };
   assert.equal(push(storage, atBounds).written, 33);
+});
+
+test("a follow-up that would take the stored text over the Page budget rolls back", async (t) => {
+  const storage = index(t);
+  const inputs = await page(t, { n: 1, title: "Budget", markdown: "fine" });
+  const keys = Array.from({ length: 33 }, (_, i) => `k${i}`);
+  const row = (key) => ({
+    key,
+    anchor: null,
+    node_id: null,
+    heading: null,
+    heading_path: [],
+    text: "x".repeat(SEARCH_ROW_MAX_BYTES),
+  });
+  const base = { ...planPush({ ...inputs, known: null }), order: keys };
+  const first = push(storage, { ...base, rows: keys.slice(0, 32).map(row) });
+  assert.deepEqual(first.missing, [keys[32]]);
+  const before = storage.rows("SELECT * FROM search_sections ORDER BY id");
+  const pageRow = storage.rows("SELECT * FROM search_pages");
+  assert.throws(
+    () => push(storage, { ...base, rows: [row(keys[32])] }),
+    (error) => error instanceof SearchError && error.code === "invalid_push",
+  );
+  assert.deepEqual(storage.rows("SELECT * FROM search_sections ORDER BY id"), before);
+  assert.deepEqual(storage.rows("SELECT * FROM search_pages"), pageRow);
+  integrity(storage);
+});
+
+test("asProjectHits labels another owner's hits with how the caller reaches them", () => {
+  const hits = [
+    { page_id: id(1), source: "owned", score: 0.1 },
+    { page_id: id(2), source: "owned", score: 0.05 },
+  ];
+  const projectOf = new Map([[id(1), "project-a"]]);
+  assert.deepEqual(asProjectHits(hits, { owner: "user:a", projectOf }), [
+    { page_id: id(1), source: "project", owner: "user:a", project_id: "project-a", score: 0.1 },
+    { page_id: id(2), source: "project", owner: "user:a", project_id: null, score: 0.05 },
+  ]);
+  assert.equal(hits[0].source, "owned");
 });
 
 test("FTS operators in a query are plain words", async (t) => {

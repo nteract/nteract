@@ -15,27 +15,33 @@
  *   rebuild, removal or migration of the projection may clear it.
  *
  * The write fence. Each push and removal carries the Page host's
- * `acl_revision` and `lifecycle_revision`, and a push also its
- * `content_updated_at` and a `snapshot` naming its title and section order.
- * The host is single-threaded and none of the three values ever decreases,
- * so a delivery with any one lower than the stored value is stale and
- * changes nothing. At equal values a push with the stored snapshot is a
- * follow-up or a replay and applies; a different snapshot applies only when
- * it is lexically greater, so replays in any order converge. A removal
- * leaves a tombstone holding its revisions, and a tombstoned Page takes a
- * push only at a higher ACL or lifecycle revision: a replayed push can't
- * bring a removed Page back. Section rows are keyed by their section hash; a
- * kept row keeps its id and FTS entry and takes only its new ordinal.
+ * `acl_revision` and `lifecycle_revision`; a push also carries the host's
+ * search push `revision` and the `snapshot` it names (search-push.mjs's
+ * nextPushState). The host is single-threaded and none of the three
+ * revisions ever decreases, so a delivery with any one lower than the
+ * stored value is stale and changes nothing. At three equal revisions a
+ * push must name the stored snapshot: it is the follow-up or a replay and
+ * applies; a different snapshot at equal revisions is refused. A removal
+ * leaves a tombstone holding only the revisions, and a tombstoned Page
+ * takes a push only at a higher ACL or lifecycle revision: a replayed push
+ * can't bring a removed Page back. `content_updated_at` is not part of the
+ * fence; it may be null for a Page never edited since content times
+ * existed. After a push, the Page's stored section text stays within
+ * SEARCH_PAGE_MAX_BYTES or the push rolls back. Section rows are keyed by
+ * their section hash; a kept row keeps its id and FTS entry and takes only
+ * its new ordinal.
  *
  * The index stores no Project. A Page's Project is derived in its owner's
  * Catalog from location entries; a Project search passes that Catalog's
  * Page ids for the Project as `pageIds`.
  *
- * searchIndex and mergeHits return CANDIDATES. A row can outlive the access
- * that put it here: a `shared` hit must be confirmed with its Page host
- * before any title, heading or snippet from it is shown, and a Project hit
- * from another owner's index needs the caller's Project membership
- * confirmed. This module does neither.
+ * searchIndex and mergeHits return CANDIDATES, each with a `source` saying
+ * how the caller reaches it (SEARCH_HIT_SOURCES): `owned`, `shared`, or
+ * `project` for a hit from another owner's index labelled by asProjectHits.
+ * A row can outlive the access that put it here: a `shared` hit must be
+ * confirmed with its Page host, and a `project` hit needs the caller's
+ * membership of that Project confirmed, before any title, heading or
+ * snippet from it is shown. This module does neither.
  *
  * Ranking. bm25 scores depend on each index's own statistics, so they only
  * order Pages within one index. A Page's text position (1 for the best text
@@ -50,7 +56,7 @@
  * never stored there. Times are integer milliseconds and every date
  * calculation is in JS.
  */
-import { acceptedTime, validTime } from "./content-activity.mjs";
+import { acceptedTime } from "./content-activity.mjs";
 import { migrateObjectSchema } from "./object-sql-schema.mjs";
 import {
   SEARCH_DEFAULT_LIMIT,
@@ -79,16 +85,18 @@ export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
     statements: Object.freeze([
       // Projection: one row per Page the index has heard of, the write fence.
       // `complete` is 0 until every key of the last applied push's order has
-      // a row. `removed` marks a tombstone: no sections, kept only for its
-      // revisions. A tombstone for a Page never pushed has the defaults.
+      // a row. `removed` marks a tombstone: no sections, no title, no
+      // snapshot, only the three revisions. `content_updated_at` is NULL and
+      // `content_ms` 0 for a Page with no content time.
       `CREATE TABLE IF NOT EXISTS search_pages (
         page_id TEXT PRIMARY KEY,
         source TEXT CHECK (source IN ('owned', 'shared')),
         title TEXT NOT NULL DEFAULT '',
-        content_updated_at TEXT NOT NULL DEFAULT '',
+        content_updated_at TEXT,
         content_ms INTEGER NOT NULL DEFAULT 0,
         acl_revision INTEGER NOT NULL DEFAULT 0,
         lifecycle_revision INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL DEFAULT 0,
         snapshot TEXT NOT NULL DEFAULT '',
         builder_version INTEGER NOT NULL DEFAULT 0,
         truncated INTEGER NOT NULL DEFAULT 0,
@@ -151,12 +159,14 @@ export const PAGE_ACTIVITY_MIGRATIONS = Object.freeze([
       // Normative: the only record of when this account's person last edited
       // and opened each Page, in ms (0 for never), and `touched_ms`, the
       // later of the two. A row may name a Page whose text is in another
-      // account's index.
+      // account's index. `purged` marks a purged Page: its times are zero and
+      // stay zero.
       `CREATE TABLE IF NOT EXISTS page_activity (
         page_id TEXT PRIMARY KEY,
         edited_ms INTEGER NOT NULL DEFAULT 0,
         opened_ms INTEGER NOT NULL DEFAULT 0,
-        touched_ms INTEGER NOT NULL DEFAULT 0
+        touched_ms INTEGER NOT NULL DEFAULT 0,
+        purged INTEGER NOT NULL DEFAULT 0
       )`,
       `CREATE INDEX IF NOT EXISTS page_activity_touched ON page_activity (touched_ms, page_id)`,
     ]),
@@ -194,7 +204,13 @@ export const SEARCH_RANK_DEPTH = 20;
  * opened the Page, `content` when anyone last changed it; each term halves
  * after `halfLifeDays`. */
 export const SEARCH_RECENCY = Object.freeze({ mine: 1, content: 0.5, halfLifeDays: 14 });
-export const SEARCH_SOURCES = Object.freeze(["owned", "shared"]);
+/** The sources a push may name: the recipient owns the Page, or it is
+ * shared with them directly. */
+export const SEARCH_PUSH_SOURCES = Object.freeze(["owned", "shared"]);
+/** The sources a caller sees on a hit: the push sources, and `project` for
+ * a hit from another owner's index reached through a Project
+ * (asProjectHits). */
+export const SEARCH_HIT_SOURCES = Object.freeze([...SEARCH_PUSH_SOURCES, "project"]);
 export const SEARCH_SORTS = Object.freeze(["relevance", "recent"]);
 /** The longest snapshot a push may carry. */
 const SNAPSHOT_MAX_LENGTH = 128;
@@ -228,7 +244,8 @@ export function rankScore(textPosition, { contentMs, editedMs, openedMs }, now) 
 }
 
 /** The time a `recent` sort orders by: the latest of the content time and
- * the searching person's edit and open times. */
+ * the searching person's edit and open times. A Page with no content time
+ * and no activity gives 0 and sorts after every known time. */
 export function recencyMs({ contentMs, editedMs, openedMs }) {
   return Math.max(contentMs, editedMs, openedMs);
 }
@@ -239,12 +256,14 @@ function validateRevisions(value) {
 }
 
 function validatePush(push, source, now) {
-  if (!SEARCH_SOURCES.includes(source)) throw invalid("source must be 'owned' or 'shared'");
+  if (!SEARCH_PUSH_SOURCES.includes(source)) throw invalid("source must be 'owned' or 'shared'");
   if (typeof push?.page_id !== "string" || !push.page_id) throw invalid("page_id is required");
   if (typeof push.title !== "string") throw invalid("title must be a string");
-  if (acceptedTime(push.content_updated_at, now) === null)
-    throw invalid("content_updated_at must be an ISO time no later than the clock allows");
+  if (push.content_updated_at !== null && acceptedTime(push.content_updated_at, now) === null)
+    throw invalid("content_updated_at must be null or an ISO time the clock allows");
   validateRevisions(push);
+  if (!Number.isSafeInteger(push.revision) || push.revision < 1)
+    throw invalid("revision must be a positive integer");
   if (
     typeof push.snapshot !== "string" ||
     !push.snapshot ||
@@ -284,7 +303,7 @@ function validatePush(push, source, now) {
 const fenceOf = (sql, pageId) =>
   sql
     .exec(
-      `SELECT content_updated_at, acl_revision, lifecycle_revision, snapshot, removed
+      `SELECT acl_revision, lifecycle_revision, revision, snapshot, removed
       FROM search_pages WHERE page_id = ?`,
       pageId,
     )
@@ -297,15 +316,25 @@ function pushPasses(stored, push) {
   if (
     push.lifecycle_revision < stored.lifecycle_revision ||
     push.acl_revision < stored.acl_revision ||
-    push.content_updated_at < stored.content_updated_at
+    push.revision < stored.revision
   )
     return false;
-  const newerRevision =
+  const newerAccess =
     push.lifecycle_revision > stored.lifecycle_revision || push.acl_revision > stored.acl_revision;
-  if (stored.removed) return newerRevision;
-  if (newerRevision || push.content_updated_at > stored.content_updated_at) return true;
-  return push.snapshot >= stored.snapshot;
+  if (stored.removed) return newerAccess;
+  if (newerAccess || push.revision > stored.revision) return true;
+  return push.snapshot === stored.snapshot;
 }
+
+/** The UTF-8 bytes of a Page's stored section text, headings and bodies. */
+const storedTextBytes = (sql, pageId) =>
+  sql
+    .exec(
+      `SELECT coalesce(sum(length(CAST(heading AS BLOB)) + length(CAST(body AS BLOB))), 0) AS bytes
+      FROM search_sections WHERE page_id = ? AND kind = 'section'`,
+      pageId,
+    )
+    .one().bytes;
 
 /** Write the title row when it is absent or its text changed. Returns the
  * rows written. */
@@ -365,14 +394,16 @@ function keepSections(sql, pageId, ordinals) {
 /**
  * Apply one Page host push (see worker/search-push.mjs):
  * `{ page_id, title, content_updated_at, acl_revision, lifecycle_revision,
- * snapshot, builder_version, truncated, order, rows }`, as one
+ * revision, snapshot, builder_version, truncated, order, rows }`, as one
  * transaction. `source` is `owned` or `shared`; `now` (ms) bounds how far
- * ahead `content_updated_at` may be. Returns `{ applied, missing, written,
- * removed }`: `applied` is false, and nothing changed, when the fence
- * refuses the push (see the module header); `missing` lists the keys of
- * `order` still without a row, which the host answers with rowsForMissing.
- * Throws SearchError `invalid_push` for a malformed push, one outside the
- * section builder's budgets, or one dated ahead of the clock.
+ * ahead a non-null `content_updated_at` may be. Returns `{ applied,
+ * missing, written, removed }`: `applied` is false, and nothing changed,
+ * when the fence refuses the push (see the module header); `missing` lists
+ * the keys of `order` still without a row, which the host answers with
+ * rowsForMissing. Throws SearchError `invalid_push`, and changes nothing,
+ * for a malformed push, one outside the section builder's budgets, one
+ * dated ahead of the clock, or one that leaves the stored text over
+ * SEARCH_PAGE_MAX_BYTES.
  */
 export function applyPagePush(storage, push, { source, now = Date.now() }) {
   validatePush(push, source, now);
@@ -401,26 +432,30 @@ export function applyPagePush(storage, push, { source, now = Date.now() }) {
       present.add(row.key);
       written++;
     }
+    // Throwing inside transactionSync rolls the whole push back.
+    if (storedTextBytes(sql, push.page_id) > SEARCH_PAGE_MAX_BYTES)
+      throw invalid(`the stored text would be over ${SEARCH_PAGE_MAX_BYTES} bytes`);
     const missing = push.order.filter((key) => !present.has(key));
     sql.exec(
       `INSERT INTO search_pages (page_id, source, title, content_updated_at, content_ms,
-        acl_revision, lifecycle_revision, snapshot, builder_version, truncated, complete,
-        removed, indexed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+        acl_revision, lifecycle_revision, revision, snapshot, builder_version, truncated,
+        complete, removed, indexed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT (page_id) DO UPDATE SET
         source = excluded.source, title = excluded.title,
         content_updated_at = excluded.content_updated_at, content_ms = excluded.content_ms,
         acl_revision = excluded.acl_revision, lifecycle_revision = excluded.lifecycle_revision,
-        snapshot = excluded.snapshot, builder_version = excluded.builder_version,
-        truncated = excluded.truncated, complete = excluded.complete, removed = 0,
-        indexed_at = excluded.indexed_at`,
+        revision = excluded.revision, snapshot = excluded.snapshot,
+        builder_version = excluded.builder_version, truncated = excluded.truncated,
+        complete = excluded.complete, removed = 0, indexed_at = excluded.indexed_at`,
       push.page_id,
       source,
       push.title,
       push.content_updated_at,
-      Date.parse(push.content_updated_at),
+      push.content_updated_at === null ? 0 : Date.parse(push.content_updated_at),
       push.acl_revision,
       push.lifecycle_revision,
+      push.revision,
       push.snapshot,
       push.builder_version,
       push.truncated ? 1 : 0,
@@ -434,9 +469,11 @@ export function applyPagePush(storage, push, { source, now = Date.now() }) {
 /**
  * Remove a Page from the index at the Page host's revisions, when access
  * ends or the Page leaves the active state. Its section rows go; its
- * `search_pages` row stays as a tombstone holding the revisions, so a
- * delayed or replayed push at those revisions or lower can't bring it
- * back. A removal for a Page the index never held writes the tombstone too.
+ * `search_pages` row stays as a tombstone holding only the revisions (no
+ * title, snapshot or content time), so a delayed or replayed push at those
+ * revisions or lower can't bring it back, and a removed reader's Catalog
+ * keeps nothing of the Page. A removal for a Page the index never held
+ * writes the tombstone too.
  * Refused when either revision is lower than the stored one. Returns
  * `{ applied }`. The Page's `page_activity` row stays.
  */
@@ -457,7 +494,9 @@ export function removePage(storage, { pageId, aclRevision, lifecycleRevision, no
       VALUES (?, ?, ?, 1, ?)
       ON CONFLICT (page_id) DO UPDATE SET
         acl_revision = excluded.acl_revision, lifecycle_revision = excluded.lifecycle_revision,
-        removed = 1, complete = 0, indexed_at = excluded.indexed_at`,
+        source = NULL, title = '', snapshot = '', content_updated_at = NULL, content_ms = 0,
+        builder_version = 0, truncated = 0, removed = 1, complete = 0,
+        indexed_at = excluded.indexed_at`,
       pageId,
       aclRevision,
       lifecycleRevision,
@@ -467,18 +506,28 @@ export function removePage(storage, { pageId, aclRevision, lifecycleRevision, no
   });
 }
 
-/** Drop this account's activity for a purged Page. */
+/** Forget this account's activity for a purged Page. The row stays as a
+ * purged marker with zero times, so a late recordPageActivity can't bring
+ * it back. Page ids are never reused, so the marker is permanent. */
 export function forgetPageActivity(storage, pageId) {
-  storage.sql.exec("DELETE FROM page_activity WHERE page_id = ?", pageId);
+  storage.sql.exec(
+    `INSERT INTO page_activity (page_id, purged) VALUES (?, 1)
+    ON CONFLICT (page_id) DO UPDATE SET edited_ms = 0, opened_ms = 0, touched_ms = 0, purged = 1`,
+    pageId,
+  );
 }
 
 /** Record that this account's person edited or opened a Page, at ISO
- * times; either may be omitted. Each stored time only moves forward. */
-export function recordPageActivity(storage, { pageId, editedAt, openedAt }) {
+ * times; either may be omitted. Each time must be one a writer whose clock
+ * reads `now` (ms) may store (content-activity.mjs's acceptedTime), so a
+ * future time can't pin a Page to the top. Each stored time only moves
+ * forward, and a purged Page's marker takes nothing. */
+export function recordPageActivity(storage, { pageId, editedAt, openedAt, now = Date.now() }) {
   if (typeof pageId !== "string" || !pageId) throw new TypeError("pageId is required");
   const ms = (value, label) => {
     if (value === undefined) return 0;
-    if (!validTime(value)) throw new TypeError(`${label} must be an ISO time`);
+    if (acceptedTime(value, now) === null)
+      throw new TypeError(`${label} must be an ISO time the clock allows`);
     return Date.parse(value);
   };
   const edited = ms(editedAt, "editedAt");
@@ -488,7 +537,8 @@ export function recordPageActivity(storage, { pageId, editedAt, openedAt }) {
     ON CONFLICT (page_id) DO UPDATE SET
       edited_ms = max(edited_ms, excluded.edited_ms),
       opened_ms = max(opened_ms, excluded.opened_ms),
-      touched_ms = max(touched_ms, excluded.touched_ms)`,
+      touched_ms = max(touched_ms, excluded.touched_ms)
+    WHERE page_activity.purged = 0`,
     pageId,
     edited,
     opened,
@@ -500,12 +550,13 @@ export function recordPageActivity(storage, { pageId, editedAt, openedAt }) {
  * This account's most recently touched Pages, newest first, as
  * `[page_id, edited_ms, opened_ms]` triples: the activity a member's Catalog
  * sends with a search of another owner's index, and the record of recently
- * touched Pages whose text is outside this index.
+ * touched Pages whose text is outside this index. Purged markers are left
+ * out.
  */
 export function recentPageActivity(storage, limit = SEARCH_ACTIVITY_MAX) {
   return storage.sql
     .exec(
-      `SELECT page_id, edited_ms, opened_ms FROM page_activity
+      `SELECT page_id, edited_ms, opened_ms FROM page_activity WHERE purged = 0
       ORDER BY touched_ms DESC, page_id DESC LIMIT ?`,
       limit,
     )
@@ -805,4 +856,20 @@ export function mergeHits(lists, { limit = SEARCH_DEFAULT_LIMIT, sort = "relevan
     if (!kept || compare(hit, kept) < 0) best.set(hit.page_id, hit);
   }
   return [...best.values()].sort(compare).slice(0, limit);
+}
+
+/**
+ * `hits` from another owner's index, labelled with how the caller reaches
+ * them: `source: "project"`, the index's `owner`, and each Page's
+ * `project_id` from `projectOf` (Map of Page id to Project id, from the
+ * caller's view of that owner's Projects). Pure. The caller still confirms
+ * its membership of each Project before showing a hit.
+ */
+export function asProjectHits(hits, { owner, projectOf }) {
+  return hits.map((hit) => ({
+    ...hit,
+    source: "project",
+    owner,
+    project_id: projectOf.get(hit.page_id) ?? null,
+  }));
 }
