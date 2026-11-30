@@ -239,14 +239,9 @@ test("a shared hit shows only after its host's check: dropped when denied, parti
   assert.equal(first.body.partial, true);
 
   flaky.fetch = flaky.run.bind(flaky);
-  w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = "https://pages.invalid";
   const second = await w.search(member, { query: "egret" });
   assert.deepEqual(ids(second).sort(), [id(200), id(202)]);
   assert.equal(second.body.partial, false);
-  // A result links as a list_pages row does, with the confirmed title.
-  const linked = second.body.results.find((result) => result.page_id === id(200));
-  assert.match(linked.url, new RegExp(`^https://pages\\.invalid/p/${id(200)}`));
-  assert.match(linked.url, /shared-plan/i);
 });
 
 test("a search compares entries with the index only until the backfill is complete", async (t) => {

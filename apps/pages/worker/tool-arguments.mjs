@@ -11,12 +11,17 @@
  * scripts call there. The REST routes take the same schema, plus REST_ARGUMENTS
  * for the operations only they call. An operation with none takes no arguments.
  */
-import { CLEAR, tools } from "../mcp.mjs";
+import { CLEAR, SEARCH_TOOL, tools } from "../mcp.mjs";
 import { SETTABLE_ATTRS } from "../model/node-registry.mjs";
 import { HttpError } from "./auth.mjs";
 
+// SEARCH_TOOL is listed only where the search gate is set; its operation
+// takes the same arguments wherever it is called.
 const SCHEMA_ARGUMENTS = new Map(
-  tools.map((tool) => [tool.name, Object.keys(tool.inputSchema.properties ?? {})]),
+  [...tools, SEARCH_TOOL].map((tool) => [
+    tool.name,
+    Object.keys(tool.inputSchema.properties ?? {}),
+  ]),
 );
 
 /**
@@ -34,8 +39,6 @@ const browserSession = (identity) => identity?.credentialKind === "oidc";
 export const API_ARGUMENTS = Object.freeze({
   // The library grid's cards. No MCP tool describes it.
   page_cards: ["page_ids"],
-  // Body-text search (search-catalog.mjs). No MCP tool describes it yet.
-  search_pages: ["query", "limit", "sort", "project_id"],
   // A reply by thread_id; manage_page_comment's reply action takes the same.
   reply_page_comment: [
     "page_id",

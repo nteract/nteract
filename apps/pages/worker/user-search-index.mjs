@@ -68,6 +68,7 @@ import {
   SEARCH_DEFAULT_LIMIT,
   SEARCH_MAX_LIMIT,
   SEARCH_SECTIONS_PER_PAGE,
+  SEARCH_SORTS,
   SEARCH_TITLE_BOOST,
   SEARCH_WEIGHTS,
   SNIPPET_CLOSE,
@@ -244,7 +245,7 @@ export const SEARCH_PUSH_SOURCES = Object.freeze(["owned", "shared"]);
  * a hit from another owner's index reached through a Project
  * (asProjectHits). */
 export const SEARCH_HIT_SOURCES = Object.freeze([...SEARCH_PUSH_SOURCES, "project"]);
-export const SEARCH_SORTS = Object.freeze(["relevance", "recent"]);
+export { SEARCH_SORTS };
 /** The longest snapshot a push may carry. */
 const SNAPSHOT_MAX_LENGTH = 128;
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
 import { REVISION_DOCS, parseRevision } from "../worker/revisions.mjs";
 import { test } from "node:test";
-import { handleMcp as handleMcpRequest, tools } from "../mcp.mjs";
+import { SEARCH_TOOL, handleMcp as handleMcpRequest, listedTools, tools } from "../mcp.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 import { logUsage } from "../worker/usage.mjs";
 import { CURSOR_MAX_LENGTH } from "../worker/catalog-index.mjs";
@@ -256,6 +256,65 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
   const listed = (await response.json()).result.tools;
   assert.deepEqual(listed.map((tool) => tool.name).sort(), Object.keys(intended).sort());
   for (const tool of listed) assert.deepEqual(tool.annotations, intended[tool.name], tool.name);
+});
+
+test("search_pages is listed and callable only where the search gate is set", async () => {
+  // Gate off: the tool list is `tools`, and a call names no tool.
+  assert.equal(listedTools(env), tools);
+  assert.equal(
+    tools.some((tool) => tool.name === "search_pages"),
+    false,
+  );
+  const off = await handleMcp(
+    request("tools/call", { name: "search_pages", arguments: { query: "egret" } }),
+    async () => assert.fail("an unlisted tool invoked an operation"),
+  );
+  const refused = (await off.json()).result;
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.code, "unknown_tool");
+
+  // Gate on: listed after list_pages, read-only, and forwarded unchanged.
+  const gated = { ...env, PAGES_SEARCH_INDEX: "1" };
+  const names = listedTools(gated).map((tool) => tool.name);
+  assert.equal(names.length, tools.length + 1);
+  assert.equal(names[names.indexOf("list_pages") + 1], "search_pages");
+  const listing = await handleMcpRequest(
+    request("tools/list"),
+    async () => assert.fail("listing invoked an operation"),
+    gated,
+  );
+  const listed = (await listing.json()).result.tools.find((tool) => tool.name === "search_pages");
+  assert.deepEqual(listed.securitySchemes, [{ type: "oauth2", scopes: ["pages:read"] }]);
+  assert.equal(listed.annotations.readOnlyHint, true);
+  assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), [
+    "limit",
+    "project_id",
+    "query",
+    "sort",
+  ]);
+  assert.deepEqual(listed.inputSchema.required, []);
+  assert.equal(listed.inputSchema.additionalProperties, false);
+  assert.equal(SEARCH_TOOL.name, "search_pages");
+
+  const calls = [];
+  const on = await handleMcpRequest(
+    request("tools/call", { name: "search_pages", arguments: { query: "egret", limit: 5 } }),
+    async (operation, args) => {
+      calls.push({ operation, args });
+      return Response.json({
+        results: [{ page_id: pageId, title: "Test", source: "owned", sections: [] }],
+        limit: 5,
+        sort: "relevance",
+        partial: false,
+        indexing: null,
+      });
+    },
+    gated,
+  );
+  assert.deepEqual(calls, [{ operation: "search_pages", args: { query: "egret", limit: 5 } }]);
+  const result = (await on.json()).result;
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.results[0].page_id, pageId);
 });
 
 test("Project tools describe document_id and project_id content addressing, never a home", () => {

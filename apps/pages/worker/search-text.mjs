@@ -12,6 +12,8 @@ export const SEARCH_QUERY_MAX_TERMS = 16;
 /** The most Pages one search returns, and the default. */
 export const SEARCH_MAX_LIMIT = 50;
 export const SEARCH_DEFAULT_LIMIT = 20;
+/** How a search orders its results: by rank, or by newest content. */
+export const SEARCH_SORTS = Object.freeze(["relevance", "recent"]);
 /** The most matching sections each Page carries. */
 export const SEARCH_SECTIONS_PER_PAGE = 3;
 /** bm25 column weights, heading then body. A title row's score is then

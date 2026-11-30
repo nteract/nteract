@@ -24,6 +24,8 @@ import {
 import { mcpSessionId, usageDropped } from "./worker/usage.mjs";
 import { normalizeAgentAssertions } from "./shared/client-provenance.mjs";
 import { PROJECT_CONTENT_OPERATIONS } from "./worker/project-content.mjs";
+import { searchIndexEnabled } from "./worker/search-gate.mjs";
+import { SEARCH_MAX_LIMIT, SEARCH_QUERY_MAX_LENGTH, SEARCH_SORTS } from "./worker/search-text.mjs";
 import {
   ASSET_UPLOAD_MAX_BYTES,
   ASSET_UPLOAD_OPERATION,
@@ -608,7 +610,8 @@ export const tools = [
       query: {
         ...string,
         maxLength: 200,
-        description: "Case-insensitive title substring.",
+        description:
+          "Case-insensitive title substring. Body text is searched by search_pages, where that tool is listed.",
       },
       cursor: {
         ...string,
@@ -1081,6 +1084,50 @@ const CACHE_HINTS = Object.freeze({
   "resources/read": { ttlMs: 0, cacheScope: "private" },
 });
 
+/**
+ * search_pages: body-text search over the caller's own index
+ * (worker/search-catalog.mjs). It is not in `tools`: a deployment lists it
+ * only where the search gate is set (worker/search-gate.mjs, listedTools),
+ * so one without search advertises nothing it would refuse.
+ */
+export const SEARCH_TOOL = tool(
+  "search_pages",
+  "Find Pages by words in their titles and text: Pages you own and Pages shared with you directly. Returns the best matches first, each with url, content_updated_at and up to three matching sections: heading (pass it to read_page as section), node_id, heading_path and a snippet, whose marks are the [start, end] ranges of its text that matched. Pages you reach only as a Project member or through a company or organization link are not searched: use list_pages with project_id. indexing {pending} means that many of your Pages are not indexed yet, and partial:true that a shared Page could not be checked; either way a miss doesn't prove absence.",
+  {
+    query: {
+      ...string,
+      maxLength: SEARCH_QUERY_MAX_LENGTH,
+      description:
+        'Every word must match, by its stem; "quote a phrase" to match it whole; the last word also matches as a prefix. Empty or absent lists Pages by newest content.',
+    },
+    limit: {
+      type: "integer",
+      minimum: 1,
+      maximum: SEARCH_MAX_LIMIT,
+      description: "Pages to return (default 20). There is no cursor.",
+    },
+    sort: {
+      type: "string",
+      enum: [...SEARCH_SORTS],
+      description:
+        "relevance (default): text match, then how recently the content changed. recent: newest content first.",
+    },
+    project_id: {
+      ...project,
+      description: "Only Pages in this Project. Only a Project you own.",
+    },
+  },
+  [],
+  READ,
+);
+
+/** The tools a deployment lists and calls: `tools`, with SEARCH_TOOL after
+ * list_pages where the search gate is set. */
+export function listedTools(env) {
+  if (!searchIndexEnabled(env)) return tools;
+  return tools.flatMap((entry) => (entry.name === "list_pages" ? [entry, SEARCH_TOOL] : [entry]));
+}
+
 const SERVER_INFO = Object.freeze({ name: PRODUCT_NAME, version: "0.1.0" });
 
 const securityHeaders = (response) => {
@@ -1214,12 +1261,13 @@ export async function handleMcp(request, invoke, env, { onInitialize } = {}) {
         richContentInstructions(origin),
       cacheHints: CACHE_HINTS,
     });
+    const listed = listedTools(env);
     server.setRequestHandler("tools/list", async () => ({
-      tools,
+      tools: listed,
     }));
     server.setRequestHandler("tools/call", async ({ params }, ctx) => {
       const requestId = ctx.mcpReq.id;
-      const descriptor = tools.find((tool) => tool.name === params.name);
+      const descriptor = listed.find((tool) => tool.name === params.name);
       if (!descriptor && Object.hasOwn(RENAMED_TOOLS, params.name)) {
         // A client with a cached tool list: name the replacement.
         const error = renamedTool(params.name);
