@@ -422,9 +422,7 @@ try {
   await thread.getByRole("button", { name: "Send" }).click();
   await a.getByRole("button", { name: /^Comments/ }).click();
   await thread.getByRole("button", { name: "Resolve" }).click();
-  await expect(
-    b.locator("#page-comments").getByText("All caught up.", { exact: true }),
-  ).toBeVisible();
+  await expect(thread.getByRole("button", { name: "Reopen" })).toBeVisible();
   const resolvedTab = a.getByRole("tab", { name: /^Resolved/ });
   await expect(resolvedTab).toHaveText("Resolved1");
   await resolvedTab.click();
@@ -432,8 +430,7 @@ try {
   const resolved = a.locator(".thread-view");
   await expect(resolved).toContainText("Yes, brown.");
   await resolved.getByRole("button", { name: "Reopen" }).click();
-  await expect(b.getByRole("tab", { name: /^Open/, selected: true })).toHaveText("Open1");
-  await b.locator(".thread-row").filter({ hasText: "Is it brown?" }).click();
+
   await expect(thread.getByRole("button", { name: "Resolve" })).toBeVisible();
   complete(stage);
 

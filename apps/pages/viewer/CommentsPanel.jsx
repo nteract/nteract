@@ -89,7 +89,7 @@ export function CommentsPanel({
   // failed send) the sheet stays non-modal under it; it turns modal once the
   // composer closes. Closing with text leaves the kept draft listed here.
   const composerShowing = draft.state.name === "open" || draft.state.name === "sending";
-  const modal = mobile && !composerShowing;
+  const modal = editing?.parentModal ?? (mobile && !composerShowing);
   // At sheet width the composer covers this sheet, so keyboard focus must not
   // reach it: Tab could land on hidden controls, and Escape there would close
   // the panel instead of the composer. Beside the Page it stays usable.
@@ -220,7 +220,6 @@ export function CommentsPanel({
   const mine = threads.filter((thread) => involves(thread, principal));
   const visible = filter === "resolved" ? resolvedThreads : filter === "mine" ? mine : openThreads;
   const groups = groupByHeading(visible, locate);
-  const ordered = groups.flatMap((group) => group.threads);
 
   const documentOrder = groupByHeading(threads, locate).flatMap((group) => group.threads);
   const unresolvedIds = documentOrder.filter((thread) => thread.state === "open").map((t) => t.id);
@@ -230,11 +229,14 @@ export function CommentsPanel({
   const current = nav.name !== "list" ? threads.find((t) => t.id === nav.id) : null;
   const reviewing = Boolean(current) && nav.name === "review";
   // Review steps through open threads, or through history when a resolved row is selected.
-  const stepIds = reviewing
-    ? documentOrder
-        .filter((thread) => thread.state === nav.queue || thread.id === current.id)
-        .map((thread) => thread.id)
-    : (filter === "mine" ? ordered : documentOrder).map((thread) => thread.id);
+  const queue = reviewing ? nav.queue : filter;
+  const stepIds = documentOrder
+    .filter(
+      (thread) =>
+        thread.id === current?.id ||
+        (queue === "mine" ? involves(thread, principal) : thread.state === queue),
+    )
+    .map((thread) => thread.id);
   const where = current ? position(nav, stepIds) : null;
   const resolvedDraft = resolvedThreads.some((t) => hasDraft(drafts[t.id]));
 
@@ -396,6 +398,7 @@ export function CommentsPanel({
   function editFor(thread, message, source) {
     if (
       !source ||
+      message.content_error ||
       !session.canComment ||
       !commentDecision({
         action: "edit",
@@ -409,6 +412,7 @@ export function CommentsPanel({
       <button
         type="button"
         className="subtle-button message-edit"
+        aria-label={`Edit your comment: ${message.body?.slice(0, 60) || message.id}`}
         onClick={(event) => {
           const initial = A.spans(source, ["richText"]);
           const decoded = decode(initial);
@@ -420,6 +424,8 @@ export function CommentsPanel({
             threadId: thread.id,
             messageId: message.id,
             initial,
+            initialFormat: source.bodyFormat,
+            parentModal: modal,
             opener: event.currentTarget,
           });
         }}
@@ -1233,12 +1239,12 @@ function ThreadView({
   );
 }
 
-function EditMessage({ session, threadId, messageId, initial, opener, onClose }) {
+function EditMessage({ session, threadId, messageId, initial, initialFormat, opener, onClose }) {
   const [value, setValue] = useState(() => ({ spans: initial, text: commentDraftText(initial) }));
   const form = useRef(null);
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
-    form.current.showModal();
+    if (!form.current.open) form.current.showModal();
     form.current.querySelector('[role="textbox"]')?.focus();
   }, []);
   function close() {
@@ -1246,8 +1252,14 @@ function EditMessage({ session, threadId, messageId, initial, opener, onClose })
     onClose();
     requestAnimationFrame(() => opener.isConnected && opener.focus({ preventScroll: true }));
   }
+  const dirty = value.spans !== initial && hasDraftText(value);
+  function cancel() {
+    if (!dirty || window.confirm("Discard your edits to this comment?")) close();
+  }
+  const currentDraft = useRef(value);
+  currentDraft.current = value;
   useEffect(() => {
-    if (value.spans === initial || !hasDraftText(value)) return;
+    if (!dirty) return;
     const gate = reloadGate.watchDrafts();
     gate.set(true);
     const stop = session.watchCommentDrafts?.(() => [
@@ -1255,14 +1267,14 @@ function EditMessage({ session, threadId, messageId, initial, opener, onClose })
         kind: "edit",
         thread_id: threadId,
         message_id: messageId,
-        ...draftRecord(value),
+        ...draftRecord(currentDraft.current),
       },
     ]);
     return () => {
       gate.stop();
       stop?.();
     };
-  }, [session, threadId, messageId, initial, value]);
+  }, [session, threadId, messageId, dirty]);
   const live = () => session.commentMessage(threadId, messageId);
   return (
     <dialog
@@ -1272,7 +1284,7 @@ function EditMessage({ session, threadId, messageId, initial, opener, onClose })
       onKeyDown={(event) => event.stopPropagation()}
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) close();
+        if (!busy) cancel();
       }}
     >
       <CommentForm
@@ -1282,12 +1294,18 @@ function EditMessage({ session, threadId, messageId, initial, opener, onClose })
         onChange={setValue}
         onBusyChange={setBusy}
         disabled={!session.canComment}
-        onCancel={close}
+        onCancel={cancel}
+        copyOnError
         onSuccess={close}
         images={{ pageId: session.pageId, canUpload: session.canComment && session.canWrite }}
         submit={(draft) => {
           const current = live();
-          if (!current || current.deletedAt || !sameSpans(A.spans(current, ["richText"]), initial))
+          if (!current || current.deletedAt)
+            throw Error("This comment was removed. You can copy your changes.");
+          if (
+            current.bodyFormat !== initialFormat ||
+            !sameSpans(A.spans(current, ["richText"]), initial)
+          )
             throw Error(
               "This comment changed while you were editing. Copy your changes and reopen the editor.",
             );
@@ -1313,6 +1331,7 @@ function CommentForm({
   cancelLabel = "Cancel",
   submitLabel = "Send",
   onBusyChange,
+  copyOnError = false,
   onDiscard,
   images,
 }) {
@@ -1396,7 +1415,7 @@ function CommentForm({
             {cancelLabel}
           </button>
         )}
-        {disabled && body.trim() && (
+        {(disabled || (copyOnError && error)) && body.trim() && (
           <button
             type="button"
             className="subtle-button"

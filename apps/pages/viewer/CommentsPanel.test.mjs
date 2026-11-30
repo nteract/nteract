@@ -239,7 +239,7 @@ test("opening a row shows the thread; Back restores the list scroll and focus", 
   assert.equal(view.querySelector(".thread-passage mark").textContent, "Passage first");
   assert.equal(view.querySelector(".thread-divider").textContent, "2 replies");
   assert.equal(view.querySelectorAll(".thread-replies .message").length, 2);
-  assert.match(f.container.querySelector(".comments-position").textContent, /1 of 3/);
+  assert.match(f.container.querySelector(".comments-position").textContent, /1 of 2/);
   assert.deepEqual(f.props.target, { id: "first" }, "opening lights the passage");
   await f.click(f.container.querySelector('[aria-label="Next thread"]'));
   assert.equal(f.view().dataset.threadId, "next");
@@ -288,8 +288,9 @@ test("an edit can still be copied if the thread disappears while the dialog is o
   assert.equal(editor.value, "Keep my unsent edit");
   assert.match(
     f.container.querySelector(".message-edit-dialog [role=alert]").textContent,
-    /changed/,
+    /removed/,
   );
+  assert.match(f.container.querySelector(".message-edit-dialog").textContent, /Copy/);
   assert.deepEqual(f.calls, []);
 });
 
@@ -429,10 +430,10 @@ test("resolving in the sidebar keeps the thread available to reopen at the same 
   const f = await fixture(t);
   await f.open("next");
   const position = () => f.container.querySelector(".comments-position").textContent;
-  assert.match(position(), /2 of 3/);
+  assert.match(position(), /2 of 2/);
   await f.click(f.view().querySelector(".thread-state-action"));
   assert.equal(f.view().dataset.threadId, "next");
-  assert.match(position(), /2 of 3/);
+  assert.match(position(), /2 of 2/);
   assert.match(f.view().querySelector(".thread-state-action").textContent, /Reopen/);
   await f.click(f.view().querySelector(".thread-state-action"));
   assert.deepEqual(
