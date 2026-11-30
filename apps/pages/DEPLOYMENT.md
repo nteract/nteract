@@ -893,7 +893,8 @@ the default.
   lowercased without `@`; the resolver normalizes the same way and ignores
   values that cannot match. For a principal rule, copy the exact case-sensitive
   `principal` from the account’s `list_pages` result. It applies across credentials,
-  including older OAuth grants without verified email.
+  including older OAuth grants without verified email. A Project editor adding
+  a Page uses the owner's current principal rule, even while the owner is offline.
 - **Caching and D1 failures.** The Worker creates the table on first use (via
   its own `pages_quota_schema` version table) and refreshes it once per isolate
   every 5 minutes, so changes take up to 5 minutes to apply. If D1 fails,
@@ -961,7 +962,8 @@ loopback firewall resets connections from any other uid.
   target's bucket. celld creates an empty database for a `database_id` it
   hasn't seen, so a wrong id would otherwise write somewhere no Worker reads.
   Before every write, `set` and `delete` run the `check` query: both
-  `pages_quota_rules` and `pages_quota_schema` must exist, at schema version 2.
+  `pages_quota_rules` and `pages_quota_schema` must exist. Schema version 1 supports email and domain rules. Principal
+  rules require version 2.
   The script never creates a table. The Worker's migration owns both, so after
   deploying a quota build, call `list_pages` once before the first rule.
 - **Receipts name the target.** Every `set` and `delete` result, every

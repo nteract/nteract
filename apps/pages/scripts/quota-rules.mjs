@@ -553,9 +553,13 @@ async function preflight(transport, config, rule) {
   }
   const tables = (groups.table ?? []).map((row) => row.name);
   const version = groups.schema?.[0]?.version ?? 0;
-  if (version < QUOTA_SCHEMA_VERSION)
+  if (version < 1)
     throw new QuotaRulesError(
       `pages_quota_schema is at version ${version}; the Worker hasn't finished creating pages_quota_rules`,
+    );
+  if (version === 1 && rule?.kind === "principal")
+    throw new QuotaRulesError(
+      "Principal rules require quota schema version 2. Deploy a Worker with principal rule support and call list_pages once, then retry.",
     );
   if (version > QUOTA_SCHEMA_VERSION)
     throw new QuotaRulesError(

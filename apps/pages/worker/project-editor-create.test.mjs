@@ -205,6 +205,41 @@ test("a full owner quota refuses the editor with the owner's limit, not the edit
   assert.equal(retried.status, 200, JSON.stringify(retried.body));
 });
 
+test("editor creation follows changes to the owner's principal quota between owner listings", async (t) => {
+  const w = await world(t);
+  const project = await sharedProject(w, "editor");
+  // The Project content Page fills the owner's email-based allowance.
+  w.db.sqlite.exec(`INSERT INTO pages_quota_rules VALUES
+    ('domain', 'example.invalid', 1, NULL, 1)`);
+  resetPageQuotaCache(w.db);
+  assert.equal((await w.call("owner", "list_pages")).body.quota.limit, 1);
+  const create = () => w.createPage({ project_id: project.project_id }, "member");
+  assert.equal((await create()).body.limit, 1);
+
+  const override = w.db.sqlite.prepare(
+    "INSERT OR REPLACE INTO pages_quota_rules VALUES ('principal', ?, ?, NULL, 2)",
+  );
+  override.run(w.owner, 5);
+  resetPageQuotaCache(w.db);
+  assert.equal((await create()).status, 200);
+  // Listing while the override is active must remember the underlying fallback.
+  w.db.sqlite.exec("UPDATE pages_quota_rules SET page_limit = 2 WHERE match_kind = 'domain'");
+  resetPageQuotaCache(w.db);
+  assert.equal((await w.call("owner", "list_pages")).body.quota.limit, 5);
+  override.run(w.owner, 0);
+  resetPageQuotaCache(w.db);
+  const paused = await create();
+  assert.equal(paused.body.code, "project_owner_quota_exceeded");
+  assert.equal(paused.body.limit, 0);
+  w.db.sqlite
+    .prepare("DELETE FROM pages_quota_rules WHERE match_kind = 'principal' AND match_value = ?")
+    .run(w.owner);
+  resetPageQuotaCache(w.db);
+  const removed = await create();
+  assert.equal(removed.body.code, "project_owner_quota_exceeded");
+  assert.equal(removed.body.limit, 2);
+});
+
 test("a retried editor creation resumes the same Page, with or without a retry token", async (t) => {
   const w = await world(t);
   const project = await sharedProject(w, "editor");

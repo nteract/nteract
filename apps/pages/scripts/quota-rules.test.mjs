@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
+import { migrateSchema } from "../worker/d1-schema.mjs";
 import * as pageQuota from "../worker/page-quota.mjs";
 import * as shared from "../worker/quota-rule-match.mjs";
 import { AUTH_D1, deploymentProfile } from "./deployment/profiles.mjs";
@@ -849,6 +850,38 @@ test("set reports older rows that match the same rule", async (t) => {
       "no longer apply. `node scripts/quota-rules.mjs --target page10 delete domain x.io` removes all of them.",
     ),
   );
+});
+
+test("older deployments can check and edit v1 rules while principal writes require v2", async (t) => {
+  const db = sqliteD1(t, "quota-v1-").open();
+  await migrateSchema(db, {
+    table: "pages_quota_schema",
+    migrations: pageQuota.QUOTA_MIGRATIONS.slice(0, 1),
+  });
+  const { transport } = sqliteTransport(db);
+  const run = async (...args) => {
+    const log = capture();
+    const code = await main([...TARGET, ...args], { transport, ...log.io });
+    return { ...log, code };
+  };
+  const info = await run("check");
+  assert.equal(info.code, 0);
+  assert.match(info.out.join("\n"), /schema version 1/);
+  for (const [kind, value] of [
+    ["email", "member@example.com"],
+    ["domain", "example.com"],
+  ]) {
+    assert.equal((await run("set", kind, value, "0")).code, 0);
+    assert.equal((await run("delete", kind, value)).code, 0);
+  }
+  for (const args of [
+    ["set", "principal", "user:example:42", "1000"],
+    ["delete", "principal", "user:example:42"],
+  ]) {
+    const denied = await run(...args);
+    assert.equal(denied.code, 1);
+    assert.match(denied.err.join("\n"), /Principal rules require quota schema version 2/);
+  }
 });
 
 test("check reports the tables, schema version and rule count", async (t) => {

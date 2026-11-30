@@ -210,23 +210,14 @@ async function matchRules(env, identity, evidence, rules) {
   return null;
 }
 
-/**
- * The page limit for an authenticated identity: `{ limit, source }`, where
- * source is "principal", "email", "domain" or "default". It never throws.
- */
-export async function resolvePageQuota(env, identity, now = Date.now()) {
-  const fallback = { limit: defaultPageQuota(env), source: "default" };
+/** The limit supported by the owner's credential when no principal rule applies. */
+async function credentialQuota(env, identity, current, fallback) {
+  const evidence = quotaEvidence(identity);
+  if (!evidence) return fallback;
+  const key = `${identity.principal}\u0000${evidence.key}`;
+  const known = current.answers.get(key);
+  if (known) return known;
   try {
-    if (!identity?.principal || !env?.DB?.prepare) return fallback;
-    const current = await snapshot(env.DB, now);
-    if (!current.rules) return fallback;
-    const accountLimit = current.rules.principal.get(identity.principal);
-    if (accountLimit !== undefined) return { limit: accountLimit, source: "principal" };
-    const evidence = quotaEvidence(identity);
-    if (!evidence) return fallback;
-    const key = `${identity.principal}\u0000${evidence.key}`;
-    const known = current.answers.get(key);
-    if (known) return known;
     const answer = (await matchRules(env, identity, evidence, current.rules)) ?? fallback;
     if (current.answers.size >= 10_000) current.answers.clear();
     current.answers.set(key, answer);
@@ -235,6 +226,26 @@ export async function resolvePageQuota(env, identity, now = Date.now()) {
     logFailure(error, "page-quota");
     return fallback;
   }
+}
+
+/** On an owner's listing, also resolve the fallback that their Catalog can
+ * use for Project editors after a principal override is removed. */
+export async function resolvePageQuota(
+  env,
+  identity,
+  now = Date.now(),
+  { includeFallback = false } = {},
+) {
+  const fallback = { limit: defaultPageQuota(env), source: "default" };
+  if (!identity?.principal || !env?.DB?.prepare) return fallback;
+  const current = await snapshot(env.DB, now);
+  if (!current.rules) return fallback;
+  const limit = current.rules.principal.get(identity.principal);
+  if (limit === undefined) return credentialQuota(env, identity, current, fallback);
+  const quota = { limit, source: "principal" };
+  if (includeFallback)
+    quota.fallbackLimit = (await credentialQuota(env, identity, current, fallback)).limit;
+  return quota;
 }
 
 /** "1 Page", "250 Pages", "1,000 Pages". */

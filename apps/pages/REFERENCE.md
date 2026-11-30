@@ -3442,10 +3442,10 @@ account, whatever the listing's filters, and `principal`, the account that
 answered. `list_projects` returns `principal` too. The Pages library shows usage from 90% of the limit.
 
 A Page a Project editor adds counts against the Project owner's limit, never the
-editor's. The owner's verified email never reaches an editor's request, so the
-owner's Catalog applies the limit its own gateway last forwarded with the
-owner's `list_pages` (`host/page-limit`), or the target default before the
-owner has listed. A full owner limit refuses the editor with
+editor's. The owner's Catalog checks the current principal rule when it admits
+a new Page from an editor. If there is no principal rule, the Catalog uses
+the email, domain or default limit from the owner's last `list_pages`, or the
+target default before the first listing. A full owner limit refuses the editor with
 `409 project_owner_quota_exceeded`, carrying `limit` but not the owner's count.
 
 ## Build updates

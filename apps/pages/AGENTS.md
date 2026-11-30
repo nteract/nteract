@@ -60,6 +60,8 @@ that name, so it changes with them. Pages is a product.
     behind it (Page tags in `page_tags`, quota rules, memberships,
     invitations, sessions and OAuth grants). Never name it `pages_catalog_*`,
     and no reconcile pass, repair or migration may clear or rewrite its rows.
+    The exception is a quota schema migration, which may copy existing rules into a replacement
+    table in one transaction. Test that limits and operator notes survive.
     Add a Durable Object only for state with a real-time or single-writer
     need; do not add one to mirror D1 data that needs only REST access.
   - Don't call a table an index, a cache or a projection unless something can
