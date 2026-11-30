@@ -20,6 +20,7 @@ import {
   Emphasis,
   Heading,
   ListItem,
+  OrderedList,
   Paragraph,
   Strikethrough,
   Strong,
@@ -175,15 +176,30 @@ export const lineBlockCommands = [
 // this rule fires on the space after it.
 export const bulletListOnStarOrPlus = InputRule.wrapping(/^ ?[*+] $/, BulletList, true);
 
-// Paragraph-start Markdown shortcuts this editor installs. A typed prefix right
-// after a LineBreak isolates that line and replays the same rule there.
+// Pages stores every ordered list with a start of one. Wrap with that tag
+// immediately so Wordgard can join adjacent lists, including after "2. ".
+const numberedParagraph = InputRule.wrapping(orderedList.createOnNumber.expr, OrderedList.default);
+const orderedParagraphPrefix = InputRule.define({
+  expr: numberedParagraph.expr,
+  apply(state, match) {
+    const paragraph = match[0].from.textblockParent;
+    if (paragraph?.node.type !== Paragraph.type) return null;
+    // An existing item's label already has a marker. Keep a prefix typed in
+    // front of its text literal. Empty items retain Wordgard's list shortcut.
+    if (paragraph.parent?.node.type === ListItem.type && match[0].to.pos < paragraph.end)
+      return null;
+    return numberedParagraph.apply(state, match);
+  },
+});
+
+// A typed prefix after a LineBreak isolates that line and replays its rule.
 export const blockInputRules = [
   heading.createOnHash,
   blockquote.createOnGT,
   taskListInputRule,
   bulletList.createOnDash,
   bulletListOnStarOrPlus,
-  orderedList.createOnNumber,
+  orderedParagraphPrefix,
 ];
 
 function docMatch(state, map, match) {
@@ -558,6 +574,7 @@ export const strikethroughKey = KeyBinding.of({
 
 export const markdownShortcuts = () => [
   lineStartInputRule(),
+  orderedParagraphPrefix,
   lineCodeFence,
   lineBlockCommands,
   inlineCodeInputRule,

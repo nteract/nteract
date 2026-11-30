@@ -360,6 +360,48 @@ try {
     "ArrowDown, Mod-Enter and a click below leave a final code block, table or image; toolbar order",
   );
 
+  stage = "editing an existing line as a list";
+  for (const width of [1280, 390]) {
+    await a.setViewportSize({ width, height: 900 });
+    const id = await create(a, "List shortcuts", "First");
+    await openPage(a, id, "First");
+    await caretAt(a, { type: "Paragraph", offset: 0 });
+    await a.keyboard.type("1. ");
+    const editor = content(a).first();
+    await expect(editor.locator("ol > li")).toHaveText("First");
+    await a.keyboard.press("End");
+    await a.keyboard.press("Enter");
+    await a.keyboard.press("Tab");
+    await a.keyboard.type("Second <- item");
+    await expect(editor.locator("ol > li > ol > li")).toHaveText("Second <- item");
+    await expect(editor.locator(".wg-symbol")).toHaveAttribute("data-symbol", "←");
+    await a.keyboard.press("Shift+Tab");
+    await expect(editor.locator("ol > li")).toHaveText(["First", "Second <- item"]);
+    await a.keyboard.press("Shift+Tab");
+    await expect(editor).not.toBeFocused();
+    if (width === 1280) {
+      const check = a.locator(".save-status--saved svg");
+      await expect(check).toBeAttached();
+      // Sample the actual animation without racing the browser's paint clock.
+      const opacity = await check.evaluate((icon) => {
+        // Restart the CSS animation in case the host receipt landed before
+        // Playwright picked up the icon on a busy runner.
+        icon.style.animationName = "none";
+        icon.getAnimations();
+        icon.style.removeProperty("animation-name");
+        const animation = icon.getAnimations()[0];
+        animation.pause();
+        animation.currentTime = 500;
+        const typing = getComputedStyle(icon).opacity;
+        animation.finish();
+        return [typing, getComputedStyle(icon).opacity];
+      });
+      assert.deepEqual(opacity, ["0", "1"]);
+    }
+  }
+  await a.setViewportSize({ width: 1280, height: 900 });
+  complete("Typing a list prefix keeps existing prose, and Tab nests the new row at both widths");
+
   stage = "task-list checkbox indent";
   const tasksId = await create(
     a,

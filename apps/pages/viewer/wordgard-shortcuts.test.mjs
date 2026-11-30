@@ -31,7 +31,7 @@ import {
   wordgardCodeNewlines,
   wordgardListStarts,
 } from "./wordgard-binding.mjs";
-import { taskLists } from "./wordgard-task-lists.mjs";
+import { taskLists, outdentListItem } from "./wordgard-task-lists.mjs";
 import { delimitedSpan, markdownShortcuts } from "./wordgard-shortcuts.mjs";
 import { displaySymbols, symbolRanges } from "./wordgard-symbols.mjs";
 
@@ -889,16 +889,67 @@ test("agent edits containing -- are not rewritten", () => {
   f.binding.destroy();
 });
 
-test("!= and -> are drawn as symbols but stored as typed", () => {
+test("prefixing existing prose with an ordered-list marker keeps its text and anchors", () => {
+  const f = fixture("Keep *these* words", { comment: "words" });
+  const before = cursorsFor(f, ["Keep", "words"]);
+  f.editor.select(at(f.editor.state, "Keep"));
+  f.editor.type("1. ");
+  assert.equal(f.markdownOf(), "1. Keep *these* words");
+  assertSameCharacters(f, before);
+  assert.equal(projectComments(f.replica.doc, f.comments)[0].selectionContext.status, "attached");
+  f.binding.destroy();
+});
+
+test("typing a numbered prefix in an existing list label leaves it literal", () => {
+  for (const source of ["- Label", "1. Label", "- [ ] Label"]) {
+    const f = fixture(source);
+    const list = f.editor.state.doc.content[0];
+    f.editor.select(at(f.editor.state, "Label"));
+    f.editor.type("1. ");
+    const item = f.editor.state.doc.content[0].content[0];
+    assert.equal(f.editor.state.doc.content[0].type, list.type);
+    assert.equal(item.content[0].type.name, "Paragraph");
+    assert.equal(item.textContent(), "1. Label");
+    f.binding.destroy();
+  }
+});
+
+test("numbering consecutive paragraphs joins them into a single list", () => {
+  const f = fixture("First\n\nSecond");
+  f.editor.select(at(f.editor.state, "First"));
+  f.editor.type("1. ");
+  f.editor.select(at(f.editor.state, "Second"));
+  f.editor.type("2. ");
+  assert.equal(f.markdownOf(), "1. First\n2. Second");
+  f.binding.destroy();
+});
+
+test("promoting an item whose parent holds only the nested list removes the empty wrapper", () => {
+  for (const first of ["- First", "1. First"]) {
+    const f = fixture(first);
+    f.editor.select(at(f.editor.state, "First", 5));
+    f.editor.run(enter);
+    const prefix = first.startsWith("-") ? "- " : "1. ";
+    f.editor.type(prefix + "Second");
+    f.editor.run(outdentListItem);
+    assert.equal(f.markdownOf(), first + "\n" + (prefix === "- " ? "- " : "2. ") + "Second");
+    f.binding.destroy();
+  }
+});
+
+test("!=, <- and -> are drawn as symbols but stored as typed", () => {
   const f = fixture("a != b `x != y` c", { extra: displaySymbols });
   const pairs = symbolRanges(f.editor.state.doc).map(([, , pair]) => pair);
   assert.deepEqual(pairs, ["!="]);
   assert.equal(f.markdownOf(), "a != b `x != y` c");
   f.editor.select(at(f.editor.state, " c", 2));
-  f.editor.type(" d->e");
-  assert.equal(f.markdownOf(), "a != b `x != y` c d->e");
-  assert.equal(f.editor.state.doc.textContent(), "a != b x != y c d->e");
-  assert.equal(symbolRanges(f.editor.state.doc).length, 2);
+  f.editor.type(" d->e<-f");
+  assert.equal(f.markdownOf(), "a != b `x != y` c d->e<-f");
+  assert.equal(f.editor.state.doc.textContent(), "a != b x != y c d->e<-f");
+  assert.deepEqual(
+    symbolRanges(f.editor.state.doc).map(([, , pair]) => pair),
+    ["!=", "->", "<-"],
+  );
   f.binding.destroy();
   const c = fixture("```\na != b\n```", { extra: displaySymbols });
   assert.equal(symbolRanges(c.editor.state.doc).length, 0);
