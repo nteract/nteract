@@ -461,7 +461,7 @@ import {
   contentSelector,
   resolveProjectContent,
 } from "./project-content.mjs";
-import { countedStorage } from "./catalog-counts.mjs";
+import { ALL_KEYS, countedStorage } from "./catalog-counts.mjs";
 import {
   forwardedPageLimit,
   quotaError,
@@ -2322,11 +2322,24 @@ export class Catalog {
     this.projectReads = projectReads();
   }
   /** Storage that keeps the `page/` and `trash/` key counts (catalog.mjs)
-   * and reports every write to the scan memo. */
+   * and reports every write to the scan memo. A settled write that touched
+   * a `page/` or `shared/` key tells the search backfill, when this object
+   * has one, that its entries changed (search-backfill.mjs); a write never
+   * creates the backfill, so with the search gate off nothing more runs. */
   get storage() {
     return (this.counted ??= countedStorage(this.ctx.storage, {
       ctx: this.ctx,
-      onWrite: (keys) => this.scans.writing(keys),
+      onWrite: (keys) => {
+        const settled = this.scans.writing(keys);
+        const entries =
+          keys === ALL_KEYS ||
+          keys.some((key) => key.startsWith("page/") || key.startsWith("shared/"));
+        if (!entries) return settled;
+        return () => {
+          settled();
+          this.backfill?.changed();
+        };
+      },
     }));
   }
   fetch(request) {
@@ -4913,8 +4926,9 @@ export class Catalog {
         }),
       );
       // Once this object's backfill has nothing left to ask, a search no
-      // longer lists the account's entries to compare them with the index:
-      // a Page shared or created since reaches the index from its own host.
+      // longer lists the account's entries to compare them with the index,
+      // until a write to its `page/` or `shared/` keys (`storage`) makes it
+      // compare again.
       let pending = 0;
       if (this.searchBackfill.state.name !== "complete") {
         const status = backfillStatus(
@@ -4969,13 +4983,27 @@ export class Catalog {
     };
   }
 
-  /** The Pages the backfill keeps in this account's index: its active owned
-   * Pages from the location scan `entries`, then its `shared/` entries. */
+  /** The Pages the backfill keeps in this account's index, as `[{ pageId,
+   * contentMs }]`: its active owned Pages from the location scan `entries`,
+   * then its `shared/` entries, each with the content time its entry holds
+   * in ms (null without one). The location scan carries no content time, so
+   * this lists every `page/` record as well: one more read of the owned
+   * entries per comparison, the size of the scan itself. A comparison runs
+   * per search only until the backfill is complete, and once per pass. */
   async searchBackfillCandidates(entries) {
+    const contentMs = (entry) =>
+      validTime(entry?.content_updated_at) ? Date.parse(entry.content_updated_at) : null;
+    const owned = await listAll(this.storage, "page/");
     const shared = [...(await listAll(this.storage, "shared/")).values()]
-      .map((entry) => entry?.page_id)
-      .filter((pageId) => validPageId(pageId) && !entries.has(pageId));
-    return [...activePageIds(entries), ...shared];
+      .filter((entry) => validPageId(entry?.page_id) && !entries.has(entry.page_id))
+      .map((entry) => ({ pageId: entry.page_id, contentMs: contentMs(entry) }));
+    return [
+      ...activePageIds(entries).map((pageId) => ({
+        pageId,
+        contentMs: contentMs(owned.get(`page/${pageId}`)),
+      })),
+      ...shared,
+    ];
   }
 
   /** The search index backfill (search-backfill.mjs), one per object life. */
@@ -4987,7 +5015,7 @@ export class Catalog {
         const { entries } = (await this.scans.read(this.storage)).scan;
         return backfillPass({
           storage,
-          pageIds: await this.searchBackfillCandidates(entries),
+          candidates: await this.searchBackfillCandidates(entries),
           ask: (pageId) => this.askSearchSync(pageId),
         });
       },
@@ -4997,17 +5025,28 @@ export class Catalog {
   }
 
   /** Ask a Page host to bring its readers' indexes up to date
-   * (`/internal/search-sync`), waiting at most searchBackfillBounds.timeoutMs.
-   * The answer is not read: the pass reads the index afterwards. */
+   * (`/internal/search-sync`), naming this Catalog's principal as the
+   * `recipient` to push to whatever the host's record says, waiting at most
+   * searchBackfillBounds.timeoutMs for the answer, `{ outcome, recipient }`.
+   * Rejects when the host does not answer with a 2xx. */
   async askSearchSync(pageId) {
-    const response = await withTimeout(
-      this.env.PAGES.getByName(pageId).fetch(
-        new Request("https://pages.internal/internal/search-sync", { method: "POST" }),
-      ),
+    return await withTimeout(
+      (async () => {
+        const response = await this.env.PAGES.getByName(pageId).fetch(
+          new Request("https://pages.internal/internal/search-sync", {
+            method: "POST",
+            body: JSON.stringify({ recipient: this.ctx.id.name }),
+          }),
+        );
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw Error(`Search sync failed with ${response.status}`);
+        }
+        return await response.json();
+      })(),
       searchBackfillBounds.timeoutMs,
       "Search sync timed out",
     );
-    await response.body?.cancel();
   }
 
   /** The Durable Object alarm. Only the search backfill arms it

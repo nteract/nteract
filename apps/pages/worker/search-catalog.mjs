@@ -20,9 +20,13 @@
  *   drops it and marks the answer `partial`.
  *
  * A search asks the index for twice its limit, at most SEARCH_MAX_LIMIT, so
- * the next candidate in rank order can replace a dropped one. Nothing here writes a
+ * the next candidate in rank order can replace a dropped one. While fewer
+ * than `limit` are confirmed and the index filled the window it was asked
+ * for, it asks again for twice as many, up to SEARCH_CANDIDATE_WINDOW_MAX,
+ * and confirms only the candidates not yet checked. Nothing here writes a
  * Catalog key or prunes an entry: the `search` lane (catalog-lanes.mjs)
- * reads them only.
+ * reads them only. A push that applies drops its Page's backfill row
+ * (search_backfill), which is search bookkeeping, not a Catalog key.
  *
  * A search for a Project passes the Page ids the Catalog derives from its
  * location entries (projectPageIds); the index stores no Project.
@@ -36,9 +40,11 @@ import {
   snippetMarks,
 } from "./search-text.mjs";
 import {
+  SEARCH_CANDIDATE_WINDOW_MAX,
   SEARCH_PUSH_SOURCES,
   SEARCH_SORTS,
   applyPagePush,
+  clearBackfillBackoff,
   removePage,
   searchIndex,
 } from "./user-search-index.mjs";
@@ -121,9 +127,10 @@ export function searchResult(hit, { title, url, contentUpdatedAt }) {
  * search_pages' results: `{ results, partial }`. `confirm(hit)` answers
  * `{ status: "ok", title, contentUpdatedAt }`, `{ status: "denied" }` or `{ status:
  * "unavailable" }` for one candidate; the checks run `concurrency` at a time
- * through `map` (boundedMap). Results keep the index's rank order. `link(hit,
- * title)` gives a result's url, or null. Throws SearchError for a query the
- * index refuses.
+ * through `map` (boundedMap). Candidates come in widening windows (see the
+ * module header), each candidate checked once. Results keep the index's
+ * rank order. `link(hit, title)` gives a result's url, or null. Throws
+ * SearchError for a query the index refuses.
  */
 export async function searchAccount({
   storage,
@@ -137,24 +144,27 @@ export async function searchAccount({
   concurrency,
   now = Date.now(),
 }) {
-  const hits = searchIndex(storage, {
-    query,
-    pageIds,
-    limit: Math.min(SEARCH_MAX_LIMIT, limit * 2),
-    sort,
-    activity: [],
-    now,
-  });
-  const checks = await map(hits, concurrency, confirm);
+  const checks = new Map();
+  let hits;
+  for (let window = Math.min(SEARCH_MAX_LIMIT, limit * 2); ; ) {
+    hits = searchIndex(storage, { query, pageIds, limit, window, sort, activity: [], now });
+    const fresh = hits.filter((hit) => !checks.has(hit.page_id));
+    const answers = await map(fresh, concurrency, confirm);
+    for (const [index, hit] of fresh.entries()) checks.set(hit.page_id, answers[index]);
+    const confirmed = hits.filter((hit) => checks.get(hit.page_id).status === "ok").length;
+    if (confirmed >= limit || hits.length < window || window >= SEARCH_CANDIDATE_WINDOW_MAX) break;
+    window = Math.min(SEARCH_CANDIDATE_WINDOW_MAX, window * 2);
+  }
   const results = [];
   let partial = false;
-  for (const [index, check] of checks.entries()) {
+  for (const hit of hits) {
+    const check = checks.get(hit.page_id);
     if (check.status === "unavailable") partial = true;
     if (check.status !== "ok" || results.length === limit) continue;
     results.push(
-      searchResult(hits[index], {
+      searchResult(hit, {
         title: check.title,
-        url: link(hits[index], check.title),
+        url: link(hit, check.title),
         contentUpdatedAt: check.contentUpdatedAt,
       }),
     );
@@ -166,12 +176,16 @@ const invalidPush = (message) => new SearchError(message, "invalid_push");
 const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** `/internal/search-push`: `{ source, push }`, `push` as planPush builds it.
- * Answers `{ applied, missing }`; throws SearchError `invalid_push`. */
+ * Answers `{ applied, missing }`; an applied push drops the Page's backfill
+ * row. Throws SearchError `invalid_push`. */
 export function applySearchPush(storage, body, now = Date.now()) {
   if (!isRecord(body) || !SEARCH_PUSH_SOURCES.includes(body.source))
     throw invalidPush(`source must be one of ${SEARCH_PUSH_SOURCES.join(", ")}`);
   if (!isRecord(body.push)) throw invalidPush("push is required");
   const { applied, missing } = applyPagePush(storage, body.push, { source: body.source, now });
+  // The Page reached this index from its host, so the backfill treats it
+  // as any other Page again (search-backfill.mjs).
+  if (applied) clearBackfillBackoff(storage, [body.push.page_id]);
   return { applied, missing };
 }
 

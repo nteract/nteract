@@ -131,6 +131,17 @@ test("search backfill machine: every state and event", async () => {
       event: { type: "alarm", now: 1_000 },
       expect: rejected(complete, "nothing is left to ask"),
     },
+    {
+      label: "a changed entry makes a complete backfill compare again",
+      state: complete,
+      event: { type: "changed" },
+      expect: { state: unknown, effects: [] },
+    },
+    ...[unknown, scheduled, running].map((state) => ({
+      state,
+      event: { type: "changed" },
+      expect: rejected(state, "the next pass or search compares the entries"),
+    })),
   ]);
 });
 
@@ -194,6 +205,9 @@ test("the alarm asks Page hosts to sync; a Page that stays missing backs off unt
           return Response.json({ page_id: id(n), title: "Shared", state: "active" });
         assert.equal(new URL(request.url).pathname, "/internal/search-sync");
         assert.equal(request.headers.has("authorization"), false);
+        // The Catalog names itself, so the host pushes to it whatever it
+        // believes this index holds.
+        assert.deepEqual(await request.json(), { recipient: owner });
         asked.push(n);
         if (n === 3 && !ready) return Response.json({ outcome: "failed" });
         // The host pushes into the Catalog's search lane while the pass
@@ -319,4 +333,139 @@ test("with the gate off the alarm does nothing", async (t) => {
   await catalog.alarm();
   assert.equal(catalog.ctx.storage.executed, 0);
   assert.equal(catalog.ctx.storage.alarmAt, null);
+});
+
+/** A Catalog with the gate on, its owner's search, and Page hosts whose
+ * `/internal/search-sync` runs `answer(n, request)`. */
+async function backfillWorld(t) {
+  const f = await catalogFixture(t, { sql: true });
+  f.env.PAGES_SEARCH_INDEX = "1";
+  const catalog = f.catalog(owner);
+  const storage = catalog.ctx.storage;
+  const token = f.auth.apiKey();
+  const asked = [];
+  const host = (n, answer) =>
+    f.pages.set(id(n), {
+      async fetch(request) {
+        if (new URL(request.url).pathname === "/internal/catalog")
+          return Response.json({ page_id: id(n), title: "Shared", state: "active" });
+        asked.push(n);
+        return answer(request);
+      },
+    });
+  const push = async (n, { source = "owned", time = at(n) } = {}) => {
+    const response = await catalog.fetch(
+      new Request("https://pages.internal/internal/search-push", {
+        method: "POST",
+        body: JSON.stringify({ source, push: { ...plan(n, "egret"), content_updated_at: time } }),
+      }),
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const search = async () => {
+    const response = await catalog.fetch(
+      new Request("https://pages.invalid/internal/catalog", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, [CATALOG_LANE_HEADER]: SEARCH_LANE },
+        body: JSON.stringify({ operation: "search_pages", arguments: { query: "egret" } }),
+      }),
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  return { f, catalog, storage, asked, host, push, search };
+}
+
+test("a Page whose host declines this account stops counting and is not asked again", async (t) => {
+  const w = await backfillWorld(t);
+  // A link-audience reader's entry: the host's title projection made it,
+  // and this account is not a recipient.
+  await w.storage.put(`shared/${id(1)}`, { page_id: id(1), title: "Linked", shared: true });
+  // A Page whose host cannot open its documents.
+  await w.storage.put(`page/${id(2)}`, { page_id: id(2), title: "Unopened" });
+  await w.storage.put(`page/${id(3)}`, { page_id: id(3), title: "Fine" });
+  w.host(1, () => Response.json({ outcome: "synced", recipient: false }));
+  w.host(2, () => Response.json({ outcome: "unavailable", recipient: false }));
+  w.host(3, async () => {
+    await w.push(3);
+    return Response.json({ outcome: "synced", recipient: true });
+  });
+
+  assert.deepEqual((await w.search()).indexing, { pending: 3 });
+  await w.catalog.alarm();
+  assert.deepEqual(w.asked.sort(), [1, 2, 3]);
+  assert.deepEqual(
+    w.storage.rows("SELECT page_id, attempts, eligible FROM search_backfill ORDER BY page_id"),
+    [
+      { page_id: id(1), attempts: 0, eligible: 0 },
+      { page_id: id(2), attempts: 0, eligible: 0 },
+    ],
+  );
+  assert.deepEqual(w.catalog.searchBackfill.state, { name: "complete" });
+
+  // Compared again, neither counts and nothing is asked.
+  w.asked.length = 0;
+  w.catalog.searchBackfill.changed();
+  const again = await w.search();
+  assert.equal(again.indexing, null);
+  assert.deepEqual(w.catalog.searchBackfill.state, { name: "complete" });
+  await w.catalog.alarm();
+  assert.deepEqual(w.asked, []);
+
+  // A direct grant later: the host's push applies and the Page is ordinary
+  // again.
+  assert.equal((await w.push(1, { source: "shared" })).applied, true);
+  assert.deepEqual(
+    w.storage.rows("SELECT page_id FROM search_backfill").map((row) => row.page_id),
+    [id(2)],
+  );
+});
+
+test("a host that does not answer keeps the backoff path", async (t) => {
+  const w = await backfillWorld(t);
+  await w.storage.put(`page/${id(1)}`, { page_id: id(1), title: "Down" });
+  w.host(1, () => Response.json({ error: "busy" }, { status: 503 }));
+  assert.deepEqual((await w.search()).indexing, { pending: 1 });
+  await w.catalog.alarm();
+  assert.deepEqual(w.storage.rows("SELECT page_id, attempts, eligible FROM search_backfill"), [
+    { page_id: id(1), attempts: 1, eligible: 1 },
+  ]);
+  assert.deepEqual((await w.search()).indexing, { pending: 1 });
+});
+
+test("a complete row older than its entry's content time is asked for; equal or newer is not", async (t) => {
+  const w = await backfillWorld(t);
+  // Page 1's entry moved on while the gate was off; Page 2's matches.
+  await w.storage.put(`page/${id(1)}`, {
+    page_id: id(1),
+    title: "Edited",
+    content_updated_at: at(9),
+  });
+  await w.storage.put(`page/${id(2)}`, {
+    page_id: id(2),
+    title: "Same",
+    content_updated_at: at(2),
+  });
+  await w.storage.put(`shared/${id(3)}`, {
+    page_id: id(3),
+    title: "Shared",
+    shared: true,
+    content_updated_at: at(1),
+  });
+  await w.push(1, { time: at(1) });
+  await w.push(2, { time: at(2) });
+  await w.push(3, { source: "shared", time: at(5) });
+  w.host(1, async () => {
+    await w.push(1, { time: at(9) });
+    return Response.json({ outcome: "synced", recipient: true });
+  });
+  assert.deepEqual((await w.search()).indexing, { pending: 1 });
+  await w.catalog.alarm();
+  assert.deepEqual(w.asked, [1]);
+  assert.equal(
+    w.storage.rows("SELECT content_ms FROM search_pages WHERE page_id = ?", id(1))[0].content_ms,
+    Date.parse(at(9)),
+  );
+  assert.deepEqual(w.catalog.searchBackfill.state, { name: "complete" });
 });
