@@ -3403,6 +3403,7 @@ it from the first match of:
 
 | Rule | Matches |
 | --- | --- |
+| `principal` | the exact, case-sensitive authenticated account ID across all its credentials |
 | `email` | the account's server-verified email, normalized as invites normalize it |
 | `domain` | that email's domain, lowercased; subdomains don't match |
 | default | `PAGES_DEFAULT_PAGE_QUOTA` for the deploy target, 250 when unset |
@@ -3410,8 +3411,7 @@ it from the first match of:
 A matching rule replaces the default, so it can lower it. `0` pauses the
 account: it can't create or restore Pages, but it can still move them to Trash. A quota never deletes or hides existing Pages. Only server-verified email
 counts: an API key's whoami email, or the HMAC bindings a browser session or
-OAuth grant carries. An identity without one gets the default without reading
-D1. Rules live in D1's `pages_quota_rules` table, which the gateway reads whole
+OAuth grant carries. Without email evidence, the account gets its principal rule or the default. Rules live in D1's `pages_quota_rules` table, which the gateway reads whole
 (at most 1,000 rows) once per isolate every five minutes. A failed or slow read
 gives every account the default for 30 seconds and logs the failure; it never
 lifts a limit.
@@ -3442,10 +3442,10 @@ account, whatever the listing's filters, and `principal`, the account that
 answered. `list_projects` returns `principal` too. The Pages library shows usage from 90% of the limit.
 
 A Page a Project editor adds counts against the Project owner's limit, never the
-editor's. The owner's verified email never reaches an editor's request, so the
-owner's Catalog applies the limit its own gateway last forwarded with the
-owner's `list_pages` (`host/page-limit`), or the target default before the
-owner has listed. A full owner limit refuses the editor with
+editor's. The owner's Catalog checks the current principal rule when it admits
+a new Page from an editor. If there is no principal rule, the Catalog uses
+the email, domain or default limit from the owner's last `list_pages`, or the
+target default before the first listing. A full owner limit refuses the editor with
 `409 project_owner_quota_exceeded`, carrying `limit` but not the owner's count.
 
 ## Build updates

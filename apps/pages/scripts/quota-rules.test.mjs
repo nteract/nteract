@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
+import { migrateSchema } from "../worker/d1-schema.mjs";
 import * as pageQuota from "../worker/page-quota.mjs";
 import * as shared from "../worker/quota-rule-match.mjs";
 import { AUTH_D1, deploymentProfile } from "./deployment/profiles.mjs";
@@ -100,6 +101,8 @@ test("the Worker and the script share one normalization and one limit check", ()
 
 test("the script stores each value as the Worker's normalization reads it", () => {
   const inputs = [
+    ["principal", "user:issuer:CaseSensitive"],
+    ["principal", "user without namespace"],
     ["email", " RGBKRK@Gmail.com "],
     ["email", "O'Brien+Pages@Example.COM"],
     ["email", "zoë@example.com"],
@@ -128,6 +131,19 @@ test("a rule the script sets is the rule the Worker resolves", async (t) => {
   const run = (argv) => main([...TARGET, ...argv], { transport, ...capture().io });
   assert.equal(await run(["set", "email", "O'Brien+Pages@Example.COM", "251"]), 0);
   assert.equal(await run(["set", "email", "zoë@example.com", "7"]), 0);
+  assert.equal(await run(["set", "principal", "user:test:CaseSensitive", "1000"]), 0);
+  assert.deepEqual(
+    await pageQuota.resolvePageQuota(
+      { DB: db },
+      {
+        principal: "user:test:CaseSensitive",
+        credentialKind: "oauth",
+      },
+      NOW,
+    ),
+    { limit: 1000, source: "principal" },
+  );
+  pageQuota.resetPageQuotaCache(db);
   assert.equal(await run(["set", "domain", " Anaconda.COM ", "0"]), 0);
   const env = { DB: db };
   const identity = (verifiedEmail) => ({
@@ -245,7 +261,7 @@ test("the SQL runs on the real schema: upsert, create-only, the rule cap and del
     { r: "table", name: "pages_quota_rules" },
     { r: "table", name: "pages_quota_schema" },
     { r: "count", n: 0 },
-    { r: "schema", version: 1 },
+    { r: "schema", version: 2 },
   ]);
   const row = (limit, rowNote, updated) => ({
     r: "rule",
@@ -724,7 +740,7 @@ test("delete and get report an absent rule without writing", async (t) => {
   );
   assert.equal(removed.out[0], `Deleted the domain rule for x.io ${ON}:`);
   assert.match(removed.out[1], /^ {2}domain\t"x\.io"\t40\t/);
-  assert.match(removed.out[2], /fall back to email rules or the default, 250\.$/);
+  assert.match(removed.out[2], /use the next matching rule or the default, 250\.$/);
 });
 
 test("rules stored in a noncanonical form are found, flagged and deleted", async (t) => {
@@ -836,6 +852,38 @@ test("set reports older rows that match the same rule", async (t) => {
   );
 });
 
+test("older deployments can check and edit v1 rules while principal writes require v2", async (t) => {
+  const db = sqliteD1(t, "quota-v1-").open();
+  await migrateSchema(db, {
+    table: "pages_quota_schema",
+    migrations: pageQuota.QUOTA_MIGRATIONS.slice(0, 1),
+  });
+  const { transport } = sqliteTransport(db);
+  const run = async (...args) => {
+    const log = capture();
+    const code = await main([...TARGET, ...args], { transport, ...log.io });
+    return { ...log, code };
+  };
+  const info = await run("check");
+  assert.equal(info.code, 0);
+  assert.match(info.out.join("\n"), /schema version 1/);
+  for (const [kind, value] of [
+    ["email", "member@example.com"],
+    ["domain", "example.com"],
+  ]) {
+    assert.equal((await run("set", kind, value, "0")).code, 0);
+    assert.equal((await run("delete", kind, value)).code, 0);
+  }
+  for (const args of [
+    ["set", "principal", "user:example:42", "1000"],
+    ["delete", "principal", "user:example:42"],
+  ]) {
+    const denied = await run(...args);
+    assert.equal(denied.code, 1);
+    assert.match(denied.err.join("\n"), /Principal rules require quota schema version 2/);
+  }
+});
+
 test("check reports the tables, schema version and rule count", async (t) => {
   const db = await quotaDb(t);
   const { transport } = sqliteTransport(db);
@@ -843,18 +891,18 @@ test("check reports the tables, schema version and rule count", async (t) => {
   assert.equal(await main([...TARGET, "check"], { transport, ...io }), 0);
   assert.deepEqual(out.slice(1), [
     `D1 pages-next-auth: ${AUTH_D1.cell}`,
-    "Tables: pages_quota_rules, pages_quota_schema (schema version 1)",
+    "Tables: pages_quota_rules, pages_quota_schema (schema version 2)",
     "Rules: 0 of 1000. Default limit: 250.",
   ]);
   db.sqlite.exec(
-    "INSERT INTO pages_quota_schema (version, name, applied_at) VALUES (2, 'future', 'x')",
+    "INSERT INTO pages_quota_schema (version, name, applied_at) VALUES (3, 'future', 'x')",
   );
   const newer = capture();
   assert.equal(
     await main([...TARGET, "set", "email", "a@example.com", "1"], { transport, ...newer.io }),
     1,
   );
-  assert.match(newer.err.join("\n"), /version 2, newer than this script knows/);
+  assert.match(newer.err.join("\n"), /version 3, newer than this script knows/);
 });
 
 test("list flags hand-written values the Worker reads differently", async (t) => {

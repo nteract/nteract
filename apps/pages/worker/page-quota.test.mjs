@@ -4,8 +4,10 @@ import { createServerAppSession } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import worker, { Catalog } from "./index.mjs";
+import { migrateSchema } from "./d1-schema.mjs";
 import { listAll } from "./catalog.mjs";
 import {
+  QUOTA_MIGRATIONS,
   DEFAULT_PAGE_QUOTA,
   MAX_PAGE_QUOTA,
   defaultPageQuota,
@@ -143,7 +145,42 @@ test("the table refuses unknown kinds and negative limits", async (t) => {
   await migrateQuotaRules(db);
   assert.deepEqual(db.rows("SELECT version, name FROM pages_quota_schema"), [
     { version: 1, name: "quota_rules" },
+    { version: 2, name: "principal_quota_rules" },
   ]);
+});
+
+test("upgrading an existing quota table preserves its limits and operator notes", async (t) => {
+  const db = sqliteD1(t, "pages-quota-").open();
+  await migrateSchema(db, {
+    table: "pages_quota_schema",
+    migrations: QUOTA_MIGRATIONS.slice(0, 1),
+  });
+  db.sqlite.exec(`INSERT INTO pages_quota_rules VALUES
+    ('email', 'a@example.com', 0, 'paused', 123), ('domain', 'example.com', 750, NULL, 99)`);
+  const rows = () => db.rows("SELECT * FROM pages_quota_rules ORDER BY match_kind");
+  const before = rows();
+  await migrateQuotaRules(db);
+  assert.deepEqual(rows(), before);
+});
+
+test("one principal rule covers every credential, even without email proof", async (t) => {
+  const principal = "user:kilo:SameUser";
+  const db = await rulesDb(t, [
+    ["principal", principal, 0],
+    ["email", "member@example.com", 1000],
+    ["domain", "example.com", 800],
+  ]);
+  for (const identity of [
+    apiKeyIdentity("member@example.com", principal),
+    ...["oidc", "oauth", "kilo-token"].map((credentialKind) => ({ credentialKind, principal })),
+  ]) {
+    assert.deepEqual(await resolvePageQuota({ DB: db }, identity, now), {
+      limit: 0,
+      source: "principal",
+    });
+  }
+  for (const other of ["user:kilo:sameuser", "user:other:SameUser"])
+    assert.equal((await resolvePageQuota({ DB: db }, { principal: other }, now)).limit, 250);
 });
 
 test("an exact verified email beats its domain, which beats the default", async (t) => {
@@ -196,10 +233,9 @@ test("browser and OAuth proofs match rules through their verified-email bindings
   assert.deepEqual(await resolvePageQuota(env, borrowed, now), { limit: 250, source: "default" });
 });
 
-test("without server-verified email the default applies and D1 is never read", async (t) => {
+test("email-based rules require server-verified email", async (t) => {
   const db = await rulesDb(t, [["email", "rgbkrk@gmail.com", 1000]]);
   const env = { ...sessionEnv, DB: db };
-  const before = db.calls;
   for (const identity of [
     // whoami returned no verified email.
     apiKeyIdentity(undefined),
@@ -221,7 +257,6 @@ test("without server-verified email the default applies and D1 is never read", a
     undefined,
   ])
     assert.deepEqual(await resolvePageQuota(env, identity, now), { limit: 250, source: "default" });
-  assert.equal(db.calls, before);
 });
 
 test("a rule replaces the default, so 0 turns creation off and a lower rule lowers it", async (t) => {
@@ -491,7 +526,8 @@ test("list_pages reports the caller's own quota", async (t) => {
 });
 
 test("an MCP refusal at the limit carries the code in structuredContent", async (t) => {
-  const g = await gateway(t, { rules: [["email", "fixture@example.invalid", 1]] });
+  const g = await gateway(t, { rules: [["principal", "user:anaconda-fixture:fixture-user", 1]] });
+  assert.deepEqual((await g.call("list_pages")).body.quota, { count: 0, trash_count: 0, limit: 1 });
   assert.equal((await g.create()).status, 200);
   const result = await g.mcp("create_page", { title: "Over", nonce: "mcp-over-limit" });
   assert.equal(result.isError, true);

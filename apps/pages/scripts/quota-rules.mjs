@@ -29,7 +29,7 @@ export const QUOTA_TARGETS = Object.freeze(
 /** The newest `pages_quota_schema` version this script knows: the last entry
  * of QUOTA_MIGRATIONS in worker/page-quota.mjs. A newer schema may change the
  * columns, so the script refuses to write until it is updated. */
-export const QUOTA_SCHEMA_VERSION = 1;
+export const QUOTA_SCHEMA_VERSION = 2;
 export const NOTE_LIMIT = 200;
 /** pageQuotaBounds.rulesMs in worker/page-quota.mjs. */
 export const RULE_CACHE_MINUTES = 5;
@@ -44,9 +44,9 @@ export const EXIT_RUNTIME_MISMATCH = 4;
 export const USAGE = `Usage:
   node scripts/quota-rules.mjs --target NAME [options] check
   node scripts/quota-rules.mjs --target NAME [options] list
-  node scripts/quota-rules.mjs --target NAME [options] get    email|domain VALUE
-  node scripts/quota-rules.mjs --target NAME [options] set    email|domain VALUE LIMIT [--note TEXT] [--create-only]
-  node scripts/quota-rules.mjs --target NAME [options] delete email|domain VALUE
+  node scripts/quota-rules.mjs --target NAME [options] get    principal|email|domain VALUE
+  node scripts/quota-rules.mjs --target NAME [options] set    principal|email|domain VALUE LIMIT [--note TEXT] [--create-only]
+  node scripts/quota-rules.mjs --target NAME [options] delete principal|email|domain VALUE
 
 Options:
   --target NAME     Required. Deployment profile: ${QUOTA_TARGETS.join(" or ")}
@@ -83,7 +83,9 @@ const VALUED = new Set(["--target", "--ssh-host", "--note"]);
 /** A rule match from the command line, normalized as the Worker compares it. */
 export function parseRule(kind, value) {
   if (!RULE_KINDS.includes(kind))
-    throw new UsageError(`The rule kind is "email" or "domain", not ${JSON.stringify(kind)}`);
+    throw new UsageError(
+      `Use a principal, email or domain rule. Unknown kind: ${JSON.stringify(kind)}`,
+    );
   if (typeof value !== "string" || !value.isWellFormed())
     throw new UsageError(`The ${kind} is not well-formed text`);
   const normalized = normalizeRuleMatch(kind, value);
@@ -150,7 +152,7 @@ export function parseArgs(argv) {
   if (rest.length !== COMMANDS[command])
     throw new UsageError(
       COMMANDS[command]
-        ? `${command} takes email|domain VALUE${command === "set" ? " LIMIT" : ""}`
+        ? `${command} takes principal|email|domain VALUE${command === "set" ? " LIMIT" : ""}`
         : `${command} takes no arguments`,
     );
   if (command !== "set" && (note !== undefined || createOnly))
@@ -551,9 +553,13 @@ async function preflight(transport, config, rule) {
   }
   const tables = (groups.table ?? []).map((row) => row.name);
   const version = groups.schema?.[0]?.version ?? 0;
-  if (version < QUOTA_SCHEMA_VERSION)
+  if (version < 1)
     throw new QuotaRulesError(
       `pages_quota_schema is at version ${version}; the Worker hasn't finished creating pages_quota_rules`,
+    );
+  if (version === 1 && rule?.kind === "principal")
+    throw new QuotaRulesError(
+      "Principal rules require quota schema version 2. Deploy a Worker with principal rule support and call list_pages once, then retry.",
     );
   if (version > QUOTA_SCHEMA_VERSION)
     throw new QuotaRulesError(
@@ -753,10 +759,8 @@ async function remove({ transport, config, args, out, err }) {
       : `Deleted ${count} stored rows for the ${describe(rule)} on ${targetLabel(config)}:`,
   );
   for (const line of formatMatches(before.matches)) out(`  ${line}`);
-  const fallback =
-    rule.kind === "email" ? "its domain's rule or the default" : "email rules or the default";
   out(
-    `Within ${RULE_CACHE_MINUTES} minutes, matching accounts fall back to ${fallback}, ${config.defaultLimit}.`,
+    `Within ${RULE_CACHE_MINUTES} minutes, matching accounts use the next matching rule or the default, ${config.defaultLimit}.`,
   );
   return 0;
 }

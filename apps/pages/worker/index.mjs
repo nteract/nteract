@@ -601,7 +601,7 @@ async function createdProjectId(response) {
     return undefined;
   }
 }
-/** The Page limit this Catalog's own gateway last resolved (rememberPageLimit). */
+/** The fallback limit from the owner's last listing (rememberPageLimit). */
 const PAGE_LIMIT_KEY = "host/page-limit";
 /** Catalog-owned Page lifecycle operations and the Page route each one uses. */
 const lifecycleRoutes = {
@@ -1174,8 +1174,13 @@ const QUOTA_OPERATIONS = new Set([
  * /internal/catalog is reachable only through the host. Timed as `quota`. */
 async function quotaFields(env, identity, operation, timing = NO_TIMING) {
   if (!QUOTA_OPERATIONS.has(operation)) return {};
+  const listing = operation === "list_pages";
+  const quota = await timing.measure("quota", () =>
+    resolvePageQuota(env, identity, Date.now(), { includeFallback: listing }),
+  );
   return {
-    page_limit: (await timing.measure("quota", () => resolvePageQuota(env, identity))).limit,
+    page_limit: quota.limit,
+    ...(listing && { page_fallback_limit: quota.fallbackLimit ?? quota.limit }),
   };
 }
 
@@ -2653,8 +2658,8 @@ export class Catalog {
       const args = body.arguments ?? {};
       const limit = forwardedPageLimit(body.page_limit, this.env);
       if (body.operation === "list_pages") {
-        // The owner's listing is where a forwarded creation learns its limit.
-        await this.rememberPageLimit(body.page_limit);
+        // An editor's request cannot supply the owner's verified email.
+        await this.rememberPageLimit(body.page_fallback_limit ?? body.page_limit);
         return await this.listPages(request, identity, args, limit);
       }
       if (body.operation === "page_cards") return await this.pageCards(request, identity, args);
@@ -2873,19 +2878,19 @@ export class Catalog {
     return json(intent.receipt);
   }
 
-  /** Remember the Page limit this account's gateway resolved for its own
-   * listing, so a Project member's forwarded creation applies the owner's
-   * limit (projectCreate). The owner's verified email never reaches a
-   * member's request. Written only when it changes. */
+  /** Keep the fallback from the owner's listing for Project editors. The
+   * current principal override is resolved independently on each creation. */
   async rememberPageLimit(limit) {
     if (!validPageLimit(limit)) return;
     if ((await this.storage.get(PAGE_LIMIT_KEY))?.limit === limit) return;
     await this.storage.put(PAGE_LIMIT_KEY, { limit, at: Date.now() });
   }
 
-  /** The limit a forwarded creation applies: the last one this account's
-   * gateway resolved for a listing, or the target default before then. */
-  async ownerPageLimit() {
+  /** The owner may be offline while an editor adds a Page. Only the email
+   * fallback needs the owner's last listing; the principal is known here. */
+  async ownerPageLimit(owner) {
+    const quota = await resolvePageQuota(this.env, { principal: owner });
+    if (quota.source === "principal") return quota.limit;
     return forwardedPageLimit((await this.storage.get(PAGE_LIMIT_KEY))?.limit, this.env);
   }
 
@@ -3146,7 +3151,7 @@ export class Catalog {
       }
       if (!intent) {
         const policy = await this.forwardedPolicy(identity, body, parentId);
-        const limit = await this.ownerPageLimit();
+        const limit = await this.ownerPageLimit(owner);
         const { room } = await this.capacity("page/", limit);
         if (!room) throw projectOwnerQuotaError(limit);
         const { location, rekeyed } = await this.resolveLocation(
