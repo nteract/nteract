@@ -2,6 +2,8 @@ import * as A from "@automerge/automerge/slim";
 import { PLAIN_FORMAT, isEditorForm, validateCommentSpans } from "./comment-content.mjs";
 import {
   COMMENT_AGENT_FEATURE,
+  COMMENT_QUOTE_FEATURE,
+  COMMENT_QUOTE_LENGTH,
   MESSAGE_EDITABLE,
   MESSAGE_FIELDS,
   THREAD_FIELDS,
@@ -123,7 +125,7 @@ function conflictValues(object, key) {
   return own(object, key) ? [object[key]] : [];
 }
 
-function validateAnchor(anchor) {
+function validateAnchor(anchor, quotes) {
   const endpoint = (value) =>
     isMap(value) &&
     Object.keys(value).every((k) =>
@@ -141,7 +143,8 @@ function validateAnchor(anchor) {
     );
   if (kind === "selection")
     return (
-      Object.keys(anchor).every((k) => ["kind", "anchor", "head"].includes(k)) &&
+      Object.keys(anchor).every((k) => ["kind", "anchor", "head", "quote"].includes(k)) &&
+      (!own(anchor, "quote") || (quotes && boundedString(anchor.quote, COMMENT_QUOTE_LENGTH))) &&
       endpoint(anchor.anchor) &&
       endpoint(anchor.head)
     );
@@ -290,7 +293,7 @@ function singleCreate(container, key, where) {
     reject(REJECTION.CONFLICTING_CREATE, "A created entry must have exactly one value", where);
 }
 
-function validateNewThread(threads, threadId, principal, stamped) {
+function validateNewThread(threads, threadId, principal, stamped, quotes) {
   const where = { thread: threadId };
   singleCreate(threads, threadId, where);
   const thread = threads[threadId];
@@ -303,7 +306,7 @@ function validateNewThread(threads, threadId, principal, stamped) {
     reject(REJECTION.INVALID_VALUE, "createdAt must be a timestamp", where);
   if (!validateStatus(thread.status))
     reject(REJECTION.INVALID_VALUE, "Thread status must be open or resolved", where);
-  if (!validateAnchor(thread.target))
+  if (!validateAnchor(thread.target, quotes))
     reject(REJECTION.INVALID_VALUE, "Invalid thread anchor", where);
   if (!isMap(thread.messages))
     reject(REJECTION.INVALID_VALUE, "A new thread needs a messages map", where);
@@ -417,10 +420,12 @@ function checkMessageOperation(op, full, ctx, threadId, thread, isCreate, where)
 function finalize(after, plan, ctx) {
   const { principal } = ctx;
   const threads = after.threads;
-  const stamped = documentFeatures(after).includes(COMMENT_AGENT_FEATURE);
+  const features = documentFeatures(after);
+  const stamped = features.includes(COMMENT_AGENT_FEATURE);
+  const quotes = features.includes(COMMENT_QUOTE_FEATURE);
   if (!isMap(threads)) reject(REJECTION.INVALID_VALUE, "threads must be a map");
   for (const threadId of plan.newThreads)
-    if (own(threads, threadId)) validateNewThread(threads, threadId, principal, stamped);
+    if (own(threads, threadId)) validateNewThread(threads, threadId, principal, stamped, quotes);
   for (const [threadId, messageId] of plan.newMessages) {
     if (plan.newThreads.has(threadId) || !own(threads, threadId)) continue;
     const thread = threads[threadId];
@@ -449,7 +454,7 @@ function finalize(after, plan, ctx) {
       });
   }
   for (const threadId of plan.anchors)
-    if (own(threads, threadId) && !validateAnchor(threads[threadId].target))
+    if (own(threads, threadId) && !validateAnchor(threads[threadId].target, quotes))
       reject(REJECTION.INVALID_VALUE, "Invalid thread anchor", { thread: threadId });
   if (plan.schema) {
     // A stamp only names features this host's build knows: an unknown id

@@ -11,6 +11,9 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+import * as A from "@automerge/automerge/slim";
+import { commentDecision } from "../model/comment-rules.mjs";
+import { commentDraftText } from "../model/comment-text.mjs";
 import { resolveCommentDraft } from "./comment-draft.mjs";
 import { reloadGate } from "./build-freshness.mjs";
 import { draftComment, draftRecord, draftText, hasDraftText } from "./comment-composer.mjs";
@@ -215,7 +218,7 @@ export function CommentsPanel({
   const visible = filter === "resolved" ? resolvedThreads : filter === "mine" ? mine : openThreads;
   const groups = groupByHeading(visible, locate);
   const ordered = groups.flatMap((group) => group.threads);
-  const orderedIds = ordered.map((thread) => thread.id);
+
   const documentOrder = groupByHeading(threads, locate).flatMap((group) => group.threads);
   const unresolvedIds = documentOrder.filter((thread) => thread.state === "open").map((t) => t.id);
   const allIds = threads.map((thread) => thread.id);
@@ -228,9 +231,7 @@ export function CommentsPanel({
     ? documentOrder
         .filter((thread) => thread.state === nav.queue || thread.id === current.id)
         .map((thread) => thread.id)
-    : current && !orderedIds.includes(current.id)
-      ? documentOrder.map((thread) => thread.id)
-      : orderedIds;
+    : (filter === "mine" ? ordered : documentOrder).map((thread) => thread.id);
   const where = current ? position(nav, stepIds) : null;
   const resolvedDraft = resolvedThreads.some((t) => hasDraft(drafts[t.id]));
 
@@ -254,7 +255,7 @@ export function CommentsPanel({
       });
       const latest = panel.current;
       const stillHere = latest?.open && latest.nav === nav && latest.filter === filter;
-      if (stillHere && thread.state === "open" && (reviewing || filter === "open")) {
+      if (stillHere && thread.state === "open" && reviewing) {
         const queue = latest.documentOrder.filter((t) => t.state === "open" || t.id === thread.id);
         const next = afterResolve(
           thread.id,
@@ -397,7 +398,7 @@ export function CommentsPanel({
       now={now}
       excerpt={passageExcerpt(session.doc, thread)}
       location={locate(thread)}
-      clamp={!reviewing}
+      principal={principal}
       changing={changing === thread.id}
       sending={Boolean(sending[thread.id])}
       value={drafts[thread.id] || ""}
@@ -567,8 +568,8 @@ export function CommentsPanel({
                     {quote && <blockquote className="composer-context">{quote}</blockquote>}
                     {draftProblem && (
                       <p className="error" role="alert">
-                        The original passage is unavailable. Copy the text before discarding this
-                        draft.
+                        The original passage is unavailable. Select another passage and choose
+                        Comment to move this draft there.
                       </p>
                     )}
                     <p className="comment-kept-draft-text">{draftText(keptDraft.body)}</p>
@@ -1009,8 +1010,6 @@ function ThreadRow({ thread, now, location, active, hovered = false, draft, onOp
 /**
  * One thread, opened: its title, state and Resolve; the passage in its
  * paragraph; the conversation; and a reply composer docked at the bottom.
- * `clamp` puts long message bodies behind Show more. Review shows them whole,
- * since each thread there is read through before it is resolved.
  */
 function ThreadView({
   thread,
@@ -1018,7 +1017,7 @@ function ThreadView({
   now,
   excerpt,
   location,
-  clamp,
+  principal,
   changing,
   sending,
   value,
@@ -1049,6 +1048,20 @@ function ThreadView({
     );
     return () => cancelAnimationFrame(frame);
   }, [replying, replyRequest]);
+  function editFor(message, source) {
+    if (
+      !source ||
+      !session.canComment ||
+      !commentDecision({
+        action: "edit",
+        role: session.access?.role,
+        principal,
+        message,
+      }).allowed
+    )
+      return null;
+    return <EditMessage session={session} threadId={thread.id} messageId={message.id} />;
+  }
   return (
     <div className="thread-view" data-thread-id={thread.id} tabIndex={-1}>
       <div className="thread-view-scroll">
@@ -1089,13 +1102,20 @@ function ThreadView({
               </p>
             </PassageSnippet>
           ) : (
-            <p className="thread-passage-text thread-passage-removed">
-              The passage this thread pointed at was removed.
-            </p>
+            <>
+              {thread.target?.quote && (
+                <blockquote className="thread-passage-text">
+                  {String(thread.target.quote)}
+                </blockquote>
+              )}
+              <p className="thread-passage-text thread-passage-removed">
+                The passage this thread pointed at was removed.
+              </p>
+            </>
           )}
           {(location.anchor.kind !== "detached" || location.anchor.blockSurvives) && (
             <button type="button" className="thread-passage-jump quote" onClick={onReveal}>
-              Jump to passage
+              {location.anchor.kind === "detached" ? "Jump to block" : "Jump to passage"}
             </button>
           )}
         </div>
@@ -1105,7 +1125,7 @@ function ThreadView({
               message={first}
               source={session.commentMessage(thread.id, first.id)}
               now={now}
-              clamp={clamp}
+              editFor={editFor}
             />
           )}
           {replies.length > 0 && (
@@ -1118,7 +1138,7 @@ function ThreadView({
                   messages={replies}
                   sourceOf={(message) => session.commentMessage(thread.id, message.id)}
                   now={now}
-                  clamp={clamp}
+                  editFor={editFor}
                 />
               </div>
             </>
@@ -1187,6 +1207,94 @@ function ThreadView({
   );
 }
 
+function EditMessage({ session, threadId, messageId }) {
+  const [initial, setInitial] = useState(null);
+  const [value, setValue] = useState("");
+  const button = useRef(null);
+  const form = useRef(null);
+  useEffect(() => {
+    if (initial) {
+      form.current?.showModal();
+      form.current?.querySelector('[role="textbox"]')?.focus();
+    }
+  }, [initial]);
+  function close() {
+    form.current?.close();
+    setInitial(null);
+    requestAnimationFrame(() => button.current?.focus({ preventScroll: true }));
+  }
+  useEffect(() => {
+    if (!initial || value.spans === initial || !hasDraftText(value)) return;
+    const gate = reloadGate.watchDrafts();
+    gate.set(true);
+    const stop = session.watchCommentDrafts?.(() => [
+      {
+        kind: "edit",
+        thread_id: threadId,
+        message_id: messageId,
+        ...draftRecord(value),
+      },
+    ]);
+    return () => {
+      gate.stop();
+      stop?.();
+    };
+  }, [session, threadId, messageId, initial, value]);
+  const live = () => session.commentMessage(threadId, messageId);
+  if (!initial)
+    return (
+      <button
+        type="button"
+        ref={button}
+        className="subtle-button message-edit"
+        onClick={() => {
+          const spans = A.spans(live(), ["richText"]);
+          setInitial(spans);
+          setValue({ spans, text: commentDraftText(spans) });
+        }}
+      >
+        Edit
+      </button>
+    );
+  return (
+    <dialog
+      ref={form}
+      className="message-edit-dialog"
+      aria-label="Edit comment"
+      onKeyDown={(event) => event.stopPropagation()}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+    >
+      <CommentForm
+        label="Edit comment"
+        submitLabel="Save"
+        value={value}
+        onChange={setValue}
+        onCancel={close}
+        onSuccess={close}
+        images={{ pageId: session.pageId, canUpload: session.canComment && session.canWrite }}
+        submit={(draft) => {
+          const current = live();
+          if (
+            !current ||
+            current.deletedAt ||
+            JSON.stringify(A.spans(current, ["richText"])) !== JSON.stringify(initial)
+          )
+            throw Error(
+              "This comment changed while you were editing. Copy your changes and reopen the editor.",
+            );
+          return session.comment(
+            { action: "edit", thread_id: threadId, message_id: messageId },
+            draft.spans,
+          );
+        }}
+      />
+    </dialog>
+  );
+}
+
 function CommentForm({
   label,
   value,
@@ -1197,6 +1305,7 @@ function CommentForm({
   onCancel,
   compact = false,
   cancelLabel = "Cancel",
+  submitLabel = "Send",
   onBusyChange,
   onDiscard,
   images,
@@ -1272,9 +1381,9 @@ function CommentForm({
         <button
           className="primary comment-send"
           disabled={busy || uploading || disabled || draftError || !ready}
-          title="Send (⌘/Ctrl+Enter)"
+          title={submitLabel + " (⌘/Ctrl+Enter)"}
         >
-          Send <kbd aria-hidden="true">⌘↵</kbd>
+          {submitLabel} <kbd aria-hidden="true">⌘↵</kbd>
         </button>
         {onCancel && (
           <button type="button" className="subtle-button" onClick={onCancel} disabled={busy}>

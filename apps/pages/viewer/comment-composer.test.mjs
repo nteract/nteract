@@ -107,23 +107,24 @@ test("closing an empty popover drops the composer without moving focus", () => {
   assert.deepEqual(calls, [["focusComposer"]]);
 });
 
-test("choosing another passage resumes and sends the draft on its original cursors", async () => {
+test("choosing another passage moves the draft text to the new cursors", async () => {
   const original = draft("block-a");
+  const refined = draft("block-b");
   const { composer, state } = harness((current, body) => {
-    assert.equal(current.draft, original);
+    assert.equal(current.draft, refined);
     assert.equal(body, "Keep this here");
     return "thread-1";
   });
   composer.start(original, "first");
   composer.change("Keep this here");
   composer.dismiss();
-  composer.start(draft("block-b"), "second");
-  assert.equal(state().composer.quote, "first");
+  composer.start(refined, "second");
+  assert.equal(state().composer.quote, "second");
   assert.equal(state().state.resumed, true);
   assert.equal(composer.submit(), true);
   await settle();
   assert.equal(state().state.name, "idle");
-  composer.start(draft("block-b"), "second");
+  composer.start(refined, "second");
   assert.equal(state().composer.quote, "second");
   assert.equal(state().body, "");
 });
@@ -293,7 +294,9 @@ test("generated draft histories preserve ownership across new selections and lat
               resume();
               break;
             case "select":
-              assert.equal(composer.start(draft("elsewhere"), "other"), true);
+              original = draft("elsewhere");
+              quote = "other";
+              assert.equal(composer.start(original, quote), true);
               phase = "open";
               assert.equal(composer.snapshot().state.resumed, true);
               break;

@@ -226,17 +226,11 @@ button.anchor-chip:hover {
 .message-body {
   position: relative;
 }
-.message-body-clamped {
-  max-height: calc(1.5em * 4 + 0.65rem);
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
-  mask-image: linear-gradient(to bottom, #000 60%, transparent);
-}
 .comments .message p {
   margin: 0.1rem 0 0.4rem;
   line-height: 1.5;
 }
-.comments .message-more {
+.comments .message-edit {
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
@@ -419,7 +413,7 @@ button.anchor-chip:hover {
     height: 40px;
     margin-top: -8px;
   }
-  .comments .message-more,
+  .comments .message-edit,
   .anchor-chip {
     min-height: 32px;
   }
@@ -934,6 +928,7 @@ button.anchor-chip:hover {
   outline: none;
 }
 .thread-view-scroll {
+  overscroll-behavior: contain;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1556,4 +1551,17 @@ body:has(.mobile-bar) :is(.reading-comment-action, .selection-comment-action) {
   margin: 0 0 0.6rem;
   max-height: 3.75em;
   overflow-wrap: anywhere;
+}
+
+.message-edit-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: 85dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--foreground);
 }

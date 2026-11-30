@@ -17,7 +17,7 @@
  *
  * Events:
  * - start: Comment was chosen. An idle composer opens for `key`. A draft in progress
- *   can only reopen with its original key and captured passage.
+ *   keeps its key and text when the writer selects a new passage.
  * - dismiss: Escape or a pointer outside the popover. `empty` says whether the
  *   draft has text; `returnFocus` is true when focus should go back to the
  *   Page (Escape), false when the pointer already chose where it goes.

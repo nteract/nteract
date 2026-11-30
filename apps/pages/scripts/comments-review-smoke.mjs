@@ -379,7 +379,7 @@ try {
       `${at}: exiting review leaves the Page where it was (${start} -> ${entry.afterExit})`,
     );
     const clampedAgain = await messagesClamped();
-    check(clampedAgain.more > 0, `${at}: the panel's thread view still offers Show more`);
+    check(clampedAgain.more === 0, `${at}: the panel keeps the full conversation visible`);
     await page.screenshot({ path: `${output}/review-${at}-exited.png` });
     // Resolve from the ordinary thread panel while the editor stays visible.
     const passage = (id) => page.locator(`.comment-passage[data-comment-thread="${id}"]`);

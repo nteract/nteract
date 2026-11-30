@@ -1530,8 +1530,8 @@ function App() {
     if (!session?.canComment) return;
     pressedPassage.current = null;
     setSidePanel(null);
-    if (composer.snapshot().state.name === "dismissed") openReadingDraft(null);
-    else if (passage) openReadingDraft(passage);
+    if (passage) openReadingDraft(passage);
+    else if (composer.snapshot().state.name === "dismissed") openReadingDraft(null);
     else {
       document.activeElement?.blur?.();
       setPickingParagraph(true);
