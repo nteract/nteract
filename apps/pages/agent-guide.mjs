@@ -1,3 +1,4 @@
+import { metadataEgressConfigured } from "./worker/oauth-clients.mjs";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.mjs";
 import {
   DATA_FORMAT_ADVICE,
@@ -551,16 +552,18 @@ XDG_CONFIG_HOME if customized). Preserve all other servers and settings. This
 is the Desktop/CLI format, not the older VS Code extension's mcpServers format.
 
 \`\`\`json
-${kiloConfig(origin)}
+${kiloConfig(origin, metadataEgressConfigured(env))}
 \`\`\`
 
 ${part.kiloConfigMigration}
 
 ${part.kiloAuthorizeParagraph}
 
-This deployment's public client is pages-kilo, with exact callback
-http://127.0.0.1:19876/mcp/oauth/callback, PKCE S256, and no client secret.
-The explicit clientId is required; dynamic registration is not enabled. Request
+${
+  metadataEgressConfigured(env)
+    ? "Leave clientId and clientSecret unset. Kilo supplies its published client metadata."
+    : "This deployment uses the fixed pages-kilo client because client metadata fetching is disabled."
+} Request
 pages:read pages:write offline_access for editing and reconnect after expiry.
 Do not inspect binaries to set up this recipe.
 Official configuration: https://kilo.ai/docs/automate/mcp/using-in-cli
@@ -2440,7 +2443,7 @@ This deployment signs people and agents in with ${account} accounts and has
 no API keys. To authorize a client over OAuth, the person signs in to Pages
 in the browser and approves the requested permissions. Choose the route by client:
 
-- Kilo Desktop and CLI: the configured client pages-kilo. See "Kilo Desktop / CLI
+- Kilo Desktop and CLI: use the generated configuration. See "Kilo Desktop / CLI
   (OAuth)" below.
 - Claude (web, desktop and mobile) and Claude Code: their client ID metadata
   documents. See "ChatGPT / cloud connection (OAuth)" below.

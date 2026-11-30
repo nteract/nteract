@@ -391,18 +391,14 @@ async function authorize(request, env, context, ctx, sessionProvider) {
     const permissions = ["Read the Pages your account can access."];
     if (scopes.has(SHARE))
       permissions.push(
-        "View and manage sharing for Pages and Projects you own. Project members can access every Page in the Project.",
+        "Manage who can access your Pages and Projects, including all Pages in a shared Project.",
       );
     if (scopes.has(WRITE))
-      permissions.push(
-        "Create Pages, edit and comment, and delete Pages you own. Each Page's sharing permissions still apply.",
-      );
-    permissions.push(
-      "Keep this connection active for up to 30 days, unless you disconnect or its access is revoked.",
-    );
+      permissions.push("Create Pages, edit or comment where allowed, and delete Pages you own.");
+    permissions.push("Stay connected for up to 30 days. You can disconnect anytime.");
     return html(
       `Connect ${auth.client.name} to Pages`,
-      `${consentParties(auth.client, auth.request.redirectUri, origin)}<p>Signed in as <strong>${escape(current.session.displayName || "your Pages account")}</strong>.</p><ul>${permissions.map((permission) => `<li>${escape(permission)}</li>`).join("")}</ul><p>The client receives a Pages access token for the permissions you approve.</p><form method="post" action="/oauth/authorize"><input type="hidden" name="consent_id" value="${escape(consent.consentId)}"><input type="hidden" name="csrf_token" value="${escape(consent.csrfToken)}"><button class="primary setup-action" name="decision" value="approve" type="submit">Allow access</button> <button name="decision" value="cancel" type="submit">Cancel</button></form>`,
+      `${consentParties(auth.client, auth.request.redirectUri, origin)}<p>Signed in as <strong>${escape(current.session.displayName || "your Pages account")}</strong>.</p><ul>${permissions.map((permission) => `<li>${escape(permission)}</li>`).join("")}</ul><form method="post" action="/oauth/authorize"><input type="hidden" name="consent_id" value="${escape(consent.consentId)}"><input type="hidden" name="csrf_token" value="${escape(consent.csrfToken)}"><button class="primary setup-action" name="decision" value="approve" type="submit">Allow access</button> <button name="decision" value="cancel" type="submit">Cancel</button></form>`,
     );
   }
   const params = await form(request);

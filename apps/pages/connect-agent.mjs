@@ -1,3 +1,4 @@
+import { metadataEgressConfigured } from "./worker/oauth-clients.mjs";
 import { pagesPublicOrigin } from "./agent-guide.mjs";
 import { identityProvider } from "./identity-provider.mjs";
 import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.mjs";
@@ -87,7 +88,7 @@ const KEYED_LABELS = {
   unlabeledParagraph: `<p class="setup-note">Labels are optional. Each MCP session already gets its own caret through <code>Mcp-Session-Id</code>, so two unlabeled sessions on one key still show separately.</p>`,
 };
 
-function apiKeyContent(setup, provider) {
+function apiKeyContent(setup, provider, metadataEnabled) {
   const key = provider.apiKey;
   return {
     intro: `<p>Coding agents, CLIs, and scripts connect with an ${key.name}. ChatGPT and other interactive cloud clients sign in with OAuth. Your agent can prepare the settings while you create a key or authorize access.</p>`,
@@ -174,20 +175,20 @@ function apiKeyContent(setup, provider) {
     <details class="setup-details" id="kilo-oauth"><summary>Kilo with OAuth</summary>
       <p>OAuth fits Kilo when you don't want to manage a key. Kilo Desktop, the CLI, and your worktrees share one connection. It ends after 30 days and you authorize again; the API-key recipe above has no such limit.</p>
       <p>Merge into <code>~/.config/kilo/kilo.jsonc</code> (or your customized XDG config directory), preserving other settings.</p>
-      <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin))}</code></pre>
+      <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin, metadataEnabled))}</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-config" data-copy-message="Kilo OAuth config copied. Merge it into global config, then run kilo mcp auth pages." hidden>Copy Kilo config</button>
       <p>For an existing Pages connection, remove its <code>Authorization</code> header and replace <code>oauth: false</code> with the OAuth settings above. Keep <code>X-Pages-Driver</code>. Leave the old key file alone; other clients may use it.</p>
       <pre class="setup-value"><code id="kilo-login">kilo mcp auth pages</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-login" data-copy-message="Login command copied. Run it and follow the browser sign-in link." hidden>Copy login command</button>
       <p>Complete the browser sign-in and approve access. Reload the Pages server or restart Kilo Desktop, then ask it to list your Pages. If it later needs authorization, run the login command again.</p>
-      <p class="setup-note">Use the configured client ID shown above; no client secret or API key is needed. <a href="/llms.txt">Full recipe and troubleshooting</a></p>
+      <p class="setup-note">${metadataEnabled ? "Leave the client ID and secret empty. Kilo supplies its published identity." : "Use the fixed client ID shown above. Leave the client secret empty."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
     </details>
   </section>`,
   };
 }
 
 // The page for a provider with no API keys. Every client connects by OAuth.
-function oauthOnlyContent(setup) {
+function oauthOnlyContent(setup, metadataEnabled) {
   const otherClientsParagraph = `<p>Add a remote MCP server using <strong>Streamable HTTP</strong> and the server URL above, and choose OAuth. A client whose client ID is the https URL of its client ID metadata document can connect. Pages reads the document after you sign in and accepts only a callback it lists. A client that offers only dynamic client registration cannot connect, because Pages has no registration endpoint.</p>`;
   return {
     intro: `<p>Agents sign in through OAuth. This deployment has no API keys. Your agent can prepare the settings while you authorize access.</p>`,
@@ -197,14 +198,14 @@ function oauthOnlyContent(setup) {
     <pre class="setup-value"><code id="mcp-endpoint">${escapeHtml(setup.endpoint)}</code></pre>
     <details class="setup-details" id="kilo"><summary>Kilo Desktop / CLI</summary>
       <p>Merge into <code>~/.config/kilo/kilo.jsonc</code>, the global config (or your customized XDG config directory), preserving other settings. This is the Desktop/CLI format. Project configs and the older VS Code extension use different rules.</p>
-      <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin))}</code></pre>
+      <pre class="setup-value"><code id="kilo-config">${escapeHtml(kiloConfig(setup.origin, metadataEnabled))}</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-config" data-copy-message="Kilo OAuth config copied. Merge it into global config, then run kilo mcp auth pages." hidden>Copy Kilo config</button>
       <p>If you already have a Pages entry for this deployment, remove its <code>Authorization</code> header and replace its <code>oauth</code> setting with the one above. Leave any key file alone; entries for other deployments may still read it.</p>
       <p>Then sign in from your terminal:</p>
       <pre class="setup-value"><code id="kilo-login">kilo mcp auth pages</code></pre>
       <button type="button" class="setup-copy" data-copy="kilo-login" data-copy-message="Login command copied. Run it and follow the browser sign-in link." hidden>Copy login command</button>
       <p>Reload the Pages server or restart Kilo Desktop, then ask it to list your Pages. If it later needs authorization, run the login command again.</p>
-      <p class="setup-note">The configured client ID is <code>pages-kilo</code>. No client secret is needed. <a href="/llms.txt">Full recipe and troubleshooting</a></p>
+      <p class="setup-note">${metadataEnabled ? "Leave the client ID and secret empty. Kilo supplies its published identity." : "Use the fixed client ID shown above. Leave the client secret empty."} <a href="/llms.txt">Full recipe and troubleshooting</a></p>
     </details>
     <details class="setup-details" id="claude"><summary>Claude (web, desktop, mobile)</summary>
       <p>Add a custom connector with the server URL above. Leave the client ID and secret empty. In the connector dialog the defaults are right: <strong>Sign in now</strong> and <strong>Use Claude's published identity</strong>.</p>
@@ -249,8 +250,8 @@ const CONNECT_DESCRIPTION = "Let your agent read, edit, and comment on your Page
 
 function connectPage(setup, provider, env) {
   const { intro, sections } = provider.apiKey
-    ? apiKeyContent(setup, provider)
-    : oauthOnlyContent(setup);
+    ? apiKeyContent(setup, provider, metadataEgressConfigured(env))
+    : oauthOnlyContent(setup, metadataEgressConfigured(env));
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(tabTitle("Connect an agent"))}</title>
