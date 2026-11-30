@@ -12,11 +12,12 @@
  * ones the caller can still reach (searchAccount):
  *
  * - An `owned` hit needs this Catalog's own active entry for the Page; its
- *   title is that entry's.
+ *   title and content time are that entry's.
  * - A `shared` hit needs the Page host's check with the caller's own
  *   credentials (the Catalog's verifyShared) to find the Page active; its
- *   title is the checked one. A refusal drops it; a check that does not
- *   answer drops it and marks the answer `partial`.
+ *   title and content time are the checked ones, never the index row's, as
+ *   a listing takes them. A refusal drops it; a check that does not answer
+ *   drops it and marks the answer `partial`.
  *
  * A search asks the index for twice its limit, at most SEARCH_MAX_LIMIT, so
  * the next candidate in rank order can replace a dropped one. Nothing here writes a
@@ -96,15 +97,16 @@ export const projectPageIds = (entries, spaceId) =>
 export const activePageIds = (entries) =>
   [...entries.values()].filter((entry) => entry.state === "active").map((entry) => entry.page_id);
 
-/** One result as search_pages answers it. `title` is the confirmed title;
- * `url` is added when the deployment has a public origin. */
-export function searchResult(hit, { title, url }) {
+/** One result as search_pages answers it. `title` and `contentUpdatedAt`
+ * are the confirmed ones; `url` is added when the deployment has a public
+ * origin. */
+export function searchResult(hit, { title, url, contentUpdatedAt }) {
   return {
     page_id: hit.page_id,
     title,
     ...(url && { url }),
     source: hit.source,
-    content_updated_at: hit.content_updated_at,
+    content_updated_at: contentUpdatedAt ?? null,
     sections: hit.sections.map((section) => ({
       anchor: section.anchor,
       node_id: section.node_id,
@@ -117,7 +119,7 @@ export function searchResult(hit, { title, url }) {
 
 /**
  * search_pages' results: `{ results, partial }`. `confirm(hit)` answers
- * `{ status: "ok", title }`, `{ status: "denied" }` or `{ status:
+ * `{ status: "ok", title, contentUpdatedAt }`, `{ status: "denied" }` or `{ status:
  * "unavailable" }` for one candidate; the checks run `concurrency` at a time
  * through `map` (boundedMap). Results keep the index's rank order. `link(hit,
  * title)` gives a result's url, or null. Throws SearchError for a query the
@@ -150,7 +152,11 @@ export async function searchAccount({
     if (check.status === "unavailable") partial = true;
     if (check.status !== "ok" || results.length === limit) continue;
     results.push(
-      searchResult(hits[index], { title: check.title, url: link(hits[index], check.title) }),
+      searchResult(hits[index], {
+        title: check.title,
+        url: link(hits[index], check.title),
+        contentUpdatedAt: check.contentUpdatedAt,
+      }),
     );
   }
   return { results, partial };
