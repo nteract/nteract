@@ -290,6 +290,10 @@ import {
   validTime,
 } from "./content-activity.mjs";
 import { PAGE_CARD_KEY, PageCardWriter } from "./page-card-writer.mjs";
+import { pageSearchSections } from "../model/search-sections.mjs";
+import { searchIndexEnabled } from "./search-gate.mjs";
+import { SEARCH_PUSH_KEY } from "./search-push.mjs";
+import { SearchPushWriter, searchPushBounds } from "./search-push-writer.mjs";
 import { allowedPageCards, parsePageCardIds, readPageCards } from "./page-cards.mjs";
 import {
   CARD_IMAGE_REVISION_KEY,
@@ -5427,6 +5431,7 @@ export class Page {
       this.contentActivity?.stop();
       this.projectLease?.stop();
       this.pageCard?.stop();
+      this.searchPush?.stop();
       this.scheduledAlarmAt = undefined;
       this.unwatchContent();
     };
@@ -6149,6 +6154,7 @@ export class Page {
     }
     entry.controller.deliverMessage(message);
     this.contentActivity?.pump();
+    this.searchPush?.pump();
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();
   }
@@ -6525,14 +6531,20 @@ export class Page {
         // there and never fails the flush.
         this.pageCard?.request();
         this.pageCard?.pump();
+        // And the readers' search indexes (search-push-writer.mjs), which
+        // fail and retry on their own.
+        this.searchPush?.request();
+        this.searchPush?.pump();
         return this.reportContent(value);
       },
       hold: (work) => holdUntilSettled(this.ctx, work),
       onError: (error) => logFailure(error, "content-activity"),
     });
     this.pageCard ??= this.cardWriter();
+    this.searchPush ??= this.searchPushWriter();
     await this.contentActivity.restore();
     await this.pageCard?.restore();
+    await this.searchPush?.restore();
     if (this.contentHandle === this.handle) return;
     this.unwatchContent();
     this.contentHandle = this.handle;
@@ -6581,6 +6593,49 @@ export class Page {
             timestamp: new Date().toISOString(),
           }),
         ),
+    });
+  }
+
+  /** The search push writer for this host (search-push-writer.mjs), or null
+   * while the search index gate is off (search-gate.mjs) or there is no
+   * Catalog namespace to push to. */
+  searchPushWriter() {
+    if (!searchIndexEnabled(this.env) || !this.env.CATALOGS) return null;
+    return new SearchPushWriter({
+      storage: this.ctx.storage,
+      build: async () => {
+        if (!this.handle || pageState(this.metadata) !== "active") return null;
+        const doc = this.handle.doc();
+        const { sections, truncated } = await pageSearchSections(doc);
+        return {
+          title: catalogTitle(doc.title),
+          sections,
+          truncated,
+          contentUpdatedAt: this.contentActivity?.value ?? null,
+          heads: A.getHeads(doc),
+        };
+      },
+      metadata: () => this.metadata,
+      heads: () => (this.handle ? A.getHeads(this.handle.doc()) : null),
+      // The answer is read inside the deadline too: a body that never ends
+      // is a timeout.
+      send: (principal, path, body) =>
+        withTimeout(
+          (async () => {
+            const response = await this.env.CATALOGS.getByName(principal).fetch(
+              new Request(`https://pages.internal${path}`, {
+                method: "POST",
+                body: JSON.stringify(body),
+              }),
+            );
+            if (!response.ok) throw Error(`Search push failed with ${response.status}`);
+            return await response.json();
+          })(),
+          searchPushBounds.timeoutMs,
+          "Search push timed out",
+        ),
+      hold: (work) => holdUntilSettled(this.ctx, work),
+      onError: (error) => logFailure(error, "search-push"),
     });
   }
 
@@ -6648,7 +6703,7 @@ export class Page {
   }
 
   /** Stop recording for good and forget the stored content time, title
-   * projection and card: the Page is being deleted. A flush already storing
+   * projection, card and search push record: the Page is being deleted. A flush already storing
    * its time lands before this delete. A card write still running when it
    * stops deletes the object again as it ends, whether its put landed or
    * timed out (page-card-writer.mjs); a delete that still misses leaves an
@@ -6657,6 +6712,7 @@ export class Page {
     this.contentActivity?.stop();
     this.projectLease?.stop();
     this.pageCard?.stop({ deleting: true });
+    this.searchPush?.stop();
     this.scheduledAlarmAt = undefined;
     this.storedActivity = null;
     this.unwatchContent();
@@ -6665,6 +6721,7 @@ export class Page {
     await this.ctx.storage.delete(TITLE_PROJECTION_KEY);
     await this.ctx.storage.delete(PROJECTION_PENDING);
     await this.ctx.storage.delete(PAGE_CARD_KEY);
+    if (searchIndexEnabled(this.env)) await this.ctx.storage.delete(SEARCH_PUSH_KEY);
     await this.deleteCard();
   }
 
@@ -7439,6 +7496,9 @@ export class Page {
     this.activity?.prune();
     this.pendingAccess = undefined;
     this.cacheTitle(undefined, { observe: true });
+    // A new reader gets the Page, a revoked one a removal, at this revision.
+    this.searchPush?.request();
+    this.searchPush?.pump();
   }
 
   /** The refusal for opening this Page's documents, or undefined. A record
@@ -7494,9 +7554,12 @@ export class Page {
       return work;
     };
     if (
-      ["/api/sync", "/api/saved", "/internal/project-access-changed"].includes(
-        new URL(request.url).pathname,
-      )
+      [
+        "/api/sync",
+        "/api/saved",
+        "/internal/project-access-changed",
+        "/internal/search-sync",
+      ].includes(new URL(request.url).pathname)
     ) {
       const running = this.run(request);
       return settle(running);
@@ -7578,6 +7641,16 @@ export class Page {
         await this.scheduleNextAlarm();
         return new Response(null, { status: 204 });
       }
+      if (url.pathname === "/internal/search-sync") {
+        // A pass can take seconds, so it runs outside the admission queue.
+        if (!searchIndexEnabled(this.env)) throw new HttpError(404, "Not found");
+        if (request.headers.has("authorization") || request.headers.has("cookie"))
+          throw new HttpError(403, "Host only");
+        await this.documentReady();
+        await this.ensureRehydrated();
+        if (!this.searchPush) return json({ outcome: "unavailable" });
+        return json({ outcome: await this.searchPush.sync() });
+      }
       // A shared-Page check of a host that hasn't booted answers from its
       // record when it can (page-startup.mjs).
       if (url.pathname === "/internal/catalog") {
@@ -7587,8 +7660,10 @@ export class Page {
       await this.documentReady();
       await this.ensureRehydrated();
       // This request is live: content effects deferred from the repository's
-      // loop, or a coalesced time whose timer never fired, run now.
+      // loop, or a coalesced time whose timer never fired, run now, and so
+      // does a search push pass that is queued or due for its retry.
       this.contentActivity?.pump();
+      this.searchPush?.pump();
       flushUsage(this.env, this.ctx);
       // Host-only routes for the owner's Catalog. The gateway never forwards
       // /internal/* paths, so only the host namespace reaches them.
@@ -8344,6 +8419,7 @@ export class Page {
       // waited for a peer's heads) was observed by now, and its flush runs
       // on this request's hold.
       this.contentActivity?.pump();
+      this.searchPush?.pump();
       flushUsage(this.env, this.ctx);
     }
   }
@@ -9272,16 +9348,27 @@ export class Page {
         this.activity?.prune();
         return;
       case "projectTitle":
-        // A restore is a lifecycle observation: listings move it now.
+        // A restore is a lifecycle observation: listings move it now, and
+        // the readers' search indexes take the Page back.
         this.cacheTitle(undefined, { observe: true });
+        this.searchPush?.request();
+        this.searchPush?.pump();
         return;
       case "retireIndex":
         await this.retireIndex();
+        // A trashed Page leaves its readers' search indexes once its record
+        // is durable. A deletion stopped the writer at `closePolicy` or
+        // `dropDocument`, and its record is gone.
+        if (pageState(this.metadata) === "trashed") {
+          this.searchPush?.request();
+          this.searchPush?.pump();
+        }
         return;
       case "closePolicy":
         this.contentActivity?.stop();
         this.projectLease?.stop();
         this.pageCard?.stop();
+        this.searchPush?.stop();
         this.scheduledAlarmAt = undefined;
         this.unwatchContent();
         this.activity?.close();
