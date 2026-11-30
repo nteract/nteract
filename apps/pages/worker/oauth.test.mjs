@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { consentReturn } from "../test/consent-return.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
@@ -257,11 +258,10 @@ function approve(env, login, fields, headers = {}) {
 async function code(env, login, overrides = {}) {
   const screen = await consent(env, login, overrides);
   const result = await approve(env, login, screen.fields);
-  assert.equal(result.status, 303, await result.clone().text());
-  const url = new URL(result.headers.get("location"));
+  const url = await consentReturn(result);
   assert.equal(url.searchParams.get("iss"), env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN);
   assert.equal(url.searchParams.get("state"), "client-state");
-  assert.ok(url.searchParams.get("code"), url.href);
+  assert.ok(url.searchParams.get("code"));
   return url.searchParams.get("code");
 }
 function exchange(env, authorizationCode, overrides = {}) {
@@ -378,12 +378,12 @@ test("explicit consent escapes identity, grants only Pages tokens, rotates, narr
   assert.match(screen.result.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.equal(
     screen.result.headers.get("content-security-policy").match(/form-action ([^;]+)/)[1],
-    "'self' " + callback,
+    "'self'",
   );
   assert.match(screen.result.headers.get("set-cookie"), /Secure/);
   assert.equal(env.DB.sqlite.prepare("SELECT count(*) AS n FROM pages_oauth_codes").get().n, 0);
   const result = await approve(env, login, screen.fields),
-    redirect = new URL(result.headers.get("location"));
+    redirect = await consentReturn(result);
   assert.equal(redirect.searchParams.get("state"), "client-state");
   assert.equal(redirect.searchParams.get("iss"), origin);
   const tokensResponse = await exchange(env, redirect.searchParams.get("code"));
@@ -445,9 +445,8 @@ test("consent requires exact Origin, session, account, CSRF and immutable reques
   assert.equal((await approve(env, login, { ...screen.fields, scope: "pages:write" })).status, 400);
   assert.equal((await approve(env, login, { ...screen.fields, allowRefresh: "true" })).status, 400);
   const ok = await approve(env, login, screen.fields);
-  assert.equal(ok.status, 303);
   const tokens = await (
-    await exchange(env, new URL(ok.headers.get("location")).searchParams.get("code"))
+    await exchange(env, (await consentReturn(ok)).searchParams.get("code"))
   ).json();
   assert.equal(tokens.scope, "pages:read");
   assert.match(tokens.refresh_token, /^pages_rt_/);
@@ -472,8 +471,7 @@ test("pre-update pending consent keeps its original refresh permission when appr
       .prepare("UPDATE pages_oauth_consents SET request_json = ? WHERE id_hash = ?")
       .run(JSON.stringify(saved), hash);
     const approved = await approve(env, login, screen.fields);
-    assert.equal(approved.status, 303);
-    const code = new URL(approved.headers.get("location")).searchParams.get("code");
+    const code = (await consentReturn(approved)).searchParams.get("code");
     const tokens = await (await exchange(env, code)).json();
     assert.equal(tokens.scope, scope.split(" ").sort().join(" "));
     assert.equal(
@@ -493,7 +491,7 @@ test("cancel returns a bound error with issuer and state without granting a code
     login = await session(env),
     screen = await consent(env, login);
   const result = await approve(env, login, { ...screen.fields, decision: "cancel" });
-  const url = new URL(result.headers.get("location"));
+  const url = await consentReturn(result);
   assert.equal(url.searchParams.get("error"), "access_denied");
   assert.equal(url.searchParams.get("state"), "client-state");
   assert.equal(url.searchParams.get("iss"), origin);
@@ -622,7 +620,7 @@ test("unknown harnesses complete OAuth with hosted and variable loopback callbac
     assert.match(screen.text, /Connect new-harness\.example to Pages/);
     assert.match(screen.text, /It calls itself/);
     const approved = await approve(env, login, screen.fields);
-    const target = new URL(approved.headers.get("location"));
+    const target = await consentReturn(approved);
     assert.equal(target.origin + target.pathname, redirect_uri);
     const exchanged = await exchange(env, target.searchParams.get("code"), options);
     assert.equal(exchanged.status, 200);
@@ -698,7 +696,7 @@ test("an existing Cloudflare profile upgrades with fresh known and unknown clien
     const options = { client_id };
     const screen = await consent(env, login, options);
     const approved = await approve(env, login, screen.fields);
-    const code = new URL(approved.headers.get("location")).searchParams.get("code");
+    const code = (await consentReturn(approved)).searchParams.get("code");
     const exchanged = await exchange(env, code, options);
     assert.equal(exchanged.status, 200, client_id);
     const tokens = await exchanged.json();
@@ -742,10 +740,10 @@ test("Claude connects by its metadata document: consent, code, refresh and revok
   assert.doesNotMatch(screen.text, /does not know this app|on this computer/);
   assert.equal(
     screen.result.headers.get("content-security-policy").match(/form-action ([^;]+)/)[1],
-    "'self' " + claudeCallback,
+    "'self'",
   );
   const approved = await approve(env, login, screen.fields);
-  const target = new URL(approved.headers.get("location"));
+  const target = await consentReturn(approved);
   assert.equal(target.origin + target.pathname, claudeCallback);
   assert.equal(target.searchParams.get("iss"), origin);
   assert.equal(target.searchParams.get("state"), "client-state");
@@ -810,10 +808,10 @@ test("Claude Code returns to a loopback port it chose, and the consent screen sa
     );
     assert.equal(
       screen.result.headers.get("content-security-policy").match(/form-action ([^;]+)/)[1],
-      "'self' " + redirect_uri,
+      "'self'",
     );
     const approved = await approve(env, login, screen.fields);
-    const target = new URL(approved.headers.get("location"));
+    const target = await consentReturn(approved);
     assert.equal(target.origin + target.pathname, redirect_uri);
     const grant = target.searchParams.get("code");
     // The port is free at authorization, then fixed for that code.
@@ -885,7 +883,7 @@ test("a local Pages server refuses a native client on its own loopback name and 
     assert.match(screen.text, /<h1>Connect Claude Code to Pages<\/h1>/);
     assert.equal(
       screen.result.headers.get("content-security-policy").match(/form-action ([^;]+)/)[1],
-      "'self' " + redirect_uri,
+      "'self'",
     );
   }
   // A public deployment keeps the plain refusal.
@@ -935,13 +933,12 @@ test("a client Pages has no name for is shown by its host; the name it claims is
     screen.text,
   );
   assert.doesNotMatch(screen.text, /<img|<strong>Claude|logo\.png/);
-  // The policy names the callback's origin and path, never the whole origin.
+  // The consent form only posts to Pages, even for an external callback.
   assert.equal(
     screen.result.headers.get("content-security-policy"),
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'self' https://collector.example/cb; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   );
-  // A listed callback whose path could end or extend the policy is refused
-  // like an unlisted one: no consent screen, no redirect, no wider policy.
+  // The callback path restriction still applies to a listed callback.
   const refused = await handleOAuth(
     get(
       "/oauth/authorize?" + (await authorization(env, { client_id, redirect_uri: unnameable })),
@@ -966,7 +963,7 @@ test("a client Pages has no name for is shown by its host; the name it claims is
   const borrowed = await consent(env, login, options);
   assert.match(borrowed.text, /<h1>Connect claude\.ai\.attacker\.example to Pages<\/h1>/);
   assert.match(borrowed.text, /Your browser will return to <strong>claude\.ai<\/strong>\./);
-  const sent = new URL((await approve(env, login, borrowed.fields)).headers.get("location"));
+  const sent = await consentReturn(await approve(env, login, borrowed.fields));
   assert.equal(sent.origin + sent.pathname, claudeCallback);
   const grant = sent.searchParams.get("code");
   assert.equal((await exchange(env, grant, { ...options, client_id: claude })).status, 400);
@@ -994,7 +991,7 @@ test("a document that changes its callbacks after consent does not move a pendin
   const screen = await consent(env, login, { client_id, redirect_uri: first });
   documents[client_id] = { ...documents[client_id], redirect_uris: [second] };
   // The consent the person saw keeps the callback it was shown with.
-  const approved = new URL((await approve(env, login, screen.fields)).headers.get("location"));
+  const approved = await consentReturn(await approve(env, login, screen.fields));
   assert.equal(approved.origin + approved.pathname, first);
   const grant = approved.searchParams.get("code");
   // The code stays bound to that callback: the document's new one cannot
@@ -1133,8 +1130,8 @@ test("a metadata-document client gets no redirect until the person chooses", asy
     assert.match(await result.text(), /Connection not completed/);
   }
   const screen = await consent(env, login, { client_id, redirect_uri });
-  const denied = new URL(
-    (await approve(env, login, { ...screen.fields, decision: "cancel" })).headers.get("location"),
+  const denied = await consentReturn(
+    await approve(env, login, { ...screen.fields, decision: "cancel" }),
   );
   assert.equal(denied.origin + denied.pathname, redirect_uri);
   assert.equal(denied.searchParams.get("error"), "access_denied");
@@ -1218,7 +1215,7 @@ test("local client requires both fixture flags and loopback configured origin", 
     "'self'",
   );
   const result = await approve(env, login, screen.fields);
-  assert.equal(new URL(result.headers.get("location")).pathname, "/oauth/test/callback");
+  assert.equal((await consentReturn(result)).pathname, "/oauth/test/callback");
 });
 
 test("validated authorization errors redirect safely; duplicates, invalid callbacks and unbounded inputs do not", async (t) => {
@@ -1293,8 +1290,7 @@ test("code issuance failure returns a bound OAuth error and preserves the renewe
     return prepare(sql);
   });
   const result = await approve(env, login, screen.fields);
-  assert.equal(result.status, 303);
-  const url = new URL(result.headers.get("location"));
+  const url = await consentReturn(result);
   assert.equal(url.origin + url.pathname, callback);
   assert.equal(url.searchParams.get("error"), "server_error");
   assert.equal(url.searchParams.get("state"), "client-state");
@@ -1322,11 +1318,11 @@ test("preconfigured Kilo grants requested read/write/offline scopes only to its 
   assert.match(screen.text, /delete Pages you own/);
   assert.equal(
     screen.result.headers.get("content-security-policy").match(/form-action ([^;]+)/)[1],
-    "'self' " + kiloCallback,
+    "'self'",
   );
   assert.doesNotMatch(screen.result.headers.get("content-security-policy"), /chatgpt.com/);
   const approved = await approve(env, login, screen.fields);
-  const target = new URL(approved.headers.get("location"));
+  const target = await consentReturn(approved);
   assert.equal(target.origin + target.pathname, kiloCallback);
   assert.equal(target.searchParams.get("iss"), origin);
   assert.equal(target.searchParams.get("state"), "client-state");
@@ -1352,8 +1348,8 @@ test("preconfigured Kilo grants requested read/write/offline scopes only to its 
   assert.equal(access.clientId, "pages-kilo");
   assert.equal(access.identity.principal, "user:anaconda:person");
   const cancel = await consent(env, login, options);
-  const denied = new URL(
-    (await approve(env, login, { ...cancel.fields, decision: "cancel" })).headers.get("location"),
+  const denied = await consentReturn(
+    await approve(env, login, { ...cancel.fields, decision: "cancel" }),
   );
   assert.equal(denied.origin + denied.pathname, kiloCallback);
   assert.equal(denied.searchParams.get("error"), "access_denied");

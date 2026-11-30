@@ -1314,10 +1314,10 @@ S256, resource validation, sign-in, and consent
   the Pages hostname are refused on every port so browsers never send the Pages
   session cookie there (local servers use the alternate loopback name via
   `PAGES_HOST`; see [Run locally](README.md#run-locally)). Paths containing `;`,
-  `,`, or quotes are refused so the consent page's `form-action` matches the
-  callback origin and path. The consent screen identifies the client by its
-  `client_id` host, shows the return host, and quotes the document's name as a
-  claim. Token and revocation endpoints never fetch; dynamic registration is
+  `,`, or quotes are refused. After approval or cancellation, Pages shows a
+  return link to the validated callback. The consent form posts only to Pages.
+  The consent screen identifies the client by its `client_id` host, shows the
+  return host, and quotes the document's name as a claim. Token and revocation endpoints never fetch; dynamic registration is
   disabled.
 - **Tokens, replay & scope limits:** authorization codes are single-use; access
   tokens last 10 minutes; rotating refresh tokens are bounded by an absolute

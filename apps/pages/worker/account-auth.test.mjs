@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { consentReturn } from "../test/consent-return.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
@@ -139,7 +140,7 @@ async function connectAgent(env, login, clientId = "pages-kilo", redirectUri = k
     ),
     env,
   );
-  const code = new URL(approved.headers.get("location")).searchParams.get("code");
+  const code = (await consentReturn(approved)).searchParams.get("code");
   const issued = await handleOAuth(
     post("/oauth/token", {
       client_id: clientId,
@@ -269,8 +270,7 @@ test("an approval whose session ends before its code is written issues no code",
   );
   assert.equal(raced, true);
   // The client gets access_denied on its callback, and no code.
-  assert.equal(approved.status, 303);
-  const back = new URL(approved.headers.get("location"));
+  const back = await consentReturn(approved);
   assert.equal(`${back.origin}${back.pathname}`, kiloCallback);
   assert.equal(back.searchParams.get("error"), "access_denied");
   assert.equal(back.searchParams.has("code"), false);

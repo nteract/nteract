@@ -40,8 +40,7 @@ export const metadataFetchTimeouts = { fetch: 5000, wait: 10_000, poll: 5 };
 const FETCH_HOLD_SLACK_MS = 1000;
 // A driver label longer than this is refused elsewhere (auth.mjs driverLabel).
 const MAX_DRIVER_LENGTH = 80;
-// The IPv6 loopback literal is left out: a Content-Security-Policy source
-// cannot name it, so the consent form could not be sent back to it.
+// The supported HTTP callback hosts for native clients.
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
 // Names that never belong to a public site: reserved for local networks,
 // tests and other resolvers. A document host must not end in one.
@@ -186,9 +185,7 @@ function redirectUrl(value) {
   } catch {
     return null;
   }
-  // The consent page names the callback's origin and path in its
-  // Content-Security-Policy. A path with a character that could end or extend
-  // the policy (";", ",", a quote) is no callback at all.
+  // Keep the supported callback path alphabet the same for every client.
   if (url.username || url.password || !/^[A-Za-z0-9._~%/+=@:-]*$/.test(url.pathname)) return null;
   if (url.protocol === "https:") return url;
   return url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname) ? url : null;
@@ -201,7 +198,7 @@ export function loopbackRedirect(redirectUri) {
 }
 
 /** Whether `client` may be sent back to `redirectUri`. A callback is `https`
- * or loopback `http`, has a path a policy source can name, and must be one
+ * or loopback `http`, has a supported path, and must be one
  * the client lists, compared as a string.
  * The one exception is the port of a loopback callback (RFC 8252 section
  * 7.3): a native app binds whichever port is free, so its listed callback
@@ -238,17 +235,6 @@ export function loopbackNameClash(redirectUri, origin) {
   if (!url || pages.protocol !== "http:" || !LOOPBACK_HOSTS.has(pages.hostname)) return null;
   if (url.hostname !== pages.hostname) return null;
   return pages.hostname === "localhost" ? "127.0.0.1" : "localhost";
-}
-
-/** The `form-action` source for a validated callback. Chromium checks
- * `form-action` across the redirect that follows the consent form's POST, so
- * the consent page has to admit the callback it will be sent to. A policy
- * source cannot carry a query, so the policy matches the callback's origin
- * and path. A callback on the Pages origin needs no source beyond 'self'. */
-export function formActionSource(redirectUri, origin) {
-  const url = redirectUrl(redirectUri);
-  if (!url || url.origin === new URL(origin).origin) return "";
-  return url.origin + url.pathname;
 }
 
 function displayName(value) {

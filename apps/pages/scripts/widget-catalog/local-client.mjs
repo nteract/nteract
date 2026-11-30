@@ -23,6 +23,7 @@ export async function localClient(page, origin) {
       }),
   );
   await page.getByRole("button", { name: "Allow access" }).click();
+  await page.getByRole("link", { name: /^Return to / }).click();
   await page.waitForURL((url) => url.pathname === "/oauth/test/callback");
   const returned = new URL(page.url()).searchParams;
   assert.equal(returned.get("state"), state);

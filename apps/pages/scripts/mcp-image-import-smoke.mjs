@@ -194,6 +194,7 @@ async function grant(page, scope) {
     page.getByRole("heading", { name: "Connect Local test client to Pages" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Allow access", exact: true }).click();
+  await page.getByRole("link", { name: /^Return to / }).click();
   await page.waitForURL((url) => url.origin + url.pathname === callback, {
     waitUntil: "domcontentloaded",
   });

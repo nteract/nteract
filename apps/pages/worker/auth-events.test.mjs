@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { consentReturn } from "../test/consent-return.mjs";
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -348,12 +349,11 @@ test("the OAuth flow records consent, code, tokens, reuse and revocation without
 
   // A cancelled consent, then an approved one.
   const cancelled = await decide(env, login, await consentScreen(env, login), "cancel");
-  assert.equal(cancelled.status, 303);
+  assert.equal((await consentReturn(cancelled)).searchParams.get("error"), "access_denied");
   const fields = await consentScreen(env, login);
   secrets.push(fields.consent_id, fields.csrf_token);
   const approved = await decide(env, login, fields, "approve");
-  assert.equal(approved.status, 303);
-  const code = new URL(approved.headers.get("location")).searchParams.get("code");
+  const code = (await consentReturn(approved)).searchParams.get("code");
   secrets.push(code);
 
   const issued = await tokenRequest(env, {
@@ -394,7 +394,7 @@ test("the OAuth flow records consent, code, tokens, reuse and revocation without
 
   // A second connection, revoked by the client (RFC 7009).
   const second = await decide(env, login, await consentScreen(env, login), "approve");
-  const secondCode = new URL(second.headers.get("location")).searchParams.get("code");
+  const secondCode = (await consentReturn(second)).searchParams.get("code");
   secrets.push(secondCode);
   const secondTokens = await (
     await tokenRequest(env, {
@@ -487,8 +487,8 @@ test("the OAuth flow records consent, code, tokens, reuse and revocation without
 test("a replayed authorization code records the replay and the system revocation", async (t) => {
   const env = fixture(t);
   const login = await signIn(env);
-  const code = new URL(
-    (await decide(env, login, await consentScreen(env, login), "approve")).headers.get("location"),
+  const code = (
+    await consentReturn(await decide(env, login, await consentScreen(env, login), "approve"))
   ).searchParams.get("code");
   const exchange = () =>
     tokenRequest(env, {
