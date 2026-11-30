@@ -13,7 +13,9 @@
  *   `search_pages` fence columns and tombstones are not rebuildable (no
  *   host can regenerate a revocation it already delivered), so nothing
  *   drops `search_pages`. `search_backfill` is the backfill's per-Page
- *   backoff (worker/search-backfill.mjs); it can be cleared at any time.
+ *   backoff (worker/search-backfill.mjs) and `search_epoch` the gate label
+ *   the index was last brought current under (adoptSearchEpoch); either
+ *   can be cleared at any time, at the cost of more asks.
  * - Normative (`page_activity_schema`): `page_activity`, when this account's
  *   person last edited and last opened a Page. It is the only copy. No
  *   rebuild, removal or migration of the projection may clear it.
@@ -166,9 +168,11 @@ export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
       // Projection bookkeeping for the Catalog's backfill
       // (worker/search-backfill.mjs): one row per Page its host was asked to
       // index and still isn't, with how many asks went unanswered and the
-      // time in ms before which no pass asks again. `eligible` is 0 for a
-      // Page whose host answered that this account is not a recipient, or
-      // that it cannot open the Page: no pass asks for it again, and it is
+      // time in ms before which no pass asks again. `eligible` is 0 once the
+      // host answered and there is nothing more to ask: this account is not
+      // a recipient, the host cannot open the Page, or the Page is one the
+      // account's entries do not list and the host still pushes to it (a
+      // Project's content document). No pass asks for it again, and it is
       // not pending, until a push for it applies and drops the row.
       // Clearing it only causes another ask.
       `CREATE TABLE IF NOT EXISTS search_backfill (
@@ -176,6 +180,20 @@ export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
         attempts INTEGER NOT NULL,
         retry_ms INTEGER NOT NULL,
         eligible INTEGER NOT NULL DEFAULT 1
+      )`,
+    ]),
+  }),
+  Object.freeze({
+    version: 3,
+    name: "search_epoch",
+    statements: Object.freeze([
+      // Projection bookkeeping: the search gate's label
+      // (worker/search-gate.mjs searchIndexEpoch) this index was last
+      // brought current under, in one row (adoptSearchEpoch). Clearing it
+      // causes one more ask of every indexed Page's host.
+      `CREATE TABLE IF NOT EXISTS search_epoch (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        label TEXT NOT NULL
       )`,
     ]),
   }),
@@ -209,6 +227,32 @@ export function migrateSearchIndex(storage, now) {
     table: "search_schema",
     migrations: SEARCH_INDEX_MIGRATIONS,
     ...(now && { now }),
+  });
+}
+
+/**
+ * Record that this index is brought current under the search gate's
+ * `label`. When the stored label differs, or none is stored and the index
+ * already has live rows (an index from before labels), every live row is
+ * marked incomplete in the same transaction, so the backfill asks each
+ * Page's host again and the host's push replaces the text. No text is
+ * deleted here. Returns true when rows were marked.
+ */
+export function adoptSearchEpoch(storage, label) {
+  if (typeof label !== "string" || !label) throw new TypeError("label is required");
+  const { sql } = storage;
+  return storage.transactionSync(() => {
+    const [stored] = sql.exec("SELECT label FROM search_epoch WHERE id = 1").toArray();
+    if (stored?.label === label) return false;
+    const live = sql.exec("SELECT 1 FROM search_pages WHERE removed = 0 LIMIT 1").toArray();
+    const marked = Boolean(stored) || live.length > 0;
+    if (marked) sql.exec("UPDATE search_pages SET complete = 0 WHERE removed = 0");
+    sql.exec(
+      `INSERT INTO search_epoch (id, label) VALUES (1, ?)
+      ON CONFLICT (id) DO UPDATE SET label = excluded.label`,
+      label,
+    );
+    return marked;
   });
 }
 
@@ -636,6 +680,67 @@ export function pagesToIndex(storage, candidates, builderVersion) {
     .map((row) => row.page_id);
 }
 
+/** The Page ids of the live rows (not tombstones) whose Page is not in
+ * `listed`, in Page id order: rows the account's entries no longer list,
+ * which the backfill asks their hosts about. One statement. */
+export function unlistedPages(storage, listed) {
+  return storage.sql
+    .exec(
+      `SELECT page_id FROM search_pages
+      WHERE removed = 0 AND page_id NOT IN (SELECT value FROM json_each(?))
+      ORDER BY page_id`,
+      JSON.stringify(listed),
+    )
+    .toArray()
+    .map((row) => row.page_id);
+}
+
+/** The stored fence revisions of each of `pageIds` that has a row: a Map
+ * from Page id to `{ aclRevision, lifecycleRevision }`. */
+export function indexFences(storage, pageIds) {
+  return new Map(
+    storage.sql
+      .exec(
+        `SELECT page_id, acl_revision, lifecycle_revision FROM search_pages
+        WHERE page_id IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(pageIds),
+      )
+      .toArray()
+      .map((row) => [
+        row.page_id,
+        { aclRevision: row.acl_revision, lifecycleRevision: row.lifecycle_revision },
+      ]),
+  );
+}
+
+/**
+ * Delete every row of `pageIds`, in one transaction: their sections (and so
+ * their FTS entries), their `search_pages` rows, fence and tombstone
+ * included, and their backfill rows. Only for a Page whose host answered
+ * that it is deleted or has no record. Page ids are never reused, so no
+ * later push for the Page needs the fence to refuse it; a push delayed from
+ * before the deletion can write the row again, and the next sweep removes
+ * it again.
+ */
+export function dropIndexedPages(storage, pageIds) {
+  if (!pageIds.length) return;
+  const ids = JSON.stringify(pageIds);
+  storage.transactionSync(() => {
+    storage.sql.exec(
+      "DELETE FROM search_sections WHERE page_id IN (SELECT value FROM json_each(?))",
+      ids,
+    );
+    storage.sql.exec(
+      "DELETE FROM search_pages WHERE page_id IN (SELECT value FROM json_each(?))",
+      ids,
+    );
+    storage.sql.exec(
+      "DELETE FROM search_backfill WHERE page_id IN (SELECT value FROM json_each(?))",
+      ids,
+    );
+  });
+}
+
 /** The backfill backoff of each of `pageIds` that has a row: a Map from
  * Page id to `{ attempts, retryMs, eligible }`. */
 export function backfillBackoff(storage, pageIds) {
@@ -654,9 +759,10 @@ export function backfillBackoff(storage, pageIds) {
   );
 }
 
-/** Record that the hosts of `pageIds` answered that this account is not a
- * recipient, or that they cannot open the Page: no backfill pass asks for
- * them again until a push for them applies (clearBackfillBackoff). */
+/** Record that the hosts of `pageIds` answered and there is nothing more to
+ * ask (`eligible = 0`, see the `search_backfill` migration): no backfill
+ * pass asks for them again until a push for them applies
+ * (clearBackfillBackoff). */
 export function markBackfillIneligible(storage, pageIds) {
   if (!pageIds.length) return;
   storage.sql.exec(

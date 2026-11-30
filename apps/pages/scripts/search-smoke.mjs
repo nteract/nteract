@@ -10,10 +10,12 @@
 //   removing that account takes it away. Trash takes it from the owner's
 //   results and restore brings it back.
 // - Backfill: the harness restarts celld with the search gate off, the owner
-//   creates two Pages, and the harness restarts it with the gate on. The
-//   first search reports them pending and arms the Catalog's alarm; the
-//   alarm's pass asks their hosts to sync, and searches find them once
-//   `indexing` is null.
+//   creates two Pages, and the harness restarts it with the gate on under a
+//   new label. The label change marks every row the owner's index held
+//   incomplete, so the first search reports those Pages pending too, beside
+//   the two new ones, and arms the Catalog's alarm; the alarm's passes ask
+//   every host to sync, and searches find the new Pages once `indexing` is
+//   null.
 // - The library: a signed-in browser types a body word into the search box
 //   and sees the "In the text" section with the word marked; a match opens
 //   the Page at its heading. A word that matches nothing shows the empty
@@ -349,9 +351,11 @@ try {
   await expect(reader.page.getByText(/^Search covers titles/)).toHaveCount(0);
   await reader.page.screenshot({ path: path.join(output, "search-gate-off-1280.png") });
   complete("with the gate off, the library asks search_pages once and shows nothing of it");
-  await restartCelld({ PAGES_SEARCH_INDEX: "1" });
+  // Back on under a new label: every Page the owner's index already held is
+  // asked again, beside the two it never had.
+  await restartCelld({ PAGES_SEARCH_INDEX: "2" });
   const first = await search("owner", "osprey");
-  assert.ok(first.indexing?.pending >= unindexed.length, JSON.stringify(first));
+  assert.ok(first.indexing?.pending > unindexed.length, JSON.stringify(first));
   const started = Date.now();
   const backfilled = await until(
     "the backfill",
@@ -364,7 +368,7 @@ try {
     backfilled.answer.results.map((result) => result.page_id).sort(),
     [...unindexed].sort(),
   );
-  complete("after a restart with the gate on, the Catalog's alarm backfills the index");
+  complete("after a restart under a new label, the Catalog's alarm backfills the index");
   // The Page from before still answers, from the index it reached earlier.
   assert.ok(has(pageId)(await search("owner", "kingfisher")));
   complete("Pages indexed before the restart are still found");

@@ -294,7 +294,7 @@ import {
 } from "./content-activity.mjs";
 import { PAGE_CARD_KEY, PageCardWriter } from "./page-card-writer.mjs";
 import { pageSearchSections } from "../model/search-sections.mjs";
-import { searchIndexEnabled } from "./search-gate.mjs";
+import { searchIndexEnabled, searchIndexEpoch } from "./search-gate.mjs";
 import { searchRecipients } from "./search-push.mjs";
 import {
   SearchCallRefused,
@@ -482,7 +482,7 @@ import {
   SEARCH_LANE,
   catalogLane,
 } from "./catalog-lanes.mjs";
-import { migrateSearchIndex } from "./user-search-index.mjs";
+import { adoptSearchEpoch, migrateSearchIndex } from "./user-search-index.mjs";
 import {
   activePageIds,
   applySearchPush,
@@ -4858,16 +4858,21 @@ export class Catalog {
     return { status: "unavailable" };
   }
 
-  /** This object's raw storage with the search index's schema current, or
-   * null while the search gate is off (search-gate.mjs), when no SQL runs
-   * at all. The schema is brought current once per object life. Search SQL
-   * goes through `ctx.storage`, never the counted `storage`, which keeps the
-   * Catalog's key counts. */
+  /** This object's raw storage with the search index's schema current and
+   * its rows brought under the gate's label, or null while the search gate
+   * is off (search-gate.mjs), when no SQL runs at all. Once per object life
+   * and label: the schema migrates, and a label other than the stored one
+   * marks every live row incomplete (adoptSearchEpoch), so the backfill
+   * asks every Page's host again; a complete backfill then compares again.
+   * Search SQL goes through `ctx.storage`, never the counted `storage`,
+   * which keeps the Catalog's key counts. */
   searchIndexStorage() {
-    if (!searchIndexEnabled(this.env)) return null;
-    if (!this.searchSchemaReady) {
+    const epoch = searchIndexEpoch(this.env);
+    if (!epoch) return null;
+    if (this.searchEpoch !== epoch) {
       migrateSearchIndex(this.ctx.storage);
-      this.searchSchemaReady = true;
+      if (adoptSearchEpoch(this.ctx.storage, epoch)) this.backfill?.changed();
+      this.searchEpoch = epoch;
     }
     return this.ctx.storage;
   }
@@ -5029,8 +5034,8 @@ export class Catalog {
   /** Ask a Page host to bring its readers' indexes up to date
    * (`/internal/search-sync`), naming this Catalog's principal as the
    * `recipient` to push to whatever the host's record says, waiting at most
-   * searchBackfillBounds.timeoutMs for the answer, `{ outcome, recipient }`.
-   * Rejects when the host does not answer with a 2xx. */
+   * searchBackfillBounds.timeoutMs for the answer, `{ outcome, recipient,
+   * state }`. Rejects when the host does not answer with a 2xx. */
   async askSearchSync(pageId) {
     return await withTimeout(
       (async () => {
@@ -8012,20 +8017,40 @@ export class Page {
         if (!searchIndexEnabled(this.env)) throw new HttpError(404, "Not found");
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
+        const body = await searchSyncBody(request);
+        // The answer's `state` tells a sweeping Catalog whether the Page is
+        // gone for good. A missing or deleted Page opens no document, so
+        // these answers come from the record alone, before documentReady.
+        if (!this.metadata)
+          return json({ outcome: "unavailable", recipient: false, state: "missing" });
+        if (pageState(this.metadata) === "deleted") {
+          // A deletion the lifecycle has not finished sends its own
+          // removals (retireIndex). Otherwise every reader the record still
+          // names gets its removal now; a reader that does not answer stays
+          // in the record for the next ask.
+          if (!this.pendingLifecycle && this.env.CATALOGS)
+            try {
+              await this.removeFromSearchIndexes();
+            } catch (error) {
+              logFailure(error, "search-remove");
+            }
+          return json({ outcome: "unavailable", recipient: false, state: "deleted" });
+        }
         await this.documentReady();
         await this.ensureRehydrated();
         // A Catalog's backfill names itself (`recipient`): the pass pushes
         // to it whatever this host's record says it holds, and the answer
         // says whether it is a recipient, so a Catalog that is not stops
         // asking.
-        const body = await searchSyncBody(request);
-        if (!this.searchPush) return json({ outcome: "unavailable", recipient: false });
+        const state = pageState(this.metadata);
+        if (!this.searchPush) return json({ outcome: "unavailable", recipient: false, state });
         const outcome = await this.searchPush.sync({ refresh: body.recipient });
         return json({
           outcome,
           recipient:
             body.recipient !== undefined &&
             searchRecipients(this.metadata).some(({ principal }) => principal === body.recipient),
+          state: pageState(this.metadata),
         });
       }
       // A shared-Page check of a host that hasn't booted answers from its

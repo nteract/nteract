@@ -259,17 +259,21 @@ test("/internal/search-sync answers the pass outcome and whether the asker is a 
   const owner = h.page.metadata.owner;
   const synced = await h.hostSync();
   assert.equal(synced.status, 200);
-  assert.deepEqual(await synced.json(), { outcome: "synced", recipient: false });
+  assert.deepEqual(await synced.json(), { outcome: "synced", recipient: false, state: "active" });
   // The owner's Catalog lost its rows; it names itself and gets them back.
   clearSearchText(h.indexOf(owner));
   const before = h.searchCalls().length;
   const asked = await h.hostSync({}, { recipient: owner });
-  assert.deepEqual(await asked.json(), { outcome: "synced", recipient: true });
+  assert.deepEqual(await asked.json(), { outcome: "synced", recipient: true, state: "active" });
   assert.equal(h.searchCalls().length > before, true);
   assert.deepEqual(h.indexed(owner), ["We ship on Friday."]);
   // A Catalog that is not a recipient is told so and gets nothing.
   const stranger = await h.hostSync({}, { recipient: VIEWER });
-  assert.deepEqual(await stranger.json(), { outcome: "synced", recipient: false });
+  assert.deepEqual(await stranger.json(), {
+    outcome: "synced",
+    recipient: false,
+    state: "active",
+  });
   assert.equal(
     h.searchCalls().some(({ principal }) => principal === VIEWER),
     false,
@@ -289,7 +293,7 @@ test("a purge stops the writer; the record stays for the removals", async (t) =>
   assert.equal(h.page.searchPush.state.name, "stopped");
   assert.ok(await h.storage.get(SEARCH_PUSH_KEY));
   const synced = await h.hostSync();
-  assert.deepEqual(await synced.json(), { outcome: "stopped", recipient: false });
+  assert.deepEqual(await synced.json(), { outcome: "stopped", recipient: false, state: "active" });
 });
 
 test("a purge repeats until every reader's index has removed the Page", async (t) => {
@@ -328,5 +332,65 @@ test("a purge repeats until every reader's index has removed the Page", async (t
     .indexOf(VIEWER)
     .rows("SELECT lifecycle_revision FROM search_pages WHERE page_id = ?", pageId);
   assert.equal(row.lifecycle_revision, h.page.metadata.lifecycleRevision);
+  assert.equal(await h.storage.get(SEARCH_PUSH_KEY), undefined);
+});
+
+test("a deleted Page answers from its record and sends the removals its record still names", async (t) => {
+  const h = await host(t, { gate: true });
+  await h.create();
+  await h.setRole("viewer", "search-push-host-deleted-share");
+  assert.deepEqual(h.indexed(VIEWER), ["We ship on Friday."]);
+  // The gate was off when the Page was purged: no removal left the host,
+  // and its record still names both readers.
+  // A host that booted with the gate off has no writer.
+  const gate = h.page.env.PAGES_SEARCH_INDEX;
+  delete h.page.env.PAGES_SEARCH_INDEX;
+  h.page.searchPush.stop();
+  h.page.searchPush = null;
+  await h.trash();
+  const preview = await h.call("/internal/purge", { page_id: pageId, action: "preview" });
+  const purged = await h.call("/internal/purge", {
+    page_id: pageId,
+    action: "confirm",
+    preview_token: preview.body.preview_token,
+    nonce: "search-push-host-deleted-purge",
+  });
+  assert.equal(purged.status, 200, JSON.stringify(purged.body));
+  await h.settle();
+  assert.equal(pageState(h.page.metadata), "deleted");
+  assert.deepEqual(h.indexed(VIEWER), ["We ship on Friday."]);
+  assert.ok(await h.storage.get(SEARCH_PUSH_KEY));
+
+  h.page.env.PAGES_SEARCH_INDEX = gate;
+  // The viewer's Catalog is down at first: the answer still comes, and the
+  // record keeps the viewer for the next ask.
+  h.down.add(VIEWER);
+  const first = await h.hostSync({}, { recipient: VIEWER });
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), {
+    outcome: "unavailable",
+    recipient: false,
+    state: "deleted",
+  });
+  assert.deepEqual(Object.keys((await h.storage.get(SEARCH_PUSH_KEY)).held), [VIEWER]);
+  h.down.delete(VIEWER);
+  // A new object over the same storage, as after an eviction, answers from
+  // the record without booting.
+  const fresh = new Page(contextFor(h.storage, []), h.page.env);
+  t.after(() => fresh.plain?.close());
+  await fresh.ready;
+  const second = await fresh.fetch(
+    new Request("https://pages.internal/internal/search-sync", {
+      method: "POST",
+      body: JSON.stringify({ recipient: VIEWER }),
+    }),
+  );
+  assert.deepEqual(await second.json(), {
+    outcome: "unavailable",
+    recipient: false,
+    state: "deleted",
+  });
+  assert.equal(fresh.startup.name, "metadata");
+  assert.equal(h.indexed(VIEWER), "removed");
   assert.equal(await h.storage.get(SEARCH_PUSH_KEY), undefined);
 });

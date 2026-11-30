@@ -5,9 +5,13 @@ import { retryDelay } from "./content-activity.mjs";
 import {
   backfillBackoff,
   clearBackfillBackoff,
+  dropIndexedPages,
+  indexFences,
   markBackfillIneligible,
   pagesToIndex,
   raiseBackfillBackoff,
+  removePage,
+  unlistedPages,
 } from "./user-search-index.mjs";
 
 /**
@@ -23,14 +27,31 @@ import {
  * this Catalog's principal as `recipient`), a bounded batch per pass. The
  * host pushes into this Catalog's `search` lane while the pass waits,
  * treating this account's index as holding nothing, and the pass then
- * reads the index again:
+ * reads the index again.
  *
- * - A Page now indexed loses its backoff row.
- * - A Page whose host answered `recipient: false` (this account reads it
- *   through a link or a Project, not a direct grant) or `outcome:
- *   "unavailable"` (the host cannot open it) is recorded ineligible: it is
- *   not pending and no pass asks for it again until a push for it applies.
- * - Any other Page still missing (the host did not answer, or its pass
+ * The backfill also sweeps. Every live index row whose Page the account's
+ * entries do not list (an unlisted row, unlistedPages) is asked about the
+ * same way, so text cannot outlive its Page or this account's access to it
+ * while the gate was off. The host's answer carries the Page's `state`
+ * (`active`, `trashed`, `deleted`, or `missing` for no record).
+ *
+ * After the asks:
+ *
+ * - A Page whose host answered `deleted` or `missing` loses every row
+ *   (dropIndexedPages).
+ * - A listed Page now indexed loses its backoff row.
+ * - A listed Page whose host answered `recipient: false` (this account
+ *   reads it through a link or a Project, not a direct grant) or `outcome:
+ *   "unavailable"` (the host cannot open it) is settled: it is not pending
+ *   and no pass asks for it again until a push for it applies.
+ * - An unlisted row whose host answered `recipient: false` is tombstoned at
+ *   the revisions it held when the pass asked (removePage): the row is not
+ *   this account's to hold, and a later grant pushes at a higher ACL
+ *   revision, which passes the tombstone.
+ * - An unlisted row whose host answered `recipient: true` (a Project's
+ *   content document, which its owner's index holds and the location scan
+ *   does not list) is settled.
+ * - Any other Page (the host did not answer, or a listed Page's pass
  *   failed) gets a longer per-Page backoff (`search_backfill`,
  *   user-search-index.mjs) and is not asked again until it expires.
  *
@@ -212,14 +233,20 @@ export const searchBackfillMachine = defineMachine({
 /**
  * Where an account's backfill stands for `candidates`, its listable Pages as
  * `[{ pageId, contentMs }]` (contentMs: its entry's content time in ms, or
- * null), at `now` (ms): `{ pending, due, dueIds, retryAt }`. `pending`
- * counts the eligible Pages pagesToIndex names; `dueIds` are those whose
- * backoff has ended or that have none, in order, and `due` their count;
- * `retryAt` is the earliest backoff end among the rest, or null. A Page
- * recorded ineligible counts nowhere.
+ * null), at `now` (ms): `{ pending, due, dueIds, retryAt, unlisted }`.
+ * `pending` counts the Pages to ask: those pagesToIndex names among the
+ * candidates, then the unlisted rows (unlistedPages), less the settled
+ * ones; `dueIds` are those whose backoff has ended or that have none, in
+ * that order, and `due` their count; `retryAt` is the earliest backoff end
+ * among the rest, or null. `unlisted` is the set of unlisted rows' Page
+ * ids. A settled Page counts nowhere.
  */
 export function backfillStatus(storage, candidates, now) {
-  const missing = pagesToIndex(storage, candidates, SEARCH_BUILDER_VERSION);
+  const unlisted = unlistedPages(
+    storage,
+    candidates.map(({ pageId }) => pageId),
+  );
+  const missing = [...pagesToIndex(storage, candidates, SEARCH_BUILDER_VERSION), ...unlisted];
   const backoff = backfillBackoff(storage, missing);
   const todo = missing.filter((pageId) => backoff.get(pageId)?.eligible !== false);
   const dueIds = [];
@@ -229,24 +256,24 @@ export function backfillStatus(storage, candidates, now) {
     if (until <= now) dueIds.push(pageId);
     else retryAt = retryAt === null ? until : Math.min(retryAt, until);
   }
-  return { pending: todo.length, due: dueIds.length, dueIds, retryAt };
+  return { pending: todo.length, due: dueIds.length, dueIds, retryAt, unlisted: new Set(unlisted) };
 }
 
 /** Whether a host's `/internal/search-sync` answer says this account's
  * index is not its to fill: not a recipient, or a Page it cannot open. */
 const declined = (answer) => answer?.recipient === false || answer?.outcome === "unavailable";
+/** Whether a host's answer says the Page is gone for good. */
+const gone = (answer) => answer?.state === "deleted" || answer?.state === "missing";
 
 /**
  * One backfill pass over `candidates`, the account's listable Pages as
  * backfillStatus takes them: ask the hosts of the first `bounds.batch` due
- * Pages to sync, `bounds.concurrency` at a time, then read the index again.
- * A Page now indexed has its backoff cleared; one still missing whose host
- * declined it (not a recipient, or unavailable) is recorded ineligible; any
- * other still missing has its backoff raised. Returns `{ remaining, retryAt
- * }` from backfillStatus after the pass.
+ * Pages, listed and unlisted, to sync, `bounds.concurrency` at a time, then
+ * read the index again and settle each as the module header says. Returns
+ * `{ remaining, retryAt }` from backfillStatus after the pass.
  *
  * `ask(pageId)` asks one host and resolves its answer, `{ outcome,
- * recipient }`; a rejection counts as an unanswered ask.
+ * recipient, state }`; a rejection counts as an unanswered ask.
  */
 export async function backfillPass({
   storage,
@@ -256,29 +283,46 @@ export async function backfillPass({
   bounds = searchBackfillBounds,
   map = boundedMap,
 }) {
-  const due = new Set(backfillStatus(storage, candidates, now()).dueIds.slice(0, bounds.batch));
-  const batch = candidates.filter(({ pageId }) => due.has(pageId));
-  const answers = await map(batch, bounds.concurrency, ({ pageId }) =>
-    ask(pageId).catch(() => null),
+  const status = backfillStatus(storage, candidates, now());
+  const batch = status.dueIds.slice(0, bounds.batch);
+  const listed = new Map(candidates.map((candidate) => [candidate.pageId, candidate]));
+  // An unlisted row is tombstoned at the revisions it held when asked, so a
+  // grant's push that lands during the ask, at a higher revision, stays.
+  const fences = indexFences(
+    storage,
+    batch.filter((pageId) => status.unlisted.has(pageId)),
   );
-  const missing = new Set(pagesToIndex(storage, batch, SEARCH_BUILDER_VERSION));
+  const answers = await map(batch, bounds.concurrency, (pageId) => ask(pageId).catch(() => null));
+  const missing = new Set(
+    pagesToIndex(
+      storage,
+      batch.flatMap((pageId) => (listed.has(pageId) ? [listed.get(pageId)] : [])),
+      SEARCH_BUILDER_VERSION,
+    ),
+  );
   const at = now();
-  const still = batch.flatMap(({ pageId }, index) =>
-    missing.has(pageId) ? [{ pageId, answer: answers[index] }] : [],
-  );
-  markBackfillIneligible(
-    storage,
-    still.filter(({ answer }) => declined(answer)).map(({ pageId }) => pageId),
-  );
-  raiseBackfillBackoff(
-    storage,
-    still.filter(({ answer }) => !declined(answer)).map(({ pageId }) => pageId),
-    (attempts) => at + backfillPageDelay(attempts),
-  );
-  clearBackfillBackoff(
-    storage,
-    batch.filter(({ pageId }) => !missing.has(pageId)).map(({ pageId }) => pageId),
-  );
+  const outcome = { drop: [], settle: [], tombstone: [], raise: [], clear: [] };
+  for (const [index, pageId] of batch.entries()) {
+    const answer = answers[index];
+    if (gone(answer)) {
+      outcome.drop.push(pageId);
+      if (listed.has(pageId)) outcome.settle.push(pageId);
+    } else if (!answer) outcome.raise.push(pageId);
+    else if (listed.has(pageId)) {
+      if (!missing.has(pageId)) outcome.clear.push(pageId);
+      else if (declined(answer)) outcome.settle.push(pageId);
+      else outcome.raise.push(pageId);
+    } else if (answer.recipient === true) outcome.settle.push(pageId);
+    else outcome.tombstone.push(pageId);
+  }
+  dropIndexedPages(storage, outcome.drop);
+  for (const pageId of outcome.tombstone) {
+    const fence = fences.get(pageId);
+    if (fence) removePage(storage, { pageId, ...fence, now: at });
+  }
+  markBackfillIneligible(storage, outcome.settle);
+  raiseBackfillBackoff(storage, outcome.raise, (attempts) => at + backfillPageDelay(attempts));
+  clearBackfillBackoff(storage, [...outcome.clear, ...outcome.tombstone]);
   const after = backfillStatus(storage, candidates, at);
   return { remaining: after.due, retryAt: after.retryAt };
 }

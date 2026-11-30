@@ -530,3 +530,57 @@ test("an entry written while a pass waits on a host makes the next search compar
   assert.deepEqual(next.indexing, { pending: 1 });
   assert.equal(w.catalog.searchBackfill.state.name, "scheduled");
 });
+
+test("the sweep asks about rows the entries do not list and settles each by its host's answer", async (t) => {
+  const w = await backfillWorld(t);
+  // Rows with no entry: pushed earlier, when the account still listed them.
+  for (const n of [1, 2, 3, 4, 5]) await w.push(n, { source: n === 3 ? "owned" : "shared" });
+  // 1: purged. 2: alive, access gone. 3: a Project content document.
+  // 4: does not answer. 5: access gone, but a new grant's push lands while
+  // the pass waits.
+  w.host(1, () => Response.json({ outcome: "unavailable", recipient: false, state: "deleted" }));
+  w.host(2, () => Response.json({ outcome: "synced", recipient: false, state: "active" }));
+  w.host(3, () => Response.json({ outcome: "synced", recipient: true, state: "active" }));
+  w.host(4, () => Response.json({ error: "busy" }, { status: 503 }));
+  w.host(5, async () => {
+    await w.catalog.fetch(
+      new Request("https://pages.internal/internal/search-push", {
+        method: "POST",
+        body: JSON.stringify({
+          source: "shared",
+          push: { ...plan(5, "egret"), acl_revision: 2, revision: 2, snapshot: "snapshot-2" },
+        }),
+      }),
+    );
+    return Response.json({ outcome: "synced", recipient: false, state: "active" });
+  });
+
+  assert.deepEqual((await w.search()).indexing, { pending: 5 });
+  await w.catalog.alarm();
+  assert.deepEqual(w.asked.sort(), [1, 2, 3, 4, 5]);
+  const rows = Object.fromEntries(
+    w.storage
+      .rows("SELECT page_id, removed, acl_revision FROM search_pages")
+      .map((row) => [row.page_id, row]),
+  );
+  assert.equal(rows[id(1)], undefined, "a deleted Page loses every row");
+  assert.equal(
+    w.storage.rows("SELECT count(*) AS n FROM search_sections WHERE page_id = ?", id(1))[0].n,
+    0,
+  );
+  assert.deepEqual(rows[id(2)], { page_id: id(2), removed: 1, acl_revision: 1 });
+  assert.equal(rows[id(3)].removed, 0, "the content document keeps its text");
+  assert.equal(rows[id(4)].removed, 0);
+  assert.deepEqual(rows[id(5)], { page_id: id(5), removed: 0, acl_revision: 2 });
+  assert.deepEqual(
+    w.storage.rows("SELECT page_id, attempts, eligible FROM search_backfill ORDER BY page_id"),
+    [
+      { page_id: id(3), attempts: 0, eligible: 0 },
+      { page_id: id(4), attempts: 1, eligible: 1 },
+    ],
+  );
+  // Page 5 is still unlisted and was not settled, so it is pending again;
+  // the settled content document and the answered Pages are not.
+  w.catalog.searchBackfill.changed();
+  assert.deepEqual((await w.search()).indexing, { pending: 2 });
+});

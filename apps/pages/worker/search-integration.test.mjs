@@ -17,12 +17,13 @@ import { clearSearchText } from "./user-search-index.mjs";
  * The Projects world with SQL Catalogs, and Page hosts whose document handle
  * emits `change` with patches, as the repository's DocHandle does, so content
  * activity (and the search push beside each flush) runs on edits.
- * `gate(on)` sets PAGES_SEARCH_INDEX for every object at once.
+ * `setGate(on)` sets PAGES_SEARCH_INDEX for every object at once: `true`
+ * is the label "1", a string is that label, `false` unsets it.
  */
 async function searchWorld(t, { gate = true } = {}) {
   const w = await world(t, { storage: () => new SqlStorage(t) });
   const setGate = (on) => {
-    if (on) w.env.PAGES_SEARCH_INDEX = "1";
+    if (on) w.env.PAGES_SEARCH_INDEX = on === true ? "1" : on;
     else delete w.env.PAGES_SEARCH_INDEX;
   };
   setGate(gate);
@@ -150,7 +151,65 @@ async function searchWorld(t, { gate = true } = {}) {
     if (!row) return undefined;
     return row.removed ? "removed" : "indexed";
   };
-  return { ...w, setGate, restart, create, edit, setRole, search, found, indexed };
+  /** Run `principal`'s Catalog alarm while it is armed, as the runtime
+   * would, at most `most` times. Returns how many ran. */
+  const backfill = async (principal, most = 5) => {
+    const catalog = w.catalog(principal);
+    const storage = w.catalogStorage(principal);
+    let passes = 0;
+    while (storage.alarmAt !== null && passes < most) {
+      storage.alarmAt = null;
+      passes++;
+      await catalog.alarm();
+      await w.settle();
+    }
+    return passes;
+  };
+  /** `principal`'s section rows for a Page, title row included. */
+  const sectionCount = (principal, pageId) =>
+    w
+      .catalogStorage(principal)
+      .rows("SELECT count(*) AS n FROM search_sections WHERE page_id = ?", pageId)[0].n;
+  /** Every `/internal/search-sync` a Catalog sends, as `[pageId, recipient]`. */
+  const syncs = [];
+  const hosts = w.env.PAGES;
+  w.env.PAGES = {
+    getByName: (pageId) => ({
+      fetch: async (request) => {
+        if (new URL(request.url).pathname === "/internal/search-sync")
+          syncs.push([pageId, (await request.clone().json()).recipient]);
+        return hosts.getByName(pageId).fetch(request);
+      },
+    }),
+  };
+  const purge = async (pageId) => {
+    const trashed = await w.call("owner", "delete_page", { page_id: pageId, nonce: w.key() });
+    assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+    const preview = await w.call("owner", "purge_page", { page_id: pageId, action: "preview" });
+    const purged = await w.call("owner", "purge_page", {
+      page_id: pageId,
+      action: "confirm",
+      preview_token: preview.body.preview_token,
+      nonce: w.key(),
+    });
+    assert.equal(purged.status, 200, JSON.stringify(purged.body));
+    await w.settle();
+  };
+  return {
+    ...w,
+    setGate,
+    restart,
+    create,
+    edit,
+    setRole,
+    search,
+    found,
+    indexed,
+    backfill,
+    sectionCount,
+    syncs,
+    purge,
+  };
 }
 
 function stopHost(page) {
@@ -316,4 +375,110 @@ test("with the gate off no host keeps a push record, no Catalog runs SQL, and se
     assert.equal(storage.executed, 0, principal);
     assert.equal(storage.alarmAt, null, principal);
   }
+});
+
+test("a new gate label marks every row incomplete once, and the backfill restores them", async (t) => {
+  const w = await searchWorld(t);
+  const { page_id: pageId } = await w.create("Epsilon ledger", "The godwit wades.");
+  const storage = w.catalogStorage(w.owner);
+  assert.deepEqual(await w.found("owner", "godwit"), [pageId]);
+  assert.equal(w.catalog(w.owner).searchBackfill.state.name, "complete");
+
+  w.setGate("2");
+  const first = await w.search("owner", { query: "godwit" });
+  // The text stays while the host is asked again.
+  assert.deepEqual(
+    first.body.results.map((result) => result.page_id),
+    [pageId],
+  );
+  assert.deepEqual(first.body.indexing, { pending: 1 });
+  assert.deepEqual(storage.rows("SELECT complete FROM search_pages"), [{ complete: 0 }]);
+  assert.equal(await w.backfill(w.owner), 1);
+  assert.deepEqual(storage.rows("SELECT complete FROM search_pages"), [{ complete: 1 }]);
+  assert.deepEqual(storage.rows("SELECT label FROM search_epoch"), [{ label: "2" }]);
+  // Under the same label nothing is marked again.
+  const again = await w.search("owner", { query: "godwit" });
+  assert.equal(again.body.indexing, null);
+  assert.deepEqual(storage.rows("SELECT complete FROM search_pages"), [{ complete: 1 }]);
+});
+
+test("a Page purged while the gate was off leaves no text in any reader's index", async (t) => {
+  const w = await searchWorld(t);
+  const { page_id: pageId } = await w.create("Zeta ledger", "The avocet sweeps the mud.");
+  await w.setRole(pageId, "viewer");
+  assert.ok(w.sectionCount(w.owner, pageId) > 0);
+  assert.ok(w.sectionCount(w.member, pageId) > 0);
+
+  // A deploy turns the gate off; the host restarts without a writer, and
+  // the purge sends no removal.
+  w.setGate(false);
+  await w.restart(pageId);
+  await w.purge(pageId);
+  assert.ok(w.sectionCount(w.member, pageId) > 0, "the member still holds the text");
+  assert.ok(await w.pages.get(pageId).ctx.storage.get(SEARCH_PUSH_KEY));
+
+  // Search comes back under a new label: both accounts search, and their
+  // backfills ask the Page's host.
+  w.setGate("2");
+  for (const who of ["owner", "member"]) {
+    const answer = await w.search(who, { query: "avocet" });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    assert.deepEqual(answer.body.results, []);
+  }
+  await w.backfill(w.owner);
+  await w.backfill(w.member);
+  // The owner's entries no longer list the Page: its sweep asked anyway.
+  assert.ok(w.syncs.some(([id, recipient]) => id === pageId && recipient === w.owner));
+  for (const principal of [w.owner, w.member]) {
+    assert.equal(w.sectionCount(principal, pageId), 0, principal);
+    const [row] = w
+      .catalogStorage(principal)
+      .rows("SELECT removed FROM search_pages WHERE page_id = ?", pageId);
+    assert.ok(!row || row.removed === 1, principal);
+  }
+  assert.equal(await w.pages.get(pageId).ctx.storage.get(SEARCH_PUSH_KEY), undefined);
+  for (const who of ["owner", "member"])
+    assert.equal((await w.search(who, { query: "avocet" })).body.indexing, null, who);
+});
+
+test("a Page edited while the gate was off is current in a direct reader's index after its backfill", async (t) => {
+  const w = await searchWorld(t);
+  const { page_id: pageId } = await w.create("Eta ledger", "The dunlin feeds.");
+  await w.setRole(pageId, "viewer");
+  assert.deepEqual(await w.found("member", "dunlin"), [pageId]);
+
+  w.setGate(false);
+  await w.restart(pageId);
+  await w.edit(pageId, [{ op: "insert_markdown", markdown: "A whimbrel lands." }]);
+  // A deploy turns the gate back on under a new label. The member's entry
+  // has no newer content time, so only the label tells its index to ask.
+  w.setGate("2");
+  await w.restart(pageId);
+  const before = await w.search("member", { query: "whimbrel" });
+  assert.deepEqual(before.body.results, []);
+  assert.deepEqual(before.body.indexing, { pending: 1 });
+  await w.backfill(w.member);
+  assert.deepEqual(await w.found("member", "whimbrel"), [pageId]);
+});
+
+test("a Project's content document is asked about once and then left alone", async (t) => {
+  const w = await searchWorld(t);
+  const project = await w.createProject("Launch", "Kickoff with the sanderling crew.");
+  await w.settle();
+  const contentId = project.document_id;
+  assert.equal(w.indexed(w.owner, contentId), "indexed");
+
+  const first = await w.search("owner", { query: "sanderling" });
+  assert.deepEqual(first.body.indexing, { pending: 1 });
+  await w.backfill(w.owner);
+  const asked = () => w.syncs.filter(([pageId]) => pageId === contentId).length;
+  assert.equal(asked(), 1);
+  assert.equal(w.indexed(w.owner, contentId), "indexed");
+  assert.equal(w.catalog(w.owner).searchBackfill.state.name, "complete");
+
+  // The entries change and the backfill compares again: nothing to ask.
+  await w.create("Theta ledger", "Unrelated text.");
+  assert.equal((await w.search("owner", { query: "sanderling" })).body.indexing, null);
+  await w.backfill(w.owner);
+  assert.equal(asked(), 1);
 });

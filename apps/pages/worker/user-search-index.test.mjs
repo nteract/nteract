@@ -27,12 +27,15 @@ import {
   SEARCH_CANDIDATE_WINDOW_MAX,
   SEARCH_RANK_DEPTH,
   SEARCH_RECENCY,
+  adoptSearchEpoch,
   applyPagePush,
   asProjectHits,
   backfillBackoff,
   clearBackfillBackoff,
   clearSearchText,
+  dropIndexedPages,
   forgetPageActivity,
+  indexFences,
   indexStats,
   markBackfillIneligible,
   mergeHits,
@@ -46,6 +49,7 @@ import {
   recordPageActivity,
   removePage,
   searchIndex,
+  unlistedPages,
 } from "./user-search-index.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -1097,18 +1101,19 @@ test("FTS operators in a query are plain words", async (t) => {
 
 test("migrations are idempotent and the two chains are independent", async (t) => {
   const storage = index(t);
-  assert.equal(migrateSearchIndex(storage), 2);
+  assert.equal(migrateSearchIndex(storage), 3);
   assert.equal(migratePageActivity(storage), 1);
   recordPageActivity(storage, { pageId: id(1), editedAt: ago(1) });
   // Dropping the activity chain's version table reruns only its idempotent
   // statements; the projection's chain is untouched.
   storage.sql.exec("DROP TABLE page_activity_schema");
   assert.equal(migratePageActivity(storage), 1);
-  assert.equal(migrateSearchIndex(storage), 2);
+  assert.equal(migrateSearchIndex(storage), 3);
   assert.deepEqual(recentPageActivity(storage), [[id(1), NOW - DAY, 0]]);
   assert.deepEqual(storage.rows("SELECT version, name FROM search_schema"), [
     { version: 1, name: "search_index" },
     { version: 2, name: "search_backfill" },
+    { version: 3, name: "search_epoch" },
   ]);
 });
 
@@ -1164,4 +1169,59 @@ test("a window widens the candidates past SEARCH_MAX_LIMIT, up to its own cap", 
   // A wider window extends a narrower one.
   const narrow = ids(search(storage, "egret", { limit: 1, window: 10 }));
   assert.deepEqual(ids(search(storage, "egret", { limit: 1, window: 40 })).slice(0, 10), narrow);
+});
+
+test("adoptSearchEpoch marks live rows incomplete once per new label, and keeps tombstones", async (t) => {
+  const storage = index(t);
+  // A new index with no rows only stores the label.
+  assert.equal(adoptSearchEpoch(storage, "1"), false);
+  await indexPage(t, storage, { n: 1, title: "One", markdown: "kestrel" });
+  await indexPage(t, storage, { n: 2, title: "Two", markdown: "kestrel" });
+  removePage(storage, { pageId: id(2), aclRevision: 2, lifecycleRevision: 1, now: NOW });
+  assert.equal(adoptSearchEpoch(storage, "1"), false);
+  assert.deepEqual(pagesToIndex(storage, [id(1)], SEARCH_BUILDER_VERSION), []);
+  assert.equal(adoptSearchEpoch(storage, "2"), true);
+  assert.deepEqual(
+    storage.rows("SELECT page_id, complete, removed FROM search_pages ORDER BY page_id"),
+    [
+      { page_id: id(1), complete: 0, removed: 0 },
+      { page_id: id(2), complete: 0, removed: 1 },
+    ],
+  );
+  // The text stays; the next push replaces it.
+  assert.deepEqual(ids(search(storage, "kestrel")), [id(1)]);
+  assert.deepEqual(pagesToIndex(storage, [id(1)], SEARCH_BUILDER_VERSION), [id(1)]);
+  assert.equal(adoptSearchEpoch(storage, "2"), false);
+  // An index from before labels, with rows, is marked once too.
+  const older = index(t);
+  await indexPage(t, older, { n: 3, title: "Three", markdown: "kestrel" });
+  older.sql.exec("DELETE FROM search_epoch");
+  assert.equal(adoptSearchEpoch(older, "2"), true);
+  assert.deepEqual(older.rows("SELECT complete FROM search_pages"), [{ complete: 0 }]);
+});
+
+test("unlistedPages names live rows outside the list; dropIndexedPages deletes every row of a Page", async (t) => {
+  const storage = index(t);
+  for (const n of [1, 2, 3]) await indexPage(t, storage, { n, title: `P${n}`, markdown: "plover" });
+  removePage(storage, { pageId: id(3), aclRevision: 2, lifecycleRevision: 1, now: NOW });
+  assert.deepEqual(unlistedPages(storage, [id(1)]), [id(2)]);
+  assert.deepEqual(unlistedPages(storage, []), [id(1), id(2)]);
+  assert.deepEqual(
+    indexFences(storage, [id(2), id(3), id(9)]),
+    new Map([
+      [id(2), { aclRevision: 1, lifecycleRevision: 1 }],
+      [id(3), { aclRevision: 2, lifecycleRevision: 1 }],
+    ]),
+  );
+  raiseBackfillBackoff(storage, [id(1), id(2)], () => NOW);
+  dropIndexedPages(storage, [id(2), id(3)]);
+  for (const table of ["search_pages", "search_sections", "search_backfill"])
+    assert.deepEqual(
+      storage.rows(`SELECT DISTINCT page_id FROM ${table} ORDER BY page_id`),
+      [{ page_id: id(1) }],
+      table,
+    );
+  integrity(storage);
+  assert.deepEqual(ids(search(storage, "plover")), [id(1)]);
+  dropIndexedPages(storage, []);
 });
