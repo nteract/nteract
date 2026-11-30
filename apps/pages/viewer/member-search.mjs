@@ -259,7 +259,9 @@ export function createMemberSearch({
     if (current.name === "waiting" || current.name === "searching") dispatch({ type: "reset" });
     else if (current.name === "limited") {
       const remaining =
-        limitDeadline === null ? current.retryAfterMs : Math.max(0, limitDeadline - scheduler.now());
+        limitDeadline === null
+          ? current.retryAfterMs
+          : Math.max(0, limitDeadline - scheduler.now());
       scheduleWait(remaining);
     }
   }

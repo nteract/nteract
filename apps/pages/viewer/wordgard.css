@@ -973,9 +973,7 @@
   justify-content: center;
   border-radius: 999px;
 }
-.wordgard-diagram-actions
-  .embed-discussion:has(.embed-comment[hidden])
-  > .embed-comment-count {
+.wordgard-diagram-actions .embed-discussion:has(.embed-comment[hidden]) > .embed-comment-count {
   min-width: 32px;
   padding-inline: 10px;
   justify-content: center;
