@@ -1,8 +1,10 @@
 # Indexed search for Pages
 
-**Status:** Research and a prototype, 2026-11-29. Scope is decided (see
-[Decisions](#decisions)); the architecture is not. The prototype is in the tree
-and nothing calls it. Search in Pages is still title-only.
+**Status:** Research and two prototypes, 2026-11-29. Scope is decided (see
+[Decisions](#decisions)). The per-user index is built and measured in a
+Durable Object on celld; how it is wired into the Page host and the Catalog is
+not decided. Nothing calls either prototype. Search in Pages is still
+title-only.
 
 ## The need
 
@@ -56,13 +58,14 @@ An embedding is one more column on a section row.
 | Vector index: Vectorize with a hosted model | No | Yes | For semantic search later. celld has no model endpoint. |
 | External search service | Yes | Yes | Content leaves the service boundary and access lists must be copied there. Not justified at this size. |
 
-## The prototype
+## The D1 prototype
 
 | File | What it does |
 | --- | --- |
 | [celld-fts5-probe.mjs](../../apps/pages/scripts/celld-fts5-probe.mjs) | Runs FTS5 through a D1 binding and through Durable Object SQL on celld. |
 | [search-sections.mjs](../../apps/pages/model/search-sections.mjs) | Projects a loaded Page into search rows, one per heading-to-heading section, with the anchors and node ids `read_page` reports. |
 | [search-index.mjs](../../apps/pages/worker/search-index.mjs) | The `pages_catalog_search_*` projection in D1: a fenced per-Page write that rewrites only changed sections, a removal, and `searchPages`. |
+| [search-text.mjs](../../apps/pages/worker/search-text.mjs) | What both prototypes share: the query parser, the text cleaner, the limits, weights and snippet marks. |
 | [search-prototype.mjs](../../apps/pages/scripts/search-prototype.mjs) | Imports the repository's Markdown docs as real Pages, then times writes and queries. `--celld` uses celld's D1; `--scale N` replicates the corpus. |
 
 Run from `apps/pages`:
@@ -77,6 +80,143 @@ node scripts/search-prototype.mjs --scale 5000
 `searchPages` returns candidates. A caller must have each Page's host confirm
 access before it returns a title, heading or snippet. User text never reaches
 `MATCH` raw: a small parser turns it into quoted FTS5 terms.
+
+## The per-user index prototype
+
+One index per account, in the SQLite storage of that account's Catalog
+object. It is the first Durable Object SQL in Pages.
+
+| File | What it does |
+| --- | --- |
+| [user-search-index.mjs](../../apps/pages/worker/user-search-index.mjs) | The index: tables, a fenced push, a fenced removal, activity, `searchIndex` and `mergeHits`. |
+| [search-push.mjs](../../apps/pages/worker/search-push.mjs) | The Page host's side, with no I/O: who receives a Page's rows, who gets a removal, and what one push carries. |
+| [object-sql-schema.mjs](../../apps/pages/worker/object-sql-schema.mjs) | Versioned migrations for Durable Object SQL, the twin of `d1-schema.mjs`. |
+| [sqlite-object.mjs](../../apps/pages/test/sqlite-object.mjs) | A test double for `ctx.storage.sql` and `transactionSync` on `node:sqlite`. |
+| [user-search-prototype.mjs](../../apps/pages/scripts/user-search-prototype.mjs) | Runs the index in a real Durable Object under celld with two accounts and a Project, and times it. |
+
+```bash
+node scripts/user-search-prototype.mjs
+node scripts/user-search-prototype.mjs --scale 2000
+```
+
+### What it holds
+
+- `search_sections` and `search_fts` hold the text. They are a projection:
+  Page hosts can rebuild them.
+- `search_pages` holds one row for each Page with its revisions. Those rows
+  and the tombstones are not rebuildable, because no Page host re-sends a
+  removal. A rebuild clears the text and keeps them.
+- `page_activity` is normative: when this account's person last edited and
+  last opened each Page. It has its own migration chain, so clearing the
+  projection never touches it. A row can name a Page whose text is in another
+  account's index.
+
+### How a Page's rows arrive
+
+The recipients are the owner and each person the Page is shared with
+directly, the same list the title projection delivers to. A direct share
+holds at most 100 people.
+
+A push names every section of the Page in order by its hash and carries text
+only for the rows the host believes the recipient lacks. The recipient answers
+with the keys it is missing, and the host sends those. A host that was just
+loaded sends the order alone. The same exchange serves a flush, a new share
+and the backfill.
+
+A push carries three revisions from the Page host: its access revision, its
+lifecycle revision, and a push revision the host raises each time the Page's
+search rows change. The index refuses a push that is behind on any of them. A
+removal carries the access and lifecycle revisions and no content. It leaves a
+tombstone with those revisions and nothing else, so a push that was already on
+its way cannot bring the Page back; a later grant or a restore, at a higher
+revision, can. Trash removes a Page from every index.
+
+The content time feeds recency and orders nothing. A Page that was never
+edited has none and is indexed without one. A time ahead of the clock is
+refused, as the Catalog's title projection refuses it.
+
+### How a Project's Pages are searched
+
+They are not copied to members. A Project's owner owns every Page in it, so
+the owner's index holds them. A member's Catalog asks each Project owner's
+Catalog and merges the lists. `list_pages` with `project_id` already reaches
+Project Pages this way. Nothing is written when a member joins or leaves, and
+a large Project costs nothing extra on a write.
+
+The index stores no Project. A Page object stores no location: the owner's
+Catalog derives a Page's Project by walking parents to the root. The Catalog
+passes the Project's Page ids with the search. A stored column would be a
+second copy that every move of a subtree has to update, and it measured no
+faster.
+
+The member's Catalog sends its 200 most recently touched Pages with that
+request, so the owner's index ranks with the member's activity and not the
+owner's. Those times are used inside the request and are not stored.
+
+### Ranking
+
+`score = (1 + mine + content) / (20 + position)`. `position` is the Page's
+place in text order inside one index, from 1. `mine` is 1 for a Page this
+person edited or opened just now and halves after 14 days. `content` is 0.5
+for a Page whose content changed just now and halves the same way. A Page
+touched just now climbs about 20 text positions over untouched ones.
+
+The score uses the position and not bm25's number. bm25 depends on each
+index's own statistics: in a small index a common word scores close to zero,
+so a multiplier does nothing to it, and scores from two Catalogs do not
+compare. Positions do.
+
+The text order comes from SQL. The recency arithmetic is in JavaScript, so it
+depends on no SQL date or math function. A search uses at most the 200 Pages
+the person touched most recently. A query with nothing to match lists Pages by
+the newest of the three times, which answers "what was I working on" with no
+words at all.
+
+### Measurements
+
+celld 0.6.3 on a development Mac. Times are measured from the client over
+HTTP, so they include celld's routing.
+
+| | 113 Pages | 2,000 Pages |
+| --- | --- | --- |
+| Owner's index size | 5.4 MB for 1.7 MB of text | 92 MB for 31 MB of text |
+| Search of one's own index, p50 / p95 | 1.7 / 3.1 ms | 10 / 27 ms |
+| Member's search with one Project owner merged, p50 / p95 | 2.2 / 3.8 ms | 12 / 33 ms |
+| First push of a Page to one recipient, p50 | 24 ms | 23 ms |
+| Push of unchanged content, p50 | 11 ms | 10 ms |
+| Section rows written when one section changes | 1 | 1 |
+| Finding which of the ids need indexing | 0.3 ms | 1.2 ms |
+
+- Across five runs at 2,000 Pages, as the ranking changed, the owner's search
+  p95 was 28, 55, 33, 27 and 27 ms. The spread between runs is not
+  characterized.
+- The member belongs to two Projects with one owner. Its search reads the
+  owner's index once, with both Projects' Page ids.
+- The 2,000-Page corpus repeats the same docs, so common-word counts are
+  inflated, as in the D1 run.
+- The member's searches at 2,000 Pages carried a full list of 200 activity
+  entries.
+- With the member's activity sent, a Project Page the member opened just now
+  is first for the empty query and third or fourth for a matching query at
+  2,000 Pages. Without it, the Page is outside the top 10 for both.
+- A push replayed after a removal is refused, and the Page stays out. A push
+  at an older revision replayed after an edit is refused, and the edit stays.
+- `transactionSync` commits, rolls back and nests on celld.
+
+### Limits of the prototype
+
+- Recency lifts a Page about 20 text positions. A Page touched today with a
+  much weaker match stays below.
+- Each index's first hit scores alike. A member's own small index places its
+  Pages near the top of a merge with a large Project.
+- A tombstone stays for every Page removed from an index, and a marker for
+  every purged Page a person had touched.
+- The Page host does not yet keep a push revision. It has to store one beside
+  its content time.
+- A person who reaches a Page only through a link audience (a company domain
+  or an organization grant) is not a recipient.
+- Nothing calls `recordPageActivity`. The Page host knows who wrote each
+  change. It does not yet tell anyone's Catalog that a person opened a Page.
 
 ## Findings
 
@@ -179,15 +319,19 @@ design against.
 ## Cloudflare
 
 celld follows Cloudflare's Workers surface, so a feature celld accepts is
-taken as supported on Cloudflare. celld's
-[D1 page](https://celld.dev/docs/services/d1) names the `fts5` and `fts5vocab`
-virtual tables as allowed. Its Durable Objects page does not mention FTS5; the
-probe is the evidence there. Nothing here was run on Cloudflare itself.
+taken as supported on Cloudflare. Nothing here was run on Cloudflare itself.
 
-Still not known:
-
-- Whether a D1 export accepts a database that holds virtual tables.
-- What D1 bills for an FTS5 write.
+- Cloudflare's
+  [SQLite storage API page](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)
+  lists FTS5, with `fts5vocab`, among the extensions a Durable Object
+  supports. It says a write to a virtual table counts toward rows written.
+- Its [limits page](https://developers.cloudflare.com/durable-objects/platform/limits/)
+  gives 10 GB of storage for one object on the paid plan, a 100 KB statement
+  and 100 bound parameters. At three times the text size, 10 GB holds about
+  3 GB of Page text for one account.
+- celld's [D1 page](https://celld.dev/docs/services/d1) names the `fts5` and
+  `fts5vocab` virtual tables as allowed. Its Durable Objects page does not
+  mention FTS5; the probe and the per-user harness are the evidence there.
 
 celld's compatibility page lists a `sqlite_vec` flag. It was not tried. It
 bears on where vectors are stored later.
@@ -208,19 +352,31 @@ Made 2026-11-29.
 
 ## Open questions
 
-1. How do a Project's Pages reach a member's search? The Page host holds no
-   member list, and the Project object calls neither Pages nor Catalogs. A
-   Project's owner owns every Page in it, so the owner's index already holds
-   them. Two shapes: copy rows into each member's index, or have a member's
-   search also ask each Project owner's Catalog, the way `list_pages` with
-   `project_id` reaches Project Pages today.
-2. What happens when a person gains or loses access to a Page shared with them
-   directly?
-3. Which per-person facts feed the ranking, and where do they live? The
-   Catalog has `content_updated_at`. The Page host knows who wrote each
-   change. Nothing records who opened a Page.
-4. What drives the backfill, and what re-indexes every Page when the section
-   builder's version changes?
-5. Is search a new MCP tool, or `list_pages` with a body-text mode? Pages has
-   22 tools. `list_pages` has 11 arguments, a cursor and three sorts, and
-   returns Pages; a search returns ranked passages.
+The prototype takes a position on the first four. None of it is wired, so
+each is still a choice.
+
+1. **A Project's Pages.** The prototype searches the Project owner's index at
+   read time, with the Page ids from the owner's location scan. The member's
+   Catalog has to learn which Projects to ask and who owns them, and the
+   Project object has to confirm membership, as it does for a listing.
+2. **Access changes on a direct share.** A grant sends the order and the new
+   reader's index answers with every key. A revoke sends a removal. The Page
+   host has to send both when its access list changes. A row that outlives its
+   access is still only a candidate: a shared hit is confirmed with its Page
+   host before anything is shown, which wakes at most one Page object per
+   shared hit returned.
+3. **Recording activity.** Who tells a person's Catalog that they opened or
+   edited a Page, and how often? An open already passes through the Page host
+   with the person's identity. `page_activity` is a new stored fact about a
+   person.
+4. **The backfill.** `pagesToIndex` answers which Pages lack current rows.
+   What walks an account's Pages, how fast, and what wakes each Page host to
+   push is not built. A change to the section builder's version reuses the
+   same pass.
+5. **Link-audience readers.** They get rows from neither path above.
+6. **The tool.** A new MCP tool, or `list_pages` with a body-text mode? Pages
+   has 22 tools. `list_pages` has 11 arguments, a cursor and three sorts, and
+   returns Pages; a search returns ranked passages with no stable cursor.
+7. **Where a search runs in the Catalog.** Most Catalog requests wait in its
+   serial queue. A search is a synchronous read and could skip it, as the
+   location and card requests do.
