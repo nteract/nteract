@@ -37,6 +37,7 @@ const revocation = process.argv.includes("--revocation");
 const coldOpen = process.argv.includes("--cold-open");
 const commenter = process.argv.includes("--commenter");
 const contentActivity = process.argv.includes("--content-activity");
+const search = process.argv.includes("--search");
 const cards = process.argv.includes("--cards");
 const cardImages = process.argv.includes("--card-images");
 const listingBench = process.argv.includes("--listing-bench");
@@ -62,6 +63,7 @@ if (
     coldOpen,
     commenter,
     contentActivity,
+    search,
     cards,
     cardImages,
     listingBench,
@@ -70,7 +72,7 @@ if (
   ].filter(Boolean).length > 1
 )
   throw new Error(
-    "Choose one qualification: --sources-panel, --domain-view, --images, --datasets, --views, --views-layout, --views-stored, --mcp-images, --task-lists, --admission, --build-update, --trash, --unopened, --projects, --revocation, --cold-open, --commenter, --content-activity, --cards, --card-images, --listing-bench, --home-boot or --library-lcp",
+    "Choose one qualification: --sources-panel, --domain-view, --images, --datasets, --views, --views-layout, --views-stored, --mcp-images, --task-lists, --admission, --build-update, --trash, --unopened, --projects, --revocation, --cold-open, --commenter, --content-activity, --search, --cards, --card-images, --listing-bench, --home-boot or --library-lcp",
   );
 const children = new Set();
 let canceled = false;
@@ -227,6 +229,7 @@ try {
         PAGES_E2E_ONLY: "true",
         ...(domainView ? { PAGES_COMPANY_VIEW_DOMAINS: "anaconda.com" } : {}),
         PAGES_CATALOG_INDEX: "1",
+        ...(search ? { PAGES_SEARCH_INDEX: "1" } : {}),
         NOTEBOOK_CLOUD_APP_SESSION_SECRET: sessionSecret,
         NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
         NOTEBOOK_CLOUD_OIDC_FLOW: "server",
@@ -352,7 +355,7 @@ try {
     });
     buildId = next;
   }
-  // The admission, unopened-page and listing smokes ask the harness to stop
+  // The admission, unopened-page, listing and search smokes ask the harness to stop
   // and restart the same runtime directory, so persisted Pages, sessions, and
   // bindings survive the restart.
   const restartOnRequest = async (message, child) => {
@@ -385,45 +388,47 @@ try {
             ? "scripts/card-images-smoke.mjs"
             : contentActivity
               ? "scripts/content-activity-smoke.mjs"
-              : revocation
-                ? "scripts/revocation-smoke.mjs"
-                : coldOpen
-                  ? "scripts/cold-open-benchmark.mjs"
-                  : commenter
-                    ? "scripts/commenter-smoke.mjs"
-                    : projects
-                      ? "scripts/projects-smoke.mjs"
-                      : trash
-                        ? "scripts/trash-smoke.mjs"
-                        : unopened
-                          ? "scripts/unopened-page-smoke.mjs"
-                          : admission
-                            ? "scripts/admission-smoke.mjs"
-                            : taskLists
-                              ? "scripts/task-lists-smoke.mjs"
-                              : mcpImages
-                                ? "scripts/mcp-image-import-smoke.mjs"
-                                : images
-                                  ? "scripts/images-smoke.mjs"
-                                  : datasets
-                                    ? "scripts/datasets-smoke.mjs"
-                                    : views
-                                      ? "scripts/views-smoke.mjs"
-                                      : viewsLayout
-                                        ? "scripts/views-layout-smoke.mjs"
-                                        : viewsStored
-                                          ? "scripts/views-stored-smoke.mjs"
-                                          : domainView
-                                            ? "scripts/domain-sharing-smoke.mjs"
-                                            : buildUpdate
-                                              ? "scripts/build-update-smoke.mjs"
-                                              : listingBench
-                                                ? "scripts/listing-benchmark.mjs"
-                                                : homeBoot
-                                                  ? "scripts/home-boot-smoke.mjs"
-                                                  : libraryLcp
-                                                    ? "scripts/library-lcp-benchmark.mjs"
-                                                    : "scripts/sharing-smoke.mjs",
+              : search
+                ? "scripts/search-smoke.mjs"
+                : revocation
+                  ? "scripts/revocation-smoke.mjs"
+                  : coldOpen
+                    ? "scripts/cold-open-benchmark.mjs"
+                    : commenter
+                      ? "scripts/commenter-smoke.mjs"
+                      : projects
+                        ? "scripts/projects-smoke.mjs"
+                        : trash
+                          ? "scripts/trash-smoke.mjs"
+                          : unopened
+                            ? "scripts/unopened-page-smoke.mjs"
+                            : admission
+                              ? "scripts/admission-smoke.mjs"
+                              : taskLists
+                                ? "scripts/task-lists-smoke.mjs"
+                                : mcpImages
+                                  ? "scripts/mcp-image-import-smoke.mjs"
+                                  : images
+                                    ? "scripts/images-smoke.mjs"
+                                    : datasets
+                                      ? "scripts/datasets-smoke.mjs"
+                                      : views
+                                        ? "scripts/views-smoke.mjs"
+                                        : viewsLayout
+                                          ? "scripts/views-layout-smoke.mjs"
+                                          : viewsStored
+                                            ? "scripts/views-stored-smoke.mjs"
+                                            : domainView
+                                              ? "scripts/domain-sharing-smoke.mjs"
+                                              : buildUpdate
+                                                ? "scripts/build-update-smoke.mjs"
+                                                : listingBench
+                                                  ? "scripts/listing-benchmark.mjs"
+                                                  : homeBoot
+                                                    ? "scripts/home-boot-smoke.mjs"
+                                                    : libraryLcp
+                                                      ? "scripts/library-lcp-benchmark.mjs"
+                                                      : "scripts/sharing-smoke.mjs",
     ],
     {
       env: {
@@ -437,11 +442,11 @@ try {
           PAGES_E2E_FIXTURE_ID: imageSource.identity,
         }),
       },
-      ...((admission || buildUpdate || listingBench || unopened) && {
+      ...((admission || buildUpdate || listingBench || unopened || search) && {
         stdio: ["inherit", "inherit", "inherit", "ipc"],
       }),
     },
-    admission || buildUpdate || listingBench || unopened ? restartOnRequest : undefined,
+    admission || buildUpdate || listingBench || unopened || search ? restartOnRequest : undefined,
   );
   const result = JSON.parse(await readFile(path.join(output, "report.json"), "utf8"));
   if (!result.cleaned || result.failure)
