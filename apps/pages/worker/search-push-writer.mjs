@@ -459,11 +459,13 @@ export class SearchCallRefused extends Error {
  * Sends `/internal/search-remove` at `metadata`'s revisions (the deleted
  * record's) to every principal in `held`, `bounds.concurrency` at a time,
  * through `send` (the writer's contract). A principal whose Catalog
- * answered leaves `held`: a 200, whether it applied the removal or not, or
- * a SearchCallRefused (4xx). The reduced record is stored; once `held` is
- * empty the record is deleted. Throws while any Catalog has not answered,
- * so the lifecycle repeats the step, as it repeats a failed tag delete. No
- * record: nothing to do.
+ * decided leaves `held`: a 200, whether it applied the removal or not, or a
+ * SearchCallRefused other than a 404. A 404 is a Catalog that does not know
+ * the route, one whose gate is still off while a deploy rolls out, so it
+ * counts as unanswered like a throw, a timeout or a 5xx. The reduced record
+ * is stored; once `held` is empty the record is deleted. Throws while any
+ * Catalog has not decided, so the lifecycle repeats the step, as it repeats
+ * a failed tag delete. No record: nothing to do.
  */
 export async function removeDeletedPage({ storage, metadata, send, bounds = searchPushBounds }) {
   const record = searchPushRecord(await storage.get(SEARCH_PUSH_KEY));
@@ -481,7 +483,7 @@ export async function removeDeletedPage({ storage, metadata, send, bounds = sear
       await send(principal, "/internal/search-remove", body);
       return true;
     } catch (error) {
-      if (error instanceof SearchCallRefused) return true;
+      if (error instanceof SearchCallRefused && error.status !== 404) return true;
       unanswered ??= error;
       return false;
     }
