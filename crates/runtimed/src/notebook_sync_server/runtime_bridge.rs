@@ -4,16 +4,10 @@ const KERNEL_LAUNCH_RETRY_BACKOFF_INITIAL: std::time::Duration =
     std::time::Duration::from_millis(100);
 const KERNEL_LAUNCH_RETRY_BACKOFF_MAX: std::time::Duration = std::time::Duration::from_millis(500);
 
-pub(crate) async fn send_runtime_agent_command(
-    room: &NotebookRoom,
+pub(crate) async fn send_runtime_agent_command_on_channel(
+    tx: &RuntimeAgentRequestSender,
     request: notebook_protocol::protocol::RuntimeAgentRequest,
 ) -> anyhow::Result<()> {
-    let tx = {
-        let guard = room.runtime_agent_request_tx.lock().await;
-        guard
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("Runtime agent not connected"))?
-    };
     let envelope = notebook_protocol::protocol::RuntimeAgentRequestEnvelope {
         id: uuid::Uuid::new_v4().to_string(),
         request,
@@ -24,28 +18,25 @@ pub(crate) async fn send_runtime_agent_command(
     Ok(())
 }
 
-/// Send a query to the runtime agent and wait for a sync response.
-///
-/// Lifecycle and environment queries also wait for an agent acknowledgement.
-pub(crate) async fn send_runtime_agent_query(
+pub(crate) async fn send_runtime_agent_command(
     room: &NotebookRoom,
     request: notebook_protocol::protocol::RuntimeAgentRequest,
-) -> anyhow::Result<notebook_protocol::protocol::RuntimeAgentResponse> {
-    let timeout = runtime_agent_query_timeout(&request);
-    let sync_lease = if matches!(
-        &request,
-        notebook_protocol::protocol::RuntimeAgentRequest::SyncEnvironment(_)
-    ) {
-        room.local_environment_selection.sync_lease()
-    } else {
-        None
-    };
+) -> anyhow::Result<()> {
     let tx = {
         let guard = room.runtime_agent_request_tx.lock().await;
         guard
             .clone()
             .ok_or_else(|| anyhow::anyhow!("Runtime agent not connected"))?
     };
+    send_runtime_agent_command_on_channel(&tx, request).await
+}
+
+pub(crate) async fn send_runtime_agent_query_on_channel(
+    tx: &RuntimeAgentRequestSender,
+    request: notebook_protocol::protocol::RuntimeAgentRequest,
+    sync_lease: Option<Arc<()>>,
+) -> anyhow::Result<notebook_protocol::protocol::RuntimeAgentResponse> {
+    let timeout = runtime_agent_query_timeout(&request);
     let envelope = notebook_protocol::protocol::RuntimeAgentRequestEnvelope {
         id: uuid::Uuid::new_v4().to_string(),
         request,
@@ -71,6 +62,24 @@ async fn recv_runtime_agent_query_response(
     }
 }
 
+/// Route an RPC request over an established runtime-agent channel.
+///
+/// Commands are fire-and-forget; queries await a correlated reply bounded by
+/// `runtime_agent_query_timeout`. When `sync_lease` is provided for a query, it
+/// is carried in `RuntimeAgentMessage::EnvironmentSyncQuery`.
+pub async fn route_runtime_agent_request(
+    tx: &tokio::sync::mpsc::Sender<RuntimeAgentMessage>,
+    request: notebook_protocol::protocol::RuntimeAgentRequest,
+    sync_lease: Option<Arc<()>>,
+) -> anyhow::Result<notebook_protocol::protocol::RuntimeAgentResponse> {
+    if request.is_command() {
+        send_runtime_agent_command_on_channel(tx, request).await?;
+        Ok(notebook_protocol::protocol::RuntimeAgentResponse::Ok)
+    } else {
+        send_runtime_agent_query_on_channel(tx, request, sync_lease).await
+    }
+}
+
 /// Send an RPC request to the runtime agent.
 ///
 /// Routes commands as fire-and-forget and queries as sync RPCs. Callers that
@@ -80,12 +89,21 @@ pub(crate) async fn send_runtime_agent_request(
     room: &NotebookRoom,
     request: notebook_protocol::protocol::RuntimeAgentRequest,
 ) -> anyhow::Result<notebook_protocol::protocol::RuntimeAgentResponse> {
-    if request.is_command() {
-        send_runtime_agent_command(room, request).await?;
-        Ok(notebook_protocol::protocol::RuntimeAgentResponse::Ok)
+    let sync_lease = if matches!(
+        &request,
+        notebook_protocol::protocol::RuntimeAgentRequest::SyncEnvironment(_)
+    ) {
+        room.local_environment_selection.sync_lease()
     } else {
-        send_runtime_agent_query(room, request).await
-    }
+        None
+    };
+    let tx = {
+        let guard = room.runtime_agent_request_tx.lock().await;
+        guard
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("Runtime agent not connected"))?
+    };
+    route_runtime_agent_request(&tx, request, sync_lease).await
 }
 
 /// Reserve daemon-owned kernel ports, send a launch/restart request, and retry

@@ -392,7 +392,13 @@ async fn recv_frame_with_limit<R: AsyncRead + Unpin>(
 
 /// Receive a length-prefixed frame (up to 100 MiB for data payloads).
 /// Returns `None` on clean disconnect (EOF).
-pub async fn recv_frame<R: AsyncRead + Unpin>(reader: &mut R) -> std::io::Result<Option<Vec<u8>>> {
+///
+/// Named `recv_raw_frame` (rather than `recv_frame`) so cancel-safety linting
+/// can blocklist this `read_exact`-based reader without colliding with the
+/// cancel-safe [`crate::connection::FrameSource::recv_frame`] trait method.
+pub async fn recv_raw_frame<R: AsyncRead + Unpin>(
+    reader: &mut R,
+) -> std::io::Result<Option<Vec<u8>>> {
     recv_frame_with_limit(reader, MAX_FRAME_SIZE).await
 }
 
