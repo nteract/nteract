@@ -1067,12 +1067,37 @@ test("Next waiting thread asks before leaving an unsent comment for another Page
   draft.set(true);
   const f = await nextFixture(t, "user:next-draft");
   await f.answer([f.row("page-b", "t9")]);
+  // A press over a draft reads for a thread on this Page before it asks.
   await act(async () => f.button().click());
-  assert.equal(answers.length, 1, "it asks");
-  assert.equal(nextCalls.length, 1, "a no leaves the draft where it is");
-  assert.deepEqual(f.opened, []);
+  assert.equal(nextCalls.length, 2, "the press reads again");
+  assert.deepEqual(answers, [], "nothing is asked while the read is out");
+  await f.answer([f.row("page-b", "t9")]);
+  assert.equal(answers.length, 1, "it asks once nothing waits on this Page");
+  assert.equal(nextCalls.length, 2, "a no reads nothing more");
+  assert.deepEqual(f.opened, [], "a no leaves the draft where it is");
+  // A yes presses again without the draft and follows the newest row.
   await act(async () => f.button().click());
+  await f.answer([f.row("page-b", "t9")]);
   assert.equal(answers.length, 2);
   await f.answer([f.row("page-b", "t9")]);
   assert.deepEqual(f.opened, [{ id: "page-b", thread: "t9", slug: "Plan-page-b" }]);
+});
+
+test("Next waiting thread follows a thread on this Page without asking about a draft", async (t) => {
+  const answers = [];
+  const confirm = globalThis.confirm;
+  globalThis.confirm = (message) => (answers.push(message), false);
+  const draft = reloadGate.watchDrafts();
+  t.after(() => {
+    globalThis.confirm = confirm;
+    draft.stop();
+  });
+  draft.set(true);
+  const f = await nextFixture(t, "user:next-draft-stays");
+  await f.answer([f.row("page-b", "t9"), f.row("page-a", "t2")]);
+  await act(async () => f.button().click());
+  // The newer row on another Page does not stop the read from taking this one.
+  await f.answer([f.row("page-b", "t9"), f.row("page-a", "t2")]);
+  assert.deepEqual(answers, []);
+  assert.deepEqual(f.opened, [{ id: "page-a", thread: "t2", slug: "Plan-page-a" }]);
 });
