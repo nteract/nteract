@@ -596,6 +596,8 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
       const f = await fixture(t, scope);
       const { page, doc, block, threadId } = readPageFixture(t, f, role);
       const heads = A.getHeads(doc);
+      // The first read's reading marker lasts 10 s; the reads share one instant.
+      t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
       let authority;
       for (const [name, args, check] of [
         [

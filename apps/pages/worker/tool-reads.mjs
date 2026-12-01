@@ -7,6 +7,7 @@ import { listSources, readSource } from "../model/sources-doc.mjs";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
 import { readView, viewSummary } from "../model/view-doc.mjs";
 import { validViewId, viewType } from "../shared/views.mjs";
+import { presenceFor } from "./read-presence.mjs";
 
 export const DEFAULT_READ_BYTES = 128 * 1024;
 /** The largest max_bytes a read takes (read_page, list_page_comments,
@@ -185,35 +186,6 @@ function viewsRead(views, { views: list, view_id }) {
   };
 }
 
-/** `presence` as one read returns it. A `quote` is Page text: the passage of
- * a browser selection, a progress target or an agent's marker, the three
- * places a roster holds one (PageActivity.read). It stays only where `blocks`,
- * the blocks this read returns, holds the passage's block whole. A read
- * without content or of nodes returns no blocks, and a section or a search
- * returns partial ones: those keep where the passage is and omit its text.
- * A list added to the roster with passages of its own needs the same scoping
- * here. */
-function presenceFor(presence, blocks) {
-  const whole = new Set(blocks.filter((block) => !block.partial).map((block) => block.node_id));
-  const scoped = (passage) => {
-    if (passage?.quote === undefined || whole.has(passage.node_id)) return passage;
-    const { quote: _quote, ...located } = passage;
-    return located;
-  };
-  const withTargets = (entry) =>
-    Array.isArray(entry.targets) ? { ...entry, targets: entry.targets.map(scoped) } : entry;
-  return {
-    ...presence,
-    ...(presence.participants && {
-      participants: presence.participants.map((peer) =>
-        peer.selection ? { ...peer, selection: scoped(peer.selection) } : peer,
-      ),
-    }),
-    ...(presence.progress && { progress: presence.progress.map(withTargets) }),
-    ...(presence.agents && { agents: presence.agents.map(withTargets) }),
-  };
-}
-
 /** One captured CRDT revision supplies content, comments and revisions.
  * `revisions` is the host's handle table: `handles([[doc, heads], ...])`
  * names revisions, minting handles when needed, and `heads(doc, handle)`
@@ -234,7 +206,7 @@ function presenceFor(presence, blocks) {
  *
  * read_page adds `presence`, the host's `getPresence(doc)`, while anyone is
  * on the Page, with passage text only for the blocks it returns whole
- * (presenceFor). */
+ * (read-presence.mjs). */
 export async function readTool(
   doc,
   operation,

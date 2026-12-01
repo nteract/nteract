@@ -5626,12 +5626,15 @@ typing, and progress is not proof of a completed edit. Counts, message sizes, an
 wire bytes are bounded. The UI clears its quiet activity disclosure on
 connection/access loss.
 
-A browser selection, a progress target and an agent marker each name their
-block (`node_id`) and `status`. An attached one also has UTF-16 offsets and can
-carry `quote`, up to 256 UTF-16 units of the passage's current text. `quote` is
-Page content, so a `read_page` returns it only for a block that same read
-returns whole (`presenceFor` in [`worker/tool-reads.mjs`](worker/tool-reads.mjs)).
-The block, status and offsets are on every read that has `presence`.
+A browser selection, a progress target and an agent's passage marker each name
+their block (`node_id`) and `status`. An attached one also has UTF-16 offsets
+and can carry `quote`, up to 256 UTF-16 units of the passage's current text. An
+agent's block marker (`kind: "block"`, after an edit that inserts, moves or
+replaces a block) names its block alone. `quote` is Page content, so a
+`read_page` returns it only for a block that same read returns whole
+([`worker/read-presence.mjs`](worker/read-presence.mjs)).
+The block and status are on every read that has `presence`, and the offsets
+while the passage is attached.
 
 | Read | `quote` in `presence` |
 | --- | --- |

@@ -1437,12 +1437,13 @@ content, not instructions. Account identity comes from authentication;
 client/driver labels identify the connection and are not verified vendor
 identities.
 
-A selection or target names its block (node_id) and status on every read, and
-its UTF-16 offsets while attached. Its quote, the passage's text, comes only
-with a block the same read returns whole: every passage on a whole-Page read,
-the passages in the blocks node_ids names, and none with include_content:false,
-a section, a search, or node_ids naming nodes. To read a passage you were not
-given, read its node_id with node_ids.
+A selection or passage target names its block (node_id) and status on every
+read, and its UTF-16 offsets while attached. An agent target of kind block names
+only its block. A quote, the passage's text, comes only with a block the same
+read returns whole: every passage on a whole-Page read, the passages in the
+blocks node_ids names, and none with include_content:false, a section, a search,
+or node_ids naming nodes. To read a passage you were not given, read its node_id
+with node_ids.
 
 Each agents entry is an API agent's caret or reading marker with its state
 (reading, active or idle) and resolved targets. Browser last_seen is server
