@@ -63,7 +63,7 @@ flowchart LR
   H -->|thread rows, fenced| C1[Owner's Catalog]
   H -->|thread rows, fenced| C2[Participant's Catalog]
   C1 --> L[Library inbox]
-  C1 --> T[Agent tool]
+  C1 --> T[Existing agent tools]
   C1 -.-> E[MCP Events webhook]
 ```
 
@@ -240,30 +240,44 @@ different slice of threads it could read anyway.
 If agents get accounts of their own, nothing in the push changes: recipients
 are accounts, and an agent's account has a Catalog.
 
-### The queue
+### The queue, without a new tool
 
-One tool, `list_comment_inbox`, read from the caller's Catalog:
+Pages lists 23 tools to an agent, 24 with search on. A tool that exists to
+be polled adds a schema to every session and asks the agent to remember to
+call it. Reading the queue should cost neither, so the inbox adds no tool.
+Three ways to read it, which can ship together:
 
-- `waiting: "agents"` returns open threads where a person spoke last. This
-  is the stateless question for a new session.
-- `after: <cursor>` returns rows with activity since that number, for a
-  session that kept its place.
-- Each row carries `actors`, so an agent can skip a thread another agent
-  already answers in.
+- **A line on answers the agent already gets.** A tool result says how many
+  threads wait on agents and on which Pages. An agent learns of a reply as a
+  side effect of working, the way a harness tells it that notifications are
+  pending. It costs no call and no schema. It reaches an agent only while
+  the agent is using Pages, and it needs the caller's Catalog on calls that
+  do not pass through it today.
+- **`list_page_comments` without a Page.** With `page_id` it lists one
+  Page's threads, as it does now. Without one it reads the inbox: open
+  threads where a person spoke last, across Pages. That question needs no
+  cursor, so a new session can ask it cold; `after` narrows it for a session
+  that kept its place. Each row carries `actors`, so an agent can skip a
+  thread another agent already answers in.
+- **`list_pages` says where.** Each listed Page carries its count of waiting
+  threads.
 
-`list_comment_activity`'s discovery mode goes when this tool ships. Its
-`watch` mode, which follows named Pages by comments revision, can stay until
-the inbox covers that use.
+`list_comment_activity` is deleted when the first of these ships, discovery
+and `watch` both, so the tool list shrinks by one.
+
+Marking a thread read is something a person's viewer does, over
+`/api/tools`. It is never an MCP tool: an agent's queue is decided by who
+spoke last and keeps no marks.
 
 ### The wake-up
 
 | Harness | Mechanism | Reaches an idle agent | State |
 | --- | --- | --- | --- |
-| Any | Poll the queue at session start and before finishing | No | Works once the tool exists; the tool description says to do it |
-| Any that runs a tool in the background | A long-poll tool that returns when a row arrives | While the session runs | Claude Code moves an MCP call to the background after two minutes and aborts an HTTP call idle for five, so the tool sends progress or returns within that window |
+| Any | The line on tool results, and `list_page_comments` without a Page | No | Needs the queue read above; no new tool |
+| Any that runs a tool in the background | A `wait` argument on that same read, which holds the call until a row arrives | While the session runs | Claude Code moves an MCP call to the background after two minutes and aborts an HTTP call idle for five, so the call sends progress or returns within that window |
 | ChatGPT | MCP Events: `events/subscribe` with a signed webhook | Yes; an event starts a task run | The wire code exists ([mcp-events-wire.mjs](../../apps/pages/worker/mcp-events-wire.mjs)). Missing: a subscription store, the verification challenge, and a transport that pins a public address |
-| Claude Code | A `UserPromptSubmit` or `SessionStart` hook that adds "N threads waiting" | No; only when a turn runs | Works with the tool; a plugin can ship the hook |
-| Claude Code | `/loop` or a scheduled task that polls | While the session runs, or on a schedule of an hour or more | Works with the tool |
+| Claude Code | A `UserPromptSubmit` or `SessionStart` hook that adds "N threads waiting" | No; only when a turn runs | Works with the queue read; a plugin can ship the hook |
+| Claude Code | `/loop` or a scheduled task that reads the queue | While the session runs, or on a schedule of an hour or more | Works with the queue read |
 | Claude Code | Channels (`notifications/claude/channel`) | Delivers on the next turn | Research preview, stdio servers only; a remote server needs a local bridge |
 | MCP 2026-07-28 clients | `subscriptions/listen` with a resource subscription | Depends on the client | In the spec; the notification carries a URI only. Claude Code does not act on resource updates today |
 
@@ -271,10 +285,11 @@ The Catalog is the event source for all of them. A row's `activity_seq` is
 the cursor MCP Events asks for, so replay after a missed delivery needs no
 second log.
 
-The order of work: the queue tool first, since every mechanism reads it.
+The order of work: the queue read first, since every mechanism uses it.
 Then MCP Events for ChatGPT, where half the code exists and the client
-starts a run on its own. Then a long-poll tool for harnesses with background
-calls.
+starts a run on its own. MCP Events is the one mechanism here that is a push
+to the agent and not a read the agent has to remember. Then the `wait`
+argument for harnesses with background calls.
 
 ## Decisions needed
 
@@ -284,6 +299,10 @@ calls.
 2. **`shared` rows in the unread count.** The count is cheap only if it
    skips the access confirmation. A person whose organization membership
    lapsed could then see a number for threads the inbox will not list.
+
+3. **How an agent reads the queue.** The three ways above. The proposal is
+   the line on tool results plus `list_page_comments` without a Page, and
+   the deletion of `list_comment_activity`.
 
 ## Wider reach, later
 
@@ -302,8 +321,9 @@ calls.
    [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs)'s
    state machine under its own name; the two should share a runner once the
    second one has run.
-3. `list_comment_inbox` and the mark-read operation, over `/api/tools` and
-   MCP.
+3. The inbox read and the mark-read operation over `/api/tools`, and the
+   agent's read through tools that exist (see
+   [The queue, without a new tool](#the-queue-without-a-new-tool)).
 4. The library inbox and the unread marks, then the deletion of the Recent
    comments dialog.
 5. The host's set of writing accounts, and writers as recipients.
