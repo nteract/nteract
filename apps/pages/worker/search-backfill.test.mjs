@@ -546,10 +546,12 @@ test("an entry written while a pass waits on a host makes the next search compar
 test("the sweep asks about rows the entries do not list and settles each by its host's answer", async (t) => {
   const w = await backfillWorld(t);
   // Rows with no entry: pushed earlier, when the account still listed them.
-  for (const n of [1, 2, 3, 4, 5, 6]) await w.push(n, { source: n === 3 ? "owned" : "shared" });
+  for (const n of [1, 2, 3, 4, 5, 6, 7]) await w.push(n, { source: n === 3 ? "owned" : "shared" });
   // 1: purged. 2: alive, access gone. 3: a Project content document (synced).
   // 4: does not answer. 5: access gone, but a new grant's push lands while
-  // the pass waits. 6: recipient still true, but sync failed (backs off, not settled).
+  // the pass waits. 6: recipient still true, but sync failed (backs off, not
+  // settled). 7: recipient still true, and the host cannot open the Page
+  // (settled, as a listed Page is).
   w.host(1, () => Response.json({ outcome: "unavailable", recipient: false, state: "deleted" }));
   w.host(2, () => Response.json({ outcome: "synced", recipient: false, state: "active" }));
   w.host(3, () => Response.json({ outcome: "synced", recipient: true, state: "active" }));
@@ -567,10 +569,11 @@ test("the sweep asks about rows the entries do not list and settles each by its 
     return Response.json({ outcome: "synced", recipient: false, state: "active" });
   });
   w.host(6, () => Response.json({ outcome: "failed", recipient: true, state: "active" }));
+  w.host(7, () => Response.json({ outcome: "unavailable", recipient: true, state: "active" }));
 
-  assert.deepEqual((await w.search()).indexing, { pending: 6 });
+  assert.deepEqual((await w.search()).indexing, { pending: 7 });
   await w.catalog.alarm();
-  assert.deepEqual(w.asked.sort(), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(w.asked.sort(), [1, 2, 3, 4, 5, 6, 7]);
   const rows = Object.fromEntries(
     w.storage
       .rows("SELECT page_id, removed, acl_revision FROM search_pages")
@@ -586,16 +589,18 @@ test("the sweep asks about rows the entries do not list and settles each by its 
   assert.equal(rows[id(4)].removed, 0);
   assert.deepEqual(rows[id(5)], { page_id: id(5), removed: 0, acl_revision: 2 });
   assert.equal(rows[id(6)].removed, 0);
+  assert.equal(rows[id(7)].removed, 0, "a row its host cannot open keeps its text");
   assert.deepEqual(
     w.storage.rows("SELECT page_id, attempts, eligible FROM search_backfill ORDER BY page_id"),
     [
       { page_id: id(3), attempts: 0, eligible: 0 },
       { page_id: id(4), attempts: 1, eligible: 1 },
       { page_id: id(6), attempts: 1, eligible: 1 },
+      { page_id: id(7), attempts: 0, eligible: 0 },
     ],
   );
   // Pages 4, 5, and 6 are still unlisted and not settled, so they remain pending;
-  // the settled content document and the answered Pages are not.
+  // the two settled rows and the answered Pages are not.
   w.catalog.searchBackfill.changed();
   assert.deepEqual((await w.search()).indexing, { pending: 3 });
 });

@@ -5562,9 +5562,10 @@ gets it back, and answers with the Page's state.
   removed at the revisions it held when asked. A later grant passes that
   removal.
 - An unlisted row whose host still pushes to the account, such as a
-  Project's content document, is not asked again.
-- A host that does not answer is asked again after a backoff that doubles
-  from one minute to one day.
+  Project's content document, is not asked again once the host has synced
+  it or answers that it cannot open the Page's documents.
+- A host that does not answer, or whose sync fails, is asked again after a
+  backoff that doubles from one minute to one day.
 
 Once nothing is left, a search compares again only after one of the account's
 entries changes; a change during a pass makes the next search compare again.
