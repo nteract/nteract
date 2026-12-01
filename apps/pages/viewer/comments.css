@@ -879,6 +879,95 @@ button.anchor-chip:hover {
   font-weight: 500;
   color: var(--foreground);
 }
+/* The comment inbox (/inbox, Inbox.jsx): the panel's filters and thread
+   rows across Pages, under one heading per Page. An unread row carries a dot
+   in the anchor color beside its time. */
+.inbox-view .inbox-filters {
+  max-width: 24rem;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+.inbox-view .comments-filter {
+  height: 32px;
+  font-size: 0.82rem;
+}
+.inbox-notice,
+.inbox-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0 0 1rem;
+  font-size: 0.85rem;
+  color: var(--muted-foreground);
+}
+.inbox-failed {
+  color: var(--foreground);
+}
+.inbox-group {
+  margin: 0 0 1.25rem;
+}
+.inbox-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 6px 10px 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.inbox-group-heading a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  text-decoration: none;
+}
+.inbox-group-heading a:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+.inbox-group-heading::after {
+  content: "";
+  flex: 1;
+  min-width: 1rem;
+  height: 1px;
+  background: var(--line);
+}
+.inbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.inbox-row {
+  color: var(--foreground);
+}
+.inbox-row-unread .thread-row-title {
+  font-weight: 700;
+}
+.inbox-unread-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--comment-anchor-line);
+}
+.inbox-row-author {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.inbox-row .thread-state {
+  flex: none;
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
+.inbox-more-threads {
+  margin: 4px 10px 0 47px;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
 .comments-keys,
 .review-keys {
   display: flex;

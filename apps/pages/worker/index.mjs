@@ -500,6 +500,7 @@ import {
 } from "./user-search-index.mjs";
 import {
   commentInboxUnavailable,
+  inboxOtherAccount,
   inboxRefusal,
   markInbox,
   readInbox,
@@ -5057,8 +5058,11 @@ export class Catalog {
       const principal = identity.principal;
       if (operation === "mark_comment_inbox_read") {
         requireWrite(identity);
-        if (args.page_id !== undefined) requirePageIdArgument(args.page_id);
-        return json(markInbox({ storage, principal, args }));
+        // The account whose rows the browser read, when it names one.
+        const { expected_principal: expected, ...mark } = args;
+        if (expected !== undefined && expected !== principal) throw inboxOtherAccount();
+        if (mark.page_id !== undefined) requirePageIdArgument(mark.page_id);
+        return json(markInbox({ storage, principal, args: mark }));
       }
       return json({
         ...(await readInbox({

@@ -188,9 +188,12 @@ const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.mjs";
  * measurement: when it was last set the path was 1,171,669 bytes (1,144.2
  * KiB) raw, with the library's device cache in it, and the ceiling about 3%
  * above that. Its largest piece was the Wordgard editor chunk that
- * MarginThreads.jsx pulls in. Raise it in a change that says why.
+ * MarginThreads.jsx pulls in. The library's Inbox count and the tab's read
+ * marks for the comment inbox (comment-inbox-count.mjs,
+ * comment-inbox-marks.mjs) took it to 1,210,972 bytes; the inbox screen
+ * itself is its own chunk. Raise it in a change that says why.
  */
-export const CRITICAL_PATH_CEILING = 1_207_000;
+export const CRITICAL_PATH_CEILING = 1_215_000;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static

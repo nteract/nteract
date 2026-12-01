@@ -14,6 +14,10 @@
 // ContentActivity's hold on the arming request removed, so the unit test "a
 // change observed outside a live request waits for one to run its effects"
 // (worker/content-activity.test.mjs) is what pins that hold.
+//
+// Then comments: another account starts a thread on the owner's Page, and the
+// owner's library shows it in the Inbox, which opens the thread on its Page
+// and marks it read. list_comment_activity is checked over MCP.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -38,11 +42,11 @@ const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const SETTLE_MS = 3000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function mcp(operation, args = {}) {
+async function mcp(operation, args = {}, who = "owner") {
   const response = await fetch(`${origin}/mcp`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${keys.owner}`,
+      Authorization: `Bearer ${keys[who]}`,
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       "X-Pages-Driver": "Content activity E2E agent",
@@ -177,20 +181,96 @@ async function signedInTab() {
   return context;
 }
 
-async function checkCommentActivity(pageId) {
+/** The library's Inbox control once its count reads `label`. The Page
+ * host pushes after the comment's request, so the library is loaded again
+ * until the count arrives. */
+async function inboxLink(label, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    await tab.goto(origin + "/pages");
+    const link = tab.locator("a.library-inbox");
+    // The count arrives after the library paints. Wait for its answer before
+    // deciding to load again: a reload drops the request in flight.
+    try {
+      await expect(link).toHaveAttribute("aria-label", label, {
+        timeout: Math.max(1_000, Math.min(10_000, deadline - Date.now())),
+      });
+      return link;
+    } catch (error) {
+      if (Date.now() >= deadline)
+        throw Error(`The Inbox never read ${label}: ${await link.getAttribute("aria-label")}`, {
+          cause: error,
+        });
+    }
+  }
+}
+
+/** Another account comments on the owner's Page. The owner's library counts
+ * it, /inbox lists it under the Page's title, following it opens the thread
+ * on the Page and marks it read, and the count is gone on the way back. */
+async function checkInbox(pageId, title) {
   await signedInTab();
+  const alice = (await mcp("list_pages", { limit: 1 }, "editor")).principal;
+  assert.ok(alice);
+  await mcp("manage_page_access", {
+    page_id: pageId,
+    action: "set_role",
+    principal: alice,
+    role: "commenter",
+    expected_revision: 0,
+    nonce: crypto.randomUUID(),
+  });
+  const { blocks } = await mcp("read_page", { page_id: pageId }, "editor");
+  await mcp(
+    "manage_page_comment",
+    {
+      page_id: pageId,
+      action: "add",
+      node_id: blocks[0].node_id,
+      body: "Can we ship?",
+      nonce: crypto.randomUUID(),
+    },
+    "editor",
+  );
+  const link = await inboxLink(/^Inbox, \d+ unread$/);
+  await expect(link).toHaveAttribute("aria-label", "Inbox, 1 unread");
+  await tab.screenshot({ path: path.join(output, "library-inbox.png") });
+  await link.click();
+  await expect(tab).toHaveURL(`${origin}/inbox`);
+  await expect(tab.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+  await expect(tab.locator(".inbox-group-heading")).toHaveText(title);
+  const row = tab.locator(".inbox-row").filter({ hasText: "Can we ship?" });
+  await expect(row).toBeVisible();
+  await tab.screenshot({ path: path.join(output, "inbox.png") });
+  const marked = tab.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/tools") &&
+      (response.request().postData() ?? "").includes('"mark_comment_inbox_read"'),
+  );
+  await row.click();
+  await expect(tab).toHaveURL(new RegExp(`/p/${pageId}`));
+  await expect(tab.locator(".thread-messages")).toContainText("Can we ship?");
+  const answer = await (await marked).json();
+  assert.equal(answer.held, true, "the owner's inbox holds the Page");
+  assert.equal(answer.unread.total, 0);
+  await tab.goBack();
+  await expect(tab).toHaveURL(`${origin}/inbox`);
+  await tab.goBack();
+  await expect(tab).toHaveURL(`${origin}/pages`);
+  await expect(tab.locator("a.library-inbox")).toHaveAttribute("aria-label", "Inbox");
+  await expect(tab.locator(".library-inbox-count")).toHaveCount(0);
+  complete("another account's thread reaches the Inbox, opens on its Page and is marked read");
+}
+
+async function checkCommentActivity(pageId) {
   const { blocks } = await mcp("read_page", { page_id: pageId });
   const opened = await mcp("manage_page_comment", {
     page_id: pageId,
     action: "add",
     node_id: blocks[0].node_id,
-    body: "Can we ship?",
+    body: "Is it ready?",
     nonce: crypto.randomUUID(),
   });
-  await tab.goto(origin + "/pages");
-  await tab.getByRole("button", { name: "Recent comments", exact: true }).click();
-  await expect(tab.getByRole("link").filter({ hasText: "Can we ship?" })).toBeVisible();
-  await tab.getByRole("button", { name: "Close Recent comments" }).click();
   const discovered = await mcp("list_comment_activity");
   const watch = discovered.pages.map(({ page_id, comment_revision }) => ({
     page_id,
@@ -214,25 +294,13 @@ async function checkCommentActivity(pageId) {
   const firstBatch = await mcp("list_comment_activity");
   assert.ok(firstBatch.next_cursor);
   assert.ok(!firstBatch.pages.some((page) => page.page_id === pageId));
-  for (const width of [390, 1280]) {
-    await tab.setViewportSize({ width, height: 850 });
-    await tab.goto(origin + "/pages");
-    await tab.getByRole("button", { name: "Recent comments", exact: true }).click();
-    const reply = tab.getByRole("link").filter({ hasText: "Ready for Friday" });
-    await expect(reply).toBeVisible();
-    if (width === 390) await expect(reply).toContainText("New ·");
-    else await expect(reply).not.toContainText("New ·");
-    await reply.click();
-    await expect(tab.locator(".thread-messages")).toContainText("Ready for Friday");
-  }
-  complete(
-    "one poll returns only the new reply, and Recent comments opens its thread on phone and desktop",
-  );
+  complete("one list_comment_activity poll returns only the new reply");
 }
 
 let browser, tab;
 try {
-  const agentPage = await create(`Agent edits ${Date.now()}`);
+  const agentTitle = `Agent edits ${Date.now()}`;
+  const agentPage = await create(agentTitle);
   const tabPage = await create(`Tab edits ${Date.now()}`);
   complete("new Pages list no content time");
 
@@ -247,6 +315,7 @@ try {
     "the edited Pages lead sort: activity, newest first",
   );
   complete("the edited Pages lead sort: activity");
+  await checkInbox(agentPage, agentTitle);
   await checkCommentActivity(tabPage);
 } catch (error) {
   report.failure = error.stack ?? String(error);

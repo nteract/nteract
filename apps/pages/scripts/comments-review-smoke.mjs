@@ -412,6 +412,15 @@ try {
     await expect(reviewed.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
     await expect(passage(threadIds[0])).toHaveCount(0);
     if (width !== WIDTHS.at(-1)) {
+      // The resolves above are this tab's edits. Reopen once the host holds
+      // them, or a resolve that syncs after the reopen wins.
+      await expect
+        .poll(async () =>
+          (await call("list_page_comments", { page_id: pageId, state: "open" })).comments
+            .map((thread) => thread.id)
+            .filter((id) => threadIds.includes(id)),
+        )
+        .toEqual([]);
       for (const thread_id of threadIds)
         await mutate("manage_page_comment", { page_id: pageId, action: "reopen", thread_id });
     }

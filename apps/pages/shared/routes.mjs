@@ -210,10 +210,25 @@ export function libraryPath(base, view = LIBRARY_DEFAULTS) {
   return `${base}${url.search}`;
 }
 export const pagesPath = (query = "") => libraryPath(PAGES_PATH, { query });
+
+// The comment inbox (viewer/Inbox.jsx): the account's comment threads across
+// Pages. Its view is list_comment_inbox's `view`, kept in the address as
+// `view`; the default, unread, is the bare path.
+export const INBOX_PATH = "/inbox";
+/** The inbox's views. The first is the default. */
+export const INBOX_VIEWS = Object.freeze(["unread", "open", "resolved"]);
+/** The one rule for the inbox's view: unknown values fall back to unread. */
+export const normalizeInboxView = (value) => (INBOX_VIEWS.includes(value) ? value : INBOX_VIEWS[0]);
+/** /inbox with `view` in its search, or bare for the default. */
+export const inboxPath = (view = INBOX_VIEWS[0]) => {
+  const current = normalizeInboxView(view);
+  return current === INBOX_VIEWS[0] ? INBOX_PATH : `${INBOX_PATH}?view=${current}`;
+};
 /** Index routes render from the shell alone; the editor chunk waits until a
  * Page opens. Home (/) is the library too but starts the editor at boot,
  * since a Page usually opens next. */
-export const isIndexRoute = (route) => route?.kind === "projects" || route?.kind === "pages";
+export const isIndexRoute = (route) =>
+  route?.kind === "projects" || route?.kind === "pages" || route?.kind === "inbox";
 /** Both addresses of the Pages library. */
 export const isLibraryRoute = (route) => route?.kind === "home" || route?.kind === "pages";
 /** The path a library route keeps its view on. */
@@ -222,6 +237,10 @@ export const libraryBase = (route) => (route?.kind === "pages" ? PAGES_PATH : "/
 export function readPageRoute(input) {
   const url = new URL(input, "https://pages.invalid");
   if (/^\/projects\/?$/.test(url.pathname)) return { kind: "projects", path: PROJECTS_PATH };
+  if (/^\/inbox\/?$/.test(url.pathname)) {
+    const inbox = normalizeInboxView(url.searchParams.get("view"));
+    return { kind: "inbox", inbox, path: inboxPath(inbox) };
+  }
   if (/^\/pages\/?$/.test(url.pathname)) {
     const library = readLibraryView(url.searchParams);
     return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };
@@ -260,6 +279,17 @@ export function copyLinkPath(id, href = globalThis.location?.href, title = null)
   return pagePath(id, pageTitleSlug(title) ?? shownSlug(id, href));
 }
 
+/** The thread `href` opens on Page `id` (`?thread=`), or null when it names
+ * none or shows something else. Like a heading fragment, it names what the
+ * visit opened; a Page's canonical path and its copied link never carry it. */
+export function shownThread(id, href = globalThis.location?.href) {
+  if (!href) return null;
+  const url = new URL(href, "https://pages.invalid");
+  const route = readPageRoute(url.href);
+  const thread = url.searchParams.get("thread");
+  return route.kind === "page" && route.pageId === id && thread ? thread : null;
+}
+
 /** The slug address `href` shows for Page `id`, or null when it shows none
  * or shows something else. */
 function shownSlug(id, href) {
@@ -286,19 +316,36 @@ export const anchorFragment = (anchor) => (anchor ? `#${encodeURIComponent(ancho
  * Show Page or Project `id` in the address (`/` for none). `anchor` names a
  * heading to add as the fragment. Without one, a replace keeps the current
  * fragment: it rewrites the same visit's address into canonical form, and a
- * heading link that opened the Page still names its heading. `slug` is the
- * Page's slug when the caller knows its title (pageTitleSlug); without one, a
- * replace keeps the slug the address shows for the same Page, until the open
- * Page's title gives its own (viewer/address-slug.mjs). A push is a new
- * visit and starts with neither fragment nor shown slug.
+ * heading link that opened the Page still names its heading. `thread` names
+ * a comment thread to open, as `?thread=`; a replace without one keeps the
+ * thread the address shows for the same Page, as it keeps the fragment.
+ * `slug` is the Page's slug when the caller knows its title (pageTitleSlug);
+ * without one, a replace keeps the slug the address shows for the same Page,
+ * until the open Page's title gives its own (viewer/address-slug.mjs). A push
+ * is a new visit and starts with no fragment, thread or shown slug unless
+ * given.
  */
 export function writePageRoute(id, options = {}) {
-  const { anchor = null, slug: given = null, location = globalThis.location, ...rest } = options;
+  const {
+    anchor = null,
+    slug: given = null,
+    thread: givenThread = null,
+    location = globalThis.location,
+    ...rest
+  } = options;
   const slug =
     id && !isProjectId(id)
       ? (given ?? (rest.replace ? shownSlug(id, location?.href) : null))
       : null;
-  const path = id ? (isProjectId(id) ? projectPath(id) : pagePath(id, slug)) : "/";
+  const thread =
+    id && !isProjectId(id)
+      ? (givenThread ?? (rest.replace ? shownThread(id, location?.href) : null))
+      : null;
+  const path = id
+    ? isProjectId(id)
+      ? projectPath(id)
+      : `${pagePath(id, slug)}${thread ? `?thread=${encodeURIComponent(thread)}` : ""}`
+    : "/";
   const fragment = !id
     ? ""
     : anchor

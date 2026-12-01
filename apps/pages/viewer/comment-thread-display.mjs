@@ -96,13 +96,23 @@ export function attribution(author) {
   };
 }
 
+/** The byline's words for an attribution: the name, "via Kilo" when a
+ * named agent came through a driver of another name, and "for Kyle" when an
+ * agent wrote it. Every byline (the panel's, the inbox row's, the text one)
+ * takes its words from here. */
+export function bylineParts(who) {
+  return {
+    name: who.name,
+    via: who.via ? `via ${who.via}` : null,
+    onBehalf: who.agent ? `for ${who.onBehalfOf}` : null,
+  };
+}
+
 /** The byline as text: "Ada", "Kilo for Kyle", or "Reviewer via Kilo for
  * Kyle" when the agent gave a name. */
 export function bylineText(author) {
-  const who = attribution(author);
-  return [who.name, who.via && `via ${who.via}`, who.agent && `for ${who.onBehalfOf}`]
-    .filter(Boolean)
-    .join(" ");
+  const { name, via, onBehalf } = bylineParts(attribution(author));
+  return [name, via, onBehalf].filter(Boolean).join(" ");
 }
 
 /** The model as the byline's muted label, or null. Drawn as text; CSS

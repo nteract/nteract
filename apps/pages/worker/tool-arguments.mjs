@@ -40,9 +40,10 @@ export const API_ARGUMENTS = Object.freeze({
   // The library grid's cards. No MCP tool describes it.
   page_cards: ["page_ids"],
   // The comment inbox (comment-inbox-read.mjs). No MCP tool describes
-  // either operation.
+  // either operation. A mark names the account whose rows it read; another
+  // signed-in account is refused before anything is written.
   list_comment_inbox: ["view", "after", "before", "limit"],
-  mark_comment_inbox_read: ["page_id", "marks", "through"],
+  mark_comment_inbox_read: ["page_id", "marks", "through", "expected_principal"],
   // A reply by thread_id; manage_page_comment's reply action takes the same.
   reply_page_comment: [
     "page_id",

@@ -256,6 +256,30 @@ test("a mark is kept only for a Page the inbox holds, and asks no Page host", as
   assert.equal(invalid.body.code, "invalid_page_id");
 });
 
+test("a mark that names another account is refused before anything is written", async (t) => {
+  const { w, push, create, list, mark, ids } = await inboxWorld(t);
+  const pageId = await create();
+  push(w.owner, pageId, [thread("a", "m1", person(OTHER)), thread("b", "m2", person(OTHER))]);
+  const marks = [{ thread_id: "a", message_id: "m1" }];
+  const listing = await list("owner");
+  for (const args of [
+    { page_id: pageId, marks, expected_principal: OTHER },
+    { through: listing.body.cursor, expected_principal: OTHER },
+  ]) {
+    const refused = await mark("owner", args);
+    assert.equal(refused.status, 403, JSON.stringify([args, refused.body]));
+    assert.equal(refused.body.code, "inbox_other_account");
+    assert.deepEqual(ids(await list("owner")), ["a", "b"], "nothing was marked");
+  }
+  // The signed-in account's own name, or none, marks as before.
+  const own = await mark("owner", { page_id: pageId, marks, expected_principal: w.owner });
+  assert.equal(own.status, 200, JSON.stringify(own.body));
+  assert.deepEqual(ids(await list("owner")), ["b"]);
+  const all = await mark("owner", { through: (await list("owner")).body.cursor });
+  assert.equal(all.status, 200, JSON.stringify(all.body));
+  assert.deepEqual(ids(await list("owner")), []);
+});
+
 test("a listing's rows and counts are one reading of the inbox", async (t) => {
   const storage = sqliteObject(t);
   migrateCommentInbox(storage);
