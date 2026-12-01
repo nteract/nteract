@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createOdometer } from "../src/index";
+import { createOdometer } from "./odometer";
 
 function slotTexts(host: HTMLElement): string[] {
   return Array.from(host.querySelectorAll<HTMLElement>("[data-odometer-slot]")).map(

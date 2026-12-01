@@ -13,7 +13,7 @@
  *   - E2E app running: ./target/debug/notebook <notebook>
  *   - WebDriver server on port 4445 (or WEBDRIVER_PORT env var)
  *   - Dev daemon running (cargo xtask dev-daemon or supervisor)
- *   - webdriverio installed: cd e2e && npm install webdriverio
+ *   - Workspace dependencies installed: pnpm install
  *
  * Check daemon logs after for 'automerge panicked' or '[PANIC]' lines.
  */

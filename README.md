@@ -343,8 +343,7 @@ nteract/nteract
 │   ├── runtimed-node/     # Node bindings for daemon
 │   ├── runtimed-wasm/     # JS wrapper for runtimed-wasm bindings
 │   ├── sift/              # Standalone data explorer and embeddable table UI
-│   ├── sift-csv/          # CSV loader for Sift
-│   └── odometer/          # Odometer component
+│   └── sift-csv/          # CSV loader for Sift
 ├── crates/                 # Rust workspace (key crates)
 │   ├── runt/              # Shared CLI; nteract-cli and legacy runt entrypoints
 │   ├── runtimed/          # Background daemon
