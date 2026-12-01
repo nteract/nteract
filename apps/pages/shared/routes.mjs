@@ -112,6 +112,9 @@ export function clampPagesQuery(value) {
 export function normalizePagesQuery(value) {
   return clampPagesQuery(typeof value === "string" ? value.trim() : "").trimEnd();
 }
+/** Whether a query carries at least one searchable letter or digit (matching
+ * FTS5's tokenizer so punctuation-only input like `"` doesn't run as empty). */
+export const hasSearchableChar = (text) => typeof text === "string" && /[\p{L}\p{N}]/u.test(text);
 /** The library's sort orders, list_pages' `sort` values. The first is the
  * default. `dated` orders rows newest first by the time the date groups read
  * (list_pages' activity key, activityAt in viewer/listing.mjs), which

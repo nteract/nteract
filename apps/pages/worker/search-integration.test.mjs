@@ -553,3 +553,105 @@ test("a settled Page is asked again under a new label: an edit to a Project's co
   assert.ok(turnstone() > 0);
   assert.deepEqual(settled(), [{ eligible: 0 }]);
 });
+
+test("a cold Catalog alarm with ctx.id.name undefined still indexes using its persisted principal", async (t) => {
+  const w = await searchWorld(t, { gate: false });
+  // Create a Page while search is off so it needs backfill once search turns on.
+  const { page_id: pageId } = await w.create("Cold alarm notes", "Curlew nesting along the ridge.");
+  w.setGate("1");
+  await w.restart(pageId);
+
+  // First search remembers the owner's principal in DO storage and arms the alarm.
+  const first = await w.search("owner", { query: "curlew" });
+  assert.deepEqual(first.body.indexing, { pending: 1 });
+
+  // Simulate a cold DO alarm wake where Cloudflare leaves `ctx.id.name` undefined.
+  const catalog = w.catalog(w.owner);
+  const originalName = catalog.ctx.id.name;
+  catalog.ctx.id = { ...catalog.ctx.id, name: undefined };
+  catalog.searchPrincipal = undefined;
+  try {
+    await catalog.alarm();
+  } finally {
+    catalog.ctx.id = { ...catalog.ctx.id, name: originalName };
+  }
+
+  assert.equal(w.indexed(w.owner, pageId), "indexed");
+  assert.deepEqual(
+    w
+      .catalogStorage(w.owner)
+      .rows("SELECT eligible FROM search_backfill WHERE page_id = ?", pageId),
+    [],
+    "Page must be indexed rather than marked eligible = 0",
+  );
+  const after = await w.search("owner", { query: "curlew" });
+  assert.deepEqual(
+    after.body.results.map((r) => r.page_id),
+    [pageId],
+  );
+});
+
+test("a cold Catalog alarm with no known principal backs off the pass without poisoning per-Page attempts", async (t) => {
+  const w = await searchWorld(t, { gate: false });
+  const { page_id: pageId } = await w.create("Unknown principal notes", "Avocet roost at dusk.");
+  w.setGate("1");
+  await w.restart(pageId);
+
+  const first = await w.search("owner", { query: "avocet" });
+  assert.deepEqual(first.body.indexing, { pending: 1 });
+
+  // Wipe both ctx.id.name and search_owner: the pass must fail once at the
+  // machine level instead of sending `{}` or adding per-Page backoff rows.
+  const catalog = w.catalog(w.owner);
+  const originalName = catalog.ctx.id.name;
+  catalog.ctx.id = { ...catalog.ctx.id, name: undefined };
+  catalog.searchPrincipal = undefined;
+  w.catalogStorage(w.owner).sql.exec("DELETE FROM search_owner");
+  try {
+    await catalog.alarm();
+  } finally {
+    catalog.ctx.id = { ...catalog.ctx.id, name: originalName };
+  }
+
+  assert.equal(catalog.searchBackfill.state.name, "scheduled");
+  assert.equal(catalog.searchBackfill.state.attempt, 1);
+  assert.deepEqual(
+    w
+      .catalogStorage(w.owner)
+      .rows("SELECT page_id, attempts, eligible FROM search_backfill WHERE page_id = ?", pageId),
+    [],
+    "unknown principal must not poison per-Page backoff or mark Pages ineligible",
+  );
+});
+
+test("an owned Page restored during an unlisted backfill sweep is recognized as listed and not settled", async (t) => {
+  const w = await searchWorld(t);
+  const { page_id: pageId } = await w.create("Mid-pass restore", "Sandpiper along the marsh.");
+  // Leave the row indexed while temporarily hiding its Catalog `page/` entry
+  // before the sweep starts, then restore the `page/` entry while `askSearchSync`
+  // is in flight (real `page/` entries carry no `state` field).
+  const catalog = w.catalog(w.owner);
+  const entry = await catalog.storage.get(`page/${pageId}`);
+  assert.equal(entry.state, undefined, "real Catalog page/ entries have no state field");
+  await catalog.storage.delete(`page/${pageId}`);
+  const originalAsk = catalog.askSearchSync.bind(catalog);
+  catalog.askSearchSync = async (id, recipient) => {
+    if (id === pageId) await catalog.storage.put(`page/${pageId}`, entry);
+    return originalAsk(id, recipient);
+  };
+  try {
+    const first = await w.search("owner", { query: "sandpiper" });
+    assert.deepEqual(first.body.indexing, { pending: 1 });
+    await catalog.alarm();
+  } finally {
+    catalog.askSearchSync = originalAsk;
+  }
+
+  assert.deepEqual(
+    w
+      .catalogStorage(w.owner)
+      .rows("SELECT page_id, eligible FROM search_backfill WHERE page_id = ?", pageId),
+    [],
+    "restored owned Page must be cleared rather than marked eligible = 0",
+  );
+});

@@ -126,8 +126,8 @@ create_page_asset_upload.
 A project_id address needs read access to the Project and never widens it; the
 content document's own permissions still decide each operation. For retries,
 replace only the selector in the same payload position; keep all other
-arguments, nonce included, unchanged. On create_page,
-list_pages and move_page, project_id means placement or filtering, not the
+arguments, nonce included, unchanged. On create_page, list_pages,
+search_pages and move_page, project_id means placement or filtering, not the
 content selector.
 
 For shared Projects, also call list_projects, then list_pages with project_id.

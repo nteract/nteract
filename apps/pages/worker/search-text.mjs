@@ -73,8 +73,8 @@ const searchable = (text) => /[\p{L}\p{N}]/u.test(text);
  *
  * - A `"quoted phrase"` stays a phrase. An unmatched quote reads as a space.
  * - Every other run of non-space characters is one term.
- * - The last term, when it ends the query and has at least two characters,
- *   matches as a prefix.
+ * - The last term, when it ends the query and has at least two letters or
+ *   digits, matches as a prefix.
  * - Terms with no letter or digit are dropped; at most
  *   SEARCH_QUERY_MAX_TERMS are kept. All terms must match.
  */
@@ -107,7 +107,7 @@ export function ftsQuery(query) {
     kept.length === terms.length &&
     tail.trim() === "" &&
     !/\s$/u.test(text) &&
-    [...last.value].length >= 2;
+    (last.value.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 2;
   return kept
     .map((term, index) =>
       index === kept.length - 1 && prefix ? `${quote(term.value)}*` : quote(term.value),

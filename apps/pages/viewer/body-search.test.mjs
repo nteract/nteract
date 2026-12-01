@@ -464,6 +464,9 @@ test("bodySearchAnswer keeps what the section draws and drops what it can't link
 test("bodySearchRequest reads the query, Project and tab of a library request", () => {
   assert.equal(bodySearchRequest(params("")), null);
   assert.equal(bodySearchRequest(params("   ")), null);
+  assert.equal(bodySearchRequest(params('"')), null);
+  assert.equal(bodySearchRequest(params("---")), null);
+  assert.equal(bodySearchRequest(params("() :")), null);
   assert.deepEqual(bodySearchRequest(params(" heron ", { access: "shared" })), {
     query: "heron",
     projectId: null,

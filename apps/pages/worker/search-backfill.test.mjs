@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runTable } from "../shared/machine-test.mjs";
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
+import { sqliteObject } from "../test/sqlite-object.mjs";
 import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.mjs";
 import { at, catalogFixture, id, owner } from "./catalog-fixture.mjs";
 import { retryDelay } from "./content-activity.mjs";
@@ -10,9 +11,11 @@ import {
   SEARCH_BACKFILL_PAUSE_MS,
   SearchBackfill,
   backfillPageDelay,
+  backfillPass,
   searchBackfillBounds,
   searchBackfillMachine,
 } from "./search-backfill.mjs";
+import { applyPagePush, migrateSearchIndex } from "./user-search-index.mjs";
 
 const unknown = { name: "unknown" };
 const complete = { name: "complete" };
@@ -605,39 +608,126 @@ test("the sweep asks about rows the entries do not list and settles each by its 
   assert.deepEqual((await w.search()).indexing, { pending: 3 });
 });
 
-test("a late setAlarm failure never throws MachineError or wipes a newer schedule", async () => {
+test("serialized setAlarm prevents stale overwrites, skips superseded targets, and fences late failures", async () => {
   const arms = [];
+  const applied = [];
   const errors = [];
   let now = 10_000;
   const backfill = new SearchBackfill({
     now: () => now,
     arm: (at) =>
       new Promise((resolve, reject) => {
-        arms.push({ at, resolve, reject });
+        arms.push({
+          at,
+          resolve: () => {
+            applied.push(at);
+            resolve();
+          },
+          reject,
+        });
       }),
     pass: async () => ({ remaining: 0, retryAt: null }),
     onError: (error) => errors.push(error),
   });
 
-  // First notice schedules at 20_000; a sooner notice supersedes it at 10_000.
+  // First notice starts arm(20_000); while it is in flight, 15_000 and then
+  // 10_000 supersede it. Only 10_000 runs after 20_000 finishes, so storage
+  // never ends on 20_000 and intermediate 15_000 is skipped.
   const first = backfill.notice({ due: 0, retryAt: 20_000 });
-  const second = backfill.notice({ due: 1, retryAt: null });
-  arms[1].resolve();
-  await second;
+  await Promise.resolve();
+  const middle = backfill.notice({ due: 0, retryAt: 15_000 });
+  const third = backfill.notice({ due: 1, retryAt: null });
+  assert.equal(arms.length, 1);
+  assert.equal(arms[0].at, 20_000);
   arms[0].reject(new Error("stale arm failed"));
   await first;
+  await middle;
+  await Promise.resolve();
+  assert.equal(arms.length, 2, "superseded 15_000 was skipped");
+  assert.equal(arms[1].at, 10_000);
+  arms[1].resolve();
+  await third;
+  assert.deepEqual(applied, [10_000]);
   assert.deepEqual(backfill.state, { name: "scheduled", at: 10_000, attempt: 0 });
   assert.equal(errors.length, 1);
+
+  // Even when a slower earlier arm succeeds, the newer sooner arm runs after it
+  // so storage finishes on the sooner deadline.
+  now = 12_000;
+  const slow = backfill.notice({ due: 0, retryAt: 9_000 });
+  await Promise.resolve();
+  const sooner = backfill.notice({ due: 0, retryAt: 8_000 });
+  assert.equal(arms.length, 3);
+  arms[2].resolve();
+  await slow;
+  await Promise.resolve();
+  assert.equal(arms.length, 4);
+  assert.equal(arms[3].at, 8_000);
+  arms[3].resolve();
+  await sooner;
+  assert.deepEqual(applied, [10_000, 9_000, 8_000]);
 
   // If alarm() runs while a new arm is in flight and that arm later rejects,
   // unarmed is cleanly rejected instead of throwing MachineError.
   now = 15_000;
-  const third = backfill.notice({ due: 0, retryAt: 9_000 });
+  const during = backfill.notice({ due: 0, retryAt: 7_000 });
+  await Promise.resolve();
   const ran = backfill.alarm();
   await ran;
   assert.deepEqual(backfill.state, { name: "complete" });
-  arms[2].reject(new Error("late arm failed"));
-  await third;
+  arms[4].reject(new Error("late arm failed"));
+  await during;
   assert.deepEqual(backfill.state, { name: "complete" });
   assert.equal(errors.length, 2);
+});
+
+test("backfillPass clears instead of settling an unlisted Page that became listed mid-pass", async (t) => {
+  const storage = sqliteObject(t);
+  migrateSearchIndex(storage);
+  const makePush = (n, title) => ({
+    page_id: id(n),
+    lifecycle_revision: 1,
+    acl_revision: 1,
+    revision: 1,
+    builder_version: SEARCH_BUILDER_VERSION,
+    title,
+    content_updated_at: at(n),
+    snapshot: `snap-${n}`,
+    order: [],
+    rows: [],
+  });
+  const nowMs = Date.parse(at(10));
+  applyPagePush(storage, makePush(1, "Newly restored page"), { source: "owned", now: nowMs });
+  applyPagePush(storage, makePush(2, "Project content doc"), { source: "owned", now: nowMs });
+  applyPagePush(storage, makePush(3, "Unopened unlisted doc"), { source: "owned", now: nowMs });
+  applyPagePush(storage, makePush(4, "Transient isListed error"), { source: "owned", now: nowMs });
+
+  let listedNow = new Set();
+  await backfillPass({
+    storage,
+    candidates: [],
+    ask: async (pageId) => {
+      // Simulate Page 1 being restored/listed while the sweep was in flight.
+      if (pageId === id(1)) listedNow.add(id(1));
+      if (pageId === id(3)) return { outcome: "unavailable", recipient: true, state: "active" };
+      return { outcome: "synced", recipient: true, state: "active" };
+    },
+    isListed: (pageId) => {
+      if (pageId === id(4)) throw new Error("transient storage read error");
+      return listedNow.has(pageId);
+    },
+    now: () => nowMs + 1_000,
+  });
+
+  // Page 1 became listed mid-pass -> cleared; Page 2 (Project content doc) and
+  // Page 3 (unopened format) -> settled at eligible = 0; Page 4 (isListed threw)
+  // -> isolated to per-Page backoff without aborting the rest of the batch.
+  assert.deepEqual(
+    storage.rows("SELECT page_id, attempts, eligible FROM search_backfill ORDER BY page_id"),
+    [
+      { page_id: id(2), attempts: 0, eligible: 0 },
+      { page_id: id(3), attempts: 0, eligible: 0 },
+      { page_id: id(4), attempts: 1, eligible: 1 },
+    ],
+  );
 });

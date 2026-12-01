@@ -9,7 +9,7 @@
 // is no body search to show.
 import { bodySearchLoadMachine } from "./body-search-load-machine.mjs";
 import { Store } from "./store.mjs";
-import { normalizePagesQuery } from "../shared/routes.mjs";
+import { hasSearchableChar, normalizePagesQuery } from "../shared/routes.mjs";
 
 /** What this tab knows about search_pages, by the principal it was learned
  * for: true once it answered that account, false once it refused as
@@ -85,13 +85,18 @@ export class BodySearchLoader {
     if (this.#search) return this.#search.show(params);
     return this.#dispatch({ type: "list", params, asks: this.#asks(params) });
   }
-  /** Whether `params` would ask search_pages for the bound account. */
+  /** Whether `params` would ask search_pages for the bound account.
+   * Requires at least one searchable letter or digit so punctuation-only
+   * queries (e.g. a lone opening quote) don't load the chunk or trigger an
+   * empty-query "newest Pages" listing under "In the text". */
   #asks(params) {
     const principal = this.#principal;
+    const query = normalizePagesQuery(params.query);
     return (
       !!principal &&
       this.#memory.get(principal) !== false &&
-      normalizePagesQuery(params.query) !== ""
+      query !== "" &&
+      hasSearchableChar(query)
     );
   }
   #dispatch(event) {
