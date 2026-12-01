@@ -16,7 +16,17 @@ import {
   inboxRow,
 } from "./comment-inbox.mjs";
 
-const LISTED = { view: "unread", cursor: 40, before: 31, unread: 3, waiting: 2, partial: false };
+const LISTED = {
+  view: "unread",
+  cursor: 40,
+  before: 31,
+  unread: 3,
+  waiting: 2,
+  partial: false,
+  shown: 2,
+  arrived: false,
+  reread: false,
+};
 const S = {
   idle: { name: "idle" },
   loading: { name: "loading", key: "k1", view: "unread", slow: false, mark: null },
@@ -35,6 +45,8 @@ const firstPage = (key, view = "unread") => [
 ];
 const PAGE = { cursor: 50, before: null, unread: 1, waiting: 1, partial: true, rows: 2 };
 const EMPTY = { cursor: 50, before: 20, unread: 1, waiting: 1, partial: false, rows: 0 };
+/** The last page of a reading, with no rows and 51 unread threads counted. */
+const EMPTY_END = { before: null, unread: 51, waiting: 0, partial: false, rows: 0 };
 
 /** One row per state for an event every state answers alike. */
 const everyState = (event, expect) =>
@@ -212,14 +224,18 @@ const ROWS = [
         unread: 1,
         waiting: 1,
         partial: true,
+        shown: 2,
+        arrived: false,
+        reread: false,
         mark: "m1",
       },
       effects: [{ type: "show", key: "k1", append: false }],
     },
   },
-  {
+  ...[false, true].map((reread) => ({
     case: "current",
-    state: S.refreshing,
+    note: "a catch-up's first page keeps reread, so it starts no other",
+    state: { ...S.refreshing, reread },
     event: { type: "loaded", key: "k1", ...PAGE },
     expect: {
       state: {
@@ -230,6 +246,31 @@ const ROWS = [
         unread: 1,
         waiting: 1,
         partial: true,
+        shown: 2,
+        arrived: false,
+        reread,
+        mark: null,
+      },
+      effects: [{ type: "show", key: "k1", append: false }],
+    },
+  })),
+  {
+    case: "unlisted",
+    note: "one empty page with a count: nothing arrived, so the count holds",
+    state: S.loading,
+    event: { type: "loaded", key: "k1", ...EMPTY_END, cursor: 50 },
+    expect: {
+      state: {
+        name: "ready",
+        view: "unread",
+        cursor: 50,
+        before: null,
+        unread: 51,
+        waiting: 0,
+        partial: false,
+        shown: 0,
+        arrived: false,
+        reread: false,
         mark: null,
       },
       effects: [{ type: "show", key: "k1", append: false }],
@@ -256,6 +297,9 @@ const ROWS = [
         unread: 1,
         waiting: 1,
         partial: false,
+        shown: 0,
+        arrived: false,
+        reread: false,
         mark: null,
         skips: 1,
       },
@@ -279,6 +323,9 @@ const ROWS = [
         unread: 1,
         waiting: 1,
         partial: true,
+        shown: 4,
+        // Its cursor, 50, is above the first page's: a row arrived.
+        arrived: true,
         mark: null,
       },
       effects: [{ type: "show", key: "k1", append: true }],
@@ -289,7 +336,7 @@ const ROWS = [
     state: { ...S.more, skips: 1 },
     event: { type: "loaded", key: "k1", ...EMPTY, before: 12 },
     expect: {
-      state: { ...S.more, before: 12, unread: 1, waiting: 1, skips: 2 },
+      state: { ...S.more, before: 12, unread: 1, waiting: 1, arrived: true, skips: 2 },
       effects: [
         { type: "show", key: "k1", append: true },
         { type: "fetch", key: "k1", view: "unread", before: 12 },
@@ -302,7 +349,59 @@ const ROWS = [
     state: { ...S.more, skips: EMPTY_PAGES_FOLLOWED },
     event: { type: "loaded", key: "k1", ...EMPTY, before: 12 },
     expect: {
-      state: { name: "ready", ...LISTED, before: 12, unread: 1, waiting: 1, mark: null },
+      state: {
+        name: "ready",
+        ...LISTED,
+        before: 12,
+        unread: 1,
+        waiting: 1,
+        arrived: true,
+        mark: null,
+      },
+      effects: [{ type: "show", key: "k1", append: true }],
+    },
+  },
+  {
+    case: "arrival",
+    note: "an empty reading a row arrived during is read again from its first page",
+    state: { ...S.more, shown: 0, skips: 1 },
+    event: { type: "loaded", key: "k1", ...EMPTY_END, cursor: 41 },
+    expect: {
+      state: {
+        name: "refreshing",
+        key: "k1",
+        ...LISTED,
+        before: null,
+        unread: 51,
+        waiting: 0,
+        shown: 0,
+        arrived: true,
+        reread: true,
+        mark: null,
+      },
+      effects: [
+        { type: "show", key: "k1", append: true },
+        { type: "fetch", key: "k1", view: "unread", before: null },
+      ],
+    },
+  },
+  {
+    case: "arrivalAgain",
+    note: "a catch-up that sees another arrival ends there: one catch-up per load",
+    state: { ...S.more, shown: 0, reread: true, skips: 1 },
+    event: { type: "loaded", key: "k1", ...EMPTY_END, cursor: 41 },
+    expect: {
+      state: {
+        name: "ready",
+        ...LISTED,
+        before: null,
+        unread: 51,
+        waiting: 0,
+        shown: 0,
+        arrived: true,
+        reread: true,
+        mark: null,
+      },
       effects: [{ type: "show", key: "k1", append: true }],
     },
   },
@@ -404,7 +503,7 @@ test("the inbox machine answers every state and event", async () => {
     rows: ROWS.length,
     pairs: 58,
     unreachable: 5,
-    cases: 34,
+    cases: 37,
   });
 });
 
@@ -428,6 +527,23 @@ test("the screen reads what it shows from each state", () => {
     "a partial reading is never complete",
   );
   assert.equal(inboxView({ ...S.ready, unread: 0 }).canMarkAll, false);
+  // An empty complete reading: its count holds unless a row arrived during it.
+  const empty = { ...S.ready, before: null, shown: 0 };
+  assert.deepEqual(
+    [inboxView(empty).unlisted, inboxView(empty).unsettled],
+    [3, false],
+    "Unread's count, nothing arrived",
+  );
+  assert.equal(inboxView({ ...empty, view: "waiting" }).unlisted, 2, "For you's count");
+  assert.equal(inboxView({ ...empty, view: "open" }).unlisted, 0, "Open counts nothing");
+  assert.deepEqual(
+    [
+      inboxView({ ...empty, arrived: true }).unlisted,
+      inboxView({ ...empty, arrived: true }).unsettled,
+    ],
+    [0, true],
+  );
+  assert.deepEqual([inboxView(S.ready).unlisted, inboxView(S.ready).unsettled], [0, false]);
   assert.equal(inboxView(marking(S.ready)).canMarkAll, false, "one Mark all read at a time");
   assert.equal(inboxView(marking(S.loading)).marking, true);
   assert.equal(inboxView(S.refreshing).rows, true, "a refresh keeps the rows");

@@ -75,6 +75,7 @@ const {
   SubPages,
   Inbox,
   INBOX_EMPTY,
+  INBOX_CHANGED_MESSAGE,
   unlistedMessage,
   bodySearchChunk,
 } = await import(
@@ -2822,6 +2823,80 @@ test("an empty view with a count above zero says its threads are on Pages the ac
     unlistedMessage(1),
     "1 unread thread is on a Page you can't open now. Mark all read clears it.",
   );
+});
+
+test("a read-only credential is told where the threads are, not to Mark all read", async () => {
+  const hidden = { total: 2, shared: 2, waiting: 2, pages: {} };
+  const tool = async () => later(() => inboxAnswer([], { unread: hidden }));
+  const { host, unmount } = await mount(
+    createElement(Inbox, inboxProps({ tool, view: "waiting", canWrite: false })),
+  );
+  try {
+    await settle();
+    assert.equal(
+      host.querySelector(".inbox-state").textContent,
+      "2 unread threads are on Pages you can't open now.",
+    );
+    assert.equal(unlistedMessage(2, false), "2 unread threads are on Pages you can't open now.");
+    assert.equal(markAllRead(host), undefined);
+  } finally {
+    await unmount();
+  }
+});
+
+test("an empty reading a reply arrived during is read again once before it blames access", async () => {
+  // 50 threads on Pages Alice can no longer open fill the first page; one
+  // older thread on her own Page sits on the second. A reply moves it above
+  // the first page's cursor between the two requests, so neither page holds
+  // it, and the count says 51.
+  const calls = [];
+  const counts = { total: 51, shared: 50, waiting: 51, pages: {} };
+  const moved = inboxThread(1, "t-own", { activity_seq: 101 });
+  let arrivals = 1;
+  // A reading starts at each first page answered while still wanted;
+  // StrictMode's remount aborts one before it is answered.
+  let readings = 0;
+  const tool = async (name, args, { signal }) => {
+    calls.push(args);
+    return later(() => {
+      const first = args.before === undefined;
+      if (first && !signal.aborted) readings++;
+      if (readings === 1)
+        return first
+          ? inboxAnswer([], { cursor: 100, next_before: 51, unread: counts })
+          : inboxAnswer([], { cursor: 101, unread: counts });
+      // The catch-up lists the moved thread unless another reply arrives.
+      if (arrivals > 1)
+        return first
+          ? inboxAnswer([], { cursor: 101, next_before: 51, unread: counts })
+          : inboxAnswer([], { cursor: 102, unread: counts });
+      return first
+        ? inboxAnswer([moved], { cursor: 101, next_before: 51, unread: counts })
+        : inboxAnswer([], { cursor: 101, unread: counts });
+    });
+  };
+  const blamed = (host) => host.textContent.includes("you can't open now");
+  for (const scenario of ["caught up", "busy"]) {
+    calls.length = 0;
+    readings = 0;
+    arrivals = scenario === "busy" ? 2 : 1;
+    const { host, unmount } = await mount(
+      createElement(Inbox, inboxProps({ tool, view: "waiting" })),
+    );
+    try {
+      for (let step = 0; step < 6; step++) await settle();
+      assert.equal(readings, 2, `${scenario}: one catch-up, from the first page`);
+      assert.equal(blamed(host), false, `${scenario}: no thread is said to be out of reach`);
+      if (scenario === "caught up") {
+        assert.deepEqual(text(host, ".inbox-row .thread-row-title"), ["Can we ship this week?"]);
+      } else {
+        assert.equal(host.querySelector(".inbox-changed span").textContent, INBOX_CHANGED_MESSAGE);
+        assert.equal(host.querySelector(".inbox-state"), null, "no empty message either");
+      }
+    } finally {
+      await unmount();
+    }
+  }
 });
 
 test("For you says only that nothing waits when no other thread is unread", async () => {

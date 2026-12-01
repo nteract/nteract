@@ -50,12 +50,19 @@ export const INBOX_EMPTY = Object.freeze({
 });
 export const INBOX_UNAVAILABLE_MESSAGE = "The comment inbox is not available here.";
 export const INBOX_PARTIAL_MESSAGE = "Some Pages did not answer.";
-/** What an empty view says when its own count is above zero: the server
- * counts every row but lists only the rows on Pages the account can open. */
-export const unlistedMessage = (count) =>
-  count === 1
-    ? "1 unread thread is on a Page you can't open now. Mark all read clears it."
-    : `${count} unread threads are on Pages you can't open now. Mark all read clears them.`;
+/** What an empty view says when its own count is above zero and nothing
+ * arrived while it was read: the server counts every row but lists only the
+ * rows on Pages the account can open. Mark all read is named only for a
+ * credential that has it. */
+export const unlistedMessage = (count, canWrite = true) =>
+  (count === 1
+    ? "1 unread thread is on a Page you can't open now."
+    : `${count} unread threads are on Pages you can't open now.`) +
+  (canWrite ? (count === 1 ? " Mark all read clears it." : " Mark all read clears them.") : "");
+/** What an empty view says when its count is above zero but threads arrived
+ * while it was read, so the count and the list may not describe the same
+ * threads. */
+export const INBOX_CHANGED_MESSAGE = "New activity arrived while the inbox loaded.";
 /** What an empty For you says of the unread threads it leaves out. */
 export const otherUnreadMessage = (count) =>
   count === 1 ? "1 other thread is unread." : `${count} other threads are unread.`;
@@ -104,9 +111,6 @@ export function Inbox({
   const snapshot = useStore(listing.store);
   const view = inboxView(snapshot.state);
   const chosen = view.view ?? start;
-  // The view's own count. A complete reading with no rows and a count above
-  // zero left out rows whose Pages the account can't open now.
-  const unlisted = chosen === "waiting" ? view.waiting : chosen === "unread" ? view.unread : 0;
   const groups = useMemo(() => inboxGroups(snapshot.rows), [snapshot.rows]);
   const now = useNow();
   const prefix = useId();
@@ -205,10 +209,25 @@ export function Inbox({
             </p>
           )
         )}
-        {view.complete && groups.length === 0 && unlisted > 0 && (
-          <p className="muted index-status inbox-state">{unlistedMessage(unlisted)}</p>
+        {view.unlisted > 0 && (
+          <p className="muted index-status inbox-state">
+            {unlistedMessage(view.unlisted, canWrite)}
+          </p>
         )}
-        {view.complete && groups.length === 0 && unlisted === 0 && (
+        {view.unsettled && (
+          <p className="inbox-notice inbox-changed" role="status">
+            <span>{INBOX_CHANGED_MESSAGE}</span>
+            <button
+              type="button"
+              className="subtle-button"
+              disabled={view.refreshing}
+              onClick={() => onRetry(() => listing.refresh())}
+            >
+              Retry
+            </button>
+          </p>
+        )}
+        {view.complete && groups.length === 0 && view.unlisted === 0 && !view.unsettled && (
           <p className="muted index-status inbox-state">
             {INBOX_EMPTY[chosen]}
             {chosen === "waiting" && view.unread > view.waiting && (

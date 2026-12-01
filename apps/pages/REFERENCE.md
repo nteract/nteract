@@ -5870,8 +5870,13 @@ keeps no marks.
   other threads are unread it says how many and links to Unread. When For
   you or Unread is read to its end with no rows and its own count above
   zero, the counted threads are on Pages the account can't open now, and
-  the screen says so and that **Mark all read** clears them. Choosing
-  another view clears
+  the screen says so, and that **Mark all read** clears them when the
+  credential can write. The count comes from the newest page and the rows
+  from every page, so that holds only when no row arrived during the read
+  (a later page's `cursor` above the first page's). After an arrival the
+  view is read again from its first page once; if that read sees another
+  arrival, the screen says "New activity arrived while the inbox loaded."
+  with **Retry**. Choosing another view clears
   the rows until its first page lands. **Load more** follows
   `next_before`. A page with no rows and a `next_before` (the host left
   out rows it couldn't confirm access to) is followed without a click, up
