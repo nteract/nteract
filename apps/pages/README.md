@@ -58,7 +58,7 @@ Source layout under this directory:
 from branch `nteract/js-3.5.0` of nteract/automerge. It is 3.5.0 plus two
 `updateSpans` fixes. Without them, every write to a block re-marked any mark
 that spans several text runs, so writes to a block that was edited often got
-slower each time. `package.json` names the tarball's URL and `package-lock.json`
+slower each time. `package.json` names the tarball's URL and the root `pnpm-lock.yaml` locks
 its sha512. `setup.mjs` writes the same URL into the automerge-repo copy, so
 both resolve one Automerge. Return to an npm release once one carries both
 fixes ([automerge/automerge#1664](https://github.com/automerge/automerge/pull/1664)
@@ -177,18 +177,16 @@ a fresh fixture and reports a pass on retry as flaky; more flaky suites than
 `PAGES_E2E_MAX_FLAKY` (default 1) also fail the run. Each suite's result is
 appended to `results.jsonl` and `summary.json` as it finishes.
 
-The Pages experiment workflow runs setup, the unit suite in shards, and the
-Pages build. A green push run of that workflow is the page10 deployment
-gate. The separate Pages browser E2E workflow runs on the same changes without
-holding that gate. It downloads the official celld 0.6.3 Linux x86_64
-release, checks the archive hash and the executable hash in `CELLD_RELEASE`,
-installs Playwright's Chromium and Firefox with system dependencies (Firefox runs
-only the `output-frame-firefox` suite), runs `npm run e2e` with
-one retry and a flaky budget of one, and always uploads `test-results/`.
-Before promoting a build, confirm both workflows are green for the exact
-source SHA. On a
-fresh Linux runner, install browser system dependencies with
-`npx playwright install --with-deps chromium firefox`.
+The Pages experiment workflow runs pnpm install, setup, typecheck, the unit
+suite in shards, and the Pages build. The separate Pages browser E2E workflow
+runs on the same changes without holding that gate. It downloads the official
+celld 0.6.3 Linux x86_64 release, checks the archive hash and the executable
+hash in `CELLD_RELEASE`, installs Playwright's Chromium and Firefox with system
+dependencies (Firefox runs only the `output-frame-firefox` suite), runs
+`pnpm run e2e` with one retry and a flaky budget of one, and always uploads
+`test-results/`. Before promoting a build, confirm both workflows are green for
+the exact source SHA. On a fresh Linux runner, install browser system
+dependencies with `pnpm exec playwright install --with-deps chromium firefox`.
 
 The sharing suite (also `npm run test:e2e:sharing`) builds Pages and starts an
 isolated celld process on an available loopback port. Three browser profiles use the real local OIDC

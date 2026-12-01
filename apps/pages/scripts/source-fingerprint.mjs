@@ -101,14 +101,12 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
             if (!outputPackageVerified) {
               outputPackageVerified = true;
               const installed = verifyInstalled
-                ? path.dirname(
-                    path.dirname(
-                      createRequire(path.join(app, "package.json")).resolve(
-                        "@nteract/output-frame",
-                      ),
-                    ),
-                  )
+                ? path.join(app, "node_modules", "@nteract", "output-frame")
                 : null;
+              if (installed && !existsSync(path.join(installed, "package.json")))
+                throw new Error(
+                  "Cannot find module '@nteract/output-frame'. Run pnpm install from the repository root.",
+                );
               const files = [
                 "package.json",
                 ...readdirSync(path.join(packageRoot, "src")).map((entry) => `src/${entry}`),
@@ -118,7 +116,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
                 const copy = installed && path.join(installed, entry);
                 if (copy && (!existsSync(copy) || !readFileSync(source).equals(readFileSync(copy))))
                   throw new Error(
-                    "Installed @nteract/output-frame differs from this checkout. Run npm run setup in apps/pages to refresh it.",
+                    "Installed @nteract/output-frame differs from this checkout. Run pnpm install from the repository root to refresh it.",
                   );
                 add(source);
               }
@@ -150,14 +148,18 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
   // The walk covers these. Naming them fails the fingerprint when one is missing.
   for (const name of [
     "package.json",
-    "package-lock.json",
     "upstream-provenance.json",
     "patch-upstream.mjs",
     "setup.mjs",
     "UPSTREAM.md",
   ])
     add(path.join(app, name));
-  for (const name of ["package.json", "pnpm-lock.yaml"])
+  for (const name of [
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "patches/wordgard@0.7.0.patch",
+  ])
     if (existsSync(path.join(root, name))) add(path.join(root, name));
   const files = Object.fromEntries(
     [...inputs]

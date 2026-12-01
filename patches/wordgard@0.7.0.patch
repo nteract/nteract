@@ -1,0 +1,29 @@
+--- a/dist/editor.js
++++ b/dist/editor.js
+@@ -1838,7 +1838,7 @@
+     let cur = dom.contentEditable;
+     if (cur == "false")
+         return true;
+-    if (cur != "inherit" || !/^(br|hr|img|input|wbr)$/i.test(dom.nodeName))
++    if (cur != "inherit" || /^(br|hr|img|input|wbr)$/i.test(dom.nodeName))
+         return false;
+     dom.contentEditable = "false";
+     return true;
+@@ -2450,7 +2450,7 @@
+         if (tile.isNodeOuter)
+             for (let child of tile.children)
+                 if (child.isNodeInner) {
+-                    copy.addChild((child.flags & 2048) ? this.copyEltStructure(child) : child);
++                    copy.addChild((child.flags & 2048) ? this.copyEltStructure(child) : (this.reused.set(child, 1), child));
+                 }
+         return copy;
+     }
+@@ -5282,7 +5282,7 @@
+         let elt = (this.root.elementFromPoint ? this.root : this.dom.ownerDocument)
+             .elementFromPoint(coords.x, coords.y);
+         let tile = (elt && this.docTile.nearest(elt)) || this.docTile;
+-        let result = tile.posAtCoords(this.state, coords.x, coords.y);
++        let result = tile.posAtCoords(this.flushedState, coords.x, coords.y);
+         for (let tr of this.viewState.pending)
+             result = result.map(tr.changes);
+         return result;

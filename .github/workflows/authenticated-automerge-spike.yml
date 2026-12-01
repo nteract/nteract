@@ -1,7 +1,7 @@
 name: Pages experiment
 
-# A green push run of this workflow is the page10 deployment gate, so it holds
-# only the unit tests and build. Browser E2E runs in pages-browser-e2e.yml.
+# Unit tests, typecheck, and build for Pages. Browser E2E runs in
+# pages-browser-e2e.yml.
 
 on:
   pull_request:
@@ -12,6 +12,9 @@ on:
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
+      - patches/wordgard@0.7.0.patch
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
       - src/components/markdown/mermaid-renderer.ts
       - src/components/sharing/**
       - src/styles/notebook-tokens.css
@@ -25,6 +28,9 @@ on:
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
+      - patches/wordgard@0.7.0.patch
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
       - src/components/markdown/mermaid-renderer.ts
       - src/components/sharing/**
       - src/styles/notebook-tokens.css
@@ -35,8 +41,7 @@ permissions:
   contents: read
 
 # Pull requests cancel superseded runs. Every main push runs to completion on
-# its own SHA, so a burst of merges cannot cancel each candidate in turn and
-# leave page10 with no green commit to deploy.
+# its own SHA so each candidate commit gets a green release bundle.
 concurrency:
   group: authenticated-automerge-spike-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -53,30 +58,20 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          sparse-checkout: |
-            apps/pages
-            apps/notebook-cloud/src
-            packages/identity/src
-            packages/session/src
-            packages/local-oidc/src
-            packages/output-frame
-            src/components/markdown
-            src/components/sharing
-            src/styles
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
-      # No root dependency installation: tsconfig.json resolves
-      # @nteract/identity and @nteract/session to their package src. Shared
-      # Mermaid rendering and sharing UI use Pages' own pinned browser dependencies.
-      # Keep checkout paths and filters in sync with imported verifier and UI sources.
-      - name: Prepare pinned upstream packages and locked dependencies
-        run: npm run setup
+      - name: Install workspace dependencies for Pages
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Prepare pinned upstream packages
+        run: pnpm run setup
       - name: Typecheck Pages
-        run: npm run typecheck
+        run: pnpm run typecheck
       - name: Build native Pages Worker and browser
-        run: npm run build
+        run: pnpm run build
 
   # Builds the release bundle from a tree no test has run in, so the receipt
   # can say source_dirty false. stageArtifacts checks every file against the
@@ -95,24 +90,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          sparse-checkout: |
-            apps/pages
-            apps/notebook-cloud/src
-            packages/identity/src
-            packages/session/src
-            packages/local-oidc/src
-            packages/output-frame
-            src/components/markdown
-            src/components/sharing
-            src/styles
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Prepare pinned upstream packages and locked dependencies
-        run: npm run setup
+      - name: Install workspace dependencies for Pages
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Prepare pinned upstream packages
+        run: pnpm run setup
       - name: Build native Pages Worker and browser
-        run: npm run build
+        run: pnpm run build
       - name: Stage and verify the release bundle
         env:
           RELEASE_DIR: ${{ runner.temp }}/pages-release
@@ -177,23 +166,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          sparse-checkout: |
-            apps/pages
-            apps/notebook-cloud/src
-            packages/identity/src
-            packages/session/src
-            packages/local-oidc/src
-            packages/output-frame
-            src/components/markdown
-            src/components/sharing
-            src/styles
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Prepare pinned upstream packages and locked dependencies
-        run: npm run setup
+      - name: Install workspace dependencies for Pages
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Prepare pinned upstream packages
+        run: pnpm run setup
       - name: Test native Pages model, policy, and MCP
         env:
           NODE_OPTIONS: --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}
-        run: npm test
+        run: pnpm test
