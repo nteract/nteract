@@ -5626,6 +5626,28 @@ typing, and progress is not proof of a completed edit. Counts, message sizes, an
 wire bytes are bounded. The UI clears its quiet activity disclosure on
 connection/access loss.
 
+A browser selection, a progress target and an agent's passage marker each name
+their block (`node_id`) and `status`. An attached one also has UTF-16 offsets
+and can carry `quote`, up to 256 UTF-16 units of the passage's current text. An
+agent's block marker (`kind: "block"`, after an edit that inserts, moves or
+replaces a block) names its block alone. `quote` is Page content, so a
+`read_page` returns it only for a block that same read returns whole
+([`worker/read-presence.mjs`](worker/read-presence.mjs)).
+The block and status are on every read that has `presence`, and the offsets
+while the passage is attached.
+
+| Read | `quote` in `presence` |
+| --- | --- |
+| `read_page_presence` | Every attached passage |
+| `read_page` of the whole Page: `page_id` alone, or selectors that leave content on and name no `node_ids`, `section` or `search` | Every attached passage |
+| `read_page` with `node_ids` naming blocks | Passages in those blocks |
+| `read_page` with `node_ids` naming nodes | None: nodes come back as `nodes`, with no block |
+| `read_page` with `section` or `search` | None: these return blocks in part (`partial: true`) |
+| `read_page` with `include_content: false` or of sources or views alone, a refused `read_page` (such as `read_budget_exceeded`), `list_page_comments`, `read_page_changes` | No `presence` |
+
+An agent that needs the text of a passage it was not given reads that block by
+`node_ids`.
+
 
 ### Recent comments across Pages
 

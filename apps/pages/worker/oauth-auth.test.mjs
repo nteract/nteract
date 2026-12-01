@@ -623,6 +623,9 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
               JSON.stringify(body),
               /Visible selected passage|Unselected body sentinel|Private comment sentinel/,
             );
+            // The read above left the caller's own reading marker on the
+            // Page. A read without content has no presence to carry it.
+            assert.equal(body.presence, undefined);
           },
         ],
         [
