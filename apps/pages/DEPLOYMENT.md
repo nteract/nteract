@@ -1535,7 +1535,11 @@ Anaconda deployment configures its key verifier explicitly.
 
 ### authsu passkey sign-in
 
-Pages is a public OIDC client of [authsu](https://github.com/susu-dot-dev/authsu).
+authsu is a standard OAuth 2.1 and OpenID Connect provider. For sign-in, Pages
+is a public client of [authsu](https://github.com/susu-dot-dev/authsu): it
+identifies itself by the URL of its client metadata document and holds no
+secret. The organization directory uses a second, confidential identity, the
+app client, through [token exchange](#authsu-passkey-sign-in) below.
 People register a passkey and sign in on the issuer's frontend. Pages opens its
 own browser session after the authorization code exchange. MCP clients connect
 to the Pages OAuth server at the Pages origin and receive a Pages token for
@@ -1619,8 +1623,10 @@ Pages shows **Try again**. A cancelled sign-in creates no Pages session.
 
 The issuer can supply an organization ID, which Pages can offer under **Link
 access** on Pages and Projects. authsu supplies no verified email address for
-claiming email invitations. Its native bearer tokens cannot authorize the
-Pages MCP endpoint. Use the OAuth credentials issued by Pages.
+claiming email invitations. Tokens authsu issues are bound to the audience
+they were issued for (the Pages app, or authsu's own API) and are not accepted
+by the Pages MCP endpoint. Agents connect with the OAuth credentials Pages
+issues.
 
 #### authsu directory token exchange
 

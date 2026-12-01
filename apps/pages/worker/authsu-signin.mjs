@@ -1,5 +1,5 @@
 /** Browser sign-in with an authsu account: OAuth 2.1 authorization code with
- * PKCE, Pages as a first-party public client.
+ * PKCE, Pages as a public client identified by a client metadata document.
  *
  * `GET /api/auth/login` stores a one-time transaction (the PKCE verifier, the
  * nonce and where the person was going) under a new `state`, sets an HttpOnly

@@ -1,10 +1,13 @@
 /** A deployment's authsu sign-in settings and the Pages identity an authsu
  * account stands for. The browser sign-in (authsu-signin.mjs) reads them here.
  *
- * authsu is an OAuth 2.1 / OpenID Connect server. Pages is a first-party
- * public client of it: authorization code with PKCE, no client secret. The
+ * authsu is a standard OAuth 2.1 / OpenID Connect provider. For sign-in, Pages
+ * is a public client: authorization code with PKCE, no client secret. The
  * client id is the URL of a client metadata document Pages serves itself
- * (`AUTHSU_CLIENT_PATH`), which authsu fetches to learn the callback. */
+ * (`AUTHSU_CLIENT_PATH`), which authsu fetches to learn the callback. The
+ * directory is reached separately, by RFC 8693 token exchange as authsu's one
+ * confidential client (authsu-http.mjs), so the sign-in client never holds a
+ * secret. */
 
 import { identityProvider } from "../identity-provider.mjs";
 import { isLoopbackHost } from "./http-safety.mjs";
