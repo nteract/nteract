@@ -210,6 +210,9 @@ const inboxCount = new InboxCount({
 // chunk that fails to load reaches the shell's ScreenBoundary, which offers
 // Reload.
 const Inbox = lazy(() => import("./Inbox.jsx").then((module) => ({ default: module.Inbox })));
+// So is the Comments panel's Next waiting thread control, loaded when the
+// panel shows a thread while threads wait.
+const NextWaiting = lazy(() => import("./NextWaiting.jsx"));
 const inboxMarks = new InboxMarks({
   call: tool,
   onUnread: (waiting) => inboxCount.observe(waiting),
@@ -342,6 +345,8 @@ function App() {
   }
   const bootPreviewState = useStore(bootPreview.store);
   const editorUnavailable = useStore(editor.store, editorFailed);
+  // The Inbox count, for the Comments panel's Next waiting thread control.
+  const inbox = useStore(inboxCount.store);
   // The account's Projects, once list_projects answered for this account.
   const projectState = useStore(projectList.store);
   const projectsReady =
@@ -2506,6 +2511,23 @@ function App() {
                           ...mark,
                         })
                     : undefined
+                }
+                next={
+                  inbox.waiting > 0
+                    ? (thread) => (
+                        <Suspense fallback={null}>
+                          <NextWaiting
+                            call={tool}
+                            onOtherAccount={() => accountHooks.otherAccount()}
+                            open={open}
+                            principal={inbox.principal}
+                            pageId={session.pageId}
+                            threadId={thread.id}
+                            waiting={inbox.waiting}
+                          />
+                        </Suspense>
+                      )
+                    : null
                 }
               />
               <CommentPopover

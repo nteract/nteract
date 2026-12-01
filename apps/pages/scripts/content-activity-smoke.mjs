@@ -15,11 +15,12 @@
 // change observed outside a live request waits for one to run its effects"
 // (worker/content-activity.test.mjs) is what pins that hold.
 //
-// Then comments: another account starts a thread on the owner's Page, the
-// owner's agent replies, and the other account answers. The thread waits on
-// the owner, so the owner's library counts it in the Inbox, which opens the
-// thread on its Page and marks it read. list_comment_activity is checked
-// over MCP.
+// Then comments: another account starts a thread on two of the owner's
+// Pages, the owner's agent replies, and the other account answers. The
+// threads wait on the owner, so the owner's library counts them in the
+// Inbox, which opens a thread on its passage and marks it read, and the
+// Comments panel's Next waiting thread opens the other. list_comment_activity
+// is checked over MCP.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -307,12 +308,14 @@ async function landsOnPassage(pageId, threadId, opening) {
     .toBe(true);
 }
 
-/** Another account comments on the owner's Page, and answers the owner's
- * agent's reply. The owner's library counts the thread, which waits on the
- * owner (a thread the owner never joined is not counted), /inbox lists it
- * under the Page's title, following it opens the thread on the Page with its
- * passage in view and marks it read, and the count is gone on the way back.
- * A cold load of the same address lands on the passage too. */
+/** Another account comments on two of the owner's Pages, and answers the
+ * owner's agent's replies. The owner's library counts both threads, which
+ * wait on the owner (a thread the owner never joined is not counted), and
+ * /inbox lists them under their Pages' titles. Following the first opens its
+ * thread on its Page with the passage in view and marks it read; Next
+ * waiting thread then opens the other Page on the second thread's passage,
+ * and the count is gone. A cold load of a thread's address lands on its
+ * passage too. */
 async function checkInbox(pageId, title) {
   await signedInTab();
   const alice = (await mcp("list_pages", { limit: 1 }, "editor")).principal;
@@ -322,13 +325,19 @@ async function checkInbox(pageId, title) {
     body: "Can we ship?",
     reply: "Friday works.",
   });
-  const link = await inboxLink(/^Inbox, \d+ waiting on you$/);
-  await expect(link).toHaveAttribute("aria-label", "Inbox, 1 waiting on you");
+  const otherPage = await create(`Next waiting ${Date.now()}`);
+  const otherThread = await waitingThread(otherPage, alice, {
+    passage: "The second passage waits down here.",
+    body: "Is the plan ready?",
+    reply: "Monday works.",
+  });
+  const link = await inboxLink("Inbox, 2 waiting on you");
   await tab.screenshot({ path: path.join(output, "library-inbox.png") });
   await link.click();
   await expect(tab).toHaveURL(`${origin}/inbox`);
   await expect(tab.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
-  await expect(tab.locator(".inbox-group-heading")).toHaveText(title);
+  await expect(tab.locator(".inbox-group-heading").filter({ hasText: title })).toHaveCount(1);
+  await finalReplyRow("Is the plan ready?", "Monday works.");
   const row = await finalReplyRow("Can we ship?", "Friday works.");
   await tab.screenshot({ path: path.join(output, "inbox.png") });
   const marked = tab.waitForResponse(
@@ -341,15 +350,37 @@ async function checkInbox(pageId, title) {
   await tab.screenshot({ path: path.join(output, "inbox-landed.png") });
   const answer = await (await marked).json();
   assert.equal(answer.held, true, "the owner's inbox holds the Page");
-  assert.equal(answer.unread.waiting, 0);
-  assert.equal(answer.unread.total, 0);
-  await tab.goBack();
-  await expect(tab).toHaveURL(`${origin}/inbox`);
-  await tab.goBack();
-  await expect(tab).toHaveURL(`${origin}/pages`);
+  assert.equal(answer.unread.waiting, 1, "the other thread still waits");
+  complete("another account's thread reaches the Inbox, opens on its passage and is marked read");
+
+  const next = tab.getByRole("button", { name: /^Next waiting thread, \d+ waiting$/ });
+  await expect(next).toBeVisible();
+  await tab.screenshot({ path: path.join(output, "next-waiting.png") });
+  await tab.setViewportSize({ width: 390, height: 844 });
+  await expect(next).toBeVisible();
+  await tab.screenshot({ path: path.join(output, "next-waiting-narrow.png") });
+  await tab.setViewportSize({ width: 1280, height: 900 });
+  const markedNext = tab.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/tools") &&
+      (response.request().postData() ?? "").includes('"mark_comment_inbox_read"') &&
+      (response.request().postData() ?? "").includes(otherThread),
+  );
+  await next.click();
+  await landsOnPassage(otherPage, otherThread, "Is the plan ready?");
+  await expect(tab).toHaveURL(new RegExp(`\\?thread=${otherThread}$`));
+  await tab.screenshot({ path: path.join(output, "next-landed.png") });
+  // Its read mark lands, nothing else waits, and the control goes.
+  const nextAnswer = await (await markedNext).json();
+  assert.equal(nextAnswer.held, true, "the owner's inbox holds the other Page");
+  assert.equal(nextAnswer.unread.waiting, 0);
+  assert.equal(nextAnswer.unread.total, 0);
+  await expect(next).toHaveCount(0);
+  await tab.goto(origin + "/pages");
   await expect(tab.locator("a.library-inbox")).toHaveAttribute("aria-label", "Inbox");
   await expect(tab.locator(".library-inbox-count")).toHaveCount(0);
-  complete("another account's thread reaches the Inbox, opens on its passage and is marked read");
+  complete("Next waiting thread opens the other Page on its passage, and the count reaches zero");
+
   await tab.goto(`${origin}/p/${pageId}?thread=${thread_id}`);
   await landsOnPassage(pageId, thread_id, "Can we ship?");
   complete("a cold load of a thread's address lands on its passage");

@@ -1517,6 +1517,15 @@ button.anchor-chip:hover {
 .comments-thread-nav .comments-expand {
   margin-left: 6px;
 }
+/* Next waiting thread: the Inbox's icon and the count, as compact as the
+   step buttons beside it, so the header stays one line at panel width. */
+.comments-thread-nav .comments-next {
+  flex: none;
+  gap: 3px;
+  height: 30px;
+  margin-left: 2px;
+  padding: 0 6px;
+}
 /* The passage card: the excerpt, then a quiet link to it in the Page. */
 .comments .thread-passage-jump {
   margin: 6px -6px -3px auto;

@@ -1173,6 +1173,74 @@ test("the Comments panel's read marks name the account of the Page's session", a
     expected_principal: "one",
   });
 });
+test("Next waiting thread shows while the Inbox counts threads, and opens the next one's Page", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target, next }) =>
+      open && target
+        ? createElement("div", { id: "page-comments" }, target.id, next?.({ id: target.id }))
+        : null,
+  };
+  const opened = [];
+  globalThis.__openPage = async (id) => {
+    opened.push(id);
+    const session = fakeSession(id, "one", id === PLAN ? "Plan" : "Roadmap");
+    const snapshot = session.snapshot;
+    const thread = id === PLAN ? "t9" : "t1";
+    session.snapshot = () => ({ ...snapshot(), comments: [{ ...LINKED_THREAD, id: thread }] });
+    // A read-only credential: it sends no marks, so the threads stay unread.
+    return { ...session, credentialCanWrite: false };
+  };
+  const reads = [];
+  const rows = [
+    { page_id: ROADMAP, thread_id: "t1", title: "Roadmap" },
+    { page_id: PLAN, thread_id: "t9", title: "Plan" },
+  ];
+  history.replaceState(null, "", "/");
+  await boot(signedIn, {
+    ...catalog,
+    read_page: { breadcrumbs: [] },
+    list_comment_inbox: (args) => {
+      reads.push(args);
+      return {
+        threads: args.limit === 1 ? rows.slice(0, 1) : rows,
+        unread: { total: 2, shared: 0, waiting: 2, pages: {} },
+        principal: "one",
+      };
+    },
+  });
+  await until(() => document.querySelector(".library-inbox-count") || null);
+  // Following an Inbox row: the Page opens with its thread.
+  history.pushState(null, "", `/p/${ROADMAP}?thread=t1`);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  const control = () =>
+    document.querySelector('#page-comments button[aria-label^="Next waiting thread"]');
+  const shown = await until(control);
+  assert.equal(shown?.getAttribute("aria-label"), "Next waiting thread, 2 waiting");
+  assert.deepEqual(reads.at(-1), { view: "waiting", limit: 10 });
+  await act(() => shown.click());
+  await until(() => opened.includes(PLAN) || null);
+  assert.equal(readPageRoute(location.href).pageId, PLAN);
+  assert.equal(location.search, "?thread=t9");
+  assert.equal(
+    await until(() => document.querySelector("#page-comments")?.firstChild?.textContent),
+    "t9",
+  );
+  // On Plan, the Roadmap thread waits too, and the control offers it once.
+  const back = await until(control);
+  await act(() => back.click());
+  await until(() => readPageRoute(location.href).pageId === ROADMAP || null);
+  assert.equal(location.search, "?thread=t1");
+  await settle();
+  // Both threads were visited through the control: it doesn't come back.
+  assert.equal(control(), null, "a read-only credential doesn't go round in a loop");
+});
 const pageAction = (label) =>
   [...document.querySelectorAll(".fake-page-actions button")].find(
     (button) => button.textContent === label,
