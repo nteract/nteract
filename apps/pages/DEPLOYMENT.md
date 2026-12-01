@@ -1535,7 +1535,11 @@ Anaconda deployment configures its key verifier explicitly.
 
 ### authsu passkey sign-in
 
-Pages is a public OIDC client of [authsu](https://github.com/susu-dot-dev/authsu).
+authsu is a standard OAuth 2.1 and OpenID Connect provider. For sign-in, Pages
+is a public client of [authsu](https://github.com/susu-dot-dev/authsu): it
+identifies itself by the URL of its client metadata document and holds no
+secret. The organization directory uses a second, confidential identity, the
+app client, through [token exchange](#authsu-passkey-sign-in) below.
 People register a passkey and sign in on the issuer's frontend. Pages opens its
 own browser session after the authorization code exchange. MCP clients connect
 to the Pages OAuth server at the Pages origin and receive a Pages token for
@@ -1550,9 +1554,13 @@ For a Pages site at `https://pages.example.org`, configure these Pages variables
 }
 ```
 
-`PAGES_AUTHSU_URL` is the authsu API's bare HTTPS origin. The login resource
-defaults to `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`. Set `PAGES_AUTHSU_RESOURCE` only if
-the issuer has registered a different login resource. Keep the existing Pages
+`PAGES_AUTHSU_URL` is the authsu API's bare HTTPS origin. Pages names its own
+public origin (`NOTEBOOK_CLOUD_PUBLIC_ORIGIN`) as the RFC 8707 `resource` on
+the authorize request and on the code and refresh exchanges, because authsu
+issues Pages a grant only for that app resource. `PAGES_AUTHSU_RESOURCE` is no
+longer a separate setting: leave it unset. A value other than the Pages origin
+(including a trailing slash or a path) makes sign-in and session renewal fail
+on every request until it is removed. Keep the existing Pages
 D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
@@ -1569,7 +1577,7 @@ When upgrading from the initial authsu adapter, switch traffic to the new
 version in one cutover. Users sign in once after the cutover. During a
 split rollout the two versions can clear each other's session cookies. Rolling
 back to the old version also requires signing in again.
-New authsu sessions are bound to the issuer, Pages origin, login resource
+New authsu sessions are bound to the issuer, Pages origin, app resource
 and namespace. Changing one requires signing in again. Pages OAuth agent
 grants have their own lifetime. Before switching account directories, each
 account can revoke its grants and sessions on the old deployment through
@@ -1590,12 +1598,15 @@ Configure the issuer and its passkey UI as well:
    Changing that hostname requires people to register new passkeys. Follow the
    [authsu operator runbook](https://github.com/susu-dot-dev/authsu/blob/8829b3eb72423946c138a8aa9aa5de0550633af4/docs/runbook.md)
    to initialize the issuer and authorize registrations.
-2. Register the Pages origin as the first-party **login resource** and the
-   exact URL `https://pages.example.org/oauth/client.json` as its trusted
-   client. In the referenced authsu implementation these are reviewed entries
-   in the issuer's [resource table](https://github.com/susu-dot-dev/authsu/blob/8829b3eb72423946c138a8aa9aa5de0550633af4/internal/resource/resource.go).
-   Update the production table for your deployment and deploy that issuer.
-   The separate MCP resource at the issuer serves a different audience.
+2. Register the Pages origin as the **app resource** and the exact URL
+   `https://pages.example.org/oauth/client.json` as its trusted client. In
+   authsu these are reviewed entries in its audience table
+   (`internal/audience`), and the app resource is compared whole against the
+   `resource` Pages sends. Update the table for your deployment and deploy
+   that issuer. Pages requests `openid email profile offline_access`. The app
+   resource defines `pages:*` and `mcp:*` scopes of its own, and authsu's own
+   scopes (such as `directory:read`) are `invalid_scope` there. Pages reaches
+   them only by the [token exchange](#authsu-directory-token-exchange) below.
 3. Check the issuer's `/.well-known/openid-configuration` returns its exact
    issuer origin. The issuer must be able to fetch the public Pages client
    document. Check that the document lists `https://pages.example.org/oidc`
@@ -1618,12 +1629,58 @@ Pages shows **Try again**. A cancelled sign-in creates no Pages session.
 
 The issuer can supply an organization ID, which Pages can offer under **Link
 access** on Pages and Projects. authsu supplies no verified email address for
-claiming email invitations. Its native bearer tokens cannot authorize the
-Pages MCP endpoint. Use the OAuth credentials issued by Pages.
+claiming email invitations. Tokens authsu issues are bound to the audience
+they were issued for (the Pages app, or authsu's own API) and are not accepted
+by the Pages MCP endpoint. Agents connect with the OAuth credentials Pages
+issues.
 
-For individual access, an authsu issuer can advertise `directory:read` in OIDC discovery and allow it on the first-party login resource. After a fresh sign-in, open the Page’s **Share** menu, search the person’s registered display name, check their account ID when names coincide, and select **Can view** and add them. The person must have enrolled in the same authsu organization. They can open the Page on their first Pages sign-in. An organization invitation alone creates no Page access.
+#### authsu directory token exchange
 
-Pages asks authsu to confirm the selected account at grant time. The grant applies to that Page and persists until its owner removes it. A short-lived access token is sealed in the owner’s membership record for directory requests and replaced on session renewal. An older issuer keeps the existing sign-in flow.
+Searching an authsu organization for people to share with needs a credential
+for authsu's own API, and the sign-in token is for the Pages app resource. Pages
+trades that token for one by [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)
+token exchange, as authsu's one confidential client. Set the Worker secret
+`PAGES_AUTHSU_CLIENT_SECRET` to the value of authsu's `APP_CLIENT_SECRET`
+(32 to 256 visible ASCII characters, no spaces; authsu's `make
+config-set-app-client-secret` generates one and prints it once):
+
+```bash
+wrangler secret put PAGES_AUTHSU_CLIENT_SECRET
+```
+
+At each sign-in and each session renewal Pages posts to `<issuer>/oauth/token`
+with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the access
+token that code or refresh response just returned as the `subject_token`, the
+issuer origin as the `audience`, and `scope=org:read directory:read`. It
+authenticates with HTTP Basic only: the client id `app.susu.dev` (authsu's name
+for the app, not the Pages client document URL) and the secret, each
+form-urlencoded and then base64 encoded. It sends no `client_secret` or
+`client_assertion` parameter. The token authsu issues lasts five minutes and has
+no refresh token. Pages seals it for the account and organization, the same
+way as before, and keeps neither the user's access token nor the exchanged one
+in the clear.
+
+Without the secret, or with one that is not 32 to 256 visible ASCII characters,
+Pages sends no exchange and the directory is off. A wrong or rotated secret is
+answered `invalid_client`, and an issuer without the secret configured answers
+503. In every case people still sign in, sessions still renew and **Link
+access** by organization stays available; only the member search in the **Share**
+menu is unavailable, until the next renewal after the secret is right. After
+rotating `APP_CLIENT_SECRET` in authsu, set the same value here; until then
+the exchange is refused and member search is simply unavailable. Pages logs a
+`pages.authsu.directory_credential` line naming `refused` or `unavailable`,
+and nothing else, each time it ends up with no credential.
+
+The exchanged token is the only directory credential, it lasts five minutes,
+and Pages does not keep the user's access token to exchange it again. The
+session's renewal is the only point where a fresh access token exists, so that
+is where Pages exchanges again. To keep a credential from lapsing before that,
+a session that holds one has a proof of at most five minutes, and the browser
+renews it a couple of minutes before it ends, which replaces the credential.
+A session without one keeps authsu's 15-minute proof. If the exchange fails
+at a renewal, the session and the organization evidence still renew; only the
+credential is missing, and member search is unavailable until the next
+renewal obtains one.
 
 ### Kilo sign-in
 

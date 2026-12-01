@@ -1,10 +1,13 @@
 /** A deployment's authsu sign-in settings and the Pages identity an authsu
  * account stands for. The browser sign-in (authsu-signin.mjs) reads them here.
  *
- * authsu is an OAuth 2.1 / OpenID Connect server. Pages is a first-party
- * public client of it: authorization code with PKCE, no client secret. The
+ * authsu is a standard OAuth 2.1 / OpenID Connect provider. For sign-in, Pages
+ * is a public client: authorization code with PKCE, no client secret. The
  * client id is the URL of a client metadata document Pages serves itself
- * (`AUTHSU_CLIENT_PATH`), which authsu fetches to learn the callback. */
+ * (`AUTHSU_CLIENT_PATH`), which authsu fetches to learn the callback. The
+ * directory is reached separately, by RFC 8693 token exchange as authsu's one
+ * confidential client (authsu-http.mjs), so the sign-in client never holds a
+ * secret. */
 
 import { issuerProfilePicture } from "@nteract/session";
 import { identityProvider } from "../identity-provider.mjs";
@@ -21,7 +24,12 @@ export const AUTHSU_CLIENT_PATH = "/oauth/client.json";
  * Pages sign-in uses. */
 export const AUTHSU_CALLBACK_PATH = "/oidc";
 /** What authsu is asked for: who signed in, their name and address, and a
- * refresh token so a session can be renewed. Discovery can also offer directory:read. */
+ * refresh token so a session can be renewed. These are OpenID Connect scopes,
+ * which every authsu resource accepts. Pages asks for none of the app's own
+ * scopes (`pages:read` and the rest): the session cookie is Pages' own
+ * authorization, and authsu's per-resource defaults cover the token it holds.
+ * authsu's own scopes (`directory:read` and the rest) are invalid at the app
+ * resource, so sign-in never asks for them. */
 export const AUTHSU_SCOPE = "openid email profile offline_access";
 
 /** This deployment's authsu issuer origin, or null when it doesn't use authsu.
@@ -49,20 +57,31 @@ export function authsuIssuer(env) {
   return issuer.origin;
 }
 
+/** The one resource Pages names to authsu: its own public origin, in the
+ * spelling authsu compares (scheme and host, no path, no trailing slash). authsu
+ * issues Pages a grant only for the app resource, compared whole, and answers
+ * any other value `invalid_target`. `PAGES_AUTHSU_RESOURCE` may still be set,
+ * but only to that same origin: any other value throws here, so a stale
+ * override fails at startup and not at authsu. Session and OAuth-grant contexts
+ * still read the variable, and an unset or equal value leaves them unchanged. */
+export function authsuResource(env, origin) {
+  const configured = env?.PAGES_AUTHSU_RESOURCE?.trim();
+  if (configured && configured !== origin)
+    throw new Error(
+      "PAGES_AUTHSU_RESOURCE must be the Pages public origin (authsu accepts only that resource)",
+    );
+  return origin;
+}
+
 /** This deployment's authsu sign-in settings, or null when it doesn't use
- * authsu. `PAGES_AUTHSU_RESOURCE` is the login resource authsu knows this
- * deployment by; it defaults to the Pages origin. A set but unusable value
- * throws, so a misconfigured deployment fails loudly and never falls back to
- * another sign-in. */
+ * authsu. The resource is the Pages public origin (`authsuResource`). A set
+ * but unusable value throws, so a misconfigured deployment fails loudly and
+ * never falls back to another sign-in. */
 export function authsuSignIn(env, request) {
   const issuer = authsuIssuer(env);
   if (!issuer) return null;
   const origin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
-  const resource = env.PAGES_AUTHSU_RESOURCE?.trim() || origin;
-  // A resource indicator is an absolute URI without a fragment. Preserve its
-  // spelling because the issuer compares the entire identifier.
-  if (!URL.canParse(resource) || /[\s#]/u.test(resource))
-    throw new Error("PAGES_AUTHSU_RESOURCE must be an absolute URI without a fragment");
+  const resource = authsuResource(env, origin);
   return {
     issuer,
     origin,

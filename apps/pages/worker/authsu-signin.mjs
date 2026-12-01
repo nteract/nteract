@@ -1,5 +1,5 @@
 /** Browser sign-in with an authsu account: OAuth 2.1 authorization code with
- * PKCE, Pages as a first-party public client.
+ * PKCE, Pages as a public client identified by a client metadata document.
  *
  * `GET /api/auth/login` stores a one-time transaction (the PKCE verifier, the
  * nonce and where the person was going) under a new `state`, sets an HttpOnly
@@ -13,12 +13,19 @@
  * session is created only if the callback carries the cookie the sign-in
  * started with, so a callback opened in another browser signs nobody in.
  *
- * Pages seals the refresh token in the session row. A directory-scoped
- * access token is sealed separately in the organization's membership record.
- * The session renews by exchanging the
- * refresh token; authsu rotates it on every exchange, so a renewal whose
- * answer was lost can't be repeated, and authsu ending the grant (a revoked
- * Pages agent or account) ends the session here at its next renewal.
+ * Pages names its own origin as the RFC 8707 `resource` on the authorize
+ * request and on the code and refresh exchanges, and asks only for scopes the
+ * app resource defines (authsu-config.mjs). authsu binds the grant to that
+ * resource, so a token for it is of no use at authsu's own API. For the
+ * organization directory, Pages trades the access token each code or refresh
+ * response brings for a five-minute token for authsu's API (RFC 8693, as the
+ * app client with `PAGES_AUTHSU_CLIENT_SECRET`; authsu-directory.mjs) and seals
+ * that. The user's access token is used once and not kept.
+ *
+ * Pages seals the refresh token in the session row. The session renews by
+ * exchanging the refresh token; authsu rotates it on every exchange, so a
+ * renewal whose answer was lost can't be repeated, and authsu ending the grant
+ * (a revoked Pages agent or account) ends the session here at its next renewal.
  *
  * authsu reports an address but doesn't verify it, so the identity carries
  * the address without a verification proof (authsu-config.mjs). */
@@ -58,10 +65,8 @@ import { html } from "./oauth.mjs";
 import { safeReturnTo } from "./http-safety.mjs";
 import {
   AUTHSU_ORGANIZATION_CLAIM,
-  DIRECTORY_SCOPE,
   authsuOrganizationId,
-  hasDirectoryScope,
-  sealDirectoryAccess,
+  exchangeDirectoryCredential,
 } from "./authsu-directory.mjs";
 import {
   organizationDirectory,
@@ -223,9 +228,6 @@ export async function authsuEndpoints(config, fetcher = fetch) {
   if (document?.issuer !== config.issuer) fail();
   return {
     authorization: endpoint("authorization_endpoint"),
-    directory:
-      Array.isArray(document.scopes_supported) &&
-      document.scopes_supported.includes(DIRECTORY_SCOPE),
     token: endpoint("token_endpoint"),
   };
 }
@@ -253,6 +255,8 @@ async function exchange(fetcher, endpoint, params) {
   }
   if (!response.ok) {
     if (value?.error === "invalid_grant") throw new AuthsuGrantRefused();
+    // invalid_target and invalid_scope mean Pages asked for the wrong audience
+    // or scope: a deployment fault that signing in again cannot clear.
     throw new AuthsuProtocolError();
   }
   if (
@@ -319,7 +323,7 @@ async function beginLogin(request, env, config, fetcher) {
     response_type: "code",
     client_id: config.clientId,
     redirect_uri: config.callback,
-    scope: endpoints.directory ? `${AUTHSU_SCOPE} ${DIRECTORY_SCOPE}` : AUTHSU_SCOPE,
+    scope: AUTHSU_SCOPE,
     resource: config.resource,
     state,
     nonce: transaction.nonce,
@@ -397,30 +401,27 @@ async function grantFrom(config, tokens, { nonce, expiresInCap }) {
 /** Records the organization authsu named for `identity`'s account as
  * membership evidence, so the person and any Pages agent they connect hold a
  * lease for it (organization-memberships.mjs). An account authsu named no
- * organization for records none. A failed write is the caller's to handle:
- * a session over a missing record would read an older listing. */
-async function recordOrganization(
-  env,
-  identity,
-  organizationId,
-  sentAt,
-  tokens,
-  config,
-  directoryOptions,
-) {
+ * organization for records none. Resolves to `{ directoryScope,
+ * credentialSeconds }`: whether the directory credential Pages exchanged for
+ * carries `directory:read`, and how long it lasts (null when there is none).
+ * A failed write is the caller's to handle: a session over a missing record
+ * would read an older listing. */
+async function recordOrganization(env, identity, organizationId, sentAt, tokens, config, fetcher) {
   const directory = organizationDirectory(env);
-  if (!directory) return;
+  if (!directory) return { directoryScope: false, credentialSeconds: null };
+  // The exchange never fails the sign-in or renewal: without a credential
+  // the organization is still recorded, and only member search is off.
+  const exchanged = await exchangeDirectoryCredential(
+    env,
+    config,
+    identity.principal,
+    organizationId,
+    tokens.access_token,
+    fetcher,
+  );
   const { organizations, credential, capabilities } = directory.memberships({
     organizationId,
-    directoryCredential: await sealDirectoryAccess(
-      env,
-      config,
-      identity.principal,
-      organizationId,
-      tokens,
-      sentAt,
-      directoryOptions,
-    ),
+    directoryCredential: exchanged.credential,
   });
   await recordOrganizationMemberships(
     env,
@@ -430,11 +431,30 @@ async function recordOrganization(
     credential,
     capabilities,
   );
+  return {
+    directoryScope: exchanged.directoryScope,
+    credentialSeconds: credential ? exchanged.expiresIn : null,
+  };
 }
 
 // A session's proof is renewed this often. authsu's access token lives 15
 // minutes; the session's own proof is bounded by it too.
 const PROOF_CAP_SECONDS = 15 * 60;
+
+/** How long the session's proof lasts after a sign-in or renewal. Pages keeps
+ * no access token to exchange again, so a directory credential is replaced
+ * only when the session renews, and it lives `credentialSeconds` (authsu's
+ * exchanged token, five minutes). Renewal starts a couple of minutes before
+ * the proof ends, so a proof no longer than the credential keeps member
+ * search working until the next renewal replaces it. A session without a
+ * credential is bounded only by authsu's access token. */
+function proofSeconds(tokens, credentialSeconds) {
+  return Math.min(
+    tokens.expires_in,
+    PROOF_CAP_SECONDS,
+    credentialSeconds === null ? Infinity : credentialSeconds,
+  );
+}
 
 /** `GET` on the callback: finishes the sign-in authsu sent back. */
 async function completeLogin(request, env, config, fetcher) {
@@ -517,6 +537,7 @@ async function completeLogin(request, env, config, fetcher) {
           code,
           redirect_uri: config.callback,
           code_verifier: transaction.verifier,
+          resource: config.resource,
         }),
       );
       grant = await grantFrom(config, tokens, {
@@ -538,16 +559,22 @@ async function completeLogin(request, env, config, fetcher) {
         return finish(signInFailed(403, "id_token_invalid", returnTo));
       throw error;
     }
-    const inheritedDirectoryScope = Boolean(endpoints?.directory);
-    const directoryScope = hasDirectoryScope(tokens, { inheritedDirectoryScope });
     // A session is created only over a stored answer, as for Kilo.
+    let recorded;
     try {
-      await recordOrganization(env, grant.identity, grant.organizationId, sentAt, tokens, config, {
-        inheritedDirectoryScope,
-      });
+      recorded = await recordOrganization(
+        env,
+        grant.identity,
+        grant.organizationId,
+        sentAt,
+        tokens,
+        config,
+        fetcher,
+      );
     } catch {
       return finish(signInFailed(503, "membership_unrecorded", returnTo));
     }
+    const { directoryScope, credentialSeconds } = recorded;
     let sessionCookie;
     try {
       sessionCookie = await createServerSession(
@@ -555,7 +582,10 @@ async function completeLogin(request, env, config, fetcher) {
         env,
         {
           identity: grant.identity,
-          expiresAt: grant.expiresAt,
+          expiresAt: Math.min(
+            grant.expiresAt,
+            Math.floor(Date.now() / 1000) + proofSeconds(tokens, credentialSeconds),
+          ),
           bundle: {
             kind: "authsu",
             issuer: config.issuer,
@@ -610,6 +640,7 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
             grant_type: "refresh_token",
             client_id: config.clientId,
             refresh_token: bundle.refreshToken,
+            resource: config.resource,
           }),
         );
       } catch (error) {
@@ -640,12 +671,17 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
       // the next renewal can write fresh evidence. If a new ID token changed
       // or removed the organization, the old lease cannot authorize this session.
       const organizationId = authsuOrganizationId(claims);
-      const inheritedDirectoryScope = bundle.directoryScope === true;
-      const directoryScope = hasDirectoryScope(tokens, { inheritedDirectoryScope });
+      let recorded = { directoryScope: false, credentialSeconds: null };
       try {
-        await recordOrganization(env, identity, organizationId, sentAt, tokens, config, {
-          inheritedDirectoryScope,
-        });
+        recorded = await recordOrganization(
+          env,
+          identity,
+          organizationId,
+          sentAt,
+          tokens,
+          config,
+          fetcher,
+        );
       } catch {
         if (organizationId !== authsuOrganizationId(bundle.profile))
           throw new ServerSessionGrantRejected();
@@ -657,11 +693,11 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
         // A renewal that does carry an ID token updates what is kept.
         ...(tokens.id_token && { profile: profileOf(config, claims) }),
       };
-      if (directoryScope) nextBundle.directoryScope = true;
+      if (recorded.directoryScope) nextBundle.directoryScope = true;
       else delete nextBundle.directoryScope;
       return {
         identity,
-        expiresAt: Math.floor(Date.now() / 1000) + Math.min(tokens.expires_in, PROOF_CAP_SECONDS),
+        expiresAt: Math.floor(Date.now() / 1000) + proofSeconds(tokens, recorded.credentialSeconds),
         bundle: nextBundle,
       };
     },
