@@ -1066,13 +1066,40 @@ test("Next waiting thread asks before leaving an unsent comment for another Page
   });
   draft.set(true);
   const f = await nextFixture(t, "user:next-draft");
-  await f.answer([f.row("page-b", "t9")]);
+  const elsewhere = [f.row("page-b", "t9")];
+  await f.answer(elsewhere);
+  // The press reads for a thread on this Page before it asks.
   await act(async () => f.button().click());
+  assert.equal(nextCalls.length, 2, "the press reads the list");
+  assert.equal(answers.length, 0, "nothing is asked before the read answers");
+  await f.answer(elsewhere);
   assert.equal(answers.length, 1, "it asks");
-  assert.equal(nextCalls.length, 1, "a no leaves the draft where it is");
-  assert.deepEqual(f.opened, []);
+  assert.deepEqual(f.opened, [], "a no leaves the draft where it is");
+  assert.ok(f.button(), "the row stays offered");
+  // A yes presses again without the draft, and that press follows the row.
   await act(async () => f.button().click());
+  await f.answer(elsewhere);
   assert.equal(answers.length, 2);
-  await f.answer([f.row("page-b", "t9")]);
+  await f.answer(elsewhere);
   assert.deepEqual(f.opened, [{ id: "page-b", thread: "t9", slug: "Plan-page-b" }]);
+});
+
+test("Next waiting thread opens a thread on this Page over an unsent comment without asking", async (t) => {
+  const answers = [];
+  const confirm = globalThis.confirm;
+  globalThis.confirm = (message) => (answers.push(message), true);
+  const draft = reloadGate.watchDrafts();
+  t.after(() => {
+    globalThis.confirm = confirm;
+    draft.stop();
+  });
+  draft.set(true);
+  const f = await nextFixture(t, "user:next-draft-here");
+  // The newest waiting thread is on another Page; this Page's own is below it.
+  const rows = [f.row("page-b", "t9"), f.row("page-a", "t2")];
+  await f.answer(rows);
+  await act(async () => f.button().click());
+  await f.answer(rows);
+  assert.deepEqual(f.opened, [{ id: "page-a", thread: "t2", slug: "Plan-page-a" }]);
+  assert.deepEqual(answers, [], "the draft stays, so nothing is asked");
 });
