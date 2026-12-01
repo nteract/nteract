@@ -5,7 +5,13 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { VirtualTimeScheduler } from "rxjs";
 import { runTable } from "../shared/machine-test.mjs";
-import { MARKS_INITIAL, REJECT, markId, marksMachine } from "./comment-inbox-marks-machine.mjs";
+import {
+  MARKS_INITIAL,
+  MARKS_KEPT_PER_THREAD,
+  REJECT,
+  markId,
+  marksMachine,
+} from "./comment-inbox-marks-machine.mjs";
 import {
   InboxMarks,
   MARK_BATCH_MS,
@@ -78,6 +84,29 @@ const ROWS = [
     expect: { state: running(mark("pending", null, target("t1", "m2"))), effects: [] },
   },
   {
+    case: "newer",
+    note: "a confirmed record stays, so an older row followed later can't evict it",
+    state: running({ ...mark("sent", null, target("t1", "m2")), ...mark("retryHeld", 1) }, 2),
+    event: { type: "mark", ...target("t1", "m3") },
+    expect: {
+      state: running(
+        { ...mark("sent", null, target("t1", "m2")), ...mark("pending", null, target("t1", "m3")) },
+        2,
+      ),
+      effects: [{ type: "batch", page_id: PAGE, principal: ME }],
+    },
+  },
+  {
+    case: "new",
+    note: "an older message after a newer one is confirmed sends it, and keeps both",
+    state: running(mark("sent", null, target("t1", "m2"))),
+    event: { type: "mark", ...target("t1", "m1") },
+    expect: {
+      state: running({ ...mark("sent", null, target("t1", "m2")), ...mark("pending") }),
+      effects: [{ type: "batch", page_id: PAGE, principal: ME }],
+    },
+  },
+  {
     case: "noAccount",
     state: S.empty,
     event: { type: "mark", ...target(), principal: null },
@@ -131,6 +160,39 @@ const ROWS = [
     state: S.sending,
     event: { type: "answered", request: 1, held: true, total: 4 },
     expect: { state: running(mark("sent"), 2), effects: [{ type: "observe", total: 4 }] },
+  },
+  {
+    case: "held",
+    note: "a thread keeps its newest few confirmed records, dropping the oldest asked for",
+    state: running(
+      {
+        ...Object.assign(
+          {},
+          ...Array.from({ length: MARKS_KEPT_PER_THREAD }, (_, n) =>
+            mark("sent", null, target("t1", `old${n}`)),
+          ),
+        ),
+        ...mark("sending", 1),
+      },
+      2,
+      { 1: false },
+    ),
+    event: { type: "answered", request: 1, held: true, total: 0 },
+    expect: {
+      state: running(
+        {
+          ...Object.assign(
+            {},
+            ...Array.from({ length: MARKS_KEPT_PER_THREAD - 1 }, (_, n) =>
+              mark("sent", null, target("t1", `old${n + 1}`)),
+            ),
+          ),
+          ...mark("sent"),
+        },
+        2,
+      ),
+      effects: [{ type: "observe", total: 0 }],
+    },
   },
   {
     case: "notHeld",
@@ -512,4 +574,39 @@ test("overlapping mark requests read the count again once the last settles, in e
     assert.deepEqual(unread, [3]);
     assert.equal(recounts(), 1);
   }
+});
+
+test("following an old row after a newer mark was confirmed sends the old one once, and evicts nothing", async () => {
+  const { marks, calls, advance } = harness();
+  marks.mark(target("t1", "m2"));
+  advance(MARK_BATCH_MS);
+  calls[0].resolve({ held: true });
+  await settle();
+  // Back to a cached inbox row that still names m1.
+  marks.mark(target("t1", "m1"));
+  advance(MARK_BATCH_MS);
+  assert.equal(calls.length, 2);
+  calls[1].resolve({ held: true });
+  await settle();
+  // The panel shows the thread through m2 again: still confirmed.
+  marks.mark(target("t1", "m2"));
+  marks.mark(target("t1", "m1"));
+  advance(MARK_BATCH_MS * 2);
+  assert.equal(calls.length, 2, "neither is sent twice");
+});
+
+test("a mark without an account or an id is dropped without a throw", () => {
+  const { marks, calls, advance } = harness();
+  for (const missing of [
+    { principal: null },
+    { principal: "" },
+    { message_id: undefined },
+    { message_id: "" },
+    { thread_id: null },
+    { page_id: "" },
+  ])
+    assert.doesNotThrow(() => marks.mark({ ...target(), ...missing }), JSON.stringify(missing));
+  advance(MARK_BATCH_MS * 2);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(marks.snapshot().marks, {});
 });

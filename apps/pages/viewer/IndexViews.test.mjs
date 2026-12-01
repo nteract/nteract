@@ -2868,3 +2868,32 @@ test("each request the inbox starts goes through onRetry, which clears the banne
     await unmount();
   }
 });
+
+test("a row without its newest message's id still opens its Page and marks nothing", async () => {
+  const marked = [];
+  const opened = [];
+  const tool = async () =>
+    later(() =>
+      inboxAnswer([
+        inboxThread(1, "t1", { last: { created_at: ago(HOUR), author: inboxAuthor("Ada") } }),
+      ]),
+    );
+  const { host, unmount } = await mount(
+    createElement(
+      Inbox,
+      inboxProps({
+        tool,
+        marks: { mark: (mark) => marked.push(mark) },
+        onOpen: (pageId, link) => opened.push([pageId, link]),
+      }),
+    ),
+  );
+  try {
+    await settle();
+    await click(host.querySelector(".inbox-row"));
+    assert.deepEqual(marked, []);
+    assert.deepEqual(opened, [[id(1), { slug: "Plan-1", thread: "t1" }]]);
+  } finally {
+    await unmount();
+  }
+});

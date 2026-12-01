@@ -130,8 +130,8 @@ export class InboxMarks {
   }
   /** Mark `thread_id` of `page_id` read through `message_id`, for the
    * account `principal` whose Page session or inbox rows showed it. Never
-   * waits and never throws: the request goes when the batch closes. With no
-   * account, nothing is sent. */
+   * waits and never throws: the request goes when the batch closes. Without
+   * an account or any of the ids, nothing is sent. */
   mark(
     /** @type {Omit<MarkTarget, "principal"> & { principal: string | null }} */ {
       page_id,
@@ -140,7 +140,15 @@ export class InboxMarks {
       message_id,
     },
   ) {
-    this.#dispatch({ type: "mark", page_id, principal: principal ?? null, thread_id, message_id });
+    const known = (/** @type {unknown} */ value) => typeof value === "string" && value !== "";
+    if (![page_id, principal, thread_id, message_id].every(known)) return;
+    this.#dispatch({
+      type: "mark",
+      page_id,
+      principal: /** @type {string} */ (principal),
+      thread_id,
+      message_id,
+    });
   }
   /** Send nothing more this session. */
   stop() {

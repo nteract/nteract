@@ -5881,9 +5881,12 @@ keeps no marks.
   needs none. Marks for one Page within half a second share a request
   ([comment-inbox-marks.mjs](viewer/comment-inbox-marks.mjs)). The
   navigation never waits for one.
-- **Once each.** A mark the server kept (`held: true`) is never sent again
-  in the tab. A mark it didn't confirm is forgotten, so a later visit to
-  the thread sends it again; nothing resends it on its own.
+- **Once each.** A mark the server kept (`held: true`) isn't sent again
+  while the tab remembers it: the newest three per thread. A newer mark
+  never displaces one, so following an older row later can't make the
+  panel send the newer mark twice. A mark the server didn't confirm is
+  forgotten, so a later visit to the thread sends it again; nothing
+  resends it on its own.
 - **`held: false`.** The Page's first push hasn't reached the account's
   inbox. The viewer sends the same mark once more after five seconds. If
   that isn't held either, the mark is forgotten.

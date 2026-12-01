@@ -39,7 +39,15 @@
  * mark is a convenience, never an error in the panel, and a later visit to
  * the thread may ask for it again. Nothing asks again on its own: the panel
  * asks once per thread or message newly shown, the inbox once per click. A
- * newer mark for a thread drops the thread's marks that are not in flight.
+ * newer mark for a thread replaces the thread's marks that were never
+ * confirmed (`pending`, `retryHeld`); `sent` records and marks in flight
+ * stay, so an older row followed later can't evict a newer confirmation.
+ *
+ * What bounds the table: per thread, at most MARKS_KEPT_PER_THREAD `sent`
+ * records (the oldest asked for goes first), one never-confirmed mark, and
+ * the marks in flight, which the batch window and the one retry keep few.
+ * The threads are the ones this tab showed with this account; a reset
+ * empties it.
  *
  * `flights` holds each request in flight and whether another request was in
  * flight at any time during its life (`true`). Answers can arrive in
@@ -91,6 +99,8 @@ const isRequest = (value) => Number.isSafeInteger(value) && /** @type {number} *
 const STATUSES = ["pending", "sending", "sent", "retryHeld", "resending"];
 /** Statuses with a request in flight. */
 const FLYING = new Set(["sending", "resending"]);
+/** Statuses of a mark the server hasn't kept and that isn't in flight. */
+const UNCONFIRMED = new Set(["pending", "retryHeld"]);
 /** @param {any} value */
 const checkState = (value) => {
   check(isRequest(value.next), "next must be a request number");
@@ -121,6 +131,9 @@ const checkBatch = (value) => {
   check(isText(value.page_id), "page_id is required");
   check(isText(value.principal), "principal is required");
 };
+
+/** How many confirmed marks the table keeps for one thread. */
+export const MARKS_KEPT_PER_THREAD = 3;
 
 export const marksSpec = Object.freeze({
   name: "comment-inbox-marks",
@@ -255,12 +268,12 @@ function transition(current, input) {
     );
     /** @type {Record<string, Mark>} */
     const marks = {};
-    // A newer message in a thread replaces its marks that are not in flight.
+    // A newer message in a thread replaces its marks never confirmed.
     for (const [key, mark] of Object.entries(current.marks))
       if (
         !inBatch(mark, { page_id, principal }) ||
         mark.thread_id !== thread_id ||
-        FLYING.has(mark.status)
+        !UNCONFIRMED.has(mark.status)
       )
         marks[key] = mark;
     marks[id] = { page_id, principal, thread_id, message_id, status: "pending", request: null };
@@ -300,6 +313,8 @@ function transition(current, input) {
     // Unconfirmed: a later visit may ask for it again.
     else delete marks[id];
   }
+  if (input.type === "answered" && input.held)
+    for (const [, mark] of inRequest) keepNewestSent(marks, mark);
   const overlapped = current.flights[key];
   const { [key]: _settled, ...flights } = current.flights;
   /** @type {MarksEffect[]} */
@@ -312,6 +327,22 @@ function transition(current, input) {
     recount = false;
   }
   return { state: { ...current, marks, flights, recount }, effects };
+}
+
+/**
+ * Drop the oldest `sent` records of `thread`'s thread beyond
+ * MARKS_KEPT_PER_THREAD. `marks` keeps the order marks were first asked for.
+ *
+ * @param {Record<string, Mark>} marks
+ * @param {Mark} thread
+ */
+function keepNewestSent(marks, thread) {
+  const sent = Object.keys(marks).filter((key) => {
+    const mark = marks[key];
+    return inBatch(mark, thread) && mark.thread_id === thread.thread_id && mark.status === "sent";
+  });
+  for (const key of sent.slice(0, Math.max(0, sent.length - MARKS_KEPT_PER_THREAD)))
+    delete marks[key];
 }
 
 /** @param {MarksState} current @returns {MarksStep} */

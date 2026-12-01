@@ -94,12 +94,14 @@ export function Inbox({
     onRetry(() => listing.load(next));
   };
   const followRow = (row, shownRow) => () => {
-    if (canWrite)
+    // A row without its newest message's id still opens; it marks nothing.
+    const message_id = row.last?.message_id;
+    if (canWrite && message_id)
       marks?.mark({
         page_id: row.page_id,
         principal,
         thread_id: row.thread_id,
-        message_id: row.last.message_id,
+        message_id,
       });
     onOpen(row.page_id, { slug: shownRow.slug, thread: row.thread_id });
   };
