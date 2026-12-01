@@ -34,11 +34,45 @@ const isComposite = (spec) =>
   ["row", "column", "facet"].some((key) => key in (spec.encoding ?? {}));
 const DISCRETE = new Set(["nominal", "ordinal"]);
 
+/** Space around a single or layered chart's drawing. The sides keep only
+ * the 2px that Vega's text measurement can miss a label's rendered width
+ * by, so the axes sit at the Page's text column edges without clipping the
+ * first or last label. */
+const SIDE_PADDING = 2;
+export const FRAME_PADDING = Object.freeze({
+  top: PADDING,
+  right: SIDE_PADDING,
+  bottom: PADDING,
+  left: SIDE_PADDING,
+});
+
+/** `spec` with a `"container"` width or height left unset. The frame is the
+ * container: its width is the column the chart fills, and its height follows
+ * the chart, so a container height has nothing to fill. Vega's own container
+ * sizing would add the axes to the container's width. */
+export function frameSize(spec) {
+  if (spec.width !== "container" && spec.height !== "container") return spec;
+  const { width, height, ...rest } = spec;
+  return {
+    ...rest,
+    ...(width !== "container" && width !== undefined && { width }),
+    ...(height !== "container" && height !== undefined && { height }),
+  };
+}
+
+/** Whether a frame now `width` px wide redraws a chart drawn at `drawn` px.
+ * Any narrower frame does: a chart even one pixel wider than its frame
+ * scrolls. A frame less than two pixels wider keeps the drawing, so a
+ * fractional column settling between two whole widths doesn't redraw twice. */
+export const redrawsAt = (width, drawn) =>
+  width >= MIN_WIDTH && (width < drawn || width - drawn >= 2);
+
 export function textLimits(spec, width) {
-  if (isComposite(spec) || spec.width !== undefined || !(width > 2 * PADDING)) return {};
-  const config = spec.config ?? {};
+  const own = frameSize(spec);
+  if (isComposite(own) || own.width !== undefined || !(width > 2 * SIDE_PADDING)) return {};
+  const config = own.config ?? {};
   const limits = {};
-  if (config.title?.limit === undefined) limits.title = { limit: width - 2 * PADDING };
+  if (config.title?.limit === undefined) limits.title = { limit: width - 2 * SIDE_PADDING };
   const ownAxisLimit = Object.entries(config).some(
     ([key, value]) => key.startsWith("axis") && value?.titleLimit !== undefined,
   );
@@ -49,13 +83,17 @@ export function textLimits(spec, width) {
   return limits;
 }
 
+/** A single or layered `spec` sized for a frame `width` px wide: the frame's
+ * width unless the spec sets its own, and a default plot height. A composite
+ * spec keeps the size Vega-Lite gives it. */
 export function sizedSpec(spec, width) {
   if (isComposite(spec)) return spec;
+  const own = frameSize(spec);
   return {
-    ...spec,
-    ...(spec.width === undefined && width > 0 && { width: Math.max(MIN_WIDTH, width) }),
-    ...(spec.height === undefined &&
-      !DISCRETE.has(spec.encoding?.y?.type) && { height: DEFAULT_HEIGHT }),
+    ...own,
+    ...(own.width === undefined && width > 0 && { width: Math.max(MIN_WIDTH, width) }),
+    ...(own.height === undefined &&
+      !DISCRETE.has(own.encoding?.y?.type) && { height: DEFAULT_HEIGHT }),
   };
 }
 
@@ -336,16 +374,33 @@ export function formatSafeTooltip(value, sanitize) {
   return html;
 }
 
+/** Whether `autosize` names its own type: a string, or an object with
+ * `type`. An object with only options (`resize`, `contains`) does not. */
+const namesAutosizeType = (autosize) =>
+  typeof autosize === "string" || (autosize != null && autosize.type !== undefined);
+
+/** Compile `spec` for a frame `width` px wide. A single or layered chart
+ * with a numeric width fits it with its axes and labels inside (`fit-x`); one
+ * whose width comes from a step fits its height instead. Only a spec's own
+ * width can make it wider than the frame. A spec's `autosize` that names a
+ * type is the spec's; one with only options keeps them under the frame's
+ * type. A padding the spec or its config sets is the spec's. */
 export function compileChart(spec, width, config) {
   const compiled = vl.compile(sizedSpec(spec, width), { config }).spec;
-  if (isComposite(spec) || spec.autosize !== undefined) return sanitizeBindings(compiled);
+  if (isComposite(spec) || namesAutosizeType(spec.autosize)) return sanitizeBindings(compiled);
   const type =
     typeof compiled.width === "number"
       ? "fit-x"
       : typeof compiled.height === "number"
         ? "fit-y"
         : "pad";
-  return sanitizeBindings({ ...compiled, autosize: { type, contains: "padding" } });
+  const options = typeof spec.autosize === "object" && spec.autosize ? spec.autosize : {};
+  const ownPadding = spec.padding !== undefined || spec.config?.padding !== undefined;
+  return sanitizeBindings({
+    ...compiled,
+    autosize: { ...options, type, contains: "padding" },
+    ...(!ownPadding && { padding: FRAME_PADDING }),
+  });
 }
 
 function resolveTheme(doc, context) {
@@ -405,10 +460,16 @@ export function themeConfig(theme, limits = {}) {
 }
 
 const FRAME_CSS = `
+:root,
+body {
+  background: transparent;
+}
 body,
 main {
   padding: 0;
 }
+/* A single or layered chart fits the frame's width; a composite or a spec's
+   own wider width scrolls sideways. */
 .pages-vega-root {
   width: 100%;
   max-width: 100%;
@@ -428,6 +489,11 @@ main {
   padding: 0.25rem 0;
   font-size: 0.85rem;
   color: var(--foreground);
+}
+/* Vega adds the bindings element to every view; without controls it would
+   leave its margin and padding under the chart. */
+.pages-vega-root .vega-bindings:empty {
+  display: none;
 }
 .pages-vega-root .vega-bind {
   display: inline-flex;
@@ -572,9 +638,11 @@ export function mountVegaChart(spec, datasetBindings = []) {
 
     let currentView = null;
     let drawing = false;
+    // The layout width, rounded down: `clientWidth` rounds a fractional
+    // column up, a fraction of a pixel wider than the frame.
     let currentWidth = Math.max(
       MIN_WIDTH,
-      Math.floor(el.clientWidth || el.getBoundingClientRect().width || 640),
+      Math.floor(el.getBoundingClientRect().width || el.clientWidth || 640),
     );
     let currentContext = host.getContext();
     let generation = 0;
@@ -760,8 +828,10 @@ export function mountVegaChart(spec, datasetBindings = []) {
     const win = doc.defaultView;
     const observer = win?.ResizeObserver
       ? new win.ResizeObserver((entries) => {
-          const width = Math.floor(entries[0]?.contentRect?.width ?? el.clientWidth);
-          if (width < MIN_WIDTH || Math.abs(width - currentWidth) < 2) return;
+          const width = Math.floor(
+            entries[0]?.contentRect?.width ?? el.getBoundingClientRect().width,
+          );
+          if (!redrawsAt(width, currentWidth)) return;
           currentWidth = width;
           if (resizeTimer) win.clearTimeout(resizeTimer);
           resizeTimer = win.setTimeout(() => {

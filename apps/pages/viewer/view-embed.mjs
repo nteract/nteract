@@ -2,7 +2,7 @@
 // no chart to show, the same bare frame with one sentence in it. The drawing
 // itself is view-draw.mjs; this module only renders what it reports.
 //
-// The embed is bare: the view's title, the chart in one thin border, and the
+// The embed is bare: the view's title, the chart with no card around it, and the
 // Maximize and optional comment controls the chart renderer adds. A chart drawn without some of its
 // data carries one sentence under it naming the source.
 import { viewPlaceholder } from "./view-placeholder.mjs";

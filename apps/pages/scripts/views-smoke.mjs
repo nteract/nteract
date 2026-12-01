@@ -36,6 +36,14 @@ const parquet = {
   ]),
   // One row past what a chart reads (vega-chart.mjs CHART_MAX_ROWS).
   huge: parquetPairs(Array.from({ length: 100_001 }, (_, i) => [`r${i % 7}`, i])),
+  // Five-minute bins across about two days, as UTC ISO strings.
+  disconnects: parquetPairs(
+    Array.from({ length: 600 }, (_, i) => [
+      new Date(Date.UTC(2026, 10, 29, 9) + i * 300_000).toISOString().replace(".000Z", "Z"),
+      (i * 7) % 13,
+    ]),
+    ["at", "n"],
+  ),
 };
 
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
@@ -188,8 +196,187 @@ async function measureOpen(pageId, label, count) {
   return report.measurements[label];
 }
 
+/** A layered temporal chart's sizing variants: no width, `width: "container"`,
+ * and `width: "container"` with a height. */
+const disconnectsSpec = (size = {}) => ({
+  data: { name: "disconnects" },
+  ...size,
+  layer: [
+    {
+      mark: "bar",
+      encoding: {
+        x: {
+          field: "at",
+          type: "temporal",
+          timeUnit: "utcyearmonthdatehoursminutes",
+          axis: { format: "%b %d %H:%M", title: null },
+        },
+        y: { field: "n", type: "quantitative", title: "Disconnects" },
+      },
+    },
+    {
+      mark: { type: "rule", color: "#e34948" },
+      transform: [{ filter: "datum.n >= 12" }],
+      encoding: { x: { field: "at", type: "temporal" } },
+    },
+  ],
+});
+const SIZE_VARIANTS = {
+  natural: {},
+  container: { width: "container" },
+  "container-height": { width: "container", height: 180 },
+};
+
+/** How a drawn chart sits in its frame and in the Page's text column. */
+async function chartLayout(locator) {
+  const iframe = chartOf(locator).locator(".pages-chart-canvas iframe");
+  const outer = await iframe.evaluate((el) => {
+    const frame = el.getBoundingClientRect();
+    const figure = el.closest("figure.pages-chart");
+    const title = figure.querySelector(".pages-chart-title")?.getBoundingClientRect();
+    const box = getComputedStyle(figure.querySelector(".pages-chart-frame"));
+    const text = el.closest("wg-content")?.querySelector("p")?.getBoundingClientRect();
+    return {
+      frameLeft: frame.left,
+      frameWidth: frame.width,
+      frameHeight: frame.height,
+      titleLeft: title?.left ?? null,
+      textLeft: text?.left ?? null,
+      textWidth: text?.width ?? null,
+      border: box.borderTopWidth,
+      padding: box.paddingLeft,
+    };
+  });
+  const inner = await chartFrame(locator)
+    .locator(".pages-vega-root")
+    .evaluate((root) => {
+      const doc = root.ownerDocument;
+      const view = doc.documentElement.clientWidth;
+      const svg = root.querySelector("svg").getBoundingClientRect();
+      let left = Infinity;
+      let right = -Infinity;
+      // An axis hides overlapping labels at opacity 0, outside its bounds.
+      for (const text of root.querySelectorAll("svg text")) {
+        const box = text.getBoundingClientRect();
+        if (!box.width || Number(getComputedStyle(text).opacity) === 0) continue;
+        left = Math.min(left, box.left);
+        right = Math.max(right, box.right);
+      }
+      return {
+        rootScroll: root.scrollWidth - root.clientWidth,
+        docScroll: doc.documentElement.scrollWidth - view,
+        viewWidth: view,
+        svgWidth: svg.width,
+        svgBottom: svg.bottom,
+        labelLeft: left,
+        labelRight: right,
+        background: getComputedStyle(doc.documentElement).backgroundColor,
+        bodyBackground: getComputedStyle(doc.body).backgroundColor,
+      };
+    });
+  return { ...outer, ...inner };
+}
+/** Problems with `layout`, empty when the chart fits its column inline. */
+function layoutProblems(layout) {
+  const problems = [];
+  if (layout.rootScroll > 0) problems.push(`chart root scrolls by ${layout.rootScroll}px`);
+  if (layout.docScroll > 0) problems.push(`frame document scrolls by ${layout.docScroll}px`);
+  // A single or layered chart fills the frame: the frame's own viewport
+  // rounds a fractional column width to a pixel, and the chart draws at the
+  // width rounded down. A chart still at an earlier width is too narrow.
+  if (layout.svgWidth > layout.viewWidth)
+    problems.push(`svg ${layout.svgWidth}px is wider than the frame ${layout.viewWidth}px`);
+  if (layout.svgWidth < layout.viewWidth - 1)
+    problems.push(`svg ${layout.svgWidth}px is narrower than the frame ${layout.viewWidth}px`);
+  // A view between redraws has an svg and no labels yet: not a drawing to judge.
+  if (!Number.isFinite(layout.labelLeft) || !Number.isFinite(layout.labelRight))
+    problems.push("the chart has no axis labels yet");
+  // A text box is up to a pixel wider than the glyphs Vega measures.
+  if (layout.labelRight > layout.viewWidth + 1)
+    problems.push(`a label ends at ${layout.labelRight}px, past the frame's ${layout.viewWidth}px`);
+  if (layout.labelLeft < -1) problems.push(`a label starts at ${layout.labelLeft}px`);
+  if (Math.abs(layout.svgBottom - layout.frameHeight) > 0.5)
+    problems.push(`svg ends at ${layout.svgBottom}px in a ${layout.frameHeight}px frame`);
+  if (layout.border !== "0px") problems.push(`chart frame border ${layout.border}`);
+  if (layout.padding !== "0px") problems.push(`chart frame padding ${layout.padding}`);
+  if (layout.textLeft !== null && Math.abs(layout.frameLeft - layout.textLeft) > 0.5)
+    problems.push(`frame starts at ${layout.frameLeft}px, body text at ${layout.textLeft}px`);
+  if (layout.titleLeft !== null && Math.abs(layout.titleLeft - layout.textLeft) > 0.5)
+    problems.push(`title starts at ${layout.titleLeft}px, body text at ${layout.textLeft}px`);
+  if (layout.textWidth !== null && Math.abs(layout.frameWidth - layout.textWidth) > 0.5)
+    problems.push(`frame is ${layout.frameWidth}px wide, the text column ${layout.textWidth}px`);
+  for (const color of [layout.background, layout.bodyBackground])
+    if (color !== "rgba(0, 0, 0, 0)") problems.push(`frame background ${color}`);
+  return problems;
+}
+
 try {
   owner = await signIn("dev@localhost");
+
+  // A layered temporal chart fits its column inline: no scrollbar, no clipped
+  // label, no card, at two column widths, after a resize, at phone width and
+  // in dark mode, whether its spec has no width or `width: "container"`.
+  {
+    const id = await createPage(
+      "Chart layout",
+      "Disconnects per five minutes, drawn from a source, sit in the text column like a figure.",
+    );
+    await setSource(id, "disconnects", await upload(id, parquet.disconnects));
+    for (const [variant, size] of Object.entries(SIZE_VARIANTS)) {
+      await setViewOk(
+        id,
+        variant,
+        { source_id: "disconnects" },
+        {
+          title: "Page disconnects per five minutes",
+          spec: disconnectsSpec(size),
+          data: { disconnects: { source_id: "disconnects" } },
+        },
+      );
+      await placeView(id, variant);
+    }
+    const tab = await signIn("dev@localhost");
+    const found = [];
+    const check = async (label) => {
+      for (const variant of Object.keys(SIZE_VARIANTS)) {
+        const locator = embed(tab, variant);
+        await locator.scrollIntoViewIfNeeded();
+        await expect(chartOf(locator)).toHaveAttribute("data-chart-status", "rendered", {
+          timeout: 30000,
+        });
+        await expect(chartFrame(locator).locator("svg text").first()).toBeAttached({
+          timeout: 30000,
+        });
+        // A resize redraws after the frame's debounce; poll until it settles.
+        let layout;
+        await expect
+          .poll(async () => layoutProblems((layout = await chartLayout(locator))).length, {
+            timeout: 5000,
+          })
+          .toBe(0)
+          .catch(() => {});
+        await locator.screenshot({ path: `${output}/chart-layout-${label}-${variant}.png` });
+        for (const problem of layoutProblems(layout)) found.push(`${label} ${variant}: ${problem}`);
+        report.measurements[`chart-layout-${label}-${variant}`] = layout;
+      }
+    };
+    await tab.emulateMedia({ colorScheme: "light" });
+    await tab.goto(`${origin}/p/${id}`);
+    await expect(embeds(tab)).toHaveCount(3, { timeout: 20000 });
+    await check("wide");
+    await tab.setViewportSize({ width: 760, height: 900 });
+    await check("resized");
+    await tab.reload();
+    await check("narrow");
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await check("phone");
+    await tab.setViewportSize({ width: 1280, height: 900 });
+    await tab.emulateMedia({ colorScheme: "dark" });
+    await check("dark");
+    await tab.context().close();
+    assert.deepEqual(found, []);
+    complete("a layered temporal chart fits its column inline at every width and theme");
+  }
 
   // Metadata follows even unused sources, without entering the content tree.
   {
