@@ -20,6 +20,10 @@ test("ftsQuery quotes terms and makes only a trailing word a prefix", () => {
   assert.equal(ftsQuery('say "hi'), '"say" "hi"*');
   assert.equal(ftsQuery("content_updated_at"), '"content_updated_at"*');
   assert.equal(ftsQuery("x".repeat(3) + ' "'), '"xxx"');
+  // Control bytes (including NUL) read as spaces so FTS5 never truncates a phrase.
+  assert.equal(ftsQuery("foo\u0000bar"), '"foo" "bar"*');
+  assert.equal(ftsQuery(`"foo\u0000bar"`), '"foo bar"');
+  assert.equal(ftsQuery(`\u0000${SNIPPET_OPEN}${SNIPPET_CLOSE}`), null);
 });
 
 test("ftsQuery refuses a non-string or over-long query and keeps at most the term limit", () => {

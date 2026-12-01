@@ -125,12 +125,13 @@ export async function pageSearchSections(
   let budget = pageMaxBytes;
   let current = null;
   let firstNodeId;
+  const rowHeadingBytes = (fields) =>
+    (fields.heading === null ? 0 : utf8(fields.heading)) +
+    utf8(JSON.stringify(fields.heading_path));
   // Starts a row; false when a budget refuses it.
   const open = (fields, part) => {
     if (rows.length >= maxRows) return false;
-    const headingBytes =
-      (fields.heading === null ? 0 : utf8(fields.heading)) +
-      utf8(JSON.stringify(fields.heading_path));
+    const headingBytes = rowHeadingBytes(fields);
     if (headingBytes > budget) return false;
     budget -= headingBytes;
     current = { ...fields, part, text: "", bytes: 0 };
@@ -148,10 +149,15 @@ export async function pageSearchSections(
       current.bytes += bytes;
       budget -= bytes;
       if (!tail) return true;
-      if (budget <= 0) return false;
+      if (!head && room === budget) return false;
+      const next = tail.replace(/^\s+/u, "");
+      if (!next) return true;
       const { anchor, heading, heading_path, node_id, part } = current;
-      if (!open({ anchor, heading, heading_path, node_id }, part + 1)) return false;
-      rest = tail.replace(/^\s+/u, "");
+      const nextFields = { anchor, heading, heading_path, node_id };
+      const nextRoom = Math.min(rowMaxBytes, budget - rowHeadingBytes(nextFields));
+      if (nextRoom <= 0 || !splitBytes(next, nextRoom)[0]) return false;
+      if (!open(nextFields, part + 1)) return false;
+      rest = next;
     }
     return true;
   };

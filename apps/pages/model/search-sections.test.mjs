@@ -185,6 +185,25 @@ test("budgets stop the projection and say so", async (t) => {
   );
   assert.ok(total <= 10_000, `total ${total}`);
   assert.ok(byBytes.sections.every((row) => bytes(row.text) <= 4096));
+
+  // Exhausting pageMaxBytes right at a row boundary or mid-multibyte char
+  // must not push an empty trailing continuation row.
+  const exact = page("abcdefghij");
+  t.after(() => A.free(exact));
+  // Lead row heading_path is "[]" (2 bytes); 4 bytes fit in part 0, leaving
+  // exactly 2 bytes (enough for "[]" only, zero for text).
+  const atBoundary = await pageSearchSections(exact, { pageMaxBytes: 8, rowMaxBytes: 4 });
+  assert.equal(atBoundary.truncated, true);
+  assert.equal(atBoundary.sections.length, 1);
+  assert.equal(atBoundary.sections[0].text, "abcd");
+
+  const multi = page("ab😀cd");
+  t.after(() => A.free(multi));
+  // 2 bytes for "[]" + 2 bytes for "ab" + 2 bytes remaining (< 4-byte emoji).
+  const midEmoji = await pageSearchSections(multi, { pageMaxBytes: 6, rowMaxBytes: 100 });
+  assert.equal(midEmoji.truncated, true);
+  assert.equal(midEmoji.sections.length, 1);
+  assert.equal(midEmoji.sections[0].text, "ab");
 });
 
 test("hashes follow content, not position", async (t) => {

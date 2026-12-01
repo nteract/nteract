@@ -50,10 +50,11 @@ import {
  *   revision, which passes the tombstone.
  * - An unlisted row whose host answered `recipient: true` (a Project's
  *   content document, which its owner's index holds and the location scan
- *   does not list) is settled.
- * - Any other Page (the host did not answer, or a listed Page's pass
- *   failed) gets a longer per-Page backoff (`search_backfill`,
- *   user-search-index.mjs) and is not asked again until it expires.
+ *   does not list) is settled once the host synced it, or answered
+ *   `outcome: "unavailable"` (the host cannot open it).
+ * - Any other Page (the host did not answer, or its pass failed) gets a
+ *   longer per-Page backoff (`search_backfill`, user-search-index.mjs) and
+ *   is not asked again until it expires.
  *
  * Only a `search_pages` request notices the backfill, so an account that
  * never searches never asks its Page hosts for anything. A push arriving
@@ -75,9 +76,10 @@ import {
  * earliest backoff among the rest ends at `retryAt`, or null), `alarm` (the
  * alarm fired at `now`), `passed` (the pass ended at `now` with `remaining`
  * Pages to ask now and the earliest backoff at `retryAt`), `failed` (the pass
- * threw at `now`), `unarmed` (arming the alarm threw: no alarm is known to be
- * armed, so the next search compares again), `changed` (a write touched the
- * account's `page/` or `shared/` keys).
+ * threw at `now`), `unarmed` (arming the alarm for `at` threw: while that is
+ * still the scheduled time, no alarm is known to be armed, so the next search
+ * compares again), `changed` (a write touched the account's `page/` or
+ * `shared/` keys).
  *
  * Effects: `arm` the alarm for `at`; `pass`.
  *
@@ -126,14 +128,12 @@ export const searchBackfillMachine = defineMachine({
     ["scheduled", "failed", "only a running pass reports an outcome"],
     ["complete", "passed", "only a running pass reports an outcome"],
     ["complete", "failed", "only a running pass reports an outcome"],
-    ["unknown", "unarmed", "only entering scheduled arms the alarm"],
-    ["running", "unarmed", "only entering scheduled arms the alarm"],
-    ["complete", "unarmed", "only entering scheduled arms the alarm"],
   ],
   cases: {
     "unknown/noticed": ["due", "waiting", "nothing"],
     "complete/noticed": ["due", "waiting", "nothing"],
     "scheduled/noticed": ["sooner", "not-sooner"],
+    "scheduled/unarmed": ["current", "stale"],
     "running/passed": ["more", "waiting", "done", "changed"],
     "running/changed": ["first", "again"],
   },
@@ -163,7 +163,7 @@ export const searchBackfillMachine = defineMachine({
         retryTime(event.retryAt);
       },
       failed: (event) => time(event.now, "now"),
-      unarmed: () => {},
+      unarmed: (event) => time(event.at, "at"),
       changed: () => {},
     },
     effects: { arm: (effect) => time(effect.at, "at"), pass: () => {} },
@@ -214,7 +214,8 @@ export const searchBackfillMachine = defineMachine({
         return schedule(event.now + retryDelay(attempt), attempt);
       }
       case "unarmed":
-        // scheduled only (see unreachable).
+        if (state.name !== "scheduled" || state.at !== event.at)
+          return reject(state, "the failed arm no longer owns the scheduled state");
         return { state: { name: "unknown" }, effects: [] };
       case "changed":
         if (state.name === "running")
@@ -312,8 +313,13 @@ export async function backfillPass({
       if (!missing.has(pageId)) outcome.clear.push(pageId);
       else if (declined(answer)) outcome.settle.push(pageId);
       else outcome.raise.push(pageId);
-    } else if (answer.recipient === true) outcome.settle.push(pageId);
-    else outcome.tombstone.push(pageId);
+    } else if (answer.recipient === true) {
+      // The host pushes to this account. Only a pass that failed is asked
+      // again; a host that cannot open the Page pushes when it next can.
+      if (answer.outcome === "synced" || answer.outcome === "unavailable")
+        outcome.settle.push(pageId);
+      else outcome.raise.push(pageId);
+    } else outcome.tombstone.push(pageId);
   }
   dropIndexedPages(storage, outcome.drop);
   for (const pageId of outcome.tombstone) {
@@ -381,7 +387,7 @@ export class SearchBackfill {
       await this.arm(at);
     } catch (error) {
       this.onError(error);
-      await this.#step({ type: "unarmed" });
+      await this.#step({ type: "unarmed", at });
     }
   }
 

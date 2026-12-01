@@ -5459,7 +5459,8 @@ On by default. The Worker's `PAGES_SEARCH_INDEX` sets it
 | Anything else | Off. A mistyped value never runs under the default label |
 
 With search off, no Page host or Catalog reads or writes anything described
-here, and `search_pages` answers 404 `search_unavailable`. The design record
+here, `/api/tools` `search_pages` answers 404 `search_unavailable`, and MCP
+omits the tool and answers `unknown_tool`. The design record
 is the [indexed search memo](../../docs/memos/pages-indexed-search.md).
 
 Each Catalog stores the label its index was last brought current under. A
@@ -5561,9 +5562,10 @@ gets it back, and answers with the Page's state.
   removed at the revisions it held when asked. A later grant passes that
   removal.
 - An unlisted row whose host still pushes to the account, such as a
-  Project's content document, is not asked again.
-- A host that does not answer is asked again after a backoff that doubles
-  from one minute to one day.
+  Project's content document, is not asked again once the host has synced
+  it or answers that it cannot open the Page's documents.
+- A host that does not answer, or whose sync fails, is asked again after a
+  backoff that doubles from one minute to one day.
 
 Once nothing is left, a search compares again only after one of the account's
 entries changes; a change during a pass makes the next search compare again.

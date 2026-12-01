@@ -83,7 +83,7 @@ export function ftsQuery(query) {
   if (query.length > SEARCH_QUERY_MAX_LENGTH)
     throw new SearchError(`query must be at most ${SEARCH_QUERY_MAX_LENGTH} characters`);
   const terms = [];
-  const text = query.normalize("NFC");
+  const text = cleanText(query).normalize("NFC");
   const pattern = /"([^"]*)"|([^\s"]+)/gu;
   let match;
   let lastEnd = 0;

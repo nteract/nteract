@@ -50,7 +50,7 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
     if (typeof schema.additionalProperties === "object")
       visit(schema.additionalProperties, `${path}.additionalProperties`);
   };
-  for (const tool of tools) visit(tool.inputSchema, tool.name);
+  for (const tool of listedTools({})) visit(tool.inputSchema, tool.name);
   const watch = tools.find((tool) => tool.name === "list_comment_activity").inputSchema.properties
     .watch;
   assert.match(watch.description, /1 to 8/);
@@ -64,11 +64,16 @@ const TOOL_CATALOG_BUDGET = 25_000;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
-  const size = JSON.stringify(tools).length;
-  assert.ok(
-    size <= TOOL_CATALOG_BUDGET,
-    `The tool catalog is ${size} characters, over its budget of ${TOOL_CATALOG_BUDGET}. Shorten a description, or raise the budget on purpose.`,
-  );
+  for (const [label, catalog] of [
+    ["default (search on)", listedTools({})],
+    ["search off", tools],
+  ]) {
+    const size = JSON.stringify(catalog).length;
+    assert.ok(
+      size <= TOOL_CATALOG_BUDGET,
+      `The ${label} tool catalog is ${size} characters, over its budget of ${TOOL_CATALOG_BUDGET}. Shorten a description, or raise the budget on purpose.`,
+    );
+  }
   const response = await handleMcp(
     request("initialize", {
       protocolVersion: "2025-03-26",
@@ -1458,7 +1463,7 @@ test("tool schemas omit wire-bloat validation constraints enforced by the host",
       visit(property, `${path}.${name}`);
     if (schema.items) visit(schema.items, `${path}[]`);
   };
-  for (const tool of tools) visit(tool.inputSchema, tool.name);
+  for (const tool of listedTools({})) visit(tool.inputSchema, tool.name);
 });
 
 test("no MCP tool tells a caller to build its key from a prefix", () => {
