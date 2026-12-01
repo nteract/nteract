@@ -3111,8 +3111,8 @@ fn cmd_mcp_inspector() {
     let config_str = config_path.to_string_lossy().to_string();
     let pnpm = resolve_pnpm_command_or_exit();
     let args = [
-        "exec",
-        "inspector",
+        "dlx",
+        "@mcpjam/inspector",
         "--config",
         &config_str,
         "--server",
@@ -3124,7 +3124,7 @@ fn cmd_mcp_inspector() {
 
     let status = command.status().unwrap_or_else(|e| {
         eprintln!("Failed to run {}: {e}", pnpm.display_with_args(&args));
-        eprintln!("Ensure @mcpjam/inspector is in devDependencies and run `pnpm install`.");
+        eprintln!("Ensure pnpm can run `pnpm dlx @mcpjam/inspector`.");
         exit(1);
     });
 

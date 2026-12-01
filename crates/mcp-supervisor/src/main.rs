@@ -3580,7 +3580,6 @@ fn classify_change(path: &Path, project_root: &Path) -> Option<ChangeKind> {
         || rel_str.starts_with("packages/runtimed/src/")
         || rel_str.starts_with("packages/identity/src/")
         || rel_str.starts_with("packages/contract/src/")
-        || rel_str.starts_with("packages/odometer/src/")
         || rel_str.starts_with("apps/mcp-app/src/")
         || matches!(
             rel_str.as_ref(),
@@ -3598,8 +3597,6 @@ fn classify_change(path: &Path, project_root: &Path) -> Option<ChangeKind> {
                 | "packages/sift/tsconfig.json"
                 | "packages/runtimed/package.json"
                 | "packages/runtimed/tsconfig.json"
-                | "packages/odometer/package.json"
-                | "packages/odometer/tsconfig.json"
         )
     {
         return Some(ChangeKind::AssetsChanged);
@@ -3646,7 +3643,6 @@ fn start_file_watcher(
         "packages/runtimed/src",
         "packages/identity/src",
         "packages/contract/src",
-        "packages/odometer/src",
         "apps/mcp-app/src",
         "apps/mcp-app/vite.config.ts",
         "apps/mcp-app/build-html.js",
@@ -3662,8 +3658,6 @@ fn start_file_watcher(
         "packages/sift/tsconfig.json",
         "packages/runtimed/package.json",
         "packages/runtimed/tsconfig.json",
-        "packages/odometer/package.json",
-        "packages/odometer/tsconfig.json",
         "python/nteract/src",
         "python/runtimed/src",
         "crates/runtimed-py/src",

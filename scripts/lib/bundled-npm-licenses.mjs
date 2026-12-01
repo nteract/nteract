@@ -216,7 +216,7 @@ export async function collectBundledNpm(repoRoot) {
     // These development declarations are shipped assets, not build tools.
     // Bokeh's renderer loads notebook-provided resources, not @bokeh/bokehjs.
     // Add that root here if the renderer starts embedding the npm package.
-    const shipped = id === "apps/notebook" ? ["tw-animate-css"] : id === "packages/sift" ? ["@nteract/odometer"] : [];
+    const shipped = id === "apps/notebook" ? ["tw-animate-css"] : [];
     for (const name of shipped) {
       if (manifest.devDependencies?.[name]) {
         if (!importer.devDependencies?.[name]) throw new Error(`${id}: shipped dependency ${name} missing from lockfile`);

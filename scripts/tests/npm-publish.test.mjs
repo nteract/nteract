@@ -277,11 +277,9 @@ test("Sift manifests carry their own version, provenance and no private or works
     const plan = releasePlan(siftManifest.version, {...identity, channel});
     assert.equal(plan.version, channel === "stable" ? siftManifest.version : `${siftManifest.version}-nightly.${identity.runId}`);
     const build = stampBuildManifest(siftManifest, plan, "sift");
-    const packed = {...build, devDependencies: {...build.devDependencies, "@nteract/odometer": "0.1.0"}};
-    const finalized = finalizePackedManifest(packed, plan, "sift");
+    const finalized = finalizePackedManifest(build, plan, "sift");
     assert.equal(finalized.version, plan.version);
     assert.doesNotThrow(() => verifyManifest(finalized, plan, "sift"));
-    assert.throws(() => verifyManifest({...finalized, dependencies: {...finalized.dependencies, "@nteract/odometer": "0.1.0"}}, plan, "sift"), /private package @nteract\/odometer/);
     assert.throws(() => verifyManifest({...finalized, peerDependencies: {...finalized.peerDependencies, react: "workspace:*"}}, plan, "sift"), /peerDependencies\.react uses workspace protocol/);
     assert.throws(() => stampManifest({...siftManifest, version: "0.0.1"}, plan, "sift"), /Checked-in version mismatch/);
     assert.throws(() => stampManifest(sourceManifest, plan, "sift"), /Unexpected package/);
