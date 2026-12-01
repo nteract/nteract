@@ -1,10 +1,8 @@
 name: Pages browser E2E
 
 # Trailing browser coverage for Pages. It runs on the same changes as the
-# Pages experiment workflow but in a separate workflow run, so the page10
-# deployment gate (a green Pages experiment push run) does not wait for it.
-# Production promotion still requires this workflow to be green for the exact
-# source SHA.
+# Pages experiment workflow in a separate workflow run. Production promotion
+# still requires this workflow to be green for the exact source SHA.
 on:
   pull_request:
     paths:
@@ -14,6 +12,8 @@ on:
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
       - src/components/markdown/mermaid-renderer.ts
       - src/components/sharing/**
       - src/styles/notebook-tokens.css
@@ -27,6 +27,8 @@ on:
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
       - src/components/markdown/mermaid-renderer.ts
       - src/components/sharing/**
       - src/styles/notebook-tokens.css
@@ -55,22 +57,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          sparse-checkout: |
-            apps/pages
-            apps/notebook-cloud/src
-            packages/identity/src
-            packages/session/src
-            packages/local-oidc/src
-            packages/output-frame
-            src/components/markdown
-            src/components/sharing
-            src/styles
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Prepare pinned upstream packages and locked dependencies
-        run: npm run setup
+      - name: Install workspace dependencies for Pages
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Prepare pinned upstream packages
+        run: pnpm run setup
       # The release asset is gzip; CELLD_RELEASE.sha256 pins the decompressed
       # executable that Page8 runs, so both hashes are checked.
       - name: Install official celld 0.6.3 (Linux x86_64)
@@ -99,10 +95,10 @@ jobs:
       # import map only while no module has loaded there.
       - name: Install Playwright Chromium and Firefox
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx --no-install playwright install --with-deps --only-shell chromium firefox
+        run: pnpm exec playwright install --with-deps --only-shell chromium firefox
       - name: Install Playwright system dependencies
         if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: npx --no-install playwright install-deps chromium firefox
+        run: pnpm exec playwright install-deps chromium firefox
       # One retry per failed suite in a fresh fixture. A suite that passes only
       # on retry is flaky; more than PAGES_E2E_MAX_FLAKY of them fail the job.
       # The suites take about 13.5 minutes when none retries, and a retry
@@ -115,7 +111,7 @@ jobs:
         env:
           PAGES_E2E_RETRIES: "1"
           PAGES_E2E_MAX_FLAKY: "1"
-        run: npm run e2e
+        run: pnpm run e2e
       - name: Upload E2E artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

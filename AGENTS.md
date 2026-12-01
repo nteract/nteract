@@ -34,7 +34,7 @@ in both products. Name the product and its state owner when describing a change.
   diagrams, tables, task lists, interactive dataframes, and passage comments.
   It is notebook-like, with its own editor, document model, host, HTTP API, and
   MCP server. Pages currently displays code; notebooks execute it. Projects
-  organize Pages. Its source is in `apps/pages`, with its own npm lockfile; start with
+  organize Pages. Its source is in `apps/pages` (in the root pnpm workspace); start with
   the [Pages guide](apps/pages/README.md) and
   [scoped instructions](apps/pages/AGENTS.md).
   Pages work starts at [DIRECTION.md](apps/pages/DIRECTION.md).
@@ -107,8 +107,8 @@ source changes. If `nteract-dev` is unavailable, use `cargo xtask`; do not
 substitute an installed notebook server. Full server details are in the scoped
 MCP rules.
 
-Pages uses its own npm workspace and local celld server. Follow its scoped
-guide for setup and validation; `cargo xtask dev` starts the notebook app.
+Pages is in the root pnpm workspace and runs on a local celld server. Follow its
+scoped guide for setup and validation; `cargo xtask dev` starts the notebook app.
 
 For desktop source work, use `cargo xtask dev` for the worktree-local daemon
 and hot-reload app. It stops the daemon it started when the app exits. Use

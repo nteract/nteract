@@ -3,32 +3,28 @@
 [Pages](README.md) builds the `automerge-repo` package at Repo revision
 `afec0444191a5a662e065f24193bef58ab07122a`, against the Automerge build
 `package.json` pins (nteract's 3.5.0 build; see the [README](README.md)). It
-requires Node >=22.13, Git, and npm.
+requires Node >=22.13, Git, and pnpm.
 
 ```sh
-npm run setup
-npm test
+pnpm install            # from the repository root
+pnpm run setup          # from apps/pages
+pnpm test
 ```
 
-Run from this directory. Setup fetches the exact public upstream commit into
+Run `pnpm run setup` from this directory after installing workspace dependencies
+from the repository root. Setup fetches the exact public upstream commit into
 `.source-cache`, copies the package into ignored `upstream/`, applies the
-source-hash-checked patches in `patch-upstream.mjs`, installs from
-`package-lock.json` without dependency lifecycle scripts, and builds the
-TypeScript package. `upstream-provenance.json` records the revision and before /
-after hashes of every patched file. Existing dirty source caches are rejected.
-No canonical upstream checkout, global installation, or live service is changed.
-
-For a controller that separates online acquisition from offline execution,
-`node setup.mjs --acquire-only` requires a regular `package-lock.json` matching
-HEAD and stops after installation and patching, before compilation. It never
-falls back to `npm install`. Run `npm run build:upstream`, then `npm run build`,
-in the offline phase. The flag does not isolate networking itself; the host must
-enforce a private network namespace. `test/setup.test.mjs` covers both modes and
-`test/patch-wordgard.test.mjs` the editor patches.
+source-hash-checked patches in `patch-upstream.mjs`, compiles the TypeScript
+package, and links it at `node_modules/@automerge/automerge-repo`.
+`upstream-provenance.json` records the revision and before / after hashes of
+every patched file. Setup also materializes a writable local copy of Wordgard
+0.7.0 at `node_modules/wordgard` and applies the source-hash-checked fixes in
+`patch-wordgard.mjs` without mutating pnpm's store. `test/patch-wordgard.test.mjs`
+verifies the patched Wordgard install and `test/setup.test.mjs` covers `setup.mjs`.
 
 Pages syncs with plain Automerge sync messages through its own
 `SedimentreeBackend`, `AutomergeSyncBackend` (`sync/backend.mjs`).
-`npm run test:contract` runs Repo 3's backend contract against it.
+`pnpm run test:contract` runs Repo 3's backend contract against it.
 
 ## DocumentDelegate
 

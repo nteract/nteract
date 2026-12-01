@@ -15,9 +15,9 @@
 // module, for a deployment that serves its own card, and prints the
 // PAGES_ASSETS key to upload it under (DEPLOYMENT.md, "Brand card").
 //
-// It needs Chromium (`npx playwright install chromium`) and the fonts of the
-// machine it runs on, so it is run by hand and its output is committed. The
-// build never runs it. scripts/social-card.test.mjs checks the committed
+// It needs Chromium (`pnpm exec playwright install chromium`) and the fonts of
+// the machine it runs on, so it is run by hand and its output is committed.
+// The build never runs it. scripts/social-card.test.mjs checks the committed
 // module against its own digest and size.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";

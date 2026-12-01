@@ -58,16 +58,6 @@ jobs:
           # The full history lets the next step prove the commit is on main.
           fetch-depth: 0
           persist-credentials: false
-          sparse-checkout: |
-            apps/pages
-            apps/notebook-cloud/src
-            packages/identity/src
-            packages/session/src
-            packages/local-oidc/src
-            packages/output-frame
-            src/components/markdown
-            src/components/sharing
-            src/styles
       - name: Require a commit on main
         working-directory: .
         env:
@@ -78,14 +68,18 @@ jobs:
             echo "::error::$COMMIT is not on main"
             exit 1
           fi
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Prepare pinned upstream packages and locked dependencies
-        run: npm run setup
+      - name: Install workspace dependencies for Pages
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Prepare pinned upstream packages
+        run: pnpm run setup
       - name: Build native Pages Worker and browser
-        run: npm run build
+        run: pnpm run build
       - name: Package
         id: package
         env:

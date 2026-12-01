@@ -29,9 +29,9 @@ test("fingerprint follows imported auth source and ignores output, generated ups
   try {
     for (const name of [
       "package.json",
-      "package-lock.json",
       "upstream-provenance.json",
       "patch-upstream.mjs",
+      "patch-wordgard.mjs",
       "setup.mjs",
       "UPSTREAM.md",
     ])

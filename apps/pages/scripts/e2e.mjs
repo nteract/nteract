@@ -316,7 +316,7 @@ async function closeLog(log) {
   await new Promise((resolve) => log.end(resolve));
 }
 
-// A local Wordgard fixture equivalent to `npm run dev`, staged from dist/ into a temporary directory so no dev state is reused.
+// A local Wordgard fixture equivalent to `pnpm run dev`, staged from dist/ into a temporary directory so no dev state is reused.
 async function startServer(output, deadline) {
   const scratch = await mkdtemp(path.join(tmpdir(), "pages-e2e-"));
   const runtime = path.join(scratch, "runtime");

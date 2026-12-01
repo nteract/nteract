@@ -40,22 +40,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          sparse-checkout: |
-            apps/pages
-            apps/notebook-cloud/src
-            packages/identity/src
-            packages/session/src
-            packages/local-oidc/src
-            packages/output-frame
-            src/components/markdown
-            src/components/sharing
-            src/styles
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Prepare pinned upstream packages and locked dependencies
-        run: npm run setup
+      - name: Install workspace dependencies for Pages
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Prepare pinned upstream packages
+        run: pnpm run setup
       - name: Choose the search parameters
         env:
           RUNS: ${{ inputs.runs || '2000' }}
@@ -82,8 +76,8 @@ jobs:
             echo
             echo '```sh'
             echo "PAGES_FUZZ_SEED=$SEED PAGES_FUZZ_DEPTH=$DEPTH PAGES_FUZZ_PATH='<path from the log>' \\"
-            echo "  npm exec -- tsx --tsconfig tsconfig.json --test --test-name-pattern '<property>' <file>"
+            echo "  pnpm exec tsx --tsconfig tsconfig.json --test --test-name-pattern '<property>' <file>"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Search the Pages properties
-        run: npm run test:properties
+        run: pnpm run test:properties

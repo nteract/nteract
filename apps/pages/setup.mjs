@@ -1,125 +1,165 @@
-export const controllerAcquisitionCompatibility = "pages-acquire-v1";
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import * as nodeFs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { patchUpstream } from "./patch-upstream.mjs";
 import { patchWordgard } from "./patch-wordgard.mjs";
 
 export const revision = "afec0444191a5a662e065f24193bef58ab07122a";
+const repoUrl = "https://github.com/automerge/automerge-repo.git";
+const cache = ".source-cache/automerge-repo";
+const target = "upstream/packages/automerge-repo";
+const linkedRepo = path.join("node_modules", "@automerge", "automerge-repo");
+const installedWordgard = path.join("node_modules", "wordgard");
+const stagingWordgard = path.join("node_modules", ".wordgard-patched");
+const usage = "Usage: setup.mjs";
+
+const defaultRun = (file, args, options = {}) =>
+  execFileSync(file, args, { stdio: "inherit", ...options });
+
+const defaultOut = (file, args, options = {}) =>
+  execFileSync(file, args, { encoding: "utf8", ...options }).trim();
+
 export function setup(
-  argv = [],
+  args = [],
   {
-    root = fileURLToPath(new URL(".", import.meta.url)),
-    exec = execFileSync,
-    fs = {
-      cpSync,
-      existsSync,
-      lstatSync,
-      mkdirSync,
-      readFileSync,
-      writeFileSync,
-    },
+    root = fileURLToPath(new URL("./", import.meta.url)),
+    chdir = process.chdir,
+    exec = defaultRun,
+    out = defaultOut,
+    fs = nodeFs,
     patch = patchUpstream,
     patchEditor = patchWordgard,
-    chdir = process.chdir,
   } = {},
 ) {
-  const acquireOnly = argv.length === 1 && argv[0] === "--acquire-only";
-  if (argv.length && !acquireOnly) throw new Error("Usage: setup.mjs [--acquire-only]");
-  const { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } = fs;
-  const execFileSync = exec;
-  const patchUpstream = patch,
-    patchWordgard = patchEditor;
+  if (args.length > 0) throw new Error(usage);
+  const run = (file, argv, options = {}) => exec(file, argv, options);
+  const readOut = (file, argv, options = {}) =>
+    exec === defaultRun ? out(file, argv, options) : String(exec(file, argv, options) ?? "").trim();
+
   chdir(root);
-  if (acquireOnly) {
-    if (!existsSync("package-lock.json") || !lstatSync("package-lock.json").isFile())
-      throw new Error("Acquisition requires a regular committed package-lock.json");
-    const committed = execFileSync("git", ["show", "HEAD:./package-lock.json"]);
-    if (!Buffer.from(committed).equals(readFileSync("package-lock.json")))
-      throw new Error("Acquisition lockfile must match HEAD");
-  }
-  const source = `${root}.source-cache`;
-  {
-    mkdirSync(source, { recursive: true });
-    if (!existsSync(`${source}/.git`)) execFileSync("git", ["init", source]);
-    execFileSync(
-      "git",
-      [
-        "-C",
-        source,
-        "fetch",
-        "--depth=1",
-        "https://github.com/automerge/automerge-repo.git",
-        revision,
-      ],
-      { stdio: "inherit" },
+  const {
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    cpSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    writeFileSync,
+    rmSync,
+    symlinkSync,
+  } = fs;
+
+  if (!existsSync(path.join("node_modules", "@automerge"))) {
+    throw new Error(
+      "Workspace dependencies are not installed. Run `pnpm install` from the repository root first.",
     );
-    execFileSync("git", ["-C", source, "checkout", "--detach", "FETCH_HEAD"], {
-      stdio: "inherit",
-    });
-    const actual = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
-      encoding: "utf8",
-    }).trim();
-    if (actual !== revision) throw new Error(`Unexpected upstream revision ${actual}`);
-    if (
-      execFileSync("git", ["-C", source, "status", "--porcelain"], {
-        encoding: "utf8",
-      }).trim()
-    )
-      throw new Error("Upstream source cache has local changes; refusing to overwrite them");
   }
-  mkdirSync("upstream/packages", { recursive: true });
-  // automerge-repo resolves the same Automerge build Pages names, so the two
-  // share one copy.
-  const automerge = JSON.parse(readFileSync("package.json")).dependencies["@automerge/automerge"];
-  for (const name of ["automerge-repo"]) {
-    cpSync(`${source}/packages/${name}`, `upstream/packages/${name}`, {
-      recursive: true,
-    });
-    const path = `upstream/packages/${name}/package.json`;
-    const pkg = JSON.parse(readFileSync(path));
-    delete pkg.devDependencies;
-    const catalog = {
-      "@automerge/automerge": automerge,
-      "cbor-x": "1.6.4",
-      debug: "4.4.3",
-      eventemitter3: "5.0.4",
-      uuid: "14.0.1",
-    };
-    for (const [key, value] of Object.entries(pkg.dependencies)) {
-      if (value === "catalog:") pkg.dependencies[key] = catalog[key];
-      if (value === "workspace:*") pkg.dependencies[key] = "3.0.0-experimental.1";
+
+  const cached = existsSync(path.join(cache, ".git"));
+  if (!cached) {
+    mkdirSync(".source-cache", { recursive: true });
+    run("git", ["init", "-q", cache]);
+    run("git", ["-C", cache, "remote", "add", "origin", repoUrl]);
+  }
+  const hasRevision = () => {
+    try {
+      return (
+        readOut("git", ["-C", cache, "rev-parse", "--verify", `${revision}^{commit}`], {
+          stdio: ["ignore", "pipe", "ignore"],
+        }) === revision
+      );
+    } catch {
+      return false;
     }
-    writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
+  };
+  if (!hasRevision()) {
+    run("git", ["-C", cache, "fetch", "--depth", "1", "origin", revision]);
   }
-  for (const name of ["tsconfig.base.json", "tsconfig.lib.json", "LICENSE"])
-    cpSync(`${source}/${name}`, `upstream/${name}`);
-  const upstreamPatch = patchUpstream("upstream");
+  run("git", ["-C", cache, "checkout", "-q", "--force", revision]);
+
+  mkdirSync("upstream/packages", { recursive: true });
+  rmSync(target, { recursive: true, force: true });
+  cpSync(path.join(cache, "packages/automerge-repo"), target, { recursive: true });
+  for (const name of ["tsconfig.base.json", "tsconfig.lib.json", "LICENSE"]) {
+    cpSync(path.join(cache, name), path.join("upstream", name));
+  }
+
+  const automergePin = JSON.parse(readFileSync("package.json", "utf8")).dependencies?.[
+    "@automerge/automerge"
+  ];
+  if (typeof automergePin !== "string" || !automergePin) {
+    throw new Error("apps/pages/package.json must declare @automerge/automerge");
+  }
+  const pkgPath = path.join(target, "package.json");
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+  pkg.dependencies = Object.fromEntries(
+    Object.entries(pkg.dependencies).map(([k, v]) => [
+      k,
+      k === "@automerge/automerge"
+        ? automergePin
+        : v === "catalog:"
+          ? { debug: "4.4.3", eventemitter3: "5.0.4", uuid: "14.0.1", "cbor-x": "1.6.4" }[k] || v
+          : v,
+    ]),
+  );
+  delete pkg.devDependencies;
+  writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+
+  const patches = patch("upstream");
   writeFileSync(
     "upstream-provenance.json",
-    `${JSON.stringify({ repository: "https://github.com/automerge/automerge-repo", revision, automerge, patch: upstreamPatch }, null, 2)}\n`,
+    JSON.stringify(
+      {
+        upstream: repoUrl,
+        revision,
+        package: "packages/automerge-repo",
+        automerge: automergePin,
+        patches,
+      },
+      null,
+      2,
+    ) + "\n",
   );
-  execFileSync(
-    "npm",
-    [
-      acquireOnly || existsSync("package-lock.json") ? "ci" : "install",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-    ],
-    { stdio: "inherit" },
-  );
-  patchWordgard("node_modules/wordgard");
-  if (!acquireOnly) execFileSync("npm", ["run", "build:upstream"], { stdio: "inherit" });
+
+  // Materialize a local writable copy of wordgard before patching so pnpm's
+  // hardlinked content-addressed store is never mutated, and link its .pnpm
+  // sibling node_modules so wordgard's own transitive dependencies resolve.
+  if (existsSync(installedWordgard) && lstatSync(installedWordgard).isSymbolicLink()) {
+    const resolvedWordgard = realpathSync(installedWordgard);
+    rmSync(stagingWordgard, { recursive: true, force: true });
+    cpSync(resolvedWordgard, stagingWordgard, { recursive: true });
+    symlinkSync(path.dirname(resolvedWordgard), path.join(stagingWordgard, "node_modules"), "dir");
+    patchEditor(stagingWordgard);
+    rmSync(installedWordgard, { recursive: true, force: true });
+    renameSync(stagingWordgard, installedWordgard);
+  }
+
+  // Build upstream/packages/automerge-repo and link it into node_modules so
+  // plain Node, tsx, tsc, esbuild, and vitest all resolve it natively without
+  // making the gitignored upstream checkout a pnpm workspace member.
+  run("pnpm", ["run", "build:upstream"]);
+  rmSync(linkedRepo, { recursive: true, force: true });
+  symlinkSync(path.join("..", "..", target), linkedRepo, "dir");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)
-  setup(process.argv.slice(2));
+const invokedAs = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      nodeFs.realpathSync(process.argv[1]) === nodeFs.realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+};
+
+if (invokedAs()) {
+  try {
+    setup(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}

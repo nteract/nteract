@@ -18,9 +18,6 @@
       "@nteract/session": [
         "../../packages/session/src/index.ts"
       ],
-      "jose": [
-        "./node_modules/jose/dist/webapi/index.js"
-      ],
       "dompurify": [
         "./node_modules/dompurify/dist/purify.es.mjs"
       ],
