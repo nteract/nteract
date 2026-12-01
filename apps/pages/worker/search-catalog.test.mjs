@@ -585,6 +585,26 @@ test("searchAccount confirms in rank order and stops at the limit", async (t) =>
   );
   assert.equal(asked.length, 6, "the index was asked for twice the limit");
   assert.equal(answer.partial, false);
+
+  // An unavailable candidate ranked below `limit` confirmed higher-ranked hits
+  // must not mark the top-limit answer partial.
+  const belowLimit = await searchAccount({
+    storage,
+    query: "",
+    limit: 2,
+    sort: "recent",
+    confirm: async (hit) => {
+      if (hit.page_id === id(4)) return { status: "unavailable" };
+      return { status: "ok", title: `Page ${hit.page_id}`, contentUpdatedAt: at(1) };
+    },
+    map: async (items, _limit, fn) => Promise.all(items.map((item) => fn(item))),
+    concurrency: 4,
+  });
+  assert.deepEqual(
+    belowLimit.results.map((result) => result.page_id),
+    [id(1), id(2)],
+  );
+  assert.equal(belowLimit.partial, false);
 });
 
 test("parseSearchArguments defaults and refusals", () => {

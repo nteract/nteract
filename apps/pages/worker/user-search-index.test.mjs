@@ -1101,19 +1101,20 @@ test("FTS operators in a query are plain words", async (t) => {
 
 test("migrations are idempotent and the two chains are independent", async (t) => {
   const storage = index(t);
-  assert.equal(migrateSearchIndex(storage), 3);
+  assert.equal(migrateSearchIndex(storage), 4);
   assert.equal(migratePageActivity(storage), 1);
   recordPageActivity(storage, { pageId: id(1), editedAt: ago(1) });
   // Dropping the activity chain's version table reruns only its idempotent
   // statements; the projection's chain is untouched.
   storage.sql.exec("DROP TABLE page_activity_schema");
   assert.equal(migratePageActivity(storage), 1);
-  assert.equal(migrateSearchIndex(storage), 3);
+  assert.equal(migrateSearchIndex(storage), 4);
   assert.deepEqual(recentPageActivity(storage), [[id(1), NOW - DAY, 0]]);
   assert.deepEqual(storage.rows("SELECT version, name FROM search_schema"), [
     { version: 1, name: "search_index" },
     { version: 2, name: "search_backfill" },
     { version: 3, name: "search_epoch" },
+    { version: 4, name: "search_owner" },
   ]);
 });
 

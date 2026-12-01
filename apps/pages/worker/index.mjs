@@ -482,7 +482,12 @@ import {
   SEARCH_LANE,
   catalogLane,
 } from "./catalog-lanes.mjs";
-import { adoptSearchEpoch, migrateSearchIndex } from "./user-search-index.mjs";
+import {
+  adoptSearchEpoch,
+  migrateSearchIndex,
+  readSearchOwner,
+  rememberSearchOwner,
+} from "./user-search-index.mjs";
 import {
   activePageIds,
   applySearchPush,
@@ -4894,12 +4899,38 @@ export class Catalog {
     );
   }
 
+  /** Remember this Catalog's principal in the search SQLite table so a cold
+   * alarm wake (where `ctx.id.name` may be undefined on Cloudflare DOs) still
+   * identifies itself to Page hosts during `/internal/search-sync`, without
+   * writing any Catalog KV key. */
+  rememberSearchPrincipal(storage, principal) {
+    if (typeof principal !== "string" || !principal || this.searchPrincipal === principal) return;
+    try {
+      rememberSearchOwner(storage, principal);
+      this.searchPrincipal = principal;
+    } catch (error) {
+      logFailure(error, "search-owner");
+    }
+  }
+
+  /** Resolve this Catalog's principal for `/internal/search-sync`. Throws if
+   * unknown rather than sending `{}` (which would make Page hosts answer
+   * `recipient: false` and permanently settle or tombstone live Pages). */
+  searchRecipientPrincipal(storage) {
+    const known = this.ctx.id?.name ?? this.searchPrincipal ?? readSearchOwner(storage);
+    if (typeof known !== "string" || !known)
+      throw Error("Catalog principal unknown during search sync");
+    this.searchPrincipal = known;
+    return known;
+  }
+
   /** search_pages (search-catalog.mjs), in the `search` lane: read-only for
    * Catalog keys. Each search notices the backfill (search-backfill.mjs). */
   async searchPages(request, identity, args) {
     return refusingSearch(async () => {
       const storage = this.searchIndexStorage();
       if (!storage) throw searchUnavailable();
+      this.rememberSearchPrincipal(storage, identity.principal);
       const options = parseSearchArguments(args);
       const { entries } = (await this.scans.read(this.storage)).scan;
       let pageIds;
@@ -5020,10 +5051,28 @@ export class Catalog {
         const storage = this.searchIndexStorage();
         if (!storage) return { remaining: 0, retryAt: null };
         const { entries } = (await this.scans.read(this.storage)).scan;
+        // Resolve recipient once per pass before asking any Page host so a
+        // cold alarm with no known principal backs off the pass as a whole
+        // without incrementing per-Page backoff attempts.
+        const recipient = this.searchRecipientPrincipal(storage);
         return backfillPass({
           storage,
           candidates: await this.searchBackfillCandidates(entries),
-          ask: (pageId) => this.askSearchSync(pageId),
+          ask: (pageId) => this.askSearchSync(pageId, recipient),
+          isListed: async (pageId) => {
+            // Active owned Pages live under `page/<id>` (trashed live under
+            // `trash/<id>`); match `locationScan` (catalog-location.mjs) and
+            // exclude reservations, pending creates, and Project content docs.
+            const owned = await this.storage.get(`page/${pageId}`);
+            if (
+              owned?.page_id &&
+              !owned.reservation &&
+              !owned.pending &&
+              typeof owned.project_content !== "string"
+            )
+              return true;
+            return Boolean(await this.storage.get(`shared/${pageId}`));
+          },
         });
       },
       arm: (at) => this.ctx.storage.setAlarm(at),
@@ -5036,13 +5085,13 @@ export class Catalog {
    * `recipient` to push to whatever the host's record says, waiting at most
    * searchBackfillBounds.timeoutMs for the answer, `{ outcome, recipient,
    * state }`. Rejects when the host does not answer with a 2xx. */
-  async askSearchSync(pageId) {
+  async askSearchSync(pageId, recipient) {
     return await withTimeout(
       (async () => {
         const response = await this.env.PAGES.getByName(pageId).fetch(
           new Request("https://pages.internal/internal/search-sync", {
             method: "POST",
-            body: JSON.stringify({ recipient: this.ctx.id.name }),
+            body: JSON.stringify({ recipient }),
           }),
         );
         if (!response.ok) {
@@ -6974,7 +7023,10 @@ export class Page {
           await response.body?.cancel();
           throw new SearchCallRefused(response.status);
         }
-        if (!response.ok) throw Error(`Search push failed with ${response.status}`);
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw Error(`Search push failed with ${response.status}`);
+        }
         return await response.json();
       })(),
       searchPushBounds.timeoutMs,

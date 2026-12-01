@@ -180,9 +180,13 @@ export async function searchAccount({
   const results = [];
   let partial = capped;
   for (const hit of hits) {
+    if (results.length === limit) break;
     const check = checks.get(hit.page_id);
-    if (check.status === "unavailable") partial = true;
-    if (check.status !== "ok" || results.length === limit) continue;
+    if (check.status === "unavailable") {
+      partial = true;
+      continue;
+    }
+    if (check.status !== "ok") continue;
     results.push(
       searchResult(hit, {
         title: check.title,

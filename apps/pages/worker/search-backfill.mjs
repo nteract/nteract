@@ -280,6 +280,7 @@ export async function backfillPass({
   storage,
   candidates,
   ask,
+  isListed = () => false,
   now = () => Date.now(),
   bounds = searchBackfillBounds,
   map = boundedMap,
@@ -316,9 +317,20 @@ export async function backfillPass({
     } else if (answer.recipient === true) {
       // The host pushes to this account. Only a pass that failed is asked
       // again; a host that cannot open the Page pushes when it next can.
-      if (answer.outcome === "synced" || answer.outcome === "unavailable")
-        outcome.settle.push(pageId);
-      else outcome.raise.push(pageId);
+      if (answer.outcome === "synced" || answer.outcome === "unavailable") {
+        // A Page created, restored, or shared mid-pass may now be listed; only
+        // settle genuinely unlisted Pages (e.g. a Project's content document
+        // or an unopened-format document). Isolate storage errors per Page.
+        let stillListed = false;
+        try {
+          stillListed = Boolean(await isListed(pageId));
+        } catch {
+          outcome.raise.push(pageId);
+          continue;
+        }
+        if (stillListed && answer.outcome === "synced") outcome.clear.push(pageId);
+        else outcome.settle.push(pageId);
+      } else outcome.raise.push(pageId);
     } else outcome.tombstone.push(pageId);
   }
   dropIndexedPages(storage, outcome.drop);
@@ -343,6 +355,7 @@ export async function backfillPass({
  */
 export class SearchBackfill {
   #state = searchBackfillMachine.initial;
+  #arming = Promise.resolve();
   constructor({ pass, arm, onError = () => {}, now = () => Date.now() }) {
     this.pass = pass;
     this.arm = arm;
@@ -383,12 +396,19 @@ export class SearchBackfill {
   }
 
   async #arm(at) {
-    try {
-      await this.arm(at);
-    } catch (error) {
-      this.onError(error);
-      await this.#step({ type: "unarmed", at });
-    }
+    // Serialize setAlarm writes so a slower earlier target can never overwrite
+    // a newer sooner alarm in DO storage, and skip superseded targets.
+    const run = this.#arming.then(async () => {
+      if (this.#state.name !== "scheduled" || this.#state.at !== at) return;
+      try {
+        await this.arm(at);
+      } catch (error) {
+        this.onError(error);
+        await this.#step({ type: "unarmed", at });
+      }
+    });
+    this.#arming = run.catch(() => {});
+    await run;
   }
 
   async #pass() {

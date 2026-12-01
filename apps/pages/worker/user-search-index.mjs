@@ -197,6 +197,19 @@ export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
       )`,
     ]),
   }),
+  Object.freeze({
+    version: 4,
+    name: "search_owner",
+    statements: Object.freeze([
+      // Projection bookkeeping: the principal owning this Catalog DO, so a
+      // cold alarm wake where `ctx.id.name` is undefined still names the
+      // right recipient in `/internal/search-sync` without writing Catalog KV.
+      `CREATE TABLE IF NOT EXISTS search_owner (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        principal TEXT NOT NULL
+      )`,
+    ]),
+  }),
 ]);
 
 export const PAGE_ACTIVITY_MIGRATIONS = Object.freeze([
@@ -257,6 +270,26 @@ export function adoptSearchEpoch(storage, label) {
     );
     return marked;
   });
+}
+
+/** Remember the owning principal in the search SQLite tables (never touching
+ * Catalog KV keys, preserving the search lane's read-only Catalog contract). */
+export function rememberSearchOwner(storage, principal) {
+  if (typeof principal !== "string" || !principal) return;
+  const { sql } = storage;
+  const [stored] = sql.exec("SELECT principal FROM search_owner WHERE id = 1").toArray();
+  if (stored?.principal === principal) return;
+  sql.exec(
+    `INSERT INTO search_owner (id, principal) VALUES (1, ?)
+    ON CONFLICT (id) DO UPDATE SET principal = excluded.principal`,
+    principal,
+  );
+}
+
+/** Read the owning principal previously recorded in `search_owner`, or null. */
+export function readSearchOwner(storage) {
+  const [stored] = storage.sql.exec("SELECT principal FROM search_owner WHERE id = 1").toArray();
+  return typeof stored?.principal === "string" && stored.principal ? stored.principal : null;
 }
 
 /** Apply the activity table's pending migrations. */

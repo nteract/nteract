@@ -255,3 +255,22 @@ test("a loader disconnected during the import connects its BodySearch on the nex
   loader.show(egret);
   assert.deepEqual(made[0].log, ["connect", ["show", "egret"]]);
 });
+
+test("punctuation-only queries do not load the body-search chunk", () => {
+  let loads = 0;
+  const loader = new BodySearchLoader({
+    call: () => {},
+    memory: new Map(),
+    principal: "user:alice",
+    load: () => {
+      loads++;
+      return fakeChunk().module;
+    },
+  });
+  loader.connect();
+  for (const query of ['"', "---", "() :", "   "]) {
+    loader.show({ projectId: null, access: null, sort: "activity", query });
+  }
+  assert.equal(loads, 0);
+  assert.deepEqual(loader.store.snapshot().name, "idle");
+});

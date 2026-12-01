@@ -24,7 +24,7 @@
 import { bodySearchMachine, bodySearchStart } from "./body-search-machine.mjs";
 import { BODY_SEARCH_MEMORY } from "./body-search-loader.mjs";
 import { Store } from "./store.mjs";
-import { libraryRequest, pagePath } from "../shared/routes.mjs";
+import { hasSearchableChar, libraryRequest, pagePath } from "../shared/routes.mjs";
 
 /** Results one library search asks for. */
 export const BODY_SEARCH_LIMIT = 10;
@@ -110,7 +110,7 @@ export function bodySearchAnswer(raw) {
 export function bodySearchRequest(params) {
   if (params?.access === "shared" && params?.projectId) return null;
   const { query, projectId, access } = libraryRequest(params);
-  return query ? { query, projectId, access } : null;
+  return query && hasSearchableChar(query) ? { query, projectId, access } : null;
 }
 
 /**

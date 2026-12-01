@@ -24,6 +24,10 @@ test("ftsQuery quotes terms and makes only a trailing word a prefix", () => {
   assert.equal(ftsQuery("foo\u0000bar"), '"foo" "bar"*');
   assert.equal(ftsQuery(`"foo\u0000bar"`), '"foo bar"');
   assert.equal(ftsQuery(`\u0000${SNIPPET_OPEN}${SNIPPET_CLOSE}`), null);
+  // Trailing prefix requires at least two searchable letters/digits, not punctuation padding.
+  assert.equal(ftsQuery("a-"), '"a-"');
+  assert.equal(ftsQuery("a."), '"a."');
+  assert.equal(ftsQuery("ab-"), '"ab-"*');
 });
 
 test("ftsQuery refuses a non-string or over-long query and keeps at most the term limit", () => {
