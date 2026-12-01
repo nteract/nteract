@@ -16,6 +16,11 @@ The gate workflow is `authenticated-automerge-spike.yml` ("Pages experiment").
 `scripts/promote-artifact.mjs` pins that name, so it changes with it. Pages is a
 product.
 
+The required `Pages typecheck` check runs in the root `build.yml`, gated on the
+`pages` path filter there. That lane is `tsc` only: install, `setup`, typecheck.
+The native suite, the browser E2E, and the release bundle stay in the gate
+workflow.
+
 ## Rules for rich-text work
 
 - The Wordgard tree is the only in-memory model. Don't add ProseMirror code,
@@ -92,7 +97,8 @@ request:
 1. Declare the `workspace:*` dependency in `package.json` (and path mapping in
    `tsconfig.json` if importing TypeScript source directly).
 2. Add it to `scripts/source-fingerprint.mjs`.
-3. Update the path filters in the Pages workflows.
+3. Update the path filters in the Pages workflows, and the `pages` filter in
+   `.github/workflows/build.yml`.
 
 ## Develop and verify
 
@@ -105,7 +111,8 @@ issuer; `cargo xtask dev` doesn't start it.
 2. Run `pnpm run typecheck`, `pnpm test`, and `pnpm run build`. New
    `.ts`/`.tsx` files and `.mjs` files marked `// @ts-check` are strictly
    checked by `tsconfig.typecheck.json`; add `// @ts-check` or migrate to `.ts`
-   when touching boundary modules.
+   when touching boundary modules. The required `Pages typecheck` check runs the
+   same `pnpm run typecheck`, so a type error fails the pull request.
 3. Browser changes: run the relevant E2E suites and check wide and narrow
    widths ([Verify changes](README.md#verify-changes)).
 4. From the repo root, before committing: `cargo xtask lint --fix`.

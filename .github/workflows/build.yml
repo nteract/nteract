@@ -50,6 +50,7 @@ jobs:
       wasm_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.wasm == 'true' }}
       python_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.python == 'true' }}
       python_lint_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.python_lint == 'true' }}
+      pages_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.pages == 'true' }}
       node_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.node == 'true' }}
       windows_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.windows == 'true' }}
       windows_restart_changed: ${{ steps.filter.outputs.windows_restart == 'true' }}
@@ -183,6 +184,25 @@ jobs:
               - "python/**"
               - "scripts/**/*.py"
               - "pyproject.toml"
+            # What `apps/pages` typechecks: its own tree, the workspace
+            # packages it resolves through `tsconfig.typecheck.json` `paths`,
+            # and the lockfile and workspace manifest that decide those
+            # versions. Mirrors the `paths:` filter on
+            # authenticated-automerge-spike.yml, plus this workflow so a change
+            # to the lane below runs it.
+            pages:
+              - ".github/workflows/build.yml"
+              - ".github/workflows/authenticated-automerge-spike.yml"
+              - "apps/pages/**"
+              - "packages/identity/**"
+              - "packages/local-oidc/**"
+              - "packages/mermaid-renderer/**"
+              - "packages/output-frame/**"
+              - "packages/session/**"
+              - "packages/sharing-panel/**"
+              - "src/styles/notebook-tokens.css"
+              - "pnpm-workspace.yaml"
+              - "pnpm-lock.yaml"
             node:
               - ".github/workflows/build.yml"
               - "packages/runtimed-node/**"
@@ -366,6 +386,58 @@ jobs:
           uv run --no-sync python -I -m ruff format --check . || failed=1
           uv run --no-sync python -I -m ty check python/ || failed=1
           exit "$failed"
+
+  # `apps/pages` has its own workflows, so `source_changed` is false for a
+  # Pages-only change and no lane here typechecks it: `vp check` in `lint` is
+  # format and lint only, and `apps/pages` is not in the root tsconfig. This
+  # lane is the fast half of that gap — tsc over the modules carrying
+  # `// @ts-check`, with no build and no tests. The native suite, the browser
+  # E2E and the release bundle stay in authenticated-automerge-spike.yml.
+  pages-typecheck:
+    name: Pages typecheck
+    needs: [changes]
+    # Runs when `changes` did not succeed too, so that requiring this context
+    # cannot turn a change-detection failure into a silent skip. See the note
+    # above `lint`.
+    if: |
+      !cancelled() && (
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.pages_changed == 'true'
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Require change detection
+        if: needs.changes.result != 'success'
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+        run: |
+          echo "::error::Detect source changes ended as ${CHANGES_RESULT}, so this required check cannot tell what the commit touches."
+          exit 1
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      # Node 24 is what authenticated-automerge-spike.yml validates Pages
+      # against; `setup` patches the pinned wordgard build.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies for Pages
+        run: pnpm install --frozen-lockfile --filter @nteract/pages...
+
+      - name: Prepare pinned upstream packages
+        run: pnpm --dir apps/pages run setup
+
+      - name: Typecheck Pages
+        run: pnpm --dir apps/pages run typecheck
 
   # Pull requests with source changes always run two of the branch-protection
   # checks: Lint & Format and JS Tests & Benchmarks. The third, Build shared UI
