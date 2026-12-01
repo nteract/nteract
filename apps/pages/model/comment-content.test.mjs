@@ -184,9 +184,26 @@ test("Markdown comments refuse math and HTML and name both ways out", () => {
     const { doc, path } = add(fixture(), body, { body_format: "plain" });
     assert.equal(commentMarkdown(messageAt(doc, path)), body);
   }
-  // Prose dollars and escaped markers are text, not math or HTML.
-  for (const body of ["$30 and $25", "Costs \\$x\\$ each", "Use \\<b>"])
+  for (const body of ["$x^2$", "$$\\int f$$"])
+    assert.throws(() => add(fixture(), body, { body_format: undefined }), {
+      code: "unsupported_markdown",
+    });
+  // Escaped markers are text, not math or HTML.
+  for (const body of ["Costs \\$x\\$ each", "Use \\<b>"])
     assert.doesNotThrow(() => add(fixture(), body, { body_format: undefined }), body);
+});
+
+test("dollar amounts in a Markdown comment are stored and read back as written", () => {
+  for (const body of [
+    "That's a $1,000,000 idea.",
+    "It costs $5 and $10.",
+    "Between $5 and $10, or $20.",
+    "The total is $5. Then we pay $7.",
+  ]) {
+    const { doc, path } = add(fixture(), body, { body_format: undefined });
+    assert.equal(projectReadComments(doc)[0].messages[0].body_format, "markdown", body);
+    assert.equal(commentMarkdown(messageAt(doc, path)), body);
+  }
 });
 
 test("the length limit counts text characters, not block markers", () => {
