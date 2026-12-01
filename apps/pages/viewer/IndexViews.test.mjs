@@ -26,6 +26,12 @@ for (const [key, value] of Object.entries({
   saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 }
+dom.window.HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+dom.window.HTMLDialogElement.prototype.close = function () {
+  this.open = false;
+};
 after(() => {
   dom.window.close();
   for (const [key, descriptor] of saved)
@@ -39,7 +45,7 @@ const require = createRequire(import.meta.url);
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export { SubPages } from "./ProjectView.jsx";',
+      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export { SubPages } from "./ProjectView.jsx"; export { CommentActivity } from "./CommentActivity.jsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -60,7 +66,7 @@ const bundle = await build({
     },
   ],
 });
-const { IndexNav, Library, ProjectsIndex, SubPages } = await import(
+const { IndexNav, Library, ProjectsIndex, SubPages, CommentActivity } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement, act, StrictMode } = await import("react");
@@ -1662,5 +1668,127 @@ test("sub-pages that were already listed stay readable while the next batch is o
     assert.equal(host.querySelector("nav a").textContent, "A child");
   } finally {
     await unmount();
+  }
+});
+
+test("sub-pages stay readable with Try again when Load more fails with a 500 or timeout error", async () => {
+  for (const error of [
+    Object.assign(new Error("Internal server error"), { status: 500 }),
+    new Error("Request timed out"),
+  ]) {
+    const { host, unmount } = await mount(
+      createElement(SubPages, {
+        pageId: id(1),
+        principal: "reader",
+        onOpen() {},
+        onOtherAccount() {},
+        async call(_name, args) {
+          if (args.cursor) throw error;
+          return {
+            principal: "reader",
+            pages: [{ page_id: id(2), title: "Loaded child" }],
+            next_cursor: "more",
+          };
+        },
+      }),
+    );
+    try {
+      await act(async () => {
+        host.querySelector("details").open = true;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await settle();
+      await click(button(host, "Load more sub-pages"));
+      await settle();
+      assert.equal(host.querySelector('[role="alert"]').textContent, error.message);
+      assert.equal(host.querySelector("nav a").textContent, "Loaded child");
+      assert.ok(button(host, "Try again"));
+    } finally {
+      await unmount();
+    }
+  }
+});
+
+test("Recent comments surfaces watchUnavailable without hiding messages and bounds automatic crawl with Load more", async () => {
+  const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const entries = new Map([
+    ["pages.recent-comments.revisions.reader", JSON.stringify([[id(1), "c0"]])],
+  ]);
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => entries.set(key, value),
+    },
+  });
+  const seenCursors = new Set();
+  let holdMore = null;
+  const tool = async (_name, args) => {
+    if (args.watch) {
+      return { pages: [{ page_id: id(1), error: "unavailable" }], next_cursor: null };
+    }
+    const pageIndex = args.cursor ? Number(args.cursor.split("-")[1]) + 1 : 1;
+    seenCursors.add(args.cursor ?? null);
+    if (args.cursor === "cursor-8" && holdMore) await holdMore.promise;
+    return {
+      pages: [
+        {
+          page_id: id(pageIndex),
+          title: `Page ${pageIndex}`,
+          comment_revision: `c${pageIndex}`,
+          messages:
+            pageIndex === 1
+              ? [
+                  {
+                    thread_id: "t1",
+                    message_id: "m1",
+                    author: "Alice",
+                    created_at: ago(HOUR),
+                    preview: "Still readable",
+                  },
+                ]
+              : [],
+        },
+      ],
+      next_cursor: pageIndex < 10 ? `cursor-${pageIndex}` : null,
+    };
+  };
+  const { host, unmount } = await mount(
+    createElement(CommentActivity, {
+      tool,
+      principal: "reader",
+      onClose() {},
+    }),
+  );
+  try {
+    // Allow automatic batches to complete.
+    for (let i = 0; i < 12; i++) await settle();
+    assert.equal(seenCursors.size, 8, "auto-crawl stops after 8 batches");
+    assert.match(host.textContent, /8 Pages checked/);
+    assert.match(host.textContent, /Still readable/);
+    assert.match(host.textContent, /Some Pages couldn’t be checked\./);
+    const loadMore = button(host, "Load more");
+    assert.ok(loadMore, "Load more button appears when cursor remains");
+    assert.equal(loadMore.disabled, false);
+    assert.equal(loadMore.getAttribute("aria-busy"), null);
+    holdMore = deferred();
+    loadMore.focus();
+    await click(loadMore);
+    assert.equal(
+      button(host, "Load more"),
+      loadMore,
+      "Load more stays mounted while loading the next batch",
+    );
+    assert.equal(loadMore.disabled, true);
+    assert.equal(loadMore.getAttribute("aria-busy"), "true");
+    holdMore.resolve();
+    for (let i = 0; i < 4; i++) await settle();
+    assert.equal(seenCursors.size, 10, "clicking Load more resumes from cursor");
+    assert.match(host.textContent, /10 Pages checked/);
+    assert.equal(button(host, "Load more"), undefined);
+  } finally {
+    await unmount();
+    if (storageDescriptor) Object.defineProperty(globalThis, "localStorage", storageDescriptor);
+    else delete globalThis.localStorage;
   }
 });

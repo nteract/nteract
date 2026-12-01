@@ -7,6 +7,7 @@ import * as activity from "./comment-activity-machine.mjs";
 export function CommentActivity({ tool, principal, projectId, access, onClose, returnFocus }) {
   const [visible, setVisible] = useState(50);
   const controller = useRef(null);
+  const crawledIds = useRef([]);
   useEffect(() => () => controller.current?.abort(), []);
   const [state, dispatch] = useContainerDialog(
     activity.initial,
@@ -15,6 +16,8 @@ export function CommentActivity({ tool, principal, projectId, access, onClose, r
       const request = new AbortController();
       controller.current?.abort();
       controller.current = request;
+      if (!effect.cursor) crawledIds.current = [];
+      const priorCrawledIds = effect.cursor ? [...crawledIds.current] : [];
       recentComments(
         tool,
         {
@@ -24,9 +27,14 @@ export function CommentActivity({ tool, principal, projectId, access, onClose, r
         },
         principal,
         request.signal,
+        priorCrawledIds,
       ).then(
         (answer) => {
-          if (!request.signal.aborted) send({ type: "loaded", answer });
+          if (request.signal.aborted) return;
+          const nextIds = new Set(effect.cursor ? crawledIds.current : []);
+          for (const page of answer.pages) nextIds.add(page.page_id);
+          crawledIds.current = [...nextIds];
+          send({ type: "loaded", answer });
         },
         () => {
           if (!request.signal.aborted) send({ type: "failed" });
@@ -35,6 +43,7 @@ export function CommentActivity({ tool, principal, projectId, access, onClose, r
     },
     activity,
   );
+  const loading = state.name === "loading";
   const messages = state.pages
     .flatMap((page) =>
       (page.messages ?? []).map((message) => ({
@@ -87,17 +96,25 @@ export function CommentActivity({ tool, principal, projectId, access, onClose, r
         {state.name === "ready" && !messages.length && (
           <p>No recent comments on the Pages checked.</p>
         )}
-        {state.pages.some((page) => page.error && page.error !== "inaccessible") && (
-          <p>Some Pages couldn’t be checked.</p>
-        )}
+        {state.pages.some(
+          (page) => page.watchUnavailable || (page.error && page.error !== "inaccessible"),
+        ) && <p>Some Pages couldn’t be checked.</p>}
       </div>
       <footer>
+        {(state.name === "ready" || loading) && state.cursor && (
+          <button
+            type="button"
+            disabled={loading}
+            aria-busy={loading || undefined}
+            onClick={() => dispatch({ type: "more" })}
+          >
+            Load more
+          </button>
+        )}
         {state.name === "failed" && (
           <button onClick={() => dispatch({ type: "retry" })}>Retry</button>
         )}
-        {state.name !== "loading" && (
-          <button onClick={() => dispatch({ type: "refresh" })}>Refresh</button>
-        )}
+        {!loading && <button onClick={() => dispatch({ type: "refresh" })}>Refresh</button>}
       </footer>
     </ContainerDialog>
   );

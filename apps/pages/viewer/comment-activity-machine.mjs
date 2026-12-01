@@ -1,4 +1,11 @@
-export const initial = () => ({ name: "loading", pages: [], cursor: null });
+export const MAX_AUTO_BATCHES = 8;
+
+export const initial = () => ({
+  name: "loading",
+  pages: [],
+  cursor: null,
+  remaining: MAX_AUTO_BATCHES,
+});
 const load = (state) => ({ type: "load", cursor: state.cursor });
 export const openingEffects = (state) => [load(state)];
 
@@ -10,9 +17,20 @@ export function transition(state, event) {
     if (event.type !== "loaded") return stay;
     const pages = new Map(state.pages.map((page) => [page.page_id, page]));
     for (const page of event.answer.pages) pages.set(page.page_id, page);
-    const cursor = event.answer.next_cursor;
-    const next = { name: cursor ? "loading" : "ready", pages: [...pages.values()], cursor };
-    return { state: next, effects: cursor ? [load(next)] : [] };
+    const cursor = event.answer.next_cursor ?? null;
+    const remaining = Math.max(0, state.remaining - 1);
+    const auto = Boolean(cursor && remaining > 0);
+    const next = {
+      name: auto ? "loading" : "ready",
+      pages: [...pages.values()],
+      cursor,
+      remaining,
+    };
+    return { state: next, effects: auto ? [load(next)] : [] };
+  }
+  if (event.type === "more" && state.name === "ready" && state.cursor) {
+    const next = { ...state, name: "loading", remaining: MAX_AUTO_BATCHES };
+    return { state: next, effects: [load(next)] };
   }
   if (event.type === "refresh") {
     const next = initial();

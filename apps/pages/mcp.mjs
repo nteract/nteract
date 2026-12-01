@@ -393,7 +393,7 @@ export const tools = [
           required: ["page_id"],
           additionalProperties: false,
         },
-        description: "Up to 8 Pages to poll from last comment_revision.",
+        description: "1 to 8 Pages to poll from last comment_revision.",
       },
       cursor: string,
       project_id: project,

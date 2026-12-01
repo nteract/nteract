@@ -292,6 +292,44 @@ test("an edit can still be copied if the thread disappears while the dialog is o
   assert.deepEqual(f.calls, []);
 });
 
+test("native dialog close clears editing and lets a second Edit click open cleanly", async (t) => {
+  const f = await fixture(t, { principal: "me" });
+  const source = A.from({ richText: "Original message" });
+  f.props.threads[0].messages[0].author.principal = "me";
+  f.props.session.access = { role: "editor" };
+  f.props.session.commentMessage = () => source;
+  await f.render();
+  await f.open("first");
+  const editButton = f.view().querySelector(".message-edit");
+  await f.click(editButton);
+  const dialog = f.container.querySelector(".message-edit-dialog");
+  assert.ok(dialog?.open);
+  const editor = dialog.querySelector("textarea");
+  await f.type(editor, "Unsaved edit");
+  assert.equal(reloadGate.hasDrafts(), true);
+
+  await act(() => {
+    dialog.open = false;
+    dialog.dispatchEvent(new dom.window.Event("close"));
+  });
+  await tick();
+  assert.equal(f.container.querySelector(".message-edit-dialog"), null);
+  assert.equal(reloadGate.hasDrafts(), false);
+
+  await f.click(editButton);
+  const reopened = f.container.querySelector(".message-edit-dialog");
+  assert.ok(reopened?.open);
+  assert.equal(reopened.querySelector("textarea").value, "Original message");
+
+  // Closing the comments panel also clears editing and releases the reload gate.
+  await f.type(reopened.querySelector("textarea"), "Another edit");
+  assert.equal(reloadGate.hasDrafts(), true);
+  f.props.open = false;
+  await f.render();
+  assert.equal(f.container.querySelector(".message-edit-dialog"), null);
+  assert.equal(reloadGate.hasDrafts(), false);
+});
+
 test("Jump to passage reveals the passage; a detached thread says so", async (t) => {
   const f = await fixture(t);
   f.props.threads[1] = {
