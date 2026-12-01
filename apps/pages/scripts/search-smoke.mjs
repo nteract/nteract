@@ -9,9 +9,9 @@
 // - Sharing with a second account makes the Page a `shared` result there;
 //   removing that account takes it away. Trash takes it from the owner's
 //   results and restore brings it back.
-// - Backfill: the harness restarts celld with the search gate off, the owner
-//   creates two Pages, and the harness restarts it with the gate on under a
-//   new label. The label change marks every row the owner's index held
+// - Backfill: the harness restarts celld with search off
+//   (`PAGES_SEARCH_INDEX=false`), the owner creates two Pages, and the
+//   harness restarts it with search on under a new label, `2`. The label change marks every row the owner's index held
 //   incomplete, so the first search reports those Pages pending too, beside
 //   the two new ones, and arms the Catalog's alarm; the alarm's passes ask
 //   every host to sync, and searches find the new Pages once `indexing` is
@@ -20,11 +20,12 @@
 //   and sees the "In the text" section with the word marked; a match opens
 //   the Page at its heading. A word that matches nothing shows the empty
 //   message with what search covers. Screenshots at 1280 and 390 px wide.
-//   With the gate off, typing asks search_pages once for the tab and the
+//   With search off, typing asks search_pages once for the tab and the
 //   library shows nothing of it.
 //
-// Run through `local-sharing-e2e.mjs --search`, which turns the gate on for
-// this suite only and restarts celld on request.
+// Run through `local-sharing-e2e.mjs --search`, which starts celld with
+// PAGES_SEARCH_INDEX unset, so search is on as by default, and restarts it on
+// request.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -185,7 +186,7 @@ try {
   );
   const created = await until("the created body", "owner", "heron", has(pageId));
   report.timings.create_to_searchable_ms = created.ms;
-  complete("a created Page is found by a body word");
+  complete("with PAGES_SEARCH_INDEX unset, a created Page is found by a body word");
 
   const read = await ok("owner", "read_page", { page_id: pageId, comments: "none" });
   const edited = Date.now();
@@ -321,7 +322,7 @@ try {
   await reader.page.setViewportSize(WIDE);
   complete("a search with no match says what search covers");
 
-  // Backfill: Pages made while the gate is off.
+  // Backfill: Pages made while search is off.
   await restartCelld({ PAGES_SEARCH_INDEX: "false" });
   const off = await tool("owner", "search_pages", { query: "osprey" });
   assert.equal(off.status, 404, JSON.stringify(off.body));
@@ -330,7 +331,7 @@ try {
     await create(`Alpha ledger ${Date.now()}`, "The osprey circles the bay."),
     await create(`Beta ledger ${Date.now()}`, "The osprey dives at noon."),
   ];
-  complete("with the gate off, search_pages is unavailable and Pages are created unindexed");
+  complete("with search set to false, search_pages is unavailable and Pages are created unindexed");
 
   // The same browser, after a reload, on a deployment without body search.
   await reader.page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
@@ -350,7 +351,7 @@ try {
   await expect(reader.page.getByRole("region", { name: "In the text" })).toHaveCount(0);
   await expect(reader.page.getByText(/^Search covers titles/)).toHaveCount(0);
   await reader.page.screenshot({ path: path.join(output, "search-gate-off-1280.png") });
-  complete("with the gate off, the library asks search_pages once and shows nothing of it");
+  complete("with search set to false, the library asks search_pages once and shows nothing of it");
   // Back on under a new label: every Page the owner's index already held is
   // asked again, beside the two it never had.
   await restartCelld({ PAGES_SEARCH_INDEX: "2" });

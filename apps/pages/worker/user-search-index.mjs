@@ -187,7 +187,7 @@ export const SEARCH_INDEX_MIGRATIONS = Object.freeze([
     version: 3,
     name: "search_epoch",
     statements: Object.freeze([
-      // Projection bookkeeping: the search gate's label
+      // Projection bookkeeping: the search label
       // (worker/search-gate.mjs searchIndexEpoch) this index was last
       // brought current under, in one row (adoptSearchEpoch). Clearing it
       // causes one more ask of every indexed Page's host.

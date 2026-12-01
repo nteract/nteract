@@ -12,10 +12,11 @@ import { SEARCH_CANDIDATE_WINDOW_MAX } from "./user-search-index.mjs";
 const PROJECT = "prj_00000000-0000-4000-8000-000000000001";
 const OTHER_PROJECT = "prj_00000000-0000-4000-8000-000000000002";
 
-/** A Catalog with the search gate on and SQLite storage. */
+/** A Catalog with SQLite storage and search on, the default, or off with
+ * `gate: false`. */
 async function searchWorld(t, { gate = true } = {}) {
   const f = await catalogFixture(t, { sql: true });
-  if (gate) f.env.PAGES_SEARCH_INDEX = "1";
+  if (!gate) f.env.PAGES_SEARCH_INDEX = "false";
   const tokens = { [owner]: f.auth.apiKey(), [member]: f.auth.apiKey({ userId: "member" }) };
   /** A host-to-host request to `principal`'s Catalog. */
   const host = async (principal, path, body, headers = {}) => {

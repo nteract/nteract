@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { SqlStorage } from "./catalog-fixture.mjs";
+import { DEFAULT_SEARCH_INDEX_EPOCH } from "./search-gate.mjs";
 import { Page } from "./index.mjs";
 import { DocumentPolicy } from "./policy.mjs";
 import { plainStub } from "./plain-stub.mjs";
@@ -18,13 +19,14 @@ import { clearSearchText } from "./user-search-index.mjs";
  * emits `change` with patches, as the repository's DocHandle does, so content
  * activity (and the search push beside each flush) runs on edits.
  * `setGate(on)` sets PAGES_SEARCH_INDEX for every object at once: `true`
- * is the label "1", a string is that label, `false` unsets it.
+ * unsets it (search on, the default), a string is that label, and `false`
+ * is `false` (search off).
  */
 async function searchWorld(t, { gate = true } = {}) {
-  const w = await world(t, { storage: () => new SqlStorage(t) });
+  const w = await world(t, { storage: () => new SqlStorage(t), search: true });
   const setGate = (on) => {
-    if (on) w.env.PAGES_SEARCH_INDEX = on === true ? "1" : on;
-    else delete w.env.PAGES_SEARCH_INDEX;
+    if (on === true) delete w.env.PAGES_SEARCH_INDEX;
+    else w.env.PAGES_SEARCH_INDEX = on === false ? "false" : on;
   };
   setGate(gate);
   const docs = new Map();
@@ -218,6 +220,24 @@ function stopHost(page) {
   page.searchPush?.stop();
 }
 
+test("with PAGES_SEARCH_INDEX unset, a new Page is indexed and search_pages finds it", async (t) => {
+  const w = await searchWorld(t);
+  assert.equal("PAGES_SEARCH_INDEX" in w.env, false);
+  const { page_id: pageId } = await w.create("Default ledger", "The dunlin feeds at the tideline.");
+  assert.equal(w.indexed(w.owner, pageId), "indexed");
+  const answer = await w.search("owner", { query: "dunlin" });
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  assert.deepEqual(
+    answer.body.results.map((result) => [result.page_id, result.source]),
+    [[pageId, "owned"]],
+  );
+  assert.equal(answer.body.indexing, null);
+  // The Catalog's index is current under the default label.
+  assert.deepEqual(w.catalogStorage(w.owner).rows("SELECT label FROM search_epoch"), [
+    { label: DEFAULT_SEARCH_INDEX_EPOCH },
+  ]);
+});
+
 test("an owner finds a Page by body and title; sharing, revoking, Trash and restore move it", async (t) => {
   const w = await searchWorld(t);
   const { page_id: pageId } = await w.create(
@@ -232,7 +252,7 @@ test("an owner finds a Page by body and title; sharing, revoking, Trash and rest
   const [hit] = body.body.results;
   assert.equal(hit?.page_id, pageId, JSON.stringify(body.body));
   assert.equal(hit.source, "owned");
-  // The same search over /mcp, where the tool is listed with the gate set.
+  // The same search over /mcp, where the tool is listed with search on.
   const overMcp = await w.mcp("owner", "search_pages", { query: "kingfisher" });
   assert.equal(overMcp.isError, false, JSON.stringify(overMcp.body));
   assert.equal(overMcp.body.results[0]?.page_id, pageId);

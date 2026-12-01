@@ -15,7 +15,7 @@ import { CLEAR, SEARCH_TOOL, tools } from "../mcp.mjs";
 import { SETTABLE_ATTRS } from "../model/node-registry.mjs";
 import { HttpError } from "./auth.mjs";
 
-// SEARCH_TOOL is listed only where the search gate is set; its operation
+// SEARCH_TOOL is listed only where search is on; its operation
 // takes the same arguments wherever it is called.
 const SCHEMA_ARGUMENTS = new Map(
   [...tools, SEARCH_TOOL].map((tool) => [

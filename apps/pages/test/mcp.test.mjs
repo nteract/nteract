@@ -246,6 +246,7 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     manage_page_access: destructive,
     manage_project_access: destructive,
     list_pages: read,
+    search_pages: read,
     read_page: read,
     read_page_changes: read,
     list_comment_activity: read,
@@ -272,27 +273,36 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
   for (const tool of listed) assert.deepEqual(tool.annotations, intended[tool.name], tool.name);
 });
 
-test("search_pages is listed and callable only where the search gate is set", async () => {
-  // Gate off: the tool list is `tools`, and a call names no tool.
-  assert.equal(listedTools(env), tools);
-  assert.equal(JSON.stringify(listedTools(env)), JSON.stringify(tools));
+test("search_pages is listed and callable by default, and neither where search is off", async () => {
+  // Search off: the tool list is `tools`, and a call names no tool.
+  const off = { ...env, PAGES_SEARCH_INDEX: "false" };
+  assert.equal(listedTools(off), tools);
+  assert.equal(JSON.stringify(listedTools(off)), JSON.stringify(tools));
   const queryOf = (list) =>
     list.find((tool) => tool.name === "list_pages").inputSchema.properties.query.description;
-  assert.equal(queryOf(listedTools(env)).includes("search_pages"), false);
+  assert.equal(queryOf(listedTools(off)).includes("search_pages"), false);
   assert.equal(
     tools.some((tool) => tool.name === "search_pages"),
     false,
   );
-  const off = await handleMcp(
+  const unlisted = await handleMcpRequest(
     request("tools/call", { name: "search_pages", arguments: { query: "egret" } }),
     async () => assert.fail("an unlisted tool invoked an operation"),
+    off,
   );
-  const refused = (await off.json()).result;
+  const refused = (await unlisted.json()).result;
   assert.equal(refused.isError, true);
   assert.equal(refused.structuredContent.code, "unknown_tool");
 
-  // Gate on: listed after list_pages, read-only, and forwarded unchanged.
-  const gated = { ...env, PAGES_SEARCH_INDEX: "1" };
+  // An env without PAGES_SEARCH_INDEX lists the tool, as does any label.
+  assert.ok(listedTools({}).some((tool) => tool.name === "search_pages"));
+  assert.match(queryOf(listedTools({})), /search_pages/);
+  assert.deepEqual(listedTools({ PAGES_SEARCH_INDEX: "2" }), listedTools({}));
+  // An invalid label is off, not the default.
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "on!" }), tools);
+
+  // Search on: listed after list_pages, read-only, and forwarded unchanged.
+  const gated = env;
   const names = listedTools(gated).map((tool) => tool.name);
   assert.equal(names.length, tools.length + 1);
   assert.equal(names[names.indexOf("list_pages") + 1], "search_pages");
@@ -999,7 +1009,8 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
     assert.fail("listing invoked an operation"),
   );
   const listed = (await response.json()).result.tools;
-  assert.equal(listed.length, tools.length);
+  assert.equal(listed.length, listedTools(env).length);
+  assert.ok(listed.some((tool) => tool.name === "search_pages"));
   for (const tool of listed) {
     assert.deepEqual(
       tool.securitySchemes,
@@ -1011,6 +1022,7 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "get_page_access",
               "get_project_access",
               "list_pages",
+              "search_pages",
               "read_page",
               "read_page_changes",
               "list_comment_activity",

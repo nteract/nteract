@@ -3,7 +3,7 @@
 // open with initialize. These tests drive handleMcp directly.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleMcp, tools } from "../mcp.mjs";
+import { handleMcp, listedTools } from "../mcp.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
@@ -101,7 +101,7 @@ test("2026-07-28 tools/list returns the same catalog with cache hints and server
   const { status, body, response } = await exchange(modern("tools/list"));
   assert.equal(status, 200);
   assert.equal(response.headers.get("mcp-session-id"), null);
-  assert.deepEqual(body.result.tools, JSON.parse(JSON.stringify(tools)));
+  assert.deepEqual(body.result.tools, JSON.parse(JSON.stringify(listedTools(env))));
   assert.equal(body.result.resultType, "complete");
   assert.equal(body.result.ttlMs, 60_000);
   assert.equal(body.result.cacheScope, "public");
@@ -343,7 +343,7 @@ test("legacy initialize then tools/list is served as before", async () => {
   assert.deepEqual(listed.body, {
     jsonrpc: "2.0",
     id: 2,
-    result: { tools: JSON.parse(JSON.stringify(tools)) },
+    result: { tools: JSON.parse(JSON.stringify(listedTools(env))) },
   });
 });
 

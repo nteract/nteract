@@ -32,6 +32,9 @@ const contextFor = (storage, held) => ({
   waitUntil: (work) => held.push(work),
 });
 
+/** A Page host and its readers' indexes. `gate: true` leaves
+ * PAGES_SEARCH_INDEX unset, so search is on as by default; `gate: false`
+ * sets it to `false`. */
 async function host(t, { gate }) {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
@@ -66,7 +69,7 @@ async function host(t, { gate }) {
   };
   const env = {
     ...auth.env,
-    ...(gate && { PAGES_SEARCH_INDEX: "1" }),
+    ...(!gate && { PAGES_SEARCH_INDEX: "false" }),
     CATALOGS: {
       getByName: (principal) => ({
         fetch: async (request) => {
@@ -343,8 +346,7 @@ test("a deleted Page answers from its record and sends the removals its record s
   // The gate was off when the Page was purged: no removal left the host,
   // and its record still names both readers.
   // A host that booted with the gate off has no writer.
-  const gate = h.page.env.PAGES_SEARCH_INDEX;
-  delete h.page.env.PAGES_SEARCH_INDEX;
+  h.page.env.PAGES_SEARCH_INDEX = "false";
   h.page.searchPush.stop();
   h.page.searchPush = null;
   await h.trash();
@@ -361,7 +363,7 @@ test("a deleted Page answers from its record and sends the removals its record s
   assert.deepEqual(h.indexed(VIEWER), ["We ship on Friday."]);
   assert.ok(await h.storage.get(SEARCH_PUSH_KEY));
 
-  h.page.env.PAGES_SEARCH_INDEX = gate;
+  delete h.page.env.PAGES_SEARCH_INDEX;
   // The viewer's Catalog is down at first: the answer still comes, and the
   // record keeps the viewer for the next ask.
   h.down.add(VIEWER);

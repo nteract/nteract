@@ -558,7 +558,7 @@ const operations = new Set([
   // The library grid's cards. /api/tools only: no MCP tool describes it.
   "page_cards",
   // Body-text search (search-catalog.mjs). Its MCP tool is listed only
-  // where the search gate is set (mcp.mjs listedTools).
+  // where search is on (mcp.mjs listedTools).
   "search_pages",
   "create_page",
   "read_page",

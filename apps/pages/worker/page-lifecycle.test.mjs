@@ -6,6 +6,7 @@ import { operationKey } from "./mutations.mjs";
 import { runTable } from "../shared/machine-test.mjs";
 import { pageLifecycle, pageLifecycleSpec } from "./page-lifecycle.mjs";
 import { pageId } from "./trash-fixture.mjs";
+import { SEARCH_PUSH_KEY } from "./search-push.mjs";
 import {
   boot,
   call,
@@ -293,6 +294,35 @@ test("every mutation the lifecycle makes can reject before or after it applies, 
       revisionTable: 9,
     },
   );
+});
+
+test("with search on, the default, every purge mutation can reject and restart then replay converges", async (t) => {
+  // Both readers' indexes may hold the Page: its search push record names
+  // them, so each Catalog's removal and the record's delete are cut points
+  // on the purge path.
+  const s = await suite(t, { search: true });
+  const setup = async (h) => {
+    await h.f.storage.put(SEARCH_PUSH_KEY, {
+      revision: 1,
+      snapshot: "seeded",
+      contentUpdatedAt: null,
+      heads: null,
+      held: { [h.f.owner]: 0, [h.f.member]: 0 },
+    });
+  };
+  const purgePath = s.table.rows.filter(
+    (row) => ["purging", "deleting"].includes(row.state.name) || row.event.type === "purgeConfirm",
+  );
+  const { found, runs } = await cutEveryMutation(s, purgePath, { setup });
+  assert.deepEqual(found, CUT_INCONSISTENCIES);
+  assert.ok(runs > 0);
+  // A purge that finishes sends both removals and drops the record.
+  const purge = purgePath.find(
+    (row) => row.state.name === "trashed" && row.case === "preview-valid",
+  );
+  const reference = await scenario(s, purge, { setup });
+  assert.ok(reference.mutations.includes("delete host/search-push"), reference.mutations.join());
+  assert.equal(new Map(reference.final.page).has("host/search-push"), false);
 });
 
 test("a tombstone whose write or sync rejected repeats its barrier on retry, so a restart boots the deletion", async (t) => {

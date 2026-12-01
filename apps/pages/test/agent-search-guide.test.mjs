@@ -17,21 +17,22 @@ const config = (extra = {}) => ({
 });
 const get = (path, env) => worker.fetch(new Request(origin + path), env);
 
-test("a deployment without search serves no search guide and links none", async () => {
-  const env = config();
+test("a deployment with search off serves no search guide and links none", async () => {
+  const env = config({ PAGES_SEARCH_INDEX: "false" });
   const index = await (await get("/llms.txt", env)).text();
   assert.doesNotMatch(index, /search\.txt|## Search guide/);
   const guide = await get(SEARCH_GUIDE_PATH, env);
   assert.equal(guide.status, 404);
   assert.equal(await guide.text(), "Unknown guide. Start at /llms.txt.\n");
   // The index is the one a deployment with search serves, less its section.
-  const withSearch = await (await get("/llms.txt", config({ PAGES_SEARCH_INDEX: "1" }))).text();
+  const withSearch = await (await get("/llms.txt", config())).text();
   const section = `\n## Search guide\n\n- [Search](${origin}${SEARCH_GUIDE_PATH}): Find Pages by words in their text with search_pages.\n`;
   assert.equal(withSearch.replace(section, ""), index);
 });
 
-test("with the search gate set, /llms.txt links the search guide and it covers the tool", async () => {
-  const env = config({ PAGES_SEARCH_INDEX: "1" });
+test("by default /llms.txt links the search guide and it covers the tool", async () => {
+  // No PAGES_SEARCH_INDEX: search is on.
+  const env = config();
   const index = await (await get("/llms.txt", env)).text();
   assert.ok(index.includes(`](${origin}${SEARCH_GUIDE_PATH})`));
   const response = await get(SEARCH_GUIDE_PATH, env);

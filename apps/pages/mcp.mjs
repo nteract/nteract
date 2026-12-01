@@ -669,9 +669,9 @@ const CACHE_HINTS = Object.freeze({
 
 /**
  * search_pages: body-text search over the caller's own index
- * (worker/search-catalog.mjs). It is not in `tools`: a deployment lists it
- * only where the search gate is set (worker/search-gate.mjs, listedTools),
- * so one without search advertises nothing it would refuse.
+ * (worker/search-catalog.mjs). It is not in `tools`: listedTools adds it
+ * where search is on, the default (worker/search-gate.mjs), so a deployment
+ * with search off advertises nothing it would refuse.
  */
 export const SEARCH_TOOL = tool(
   "search_pages",
@@ -697,10 +697,10 @@ export const SEARCH_TOOL = tool(
 /** list_pages' `query` description where search_pages is listed beside it. */
 const SEARCHED_QUERY_DESCRIPTION = "Title substring; search_pages searches body text.";
 
-/** The tools a deployment lists and calls. Without the search gate it is
- * `tools` itself. With it, SEARCH_TOOL follows list_pages, and list_pages is
- * a new descriptor whose `query` description points to it; the shared
- * `tools` entry is never changed. */
+/** The tools a deployment lists and calls. With search off it is `tools`
+ * itself. With search on, the default, SEARCH_TOOL follows list_pages, and
+ * list_pages is a new descriptor whose `query` description points to it;
+ * the shared `tools` entry is never changed. */
 export function listedTools(env) {
   if (!searchIndexEnabled(env)) return tools;
   return tools.flatMap((entry) => {

@@ -213,7 +213,6 @@ const plan = (n, text) => ({
 
 test("the alarm asks Page hosts to sync; a Page that stays missing backs off until its backoff ends", async (t) => {
   const f = await catalogFixture(t, { sql: true });
-  f.env.PAGES_SEARCH_INDEX = "1";
   const catalog = f.catalog(owner);
   const storage = catalog.ctx.storage;
   const token = f.auth.apiKey();
@@ -322,7 +321,6 @@ test("the alarm asks Page hosts to sync; a Page that stays missing backs off unt
 
 test("a pass asks at most one batch, and a backlog arms the next pass after a pause", async (t) => {
   const f = await catalogFixture(t, { sql: true });
-  f.env.PAGES_SEARCH_INDEX = "1";
   const catalog = f.catalog(owner);
   const storage = catalog.ctx.storage;
   const count = searchBackfillBounds.batch + 5;
@@ -362,6 +360,7 @@ test("a pass asks at most one batch, and a backlog arms the next pass after a pa
 
 test("with the gate off the alarm does nothing", async (t) => {
   const f = await catalogFixture(t, { sql: true });
+  f.env.PAGES_SEARCH_INDEX = "false";
   const catalog = f.catalog(owner);
   await catalog.ctx.storage.put(`page/${id(1)}`, { page_id: id(1), title: "Plan" });
   await catalog.alarm();
@@ -369,11 +368,10 @@ test("with the gate off the alarm does nothing", async (t) => {
   assert.equal(catalog.ctx.storage.alarmAt, null);
 });
 
-/** A Catalog with the gate on, its owner's search, and Page hosts whose
+/** A Catalog with search on, its owner's search, and Page hosts whose
  * `/internal/search-sync` runs `answer(n, request)`. */
 async function backfillWorld(t) {
   const f = await catalogFixture(t, { sql: true });
-  f.env.PAGES_SEARCH_INDEX = "1";
   const catalog = f.catalog(owner);
   const storage = catalog.ctx.storage;
   const token = f.auth.apiKey();

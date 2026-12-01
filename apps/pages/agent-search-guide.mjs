@@ -2,9 +2,9 @@
  * The agent guide for body-text search, at /llms/search.txt.
  *
  * search_pages' description (mcp.mjs SEARCH_TOOL) is short and points here.
- * The guide exists only where the search gate is set (worker/search-gate.mjs):
- * /llms.txt links it there and nowhere else, and a deployment without search
- * answers its path as an unknown guide. Every statement describes what
+ * The guide exists where search is on, the default (worker/search-gate.mjs):
+ * /llms.txt links it there, and a deployment with search off neither links
+ * it nor serves it, answering its path as an unknown guide. Every statement describes what
  * worker/search-catalog.mjs does; the numbers come from its constants.
  */
 import {
