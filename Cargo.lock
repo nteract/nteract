@@ -8193,7 +8193,7 @@ dependencies = [
  "notify",
  "notify-debouncer-mini",
  "nteract-identity",
- "nteract-markdown-wasm",
+ "nteract-markdown-engine",
  "nteract-telemetry",
  "petname",
  "proptest",

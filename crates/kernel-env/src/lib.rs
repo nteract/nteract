@@ -35,7 +35,6 @@ pub mod channels;
 pub mod conda;
 #[cfg(feature = "manifest")]
 pub mod environment_yml;
-#[cfg(feature = "runtime")]
 pub mod gc;
 #[cfg(feature = "runtime")]
 pub mod launcher;
@@ -137,7 +136,6 @@ fn is_executable_file(path: &std::path::Path) -> bool {
 
 /// Diagnostic result for checking whether a prepared Python environment can
 /// import `ipykernel`.
-#[cfg(feature = "runtime")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IpykernelDiagnostic {
     Present {
@@ -161,14 +159,12 @@ pub enum IpykernelDiagnostic {
     },
 }
 
-#[cfg(feature = "runtime")]
 impl IpykernelDiagnostic {
     pub fn is_present(&self) -> bool {
         matches!(self, Self::Present { .. })
     }
 }
 
-#[cfg(feature = "runtime")]
 #[derive(Debug, serde::Deserialize)]
 struct IpykernelProbe {
     purelib: String,
@@ -191,8 +187,6 @@ struct IpykernelProbe {
 /// envs with more than one (stale cache, interpreter upgrade), which can
 /// false-negative a working env. The subprocess adds ~50ms; kernel launch
 /// is already seconds.
-///
-#[cfg(feature = "runtime")]
 pub fn diagnose_ipykernel(python_path: &std::path::Path) -> IpykernelDiagnostic {
     diagnose_ipykernel_from_probe(python_path, probe_ipykernel(python_path))
 }
@@ -208,7 +202,6 @@ pub async fn diagnose_ipykernel_async(python_path: &std::path::Path) -> Ipykerne
     diagnose_ipykernel_from_probe(python_path, probe_ipykernel_async(python_path).await)
 }
 
-#[cfg(feature = "runtime")]
 fn diagnose_ipykernel_from_probe(
     python_path: &std::path::Path,
     probe: Result<IpykernelProbe, String>,
@@ -249,12 +242,10 @@ fn diagnose_ipykernel_from_probe(
 }
 
 /// Backward-compatible boolean wrapper for callers/tests that only need a gate.
-#[cfg(feature = "runtime")]
 pub fn venv_has_ipykernel(python_path: &std::path::Path) -> bool {
     diagnose_ipykernel(python_path).is_present()
 }
 
-#[cfg(feature = "runtime")]
 fn probe_ipykernel(python_path: &std::path::Path) -> Result<IpykernelProbe, String> {
     let output = std::process::Command::new(python_path)
         .args(["-c", IPYKERNEL_PROBE_SCRIPT])
@@ -276,7 +267,6 @@ async fn probe_ipykernel_async(python_path: &std::path::Path) -> Result<Ipykerne
     parse_ipykernel_probe_output(output)
 }
 
-#[cfg(feature = "runtime")]
 const IPYKERNEL_PROBE_SCRIPT: &str = r#"import json, sysconfig
 try:
     import ipykernel  # noqa: F401
@@ -291,7 +281,6 @@ print(json.dumps({
     "error": error,
 }))"#;
 
-#[cfg(feature = "runtime")]
 fn parse_ipykernel_probe_output(output: std::process::Output) -> Result<IpykernelProbe, String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -310,7 +299,6 @@ fn parse_ipykernel_probe_output(output: std::process::Output) -> Result<Ipykerne
     Ok(probe)
 }
 
-#[cfg(feature = "runtime")]
 fn site_packages_has_ipykernel(site_packages: &std::path::Path) -> bool {
     // Fast path: the importable package directory.
     if site_packages.join("ipykernel").is_dir() {
@@ -333,7 +321,6 @@ fn site_packages_has_ipykernel(site_packages: &std::path::Path) -> bool {
     false
 }
 
-#[cfg(feature = "runtime")]
 fn sibling_site_packages_with_ipykernel(purelib: &std::path::Path) -> Vec<std::path::PathBuf> {
     let Some(python_dir) = purelib.parent() else {
         return Vec::new();
@@ -461,7 +448,7 @@ mod strip_base_tests {
     }
 }
 
-#[cfg(all(test, feature = "runtime"))]
+#[cfg(test)]
 mod site_packages_has_ipykernel_tests {
     use super::*;
     use tempfile::TempDir;
@@ -530,7 +517,7 @@ mod site_packages_has_ipykernel_tests {
         )));
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "runtime"))]
     #[tokio::test]
     async fn cancelling_async_probe_prevents_late_interpreter_mutation() {
         use std::os::unix::fs::PermissionsExt;
