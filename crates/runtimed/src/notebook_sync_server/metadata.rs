@@ -998,6 +998,9 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
                 EnvSource::Inline(PackageManager::Conda) => {
                     get_inline_conda_deps(&current_metadata).unwrap_or_default()
                 }
+                EnvSource::Inline(PackageManager::Pixi) => {
+                    current_metadata.pixi_dependencies().to_vec()
+                }
                 _ => vec![],
             };
 

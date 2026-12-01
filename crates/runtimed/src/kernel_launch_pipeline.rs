@@ -1662,6 +1662,15 @@ mod tests {
     #[tokio::test]
     async fn auto_launch_completion_writes_prewarmed_packages_clears_preparing_path_and_detects_dep_drift(
     ) {
+        assert_prewarmed_auto_launch_detects_dep_drift(PackageManager::Uv).await;
+    }
+
+    #[tokio::test]
+    async fn prewarmed_pixi_auto_launch_detects_inline_dep_added_during_preparation() {
+        assert_prewarmed_auto_launch_detects_dep_drift(PackageManager::Pixi).await;
+    }
+
+    async fn assert_prewarmed_auto_launch_detects_dep_drift(manager: PackageManager) {
         let dir = tempfile::tempdir().unwrap();
         let room = Arc::new(NotebookRoom::new_fresh(
             uuid::Uuid::new_v4(),
@@ -1673,21 +1682,26 @@ mod tests {
         *room
             .preparing_kernel_env_path
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(dir.path().join("preparing-uv-env"));
+            .unwrap_or_else(|e| e.into_inner()) = Some(dir.path().join("preparing-env"));
+
+        let attempt = match room.try_begin_auto_launch() {
+            crate::notebook_sync_server::AutoLaunchAdmission::Admitted(a) => a,
+            _ => panic!("auto-launch must be admitted"),
+        };
 
         // Simulate inline deps added to the notebook while the prewarmed
         // auto-launch was in flight.
         {
             let mut doc = room.doc.write().await;
             let mut metadata = doc.get_metadata_snapshot().unwrap_or_default();
-            metadata.add_uv_dependency("polars");
+            match manager {
+                PackageManager::Uv => metadata.add_uv_dependency("polars"),
+                PackageManager::Pixi => metadata.add_pixi_dependency("polars"),
+                _ => unreachable!("test covers UV and Pixi"),
+            }
             doc.set_metadata_snapshot(&metadata).unwrap();
         }
 
-        let attempt = match room.try_begin_auto_launch() {
-            crate::notebook_sync_server::AutoLaunchAdmission::Admitted(a) => a,
-            _ => panic!("auto-launch must be admitted"),
-        };
         *room.current_runtime_agent_id.write().await = Some("agent-auto-1".to_string());
         room.expect_runtime_agent("agent-auto-1");
         assert!(room.mark_runtime_agent_connected("agent-auto-1"));
@@ -1702,7 +1716,7 @@ mod tests {
             attempt,
             runtime_agent_id: "agent-auto-1",
             kernel_type: "python",
-            env_source: &EnvSource::Prewarmed(PackageManager::Uv),
+            env_source: &EnvSource::Prewarmed(manager),
             launched_config: &launched_config,
             apply: None,
         })
