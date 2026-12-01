@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import * as A from "@automerge/automerge";
-import { Repo, documentIdToBinary, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { documentIdToBinary, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { PlainByteStore, treeOf } from "../worker/plain-sync.mjs";
-import { AutomergeSyncBackend } from "./backend.mjs";
+import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore } from "./doc-store.mjs";
 import { handleContract } from "./handle-contract.mjs";
 import { PlainHostStorage, plainHostFixture } from "./plain-host-fixture.mjs";
@@ -151,10 +151,9 @@ handleContract("HostRepo adapter", async (t) => {
       };
     },
     peer: async (id = documentId) => {
-      const backend = await AutomergeSyncBackend.load({
+      const repo = await SyncClient.load({
         store: new DocStore(new MemoryByteStore()),
       });
-      const repo = new Repo({ backend });
       peers.push(repo);
       const link = framePipe();
       const senderId = "b-44444444-4444-4444-8444-444444444444";
@@ -168,12 +167,12 @@ handleContract("HostRepo adapter", async (t) => {
         features: [],
         access: { role: "owner", canWrite: true, canComment: true, generation: 0, trashed: false },
       });
-      backend.addConnection(link.client, { hostId: "pages-host" });
+      repo.addConnection(link.client, { hostId: "pages-host" });
       const peerHandle = await repo.find(id);
       const settle = async () => {
         await repo.flush([id]);
         await bounded(plain.flush([id]), "host flush before peer round");
-        assert.equal((await backend.synchronizeTree(documentIdToBinary(id))).outcome, "complete");
+        assert.equal((await repo.synchronizeTree(documentIdToBinary(id))).outcome, "complete");
         await bounded(plain.flush([id]), "host flush after peer round");
         // synchronizeTree completes the backend round. Repo event consumption
         // is separate: drain it before callers assert delivery or detachment.

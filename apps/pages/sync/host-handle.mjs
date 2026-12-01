@@ -1,9 +1,9 @@
 import * as A from "@automerge/automerge";
-import { cbor, documentIdToBinary } from "@automerge/automerge-repo";
-import { sedimentreeId } from "@automerge/automerge-repo/sedimentree";
+import { cbor } from "../shared/cbor.mjs";
+import { canonicalTreeId, documentIdToBinary } from "../shared/automerge-url.mjs";
 import { Subject, concatMap, defer, EMPTY, catchError } from "rxjs";
 
-export const hostTreeOf = (id) => sedimentreeId(documentIdToBinary(id));
+export const hostTreeOf = (id) => canonicalTreeId(documentIdToBinary(id));
 
 export function handleLifecycle(state, event) {
   if (state === "open" && event === "drain") return "draining";

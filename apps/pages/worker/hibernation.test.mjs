@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import {
   OIDC_SESSION_SCHEMA,
   SERVER_SESSION_COOKIE,

@@ -18,7 +18,7 @@ before changing the document model, sync, or agent tools.
 | [DIRECTION.md](DIRECTION.md) | Destination, what changes, order of work, rules for targets |
 | [REFERENCE.md](REFERENCE.md) | Current host, viewer and tool behavior on `main` |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Targets, release, rollback, operations |
-| [UPSTREAM.md](UPSTREAM.md) | Pinned Repo 3 package, its patches, and setup modes |
+| [UPSTREAM.md](UPSTREAM.md) | Direct Automerge sync and Wordgard patch setup |
 
 ## Architecture
 
@@ -48,10 +48,9 @@ Source layout under this directory:
 | `model/` | Document model, codec, Markdown edge, comments, node and mark registries |
 | `viewer/` | Browser app and Wordgard binding |
 | `worker/` | Page host, Catalog, auth, HTTP and MCP routes |
-| `sync/` | Plain Automerge sync backend and comments sync |
+| `sync/` | Direct Automerge sync client, host, wire format, and storage |
 | `shared/` | Code shared by viewer and worker, state machines |
 | `scripts/` | Build, E2E harness, deploy, operator tools |
-| `upstream/` | `@automerge/automerge-repo` source that `setup.mjs` fetches and patches, linked as that package |
 
 `@automerge/automerge` is nteract's build, not the npm release:
 [`js/automerge-3.5.0-nteract.1`](https://github.com/nteract/automerge/releases/tag/js%2Fautomerge-3.5.0-nteract.1)
@@ -59,8 +58,8 @@ from branch `nteract/js-3.5.0` of nteract/automerge. It is 3.5.0 plus two
 `updateSpans` fixes. Without them, every write to a block re-marked any mark
 that spans several text runs, so writes to a block that was edited often got
 slower each time. `package.json` names the tarball's URL and the root `pnpm-lock.yaml` locks
-its sha512. `setup.mjs` writes the same URL into the automerge-repo copy, so
-both resolve one Automerge. Return to an npm release once one carries both
+its sha512, so Pages runs directly against this Automerge build without
+`automerge-repo`. Return to an npm release once one carries both
 fixes ([automerge/automerge#1664](https://github.com/automerge/automerge/pull/1664)
 and the run-merge commit on the branch); `model/span-write-cost.test.mjs`
 fails on a release without them.
@@ -120,9 +119,8 @@ pnpm run dev
 ```
 
 `pnpm install` installs the locked dependencies; without the filter it installs
-the whole workspace. Setup fetches and verifies the pinned upstream source,
-builds the Repo packages, and patches a local copy of Wordgard. Run it again
-after an install. Rebuild after source changes. Dev
+the whole workspace. Setup materializes and patches a local copy of Wordgard.
+Run it again after an install. Rebuild after source changes. Dev
 serves `http://localhost:9894`; `PAGES_PORT` picks another port.
 
 `PAGES_HOST=127.0.0.1` serves the same server as `http://127.0.0.1:9894`. Use

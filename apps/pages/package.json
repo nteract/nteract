@@ -10,14 +10,12 @@
   },
   "scripts": {
     "setup": "node setup.mjs",
-    "build:upstream": "tsc -p upstream/packages/automerge-repo",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
     "dev": "node scripts/dev.mjs",
     "e2e": "node scripts/e2e.mjs",
-    "test": "tsx --tsconfig tsconfig.json --test worker/*.test.mjs model/*.test.mjs viewer/*.test.mjs sync/*.test.mjs test/*.test.mjs scripts/*.test.mjs",
+    "test": "tsx --tsconfig tsconfig.json --test worker/*.test.mjs model/*.test.mjs shared/*.test.mjs viewer/*.test.mjs sync/*.test.mjs test/*.test.mjs scripts/*.test.mjs",
     "test:properties": "tsx --tsconfig tsconfig.json --test model/structural-roundtrip.test.mjs model/concurrent-edits.test.mjs viewer/wordgard-binding-parity.test.mjs",
-    "test:contract": "vp test run",
     "smoke": "node scripts/smoke.mjs",
     "smoke:editor": "node scripts/wordgard-smoke.mjs",
     "smoke:tables": "node scripts/editable-table-smoke.mjs",
@@ -40,12 +38,9 @@
     "bs58check": "^4.0.0",
     "cbor-x": "1.6.4",
     "d3": "7.9.0",
-    "debug": "4.4.3",
     "diff": "8.0.2",
     "dompurify": "3.4.17",
     "es-module-lexer": "1.7.0",
-    "eventemitter3": "5.0.4",
-    "fast-sha256": "^1.3.0",
     "fractional-indexing": "4.0.0",
     "lucide-react": "1.17.0",
     "markdown-it": "14.3.3",
@@ -55,7 +50,6 @@
     "react-dom": "19.2.7",
     "rxjs": "^7.8.2",
     "use-sync-external-store": "1.6.0",
-    "uuid": "14.0.1",
     "vega": "6.4.0",
     "vega-expression": "6.2.2",
     "vega-interpreter": "2.3.2",
@@ -67,7 +61,6 @@
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
     "@playwright/test": "1.59.1",
-    "@types/debug": "4.1.12",
     "@types/node": "22.20.0",
     "esbuild": "0.28.0",
     "fake-indexeddb": "6.2.5",
@@ -75,8 +68,6 @@
     "jsdom": "26.1.0",
     "tsx": "4.21.0",
     "typescript": "6.0.3",
-    "vite-plus": "catalog:",
-    "vitest": "catalog:",
     "wrangler": "4.151.1"
   }
 }

@@ -1,5 +1,5 @@
 // @ts-check
-import { interpretAsDocumentId } from "@automerge/automerge-repo";
+import { interpretAsDocumentId } from "./automerge-url.mjs";
 
 /**
  * Naming the documents a Page's host derives from the Page ID: its comments

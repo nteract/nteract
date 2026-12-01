@@ -3164,13 +3164,11 @@ Page from an earlier build) is refused with "Unsupported Page record storage
 mode", unless the Page is deleted. A draft registers on plain sync whatever
 `record_storage` it names.
 
-Browsers keep Repo 3 and run `AutomergeSyncBackend`
-([sync/backend.mjs](sync/backend.mjs)), a `SedimentreeBackend` that keeps a
-mirror Automerge document per tree and speaks CBOR frames
-([sync/wire.mjs](sync/wire.mjs)) over the authenticated WebSocket. Repo
-receives a whole document as one `document` record (an `A.save()` chunk; see
-`patch-document-record.mjs` in [UPSTREAM.md](UPSTREAM.md)) and increments
-as loose commits. History is stored as a snapshot plus chunks under one
+Browsers run `SyncClient` ([sync/client.mjs](sync/client.mjs)), which holds
+one live Automerge document per open tree and speaks CBOR frames
+([sync/wire.mjs](sync/wire.mjs)) directly over the authenticated WebSocket
+without `automerge-repo` or Sedimentree. History is stored as a snapshot plus
+chunks under one
 manifest per document ([sync/doc-store.mjs](sync/doc-store.mjs)): IndexedDB in
 the browser ([sync/idb-byte-store.mjs](sync/idb-byte-store.mjs)) and the Page's
 Durable Object storage under `plain/` on the host. Every write is one
@@ -3336,11 +3334,10 @@ connection has no receive limit. Each preview is a clone of the live
 document; the host frees every preview it doesn't adopt and the live
 document an adopted one replaces.
 
-Edits from the API go through the host's Repo and the same admission queue.
-`sync/*.test.mjs` covers the backend, host, store and gates;
+Edits from the API go through the host's `HostRepo` and the same admission
+queue. `sync/*.test.mjs` covers the client, host, store and gates;
 `worker/plain-sync.test.mjs` covers registration, restart and a browser
-through the Page host; `pnpm run test:contract` runs Repo 3's
-backend contract.
+through the Page host.
 
 ### Edit writers
 

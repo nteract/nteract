@@ -1,5 +1,5 @@
-import { Repo, interpretAsDocumentId, stringifyAutomergeUrl } from "@automerge/automerge-repo";
-import { AutomergeSyncBackend } from "./backend.mjs";
+import { interpretAsDocumentId, stringifyAutomergeUrl } from "../shared/automerge-url.mjs";
+import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore } from "./doc-store.mjs";
 import { SyncHost } from "./host.mjs";
 import { framePipe } from "./wire.mjs";
@@ -16,25 +16,26 @@ export async function host(options = {}) {
   return new SyncHost({ bytes: new MemoryByteStore(), ...options }).load();
 }
 
-/** A browser: Repo 3 over AutomergeSyncBackend, connected to `host`. */
+/** A browser: direct Automerge SyncClient, connected to `host`. */
 export async function browser(
   syncHost,
   identity,
   { bytes = new MemoryByteStore(), connect = true, ...options } = {},
 ) {
-  const backend = await AutomergeSyncBackend.load({
+  const n = ++sessions;
+  const senderId = identity?.senderId ?? `sender-${n}`;
+  const repo = await SyncClient.load({
     store: new DocStore(bytes),
+    peerId: senderId,
     ...options,
   });
-  const repo = new Repo({ backend });
-  const n = ++sessions;
   const client = {
     repo,
-    backend,
+    backend: repo,
     bytes,
     identity: {
       sessionId: `s${n}`,
-      senderId: `sender-${n}`,
+      senderId,
       role: "editor",
       ...identity,
     },
@@ -51,7 +52,7 @@ export function reconnect(client, syncHost) {
   return link;
 }
 
-/** A connection with no Repo: frames in, frames out. */
+/** A connection with no SyncClient: frames in, frames out. */
 export function raw(syncHost, identity) {
   const link = framePipe();
   const conn = syncHost.accept(link.host, identity);

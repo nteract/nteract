@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge";
-import { cbor } from "@automerge/automerge-repo";
+import { cbor } from "../shared/cbor.mjs";
 import { WRITTEN_FORMATS } from "../model/document-types.mjs";
 import { BACKEND_LIMITS, assertStoredSize } from "../model/limits.mjs";
 import { BUILD_FEATURES, missingFeatures, schemaUnsupported } from "../model/schema-features.mjs";

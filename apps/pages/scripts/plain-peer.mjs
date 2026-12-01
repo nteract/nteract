@@ -1,8 +1,7 @@
-// A raw peer for a Page: Repo 3 over AutomergeSyncBackend on an
-// authenticated socket, with none of the viewer's or tools' rules. Smokes use
-// it to write what a browser or a misbehaving client would.
-import { Repo } from "@automerge/automerge-repo";
-import { AutomergeSyncBackend } from "../sync/backend.mjs";
+// A raw peer for a Page: direct Automerge sync client on an authenticated
+// socket, with none of the viewer's or tools' rules. Smokes use it to write
+// what a browser or a misbehaving client would.
+import { SyncClient } from "../sync/client.mjs";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";
 import { socketTransport } from "../sync/wire.mjs";
 import { BUILD_FORMATS } from "../model/document-types.mjs";
@@ -20,12 +19,11 @@ export async function plainPeer({ origin, pageId, cookie, discovery, features = 
     socket.addEventListener("open", resolve, { once: true });
     socket.addEventListener("error", reject, { once: true });
   });
-  const backend = await AutomergeSyncBackend.load({
+  const repo = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
   });
-  const repo = new Repo({ backend });
   const transport = socketTransport(socket);
-  backend.addConnection(transport, { hostId: discovery.serverSenderId });
+  repo.addConnection(transport, { hostId: discovery.serverSenderId });
   return {
     repo,
     socket,

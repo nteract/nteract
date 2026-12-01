@@ -10,8 +10,8 @@ import {
   documentIdToBinary,
   generateAutomergeUrl,
   interpretAsDocumentId,
-} from "@automerge/automerge-repo";
-import { AutomergeSyncBackend } from "../sync/backend.mjs";
+} from "../shared/automerge-url.mjs";
+import { SyncClient } from "../sync/client.mjs";
 import {
   DENIED_COPY,
   PageSession,
@@ -1136,9 +1136,9 @@ test("a revoked Page doesn't restore or open its comments document on reopen", a
   await first.session.retryConnection();
   await first.session.closeSettled();
   const stored = [];
-  t.mock.method(AutomergeSyncBackend.prototype, "store", async function (id, ...rest) {
-    stored.push(hexOf(id));
-    return AutomergeSyncBackend.prototype.store.mock.original.call(this, id, ...rest);
+  t.mock.method(SyncClient.prototype, "store", async function (id, ...rest) {
+    stored.push(id);
+    return SyncClient.prototype.store.mock.original.call(this, id, ...rest);
   });
   const opened = [];
   t.mock.method(PageSession.prototype, "openComments", function (...args) {

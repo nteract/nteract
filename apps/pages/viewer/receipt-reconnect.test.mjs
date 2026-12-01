@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { PAGE_FORMAT_UNSUPPORTED, PageSession, connectionFailureRetries } from "./session.mjs";
 import { documentFormatsUnsupported } from "../model/document-types.mjs";
 import { sessionFormatStopped } from "./unopened-page.mjs";
@@ -73,13 +73,8 @@ function fixture(t, { random, date = false, scheduler } = {}) {
       added++;
       await hooks.addConnection?.();
     },
-    open() {
-      return {
-        async synchronize() {
-          synchronized++;
-        },
-        async close() {},
-      };
+    async synchronizeTree() {
+      synchronized++;
     },
   };
   t.mock.method(session, "registerDraft", async () => {});

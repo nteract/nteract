@@ -27,14 +27,7 @@ test("fingerprint follows imported auth source and ignores output, generated ups
     writeFileSync(absolute, value);
   };
   try {
-    for (const name of [
-      "package.json",
-      "upstream-provenance.json",
-      "patch-upstream.mjs",
-      "patch-wordgard.mjs",
-      "setup.mjs",
-      "UPSTREAM.md",
-    ])
+    for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
       write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
     write("apps/pages/worker.mjs", 'import "@cloud/identity.ts"; import "@nteract/session";');
     // Setup generates upstream/. An import into it is pinned by setup.mjs and
