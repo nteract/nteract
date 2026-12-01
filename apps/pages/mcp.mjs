@@ -17,6 +17,8 @@ import {
 import { mcpSessionId, usageDropped } from "./worker/usage.mjs";
 import { normalizeAgentAssertions } from "./shared/client-provenance.mjs";
 import { PROJECT_CONTENT_OPERATIONS } from "./worker/project-content.mjs";
+import { searchIndexEnabled } from "./worker/search-gate.mjs";
+import { SEARCH_SORTS } from "./worker/search-text.mjs";
 import { ASSET_UPLOAD_OPERATION, ASSET_UPLOAD_TYPES } from "./worker/asset-uploads.mjs";
 import {
   CLIENT_INFO_META_KEY,
@@ -665,6 +667,59 @@ const CACHE_HINTS = Object.freeze({
   "resources/read": { ttlMs: 0, cacheScope: "private" },
 });
 
+/**
+ * search_pages: body-text search over the caller's own index
+ * (worker/search-catalog.mjs). It is not in `tools`: listedTools adds it
+ * where search is on, the default (worker/search-gate.mjs), so a deployment
+ * with search off advertises nothing it would refuse.
+ */
+export const SEARCH_TOOL = tool(
+  "search_pages",
+  "Search titles and body text of Pages you own or were shared directly; best matches first, each with up to 3 sections (heading is read_page's section; snippet marks are [start, end]). Project-member and link-only Pages aren't searched: use list_pages. indexing.pending or partial:true: a miss doesn't prove absence. See /llms/search.txt.",
+  {
+    query: {
+      ...string,
+      description:
+        'All words must match (stemmed; last word as prefix); "quotes" match a phrase. Empty lists newest.',
+    },
+    limit: { ...integer, description: "1-50, default 20. No cursor." },
+    sort: {
+      ...choice(...SEARCH_SORTS),
+      description: "relevance (default) or recent (newest content first).",
+    },
+    project_id: { ...project, description: "Only this Project's Pages; a Project you own." },
+    access: { ...choice("owned", "shared"), description: "shared excludes project_id." },
+  },
+  [],
+  READ,
+);
+
+/** list_pages' `query` description where search_pages is listed beside it. */
+const SEARCHED_QUERY_DESCRIPTION = "Title substring; search_pages searches body text.";
+
+/** The tools a deployment lists and calls. With search off it is `tools`
+ * itself. With search on, the default, SEARCH_TOOL follows list_pages, and
+ * list_pages is a new descriptor whose `query` description points to it;
+ * the shared `tools` entry is never changed. */
+export function listedTools(env) {
+  if (!searchIndexEnabled(env)) return tools;
+  return tools.flatMap((entry) => {
+    if (entry.name !== "list_pages") return [entry];
+    const { properties } = entry.inputSchema;
+    const listPages = {
+      ...entry,
+      inputSchema: {
+        ...entry.inputSchema,
+        properties: {
+          ...properties,
+          query: { ...properties.query, description: SEARCHED_QUERY_DESCRIPTION },
+        },
+      },
+    };
+    return [listPages, SEARCH_TOOL];
+  });
+}
+
 const SERVER_INFO = Object.freeze({ name: PRODUCT_NAME, version: "0.1.0" });
 
 const securityHeaders = (response) => {
@@ -795,12 +850,13 @@ export async function handleMcp(request, invoke, env, { onInitialize } = {}) {
         richContentInstructions(origin),
       cacheHints: CACHE_HINTS,
     });
+    const listed = listedTools(env);
     server.setRequestHandler("tools/list", async () => ({
-      tools,
+      tools: listed,
     }));
     server.setRequestHandler("tools/call", async ({ params }, ctx) => {
       const requestId = ctx.mcpReq.id;
-      const descriptor = tools.find((tool) => tool.name === params.name);
+      const descriptor = listed.find((tool) => tool.name === params.name);
       if (!descriptor && Object.hasOwn(RENAMED_TOOLS, params.name)) {
         // A client with a cached tool list: name the replacement.
         const error = renamedTool(params.name);

@@ -7,6 +7,7 @@ import { Boxes, Plus } from "lucide-react";
 import { PROJECTS_PATH, isPlainNavigation } from "../shared/routes.mjs";
 import { Listing, listingView, projectRow, projectsRequest } from "./listing.mjs";
 import { useStore } from "./store.mjs";
+import { timeCell } from "./relative-time.mjs";
 import { ProjectCreator } from "./ProjectCreator.jsx";
 
 /** Where the index nav leads. `kind` is what onNavigate receives. The Pages
@@ -23,6 +24,20 @@ export const follow = (action) => (event) => {
   event.preventDefault();
   action();
 };
+
+/** A Last activity time, for a library row or a body-search result: the
+ * compact label on screen, and the relative and full local time for screen
+ * readers ("Last active 2 days ago, …"). */
+export function ActivityTime({ value, now }) {
+  const cell = timeCell(value, now);
+  const Tag = cell.dateTime ? "time" : "span";
+  return (
+    <Tag className="index-time" dateTime={cell.dateTime ?? undefined}>
+      <span aria-hidden="true">{cell.label}</span>
+      <span className="sr-only">{cell.spoken}</span>
+    </Tag>
+  );
+}
 
 /** Pages and Projects, at the top of each listing screen. */
 export function IndexNav({ current, onNavigate }) {

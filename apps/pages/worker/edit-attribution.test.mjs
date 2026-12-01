@@ -57,6 +57,8 @@ async function fixture(t) {
   const storage = new Storage();
   const env = {
     ...auth.env,
+    // The storage snapshots hold the edit path's own writes, without search.
+    PAGES_SEARCH_INDEX: "false",
     CATALOGS: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) },
   };
   const tokens = { owner: auth.apiKey(), member: auth.apiKey({ userId: "member-user" }) };

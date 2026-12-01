@@ -293,6 +293,15 @@ import {
   validTime,
 } from "./content-activity.mjs";
 import { PAGE_CARD_KEY, PageCardWriter } from "./page-card-writer.mjs";
+import { pageSearchSections } from "../model/search-sections.mjs";
+import { searchIndexEnabled, searchIndexEpoch } from "./search-gate.mjs";
+import { searchRecipients } from "./search-push.mjs";
+import {
+  SearchCallRefused,
+  SearchPushWriter,
+  removeDeletedPage,
+  searchPushBounds,
+} from "./search-push-writer.mjs";
 import { allowedPageCards, parsePageCardIds, readPageCards } from "./page-cards.mjs";
 import {
   CARD_IMAGE_REVISION_KEY,
@@ -455,7 +464,7 @@ import {
   contentSelector,
   resolveProjectContent,
 } from "./project-content.mjs";
-import { countedStorage } from "./catalog-counts.mjs";
+import { ALL_KEYS, countedStorage } from "./catalog-counts.mjs";
 import {
   forwardedPageLimit,
   quotaError,
@@ -466,7 +475,31 @@ import {
 import { AfterQueue, serialQueue, serialQueueBounds } from "./serial-queue.mjs";
 import { opensIndex } from "./account-index-machine.mjs";
 import { holdUntilSettled } from "./request-hold.mjs";
-import { CARDS_LANE, CARDS_LANE_HEADER, catalogLane } from "./catalog-lanes.mjs";
+import {
+  CARDS_LANE,
+  CARDS_LANE_HEADER,
+  CATALOG_LANE_HEADER,
+  SEARCH_LANE,
+  catalogLane,
+} from "./catalog-lanes.mjs";
+import { adoptSearchEpoch, migrateSearchIndex } from "./user-search-index.mjs";
+import {
+  activePageIds,
+  applySearchPush,
+  applySearchRemoval,
+  parseSearchArguments,
+  projectPageIds,
+  searchAccount,
+  searchRefusal,
+  searchScopeUnavailable,
+  searchUnavailable,
+} from "./search-catalog.mjs";
+import {
+  SearchBackfill,
+  backfillPass,
+  backfillStatus,
+  searchBackfillBounds,
+} from "./search-backfill.mjs";
 import { locationScanMemo } from "./catalog-scan-memo.mjs";
 import { accessBasis, projectReads } from "./project-read-memo.mjs";
 import { listCommentActivity, readCommentActivity } from "./comment-activity.mjs";
@@ -524,6 +557,9 @@ const operations = new Set([
   "list_pages",
   // The library grid's cards. /api/tools only: no MCP tool describes it.
   "page_cards",
+  // Body-text search (search-catalog.mjs). Its MCP tool is listed only
+  // where search is on (mcp.mjs listedTools).
+  "search_pages",
   "create_page",
   "read_page",
   "read_page_changes",
@@ -1215,6 +1251,7 @@ const READ_OPERATIONS = [
   "get_page_access",
   "list_pages",
   "page_cards",
+  "search_pages",
   "read_page",
   "read_page_changes",
   "list_page_comments",
@@ -1293,6 +1330,7 @@ async function invoke(request, env, operation, args = {}, seen, call) {
     });
   }
   if (operation === "page_cards") return await pageCards(request, env, identity, args);
+  if (operation === "search_pages") return await searchPages(request, env, identity, args);
   if (
     [
       "list_pages",
@@ -1492,6 +1530,42 @@ async function pageCards(request, env, identity, args) {
     onError: (error) => logFailure(error, "page-cards"),
   });
   return json({ cards, principal: decided.body.principal ?? identity.principal });
+}
+
+/**
+ * search_pages (search-catalog.mjs), in the caller's own Catalog. It reads
+ * the account's search index and never writes a Catalog key, so it runs in
+ * the Catalog's `search` lane, outside its serial queue (catalog-lanes.mjs),
+ * under the tool deadline list_pages runs under. `args.space_id` is the
+ * public `project_id` (project-api.mjs).
+ */
+async function searchPages(request, env, identity, args) {
+  const timing = timingFor(request);
+  const internal = askCatalogPhases(
+    forwarded(request, "/internal/catalog", { operation: "search_pages", arguments: args }),
+    timing,
+  );
+  // `forwarded` drops every caller header outside its allowlist, so only
+  // this line can set the lane.
+  internal.headers.set(CATALOG_LANE_HEADER, SEARCH_LANE);
+  return timing.measure("catalog", () =>
+    withinToolDeadline(async (signal) =>
+      takeCatalogPhases(
+        await bufferedResponse(
+          await withRepeatSafety(
+            await untilAborted(
+              env.CATALOGS.getByName(identity.principal).fetch(internal, { signal }),
+              signal,
+            ),
+            true,
+            signal,
+          ),
+          signal,
+        ),
+        timing,
+      ),
+    ),
+  );
 }
 
 /**
@@ -2232,6 +2306,18 @@ const gateway = {
   },
 };
 
+/** `work()`'s answer, or a search refusal as search-catalog.mjs answers it;
+ * any other error is thrown for errorResponse. */
+async function refusingSearch(work) {
+  try {
+    return await work();
+  } catch (error) {
+    const refused = searchRefusal(error);
+    if (refused) return refused;
+    throw error;
+  }
+}
+
 /** Small, private per-account index. Document ownership stays in each Page DO. */
 export class Catalog {
   constructor(ctx, env) {
@@ -2246,11 +2332,24 @@ export class Catalog {
     this.projectReads = projectReads();
   }
   /** Storage that keeps the `page/` and `trash/` key counts (catalog.mjs)
-   * and reports every write to the scan memo. */
+   * and reports every write to the scan memo. A settled write that touched
+   * a `page/` or `shared/` key tells the search backfill, when this object
+   * has one, that its entries changed (search-backfill.mjs); a write never
+   * creates the backfill, so with the search gate off nothing more runs. */
   get storage() {
     return (this.counted ??= countedStorage(this.ctx.storage, {
       ctx: this.ctx,
-      onWrite: (keys) => this.scans.writing(keys),
+      onWrite: (keys) => {
+        const settled = this.scans.writing(keys);
+        const entries =
+          keys === ALL_KEYS ||
+          keys.some((key) => key.startsWith("page/") || key.startsWith("shared/"));
+        if (!entries) return settled;
+        return () => {
+          settled();
+          this.backfill?.changed();
+        };
+      },
     }));
   }
   fetch(request) {
@@ -2260,12 +2359,12 @@ export class Catalog {
     if (lane === "discovery") return this.run(request);
     // A gateway forward that asks for phase timings gets them back in an
     // internal header (server-timing.mjs). `queue` is the wait for this
-    // Catalog's serial queue; a `cards` request never waits there and
-    // records no `queue` phase.
+    // Catalog's serial queue; a `cards` or `search` request never waits
+    // there and records no `queue` phase.
     const timing = request.headers.has(TIMING_REQUEST_HEADER) ? createTiming() : NO_TIMING;
     attachTiming(request, timing);
     let started;
-    if (lane === "cards") started = this.run(request, { lane });
+    if (lane === "cards" || lane === "search") started = this.run(request, { lane });
     else {
       const endQueue = timing.start("queue");
       started = this.queue(() => {
@@ -2274,8 +2373,8 @@ export class Catalog {
       });
     }
     // A request whose `run` returns `AfterQueue` finishes after the queue has
-    // released it, and holds itself open until then (request-hold.mjs). Both
-    // lanes hold the request open until its answer settles.
+    // released it, and holds itself open until then (request-hold.mjs). Every
+    // lane here holds the request open until its answer settles.
     const answer = started
       .then((result) => (result instanceof AfterQueue ? result.finish() : result))
       .then((response) => withPhaseTimings(response, timing));
@@ -2477,8 +2576,10 @@ export class Catalog {
   async locationShape() {
     return migrateLocationShape(this.storage);
   }
-  /** One Catalog request. `lane` is `cards` for a request that runs outside
-   * the serial queue (catalog-lanes.mjs); it may only name `page_cards`. */
+  /** One Catalog request. `lane` is `cards` or `search` for a request that
+   * runs outside the serial queue (catalog-lanes.mjs); a `cards` request may
+   * only name `page_cards`, a `search` one only `search_pages` or a search
+   * route. */
   async run(request, { lane = "queued" } = {}) {
     try {
       const pathname = new URL(request.url).pathname;
@@ -2498,6 +2599,8 @@ export class Catalog {
         else void push;
         return json({ ok: true, notified: pageIds.length });
       }
+      if (pathname === "/internal/search-push" || pathname === "/internal/search-remove")
+        return await this.searchWrite(request, pathname);
       if (pathname === "/internal/project-discovery") {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
@@ -2625,10 +2728,12 @@ export class Catalog {
       if (this.ctx.id.name && this.ctx.id.name !== identity.principal)
         throw new HttpError(403, "Account access denied");
       const body = await readJson(request);
-      // Only page_cards writes nothing to this Catalog, so only it may run
-      // outside the queue.
+      // Only page_cards and search_pages write no Catalog key, so only they
+      // may run outside the queue, each in its own lane.
       if (lane === "cards" && body.operation !== "page_cards")
         throw new HttpError(400, "Only page_cards runs in the cards lane");
+      if (lane === "search" && body.operation !== "search_pages")
+        throw new HttpError(400, "Only search_pages runs in the search lane");
       if (new URL(request.url).pathname === "/internal/title") {
         if (
           !validPageId(body.page_id) ||
@@ -2650,6 +2755,7 @@ export class Catalog {
         return await this.listPages(request, identity, args, limit);
       }
       if (body.operation === "page_cards") return await this.pageCards(request, identity, args);
+      if (body.operation === "search_pages") return await this.searchPages(request, identity, args);
       if (body.operation === "list_spaces") return await this.listSpaces(request, identity, args);
       if (body.operation === "get_project_access") {
         requireSpaceIdArgument(args.space_id);
@@ -4752,6 +4858,211 @@ export class Catalog {
     return { status: "unavailable" };
   }
 
+  /** This object's raw storage with the search index's schema current and
+   * its rows brought under the gate's label, or null while the search gate
+   * is off (search-gate.mjs), when no SQL runs at all. Once per object life
+   * and label: the schema migrates, and a label other than the stored one
+   * marks every live row incomplete (adoptSearchEpoch), so the backfill
+   * asks every Page's host again; a complete backfill then compares again.
+   * Search SQL goes through `ctx.storage`, never the counted `storage`,
+   * which keeps the Catalog's key counts. */
+  searchIndexStorage() {
+    const epoch = searchIndexEpoch(this.env);
+    if (!epoch) return null;
+    if (this.searchEpoch !== epoch) {
+      migrateSearchIndex(this.ctx.storage);
+      if (adoptSearchEpoch(this.ctx.storage, epoch)) this.backfill?.changed();
+      this.searchEpoch = epoch;
+    }
+    return this.ctx.storage;
+  }
+
+  /** `/internal/search-push` and `/internal/search-remove` from a Page host
+   * (search-catalog.mjs). Unknown while the gate is off; host only. */
+  async searchWrite(request, pathname) {
+    const storage = this.searchIndexStorage();
+    if (!storage) throw new HttpError(404, "Not found");
+    if (request.headers.has("authorization") || request.headers.has("cookie"))
+      throw new HttpError(403, "Host only");
+    const body = await readJson(request);
+    return refusingSearch(() =>
+      json(
+        pathname === "/internal/search-push"
+          ? applySearchPush(storage, body)
+          : applySearchRemoval(storage, body),
+      ),
+    );
+  }
+
+  /** search_pages (search-catalog.mjs), in the `search` lane: read-only for
+   * Catalog keys. Each search notices the backfill (search-backfill.mjs). */
+  async searchPages(request, identity, args) {
+    return refusingSearch(async () => {
+      const storage = this.searchIndexStorage();
+      if (!storage) throw searchUnavailable();
+      const options = parseSearchArguments(args);
+      const { entries } = (await this.scans.read(this.storage)).scan;
+      let pageIds;
+      if (options.spaceId !== null) {
+        requireSpaceIdArgument(options.spaceId);
+        // Only a Project this account owns, as list_pages' owner path reads it.
+        const space = await this.storage.get(`space/${options.spaceId}`);
+        if (!space || space.pending || space.deletion) throw searchScopeUnavailable();
+        pageIds = projectPageIds(entries, options.spaceId);
+      }
+      const found = await timingFor(request).measure("search", () =>
+        searchAccount({
+          storage,
+          query: options.query,
+          limit: options.limit,
+          sort: options.sort,
+          source: options.source,
+          pageIds,
+          confirm: (hit) => this.confirmSearchHit(request, entries, hit),
+          map: boundedMap,
+          concurrency: sharedCheckBounds.concurrency,
+        }),
+      );
+      // Once this object's backfill has nothing left to ask, a search no
+      // longer lists the account's entries to compare them with the index,
+      // until a write to its `page/` or `shared/` keys (`storage`) makes it
+      // compare again.
+      let pending = 0;
+      if (this.searchBackfill.state.name !== "complete") {
+        const status = backfillStatus(
+          storage,
+          await this.searchBackfillCandidates(entries),
+          Date.now(),
+        );
+        await this.searchBackfill.notice(status);
+        pending = status.pending;
+      }
+      return json({
+        results: found.results,
+        limit: options.limit,
+        sort: options.sort,
+        partial: found.partial,
+        indexing: pending > 0 ? { pending } : null,
+        principal: identity.principal,
+      });
+    });
+  }
+
+  /** Whether the caller may see one search candidate, with its title and
+   * content time (search-catalog.mjs searchAccount's `confirm`). An owned
+   * hit needs this Catalog's own entry active in the location scan
+   * `entries`, and takes its title and content time from that entry; it
+   * wakes no Page object. So an owned Page whose documents this build does
+   * not open still shows its snippet to its owner, and opening it shows the
+   * refusal. A shared hit needs the Page host's check with the caller's
+   * credentials to find the Page active with its documents opened
+   * (`documents_unopened` absent), so no snippet shows for a shared Page
+   * whose body read_page refuses. Its title and content time come from that
+   * check, never from the index row, as a listing's do. */
+  async confirmSearchHit(request, entries, hit) {
+    if (hit.source === "owned") {
+      if (entries.get(hit.page_id)?.state !== "active") return { status: "denied" };
+      const entry = await this.storage.get(`page/${hit.page_id}`);
+      if (!entry || entry.pending || entry.reservation) return { status: "denied" };
+      return {
+        status: "ok",
+        title: entry.title ?? hit.title,
+        contentUpdatedAt: validTime(entry.content_updated_at)
+          ? entry.content_updated_at
+          : hit.content_updated_at,
+      };
+    }
+    if (hit.source !== "shared") return { status: "denied" };
+    const check = await this.verifyShared(request, hit.page_id);
+    if (check.status === "unavailable") return { status: "unavailable" };
+    if (
+      check.status !== "ok" ||
+      (check.page?.state && check.page.state !== "active") ||
+      check.page?.documents_unopened === true
+    )
+      return { status: "denied" };
+    return {
+      status: "ok",
+      title: check.page.title ?? hit.title,
+      contentUpdatedAt: validTime(check.page.content_updated_at)
+        ? check.page.content_updated_at
+        : null,
+    };
+  }
+
+  /** The Pages the backfill keeps in this account's index, as `[{ pageId,
+   * contentMs }]`: its active owned Pages from the location scan `entries`,
+   * then its `shared/` entries, each with the content time its entry holds
+   * in ms (null without one). The location scan carries no content time, so
+   * this lists every `page/` record as well: one more read of the owned
+   * entries per comparison, the size of the scan itself. A comparison runs
+   * per search only until the backfill is complete, and once per pass. */
+  async searchBackfillCandidates(entries) {
+    const contentMs = (entry) =>
+      validTime(entry?.content_updated_at) ? Date.parse(entry.content_updated_at) : null;
+    const owned = await listAll(this.storage, "page/");
+    const shared = [...(await listAll(this.storage, "shared/")).values()]
+      .filter((entry) => validPageId(entry?.page_id) && !entries.has(entry.page_id))
+      .map((entry) => ({ pageId: entry.page_id, contentMs: contentMs(entry) }));
+    return [
+      ...activePageIds(entries).map((pageId) => ({
+        pageId,
+        contentMs: contentMs(owned.get(`page/${pageId}`)),
+      })),
+      ...shared,
+    ];
+  }
+
+  /** The search index backfill (search-backfill.mjs), one per object life. */
+  get searchBackfill() {
+    return (this.backfill ??= new SearchBackfill({
+      pass: async () => {
+        const storage = this.searchIndexStorage();
+        if (!storage) return { remaining: 0, retryAt: null };
+        const { entries } = (await this.scans.read(this.storage)).scan;
+        return backfillPass({
+          storage,
+          candidates: await this.searchBackfillCandidates(entries),
+          ask: (pageId) => this.askSearchSync(pageId),
+        });
+      },
+      arm: (at) => this.ctx.storage.setAlarm(at),
+      onError: (error) => logFailure(error, "search-backfill"),
+    }));
+  }
+
+  /** Ask a Page host to bring its readers' indexes up to date
+   * (`/internal/search-sync`), naming this Catalog's principal as the
+   * `recipient` to push to whatever the host's record says, waiting at most
+   * searchBackfillBounds.timeoutMs for the answer, `{ outcome, recipient,
+   * state }`. Rejects when the host does not answer with a 2xx. */
+  async askSearchSync(pageId) {
+    return await withTimeout(
+      (async () => {
+        const response = await this.env.PAGES.getByName(pageId).fetch(
+          new Request("https://pages.internal/internal/search-sync", {
+            method: "POST",
+            body: JSON.stringify({ recipient: this.ctx.id.name }),
+          }),
+        );
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw Error(`Search sync failed with ${response.status}`);
+        }
+        return await response.json();
+      })(),
+      searchBackfillBounds.timeoutMs,
+      "Search sync timed out",
+    );
+  }
+
+  /** The Durable Object alarm. Only the search backfill arms it
+   * (search-backfill.mjs); with the search gate off it does nothing. */
+  async alarm() {
+    if (!searchIndexEnabled(this.env)) return;
+    await this.searchBackfill.alarm();
+  }
+
   /** Child IDs of a Page another account owns, from that account's
    * Catalog. Only its owner's Catalog records what sits under it. */
   async childIdsFromOwner(owner, parentId, timing = NO_TIMING) {
@@ -5276,8 +5587,11 @@ export class Catalog {
  * one answered by the loaded host both build it here. Fields after title let
  * the caller's Catalog index this grant; the listing returns only page_id,
  * title and content_updated_at from it. `observed` is the title's observation
- * (`{ at, keep }`). */
-function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt }) {
+ * (`{ at, keep }`). With `search` (the search gate is on, search-gate.mjs),
+ * `documents_unopened: true` marks a record whose documents this build does
+ * not open (formatRefusal): its body is served to no one, so search shows
+ * none of its text (search-catalog.mjs). Listings ignore it. */
+function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt, search = false }) {
   const access = pageAccess(metadata, identity);
   const audience = openedAudienceKey(metadata, identity, access);
   return {
@@ -5297,6 +5611,7 @@ function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt }
     ...(observed?.keep && { title_keep_time: true }),
     // When this host last accepted a content change, or null.
     content_updated_at: contentUpdatedAt ?? null,
+    ...(search && !recordFormatsWritten(metadata) && { documents_unopened: true }),
   };
 }
 
@@ -5305,6 +5620,26 @@ function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt }
  * still re-checked within a minute. */
 export const alarmRetryDelay = (failures) =>
   Math.min(60_000, 2_000 * 2 ** Math.max(0, failures - 1));
+
+/** `/internal/search-sync`'s body: `{ recipient }`, the asking Catalog's
+ * principal, optional. No body is `{}`. */
+async function searchSyncBody(request) {
+  const text = await request.text();
+  let body = {};
+  try {
+    if (text) body = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "Search sync body must be JSON");
+  }
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    (body.recipient !== undefined && (typeof body.recipient !== "string" || !body.recipient))
+  )
+    throw new HttpError(400, "recipient must be a principal");
+  return body;
+}
 
 export class Page {
   constructor(ctx, env) {
@@ -5427,6 +5762,7 @@ export class Page {
       this.contentActivity?.stop();
       this.projectLease?.stop();
       this.pageCard?.stop();
+      this.searchPush?.stop();
       this.scheduledAlarmAt = undefined;
       this.unwatchContent();
     };
@@ -5568,6 +5904,7 @@ export class Page {
         title: stored.title,
         observed: { at: stored.observed_at, keep: stored.keep !== false },
         contentUpdatedAt: acceptedTime(activity?.content_updated_at),
+        search: searchIndexEnabled(this.env),
       }),
     );
   }
@@ -6149,6 +6486,7 @@ export class Page {
     }
     entry.controller.deliverMessage(message);
     this.contentActivity?.pump();
+    this.searchPush?.pump();
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();
   }
@@ -6525,14 +6863,20 @@ export class Page {
         // there and never fails the flush.
         this.pageCard?.request();
         this.pageCard?.pump();
+        // And the readers' search indexes (search-push-writer.mjs), which
+        // fail and retry on their own.
+        this.searchPush?.request();
+        this.searchPush?.pump();
         return this.reportContent(value);
       },
       hold: (work) => holdUntilSettled(this.ctx, work),
       onError: (error) => logFailure(error, "content-activity"),
     });
     this.pageCard ??= this.cardWriter();
+    this.searchPush ??= this.searchPushWriter();
     await this.contentActivity.restore();
     await this.pageCard?.restore();
+    await this.searchPush?.restore();
     if (this.contentHandle === this.handle) return;
     this.unwatchContent();
     this.contentHandle = this.handle;
@@ -6582,6 +6926,60 @@ export class Page {
           }),
         ),
     });
+  }
+
+  /** The search push writer for this host (search-push-writer.mjs), or null
+   * while the search index gate is off (search-gate.mjs) or there is no
+   * Catalog namespace to push to. */
+  searchPushWriter() {
+    if (!searchIndexEnabled(this.env) || !this.env.CATALOGS) return null;
+    return new SearchPushWriter({
+      storage: this.ctx.storage,
+      build: async () => {
+        if (!this.handle || pageState(this.metadata) !== "active") return null;
+        const doc = this.handle.doc();
+        const { sections, truncated } = await pageSearchSections(doc);
+        return {
+          title: catalogTitle(doc.title),
+          sections,
+          truncated,
+          contentUpdatedAt: this.contentActivity?.value ?? null,
+          heads: A.getHeads(doc),
+        };
+      },
+      metadata: () => this.metadata,
+      heads: () => (this.handle ? A.getHeads(this.handle.doc()) : null),
+      contentTime: () => this.contentActivity?.value ?? null,
+      send: (principal, path, body) => this.searchSend(principal, path, body),
+      hold: (work) => holdUntilSettled(this.ctx, work),
+      onError: (error) => logFailure(error, "search-push"),
+    });
+  }
+
+  /** POST `body` to `principal`'s Catalog search route `path`, under
+   * searchPushBounds.timeoutMs: the search push writer's `send`
+   * (search-push-writer.mjs). The answer is read inside the deadline too: a
+   * body that never ends is a timeout. A 4xx rejects with SearchCallRefused
+   * (the Catalog answered); a 5xx, a throw or a timeout with another error. */
+  searchSend(principal, path, body) {
+    return withTimeout(
+      (async () => {
+        const response = await this.env.CATALOGS.getByName(principal).fetch(
+          new Request(`https://pages.internal${path}`, {
+            method: "POST",
+            body: JSON.stringify(body),
+          }),
+        );
+        if (response.status >= 400 && response.status < 500) {
+          await response.body?.cancel();
+          throw new SearchCallRefused(response.status);
+        }
+        if (!response.ok) throw Error(`Search push failed with ${response.status}`);
+        return await response.json();
+      })(),
+      searchPushBounds.timeoutMs,
+      "Search push timed out",
+    );
   }
 
   /** Remove this Page's card object and card images (card-images.mjs),
@@ -6648,7 +7046,9 @@ export class Page {
   }
 
   /** Stop recording for good and forget the stored content time, title
-   * projection and card: the Page is being deleted. A flush already storing
+   * projection and card: the Page is being deleted. The search push record
+   * stays for `retireIndex`, which deletes it once every reader's index has
+   * answered its removal. A flush already storing
    * its time lands before this delete. A card write still running when it
    * stops deletes the object again as it ends, whether its put landed or
    * timed out (page-card-writer.mjs); a delete that still misses leaves an
@@ -6657,6 +7057,7 @@ export class Page {
     this.contentActivity?.stop();
     this.projectLease?.stop();
     this.pageCard?.stop({ deleting: true });
+    this.searchPush?.stop();
     this.scheduledAlarmAt = undefined;
     this.storedActivity = null;
     this.unwatchContent();
@@ -7416,8 +7817,26 @@ export class Page {
     // index is on. Unlike the projection it is not best-effort: the rows are
     // the only record, so a failure fails this step and the lifecycle repeats
     // it. Trash keeps tags.
-    if (pageState(this.metadata) === "deleted")
-      await deletePageTags(this.env, this.ctx, this.metadata.pageId);
+    if (pageState(this.metadata) !== "deleted") return;
+    await deletePageTags(this.env, this.ctx, this.metadata.pageId);
+    // Every reader's search index removes the Page, at the deleted record's
+    // revisions, before the search push record goes. It is a deletion step
+    // as the tag delete is: a Catalog that does not answer fails it and the
+    // lifecycle repeats it. With the search gate off it reads and writes
+    // nothing (search-gate.mjs).
+    if (searchIndexEnabled(this.env) && this.env.CATALOGS) await this.removeFromSearchIndexes();
+  }
+
+  /** removeDeletedPage (search-push-writer.mjs) for this deleted Page: its
+   * readers' indexes remove it at the deleted record's revisions. Only with
+   * the search gate on. */
+  removeFromSearchIndexes() {
+    return removeDeletedPage({
+      storage: this.ctx.storage,
+      metadata: this.metadata,
+      send: (principal, path, body) => this.searchSend(principal, path, body),
+      onError: (error) => logFailure(error, "search-remove"),
+    });
   }
 
   // Called only on the Page's admission queue, after an explicit, authorized open.
@@ -7449,6 +7868,9 @@ export class Page {
     this.activity?.prune();
     this.pendingAccess = undefined;
     this.cacheTitle(undefined, { observe: true });
+    // A new reader gets the Page, a revoked one a removal, at this revision.
+    this.searchPush?.request();
+    this.searchPush?.pump();
   }
 
   /** The refusal for opening this Page's documents, or undefined. A record
@@ -7504,9 +7926,12 @@ export class Page {
       return work;
     };
     if (
-      ["/api/sync", "/api/saved", "/internal/project-access-changed"].includes(
-        new URL(request.url).pathname,
-      )
+      [
+        "/api/sync",
+        "/api/saved",
+        "/internal/project-access-changed",
+        "/internal/search-sync",
+      ].includes(new URL(request.url).pathname)
     ) {
       const running = this.run(request);
       return settle(running);
@@ -7588,6 +8013,50 @@ export class Page {
         await this.scheduleNextAlarm();
         return new Response(null, { status: 204 });
       }
+      if (url.pathname === "/internal/search-sync") {
+        // A pass can take seconds, so it runs outside the admission queue.
+        if (!searchIndexEnabled(this.env)) throw new HttpError(404, "Not found");
+        if (request.headers.has("authorization") || request.headers.has("cookie"))
+          throw new HttpError(403, "Host only");
+        const body = await searchSyncBody(request);
+        // The answer's `state` tells a sweeping Catalog whether the Page is
+        // gone for good. A missing or deleted Page opens no document, so
+        // these answers come from the record alone, before documentReady.
+        if (!this.metadata)
+          return json({ outcome: "unavailable", recipient: false, state: "missing" });
+        if (pageState(this.metadata) === "deleted") {
+          // A deletion the lifecycle has not finished sends its own
+          // removals (retireIndex). Otherwise every reader the record still
+          // names gets its removal now; a reader that does not answer stays
+          // in the record for the next ask.
+          if (!this.pendingLifecycle && this.env.CATALOGS)
+            try {
+              await this.removeFromSearchIndexes();
+            } catch (error) {
+              logFailure(error, "search-remove");
+            }
+          return json({ outcome: "unavailable", recipient: false, state: "deleted" });
+        }
+        await this.documentReady();
+        await this.ensureRehydrated();
+        // A Catalog's backfill names itself (`recipient`): the pass pushes
+        // to it whatever this host's record says it holds, and the answer
+        // says whether it is a recipient, so a Catalog that is not stops
+        // asking. A host with no writer (its documents are not open, or the
+        // handle has no event API) still answers who the recipients are, so
+        // a sweeping Catalog never tombstones a real reader's row.
+        const recipient = () =>
+          body.recipient !== undefined &&
+          searchRecipients(this.metadata).some(({ principal }) => principal === body.recipient);
+        if (!this.searchPush)
+          return json({
+            outcome: "unavailable",
+            recipient: recipient(),
+            state: pageState(this.metadata),
+          });
+        const outcome = await this.searchPush.sync({ refresh: body.recipient });
+        return json({ outcome, recipient: recipient(), state: pageState(this.metadata) });
+      }
       // A shared-Page check of a host that hasn't booted answers from its
       // record when it can (page-startup.mjs).
       if (url.pathname === "/internal/catalog") {
@@ -7597,8 +8066,10 @@ export class Page {
       await this.documentReady();
       await this.ensureRehydrated();
       // This request is live: content effects deferred from the repository's
-      // loop, or a coalesced time whose timer never fired, run now.
+      // loop, or a coalesced time whose timer never fired, run now, and so
+      // does a search push pass that is queued or due for its retry.
       this.contentActivity?.pump();
+      this.searchPush?.pump();
       flushUsage(this.env, this.ctx);
       // Host-only routes for the owner's Catalog. The gateway never forwards
       // /internal/* paths, so only the host namespace reaches them.
@@ -7901,6 +8372,7 @@ export class Page {
                 keep: this.titleProjection?.record?.keep !== false,
               },
               contentUpdatedAt: this.contentActivity?.value ?? null,
+              search: searchIndexEnabled(this.env),
             },
           ),
         );
@@ -8373,6 +8845,7 @@ export class Page {
       // waited for a peer's heads) was observed by now, and its flush runs
       // on this request's hold.
       this.contentActivity?.pump();
+      this.searchPush?.pump();
       flushUsage(this.env, this.ctx);
     }
   }
@@ -9301,16 +9774,27 @@ export class Page {
         this.activity?.prune();
         return;
       case "projectTitle":
-        // A restore is a lifecycle observation: listings move it now.
+        // A restore is a lifecycle observation: listings move it now, and
+        // the readers' search indexes take the Page back.
         this.cacheTitle(undefined, { observe: true });
+        this.searchPush?.request();
+        this.searchPush?.pump();
         return;
       case "retireIndex":
         await this.retireIndex();
+        // A trashed Page leaves its readers' search indexes once its record
+        // is durable. A deletion stopped the writer at `closePolicy` or
+        // `dropDocument`; retireIndex sends its removals.
+        if (pageState(this.metadata) === "trashed") {
+          this.searchPush?.request();
+          this.searchPush?.pump();
+        }
         return;
       case "closePolicy":
         this.contentActivity?.stop();
         this.projectLease?.stop();
         this.pageCard?.stop();
+        this.searchPush?.stop();
         this.scheduledAlarmAt = undefined;
         this.unwatchContent();
         this.activity?.close();

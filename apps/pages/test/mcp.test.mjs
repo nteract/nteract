@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleMcp as handleMcpRequest, tools } from "../mcp.mjs";
+import { SEARCH_TOOL, handleMcp as handleMcpRequest, listedTools, tools } from "../mcp.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 import { logUsage } from "../worker/usage.mjs";
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
@@ -246,6 +246,7 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     manage_page_access: destructive,
     manage_project_access: destructive,
     list_pages: read,
+    search_pages: read,
     read_page: read,
     read_page_changes: read,
     list_comment_activity: read,
@@ -270,6 +271,87 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
   const listed = (await response.json()).result.tools;
   assert.deepEqual(listed.map((tool) => tool.name).sort(), Object.keys(intended).sort());
   for (const tool of listed) assert.deepEqual(tool.annotations, intended[tool.name], tool.name);
+});
+
+test("search_pages is listed and callable by default, and neither where search is off", async () => {
+  // Search off: the tool list is `tools`, and a call names no tool.
+  const off = { ...env, PAGES_SEARCH_INDEX: "false" };
+  assert.equal(listedTools(off), tools);
+  assert.equal(JSON.stringify(listedTools(off)), JSON.stringify(tools));
+  const queryOf = (list) =>
+    list.find((tool) => tool.name === "list_pages").inputSchema.properties.query.description;
+  assert.equal(queryOf(listedTools(off)).includes("search_pages"), false);
+  assert.equal(
+    tools.some((tool) => tool.name === "search_pages"),
+    false,
+  );
+  const unlisted = await handleMcpRequest(
+    request("tools/call", { name: "search_pages", arguments: { query: "egret" } }),
+    async () => assert.fail("an unlisted tool invoked an operation"),
+    off,
+  );
+  const refused = (await unlisted.json()).result;
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.code, "unknown_tool");
+
+  // An env without PAGES_SEARCH_INDEX lists the tool, as does any label.
+  assert.ok(listedTools({}).some((tool) => tool.name === "search_pages"));
+  assert.match(queryOf(listedTools({})), /search_pages/);
+  assert.deepEqual(listedTools({ PAGES_SEARCH_INDEX: "2" }), listedTools({}));
+  // An invalid label is off, not the default.
+  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "on!" }), tools);
+
+  // Search on: listed after list_pages, read-only, and forwarded unchanged.
+  const gated = env;
+  const names = listedTools(gated).map((tool) => tool.name);
+  assert.equal(names.length, tools.length + 1);
+  assert.equal(names[names.indexOf("list_pages") + 1], "search_pages");
+  // list_pages points to search_pages there, in a descriptor of its own.
+  assert.match(queryOf(listedTools(gated)), /search_pages/);
+  assert.equal(queryOf(tools).includes("search_pages"), false);
+  assert.notEqual(
+    listedTools(gated).find((tool) => tool.name === "list_pages"),
+    tools.find((tool) => tool.name === "list_pages"),
+  );
+  const listing = await handleMcpRequest(
+    request("tools/list"),
+    async () => assert.fail("listing invoked an operation"),
+    gated,
+  );
+  const listed = (await listing.json()).result.tools.find((tool) => tool.name === "search_pages");
+  assert.deepEqual(listed.securitySchemes, [{ type: "oauth2", scopes: ["pages:read"] }]);
+  assert.equal(listed.annotations.readOnlyHint, true);
+  assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), [
+    "access",
+    "limit",
+    "project_id",
+    "query",
+    "sort",
+  ]);
+  assert.deepEqual(listed.inputSchema.properties.access.enum, ["owned", "shared"]);
+  assert.deepEqual(listed.inputSchema.required, []);
+  assert.equal(listed.inputSchema.additionalProperties, false);
+  assert.equal(SEARCH_TOOL.name, "search_pages");
+
+  const calls = [];
+  const on = await handleMcpRequest(
+    request("tools/call", { name: "search_pages", arguments: { query: "egret", limit: 5 } }),
+    async (operation, args) => {
+      calls.push({ operation, args });
+      return Response.json({
+        results: [{ page_id: pageId, title: "Test", source: "owned", sections: [] }],
+        limit: 5,
+        sort: "relevance",
+        partial: false,
+        indexing: null,
+      });
+    },
+    gated,
+  );
+  assert.deepEqual(calls, [{ operation: "search_pages", args: { query: "egret", limit: 5 } }]);
+  const result = (await on.json()).result;
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.results[0].page_id, pageId);
 });
 
 test("Project tools describe document_id and project_id content addressing, never a home", () => {
@@ -927,7 +1009,8 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
     assert.fail("listing invoked an operation"),
   );
   const listed = (await response.json()).result.tools;
-  assert.equal(listed.length, tools.length);
+  assert.equal(listed.length, listedTools(env).length);
+  assert.ok(listed.some((tool) => tool.name === "search_pages"));
   for (const tool of listed) {
     assert.deepEqual(
       tool.securitySchemes,
@@ -939,6 +1022,7 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "get_page_access",
               "get_project_access",
               "list_pages",
+              "search_pages",
               "read_page",
               "read_page_changes",
               "list_comment_activity",

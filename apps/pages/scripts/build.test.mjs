@@ -567,12 +567,32 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   );
   assert.ok(shrink, "card-shrink.mjs is its own chunk");
   assert.equal(shell.includes("viewer/card-shrink.mjs"), false);
+  // Body search loads on the library's first listed query.
+  const [bodySearch] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.mjs",
+  );
+  assert.ok(bodySearch, "body-search-chunk.mjs is its own chunk");
+  for (const textOnly of [
+    "viewer/body-search.mjs",
+    "viewer/body-search-machine.mjs",
+    "viewer/BodySearchSection.jsx",
+    "viewer/search-snippet.mjs",
+  ]) {
+    assert.equal(shell.includes(textOnly), false, textOnly);
+    assert.ok(inputsOf([bodySearch]).includes(textOnly), textOnly);
+  }
+  // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
-    outputs["public/app.js"].imports
-      .filter((item) => item.kind === "dynamic-import")
-      .map((item) => item.path)
-      .sort(),
-    [editor, shrink].sort(),
+    [
+      ...new Set(
+        ["public/app.js", ...preloads].flatMap((file) =>
+          outputs[file].imports
+            .filter((item) => item.kind === "dynamic-import")
+            .map((item) => item.path),
+        ),
+      ),
+    ].sort(),
+    [editor, shrink, bodySearch].sort(),
   );
   assert.ok(chunks.every((file) => VIEWER_CHUNK.test(file)));
   // The home route's critical path is app.js and its static chunks, within
@@ -634,7 +654,7 @@ test("the viewer split check refuses a shell that waits for WASM or an unexpecte
   );
 });
 
-test("the critical path check refuses the editor, a WASM runtime, or growth past the ceiling", () => {
+test("the critical path check refuses the editor, body search, a WASM runtime, or growth past the ceiling", () => {
   const output = (inputs, imports = [], bytes = 100) => ({ inputs, imports, bytes });
   const statically = (file) => ({ path: file, kind: "import-statement" });
   const lazy = { path: "public/chunks/EDITOR23.js", kind: "dynamic-import" };
@@ -661,6 +681,10 @@ test("the critical path check refuses the editor, a WASM runtime, or growth past
   assert.throws(
     () => criticalPath(metafile({ "../viewer/page-editor.mjs": {} }), 1e9),
     /must load page-editor[.]mjs lazily/,
+  );
+  assert.throws(
+    () => criticalPath(metafile({ "../viewer/body-search-chunk.mjs": {} }), 1e9),
+    /must load body-search-chunk[.]mjs lazily/,
   );
   for (const runtime of ["wasm-ready:pages-wasm-ready", "../node_modules/x/runtime.wasm"])
     assert.throws(

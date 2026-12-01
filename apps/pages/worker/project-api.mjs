@@ -115,7 +115,7 @@ export function toProjectBody(operation, body) {
 
 /** Browser links for a successful result, the same over JSON and MCP: url for
  * a Page that still exists (a purge receipt carries `deleted`), url for a
- * Project, and url on each listed Page or Project. Project content read with
+ * Project, and url on each listed Page, search result or Project. Project content read with
  * read_page links to its Project. A Page's url carries its title's slug
  * (pageUrl) when the result has the title, and is `/p/<id>` when it doesn't:
  * nothing reads a title just to build a link, and the id alone opens the Page
@@ -133,6 +133,11 @@ export function withBrowserLinks(body, origin) {
     out.pages = out.pages.map((page) => ({
       ...page,
       url: pageUrl(origin, page),
+    }));
+  if (Array.isArray(out.results))
+    out.results = out.results.map((result) => ({
+      ...result,
+      url: pageUrl(origin, result),
     }));
   if (Array.isArray(out.projects))
     out.projects = out.projects.map((entry) => ({

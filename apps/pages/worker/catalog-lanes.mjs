@@ -14,24 +14,49 @@
  *   `/internal/space/access-changed` (read-only scan via `scans.read` that
  *   fans out best-effort Project access change notices to child Pages).
  * - `cards`: the access step of `page_cards` (page-cards.mjs), marked by the
- *   gateway with CARDS_LANE_HEADER. It reads `page/<id>` and `shared/<id>`
- *   and asks Page hosts; it writes nothing here. The Catalog still checks
- *   that a request in this lane names `page_cards` and refuses anything else.
+ *   gateway with CATALOG_LANE_HEADER `cards`. It reads `page/<id>` and
+ *   `shared/<id>` and asks Page hosts; it writes nothing here. The Catalog
+ *   still checks that a request in this lane names `page_cards` and refuses
+ *   anything else.
+ * - `search`: the body-text search index (user-search-index.mjs,
+ *   search-catalog.mjs). `/internal/search-push` and `/internal/search-remove`
+ *   from Page hosts, and `search_pages` on `/internal/catalog`, marked by the
+ *   gateway with CATALOG_LANE_HEADER `search`. This lane writes only the
+ *   search tables in the object's SQLite, each write one synchronous
+ *   transaction, and reads Catalog keys without ever writing them. A push or
+ *   a removal never awaits another host. A search awaits Page hosts (the
+ *   shared-Page check) and a backfill pass awaits them too (search-sync), and
+ *   a Page host may push into this lane while either waits, so nothing here
+ *   may wait for the serial queue or for another request in this lane. The
+ *   Catalog checks that a `/internal/catalog` request in this lane names
+ *   `search_pages` and refuses anything else.
  *
  * The gateway builds every Catalog forward with `forwarded()`, which copies
  * only an allowlist of the caller's headers, so a client can't send
- * CARDS_LANE_HEADER through it. Only `allowedCards` sets it.
+ * CATALOG_LANE_HEADER through it. Only the gateway's `allowedCards` and
+ * `searchPages` set it.
  */
-export const CARDS_LANE_HEADER = "x-pages-catalog-lane";
+export const CATALOG_LANE_HEADER = "x-pages-catalog-lane";
+/** The `cards` lane's header name, CATALOG_LANE_HEADER. */
+export const CARDS_LANE_HEADER = CATALOG_LANE_HEADER;
 export const CARDS_LANE = "cards";
+export const SEARCH_LANE = "search";
 
-/** `queued`, `location`, `discovery` or `cards` for one Catalog request. */
+/** Host-only routes of the `search` lane. */
+const SEARCH_PATHS = new Set(["/internal/search-push", "/internal/search-remove"]);
+
+/** `queued`, `location`, `discovery`, `cards` or `search` for one Catalog
+ * request. */
 export function catalogLane(request) {
   const { pathname } = new URL(request.url);
   if (pathname === "/internal/location") return "location";
   if (pathname === "/internal/project-discovery" || pathname === "/internal/space/access-changed")
     return "discovery";
-  if (pathname === "/internal/catalog" && request.headers.get(CARDS_LANE_HEADER) === CARDS_LANE)
-    return "cards";
+  if (SEARCH_PATHS.has(pathname)) return "search";
+  if (pathname === "/internal/catalog") {
+    const lane = request.headers.get(CATALOG_LANE_HEADER);
+    if (lane === CARDS_LANE) return "cards";
+    if (lane === SEARCH_LANE) return "search";
+  }
   return "queued";
 }

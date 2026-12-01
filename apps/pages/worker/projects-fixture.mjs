@@ -49,6 +49,18 @@ export class Storage {
     return this.values.delete(key);
   }
   async sync() {}
+  /** The armed alarm's time in ms, or null; a test fires it by calling the
+   * object's `alarm()`. */
+  alarmAt = null;
+  async setAlarm(at) {
+    this.alarmAt = at instanceof Date ? at.getTime() : at;
+  }
+  async getAlarm() {
+    return this.alarmAt;
+  }
+  async deleteAlarm() {
+    this.alarmAt = null;
+  }
   async list({ prefix = "", startAfter, limit = Infinity } = {}) {
     return new Map(
       [...this.values]
@@ -70,7 +82,11 @@ export class Storage {
  * `organizations(who, list)` changes that list and mints a new token, so the
  * next call makes a new exchange. With `memberSearch` too, the fake Kilo sends
  * a member search proof, advertises `member_search` and answers member
- * searches; `capabilities` replaces what it advertises. */
+ * searches; `capabilities` replaces what it advertises.
+ *
+ * Body-text search is off unless `search` is true: the tests built on this
+ * fixture measure their own feature, and the default Catalog storage has no
+ * SQLite to index into. */
 export async function world(
   t,
   {
@@ -80,6 +96,7 @@ export async function world(
     authsu,
     memberSearch = false,
     capabilities,
+    search = false,
   } = {},
 ) {
   const auth = await createAuthFixture();
@@ -167,6 +184,7 @@ export async function world(
     }),
     DB: db,
     ...(index && { PAGES_CATALOG_INDEX: index }),
+    ...(!search && { PAGES_SEARCH_INDEX: "false" }),
     PAGES: { getByName: (id) => faulty(id, () => pageHost(id)) },
     PROJECTS: {
       getByName: (id) =>

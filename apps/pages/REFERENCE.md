@@ -5446,6 +5446,157 @@ string, so `list_pages` refuses it with its own `invalid_list_arguments`. A
 repeated parameter is 400 `invalid_arguments`, as is an unknown one. Any method
 but GET is 405. In a tag expression, write spaces as `+` or `%20`.
 
+### Body-text search
+
+On by default. The Worker's `PAGES_SEARCH_INDEX` sets it
+([search-gate.mjs](worker/search-gate.mjs)):
+
+| Value | Search |
+| --- | --- |
+| Unset, or empty after trimming | On, under the label `1` |
+| `false`, `0`, `off` or `no`, in any letter case | Off |
+| Any other epoch label: 1 to 32 letters, digits, `.`, `_` or `-` | On, under that label |
+| Anything else | Off. A mistyped value never runs under the default label |
+
+With search off, no Page host or Catalog reads or writes anything described
+here, and `search_pages` answers 404 `search_unavailable`. The design record
+is the [indexed search memo](../../docs/memos/pages-indexed-search.md).
+
+Each Catalog stores the label its index was last brought current under. A
+Catalog that finds a different label marks every live row incomplete and
+forgets every Page its backfill settled or backed off, so its next backfill
+asks every Page's host again. Nothing reaches the indexes while search is
+off, so turning it back on takes a label the deployment has not used before,
+such as `2`, not the unset default.
+
+**The index.** Each account's Catalog object holds a full-text index of the
+Pages that account owns and the Pages shared with it directly, in the object's
+SQLite storage ([user-search-index.mjs](worker/user-search-index.mjs)). It
+holds each Page's title and its body text cut into sections at headings
+([search-sections.mjs](model/search-sections.mjs)). Comments are not indexed.
+A person who reaches a Page only through a Project or a link audience has no
+copy of it.
+
+**How a Page reaches it.** The Page host keeps a search push record,
+`host/search-push`, and brings its readers' indexes up to date in passes
+([search-push-writer.mjs](worker/search-push-writer.mjs)). A pass pushes the
+Page's section rows to the owner and to each person with a direct grant of a
+reading role, and sends a removal to anyone who held the Page and no longer
+reads it. A pass runs after each content-activity flush (at most once a
+minute per Page), after an access change, after a move to Trash or a restore,
+and when the host loads and finds something pending. Trash removes a Page
+from every index; a restore pushes it back. A failed pass retries with
+backoff on the Page's next request. Pushes and removals carry the host's
+access, lifecycle and push revisions, and an index refuses one that is behind.
+The push revision rises when the Page's search rows change or its content
+time moves, so a formatting-only edit still updates each index's time.
+
+A permanent deletion finishes only when every Catalog that may hold the Page
+has removed it. A Catalog leaves the record on a 200 answer or a 400 (it read
+the removal and refused its form); any other answer, or none, keeps it. The
+step repeats, as a failed tag delete does, while any Catalog is kept; the
+record goes with the last one. A Page deleted while search was off keeps its
+record. When a Catalog's backfill later asks about it, the host sends the
+removals the record still names before it answers.
+
+**`search_pages`.** An MCP tool and an `/api/tools` operation. With search
+on, the MCP tool is listed after `list_pages` (`listedTools` in
+[mcp.mjs](mcp.mjs)), and `list_pages`' `query` description points to it.
+With search off, the tool list is `tools` alone and a call answers
+`unknown_tool`. The tool's description points to an agent guide,
+`/llms/search.txt` ([agent-search-guide.mjs](agent-search-guide.mjs)): query
+syntax, what is searched, the answer's fields and when a miss does not prove
+absence. With search on, `/llms.txt` links the guide. With search off,
+`/llms.txt` has no search section and the guide's path answers 404.
+
+| Argument | Meaning |
+| --- | --- |
+| `query` | Words to find in titles and bodies. Every word must match, by its stem; a `"quoted phrase"` matches as a phrase; the last word matches as a prefix. Empty or absent lists Pages by newest content. At most 200 characters and 16 terms. |
+| `limit` | 1 to 50, default 20. |
+| `sort` | `relevance` (default) or `recent`. |
+| `project_id` | Only Pages in this Project. Only a Project the caller owns; any other answers 404 `search_scope_unavailable`. |
+| `access` | `owned` or `shared`: only results of that `source`, filtered before ranking and the limit. `shared` with `project_id` answers 400 `invalid_arguments`, since a Project's Pages are its owner's. |
+
+The answer is `{ results, limit, sort, partial, indexing, principal }`. Each
+result has `page_id`, `title`, `url`, `source` (`owned` or `shared`),
+`content_updated_at` and up to three `sections`, each with the heading's
+`anchor` and `node_id` as `read_page` reports them, `heading`, `heading_path`
+and a `snippet` of `{ text, marks }`, where `marks` are the `[start, end]`
+ranges of `text` that matched. There is no cursor.
+
+An index row is a candidate, never a grant. The Catalog shows an owned hit
+only while its own entry for the Page is active; it wakes no Page object. A
+shared hit shows only after the Page's host has checked the caller's own
+credentials, the check a listing makes, and found the Page active with
+documents it opens. A shared Page whose stored document format this build does
+not open shows no text, as `read_page` serves it none. An owned one still
+shows its snippet to its owner, and opening it shows the refusal. A host that
+does not answer drops the hit and sets `partial`. When checks drop hits, the search asks the index for more
+candidates, up to 200, until the limit is filled or the matches run out. If
+the 200th candidate is reached with the limit unfilled and more matches left,
+`partial` is set too. The operation runs in the Catalog's `search` lane,
+outside its serial queue ([catalog-lanes.mjs](worker/catalog-lanes.mjs)), and
+writes no Catalog key.
+
+Relevance ranks by text match and by how recently the Page's content
+changed. Nothing records who opened a Page, so a person's own activity does
+not enter the ranking.
+
+**Backfill.** A listed Page is behind when the index has no complete row
+for it, or the row is older than the content time on the account's own entry
+for the Page. The backfill also sweeps: every live row whose Page the
+account's entries do not list is asked about too. `indexing` is `{ pending }`
+while this account has Pages to ask, and null otherwise. A search arms the
+Catalog's alarm; each alarm asks the hosts of up to 20 of them to sync
+(`/internal/search-sync`, naming this account) and arms the next
+([search-backfill.mjs](worker/search-backfill.mjs)). The host pushes to the
+account that asked whatever its record says, so an index that lost its text
+gets it back, and answers with the Page's state.
+
+- A deleted Page, or one with no record, loses every row in the index.
+- A listed Page whose host answers that the account is not a direct reader,
+  or that it cannot open the Page's documents, is not asked again and stops
+  counting as pending. A later push for the Page makes it ordinary again.
+- An unlisted row whose host answers that the account is not a reader is
+  removed at the revisions it held when asked. A later grant passes that
+  removal.
+- An unlisted row whose host still pushes to the account, such as a
+  Project's content document, is not asked again.
+- A host that does not answer is asked again after a backoff that doubles
+  from one minute to one day.
+
+Once nothing is left, a search compares again only after one of the account's
+entries changes; a change during a pass makes the next search compare again.
+An account that never searches is never backfilled; its Pages still arrive as
+their hosts load.
+
+**In the library.** A non-empty query in the library's search box also asks
+`search_pages` for ten results, on the title search's debounce and in its
+Project; a newer query aborts the request in flight
+([body-search.mjs](viewer/body-search.mjs)). Body search is bound to the
+account the library shows: it asks nothing while the account is unknown, and
+an answer whose `principal` is another account, or none, is discarded before
+any of its text is kept. Results with a section match
+show as an "In the text" section above the rows: the Page title, a "Shared
+with you" chip, the content time, and up to three matches, each with its
+heading trail and the matched words marked. A match opens the Page at its
+heading ([BodySearchSection.jsx](viewer/BodySearchSection.jsx)). The Your
+items and Shared with you tabs send `access`, so the server filters before
+it ranks, and a tab change is a new request; the section also drops any
+result from another source.
+Status lines say when Pages are still indexing or shared Pages could not be
+checked. When neither search finds anything, the empty message adds what
+search covers. Nothing shows for a title-only hit (the rows list it), a
+Project the person does not own, or a failed request. Until `search_pages`
+has answered for the account, one request is in flight at a time and a newer
+query waits for it instead of aborting it. So a deployment that answers
+`search_unavailable` is asked once per tab and account; the library then
+looks and requests as it does without body search.
+The body-search code is its own chunk, not on the home route's critical
+path: the library imports it on the first listed query, for an account the
+tab does not remember as having no body search, and asks `search_pages` once
+it has loaded ([body-search-loader.mjs](viewer/body-search-loader.mjs)).
+
 ### Progress and presence
 
 `report_page_progress` creates an independent host-memory session with a private

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { tools } from "../mcp.mjs";
+import { listedTools } from "../mcp.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import worker from "./index.mjs";
 import {
@@ -65,7 +65,7 @@ test("2026-07-28 admission matches legacy: only tools/list and ping skip the cre
   assert.equal(listed.status, 200, await listed.clone().text());
   const result = (await listed.json()).result;
   assert.equal(result.resultType, "complete");
-  assert.deepEqual(result.tools, JSON.parse(JSON.stringify(tools)));
+  assert.deepEqual(result.tools, JSON.parse(JSON.stringify(listedTools(env))));
   // ping is no longer part of the protocol: it passes the anonymous gate as
   // before, and the modern leg answers that it has no such method.
   const pinged = await worker.fetch(modern("ping", {}, { clientInfo }), env);
@@ -284,7 +284,7 @@ test("the official SDK client speaks 2026-07-28 to the Worker without a handshak
     const listed = await client.listTools();
     assert.deepEqual(
       listed.tools.map((tool) => tool.name),
-      tools.map((tool) => tool.name),
+      listedTools(env).map((tool) => tool.name),
     );
     const called = await client.callTool({ name: "list_pages", arguments: {} });
     assert.equal(called.isError, undefined);
@@ -311,7 +311,7 @@ test("the official SDK client in legacy mode still initializes", async (t) => {
     assert.equal(client.getNegotiatedProtocolVersion(), "2025-11-25");
     assert.match(transport.sessionId, /^[0-9a-f-]{36}\.[A-Za-z0-9_-]+$/);
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, tools.length);
+    assert.equal(listed.tools.length, listedTools(env).length);
   } finally {
     await client.close();
   }

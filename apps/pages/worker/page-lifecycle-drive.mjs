@@ -51,15 +51,16 @@ export class Cut extends Error {}
 export const rowLabel = (row) =>
   `${row.state.name} × ${row.event.type}${row.case ? ` [${row.case}]` : ""}`;
 
-/** Shared auth, document and frozen clock for every host in one test. */
-export async function suite(t) {
+/** Shared auth, document and frozen clock for every host in one test. Each
+ * host runs without body-text search unless `search` is true. */
+export async function suite(t, { search = false } = {}) {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
   const base = await fixture(t, { auth });
   const docBytes = A.save(base.doc());
   const now = Date.now();
   t.mock.timers.enable({ apis: ["Date"], now });
-  return { t, auth, docBytes, now, table: loadTable(TABLE) };
+  return { t, auth, docBytes, now, search, table: loadTable(TABLE) };
 }
 
 // ---------------------------------------------------------------------------
@@ -327,6 +328,7 @@ export async function host(s, { prune = false } = {}) {
   const f = await fixture(s.t, {
     auth: s.auth,
     docBytes: s.docBytes,
+    search: s.search,
     env: { PAGES_CATALOG_INDEX: "lifecycle-drive", DB: db },
   });
   const h = {
@@ -961,14 +963,16 @@ const publicState = (state) => ({
  * write; "synced" keeps only what the last successful sync covered), the
  * client repeats the request once more, and the result is snapshotted. A
  * pending state's outstanding request is the setup request that began its
- * phase; a tombstone's is the tombstone. */
+ * phase; a tombstone's is the tombstone. `setup(h)` runs once the host has
+ * reached the row's state, before anything is cut. */
 export async function scenario(
   s,
   row,
-  { cut, view = "written", mode = "crash", documentAbsent = false } = {},
+  { cut, view = "written", mode = "crash", documentAbsent = false, setup } = {},
 ) {
   const h = await host(s, { prune: true });
   await reach(h, row.state, row.event);
+  await setup?.(h);
   // An earlier build deleted the document; this record still says trashed.
   if (documentAbsent) h.documents.delete(h.f.initial.documentId);
   const outcome = { label: rowLabel(row), cut, view, mode, told: [] };
