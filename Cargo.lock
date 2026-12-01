@@ -4880,10 +4880,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
-name = "mcp-client-branding"
-version = "0.7.0"
-
-[[package]]
 name = "mcp-supervisor"
 version = "0.10.0"
 dependencies = [
@@ -8046,7 +8042,6 @@ dependencies = [
  "dirs 6.0.0",
  "fancy-regex 0.14.0",
  "futures-util",
- "mcp-client-branding",
  "mcp-transport",
  "notebook-cloud-transport",
  "notebook-doc",
@@ -8114,14 +8109,6 @@ dependencies = [
  "url",
  "urlencoding",
  "uuid",
-]
-
-[[package]]
-name = "runt-trust"
-version = "0.10.0"
-dependencies = [
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -8204,7 +8191,6 @@ dependencies = [
  "rattler_solve",
  "regex",
  "reqwest 0.12.28",
- "runt-trust",
  "runt-workspace",
  "runtime-doc",
  "runtimed-client",

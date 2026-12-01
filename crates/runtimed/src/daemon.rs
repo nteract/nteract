@@ -4721,7 +4721,7 @@ impl Daemon {
             let trust_state = room.trust_state.read().await;
             !matches!(
                 trust_state.status,
-                runt_trust::TrustStatus::Trusted | runt_trust::TrustStatus::NoDependencies
+                crate::trust::TrustStatus::Trusted | crate::trust::TrustStatus::NoDependencies
             )
         };
         let comments_doc_id = room
@@ -5008,7 +5008,7 @@ impl Daemon {
             let trust_state = room.trust_state.read().await;
             !matches!(
                 trust_state.status,
-                runt_trust::TrustStatus::Trusted | runt_trust::TrustStatus::NoDependencies
+                crate::trust::TrustStatus::Trusted | crate::trust::TrustStatus::NoDependencies
             )
         };
 
@@ -8775,8 +8775,8 @@ mod tests {
             .iter()
             .map(|channel| (*channel).to_string())
             .collect::<Vec<_>>();
-        let mut info = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let mut info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec![],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],

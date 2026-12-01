@@ -120,7 +120,7 @@ async fn wait_for_retryable_auto_launch(
     let trust_status = room.trust_state.read().await.status.clone();
     if !matches!(
         trust_status,
-        runt_trust::TrustStatus::Trusted | runt_trust::TrustStatus::NoDependencies
+        crate::trust::TrustStatus::Trusted | crate::trust::TrustStatus::NoDependencies
     ) {
         return None;
     }
@@ -368,7 +368,7 @@ where
             && !effective_has_kernel
             && matches!(
                 trust_status,
-                runt_trust::TrustStatus::Trusted | runt_trust::TrustStatus::NoDependencies
+                crate::trust::TrustStatus::Trusted | crate::trust::TrustStatus::NoDependencies
             )
             // For existing files: trust must be verified (Trusted or NoDependencies)
             // For new notebooks (UUID, no file): NoDependencies is safe to auto-launch
@@ -422,7 +422,7 @@ where
                     );
                 }
             }
-        } else if !has_kernel && matches!(trust_status, runt_trust::TrustStatus::Untrusted) {
+        } else if !has_kernel && matches!(trust_status, crate::trust::TrustStatus::Untrusted) {
             // Kernel blocked on trust approval — write this to RuntimeStateDoc
             // so the frontend shows "Awaiting Trust Approval" instead of "Initializing"
             info!(

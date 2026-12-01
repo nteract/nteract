@@ -35,10 +35,10 @@ pub(crate) fn ensure_trusted_for_doc(room: &NotebookRoom, doc: &NotebookDoc) -> 
     validate_trust(&trust.status)
 }
 
-fn validate_trust(status: &runt_trust::TrustStatus) -> GuardResult {
+fn validate_trust(status: &crate::trust::TrustStatus) -> GuardResult {
     if matches!(
         status,
-        runt_trust::TrustStatus::Trusted | runt_trust::TrustStatus::NoDependencies
+        crate::trust::TrustStatus::Trusted | crate::trust::TrustStatus::NoDependencies
     ) {
         Ok(())
     } else {

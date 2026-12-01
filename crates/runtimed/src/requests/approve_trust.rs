@@ -101,7 +101,7 @@ fn apply_trust_approval_scoped(
     observed_heads: Option<&[String]>,
     include_pep723: bool,
     reviewed_pep723_dependencies: Option<&[String]>,
-) -> Result<runt_trust::TrustInfo, TrustApprovalError> {
+) -> Result<crate::trust::TrustInfo, TrustApprovalError> {
     if let Some(observed_heads) = observed_heads {
         guarded::validate_dependencies_unchanged_since_observed(doc, observed_heads)
             .map_err(|_| TrustApprovalError::StaleDependencies)?;
@@ -124,7 +124,7 @@ fn apply_trust_approval_scoped(
         if let Ok(runt_value) = serde_json::to_value(&snapshot.runt) {
             metadata.insert("runt".to_string(), runt_value);
         }
-        Ok(runt_trust::extract_trust_info(&metadata))
+        Ok(crate::trust::extract_trust_info(&metadata))
     }
 }
 
@@ -132,7 +132,7 @@ fn apply_trust_approval_scoped(
 fn apply_trust_approval(
     doc: &notebook_doc::NotebookDoc,
     observed_heads: Option<&[String]>,
-) -> Result<runt_trust::TrustInfo, TrustApprovalError> {
+) -> Result<crate::trust::TrustInfo, TrustApprovalError> {
     apply_trust_approval_scoped(doc, observed_heads, true, None)
 }
 
@@ -289,7 +289,7 @@ mod tests {
 
         let info = apply_trust_approval(&doc, Some(&observed_heads)).unwrap();
 
-        assert_eq!(info.status, runt_trust::TrustStatus::NoDependencies);
+        assert_eq!(info.status, crate::trust::TrustStatus::NoDependencies);
         assert!(info.uv_dependencies.is_empty());
         assert!(info.conda_dependencies.is_empty());
         assert!(info.pixi_dependencies.is_empty());

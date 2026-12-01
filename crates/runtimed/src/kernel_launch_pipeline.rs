@@ -1463,7 +1463,7 @@ mod tests {
             "auto-launch inline/PEP 723 failure must reset to NotStarted and suppress Error when trust blocks launch"
         );
         let trust = room.trust_state.read().await;
-        assert_eq!(trust.status, runt_trust::TrustStatus::Untrusted);
+        assert_eq!(trust.status, crate::trust::TrustStatus::Untrusted);
     }
 
     #[tokio::test]
