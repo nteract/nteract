@@ -76,6 +76,17 @@ test("extracts named datasets from layers, concat, repeat, facet, and lookup tra
     ],
   };
   assert.deepEqual(checkChartSpec(concatenated), { ok: true, names: ["left", "right"] });
+
+  const withNamedGenerator = {
+    layer: [
+      { data: { name: "sales" }, mark: "bar" },
+      { data: { name: "grid", sequence: { start: 0, stop: 10, step: 1 } }, mark: "rule" },
+    ],
+  };
+  assert.deepEqual(checkChartSpec(withNamedGenerator, { datasets: ["sales"] }), {
+    ok: true,
+    names: ["sales"],
+  });
 });
 
 test("refuses URL data, inline values, inline datasets, missing names, and binding mismatches", () => {

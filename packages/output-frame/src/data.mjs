@@ -4,7 +4,7 @@ import { widgetDefinitions } from "./schema.mjs";
 // A module view's data names, as `import x from "data/<alias>"` spells them.
 // The alias after "data/" is the key on the view's model.
 export const DATA_NAME = /^data\/[a-z][a-z0-9_-]{0,63}$/;
-export const MAX_DATA_NAMES = 16;
+export const MAX_DATA_NAMES = 32;
 export const dataAlias = (name) => name.slice(5);
 
 // The buffer bindings of an anywidget spec that can change within a mount.

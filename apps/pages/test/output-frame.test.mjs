@@ -303,7 +303,20 @@ test("snapshot validates PNG magic bytes, dimensions, timeouts and disposal", as
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(output.state, "ready");
 
-  const validPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const pngWithIhdr = (w, h) => {
+    const buf = new Uint8Array(24);
+    buf.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    buf.set([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 8);
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(16, w, false);
+    dv.setUint32(20, h, false);
+    return buf;
+  };
+  const validPng = pngWithIhdr(640, 360);
+  const bombPng = pngWithIhdr(100_000, 100_000);
+  const bigBacking = new ArrayBuffer(1024);
+  const subarrayPng = new Uint8Array(bigBacking, 64, 24);
+  subarrayPng.set(validPng);
   const received = [];
   framePort.onmessage = ({ data }) => {
     if (data.type !== "snapshot") return;
@@ -326,12 +339,28 @@ test("snapshot validates PNG magic bytes, dimensions, timeouts and disposal", as
         id: data.id,
         snapshot: { bytes: validPng, width: 0, height: 180 },
       });
+    else if (received.length === 4)
+      framePort.postMessage({
+        type: "snapshot",
+        id: data.id,
+        snapshot: { bytes: bombPng, width: 320, height: 180 },
+      });
+    else if (received.length === 5)
+      framePort.postMessage({
+        type: "snapshot",
+        id: data.id,
+        snapshot: { bytes: subarrayPng, width: 320, height: 180 },
+      });
   };
   const ok = await output.snapshot({ scale: 2 });
   assert.deepEqual(ok, { bytes: validPng, width: 320, height: 180 });
   assert.equal(await output.snapshot(), null, "non-PNG bytes are refused");
   assert.equal(await output.snapshot(), null, "invalid dimensions are refused");
-  // Fourth call receives no reply: virtual clock times it out cleanly.
+  assert.equal(await output.snapshot(), null, "IHDR decompression bomb is refused");
+  const trimmed = await output.snapshot();
+  assert.ok(trimmed, "subarray PNG is accepted and trimmed");
+  assert.equal(trimmed.bytes.buffer.byteLength, 24, "oversized backing buffer is not retained");
+  // Sixth call receives no reply: virtual clock times it out cleanly.
   const timedOut = output.snapshot({ timeoutMs: 250 });
   clock.flush();
   assert.equal(await timedOut, null);

@@ -61,8 +61,10 @@ function mountInProcess(container, input) {
     libraryMap: fakeLibraryMap,
     mountOutput(canvas, payload, options) {
       const entry = new TextDecoder().decode(payload.assets.entry.bytes);
-      const match = /mountVegaChart\((\{[\s\S]*\}),\s*(\[[\s\S]*\])\);/.exec(entry);
-      const spec = JSON.parse(match[1]);
+      const match = /mountVegaChart\(JSON\.parse\(("(?:[^"\\]|\\.)*")\),\s*(\[[\s\S]*\])\);/.exec(
+        entry,
+      );
+      const spec = JSON.parse(JSON.parse(match[1]));
       const bindings = JSON.parse(match[2]);
       const controller = new AbortController();
       const target = canvas.ownerDocument.createElement("div");

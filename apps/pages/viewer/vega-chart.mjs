@@ -61,14 +61,15 @@ const isColumnSet = (value) =>
   value.numRows >= 0 &&
   Array.isArray(value.columns);
 
+const MAX_COLUMNS = 256;
+
 function inferColumnType(rows, name) {
   let seen = null;
   for (const row of rows) {
     const value = row?.[name];
     if (value == null) continue;
     let kind;
-    if (typeof value === "number") kind = "number";
-    else if (typeof value === "bigint") kind = "bigint";
+    if (typeof value === "number" || typeof value === "bigint") kind = "number";
     else if (value instanceof Date) kind = "date";
     else if (typeof value === "string") kind = "string";
     else if (typeof value === "boolean") kind = "boolean";
@@ -118,11 +119,16 @@ export function toColumnSet(dataset, name = "data") {
   for (const row of dataset) {
     if (!row || typeof row !== "object") continue;
     for (const key of Object.keys(row)) {
-      if (!seen.has(key)) {
-        seen.add(key);
-        names.push(key);
-      }
+      if (!key || key === "__proto__" || seen.has(key)) continue;
+      seen.add(key);
+      names.push(key);
     }
+  }
+  if (names.length > MAX_COLUMNS) {
+    return {
+      ok: false,
+      error: `The dataset "${name}" has ${names.length} columns; a chart reads at most ${MAX_COLUMNS}.`,
+    };
   }
   if (numRows * names.length > CHART_MAX_CELLS) {
     return {
@@ -143,7 +149,8 @@ export function toColumnSet(dataset, name = "data") {
           values[i] = 0;
         } else {
           nulls[i] = 1;
-          values[i] = type === "date" ? value.getTime() : value;
+          values[i] =
+            type === "date" ? value.getTime() : typeof value === "bigint" ? Number(value) : value;
         }
       }
       return hasNull ? { name: col, type, values, nulls } : { name: col, type, values };
@@ -234,7 +241,20 @@ export function mount(
   let viewer = null;
   let outputHandle = null;
   let snapshotHost = null;
+  let maximizing = false;
   let destroyed = false;
+
+  const teardownOutput = () => {
+    unregisterChartSnapshot(canvas);
+    const handle = outputHandle;
+    const hostEl = snapshotHost;
+    outputHandle = null;
+    snapshotHost = null;
+    try {
+      handle?.destroy();
+    } catch {}
+    hostEl?.remove();
+  };
 
   const show = (status, sentence = "") => {
     figure.dataset.chartStatus = status;
@@ -245,37 +265,34 @@ export function mount(
   };
 
   maximize.onclick = async () => {
-    if (!outputHandle || destroyed) return;
-    const snap = await outputHandle.snapshot({ scale: 2 });
-    if (!snap || destroyed) return;
-    const img = doc.createElement("img");
-    img.src = pngDataUrl(snap.bytes);
-    img.alt = title || "Chart";
+    if (!outputHandle || destroyed || maximizing) return;
+    maximizing = true;
     try {
-      await img.decode();
-    } catch {
-      return;
+      const snap = await outputHandle.snapshot({ scale: 2 });
+      if (!snap || destroyed) return;
+      const img = doc.createElement("img");
+      img.src = pngDataUrl(snap.bytes);
+      img.alt = title || "Chart";
+      try {
+        await img.decode();
+      } catch {
+        return;
+      }
+      if (destroyed) return;
+      viewer = openImageViewer({ image: img, label: title || "Chart", opener: maximize });
+    } finally {
+      maximizing = false;
     }
-    if (destroyed) return;
-    viewer = openImageViewer({ image: img, label: title || "Chart", opener: maximize });
   };
 
   const cleanup = () => {
     destroyed = true;
-    unregisterChartSnapshot(canvas);
     const closing = viewer;
-    const handle = outputHandle;
-    const hostEl = snapshotHost;
     viewer = null;
-    outputHandle = null;
-    snapshotHost = null;
     try {
       closing?.close();
     } catch {}
-    try {
-      handle?.destroy();
-    } catch {}
-    hostEl?.remove();
+    teardownOutput();
     figure.remove();
   };
 
@@ -307,9 +324,11 @@ export function mount(
     files[`data/${key}`] = columnSetFile(normalized.table);
   }
 
+  // Parse via JSON.parse inside the module so ObjectLiteral `"__proto__"`
+  // semantics cannot alter prototypes or resurrect forbidden keys.
   const entrySource = [
     `import { mountVegaChart } from ${JSON.stringify(VEGA_CHART_LIBRARY)};`,
-    `export const render = mountVegaChart(${JSON.stringify(plain)}, ${JSON.stringify(bindings)});`,
+    `export const render = mountVegaChart(JSON.parse(${JSON.stringify(JSON.stringify(plain))}), ${JSON.stringify(bindings)});`,
   ].join("\n");
 
   const watchTheme = win?.MutationObserver
@@ -341,6 +360,8 @@ export function mount(
         if (card && typeof document !== "undefined" && doc !== document) {
           const width = Math.max(200, Math.round(canvas.getBoundingClientRect().width || 580));
           snapshotHost = document.createElement("div");
+          snapshotHost.inert = true;
+          snapshotHost.setAttribute("aria-hidden", "true");
           snapshotHost.style.cssText = `position:fixed;left:-10000px;top:0;width:${width}px;visibility:hidden;pointer-events:none`;
           document.body.append(snapshotHost);
           mountTarget = snapshotHost;
@@ -368,9 +389,7 @@ export function mount(
             onState(state, error) {
               if (destroyed) return;
               if (state === "failed") {
-                unregisterChartSnapshot(canvas);
-                snapshotHost?.remove();
-                snapshotHost = null;
+                teardownOutput();
                 show("error", error || "Could not draw this chart.");
                 return;
               }
@@ -386,12 +405,7 @@ export function mount(
                 .snapshot({ scale: 2 })
                 .then((snap) => {
                   if (destroyed) return;
-                  const handle = outputHandle;
-                  const hostEl = snapshotHost;
-                  outputHandle = null;
-                  snapshotHost = null;
-                  handle?.destroy();
-                  hostEl?.remove();
+                  teardownOutput();
                   if (snap) {
                     const img = doc.createElement("img");
                     img.className = "pages-chart-snapshot";
@@ -405,12 +419,15 @@ export function mount(
                   show("rendered");
                 })
                 .catch(() => {
-                  if (!destroyed) show("rendered");
+                  if (destroyed) return;
+                  teardownOutput();
+                  show("rendered");
                 });
             },
           },
         );
       } catch (error) {
+        teardownOutput();
         show("error", error?.message || "Could not draw this chart.");
       }
     },

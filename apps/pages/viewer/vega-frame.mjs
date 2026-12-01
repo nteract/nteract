@@ -59,16 +59,87 @@ export function sizedSpec(spec, width) {
   };
 }
 
+/** Allowlisted HTML input types and attributes for Vega signal bindings,
+ * preventing `<input type="image" src="...">` or inline `style="url(...)"`
+ * external requests while preserving interactive Vega-Lite controls. */
+const ALLOWED_BIND_INPUTS = new Set([
+  "range",
+  "select",
+  "radio",
+  "checkbox",
+  "text",
+  "number",
+  "date",
+  "time",
+  "month",
+  "week",
+  "search",
+  "color",
+]);
+const ALLOWED_BIND_ATTRS = new Set([
+  "input",
+  "name",
+  "min",
+  "max",
+  "step",
+  "options",
+  "labels",
+  "placeholder",
+  "debounce",
+  "element",
+]);
+
+export function sanitizeBindings(vgSpec) {
+  if (!vgSpec || !Array.isArray(vgSpec.signals)) return vgSpec;
+  const signals = vgSpec.signals.map((signal) => {
+    if (!signal || typeof signal !== "object" || !signal.bind || typeof signal.bind !== "object")
+      return signal;
+    const bind = signal.bind;
+    if (bind.input !== undefined && !ALLOWED_BIND_INPUTS.has(bind.input)) {
+      const { bind: _dropped, ...rest } = signal;
+      return rest;
+    }
+    const clean = {};
+    for (const [key, value] of Object.entries(bind)) {
+      if (ALLOWED_BIND_ATTRS.has(key)) clean[key] = value;
+    }
+    return { ...signal, bind: clean };
+  });
+  return { ...vgSpec, signals };
+}
+
+/** Text-only tooltip formatter: escapes all keys and values into a table and
+ * never emits `<img>` for an `image` field, preventing URL requests on hover. */
+export function formatSafeTooltip(value, sanitize) {
+  if (value == null) return "";
+  if (typeof value !== "object") return sanitize(String(value));
+  const entries = Object.entries(value);
+  if (!entries.length) return "";
+  const title = Object.hasOwn(value, "title") ? value.title : undefined;
+  let html = title != null ? `<h2>${sanitize(String(title))}</h2>` : "";
+  const rows = entries.filter(([key]) => key !== "title");
+  if (rows.length) {
+    html += "<table>";
+    for (const [key, cell] of rows) {
+      if (cell === undefined) continue;
+      const text = cell !== null && typeof cell === "object" ? JSON.stringify(cell) : String(cell);
+      html += `<tr><td class="key">${sanitize(key)}:</td><td class="value">${sanitize(text)}</td></tr>`;
+    }
+    html += "</table>";
+  }
+  return html;
+}
+
 export function compileChart(spec, width, config) {
   const compiled = vl.compile(sizedSpec(spec, width), { config }).spec;
-  if (isComposite(spec) || spec.autosize !== undefined) return compiled;
+  if (isComposite(spec) || spec.autosize !== undefined) return sanitizeBindings(compiled);
   const type =
     typeof compiled.width === "number"
       ? "fit-x"
       : typeof compiled.height === "number"
         ? "fit-y"
         : "pad";
-  return { ...compiled, autosize: { type, contains: "padding" } };
+  return sanitizeBindings({ ...compiled, autosize: { type, contains: "padding" } });
 }
 
 function resolveTheme(doc, context) {
@@ -307,26 +378,30 @@ export function mountVegaChart(spec, datasetBindings = []) {
     const paramNames = Array.isArray(spec.params)
       ? spec.params.map((p) => p?.name).filter((name) => typeof name === "string")
       : [];
+    const lastParams = new Map();
+    const captureParams = () => {
+      if (!currentView || !paramNames.length) return;
+      for (const name of paramNames) {
+        try {
+          lastParams.set(name, currentView.signal(name));
+        } catch {
+          // Ignore signals absent from the current compiled view.
+        }
+      }
+    };
 
     const draw = async () => {
       const token = ++generation;
-      const savedParams =
-        currentView && paramNames.length
-          ? paramNames
-              .map((name) => {
-                try {
-                  return [name, currentView.signal(name)];
-                } catch {
-                  return null;
-                }
-              })
-              .filter(Boolean)
-          : [];
+      captureParams();
       const theme = resolveTheme(doc, currentContext);
       const config = themeConfig(theme, textLimits(spec, currentWidth));
       const compiled = compileChart(spec, currentWidth, config);
       const runtime = vega.parse(compiled, null, { ast: true });
-      const tooltip = new Handler({ theme: "pages", disableDefaultStyle: true });
+      const tooltip = new Handler({
+        theme: "pages",
+        disableDefaultStyle: true,
+        formatTooltip: formatSafeTooltip,
+      });
       disposeView();
       root.replaceChildren();
       const view = new vega.View(runtime, {
@@ -345,16 +420,25 @@ export function mountVegaChart(spec, datasetBindings = []) {
           // A dataset not referenced in the compiled view is ignored.
         }
       }
-      await view.runAsync();
-      if (savedParams.length && !signal.aborted && token === generation) {
-        for (const [name, value] of savedParams) {
-          try {
-            view.signal(name, value);
-          } catch {
-            // Ignore signals absent after recompilation.
-          }
-        }
+      try {
         await view.runAsync();
+        if (lastParams.size && !signal.aborted && token === generation) {
+          for (const [name, value] of lastParams) {
+            try {
+              view.signal(name, value);
+            } catch {
+              // Ignore signals absent after recompilation.
+            }
+          }
+          await view.runAsync();
+        }
+      } catch (error) {
+        try {
+          view.finalize();
+        } catch {
+          // Ignore teardown errors after failed run.
+        }
+        throw error;
       }
       if (signal.aborted || token !== generation) {
         try {
@@ -393,11 +477,14 @@ export function mountVegaChart(spec, datasetBindings = []) {
       }
     });
 
+    const updateSeq = new Map();
     for (const [name, key] of bindings) {
       model.on(`change:${key}`, () => {
+        const seq = (updateSeq.get(key) ?? 0) + 1;
+        updateSeq.set(key, seq);
         void readDataset(model.get(key))
           .then(async (rows) => {
-            if (signal.aborted) return;
+            if (signal.aborted || updateSeq.get(key) !== seq) return;
             datasets.set(name, rows);
             if (!currentView) {
               await draw();
@@ -413,7 +500,7 @@ export function mountVegaChart(spec, datasetBindings = []) {
               );
               await currentView.runAsync();
             } catch {
-              await draw();
+              if (!signal.aborted && updateSeq.get(key) === seq) await draw();
             }
           })
           .catch((error) => console.error("Vega-Lite dataset update failed", error));

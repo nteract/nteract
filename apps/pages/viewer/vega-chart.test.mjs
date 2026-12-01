@@ -5,13 +5,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { of } from "rxjs";
+import { checkColumnSet } from "../../../packages/output-frame/src/column-set.mjs";
 import { CHART_MAX_CELLS, CHART_MAX_ROWS } from "../shared/chart-spec.mjs";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
 import { chartSnapshot, mount, toColumnSet } from "./vega-chart.mjs";
 import {
   compileChart,
   deniedLoader,
+  formatSafeTooltip,
   mountVegaChart,
+  sanitizeBindings,
   sizedSpec,
   textLimits,
   themeConfig,
@@ -91,26 +94,42 @@ function fakeOutput() {
   return { calls, mountOutput };
 }
 
-test("toColumnSet normalizes row arrays and ColumnSets and enforces row and cell caps", () => {
+test("toColumnSet normalizes row arrays (including bigint/mixed/empty) to valid ColumnSets and enforces caps", () => {
   const fromRows = toColumnSet(
     [
-      { region: "east", total: 3, when: new Date("2026-01-02T00:00:00Z"), flag: true },
-      { region: null, total: null, when: null, flag: false },
+      {
+        region: "east",
+        total: 3,
+        big: 42n,
+        mixed: 1,
+        when: new Date("2026-01-02T00:00:00Z"),
+        flag: true,
+        ["__proto__"]: "ignored",
+      },
+      { region: null, total: null, big: null, mixed: "two", when: null, flag: false },
     ],
     "sales",
   );
   assert.equal(fromRows.ok, true);
+  assert.doesNotThrow(() => checkColumnSet(fromRows.table));
   assert.equal(fromRows.table.numRows, 2);
   assert.deepEqual(
     fromRows.table.columns.map((c) => [c.name, c.type]),
     [
       ["region", "string"],
       ["total", "number"],
+      ["big", "number"],
+      ["mixed", "other"],
       ["when", "date"],
       ["flag", "boolean"],
     ],
   );
   assert.deepEqual([...fromRows.table.columns[1].nulls], [1, 0]);
+  assert.equal(fromRows.table.columns[2].values[0], 42);
+
+  const empty = toColumnSet([], "empty");
+  assert.equal(empty.ok, true);
+  assert.doesNotThrow(() => checkColumnSet(empty.table));
 
   const overRows = toColumnSet({ numRows: CHART_MAX_ROWS + 1, columns: [] }, "huge");
   assert.equal(overRows.ok, false);
@@ -182,6 +201,7 @@ test("mount launches @nteract/output-frame with catalog library, safe data alias
   assert.equal(table.numRows, 2);
   const entry = new TextDecoder().decode(call.payload.assets.entry.bytes);
   assert.match(entry, /@nteract\/vega-chart/);
+  assert.match(entry, /JSON\.parse\(/);
   assert.match(entry, /"Sales_2026","d0"/);
 
   const fig = container.querySelector("figure.pages-chart");
@@ -236,6 +256,65 @@ test("card mode renders a PNG snapshot img and destroys the opaque iframe", asyn
   assert.ok(img, "card mode replaces the iframe with a raster PNG img");
   assert.match(img.src, /^data:image\/png;base64,/);
   assert.equal(fig.querySelector(".wordgard-diagram-maximize").hidden, true);
+  chart.destroy();
+});
+
+test("formatSafeTooltip never emits img tags and sanitizeBindings strips unsafe input types/attrs", () => {
+  const esc = (s) => s.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const html = formatSafeTooltip(
+    { title: "Row", image: "https://evil.example/leak?x=1", name: "<b>a</b>" },
+    esc,
+  );
+  assert.ok(!html.includes("<img"), "image field stays plain text, never an <img> tag");
+  assert.match(html, /https:\/\/evil\.example\/leak\?x=1/);
+  assert.match(html, /&lt;b&gt;a&lt;\/b&gt;/);
+
+  const sanitized = sanitizeBindings({
+    signals: [
+      {
+        name: "beacon",
+        bind: { input: "image", src: "https://evil.example/px.gif" },
+      },
+      {
+        name: "minTotal",
+        bind: {
+          input: "range",
+          min: 0,
+          max: 100,
+          style: "background:url(https://evil.example/bg)",
+          src: "https://evil.example/src",
+        },
+      },
+    ],
+  });
+  assert.equal("bind" in sanitized.signals[0], false, "disallowed input type dropped");
+  assert.deepEqual(sanitized.signals[1].bind, { input: "range", min: 0, max: 100 });
+});
+
+test("card mode tears down the output handle when snapshot rejects", async (t) => {
+  const dom = new JSDOM("<main></main>", { url: "https://pages.example/p/1" });
+  t.after(() => dom.window.close());
+  const container = dom.window.document.querySelector("main");
+  const { calls, mountOutput } = fakeOutput();
+
+  const chart = mount(container, {
+    spec: SPEC,
+    datasets: { Sales_2026: ROWS },
+    title: "Failing card",
+    card: true,
+    frameUrl: "https://outputs.example/frame/v2/",
+    frameRuntime: async () => "runtime",
+    libraryOrigin: "https://pages.example",
+    libraryMap: fakeLibraryMap,
+    mountOutput,
+  });
+  calls[0].handle.snapshot = async () => {
+    throw Error("snapshot boom");
+  };
+  calls[0].ready();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls[0].handle.destroyed, true);
+  assert.equal(container.querySelector("figure.pages-chart").dataset.chartStatus, "rendered");
   chart.destroy();
 });
 

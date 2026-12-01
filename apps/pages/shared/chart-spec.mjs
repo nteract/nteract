@@ -45,6 +45,7 @@ function checkDataObject(data, location, names, seen) {
   if (!isRecord(data)) return `A chart's data must be an object (at ${location}).`;
   if ("url" in data) return `A chart can't load data from a URL (at ${location}).`;
   if ("values" in data) return `A chart reads named data, not inline values (at ${location}).`;
+  if ("sequence" in data || "graticule" in data || "sphere" in data) return null;
   if ("name" in data) {
     if (typeof data.name !== "string" || !data.name.trim())
       return `A chart's data name must be a non-empty string (at ${location}.name).`;
@@ -54,7 +55,6 @@ function checkDataObject(data, location, names, seen) {
     }
     return null;
   }
-  if ("sequence" in data || "graticule" in data || "sphere" in data) return null;
   return `A chart's data must name a dataset (at ${location}).`;
 }
 

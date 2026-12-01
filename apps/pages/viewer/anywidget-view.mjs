@@ -21,6 +21,7 @@ import {
   toArray,
 } from "rxjs";
 import { checkViewSpec } from "../shared/view-spec.mjs";
+import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
 import {
   MODULE_MEDIA_TYPE,
   OUTPUT_MAX_TOTAL_BYTES,
@@ -260,7 +261,13 @@ export function mount(
                       outcome.kind === "failed"
                         ? unavailable(outcome.message)
                         : new Observable(() => {
-                            const libraries = outcome.libraries;
+                            const libraries = outcome.libraries
+                              ? Object.fromEntries(
+                                  Object.entries(outcome.libraries).filter(
+                                    ([name]) => name !== VEGA_CHART_LIBRARY,
+                                  ),
+                                )
+                              : outcome.libraries;
                             const controller = new AbortController();
                             let changes;
                             // Presentation changes do not change code/input identity.

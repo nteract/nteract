@@ -21,18 +21,32 @@ export { readHostContext, OUTPUT_STYLE_VARIABLES } from "./context.mjs";
 const MAX_DATA_BYTES = 5 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
 const MAX_SNAPSHOT_DIM = 10_000;
+const MAX_SNAPSHOT_PIXELS = 25_000_000;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const IHDR_HEADER = [0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52];
 
 function validSnapshot(value) {
   if (!value || typeof value !== "object") return null;
   const { bytes, width, height } = value;
   if (
     !(bytes instanceof Uint8Array) ||
-    bytes.byteLength < PNG_MAGIC.length ||
+    bytes.byteLength < 24 ||
     bytes.byteLength > MAX_SNAPSHOT_BYTES
   )
     return null;
   for (let i = 0; i < PNG_MAGIC.length; i++) if (bytes[i] !== PNG_MAGIC[i]) return null;
+  for (let i = 0; i < IHDR_HEADER.length; i++) if (bytes[8 + i] !== IHDR_HEADER[i]) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ihdrWidth = view.getUint32(16, false);
+  const ihdrHeight = view.getUint32(20, false);
+  if (
+    ihdrWidth < 1 ||
+    ihdrWidth > MAX_SNAPSHOT_DIM ||
+    ihdrHeight < 1 ||
+    ihdrHeight > MAX_SNAPSHOT_DIM ||
+    ihdrWidth * ihdrHeight > MAX_SNAPSHOT_PIXELS
+  )
+    return null;
   if (
     !Number.isFinite(width) ||
     width <= 0 ||
@@ -42,7 +56,11 @@ function validSnapshot(value) {
     height > MAX_SNAPSHOT_DIM
   )
     return null;
-  return { bytes, width, height };
+  const owned =
+    bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes
+      : new Uint8Array(bytes);
+  return { bytes: owned, width, height };
 }
 // The most bytes a module view's live files may hold read whole: each file
 // is delivered whole at most once (whole-file-total.mjs).

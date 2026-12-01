@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
+import { registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.mjs";
 import {
   previewVisuals,
   previewVisualNode,
@@ -93,6 +94,92 @@ test("cover choices include rendered chart content, never toolbar icons or pendi
   choices[0].node.remove();
   assert.equal(previewVisualNode(choices[0]), null);
   window.close();
+});
+
+test("cover choices and capture support output-frame chart iframes via chartSnapshot", async (t) => {
+  const dom = new JSDOM(`
+    <div class="rich-editor">
+      <figure class="pages-chart" data-chart-status="rendered" aria-label="Interactive sales">
+        <div class="pages-chart-canvas"><iframe id="chart-frame"></iframe></div>
+      </figure>
+    </div>
+  `);
+  const prevCreateImageBitmap = globalThis.createImageBitmap;
+  t.after(() => {
+    globalThis.createImageBitmap = prevCreateImageBitmap;
+    dom.window.close();
+  });
+  dom.window.Element.prototype.getBoundingClientRect = () => ({ width: 500, height: 300 });
+  const choices = previewVisuals(dom.window.document);
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].label, "Interactive sales");
+  assert.equal(previewVisualNode(choices[0]).id, "chart-frame");
+
+  let snapCalls = 0;
+  const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  registerChartSnapshot(choices[0].node, async () => {
+    snapCalls++;
+    return { bytes: fakePng, width: 500, height: 300 };
+  });
+  let closed = false;
+  globalThis.createImageBitmap = async () => ({
+    width: 500,
+    height: 300,
+    close() {
+      closed = true;
+    },
+  });
+  // Capture invokes chartSnapshot + createImageBitmap cleanly when given a canvas context.
+  const prevDoc = globalThis.document;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.document = dom.window.document;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+  const drawn = [];
+  const fakeCanvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 0,
+      font: "",
+      textBaseline: "",
+      fillRect() {},
+      createLinearGradient: () => ({ addColorStop() {} }),
+      beginPath() {},
+      roundRect() {},
+      clip() {},
+      save() {},
+      restore() {},
+      stroke() {},
+      fillText() {},
+      measureText: (s) => ({ width: s.length * 8 }),
+      drawImage(...args) {
+        drawn.push(args);
+      },
+    }),
+    toBlob(cb) {
+      cb(new Blob([fakePng], { type: "image/png" }));
+    },
+  };
+  const origCreate = dom.window.document.createElement.bind(dom.window.document);
+  dom.window.document.createElement = (tag) => (tag === "canvas" ? fakeCanvas : origCreate(tag));
+  try {
+    const out = await renderPublishedPreview(
+      { title: "Sales", description: "", author: "", visual: choices[0].id },
+      choices,
+      new AbortController().signal,
+      "11111111-1111-4111-8111-111111111111",
+    );
+    assert.equal(snapCalls, 1);
+    assert.ok(drawn.length >= 1);
+    assert.equal(closed, true);
+    assert.ok(out.blob instanceof Blob);
+  } finally {
+    unregisterChartSnapshot(choices[0].node);
+    globalThis.document = prevDoc;
+    globalThis.getComputedStyle = prevGetComputedStyle;
+  }
 });
 
 test("preview cards wrap at word boundaries and fit truncated lines", () => {
