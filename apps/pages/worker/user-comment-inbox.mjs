@@ -79,7 +79,9 @@ import { migrateObjectSchema } from "./object-sql-schema.mjs";
  * @typedef {{ acl_revision: number, lifecycle_revision: number, revision: number }} Revisions
  * @typedef {Revisions & { removed: number, purged: number }} Fence
  *   A `comment_inbox_pages` row's fence columns.
- * @typedef {"unread" | "open" | "resolved" | "agents"} InboxView
+ * @typedef {"unread" | "waiting" | "open" | "resolved" | "agents"} InboxView
+ * @typedef {"unread" | "waiting"} InboxReadScope
+ *   The rows a Mark all read (markInboxReadThrough) covers.
  */
 
 export class CommentInboxError extends Error {
@@ -212,13 +214,19 @@ export const INBOX_MAX_LIMIT = 100;
  * What listInbox can ask for:
  *
  * - `unread`: rows unread for the account's person, open or resolved.
+ * - `waiting`: the `unread` rows of threads the account takes part in
+ *   (`participating`). They wait on the account's person.
  * - `open`, `resolved`: every row with that status.
  * - `agents`: open rows whose newest message a person wrote, this account's
  *   or anyone's. They wait on an agent.
  *
  * @type {readonly InboxView[]}
  */
-export const INBOX_VIEWS = Object.freeze(["unread", "open", "resolved", "agents"]);
+export const INBOX_VIEWS = Object.freeze(["unread", "waiting", "open", "resolved", "agents"]);
+
+/** The rows a Mark all read can cover: the views whose rows are unread rows.
+ * @type {readonly InboxReadScope[]} */
+export const INBOX_READ_SCOPES = Object.freeze(["unread", "waiting"]);
 
 /** @type {(value: unknown) => value is number} */
 const isCount = (value) => Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0;
@@ -660,17 +668,25 @@ export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
 }
 
 /**
- * Mark every row read as it stood at `through`, an `activity_seq` a listing
- * returned as its `cursor`. A row that took a later number stays unread, so
- * a reply that arrives while the person looks at the list is not lost. A
- * `through` ahead of the inbox's counter is refused: sent again after a
- * lost answer, it would read rows that arrived in between.
+ * Mark every row of `view` read as it stood at `through`, an `activity_seq`
+ * a listing returned as its `cursor`. A row that took a later number stays
+ * unread, so a reply that arrives while the person looks at the list is not
+ * lost. A `through` ahead of the inbox's counter is refused: sent again
+ * after a lost answer, it would read rows that arrived in between.
+ *
+ * `view` is one of INBOX_READ_SCOPES. `unread` marks every row; `waiting`
+ * marks only rows of threads the account takes part in, so an unread thread
+ * on a Page the account only holds stays unread. Each covered row gets a
+ * mark naming its newest message, which leaves a row that was already read
+ * read.
  *
  * @param {InboxStorage} storage
- * @param {{ through: number, now?: number }} read
+ * @param {{ through: number, view?: InboxReadScope, now?: number }} read
  */
-export function markInboxReadThrough(storage, { through, now = Date.now() }) {
+export function markInboxReadThrough(storage, { through, view = "unread", now = Date.now() }) {
   if (!isCount(through)) throw invalid("through must be a cursor a listing returned");
+  if (!INBOX_READ_SCOPES.includes(view))
+    throw invalid(`view must be one of ${INBOX_READ_SCOPES.join(", ")}`);
   const { sql } = storage;
   storage.transactionSync(() => {
     const state = sql.exec("SELECT activity_seq FROM comment_inbox_state WHERE id = 1").one();
@@ -679,11 +695,12 @@ export function markInboxReadThrough(storage, { through, now = Date.now() }) {
     sql.exec(
       `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
       SELECT page_id, thread_id, last_message_id, ? FROM comment_inbox_threads
-      WHERE activity_seq <= ?
+      WHERE activity_seq <= ? AND (? = 'unread' OR participating = 1)
       ON CONFLICT (page_id, thread_id, message_id) DO UPDATE SET
         read_at = max(read_at, excluded.read_at)`,
       now,
       through,
+      view,
     );
     pruneMarks(sql);
   });
@@ -701,6 +718,7 @@ const UNREAD = `NOT (t.last_principal = ? AND t.last_agent = 0)
 /** @type {Readonly<Record<InboxView, string>>} */
 const VIEW_FILTER = Object.freeze({
   unread: UNREAD,
+  waiting: `${UNREAD} AND t.participating = 1`,
   open: "t.status = 'open'",
   resolved: "t.status = 'resolved'",
   agents: "t.status = 'open' AND t.last_agent = 0",
@@ -759,7 +777,7 @@ export function listInbox(
       WHERE (${VIEW_FILTER[view]}) AND t.activity_seq > ? AND t.activity_seq < ?
       ORDER BY t.activity_seq DESC LIMIT ?`,
       principal,
-      ...(view === "unread" ? [principal] : []),
+      ...(view === "unread" || view === "waiting" ? [principal] : []),
       after,
       before ?? Number.MAX_SAFE_INTEGER,
       limit + 1,
@@ -795,8 +813,10 @@ export function listInbox(
 
 /**
  * How many rows are unread for this account's person: `{ total, shared,
- * pages }`. `pages` maps each Page with any to `{ source, unread }`, and
- * `shared` is the part of `total` on Pages the account does not own.
+ * waiting, pages }`. `pages` maps each Page with any to `{ source, unread }`,
+ * `shared` is the part of `total` on Pages the account does not own, and
+ * `waiting` is the part of `total` in threads the account takes part in:
+ * the rows of the `waiting` view.
  * Nothing here confirms access, so `shared` can count rows a listing would
  * leave out, and a `shared` entry of `pages` names a Page the account may
  * no longer open: a caller returns such an entry only for a Page whose host
@@ -807,6 +827,7 @@ export function listInbox(
  * @returns {{
  *   total: number,
  *   shared: number,
+ *   waiting: number,
  *   pages: Map<string, { source: "owned" | "shared", unread: number }>,
  * }}
  */
@@ -814,7 +835,7 @@ export function inboxUnread(storage, { principal }) {
   if (!isText(principal, PRINCIPAL_MAX) || !principal) throw invalid("principal is required");
   const rows = storage.sql
     .exec(
-      `SELECT t.page_id, p.source, count(*) AS unread
+      `SELECT t.page_id, p.source, count(*) AS unread, sum(t.participating) AS waiting
       FROM comment_inbox_threads t JOIN comment_inbox_pages p ON p.page_id = t.page_id
       WHERE ${UNREAD} GROUP BY t.page_id`,
       principal,
@@ -822,13 +843,16 @@ export function inboxUnread(storage, { principal }) {
     .toArray();
   let total = 0;
   let shared = 0;
+  let waiting = 0;
   for (const row of rows) {
     total += row.unread;
+    waiting += row.waiting;
     if (row.source === "shared") shared += row.unread;
   }
   return {
     total,
     shared,
+    waiting,
     pages: new Map(
       rows.map((row) => [row.page_id, { source: row.source, unread: Number(row.unread) }]),
     ),

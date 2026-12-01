@@ -18,8 +18,8 @@
  * `confirm(pageId)` is that check, given by the Catalog: `"ok"`,
  * `"denied"`, or `"unavailable"` for a host that did not answer in time.
  *
- * The unread counts make no such check. `total` and `shared` are sums over
- * every row, so `shared` can count rows a listing leaves out. The per-Page
+ * The unread counts make no such check. `total`, `shared` and `waiting` are
+ * sums over every row, so `shared` can count rows a listing leaves out. The per-Page
  * counts name Pages, so they carry a `shared` Page only when its host
  * confirmed access in the same request.
  */
@@ -37,7 +37,7 @@ import {
  * @typedef {"ok" | "denied" | "unavailable"} Confirmation
  * @typedef {(pageId: string) => Promise<Confirmation>} Confirm
  * @typedef {<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>) => Promise<R[]>} BoundedMap
- * @typedef {{ total: number, shared: number, pages: Record<string, number> }} UnreadCounts
+ * @typedef {{ total: number, shared: number, waiting: number, pages: Record<string, number> }} UnreadCounts
  */
 
 /** Either operation while the comment inbox gate (comment-inbox-gate.mjs)
@@ -77,20 +77,21 @@ export function inboxRefusal(error) {
 /**
  * inboxUnread's counts as JSON. `shared` is the part of `total` on Pages
  * the account does not own, counted without the access check a listing
- * makes, so it can exceed what `list_comment_inbox` returns. `pages` has
- * the account's own Pages and the `shared` Pages `confirmed` tests true
- * for.
+ * makes, so it can exceed what `list_comment_inbox` returns. `waiting` is
+ * the part of `total` in threads the account takes part in, the rows the
+ * `waiting` view lists; the library's Inbox badge shows it. `pages` has the
+ * account's own Pages and the `shared` Pages `confirmed` tests true for.
  *
  * @param {ReturnType<typeof inboxUnread>} counts
  * @param {(pageId: string) => boolean} [confirmed]
  * @returns {UnreadCounts}
  */
-function namedCounts({ total, shared, pages }, confirmed = () => false) {
+function namedCounts({ total, shared, waiting, pages }, confirmed = () => false) {
   /** @type {Record<string, number>} */
   const named = {};
   for (const [pageId, { source, unread }] of pages)
     if (source === "owned" || confirmed(pageId)) named[pageId] = unread;
-  return { total, shared, pages: named };
+  return { total, shared, waiting, pages: named };
 }
 
 /**
@@ -103,7 +104,7 @@ function namedCounts({ total, shared, pages }, confirmed = () => false) {
  *   cursor,       // the inbox's arrival counter now
  *   next_before,  // `before` for the next page, or null when this is the last
  *   partial,      // a Page host did not answer; its rows are left out
- *   unread: { total, shared, pages },
+ *   unread: { total, shared, waiting, pages },
  * }
  * ```
  *
@@ -161,8 +162,11 @@ export async function readInbox({ storage, principal, args, confirm, map, concur
  * - `{ page_id, marks: [{ thread_id, message_id }] }`: for each thread of
  *   one Page, the newest message the person's view displayed. Answers
  *   `{ held, unread }`.
- * - `{ through }`: every row as it stood at a `cursor` a listing returned.
- *   Answers `{ unread }`.
+ * - `{ through, view? }`: every row of `view` as it stood at a `cursor` a
+ *   listing returned. `view` is `unread` (the default, every row) or
+ *   `waiting` (rows of threads the account takes part in), so a Mark all
+ *   read covers only the rows the view it was sent from lists
+ *   (markInboxReadThrough). Answers `{ unread }`.
  *
  * The Catalog takes `expected_principal` off before calling: it refuses a
  * mark for another account (inboxOtherAccount) before anything is written.
@@ -181,9 +185,11 @@ export function markInbox({ storage, principal, args }) {
   if (args.through !== undefined && args.through !== null) {
     if (args.page_id !== undefined || args.marks !== undefined)
       throw new CommentInboxError("through doesn't combine with page_id or marks");
-    markInboxReadThrough(storage, { through: args.through });
+    markInboxReadThrough(storage, { through: args.through, view: args.view ?? undefined });
     return { unread: unread() };
   }
+  if (args.view !== undefined && args.view !== null)
+    throw new CommentInboxError("view goes with through");
   const held = markInboxRead(storage, { pageId: args.page_id, marks: args.marks });
   return { held, unread: unread() };
 }
