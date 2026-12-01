@@ -1016,19 +1016,23 @@ export function bodyUnits(blocks, page, assets = {}) {
   return units.length ? units : [{ markdown: "" }];
 }
 
-/** The edit_page operations that make a Page whose outline holds `entries`
- * hold `units`, in order, using only node-level operations (`replace_nodes`,
- * `delete_node`, `insert_markdown`, `insert_node`).
+/** The edit_page operations that make a single-block target Page whose outline
+ * holds `entries` hold `units`, in order, using only node-level operations
+ * (`replace_nodes`, `delete_node`, `insert_markdown`, `insert_node`).
  *
- * Existing outline entries are grouped into contiguous per-block runs. When
- * there is a non-empty Markdown unit and a block run without markdownless
- * nodes, that run is rewritten in place with `replace_nodes` and every other
- * run is cleared with range `delete_node`; leading units then prepend
+ * `read_page` sets `entry.block` only on `nodeIndex === 0` of each block, so
+ * entries that omit `entry.block` belong to the current block run. Legacy
+ * multi-block target Pages (`runs.length > 1`) fail closed because node-only
+ * `delete_node` leaves empty blank-paragraph blocks behind.
+ *
+ * When there is a non-empty Markdown unit and the existing block run has no
+ * markdownless nodes, that run is rewritten in place with one `replace_nodes`
+ * (using `through_node_id` across multi-node blocks); leading units prepend
  * (`after_node_id: null`, in reverse) and trailing units append. Otherwise
- * (only dataframes, empty target body, or every existing block holds a
- * dataframe/view/unknown node), every existing run is cleared with range
- * `delete_node` first — emptying each block to a blank paragraph that the
- * first insert replaces in place — and every non-empty unit appends in order. */
+ * (only dataframes, empty target body, or the existing block holds a
+ * dataframe/view/unknown/aside node), the entire block run is cleared with one
+ * range `delete_node` — emptying the block to a single blank paragraph without
+ * hitting `nodes_would_join` — and every non-empty unit appends in order. */
 export function bodyOperations(entries, units) {
   const write = (unit, after) =>
     unit.dataframe
@@ -1054,46 +1058,45 @@ export function bodyOperations(entries, units) {
     ...(run.nodes.length > 1 && { through_node_id: run.nodes.at(-1).node_id }),
   });
   const runs = [];
-  const byBlock = new Map();
+  let current = null;
   for (const entry of entries ?? []) {
     if (!entry?.node_id)
       throw new TransferError(
         "Target outline contains a node without a node_id; cannot rewrite with node operations",
       );
-    const key = entry.block ?? entry.node_id;
-    let run = byBlock.get(key);
-    if (!run) {
-      run = { block: key, nodes: [] };
-      byBlock.set(key, run);
-      runs.push(run);
+    if (!current || (entry.block && entry.block !== current.block)) {
+      current = { block: entry.block ?? entry.node_id, nodes: [] };
+      runs.push(current);
     }
-    run.nodes.push(entry);
+    current.nodes.push(entry);
   }
+  if (runs.length > 1)
+    throw new TransferError(
+      `Target Page has ${runs.length} blocks; node-only edit_page operations cannot remove extra blocks on legacy multi-block Pages`,
+    );
+  const run = runs[0] ?? null;
   const hasContent = (unit) => unit.dataframe !== undefined || unit.markdown.trim() !== "";
   const first = units.findIndex(
     (unit) => unit.markdown !== undefined && unit.markdown.trim() !== "",
   );
-  const target = runs.find(
-    (run) => !run.nodes.some((entry) => MARKDOWNLESS_NODE_TYPES.has(entry.type)),
-  );
+  const canReplace =
+    run !== null && !run.nodes.some((entry) => MARKDOWNLESS_NODE_TYPES.has(entry.type));
   const operations = [];
-  if (first === -1 || !target) {
-    for (const run of runs) operations.push({ op: "delete_node", ...rangeOf(run) });
+  if (first === -1 || !canReplace) {
+    if (run) operations.push({ op: "delete_node", ...rangeOf(run) });
     const writable = units.filter(hasContent);
     if (writable.length) {
       for (const unit of writable) operations.push(write(unit));
-    } else if (!runs.length) {
+    } else if (!run) {
       for (const unit of units) operations.push(write(unit));
     }
     return operations;
   }
   operations.push({
     op: "replace_nodes",
-    ...rangeOf(target),
+    ...rangeOf(run),
     markdown: units[first].markdown,
   });
-  for (const run of runs)
-    if (run !== target) operations.push({ op: "delete_node", ...rangeOf(run) });
   // Each goes first, so the leading units go in reverse.
   for (const unit of units.slice(0, first).reverse())
     if (hasContent(unit)) operations.push(write(unit, null));

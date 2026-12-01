@@ -116,6 +116,7 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
       .at(-1);
     const page = {
       page_id: crypto.randomUUID(),
+      blockId: blocks.length <= 1 ? crypto.randomUUID() : null,
       title,
       project_id,
       parent_id,
@@ -180,29 +181,51 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
     const { page_id: _selector, ...rest } = args;
     return { page, rest, extra: { kind: "page" } };
   }
-  const outline = (page) =>
-    page.blocks.map((block) => ({
-      node_id: block.id,
-      block: block.id,
-      type: block.type ?? "paragraph",
-      ...(block.attrs && { attrs: block.attrs }),
-      ...(imageInventory([block.markdown ?? ""]).length && {
-        summary: {
-          images: imageInventory([block.markdown]).map((image, index) => ({
-            ...image,
-            node_id: `${index}@${block.id}`,
-            ...block.variants?.[index],
-          })),
-        },
-      }),
-    }));
-  // A block may list its own outline entries, for a dataframe inside it.
-  const entriesOf = (page) =>
-    page.blocks.flatMap((block) =>
-      block.outline
-        ? block.outline.map((entry) => ({ node_id: block.id, block: block.id, ...entry }))
-        : [outline({ blocks: [block] })[0]],
-    );
+  // Match model/read-content.mjs:327-329: `entry.block` is set only on
+  // nodeIndex === 0 of each block. Pages created via create_page /
+  // create_project carry a single `blockId` across all of their nodes.
+  const entriesOf = (page) => {
+    const out = [];
+    let firstInSingleBlock = true;
+    for (const block of page.blocks) {
+      if (block.outline) {
+        block.outline.forEach((entry, index) => {
+          const withBlock = page.blockId
+            ? firstInSingleBlock
+              ? { block: page.blockId }
+              : {}
+            : index === 0
+              ? { block: block.id }
+              : {};
+          firstInSingleBlock = false;
+          out.push({ node_id: block.id, ...withBlock, ...entry });
+        });
+      } else {
+        const withBlock = page.blockId
+          ? firstInSingleBlock
+            ? { block: page.blockId }
+            : {}
+          : { block: block.id };
+        firstInSingleBlock = false;
+        out.push({
+          node_id: block.id,
+          ...withBlock,
+          type: block.type ?? "paragraph",
+          ...(block.attrs && { attrs: block.attrs }),
+          ...(imageInventory([block.markdown ?? ""]).length && {
+            summary: {
+              images: imageInventory([block.markdown]).map((image, index) => ({
+                ...image,
+                node_id: `${index}@${block.id}`,
+                ...block.variants?.[index],
+              })),
+            },
+          }),
+        });
+      }
+    }
+    return out;
+  };
   const assetPath = (pageId, assetId) => `/api/pages/${pageId}/assets/${assetId}`;
   /** A block holding one dataframe, read back as the server does. */
   const dataframeBlock = (pageId, { asset_id, media_type, title }) => ({
@@ -398,21 +421,28 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
               dark_asset_id: op.dark_asset_id,
             };
           } else if (op.op === "delete_node" || op.op === "replace_nodes") {
-            const index = page.blocks.findIndex((block) => block.id === op.node_id);
-            if (index < 0) return fail("node_not_found");
-            if (op.through_node_id !== undefined && op.through_node_id !== op.node_id)
-              return fail("invalid_delete");
+            const start = page.blocks.findIndex((block) => block.id === op.node_id);
+            if (start < 0) return fail("node_not_found");
+            const end =
+              op.through_node_id === undefined
+                ? start
+                : page.blocks.findIndex((block) => block.id === op.through_node_id);
+            if (end < start) return fail("invalid_delete");
             if (op.op === "delete_node") {
-              if (page.blocks.length === 1)
-                page.blocks[0] = { id: crypto.randomUUID(), markdown: "" };
-              else page.blocks.splice(index, 1);
+              page.blocks.splice(start, end - start + 1);
+              if (page.blocks.length === 0)
+                page.blocks.push({ id: crypto.randomUUID(), markdown: "" });
             } else {
               if (typeof op.markdown !== "string" || !op.markdown.trim())
                 return fail("invalid_replace");
               // replace_nodes refuses markdownless nodes (dataframe, view, unknown).
-              if (page.blocks[index].type === "dataframe" || page.blocks[index].outline)
-                return fail("markdownless_node");
-              page.blocks[index].markdown = op.markdown;
+              for (let i = start; i <= end; i++)
+                if (page.blocks[i].type === "dataframe" || page.blocks[i].outline)
+                  return fail("markdownless_node");
+              page.blocks.splice(start, end - start + 1, {
+                id: page.blocks[start].id,
+                markdown: op.markdown,
+              });
             }
           } else return fail("unsupported_operation");
         }
@@ -2001,11 +2031,12 @@ test("bodyUnits takes a dataframe line only alone, outside fences, quotes and li
   assert.deepEqual(bodyUnits([""], page, assets), [{ markdown: "" }]);
 });
 
-test("bodyOperations uses only node ops, rewriting/clearing runs before inserts", () => {
+test("bodyOperations carries entry.block across nodes, uses only node ops, and fails closed on multi-block targets", () => {
+  // Real read_page outlines set `entry.block` only on nodeIndex === 0.
   const entries = [
     { block: "b1", node_id: "n1", type: "heading" },
-    { block: "b1", node_id: "n2", type: "paragraph" },
-    { block: "b2", node_id: "n3", type: "paragraph" },
+    { node_id: "n2", type: "paragraph" },
+    { node_id: "n3", type: "paragraph" },
   ];
   const frame = (asset_id) => ({ dataframe: { asset_id, src: "/x", media_type: PARQUET } });
   const node = (asset_id, after) => ({
@@ -2016,43 +2047,53 @@ test("bodyOperations uses only node ops, rewriting/clearing runs before inserts"
   assert.deepEqual(
     bodyOperations(entries, [frame("f1"), frame("f2"), { markdown: "M" }, frame("f3")]),
     [
-      { op: "replace_nodes", node_id: "n1", through_node_id: "n2", markdown: "M" },
-      { op: "delete_node", node_id: "n3" },
+      { op: "replace_nodes", node_id: "n1", through_node_id: "n3", markdown: "M" },
       node("f2", null),
       node("f1", null),
       node("f3"),
     ],
   );
-  // Only dataframes: range-delete every existing block run, then append them all.
+  // Only dataframes: range-delete the whole block run, then append them all.
   assert.deepEqual(bodyOperations(entries, [frame("f1")]), [
-    { op: "delete_node", node_id: "n1", through_node_id: "n2" },
-    { op: "delete_node", node_id: "n3" },
+    { op: "delete_node", node_id: "n1", through_node_id: "n3" },
     node("f1"),
   ]);
-  // A single block containing a dataframe cannot use replace_nodes; it clears with
-  // range delete_node and appends every unit in order.
+  // A single block containing a dataframe between two lists cannot use
+  // replace_nodes; it clears the full run with one range delete_node so lists
+  // never hit nodes_would_join, then appends every unit in order.
   assert.deepEqual(
     bodyOperations(
       [
-        { block: "b1", node_id: "n1", type: "dataframe" },
-        { block: "b1", node_id: "n2", type: "paragraph" },
+        { block: "b1", node_id: "n1", type: "bullet-list" },
+        { node_id: "n2", type: "dataframe" },
+        { node_id: "n3", type: "bullet-list" },
       ],
-      [frame("f1"), { markdown: "After" }],
+      [{ markdown: "- A\n- B" }],
     ),
     [
-      { op: "delete_node", node_id: "n1", through_node_id: "n2" },
-      node("f1"),
-      { op: "insert_markdown", markdown: "After" },
+      { op: "delete_node", node_id: "n1", through_node_id: "n3" },
+      { op: "insert_markdown", markdown: "- A\n- B" },
     ],
   );
   // Clearing to an empty body emits only range delete_node (never empty replace_nodes).
   assert.deepEqual(bodyOperations(entries, [{ markdown: "" }]), [
-    { op: "delete_node", node_id: "n1", through_node_id: "n2" },
-    { op: "delete_node", node_id: "n3" },
+    { op: "delete_node", node_id: "n1", through_node_id: "n3" },
   ]);
+  // Legacy multi-block targets fail closed instead of leaving stray blank blocks.
+  assert.throws(
+    () =>
+      bodyOperations(
+        [
+          { block: "b1", node_id: "n1", type: "paragraph" },
+          { block: "b2", node_id: "n2", type: "paragraph" },
+        ],
+        [{ markdown: "Single" }],
+      ),
+    /legacy multi-block Pages/,
+  );
 });
 
-test("bodyOperations converges against the real Automerge Page model across reruns and empty bodies", () => {
+test("bodyOperations converges against the real Automerge Page model across reruns, lists, and multi-block refusal", () => {
   const pageId = "11111111-1111-4111-8111-111111111111";
   const assetId = "a".repeat(64);
   let doc = A.change(A.from(createPageData({ pageId, title: "Real model" })), (draft) =>
@@ -2070,7 +2111,7 @@ test("bodyOperations converges against the real Automerge Page model across reru
     doc = A.change(doc, (draft) => {
       applyPageOperation(draft, { operation: "edit_page", arguments: { operations } });
     });
-    return projectReadContent(doc, { comments: "none" });
+    return { operations, read: projectReadContent(doc, { comments: "none" }) };
   };
 
   const leadFrame = {
@@ -2080,40 +2121,73 @@ test("bodyOperations converges against the real Automerge Page model across reru
   const first = runOps([leadFrame, { markdown: "## Intro\n\nBody paragraph." }]);
   assert.equal(orderedBlockIds(doc).length, 1);
   assert.deepEqual(
-    first.outline.map((entry) => entry.type),
+    first.read.outline.map((entry) => entry.type),
     ["dataframe", "heading", "paragraph"],
   );
 
-  // 2. Rerun over the Page holding [dataframe, heading, paragraph] -> converges cleanly.
+  // 2. Rerun over the Page holding [dataframe, heading, paragraph] -> one range delete_node + inserts.
   const rerun = runOps([leadFrame, { markdown: "## Intro\n\nBody paragraph." }]);
   assert.equal(orderedBlockIds(doc).length, 1);
+  assert.equal(rerun.operations[0].op, "delete_node");
+  assert.ok(rerun.operations[0].through_node_id, "must range-delete the entire block in one op");
   assert.deepEqual(
-    rerun.outline.map((entry) => entry.type),
+    rerun.read.outline.map((entry) => entry.type),
     ["dataframe", "heading", "paragraph"],
   );
-  assert.match(rerun.blocks[0].markdown, /## Intro\n\nBody paragraph\./);
+  assert.match(rerun.read.blocks[0].markdown, /## Intro\n\nBody paragraph\./);
 
-  // 3. Rewrite to markdown-only (clears dataframe via range delete_node, appends markdown).
-  const plain = runOps([{ markdown: "## Plain\n\nOnly text." }]);
-  assert.equal(orderedBlockIds(doc).length, 1);
+  // 3. [bullet-list, dataframe, bullet-list] -> rewritten to "- A\n- B" without hitting nodes_would_join.
+  const sandwich = runOps([{ markdown: "- One" }, leadFrame, { markdown: "- Two" }]);
   assert.deepEqual(
-    plain.outline.map((entry) => entry.type),
-    ["heading", "paragraph"],
+    sandwich.read.outline.map((entry) => entry.type),
+    ["bullet-list", "dataframe", "bullet-list"],
   );
+  const afterSandwich = runOps([{ markdown: "- A\n- B" }]);
+  assert.equal(afterSandwich.operations.length, 2);
+  assert.equal(afterSandwich.operations[0].op, "delete_node");
+  assert.ok(afterSandwich.operations[0].through_node_id);
+  assert.equal(afterSandwich.operations[1].op, "insert_markdown");
+  assert.equal(afterSandwich.read.blocks[0].markdown, "- A\n- B");
 
-  // 4. Rewrite a multi-node markdown-only block via replace_nodes with through_node_id.
+  // 4. Rewrite a multi-node markdown-only block -> single replace_nodes with through_node_id.
+  runOps([{ markdown: "## Plain\n\nOnly text." }]);
   const replaced = runOps([{ markdown: "Single line." }]);
   assert.equal(orderedBlockIds(doc).length, 1);
+  assert.equal(replaced.operations.length, 1);
+  assert.equal(replaced.operations[0].op, "replace_nodes");
+  assert.ok(
+    replaced.operations[0].through_node_id,
+    "multi-node block rewrite must emit a single ranged replace_nodes",
+  );
   assert.deepEqual(
-    replaced.outline.map((entry) => entry.type),
+    replaced.read.outline.map((entry) => entry.type),
     ["paragraph"],
   );
-  assert.equal(replaced.blocks[0].markdown, "Single line.");
+  assert.equal(replaced.read.blocks[0].markdown, "Single line.");
 
   // 5. Clear to empty body -> leaves one blank paragraph.
   const cleared = runOps([{ markdown: "" }]);
   assert.equal(orderedBlockIds(doc).length, 1);
-  assert.equal(cleared.blocks[0].markdown, "");
+  assert.equal(cleared.read.blocks[0].markdown, "");
+
+  // 6. Legacy 2-block PageDoc fails closed instead of leaving a stray blank block.
+  const firstBlockId = cleared.read.blocks[0].node_id;
+  const multiDoc = A.change(doc, (draft) => {
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          { op: "insert_markdown", after_node_id: firstBlockId, markdown: "Second legacy block" },
+        ],
+      },
+    });
+  });
+  assert.equal(orderedBlockIds(multiDoc).length, 2);
+  const multiRead = projectReadContent(multiDoc, { comments: "none" });
+  assert.throws(
+    () => bodyOperations(multiRead.outline, [{ markdown: "Collapsed" }]),
+    /legacy multi-block Pages/,
+  );
 });
 
 test("a rerun over a body an earlier run wrote, dataframes first, converges", async () => {
