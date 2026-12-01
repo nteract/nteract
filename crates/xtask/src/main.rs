@@ -3069,8 +3069,6 @@ fn cmd_mcp_inspector() {
     println!("Building runt CLI...");
     run_cmd("cargo", &["build", "-p", "runt"]);
 
-    ensure_pnpm_install();
-
     let runt_binary = fs::canonicalize(dev_runt_cli_binary()).unwrap_or_else(|e| {
         eprintln!("Failed to resolve runt binary path: {e}");
         exit(1);
@@ -3112,7 +3110,8 @@ fn cmd_mcp_inspector() {
     let pnpm = resolve_pnpm_command_or_exit();
     let args = [
         "dlx",
-        "@mcpjam/inspector",
+        "--package=@mcpjam/inspector@2.1.0",
+        "inspector",
         "--config",
         &config_str,
         "--server",
@@ -3124,7 +3123,7 @@ fn cmd_mcp_inspector() {
 
     let status = command.status().unwrap_or_else(|e| {
         eprintln!("Failed to run {}: {e}", pnpm.display_with_args(&args));
-        eprintln!("Ensure pnpm can run `pnpm dlx @mcpjam/inspector`.");
+        eprintln!("Ensure pnpm can run `pnpm dlx --package=@mcpjam/inspector@2.1.0 inspector`.");
         exit(1);
     });
 
