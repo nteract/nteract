@@ -149,8 +149,8 @@ block nobody can write inside (a read-only editor, content this build draws
 lossily, or a block shown as a notice because drawing it threw) gets a new
 empty block after it.
 
-Agent Markdown writes (create, insert or replace Markdown, comments with
-`body_format: "markdown"`) refuse math and HTML other than highlight tags with
+Agent Markdown writes (create, insert or replace Markdown, comments without
+`body_format: "plain"`) refuse math and HTML other than highlight tags with
 `400 unsupported_markdown` and `unsupported: { construct, line, column, excerpt }`,
 before anything is written. Export escapes literal `$` and `<`, so every read is
 writable. A node from a newer build opens read-only through its feature stamp;
@@ -187,13 +187,16 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     browser composer sends spans directly with no Markdown intermediary; drafts
     preserve spans until Send and survive responsive rail/sheet changes;
     switching Pages clears local drafts.
-  - *Agent comments (`manage_page_comment`):* `body_format: "plain"` (default
-    for new messages) stores unmarked spans with newlines as hard breaks and
-    records `bodyFormat: "plain"`; reads return literal text with no format
-    marker. `body_format: "markdown"` opts into rich text; reads compute
-    Markdown from spans and include the format marker. Omitting `body_format` on
-    edit retains the message's current kind. Formatting-only changes appear in
-    `read_page_changes`.
+  - *Agent comments (`manage_page_comment`, `reply_page_comment`):*
+    `body_format: "markdown"` (default for new messages) stores rich text;
+    reads compute Markdown from spans and include the format marker. A
+    Markdown refusal's message names both ways out: backslash-escape the `$`
+    or `<`, or pass `body_format: "plain"`. `body_format: "plain"` stores
+    unmarked spans with newlines as hard breaks and records
+    `bodyFormat: "plain"`; reads return literal text with no format marker.
+    Omitting `body_format` on edit retains the message's current kind. The
+    browser composer always sends its own spans, or literal text as plain.
+    Formatting-only changes appear in `read_page_changes`.
   - *Storage & limits (`pages.comments` format 2):* each message holds only
     `richText` (every node opens with its marker, matching body blocks),
     `author`, `createdAt`, `deletedAt`, and (for plain input) `bodyFormat`. No

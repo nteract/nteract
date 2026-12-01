@@ -1698,13 +1698,13 @@ replays the original receipt, even if a thread was reopened since.
 {"page_id":"<page_id>","action":"resolve","thread_ids":["<thread_id>","<thread_id>"],"nonce":"<new UUID>"}
 \`\`\`
 
-For formatted comments, set body_format to "markdown". Bold, italic, links,
-code, lists, checklists, and pipe tables become native rich-text content that
-people can read in the discussion. Rich message reads return body as Markdown
-with body_format: "markdown". Omitted format keeps new messages literal plain
-text and retains Markdown for edits to an existing rich message. Explicit
-body_format: "plain" inserts the supplied text literally, including its markers.
-Existing plain messages are not automatically reinterpreted. A message holds at
+Comment bodies are Markdown by default. Bold, italic, links, code, lists,
+checklists, and pipe tables become native rich-text content that people can
+read in the discussion. Rich message reads return body as Markdown with
+body_format: "markdown". body_format: "plain" inserts the supplied text
+literally, including its markers. An edit without body_format keeps the
+message's format. Math and raw HTML are refused with unsupported_markdown:
+escape a literal $ or < with a backslash, or pass body_format: "plain". A message holds at
 most 16,000 text characters (formatting and structure don't count) and 64 KiB of
 rich text, where each line break takes stored space of its own (a comment of
 roughly 700 short lines is refused with comment_too_many_lines); split larger
