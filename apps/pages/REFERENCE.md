@@ -5652,10 +5652,9 @@ An agent that needs the text of a passage it was not given reads that block by
 
 ### Recent comments across Pages
 
-Open **Recent comments** in the Pages library to see recent messages, their authors
-and the Page each came from. Select a message to open its thread. The dialog checks the library in batches while it is open. A Project filter
-limits the scan to its Pages. **New** marks a message added since this browser
-last checked that Page for this account. Pages it has never checked have no baseline.
+`list_comment_activity` lists recent comment messages, their authors and the
+Page each came from. No viewer screen shows it; the library's Inbox reads the
+[comment inbox](#comment-inbox-read) instead.
 
 Agents can call `list_comment_activity` with no arguments to discover up to eight
 library Pages, or pass `project_id` for Pages inherited through a Project. Pass
@@ -5674,9 +5673,9 @@ On by default. The Worker's `PAGES_COMMENT_INBOX` turns it off with any value
 other than `true`, `1`, `on` or `yes`, such as `false`
 ([comment-inbox-gate.mjs](worker/comment-inbox-gate.mjs)). Off, no Page host
 pushes and a Catalog answers a push with 404; a purged Page's removal still
-applies. No viewer shows the inbox yet; the Recent comments dialog and
-`list_comment_activity` work as above. [Comment inbox read](#comment-inbox-read)
-has the operations a viewer will call. The design record is the
+applies. The library's Inbox shows the inbox
+([Comment inbox in the viewer](#comment-inbox-in-the-viewer));
+[Comment inbox read](#comment-inbox-read) has the operations it calls. The design record is the
 [comment notifications memo](../../docs/memos/pages-comment-notifications.md).
 
 A Page host pushes its comment threads to the Catalogs of the people they
@@ -5825,3 +5824,41 @@ they stand afterwards, with only the account's own Pages in `pages`.
 A mark names message ids, so sending one twice changes nothing. Marking
 read is a person's action; an agent's queue is the `agents` view, which
 keeps no marks.
+
+#### Comment inbox in the viewer
+
+- **The count.** The library's **Inbox** control shows `unread.total` from
+  one `list_comment_inbox` call with `limit: 1`
+  ([comment-inbox-count.mjs](viewer/comment-inbox-count.mjs)). The call
+  goes out after the library paints, beside its own listing, and again
+  when the tab regains focus or becomes visible and on each return to the
+  library. Nothing polls. A failed call shows the control without a
+  number; `comment_inbox_unavailable` hides it for the account in this
+  tab. The answers to the inbox screen's reads and to marks move the
+  number too.
+- **The screen.** `/inbox` ([Inbox.jsx](viewer/Inbox.jsx)) lists the
+  threads newest arrival first, grouped by Page where each Page first
+  appears, with the Comments panel's rows. The view (`unread`, the default;
+  `open`; `resolved`) is the address's `view`. **Load more** follows
+  `next_before`. **Mark all read** sends `{ through }` with the first
+  answer's `cursor`, then lists again. A row is a link to its Page with
+  `?thread=`; a group whose rows say `page_truncated` says that the Page
+  has more threads. A `partial` answer keeps its rows and adds one line,
+  "Some Pages did not answer.", with **Retry**, which lists the first page
+  again.
+- **Marks.** Following a row sends a mark for its `last.message_id`. The
+  Comments panel sends one when it shows a thread, and again when a new
+  message arrives while it shows, naming the thread's newest message in
+  the order the host uses ([comment-order.mjs](model/comment-order.mjs)).
+  A message the person wrote from the browser needs none. Each thread and
+  message is sent once per tab, and marks for one Page within half a
+  second share a request
+  ([comment-inbox-marks.mjs](viewer/comment-inbox-marks.mjs)). The
+  navigation never waits for one.
+- **`held: false`.** The Page's first push hasn't reached the account's
+  inbox. The viewer sends the same mark once more after five seconds, then
+  stops.
+- **Stopping.** A failed mark is silent. A 401, a 403 (a read-only
+  credential) or `comment_inbox_unavailable` stops marks for the rest of
+  the tab's session with that account; a session without write access
+  sends none.
