@@ -355,7 +355,9 @@ test("the credential state machine settles on the answer of the one exchange", (
   assert.equal(directoryCredentialStep(exchanging, { type: "start", enabled: true }), exchanging);
 });
 
-test("exchangeDirectoryCredential seals the exchanged token and reports its scope", async () => {
+test("exchangeDirectoryCredential seals the exchanged token and reports its scope", async (t) => {
+  const warnings = [];
+  t.mock.method(console, "warn", (line) => warnings.push(String(line)));
   const issuer = "https://auth.example";
   const env = {
     PAGES_AUTHSU_URL: issuer,
@@ -404,6 +406,14 @@ test("exchangeDirectoryCredential seals the exchanged token and reports its scop
     answer = failing;
     assert.deepEqual(await run(), { credential: null, directoryScope: false });
   }
+  // Each failure leaves one line naming the state, and nothing that identifies
+  // a person, a token or the secret.
+  // (401, 503 and an empty body: refused, unavailable, refused)
+  assert.deepEqual(
+    warnings.map((line) => JSON.parse(line).state),
+    ["refused", "unavailable", "refused"],
+  );
+  assert.ok(warnings.every((line) => !line.includes(SECRET) && !line.includes("app-token")));
   // A sealing failure is not hidden as an authsu outage.
   answer = () => Response.json(response());
   await assert.rejects(run({ NOTEBOOK_CLOUD_APP_SESSION_SECRET: undefined }));

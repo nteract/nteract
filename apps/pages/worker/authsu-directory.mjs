@@ -161,7 +161,13 @@ export async function exchangeDirectoryCredential(
       state = directoryCredentialStep(state, { type: "rejected" });
     else throw error;
   }
-  if (state !== DIRECTORY_CREDENTIAL.sealed) return none;
+  if (state !== DIRECTORY_CREDENTIAL.sealed) {
+    // Without this an operator can't tell a rotated secret from a quiet
+    // issuer. The line names the state and nothing else: no token, secret,
+    // principal or organization.
+    console.warn(JSON.stringify({ event: "pages.authsu.directory_credential", state }));
+    return none;
+  }
   return {
     credential: await sealDirectoryAccess(env, config, principal, organizationId, issued, sentAt),
     directoryScope: hasDirectoryScope(issued),
