@@ -21,10 +21,10 @@ const bundle = await build({
     {
       name: "test-component",
       setup(build) {
-        build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
-          path: pathToFileURL(require.resolve(path)).href,
-          external: true,
-        }));
+        build.onResolve({ filter: /^[^./]/ }, ({ path }) => {
+          if (path === "@nteract/sharing-panel") return;
+          return { path: pathToFileURL(require.resolve(path)).href, external: true };
+        });
         build.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "empty" }));
       },
     },
