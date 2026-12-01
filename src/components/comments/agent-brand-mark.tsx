@@ -23,7 +23,7 @@ const BOT_GLYPH_PATHS =
 /**
  * Slugs come from whatever a client presented as its operator, so the several
  * spellings of one product all reach its mark. Names follow the client roster in
- * `crates/mcp-client-branding`; a slug that is missing here draws the neutral bot
+ * `crates/runt-mcp/src/client_branding.rs`; a slug that is missing here draws the neutral bot
  * rather than a neighboring vendor's logo.
  */
 const BRAND_BY_SLUG: Readonly<Record<string, AgentBrandId>> = {

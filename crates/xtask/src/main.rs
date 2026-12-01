@@ -5909,7 +5909,6 @@ fn cmd_check_dep_budget() {
     const BUDGETS: &[(&str, usize)] = &[
         ("xtask", 30),
         ("runt-workspace", 35),
-        ("runt-trust", 50),
         ("notebook-doc", 110),
         ("kernel-launch", 175),
         ("runtimed-client", 310),

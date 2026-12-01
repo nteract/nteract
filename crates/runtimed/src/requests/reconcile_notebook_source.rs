@@ -555,13 +555,13 @@ mod tests {
                 "print(1)",
                 pep723.as_str(),
                 vec![dependency.to_string()],
-                runt_trust::TrustStatus::Untrusted,
+                crate::trust::TrustStatus::Untrusted,
             ),
             (
                 pep723.as_str(),
                 "print(2)",
                 vec![],
-                runt_trust::TrustStatus::NoDependencies,
+                crate::trust::TrustStatus::NoDependencies,
             ),
         ] {
             let tmp = tempfile::tempdir().unwrap();

@@ -358,7 +358,6 @@ nteract/nteract
 │   ├── kernel-launch/     # Shared kernel launching API
 │   ├── kernel-env/        # Environment progress reporting
 │   ├── runt-mcp/          # Rust-native MCP server
-│   ├── runt-trust/        # Notebook trust extraction
 │   ├── runt-workspace/    # Workspace detection utilities
 │   ├── runtimed-client/   # Shared client library for daemon
 │   ├── repr-llm/          # LLM-friendly text summaries of visualizations

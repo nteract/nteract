@@ -1,6 +1,6 @@
 # Environment management
 
-Scope: `crates/kernel-env/**`, `crates/kernel-launch/**`, `crates/runt-trust/**`, and the daemon's env resolution in `crates/runtimed/src/inline_env*`, `crates/runtimed/src/project_file*`, `crates/runtimed/src/uv_project*`, `crates/runtimed/src/warm_env*`, `crates/runtimed/src/requests/launch_kernel.rs`, and `crates/runtimed/src/notebook_sync_server/metadata.rs`.
+Scope: `crates/kernel-env/**`, `crates/kernel-launch/**`, `crates/runtimed/src/trust.rs`, and the daemon's env resolution in `crates/runtimed/src/inline_env*`, `crates/runtimed/src/project_file*`, `crates/runtimed/src/uv_project*`, `crates/runtimed/src/warm_env*`, `crates/runtimed/src/requests/launch_kernel.rs`, and `crates/runtimed/src/notebook_sync_server/metadata.rs`.
 
 ## Two-stage detection
 
@@ -232,7 +232,7 @@ identity is present in the local trusted-package store.
   - A `channel::name` conda spec needs both the name and the channel approved.
   - Conda specs with comments or a `defaults::` qualifier require exact approval because installer parsing differs from ordinary channel-list identity.
   - Unrecognized specs fail closed; never drop them from the check.
-- **Extraction:** `runt_trust::extract_trust_info()` pulls dep names out
+- **Extraction:** `runtimed::trust::extract_trust_info()` pulls dep names out
   of `metadata.runt.uv` / `metadata.runt.conda` / `metadata.runt.pixi`
   (with fallback to legacy `metadata.uv` / `metadata.conda`).
 - **Finalization:** `metadata::finalize_trust_status()` in `runtimed`
@@ -241,7 +241,7 @@ identity is present in the local trusted-package store.
 - **Machine-specific:** every shared notebook is untrusted on the
   recipient's machine until they approve the deps locally.
 
-Changes to dependency metadata require updating `crates/notebook-doc/src/metadata.rs` and `crates/runt-trust/src/lib.rs`.
+Changes to dependency metadata require updating `crates/notebook-doc/src/metadata.rs` and `crates/runtimed/src/trust.rs`.
 
 ## Tool bootstrapping
 

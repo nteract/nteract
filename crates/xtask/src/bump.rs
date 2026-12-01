@@ -169,16 +169,6 @@ const TARGETS: &[Target] = &[
         matches: 1,
     },
     Target {
-        path: "crates/mcp-client-branding/Cargo.toml",
-        format: Format::Toml,
-        matches: 1,
-    },
-    Target {
-        path: "crates/runt-trust/Cargo.toml",
-        format: Format::Toml,
-        matches: 1,
-    },
-    Target {
         path: "crates/runt-workspace/Cargo.toml",
         format: Format::Toml,
         matches: 1,

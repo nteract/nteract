@@ -2244,7 +2244,7 @@ async fn test_new_fresh_untitled_trust_from_doc() {
     // a per-machine signature embedded in the doc. The next room
     // creation should read the persisted doc and resolve to Trusted via
     // allowlist lookup.
-    let info = runt_trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
+    let info = crate::trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
     store.add_from_info(&info, "test").unwrap();
 
     let notebook_uuid = Uuid::parse_str(notebook_id).unwrap();
@@ -2261,7 +2261,7 @@ async fn test_new_fresh_untitled_trust_from_doc() {
     let ts = room.trust_state.try_read().unwrap();
     assert_eq!(
         ts.status,
-        runt_trust::TrustStatus::Trusted,
+        crate::trust::TrustStatus::Trusted,
         "Allowlist-approved deps should resolve to Trusted across daemon restart"
     );
 }
@@ -2299,7 +2299,7 @@ async fn test_seed_trust_from_doc_metadata_promotes_to_trusted() {
     }
 
     // Before seeding: trust check on the doc's deps must fail.
-    let pre_info = runt_trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
+    let pre_info = crate::trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
     assert!(
         !room
             .trusted_packages
@@ -2312,7 +2312,7 @@ async fn test_seed_trust_from_doc_metadata_promotes_to_trusted() {
 
     // After seeding: same deps must approve, and re-verifying from snapshot
     // resolves to Trusted.
-    let post_info = runt_trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
+    let post_info = crate::trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
     assert!(
         room.trusted_packages
             .all_dependencies_approved(&post_info)
@@ -2321,7 +2321,7 @@ async fn test_seed_trust_from_doc_metadata_promotes_to_trusted() {
     );
     let verified =
         crate::notebook_sync_server::verify_trust_from_snapshot(&snapshot, &room.trusted_packages);
-    assert_eq!(verified.status, runt_trust::TrustStatus::Trusted);
+    assert_eq!(verified.status, crate::trust::TrustStatus::Trusted);
 }
 
 /// No-op path: a freshly created notebook with no declared deps must not
@@ -2359,8 +2359,8 @@ async fn test_seed_trust_from_doc_metadata_skips_when_no_deps() {
 
     // An unrelated dep must still not approve — the seed call should have
     // been a no-op.
-    let probe = runt_trust::TrustInfo {
-        status: runt_trust::TrustStatus::Untrusted,
+    let probe = crate::trust::TrustInfo {
+        status: crate::trust::TrustStatus::Untrusted,
         uv_dependencies: vec!["pandas".to_string()],
         approved_uv_dependencies: vec![],
         conda_dependencies: vec![],
@@ -2678,10 +2678,10 @@ fn test_room_with_path_and_store(
         blob_store,
         output_hooks: extensions.output_hooks,
         trust_state: Arc::new(RwLock::new(TrustState {
-            status: runt_trust::TrustStatus::Untrusted,
+            status: crate::trust::TrustStatus::Untrusted,
             pep723_dependencies: vec![],
-            info: runt_trust::TrustInfo {
-                status: runt_trust::TrustStatus::Untrusted,
+            info: crate::trust::TrustInfo {
+                status: crate::trust::TrustStatus::Untrusted,
                 uv_dependencies: vec![],
                 approved_uv_dependencies: vec![],
                 conda_dependencies: vec![],
@@ -9099,7 +9099,7 @@ fn unavailable_test_store() -> crate::trusted_packages::TrustedPackageStore {
 fn test_verify_trust_from_snapshot_no_deps() {
     let snapshot = snapshot_empty();
     let result = verify_trust_from_snapshot(&snapshot, &unavailable_test_store());
-    assert_eq!(result.status, runt_trust::TrustStatus::NoDependencies);
+    assert_eq!(result.status, crate::trust::TrustStatus::NoDependencies);
     assert!(!result.pending_launch);
 }
 
@@ -9128,7 +9128,7 @@ fn test_verify_trust_from_file_pep723_requires_approval() {
 
     let result = verify_trust_from_file(&path, &unavailable_test_store());
 
-    assert_eq!(result.status, runt_trust::TrustStatus::Untrusted);
+    assert_eq!(result.status, crate::trust::TrustStatus::Untrusted);
     assert_eq!(
         result.info.uv_dependencies,
         vec!["payload @ https://example.test/payload.tar.gz"]
@@ -9153,7 +9153,7 @@ async fn test_pep723_approval_covers_live_doc_dependencies() {
     check_and_update_trust_state(&room).await;
     assert_eq!(
         room.trust_state.read().await.status,
-        runt_trust::TrustStatus::Untrusted
+        crate::trust::TrustStatus::Untrusted
     );
     let state = room.state.read(|sd| sd.read_state()).unwrap();
     assert_eq!(
@@ -9166,7 +9166,7 @@ async fn test_pep723_approval_covers_live_doc_dependencies() {
     assert!(matches!(metadata_response, NotebookResponse::Ok {}));
     assert_eq!(
         room.trust_state.read().await.status,
-        runt_trust::TrustStatus::Untrusted,
+        crate::trust::TrustStatus::Untrusted,
         "metadata edit consent must not approve PEP 723 dependencies"
     );
 
@@ -9174,7 +9174,7 @@ async fn test_pep723_approval_covers_live_doc_dependencies() {
     assert!(matches!(response, NotebookResponse::Ok {}));
     assert_eq!(
         room.trust_state.read().await.status,
-        runt_trust::TrustStatus::Trusted
+        crate::trust::TrustStatus::Trusted
     );
 }
 
@@ -9292,7 +9292,7 @@ async fn test_pep723_install_guard_rejects_malformed_source() {
 fn test_verify_trust_from_snapshot_uv_unapproved() {
     let snapshot = snapshot_with_uv(vec!["numpy".to_string()]);
     let result = verify_trust_from_snapshot(&snapshot, &unavailable_test_store());
-    assert_eq!(result.status, runt_trust::TrustStatus::Untrusted);
+    assert_eq!(result.status, crate::trust::TrustStatus::Untrusted);
     assert!(!result.pending_launch);
 }
 
@@ -9300,7 +9300,7 @@ fn test_verify_trust_from_snapshot_uv_unapproved() {
 fn test_verify_trust_from_snapshot_pixi_unapproved() {
     let snapshot = snapshot_with_pixi(vec!["pandas".to_string()], vec!["requests".to_string()]);
     let result = verify_trust_from_snapshot(&snapshot, &unavailable_test_store());
-    assert_eq!(result.status, runt_trust::TrustStatus::Untrusted);
+    assert_eq!(result.status, crate::trust::TrustStatus::Untrusted);
     assert_eq!(result.info.pixi_dependencies, vec!["pandas"]);
     assert_eq!(result.info.pixi_pypi_dependencies, vec!["requests"]);
     assert!(!result.pending_launch);
@@ -9313,11 +9313,11 @@ fn test_verify_trust_from_snapshot_uv_allowlisted_is_trusted() {
     let snapshot = snapshot_with_uv(vec!["numpy".to_string()]);
 
     // Pre-approve the dep in the allowlist; trust now resolves Trusted.
-    let info = runt_trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
+    let info = crate::trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
     store.add_from_info(&info, "test").unwrap();
 
     let result = verify_trust_from_snapshot(&snapshot, &store);
-    assert_eq!(result.status, runt_trust::TrustStatus::Trusted);
+    assert_eq!(result.status, crate::trust::TrustStatus::Trusted);
     assert!(!result.pending_launch);
 }
 
@@ -9327,11 +9327,11 @@ fn test_verify_trust_from_snapshot_conda_allowlisted_is_trusted() {
     let store = open_test_store(&tmp);
     let snapshot = snapshot_with_conda(vec!["pandas".to_string()]);
 
-    let info = runt_trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
+    let info = crate::trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
     store.add_from_info(&info, "test").unwrap();
 
     let result = verify_trust_from_snapshot(&snapshot, &store);
-    assert_eq!(result.status, runt_trust::TrustStatus::Trusted);
+    assert_eq!(result.status, crate::trust::TrustStatus::Trusted);
 }
 
 #[test]
@@ -9340,22 +9340,22 @@ fn test_verify_trust_from_snapshot_conda_channel_requires_allowlist() {
     let store = open_test_store(&tmp);
     let snapshot = snapshot_with_conda(vec!["pandas".to_string()]);
 
-    let mut package_only = runt_trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
+    let mut package_only = crate::trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
     package_only.conda_channels.clear();
     store.add_from_info(&package_only, "test").unwrap();
 
     let result = verify_trust_from_snapshot(&snapshot, &store);
-    assert_eq!(result.status, runt_trust::TrustStatus::Untrusted);
+    assert_eq!(result.status, crate::trust::TrustStatus::Untrusted);
 
     store
         .add_from_info(
-            &runt_trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot)),
+            &crate::trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot)),
             "test",
         )
         .unwrap();
 
     let result = verify_trust_from_snapshot(&snapshot, &store);
-    assert_eq!(result.status, runt_trust::TrustStatus::Trusted);
+    assert_eq!(result.status, crate::trust::TrustStatus::Trusted);
 }
 
 fn snapshot_metadata_hashmap(
@@ -9378,7 +9378,7 @@ async fn test_check_and_update_trust_state_empty_doc() {
 
     // trust_state should remain Untrusted (the default from test_room_with_path).
     let ts = room.trust_state.read().await;
-    assert_eq!(ts.status, runt_trust::TrustStatus::Untrusted);
+    assert_eq!(ts.status, crate::trust::TrustStatus::Untrusted);
 }
 
 #[tokio::test]
@@ -9413,7 +9413,7 @@ async fn test_check_and_update_trust_state_no_deps() {
 
     // Room trust_state should change from Untrusted → NoDependencies.
     let ts = room.trust_state.read().await;
-    assert_eq!(ts.status, runt_trust::TrustStatus::NoDependencies);
+    assert_eq!(ts.status, crate::trust::TrustStatus::NoDependencies);
     drop(ts);
 
     // RuntimeStateDoc should reflect "no_dependencies" with needs_approval=false.
@@ -9445,7 +9445,7 @@ async fn test_check_and_update_trust_state_cleared_metadata_resets_no_deps() {
     check_and_update_trust_state(&room).await;
 
     let ts = room.trust_state.read().await;
-    assert_eq!(ts.status, runt_trust::TrustStatus::NoDependencies);
+    assert_eq!(ts.status, crate::trust::TrustStatus::NoDependencies);
     assert!(ts.info.uv_dependencies.is_empty());
     drop(ts);
 
@@ -9470,8 +9470,8 @@ async fn test_approve_trust_adds_dependencies_to_allowlist() {
     let response = crate::requests::approve_trust::handle(&room, None).await;
     assert!(matches!(response, NotebookResponse::Ok {}));
 
-    let info = runt_trust::TrustInfo {
-        status: runt_trust::TrustStatus::Untrusted,
+    let info = crate::trust::TrustInfo {
+        status: crate::trust::TrustStatus::Untrusted,
         uv_dependencies: vec!["Pandas".to_string()],
         approved_uv_dependencies: vec![],
         conda_dependencies: vec![],
@@ -9517,8 +9517,8 @@ async fn test_allowlisted_dependencies_resolve_to_trusted() {
     let store =
         crate::trusted_packages::TrustedPackageStore::open(tmp.path().join("trusted.sqlite"))
             .unwrap();
-    let seed = runt_trust::TrustInfo {
-        status: runt_trust::TrustStatus::Untrusted,
+    let seed = crate::trust::TrustInfo {
+        status: crate::trust::TrustStatus::Untrusted,
         uv_dependencies: vec!["pandas".to_string(), "numpy".to_string()],
         approved_uv_dependencies: vec![],
         conda_dependencies: vec![],
@@ -9546,7 +9546,7 @@ async fn test_allowlisted_dependencies_resolve_to_trusted() {
     check_and_update_trust_state(&room).await;
 
     let ts = room.trust_state.read().await;
-    assert_eq!(ts.status, runt_trust::TrustStatus::Trusted);
+    assert_eq!(ts.status, crate::trust::TrustStatus::Trusted);
     assert_eq!(
         ts.info.approved_uv_dependencies,
         vec!["pandas>=2".to_string(), "numpy".to_string()]
@@ -9559,8 +9559,8 @@ async fn test_allowlist_partial_coverage_stays_untrusted_with_markers() {
     let store =
         crate::trusted_packages::TrustedPackageStore::open(tmp.path().join("trusted.sqlite"))
             .unwrap();
-    let seed = runt_trust::TrustInfo {
-        status: runt_trust::TrustStatus::Untrusted,
+    let seed = crate::trust::TrustInfo {
+        status: crate::trust::TrustStatus::Untrusted,
         uv_dependencies: vec!["pandas".to_string()],
         approved_uv_dependencies: vec![],
         conda_dependencies: vec![],
@@ -9588,7 +9588,7 @@ async fn test_allowlist_partial_coverage_stays_untrusted_with_markers() {
     check_and_update_trust_state(&room).await;
 
     let ts = room.trust_state.read().await;
-    assert_eq!(ts.status, runt_trust::TrustStatus::Untrusted);
+    assert_eq!(ts.status, crate::trust::TrustStatus::Untrusted);
     assert_eq!(ts.info.approved_uv_dependencies, vec!["pandas>=2"]);
     drop(ts);
     let state = room.state.read(|sd| sd.read_state()).unwrap();
@@ -9614,13 +9614,13 @@ async fn test_check_and_update_trust_state_approval_updates_room() {
 
     // Approve `numpy` in the allowlist; the doc-side trust check now flips
     // from Untrusted to Trusted on the next `check_and_update_trust_state`.
-    let info = runt_trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
+    let info = crate::trust::extract_trust_info(&snapshot_metadata_hashmap(&snapshot));
     store.add_from_info(&info, "test").unwrap();
 
     check_and_update_trust_state(&room).await;
 
     let ts = room.trust_state.read().await;
-    assert_eq!(ts.status, runt_trust::TrustStatus::Trusted);
+    assert_eq!(ts.status, crate::trust::TrustStatus::Trusted);
     drop(ts);
 
     let state = room.state.read(|sd| sd.read_state()).unwrap();
@@ -9675,7 +9675,7 @@ async fn test_check_and_update_trust_state_idempotent() {
 
     // Final trust_state should be NoDependencies.
     let ts = room.trust_state.read().await;
-    assert_eq!(ts.status, runt_trust::TrustStatus::NoDependencies);
+    assert_eq!(ts.status, crate::trust::TrustStatus::NoDependencies);
 }
 
 // ── Per-agent oneshot channel tests ──────────────────────────────
@@ -11817,7 +11817,7 @@ async fn test_new_fresh_does_not_promote_from_untrusted_project_folder() {
 
     assert_eq!(
         room.trust_state.read().await.status,
-        runt_trust::TrustStatus::Untrusted,
+        crate::trust::TrustStatus::Untrusted,
     );
 }
 
@@ -11835,7 +11835,7 @@ async fn test_new_fresh_promotes_untrusted_when_project_file_deps_match() {
     // Bare verify sees Untrusted — precondition.
     assert_eq!(
         verify_trust_from_file(&nb_path, &unavailable_test_store()).status,
-        runt_trust::TrustStatus::Untrusted,
+        crate::trust::TrustStatus::Untrusted,
     );
 
     // Room creation runs reconciliation: project-file deps get seeded into
@@ -11863,15 +11863,15 @@ async fn test_new_fresh_promotes_untrusted_when_project_file_deps_match() {
     let ts = room.trust_state.read().await;
     assert_eq!(
         ts.status,
-        runt_trust::TrustStatus::Trusted,
+        crate::trust::TrustStatus::Trusted,
         "room init should seed project-file deps into the allowlist and resolve Trusted",
     );
     drop(ts);
 
     // The deps are now in the allowlist - subsequent rooms see Trusted
     // without needing to re-run reconciliation.
-    let info_check = runt_trust::TrustInfo {
-        status: runt_trust::TrustStatus::Untrusted,
+    let info_check = crate::trust::TrustInfo {
+        status: crate::trust::TrustStatus::Untrusted,
         uv_dependencies: vec!["pandas".to_string(), "numpy".to_string()],
         approved_uv_dependencies: vec![],
         conda_dependencies: vec![],
@@ -11926,7 +11926,7 @@ async fn test_new_fresh_does_not_promote_pep723_from_project_file() {
 
     assert_eq!(
         room.trust_state.read().await.status,
-        runt_trust::TrustStatus::Untrusted,
+        crate::trust::TrustStatus::Untrusted,
         "project dependency reconciliation must not approve PEP 723 cell source"
     );
 }
@@ -11951,7 +11951,7 @@ async fn test_new_fresh_leaves_untrusted_when_deps_differ() {
     let ts = room.trust_state.read().await;
     assert_eq!(
         ts.status,
-        runt_trust::TrustStatus::Untrusted,
+        crate::trust::TrustStatus::Untrusted,
         "mismatched deps must not auto-promote",
     );
 }
@@ -11982,7 +11982,7 @@ async fn test_new_fresh_stays_untrusted_when_allowlist_unavailable() {
     let ts = room.trust_state.read().await;
     assert_eq!(
         ts.status,
-        runt_trust::TrustStatus::Untrusted,
+        crate::trust::TrustStatus::Untrusted,
         "fail-closed: project-file reconciliation cannot bypass the allowlist",
     );
 }
@@ -13753,12 +13753,12 @@ fn finalize_trust_status_no_deps_returns_no_dependencies() {
     let store =
         crate::trusted_packages::TrustedPackageStore::open(tmp.path().join("trusted.sqlite"))
             .unwrap();
-    let mut info = runt_trust::extract_trust_info(&std::collections::HashMap::new());
-    assert_eq!(info.status, runt_trust::TrustStatus::NoDependencies);
-    info.status = runt_trust::TrustStatus::NoDependencies; // ensure reset
+    let mut info = crate::trust::extract_trust_info(&std::collections::HashMap::new());
+    assert_eq!(info.status, crate::trust::TrustStatus::NoDependencies);
+    info.status = crate::trust::TrustStatus::NoDependencies; // ensure reset
 
     let status = super::metadata::finalize_trust_status(&info, &store);
-    assert_eq!(status, runt_trust::TrustStatus::NoDependencies);
+    assert_eq!(status, crate::trust::TrustStatus::NoDependencies);
 }
 
 #[test]
@@ -13773,13 +13773,13 @@ fn finalize_trust_status_all_deps_approved_returns_trusted() {
     });
     let mut hashmap = std::collections::HashMap::new();
     hashmap.insert("runt".to_string(), metadata["runt"].clone());
-    let info = runt_trust::extract_trust_info(&hashmap);
-    assert_eq!(info.status, runt_trust::TrustStatus::Untrusted);
+    let info = crate::trust::extract_trust_info(&hashmap);
+    assert_eq!(info.status, crate::trust::TrustStatus::Untrusted);
 
     store.add_from_info(&info, "test").unwrap();
 
     let status = super::metadata::finalize_trust_status(&info, &store);
-    assert_eq!(status, runt_trust::TrustStatus::Trusted);
+    assert_eq!(status, crate::trust::TrustStatus::Trusted);
 }
 
 #[test]
@@ -13790,8 +13790,8 @@ fn finalize_trust_status_missing_dep_returns_untrusted() {
             .unwrap();
 
     // Approve only pandas, then ask about pandas + numpy.
-    let approved_only = runt_trust::TrustInfo {
-        status: runt_trust::TrustStatus::Untrusted,
+    let approved_only = crate::trust::TrustInfo {
+        status: crate::trust::TrustStatus::Untrusted,
         uv_dependencies: vec!["pandas".to_string()],
         approved_uv_dependencies: vec![],
         conda_dependencies: vec![],
@@ -13812,10 +13812,10 @@ fn finalize_trust_status_missing_dep_returns_untrusted() {
         "runt".to_string(),
         serde_json::json!({ "uv": { "dependencies": ["pandas", "numpy"] } }),
     );
-    let info = runt_trust::extract_trust_info(&hashmap);
+    let info = crate::trust::extract_trust_info(&hashmap);
 
     let status = super::metadata::finalize_trust_status(&info, &store);
-    assert_eq!(status, runt_trust::TrustStatus::Untrusted);
+    assert_eq!(status, crate::trust::TrustStatus::Untrusted);
 }
 
 #[test]
@@ -13828,10 +13828,10 @@ fn finalize_trust_status_unavailable_store_is_untrusted() {
         "runt".to_string(),
         serde_json::json!({ "uv": { "dependencies": ["pandas"] } }),
     );
-    let info = runt_trust::extract_trust_info(&hashmap);
+    let info = crate::trust::extract_trust_info(&hashmap);
 
     let status = super::metadata::finalize_trust_status(&info, &store);
-    assert_eq!(status, runt_trust::TrustStatus::Untrusted);
+    assert_eq!(status, crate::trust::TrustStatus::Untrusted);
 }
 
 // ── Autosave zeroing guard ─────────────────────────────────────────────
