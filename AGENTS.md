@@ -192,9 +192,12 @@ the tool calls and file contents ahead of it are not findings.
 
 - Queue a pull request with `gh pr merge <number> --squash --auto`. It enters
   the queue when its required checks pass, and the queue squash-merges it.
-- Main requires three checks, all jobs of the Build workflow: `Lint & Format`,
-  `JS Tests & Benchmarks`, and `Build shared UI artifacts`. The queue runs them
-  again on the commit it would put on `main`.
+- Main requires four checks, all jobs of the Build workflow: `Lint & Format`,
+  `JS Tests & Benchmarks`, `Build shared UI artifacts`, and `Pages typecheck`.
+  The queue runs them again on the commit it would put on `main`.
+- `Pages typecheck` is gated on the `pages` path filter in `build.yml`. A change
+  that touches neither `apps/pages` nor the workspace packages Pages resolves
+  leaves it skipped, and GitHub counts a skipped required check as passed.
 - Only Build runs in the queue. The Pages, Smoke, and Nix workflows run on the
   pull request and on `main` after the merge. Read their results on the pull
   request before you queue it, and on `main` afterward.
