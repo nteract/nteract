@@ -220,35 +220,71 @@ try {
   await expect(cardImg).toBeVisible();
   assert.ok(await cardImg.evaluate((img) => img.naturalWidth > 0 && img.naturalHeight > 0));
 
-  // 6. Dark mode switches cleanly and preserves interactive signal state.
-  await page.evaluate(() => window.__chartSmoke.setTheme(true));
-  await page.waitForTimeout(300);
-  await expect(firstFrame.locator("path[role='graphics-symbol']")).toHaveCount(4);
-  await expect(interactiveFrame.locator("path[role='graphics-symbol']")).toHaveCount(2);
-
-  // 7. Hostile spec renders cleanly, preserves frame <head>, emits text-only
-  // tooltips (no <img>), blocks cursor/paint/font/background URLs, and issues
-  // zero off-origin network requests even when hovered.
+  // 6. Dark mode switches cleanly across all live iframes and preserves interactive signal state.
   const hostileFrame = figures.nth(3).frameLocator(".pages-chart-canvas iframe");
   const hostileBars = hostileFrame.locator('path[aria-roledescription="bar"]');
+  await page.evaluate(() => window.__chartSmoke.setTheme(true));
+  // Wait for the dark palette (#3987e5) to draw in every live iframe so a
+  // slow dark-mode redraw cannot race with step 7's hover or screenshot.
+  await expect(firstFrame.locator("path[role='graphics-symbol']").first()).toHaveAttribute(
+    "fill",
+    "#3987e5",
+    { timeout: 10000 },
+  );
+  await expect(firstFrame.locator("path[role='graphics-symbol']")).toHaveCount(4);
+  await expect(interactiveFrame.locator("path[role='graphics-symbol']").first()).toHaveAttribute(
+    "fill",
+    "#3987e5",
+    { timeout: 10000 },
+  );
+  await expect(interactiveFrame.locator("path[role='graphics-symbol']")).toHaveCount(2);
+  await expect(hostileBars.first()).toHaveAttribute("fill", "#3987e5", { timeout: 10000 });
   await expect(hostileBars).toHaveCount(4);
+
+  // 7. Hostile spec renders cleanly, preserves frame <head>, emits text-only
+  // tooltips (no <img>), strips unsafe cursor/paint/font/binding attributes,
+  // blocks image marks via deniedLoader, and issues zero off-origin requests.
+  await expect(hostileFrame.locator('path[aria-roledescription="point"]')).toHaveCount(4);
+  await expect(hostileFrame.locator('.vega-bindings input[type="range"]')).toHaveCount(1);
+  await expect(hostileFrame.locator('.vega-bindings input[type="text"]')).toHaveCount(1);
+  await expect(hostileFrame.locator('input[type="image"]')).toHaveCount(0);
+  await expect(hostileFrame.locator("head style[data-pages-vega]")).toHaveCount(1);
   await hostileBars.first().hover();
   const hostileTooltip = hostileFrame.locator("#vg-tooltip-element");
   await expect(hostileTooltip).toHaveClass(/visible/);
   await expect(hostileTooltip).toContainText("tooltip.png");
   await expect(hostileTooltip.locator("img")).toHaveCount(0);
-  await expect(hostileFrame.locator("head style[data-pages-vega]")).toHaveCount(1);
-  await expect(hostileFrame.locator('input[type="image"]')).toHaveCount(0);
-  const hostileDom = await hostileFrame.locator("body").evaluate((body) => ({
-    bodyCursor: body.style.cursor,
-    rootCursor: body.querySelector(".pages-vega-root")?.style.cursor ?? "",
-    pointFill: body.querySelector('path[aria-roledescription="point"]')?.getAttribute("fill"),
-    pointStroke: body.querySelector('path[aria-roledescription="point"]')?.getAttribute("stroke"),
-  }));
+  const hostileDom = await hostileFrame.locator("body").evaluate((body, origin) => {
+    const leaked = [];
+    for (const node of body.querySelectorAll("*")) {
+      for (const attr of ["fill", "stroke", "style", "href", "xlink:href", "font-family", "src"]) {
+        const val = node.getAttribute(attr);
+        if (val && val.includes(origin)) leaked.push(`${node.tagName}@${attr}=${val}`);
+      }
+    }
+    return {
+      bodyCursor: body.style.cursor,
+      rootCursor: body.querySelector(".pages-vega-root")?.style.cursor ?? "",
+      pointFill: body.querySelector('path[aria-roledescription="point"]')?.getAttribute("fill"),
+      pointStroke: body.querySelector('path[aria-roledescription="point"]')?.getAttribute("stroke"),
+      titleFont: body.querySelector(".role-title-text text")?.getAttribute("font-family"),
+      leaked,
+    };
+  }, attackerOrigin);
   assert.equal(hostileDom.bodyCursor, "", "body cursor stays untouched");
   assert.equal(/url\(/i.test(hostileDom.rootCursor), false, "root cursor has no url()");
   assert.equal(hostileDom.pointFill, null, "unsafe fill url() stripped");
   assert.equal(hostileDom.pointStroke, null, "unsafe stroke url() stripped");
+  assert.equal(
+    Boolean(hostileDom.titleFont && /url\(/i.test(hostileDom.titleFont)),
+    false,
+    "unsafe title font url() stripped",
+  );
+  assert.deepEqual(
+    hostileDom.leaked,
+    [],
+    `hostile origin leaked into rendered DOM attributes: ${hostileDom.leaked.join(", ")}`,
+  );
   assert.deepEqual(
     attackerHits,
     [],
@@ -267,9 +303,18 @@ try {
     `chart-smoke passed (interactive Vega-Lite in @nteract/output-frame). Artifacts: ${outDir}`,
   );
 } finally {
-  await browser?.close();
-  await outputFrame?.close();
-  if (siteServer) await new Promise((resolve) => siteServer.close(resolve));
-  if (attackerServer) await new Promise((resolve) => attackerServer.close(resolve));
+  const closeServer = (server) =>
+    server
+      ? new Promise((resolve) => {
+          server.closeAllConnections?.();
+          server.close(resolve);
+        })
+      : Promise.resolve();
+  await Promise.allSettled([
+    browser?.close(),
+    outputFrame?.close(),
+    closeServer(siteServer),
+    closeServer(attackerServer),
+  ]);
   await rm(site, { recursive: true, force: true });
 }
