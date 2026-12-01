@@ -1,6 +1,7 @@
 // The comment inbox, at /inbox: the account's comment threads across Pages,
-// grouped by Page, drawn with the Comments panel's rows (comments.css). It
-// renders from the shell chunk; nothing here imports the editor.
+// grouped by Page, drawn with the Comments panel's rows (comments.css). It is
+// its own chunk, loaded from the shell when /inbox shows, and nothing it
+// imports reaches the editor or Wordgard (scripts/build.test.mjs checks).
 //
 // One InboxListing (comment-inbox.mjs) owns the requests and the rows; React
 // keeps no copy of them. The view (Unread, Open, Resolved) lives in the
@@ -21,8 +22,8 @@ import { CheckCheck, ChevronRight, MessageSquare } from "lucide-react";
 import { normalizeInboxView } from "../shared/routes.mjs";
 import { INBOX_SCREEN_VIEWS, inboxView } from "./comment-inbox-machine.mjs";
 import { InboxListing, inboxGroups, inboxRow } from "./comment-inbox.mjs";
-import { attribution, relativeTime } from "./comment-thread-display.mjs";
-import { Avatar, useNow } from "./CommentThreadParts.jsx";
+import { attribution, bylineParts, relativeTime } from "./comment-thread-display.mjs";
+import { Avatar, useNow } from "./CommentAvatar.jsx";
 import { IndexNav, follow, useConnected } from "./IndexViews.jsx";
 import { useStore } from "./store.mjs";
 import "./comments.css";
@@ -265,6 +266,7 @@ function InboxFooter({ view, listing, onRetry }) {
  */
 function InboxThreadRow({ row, now, onFollow }) {
   const who = attribution(row.author);
+  const byline = bylineParts(who);
   return (
     <a
       className={
@@ -293,8 +295,9 @@ function InboxThreadRow({ row, now, onFollow }) {
           )}
         </span>
         <span className="thread-row-preview">
-          <span className="inbox-row-author">{who.name}</span>
-          {who.agent && <span className="inbox-row-delegate"> for {who.onBehalfOf}</span>}
+          <span className="inbox-row-author">{byline.name}</span>
+          {byline.via && <span className="inbox-row-delegate"> {byline.via}</span>}
+          {byline.onBehalf && <span className="inbox-row-delegate"> {byline.onBehalf}</span>}
           {row.preview && <span>: {row.preview}</span>}
         </span>
         <span className="thread-row-meta">

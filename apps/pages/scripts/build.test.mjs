@@ -588,6 +588,18 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.ok(inbox, "Inbox.jsx is its own chunk");
   for (const inboxOnly of ["viewer/Inbox.jsx", "viewer/comment-inbox-machine.mjs"])
     assert.equal(shell.includes(inboxOnly), false, inboxOnly);
+  // /inbox is an index route: what it loads leaves the editor out.
+  const staticClosure = (file, seen = new Set()) => {
+    if (seen.has(file)) return seen;
+    seen.add(file);
+    for (const item of outputs[file].imports)
+      if (item.kind === "import-statement") staticClosure(item.path, seen);
+    return seen;
+  };
+  const inboxLoads = [...staticClosure(inbox)];
+  assert.equal(inboxLoads.includes(editor), false, "the inbox chunk doesn't load the editor");
+  for (const input of inputsOf(inboxLoads))
+    assert.doesNotMatch(input, /wordgard|CommentRichText/, `the inbox chunk loads ${input}`);
   // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
     [

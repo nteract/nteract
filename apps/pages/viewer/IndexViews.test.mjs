@@ -2581,9 +2581,10 @@ test("the inbox groups threads by Page in the server's order and draws each as t
       .querySelectorAll(".inbox-row");
     assert.equal(first.querySelector(".thread-row-title").textContent, "Can we ship this week?");
     assert.equal(first.querySelector(".inbox-row-author").textContent, "Reviewer");
-    assert.match(
+    // The panel's byline words for the same author (bylineText).
+    assert.equal(
       first.querySelector(".thread-row-preview").textContent,
-      /for Alice: Done, moved to Friday\.$/,
+      "Reviewer via kilo for Alice: Done, moved to Friday.",
     );
     assert.ok(first.querySelector(".comment-avatar-agent"), "an agent's avatar carries its badge");
     assert.equal(first.querySelector(".thread-row-chip-selection").textContent, "the launch date");
