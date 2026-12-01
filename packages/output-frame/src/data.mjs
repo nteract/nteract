@@ -59,7 +59,7 @@ export function receiveDataChange({ name, input }, { session, frameData, send })
 export function createFrameData(descriptors, lifetime) {
   const names = Object.keys(descriptors);
   if (names.length > MAX_DATA_NAMES || names.some((name) => !DATA_NAME.test(name)))
-    throw Error("A module view may bind up to 16 data/ file imports.");
+    throw Error(`A module view may bind up to ${MAX_DATA_NAMES} data/ file imports.`);
   const lifetimes = new Map();
   const open = (name, descriptor) => {
     const own = new AbortController();

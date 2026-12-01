@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { of } from "rxjs";
-import { checkColumnSet } from "../../../packages/output-frame/src/column-set.mjs";
+import { checkColumnSet } from "@nteract/output-frame/column-set";
 import { CHART_MAX_CELLS, CHART_MAX_ROWS } from "../shared/chart-spec.mjs";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
 import { chartSnapshot, mount, toColumnSet } from "./vega-chart.mjs";
@@ -130,6 +130,20 @@ test("toColumnSet normalizes row arrays (including bigint/mixed/empty) to valid 
   const empty = toColumnSet([], "empty");
   assert.equal(empty.ok, true);
   assert.doesNotThrow(() => checkColumnSet(empty.table));
+
+  // Sparse rows with Object.prototype-named columns must not read inherited functions.
+  const sparse = toColumnSet([{ constructor: 1, toString: "a" }, {}], "sparse");
+  assert.equal(sparse.ok, true);
+  assert.doesNotThrow(() => checkColumnSet(sparse.table));
+  assert.deepEqual(
+    sparse.table.columns.map((c) => [c.name, c.type]),
+    [
+      ["constructor", "number"],
+      ["toString", "string"],
+    ],
+  );
+  assert.deepEqual([...sparse.table.columns[0].nulls], [1, 0]);
+  assert.deepEqual([...sparse.table.columns[1].nulls], [1, 0]);
 
   const overRows = toColumnSet({ numRows: CHART_MAX_ROWS + 1, columns: [] }, "huge");
   assert.equal(overRows.ok, false);

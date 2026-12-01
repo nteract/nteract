@@ -261,13 +261,14 @@ export function mount(
                       outcome.kind === "failed"
                         ? unavailable(outcome.message)
                         : new Observable(() => {
-                            const libraries = outcome.libraries
-                              ? Object.fromEntries(
-                                  Object.entries(outcome.libraries).filter(
-                                    ([name]) => name !== VEGA_CHART_LIBRARY,
-                                  ),
+                            const filteredLibraries = outcome.libraries
+                              ? Object.entries(outcome.libraries).filter(
+                                  ([name]) => name !== VEGA_CHART_LIBRARY,
                                 )
-                              : outcome.libraries;
+                              : [];
+                            const libraries = filteredLibraries.length
+                              ? Object.fromEntries(filteredLibraries)
+                              : undefined;
                             const controller = new AbortController();
                             let changes;
                             // Presentation changes do not change code/input identity.
@@ -449,9 +450,10 @@ export function mount(
                                     assets,
                                     ...(Object.keys(imports).length && { imports }),
                                     ...(libraries && { libraries }),
-                                    ...(outcome.integrity && {
-                                      libraryIntegrity: outcome.integrity,
-                                    }),
+                                    ...(libraries &&
+                                      outcome.integrity && {
+                                        libraryIntegrity: outcome.integrity,
+                                      }),
                                   },
                                   {
                                     files,

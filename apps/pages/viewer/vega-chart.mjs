@@ -63,10 +63,13 @@ const isColumnSet = (value) =>
 
 const MAX_COLUMNS = 256;
 
+const ownValue = (row, key) =>
+  row !== null && typeof row === "object" && Object.hasOwn(row, key) ? row[key] : undefined;
+
 function inferColumnType(rows, name) {
   let seen = null;
   for (const row of rows) {
-    const value = row?.[name];
+    const value = ownValue(row, name);
     if (value == null) continue;
     let kind;
     if (typeof value === "number" || typeof value === "bigint") kind = "number";
@@ -143,7 +146,7 @@ export function toColumnSet(dataset, name = "data") {
     if (type === "number" || type === "date") {
       const values = new Float64Array(numRows);
       for (let i = 0; i < numRows; i++) {
-        const value = dataset[i]?.[col];
+        const value = ownValue(dataset[i], col);
         if (value == null) {
           hasNull = true;
           values[i] = 0;
@@ -157,7 +160,7 @@ export function toColumnSet(dataset, name = "data") {
     }
     const values = Array.from({ length: numRows });
     for (let i = 0; i < numRows; i++) {
-      const value = dataset[i]?.[col];
+      const value = ownValue(dataset[i], col);
       if (value == null) {
         hasNull = true;
         values[i] = null;

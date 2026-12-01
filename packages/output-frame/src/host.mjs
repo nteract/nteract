@@ -143,7 +143,7 @@ export function mountModuleOutput(
     names.some((name) => !DATA_NAME.test(name)) ||
     (names.length && !module)
   )
-    throw Error("A module view may bind up to 16 data/ file imports.");
+    throw Error(`A module view may bind up to ${MAX_DATA_NAMES} data/ file imports.`);
   for (const value of Object.values(files)) checkDataInput(value, true);
   // The names setData accepts: what the frame can also check from its mount.
   const dataNames = new Set(module ? names : bufferNames(payload.spec));
