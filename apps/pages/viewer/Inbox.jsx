@@ -9,7 +9,13 @@
 //
 // A row is a link to its Page with the thread open. Following it sends a read
 // mark for the row's newest message (InboxMarks) and navigates at once: the
-// mark sender outlives this screen, so the request still goes.
+// mark sender outlives this screen, so the request still goes. A credential
+// that can't write (`canWrite` false) sends no marks and offers no Mark all
+// read; its rows still open.
+//
+// Rows show only while the reading lists them: a new filter's first page, or
+// its failure, shows none of the last filter's. The empty message shows only
+// for a complete reading (comment-inbox-machine.mjs).
 import { useEffect, useId, useMemo, useRef } from "react";
 import { CheckCheck, ChevronRight, MessageSquare } from "lucide-react";
 import { normalizeInboxView } from "../shared/routes.mjs";
@@ -21,6 +27,7 @@ import { IndexNav, follow, useConnected } from "./IndexViews.jsx";
 import { useStore } from "./store.mjs";
 import "./comments.css";
 
+const NO_GROUPS = Object.freeze([]);
 /** The filters, list_comment_inbox's `view`. */
 const FILTER_LABELS = Object.freeze({ unread: "Unread", open: "Open", resolved: "Resolved" });
 
@@ -34,6 +41,9 @@ export const INBOX_UNAVAILABLE_MESSAGE = "The comment inbox is not available her
 export const INBOX_PARTIAL_MESSAGE = "Some Pages did not answer.";
 
 /**
+ * - principal: the account the screen shows; an answer for another one
+ *   shows nothing and calls onOtherAccount.
+ * - canWrite: whether this tab's credential can write, which marks need.
  * - count: the library's InboxCount, which every answer's unread total
  *   updates. `marks`: the shell's InboxMarks.
  * - onOpen(pageId, { slug, thread }): open a Page, with a thread shown.
@@ -42,6 +52,7 @@ export const INBOX_PARTIAL_MESSAGE = "Some Pages did not answer.";
 export function Inbox({
   tool,
   principal = null,
+  canWrite = true,
   view: shown,
   count = null,
   marks = null,
@@ -49,13 +60,16 @@ export function Inbox({
   onViewChange,
   onOpen,
   onError,
+  onOtherAccount,
 }) {
   const latest = useRef(null);
-  latest.current = { onError, principal };
+  latest.current = { onError, onOtherAccount, principal };
   const listing = useConnected(
     () =>
       new InboxListing({
         call: tool,
+        principal,
+        onOtherAccount: () => latest.current.onOtherAccount?.(),
         report: (message) => latest.current.onError(message),
         onUnread: (total) => count?.observe(total, latest.current.principal),
         onUnavailable: () => count?.unavailable(latest.current.principal),
@@ -76,11 +90,12 @@ export function Inbox({
     listing.load(next);
   };
   const followRow = (row, shownRow) => () => {
-    marks?.mark({
-      page_id: row.page_id,
-      thread_id: row.thread_id,
-      message_id: row.last.message_id,
-    });
+    if (canWrite)
+      marks?.mark({
+        page_id: row.page_id,
+        thread_id: row.thread_id,
+        message_id: row.last.message_id,
+      });
     onOpen(row.page_id, { slug: shownRow.slug, thread: row.thread_id });
   };
 
@@ -89,7 +104,7 @@ export function Inbox({
       <IndexNav current={null} onNavigate={onNavigate} />
       <div className="library-heading">
         <h1>Inbox</h1>
-        {!view.unavailable && (
+        {!view.unavailable && canWrite && (
           <button
             type="button"
             className="subtle-button"
@@ -153,10 +168,10 @@ export function Inbox({
             </p>
           )
         )}
-        {view.rows && groups.length === 0 && (
+        {view.complete && groups.length === 0 && (
           <p className="muted index-status inbox-state">{INBOX_EMPTY[chosen]}</p>
         )}
-        {groups.map((group, index) => (
+        {(view.rows ? groups : NO_GROUPS).map((group, index) => (
           <section
             key={group.pageId}
             className="inbox-group"

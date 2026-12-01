@@ -200,7 +200,10 @@ provideChitRefs(pageRefs);
 // The account's comment inbox: the library's unread count, and the read
 // marks the Comments panel and the inbox screen send. Both live as long as
 // the shell, so a mark asked for just before a navigation still goes.
-const inboxCount = new InboxCount({ call: tool });
+const inboxCount = new InboxCount({
+  call: tool,
+  onOtherAccount: () => accountHooks.otherAccount(),
+});
 // The inbox screen is its own chunk: the library at / never needs it. A
 // chunk that fails to load reaches the shell's ScreenBoundary, which offers
 // Reload.
@@ -816,6 +819,8 @@ function App() {
       library,
       visit: ++indexVisits.current,
       principal: authentication.current?.identity?.principal ?? null,
+      // Whether this tab's credential can write, which read marks need.
+      canWrite: authentication.current?.canWrite === true,
     };
   }
   function openProject(projectId, { historyMode = "push", anchor = null } = {}) {
@@ -2553,6 +2558,7 @@ function App() {
                 key={index.visit}
                 tool={tool}
                 principal={index.principal}
+                canWrite={index.canWrite}
                 view={index.inbox}
                 count={inboxCount}
                 marks={inboxMarks}
@@ -2562,6 +2568,7 @@ function App() {
                   void open(id, { slug: link?.slug ?? null, thread: link?.thread ?? null })
                 }
                 onError={reportListing(index.visit, index.principal)}
+                onOtherAccount={() => accountHooks.otherAccount()}
               />
             </Suspense>
           ) : trashOpen ? (

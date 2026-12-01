@@ -5835,18 +5835,36 @@ keeps no marks.
   library. Nothing polls. A failed call shows the control without a
   number; `comment_inbox_unavailable` hides it for the account in this
   tab. The answers to the inbox screen's reads and to marks move the
-  number too.
+  number too, and cancel a count call still in flight, so its older total
+  can't come back.
+- **The account.** Every `list_comment_inbox` answer names its
+  `principal`. The count and the screen publish nothing from an answer for
+  an account other than the one the library shows. The screen says
+  "Another account answered. Checking who is signed in.", and both ask the
+  shell to check who is signed in, as the library listings do.
 - **The screen.** `/inbox` ([Inbox.jsx](viewer/Inbox.jsx)) lists the
   threads newest arrival first, grouped by Page where each Page first
   appears, with the Comments panel's rows. The view (`unread`, the default;
-  `open`; `resolved`) is the address's `view`. **Load more** follows
-  `next_before`. **Mark all read** sends `{ through }` with the first
-  answer's `cursor`, then lists again. A row is a link to its Page with
-  `?thread=`; a group whose rows say `page_truncated` says that the Page
-  has more threads. A `partial` answer keeps its rows and adds one line,
-  "Some Pages did not answer.", with **Retry**, which lists the first page
-  again.
-- **Marks.** Following a row sends a mark for its `last.message_id`. The
+  `open`; `resolved`) is the address's `view`. Choosing another view clears
+  the rows until its first page lands. **Load more** follows
+  `next_before`. A page with no rows and a `next_before` (the host left
+  out rows it couldn't confirm access to) is followed without a click, up
+  to three pages in a row; then **Load more** waits. A group whose rows
+  say `page_truncated` says that the Page has more threads. A `partial`
+  answer keeps its rows and adds one line, "Some Pages did not answer.",
+  with **Retry**, which lists the first page again. The view says it is
+  empty only when it was read to its end with nothing left out.
+- **Mark all read** sends `{ through }` with the first answer's `cursor`.
+  Choosing another view while it is in flight doesn't cancel it; when it
+  lands, the view selected then is listed again. A credential that can't
+  write gets no **Mark all read**.
+- **Following a row.** A row is a link to its Page with `?thread=`.
+  Following it pushes that address, and the Page opens the thread once
+  its comments are in. The address keeps `?thread=` while that Page shows,
+  as it keeps a heading's fragment, so a reload or **Back** to it opens
+  the thread again. **Copy link** and the canonical address leave it out.
+- **Marks.** Following a row sends a mark for its `last.message_id`,
+  unless the credential can't write. The
   Comments panel sends one when it shows a thread, and again when a new
   message arrives while it shows, naming the thread's newest message in
   the order the host uses ([comment-order.mjs](model/comment-order.mjs)).

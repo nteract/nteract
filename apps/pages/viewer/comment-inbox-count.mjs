@@ -10,19 +10,26 @@
  * - unavailable: the deployment has no inbox (`comment_inbox_unavailable`).
  *   The control hides, and nothing asks again for this account in this tab.
  *
+ * Every state carries `read`, the number of the one count read whose answer
+ * it still takes. A refresh starts read `read + 1`. A total another answer
+ * reported (`observed`) is newer than any read in flight, whose server
+ * snapshot may predate the mark that changed it, so it also moves `read` on
+ * and cancels that read: a late answer can't put an older total back.
+ *
  * Events:
  * - bind: the account the library shows. Another account starts over at
- *   unknown and drops the request in flight.
+ *   unknown and drops the read in flight.
  * - refresh: ask again. The library sends it after it paints, when its tab
  *   regains focus or becomes visible, and so on each return from the inbox,
  *   which mounts the library anew. Nothing polls.
- * - counted / failed / unavailable: an answer for `principal`. The inbox
- *   screen and the mark sender report the counts their own answers carry,
- *   so the number follows a mark without another request.
+ * - counted / failed: read `read` for `principal` answered.
+ * - observed: the inbox screen or the mark sender reported the total its own
+ *   answer carried, so the number follows a mark without another request.
+ * - unavailable: a read or the inbox screen found no inbox.
  *
- * An answer for an account other than the bound one changes nothing.
- * Requests are latest only: a refresh cancels the one in flight
- * (InboxCount's switchMap), so a slow answer never overwrites a newer one.
+ * An event for an account other than the bound one changes nothing. A read
+ * answered for another account (another window signed in) settles as failed
+ * and asks the shell to recheck who is signed in (`onOtherAccount`).
  */
 import { Observable, Subject, Subscription, catchError, map, of, switchMap } from "rxjs";
 import { Store } from "./store.mjs";
@@ -31,20 +38,21 @@ import { Store } from "./store.mjs";
 const INBOX_UNAVAILABLE = "comment_inbox_unavailable";
 
 /**
- * @typedef {{ name: "unknown", principal: string | null }
- *   | { name: "counted", principal: string, total: number }
- *   | { name: "unavailable", principal: string }} CountState
+ * @typedef {{ name: "unknown", principal: string | null, read: number }
+ *   | { name: "counted", principal: string, total: number, read: number }
+ *   | { name: "unavailable", principal: string, read: number }} CountState
  * @typedef {{ type: "bind", principal: string | null }
  *   | { type: "refresh" }
- *   | { type: "counted", principal: string, total: number }
- *   | { type: "failed", principal: string }
+ *   | { type: "counted", principal: string, read: number, total: number }
+ *   | { type: "failed", principal: string, read: number }
+ *   | { type: "observed", principal: string, total: number }
  *   | { type: "unavailable", principal: string }} CountEvent
- * @typedef {{ type: "fetch", principal: string } | { type: "cancel" }} CountEffect
+ * @typedef {{ type: "fetch", principal: string, read: number } | { type: "cancel" }} CountEffect
  * @typedef {(operation: string, args: Record<string, unknown>, options: { signal: AbortSignal }) => Promise<any>} ToolCall
  */
 
 /** @type {CountState} */
-export const COUNT_INITIAL = Object.freeze({ name: "unknown", principal: null });
+export const COUNT_INITIAL = Object.freeze({ name: "unknown", principal: null, read: 0 });
 
 /**
  * The next count state and its effects. Pure: an event that changes nothing
@@ -56,25 +64,38 @@ export const COUNT_INITIAL = Object.freeze({ name: "unknown", principal: null })
  */
 export function countTransition(state, event) {
   const stay = { state, effects: [] };
+  const { read } = state;
   if (event.type === "bind") {
     if (event.principal === state.principal) return stay;
     return {
-      state: { name: "unknown", principal: event.principal },
+      state: { name: "unknown", principal: event.principal, read: read + 1 },
       effects: [{ type: "cancel" }],
     };
   }
   if (event.type === "refresh") {
     if (state.principal === null || state.name === "unavailable") return stay;
-    return { state, effects: [{ type: "fetch", principal: state.principal }] };
+    return {
+      state: { ...state, read: read + 1 },
+      effects: [{ type: "fetch", principal: state.principal, read: read + 1 }],
+    };
   }
   if (event.principal !== state.principal || state.name === "unavailable") return stay;
   const { principal } = event;
   if (event.type === "unavailable")
-    return { state: { name: "unavailable", principal }, effects: [{ type: "cancel" }] };
+    return { state: { name: "unavailable", principal, read }, effects: [{ type: "cancel" }] };
+  if (event.type === "observed")
+    return {
+      state: { name: "counted", principal, total: event.total, read: read + 1 },
+      effects: [{ type: "cancel" }],
+    };
+  // counted and failed answer one read; only the latest counts.
+  if (event.read !== read) return stay;
   if (event.type === "failed")
-    return state.name === "unknown" ? stay : { state: { name: "unknown", principal }, effects: [] };
+    return state.name === "unknown"
+      ? stay
+      : { state: { name: "unknown", principal, read }, effects: [] };
   if (state.name === "counted" && state.total === event.total) return stay;
-  return { state: { name: "counted", principal, total: event.total }, effects: [] };
+  return { state: { name: "counted", principal, total: event.total, read }, effects: [] };
 }
 
 /** The unread total an answer carries, or null when it carries none. */
@@ -93,16 +114,18 @@ export const inboxUnavailable = (/** @type {any} */ error) => error?.code === IN
 export class InboxCount {
   store = new Store(/** @type {CountState} */ (COUNT_INITIAL));
   #call;
-  /** @type {Subject<{ principal: string } | null>} */
+  #onOtherAccount;
+  /** @type {Subject<{ principal: string, read: number } | null>} */
   #requests = new Subject();
   #subscription = new Subscription();
 
-  /** @param {{ call: ToolCall }} options */
-  constructor({ call }) {
+  /** @param {{ call: ToolCall, onOtherAccount?: () => void }} options */
+  constructor({ call, onOtherAccount = () => {} }) {
     this.#call = call;
+    this.#onOtherAccount = onOtherAccount;
     this.#subscription.add(
       this.#requests
-        .pipe(switchMap((request) => (request ? this.#ask(request.principal) : of(null))))
+        .pipe(switchMap((request) => (request ? this.#ask(request) : of(null))))
         .subscribe((event) => {
           if (event) this.#dispatch(event);
         }),
@@ -123,7 +146,7 @@ export class InboxCount {
     /** @type {number | null} */ total,
     /** @type {string | null} */ principal = this.store.snapshot().principal,
   ) {
-    if (principal && total !== null) this.#dispatch({ type: "counted", principal, total });
+    if (principal && total !== null) this.#dispatch({ type: "observed", principal, total });
   }
   /** Another request for `principal` found the inbox unavailable. */
   unavailable(/** @type {string | null} */ principal) {
@@ -139,12 +162,14 @@ export class InboxCount {
     const { state, effects } = countTransition(this.store.snapshot(), event);
     this.store.update(() => state);
     for (const effect of effects)
-      this.#requests.next(effect.type === "fetch" ? { principal: effect.principal } : null);
+      this.#requests.next(
+        effect.type === "fetch" ? { principal: effect.principal, read: effect.read } : null,
+      );
   }
 
-  /** One count request for `principal`, as the event its answer sends.
+  /** Count read `read` for `principal`, as the event its answer sends.
    * Unsubscribing aborts it. @returns {Observable<CountEvent>} */
-  #ask(/** @type {string} */ principal) {
+  #ask(/** @type {{ principal: string, read: number }} */ { principal, read }) {
     return new Observable((/** @type {import("rxjs").Subscriber<any>} */ subscriber) => {
       const controller = new AbortController();
       this.#call("list_comment_inbox", { limit: 1 }, { signal: controller.signal }).then(
@@ -157,10 +182,17 @@ export class InboxCount {
       return () => controller.abort();
     }).pipe(
       map((answer) => {
-        const total = unreadTotal(answer);
+        const other =
+          typeof answer?.principal === "string" &&
+          answer.principal !== "" &&
+          answer.principal !== principal;
+        if (other) this.#onOtherAccount();
+        const total = other ? null : unreadTotal(answer);
         /** @type {CountEvent} */
         const event =
-          total === null ? { type: "failed", principal } : { type: "counted", principal, total };
+          total === null
+            ? { type: "failed", principal, read }
+            : { type: "counted", principal, read, total };
         return event;
       }),
       catchError((error) =>
@@ -168,7 +200,7 @@ export class InboxCount {
           /** @type {CountEvent} */ (
             inboxUnavailable(error)
               ? { type: "unavailable", principal }
-              : { type: "failed", principal }
+              : { type: "failed", principal, read }
           ),
         ),
       ),

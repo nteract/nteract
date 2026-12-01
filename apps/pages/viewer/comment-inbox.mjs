@@ -4,17 +4,34 @@
  * projects its rows into Page groups.
  *
  * The store holds the machine state and the rows on screen. Rows reach it
- * only through the machine's `show` effect, so a superseded request never
- * overwrites a newer one. Requests are latest only: each `fetch` or `mark`
- * effect replaces the request in flight (switchMap), which aborts it. The
- * loading delay is a timer on `scheduler`, so tests run it in virtual time.
+ * only through the machine's `show` effect, so a superseded read never
+ * overwrites a newer one. Reads are latest only: each `fetch` effect replaces
+ * the read in flight (switchMap), which aborts it. Mark all read runs beside
+ * them (mergeMap) and is never aborted by a read, so a filter chosen while it
+ * is in flight doesn't cancel it. The loading delay is a timer on
+ * `scheduler`, so tests run it in virtual time.
+ *
+ * A list_comment_inbox answer names the account that answered. One that
+ * names another account than `principal` (another window signed in) shows
+ * nothing: it settles as a failed read, and `onOtherAccount` asks the shell
+ * to recheck who is signed in, as the library and the Projects list do.
  *
  * The listing does nothing while disconnected: React connects it on mount
- * and disconnects it on unmount, which abandons the request and the timer.
- * Every answer's unread total goes to `onUnread` from the same `show` effect
- * or mark answer, so the library's count follows what this screen saw.
+ * and disconnects it on unmount, which abandons the reads and the timer.
+ * Every shown answer's unread total goes to `onUnread` from the same `show`
+ * effect, and a Mark all read's from its answer, so the library's count
+ * follows what this screen saw.
  */
-import { Observable, Subject, Subscription, asyncScheduler, map, switchMap, timer } from "rxjs";
+import {
+  Observable,
+  Subject,
+  Subscription,
+  asyncScheduler,
+  map,
+  mergeMap,
+  switchMap,
+  timer,
+} from "rxjs";
 import { failureMessage } from "./alerts.mjs";
 import { INBOX_UNAVAILABLE, inboxMachine } from "./comment-inbox-machine.mjs";
 import { unreadTotal } from "./comment-inbox-count.mjs";
@@ -53,6 +70,8 @@ import { plainText, threadPreview, threadTitle } from "./comment-thread-display.
 export const INBOX_PAGE_SIZE = 50;
 /** How long a first page may take before the screen says it is loading. */
 export const INBOX_LOADING_DELAY_MS = 400;
+/** What the screen says about an answer for another account. */
+export const OTHER_ACCOUNT_MESSAGE = "Another account answered. Checking who is signed in.";
 
 const NO_ROWS = Object.freeze(/** @type {InboxRow[]} */ ([]));
 const NO_ANSWER = Object.freeze({ rows: NO_ROWS, total: null });
@@ -71,35 +90,79 @@ export function appendRows(
 /** A thread's key across Pages. */
 export const rowKey = (/** @type {InboxRow} */ row) => JSON.stringify([row.page_id, row.thread_id]);
 
+/** Whether an answer names an account other than `principal`. An answer
+ * that names none, or a request made for no known account, can't tell. */
+export const answeredForAnother = (
+  /** @type {any} */ answer,
+  /** @type {string | null} */ principal,
+) =>
+  !!principal &&
+  typeof answer?.principal === "string" &&
+  answer.principal !== "" &&
+  answer.principal !== principal;
+
+/** A Promise as an Observable of its one value. `abortable` aborts the call
+ * when the subscription ends. */
+function reply(
+  /** @type {(signal: AbortSignal) => Promise<any>} */ start,
+  { abortable = true } = {},
+) {
+  return new Observable((/** @type {import("rxjs").Subscriber<any>} */ subscriber) => {
+    const controller = new AbortController();
+    start(controller.signal).then(
+      (answer) => {
+        subscriber.next(answer);
+        subscriber.complete();
+      },
+      (error) => subscriber.error(error),
+    );
+    return abortable ? () => controller.abort() : undefined;
+  });
+}
+
 export class InboxListing {
   store = new Store(/** @type {InboxSnapshot} */ ({ state: inboxMachine.initial, rows: NO_ROWS }));
   #call;
+  #principal;
   #report;
   #onUnread;
   #onUnavailable;
+  #onOtherAccount;
   #newKey;
   #scheduler;
   #delay;
   /** Answers the machine has not shown yet, by request key. */
   /** @type {Map<string, { rows: readonly InboxRow[], total: number | null }>} */
   #answers = new Map();
-  /** @type {Subject<InboxEffect & { type: "fetch" | "mark" }>} */
-  #requests = new Subject();
+  /** @type {Subject<InboxEffect & { type: "fetch" }>} */
+  #reads = new Subject();
+  /** @type {Subject<InboxEffect & { type: "mark" }>} */
+  #marks = new Subject();
   /** @type {Subject<string>} */
   #waits = new Subject();
   #connected = false;
 
   /**
    * - call: the viewer's `tool`.
+   * - principal: the account this screen shows. An answer that names
+   *   another shows nothing.
    * - report(message): a failure that leaves rows on screen, for the banner.
    * - onUnread(total): the unread total an answer carried.
    * - onUnavailable(): the deployment has no inbox.
+   * - onOtherAccount(): an answer named another account.
    *
-   * @param {{ call: ToolCall, report?: (message: string) => void, onUnread?: (total: number) => void, onUnavailable?: () => void }} options
+   * @param {{ call: ToolCall, principal?: string | null, report?: (message: string) => void, onUnread?: (total: number) => void, onUnavailable?: () => void, onOtherAccount?: () => void }} options
    * @param {{ newKey?: () => string, scheduler?: import("rxjs").SchedulerLike, delay?: number }} [timing]
    */
   constructor(
-    { call, report = () => {}, onUnread = () => {}, onUnavailable = () => {} },
+    {
+      call,
+      principal = null,
+      report = () => {},
+      onUnread = () => {},
+      onUnavailable = () => {},
+      onOtherAccount = () => {},
+    },
     {
       newKey = () => crypto.randomUUID(),
       scheduler = asyncScheduler,
@@ -107,21 +170,28 @@ export class InboxListing {
     } = {},
   ) {
     this.#call = call;
+    this.#principal = principal;
     this.#report = report;
     this.#onUnread = onUnread;
     this.#onUnavailable = onUnavailable;
+    this.#onOtherAccount = onOtherAccount;
     this.#newKey = newKey;
     this.#scheduler = scheduler;
     this.#delay = delay;
   }
 
-  /** Run requests and the loading delay while connected. Returns the
+  /** Run reads, marks and the loading delay while connected. Returns the
    * disconnect, for a React effect's cleanup. */
   connect() {
     const subscription = new Subscription();
     subscription.add(
-      this.#requests
-        .pipe(switchMap((effect) => this.#ask(effect)))
+      this.#reads
+        .pipe(switchMap((effect) => this.#read(effect)))
+        .subscribe((event) => this.#dispatch(event)),
+    );
+    subscription.add(
+      this.#marks
+        .pipe(mergeMap((effect) => this.#mark(effect)))
         .subscribe((event) => this.#dispatch(event)),
     );
     subscription.add(
@@ -145,7 +215,7 @@ export class InboxListing {
   snapshot() {
     return this.store.snapshot();
   }
-  /** List `view` from its first page, superseding anything in flight. */
+  /** List `view` from its first page, superseding the read in flight. */
   load(/** @type {InboxView} */ view) {
     return this.#dispatch({ type: "load", key: this.#newKey(), view });
   }
@@ -157,7 +227,8 @@ export class InboxListing {
   refresh() {
     return this.#dispatch({ type: "refresh", key: this.#newKey() });
   }
-  /** Mark every row read through the first answer's cursor, then refresh. */
+  /** Mark every row read through the first answer's cursor; once it lands,
+   * the view selected then is read again. */
   markAll() {
     return this.#dispatch({ type: "markAll", key: this.#newKey() });
   }
@@ -181,8 +252,10 @@ export class InboxListing {
   #run(effect) {
     switch (effect.type) {
       case "fetch":
+        this.#reads.next(effect);
+        return;
       case "mark":
-        this.#requests.next(effect);
+        this.#marks.next(effect);
         return;
       case "wait":
         this.#waits.next(effect.key);
@@ -204,56 +277,63 @@ export class InboxListing {
   }
 
   /**
-   * One request, as the event its answer sends. Unsubscribing aborts it.
+   * One page, as the event its answer sends. Unsubscribing aborts it.
    *
-   * @param {InboxEffect & { type: "fetch" | "mark" }} effect
+   * @param {InboxEffect & { type: "fetch" }} effect
    * @returns {Observable<InboxEvent>}
    */
-  #ask(effect) {
-    return new Observable((/** @type {import("rxjs").Subscriber<InboxEvent>} */ subscriber) => {
-      const controller = new AbortController();
-      const { key } = effect;
-      const pending =
-        effect.type === "mark"
-          ? this.#call(
-              "mark_comment_inbox_read",
-              { through: effect.through },
-              { signal: controller.signal },
-            )
-          : this.#call(
-              "list_comment_inbox",
-              {
-                view: effect.view,
-                limit: INBOX_PAGE_SIZE,
-                ...(effect.before !== null && { before: effect.before }),
-              },
-              { signal: controller.signal },
-            );
-      pending.then(
-        (answer) => {
-          if (controller.signal.aborted) return;
-          const total = unreadTotal(answer);
-          if (effect.type === "mark") {
-            if (total !== null) this.#onUnread(total);
-            subscriber.next({ type: "marked", key });
-          } else {
-            const page = answerPage(answer);
-            this.#answers.set(key, { rows: page.rows, total });
-            subscriber.next({ type: "loaded", key, ...page.event });
-            // An answer the machine refused never shows.
-            this.#answers.delete(key);
+  #read({ key, view, before }) {
+    return new Observable((/** @type {import("rxjs").Subscriber<InboxEvent>} */ subscriber) =>
+      reply((signal) =>
+        this.#call(
+          "list_comment_inbox",
+          { view, limit: INBOX_PAGE_SIZE, ...(before !== null && { before }) },
+          { signal },
+        ),
+      ).subscribe({
+        next: (answer) => {
+          if (answeredForAnother(answer, this.#principal)) {
+            subscriber.next({ type: "failed", key, message: OTHER_ACCOUNT_MESSAGE, code: null });
+            this.#onOtherAccount();
+            return;
           }
-          subscriber.complete();
+          const page = answerPage(answer);
+          this.#answers.set(key, { rows: page.rows, total: unreadTotal(answer) });
+          subscriber.next({ type: "loaded", key, ...page.event });
+          // An answer the machine refused never shows.
+          this.#answers.delete(key);
         },
-        (error) => {
-          if (controller.signal.aborted) return;
+        error: (error) => {
           const code = typeof error?.code === "string" && error.code ? error.code : null;
           subscriber.next({ type: "failed", key, message: failureMessage(error), code });
-          subscriber.complete();
         },
-      );
-      return () => controller.abort();
-    });
+        complete: () => subscriber.complete(),
+      }),
+    );
+  }
+
+  /**
+   * Mark all read through `through`, as the event its answer sends. It is
+   * never aborted: once sent, it lands.
+   *
+   * @param {InboxEffect & { type: "mark" }} effect
+   * @returns {Observable<InboxEvent>}
+   */
+  #mark({ key, through }) {
+    return new Observable((/** @type {import("rxjs").Subscriber<InboxEvent>} */ subscriber) =>
+      reply((signal) => this.#call("mark_comment_inbox_read", { through }, { signal }), {
+        abortable: false,
+      }).subscribe({
+        next: (answer) => {
+          const total = unreadTotal(answer);
+          if (total !== null) this.#onUnread(total);
+          subscriber.next({ type: "marked", key });
+        },
+        error: (error) =>
+          subscriber.next({ type: "markFailed", key, message: failureMessage(error) }),
+        complete: () => subscriber.complete(),
+      }),
+    );
   }
 }
 
@@ -268,13 +348,15 @@ export function answerPage(answer) {
     Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0
       ? /** @type {number} */ (value)
       : null;
+  const rows = /** @type {InboxRow[]} */ (Array.isArray(answer?.threads) ? answer.threads : []);
   return {
-    rows: /** @type {InboxRow[]} */ (Array.isArray(answer?.threads) ? answer.threads : []),
+    rows,
     event: {
       cursor: count(answer?.cursor) ?? 0,
       before: count(answer?.next_before),
       unread: unreadTotal(answer) ?? 0,
       partial: answer?.partial === true,
+      rows: rows.length,
     },
   };
 }

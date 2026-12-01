@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VirtualTimeScheduler } from "rxjs";
 import { runTable } from "../shared/machine-test.mjs";
-import { REJECT, inboxMachine, inboxView } from "./comment-inbox-machine.mjs";
+import { EMPTY_PAGES_FOLLOWED, REJECT, inboxMachine, inboxView } from "./comment-inbox-machine.mjs";
 import {
   INBOX_LOADING_DELAY_MS,
   INBOX_PAGE_SIZE,
   InboxListing,
+  OTHER_ACCOUNT_MESSAGE,
   answerPage,
   appendRows,
   inboxGroups,
@@ -18,20 +19,22 @@ import {
 const LISTED = { view: "unread", cursor: 40, before: 31, unread: 3, partial: false };
 const S = {
   idle: { name: "idle" },
-  loading: { name: "loading", key: "k1", view: "unread", slow: false },
-  ready: { name: "ready", ...LISTED },
-  more: { name: "more", key: "k1", ...LISTED },
-  stalled: { name: "stalled", ...LISTED, message: "Offline" },
-  marking: { name: "marking", key: "k1", ...LISTED },
-  refreshing: { name: "refreshing", key: "k1", ...LISTED },
-  failed: { name: "failed", view: "unread", message: "Boom", code: null },
+  loading: { name: "loading", key: "k1", view: "unread", slow: false, mark: null },
+  ready: { name: "ready", ...LISTED, mark: null },
+  more: { name: "more", key: "k1", ...LISTED, mark: null, skips: 0 },
+  stalled: { name: "stalled", ...LISTED, mark: null, message: "Offline" },
+  refreshing: { name: "refreshing", key: "k1", ...LISTED, mark: null },
+  failed: { name: "failed", view: "unread", message: "Boom", code: null, mark: null },
 };
+/** The same state with Mark all read `m1` in flight. */
+const marking = (state) => ({ ...state, mark: "m1" });
 const rejected = (state, reason) => ({ state, effects: [], rejected: reason });
 const firstPage = (key, view = "unread") => [
   { type: "fetch", key, view, before: null },
   { type: "wait", key },
 ];
-const PAGE = { cursor: 50, before: null, unread: 1, partial: true };
+const PAGE = { cursor: 50, before: null, unread: 1, partial: true, rows: 2 };
+const EMPTY = { cursor: 50, before: 20, unread: 1, partial: false, rows: 0 };
 
 /** One row per state for an event every state answers alike. */
 const everyState = (event, expect) =>
@@ -39,9 +42,18 @@ const everyState = (event, expect) =>
 
 const ROWS = [
   ...everyState({ type: "load", key: "k2", view: "open" }, () => ({
-    state: { name: "loading", key: "k2", view: "open", slow: false },
+    state: { name: "loading", key: "k2", view: "open", slow: false, mark: null },
     effects: firstPage("k2", "open"),
   })),
+  {
+    label: "a new view keeps the Mark all read in flight",
+    state: marking(S.ready),
+    event: { type: "load", key: "k2", view: "open" },
+    expect: {
+      state: { name: "loading", key: "k2", view: "open", slow: false, mark: "m1" },
+      effects: firstPage("k2", "open"),
+    },
+  },
 
   {
     case: "current",
@@ -61,7 +73,7 @@ const ROWS = [
     event: { type: "slow", key: "k1" },
     expect: rejected({ ...S.loading, slow: true }, REJECT.shown),
   },
-  ...["ready", "more", "stalled", "marking", "refreshing", "failed"].map((name) => ({
+  ...["ready", "more", "stalled", "refreshing", "failed"].map((name) => ({
     state: S[name],
     event: { type: "slow", key: "k1" },
     expect: rejected(S[name], REJECT.idle),
@@ -72,17 +84,17 @@ const ROWS = [
     event: { type: "more", key: "k2" },
     expect: rejected(S.idle, REJECT.nothingListed),
   },
-  {
-    state: S.loading,
+  ...["loading", "more", "refreshing"].map((name) => ({
+    state: S[name],
     event: { type: "more", key: "k2" },
-    expect: rejected(S.loading, REJECT.busy),
-  },
+    expect: rejected(S[name], REJECT.busy),
+  })),
   {
     case: "next",
-    state: S.ready,
+    state: marking(S.ready),
     event: { type: "more", key: "k2" },
     expect: {
-      state: { name: "more", key: "k2", ...LISTED },
+      state: { name: "more", key: "k2", ...LISTED, mark: "m1", skips: 0 },
       effects: [{ type: "fetch", key: "k2", view: "unread", before: 31 }],
     },
   },
@@ -92,24 +104,13 @@ const ROWS = [
     event: { type: "more", key: "k2" },
     expect: rejected({ ...S.ready, before: null }, REJECT.end),
   },
-  { state: S.more, event: { type: "more", key: "k2" }, expect: rejected(S.more, REJECT.busy) },
   {
     state: S.stalled,
     event: { type: "more", key: "k2" },
     expect: {
-      state: { name: "more", key: "k2", ...LISTED },
+      state: { name: "more", key: "k2", ...LISTED, mark: null, skips: 0 },
       effects: [{ type: "fetch", key: "k2", view: "unread", before: 31 }],
     },
-  },
-  {
-    state: S.marking,
-    event: { type: "more", key: "k2" },
-    expect: rejected(S.marking, REJECT.busy),
-  },
-  {
-    state: S.refreshing,
-    event: { type: "more", key: "k2" },
-    expect: rejected(S.refreshing, REJECT.busy),
   },
   {
     state: S.failed,
@@ -122,83 +123,128 @@ const ROWS = [
     event: { type: "refresh", key: "k2" },
     expect: rejected(S.idle, REJECT.nothingListed),
   },
-  {
-    state: S.loading,
-    event: { type: "refresh", key: "k2" },
-    expect: rejected(S.loading, REJECT.busy),
-  },
-  ...["ready", "stalled"].map((name) => ({
-    state: S[name],
-    event: { type: "refresh", key: "k2" },
-    expect: {
-      state: { name: "refreshing", key: "k2", ...LISTED },
-      effects: [{ type: "fetch", key: "k2", view: "unread", before: null }],
-    },
-  })),
-  ...["more", "marking", "refreshing"].map((name) => ({
+  ...["loading", "more", "refreshing"].map((name) => ({
     state: S[name],
     event: { type: "refresh", key: "k2" },
     expect: rejected(S[name], REJECT.busy),
+  })),
+  ...["ready", "stalled"].map((name) => ({
+    state: marking(S[name]),
+    event: { type: "refresh", key: "k2" },
+    expect: {
+      state: { name: "refreshing", key: "k2", ...LISTED, mark: "m1" },
+      effects: [{ type: "fetch", key: "k2", view: "unread", before: null }],
+    },
   })),
   {
     state: S.failed,
     event: { type: "refresh", key: "k2" },
     expect: {
-      state: { name: "loading", key: "k2", view: "unread", slow: false },
+      state: { name: "loading", key: "k2", view: "unread", slow: false, mark: null },
       effects: firstPage("k2"),
     },
   },
 
   {
     state: S.idle,
-    event: { type: "markAll", key: "k2" },
+    event: { type: "markAll", key: "m2" },
     expect: rejected(S.idle, REJECT.nothingListed),
   },
-  ...["ready", "stalled"].flatMap((name) => [
-    {
-      case: "unread",
-      state: S[name],
-      event: { type: "markAll", key: "k2" },
-      expect: {
-        state: { name: "marking", key: "k2", ...LISTED },
-        effects: [{ type: "mark", key: "k2", through: 40 }],
-      },
-    },
-    {
-      case: "none",
-      state: { ...S[name], unread: 0 },
-      event: { type: "markAll", key: "k2" },
-      expect: rejected({ ...S[name], unread: 0 }, REJECT.nothingUnread),
-    },
-  ]),
-  ...["loading", "more", "marking", "refreshing"].map((name) => ({
-    state: S[name],
-    event: { type: "markAll", key: "k2" },
-    expect: rejected(S[name], REJECT.busy),
-  })),
+  {
+    state: S.loading,
+    event: { type: "markAll", key: "m2" },
+    expect: rejected(S.loading, REJECT.busy),
+  },
   {
     state: S.failed,
-    event: { type: "markAll", key: "k2" },
+    event: { type: "markAll", key: "m2" },
     expect: rejected(S.failed, REJECT.reload),
   },
+  ...["ready", "stalled", "more", "refreshing"].map((name) => ({
+    ...(name === "refreshing" ? {} : { case: "unread" }),
+    state: S[name],
+    event: { type: "markAll", key: "m2" },
+    expect: {
+      state: { ...S[name], mark: "m2" },
+      effects: [{ type: "mark", key: "m2", through: 40 }],
+    },
+  })),
+  ...["ready", "stalled"].map((name) => ({
+    case: "none",
+    state: { ...S[name], unread: 0 },
+    event: { type: "markAll", key: "m2" },
+    expect: rejected({ ...S[name], unread: 0 }, REJECT.nothingUnread),
+  })),
+  ...["ready", "more"].map((name) => ({
+    case: "pending",
+    state: marking(S[name]),
+    event: { type: "markAll", key: "m2" },
+    expect: rejected(marking(S[name]), REJECT.marking),
+  })),
 
-  ...["loading", "refreshing"].flatMap((name) => [
-    {
-      case: "current",
-      state: S[name],
-      event: { type: "loaded", key: "k1", ...PAGE },
-      expect: {
-        state: { name: "ready", view: "unread", ...PAGE },
-        effects: [{ type: "show", key: "k1", append: false }],
+  {
+    case: "current",
+    state: marking(S.loading),
+    event: { type: "loaded", key: "k1", ...PAGE },
+    expect: {
+      state: {
+        name: "ready",
+        view: "unread",
+        cursor: 50,
+        before: null,
+        unread: 1,
+        partial: true,
+        mark: "m1",
       },
+      effects: [{ type: "show", key: "k1", append: false }],
     },
-    {
-      case: "stale",
-      state: S[name],
-      event: { type: "loaded", key: "k0", ...PAGE },
-      expect: rejected(S[name], REJECT.stale),
+  },
+  {
+    case: "current",
+    state: S.refreshing,
+    event: { type: "loaded", key: "k1", ...PAGE },
+    expect: {
+      state: {
+        name: "ready",
+        view: "unread",
+        cursor: 50,
+        before: null,
+        unread: 1,
+        partial: true,
+        mark: null,
+      },
+      effects: [{ type: "show", key: "k1", append: false }],
     },
-  ]),
+  },
+  ...["loading", "more", "refreshing"].map((name) => ({
+    case: "stale",
+    state: S[name],
+    event: { type: "loaded", key: "k0", ...PAGE },
+    expect: rejected(S[name], REJECT.stale),
+  })),
+  {
+    case: "empty",
+    note: "a page with no rows and a next page is followed at once",
+    state: S.loading,
+    event: { type: "loaded", key: "k1", ...EMPTY },
+    expect: {
+      state: {
+        name: "more",
+        key: "k1",
+        view: "unread",
+        cursor: 50,
+        before: 20,
+        unread: 1,
+        partial: false,
+        mark: null,
+        skips: 1,
+      },
+      effects: [
+        { type: "show", key: "k1", append: false },
+        { type: "fetch", key: "k1", view: "unread", before: 20 },
+      ],
+    },
+  },
   {
     case: "current",
     state: S.more,
@@ -206,78 +252,67 @@ const ROWS = [
     expect: {
       // The first answer's cursor stays; the next page's before, unread
       // total and partial flag join it.
-      state: { name: "ready", ...LISTED, before: null, unread: 1, partial: true },
+      state: { name: "ready", ...LISTED, before: null, unread: 1, partial: true, mark: null },
       effects: [{ type: "show", key: "k1", append: true }],
     },
   },
   {
-    case: "stale",
-    state: S.more,
-    event: { type: "loaded", key: "k0", ...PAGE },
-    expect: rejected(S.more, REJECT.stale),
+    case: "empty",
+    state: { ...S.more, skips: 1 },
+    event: { type: "loaded", key: "k1", ...EMPTY, before: 12 },
+    expect: {
+      state: { ...S.more, before: 12, unread: 1, skips: 2 },
+      effects: [
+        { type: "show", key: "k1", append: true },
+        { type: "fetch", key: "k1", view: "unread", before: 12 },
+      ],
+    },
+  },
+  {
+    case: "enough",
+    note: "after EMPTY_PAGES_FOLLOWED empty pages, Load more waits for a click",
+    state: { ...S.more, skips: EMPTY_PAGES_FOLLOWED },
+    event: { type: "loaded", key: "k1", ...EMPTY, before: 12 },
+    expect: {
+      state: { name: "ready", ...LISTED, before: 12, unread: 1, mark: null },
+      effects: [{ type: "show", key: "k1", append: true }],
+    },
   },
   ...["ready", "stalled", "failed"].map((name) => ({
     state: S[name],
     event: { type: "loaded", key: "k1", ...PAGE },
     expect: rejected(S[name], REJECT.idle),
   })),
-  {
-    state: S.marking,
-    event: { type: "loaded", key: "k1", ...PAGE },
-    expect: rejected(S.marking, REJECT.idle),
-  },
 
-  ...["loading", "refreshing"].flatMap((name) => [
-    {
-      case: "current",
-      state: S[name],
-      event: { type: "failed", key: "k1", message: "Down", code: "comment_inbox_unavailable" },
-      expect: {
-        state: {
-          name: "failed",
-          view: "unread",
-          message: "Down",
-          code: "comment_inbox_unavailable",
-        },
-        effects: [],
+  ...["loading", "refreshing"].map((name) => ({
+    case: "current",
+    state: marking(S[name]),
+    event: { type: "failed", key: "k1", message: "Down", code: "comment_inbox_unavailable" },
+    expect: {
+      state: {
+        name: "failed",
+        view: "unread",
+        message: "Down",
+        code: "comment_inbox_unavailable",
+        mark: "m1",
       },
+      effects: [],
     },
-    {
-      case: "stale",
-      state: S[name],
-      event: { type: "failed", key: "k0", message: "Down", code: null },
-      expect: rejected(S[name], REJECT.stale),
-    },
-  ]),
+  })),
+  ...["loading", "more", "refreshing"].map((name) => ({
+    case: "stale",
+    state: S[name],
+    event: { type: "failed", key: "k0", message: "Down", code: null },
+    expect: rejected(S[name], REJECT.stale),
+  })),
   {
     case: "current",
     state: S.more,
     event: { type: "failed", key: "k1", message: "Down", code: null },
     expect: {
-      state: { name: "stalled", ...LISTED, message: "Down" },
+      state: { name: "stalled", ...LISTED, mark: null, message: "Down" },
       effects: [{ type: "report", message: "Down" }],
     },
-  },
-  {
-    case: "stale",
-    state: S.more,
-    event: { type: "failed", key: "k0", message: "Down", code: null },
-    expect: rejected(S.more, REJECT.stale),
-  },
-  {
-    case: "current",
-    state: S.marking,
-    event: { type: "failed", key: "k1", message: "Down", code: null },
-    expect: {
-      state: { name: "ready", ...LISTED },
-      effects: [{ type: "report", message: "Down" }],
-    },
-  },
-  {
-    case: "stale",
-    state: S.marking,
-    event: { type: "failed", key: "k0", message: "Down", code: null },
-    expect: rejected(S.marking, REJECT.stale),
   },
   ...["ready", "stalled", "failed"].map((name) => ({
     state: S[name],
@@ -285,34 +320,63 @@ const ROWS = [
     expect: rejected(S[name], REJECT.idle),
   })),
 
+  ...["loading", "ready"].map((name) => ({
+    case: "stale",
+    state: marking(S[name]),
+    event: { type: "marked", key: "m0" },
+    expect: rejected(marking(S[name]), REJECT.stale),
+  })),
+  // A mark that landed reads the view selected now from its first page.
+  ...["loading", "failed"].map((name) => ({
+    ...(name === "loading" ? { case: "current" } : {}),
+    state: marking(S[name]),
+    event: { type: "marked", key: "m1" },
+    expect: {
+      state: { name: "loading", key: "m1", view: "unread", slow: false, mark: null },
+      effects: firstPage("m1"),
+    },
+  })),
+  ...["ready", "more", "stalled", "refreshing"].map((name) => ({
+    ...(name === "ready" ? { case: "current" } : {}),
+    state: marking(S[name]),
+    event: { type: "marked", key: "m1" },
+    expect: {
+      state: { name: "refreshing", key: "m1", ...LISTED, mark: null },
+      effects: [{ type: "fetch", key: "m1", view: "unread", before: null }],
+    },
+  })),
+  {
+    label: "a mark that is not in flight",
+    state: S.stalled,
+    event: { type: "marked", key: "m1" },
+    expect: rejected(S.stalled, REJECT.noMark),
+  },
+
   {
     case: "current",
-    state: S.marking,
-    event: { type: "marked", key: "k1" },
-    expect: {
-      state: { name: "refreshing", key: "k1", ...LISTED },
-      effects: [{ type: "fetch", key: "k1", view: "unread", before: null }],
-    },
+    state: marking(S.ready),
+    event: { type: "markFailed", key: "m1", message: "Forbidden" },
+    expect: { state: S.ready, effects: [{ type: "report", message: "Forbidden" }] },
   },
   {
     case: "stale",
-    state: S.marking,
-    event: { type: "marked", key: "k0" },
-    expect: rejected(S.marking, REJECT.stale),
+    state: marking(S.ready),
+    event: { type: "markFailed", key: "m0", message: "Forbidden" },
+    expect: rejected(marking(S.ready), REJECT.stale),
   },
-  ...["loading", "ready", "more", "stalled", "refreshing", "failed"].map((name) => ({
-    state: S[name],
-    event: { type: "marked", key: "k1" },
-    expect: rejected(S[name], REJECT.idle),
+  ...["loading", "more", "stalled", "refreshing", "failed"].map((name) => ({
+    state: marking(S[name]),
+    event: { type: "markFailed", key: "m1", message: "Forbidden" },
+    expect: { state: S[name], effects: [{ type: "report", message: "Forbidden" }] },
   })),
 ];
 
 test("the inbox machine answers every state and event", async () => {
   assert.deepEqual(await runTable(inboxMachine, ROWS), {
     rows: ROWS.length,
-    pairs: 60,
-    unreachable: 4,
-    cases: 25,
+    pairs: 58,
+    unreachable: 5,
+    cases: 33,
   });
 });
 
@@ -325,13 +389,22 @@ test("the screen reads what it shows from each state", () => {
   assert.equal(inboxView({ ...S.loading, slow: true }).slow, true);
   const ready = inboxView(S.ready);
   assert.deepEqual(
-    [ready.rows, ready.canLoadMore, ready.canMarkAll, ready.unread, ready.partial],
-    [true, true, true, 3, false],
+    [ready.rows, ready.canLoadMore, ready.canMarkAll, ready.unread, ready.partial, ready.complete],
+    [true, true, true, 3, false, false],
   );
   assert.equal(inboxView({ ...S.ready, before: null }).canLoadMore, false);
+  assert.equal(inboxView({ ...S.ready, before: null }).complete, true, "read to its end");
+  assert.equal(
+    inboxView({ ...S.ready, before: null, partial: true }).complete,
+    false,
+    "a partial reading is never complete",
+  );
   assert.equal(inboxView({ ...S.ready, unread: 0 }).canMarkAll, false);
-  assert.equal(inboxView(S.marking).canMarkAll, false, "one Mark all read at a time");
+  assert.equal(inboxView(marking(S.ready)).canMarkAll, false, "one Mark all read at a time");
+  assert.equal(inboxView(marking(S.loading)).marking, true);
   assert.equal(inboxView(S.refreshing).rows, true, "a refresh keeps the rows");
+  assert.equal(inboxView(S.loading).rows, false, "a new view shows no old rows");
+  assert.equal(inboxView(S.failed).rows, false);
   assert.equal(inboxView(S.failed).unavailable, false);
   assert.equal(inboxView({ ...S.failed, code: "comment_inbox_unavailable" }).unavailable, true);
 });
@@ -420,12 +493,12 @@ test("appended rows keep the first copy of a thread", () => {
 test("an answer's malformed fields read as empty values", () => {
   assert.deepEqual(answerPage(null), {
     rows: [],
-    event: { cursor: 0, before: null, unread: 0, partial: false },
+    event: { cursor: 0, before: null, unread: 0, partial: false, rows: 0 },
   });
   assert.deepEqual(
     answerPage({ threads: [1], cursor: 7, next_before: 3, unread: { total: 2 }, partial: true })
       .event,
-    { cursor: 7, before: 3, unread: 2, partial: true },
+    { cursor: 7, before: 3, unread: 2, partial: true, rows: 1 },
   );
 });
 
@@ -441,6 +514,7 @@ function harness() {
   const reports = [];
   const unread = [];
   let unavailable = 0;
+  let otherAccount = 0;
   let n = 0;
   const scheduler = new VirtualTimeScheduler();
   const listing = new InboxListing(
@@ -450,9 +524,11 @@ function harness() {
         calls.push({ operation, args, signal, ...reply });
         return reply.promise;
       },
+      principal: "user:me",
       report: (message) => reports.push(message),
       onUnread: (total) => unread.push(total),
       onUnavailable: () => unavailable++,
+      onOtherAccount: () => otherAccount++,
     },
     { newKey: () => `k${++n}`, scheduler },
   );
@@ -465,6 +541,7 @@ function harness() {
     scheduler,
     disconnect,
     unavailable: () => unavailable,
+    otherAccount: () => otherAccount,
     view: () => inboxView(listing.snapshot().state),
     threads: () => listing.snapshot().rows.map((r) => r.thread_id),
   };
@@ -571,4 +648,72 @@ test("a disconnected listing abandons its request", async () => {
   await settle();
   assert.deepEqual(threads(), []);
   assert.equal(listing.load("open"), false, "nothing starts while disconnected");
+});
+
+test("an answer for another account shows no rows and no count, and asks who is signed in", async () => {
+  const { listing, calls, view, threads, unread, otherAccount } = harness();
+  listing.load("unread");
+  calls[0].resolve(answer([row(pageA, "theirs")], { principal: "user:other" }));
+  await settle();
+  assert.deepEqual(threads(), []);
+  assert.deepEqual(unread, [], "no unread total reaches the library");
+  assert.equal(view().failed, true);
+  assert.equal(listing.snapshot().state.message, OTHER_ACCOUNT_MESSAGE);
+  assert.equal(otherAccount(), 1);
+});
+
+test("Mark all read survives a filter change and refreshes the view chosen since", async () => {
+  const { listing, calls, threads, unread, view } = harness();
+  listing.load("unread");
+  calls[0].resolve(answer([row(pageA, "t1")], { cursor: 77 }));
+  await settle();
+  listing.markAll();
+  assert.equal(calls[1].operation, "mark_comment_inbox_read");
+  listing.load("open");
+  assert.equal(calls[1].signal.aborted, false, "the mark is not part of the listing");
+  assert.equal(view().marking, true);
+  calls[2].resolve(answer([row(pageB, "o1", { unread: true })]));
+  await settle();
+  assert.deepEqual(threads(), ["o1"]);
+  calls[1].resolve({ unread: { total: 0, shared: 0, pages: {} } });
+  await settle();
+  assert.equal(calls[3].operation, "list_comment_inbox");
+  assert.deepEqual(calls[3].args, { view: "open", limit: INBOX_PAGE_SIZE });
+  calls[3].resolve(answer([row(pageB, "o1", { unread: false })]));
+  await settle();
+  assert.deepEqual(threads(), ["o1"]);
+  assert.equal(view().view, "open");
+  assert.equal(view().marking, false);
+  assert.deepEqual(unread, [1, 1, 0, 0]);
+});
+
+test("pages the access check emptied are followed, a few at a time", async () => {
+  const { listing, calls, view, threads } = harness();
+  listing.load("unread");
+  calls[0].resolve(answer([], { next_before: 90 }));
+  await settle();
+  for (let page = 1; page <= EMPTY_PAGES_FOLLOWED; page++) {
+    assert.equal(calls.length, page + 1, "the next page is asked for without a click");
+    assert.equal(view().complete, false);
+    calls[page].resolve(answer([], { next_before: 90 - page * 10 }));
+    await settle();
+  }
+  assert.equal(calls.length, EMPTY_PAGES_FOLLOWED + 1, "then it waits for Load more");
+  assert.equal(view().canLoadMore, true);
+  assert.equal(view().complete, false, "not an empty inbox");
+  listing.more();
+  calls.at(-1).resolve(answer([row(pageA, "t1")]));
+  await settle();
+  assert.deepEqual(threads(), ["t1"]);
+  assert.equal(view().complete, true);
+});
+
+test("a partial page with no rows is not an empty inbox", async () => {
+  const { listing, calls, view } = harness();
+  listing.load("unread");
+  calls[0].resolve(answer([], { partial: true }));
+  await settle();
+  assert.equal(calls.length, 1, "a partial page is not followed");
+  assert.equal(view().partial, true);
+  assert.equal(view().complete, false);
 });

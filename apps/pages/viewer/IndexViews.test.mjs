@@ -2722,3 +2722,100 @@ test("the inbox says when a deployment has none, and offers Retry after a failur
     await second.unmount();
   }
 });
+
+test("a read-only credential offers no Mark all read and marks nothing, but rows still open", async () => {
+  const marked = [];
+  const opened = [];
+  const tool = async () => later(() => inboxAnswer([inboxThread(1, "t1")]));
+  const { host, unmount } = await mount(
+    createElement(
+      Inbox,
+      inboxProps({
+        tool,
+        canWrite: false,
+        marks: { mark: (mark) => marked.push(mark) },
+        onOpen: (pageId, link) => opened.push([pageId, link]),
+      }),
+    ),
+  );
+  try {
+    await settle();
+    assert.equal(markAllRead(host), undefined);
+    await click(host.querySelector(".inbox-row"));
+    assert.deepEqual(marked, []);
+    assert.deepEqual(opened, [[id(1), { slug: "Plan-1", thread: "t1" }]]);
+  } finally {
+    await unmount();
+  }
+});
+
+test("a new filter shows none of the old view's rows, and a failed one shows none at all", async () => {
+  const replies = [];
+  const tool = () => {
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+  const { host, unmount } = await mount(createElement(Inbox, inboxProps({ tool })));
+  try {
+    await act(async () => replies.at(-1).resolve(inboxAnswer([inboxThread(1, "t1")])));
+    await settle();
+    assert.equal(host.querySelectorAll(".inbox-row").length, 1);
+    const tabs = [...host.querySelectorAll('[role="tab"]')];
+    await click(tabs[1]);
+    assert.equal(host.querySelectorAll(".inbox-row").length, 0, "nothing while Open loads");
+    await act(async () =>
+      replies.at(-1).reject(Object.assign(Error("Pages couldn't be reached."), { status: 500 })),
+    );
+    await settle();
+    assert.equal(host.querySelectorAll(".inbox-row").length, 0, "nothing after it fails");
+    assert.match(host.querySelector(".inbox-failed").textContent, /couldn't be reached/);
+  } finally {
+    await unmount();
+  }
+});
+
+test("the inbox says it is empty only once the whole view was read", async () => {
+  const calls = [];
+  const replies = [];
+  const tool = (name, args) => {
+    calls.push([name, args]);
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+  const { host, unmount } = await mount(createElement(Inbox, inboxProps({ tool })));
+  const answer = async (value) => {
+    await act(async () => replies.at(-1).resolve(value));
+    await settle();
+  };
+  const empty = () => host.querySelector(".inbox-state")?.textContent === INBOX_EMPTY.unread;
+  try {
+    // A partial page with no rows: the notice and Retry, not the empty line.
+    await answer(inboxAnswer([], { partial: true }));
+    assert.equal(empty(), false);
+    assert.equal(
+      host.querySelector(".inbox-notice").textContent,
+      "Some Pages did not answer.Retry",
+    );
+
+    // Pages with no rows and more after them are followed, then wait.
+    await click(button(host, "Retry"));
+    const asked = calls.length;
+    for (let page = 0; page < 4; page++) await answer(inboxAnswer([], { next_before: 90 - page }));
+    assert.equal(calls.length, asked + 3, "three pages followed without a click");
+    assert.deepEqual(calls.at(-1), [
+      "list_comment_inbox",
+      { view: "unread", limit: 50, before: 88 },
+    ]);
+    assert.equal(empty(), false);
+    assert.ok(button(host, "Load more threads"));
+
+    // The end of the view with no rows is empty.
+    await click(button(host, "Load more threads"));
+    await answer(inboxAnswer([]));
+    assert.equal(empty(), true);
+  } finally {
+    await unmount();
+  }
+});
