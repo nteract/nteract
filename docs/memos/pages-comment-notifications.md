@@ -329,10 +329,13 @@ argument for harnesses with background calls.
   you (`view: "waiting"`), lists exactly those threads, and its Mark all
   read sends `view: "waiting"` so it clears only them. The read still
   answers `total` and `shared`, so a later badge for every unread thread
-  needs no change to the store. That later badge carries the open question
-  about `shared` rows: the counts skip the access confirmation, so a person
-  whose organization membership lapsed could see a number for threads the
-  inbox will not list.
+  needs no change to the store.
+- **No count confirms access.** `waiting`, like `total`, sums the account's
+  rows, and a push sends rows on shared Pages to the people who take part.
+  A listing confirms each shared Page with its host; the counts do not. A
+  person whose access to a shared Page lapsed can therefore see a badge for
+  threads the inbox does not list. The screen then says the threads are on
+  Pages the account can't open, and Mark all read clears them.
 
 ## Decisions needed
 
