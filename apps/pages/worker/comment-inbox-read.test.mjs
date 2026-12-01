@@ -121,6 +121,25 @@ test("a shared row is listed only while the Page host admits the account", async
   assert.deepEqual(revoked.body.unread, { total: 2, shared: 2, pages: {} });
 });
 
+test("a shared row on a Page in Trash is left out", async (t) => {
+  const { w, push, create, share, list, ids } = await inboxWorld(t);
+  const pageId = await create();
+  await share(pageId, w.member, "viewer");
+  push(w.member, pageId, [thread("a", "m1", person(OTHER))], "shared");
+  assert.deepEqual(ids(await list("member")), ["a"]);
+  const trashed = await w.call("owner", "delete_page", { page_id: pageId, nonce: w.key() });
+  assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+  await w.settle();
+  // The removal that follows a move to Trash has not reached this inbox.
+  assert.deepEqual(push(w.member, pageId, [thread("a", "m1", person(OTHER))], "shared"), {
+    applied: true,
+  });
+  const answer = await list("member");
+  assert.deepEqual(ids(answer), []);
+  assert.equal(answer.body.partial, false, "a Page in Trash is denied, not unavailable");
+  assert.deepEqual(answer.body.unread.pages, {});
+});
+
 test("a shared Page whose documents this build does not open lists no row", async (t) => {
   const { w, push, create, share, list, ids } = await inboxWorld(t);
   const pageId = await create();
@@ -150,8 +169,11 @@ test("a Page host that does not answer leaves its rows out and says partial", as
   assert.deepEqual(ids(answer), ["up"]);
   assert.equal(answer.body.partial, true);
   assert.deepEqual(answer.body.unread, { total: 2, shared: 2, pages: { [up]: 1 } });
+  // The partial answer's cursor is already past the row it left out, so a
+  // reader that kept it would never be shown that row.
+  assert.deepEqual(ids(await list("member", { after: answer.body.cursor })), []);
   const again = await list("member");
-  assert.deepEqual(ids(again), ["down", "up"], "newest arrival first, once the host answers");
+  assert.deepEqual(ids(again), ["down", "up"], "the same call again, once the host answers");
   assert.equal(again.body.partial, false);
 });
 

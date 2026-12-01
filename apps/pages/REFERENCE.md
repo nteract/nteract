@@ -5788,7 +5788,9 @@ that moves up during a read is on none of its `next_before` pages. A
 complete read is those pages and then a catch-up: a call with `after` set
 to the first page's `cursor`, and that call's own `next_before` pages with
 the same `after`. A reader that keeps a cursor replaces it only when a
-catch-up ends, with the `cursor` of the catch-up's first call.
+catch-up ends, with the `cursor` of the catch-up's first call. A `partial`
+answer's `cursor` is already past the rows it left out, so a reader sends a
+`partial` call again later and keeps no cursor from a read that had one.
 
 An `owned` row is returned as stored. A `shared` row is returned only after
 the Page's host confirms, with the caller's credentials, that the account

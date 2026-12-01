@@ -1607,9 +1607,11 @@ async function searchPages(request, env, identity, args) {
  * (comment-inbox-read.mjs), in the caller's own Catalog. They read and
  * write only the account's inbox tables, so they run in the Catalog's
  * `inbox` lane, outside its serial queue (catalog-lanes.mjs), under the
- * tool deadline. A mark names message ids, and a mark-all a cursor the
- * inbox has already reached, so a repeat writes nothing new and either
- * operation is safe to send again.
+ * tool deadline. Either operation is safe to send again: a mark names
+ * message ids and a mark-all a cursor the inbox has already reached, so a
+ * repeat reads nothing the first did not. A repeat can count as a thread's
+ * latest mark (user-comment-inbox.mjs pruneMarks); the mark naming a row's
+ * newest message is kept whatever its age, so a read row stays read.
  */
 async function commentInbox(request, env, identity, operation, args) {
   const timing = timingFor(request);

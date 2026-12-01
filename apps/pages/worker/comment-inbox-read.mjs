@@ -107,9 +107,12 @@ function namedCounts({ total, shared, pages }, confirmed = () => false) {
  * is. `next_before` is the last row the store returned, kept or not, so a
  * page that lost every row to the check still leads to the next one. A
  * complete read is every `next_before` page and then a catch-up with
- * `after` set to the first page's `cursor` (listInbox). The rows and the
- * counts are one reading of the inbox, taken before any host is asked: a
- * mark that lands while the hosts answer changes neither.
+ * `after` set to the first page's `cursor` (listInbox). `cursor` counts the
+ * rows a `partial` answer left out, so a reader that keeps a cursor keeps
+ * none from a read with a `partial` page and sends that page again.
+ *
+ * The rows and the counts are one reading of the inbox, taken before any
+ * host is asked: a mark that lands while the hosts answer changes neither.
  *
  * @param {{
  *   storage: InboxStorage,
