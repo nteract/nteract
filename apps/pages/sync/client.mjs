@@ -762,15 +762,18 @@ export class SyncClient {
         if (tree.scheduledSync === token) tree.scheduledSync = 0;
       }
     };
-    return /** @type {Promise<void>} */ (
-      this.#enqueue(tree, async () => {
-        try {
-          await this.#persist(tree, change);
-        } finally {
-          releaseAndSchedule();
-        }
-      })
+    const queued = this.#enqueue(tree, () => this.#persist(tree, change));
+    const settled = queued.then(
+      () => {
+        releaseAndSchedule();
+      },
+      (error) => {
+        releaseAndSchedule();
+        throw error;
+      },
     );
+    tree.queue = settled;
+    return settled;
   }
 
   /**

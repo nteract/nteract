@@ -435,6 +435,27 @@ test("handle.change returns a persistence promise that rejects on storage failur
   await assert.rejects(client.close(), (e) => e.code === "io");
 });
 
+test("consecutive persist failures release the sync hold and still settle", async () => {
+  const h = await host();
+  const bytes = new MemoryByteStore();
+  const alice = await browser(h, { principal: "a", senderId: "a" }, { bytes });
+  const handle = await alice.repo.create({ n: 0 });
+  const id = hexOf(handle);
+  h.register(id);
+  await alice.backend.synchronizeTree(id);
+  // First storage failure records tree.failure; second fails inside #enqueue's
+  // recovery compaction before the persist callback runs. Both must release tree.held.
+  bytes.failNext();
+  await assert.rejects(handle.change((d) => (d.n = 1)));
+  bytes.failNext();
+  await assert.rejects(handle.change((d) => (d.n = 2)));
+  await handle.change((d) => (d.n = 3));
+  assert.equal((await alice.backend.synchronizeTree(id)).outcome, "complete");
+  await alice.backend.flush([id]);
+  assert.equal((await h.document(id)).n, 3);
+  await alice.repo.shutdown();
+});
+
 test("a no-op handle.change emits nothing, writes no chunk, and schedules no sync", async () => {
   const bytes = new MemoryByteStore();
   let scheduled = 0;
