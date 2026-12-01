@@ -15,6 +15,16 @@ overrides:
   vitest: npm:@voidzero-dev/vite-plus-test@0.1.16
   '@codemirror/language': 6.12.2
   nwsapi: '>=2.2.28'
+  vega-embed@7.1.0>vega-interpreter: 2.2.1
+  vega-interpreter@2.2.1>vega-util: 2.1.0
+  vega-functions@6.1.1>vega-expression: 6.1.0
+  vega-selections@6.1.2>vega-expression: 6.1.0
+  vega-selections@6.1.2>vega-util: 2.1.0
+  vega-typings@2.1.0>vega-expression: 6.1.0
+  vega-functions@6.1.1>vega-scenegraph: 5.1.0
+  vega-label@2.1.0>vega-scenegraph: 5.1.0
+  vega-view@6.1.0>vega-scenegraph: 5.1.0
+  vega-view-transforms@5.1.0>vega-scenegraph: 5.1.0
   react: 19.2.7
   react-dom: 19.2.7
 
@@ -11246,6 +11256,9 @@ packages:
 
   vega-hierarchy@5.1.3:
     resolution: {integrity: sha512-bDWDNGuUA4WcOD5CMh9Mahs3CwKxSU3W1XAnDGCpAwfJVoWp7vlVMt1paoTczPFTXtXGxIa3vJu94xWGmI3/og==}
+
+  vega-interpreter@2.2.1:
+    resolution: {integrity: sha512-o+4ZEme2mdFLewlpF76dwPWW2VkZ3TAF3DMcq75/NzA5KPvnN4wnlCM8At2FVawbaHRyGdVkJSS5ROF5KwpHPQ==}
 
   vega-interpreter@2.3.2:
     resolution: {integrity: sha512-JDAoi3taFcCDLujZG84TNNUXdkAZ5WsSHssx8lWVYaxb9Slsjk7v7PtRIYXpSlUwLaKGRBqoJ9KDs36Z0eMEIw==}
@@ -23250,7 +23263,7 @@ snapshots:
       semver: 7.7.4
       tslib: 2.8.1
       vega: 6.2.0
-      vega-interpreter: 2.3.2
+      vega-interpreter: 2.2.1
       vega-lite: 6.4.2(vega@6.2.0)
       vega-schema-url-parser: 3.0.2
       vega-themes: 3.0.0(vega-lite@6.4.2(vega@6.2.0))(vega@6.2.0)
@@ -23318,9 +23331,9 @@ snapshots:
       d3-color: 3.1.0
       d3-geo: 3.1.1
       vega-dataflow: 6.1.0
-      vega-expression: 6.2.2
+      vega-expression: 6.1.0
       vega-scale: 8.1.0
-      vega-scenegraph: 5.3.0
+      vega-scenegraph: 5.1.0
       vega-selections: 6.1.2
       vega-statistics: 2.0.0
       vega-time: 3.1.0
@@ -23375,6 +23388,10 @@ snapshots:
       vega-dataflow: 6.1.3
       vega-util: 2.1.3
 
+  vega-interpreter@2.2.1:
+    dependencies:
+      vega-util: 2.1.0
+
   vega-interpreter@2.3.2:
     dependencies:
       vega-util: 2.1.3
@@ -23383,7 +23400,7 @@ snapshots:
     dependencies:
       vega-canvas: 2.0.0
       vega-dataflow: 6.1.0
-      vega-scenegraph: 5.3.0
+      vega-scenegraph: 5.1.0
       vega-util: 2.1.0
 
   vega-label@2.1.3:
@@ -23520,7 +23537,7 @@ snapshots:
   vega-selections@6.1.2:
     dependencies:
       d3-array: 3.2.4
-      vega-expression: 6.2.2
+      vega-expression: 6.1.0
       vega-util: 2.1.0
 
   vega-selections@6.1.5:
@@ -23578,7 +23595,7 @@ snapshots:
     dependencies:
       '@types/geojson': 7946.0.16
       vega-event-selector: 4.0.0
-      vega-expression: 6.2.2
+      vega-expression: 6.1.0
       vega-util: 2.1.0
 
   vega-typings@2.3.0:
@@ -23595,7 +23612,7 @@ snapshots:
   vega-view-transforms@5.1.0:
     dependencies:
       vega-dataflow: 6.1.0
-      vega-scenegraph: 5.3.0
+      vega-scenegraph: 5.1.0
       vega-util: 2.1.0
 
   vega-view-transforms@5.2.2:
@@ -23612,7 +23629,7 @@ snapshots:
       vega-format: 2.1.0
       vega-functions: 6.1.1
       vega-runtime: 7.1.0
-      vega-scenegraph: 5.3.0
+      vega-scenegraph: 5.1.0
       vega-util: 2.1.0
 
   vega-view@6.2.0:
