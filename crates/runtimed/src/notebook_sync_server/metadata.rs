@@ -1,7 +1,7 @@
 use super::*;
 use crate::async_outcome::{recv_oneshot_with_timeout, TimedOneShot};
 use kernel_launch::CommandOutputExt;
-use runtime_doc::{KernelActivity, KernelErrorReason, RuntimeLifecycle, TrustRuntimeState};
+use runtime_doc::{KernelErrorReason, RuntimeLifecycle, TrustRuntimeState};
 
 pub struct TrustState {
     pub status: runt_trust::TrustStatus,
@@ -3996,13 +3996,17 @@ async fn auto_launch_kernel_attempt(
                         env_source: es,
                     }) => {
                         // env path already registered for GC protection above (before spawn)
-                        finish_auto_launch_success(
-                            room,
-                            kernel_type,
-                            es.as_str(),
-                            &runtime_agent_id,
-                            launched_config.clone(),
-                            attempt,
+                        crate::kernel_launch_pipeline::complete_kernel_launch(
+                            crate::kernel_launch_pipeline::CompleteLaunchContext {
+                                trigger: crate::kernel_launch_pipeline::LaunchTrigger::Auto,
+                                room,
+                                attempt,
+                                runtime_agent_id: &runtime_agent_id,
+                                kernel_type,
+                                env_source: &es,
+                                launched_config: &launched_config,
+                                apply: None,
+                            },
                         )
                         .await;
                     }
@@ -4061,82 +4065,10 @@ async fn auto_launch_kernel_attempt(
     }
 
     // Terminal: either the kernel launched (token consumed by
-    // `finish_auto_launch_success`) or a launch/agent error path above
-    // published its lifecycle and the token drops here as a failure,
+    // `kernel_launch_pipeline::complete_kernel_launch`) or a launch/agent error
+    // path above published its lifecycle and the token drops here as a failure,
     // arming the cooldown.
     None
-}
-
-/// Terminal bookkeeping for a kernel that launched: record the launched
-/// config for env-sync drift detection, publish Idle presence, write
-/// Running(Idle) + kernel info to RuntimeStateDoc, and mark the
-/// single-flight attempt successful.
-///
-/// The token disposition lives here so the success exit of the launch flow
-/// cannot drop the token as a failure, which would arm the failure cooldown
-/// after every successful launch and block the next legitimate auto-launch
-/// for the cooldown window. The gate reopens with no cooldown; the running
-/// kernel is what keeps later connects from auto-launching again.
-pub(crate) async fn finish_auto_launch_success(
-    room: &NotebookRoom,
-    kernel_type: &str,
-    env_source_label: &str,
-    runtime_agent_id: &str,
-    launched_config: LaunchedEnvConfig,
-    attempt: super::room::KernelLaunchAttempt,
-) {
-    let env_source = notebook_protocol::connection::EnvSource::parse(env_source_label);
-    let commit_result = {
-        let (mut config, mut presence_state) = tokio::join!(
-            room.runtime_agent_launched_config.write(),
-            room.broadcasts.presence.write()
-        );
-        attempt.succeed_with_agent(runtime_agent_id, || {
-            *config = Some(launched_config.clone());
-            update_kernel_presence_locked(
-                &mut presence_state,
-                &room.broadcasts.presence_tx,
-                presence::KernelStatus::Idle,
-                env_source_label,
-            );
-            if let Err(e) = room.state.with_doc(|sd| {
-                sd.set_lifecycle(&RuntimeLifecycle::Running(KernelActivity::Idle))?;
-                sd.set_kernel_info(kernel_type, kernel_type, env_source_label)?;
-                sd.set_local_environment_identity("", "", None)?;
-                sd.set_runtime_agent_id(runtime_agent_id)?;
-                sd.set_env_sync(true, &[], &[], false, false)?;
-                Ok(())
-            }) {
-                warn!("[runtime-state] {}", e);
-            }
-            room.set_active_kernel_launch(
-                runtime_agent_id.to_string(),
-                kernel_type.to_string(),
-                env_source.clone(),
-            );
-        })
-    };
-
-    match commit_result {
-        Ok(()) => info!(
-            "[notebook-sync] Auto-launch via runtime agent succeeded: {} kernel with {} environment",
-            kernel_type, env_source_label
-        ),
-        Err((cancelled_attempt, KernelLaunchCommitRejection::Cancelled)) => {
-            // Shutdown won before success was linearized. Hold the token
-            // until the just-started kernel is stopped so a successor cannot
-            // race cleanup.
-            let _ = crate::requests::shutdown_kernel::handle(room).await;
-            cancelled_attempt.finish_cancelled();
-        }
-        Err((superseded_attempt, KernelLaunchCommitRejection::AgentUnavailable)) => {
-            warn!(
-                "[notebook-sync] Auto-launch succeeded for superseded runtime agent {}; discarding completion",
-                runtime_agent_id
-            );
-            superseded_attempt.release_without_cooldown();
-        }
-    }
 }
 
 pub(crate) fn update_kernel_presence_locked(
