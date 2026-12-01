@@ -2418,6 +2418,8 @@ test("the library's Inbox shows the unread count after it paints, refreshes on f
   };
   const opened = [];
   const inboxCount = new InboxCount({ call: tool });
+  // The shell binds the count to the signed-in account.
+  inboxCount.bind("user:alice");
   const { host, unmount } = await mount(
     createElement(
       Library,

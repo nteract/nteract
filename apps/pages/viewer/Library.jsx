@@ -258,10 +258,10 @@ export function Library({
     bodySearch.bind(principal);
   }, [bodySearch, principal]);
   // The Inbox count is asked for after the library paints, beside its
-  // listing, and again whenever this tab comes back into view.
+  // listing, and again whenever this tab comes back into view. The shell
+  // binds it to the signed-in account.
   useEffect(() => {
     if (!inboxCount) return;
-    inboxCount.bind(principal);
     inboxCount.refresh();
     const again = () => {
       if (document.visibilityState === "visible") inboxCount.refresh();

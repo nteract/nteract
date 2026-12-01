@@ -339,6 +339,37 @@ test("/inbox renders from the shell, keeps its filter in the address, and the li
   }
 });
 
+test("an inbox found unavailable from /inbox hides the library's Inbox without asking again", async () => {
+  history.replaceState(null, "", "/inbox");
+  try {
+    const app = await boot(signedIn, {
+      ...catalog,
+      list_comment_inbox: () =>
+        Response.json(
+          { error: "The comment inbox is not available", code: "comment_inbox_unavailable" },
+          { status: 404 },
+        ),
+    });
+    await settle();
+    assert.equal(
+      document.querySelector(".inbox-state")?.textContent,
+      "The comment inbox is not available here.",
+    );
+    const asked = app.requests.filter((name) => name === "list_comment_inbox").length;
+    await act(() => document.querySelector(".index-nav a").click());
+    await settle();
+    assert.equal(location.pathname, "/");
+    assert.equal(document.querySelector("a.library-inbox"), null);
+    assert.equal(
+      app.requests.filter((name) => name === "list_comment_inbox").length,
+      asked,
+      "the library asks no doomed count",
+    );
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
 test("Home is the Pages library and starts the editor import at boot", async () => {
   history.replaceState(null, "", "/");
   const before = globalThis.__editorImports ?? 0;

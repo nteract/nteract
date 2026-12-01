@@ -1062,6 +1062,10 @@ function App() {
           pageRefs.session(result.identity?.principal ?? null);
         }
         authentication.current = result;
+        // The Inbox count follows the signed-in account from here, whatever
+        // screen shows, so the inbox screen and the mark sender can report
+        // to it before the library ever mounts.
+        inboxCount.bind(result.identity?.principal ?? null);
         setMenuAccount(result.identity && { ...result.identity, ...accountMenu });
         const live = host.current;
         if (!live) {
