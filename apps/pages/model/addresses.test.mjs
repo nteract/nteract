@@ -460,7 +460,7 @@ test("every operation refuses an id of the wrong kind, naming what takes it", ()
   // neither.
   for (const operation of [
     { op: "insert_markdown", markdown: "x", after_node_id: image },
-    { op: "insert_node", node: dataframe, after_node_id: image },
+    { op: "insert_node", ...dataframe, after_node_id: image },
     { op: "insert_image", asset_id: ASSET, alt: "", after_node_id: image },
   ])
     refusedKind(
@@ -516,7 +516,7 @@ test("old address fields are refused like any field an operation doesn't take", 
     { op: "insert_markdown", markdown: "x", after_block_id: keys[0] },
     { op: "set_image", node_id: imageIds(doc, keys[0])[0].id, image_id: "1@ab", alt: "x" },
     { op: "insert_image", asset_id: ASSET, alt: "", after_block_id: null },
-    { op: "insert_node", node: dataframe, after_block_id: null },
+    { op: "insert_node", ...dataframe, after_block_id: null },
   ])
     assert.throws(
       () => edit(doc, [operation]),
@@ -599,7 +599,7 @@ test("inserts return the new ids, and the next request uses them with no read", 
       after_node_id: blockAddress(doc, keys[0]),
     },
     { op: "insert_image", asset_id: ASSET, alt: "Picture", after_node_id: null },
-    { op: "insert_node", node: dataframe },
+    { op: "insert_node", ...dataframe },
   ]);
   const [markdown, picture, table] = result.edits;
   // A block's id makes a new block, named by node_id. Null and an omitted

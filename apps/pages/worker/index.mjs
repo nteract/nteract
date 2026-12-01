@@ -2039,6 +2039,7 @@ const gateway = {
           },
           env,
           {
+            canShare: !(identity.credentialKind === "oauth" && !identity.canShare),
             onInitialize: (params) => {
               const declared = declaredLabels(request);
               const mcpClient = mcpClientLabel(params.clientInfo);
@@ -9191,8 +9192,7 @@ export class Page {
                 // A new table binding must resolve now. Existing consumers remain
                 // readable after deletion or history eviction.
                 for (const op of inserts) {
-                  const binding =
-                    op.op === "insert_node" ? op.node?.attrs?.binding : op.attrs?.binding;
+                  const binding = op.attrs?.binding;
                   if (!binding) continue;
                   const source = readSource(this.sourcesView(), binding.source_id);
                   if (

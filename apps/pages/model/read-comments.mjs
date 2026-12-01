@@ -85,18 +85,20 @@ function message(id, value) {
   };
 }
 
-/** The key of the block the node_id filter names. A node's or an image's id
- * is refused as the wrong kind; an id that names nothing is not a selector. */
-function filterBlock(doc, address) {
+/** The target the node_id filter names: a whole block or a top-level node's
+ * range inside its block. An image's id is refused as the wrong kind. */
+function filterTarget(doc, address) {
   try {
     return resolveAddressFor(addressIndex(doc), doc, address, {
       op: "list_page_comments",
       field: "node_id",
-      kinds: ["block"],
-    }).key;
+      kinds: ["block", "node"],
+    });
   } catch (error) {
     if (error.code === "wrong_address_kind") throw error;
-    invalid("node_id doesn't name a block in this Page; read the Page again for current ids");
+    invalid(
+      "node_id doesn't name a block or node in this Page; read the Page again for current ids",
+    );
   }
 }
 /** Compact read-only threads; message_count includes body-free deleted
@@ -107,7 +109,7 @@ function filterBlock(doc, address) {
 export function projectReadComments(doc, options = {}, commentsDoc) {
   const filter = selectors(options),
     comments = threadsOf(doc, commentsDoc);
-  const blockKey = filter.block === undefined ? undefined : filterBlock(doc, filter.block);
+  const target = filter.block === undefined ? undefined : filterTarget(doc, filter.block);
   if (filter.ids)
     for (const id of filter.ids)
       if (!Object.hasOwn(comments, id))
@@ -122,7 +124,18 @@ export function projectReadComments(doc, options = {}, commentsDoc) {
     : Object.entries(comments);
   return threads
     .filter(([, thread]) => filter.state === "all" || thread.status?.value === filter.state)
-    .filter(([, thread]) => blockKey === undefined || blockId(thread) === blockKey)
+    .filter(([, thread]) => {
+      if (!target) return true;
+      if (blockId(thread) !== target.key) return false;
+      if (target.kind === "block") return true;
+      if (thread.target?.kind !== "selection") return false;
+      const resolved = selectionContext(doc, thread.target);
+      return (
+        resolved?.status === "attached" &&
+        resolved.start.offsetUtf16 < target.end &&
+        resolved.end.offsetUtf16 > target.start
+      );
+    })
     .map(([id, thread]) => {
       const targetBlock = blockId(thread),
         messages = thread.messages ?? {};

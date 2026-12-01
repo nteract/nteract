@@ -4,7 +4,7 @@ import { SEARCH_TOOL, handleMcp as handleMcpRequest, listedTools, tools } from "
 import { PRODUCT_NAME } from "../shared/product.mjs";
 import { logUsage } from "../worker/usage.mjs";
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
-const handleMcp = (request, invoke) => handleMcpRequest(request, invoke, env);
+const handleMcp = (request, invoke, options) => handleMcpRequest(request, invoke, env, options);
 const request = (method, params = {}, id = 1) =>
   new Request("http://127.0.0.1:9477/mcp", {
     method: "POST",
@@ -1119,13 +1119,13 @@ test("MCP lists create_page_asset_upload for any client with write scope, and po
   const insertImage = all.find((tool) => tool.name === "edit_page").inputSchema.properties
     .operations.items;
   assert.match(insertImage.properties.asset_id.description, /create_page_asset_upload/);
-  // A dataframe node shows Parquet or CSV, in insert_node and set_node.
+  // A dataframe node shows Parquet or CSV, and insert_node shares top-level type + attrs.
   const tableTypes = ["application/vnd.apache.parquet", "text/csv"];
-  assert.deepEqual(
-    insertImage.properties.node.properties.attrs.properties.media_type.enum,
-    tableTypes,
-  );
+  assert.equal(insertImage.properties.node, undefined);
   assert.deepEqual(insertImage.properties.attrs.properties.media_type.enum, tableTypes);
+  assert.ok(insertImage.properties.type.enum.includes("dataframe"));
+  assert.ok(insertImage.properties.type.enum.includes("view"));
+  assert.equal(insertImage.properties.attrs.properties.view_id.type, "string");
   const initialization = await handleMcp(
     request("initialize", {
       protocolVersion: "2025-06-18",
@@ -1443,6 +1443,100 @@ test("no MCP tool tells a caller to build its key from a prefix", () => {
     const key = tool.inputSchema.properties?.nonce;
     if (key?.description) assert.doesNotMatch(key.description, /prefix/, tool.name);
   }
+});
+
+test("pages:share scope gating omits sharing tools from tools/list while keeping WWW-Authenticate challenge on direct calls", async () => {
+  const full = await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"), {
+    canShare: true,
+  });
+  const gated = await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"), {
+    canShare: false,
+  });
+  const fullTools = (await full.json()).result.tools;
+  const gatedTools = (await gated.json()).result.tools;
+  const shareNames = [
+    "get_page_access",
+    "manage_page_access",
+    "get_project_access",
+    "manage_project_access",
+  ];
+  for (const name of shareNames) {
+    assert.ok(
+      fullTools.some((t) => t.name === name),
+      `full list includes ${name}`,
+    );
+    assert.ok(!gatedTools.some((t) => t.name === name), `gated list omits ${name}`);
+  }
+  const savedBytes =
+    Buffer.byteLength(JSON.stringify(fullTools)) - Buffer.byteLength(JSON.stringify(gatedTools));
+  assert.ok(savedBytes > 2400, `expected >2.4 KB savings, got ${savedBytes} B`);
+
+  // Calling a gated share tool directly still hits invoke and returns the pages:share challenge.
+  const direct = await handleMcp(
+    new Request("https://pages.example/mcp", {
+      method: "POST",
+      headers: {
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        authorization: "Bearer pages_token_without_share",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "manage_page_access",
+          arguments: {
+            page_id: "33333333-3333-4333-8333-333333333333",
+            action: "invite",
+            email: "a@example.com",
+            role: "viewer",
+            expected_revision: 1,
+            nonce: "n1",
+          },
+        },
+      }),
+    }),
+    async () =>
+      Response.json(
+        { code: "oauth_insufficient_scope", error: "Missing pages:share scope" },
+        { status: 403 },
+      ),
+    { canShare: false },
+  );
+  const body = await direct.json();
+  assert.equal(body.result.isError, true);
+  assert.match(
+    body.result._meta["mcp/www_authenticate"][0],
+    /scope="pages:read pages:write pages:share"/,
+  );
+
+  // Initialize instructions mention sharing only when the connection lacks pages:share.
+  const initFull = await (
+    await handleMcp(
+      request("initialize", {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1.0" },
+      }),
+      async () => assert.fail("unexpected call"),
+      { canShare: true },
+    )
+  ).json();
+  const initGated = await (
+    await handleMcp(
+      request("initialize", {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1.0" },
+      }),
+      async () => assert.fail("unexpected call"),
+      { canShare: false },
+    )
+  ).json();
+  assert.doesNotMatch(initFull.result.instructions, /Sharing tools are hidden/);
+  assert.match(initGated.result.instructions, /Sharing tools are hidden.*pages:share/);
+  assert.ok(initGated.result.instructions.length <= 1400);
 });
 
 test("MCP Events stays unavailable until durable delivery and safe transport are integrated", async () => {

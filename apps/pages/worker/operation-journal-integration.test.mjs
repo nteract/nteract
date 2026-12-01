@@ -1488,7 +1488,8 @@ test("Page dataframe insertion checks storage once and replays without it", asyn
     operations: [
       {
         op: "insert_node",
-        node: { type: "dataframe", attrs: { asset_id: assetId, title: "Usage" } },
+        type: "dataframe",
+        attrs: { asset_id: assetId, title: "Usage" },
         after_node_id: before.blocks.at(-1).node_id,
       },
     ],
@@ -1571,7 +1572,7 @@ test("Page dataframe preflight refuses missing, image, malformed and mismatched 
       nonce: `dataframe-${name.replaceAll(" ", "-")}`,
       operations: [
         { op: "set_title", title: "Must not apply" },
-        { op: "insert_node", node: { type: "dataframe", attrs } },
+        { op: "insert_node", type: "dataframe", attrs },
       ],
     };
     const response = await f.request("edit_page", args);

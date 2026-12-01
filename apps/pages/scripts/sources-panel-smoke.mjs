@@ -130,24 +130,20 @@ try {
   await edit([
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: {
-          title: "Usage table",
-          binding: { source_id: "usage" },
-          media_type: "application/vnd.apache.parquet",
-        },
+      type: "dataframe",
+      attrs: {
+        title: "Usage table",
+        binding: { source_id: "usage" },
+        media_type: "application/vnd.apache.parquet",
       },
     },
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: {
-          title: "Pinned baseline",
-          binding: { source_id: "usage", revision: "1" },
-          media_type: "application/vnd.apache.parquet",
-        },
+      type: "dataframe",
+      attrs: {
+        title: "Pinned baseline",
+        binding: { source_id: "usage", revision: "1" },
+        media_type: "application/vnd.apache.parquet",
       },
     },
     {
@@ -166,7 +162,7 @@ try {
       },
       data: { rows: { source_id: "usage" } },
     },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "activity" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "activity" } },
   ]);
   await panel.getByRole("button", { name: /Workspace usage Parquet/ }).click();
   await expect(panel).toContainText("Used on this Page · 3", { timeout: 30000 });
@@ -321,7 +317,7 @@ try {
         op: "insert_markdown",
         markdown: "## Custom view\n\nThis view reads JavaScript, CSS and a binary asset.",
       },
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "widget" } } },
+      { op: "insert_node", type: "view", attrs: { view_id: "widget" } },
     ]);
     await expect(page.locator(".sources-line")).toHaveAttribute("data-source-count", "3");
     await expect(page.locator(".sources-line")).not.toContainText("Widget renderer");
@@ -507,24 +503,20 @@ try {
   await edit([
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: {
-          title: "Attached results",
-          asset_id: asset,
-          media_type: "application/vnd.apache.parquet",
-        },
+      type: "dataframe",
+      attrs: {
+        title: "Attached results",
+        asset_id: asset,
+        media_type: "application/vnd.apache.parquet",
       },
     },
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: {
-          title: "Alternate results",
-          asset_id: asset,
-          media_type: "application/vnd.apache.parquet",
-        },
+      type: "dataframe",
+      attrs: {
+        title: "Alternate results",
+        asset_id: asset,
+        media_type: "application/vnd.apache.parquet",
       },
     },
   ]);

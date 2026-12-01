@@ -353,7 +353,8 @@ test("delete_node removes a dataframe and an unknown node, which have no text", 
   doc = edit(doc, [
     {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: assetId, title: "T" } },
+      type: "dataframe",
+      attrs: { asset_id: assetId, title: "T" },
       after_node_id: blockAddress(doc, orderedBlockIds(doc)[0]),
     },
   ]).doc;

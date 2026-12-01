@@ -1038,13 +1038,11 @@ export function bodyOperations(entries, units) {
     unit.dataframe
       ? {
           op: "insert_node",
-          node: {
-            type: "dataframe",
-            attrs: {
-              asset_id: unit.dataframe.asset_id,
-              media_type: unit.dataframe.media_type,
-              ...(unit.dataframe.title !== undefined && { title: unit.dataframe.title }),
-            },
+          type: "dataframe",
+          attrs: {
+            asset_id: unit.dataframe.asset_id,
+            media_type: unit.dataframe.media_type,
+            ...(unit.dataframe.title !== undefined && { title: unit.dataframe.title }),
           },
           ...(after !== undefined && { after_node_id: after }),
         }

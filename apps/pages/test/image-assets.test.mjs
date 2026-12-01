@@ -629,7 +629,8 @@ test("a Parquet upload is stored once, Page-scoped, and served as a download", a
         size: parquetBytes().length,
         insert: {
           op: "insert_node",
-          node: { type: "dataframe", attrs: { asset_id: dataset.asset_id } },
+          type: "dataframe",
+          attrs: { asset_id: dataset.asset_id },
         },
       },
     );
@@ -753,7 +754,8 @@ test("a dataset copies to another Page under the same id, once", async (t) => {
     size: parquetBytes().length,
     insert: {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: dataset.asset_id } },
+      type: "dataframe",
+      attrs: { asset_id: dataset.asset_id },
     },
   });
   const stored = f.env.PAGES_ASSETS.objects.get(imageAssetKey(pageId, dataset.asset_id));

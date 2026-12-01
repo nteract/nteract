@@ -151,7 +151,7 @@ async function setViewOk(...args) {
   return result.body;
 }
 const placeView = (pageId, view_id) =>
-  editOk(pageId, [{ op: "insert_node", node: { type: "view", attrs: { view_id } } }]);
+  editOk(pageId, [{ op: "insert_node", type: "view", attrs: { view_id } }]);
 
 const embeds = (page) => page.locator("wg-content section.wordgard-view-embed");
 const embed = (page, viewId) =>

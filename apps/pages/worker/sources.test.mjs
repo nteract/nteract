@@ -850,7 +850,7 @@ test("stored usage tables follow or pin in place; deletion is fenced, durable an
   };
   await write([usage()]);
   const inserted = await write([
-    { op: "insert_node", node: { type: "dataframe", attrs: { asset_id: first, title: "Usage" } } },
+    { op: "insert_node", type: "dataframe", attrs: { asset_id: first, title: "Usage" } },
   ]);
   const node_id = inserted.result.edits[0].nodes[0];
   // The table goes into the Page's last block; the receipt names that block.
@@ -930,12 +930,12 @@ test("new table bindings require a source and retained revision; failed edits le
     { source_id: "usage", revision: 1 },
   ]) {
     const refused = await h.setSource(h.host, [
-      { op: "insert_node", node: { type: "dataframe", attrs: { binding } } },
+      { op: "insert_node", type: "dataframe", attrs: { binding } },
     ]);
     assert.ok(refused.status >= 400 && refused.status < 500, JSON.stringify(refused.body));
   }
   const made = await h.setSource(h.host, [
-    { op: "insert_node", node: { type: "dataframe", attrs: { binding: { source_id: "usage" } } } },
+    { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: "usage" } } },
   ]);
   assert.equal(made.status, 200, JSON.stringify(made.body));
   const node_id = made.body.result.edits[0].nodes[0];
@@ -990,7 +990,7 @@ test("ESM and WAV sources bind to an executable view through the real Page host"
     ["code", "recording"],
   );
   const placed = await h.setSource(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "audio" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "audio" } },
   ]);
   assert.equal(placed.status, 200, JSON.stringify(placed.body));
   const bad = await h.setSource(h.host, [
@@ -1449,7 +1449,7 @@ test("a module view saved against inline sources reads their stored code", async
     ["main", "helper"],
   );
   const placed = await h.setSource(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "chart" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "chart" } },
   ]);
   assert.equal(placed.status, 200, JSON.stringify(placed.body));
 });

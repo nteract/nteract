@@ -393,7 +393,8 @@ test("a client-attached CSV file retains its declared type and original bytes", 
   assert.equal(asset.mime_type, "text/csv");
   assert.deepEqual(asset.insert, {
     op: "insert_node",
-    node: { type: "dataframe", attrs: { asset_id: asset.asset_id, media_type: "text/csv" } },
+    type: "dataframe",
+    attrs: { asset_id: asset.asset_id, media_type: "text/csv" },
   });
   const [stored] = f.env.PAGES_ASSETS.objects.values();
   assert.deepEqual(stored.bytes, bytes);
@@ -420,7 +421,8 @@ test("a Parquet file imports as a dataset whose insert is a dataframe", async (t
   assert.equal(asset.width, undefined);
   assert.deepEqual(asset.insert, {
     op: "insert_node",
-    node: { type: "dataframe", attrs: { asset_id: asset.asset_id } },
+    type: "dataframe",
+    attrs: { asset_id: asset.asset_id },
   });
   // A claimed type the bytes don't match is refused before storage.
   const mislabeled = await f.run({ file: descriptor({ mime_type: "image/png" }) });

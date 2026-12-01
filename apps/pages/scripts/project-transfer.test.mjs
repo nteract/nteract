@@ -393,10 +393,10 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
           else if (op.op === "insert_markdown")
             place({ id: crypto.randomUUID(), markdown: op.markdown });
           else if (op.op === "insert_node") {
-            const { attrs } = op.node;
+            const { attrs } = op;
             // validateNodeInsertion's shape (model/page.mjs).
             if (
-              op.node.type !== "dataframe" ||
+              op.type !== "dataframe" ||
               Object.keys(attrs).some(
                 (key) => !["asset_id", "media_type", "title"].includes(key),
               ) ||
@@ -407,7 +407,7 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
               return fail("invalid_node");
             const { asset_id } = attrs;
             if (!assets.has(`${page.page_id}/${asset_id}`)) return fail("dataset_not_found");
-            place(dataframeBlock(page.page_id, op.node.attrs));
+            place(dataframeBlock(page.page_id, op.attrs));
           } else if (op.op === "set_image") {
             // An image's id is `<index>@<block id>`, as the outline reports it.
             const [imageIndex, blockId] = op.node_id.split("@");
@@ -2041,7 +2041,8 @@ test("bodyOperations carries entry.block across nodes, uses only node ops, and f
   const frame = (asset_id) => ({ dataframe: { asset_id, src: "/x", media_type: PARQUET } });
   const node = (asset_id, after) => ({
     op: "insert_node",
-    node: { type: "dataframe", attrs: { asset_id, media_type: PARQUET } },
+    type: "dataframe",
+    attrs: { asset_id, media_type: PARQUET },
     ...(after !== undefined && { after_node_id: after }),
   });
   assert.deepEqual(

@@ -86,7 +86,7 @@ try {
       data: { usage: { source_id: "usage" } },
       view_revision: null,
     },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "surface" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "surface" } },
   ]) {
     const current = await tool("read_page", { page_id: id, comments: "none" });
     await tool("edit_page", {

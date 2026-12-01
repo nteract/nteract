@@ -459,7 +459,8 @@ test("set_view, then insert_node after a paragraph's id, puts the view inside it
   const placed = await h.edit(h.host, [
     {
       op: "insert_node",
-      node: { type: "view", attrs: { view_id: "daily" } },
+      type: "view",
+      attrs: { view_id: "daily" },
       after_node_id: before,
     },
   ]);
@@ -489,7 +490,7 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   const h = await viewsHost(t);
   const before = await h.tool(h.host, "read_page", { include_content: false });
   const unknown = await h.edit(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "daily" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "daily" } },
   ]);
   assert.equal(unknown.status, 400, JSON.stringify(unknown.body));
   assert.equal(unknown.body.code, "unknown_view");
@@ -501,7 +502,7 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   const after = await h.tool(h.host, "read_page", { include_content: false });
   assert.equal(after.body.revision, before.body.revision, "the Page is unchanged");
   const malformed = await h.edit(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "Not An Id" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "Not An Id" } },
   ]);
   assert.equal(malformed.status, 400, JSON.stringify(malformed.body));
   assert.equal(malformed.body.code, "invalid_edit_selector");
@@ -509,7 +510,7 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
 
   assert.equal((await h.setView(h.host)).status, 200);
   const other = await h.edit(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "weekly" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "weekly" } },
   ]);
   assert.equal(other.body.code, "unknown_view");
   assert.equal(
@@ -518,7 +519,7 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   );
   assert.deepEqual(other.body.view_ids, ["daily"]);
   const inserted = await h.edit(h.host, [
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "daily" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "daily" } },
   ]);
   assert.equal(inserted.status, 200, JSON.stringify(inserted.body));
   const edit = inserted.body.result.edits[0];

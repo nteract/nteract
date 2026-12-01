@@ -209,9 +209,7 @@ try {
         view_revision: null,
       },
     ]);
-    await editOk(pageId, [
-      { op: "insert_node", node: { type: "view", attrs: { view_id: viewId } } },
-    ]);
+    await editOk(pageId, [{ op: "insert_node", type: "view", attrs: { view_id: viewId } }]);
   }
   const paragraphs = Array.from(
     { length: 12 },

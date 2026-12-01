@@ -47,7 +47,8 @@ const ownBlock = (operations) => {
 };
 const view = (view_id = "daily") => ({
   op: "insert_node",
-  node: { type: "view", attrs: { view_id } },
+  type: "view",
+  attrs: { view_id },
 });
 
 test("insert_node writes one view marker with its view_id and stamps the feature", () => {
@@ -108,7 +109,7 @@ test("a view lands between two passages: after a node in its block, or appended 
 test("insert_node refuses a malformed view node, naming the attr and its rule", () => {
   const pattern = "attrs.view_id must match ^[a-z][a-z0-9_-]{0,63}$, not constructor or prototype";
   for (const [attrs, message] of [
-    [undefined, "a view node's attrs must be {view_id}"],
+    [undefined, "insert_node requires attrs"],
     [[], "a view node's attrs must be {view_id}"],
     [{}, "a view node needs attrs.view_id: the view_id a set_view on this Page created"],
     [{ view_id: "" }, pattern],
@@ -119,30 +120,35 @@ test("insert_node refuses a malformed view node, naming the attr and its rule", 
     [{ asset_id: "d".repeat(64) }, `a view node's attrs take view_id only, not "asset_id"`],
   ])
     assert.throws(
-      () => validateNodeInsertion({ op: "insert_node", node: { type: "view", attrs } }),
+      () => validateNodeInsertion({ op: "insert_node", type: "view", attrs }),
       { message },
       JSON.stringify(attrs),
     );
   for (const [op, message] of [
-    [{ op: "insert_node" }, /: insert_node requires node: /],
+    [{ op: "insert_node" }, /: insert_node requires type /],
+    [{ op: "insert_node", type: "view" }, /: insert_node requires attrs$/],
     [
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "a" } }, after: "x" },
-      /: insert_node does not take after; it takes node and after_node_id$/,
+      { op: "insert_node", type: "view", attrs: { view_id: "a" }, after: "x" },
+      /: insert_node does not take after; it takes type, attrs and after_node_id$/,
     ],
     [
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "a" }, id: 1 } },
-      /: insert_node's node takes type and attrs, not "id"$/,
+      { op: "insert_node", node: { type: "view", attrs: { view_id: "a" } } },
+      /: insert_node does not take node; it takes type, attrs and after_node_id$/,
     ],
     [
-      { op: "insert_node", node: { type: "chart", attrs: { view_id: "a" } } },
-      /: node\.type must be .*view, not "chart"$/,
+      { op: "insert_node", type: "chart", attrs: { view_id: "a" } },
+      /: insert_node type must be .*view, not "chart"$/,
     ],
     [
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "a" } }, after_node_id: 7 },
+      { op: "insert_node", type: "view", attrs: { view_id: "a" }, after_node_id: 7 },
       /: after_node_id must be a block's or a top-level node's id, or null to insert first$/,
     ],
   ])
     assert.throws(() => validateNodeInsertion(op), message, JSON.stringify(op));
+
+  const flatResult = ownBlock([{ op: "insert_node", type: "view", attrs: { view_id: "daily" } }]);
+  assert.equal(flatResult.result.edits[0].type, "view");
+  assert.equal(projectPage(flatResult.doc).blocks[1].markdown, line("daily"));
 });
 
 test("a view reads back as its line, from the node alone", () => {
@@ -196,7 +202,8 @@ test("setRichMarkdownKeepingNodes keeps a view whose line is unchanged, and refu
 // through setRichMarkdownKeepingNodes so the kept node stays the stored one.
 const dataframeNode = {
   op: "insert_node",
-  node: { type: "dataframe", attrs: { asset_id: "d".repeat(64), title: "Usage" } },
+  type: "dataframe",
+  attrs: { asset_id: "d".repeat(64), title: "Usage" },
 };
 const withProse = (insert, markdown) => {
   const { doc } = ownBlock([insert]);

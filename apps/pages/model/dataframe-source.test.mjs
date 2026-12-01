@@ -23,7 +23,7 @@ function edit(doc, operations) {
 }
 const entry = (doc) =>
   projectReadContent(doc, { include_content: false }).outline.find((n) => n.type === "dataframe");
-const insert = (attrs) => ({ op: "insert_node", node: { type: "dataframe", attrs } });
+const insert = (attrs) => ({ op: "insert_node", type: "dataframe", attrs });
 /** The fixture with a dataframe in a block of its own after the prose. */
 function withFrame(attrs) {
   const doc = fixture();

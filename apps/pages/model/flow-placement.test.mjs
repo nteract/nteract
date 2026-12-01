@@ -58,9 +58,7 @@ test("a Page built in pieces by appends is one block", () => {
   for (const markdown of ["## One", "Body one.", "## Two", "- a\n- b", "Closing."])
     ({ doc } = edit(doc, [{ op: "insert_markdown", markdown }]));
   doc = edit(doc, [{ op: "insert_image", asset_id: ASSET, alt: "Chart" }]).doc;
-  doc = edit(doc, [
-    { op: "insert_node", node: { type: "dataframe", attrs: { asset_id: ASSET } } },
-  ]).doc;
+  doc = edit(doc, [{ op: "insert_node", type: "dataframe", attrs: { asset_id: ASSET } }]).doc;
   assert.deepEqual(orderedBlockIds(doc), [KEY]);
   assert.equal(nodeAddresses(doc, KEY).length, 8);
 });

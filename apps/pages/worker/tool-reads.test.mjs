@@ -621,7 +621,7 @@ test("a malformed widget keeps Page reads and its repair revision available", as
     applyPageOperation(draft, {
       operation: "edit_page",
       arguments: {
-        operations: [{ op: "insert_node", node: { type: "view", attrs: { view_id: "widget" } } }],
+        operations: [{ op: "insert_node", type: "view", attrs: { view_id: "widget" } }],
       },
     }),
   );

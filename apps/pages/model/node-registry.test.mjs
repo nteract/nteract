@@ -161,15 +161,15 @@ test("insertedViews lists each view a batch's view nodes name, validated", () =>
   const b = "b".repeat(64);
   assert.deepEqual(
     insertedViews([
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "revenue" } } },
-      { op: "insert_node", node: { type: "dataframe", attrs: { asset_id: b } } },
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "revenue" } } },
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "costs" } } },
+      { op: "insert_node", type: "view", attrs: { view_id: "revenue" } },
+      { op: "insert_node", type: "dataframe", attrs: { asset_id: b } },
+      { op: "insert_node", type: "view", attrs: { view_id: "revenue" } },
+      { op: "insert_node", type: "view", attrs: { view_id: "costs" } },
     ]),
     ["revenue", "costs"],
   );
   for (const attrs of [{}, { view_id: "Bad" }, { view_id: "__proto__" }, { view_id: "a", x: 1 }])
-    assert.throws(() => insertedViews([{ op: "insert_node", node: { type: "view", attrs } }]));
+    assert.throws(() => insertedViews([{ op: "insert_node", type: "view", attrs }]));
 });
 
 test("insertedAssets lists each stored asset a batch names, validated", () => {
@@ -182,7 +182,7 @@ test("insertedAssets lists each stored asset a batch names, validated", () => {
         { op: "insert_image", asset_id: a, alt: "one" },
         { op: "insert_image", asset_id: a, alt: "again" },
         { op: "replace_match", block_id: "x", match_text: "y", replacement: "z" },
-        { op: "insert_node", node: { type: "dataframe", attrs: { asset_id: b } } },
+        { op: "insert_node", type: "dataframe", attrs: { asset_id: b } },
       ],
       pageId,
     ),
@@ -193,10 +193,7 @@ test("insertedAssets lists each stored asset a batch names, validated", () => {
   );
   assert.throws(() => insertedAssets([{ op: "insert_image", asset_id: "nope", alt: "" }], pageId));
   assert.throws(() =>
-    insertedAssets(
-      [{ op: "insert_node", node: { type: "video", attrs: { asset_id: b } } }],
-      pageId,
-    ),
+    insertedAssets([{ op: "insert_node", type: "video", attrs: { asset_id: b } }], pageId),
   );
 });
 
