@@ -1,5 +1,6 @@
 import { createContext, useState } from "react";
 
+export const CommentAuthorPictures = createContext(null);
 export const ViewerProfile = createContext(null);
 
 /** A profile image, or the caller's fallback when there is none or it fails to

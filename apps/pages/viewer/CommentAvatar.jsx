@@ -3,7 +3,7 @@
 // /inbox loads from the shell, stays free of it.
 import { useContext, useEffect, useState } from "react";
 import { AgentMark, agentMarkFor, markHasTile, modelMarkFor } from "./AgentMark.jsx";
-import { ProfilePicture, ViewerProfile } from "./ProfilePicture.jsx";
+import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.jsx";
 import { attribution, modelNote } from "./comment-thread-display.mjs";
 
 /** The current time, refreshed each minute so relative times stay honest. */
@@ -33,6 +33,9 @@ function AvatarBadge({ who, mark }) {
 
 export function Avatar({ author, size = 24 }) {
   const viewer = useContext(ViewerProfile);
+  const pictures = useContext(CommentAuthorPictures);
+  const picture =
+    author?.principal === viewer?.principal ? viewer?.picture : pictures?.get(author?.principal);
   const who = attribution(author);
   const mark = who.agent ? agentMarkFor(author?.driver) : null;
   const title = [who.label, modelNote(who)].filter(Boolean).join("\n");
@@ -62,12 +65,9 @@ export function Avatar({ author, size = 24 }) {
       title={title}
       aria-hidden="true"
     >
-      {!who.agent &&
-      author?.principal &&
-      author.principal === viewer?.principal &&
-      viewer.picture ? (
+      {!who.agent && author?.principal && picture ? (
         <ProfilePicture
-          imageUrl={viewer.picture}
+          imageUrl={picture}
           className="comment-avatar-picture"
           fallback={who.initials}
         />
