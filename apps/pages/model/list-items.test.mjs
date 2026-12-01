@@ -1,0 +1,307 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as A from "@automerge/automerge";
+import { applyPageOperation, createPageData, initializePage } from "./page.mjs";
+import { projectReadContent } from "./read-content.mjs";
+import { projectReadChanges } from "./read-changes.mjs";
+import { guardPassageEdits } from "./passage-edits.mjs";
+import { guardCommentIntent } from "./comment-guard.mjs";
+
+const PAGE_ID = "33333333-3333-4333-8333-333333333333";
+
+function makePage(markdown, actor = "aa".repeat(16)) {
+  const base = A.from(createPageData({ pageId: PAGE_ID, title: "Lists" }), { actor });
+  return A.change(base, (draft) => initializePage(draft, markdown));
+}
+
+function edit(doc, operations, actor) {
+  let result;
+  const next = A.change(A.clone(doc, actor ? { actor } : undefined), (draft) => {
+    result = applyPageOperation(draft, { operation: "edit_page", arguments: { operations } });
+  });
+  return { doc: next, result };
+}
+
+function editTarget(doc, baseHeads, operations) {
+  const guarded = guardPassageEdits(doc, baseHeads, operations);
+  return edit(doc, guarded.operations);
+}
+
+function listInfo(doc, kind) {
+  const read = projectReadContent(doc);
+  const entry = read.outline.find((e) => e.type === kind);
+  assert.ok(entry, `list of kind ${kind} should exist`);
+  return {
+    listId: entry.node_id,
+    itemIds: entry.items.map((item) => item.node_id),
+    entry,
+    markdown: read.blocks.map((b) => b.markdown).join("\n\n"),
+  };
+}
+
+const SAMPLE_LISTS = [
+  "- Open item one",
+  "- Open item two",
+  "- Open item three",
+  "",
+  "1. Step one",
+  "2. Step two",
+  "",
+  "- [ ] Ship PR 1",
+  "- [ ] Ship PR 1b",
+  "- [x] Ship PR 2",
+  "",
+  "Trailing paragraph.",
+].join("\n");
+
+test("read_page and read_page_changes expose stable item node_ids distinct from list node_id", () => {
+  const doc = makePage(SAMPLE_LISTS);
+  const bullet = listInfo(doc, "bullet-list");
+  const ordered = listInfo(doc, "ordered-list");
+  const task = listInfo(doc, "task-list");
+
+  assert.equal(bullet.itemIds.length, 3);
+  assert.equal(ordered.itemIds.length, 2);
+  assert.equal(task.itemIds.length, 3);
+  assert.equal(
+    new Set([bullet.listId, ...bullet.itemIds]).size,
+    4,
+    "bullet list id and all item ids are distinct (including item 0)",
+  );
+  assert.equal(new Set([ordered.listId, ...ordered.itemIds]).size, 3);
+  assert.equal(new Set([task.listId, ...task.itemIds]).size, 4);
+
+  // Reading by list_id returns items alongside markdown.
+  const byNode = projectReadContent(doc, { node_ids: [task.listId] });
+  assert.deepEqual(
+    byNode.nodes[0].items.map((i) => i.node_id),
+    task.itemIds,
+  );
+
+  // Reading directly by an item_id refuses with wrong_address_kind.
+  assert.throws(() => projectReadContent(doc, { node_ids: [bullet.itemIds[0]] }), {
+    status: 400,
+    code: "wrong_address_kind",
+  });
+
+  // read_page_changes includes items on changed list nodes.
+  const baseHeads = A.getHeads(doc);
+  const { doc: after } = edit(doc, [
+    { op: "set_node", node_id: task.itemIds[0], attrs: { checked: true } },
+  ]);
+  const delta = projectReadChanges(after, { since_heads: baseHeads });
+  assert.equal(delta.changes.length, 1);
+  assert.deepEqual(
+    delta.changes[0].items.map((i) => i.node_id),
+    task.itemIds,
+  );
+});
+
+test("item-scoped replace_match, format_match, and direct set_node checked toggle preserve item & list ids", () => {
+  const doc = makePage(SAMPLE_LISTS);
+  const bullet = listInfo(doc, "bullet-list");
+  const task = listInfo(doc, "task-list");
+
+  // "Open" appears in all 3 bullet items; scoping to itemIds[1] makes it unique without occurrence.
+  const { doc: next } = edit(doc, [
+    { op: "replace_match", node_id: bullet.itemIds[1], match_text: "Open", replacement: "Done" },
+    { op: "format_match", node_id: bullet.itemIds[2], match_text: "Open", add: { strong: true } },
+    { op: "set_node", node_id: task.itemIds[0], attrs: { checked: true } },
+    { op: "set_node", node_id: task.itemIds[2], attrs: { checked: false } },
+  ]);
+
+  const bulletAfter = listInfo(next, "bullet-list");
+  const taskAfter = listInfo(next, "task-list");
+  assert.equal(bulletAfter.listId, bullet.listId);
+  assert.deepEqual(bulletAfter.itemIds, bullet.itemIds);
+  assert.equal(taskAfter.listId, task.listId);
+  assert.deepEqual(taskAfter.itemIds, task.itemIds);
+  assert.match(bulletAfter.markdown, /- Open item one\n- Done item two\n- \*\*Open\*\* item three/);
+  assert.match(taskAfter.markdown, /- \[x\] Ship PR 1\n- \[ \] Ship PR 1b\n- \[ \] Ship PR 2/);
+
+  // Non-task list item refuses attrs.checked with node_type_mismatch.
+  assert.throws(
+    () => edit(doc, [{ op: "set_node", node_id: bullet.itemIds[0], attrs: { checked: true } }]),
+    (e) => e.editReason === "node_type_mismatch",
+  );
+});
+
+test("insert_markdown after item_id appends inside the list without nodes_would_join and rejects wrong kind", () => {
+  const doc = makePage(SAMPLE_LISTS);
+  const bullet = listInfo(doc, "bullet-list");
+  const ordered = listInfo(doc, "ordered-list");
+  const task = listInfo(doc, "task-list");
+
+  const { doc: next, result } = edit(doc, [
+    { op: "insert_markdown", after_node_id: bullet.itemIds[0], markdown: "- Inserted middle" },
+    {
+      op: "insert_markdown",
+      after_node_id: ordered.itemIds[1],
+      markdown: "1. Step three\n2. Step four",
+    },
+    { op: "insert_markdown", after_node_id: task.itemIds[2], markdown: "- [ ] Ship PR 3" },
+  ]);
+
+  const bulletAfter = listInfo(next, "bullet-list");
+  const orderedAfter = listInfo(next, "ordered-list");
+  const taskAfter = listInfo(next, "task-list");
+  assert.equal(bulletAfter.listId, bullet.listId);
+  assert.equal(bulletAfter.itemIds.length, 4);
+  assert.equal(bulletAfter.itemIds[0], bullet.itemIds[0]);
+  assert.deepEqual(result.edits[0].nodes, [bulletAfter.itemIds[1]]);
+  assert.equal(bulletAfter.itemIds[2], bullet.itemIds[1]);
+  assert.equal(orderedAfter.itemIds.length, 4);
+  assert.deepEqual(result.edits[1].nodes, [orderedAfter.itemIds[2], orderedAfter.itemIds[3]]);
+  assert.equal(taskAfter.itemIds.length, 4);
+  assert.deepEqual(result.edits[2].nodes, [taskAfter.itemIds[3]]);
+  assert.match(bulletAfter.markdown, /- Open item one\n- Inserted middle\n- Open item two/);
+  assert.match(taskAfter.markdown, /- \[x\] Ship PR 2\n- \[ \] Ship PR 3/);
+
+  // Inserting after listId (top-level) still inserts AFTER the list (paragraph works).
+  const { doc: afterList } = edit(next, [
+    { op: "insert_markdown", after_node_id: bullet.listId, markdown: "Paragraph below bullets." },
+  ]);
+  assert.match(
+    listInfo(afterList, "bullet-list").markdown,
+    /- Open item three\n\nParagraph below bullets\./,
+  );
+
+  // Refuses mismatched list kind or non-list Markdown.
+  for (const bad of ["Plain paragraph", "1. Wrong kind", "- [ ] Wrong kind", "- a\n\nPara"]) {
+    assert.throws(
+      () => edit(doc, [{ op: "insert_markdown", after_node_id: bullet.itemIds[0], markdown: bad }]),
+      (e) => e.editReason === "field_invalid",
+    );
+  }
+});
+
+test("delete_node removes list items in place (preserving item 1 id when item 0 is deleted) and refuses bad ranges", () => {
+  const doc = makePage(SAMPLE_LISTS);
+  const bullet = listInfo(doc, "bullet-list");
+  const ordered = listInfo(doc, "ordered-list");
+
+  // Delete item 0: item 1 becomes item 0 AND keeps its exact item_id!
+  const { doc: delFirst, result } = edit(doc, [{ op: "delete_node", node_id: bullet.itemIds[0] }]);
+  assert.equal(result.edits[0].type, "list-item");
+  const bulletAfter = listInfo(delFirst, "bullet-list");
+  assert.deepEqual(bulletAfter.itemIds, [bullet.itemIds[1], bullet.itemIds[2]]);
+  assert.doesNotMatch(bulletAfter.markdown, /Open item one/);
+
+  // Delete contiguous range of all remaining items removes the whole list cleanly.
+  const { doc: delAll, result: allRes } = edit(delFirst, [
+    {
+      op: "delete_node",
+      node_id: bulletAfter.itemIds[0],
+      through_node_id: bulletAfter.itemIds[1],
+    },
+  ]);
+  assert.equal(allRes.edits[0].deleted, 2);
+  assert.equal(
+    projectReadContent(delAll).outline.filter((e) => e.type === "bullet-list").length,
+    0,
+  );
+
+  // Refusals: cross-list, reversed, and mixed with top-level node.
+  for (const op of [
+    { op: "delete_node", node_id: bullet.itemIds[2], through_node_id: bullet.itemIds[0] },
+    { op: "delete_node", node_id: bullet.itemIds[0], through_node_id: ordered.itemIds[0] },
+    { op: "delete_node", node_id: bullet.itemIds[0], through_node_id: bullet.listId },
+    { op: "delete_node", node_id: bullet.listId, through_node_id: bullet.itemIds[0] },
+  ]) {
+    assert.throws(() => edit(doc, [op]), { status: 400, code: "invalid_delete" });
+  }
+});
+
+test("item ids are refused with wrong_address_kind by non-item ops and comments", () => {
+  const doc = makePage(SAMPLE_LISTS);
+  const bullet = listInfo(doc, "bullet-list");
+
+  for (const op of [
+    { op: "replace_nodes", node_id: bullet.itemIds[0], markdown: "- x" },
+    { op: "move_nodes", node_id: bullet.itemIds[0], after_node_id: bullet.itemIds[1] },
+    { op: "set_image", node_id: bullet.itemIds[0], alt: "x" },
+    { op: "insert_image", after_node_id: bullet.itemIds[0], asset_id: "a".repeat(64), alt: "" },
+    { op: "insert_node", after_node_id: bullet.itemIds[0], type: "view", attrs: { view_id: "v1" } },
+  ]) {
+    assert.throws(() => edit(doc, [op]), { status: 400, code: "wrong_address_kind" });
+  }
+
+  assert.throws(
+    () =>
+      guardCommentIntent(
+        doc,
+        "manage_page_comment",
+        { action: "add", node_id: bullet.itemIds[0], body: "hi", selected_text: "Open" },
+        A.getHeads(doc),
+      ),
+    { status: 400, code: "wrong_address_kind" },
+  );
+});
+
+test("conflict_scope target: concurrent list item inserts, adjacent deletes, edits, and task toggles", () => {
+  const base = makePage(SAMPLE_LISTS);
+  const baseHeads = A.getHeads(base);
+  const bullet = listInfo(base, "bullet-list");
+  const task = listInfo(base, "task-list");
+
+  // 1. Insert item + delete adjacent item vs stale edit to surviving item -> lands.
+  const delMiddle = edit(base, [{ op: "delete_node", node_id: bullet.itemIds[1] }]).doc;
+  const editedFirst = editTarget(delMiddle, baseHeads, [
+    { op: "replace_match", node_id: bullet.itemIds[0], match_text: "Open", replacement: "Done" },
+  ]).doc;
+  assert.match(listInfo(editedFirst, "bullet-list").markdown, /- Done item one\n- Open item three/);
+
+  const inserted = edit(base, [
+    { op: "insert_markdown", after_node_id: bullet.itemIds[2], markdown: "- Item four" },
+  ]).doc;
+  const editedAfterIns = editTarget(inserted, baseHeads, [
+    { op: "replace_match", node_id: bullet.itemIds[1], match_text: "Open", replacement: "Done" },
+  ]).doc;
+  assert.match(
+    listInfo(editedAfterIns, "bullet-list").markdown,
+    /- Done item two\n- Open item three\n- Item four/,
+  );
+
+  // 2. Deleting an item conflicts with a stale edit to that same item.
+  const delFirst = edit(base, [{ op: "delete_node", node_id: bullet.itemIds[0] }]).doc;
+  assert.throws(
+    () =>
+      editTarget(delFirst, baseHeads, [
+        {
+          op: "replace_match",
+          node_id: bullet.itemIds[0],
+          match_text: "Open",
+          replacement: "Done",
+        },
+      ]),
+    (e) =>
+      e.status === 409 &&
+      e.code === "edit_conflict" &&
+      e.details?.conflicts?.[0]?.reason === "target_structure_changed",
+  );
+
+  // 3. Two agents toggling different task items concurrently both land!
+  const toggledA = edit(base, [
+    { op: "set_node", node_id: task.itemIds[0], attrs: { checked: true } },
+  ]).doc;
+  const toggledBoth = editTarget(toggledA, baseHeads, [
+    { op: "set_node", node_id: task.itemIds[1], attrs: { checked: true } },
+  ]).doc;
+  assert.match(
+    listInfo(toggledBoth, "task-list").markdown,
+    /- \[x\] Ship PR 1\n- \[x\] Ship PR 1b\n- \[x\] Ship PR 2/,
+  );
+
+  // 4. Deleting a task item conflicts with a stale toggle on that task item.
+  const delTask = edit(base, [{ op: "delete_node", node_id: task.itemIds[1] }]).doc;
+  assert.throws(
+    () =>
+      editTarget(delTask, baseHeads, [
+        { op: "set_node", node_id: task.itemIds[1], attrs: { checked: true } },
+      ]),
+    (e) =>
+      e.status === 409 &&
+      e.code === "edit_conflict" &&
+      e.details?.conflicts?.[0]?.reason === "target_structure_changed",
+  );
+});

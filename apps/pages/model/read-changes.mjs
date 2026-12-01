@@ -5,6 +5,7 @@ import { nodeFields } from "./read-content.mjs";
 import { nodeIds } from "./node-ids.mjs";
 import { readableImageIds } from "./image-ids.mjs";
 import { tableRowsInBlock } from "./table-rows.mjs";
+import { listItemsInBlock } from "./list-items.mjs";
 import { commentMessageState, commentThreadState } from "./comment-content.mjs";
 import {
   nativeRead,
@@ -89,11 +90,19 @@ function nativeNodes(doc, blockId, headings) {
   }
   const imageIds = readableImageIds(doc, blockId, tree);
   let tableRowsByIndex;
+  let listItemsByIndex;
   if (tree.nodes.some((n) => readKind(n) === "table")) {
     try {
       tableRowsByIndex = tableRowsInBlock(doc, blockId).byTable;
     } catch {
       tableRowsByIndex = undefined;
+    }
+  }
+  if (tree.nodes.some((n) => ["bullet-list", "ordered-list", "task-list"].includes(readKind(n)))) {
+    try {
+      listItemsByIndex = listItemsInBlock(doc, blockId).byList;
+    } catch {
+      listItemsByIndex = undefined;
     }
   }
   tree.nodes.forEach((node, nodeIndex) => {
@@ -106,6 +115,7 @@ function nativeNodes(doc, blockId, headings) {
     }
     const nodeId = ids[nodeIndex].id;
     const tableRowIds = tableRowsByIndex?.get(nodeIndex)?.map((row) => row.id);
+    const listItemIds = listItemsByIndex?.get(nodeIndex)?.map((item) => item.id);
     entries.push({
       // A paragraph of unmarked text has no id; its index stands in.
       key: `${objectId}:${nodeId ?? `unmarked:${nodeIndex}`}`,
@@ -117,6 +127,7 @@ function nativeNodes(doc, blockId, headings) {
         pageId: doc.page_id,
         imageIds,
         tableRowIds,
+        listItemIds,
         metadata: tree.metadata,
       }),
       fingerprint: canonical(readFingerprint(node, tree.metadata)),

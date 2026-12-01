@@ -17,7 +17,7 @@ import { markerParents, textPath, updateSpansExactly } from "./richtext-format.m
 import { unreadableMarker } from "./wordgard-doc.mjs";
 import { newerContent, readableMarker, refuseUnreadableText } from "./richtext-spans.mjs";
 import { updateSpansConfig } from "./marks.mjs";
-import { locateRange } from "./replace-match.mjs";
+import { locateRange, withinListItem } from "./replace-match.mjs";
 import { refused } from "./edit-refusals.mjs";
 import {
   ALIGNMENTS,
@@ -181,13 +181,48 @@ const withAttrs = (span, attrs, type = span.value.type) => ({
   value: { ...span.value, type, attrs },
 });
 
-/** Change the type or attributes of the node that holds match_text. */
+/** Find the index in `spans` of the block marker at Automerge offset `offset`. */
+function markerIndexAt(spans, offset) {
+  let pos = 0;
+  for (let i = 0; i < spans.length; i++) {
+    const span = spans[i];
+    if (pos === offset && span.type === "block") return i;
+    pos += span.type === "text" ? span.value.length : 1;
+  }
+  return -1;
+}
+
+/** Change the type or attributes of the node that holds match_text, or of a
+ * list item addressed directly by its item `node_id` (e.g. toggling a task). */
 export function setNode(doc, id, input, trace, { anchor, reads } = {}) {
   const change = nodeChange(input);
-  const { path, start, end } = locateRange(doc, id, { ...input, op: "set_node" }, anchor, reads);
-  const spans = A.spans(doc, textPath(id));
-  refuseUnreadableText(spans, start, "set_node");
-  const index = targetMarker(spans, governingMarker(spans, start));
+  const path = textPath(id);
+  const spans = A.spans(doc, path);
+  let start;
+  let end;
+  let index;
+  if (input[withinListItem] && input.match_text === undefined) {
+    for (const field of ["context_before", "context_after", "occurrence", "all"]) {
+      if (input[field] !== undefined)
+        throw refused(
+          "field_invalid",
+          `set_node on a list item without match_text does not take ${field}`,
+          field,
+        );
+    }
+    const item = input[withinListItem];
+    if (item.outerAt === null || item.outerAt === undefined)
+      throw refused("node_type_mismatch", "This list item has no editable item marker", "node_id");
+    index = markerIndexAt(spans, item.outerAt);
+    if (index < 0)
+      throw refused("node_type_mismatch", "This list item has no editable item marker", "node_id");
+    start = item.start;
+    end = item.end;
+  } else {
+    ({ start, end } = locateRange(doc, id, { ...input, op: "set_node" }, anchor, reads));
+    refuseUnreadableText(spans, start, "set_node");
+    index = targetMarker(spans, governingMarker(spans, start));
+  }
   if (!readableMarker(spans[index].value))
     throw newerContent(
       "match_text is in a node from a newer version of Pages that this version can't read, so set_node can't change it. Remove the node with delete_node.",
