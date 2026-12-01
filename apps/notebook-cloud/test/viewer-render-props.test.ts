@@ -483,17 +483,17 @@ test("cloud viewer routes notebook header controls through the shared shell chro
   // own, which is what made buttons, badges, and text land on different insets.
   assert.match(
     sharedSharingPanelSource,
-    /function SharingRow\(\{ row, children \}: \{ row: SharingAccessRow; children\?: ReactNode \}\)/,
+    /function SharingRow\(\{[\s\S]*?\brow,[\s\S]*?\bchildren,[\s\S]*?\}: \{[\s\S]*?row: SharingAccessRow;[\s\S]*?children\?: ReactNode;/,
   );
   assert.match(
     sharedSharingPanelSource,
-    /<SharingRowIcon row=\{row\} \/>[\s\S]*<strong className="block truncate text-sm font-medium">\{row\.label\}<\/strong>/,
+    /<SharingRowIcon row=\{row\} \/>[\s\S]*<strong className="block truncate text-sm font-medium">\{show\(row\.label\)\}<\/strong>/,
   );
   for (const rows of ["accessRows", "accessRequestRows", "runtimeAccessRows"]) {
     assert.match(
       sharedSharingPanelSource,
       new RegExp(
-        `accessProjection\\.${rows}\\.map\\(\\(row\\) => \\(\\s*<SharingRow key=\\{row\\.id\\} row=\\{row\\}`,
+        `accessProjection\\.${rows}\\.map\\(\\(row\\) => \\(\\s*<SharingRow\\s+key=\\{row\\.id\\}\\s+row=\\{row\\}`,
       ),
     );
   }
@@ -501,7 +501,10 @@ test("cloud viewer routes notebook header controls through the shared shell chro
     sharedSharingPanelSource,
     /accessProjection\.accessRequestRows\.map\(\(row\) =>[\s\S]*label=\{`Approve \$\{row\.label\}`\}/,
   );
-  assert.match(sharedSharingPanelSource, /label=\{`Remove \$\{row\.label\}`\}/);
+  assert.match(
+    sharedSharingPanelSource,
+    /label=\{`Remove \$\{row\.actionLabel \?\? row\.label\}`\}/,
+  );
   // Icon sizing and aria-hidden come from the Button variant and lucide's own
   // defaults; per-icon overrides here drift from the design system.
   assert.doesNotMatch(sharedSharingPanelSource, /<[A-Z]\w*[^>]*\bsize-3\.5\b/);

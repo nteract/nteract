@@ -1,7 +1,7 @@
 // The credential-free output Worker: it serves the output frame's bootstrap
 // document (@nteract/output-frame/bootstrap) on its own origin. The page
 // sends the frame runtime at boot, so a runtime change needs no deploy here.
-// npm run build bundles this module, with the bootstrap inlined, into
+// pnpm run build bundles this module, with the bootstrap inlined, into
 // dist/output/worker.js: the module the release package ships as
 // output/worker.js and wrangler.output.toml deploys.
 //

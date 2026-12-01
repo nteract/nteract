@@ -14,6 +14,11 @@
 // In grid mode each card loads its Page's card preview as it scrolls into
 // view (page-cards.mjs); the loader lives as long as this mount.
 //
+// The Inbox control links to /inbox (Inbox.jsx) with the account's unread
+// count. The shell's InboxCount (comment-inbox-count.mjs) holds the number;
+// this library asks it to refresh after it paints and when the tab comes
+// back into view, and hides the control on a deployment without an inbox.
+//
 // Group headings fold their rows. Which groups are folded is local UI state,
 // kept per account and grouping in this browser (library-folds.mjs), so a
 // fold survives a reload, Load more and rows that join the group later.
@@ -56,6 +61,7 @@ import {
   Copy,
   FileText,
   HardDrive,
+  Inbox as InboxIcon,
   LayoutGrid,
   List,
   Plus,
@@ -66,6 +72,7 @@ import {
   Users,
 } from "lucide-react";
 import {
+  INBOX_PATH,
   LIBRARY_SORTS,
   clampPagesQuery,
   groupApplies,
@@ -99,7 +106,6 @@ import { Clock } from "./clock.mjs";
 import { PageCardPreview } from "./PageCardPreview.jsx";
 import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.mjs";
 import { CardShrinkOffers } from "./card-shrink-offers.mjs";
-import { CommentActivity } from "./CommentActivity.jsx";
 import { ChoiceMenu } from "./ChoiceMenu.jsx";
 import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.mjs";
 import { Store, useStore } from "./store.mjs";
@@ -164,10 +170,10 @@ export function Library({
   searchMemory = BODY_SEARCH_MEMORY,
   loadBodySearch,
   clock: givenClock,
+  inboxCount = null,
+  onOpenInbox,
 }) {
   const start = useMemo(() => normalizeLibraryView(shown), []);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const activityButton = useRef(null);
   const [text, setText] = useState(start.query);
   const [group, setGroup] = useState(start.group);
   const clock = useConnected(() => givenClock ?? new Clock());
@@ -251,6 +257,23 @@ export function Library({
   useEffect(() => {
     bodySearch.bind(principal);
   }, [bodySearch, principal]);
+  // The Inbox count is asked for after the library paints, beside its
+  // listing, and again whenever this tab comes back into view. The shell
+  // binds it to the signed-in account.
+  useEffect(() => {
+    if (!inboxCount) return;
+    inboxCount.refresh();
+    const again = () => {
+      if (document.visibilityState === "visible") inboxCount.refresh();
+    };
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [inboxCount, principal]);
+  const inbox = useStore(inboxCount?.store ?? NO_INBOX_COUNT);
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
   // The loaded body search, once its chunk is in.
@@ -457,22 +480,10 @@ export function Library({
           </label>
         </form>
         <div className="library-actions">
-          <button
-            className="subtle-button"
-            ref={activityButton}
-            onClick={() => setActivityOpen(true)}
-          >
-            Recent comments
-          </button>
-          {activityOpen && (
-            <CommentActivity
-              key={JSON.stringify([principal, chosen.projectId, chosen.access])}
-              principal={principal}
-              tool={tool}
-              projectId={chosen.projectId}
-              access={chosen.access}
-              onClose={() => setActivityOpen(false)}
-              returnFocus={() => activityButton.current}
+          {inboxCount && inbox.name !== "unavailable" && (
+            <InboxLink
+              unread={inbox.name === "counted" && inbox.principal === principal ? inbox.total : 0}
+              onOpen={onOpenInbox}
             />
           )}
           <button className="subtle-button" onClick={onTrash}>
@@ -615,12 +626,34 @@ export function Library({
 }
 
 const EMPTY = Object.freeze([]);
+/** The count the library reads without an InboxCount: no Inbox control. */
+const NO_INBOX_COUNT = new Store({ name: "unknown", principal: null });
 const NO_BODY_SEARCH = Object.freeze({ section: null, available: false });
 /** The store the library reads while body search hasn't loaded. */
 const NO_TEXT_SEARCH = new Store(null);
 
 /** The window whose localStorage holds the display mode, when there is one. */
 const browser = () => (typeof window === "undefined" ? undefined : window);
+
+/** The Inbox control: a link to /inbox with the unread count beside it. A
+ * count of zero, or one not known yet, shows no number. */
+function InboxLink({ unread, onOpen }) {
+  return (
+    <a
+      className="subtle-button library-inbox"
+      href={INBOX_PATH}
+      aria-label={unread > 0 ? `Inbox, ${unread} unread` : "Inbox"}
+      onClick={follow(() => onOpen?.())}
+    >
+      <InboxIcon size={16} aria-hidden="true" /> Inbox
+      {unread > 0 && (
+        <span className="library-inbox-count" aria-hidden="true">
+          {unread > 99 ? "99+" : unread}
+        </span>
+      )}
+    </a>
+  );
+}
 
 /** Grid or list, remembered for this browser. */
 function DisplayToggle({ mode, onChange }) {

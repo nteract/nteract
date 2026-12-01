@@ -378,8 +378,9 @@ try {
     const pinned = tables(reader).filter({ hasText: "Pinned usage" });
     const sourcePin = tables(reader).filter({ hasText: "Pinned source" });
     const chart = reader.locator('section.wordgard-view-embed[data-view-id="usage"]');
+    const chartSvg = chart.frameLocator(".pages-chart-canvas iframe").locator("svg");
     await chart.scrollIntoViewIfNeeded();
-    await expect(chart.locator(".pages-chart-canvas svg")).toContainText("browser", {
+    await expect(chartSvg).toContainText("browser", {
       timeout: 30000,
     });
     await follows.scrollIntoViewIfNeeded();
@@ -415,7 +416,7 @@ try {
     await expect(follows).not.toContainText("browser");
     await expect(sourcePin).toContainText("browser");
     await chart.scrollIntoViewIfNeeded();
-    await expect(chart.locator(".pages-chart-canvas svg")).toContainText("desktop", {
+    await expect(chartSvg).toContainText("desktop", {
       timeout: 30000,
     });
     const readBack = (await tool(owner, "read_page", { page_id: followId, include_content: false }))
@@ -452,7 +453,7 @@ try {
     await expect(sourcePin).toContainText('Source "usage"');
     await chart.scrollIntoViewIfNeeded();
     await expect(chart).toContainText("usage");
-    await expect(chart.locator(".pages-chart-canvas svg")).not.toContainText("desktop");
+    await expect(chartSvg).not.toContainText("desktop");
     await expect(pinned).toContainText("browser");
     await reader.screenshot({ path: `${output}/source-deleted.png`, fullPage: true });
     await edit([{ op: "set_node", node_id: nodeId, attrs: { asset_id: second.asset_id } }]);

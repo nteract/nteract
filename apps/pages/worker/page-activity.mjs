@@ -69,6 +69,16 @@ const assertSize = (value, limit = ACTIVITY_LIMITS.snapshotBytes) => {
       },
     );
 };
+const agentKey = (identity) =>
+  ["oauth", "api-key", "kilo-token"].includes(identity?.credentialKind) &&
+  typeof identity.principal === "string" &&
+  identity.principal &&
+  typeof identity.driver === "string" &&
+  identity.driver
+    ? [identity.principal, identity.driver, identity.agent ?? "", identity.session ?? ""].join(
+        "\u0000",
+      )
+    : null;
 const keys = new Set([
   "page_id",
   "progress_id",
@@ -183,15 +193,9 @@ export class PageActivity {
     }
     this.prune();
     const now = this.now();
-    // One record per account, harness and session label.
     // One record per account, harness, session label and MCP session, so two
     // sessions on one credential keep separate carets.
-    const key = [
-      identity.principal,
-      identity.driver,
-      identity.agent ?? "",
-      identity.session ?? "",
-    ].join("\u0000");
+    const key = agentKey(identity);
     const previous = this.agents.get(key);
     const record = transition(previous?.record ?? null, {
       type,
@@ -405,8 +409,9 @@ export class PageActivity {
     });
   }
 
-  read(doc) {
+  read(doc, { excludeAgent } = {}) {
     this.prune();
+    const excluded = excludeAgent ? agentKey(excludeAgent) : null;
     const result = {
       page_id: this.pageId,
       observed_at: iso(this.now()),
@@ -426,14 +431,16 @@ export class PageActivity {
         ...publicProgress(record),
         targets: agentTargets(doc, record.targets),
       })),
-      agents: [...this.agents.values()].map((entry) => ({
-        ...publicAgent(entry),
-        targets: entry.record.targets.map((target) =>
-          target.kind === "block"
-            ? { kind: "block", ...agentView(doc, { block_id: target.block_id }) }
-            : { kind: target.kind, ...agentView(doc, resolvePeerSelection(doc, target)) },
-        ),
-      })),
+      agents: [...this.agents.entries()]
+        .filter(([key]) => key !== excluded)
+        .map(([, entry]) => ({
+          ...publicAgent(entry),
+          targets: entry.record.targets.map((target) =>
+            target.kind === "block"
+              ? { kind: "block", ...agentView(doc, { block_id: target.block_id }) }
+              : { kind: target.kind, ...agentView(doc, resolvePeerSelection(doc, target)) },
+          ),
+        })),
     };
     assertSize(result, ACTIVITY_LIMITS.readBytes);
     return result;

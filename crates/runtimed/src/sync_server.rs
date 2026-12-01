@@ -72,10 +72,10 @@ where
 
     // Phase 2: Exchange messages until sync is complete, then watch for changes
     loop {
-        // recv_frame uses read_exact, so dropping it on a broadcast would lose
+        // recv_raw_frame uses read_exact, so dropping it on a broadcast would lose
         // partial prefix/body bytes. Keep the same raw-frame future alive until
         // it completes, without requiring an owned reader or a spawned task.
-        let incoming = connection::recv_frame(&mut reader);
+        let incoming = connection::recv_raw_frame(&mut reader);
         tokio::pin!(incoming);
         let result = loop {
             tokio::select! {
@@ -312,7 +312,7 @@ mod tests {
                 "handler closed unexpectedly: {result:?}"
             );
             let incoming = {
-                let receive = connection::recv_frame(stream);
+                let receive = connection::recv_raw_frame(stream);
                 tokio::pin!(receive);
                 futures::poll!(receive)
             };

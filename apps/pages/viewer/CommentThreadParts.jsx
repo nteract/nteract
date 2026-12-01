@@ -1,11 +1,11 @@
 // The pieces every comments layout shares: avatars, the author line, the
 // anchor chip, a message body and runs of replies. Display only.
-import { useEffect, useState } from "react";
 import { ListChecks, Table, Text, Unlink } from "lucide-react";
 import { CommentContent } from "./CommentRichText.jsx";
-import { AgentMark, agentMarkFor, markHasTile, modelMarkFor } from "./AgentMark.jsx";
+import { Avatar, useNow } from "./CommentAvatar.jsx";
 import {
   attribution,
+  bylineParts,
   fullTime,
   messageRuns,
   modelLabel,
@@ -13,83 +13,25 @@ import {
   relativeTime,
 } from "./comment-thread-display.mjs";
 
-/** The current time, refreshed each minute so relative times stay honest. */
-export function useNow(intervalMs = 60_000) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
-}
-
-/** The corner badge on an agent's avatar: the mark of the model it reported,
- * or the person's initial when the model is unknown or its mark is already
- * the avatar (Claude Code on a Claude model). The byline's "for Kyle" names
- * the person either way. */
-function AvatarBadge({ who, mark }) {
-  const model = modelMarkFor(who.model);
-  if (model && model !== mark)
-    return (
-      <span className="comment-avatar-badge comment-avatar-badge-mark">
-        <AgentMark mark={model} size={9} />
-      </span>
-    );
-  return <span className="comment-avatar-badge">{who.personInitials.slice(0, 1)}</span>;
-}
-
-export function Avatar({ author, size = 24 }) {
-  const who = attribution(author);
-  const mark = who.agent ? agentMarkFor(author?.driver) : null;
-  const title = [who.label, modelNote(who)].filter(Boolean).join("\n");
-  if (mark)
-    return (
-      <span
-        className={
-          "comment-avatar comment-avatar-agent comment-avatar-mark" +
-          (markHasTile(mark) ? " comment-avatar-own-tile" : "")
-        }
-        style={{ "--avatar-size": `${size}px` }}
-        title={title}
-        aria-hidden="true"
-      >
-        <AgentMark mark={mark} size={Math.round(size * (markHasTile(mark) ? 1 : 0.62))} />
-        <AvatarBadge who={who} mark={mark} />
-      </span>
-    );
-  return (
-    <span
-      className={"comment-avatar" + (who.agent ? " comment-avatar-agent" : "")}
-      style={{
-        "--avatar-size": `${size}px`,
-        "--avatar-color": who.color,
-        "--avatar-foreground": who.foreground,
-      }}
-      title={title}
-      aria-hidden="true"
-    >
-      {who.initials}
-      {who.agent && <AvatarBadge who={who} mark={null} />}
-    </span>
-  );
-}
+export { Avatar, useNow };
 
 /** Name, "via Kilo for Kyle" when an agent wrote it, and when. The full
  * attribution, the model the client reported and the exact time are the
  * tooltip. Agent and model are client assertions, drawn as text. */
 export function MessageAuthor({ message, now }) {
   const who = attribution(message.author);
+  const byline = bylineParts(who);
   const time = message.createdAt ? fullTime(message.createdAt) : "";
   const title = [time ? `${who.label} · ${time}` : who.label, modelNote(who)]
     .filter(Boolean)
     .join("\n");
   return (
     <div className="message-author" title={title}>
-      <strong>{who.name}</strong>
-      {who.via && <span className="comment-delegate">via {who.via}</span>}
-      {who.agent && (
+      <strong>{byline.name}</strong>
+      {byline.via && <span className="comment-delegate">{byline.via}</span>}
+      {byline.onBehalf && (
         <span className="comment-delegate" aria-label={`on behalf of ${who.person}`}>
-          for {who.onBehalfOf}
+          {byline.onBehalf}
         </span>
       )}
       {modelLabel(who) && <span className="muted comment-model">{modelLabel(who)}</span>}

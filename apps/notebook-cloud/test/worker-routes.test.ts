@@ -604,7 +604,7 @@ describe("Worker artifact routes", () => {
   it("supports HEAD requests for hosted app shell routes", async () => {
     const env = fakeEnv();
 
-    for (const pathname of ["/n", "/oidc", "/n/head-demo/debug"]) {
+    for (const pathname of ["/n", "/oidc"]) {
       const response = await worker.fetch(
         new Request(`http://localhost${pathname}`, { method: "HEAD" }),
         env,

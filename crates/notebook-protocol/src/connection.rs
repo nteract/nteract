@@ -15,9 +15,9 @@ pub use env::{
 };
 
 pub use framing::{
-    frame_types, is_daemon_originated_frame, is_optional_frame, recv_control_frame, recv_frame,
-    recv_json_frame, recv_preamble, recv_typed_frame, send_frame, send_json_frame, send_preamble,
-    send_raw_typed_frame, send_typed_frame, send_typed_json_frame, FramedReader,
+    frame_types, is_daemon_originated_frame, is_optional_frame, recv_control_frame,
+    recv_json_frame, recv_preamble, recv_raw_frame, recv_typed_frame, send_frame, send_json_frame,
+    send_preamble, send_raw_typed_frame, send_typed_frame, send_typed_json_frame, FramedReader,
     KeyedDocFrameError, KeyedDocFrameHeader, KeyedDocKey, NotebookFrameType, TypedNotebookFrame,
     MAGIC, MAX_FRAME_SIZE, MAX_KEYED_DOC_FRAME_HEADER_LEN, MAX_KEYED_DOC_ID_LEN,
     MAX_KEYED_DOC_KIND_LEN, MIN_PROTOCOL_VERSION, PREAMBLE_LEN,
@@ -54,7 +54,7 @@ mod tests {
         assert_eq!(buf.len(), 4 + data.len());
 
         let mut cursor = std::io::Cursor::new(buf);
-        let received = recv_frame(&mut cursor).await.unwrap().unwrap();
+        let received = recv_raw_frame(&mut cursor).await.unwrap().unwrap();
         assert_eq!(received, data);
     }
 
@@ -62,7 +62,7 @@ mod tests {
     async fn test_frame_eof() {
         let buf: &[u8] = &[];
         let mut cursor = std::io::Cursor::new(buf);
-        let result = recv_frame(&mut cursor).await.unwrap();
+        let result = recv_raw_frame(&mut cursor).await.unwrap();
         assert!(result.is_none());
     }
 
@@ -70,7 +70,7 @@ mod tests {
     async fn test_frame_too_large_recv() {
         let len_bytes = (MAX_FRAME_SIZE as u32 + 1).to_be_bytes();
         let mut cursor = std::io::Cursor::new(len_bytes.to_vec());
-        let result = recv_frame(&mut cursor).await;
+        let result = recv_raw_frame(&mut cursor).await;
         assert!(result.is_err());
     }
 
@@ -828,11 +828,20 @@ mod tests {
         send_frame(&mut buf, b"third").await.unwrap();
 
         let mut cursor = std::io::Cursor::new(buf);
-        assert_eq!(recv_frame(&mut cursor).await.unwrap().unwrap(), b"first");
-        assert_eq!(recv_frame(&mut cursor).await.unwrap().unwrap(), b"second");
-        assert_eq!(recv_frame(&mut cursor).await.unwrap().unwrap(), b"third");
+        assert_eq!(
+            recv_raw_frame(&mut cursor).await.unwrap().unwrap(),
+            b"first"
+        );
+        assert_eq!(
+            recv_raw_frame(&mut cursor).await.unwrap().unwrap(),
+            b"second"
+        );
+        assert_eq!(
+            recv_raw_frame(&mut cursor).await.unwrap().unwrap(),
+            b"third"
+        );
         // EOF
-        assert!(recv_frame(&mut cursor).await.unwrap().is_none());
+        assert!(recv_raw_frame(&mut cursor).await.unwrap().is_none());
     }
 
     #[test]

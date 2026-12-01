@@ -1066,3 +1066,34 @@ test("interactive views mount View comments gated on comment access", (t) => {
   assert.equal(shown, 1);
   assert.equal(opened, 1);
 });
+
+test("user module views exclude the internal @nteract/vega-chart catalog entry", async (t) => {
+  const { VEGA_CHART_LIBRARY } = await import("../shared/widget-imports.mjs");
+  const bothManifest = JSON.stringify({
+    imports: { d3: "d3.js", [VEGA_CHART_LIBRARY]: "nteract-vega-chart.js" },
+    files: { "d3.js": "1".repeat(64), "nteract-vega-chart.js": "2".repeat(64) },
+  });
+  const bothRev = await sha256(encoder.encode(bothManifest));
+  const both = mountWithLibraries(t, viewRecord(null, "plot"), {
+    current: bothRev,
+    answers: [new Response(bothManifest, { status: 200 })],
+  });
+  await until(() => both.mounts.length === 1, "view with d3 + vega catalog never mounted");
+  assert.deepEqual(both.mounts[0].payload.libraries, {
+    d3: `${ORIGIN}/catalog/${bothRev}/d3.js`,
+  });
+  assert.ok(both.mounts[0].payload.libraryIntegrity);
+
+  const vegaOnlyManifest = JSON.stringify({
+    imports: { [VEGA_CHART_LIBRARY]: "nteract-vega-chart.js" },
+    files: { "nteract-vega-chart.js": "2".repeat(64) },
+  });
+  const vegaOnlyRev = await sha256(encoder.encode(vegaOnlyManifest));
+  const vegaOnly = mountWithLibraries(t, viewRecord(null, "plot"), {
+    current: vegaOnlyRev,
+    answers: [new Response(vegaOnlyManifest, { status: 200 })],
+  });
+  await until(() => vegaOnly.mounts.length === 1, "view with vega-only catalog never mounted");
+  assert.equal(vegaOnly.mounts[0].payload.libraries, undefined);
+  assert.equal(vegaOnly.mounts[0].payload.libraryIntegrity, undefined);
+});

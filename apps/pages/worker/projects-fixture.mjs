@@ -86,7 +86,8 @@ export class Storage {
  *
  * Body-text search is off unless `search` is true: the tests built on this
  * fixture measure their own feature, and the default Catalog storage has no
- * SQLite to index into. */
+ * SQLite to index into. The comment inbox push is off for the same
+ * reasons. */
 export async function world(
   t,
   {
@@ -185,6 +186,7 @@ export async function world(
     DB: db,
     ...(index && { PAGES_CATALOG_INDEX: index }),
     ...(!search && { PAGES_SEARCH_INDEX: "false" }),
+    PAGES_COMMENT_INBOX: "false",
     PAGES: { getByName: (id) => faulty(id, () => pageHost(id)) },
     PROJECTS: {
       getByName: (id) =>

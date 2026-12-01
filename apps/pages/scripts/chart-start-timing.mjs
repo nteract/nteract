@@ -17,8 +17,7 @@ export async function chartChunkName(dist) {
   const dir = path.join(dist, "public/chunks");
   for (const name of await readdir(dir)) {
     if (!name.endsWith(".js")) continue;
-    if ((await readFile(path.join(dir, name), "utf8")).includes("This build has no chart Worker"))
-      return name;
+    if ((await readFile(path.join(dir, name), "utf8")).includes("Maximize chart")) return name;
   }
   throw new Error("No chart chunk in this build");
 }

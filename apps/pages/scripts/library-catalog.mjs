@@ -3,7 +3,7 @@
 //
 // manifest.json is {imports: id → file name, files: file name → sha256 of its
 // bytes}. The catalog's revision is the sha256 of the manifest's text, so the
-// revision names every byte. npm run build writes the catalog under
+// revision names every byte. pnpm run build writes the catalog under
 // dist/public/catalog/<revision>/, the Pages Worker serves it from there
 // (worker/library-catalog.mjs), and a view's catalog_revision pins one.
 import { build } from "esbuild";
@@ -12,7 +12,9 @@ import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { standardImports } from "../shared/widget-imports.mjs";
+import { VEGA_CHART_LIBRARY, standardImports } from "../shared/widget-imports.mjs";
+
+const defaultEntries = Object.freeze([...standardImports, VEGA_CHART_LIBRARY]);
 
 /** The catalog's directory in a build's dist, and its URL path prefix. */
 export const LIBRARY_CATALOG_DIRECTORY = "public/catalog";
@@ -28,14 +30,13 @@ const nameOf = (id) => id.replace(/^@/, "").replaceAll("/", "-");
  * the manifest's text and every file by name, manifest.json included. The
  * same sources give the same bytes, so the same revision.
  */
-export async function buildLibraryCatalog(app, { entries = standardImports } = {}) {
+export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}) {
   const requireFromApp = createRequire(path.join(app, "package.json"));
   const siftWasm = await readFile(requireFromApp.resolve("@nteract/sift/sift.wasm"));
   const siftWasmIntegrity = "sha256-" + createHash("sha256").update(siftWasm).digest("base64");
-  const verifiedWasm = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "../shared/verified-wasm.mjs",
-  );
+  const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
+  const verifiedWasm = path.join(scriptsDir, "../shared/verified-wasm.mjs");
+  const vegaFrame = path.join(scriptsDir, "../viewer/vega-frame.mjs");
   const result = await build({
     absWorkingDir: app,
     entryPoints: entries.map((id) => ({ in: `catalog:${id}`, out: nameOf(id) })),
@@ -76,6 +77,8 @@ export async function buildLibraryCatalog(app, { entries = standardImports } = {
                 "  return load(...args);",
                 "}",
               ].join("\n");
+            } else if (id === VEGA_CHART_LIBRARY) {
+              contents = `export * from ${JSON.stringify(vegaFrame)};`;
             } else if (id.startsWith("react")) {
               // Publish CJS React entry points as real named ESM exports. All
               // importers resolve the same React module within the split graph.

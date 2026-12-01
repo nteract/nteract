@@ -9,4 +9,7 @@ export const standardImports = Object.freeze([
   "@observablehq/plot",
   "@nteract/sift/parquet",
 ]);
+/** Built-in Vega-Lite renderer entry carried in the library catalog for
+ * vega-lite views inside @nteract/output-frame. */
+export const VEGA_CHART_LIBRARY = "@nteract/vega-chart";
 export const catalogDigest = /^[a-f0-9]{64}$/;

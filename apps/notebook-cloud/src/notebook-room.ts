@@ -3865,24 +3865,15 @@ export class NotebookRoom {
     }
   }
 
+  /// Arm or disarm the periodic room summary refresh alarm. Keep the branch
+  /// decision and storage writes synchronous before the first `await` so
+  /// another room event cannot interleave between deciding and writing.
   private async refreshRoomSummaryWatch(notebookId: string, occupantCount: number): Promise<void> {
     const storage = this.state.storage;
     if (!storage.setAlarm || !storage.deleteAlarm) {
       return;
     }
     try {
-      const expected = await this.readAlarmTask(
-        ROOM_SUMMARY_REFRESH_KEY,
-        ROOM_SUMMARY_REFRESH_ALARM_AT_KEY,
-      );
-      if (
-        !(await this.alarmTaskMatches(
-          ROOM_SUMMARY_REFRESH_KEY,
-          ROOM_SUMMARY_REFRESH_ALARM_AT_KEY,
-          expected,
-        ))
-      )
-        return;
       if (occupantCount <= 0) {
         await Promise.all([
           storage.delete(ROOM_SUMMARY_REFRESH_KEY),
@@ -3907,8 +3898,10 @@ export class NotebookRoom {
 
   /// Arm or disarm the runtime_peer-gone reconciliation alarm to match current
   /// membership: arm (grace window) when no `runtime_peer` is attached, disarm
-  /// when one is present. Called when a `runtime_peer` joins or leaves. A no-op
-  /// where the storage backend doesn't expose the alarm API (e.g. test fakes).
+  /// when one is present. Called when a `runtime_peer` joins or leaves. Keep
+  /// the membership check and storage writes ahead of the first `await` so
+  /// another join/leave cannot interleave before the write is submitted. A
+  /// no-op where the storage backend doesn't expose the alarm API (e.g. test fakes).
   private refreshRuntimePeerWatch(notebookId: string): void {
     const storage = this.state.storage;
     if (!storage.setAlarm || !storage.deleteAlarm) {
@@ -3917,21 +3910,7 @@ export class NotebookRoom {
     this.state.waitUntil(
       (async () => {
         try {
-          const hasRuntimePeer = this.hasRuntimePeer();
-          const expected = await this.readAlarmTask(
-            RUNTIME_PEER_WATCH_KEY,
-            RUNTIME_PEER_WATCH_ALARM_AT_KEY,
-          );
-          if (
-            !(await this.alarmTaskMatches(
-              RUNTIME_PEER_WATCH_KEY,
-              RUNTIME_PEER_WATCH_ALARM_AT_KEY,
-              expected,
-            )) ||
-            this.hasRuntimePeer() !== hasRuntimePeer
-          )
-            return;
-          if (hasRuntimePeer) {
+          if (this.hasRuntimePeer()) {
             await Promise.all([
               storage.delete(RUNTIME_PEER_WATCH_KEY),
               storage.delete(RUNTIME_PEER_WATCH_ALARM_AT_KEY),
@@ -4076,10 +4055,9 @@ export class NotebookRoom {
       RUNTIME_IDLE_WATCH_ALARM_AT_KEY,
       ROOM_SUMMARY_REFRESH_ALARM_AT_KEY,
     ];
-    const expected = await Promise.all(keys.map((key) => storage.get<unknown>(key)));
-    const current = await Promise.all(keys.map((key) => storage.get<unknown>(key)));
-    if (current.some((value, index) => value !== expected[index])) return;
-    const alarmTimes = current.filter(isFiniteTimestamp).sort((left, right) => left - right);
+    const alarmTimes = (await Promise.all(keys.map((key) => storage.get<unknown>(key))))
+      .filter(isFiniteTimestamp)
+      .sort((left, right) => left - right);
 
     if (alarmTimes.length === 0) {
       await storage.deleteAlarm();
@@ -4095,30 +4073,13 @@ export class NotebookRoom {
   async alarm(): Promise<void> {
     const storage = this.state.storage;
     const nowMs = Date.now();
+
     const runtimeWatch = await this.dueAlarmTask(
       RUNTIME_PEER_WATCH_KEY,
       RUNTIME_PEER_WATCH_ALARM_AT_KEY,
       nowMs,
     );
-    const runtimeIdleWatch = await this.dueAlarmTask(
-      RUNTIME_IDLE_WATCH_KEY,
-      RUNTIME_IDLE_WATCH_ALARM_AT_KEY,
-      nowMs,
-    );
-    const roomSummaryRefresh = await this.dueAlarmTask(
-      ROOM_SUMMARY_REFRESH_KEY,
-      ROOM_SUMMARY_REFRESH_ALARM_AT_KEY,
-      nowMs,
-    );
-
-    if (
-      runtimeWatch &&
-      (await this.alarmTaskMatches(
-        RUNTIME_PEER_WATCH_KEY,
-        RUNTIME_PEER_WATCH_ALARM_AT_KEY,
-        runtimeWatch,
-      ))
-    ) {
+    if (runtimeWatch) {
       await Promise.all([
         storage.delete(RUNTIME_PEER_WATCH_KEY),
         storage.delete(RUNTIME_PEER_WATCH_ALARM_AT_KEY),
@@ -4126,14 +4087,12 @@ export class NotebookRoom {
       await this.handleRuntimePeerWatchAlarm(runtimeWatch.notebookId);
     }
 
-    if (
-      runtimeIdleWatch &&
-      (await this.alarmTaskMatches(
-        RUNTIME_IDLE_WATCH_KEY,
-        RUNTIME_IDLE_WATCH_ALARM_AT_KEY,
-        runtimeIdleWatch,
-      ))
-    ) {
+    const runtimeIdleWatch = await this.dueAlarmTask(
+      RUNTIME_IDLE_WATCH_KEY,
+      RUNTIME_IDLE_WATCH_ALARM_AT_KEY,
+      nowMs,
+    );
+    if (runtimeIdleWatch) {
       await Promise.all([
         storage.delete(RUNTIME_IDLE_WATCH_KEY),
         storage.delete(RUNTIME_IDLE_WATCH_ALARM_AT_KEY),
@@ -4141,25 +4100,17 @@ export class NotebookRoom {
       await this.handleRuntimeIdleWatchAlarm(runtimeIdleWatch.notebookId);
     }
 
-    if (
-      roomSummaryRefresh &&
-      (await this.alarmTaskMatches(
-        ROOM_SUMMARY_REFRESH_KEY,
-        ROOM_SUMMARY_REFRESH_ALARM_AT_KEY,
-        roomSummaryRefresh,
-      ))
-    ) {
+    const roomSummaryRefresh = await this.dueAlarmTask(
+      ROOM_SUMMARY_REFRESH_KEY,
+      ROOM_SUMMARY_REFRESH_ALARM_AT_KEY,
+      nowMs,
+    );
+    if (roomSummaryRefresh) {
       await Promise.all([
         storage.delete(ROOM_SUMMARY_REFRESH_KEY),
         storage.delete(ROOM_SUMMARY_REFRESH_ALARM_AT_KEY),
       ]);
-      if (
-        await this.alarmTaskMatches(ROOM_SUMMARY_REFRESH_KEY, ROOM_SUMMARY_REFRESH_ALARM_AT_KEY, {
-          notebookId: undefined,
-          alarmAt: undefined,
-        })
-      )
-        await this.publishRoomSummaryNow(roomSummaryRefresh.notebookId, "refresh_alarm");
+      await this.publishRoomSummaryNow(roomSummaryRefresh.notebookId, "refresh_alarm");
     }
 
     await this.rescheduleRoomAlarm();
@@ -4203,7 +4154,6 @@ export class NotebookRoom {
     const watchMatches = () =>
       this.alarmTaskMatches(RUNTIME_PEER_WATCH_KEY, RUNTIME_PEER_WATCH_ALARM_AT_KEY, expected);
     const selectedGeneration = this.selectedRuntimePeerSessionGenerations.get(notebookId);
-    if (!(await watchMatches())) return;
     if (this.hasRuntimePeer()) {
       cloudLog("info", "room.runtime_peer_watch.recovered", {
         notebook_id: notebookId,

@@ -274,6 +274,102 @@ test("/pages and /projects render from the shell without importing the editor", 
   assert.equal(location.pathname, "/projects", "the trailing slash is dropped");
 });
 
+test("/inbox renders from the shell, keeps its filter in the address, and the library links to it", async () => {
+  const inbox = (args) => ({
+    threads:
+      args.limit === 1
+        ? []
+        : [
+            {
+              page_id: "44444444-4444-4444-8444-444444444444",
+              title: "Roadmap",
+              source: "owned",
+              page_truncated: false,
+              thread_id: "t1",
+              status: args.view === "resolved" ? "resolved" : "open",
+              quote: "",
+              opening: "Ship it?",
+              message_count: 1,
+              participating: false,
+              actors: [],
+              last: {
+                message_id: "m1",
+                created_at: "2026-11-30T12:00:00.000Z",
+                author: { principal: "two", displayName: "Ada", driver: "browser" },
+                preview: "Ship it?",
+              },
+              activity_seq: 3,
+              unread: args.view !== "resolved",
+            },
+          ],
+    cursor: 3,
+    next_before: null,
+    partial: false,
+    unread: { total: 1, shared: 0, pages: {} },
+    principal: "one",
+  });
+  history.replaceState(null, "", "/inbox?view=resolved");
+  try {
+    const before = globalThis.__editorImports ?? 0;
+    const app = await boot(signedIn, { ...catalog, list_comment_inbox: inbox });
+    await settle();
+    assert.equal(document.querySelector("main h1")?.textContent, "Inbox");
+    assert.equal(document.title, "Inbox · Pages");
+    assert.ok(app.requests.includes("list_comment_inbox"));
+    assert.equal(
+      document.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+      "Resolved",
+    );
+    assert.equal(globalThis.__editorImports ?? 0, before, "/inbox imported the editor");
+    await act(() => [...document.querySelectorAll('[role="tab"]')][1].click());
+    await settle();
+    assert.equal(location.pathname + location.search, "/inbox?view=open");
+    await act(() => document.querySelector(".index-nav a").click());
+    await settle();
+    assert.equal(location.pathname, "/");
+    const link = document.querySelector("a.library-inbox");
+    assert.equal(link?.getAttribute("aria-label"), "Inbox, 1 unread");
+    await act(() => link.click());
+    await settle();
+    assert.equal(location.pathname + location.search, "/inbox");
+    assert.equal(document.querySelector("main h1")?.textContent, "Inbox");
+    assert.deepEqual(app.banners(), []);
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+test("an inbox found unavailable from /inbox hides the library's Inbox without asking again", async () => {
+  history.replaceState(null, "", "/inbox");
+  try {
+    const app = await boot(signedIn, {
+      ...catalog,
+      list_comment_inbox: () =>
+        Response.json(
+          { error: "The comment inbox is not available", code: "comment_inbox_unavailable" },
+          { status: 404 },
+        ),
+    });
+    await settle();
+    assert.equal(
+      document.querySelector(".inbox-state")?.textContent,
+      "The comment inbox is not available here.",
+    );
+    const asked = app.requests.filter((name) => name === "list_comment_inbox").length;
+    await act(() => document.querySelector(".index-nav a").click());
+    await settle();
+    assert.equal(location.pathname, "/");
+    assert.equal(document.querySelector("a.library-inbox"), null);
+    assert.equal(
+      app.requests.filter((name) => name === "list_comment_inbox").length,
+      asked,
+      "the library asks no doomed count",
+    );
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
 test("Home is the Pages library and starts the editor import at boot", async () => {
   history.replaceState(null, "", "/");
   const before = globalThis.__editorImports ?? 0;
@@ -737,7 +833,7 @@ const { BehaviorSubject } = await import("rxjs");
 const { RECOVERY_RERUNS } = await import("./signed-out-recovery.mjs");
 const { CHECK_FAILED_MESSAGE, SAME_ACCOUNT_MESSAGE, SIGNED_OUT_MESSAGE } =
   await import("./picker-walk.mjs");
-const { createElement } = await import("react");
+const { createElement, useEffect } = await import("react");
 const PLAN = "2b160b47-6df1-4983-81eb-489ca5a26812";
 const PROJECT = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
 const ROADMAP_AND_PLAN = [
@@ -925,6 +1021,108 @@ test("comment close returns focus only while the closing interaction still owns 
   editable.remove();
   other.remove();
 });
+test("Back to an address with ?thread= opens that thread, as a direct load does", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target }) =>
+      open ? createElement("div", { id: "page-comments" }, target?.id ?? "") : null,
+  };
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Thread fixture");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [{ id: "t1", state: "open" }] });
+    return session;
+  };
+  const address = `/p/${ROADMAP}?thread=t1`;
+  history.replaceState(null, "", address);
+  await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
+  const panel = () => document.querySelector("#page-comments")?.textContent;
+  assert.equal(await until(() => panel()), "t1", "a direct load opens the thread");
+  assert.equal(location.search, "?thread=t1", "and keeps it in the address");
+  history.pushState(null, "", "/");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  history.back();
+  await until(() => location.search === "?thread=t1" || null);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  assert.equal(await until(() => panel()), "t1", "Back opens it again");
+  assert.equal(location.search, "?thread=t1");
+});
+test("a thread asked for on a visit that never loaded its comments stays with that visit", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target }) =>
+      open ? createElement("div", { id: "page-comments" }, target?.id ?? "") : null,
+  };
+  history.replaceState(null, "", "/");
+  await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
+  await settle();
+  // Following a row: the Page's open never finishes before Back.
+  globalThis.__openPage = () => new Promise(() => {});
+  history.pushState(null, "", `/p/${ROADMAP}?thread=t1`);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  history.pushState(null, "", "/");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  // A later plain visit to the same Page asked for no thread.
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Thread fixture");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [{ id: "t1", state: "open" }] });
+    return session;
+  };
+  history.pushState(null, "", `/p/${ROADMAP}`);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await until(() => document.querySelector('[aria-label="Comments"]'));
+  await settle();
+  assert.equal(document.querySelector("#page-comments"), null, "no thread opened");
+  assert.equal(location.search, "");
+});
+test("the Comments panel's read marks name the account of the Page's session", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ onRead }) => {
+      useEffect(() => onRead?.({ thread_id: "t1", message_id: "m1" }), [onRead]);
+      return null;
+    },
+  };
+  globalThis.__openPage = async (id) => ({
+    ...fakeSession(id, "one", "Mark fixture"),
+    credentialCanWrite: true,
+  });
+  const marked = [];
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: { breadcrumbs: [] },
+    mark_comment_inbox_read: (args) => (marked.push(args), { held: true }),
+  });
+  await until(() => marked.length > 0 || null, 3000);
+  assert.deepEqual(marked[0], {
+    page_id: ROADMAP,
+    marks: [{ thread_id: "t1", message_id: "m1" }],
+    expected_principal: "one",
+  });
+});
 const pageAction = (label) =>
   [...document.querySelectorAll(".fake-page-actions button")].find(
     (button) => button.textContent === label,
@@ -1043,15 +1241,17 @@ test("the document menu's Copy link carries the title's slug, else the address's
   // The copy never waits for the address to catch up with the title. Each
   // case opens its own Page: an earlier boot's App stays mounted and keeps
   // its own Page's address on that Page's title.
-  for (const [n, path, title, expected] of [
+  for (const [n, path, title, expected, search = ""] of [
     [1, "", "Plan content", "/Plan-content"],
     [2, "/Some-Title", "Plan content", "/Plan-content"],
     // A title with no slug keeps the one the address shows, or none.
     [3, "/Some-Title/", "日本語", "/Some-Title"],
     [4, "", "", ""],
+    // The thread an address shows stays in it and stays out of the copy.
+    [5, "/Some-Title", "Plan content", "/Plan-content", "?thread=t1"],
   ]) {
     const id = `3c160b47-6df1-4983-81eb-00000000000${n}`;
-    const address = `/p/${id}${path}`;
+    const address = `/p/${id}${path}${search}`;
     globalThis.__openPage = async (opened) => fakeSession(opened, "one", title);
     history.replaceState(null, "", address);
     await boot(signedIn, {
@@ -1072,6 +1272,8 @@ test("the document menu's Copy link carries the title's slug, else the address's
       `${address} titled ${JSON.stringify(title)}`,
     );
     assert.equal(shownPagePath(), `/p/${id}`, address);
+    await until(() => location.pathname === `/p/${id}${expected}` || null);
+    assert.equal(location.search, search, address);
   }
 });
 

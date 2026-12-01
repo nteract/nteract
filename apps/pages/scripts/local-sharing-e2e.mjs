@@ -12,6 +12,7 @@ import { build } from "esbuild";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { CELLD_RELEASE, parseRuntimeVersion } from "./deployment/profiles.mjs";
 import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
+import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { digestHash, publicShellAssetDefine, viewerAsset } from "./viewer-chunks.mjs";
 import { WORKER_MODULES, workerWasmPlugin } from "./worker-modules.mjs";
 
@@ -153,11 +154,12 @@ async function portFree(port) {
 }
 await mkdir(output, { recursive: true });
 const scratch = await mkdtemp(path.join(tmpdir(), "pages-sharing-e2e-"));
-let host, log;
+let host, log, outputFrame;
 try {
   if (!process.argv.includes("--skip-build")) await run(process.execPath, ["scripts/build.mjs"]);
   const port = await freePort(),
     origin = `http://localhost:${port}`;
+  outputFrame = await startLocalOutputFrame(origin);
   // The MCP image smoke serves synthetic downloads from this loopback port. The
   // fixture Worker forwards them there with this run's fixture identity.
   const imageSource = mcpImages
@@ -239,6 +241,7 @@ try {
         NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE: "pages-e2e",
         NOTEBOOK_CLOUD_ANACONDA_API_KEY_PRINCIPAL_NAMESPACE: "pages-e2e",
         NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL: fixtureWhoamiUrl,
+        PAGES_OUTPUT_FRAME_URL: outputFrame.url,
         ...vars,
       })
         .map(([key, value]) => `${key}=${value}`)
@@ -455,6 +458,7 @@ try {
   );
 } finally {
   await Promise.all([...children].map(stop));
+  await outputFrame?.close();
   if (log) await new Promise((resolve) => log.end(resolve));
   await rm(scratch, { recursive: true, force: true });
   process.removeListener("SIGINT", abort);

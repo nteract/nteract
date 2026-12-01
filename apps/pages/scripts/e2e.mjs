@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CELLD_RELEASE, parseRuntimeVersion } from "./deployment/profiles.mjs";
+import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { WORKER_MODULES } from "./worker-modules.mjs";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -315,7 +316,7 @@ async function closeLog(log) {
   await new Promise((resolve) => log.end(resolve));
 }
 
-// A local Wordgard fixture equivalent to `npm run dev`, staged from dist/ into a temporary directory so no dev state is reused.
+// A local Wordgard fixture equivalent to `pnpm run dev`, staged from dist/ into a temporary directory so no dev state is reused.
 async function startServer(output, deadline) {
   const scratch = await mkdtemp(path.join(tmpdir(), "pages-e2e-"));
   const runtime = path.join(scratch, "runtime");
@@ -326,6 +327,7 @@ async function startServer(output, deadline) {
     });
   const port = await freePort();
   const origin = `http://localhost:${port}`;
+  const outputFrame = await startLocalOutputFrame(origin);
   await writeFile(
     path.join(runtime, ".dev.vars"),
     [
@@ -338,6 +340,7 @@ async function startServer(output, deadline) {
       "NOTEBOOK_CLOUD_OIDC_CLIENT_ID=pages-e2e",
       "NOTEBOOK_CLOUD_OIDC_AUDIENCE=pages-e2e",
       "NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE=pages-e2e",
+      `PAGES_OUTPUT_FRAME_URL=${outputFrame.url}`,
     ].join("\n") + "\n",
     { mode: 0o600 },
   );
@@ -351,6 +354,7 @@ async function startServer(output, deadline) {
     origin,
     async close() {
       await stop(host);
+      await outputFrame.close();
       await closeLog(log);
       await rm(scratch, { recursive: true, force: true });
     },

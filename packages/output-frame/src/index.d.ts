@@ -196,6 +196,11 @@ export interface OutputOptions {
    */
   libraryOrigin?: string;
 }
+export interface OutputSnapshot {
+  readonly bytes: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+}
 export interface OutputHandle {
   readonly frame: HTMLIFrameElement;
   readonly state: OutputState;
@@ -208,6 +213,12 @@ export interface OutputHandle {
    * `onUnhandledData`.
    */
   setData(name: string, value: DataInput): void;
+  /**
+   * Request a bounded PNG raster snapshot from a ready output view. Resolves
+   * to null when the view registers no snapshot handler, fails, times out, or
+   * is not ready.
+   */
+  snapshot(options?: { scale?: number; timeoutMs?: number }): Promise<OutputSnapshot | null>;
   destroy(): void;
 }
 /** Structurally compatible with the theme/styles subset of notebook HostContext. */
@@ -248,6 +259,9 @@ export interface WidgetHandle<T = unknown> {
 export interface OutputRuntimeHost {
   getContext(): Readonly<OutputHostContext>;
   onContextChange(listener: (context: Readonly<OutputHostContext>) => void): () => void;
+  onSnapshot?(
+    handler: (options: { scale: number }) => Awaitable<OutputSnapshot | null>,
+  ): () => void;
   getWidget<T = unknown>(ref: string): Promise<WidgetHandle<T>>;
   getModel<T extends Record<string, unknown> = Record<string, unknown>>(
     ref: string,

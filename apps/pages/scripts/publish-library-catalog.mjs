@@ -75,6 +75,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       `--cache-control=${CATALOG_CACHE_CONTROL}`,
     ];
     console.log(command.join(" "));
-    if (!values["dry-run"]) execFileSync("npx", command, { stdio: "inherit" });
+    if (!values["dry-run"]) execFileSync("pnpm", ["exec", ...command], { stdio: "inherit" });
   }
 }

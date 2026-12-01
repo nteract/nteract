@@ -9,9 +9,9 @@ libraries. Start with the workflow for the project you want to change:
 | Pages | [Pages guide](apps/pages/README.md) and [contributor instructions](apps/pages/AGENTS.md) |
 | Sift | [Standalone development and embedding](packages/sift/README.md) |
 
-Pages has its own npm workspace, browser editor, local server, and test suites.
-The Cargo and pnpm notebook workflows below apply to notebooks and their shared
-libraries. The commit and PR conventions apply across the repository.
+Pages is a package in the root pnpm workspace, with its own browser editor,
+local server, and test suites. The Cargo and pnpm notebook workflows below
+apply to notebooks and their shared libraries. The commit and PR conventions apply across the repository.
 
 ## 1. Computer setup
 

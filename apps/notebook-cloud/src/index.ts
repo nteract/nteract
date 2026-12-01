@@ -336,11 +336,6 @@ const NOTEBOOK_CLOUD_ROUTES: readonly WorkerRoute[] = [
     handler: (_match, request, env, ctx) => routeRoomSync(request, env, ctx),
   },
   {
-    match: routePath("/n/:notebookId/debug", { trailingSlash: "optional" }),
-    methods: ["GET", "HEAD"],
-    handler: ({ params }, request) => debugViewer(params.notebookId, request),
-  },
-  {
     match: routePath("/n/:notebookId/r/latest/ogImage.png"),
     methods: ["GET", "HEAD"],
     handler: ({ params }, request, env) =>
@@ -6931,106 +6926,6 @@ function isSidecarAssetName(value: unknown, stem: string, extension: string): va
   return (
     typeof value === "string" &&
     new RegExp(`^${stem}(?:\\.[a-f0-9]{12,64})?\\.${extension}$`).test(value)
-  );
-}
-
-function debugViewer(notebookId: string, request: Request): Response {
-  const escaped = escapeHtml(notebookId);
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>nteract cloud room ${escaped}</title>
-  <style>
-    :root { color-scheme: light dark; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { margin: 0; background: Canvas; color: CanvasText; }
-    main { max-width: 1120px; margin: 0 auto; padding: 24px; }
-    h1 { font-size: 20px; margin: 0 0 16px; }
-    dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0 0 20px; }
-    dt { color: color-mix(in srgb, CanvasText 65%, transparent); }
-    dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-    button { font: inherit; padding: 8px 12px; }
-    section { margin-top: 18px; }
-    h2 { font-size: 14px; margin: 0 0 8px; }
-    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
-    pre { border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); padding: 12px; min-height: 220px; overflow: auto; white-space: pre-wrap; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>nteract cloud room</h1>
-    <dl>
-      <dt>Notebook</dt><dd>${escaped}</dd>
-      <dt>WebSocket</dt><dd id="url"></dd>
-      <dt>Status</dt><dd id="status">connecting</dd>
-    </dl>
-    <div class="actions">
-      <button id="presence" type="button">Send presence frame</button>
-      <button id="refresh" type="button">Refresh catalog</button>
-    </div>
-    <div class="grid">
-      <section>
-        <h2>Frames</h2>
-        <pre id="log"></pre>
-      </section>
-      <section>
-        <h2>Catalog</h2>
-        <pre id="catalog"></pre>
-      </section>
-    </div>
-  </main>
-  <script type="module">
-    const notebookId = ${scriptJsonForHtml(notebookId)};
-    const frameType = { presence: 0x04, sessionControl: 0x07 };
-    const log = document.querySelector("#log");
-    const catalog = document.querySelector("#catalog");
-    const status = document.querySelector("#status");
-    const urlCell = document.querySelector("#url");
-    const base = new URL(location.href);
-    base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
-    base.pathname = "/n/" + encodeURIComponent(notebookId) + "/sync";
-    base.search = "?viewer_session=debug-browser";
-    urlCell.textContent = base.href;
-    const socket = new WebSocket(base);
-    socket.binaryType = "arraybuffer";
-    socket.addEventListener("open", () => { status.textContent = "open"; });
-    socket.addEventListener("close", () => { status.textContent = "closed"; });
-    socket.addEventListener("message", async (event) => {
-      const bytes = new Uint8Array(event.data);
-      const payload = new TextDecoder().decode(bytes.slice(1));
-      log.textContent += "[" + bytes[0] + "] " + payload + "\\n";
-      if (bytes[0] === frameType.sessionControl) refreshCatalog();
-    });
-    document.querySelector("#presence").addEventListener("click", () => {
-      const payload = new TextEncoder().encode(JSON.stringify({ peer_label: "browser viewer", actor_label: "desktop:browser" }));
-      const frame = new Uint8Array(payload.byteLength + 1);
-      frame[0] = frameType.presence;
-      frame.set(payload, 1);
-      socket.send(frame);
-    });
-    document.querySelector("#refresh").addEventListener("click", refreshCatalog);
-    async function refreshCatalog() {
-      const catalogResponse = await fetch("/api/n/" + encodeURIComponent(notebookId));
-      catalog.textContent = catalogResponse.ok
-        ? JSON.stringify(await catalogResponse.json(), null, 2)
-        : "No catalog row yet";
-    }
-    refreshCatalog();
-  </script>
-</body>
-</html>`;
-
-  return responseForRequestMethod(
-    request,
-    withCors(
-      withBrowserSecurityHeaders(
-        new Response(html, {
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        }),
-      ),
-    ),
   );
 }
 

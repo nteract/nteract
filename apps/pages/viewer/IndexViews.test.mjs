@@ -1,7 +1,7 @@
 // The Pages library (/ and /pages) and /projects mounted in jsdom under
 // StrictMode, with list_pages and list_projects answered by a fake tool.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -45,7 +45,7 @@ const require = createRequire(import.meta.url);
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export { SubPages } from "./ProjectView.jsx"; export { CommentActivity } from "./CommentActivity.jsx"; export * as bodySearchChunk from "./body-search-chunk.mjs";',
+      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export { SubPages } from "./ProjectView.jsx"; export * from "./Inbox.jsx"; export * as bodySearchChunk from "./body-search-chunk.mjs";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -54,6 +54,8 @@ const bundle = await build({
   platform: "node",
   format: "esm",
   jsx: "automatic",
+  // The inbox draws the Comments panel's rows; their styles don't matter here.
+  loader: { ".css": "empty" },
   plugins: [
     {
       name: "test-component",
@@ -66,7 +68,7 @@ const bundle = await build({
     },
   ],
 });
-const { IndexNav, Library, ProjectsIndex, SubPages, CommentActivity, bodySearchChunk } =
+const { IndexNav, Library, ProjectsIndex, SubPages, Inbox, INBOX_EMPTY, bodySearchChunk } =
   await import(
     `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
   );
@@ -81,16 +83,29 @@ const projectId = "prj_2b160b47-6df1-4983-81eb-489ca5a26812";
 const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000 - 60 * 1000).toISOString();
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
+const mountedRoots = new Set();
+afterEach(async () => {
+  for (const unmount of Array.from(mountedRoots)) await unmount();
+});
+
 async function mount(element) {
   const host = document.createElement("div");
   document.body.replaceChildren(host);
   const root = createRoot(host);
+  let unmounted = false;
+  const unmount = async () => {
+    if (unmounted) return;
+    unmounted = true;
+    mountedRoots.delete(unmount);
+    await act(() => root.unmount());
+  };
+  mountedRoots.add(unmount);
   await act(() => root.render(createElement(StrictMode, null, element)));
   await settle();
   return {
     host,
     rerender: (next) => act(() => root.render(createElement(StrictMode, null, next))),
-    unmount: () => act(() => root.unmount()),
+    unmount,
   };
 }
 const click = (element, init = {}) =>
@@ -166,6 +181,9 @@ const libraryProps = (overrides) => ({
   view: {},
   // The account search_pages answers for in these tests (bodyAnswer).
   principal: "user:alice",
+  // Non-ticking clock by default so a mounted Library never leaves a ref'd
+  // 60s setInterval alive in Node if an assertion throws before unmount.
+  clock: stoppedClock(),
   // Each mount's own memory of search_pages, as a fresh tab has.
   searchMemory: new Map(),
   // The body-search chunk, already resolved: its import never waits on the
@@ -189,12 +207,14 @@ const libraryProps = (overrides) => ({
 const NOW = new Date(2026, 10, 3, 12, 0).getTime();
 const HOUR = 60 * 60 * 1000;
 const ago = (ms) => new Date(NOW - ms).toISOString();
-/** A fixed clock for date groups and Last activity labels. */
-const fixedClock = () => {
+/** A clock that reads `now` on connect without starting a ref'd timer. */
+const stoppedClock = (now = Date.now) => {
   const scheduler = new VirtualTimeScheduler();
   scheduler.maxFrames = 0;
-  return new Clock({ now: () => NOW, scheduler });
+  return new Clock({ now, scheduler });
 };
+/** A fixed clock for date groups and Last activity labels. */
+const fixedClock = () => stoppedClock(() => NOW);
 const CATALOG = [
   { page_id: id(1), title: "Roadmap", project_id: projectId, updated_at: ago(HOUR) },
   { page_id: id(2), title: "Their plan", shared: true, updated_at: ago(26 * HOUR) },
@@ -1737,90 +1757,6 @@ test("sub-pages stay readable with Try again when Load more fails with a 500 or 
   }
 });
 
-test("Recent comments surfaces watchUnavailable without hiding messages and bounds automatic crawl with Load more", async () => {
-  const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const entries = new Map([
-    ["pages.recent-comments.revisions.reader", JSON.stringify([[id(1), "c0"]])],
-  ]);
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key) => entries.get(key) ?? null,
-      setItem: (key, value) => entries.set(key, value),
-    },
-  });
-  const seenCursors = new Set();
-  let holdMore = null;
-  const tool = async (_name, args) => {
-    if (args.watch) {
-      return { pages: [{ page_id: id(1), error: "unavailable" }], next_cursor: null };
-    }
-    const pageIndex = args.cursor ? Number(args.cursor.split("-")[1]) + 1 : 1;
-    seenCursors.add(args.cursor ?? null);
-    if (args.cursor === "cursor-8" && holdMore) await holdMore.promise;
-    return {
-      pages: [
-        {
-          page_id: id(pageIndex),
-          title: `Page ${pageIndex}`,
-          comment_revision: `c${pageIndex}`,
-          messages:
-            pageIndex === 1
-              ? [
-                  {
-                    thread_id: "t1",
-                    message_id: "m1",
-                    author: "Alice",
-                    created_at: ago(HOUR),
-                    preview: "Still readable",
-                  },
-                ]
-              : [],
-        },
-      ],
-      next_cursor: pageIndex < 10 ? `cursor-${pageIndex}` : null,
-    };
-  };
-  const { host, unmount } = await mount(
-    createElement(CommentActivity, {
-      tool,
-      principal: "reader",
-      onClose() {},
-    }),
-  );
-  try {
-    // Allow automatic batches to complete.
-    for (let i = 0; i < 12; i++) await settle();
-    assert.equal(seenCursors.size, 8, "auto-crawl stops after 8 batches");
-    assert.match(host.textContent, /8 Pages checked/);
-    assert.match(host.textContent, /Still readable/);
-    assert.match(host.textContent, /Some Pages couldn’t be checked\./);
-    const loadMore = button(host, "Load more");
-    assert.ok(loadMore, "Load more button appears when cursor remains");
-    assert.equal(loadMore.disabled, false);
-    assert.equal(loadMore.getAttribute("aria-busy"), null);
-    holdMore = deferred();
-    loadMore.focus();
-    await click(loadMore);
-    assert.equal(
-      button(host, "Load more"),
-      loadMore,
-      "Load more stays mounted while loading the next batch",
-    );
-    assert.equal(loadMore.disabled, true);
-    assert.equal(loadMore.getAttribute("aria-busy"), "true");
-    holdMore.resolve();
-    for (let i = 0; i < 4; i++) await settle();
-    assert.equal(seenCursors.size, 10, "clicking Load more resumes from cursor");
-    assert.match(host.textContent, /10 Pages checked/);
-    assert.equal(button(host, "Load more"), undefined);
-  } finally {
-    await unmount();
-    if (storageDescriptor) Object.defineProperty(globalThis, "localStorage", storageDescriptor);
-    else delete globalThis.localStorage;
-  }
-});
-
 /** search_pages results as the server answers them. */
 const bodyHit = (n, extra = {}) => ({
   page_id: id(n),
@@ -1855,6 +1791,19 @@ function searchingTool(calls, answer, pages = []) {
   return async (name, args) => {
     calls.push([name, args]);
     return name === "search_pages" ? later(() => answer(args)) : listing(name, args);
+  };
+}
+/** Like searchingTool, but records each deferred search_pages reply
+ * synchronously and returns its promise directly so tests settle it inside
+ * `await settle()` without a setTimeout(0)-vs-setTimeout(0) race under load. */
+function deferredSearchingTool(calls, replies, pages = []) {
+  const listing = catalogTool([], pages);
+  return (name, args) => {
+    calls.push([name, args]);
+    if (name !== "search_pages") return listing(name, args);
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
   };
 }
 const searchFor = async (host, value) => {
@@ -2032,16 +1981,7 @@ test("clearing the box takes the section away at once; a newer search dims it un
   const calls = [];
   const replies = [];
   const app = await mount(
-    createElement(
-      Library,
-      libraryProps({
-        tool: searchingTool(calls, () => {
-          const reply = deferred();
-          replies.push(reply);
-          return reply.promise;
-        }),
-      }),
-    ),
+    createElement(Library, libraryProps({ tool: deferredSearchingTool(calls, replies) })),
   );
   const { host } = app;
   await searchFor(host, "heron");
@@ -2227,11 +2167,7 @@ test("a library that doesn't know its account asks no body search until it does"
 test("fast typing sends one body search to a deployment without it", async () => {
   const calls = [];
   const replies = [];
-  const tool = searchingTool(calls, () => {
-    const reply = deferred();
-    replies.push(reply);
-    return reply.promise;
-  });
+  const tool = deferredSearchingTool(calls, replies);
   const app = await mount(createElement(Library, libraryProps({ tool })));
   await searchFor(app.host, "her");
   await searchFor(app.host, "heron");
@@ -2252,11 +2188,7 @@ test("fast typing sends one body search to a deployment without it", async () =>
 test("fast typing before search is known shows the newest query's matches", async () => {
   const calls = [];
   const replies = [];
-  const tool = searchingTool(calls, () => {
-    const reply = deferred();
-    replies.push(reply);
-    return reply.promise;
-  });
+  const tool = deferredSearchingTool(calls, replies);
   const app = await mount(createElement(Library, libraryProps({ tool })));
   await searchFor(app.host, "her");
   await searchFor(app.host, "heron");
@@ -2477,4 +2409,506 @@ test("Try again and Enter resubmit both retry a failed body search for the same 
   assert.ok(searches(calls).length > afterTryAgain, "Enter resubmit re-runs body search");
   assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7"]);
   await app.unmount();
+});
+
+const { InboxCount } = await import("./comment-inbox-count.mjs");
+
+test("the library's Inbox shows the unread count after it paints, refreshes on focus, and hides without an inbox", async () => {
+  const calls = [];
+  let total = 3;
+  let unavailable = false;
+  const tool = async (name, args) => {
+    if (name === "search_pages") return noBodySearch();
+    calls.push([name, args]);
+    if (name === "list_comment_inbox") {
+      if (unavailable)
+        throw Object.assign(Error("The comment inbox is not available"), {
+          status: 404,
+          code: "comment_inbox_unavailable",
+        });
+      return { threads: [], cursor: 1, next_before: null, partial: false, unread: { total } };
+    }
+    return { pages: [], next_cursor: null };
+  };
+  const opened = [];
+  const inboxCount = new InboxCount({ call: tool });
+  // The shell binds the count to the signed-in account.
+  inboxCount.bind("user:alice");
+  const { host, unmount } = await mount(
+    createElement(
+      Library,
+      libraryProps({ tool, inboxCount, onOpenInbox: () => opened.push("inbox") }),
+    ),
+  );
+  try {
+    const asked = () => calls.filter(([name]) => name === "list_comment_inbox");
+    assert.equal(calls[0][0], "list_pages", "the count asks after the library's own listing");
+    assert.ok(asked().length > 0);
+    for (const [, args] of asked()) assert.deepEqual(args, { limit: 1 });
+    const before = asked().length;
+    const link = host.querySelector("a.library-inbox");
+    assert.equal(link.getAttribute("href"), "/inbox");
+    assert.equal(link.getAttribute("aria-label"), "Inbox, 3 unread");
+    assert.equal(link.textContent.trim(), "Inbox3");
+    assert.equal(button(host, "Recent comments"), undefined, "the dialog is gone");
+    await click(link);
+    assert.deepEqual(opened, ["inbox"]);
+    await click(link, { metaKey: true });
+    assert.deepEqual(opened, ["inbox"], "a modified click stays with the browser");
+
+    total = 0;
+    await act(() => window.dispatchEvent(new window.Event("focus")));
+    await settle();
+    assert.equal(asked().length, before + 1);
+    assert.equal(link.getAttribute("aria-label"), "Inbox");
+    assert.equal(host.querySelector(".library-inbox-count"), null, "no number at zero");
+
+    unavailable = true;
+    await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
+    await settle();
+    assert.equal(host.querySelector("a.library-inbox"), null);
+    await act(() => window.dispatchEvent(new window.Event("focus")));
+    await settle();
+    assert.equal(asked().length, before + 2, "nothing asks again once the inbox is unavailable");
+  } finally {
+    await unmount();
+  }
+});
+
+test("a library without an InboxCount shows no Inbox and asks nothing of it", async () => {
+  const calls = [];
+  const { host, unmount } = await mount(
+    createElement(Library, libraryProps({ tool: catalogTool(calls) })),
+  );
+  try {
+    assert.equal(host.querySelector("a.library-inbox"), null);
+    assert.ok(calls.every((args) => !("view" in args)));
+  } finally {
+    await unmount();
+  }
+});
+
+const inboxAuthor = (name, driver = "browser", agent) => ({
+  principal: "user:" + name.toLowerCase(),
+  displayName: name,
+  driver,
+  ...(agent && { agent }),
+});
+const inboxThread = (page, thread, fields = {}) => ({
+  page_id: id(page),
+  title: `Plan ${page}`,
+  source: "owned",
+  page_truncated: false,
+  thread_id: thread,
+  status: "open",
+  quote: "",
+  opening: "Can we ship this week?",
+  message_count: 2,
+  participating: true,
+  actors: [inboxAuthor("Ada")],
+  last: {
+    message_id: `${thread}-last`,
+    created_at: ago(2 * HOUR),
+    author: inboxAuthor("Ada"),
+    preview: "Friday works.",
+  },
+  activity_seq: 9,
+  unread: true,
+  ...fields,
+});
+const inboxAnswer = (threads, fields = {}) => ({
+  threads,
+  cursor: 42,
+  next_before: null,
+  partial: false,
+  unread: { total: threads.filter((thread) => thread.unread).length, shared: 0, pages: {} },
+  principal: "user:alice",
+  ...fields,
+});
+/** Mark all read, whose icon leaves a space before its label. */
+const markAllRead = (host) =>
+  [...host.querySelectorAll("button")].find(
+    (element) => element.textContent.trim() === "Mark all read",
+  );
+const inboxProps = (overrides) => ({
+  principal: "user:alice",
+  view: "unread",
+  onNavigate: () => {},
+  onViewChange: () => {},
+  onOpen: () => {},
+  onError: () => {},
+  ...overrides,
+});
+
+test("the inbox groups threads by Page in the server's order and draws each as the panel's row", async () => {
+  const listed = inboxAnswer([
+    inboxThread(1, "t1", {
+      quote: "the launch date",
+      last: {
+        message_id: "t1-m3",
+        created_at: ago(HOUR),
+        author: inboxAuthor("Alice", "kilo", { name: "Reviewer" }),
+        preview: "**Done**, moved to Friday.",
+      },
+      message_count: 3,
+    }),
+    inboxThread(2, "t2", { page_truncated: true, unread: false }),
+    inboxThread(1, "t3", { status: "resolved", unread: false, message_count: 1 }),
+  ]);
+  const calls = [];
+  const tool = async (name, args) => {
+    calls.push([name, args]);
+    return later(() => listed);
+  };
+  const counted = [];
+  const marked = [];
+  const opened = [];
+  const { host, unmount } = await mount(
+    createElement(
+      Inbox,
+      inboxProps({
+        tool,
+        count: { observe: (total) => counted.push(total), unavailable() {} },
+        marks: { mark: (mark) => marked.push(mark) },
+        onOpen: (pageId, link) => opened.push([pageId, link]),
+      }),
+    ),
+  );
+  try {
+    await settle();
+    for (const call of calls)
+      assert.deepEqual(call, ["list_comment_inbox", { view: "unread", limit: 50 }]);
+    assert.equal(host.querySelector("h1").textContent, "Inbox");
+    assert.equal(host.querySelector(".index-nav [aria-current]"), null);
+    assert.deepEqual(text(host, ".inbox-group-heading a"), ["Plan 1", "Plan 2"]);
+    assert.deepEqual(
+      [...host.querySelectorAll(".inbox-group")].map((group) =>
+        [...group.querySelectorAll(".inbox-row")].map((row) => row.getAttribute("href")),
+      ),
+      [
+        [`/p/${id(1)}/Plan-1?thread=t1`, `/p/${id(1)}/Plan-1?thread=t3`],
+        [`/p/${id(2)}/Plan-2?thread=t2`],
+      ],
+    );
+    const [first, resolved] = host
+      .querySelectorAll(".inbox-group")[0]
+      .querySelectorAll(".inbox-row");
+    assert.equal(first.querySelector(".thread-row-title").textContent, "Can we ship this week?");
+    assert.equal(first.querySelector(".inbox-row-author").textContent, "Reviewer");
+    // The panel's byline words for the same author (bylineText).
+    assert.equal(
+      first.querySelector(".thread-row-preview").textContent,
+      "Reviewer via kilo for Alice: Done, moved to Friday.",
+    );
+    assert.ok(first.querySelector(".comment-avatar-agent"), "an agent's avatar carries its badge");
+    assert.equal(first.querySelector(".thread-row-chip-selection").textContent, "the launch date");
+    assert.equal(first.querySelector(".inbox-unread-dot").textContent, "Unread");
+    assert.equal(first.querySelector(".thread-row-count").textContent, "3 messages");
+    assert.equal(resolved.querySelector(".thread-state-resolved").textContent, "Resolved");
+    assert.equal(resolved.querySelector(".inbox-unread-dot"), null);
+    assert.equal(resolved.querySelector(".thread-row-count").textContent, "1 message");
+    assert.deepEqual(text(host, ".inbox-more-threads"), [
+      "This Page has more threads. Open the Page",
+    ]);
+    assert.deepEqual(counted, [1]);
+    assert.equal(markAllRead(host).disabled, false);
+
+    await click(first);
+    assert.deepEqual(marked, [
+      { page_id: id(1), principal: "user:alice", thread_id: "t1", message_id: "t1-m3" },
+    ]);
+    assert.deepEqual(opened, [[id(1), { slug: "Plan-1", thread: "t1" }]]);
+    await click(first, { ctrlKey: true });
+    assert.equal(marked.length, 1, "a modified click opens a tab and marks nothing");
+  } finally {
+    await unmount();
+  }
+});
+
+test("inbox filters, Load more, Mark all read, a partial answer and the empty states", async () => {
+  const calls = [];
+  const replies = [];
+  const tool = (name, args) => {
+    calls.push([name, args]);
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+  const views = [];
+  const { host, unmount } = await mount(
+    createElement(Inbox, inboxProps({ tool, onViewChange: (view) => views.push(view) })),
+  );
+  try {
+    const answer = (value) => act(async () => replies.at(-1).resolve(value));
+    await answer(
+      inboxAnswer([inboxThread(1, "t1")], { partial: true, next_before: 9, cursor: 77 }),
+    );
+    await settle();
+    const tabs = [...host.querySelectorAll('[role="tab"]')];
+    assert.deepEqual(
+      tabs.map((tab) => [tab.textContent, tab.getAttribute("aria-selected")]),
+      [
+        ["Unread1", "true"],
+        ["Open", "false"],
+        ["Resolved", "false"],
+      ],
+    );
+    assert.equal(
+      host.querySelector(".inbox-notice").textContent,
+      "Some Pages did not answer.Retry",
+    );
+    assert.equal(text(host, ".inbox-row").length, 1, "a partial answer keeps its rows");
+
+    await click(button(host, "Load more threads"));
+    assert.deepEqual(calls.at(-1), [
+      "list_comment_inbox",
+      { view: "unread", limit: 50, before: 9 },
+    ]);
+    await answer(inboxAnswer([inboxThread(2, "t2")]));
+    await settle();
+    assert.equal(host.querySelectorAll(".inbox-row").length, 2);
+
+    await click(button(host, "Retry"));
+    assert.deepEqual(calls.at(-1), ["list_comment_inbox", { view: "unread", limit: 50 }]);
+    await answer(inboxAnswer([inboxThread(1, "t1"), inboxThread(2, "t2")], { cursor: 80 }));
+    await settle();
+    assert.equal(host.querySelector(".inbox-notice"), null);
+
+    await click(markAllRead(host));
+    assert.deepEqual(calls.at(-1), [
+      "mark_comment_inbox_read",
+      { through: 80, expected_principal: "user:alice" },
+    ]);
+    await answer({ unread: { total: 0, shared: 0, pages: {} } });
+    await settle();
+    assert.deepEqual(calls.at(-1), ["list_comment_inbox", { view: "unread", limit: 50 }]);
+    await answer(inboxAnswer([]));
+    await settle();
+    assert.equal(host.querySelector(".inbox-state").textContent, INBOX_EMPTY.unread);
+    assert.equal(INBOX_EMPTY.unread, "You're all caught up.");
+    assert.equal(markAllRead(host).disabled, true);
+
+    await click(tabs[2]);
+    assert.deepEqual(views, ["resolved"]);
+    assert.deepEqual(calls.at(-1), ["list_comment_inbox", { view: "resolved", limit: 50 }]);
+    assert.equal(tabs[2].getAttribute("aria-selected"), "true");
+    await answer(inboxAnswer([]));
+    await settle();
+    assert.equal(host.querySelector(".inbox-state").textContent, "No resolved threads.");
+  } finally {
+    await unmount();
+  }
+});
+
+test("the inbox says when a deployment has none, and offers Retry after a failure", async () => {
+  let fail = "unavailable";
+  const unavailable = [];
+  const tool = async () =>
+    later(() => {
+      if (fail === "unavailable")
+        throw Object.assign(Error("The comment inbox is not available"), {
+          status: 404,
+          code: "comment_inbox_unavailable",
+        });
+      if (fail) throw Object.assign(Error("Pages couldn't be reached."), { status: 500 });
+      return inboxAnswer([inboxThread(1, "t1")]);
+    });
+  const first = await mount(
+    createElement(
+      Inbox,
+      inboxProps({ tool, count: { observe() {}, unavailable: (who) => unavailable.push(who) } }),
+    ),
+  );
+  try {
+    await settle();
+    assert.equal(
+      first.host.querySelector(".inbox-state").textContent,
+      "The comment inbox is not available here.",
+    );
+    assert.equal(first.host.querySelector('[role="tablist"]'), null);
+    assert.equal(markAllRead(first.host), undefined);
+    assert.deepEqual(unavailable, ["user:alice"]);
+  } finally {
+    await first.unmount();
+  }
+  fail = "error";
+  const second = await mount(createElement(Inbox, inboxProps({ tool })));
+  try {
+    await settle();
+    assert.match(second.host.querySelector(".inbox-failed").textContent, /couldn't be reached/);
+    fail = null;
+    await click(button(second.host, "Retry"));
+    await settle();
+    assert.equal(second.host.querySelectorAll(".inbox-row").length, 1);
+  } finally {
+    await second.unmount();
+  }
+});
+
+test("a read-only credential offers no Mark all read and marks nothing, but rows still open", async () => {
+  const marked = [];
+  const opened = [];
+  const tool = async () => later(() => inboxAnswer([inboxThread(1, "t1")]));
+  const { host, unmount } = await mount(
+    createElement(
+      Inbox,
+      inboxProps({
+        tool,
+        canWrite: false,
+        marks: { mark: (mark) => marked.push(mark) },
+        onOpen: (pageId, link) => opened.push([pageId, link]),
+      }),
+    ),
+  );
+  try {
+    await settle();
+    assert.equal(markAllRead(host), undefined);
+    await click(host.querySelector(".inbox-row"));
+    assert.deepEqual(marked, []);
+    assert.deepEqual(opened, [[id(1), { slug: "Plan-1", thread: "t1" }]]);
+  } finally {
+    await unmount();
+  }
+});
+
+test("a new filter shows none of the old view's rows, and a failed one shows none at all", async () => {
+  const replies = [];
+  const tool = () => {
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+  const { host, unmount } = await mount(createElement(Inbox, inboxProps({ tool })));
+  try {
+    await act(async () => replies.at(-1).resolve(inboxAnswer([inboxThread(1, "t1")])));
+    await settle();
+    assert.equal(host.querySelectorAll(".inbox-row").length, 1);
+    const tabs = [...host.querySelectorAll('[role="tab"]')];
+    await click(tabs[1]);
+    assert.equal(host.querySelectorAll(".inbox-row").length, 0, "nothing while Open loads");
+    await act(async () =>
+      replies.at(-1).reject(Object.assign(Error("Pages couldn't be reached."), { status: 500 })),
+    );
+    await settle();
+    assert.equal(host.querySelectorAll(".inbox-row").length, 0, "nothing after it fails");
+    assert.match(host.querySelector(".inbox-failed").textContent, /couldn't be reached/);
+  } finally {
+    await unmount();
+  }
+});
+
+test("the inbox says it is empty only once the whole view was read", async () => {
+  const calls = [];
+  const replies = [];
+  const tool = (name, args) => {
+    calls.push([name, args]);
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+  const { host, unmount } = await mount(createElement(Inbox, inboxProps({ tool })));
+  const answer = async (value) => {
+    await act(async () => replies.at(-1).resolve(value));
+    await settle();
+  };
+  const empty = () => host.querySelector(".inbox-state")?.textContent === INBOX_EMPTY.unread;
+  try {
+    // A partial page with no rows: the notice and Retry, not the empty line.
+    await answer(inboxAnswer([], { partial: true }));
+    assert.equal(empty(), false);
+    assert.equal(
+      host.querySelector(".inbox-notice").textContent,
+      "Some Pages did not answer.Retry",
+    );
+
+    // Pages with no rows and more after them are followed, then wait.
+    await click(button(host, "Retry"));
+    const asked = calls.length;
+    for (let page = 0; page < 4; page++) await answer(inboxAnswer([], { next_before: 90 - page }));
+    assert.equal(calls.length, asked + 3, "three pages followed without a click");
+    assert.deepEqual(calls.at(-1), [
+      "list_comment_inbox",
+      { view: "unread", limit: 50, before: 88 },
+    ]);
+    assert.equal(empty(), false);
+    assert.ok(button(host, "Load more threads"));
+
+    // The end of the view with no rows is empty.
+    await click(button(host, "Load more threads"));
+    await answer(inboxAnswer([]));
+    assert.equal(empty(), true);
+  } finally {
+    await unmount();
+  }
+});
+
+test("each request the inbox starts goes through onRetry, which clears the banner first", async () => {
+  const replies = [];
+  const tool = () => {
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+  let banner = "";
+  const { host, unmount } = await mount(
+    createElement(
+      Inbox,
+      inboxProps({
+        tool,
+        onError: (message) => (banner = message),
+        onRetry: (retry) => {
+          banner = "";
+          retry();
+        },
+      }),
+    ),
+  );
+  try {
+    await act(async () =>
+      replies.at(-1).resolve(inboxAnswer([inboxThread(1, "t1")], { next_before: 9 })),
+    );
+    await settle();
+    await click(button(host, "Load more threads"));
+    await act(async () => replies.at(-1).reject(new Error("Offline")));
+    await settle();
+    assert.equal(banner, "Offline");
+    await click(button(host, "Try again"));
+    assert.equal(banner, "", "a retry clears the banner");
+    await act(async () => replies.at(-1).resolve(inboxAnswer([inboxThread(2, "t2")])));
+    await settle();
+    banner = "Earlier failure";
+    await click(markAllRead(host));
+    assert.equal(banner, "", "Mark all read goes through onRetry too");
+  } finally {
+    await unmount();
+  }
+});
+
+test("a row without its newest message's id still opens its Page and marks nothing", async () => {
+  const marked = [];
+  const opened = [];
+  const tool = async () =>
+    later(() =>
+      inboxAnswer([
+        inboxThread(1, "t1", { last: { created_at: ago(HOUR), author: inboxAuthor("Ada") } }),
+      ]),
+    );
+  const { host, unmount } = await mount(
+    createElement(
+      Inbox,
+      inboxProps({
+        tool,
+        marks: { mark: (mark) => marked.push(mark) },
+        onOpen: (pageId, link) => opened.push([pageId, link]),
+      }),
+    ),
+  );
+  try {
+    await settle();
+    await click(host.querySelector(".inbox-row"));
+    assert.deepEqual(marked, []);
+    assert.deepEqual(opened, [[id(1), { slug: "Plan-1", thread: "t1" }]]);
+  } finally {
+    await unmount();
+  }
 });

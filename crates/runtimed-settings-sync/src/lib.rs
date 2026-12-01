@@ -223,7 +223,7 @@ where
         doc: &mut SettingsDoc,
         peer_state: &mut sync::State,
     ) -> Result<Vec<ChangeHash>, SyncClientError> {
-        match connection::recv_frame(stream).await? {
+        match connection::recv_raw_frame(stream).await? {
             Some(data) => {
                 let message = sync::Message::decode(&data)
                     .map_err(|e| SyncClientError::SyncError(format!("decode: {}", e)))?;
@@ -435,7 +435,7 @@ mod tests {
         doc: &mut SettingsDoc,
         peer_state: &mut sync::State,
     ) {
-        let data = connection::recv_frame(stream)
+        let data = connection::recv_raw_frame(stream)
             .await
             .expect("client response frame")
             .expect("client response should not eof");
@@ -824,7 +824,7 @@ mod tests {
             send_next_server_frame(&mut server_stream, &mut doc, &mut peer).await;
             // Consume frames, but never confirm the write. The client must
             // close on timeout/cancellation, not reuse an uncertain stream.
-            while connection::recv_frame(&mut server_stream)
+            while connection::recv_raw_frame(&mut server_stream)
                 .await
                 .unwrap()
                 .is_some()

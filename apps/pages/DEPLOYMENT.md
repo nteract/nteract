@@ -45,6 +45,8 @@ state, find out which kind it is.
 | Normative, in D1 only | `page_tags` | Every Page's tags | Restore point only. Nothing can rebuild it |
 | Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill`, `search_epoch` | Each account's full-text index of the Pages it reads, the backfill's backoff, and the search label the index was last brought current under. Written while search is on, the default; nothing writes them with `PAGES_SEARCH_INDEX=false` | Rebuild: clear the text and the Page hosts push it again. Clearing `search_epoch` asks every host again |
 | Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Restore point only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
+| Projection, in a Catalog object's SQLite | `comment_inbox_threads` | Each account's comment inbox rows, one per thread, built from each Page's comments document. Written while the inbox is on, the default | Rebuild: a Page host pushes its rows again on its next comment change. Arrival order follows the rebuild |
+| Normative, in a Durable Object | `comment_inbox_pages`, `comment_inbox_reads` and `comment_inbox_state` in a Catalog object's SQLite; `host/comment-inbox-push` in a Page host | The revisions and tombstones each inbox fences on, the read marks, the arrival counter, and each Page host's push revision and record of whose inbox holds its threads. Written while the inbox is on, the default | Restore point only. Read marks have no other copy, and an inbox refuses a lower revision |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Restore point. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
 For the first two rows the Durable Object is the source of truth and D1 is kept
@@ -140,6 +142,32 @@ default ([Body-text search](REFERENCE.md#body-text-search)). No profile sets
 - **An index is a set of candidates.** A search shows a row only after the
   access check a listing makes, so a row that outlives its access shows
   nothing. A shared Page shows no text unless its host opens its documents.
+
+The comment inbox push is on by default
+([Comment inbox push](REFERENCE.md#comment-inbox-push)). No profile sets
+`PAGES_COMMENT_INBOX`.
+
+| `PAGES_COMMENT_INBOX` | Comment inbox push |
+| --- | --- |
+| Unset, empty, `true`, `1`, `on` or `yes`, in any letter case | On |
+| Anything else, such as `false` | Off |
+
+- **The first deploy with the inbox.** A Page host writes a
+  `host/comment-inbox-push` record and pushes its threads to the Catalogs of
+  its owner and its thread participants when it next loads, or when its
+  comments next change. Each Catalog creates its inbox tables on the first
+  delivery. A Page whose host does not load stays out of every inbox until
+  it does. No viewer shows the inbox yet; `/api/tools` carries its read
+  and mark-read operations.
+- **Deleting a Page waits for its inboxes.** A permanent deletion repeats
+  its last step until every Catalog the record names has removed the Page,
+  as for search. This runs with the inbox off too, and a Catalog that has
+  inbox tables applies the removal.
+- **Inbox off.** No Page host pushes or writes `host/comment-inbox-push`,
+  except to reduce and delete it in a permanent deletion, and a Catalog
+  answers a push with 404. Rows and records stay where they
+  are; comments, revocations and moves to Trash in that time reach no inbox
+  until the inbox is on again and the Page's host loads.
 
 ## Optional Slack Work Objects
 
@@ -1356,7 +1384,7 @@ No route is exempt. The deploy helpers poll `/health` and `/state` on the
 local listener, which carries no Cloudflare headers, and outside probes use
 `https://`. The same goes for operator calls on the host such as
 `curl -H 'Host: page10.runtimed.run' http://127.0.0.1:9480/...`, and for
-`npm run dev` on localhost. `X-Forwarded-Proto` is not read: the gateway treats
+`pnpm run dev` on localhost. `X-Forwarded-Proto` is not read: the gateway treats
 it as untrusted client input.
 
 HSTS has no `includeSubDomains` or `preload`. Other `runtimed.run` hosts are not
@@ -2418,7 +2446,7 @@ one pin and one digest cover the Pages Worker and the frame shell it embeds.
 
 | File | Contents |
 | --- | --- |
-| `output/worker.js` | One ES module with no imports, the frame bootstrap document inlined. `npm run build` bundles it from `output/worker.mjs` |
+| `output/worker.js` | One ES module with no imports, the frame bootstrap document inlined. `pnpm run build` bundles it from `output/worker.mjs` |
 | `output/wrangler.json` | `outputStructuralConfig()` in [cloudflare-stage.mjs](scripts/cloudflare-stage.mjs): `main`, `no_bundle`, `compatibility_date`. No name, route, account, `workers_dev`, binding or variable |
 
 The manifest lists both files in `entries` and their structural fields as
@@ -2737,10 +2765,11 @@ environment. Changing this setting does not grant widgets credentials, Page
 write access, or microphone access.
 
 The output shell is its own Worker, `output/worker.mjs`, on its own domain.
-`npm run build` bundles it into `dist/output/worker.js`, and the
+`pnpm run build` bundles it into `dist/output/worker.js`, and the
 [release package](#deployment-neutral-release-package) ships that module as
 `output/worker.js`. `wrangler.output.toml` deploys the same module by hand
-to `pages.kilousercontent.com`; its build command is `npm run build`. Its
+to `pages.kilousercontent.com`; its build command is `pnpm run build`. Deploy
+it from `apps/pages`, so that the build command runs in this package. Its
 `/health` answers `pages-output-v2 <build_id>`. Run unbundled, as in
 `scripts/output-smoke.mjs`, it answers `pages-output-v2` with no id.
 
@@ -2810,7 +2839,7 @@ directory. For an R2 bucket behind a custom domain, with a CORS rule that
 allows `GET` and `HEAD` from any origin:
 
 ```sh
-npm run build
+pnpm run build
 node scripts/publish-library-catalog.mjs <bucket>
 ```
 

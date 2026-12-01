@@ -2,6 +2,7 @@
 // wrote each message, when, and where the thread points in the Page. Nothing
 // here writes to a document; stored Markdown stays exactly as written.
 import * as A from "@automerge/automerge/slim";
+import { isAgentAuthor } from "../model/comment-actor.mjs";
 import { orderedBlockIds } from "../model/order.mjs";
 import { markerParents } from "../model/richtext-format.mjs";
 import { presenceColor } from "./presence-color.mjs";
@@ -73,7 +74,7 @@ const label = (value) => (typeof value === "string" && value.trim() ? value.trim
 export function attribution(author) {
   const person = author?.displayName?.trim() || "Collaborator";
   const driver = author?.driver?.trim() || "";
-  const agent = Boolean(driver) && driver.toLowerCase() !== "browser";
+  const agent = isAgentAuthor(author);
   const agentName = agent ? label(author?.agent?.name) : null;
   const model = agent ? label(author?.agent?.model) : null;
   const name = agentName ?? (agent ? driver : person);
@@ -95,13 +96,23 @@ export function attribution(author) {
   };
 }
 
+/** The byline's words for an attribution: the name, "via Kilo" when a
+ * named agent came through a driver of another name, and "for Kyle" when an
+ * agent wrote it. Every byline (the panel's, the inbox row's, the text one)
+ * takes its words from here. */
+export function bylineParts(who) {
+  return {
+    name: who.name,
+    via: who.via ? `via ${who.via}` : null,
+    onBehalf: who.agent ? `for ${who.onBehalfOf}` : null,
+  };
+}
+
 /** The byline as text: "Ada", "Kilo for Kyle", or "Reviewer via Kilo for
  * Kyle" when the agent gave a name. */
 export function bylineText(author) {
-  const who = attribution(author);
-  return [who.name, who.via && `via ${who.via}`, who.agent && `for ${who.onBehalfOf}`]
-    .filter(Boolean)
-    .join(" ");
+  const { name, via, onBehalf } = bylineParts(attribution(author));
+  return [name, via, onBehalf].filter(Boolean).join(" ");
 }
 
 /** The model as the byline's muted label, or null. Drawn as text; CSS

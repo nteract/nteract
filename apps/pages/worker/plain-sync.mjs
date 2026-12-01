@@ -292,6 +292,12 @@ export class PlainSync {
     return !!(await this.host.store.open(treeOf(documentId)));
   }
 
+  /** SyncHost.settled for `documentId`: the frames handed over so far are
+   * applied or refused. */
+  settled(documentId) {
+    return this.host.settled(treeOf(documentId));
+  }
+
   /** Durable heads of a document, from its stored manifest. */
   durableHeads(documentId) {
     return this.host.durableHeads(treeOf(documentId));

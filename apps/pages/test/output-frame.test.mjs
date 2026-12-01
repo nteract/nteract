@@ -257,3 +257,113 @@ test("host context requires resolved themes and replaces a bounded token set", a
     dom.window.close();
   }
 });
+
+test("snapshot validates PNG magic bytes, dimensions, timeouts and disposal", async (t) => {
+  const { JSDOM } = await import("jsdom");
+  const { VirtualTimeScheduler } = await import("rxjs");
+  const { mountModuleOutput } = await import("@nteract/output-frame");
+  const dom = new JSDOM("<main></main>", { url: "https://host.example/" });
+  t.after(() => dom.window.close());
+  const clock = new VirtualTimeScheduler();
+  let framePort;
+  const output = mountModuleOutput(
+    dom.window.document.querySelector("main"),
+    {
+      kind: "module",
+      assets: {
+        entry: {
+          bytes: new TextEncoder().encode("export function render(){}"),
+          mediaType: ESM_MEDIA_TYPE,
+        },
+      },
+    },
+    {
+      frameUrl: "https://outputs.example/frame/v2/",
+      runtime: "runtime text",
+      hostContext: { theme: "light" },
+      scheduler: clock,
+    },
+  );
+  // Not ready yet: resolves null immediately.
+  assert.equal(await output.snapshot(), null);
+  Object.defineProperty(output.frame, "contentWindow", {
+    value: {
+      postMessage(_data, _origin, ports) {
+        framePort = ports[0];
+        framePort.start();
+        framePort.postMessage({ type: "connected" });
+      },
+    },
+  });
+  output.frame.dispatchEvent(new dom.window.Event("load"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  framePort.postMessage({ type: "phase", event: "loaded" });
+  framePort.postMessage({ type: "phase", event: "initialized" });
+  framePort.postMessage({ type: "phase", event: "rendered" });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(output.state, "ready");
+
+  const pngWithIhdr = (w, h) => {
+    const buf = new Uint8Array(24);
+    buf.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    buf.set([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 8);
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(16, w, false);
+    dv.setUint32(20, h, false);
+    return buf;
+  };
+  const validPng = pngWithIhdr(640, 360);
+  const bombPng = pngWithIhdr(100_000, 100_000);
+  const bigBacking = new ArrayBuffer(1024);
+  const subarrayPng = new Uint8Array(bigBacking, 64, 24);
+  subarrayPng.set(validPng);
+  const received = [];
+  framePort.onmessage = ({ data }) => {
+    if (data.type !== "snapshot") return;
+    received.push(data);
+    if (received.length === 1)
+      framePort.postMessage({
+        type: "snapshot",
+        id: data.id,
+        snapshot: { bytes: validPng, width: 320, height: 180 },
+      });
+    else if (received.length === 2)
+      framePort.postMessage({
+        type: "snapshot",
+        id: data.id,
+        snapshot: { bytes: new TextEncoder().encode("<svg></svg>"), width: 320, height: 180 },
+      });
+    else if (received.length === 3)
+      framePort.postMessage({
+        type: "snapshot",
+        id: data.id,
+        snapshot: { bytes: validPng, width: 0, height: 180 },
+      });
+    else if (received.length === 4)
+      framePort.postMessage({
+        type: "snapshot",
+        id: data.id,
+        snapshot: { bytes: bombPng, width: 320, height: 180 },
+      });
+    else if (received.length === 5)
+      framePort.postMessage({
+        type: "snapshot",
+        id: data.id,
+        snapshot: { bytes: subarrayPng, width: 320, height: 180 },
+      });
+  };
+  const ok = await output.snapshot({ scale: 2 });
+  assert.deepEqual(ok, { bytes: validPng, width: 320, height: 180 });
+  assert.equal(await output.snapshot(), null, "non-PNG bytes are refused");
+  assert.equal(await output.snapshot(), null, "invalid dimensions are refused");
+  assert.equal(await output.snapshot(), null, "IHDR decompression bomb is refused");
+  const trimmed = await output.snapshot();
+  assert.ok(trimmed, "subarray PNG is accepted and trimmed");
+  assert.equal(trimmed.bytes.buffer.byteLength, 24, "oversized backing buffer is not retained");
+  // Sixth call receives no reply: virtual clock times it out cleanly.
+  const timedOut = output.snapshot({ timeoutMs: 250 });
+  clock.flush();
+  assert.equal(await timedOut, null);
+  output.destroy();
+  assert.equal(await output.snapshot(), null);
+});

@@ -68,45 +68,31 @@ fails on a release without them.
 ### Charts
 
 `viewer/vega-chart.mjs` renders Vega-Lite specs over caller-supplied datasets
-(rows, Arrow IPC bytes, or an Arrow table). Each `view` node references a
-`pages.view` entry containing the spec and source bindings
-([viewer/wordgard-views.mjs](viewer/wordgard-views.mjs)). The chart chunk
-(`viewer/view-chart.mjs`) lazy-loads near the viewport; cards and previews
-render a static figure without loading it.
+(decoded `ColumnSet` tables or plain row arrays) inside `@nteract/output-frame`.
+Each `view` node references a `pages.view` entry containing the spec and source
+bindings ([viewer/wordgard-views.mjs](viewer/wordgard-views.mjs)). The chart
+chunk (`viewer/view-chart.mjs`) lazy-loads near the viewport, and Vega /
+Vega-Lite (`viewer/vega-frame.mjs`) load lazily from the library catalog
+(`/catalog/<revision>/`) inside the cross-origin frame so no Vega code ships in
+the main viewer or Worker bundles.
 
-- **Worker isolation:** All charts on a Page share one Worker
-  (`viewer/chart-pool.mjs`) that runs draws serially (first draws ahead of
-  redraws) and posts the finished scenegraph back for SVG rendering. The page
-  never runs the Vega dataflow directly. Before Vega loads, the Worker strips
-  non-allowlisted globals and prototypes, including `navigator`
-  (`viewer/chart-lockdown.mjs`), and runs under
-  `Content-Security-Policy: default-src 'none'` (`shared/chart-worker-csp.mjs`).
-- **Static charts only:** Marks, axes, legends, and Vega's hover tooltip are
-  supported. Selections, bindings, `param` predicates, hover encodings, and
-  event streams are rejected.
-- **Comments on charts:** Readers with comment access can use **Comment on
-  chart** (beside Maximize) to open existing threads from the count or start a
-  new thread from the comment icon. Threads anchor to the chart node's
-  Automerge marker, survive source refreshes, and detach if the node is
-  deleted. Charts stay untinted, and comments target the whole chart rather
-  than a point or data revision.
-- **Untrusted specs and data:** `shared/chart-spec.mjs` allowlists named
-  datasets, marks (excluding `image`), encoding types, bounded transforms,
-  expression functions, keyword cursors, and rejects CSS `url()` in strings.
-  Numbers must be `0` or have magnitude in `[1e-150, 1e150]` to prevent Vega
-  bin-loop underflow; smaller data values clamp to `0`, and larger or
-  non-finite values become `null`. The Worker rejects compiled dataflows with
-  event streams, bindings, or unlisted operators, interprets expressions via
-  Vega's interpreter, and denies external loads. The page also rebuilds the
-  returned scenegraph from allowlisted mark types and sanitized styles
-  (`viewer/chart-scene.mjs`).
-- **Budgets and timeouts:** Datasets cap at 100,000 rows and 2,000,000 cells
-  (nested values included), with runtime range checks on bin, kde, and
-  regression transforms. A draw running past 8 seconds fails with
-  `This chart took too long to draw.`, replaces the Worker, and stays skipped
-  until its spec or data changes. Hidden tabs pause draws and terminate active
-  Workers. A maximum-size chart (100,000 points) draws in ~2 seconds in
-  Chromium, Firefox, and WebKit.
+- **Cross-origin iframe isolation:** Charts run inside the same
+  `sandbox="allow-scripts"` cross-origin `@nteract/output-frame` iframe as
+  module and anywidget views, using `vega-interpreter` under the frame's
+  no-`eval` CSP and denying external URL loads.
+- **Interactive charts:** Full Vega-Lite v6 interactivity is supported,
+  including `params` (point and interval selections, `bind: "scales"` pan/zoom,
+  bound sliders, dropdowns, radios, and checkboxes), hover tooltips, transforms,
+  and multi-view compositions.
+- **Comments, Maximize, cards, and previews:** Readers with comment access can
+  use **Comment on chart** (beside Maximize) to open existing threads from the
+  count or start a new thread. Maximize, grid card captures, and Published Link
+  Previews request a bounded PNG raster snapshot over the output frame's
+  MessagePort rather than injecting SVG into the authenticated main DOM.
+- **Admission and budgets:** `shared/chart-spec.mjs` enforces structural
+  admission (plain JSON, depth <= 32, <= 64 KiB, Vega-Lite `$schema`, and named
+  Page-source datasets with no `url`, inline `values`, or inline `datasets`).
+  Datasets cap at 100,000 rows and 2,000,000 cells.
 
 ### Sources inspector
 
@@ -117,21 +103,26 @@ metadata in a narrow pane, or a Sift table when wider), live metadata, retained
 revisions, and placed tables or views (including anywidget inputs) with jumps
 to each placement. The preview stays visible when switching between Connections
 and Revisions, and search appears when a Page has multiple sources. Run
-`npm run e2e -- sources-panel` to verify it against a local host.
+`pnpm run e2e -- sources-panel` to verify it against a local host.
 
 ## Run locally
 
-Use Node 22.13 or newer, Git, npm, and `celld` 0.6.3 on `PATH`. From
-`apps/pages`:
+Use Node 22.13 or newer, Git, pnpm, and `celld` 0.6.3 on `PATH`. Pages is a
+package in the root pnpm workspace, so install from the repository root, then
+work from `apps/pages`:
 
 ```sh
-npm run setup
-npm run build
-npm run dev
+pnpm install --filter @nteract/pages...   # from the repository root
+cd apps/pages
+pnpm run setup
+pnpm run build
+pnpm run dev
 ```
 
-Setup fetches and verifies the pinned upstream source, installs locked
-dependencies, and builds the Repo packages. Rebuild after source changes. Dev
+`pnpm install` installs the locked dependencies; without the filter it installs
+the whole workspace. Setup fetches and verifies the pinned upstream source,
+builds the Repo packages, and patches a local copy of Wordgard. Run it again
+after an install. Rebuild after source changes. Dev
 serves `http://localhost:9894`; `PAGES_PORT` picks another port.
 
 `PAGES_HOST=127.0.0.1` serves the same server as `http://127.0.0.1:9894`. Use
@@ -160,16 +151,16 @@ home URL, and connecting an MCP client with the same Pages account.
 From `apps/pages`:
 
 ```sh
-npm test
-npm run build
-npx playwright install chromium firefox
-npm run e2e
+pnpm test
+pnpm run build
+pnpm exec playwright install chromium firefox
+pnpm run e2e
 ```
 
-`npm run e2e` builds once, then runs each curated browser suite in turn against
+`pnpm run e2e` builds once, then runs each curated browser suite in turn against
 its own loopback celld 0.6.3 with temporary state and a per-suite timeout. Name
-suites to run a subset (`npm run e2e -- wordgard sharing`);
-`npm run e2e -- --list` shows them, including opt-in suites that run only
+suites to run a subset (`pnpm run e2e -- wordgard sharing`);
+`pnpm run e2e -- --list` shows them, including opt-in suites that run only
 when named. Each suite's log, celld log, report, and screenshots (failure
 screenshots and HTML included) land in `test-results/e2e-<timestamp>/<suite>/`.
 Any failure exits non-zero. `PAGES_E2E_RETRIES=1` reruns a failed suite once in
@@ -188,7 +179,7 @@ dependencies (Firefox runs only the `output-frame-firefox` suite), runs
 the exact source SHA. On a fresh Linux runner, install browser system
 dependencies with `pnpm exec playwright install --with-deps chromium firefox`.
 
-The sharing suite (also `npm run test:e2e:sharing`) builds Pages and starts an
+The sharing suite (also `pnpm run test:e2e:sharing`) builds Pages and starts an
 isolated celld process on an available loopback port. Three browser profiles use the real local OIDC
 code/PKCE flow to test invitations, viewer/editor roles, edits, promotion,
 downgrade, revocation, reload, and reconnect. Generated API keys exercise the
@@ -201,7 +192,7 @@ E2E state and credentials are temporary; existing `dist/.dev.vars` and
 `test-results/sharing-<timestamp>`. `CELLD_BIN` selects the runtime,
 `PAGES_E2E_OUTPUT` selects the output directory, and `--skip-build` reuses a build.
 
-Run targeted browser checks from `apps/pages`. `npm run e2e` runs all of these except
+Run targeted browser checks from `apps/pages`. `pnpm run e2e` runs all of these except
 the latency check, which records timings without gating, and the opt-in
 build-update check.
 
@@ -227,13 +218,13 @@ build-update check.
 | Comments panel placement at 1920/1440/1100/800px | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-layout-smoke.mjs` | Uses the running Wordgard fixture |
 | Comment review mode at 1440/800px: `J` navigation, Resolve and next, scroll lock and restore | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-review-smoke.mjs` | Uses the running Wordgard fixture |
 | Schema-feature gate: unknown feature opens read-only and refuses tool writes | `PAGES_ORIGIN=http://localhost:9894 node scripts/schema-features-smoke.mjs` | Uses the running Wordgard fixture |
-| Native table editing | `PAGES_ORIGIN=http://localhost:9894 npm run smoke:tables` | Uses the running Wordgard fixture |
+| Native table editing | `PAGES_ORIGIN=http://localhost:9894 pnpm run smoke:tables` | Uses the running Wordgard fixture |
 | Passage edits and revision deltas | `PAGES_ORIGIN=http://localhost:9894 node scripts/passages-changes-smoke.mjs` | Uses the running Wordgard fixture |
 | Reload banner placement, browser presence labels, leaving a final code block, checkbox indent | `PAGES_ORIGIN=http://localhost:9894 node scripts/editor-chrome-smoke.mjs` | Uses the running Wordgard fixture |
 | Heading links: cold/warm scroll stability, late images, duplicate `#notes-1`, table links, copy `#`, cross-Page anchors, Back/Forward, and user-scroll cancel | `PAGES_ORIGIN=http://localhost:9894 node scripts/heading-anchors-smoke.mjs` | Uses the running Wordgard fixture |
 | Page and Project links: glyphs, locked inaccessible links, hover cards, bare-link chits, keyboard/paste/copy/undo flows, and light/dark screenshots at 1280 and 390 px | `PAGES_ORIGIN=http://localhost:9894 node scripts/page-links-smoke.mjs` | Uses the running Wordgard fixture |
 | Local creation and navigation | `PAGES_ORIGIN=http://localhost:9894 node scripts/navigation-smoke.mjs` | Uses the running Wordgard fixture |
-| Editing, comments, links, diagrams, and recovery | `PAGES_ORIGIN=http://localhost:9894 npm run smoke:editor` | Uses the running Wordgard fixture |
+| Editing, comments, links, diagrams, and recovery | `PAGES_ORIGIN=http://localhost:9894 pnpm run smoke:editor` | Uses the running Wordgard fixture |
 | History growth and typing latency | `PAGES_ORIGIN=http://localhost:9894 node scripts/latency-smoke.mjs` | Uses the running Wordgard fixture |
 | One keystroke, a hard line break, and one remote character through the Wordgard binding on 115 KB marked, 16 KB marked and 118 KB plain blocks, base revision against this checkout (records timings, gates on nothing) | `node scripts/binding-benchmark.mjs` | Node only, no server or DOM; `PAGES_BINDING_BASE` picks the base (default `origin/main`); writes `test-results/binding-benchmark.json` |
 | `list_pages` for 50 shared Pages with cold and warm Page hosts, p50/p95 (records timings, gates on nothing) | `node scripts/local-sharing-e2e.mjs --listing-bench` | Starts an isolated fixture and restarts it between cold samples; writes `listing-benchmark.json` |

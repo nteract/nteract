@@ -28,10 +28,30 @@ fn workspace_has_no_cancel_unsafe_in_select() {
     let crates_dir = workspace_root.join("crates");
 
     // Load project-local extras from .async-rust-lsp.toml at the
-    // workspace root. If the file is absent or malformed, this falls
-    // back to defaults (built-in tokio-primitives only).
-    let (config, _) = Config::discover_from(&workspace_root);
+    // workspace root. Fail loudly if the config is missing or truncated so
+    // the lint never silently degrades to built-ins only.
+    let (config, config_dir) = Config::discover_from(&workspace_root);
+    assert!(
+        config_dir.join(".async-rust-lsp.toml").is_file(),
+        "expected .async-rust-lsp.toml in {}, got {}",
+        workspace_root.display(),
+        config_dir.display()
+    );
     let extras = &config.rules.cancel_unsafe_in_select.extra;
+    for required in [
+        "recv_typed_frame",
+        "send_typed_frame",
+        "recv_raw_frame",
+        "send_frame",
+        "recv_json_frame",
+        "recv_control_frame",
+        "recv_preamble",
+    ] {
+        assert!(
+            extras.iter().any(|name| name == required),
+            ".async-rust-lsp.toml must include `{required}` in rules.cancel-unsafe-in-select.extra"
+        );
+    }
 
     let mut violations: Vec<String> = Vec::new();
     let mut file_count: usize = 0;
@@ -91,6 +111,36 @@ fn workspace_has_no_cancel_unsafe_in_select() {
              cancel-safe. See nteract/nteract#2182 for the FramedReader actor pattern.\n",
         );
         panic!("{msg}");
+    }
+}
+
+#[test]
+fn config_extras_flag_cancel_unsafe_framing_wrappers_in_select() {
+    let (config, _) = Config::discover_from(&workspace_root());
+    let extras = &config.rules.cancel_unsafe_in_select.extra;
+
+    for call in [
+        "connection::recv_raw_frame(&mut reader)",
+        "connection::send_frame(&mut writer, &buf)",
+        "connection::recv_json_frame(&mut reader)",
+        "connection::recv_control_frame(&mut reader)",
+        "connection::recv_preamble(&mut reader)",
+    ] {
+        let snippet = format!(
+            r#"
+async fn demo() {{
+    tokio::select! {{
+        _ = {call} => {{}}
+        _ = rx.recv() => {{}}
+    }}
+}}
+"#
+        );
+        let diagnostics = check_cancel_unsafe_in_select_with(&snippet, extras);
+        assert!(
+            !diagnostics.is_empty(),
+            "expected cancel-unsafe-in-select to flag `{call}`"
+        );
     }
 }
 

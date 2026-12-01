@@ -558,11 +558,14 @@ mod tests {
         daemon_read: &mut tokio::io::ReadHalf<tokio::io::DuplexStream>,
     ) -> Vec<u8> {
         // `recv_typed_frame` skips unknown types, so read the raw frame.
-        tokio::time::timeout(Duration::from_secs(1), connection::recv_frame(daemon_read))
-            .await
-            .expect("frame timed out")
-            .expect("read frame")
-            .expect("frame")
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            connection::recv_raw_frame(daemon_read),
+        )
+        .await
+        .expect("frame timed out")
+        .expect("read frame")
+        .expect("frame")
     }
 
     #[tokio::test]
