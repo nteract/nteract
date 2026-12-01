@@ -5664,8 +5664,9 @@ the people they concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.
   in as `shared`, unless its member row is a removal. At most 64 accounts per
   Page. A Page that is not active (in Trash, or deleted) has no recipients.
 - **What a push holds.** One row per thread: status, quoted passage, opening
-  message, message count, up to eight writers, and the newest message with
-  its author, driver and agent name. Text is on one line and cut to 160
+  message, message count, up to eight writers, the newest message with its
+  author, driver and agent name, and whether the recipient's account wrote
+  in the thread (`participating`). Text is on one line and cut to 160
   characters. A push names every row the recipient should hold for the Page,
   newest activity first, up to 200, and the Catalog replaces the Page's rows
   with it.
@@ -5689,6 +5690,12 @@ the people they concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.
   inbox and a restore pushes it back. A permanent deletion sends a purged
   removal, which drops read marks too, to every principal in `held`, and
   repeats until each has answered before the record goes.
+
+A row is unread for the account's person when someone else, their own agent
+included, wrote its newest message and no read mark covers it. A thread the
+account takes part in needs a mark that names its newest message, so every
+reply counts. A thread the account only holds, as the Page's owner does,
+needs any mark, so it counts once.
 
 In each Catalog the rows live in `comment_inbox_threads`, the fences and
 tombstones in `comment_inbox_pages`, and the read marks and arrival counter

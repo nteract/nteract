@@ -27,13 +27,15 @@ const agent = (principal, name = "Claude") => ({
   agent: { name },
 });
 
-/** A thread row whose newest message is `message_id`, written by `author`. */
+/** A thread row the account takes part in, whose newest message is
+ * `message_id`, written by `author`. */
 const thread = (thread_id, message_id, author, extra = {}) => ({
   thread_id,
   status: "open",
   quote: "",
   opening: "Opening",
   message_count: 1,
+  participating: true,
   actors: [author],
   last: { message_id, created_at: "2026-11-30T12:00:00.000Z", author, preview: "Preview" },
   ...extra,
@@ -89,6 +91,7 @@ test("a pushed thread lists with its Page, and is unread by who spoke last", (t)
     quote: "the 14th",
     opening: "Opening",
     message_count: 4,
+    participating: true,
     actors: [person(OTHER)],
     last: {
       message_id: "m3",
@@ -113,6 +116,20 @@ test("reading a message clears its thread until a newer one arrives", (t) => {
   assert.deepEqual(ids(), ["a"]);
   apply(push(PAGE, 3, [thread("a", "m3", person(ME), { message_count: 3 })]));
   assert.deepEqual(ids(), [], "replying reads the thread");
+});
+
+test("a thread the account only holds notifies once, until the account takes part", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  const held = { participating: false };
+  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER), held)]));
+  assert.deepEqual(ids(), ["a"], "a new thread on a Page the account owns");
+  markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+  apply(push(PAGE, 2, [thread("a", "m2", agent(OTHER), { ...held, message_count: 2 })]));
+  assert.deepEqual(ids(), [], "a later reply between other people is not counted");
+  assert.deepEqual(ids({ view: "open" }), ["a"], "and is still listed");
+  apply(push(PAGE, 3, [thread("a", "m3", person(ME), { message_count: 3 })]));
+  apply(push(PAGE, 4, [thread("a", "m4", person(OTHER), { message_count: 4 })]));
+  assert.deepEqual(ids(), ["a"], "a reply after the account wrote in it");
 });
 
 test("a read mark that arrives before its message's push still holds", (t) => {
@@ -267,6 +284,7 @@ test("malformed pushes, removals, marks and listings are refused", (t) => {
   refused(() => apply(push(PAGE, 1, [row], { truncated: undefined })));
   refused(() => apply(push(PAGE, 1, [{ ...row, status: "closed" }])));
   refused(() => apply(push(PAGE, 1, [{ ...row, message_count: 0 }])));
+  refused(() => apply(push(PAGE, 1, [{ ...row, participating: 1 }])));
   refused(() => apply(push(PAGE, 1, [{ ...row, opening: "x".repeat(161) }])));
   refused(() => apply(push(PAGE, 1, [{ ...row, last: { ...row.last, author: {} } }])));
   refused(() =>

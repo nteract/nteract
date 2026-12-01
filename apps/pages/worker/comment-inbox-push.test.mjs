@@ -190,10 +190,15 @@ test("the owner's push holds every thread; a participant's holds their own", asy
     },
   );
   assert.ok(owned.threads.every((row) => !Object.hasOwn(row, "participants")));
+  assert.deepEqual(
+    owned.threads.map((row) => row.participating),
+    [false, true],
+    "the owner holds the guest's thread and takes part in their own",
+  );
   const shared = inboxPush(inputs, { principal: GUEST, source: "shared" });
   assert.deepEqual(
-    shared.threads.map((row) => row.thread_id),
-    [theirs.thread_id],
+    shared.threads.map((row) => [row.thread_id, row.participating]),
+    [[theirs.thread_id, true]],
   );
 });
 

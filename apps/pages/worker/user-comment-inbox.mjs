@@ -23,8 +23,16 @@
  *
  * Unread. A row is unread for the account's person when its newest message
  * was written by anyone else, their own agent included
- * (model/comment-actor.mjs), and no read mark names that message. So the
- * person's own comment is never unread, and replying to a thread reads it.
+ * (model/comment-actor.mjs), and the person has not read far enough:
+ *
+ * - A thread the account takes part in (`participating`) notifies on every
+ *   reply: it is unread until a read mark names its newest message.
+ * - A thread the account only holds, as the Page's owner does, notifies
+ *   once: it is unread until it has any read mark. Later replies between
+ *   other people move the row up and are not counted.
+ *
+ * So the person's own comment is never unread, and replying to a thread
+ * reads it.
  *
  * The write fence. Each push and removal carries the Page host's
  * `acl_revision`, `lifecycle_revision` and comment push `revision`. The
@@ -86,6 +94,7 @@ export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
         quote TEXT NOT NULL,
         opening TEXT NOT NULL,
         message_count INTEGER NOT NULL,
+        participating INTEGER NOT NULL,
         actors TEXT NOT NULL,
         last_message_id TEXT NOT NULL,
         last_created_at TEXT NOT NULL,
@@ -195,6 +204,7 @@ function validThread(thread) {
     throw invalid(`quote and opening must be strings of at most ${text} characters`);
   if (!isCount(thread.message_count) || !thread.message_count)
     throw invalid("message_count must be a positive integer");
+  if (typeof thread.participating !== "boolean") throw invalid("participating must be a boolean");
   if (!Array.isArray(thread.actors) || thread.actors.length > actors)
     throw invalid(`actors must list at most ${actors} authors`);
   const last = thread.last;
@@ -206,6 +216,7 @@ function validThread(thread) {
     quote: thread.quote,
     opening: thread.opening,
     message_count: thread.message_count,
+    participating: thread.participating,
     actors: thread.actors.map(validAuthor),
     last: {
       message_id: last.message_id,
@@ -305,15 +316,16 @@ export function applyInboxPush(storage, push, { source, now = Date.now() }) {
     for (const thread of threads)
       sql.exec(
         `INSERT INTO comment_inbox_threads (page_id, thread_id, status, quote, opening,
-          message_count, actors, last_message_id, last_created_at, last_author,
-          last_principal, last_agent, last_preview, activity_seq)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          message_count, participating, actors, last_message_id, last_created_at,
+          last_author, last_principal, last_agent, last_preview, activity_seq)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         push.page_id,
         thread.thread_id,
         thread.status,
         thread.quote,
         thread.opening,
         thread.message_count,
+        thread.participating ? 1 : 0,
         JSON.stringify(thread.actors),
         thread.last.message_id,
         thread.last.created_at,
@@ -442,11 +454,14 @@ export function markInboxReadThrough(storage, { through, now = Date.now() }) {
   );
 }
 
-/** SQL for "row `t` is unread for the person of the account bound next". */
+/** SQL for "row `t` is unread for the person of the account bound next":
+ * someone else wrote its newest message, and no read mark covers it. A mark
+ * covers a thread the account takes part in when it names the newest
+ * message, and a thread the account only holds when there is one at all. */
 const UNREAD = `NOT (t.last_principal = ? AND t.last_agent = 0)
   AND NOT EXISTS (SELECT 1 FROM comment_inbox_reads r
     WHERE r.page_id = t.page_id AND r.thread_id = t.thread_id
-      AND r.message_id = t.last_message_id)`;
+      AND (t.participating = 0 OR r.message_id = t.last_message_id))`;
 
 const VIEW_FILTER = Object.freeze({
   unread: UNREAD,
@@ -461,8 +476,8 @@ const VIEW_FILTER = Object.freeze({
  * ```
  * {
  *   threads: [{ page_id, title, source, thread_id, status, quote, opening,
- *     message_count, actors, last: { message_id, created_at, author,
- *     preview }, activity_seq, unread }],
+ *     message_count, participating, actors, last: { message_id, created_at,
+ *     author, preview }, activity_seq, unread }],
  *   cursor,  // the inbox's arrival counter now
  *   more,    // whether older rows match
  * }
@@ -509,6 +524,7 @@ export function listInbox(
       quote: row.quote,
       opening: row.opening,
       message_count: row.message_count,
+      participating: Boolean(row.participating),
       actors: JSON.parse(row.actors),
       last: {
         message_id: row.last_message_id,

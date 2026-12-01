@@ -7,7 +7,8 @@
  * A row is one thread, read from the comments document
  * (model/comments-doc.mjs): its status, the passage it quotes, its first
  * message, who wrote in it and its newest message. A push is every row one
- * recipient should hold for one Page, newest activity first, and the
+ * recipient should hold for one Page, each marked with whether the
+ * recipient takes part in it, newest activity first, and the
  * recipient's Catalog replaces the Page's rows with it. A thread that is
  * deleted, or that a recipient no longer takes part in, is absent from the
  * next push; nothing sends a removal for one thread.
@@ -204,8 +205,11 @@ export async function inboxSnapshot({ title, threads }) {
  * the host's nextPushState for inboxSnapshot.
  *
  * The owner takes every thread; any other recipient takes the threads they
- * wrote in. Past BOUNDS.threads the push carries the rows with the newest
- * activity and says `truncated`.
+ * wrote in. Each row says whether the recipient is `participating`: their
+ * account wrote in the thread, as its person or as its agent. An inbox
+ * notifies on every reply to a thread its account takes part in, and once
+ * for a thread it only holds (user-comment-inbox.mjs). Past BOUNDS.threads
+ * the push carries the rows with the newest activity and says `truncated`.
  */
 export function inboxPush(
   { pageId, title, threads, aclRevision, lifecycleRevision, state },
@@ -222,9 +226,10 @@ export function inboxPush(
     lifecycle_revision: lifecycleRevision,
     revision: state.revision,
     truncated: rows.length > COMMENT_INBOX_BOUNDS.threads,
-    threads: rows
-      .slice(0, COMMENT_INBOX_BOUNDS.threads)
-      .map(({ participants: _participants, ...row }) => row),
+    threads: rows.slice(0, COMMENT_INBOX_BOUNDS.threads).map(({ participants, ...row }) => ({
+      ...row,
+      participating: participants.includes(principal),
+    })),
   };
 }
 

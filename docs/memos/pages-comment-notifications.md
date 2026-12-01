@@ -1,13 +1,16 @@
 # Comment notifications for Pages
 
-**Status:** Design, 2026-11-30, and a first slice of code. The host's push
-planner ([comment-inbox-push.mjs](../../apps/pages/worker/comment-inbox-push.mjs))
+**Status:** Design, 2026-11-30, and the push. The host's push planner
+([comment-inbox-push.mjs](../../apps/pages/worker/comment-inbox-push.mjs)),
+its writer
+([comment-inbox-writer.mjs](../../apps/pages/worker/comment-inbox-writer.mjs))
 and the Catalog's inbox store
 ([user-comment-inbox.mjs](../../apps/pages/worker/user-comment-inbox.mjs))
-exist with tests. Nothing calls them yet: no Page host pushes, no route
-reads, and the library still shows the Recent comments dialog. Who is
-notified is a default that needs a decision (see
-[Decisions needed](#decisions-needed)).
+are wired, off by default behind `PAGES_COMMENT_INBOX`
+([comment-inbox-gate.mjs](../../apps/pages/worker/comment-inbox-gate.mjs)).
+With it on, Page hosts push and Catalogs store. No route reads the inbox,
+and the library still shows the Recent comments dialog. Two choices are open
+(see [Decisions needed](#decisions-needed)).
 
 ## The need
 
@@ -78,19 +81,27 @@ comments document:
 | `message_count` | Messages not deleted |
 | `actors` | Who wrote in it: principal, driver and agent name, at most eight |
 | `last` | The newest message: id, time, author (with `driver` and `agent`), text cut to 160 characters |
+| `participating` | Whether the recipient's account wrote in the thread |
 
 A push is every row one recipient should hold for one Page. The Catalog
 replaces that Page's rows with it, so a push is idempotent and a deleted
 thread disappears without its own message. A Page with more than 200
 qualifying threads sends the 200 with the newest activity.
 
-### Who a thread concerns
+### Who holds a thread
+
+Holding a row and being notified by it are two questions. Holding costs
+storage, so the rule is broad. A notification costs attention, so its rule
+is narrow.
 
 The host sends a thread to:
 
 - the Page's owner, for every thread on the Page, and
-- each person who wrote a message in the thread that is not deleted. This is
-  the rule behind the panel's **Mine** tab.
+- each account that wrote a message in the thread that is not deleted. This
+  is the rule behind the panel's **Mine** tab.
+
+Each row says whether the recipient is `participating`: their account, as
+the person or as their agent, wrote in the thread.
 
 A person whose member row is a removal gets nothing. A Page in Trash has no
 recipients, so every Catalog removes it; a restore pushes it back.
@@ -100,28 +111,61 @@ admitted when they wrote, and the host cannot see a lapsed organization or
 Project membership. A reader of `shared` rows confirms access with the Page
 host before it shows a preview, as `search_pages` does for a shared hit.
 
-### Unread is decided by who spoke last
+### What notifies
 
 The writer of a message is an **actor**: the account, the driver, and the
 agent name when the client gave one. A person writes from the browser; any
 other driver is an agent acting for the account
 ([comment-actor.mjs](../../apps/pages/model/comment-actor.mjs)).
 
-A row is **unread for the person** when both hold:
+A message a person wrote from the browser never notifies that person. For
+every other message:
 
-- the last message was not written by that person from the browser, and
-- the person has not marked that message read.
+- **A thread you take part in notifies on every reply.** The row is unread
+  until you mark its newest message read, or you reply.
+- **A thread you only hold notifies once.** The row is unread until you read
+  the thread at all. Later replies between other people move it up the list
+  and are not counted.
 
-So a reply from the person's own agent is unread, and the person's own
-comment never is. Replying clears a thread, because the person then spoke
-last. Opening a thread marks it read: the viewer sends the id of the last
-message it displayed, and the Catalog keeps that id as the read mark. The
-mark is a message id, not a time or a counter, so it is correct even when it
-arrives before the push that describes the message.
+| Case | Result |
+| --- | --- |
+| Your agent replies in your thread | Unread: you take part, and an agent spoke last |
+| You comment from the browser | Never unread for you |
+| Someone starts a thread on a Page you own | Unread once |
+| Two other people keep talking in that thread after you read it | Listed, not counted |
+| You reply in it, and they answer | Unread: you take part now |
+| An editor who never wrote in the thread | Holds nothing |
+
+Opening a thread marks it read: the viewer sends the id of the last message
+it displayed, and the Catalog keeps that id as the read mark. The mark is a
+message id, not a time or a counter, so it is correct even when it arrives
+before the push that describes the message.
+
+Google Docs makes the same split as a per-document setting: all comments,
+comments for you, or none. A per-Page setting can sit on top of this rule
+later; the rule is the "for you" default plus the first message of a thread
+on your own Page.
 
 A row is **waiting on an agent** when it is open and a person wrote its last
 message. This needs no cursor and no stored state for the agent. An agent
 that replies moves the thread out of its own queue.
+
+### The owner stands in for the writer
+
+The person who should hear about a new thread is the one who wrote the
+Page. The owner is that person only outside a Project: a Project's owner
+owns every Page in it, including Pages an editor adds. So today an editor
+who wrote a Page in someone else's Project hears about a thread on it only
+after they write in the thread, and the Project's owner holds threads on
+Pages they never wrote.
+
+The host can name who wrote a change: a tool edit by its writer record, a
+browser edit by its actor's claim
+([host-writers.mjs](../../apps/pages/worker/host-writers.mjs)). It can do so
+only by reading history. Making writers recipients needs a set of writing
+accounts that the host keeps as it admits changes. With that set, a writer
+holds every thread on the Page as the owner does, and the once-only rule
+keeps a Project owner's inbox quiet.
 
 ### Order comes from arrival
 
@@ -234,30 +278,36 @@ calls.
 
 ## Decisions needed
 
-1. **Who is notified.** The default above is the owner and the thread's
-   participants. Not notified: an editor who never wrote in the thread, and
-   a Project member watching a Project. Following a Page or a Project, and
-   mentions, would widen it. Mentions do not exist in the comment format.
-2. **The gate.** Whether the push runs on every deployment as search does,
+1. **The gate.** Whether the push runs on every deployment as search does,
    or starts off behind a setting until the inbox UI ships. Rows that nobody
    reads cost storage and nothing else.
-3. **`shared` rows in the unread count.** The count is cheap only if it
+2. **`shared` rows in the unread count.** The count is cheap only if it
    skips the access confirmation. A person whose organization membership
    lapsed could then see a number for threads the inbox will not list.
+
+## Wider reach, later
+
+- **Following.** A person follows a Page or a Project and holds its threads
+  as a writer would.
+- **Mentions.** Naming a person in a message makes them a participant. The
+  comment format has no mention today.
+- **A per-Page setting.** All, for you, or none.
 
 ## Order of work
 
 1. The host's planner and the Catalog's store, with tests. Done.
 2. The host writer and its routes: a `change` listener on the comments
    handle that only records, a pass run by the next live request, removal on
-   purge. [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs)
-   is the precedent; the two writers share a state machine and should share
-   a runner once the second one has run.
+   purge. Done, off by default behind `PAGES_COMMENT_INBOX`. The writer runs
+   [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs)'s
+   state machine under its own name; the two should share a runner once the
+   second one has run.
 3. `list_comment_inbox` and the mark-read operation, over `/api/tools` and
    MCP.
 4. The library inbox and the unread marks, then the deletion of the Recent
    comments dialog.
-5. MCP Events delivery from the Catalog.
+5. The host's set of writing accounts, and writers as recipients.
+6. MCP Events delivery from the Catalog.
 
 A Page reaches a Catalog's inbox when its host next handles a comment
 change. Threads older than the first deploy stay out until then, or until a

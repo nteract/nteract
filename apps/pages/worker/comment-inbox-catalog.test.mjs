@@ -42,6 +42,7 @@ const push = (n, { revision = 1 } = {}) => ({
       quote: "",
       opening: "Is this right?",
       message_count: 1,
+      participating: true,
       actors: [author],
       last: {
         message_id: "message-1",
