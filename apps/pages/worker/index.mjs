@@ -8622,7 +8622,7 @@ export class Page {
             recovery: this.recoveryBlocked,
             historyIncomplete: incompleteHistory(this.handle.doc()),
             libraries: standardImports,
-            getPresence: (doc) => this.activityState().read(doc),
+            getPresence: (doc) => this.activityState().read(doc, { excludeAgent: identity }),
             commentsDoc: this.commentsView(),
             sourcesDoc: this.sourcesView(),
             datasetSummary: (assetId) => this.datasetSummary(assetId),
