@@ -41,7 +41,6 @@ test("the move_page tool declares its keys and positions, and the guide its refu
   const guide = agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" });
   const tool = tools.find((entry) => entry.name === "move_page");
   assert.deepEqual(tool.inputSchema.required, ["page_id", "nonce"]);
-  assert.equal(tool.inputSchema.additionalProperties, false);
   assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [
     "after",
     "before",

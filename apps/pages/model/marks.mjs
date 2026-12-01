@@ -140,8 +140,7 @@ export function formatAddSchema() {
         required: Object.entries(rule.fields)
           .filter(([, field]) => field.required)
           .map(([key]) => key),
-        additionalProperties: false,
       };
   }
-  return { type: "object", properties, additionalProperties: false, minProperties: 1 };
+  return { type: "object", properties, minProperties: 1 };
 }

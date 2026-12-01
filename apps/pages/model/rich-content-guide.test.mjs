@@ -72,7 +72,6 @@ test("edit_page advertises set_node, occurrence, all and replacement_markdown", 
   for (const field of ["replacement_markdown", "occurrence", "type", "attrs", "node_id"])
     assert.ok(operation.properties[field], field);
   assert.equal(operation.properties.all.type, "boolean");
-  assert.equal(operation.additionalProperties, false);
   assert.match(patch.description, /set_node/);
 });
 
