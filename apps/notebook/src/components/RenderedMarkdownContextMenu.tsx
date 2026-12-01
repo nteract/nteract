@@ -10,10 +10,7 @@ import {
   resolveSourceRangeAnchor,
   type SourceRangeCommentAnchor,
 } from "../lib/comment-source-anchor";
-import {
-  renderedTextForSourceRange,
-  type MarkdownProjectionPlan,
-} from "../lib/markdown-projection";
+import { renderedTextForSourceRange, type MarkdownProjectionPlan } from "@/lib/markdown-projection";
 import { sourceRangeAnchorFromRenderedMarkdownSelection } from "../lib/rendered-markdown-source-comment";
 
 interface RenderedMarkdownContextMenuProps {

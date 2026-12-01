@@ -2,7 +2,7 @@ import {
   shouldLogIsolatedDiagnostic,
   type IsolatedDiagnosticHandler,
 } from "@/components/isolated/diagnostics";
-import { logger } from "./logger";
+import { logger } from "@/lib/logger";
 
 export const logNotebookIsolatedDiagnostic: IsolatedDiagnosticHandler = (
   phase,

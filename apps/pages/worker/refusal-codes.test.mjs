@@ -92,18 +92,18 @@ test("an edit batch that cannot apply names the selector, and nothing is written
     assert.equal(refused.body.code, "invalid_edit_selector");
     assert.match(refused.body.error, new RegExp(`found ${count} matches`));
   }
-  const unknownBlock = await f.tool("owner", "edit_page", {
+  const unknownNode = await f.tool("owner", "edit_page", {
     revision: await f.revision(heads),
-    nonce: "selector-unknown-block",
-    operations: [{ op: "delete_block", node_id: "no-such-block" }],
+    nonce: "selector-unknown-node",
+    operations: [{ op: "delete_node", node_id: "no-such-node" }],
   });
-  assert.equal(unknownBlock.status, 400);
-  assert.equal(unknownBlock.body.code, "invalid_edit_selector");
+  assert.equal(unknownNode.status, 400);
+  assert.equal(unknownNode.body.code, "invalid_edit_selector");
   // A well-formed id the Page never minted names nothing.
   const unknownId = await f.tool("owner", "edit_page", {
     revision: await f.revision(heads),
     nonce: "selector-unknown-id",
-    operations: [{ op: "delete_block", node_id: "999999@abcdef" }],
+    operations: [{ op: "delete_node", node_id: "999999@abcdef" }],
   });
   assert.equal(unknownId.status, 400);
   assert.equal(unknownId.body.code, "node_not_found", JSON.stringify(unknownId.body));
@@ -119,11 +119,16 @@ test("an edit batch that cannot apply names the selector, and nothing is written
   assert.deepEqual(f.heads(), heads);
   // Past the diff budget with nothing unique to split on, replace_match refuses
   // with its own code rather than detach anchors on words it would keep.
+  const read = await f.tool("owner", "read_page", { page_id: f.pageId, comments: "none" });
   const tooLarge = await f.tool("owner", "edit_page", {
     revision: await f.revision(),
     nonce: "selector-too-large",
     operations: [
-      { op: "replace_block_markdown", node_id: f.block, markdown: "w ".repeat(3000).trim() },
+      {
+        op: "replace_nodes",
+        node_id: read.body.outline.entries[0].node_id,
+        markdown: "w ".repeat(3000).trim(),
+      },
     ],
   });
   assert.equal(tooLarge.status, 200, JSON.stringify(tooLarge.body));
@@ -174,7 +179,7 @@ test("a refused batch says why and names the operation that refused it", async (
   );
   // A caller's id that isn't an address is never echoed.
   const malformed = await edit("reason-malformed", [
-    { op: "delete_block", node_id: "no-such-block" },
+    { op: "delete_node", node_id: "no-such-node" },
   ]);
   assert.equal(malformed.body.error_reason, "address_malformed");
   assert.equal(malformed.body.edit_index, 0);
@@ -183,7 +188,7 @@ test("a refused batch says why and names the operation that refused it", async (
   // A coded refusal names its operation, with no reason of its own.
   const missing = await edit("reason-missing", [
     title,
-    { op: "delete_block", node_id: "999999@abcdef" },
+    { op: "delete_node", node_id: "999999@abcdef" },
   ]);
   assert.equal(missing.body.code, "node_not_found");
   assert.equal(missing.body.edit_index, 1);
@@ -362,6 +367,18 @@ test("rich edits go through the host: set_node, all and replacement_markdown, wi
   ]);
   assert.equal(math.status, 400);
   assert.equal(math.body.code, "unsupported_markdown");
+  // A comment body is Markdown unless it says plain; its refusal names both ways out.
+  const comment = await f.tool("owner", "manage_page_comment", {
+    nonce: "comment-math",
+    action: "add",
+    node_id: f.block,
+    body: "Costs $x$",
+  });
+  assert.equal(comment.status, 400);
+  assert.equal(comment.body.code, "unsupported_markdown");
+  assert.equal(comment.body.unsupported.construct, "math");
+  assert.match(comment.body.error, /escape each \$ as \\\$/);
+  assert.match(comment.body.error, /pass body_format: "plain"/);
   const applied = await edit("rich-applied", [
     {
       op: "set_node",
@@ -449,11 +466,11 @@ test("target-scope set_node goes through the host from older heads", async (t) =
   assert.equal(stale.body.code, "edit_conflict");
 });
 
-test("a Page holding a node this build doesn't know reads, and refuses a Markdown rewrite of that block", async (t) => {
+test("a Page holding a node this build doesn't know reads, and refuses a Markdown rewrite over that node", async (t) => {
   const plain = await fixture(t);
   const path = ["blocks", plain.blockId, "richText"];
   const page = A.change(A.load(A.save(plain.doc())), (draft) => {
-    const at = draft.blocks[plain.blockId].richText.indexOf("Friday");
+    const at = draft.blocks[plain.blockId].richText.length;
     A.splitBlock(draft, path, at, {
       type: new A.ImmutableString("future-chart"),
       parents: [],
@@ -465,10 +482,18 @@ test("a Page holding a node this build doesn't know reads, and refuses a Markdow
   const read = await f.tool("owner", "read_page", { page_id: f.pageId, comments: "none" });
   assert.equal(read.status, 200, JSON.stringify(read.body));
   assert.match(read.body.blocks[0].markdown, /\\\[Unsupported node: future-chart\\\]/);
+  const [first, unknown] = read.body.outline.entries;
   const rewrite = await f.tool("owner", "edit_page", {
     revision: await f.revision(),
     nonce: "unknown-rewrite",
-    operations: [{ op: "replace_block_markdown", node_id: f.block, markdown: "We ship." }],
+    operations: [
+      {
+        op: "replace_nodes",
+        node_id: first.node_id,
+        through_node_id: unknown.node_id,
+        markdown: "We ship.",
+      },
+    ],
   });
   assert.equal(rewrite.body.code, "markdownless_node", JSON.stringify(rewrite.body));
   assert.equal(rewrite.status, 400);
@@ -622,8 +647,15 @@ test("delete_node that would join two lists is refused with nodes_would_join", a
   const f = await fixture(t);
   const edit = async (operations, key) =>
     f.tool("owner", "edit_page", { revision: await f.revision(), nonce: key, operations });
+  const initial = await f.tool("owner", "read_page", { page_id: f.pageId, comments: "none" });
   const written = await edit(
-    [{ op: "replace_block_markdown", node_id: f.block, markdown: "Intro\n\n- a\n\n---\n\n- b" }],
+    [
+      {
+        op: "replace_nodes",
+        node_id: initial.body.outline.entries[0].node_id,
+        markdown: "Intro\n\n- a\n\n---\n\n- b",
+      },
+    ],
     "join-setup",
   );
   assert.equal(written.status, 200, JSON.stringify(written.body));
@@ -632,4 +664,26 @@ test("delete_node that would join two lists is refused with nodes_would_join", a
   const refused = await edit([{ op: "delete_node", node_id: rule.node_id }], "join-refused");
   assert.equal(refused.status, 400);
   assert.equal(refused.body.code, "nodes_would_join", JSON.stringify(refused.body));
+});
+
+test("retired block operations are refused with 400 and op_unknown", async (t) => {
+  const f = await fixture(t);
+  const heads = f.heads();
+  for (const op of [
+    { op: "replace_block_markdown", node_id: f.block, markdown: "We ship." },
+    { op: "delete_block", node_id: f.block },
+    { op: "move_block", node_id: f.block, after_node_id: null },
+  ]) {
+    const refused = await f.tool("owner", "edit_page", {
+      revision: await f.revision(heads),
+      nonce: `retired-${op.op}`,
+      operations: [op],
+    });
+    assert.equal(refused.status, 400, op.op);
+    assert.equal(refused.body.code, "invalid_edit_selector", op.op);
+    assert.equal(refused.body.error_reason, "op_unknown", op.op);
+    assert.equal(refused.body.edit_index, 0, op.op);
+    assert.equal(refused.body.op, op.op);
+  }
+  assert.deepEqual(f.heads(), heads, "nothing was written");
 });

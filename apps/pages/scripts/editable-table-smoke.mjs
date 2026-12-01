@@ -348,13 +348,20 @@ try {
 
   stage = "insert a table through the toolbar";
   await a.setViewportSize({ width: 1280, height: 900 });
-  current = await call(a, "read_page", { page_id: fixture.page_id });
+  current = await call(a, "read_page", { page_id: fixture.page_id, include_content: false });
+  const entries = current.outline.entries;
+  assert.ok(entries.length >= 1, JSON.stringify(entries));
   await call(a, "edit_page", {
     page_id: fixture.page_id,
     revision: current.revision,
     nonce: crypto.randomUUID(),
     operations: [
-      { op: "replace_block_markdown", node_id: tableBlock.node_id, markdown: "A place to write." },
+      {
+        op: "replace_nodes",
+        node_id: entries[0].node_id,
+        ...(entries.length > 1 && { through_node_id: entries.at(-1).node_id }),
+        markdown: "A place to write.",
+      },
     ],
   });
   for (const page of [a, b]) {

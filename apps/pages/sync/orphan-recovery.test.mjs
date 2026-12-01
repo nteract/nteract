@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { AutomergeSyncBackend } from "./backend.mjs";
+import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore, concat } from "./doc-store.mjs";
 import { SyncHost, Refusal } from "./host.mjs";
 import { encodeFrame, decodeFrame } from "./wire.mjs";
@@ -41,7 +41,7 @@ for (const reject of [false, true])
       id,
       A.encodeSyncState({ ...A.initSyncState(), sharedHeads: A.getHeads(base) }),
     );
-    const b = await AutomergeSyncBackend.load({ store });
+    const b = await SyncClient.load({ store });
     const bytes = new MemoryByteStore();
     const h = await new SyncHost({
       bytes,

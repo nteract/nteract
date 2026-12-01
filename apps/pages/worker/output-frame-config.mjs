@@ -11,8 +11,8 @@ const escapeAttribute = (value) =>
  * from (viewer/anywidget-view.mjs), with the CSP that admits both. Without
  * either setting the shell is the build's own. Asset bytes stay immutable;
  * configured HTML has no build-time validator. */
-export function outputFrameAssets(assets, value, pageOrigin, library) {
-  if (value === undefined && library === undefined) return assets;
+export function outputFrameAssets(assets, value, pageOrigin, library, localPictureOrigin) {
+  if (value === undefined && library === undefined && !localPictureOrigin) return assets;
   const frameUrl = outputFrameUrl(value ?? OUTPUT_FRAME_URL, pageOrigin);
   const libraries = library === undefined ? undefined : libraryOrigin(library);
   const meta =
@@ -43,7 +43,7 @@ export function outputFrameAssets(assets, value, pageOrigin, library) {
       const body = html.replace("</head>", () => `${meta}</head>`);
       const out = new Headers(response.headers);
       // Set this here even when the host's asset binding omits _headers.
-      out.set("content-security-policy", viewerCsp(frameUrl, libraries));
+      out.set("content-security-policy", viewerCsp(frameUrl, libraries, localPictureOrigin));
       for (const key of ["etag", "last-modified", "content-length", "content-encoding"])
         out.delete(key);
       out.set("cache-control", "no-store");

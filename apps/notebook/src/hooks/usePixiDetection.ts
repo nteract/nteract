@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { derivePixiInfo } from "runtimed";
-import { useRuntimeState } from "../lib/runtime-state";
+import { useRuntimeState } from "@/components/notebook/state/runtime-state";
 export type { PixiInfo } from "runtimed";
 
 /**

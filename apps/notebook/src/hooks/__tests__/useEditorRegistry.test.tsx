@@ -8,7 +8,7 @@ import {
   getAllCellEditors,
   registerCellEditor,
   unregisterCellEditor,
-} from "../../lib/editor-registry";
+} from "@/components/notebook/state/editor-registry";
 import { EditorRegistryProvider, useEditorRegistry } from "../useEditorRegistry";
 
 function FocusProbe({

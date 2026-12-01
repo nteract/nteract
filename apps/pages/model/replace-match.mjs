@@ -324,7 +324,7 @@ const MAX_TOKEN_EDITS = 2000;
 const tooLarge = () =>
   Object.assign(
     Error(
-      "replace_match changes too much text at once to keep comment anchors on the words it leaves alone. Split it into smaller replace_match operations, or use replace_block_markdown if the block has no comments to keep.",
+      "replace_match changes too much text at once to keep comment anchors on the words it leaves alone. Split it into smaller replace_match operations, or use replace_nodes if the node has no comments to keep.",
     ),
     { status: 400, code: "replace_match_too_large" },
   );

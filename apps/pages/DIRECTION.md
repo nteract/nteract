@@ -58,21 +58,14 @@ Merge invariants every reader follows:
 
 ## Open work
 
-1. **Sync without `automerge-repo`.** Pages still uses the Repo package for
-   CBOR, document ID helpers, record sizing, the Sedimentree backend interface
-   in [sync/backend.mjs](sync/backend.mjs), and one `Repo` in the browser
-   session. Replace those with direct Automerge calls and drop the pinned
-   upstream checkout and its patches. Presence stays as it is: selections and
-   agent progress travel as `eph` frames that the host relays and stamps with
-   the sender ([sync/wire.mjs](sync/wire.mjs)).
-2. **Agent writes merge at older heads.** Today the host applies every edit at
+1. **Agent writes merge at older heads.** Today the host applies every edit at
    current heads; `conflict_scope: "target"` only proves a passage unchanged
    since the heads the agent read, and only for `replace_match`, `format_match`
    and `set_node`. Needs its own design so moves, inserts, deletes,
    `replace_nodes` and image changes apply at the heads the agent read, merge
    with newer work, and report the merged result for touched nodes. Because
    requests already name the revision handle, this changes no request shape.
-3. **Editor tree-carry on large single-block Pages.** The host reads each block
+2. **Editor tree-carry on large single-block Pages.** The host reads each block
    once per batch ([model/block-reads.mjs](model/block-reads.mjs)), but the
    editor still re-reads the whole block for every structural or formatting
    write ([viewer/wordgard-binding.mjs](viewer/wordgard-binding.mjs)): one
@@ -90,32 +83,30 @@ Merge invariants every reader follows:
      the whole document. In-place inserts, `replace_nodes` and `move_nodes`
      share a 3,000,000-unit per-batch read budget
      ([model/insert-in-place.mjs](model/insert-in-place.mjs)).
-4. **Explicit multi-block join.** Writing later blocks into the first deletes
+3. **Explicit multi-block join.** Writing later blocks into the first deletes
    their text objects, so in-flight edits to them are lost, offline comments
    detach, and their nodes get new ids. The host never joins on its own. Add an
    explicit join action (a content edit inside format 3, not a format change)
    that refuses at a stale revision, rewrites visible comment anchors as a host
    write, and returns the new ids. Multi-block Pages nobody joins stay readable
    and editable node by node.
-5. **Retire the three legacy block operations.** With in-place inserts,
-   `replace_nodes`, range `delete_node`, and `move_nodes` in place, the node
-   contract covers every edit. Move `scripts/project-transfer.mjs` off
-   `replace_block_markdown` and `delete_block`, then remove
-   `replace_block_markdown`, `delete_block`, `move_block` and block-ID
-   addressing from the agent contract. The block key stays internal to storage,
-   sync, presence and the comments document.
+4. **Finish retiring block-ID agent addressing and harden `move_nodes`.** With
+   in-place inserts, `replace_nodes`, range `delete_node`, and `move_nodes`
+   replacing the legacy block operations, finish removing remaining block-ID
+   addressing from the agent contract so the block key stays internal to
+   storage, sync, presence, and the comments document.
    - **Open details on `move_nodes`:** (a) Journal Page and comment-anchor
      rewrites in one entry to close the restart window between the two writes;
      (b) run a concurrent-writer eval alongside typing into moved nodes;
      (c) decide whether a move crossing a comment thread's edge should refuse
      instead of detaching and reporting it.
-6. **Older-format read-only serving and in-place upgrade.** Host records stamp
+5. **Older-format read-only serving and in-place upgrade.** Host records stamp
    `documentFormats`, and the viewer keeps cached copies readable and copyable
    when a format is refused ([viewer/format-gate.mjs](viewer/format-gate.mjs)).
    Remaining: host read-only serving for older formats after format 3, and the
    owner's one-action in-place upgrade that writes a new document from the old
    one under the same Page.
-7. **Second document type.** Plain sync already runs on the document-type
+6. **Second document type.** Plain sync already runs on the document-type
    boundary ([worker/document-modules.mjs](worker/document-modules.mjs)), with
    `pages.page`, `pages.comments`, and `pages.sources`
    ([model/sources-doc.mjs](model/sources-doc.mjs)) as its first modules.
@@ -128,7 +119,7 @@ Merge invariants every reader follows:
 | --- | --- | --- |
 | Any time | A snapshot file with no regenerate command, or a test that compares against a fixed commit | It pins code that no longer exists and cannot follow an intended change |
 | Once no deployed target binds it | The `PageRecords` declaration and binding, `recordStorage` stamps and guards, `stored-form.mjs` | Legacy format-1 guards. `PageRecords` already has an empty body and nothing calls it; removing it takes a `deleted_classes` migration |
-| With step 5 above | `replace_block_markdown`, `delete_block`, `move_block` and block-ID agent addressing | Replaced by `replace_nodes`, range `delete_node`, `move_nodes`, and in-place inserts |
+| With step 4 above | Remaining block-ID agent addressing | Replaced by top-level node IDs with `replace_nodes`, range `delete_node`, `move_nodes`, and in-place inserts |
 
 Keep tests that state behavior: concurrent edits, comment anchors, access
 decisions, receipts, persistence and recovery, and the property tests.
@@ -160,7 +151,6 @@ records the node addresses agents use.
 
   | Target | Host | State |
   | --- | --- | --- |
-  | `page10` | lab1 | Preview. Deployed from `main` automatically. Reset freely |
   | `pages2` (`page2.runtimed.run`) | lab2 | Demo. Reset freely |
   | `page11` | lab2 | Profile in source only; nothing is deployed |
   | `page12` (`page12.runtimed.run`) | lab2 | Demo. Format 3 / 2 (`pages.page` 3, `pages.comments` 2). Reset freely |

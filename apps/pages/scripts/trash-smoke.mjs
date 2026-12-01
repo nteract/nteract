@@ -1,75 +1,30 @@
 // Trash, restore, and permanent deletion across two local OIDC accounts.
 // The owner uses the browser Trash UI; the collaborator observes access changes.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const keys = process.env.PAGES_E2E_KEY_FILE
-  ? JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"))
-  : null;
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-trash-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
+import {
+  api,
+  createMcpClient,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
+
+const { origin, output, keys } = await smokeEnv({ defaultOutput: "/tmp/pages-trash-browser" });
+const browser = await launchSmokeBrowser();
 const report = { completed: [], errors: [] };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Trash E2E] ${name}`);
-};
+const complete = createStepLogger("Trash E2E", report);
 let pageId, owner, editor, fresh;
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
-async function mcp(name, operation, args) {
-  const response = await fetch(`${origin}/mcp`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${keys[name]}`,
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "X-Pages-Driver": "Trash E2E agent",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: crypto.randomUUID(),
-      method: "tools/call",
-      params: { name: operation, arguments: args },
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  assert.equal(response.status, 200);
-  const result = (await response.json()).result;
-  return { isError: result.isError === true, body: JSON.parse(result.content[0].text) };
-}
+const mcp = createMcpClient({ origin, keys, driver: "Trash E2E agent" });
 const content = (page) => page.locator("wg-content");
-async function signIn(email) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(error.message));
-  page.on("dialog", (dialog) => dialog.accept());
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
+const signIn = (email) =>
+  signInLocal(browser, origin, email, {
+    acceptDialogs: true,
+    onError: (error) => report.errors.push(error.message),
   });
-  return page;
-}
 async function openTrash(page) {
   await page.getByRole("button", { name: /, switch page$/ }).click();
   await page.getByRole("dialog", { name: "Pages" }).getByRole("button", { name: "Trash" }).click();

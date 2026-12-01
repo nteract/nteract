@@ -98,7 +98,7 @@ test("failed host append leaves connection states untouched; browser operations 
   const peer = await browser(h, { principal: "account:a" });
   t.after(() => peer.repo.shutdown());
   const handle = await peer.repo.find(urlOf(id));
-  await peer.backend.open(id).synchronize();
+  await peer.backend.synchronizeTree(id, { create: true });
   await h.durable(id);
   const before = await h.document(id);
   const heads = A.getHeads(before);
@@ -289,7 +289,7 @@ test("ambiguous append reload repairs durable without rewriting recorded bytes o
   const peer = await browser(h, { principal: "account:a" });
   t.after(() => peer.repo.shutdown());
   const handle = await peer.repo.find(urlOf(id));
-  await peer.backend.open(id).synchronize();
+  await peer.backend.synchronizeTree(id, { create: true });
   await h.durable(id);
   const events = [];
   const headEvents = [];
@@ -318,7 +318,7 @@ test("ambiguous append reload repairs durable without rewriting recorded bytes o
   assert.deepEqual((await h.applyChanges(id, changes)).changes, []);
   assert.equal(h.store.manifest(id).seq, seq);
   await until(() => handle.doc().title === "Committed");
-  await peer.backend.open(id).synchronize();
+  await peer.backend.synchronizeTree(id, { create: true });
   await h.durable(id);
   assert.equal(events.length, 1);
   assert.equal(headEvents.length, 1);
@@ -529,7 +529,7 @@ test("seed repairs pending trusted heads and publishes the snapshot once", async
   const reader = await browser(h, { principal: "account:reader" });
   t.after(() => reader.repo.shutdown());
   const handle = await reader.repo.find(urlOf(id));
-  await reader.backend.open(id).synchronize();
+  await reader.backend.synchronizeTree(id, { create: true });
   await h.durable(id);
   const candidate = A.change(A.clone(base), (d) => {
     d.title = "Seed repair";
@@ -558,7 +558,7 @@ test("ambiguous browser admission publishes on reload and duplicate delivery emi
   const reader = await browser(h, { principal: "account:reader" });
   t.after(() => reader.repo.shutdown());
   const handle = await reader.repo.find(urlOf(id));
-  await reader.backend.open(id).synchronize();
+  await reader.backend.synchronizeTree(id, { create: true });
   await h.durable(id);
   const writer = raw(h, { principal: "account:writer", role: "editor", senderId: "writer" });
   t.after(() => writer.link.client.close());

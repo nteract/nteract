@@ -5,7 +5,7 @@ import featureFile from "./features.json" with { type: "json" };
 import { MARK_REGISTRY } from "./marks.mjs";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
 import { applyComment } from "./comments.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.mjs";
 import { newCommentsDoc } from "./comments-test-support.mjs";
 import {
   BUILD_FEATURES,
@@ -379,9 +379,16 @@ test("ids are never removed, even when the content that needed them is gone", (t
   let doc = page("A <mark>flagged</mark> idea.\n\n| a | b |\n| - | - |");
   assert.deepEqual(documentFeatures(doc), ["test-highlight", "test-tables"]);
   const id = orderedBlockIds(doc)[0];
-  const node = blockAddress(doc, id);
-  doc = edit(doc, [{ op: "replace_block_markdown", node_id: node, markdown: "Plain now." }]);
-  doc = edit(doc, [{ op: "delete_block", node_id: node }]);
+  const nodes = nodeAddresses(doc, id);
+  doc = edit(doc, [
+    {
+      op: "replace_nodes",
+      node_id: nodes[0],
+      through_node_id: nodes.at(-1),
+      markdown: "Plain now.",
+    },
+  ]);
+  doc = edit(doc, [{ op: "delete_node", node_id: nodeAddresses(doc, id)[0] }]);
   assert.deepEqual(documentFeatures(doc), ["test-highlight", "test-tables"]);
 });
 

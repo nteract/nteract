@@ -191,7 +191,7 @@ export function targetConfig(target, sshHost) {
     );
   const host = sshHost ?? profile.deployment.host;
   if (typeof host !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9._@-]*$/.test(host))
-    throw new UsageError(`--ssh-host takes an SSH destination such as lab1 or root@lab1`);
+    throw new UsageError(`--ssh-host takes an SSH destination such as lab2 or root@lab2`);
   const { service, bucket, prefix, region, requiredVersion } = profile.deployment;
   const config = {
     target,

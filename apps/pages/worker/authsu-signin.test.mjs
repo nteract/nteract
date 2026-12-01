@@ -603,8 +603,10 @@ test("a stored session from before client binding requires a fresh sign-in", asy
   assert.equal(f.authsu.exchanges().length, 0);
 });
 
-test("a renewal keeps the name authsu gave at sign-in, since it sends no ID token", async (t) => {
+test("a renewal keeps the name and profile picture authsu gave at sign-in", async (t) => {
   const f = await fixture(t);
+  const picture = `${f.authsu.origin}/api/pictures/one`;
+  f.authsu.claims((claims) => ({ ...claims, picture }));
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
   const cookie = setCookie(done, SERVER_SESSION_COOKIE);
@@ -614,6 +616,8 @@ test("a renewal keeps the name authsu gave at sign-in, since it sends no ID toke
   const status = await worker.fetch(f.request("/api/auth/session", { cookie }), f.env);
   const body = await status.json();
   assert.equal(body.identity.displayName, "Ada");
+  assert.equal(body.accountMenu.picture, picture);
+  assert.equal(body.identity.picture, undefined);
   assert.equal(f.authsu.exchanges().filter((e) => e.grant_type === "refresh_token").length, 1);
   // The renewed session still names the person, not their principal.
   const renewed = await sessionOf(f, {

@@ -19,7 +19,7 @@
  * the access token that code or refresh response brought, and sealed here.
  * Without the secret, or when authsu refuses or can't be reached, Pages holds
  * no credential and offers no search; signing in is unaffected. */
-import { openServerSecret, sealServerSecret } from "@nteract/session";
+import { issuerProfilePicture, openServerSecret, sealServerSecret } from "@nteract/session";
 import {
   DirectoryUnavailable,
   DirectoryProtocolError,
@@ -253,7 +253,14 @@ async function lookup(env, fetcher, { principal, organizationId, credential }, s
     )
   )
     throw new DirectoryProtocolError();
-  return { members: members.map(({ id, name }) => ({ id, name, imageUrl: null, accountId: id })) };
+  return {
+    members: members.map(({ id, name, picture }) => ({
+      id,
+      name,
+      imageUrl: issuerProfilePicture(issuer, picture),
+      accountId: id,
+    })),
+  };
 }
 
 /** authsu's organization directory for `env`. `memberships(account)` reads

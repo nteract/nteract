@@ -1,6 +1,6 @@
 import type { EditorView, KeyBinding } from "@codemirror/view";
 import { useMemo, useRef } from "react";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 
 interface UseCellKeyboardNavigationOptions {
   onFocusPrevious: (cursorPosition: "start" | "end") => void;

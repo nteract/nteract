@@ -144,7 +144,7 @@ test("a scripted session names everything by node_id, and nothing by a block's k
         type: "heading",
         attrs: { level: 3 },
       },
-      { op: "move_block", node_id: added.node_id, after_node_id: null },
+      { op: "move_nodes", node_id: added.nodes[0], after_node_id: added.nodes[1] },
     ],
   });
   read = await call("read_page", { node_ids: [added.nodes[1], first.node_id] });
@@ -163,12 +163,12 @@ test("a scripted session names everything by node_id, and nothing by a block's k
     {
       revision: read.revision,
       nonce: nonce(),
-      operations: [{ op: "delete_block", node_id: added.nodes[0] }],
+      operations: [{ op: "delete_node", node_id: added.node_id }],
     },
     { ok: false },
   );
   assert.equal(wrongKind.code, "wrong_address_kind");
-  assert.match(wrongKind.error, /^This id names a heading; delete_node removes it/);
+  assert.match(wrongKind.error, /^This id names a block; replace_match, format_match, set_node/);
   // The node was retyped after the revision this edit names.
   const conflict = await call(
     "edit_page",

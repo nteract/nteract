@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomBytes } from "node:crypto";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { setRichMarkdown } from "../model/richtext-page.mjs";

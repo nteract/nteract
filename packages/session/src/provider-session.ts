@@ -68,6 +68,8 @@ export interface ProviderSessionEnvironment extends AppSessionEnvironment {
 export interface ProviderSessionOptions {
   /** Keep the verified address sealed for the signed-in person's own account menu. */
   retainAccountEmail?: boolean;
+  /** Accept profile images only from this origin. */
+  pictureOrigin?: string | null;
   /** Told about the sign-in, for an application's audit log. Never fails it. */
   onAuthEvent?: (event: { type: "sign_in"; principal: string }) => void;
 }
@@ -129,7 +131,7 @@ export async function insertServerSession(
   context: string,
   now: number,
   grant: ServerSessionGrant,
-  options: { retainAccountEmail?: boolean },
+  options: ProviderSessionOptions,
 ): Promise<string> {
   const sessionToken = randomSecret(),
     id = await serverSessionId(env, sessionToken);

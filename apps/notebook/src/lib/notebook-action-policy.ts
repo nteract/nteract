@@ -8,7 +8,7 @@ import {
   type NotebookResponse,
 } from "runtimed";
 import { getNotebookCellsSnapshot as getDefaultNotebookCellsSnapshot } from "@/components/notebook/state/cell-store";
-import { logger } from "./logger";
+import { logger } from "@/lib/logger";
 import { type PendingTrustAction } from "./trust-actions";
 
 interface TrustGateInfo {

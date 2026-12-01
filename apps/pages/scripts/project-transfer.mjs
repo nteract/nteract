@@ -88,11 +88,8 @@ const DATAFRAME_LINKS = new RegExp(
 /** The most asset bytes one bundle carries. Base64 grows them by a third, and
  * the bundle is one JSON string, which V8 caps near 512 MiB. */
 export const MAX_BUNDLE_ASSET_BYTES = 256 * 1024 * 1024;
-/** Whether a block's Markdown holds a dataframe's read-back line anywhere:
- * the server refuses a Markdown rewrite of such a block that drops it. */
-const HOLDS_DATAFRAME = new RegExp(
-  `\\[Dataframe(?:: [^\\n]*)?\\]\\(/api/pages/${UUID}/assets/[a-f0-9]{64}\\)`,
-);
+/** Node types that `replace_nodes` refuses because they have no Markdown form. */
+const MARKDOWNLESS_NODE_TYPES = new Set(["dataframe", "view", "unknown", "aside"]);
 // Tool errors that say "try the same request again later". Anything else with
 // a body is a definite answer from the server.
 const RETRY_LATER = new Set([
@@ -1019,16 +1016,24 @@ export function bodyUnits(blocks, page, assets = {}) {
   return units.length ? units : [{ markdown: "" }];
 }
 
-/** The edit_page operations that make a Page with `blocks` hold `units`, in
- * order. The first existing block with no dataframe takes the first Markdown
- * unit, and every other block is deleted; then the units before it go first
- * and the rest append. The rewrite and the deletes run before any insert: an
- * insert with no node anchor writes into the first or last block, and none
- * may land in a block the batch deletes or rewrites. A block holding a
- * dataframe is never rewritten (the server refuses to drop one), so a rerun
- * over a body an earlier run wrote, dataframes first, converges instead of
- * being refused. */
-export function bodyOperations(blocks, units) {
+/** The edit_page operations that make a single-block target Page whose outline
+ * holds `entries` hold `units`, in order, using only node-level operations
+ * (`replace_nodes`, `delete_node`, `insert_markdown`, `insert_node`).
+ *
+ * `read_page` sets `entry.block` only on `nodeIndex === 0` of each block, so
+ * entries that omit `entry.block` belong to the current block run. Legacy
+ * multi-block target Pages (`runs.length > 1`) fail closed because node-only
+ * `delete_node` leaves empty blank-paragraph blocks behind.
+ *
+ * When there is a non-empty Markdown unit and the existing block run has no
+ * markdownless nodes, that run is rewritten in place with one `replace_nodes`
+ * (using `through_node_id` across multi-node blocks); leading units prepend
+ * (`after_node_id: null`, in reverse) and trailing units append. Otherwise
+ * (only dataframes, empty target body, or the existing block holds a
+ * dataframe/view/unknown/aside node), the entire block run is cleared with one
+ * range `delete_node` — emptying the block to a single blank paragraph without
+ * hitting `nodes_would_join` — and every non-empty unit appends in order. */
+export function bodyOperations(entries, units) {
   const write = (unit, after) =>
     unit.dataframe
       ? {
@@ -1048,24 +1053,54 @@ export function bodyOperations(blocks, units) {
           markdown: unit.markdown,
           ...(after !== undefined && { after_node_id: after }),
         };
-  const first = units.findIndex((unit) => unit.markdown !== undefined);
-  const target = blocks.find((block) => !HOLDS_DATAFRAME.test(block.markdown ?? ""));
+  const rangeOf = (run) => ({
+    node_id: run.nodes[0].node_id,
+    ...(run.nodes.length > 1 && { through_node_id: run.nodes.at(-1).node_id }),
+  });
+  const runs = [];
+  let current = null;
+  for (const entry of entries ?? []) {
+    if (!entry?.node_id)
+      throw new TransferError(
+        "Target outline contains a node without a node_id; cannot rewrite with node operations",
+      );
+    if (!current || (entry.block && entry.block !== current.block)) {
+      current = { block: entry.block ?? entry.node_id, nodes: [] };
+      runs.push(current);
+    }
+    current.nodes.push(entry);
+  }
+  if (runs.length > 1)
+    throw new TransferError(
+      `Target Page has ${runs.length} blocks; node-only edit_page operations cannot remove extra blocks on legacy multi-block Pages`,
+    );
+  const run = runs[0] ?? null;
+  const hasContent = (unit) => unit.dataframe !== undefined || unit.markdown.trim() !== "";
+  const first = units.findIndex(
+    (unit) => unit.markdown !== undefined && unit.markdown.trim() !== "",
+  );
+  const canReplace =
+    run !== null && !run.nodes.some((entry) => MARKDOWNLESS_NODE_TYPES.has(entry.type));
   const operations = [];
-  if (first === -1 || !target) {
-    for (const block of blocks) operations.push({ op: "delete_block", node_id: block.node_id });
-    for (const unit of units) operations.push(write(unit));
+  if (first === -1 || !canReplace) {
+    if (run) operations.push({ op: "delete_node", ...rangeOf(run) });
+    const writable = units.filter(hasContent);
+    if (writable.length) {
+      for (const unit of writable) operations.push(write(unit));
+    } else if (!run) {
+      for (const unit of units) operations.push(write(unit));
+    }
     return operations;
   }
   operations.push({
-    op: "replace_block_markdown",
-    node_id: target.node_id,
+    op: "replace_nodes",
+    ...rangeOf(run),
     markdown: units[first].markdown,
   });
-  for (const block of blocks)
-    if (block !== target) operations.push({ op: "delete_block", node_id: block.node_id });
   // Each goes first, so the leading units go in reverse.
-  for (const unit of units.slice(0, first).reverse()) operations.push(write(unit, null));
-  for (const unit of units.slice(first + 1)) operations.push(write(unit));
+  for (const unit of units.slice(0, first).reverse())
+    if (hasContent(unit)) operations.push(write(unit, null));
+  for (const unit of units.slice(first + 1)) if (hasContent(unit)) operations.push(write(unit));
   return operations;
 }
 
@@ -1758,12 +1793,44 @@ export async function importBundle(
 
   async function readForEdit(address) {
     const call = (args) => withRetries(() => client.call("read_page", args), options);
-    try {
-      return await call({ ...address, comments: "none", max_bytes: READ_BUDGET });
-    } catch (error) {
-      if (error.code !== "read_budget_exceeded") throw error;
-      return call({ ...address });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const read = await call({
+        ...address,
+        include_content: false,
+        comments: "none",
+        outline_offset: 0,
+        outline_limit: 100,
+        max_bytes: READ_BUDGET,
+      });
+      const entries = [...(read.outline?.entries ?? [])];
+      let next = read.outline?.next_offset ?? null;
+      try {
+        while (next !== null) {
+          const more = await call({
+            ...address,
+            include_content: false,
+            comments: "none",
+            outline_offset: next,
+            outline_limit: 100,
+            revision: read.revision,
+            max_bytes: READ_BUDGET,
+          });
+          if (!more.outline?.entries?.length)
+            throw new TransferError(
+              `read_page on ${describe(address)}: an outline entry exceeds the budget`,
+            );
+          entries.push(...more.outline.entries);
+          next = more.outline.next_offset ?? null;
+        }
+      } catch (error) {
+        if (error.code === "read_revision_changed") continue;
+        throw error;
+      }
+      return { title: read.title, revision: read.revision, outline: entries };
     }
+    throw new TransferError(
+      `read_page on ${describe(address)}: document kept changing while reading its outline`,
+    );
   }
 
   /** The content document keeps the Project's title; a Page's title came with
@@ -1792,7 +1859,7 @@ export async function importBundle(
       const read = await readForEdit(address);
       const operations = [
         ...titleOperations(page, read),
-        ...bodyOperations(read.blocks ?? [], units),
+        ...bodyOperations(read.outline ?? [], units),
       ];
       state.bodies[id] = themeBodyTransition(null, {
         type: "plan",
@@ -1844,7 +1911,7 @@ export async function importBundle(
     let read = await readForEdit(address);
     const operations = [
       ...titleOperations(page, read),
-      ...bodyOperations(read.blocks ?? [], units),
+      ...bodyOperations(read.outline ?? [], units),
     ];
     for (let batch = 0; batch * EDIT_BATCH < operations.length; batch++) {
       if (batch > 0) read = await readForEdit(address);

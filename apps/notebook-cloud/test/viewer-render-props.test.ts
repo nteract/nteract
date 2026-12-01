@@ -235,7 +235,7 @@ test("cloud viewer routes notebook header controls through the shared shell chro
   const sharingPanelSourcePath = new URL("../viewer/sharing-panel.tsx", import.meta.url);
   const sharingPanelSourceText = readFileSync(sharingPanelSourcePath, "utf8");
   const sharedSharingPanelSource = readFileSync(
-    new URL("../../../src/components/sharing/SharingPanel.tsx", import.meta.url),
+    new URL("../../../packages/sharing-panel/src/SharingPanel.tsx", import.meta.url),
     "utf8",
   );
   const titleSourcePath = new URL("../viewer/cloud-notebook-title.tsx", import.meta.url);

@@ -3,7 +3,11 @@ import {
   CellPresenceIndicators as SharedCellPresenceIndicators,
   type CellPresenceIndicatorsProps as SharedCellPresenceIndicatorsProps,
 } from "@/components/cell/CellPresenceIndicators";
-import { getPeersForCell, type PeerCursorInfo, subscribeToCell } from "../../lib/cursor-registry";
+import {
+  getPeersForCell,
+  type PeerCursorInfo,
+  subscribeToCell,
+} from "@/components/notebook/cursor-registry";
 
 interface CellPresenceIndicatorsProps extends Omit<SharedCellPresenceIndicatorsProps, "peers"> {
   cellId: string;

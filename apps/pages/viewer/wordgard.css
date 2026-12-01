@@ -716,9 +716,11 @@
     height: 320px;
   }
 }
-/* A Vega-Lite chart (viewer/vega-chart.mjs): the title in the Page's type
-   above one thin rounded border, matching the table card. The axes, legend
-   and tooltip inside are Vega-Lite's own. */
+/* A Vega-Lite chart (viewer/vega-chart.mjs): a figure in the text column.
+   The title in the Page's type sits above the drawing, with no card around
+   it; both start at the column's left edge, and the drawing fills the
+   column's width (vega-frame.mjs). The axes, legend and tooltip inside are
+   Vega-Lite's own. */
 .pages-chart {
   display: flex;
   flex-direction: column;
@@ -756,9 +758,6 @@
 }
 .pages-chart-frame {
   min-width: 0;
-  padding: 12px 12px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
   overflow: hidden;
 }
 .pages-chart-canvas {
@@ -793,7 +792,7 @@
 
    Until the chart draws, the embed reserves the height this browser last
    drew it at (`--pages-view-reserve`, set by wordgard-views.mjs from
-   view-heights.mjs), or the default, 401px: what a Vega-Lite bar chart with
+   view-heights.mjs), or the default, 365px: what a Vega-Lite bar chart with
    a title and no height in its spec draws at here (vega-frame.mjs
    DEFAULT_HEIGHT for the plot, plus the x axis, the frame and the title
    row), measured in Chromium with a 1280px window (scripts/views-layout-smoke.mjs).
@@ -824,7 +823,7 @@
   ),
   [data-embed-state="failed"]
 ) {
-  min-height: var(--pages-view-reserve, 401px);
+  min-height: var(--pages-view-reserve, 365px);
 }
 .wordgard-view-embed:not(
     :has(

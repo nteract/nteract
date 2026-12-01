@@ -1,3 +1,4 @@
+// @ts-check
 // Why an edit_page refusal was refused, and which operation refused it.
 //
 // A refusal coded invalid_edit_selector carries one reason from
@@ -53,38 +54,84 @@ export const EDIT_REFUSAL_REASONS = Object.freeze([
   "other",
 ]);
 
+/**
+ * @typedef {(typeof EDIT_REFUSAL_REASONS)[number]} EditRefusalReason
+ * @typedef {{ index: number; op?: unknown; field?: string; node_id?: unknown }} EditRefusalLocation
+ * @typedef {{
+ *   editReason?: EditRefusalReason;
+ *   editField?: string;
+ *   editAt?: EditRefusalLocation;
+ * }} EditRefusalMeta
+ * @typedef {Error & EditRefusalMeta} EditRefusalError
+ */
+
 /** A refusal with `message`, for `reason` (one of EDIT_REFUSAL_REASONS).
  * `field` names the operation's field it is about, when the site knows.
  * The code is left to the caller: one with none becomes
- * invalid_edit_selector where edit_page answers. */
+ * invalid_edit_selector where edit_page answers.
+ * @param {EditRefusalReason} reason
+ * @param {string} message
+ * @param {string} [field]
+ * @returns {EditRefusalError}
+ */
 export const refused = (reason, message, field) =>
-  Object.assign(Error(message), { editReason: reason }, field && { editField: field });
+  Object.assign(Error(message), { editReason: reason }, field ? { editField: field } : undefined);
 
-/** The reason `error` carries, or "other". Never the message. */
-export const refusalReason = (error) =>
-  EDIT_REFUSAL_REASONS.includes(error?.editReason) ? error.editReason : "other";
+/** The reason `error` carries, or "other". Never the message.
+ * @param {unknown} error
+ * @returns {EditRefusalReason}
+ */
+export const refusalReason = (error) => {
+  const reason =
+    error && typeof error === "object"
+      ? /** @type {{ editReason?: unknown }} */ (error).editReason
+      : undefined;
+  return typeof reason === "string" &&
+    /** @type {readonly string[]} */ (EDIT_REFUSAL_REASONS).includes(reason)
+    ? /** @type {EditRefusalReason} */ (reason)
+    : "other";
+};
 
 /** Name operation `op`, at `index` in its batch, as where `error` came from.
- * The first operation named is kept, so an outer catch never renames it. */
+ * The first operation named is kept, so an outer catch never renames it.
+ * @template T
+ * @param {T} error
+ * @param {number} index
+ * @param {{ op?: unknown; node_id?: unknown } | null | undefined} op
+ * @returns {T}
+ */
 export function atOperation(error, index, op) {
-  if (error && typeof error === "object" && !error.editAt)
-    error.editAt = { index, op: op?.op, field: error.editField, node_id: op?.node_id };
+  if (error && typeof error === "object") {
+    const meta = /** @type {EditRefusalMeta} */ (error);
+    if (!meta.editAt)
+      meta.editAt = { index, op: op?.op, field: meta.editField, node_id: op?.node_id };
+  }
   return error;
 }
 
 /** `target`, a refusal that replaces `source`, with the reason, field and
- * operation `source` carries. */
+ * operation `source` carries.
+ * @template {object} T
+ * @param {T} target
+ * @param {EditRefusalMeta | null | undefined} source
+ * @returns {T & EditRefusalMeta}
+ */
 export const withRefusal = (target, source) =>
   Object.assign(
     target,
-    source?.editReason !== undefined && { editReason: source.editReason },
-    source?.editField !== undefined && { editField: source.editField },
-    source?.editAt !== undefined && { editAt: source.editAt },
+    source?.editReason !== undefined ? { editReason: source.editReason } : undefined,
+    source?.editField !== undefined ? { editField: source.editField } : undefined,
+    source?.editAt !== undefined ? { editAt: source.editAt } : undefined,
   );
 
 /** The index of the first of `operations` that `check([op])` refuses on its
  * own, or -1. For a check that judges each operation by itself, in order,
- * that is the operation that refused the whole batch. */
+ * that is the operation that refused the whole batch.
+ * @template T
+ * @param {readonly T[]} operations
+ * @param {(ops: [T]) => unknown} check
+ * @returns {number}
+ */
 export function refusingOperation(operations, check) {
   return operations.findIndex((op) => {
     try {
@@ -96,7 +143,13 @@ export function refusingOperation(operations, check) {
   });
 }
 
-/** `run()`, with any refusal it throws named as operation `op` at `index`. */
+/** `run()`, with any refusal it throws named as operation `op` at `index`.
+ * @template T
+ * @param {number} index
+ * @param {{ op?: unknown; node_id?: unknown } | null | undefined} op
+ * @param {() => T} run
+ * @returns {T}
+ */
 export function forOperation(index, op, run) {
   try {
     return run();

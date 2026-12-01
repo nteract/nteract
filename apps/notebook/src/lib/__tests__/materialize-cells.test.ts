@@ -8,8 +8,8 @@ import {
   resolveOutput,
   reuseOutputsIfUnchanged,
 } from "../materialize-cells";
-import { setMarkdownProjectionProjector } from "../markdown-projection";
-import { resetRuntimeState, setRuntimeState } from "../runtime-state";
+import { setMarkdownProjectionProjector } from "@/lib/markdown-projection";
+import { resetRuntimeState, setRuntimeState } from "@/components/notebook/state/runtime-state";
 import { DEFAULT_RUNTIME_STATE } from "runtimed";
 
 // ---------------------------------------------------------------------------

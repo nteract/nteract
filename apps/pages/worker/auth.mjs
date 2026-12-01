@@ -477,6 +477,7 @@ async function authenticateRequest(request, env) {
       principal: session.principal,
       displayName: session.displayName || session.principal,
       accountDisplayName: session.displayName || null,
+      ...(session.avatarUrl && { avatarUrl: session.avatarUrl }),
       driver,
       ...requestAssertions,
       canWrite: true,

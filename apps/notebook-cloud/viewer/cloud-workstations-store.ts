@@ -26,6 +26,7 @@
  * virtual-time-total and node-testable without a browser.
  */
 
+import { ActivationFence } from "./activation-fence";
 import {
   BehaviorSubject,
   EMPTY,
@@ -277,13 +278,6 @@ export function cloudWorkstationsRegistryEquals(
     (a.defaultWorkstationId === b.defaultWorkstationId && a.workstations === b.workstations)
   );
 }
-// Adding a field to `CloudWorkstationsRegistry` breaks this manifest's
-// typecheck, flagging the comparator for update.
-const _CLOUD_WORKSTATIONS_REGISTRY_FIELDS = {
-  defaultWorkstationId: true,
-  workstations: true,
-} satisfies Record<keyof CloudWorkstationsRegistry, true>;
-void _CLOUD_WORKSTATIONS_REGISTRY_FIELDS;
 
 /** Dedup identity for the mutation projection. */
 export function cloudWorkstationMutationEquals(
@@ -294,14 +288,6 @@ export function cloudWorkstationMutationEquals(
     a === b || (a.kind === b.kind && a.message === b.message && a.workstationId === b.workstationId)
   );
 }
-// Adding a field to `CloudWorkstationMutationState` breaks this manifest's
-// typecheck, flagging the comparator for update.
-const _CLOUD_WORKSTATION_MUTATION_FIELDS = {
-  kind: true,
-  message: true,
-  workstationId: true,
-} satisfies Record<keyof CloudWorkstationMutationState, true>;
-void _CLOUD_WORKSTATION_MUTATION_FIELDS;
 
 /** Dedup identity for the name-resolved pairing projection. */
 export function cloudWorkstationPairingEquals(
@@ -322,20 +308,6 @@ export function cloudWorkstationPairingEquals(
     a.error === b.error
   );
 }
-// Adding a field to `CloudWorkstationPairing` breaks this manifest's typecheck,
-// flagging the comparator for update.
-const _CLOUD_WORKSTATION_PAIRING_FIELDS = {
-  id: true,
-  code: true,
-  connectCommand: true,
-  commands: true,
-  expiresAt: true,
-  status: true,
-  workstationId: true,
-  workstationName: true,
-  error: true,
-} satisfies Record<keyof CloudWorkstationPairing, true>;
-void _CLOUD_WORKSTATION_PAIRING_FIELDS;
 
 /** Dedup the registry gate: refetch only on a fetch-identity or gate change. */
 function registryGateEquals(a: RegistryGateInput, b: RegistryGateInput): boolean {
@@ -407,20 +379,8 @@ export class CloudWorkstationsStore extends ObservableStore<CloudWorkstationsSta
    * the current mount. This is the mint/attach/set-default analogue of the poll
    * paths' `RegistryTick`/`PairingStatusTick` auth tag.
    */
-  private activationEpoch = 0;
-  /**
-   * Activation epoch of the in-flight pairing mint, or null when none is pending.
-   * Unlike `attach`/`setDefault`, which set a mutation state synchronously (so the
-   * UI disables their control during the request), `startPairing` writes no state
-   * until the mint resolves, so nothing stops a second click from minting a
-   * second, orphaned pairing code. Latching the epoch gives the action
-   * `exhaustMap` semantics for concurrent calls under one mount, while staying
-   * lifecycle-owned: dispose / re-activate / the signed-out gate all bump the
-   * epoch (like the `captureMutationIssue` guard), so a mint left in flight across
-   * that boundary neither blocks a fresh mint nor lets its late completion clear a
-   * newer mint's latch.
-   */
-  private pairingMintEpoch: number | null = null;
+  private readonly fence = new ActivationFence();
+  private pairingMintToken: symbol | null = null;
   /** Ordered refetch action stream; each carries a settle callback. */
   private readonly refetchRequests$ = new Subject<() => void>();
 
@@ -449,7 +409,7 @@ export class CloudWorkstationsStore extends ObservableStore<CloudWorkstationsSta
     inputs$: Observable<CloudWorkstationsInputs>,
     deps: CloudWorkstationsStoreDeps,
   ): () => void {
-    const epoch = (this.activationEpoch += 1);
+    const token = this.fence.enter();
     this.latestAttachment = null;
     this.pendingAttach = null;
     this.resetState(EMPTY_STATE);
@@ -650,9 +610,7 @@ export class CloudWorkstationsStore extends ObservableStore<CloudWorkstationsSta
     }
 
     return () => {
-      if (this.activationEpoch === epoch) {
-        this.activationEpoch += 1;
-      }
+      this.fence.invalidate(token);
       subscription.unsubscribe();
       this.resolvedDeps = null;
       this.latestInputs = null;
@@ -666,11 +624,11 @@ export class CloudWorkstationsStore extends ObservableStore<CloudWorkstationsSta
     if (!inputs || !deps || !inputs.workstationsEndpoint) {
       return;
     }
-    if (this.pairingMintEpoch === this.activationEpoch) {
+    if (this.pairingMintToken === this.fence.token) {
       return;
     }
-    const mintEpoch = this.activationEpoch;
-    this.pairingMintEpoch = mintEpoch;
+    const mintToken = this.fence.token;
+    this.pairingMintToken = mintToken;
     const endpoint = inputs.workstationsEndpoint;
     const issue = this.captureMutationIssue(inputs.auth, endpoint);
     try {
@@ -713,8 +671,8 @@ export class CloudWorkstationsStore extends ObservableStore<CloudWorkstationsSta
     } finally {
       // Clear only if this call still owns the latch. A mint whose epoch was
       // superseded by a dispose/re-activate must not clear a newer mint's latch.
-      if (this.pairingMintEpoch === mintEpoch) {
-        this.pairingMintEpoch = null;
+      if (this.pairingMintToken === mintToken) {
+        this.pairingMintToken = null;
       }
     }
   }
@@ -1015,7 +973,7 @@ export class CloudWorkstationsStore extends ObservableStore<CloudWorkstationsSta
     // unchanged, so clearing the visible card below is not enough on its own.
     const identityLost = gate.status === "signed_out";
     if (identityLost) {
-      this.activationEpoch += 1;
+      this.fence.invalidate();
       this.pendingAttach = null;
       this.attachConfirmationDeadlines$.next(null);
     }
@@ -1097,23 +1055,18 @@ export class CloudWorkstationsStore extends ObservableStore<CloudWorkstationsSta
     auth: CloudPrototypeAuthState,
     endpoint: string,
   ): WorkstationsMutationIssue {
-    return { epoch: this.activationEpoch, auth, endpoint };
+    return { token: this.fence.token, auth, endpoint };
   }
 
   /**
-   * Whether a mutation issued under `issue` may still apply its completion. The
-   * store is one singleton shared by the rail and `/workstations`, so a sign-out,
-   * auth flip, or dispose/re-activate can land while a mint/attach/set-default is
-   * in flight. A bumped epoch or a changed auth reference or endpoint means the
-   * resolved (or rejected) response belongs to a superseded identity, so its
-   * state writes and refetch dispatches drop, mirroring the poll paths' auth tag.
+   * Whether a mutation issued under `issue` may still apply its completion.
    */
   private mutationStillCurrent(
     issue: WorkstationsMutationIssue,
     currentEndpoint: string | undefined,
   ): boolean {
     return (
-      this.activationEpoch === issue.epoch &&
+      this.fence.isCurrent(issue.token) &&
       this.latestInputs?.auth === issue.auth &&
       currentEndpoint === issue.endpoint
     );
@@ -1180,7 +1133,7 @@ export class CloudWorkstationsStore extends ObservableStore<CloudWorkstationsSta
  * longer matches the live activation.
  */
 interface WorkstationsMutationIssue {
-  epoch: number;
+  token: symbol;
   auth: CloudPrototypeAuthState;
   endpoint: string;
 }

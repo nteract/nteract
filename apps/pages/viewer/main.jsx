@@ -27,6 +27,7 @@ import {
   UserRound,
   Unplug,
 } from "lucide-react";
+import { ProfilePicture } from "./ProfilePicture.jsx";
 import { observeSignedOut, request, tool } from "./request.mjs";
 import {
   failureMessage,
@@ -47,6 +48,7 @@ import {
   libraryPath,
   copyLinkPath,
   readPageRoute,
+  savedScroll,
   shownThread,
   writePageRoute,
   writeRoute,
@@ -209,6 +211,11 @@ const inboxCount = new InboxCount({
 // chunk that fails to load reaches the shell's ScreenBoundary, which offers
 // Reload.
 const Inbox = lazy(() => import("./Inbox.jsx").then((module) => ({ default: module.Inbox })));
+// So is the Comments panel's Next waiting thread control, loaded when the
+// panel shows a thread while threads wait or the count is unknown. Its chunk
+// failing to load draws no control: the Page beside it stays up, where a
+// rejected import would reach ScreenBoundary and replace it.
+const NextWaiting = lazy(() => import("./NextWaiting.jsx").catch(() => ({ default: () => null })));
 const inboxMarks = new InboxMarks({
   call: tool,
   onUnread: (waiting) => inboxCount.observe(waiting),
@@ -341,6 +348,9 @@ function App() {
   }
   const bootPreviewState = useStore(bootPreview.store);
   const editorUnavailable = useStore(editor.store, editorFailed);
+  // The Inbox count, for the Comments panel's Next waiting thread control:
+  // loaded while threads wait or the count is unknown.
+  const inbox = useStore(inboxCount.store);
   // The account's Projects, once list_projects answered for this account.
   const projectState = useStore(projectList.store);
   const projectsReady =
@@ -712,10 +722,14 @@ function App() {
     // a direct load. The address names it too, so a reload, a copied
     // address or Back shows it again. Every new visit sets or clears it, so
     // one that never reached its comments can't open a thread on a later
-    // visit; a reopen in place (historyMode "none") keeps it.
-    if (historyMode !== "none")
-      setLinkedThread(thread && id ? { pageId: id, id: thread } : { id: null });
-    else if (thread && id) setLinkedThread({ pageId: id, id: thread });
+    // visit; a reopen in place (historyMode "none") keeps it. The thread's
+    // passage is brought into view unless this history entry has a scroll
+    // position of its own to restore (Back, Forward): a pushed entry has none.
+    const linked =
+      thread && id
+        ? { pageId: id, id: thread, reveal: historyMode === "push" || savedScroll() === null }
+        : { id: null };
+    if (historyMode !== "none" || linked.id) setLinkedThread(linked);
     if (historyMode !== "none")
       writePageRoute(projectId ?? id, {
         replace: historyMode === "replace",
@@ -1154,17 +1168,25 @@ function App() {
   const [linkedThread, setLinkedThread] = useState(() => ({
     pageId: readPageRoute(location.href).pageId,
     id: new URL(location.href).searchParams.get("thread"),
+    reveal: savedScroll() === null,
   }));
+  // The linked thread opens once its Page's comments are in. With `reveal`,
+  // its passage comes into view once: the block editor holding it scrolls to
+  // it when it draws (WordgardEditor), and a block thread or a detached one
+  // scrolls to its block here.
   useEffect(() => {
     if (!linkedThread.id || linkedThread.pageId !== session?.pageId) return;
     const thread = threads.find((item) => item.id === linkedThread.id);
     if (!thread) return;
+    const { reveal } = linkedThread;
     setTarget({
       id: thread.id,
       state: thread.state,
       request: performance.now(),
       source: "passage",
+      reveal,
     });
+    if (reveal) revealBlock(thread);
     setCommentsOpen(true);
     setLinkedThread({ id: null });
   }, [linkedThread, session?.pageId, threads]);
@@ -1747,6 +1769,11 @@ function App() {
   }
   function revealComment(thread) {
     setTarget({ id: thread.id, state: thread.state, request: performance.now(), source: "quote" });
+    revealBlock(thread);
+  }
+  /** Scroll to the block of a block thread or a detached one. An attached
+   * passage is scrolled to by its block's editor. */
+  function revealBlock(thread) {
     const id =
       thread.target.kind === "selection" ? thread.target.anchor.blockId : thread.target.blockId;
     if (thread.target.kind === "block" || thread.selectionContext?.status === "detached")
@@ -2003,7 +2030,10 @@ function App() {
           {menuAccount && (
             <details className="account-actions" ref={accountDisclosure}>
               <summary className="icon-button" aria-label="Account" title="Account">
-                <UserRound size={19} aria-hidden="true" />
+                <ProfilePicture
+                  imageUrl={menuAccount.picture}
+                  fallback={<UserRound size={19} aria-hidden="true" />}
+                />
               </summary>
               <div className="menu-popover">
                 <p
@@ -2488,6 +2518,22 @@ function App() {
                           ...mark,
                         })
                     : undefined
+                }
+                next={
+                  inbox.principal && inbox.waiting !== 0 && inbox.name !== "unavailable"
+                    ? (thread) => (
+                        <Suspense fallback={null}>
+                          <NextWaiting
+                            call={tool}
+                            onOtherAccount={() => accountHooks.otherAccount()}
+                            open={open}
+                            count={inboxCount}
+                            pageId={session.pageId}
+                            threadId={thread.id}
+                          />
+                        </Suspense>
+                      )
+                    : null
                 }
               />
               <CommentPopover

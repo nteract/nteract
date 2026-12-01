@@ -19,7 +19,7 @@ import { discoveryEvent, hostDocOpenMachine } from "./host-doc-open-machine.mjs"
 /** How long one lookup may take before it counts as failed. */
 export const LOOKUP_TIMEOUT_MS = 15_000;
 
-/** Repo's answer when the host said it holds no such document. */
+/** SyncClient's answer when the host said it holds no such document. */
 export const UNAVAILABLE = /^Document \S+ is unavailable$/;
 
 /**
@@ -32,15 +32,12 @@ export const monotonicClock = (scheduler) =>
   scheduler === asyncScheduler ? monotonicNow : () => scheduler.now();
 
 /**
- * Drop `repo`'s cached answer that document `id` is unavailable, so the next
- * find asks the host. Only an entry still unavailable is evicted: the repo's
- * eviction closes the document for anyone holding it, so a document that
- * loaded since the miss stays. An entry still loading is a cancelled read
- * whose answer hasn't settled (a stored read with no connection settles
- * unavailable a moment later): the eviction waits for that answer, until
- * `signal` aborts.
+ * Drop a mock or legacy repo's cached "unavailable" entry so the next find
+ * asks the host. `SyncClient.find` does not cache misses, so this is a no-op
+ * when `repo.removeFromCache` is absent.
  */
 export async function evictUnavailable(repo, id, { signal } = {}) {
+  if (typeof repo?.removeFromCache !== "function") return;
   const progress = repo?.findWithProgress?.(id);
   if (!progress) return;
   if (progress.peek().state === "loading") await progress.whenReady({ signal }).catch(() => {});

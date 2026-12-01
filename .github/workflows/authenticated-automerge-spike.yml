@@ -12,10 +12,10 @@ on:
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
+      - packages/mermaid-renderer/**
+      - packages/sharing-panel/**
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
-      - src/components/markdown/mermaid-renderer.ts
-      - src/components/sharing/**
       - src/styles/notebook-tokens.css
       - .github/workflows/authenticated-automerge-spike.yml
   push:
@@ -27,10 +27,10 @@ on:
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
+      - packages/mermaid-renderer/**
+      - packages/sharing-panel/**
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
-      - src/components/markdown/mermaid-renderer.ts
-      - src/components/sharing/**
       - src/styles/notebook-tokens.css
       - .github/workflows/authenticated-automerge-spike.yml
   workflow_dispatch:

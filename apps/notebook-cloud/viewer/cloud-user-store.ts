@@ -17,6 +17,7 @@
  */
 
 import { Subscription, type Observable, type SchedulerLike } from "rxjs";
+import { ActivationFence } from "./activation-fence";
 import {
   ObservableStore,
   notebookActorProjectionFromLabel,
@@ -60,7 +61,7 @@ interface ResolvedCloudUserStoreDeps {
 }
 
 interface BackfillIssue {
-  epoch: number;
+  token: symbol;
   endpoint: string;
 }
 
@@ -230,7 +231,7 @@ export class CloudUserStore extends ObservableStore<CloudUserDirectoryState> {
    * completion that lands after teardown or identity loss cannot write profiles
    * into the current mount.
    */
-  private activationEpoch = 0;
+  private readonly fence = new ActivationFence();
   private lastSignedOut: boolean | null = null;
   private lastEndpoint: string | null = null;
   private readonly inFlight = new Map<string, symbol>();
@@ -258,7 +259,7 @@ export class CloudUserStore extends ObservableStore<CloudUserDirectoryState> {
    * it.
    */
   activate(inputs$: Observable<CloudUserStoreInputs>, deps: CloudUserStoreDeps = {}): () => void {
-    const epoch = (this.activationEpoch += 1);
+    const token = this.fence.enter();
     const resolved = this.resolveDeps(deps);
     this.resolvedDeps = resolved;
     const subscription = new Subscription();
@@ -277,8 +278,8 @@ export class CloudUserStore extends ObservableStore<CloudUserDirectoryState> {
         const isSignedOut = signedOut(inputs.auth);
         if (isSignedOut && this.lastSignedOut !== true) {
           // A signed-out transition invalidates every cached identity and every
-          // async completion issued under the signed-in epoch.
-          this.activationEpoch += 1;
+          // async completion issued under the signed-in lifecycle.
+          this.fence.invalidate();
           this.inFlight.clear();
           this.backfillMisses.clear();
           this.resetState(EMPTY_STATE);
@@ -288,9 +289,7 @@ export class CloudUserStore extends ObservableStore<CloudUserDirectoryState> {
     );
 
     return () => {
-      if (this.activationEpoch === epoch) {
-        this.activationEpoch += 1;
-      }
+      this.fence.invalidate(token);
       subscription.unsubscribe();
       this.resolvedDeps = null;
       this.latestInputs = null;
@@ -509,13 +508,13 @@ export class CloudUserStore extends ObservableStore<CloudUserDirectoryState> {
   }
 
   private captureBackfillIssue(endpoint: string): BackfillIssue {
-    return { epoch: this.activationEpoch, endpoint };
+    return { token: this.fence.token, endpoint };
   }
 
   private backfillStillCurrent(issue: BackfillIssue): boolean {
-    // A backfill response belongs only to the endpoint and epoch it was issued under.
+    // A backfill response belongs only to the endpoint and activation it was issued under.
     return (
-      this.activationEpoch === issue.epoch &&
+      this.fence.isCurrent(issue.token) &&
       this.latestInputs?.authorProfilesEndpoint === issue.endpoint
     );
   }

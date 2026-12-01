@@ -1,3 +1,4 @@
+// @ts-check
 // Node ids: a stable name for a top-level node in a rich-text block.
 //
 // A top-level node (a paragraph, heading, list, quote, table, rule or
@@ -26,6 +27,15 @@ import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.mjs";
 import { blockAddresses } from "./node-addresses.mjs";
 
+/**
+ * @typedef {{ id: A.Cursor | null; at: number | null; end: number }} NodeIdEntry
+ * @typedef {{ id: A.Cursor | null; at: number | null; end?: number }} ReadableNodeIdEntry
+ * @typedef {(
+ *   | { nodes: readonly unknown[]; content?: readonly unknown[]; source?: { get(node: unknown): number | undefined } }
+ *   | { nodes?: undefined; content: readonly unknown[]; source?: undefined }
+ * )} NodeIdTree
+ */
+
 // A cursor is `<counter>@<actor hex>`; Pages accepts actors of up to 64 bytes
 // (worker/actor-authorship.mjs), 128 hex characters.
 export const MAX_NODE_ID = 192;
@@ -38,32 +48,44 @@ export const MAX_NODE_ID = 192;
  * richDoc, when the caller pairs the ids with its nodes; the ids line up with
  * them, or this throws. Also throws when the block holds a node this build
  * can't place where it was stored. `ids` are spanNodeIds of the block's spans
- * when the caller already has them. */
+ * when the caller already has them.
+ * @param {A.Doc<unknown>} doc
+ * @param {string} blockId
+ * @param {NodeIdTree | null | undefined} [tree]
+ * @param {NodeIdEntry[] | null | undefined} [ids]
+ * @returns {NodeIdEntry[]}
+ */
 export function nodeIds(doc, blockId, tree, ids) {
   const path = textPath(blockId);
-  ids ??= spanNodeIds(doc, path, A.spans(doc, path));
+  const resolved = ids ?? spanNodeIds(doc, path, A.spans(doc, path));
   // richDoc can read a node through notice text (a dataframe naming another
   // Page's asset), which changes its size but never the number of top-level
   // nodes.
-  if (tree && (tree.nodes?.length ?? tree.content.length) !== ids.length)
+  if (tree && (tree.nodes ? tree.nodes.length : tree.content.length) !== resolved.length)
     throw Error("The stored and readable trees disagree on top-level nodes");
+  const source = tree?.source;
   if (
-    tree?.source &&
-    tree.nodes.some((node, index) => {
-      const at = tree.source.get(node);
-      return at != null && at !== ids[index].at;
+    source &&
+    tree?.nodes?.some((node, index) => {
+      const at = source.get(node);
+      return at != null && at !== resolved[index].at;
     })
   )
     throw Error("The readable nodes do not correspond to the stored markers");
-  return ids;
+  return resolved;
 }
 
 /** nodeIds for the text at `path`, from `spans` the caller already read
- * from it, with no readable tree to check against. */
+ * from it, with no readable tree to check against.
+ * @param {A.Doc<unknown>} doc
+ * @param {A.Prop[]} path
+ * @param {readonly A.Span[]} spans
+ * @returns {NodeIdEntry[]}
+ */
 export function spanNodeIds(doc, path, spans) {
   const { nodes, placed } = blockAddresses(spans);
   if (!placed) throw Error("This block holds a node this build can't place");
-  return nodes.map(({ at, end }) => ({
+  return nodes.map((/** @type {{ at: number | null; end: number }} */ { at, end }) => ({
     id: at === null ? null : A.getCursor(doc, path, at),
     at,
     end,
@@ -73,12 +95,17 @@ export function spanNodeIds(doc, path, spans) {
 /** nodeIds, or no ids (all null) when the block holds a node this build
  * can't place: a node a newer build wrote inside a table cell, say. richDoc
  * still reads such a block, through text it rewrites, so its positions don't
- * name stored markers and no id is better than a wrong one. */
+ * name stored markers and no id is better than a wrong one.
+ * @param {A.Doc<unknown>} doc
+ * @param {string} blockId
+ * @param {NodeIdTree} tree
+ * @returns {ReadableNodeIdEntry[]}
+ */
 export function readableNodeIds(doc, blockId, tree) {
   try {
     return nodeIds(doc, blockId, tree);
   } catch {
-    return Array.from({ length: tree.nodes?.length ?? tree.content.length }, () => ({
+    return Array.from({ length: tree.nodes ? tree.nodes.length : tree.content.length }, () => ({
       id: null,
       at: null,
     }));

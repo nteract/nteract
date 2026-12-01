@@ -1,3 +1,4 @@
+// @ts-check
 // Where an insert with no node anchor goes, so a Page stays one flow
 // (DIRECTION.md, "One flow per Page"). An omitted after_node_id writes after
 // the last top-level node of the last block, and null writes before the
@@ -16,10 +17,8 @@
 // - for null, the first block opens with unmarked text the batch didn't
 //   repair;
 // - a later operation in the batch names the block by its own id, in
-//   node_id or after_node_id (delete_block, replace_block_markdown,
-//   move_block, an insert after the block), which would drop the insert,
-//   move it with the block, or put content before it that the caller placed
-//   after the block.
+//   node_id or after_node_id (an insert after the block), which would
+//   put content before it that the caller placed after the block.
 // A blank edge block (a new Page's empty paragraph) takes the content in
 // place of its empty paragraph.
 import { isBlankBlock } from "./richtext-format.mjs";
@@ -29,11 +28,31 @@ import { orderedBlockIds } from "./order.mjs";
 import { MAX_PASSAGE_BLOCK_LENGTH } from "./replace-match.mjs";
 import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.mjs";
 
+/**
+ * @typedef {"start" | "end"} FlowEdge
+ * @typedef {{ position?: unknown; richText: string; [key: string]: unknown }} FlowBlock
+ * @typedef {import("@automerge/automerge/slim").Doc<{ page_id?: string; blocks: Record<string, FlowBlock> }>} FlowDoc
+ * @typedef {{
+ *   decoded(key: string): { lossy: boolean };
+ *   tree(key: string): { nodes: readonly unknown[]; source?: { get(node: unknown): number | undefined } };
+ *   addresses(key: string): { nodes: readonly { at: number | null; start: number; end: number }[] };
+ *   nodeIds(key: string): import("./node-ids.mjs").NodeIdEntry[];
+ * }} BatchReads
+ * @typedef {(
+ *   | { kind: "node"; key: string; index: number; start: number; end: number }
+ *   | { blank: true; key: string }
+ * )} FlowAnchor
+ */
+
 const LISTS = new Set(["bullet-list", "ordered-list", "task-list"]);
+/** @param {import("@automerge/automerge/slim").Span} span */
 const width = (span) => (span.type === "text" ? span.value.length : 1);
 
 /** "end" for an omitted after_node_id, "start" for null, or undefined for
- * an insert that names its place. */
+ * an insert that names its place.
+ * @param {{ after_node_id?: unknown }} op
+ * @returns {FlowEdge | undefined}
+ */
 export function flowEdge(op) {
   if (op.after_node_id === undefined) return "end";
   if (op.after_node_id === null) return "start";
@@ -42,7 +61,11 @@ export function flowEdge(op) {
 
 /** The block an insert with no node anchor writes into, before any
  * operation runs, so the batch repairs its markers: the last block for an
- * omitted after_node_id, the first for null. */
+ * omitted after_node_id, the first for null.
+ * @param {import("./order.mjs").BlocksDoc | null | undefined} doc
+ * @param {{ after_node_id?: unknown }} op
+ * @returns {string | undefined}
+ */
 export function flowBlock(doc, op) {
   const edge = flowEdge(op);
   if (!edge) return undefined;
@@ -57,11 +80,16 @@ export function flowBlock(doc, op) {
  * true, key }` for a blank edge block, or null for a new block.
  * `reads` are the batch's reads (model/block-reads.mjs). `replaced` holds
  * the keys of blocks a later operation in the batch names by the block's id.
+ * @param {FlowDoc} doc
+ * @param {readonly import("@automerge/automerge/slim").Span[]} spans
+ * @param {FlowEdge} edge
+ * @param {{ budget?: { inPlace?: number }; reads: BatchReads; replaced?: ReadonlySet<string> }} context
+ * @returns {FlowAnchor | null}
  */
 export function flowAnchor(doc, spans, edge, { budget, reads, replaced }) {
   const keys = orderedBlockIds(doc);
   if (!keys.length) return null;
-  const key = edge === "end" ? keys.at(-1) : keys[0];
+  const key = edge === "end" ? keys[keys.length - 1] : keys[0];
   if (replaced?.has(key)) return null;
   const length = doc.blocks[key].richText.length;
   const adding = spans.reduce((sum, span) => sum + width(span), 0);
@@ -81,9 +109,9 @@ export function flowAnchor(doc, spans, edge, { budget, reads, replaced }) {
   if (!nodes.length || nodes.length !== tree.nodes.length) return null;
   const added = nativeReadSpans(spans, doc.page_id).nodes;
   if (!added.length) return null;
-  const outer = readKind(edge === "end" ? tree.nodes.at(-1) : tree.nodes[0]);
-  const inner = readKind(edge === "end" ? added[0] : added.at(-1));
-  if (LISTS.has(outer) && outer === inner) return null;
+  const outer = readKind(edge === "end" ? tree.nodes[tree.nodes.length - 1] : tree.nodes[0]);
+  const inner = readKind(edge === "end" ? added[0] : added[added.length - 1]);
+  if (outer !== undefined && LISTS.has(outer) && outer === inner) return null;
   // Unmarked text before the first marker would read as part of the last
   // new node. The batch repairs the edge block it sees before any operation
   // runs; one that became the edge later in the batch may not be repaired.
@@ -91,6 +119,6 @@ export function flowAnchor(doc, spans, edge, { budget, reads, replaced }) {
     if (nodes[0].at === null) return null;
     return { kind: "node", key, index: -1, start: 0, end: 0 };
   }
-  const last = nodes.at(-1);
+  const last = nodes[nodes.length - 1];
   return { kind: "node", key, index: nodes.length - 1, start: last.start, end: last.end };
 }

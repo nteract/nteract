@@ -14,11 +14,11 @@
  * lifetime.
  */
 
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { BehaviorSubject } from "rxjs";
+import { useEffect } from "react";
 import { runtimeStateStore } from "@/components/notebook/state/runtime-state";
 import { useObservableProjection } from "@/components/notebook/state/observable-binding";
 import { useCloudStores } from "./cloud-stores-context";
+import { useLiveInputs } from "./use-live-inputs";
 import type {
   CloudWorkstationMutationState,
   CloudWorkstationPairing,
@@ -55,22 +55,6 @@ export function useCloudWorkstationMutation(): CloudWorkstationMutationState {
 export function useCloudWorkstationPairing(): CloudWorkstationPairing | null {
   const { workstations } = useCloudStores();
   return useObservableProjection(workstations.pairingWithName$);
-}
-
-/**
- * A `BehaviorSubject` re-pushed on every render. Seeded synchronously so the
- * store's drivers read the current inputs the moment `activate` subscribes.
- */
-function useLiveInputs<T>(value: T): BehaviorSubject<T> {
-  const subjectRef = useRef<BehaviorSubject<T> | null>(null);
-  if (subjectRef.current === null) {
-    subjectRef.current = new BehaviorSubject(value);
-  }
-  const subject = subjectRef.current;
-  useLayoutEffect(() => {
-    subject.next(value);
-  });
-  return subject;
 }
 
 /**

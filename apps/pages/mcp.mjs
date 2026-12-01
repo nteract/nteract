@@ -116,10 +116,7 @@ const editOperation = {
     op: {
       ...choice(
         "set_title",
-        "replace_block_markdown",
         "insert_markdown",
-        "move_block",
-        "delete_block",
         "insert_image",
         "set_image",
         "insert_node",

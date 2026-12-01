@@ -15,9 +15,12 @@ import {
   useIsPreviousCellFromFocused,
   useSearchQuery,
 } from "@/components/notebook/state/cell-ui-state";
-import { onEditorRegistered, onEditorUnregistered } from "../lib/cursor-registry";
+import { onEditorRegistered, onEditorUnregistered } from "@/components/notebook/cursor-registry";
 import { detectRawFormat } from "../lib/detect-raw-format";
-import { registerCellEditor, unregisterCellEditor } from "../lib/editor-registry";
+import {
+  registerCellEditor,
+  unregisterCellEditor,
+} from "@/components/notebook/state/editor-registry";
 import { presenceSenderExtension } from "../lib/presence-sender";
 import { commentHighlightExtension } from "../lib/comment-highlight-extension";
 import { refreshCellCommentHighlights } from "../lib/comment-highlights";

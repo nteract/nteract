@@ -12,7 +12,6 @@ paths:
   - packages/contract/src/request-types.ts
   - packages/contract/src/wire-constants.ts
   - apps/notebook/src/lib/frame-pipeline.ts
-  - apps/notebook/src/lib/notebook-frame-bus.ts
   - src/components/notebook/state/notebook-frame-bus.ts
 ---
 

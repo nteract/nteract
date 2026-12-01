@@ -10,13 +10,13 @@ import {
   resetNotebookExecutions,
   setCellExecutionPointer,
   setExecution,
-} from "../notebook-executions";
+} from "@/components/notebook/state/execution-store";
 import {
   getCellIdsSnapshot,
   replaceNotebookCells,
   resetNotebookCells,
   useCell,
-} from "../notebook-cells";
+} from "@/components/notebook/state/cell-store";
 import {
   deleteOutput,
   useOutputStructureVersion,
@@ -24,8 +24,8 @@ import {
   resetNotebookOutputs,
   setOutput,
   useCellOutputs,
-} from "../notebook-outputs";
-import { useNotebookViewModel } from "../notebook-view-model";
+} from "@/components/notebook/state/output-store";
+import { useNotebookViewModel } from "@/components/notebook";
 
 // ---------------------------------------------------------------------------
 // Phase C-lite acceptance: decoupling cell subscriptions from outputs.

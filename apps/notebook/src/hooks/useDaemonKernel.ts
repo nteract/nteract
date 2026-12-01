@@ -19,12 +19,12 @@ import {
   statusKeyToLegacyStatus,
 } from "runtimed";
 import { refreshBlobPort, resetBlobPort } from "../lib/blob-port";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 import {
   getCellExecutionId,
   getCellIdForExecutionId,
 } from "@/components/notebook/state/execution-store";
-import { subscribeBroadcast } from "../lib/notebook-frame-bus";
+import { subscribeBroadcast } from "@/components/notebook/state/notebook-frame-bus";
 import {
   diffExecutions,
   type ExecutionState,
@@ -33,7 +33,7 @@ import {
   useRuntimeProjection,
   useRuntimeState,
   useThrottledStatusKey,
-} from "../lib/runtime-state";
+} from "@/components/notebook/state/runtime-state";
 import { markExecutionPerformance } from "../lib/execution-performance";
 
 // ── Hook types ──────────────────────────────────────────────────────

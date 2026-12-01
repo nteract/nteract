@@ -35,10 +35,10 @@ import {
 } from "./quota-rules.mjs";
 
 const NOW = 1_800_000_000_000;
-const config = targetConfig("page10");
-/** Commands below run against Page10; every command names its target. */
-const TARGET = ["--target", "page10"];
-const ON = `on page10 (s3://nteract-celld-lab-621741996708/standalone/page10)`;
+const config = targetConfig("page12");
+/** Commands below run against Page12; every command names its target. */
+const TARGET = ["--target", "page12"];
+const ON = `on page12 (s3://nteract-celld-lab-621741996708/standalone/page12)`;
 
 /** A migrated quota table in real SQLite. */
 async function quotaDb(t) {
@@ -305,7 +305,7 @@ test("arguments are validated before anything is built", () => {
     parseArgs([...TARGET, "set", "email", " A@Example.com ", "251", "--note", "hi"]),
     {
       command: "set",
-      target: "page10",
+      target: "page12",
       sshHost: undefined,
       dryRun: false,
       rule: { kind: "email", value: "a@example.com" },
@@ -316,9 +316,9 @@ test("arguments are validated before anything is built", () => {
   );
   assert.deepEqual(
     parseArgs([
-      "--target=page10",
+      "--target=page12",
       "--ssh-host",
-      "root@lab1",
+      "root@lab2",
       "--dry-run",
       "delete",
       "domain",
@@ -326,8 +326,8 @@ test("arguments are validated before anything is built", () => {
     ]),
     {
       command: "delete",
-      target: "page10",
-      sshHost: "root@lab1",
+      target: "page12",
+      sshHost: "root@lab2",
       dryRun: true,
       rule: { kind: "domain", value: "x.io" },
     },
@@ -367,17 +367,17 @@ test("arguments are validated before anything is built", () => {
 });
 
 test("targets and SSH hosts come from the profile or a validated override", async () => {
-  assert.equal(config.host, "lab1");
-  assert.equal(config.service, "nteract-page10");
-  assert.equal(config.runtime, "/opt/nteract-page10/celld");
-  assert.equal(config.bucket, "s3://nteract-celld-lab-621741996708/standalone/page10");
+  assert.equal(config.host, "lab2");
+  assert.equal(config.service, "nteract-page12");
+  assert.equal(config.runtime, "/opt/nteract-page12/celld");
+  assert.equal(config.bucket, "s3://nteract-celld-lab-621741996708/standalone/page12");
   assert.equal(config.d1, AUTH_D1);
   assert.equal(config.defaultLimit, 250);
-  assert.equal(deploymentProfile("page10").d1.database_id, "pages-next-auth");
-  assert.deepEqual(QUOTA_TARGETS, ["page10", "pages2", "page11", "page12"]);
-  assert.equal(targetConfig("page10", "root@lab1").host, "root@lab1");
-  for (const host of ["-oProxyCommand=sh", "lab1;id", "lab 1", ""])
-    assert.throws(() => targetConfig("page10", host), UsageError, host);
+  assert.equal(deploymentProfile("page12").d1.database_id, "pages-next-auth");
+  assert.deepEqual(QUOTA_TARGETS, ["pages2", "page11", "page12"]);
+  assert.equal(targetConfig("page12", "root@lab2").host, "root@lab2");
+  for (const host of ["-oProxyCommand=sh", "lab2;id", "lab 1", ""])
+    assert.throws(() => targetConfig("page12", host), UsageError, host);
   const { io } = capture();
   const refuse = async () => {
     throw new Error("transport must not run");
@@ -399,13 +399,13 @@ test("every command needs an explicit --target, and nothing is sent without one"
     ["delete", "domain", "anaconda.com"],
     ["--dry-run", "set", "domain", "anaconda.com", "0"],
     ["--dry-run", "delete", "domain", "anaconda.com"],
-    ["--ssh-host", "root@lab1", "delete", "email", "a@example.com"],
+    ["--ssh-host", "root@lab2", "delete", "email", "a@example.com"],
     ["check"],
     ["list"],
     ["get", "domain", "anaconda.com"],
   ]) {
     const command = argv.find((arg) => ["check", "list", "get", "set", "delete"].includes(arg));
-    const message = `${command} needs --target page10 or pages2 or page11 or page12. There is no default target, so a command can't write to a D1 it didn't name.`;
+    const message = `${command} needs --target pages2 or page11 or page12. There is no default target, so a command can't write to a D1 it didn't name.`;
     assert.throws(() => parseArgs(argv), { name: "UsageError", message }, JSON.stringify(argv));
     const { err, io } = capture();
     assert.equal(await main(argv, { transport: refuse, ...io }), 2, JSON.stringify(argv));
@@ -427,21 +427,21 @@ test("the remote command depends only on the profile", () => {
     "-o",
     "ConnectTimeout=20",
     "--",
-    "lab1",
+    "lab2",
   ]);
   assert.equal(args.at(-1), command);
-  assert.equal(remoteCommand(targetConfig("page10", "root@lab1")), command);
+  assert.equal(remoteCommand(targetConfig("page12", "root@lab2")), command);
   const script = remoteScript(config);
   for (const expected of [
     "set -euo pipefail",
-    'celld() { sudo -n -u nteract-page10 /opt/nteract-page10/celld "$@"; }',
+    'celld() { sudo -n -u nteract-page12 /opt/nteract-page12/celld "$@"; }',
     "grep -qxF 'celld 0.6.3'",
-    `celld cell list __D1Database --bucket s3://nteract-celld-lab-621741996708/standalone/page10 --region us-east-1 --all --json`,
+    `celld cell list __D1Database --bucket s3://nteract-celld-lab-621741996708/standalone/page12 --region us-east-1 --all --json`,
     `grep -qF '"scope":"${AUTH_D1.cell}"'`,
     `exit ${EXIT_CELL_MISSING}`,
     `'{"name":"quota-rules","d1_databases":[{"binding":"DB","database_name":"pages-next-auth","database_id":"pages-next-auth"}]}'`,
     'cat >"$d/stmt.sql"',
-    'celld d1 execute pages-next-auth --file "$d/stmt.sql" "$d" --bucket s3://nteract-celld-lab-621741996708/standalone/page10 --region us-east-1 --json',
+    'celld d1 execute pages-next-auth --file "$d/stmt.sql" "$d" --bucket s3://nteract-celld-lab-621741996708/standalone/page12 --region us-east-1 --json',
   ])
     assert.ok(script.includes(expected), expected);
   // The cell check comes before stdin is read or any SQL runs.
@@ -471,7 +471,7 @@ test("--dry-run prints the remote command and the SQL, and writes nothing", asyn
   assert.ok(text.startsWith(`Dry run: nothing was sent.\nTarget: ${targetLabel(config)}\n`));
   assert.ok(
     text.includes(
-      'Each step runs `ssh -T -o BatchMode=yes -o ConnectTimeout=20 -- lab1 "bash -c <script>"`',
+      'Each step runs `ssh -T -o BatchMode=yes -o ConnectTimeout=20 -- lab2 "bash -c <script>"`',
     ),
   );
   assert.ok(text.includes(`The remote script:\n\n${remoteScript(config)}\n`));
@@ -577,7 +577,7 @@ test("--create-only never replaces a rule", async (t) => {
   assert.equal(calls.length, before + 1, "only the preflight ran");
   assert.match(
     err.join("\n"),
-    /An email rule for a@example\.com already exists on page10 \(s3:\/\/[^)]+\/standalone\/page10\)\. --create-only left it unchanged:\nemail\t"a@example\.com"\t300\t/,
+    /An email rule for a@example\.com already exists on page12 \(s3:\/\/[^)]+\/standalone\/page12\)\. --create-only left it unchanged:\nemail\t"a@example\.com"\t300\t/,
   );
 
   // Domain and principal rules use "A", not "An".
@@ -593,7 +593,7 @@ test("--create-only never replaces a rule", async (t) => {
     }),
     1,
   );
-  assert.match(domainDup.err.join("\n"), /A domain rule for example\.com already exists on page10/);
+  assert.match(domainDup.err.join("\n"), /A domain rule for example\.com already exists on page12/);
 
   assert.equal(
     await main([...TARGET, "set", "principal", "user:ns:1", "300"], { transport, ...capture().io }),
@@ -609,7 +609,7 @@ test("--create-only never replaces a rule", async (t) => {
   );
   assert.match(
     principalDup.err.join("\n"),
-    /A principal rule for user:ns:1 already exists on page10/,
+    /A principal rule for user:ns:1 already exists on page12/,
   );
 
   // A stored row the Worker reads as the same email counts as existing.
@@ -655,7 +655,7 @@ test("nothing is written when a table or the database cell is missing", async (t
   );
   assert.match(
     cell.err.join("\n"),
-    /is not in s3:\/\/nteract-celld-lab-621741996708\/standalone\/page10\. Nothing ran\./,
+    /is not in s3:\/\/nteract-celld-lab-621741996708\/standalone\/page12\. Nothing ran\./,
   );
 });
 
@@ -679,7 +679,7 @@ test("after a write error the rule is read back, and the write is never re-sent"
   assert.equal(committed.calls[2], getSql({ kind: "email", value: "a@example.com" }));
   assert.match(
     landed.err.join("\n"),
-    /The set on page10 \(s3:\/\/nteract-celld-lab-621741996708\/standalone\/page10\) failed: [^]*request timed out[^]*does not prove nothing was written[^]*Requested state observed on page10 \(s3:\/\/nteract-celld-lab-621741996708\/standalone\/page10\): the set landed\. Don't run it again\./,
+    /The set on page12 \(s3:\/\/nteract-celld-lab-621741996708\/standalone\/page12\) failed: [^]*request timed out[^]*does not prove nothing was written[^]*Requested state observed on page12 \(s3:\/\/nteract-celld-lab-621741996708\/standalone\/page12\): the set landed\. Don't run it again\./,
   );
 
   // The write did not commit. The script still doesn't promise a retry is safe.
@@ -696,11 +696,11 @@ test("after a write error the rule is read back, and the write is never re-sent"
   const lostText = notLanded.err.join("\n");
   assert.match(
     lostText,
-    /Requested state not observed on page10 \(s3:\/\/nteract-celld-lab-621741996708\/standalone\/page10\)\. Current state:\n {2}no email rule for a@example\.com\n/,
+    /Requested state not observed on page12 \(s3:\/\/nteract-celld-lab-621741996708\/standalone\/page12\)\. Current state:\n {2}no email rule for a@example\.com\n/,
   );
   assert.match(lostText, /Reconcile before running anything again/);
   assert.ok(
-    lostText.includes("(`node scripts/quota-rules.mjs --target page10 get email a@example.com`)"),
+    lostText.includes("(`node scripts/quota-rules.mjs --target page12 get email a@example.com`)"),
   );
   assert.doesNotMatch(lostText, /safe/);
 
@@ -727,7 +727,7 @@ test("after a write error the rule is read back, and the write is never re-sent"
   assert.equal(overwritten.calls.filter(isWrite).length, 1);
   assert.match(
     replaced.err.join("\n"),
-    /Requested state not observed on page10 [^\n]*\. Current state:\n {2}email\t"a@example\.com"\t900\t[^]*committed and a newer change replaced it[^]*could overwrite their change/,
+    /Requested state not observed on page12 [^\n]*\. Current state:\n {2}email\t"a@example\.com"\t900\t[^]*committed and a newer change replaced it[^]*could overwrite their change/,
   );
 
   // A delete that committed, then the read-back itself fails.
@@ -737,7 +737,7 @@ test("after a write error the rule is read back, and the write is never re-sent"
   const blind = sqliteTransport(db, {
     after: (result, sql, n) =>
       n >= 2
-        ? { code: 255, stdout: "", stderr: "ssh: connect to host lab1: timed out\n" }
+        ? { code: 255, stdout: "", stderr: "ssh: connect to host lab2: timed out\n" }
         : undefined,
   });
   const unknown = capture();
@@ -748,7 +748,7 @@ test("after a write error the rule is read back, and the write is never re-sent"
   assert.equal(blind.calls.filter(isWrite).length, 1);
   assert.match(
     unknown.err.join("\n"),
-    /read-back failed too[^]*state on page10 \(s3:\/\/nteract-celld-lab-621741996708\/standalone\/page10\) is unknown\. Run `node scripts\/quota-rules\.mjs --target page10 get email a@example\.com` and reconcile/,
+    /read-back failed too[^]*state on page12 \(s3:\/\/nteract-celld-lab-621741996708\/standalone\/page12\) is unknown\. Run `node scripts\/quota-rules\.mjs --target page12 get email a@example\.com` and reconcile/,
   );
   assert.deepEqual(db.rows("SELECT * FROM pages_quota_rules"), []);
 });
@@ -861,7 +861,7 @@ test("a row changed after the preflight survives the delete and is reported", as
   assert.equal(await main([...TARGET, "delete", "domain", "x.io"], { transport, ...io }), 1);
   assert.match(
     err.join("\n"),
-    /Requested state not observed on page10 [^\n]*\. Current state:\n {2}domain\t"x\.io"\t80\t[^]*changed after the preflight read it[^]*Reconcile before running anything again/,
+    /Requested state not observed on page12 [^\n]*\. Current state:\n {2}domain\t"x\.io"\t80\t[^]*changed after the preflight read it[^]*Reconcile before running anything again/,
   );
   assert.equal(db.rows("SELECT page_limit FROM pages_quota_rules")[0].page_limit, 80);
 });
@@ -879,7 +879,7 @@ test("set reports older rows that match the same rule", async (t) => {
   assert.match(out[2], /^domain\t"x\.io"\t40\t[^(]*$/);
   assert.ok(
     out[3].includes(
-      "no longer apply. `node scripts/quota-rules.mjs --target page10 delete domain x.io` removes all of them.",
+      "no longer apply. `node scripts/quota-rules.mjs --target page12 delete domain x.io` removes all of them.",
     ),
   );
 });

@@ -145,6 +145,74 @@ test("an edit switches between plain and Markdown in place", () => {
   assert.equal(commentMarkdown(messageAt(doc, path)), "**literal**");
 });
 
+test("a message written without body_format is Markdown, and its edits stay Markdown", () => {
+  let { doc, ids, path } = add(fixture(), "**Bold** and `code`", { body_format: undefined });
+  let replied;
+  doc = A.change(doc, (d) => {
+    replied = applyComment(
+      d,
+      { action: "reply", thread_id: ids.thread_id, body: "_Reply_" },
+      identity,
+    );
+  });
+  // Messages sort by createdAt and then id, so a reply written in the same
+  // millisecond can come first: find each by its id.
+  const read = (id) => projectReadComments(doc)[0].messages.find((message) => message.id === id);
+  for (const [id, body] of [
+    [ids.message_id, "**Bold** and `code`"],
+    [replied.message_id, "*Reply*"],
+  ]) {
+    assert.equal(read(id).body_format, "markdown");
+    assert.equal(read(id).body, body);
+  }
+  const spans = A.spans(messageAt(doc, path), ["richText"]);
+  assert.ok(spans.some((s) => s.type === "text" && s.marks?.strong && s.value === "Bold"));
+  assert.equal(messageAt(doc, path).bodyFormat, undefined);
+  doc = A.change(doc, (d) =>
+    applyComment(d, { action: "edit", ...ids, body: "**Edited**" }, identity),
+  );
+  assert.equal(messageAt(doc, path).bodyFormat, undefined);
+  assert.equal(read(ids.message_id).body, "**Edited**");
+});
+
+test("Markdown comments refuse math and HTML and name both ways out", () => {
+  for (const [body, escape] of [
+    ["Costs $x$ each", /\\\$/],
+    ["Use <b>bold</b>", /\\</],
+  ]) {
+    assert.throws(
+      () => add(fixture(), body, { body_format: undefined }),
+      (error) =>
+        error.code === "unsupported_markdown" &&
+        escape.test(error.message) &&
+        error.message.includes('pass body_format: "plain"'),
+      body,
+    );
+    const { doc, path } = add(fixture(), body, { body_format: "plain" });
+    assert.equal(commentMarkdown(messageAt(doc, path)), body);
+  }
+  for (const body of ["$x^2$", "$$\\int f$$"])
+    assert.throws(() => add(fixture(), body, { body_format: undefined }), {
+      code: "unsupported_markdown",
+    });
+  // Escaped markers are text, not math or HTML.
+  for (const body of ["Costs \\$x\\$ each", "Use \\<b>"])
+    assert.doesNotThrow(() => add(fixture(), body, { body_format: undefined }), body);
+});
+
+test("dollar amounts in a Markdown comment are stored and read back as written", () => {
+  for (const body of [
+    "That's a $1,000,000 idea.",
+    "It costs $5 and $10.",
+    "Between $5 and $10, or $20.",
+    "The total is $5. Then we pay $7.",
+  ]) {
+    const { doc, path } = add(fixture(), body, { body_format: undefined });
+    assert.equal(projectReadComments(doc)[0].messages[0].body_format, "markdown", body);
+    assert.equal(commentMarkdown(messageAt(doc, path)), body);
+  }
+});
+
 test("the length limit counts text characters, not block markers", () => {
   // 16000 characters across 100 list items: 200 markers on top, an item's
   // and its paragraph's.

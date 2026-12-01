@@ -1,6 +1,10 @@
 import type { HostBlobResolver } from "@nteract/notebook-host";
-import { logger } from "../lib/logger";
-import { isOutputManifest, type OutputManifest, resolveManifest } from "../lib/manifest-resolution";
+import { logger } from "@/lib/logger";
+import {
+  isOutputManifest,
+  type OutputManifest,
+  resolveManifest,
+} from "@/components/isolated/output-manifest";
 import type { JupyterOutput } from "../types";
 
 /**

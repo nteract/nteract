@@ -7,7 +7,7 @@ import {
   generateAutomergeUrl,
   interpretAsDocumentId,
   stringifyAutomergeUrl,
-} from "@automerge/automerge-repo";
+} from "../shared/automerge-url.mjs";
 import { PageSession } from "./session.mjs";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
 import { orderedBlockIds } from "../model/order.mjs";

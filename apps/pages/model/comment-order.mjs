@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The order a thread's messages were written in, read from the comments
  * document itself and not from any clock.
@@ -17,17 +18,26 @@
  */
 import * as A from "@automerge/automerge/slim";
 
+/** @typedef {{ counter: number; actor: string }} CreatedOrder */
+
 /** Where `message` falls in creation order, `{ counter, actor }`. A value
- * that is not an object of a document sorts first. */
+ * that is not an object of a document sorts first.
+ * @param {unknown} message
+ * @returns {CreatedOrder}
+ */
 export function createdOrder(message) {
   const id = message && typeof message === "object" ? A.getObjectId(message) : null;
   const at = typeof id === "string" ? id.indexOf("@") : -1;
-  const counter = at > 0 ? Number(id.slice(0, at)) : NaN;
-  return Number.isSafeInteger(counter)
+  const counter = typeof id === "string" && at > 0 ? Number(id.slice(0, at)) : NaN;
+  return typeof id === "string" && Number.isSafeInteger(counter)
     ? { counter, actor: id.slice(at + 1) }
     : { counter: 0, actor: "" };
 }
 
-/** Compare two createdOrder values, earliest first. */
+/** Compare two createdOrder values, earliest first.
+ * @param {CreatedOrder} a
+ * @param {CreatedOrder} b
+ * @returns {number}
+ */
 export const byCreated = (a, b) =>
   a.counter - b.counter || (a.actor < b.actor ? -1 : a.actor > b.actor ? 1 : 0);

@@ -9,6 +9,7 @@
  * confidential client (authsu-http.mjs), so the sign-in client never holds a
  * secret. */
 
+import { issuerProfilePicture } from "@nteract/session";
 import { identityProvider } from "../identity-provider.mjs";
 import { isLoopbackHost } from "./http-safety.mjs";
 
@@ -102,6 +103,7 @@ export const authsuPrincipal = (namespace, subject) =>
 export function authsuIdentity(config, claims) {
   const principal = authsuPrincipal(config.namespace, claims.sub);
   const name = typeof claims.name === "string" ? claims.name.trim() : "";
+  const avatarUrl = issuerProfilePicture(config.issuer, claims.picture);
   const email = typeof claims.email === "string" ? claims.email.trim() : "";
   return {
     principal,
@@ -114,6 +116,7 @@ export function authsuIdentity(config, claims) {
       transport: "host-session-cookie",
       principalNamespace: config.namespace,
       ...(name ? { displayName: name } : {}),
+      ...(avatarUrl && { avatarUrl }),
       ...(email ? { email, emailVerified: false } : {}),
     },
   };

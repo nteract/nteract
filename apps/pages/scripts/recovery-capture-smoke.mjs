@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
-import { cbor } from "@automerge/automerge-repo";
+import { cbor } from "../shared/cbor.mjs";
 import { resolveCommentDraft } from "../viewer/comment-draft.mjs";
 
 const origin = process.env.PAGES_ORIGIN;

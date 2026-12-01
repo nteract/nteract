@@ -226,18 +226,18 @@ vi.mock("@/components/notebook/state/cell-ui-state", () => ({
   useSearchQuery: () => "",
 }));
 
-vi.mock("../../lib/cursor-registry", () => ({
+vi.mock("@/components/notebook/cursor-registry", () => ({
   onEditorRegistered: vi.fn(),
   onEditorUnregistered: vi.fn(),
 }));
 
-vi.mock("../../lib/editor-registry", () => ({
+vi.mock("@/components/notebook/state/editor-registry", () => ({
   registerCellEditor: vi.fn(),
   unregisterCellEditor: vi.fn(),
   getCellEditor: vi.fn(() => null),
 }));
 
-vi.mock("../../lib/logger", () => ({
+vi.mock("@/lib/logger", () => ({
   logger: { error: vi.fn(), warn: vi.fn() },
 }));
 
@@ -245,7 +245,7 @@ vi.mock("../../lib/markdown-assets", () => ({
   rewriteMarkdownAssetRefs: (source: string) => source,
 }));
 
-vi.mock("../../lib/open-url", () => ({
+vi.mock("@/lib/open-url", () => ({
   openUrl: vi.fn(),
 }));
 

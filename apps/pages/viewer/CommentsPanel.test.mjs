@@ -40,50 +40,58 @@ after(() => {
     else delete globalThis[key];
 });
 const require = createRequire(import.meta.url);
-const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./CommentsPanel.jsx", import.meta.url))],
-  bundle: true,
-  write: false,
-  platform: "node",
-  format: "esm",
-  jsx: "automatic",
-  plugins: [
-    {
-      name: "test-component",
-      setup(build) {
-        // These tests exercise thread/draft lifetime, not editor layout. The
-        // native Wordgard surface is exercised by rich-comments-smoke.mjs.
-        build.onResolve({ filter: /CommentRichText\.jsx$/ }, () => ({
-          path: "comment-editor",
-          namespace: "test-comment-editor",
-        }));
-        build.onLoad({ filter: /.*/, namespace: "test-comment-editor" }, () => ({
-          contents: `import React from "react";
+/** `file` in this directory, bundled for these tests and imported. */
+const load = async (file) => {
+  const bundled = await bundle(file);
+  return import(
+    `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`
+  );
+};
+const bundle = (file) =>
+  build({
+    entryPoints: [fileURLToPath(new URL(file, import.meta.url))],
+    bundle: true,
+    write: false,
+    platform: "node",
+    format: "esm",
+    jsx: "automatic",
+    plugins: [
+      {
+        name: "test-component",
+        setup(build) {
+          // These tests exercise thread/draft lifetime, not editor layout. The
+          // native Wordgard surface is exercised by rich-comments-smoke.mjs.
+          build.onResolve({ filter: /CommentRichText\.jsx$/ }, () => ({
+            path: "comment-editor",
+            namespace: "test-comment-editor",
+          }));
+          build.onLoad({ filter: /.*/, namespace: "test-comment-editor" }, () => ({
+            contents: `import React from "react";
             export function CommentRichText({value, onChange, disabled, label}) {
               // A draft body as the rich editor makes it: its text and spans.
               return React.createElement("textarea", {role: "textbox", "aria-label": label, value: value?.text ?? value ?? "", disabled, onChange: e => onChange({ text: e.target.value, spans: [{ type: "text", value: e.target.value, marks: {} }] })});
             }
             export function CommentContent({message}) { return React.createElement("p", null, message.body); }`,
-          loader: "js",
-        }));
-        // Share the app's reload gate with this test instead of bundling a copy.
-        build.onResolve({ filter: /build-freshness\.mjs$/ }, () => ({
-          path: new URL("./build-freshness.mjs", import.meta.url).href,
-          external: true,
-        }));
-        build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
-          path: pathToFileURL(require.resolve(path)).href,
-          external: true,
-        }));
-        build.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "empty" }));
+            loader: "js",
+          }));
+          // Share the app's reload gate with this test instead of bundling a copy.
+          build.onResolve({ filter: /build-freshness\.mjs$/ }, () => ({
+            path: new URL("./build-freshness.mjs", import.meta.url).href,
+            external: true,
+          }));
+          build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
+            path: pathToFileURL(require.resolve(path)).href,
+            external: true,
+          }));
+          build.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "empty" }));
+        },
       },
-    },
-  ],
-});
-const { CommentsPanel } = await import(
-  `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`
-);
+    ],
+  });
+const { CommentsPanel } = await load("./CommentsPanel.jsx");
+const { default: NextWaiting } = await load("./NextWaiting.jsx");
 const { reloadGate } = await import("./build-freshness.mjs");
+const { Store } = await import("./store.mjs");
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const tick = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
@@ -851,4 +859,220 @@ test("a hidden tab reads nothing; a message that arrived meanwhile is read when 
   await show("visible");
   assert.deepEqual(read.at(-1), { thread_id: "first", message_id: "first-3" });
   assert.equal(read.length, 2);
+});
+
+test("the thread view's header draws the next-thread slot beside the thread on screen", async (t) => {
+  const shown = [];
+  const f = await fixture(t, {
+    next: (thread) => {
+      shown.push(thread.id);
+      return createElement("span", { id: "next-slot" }, thread.id);
+    },
+  });
+  assert.equal(f.container.querySelector("#next-slot"), null, "the list has no slot");
+  await f.open("first");
+  const slot = f.container.querySelector(".comments-thread-nav #next-slot");
+  assert.equal(slot?.textContent, "first");
+  await f.click(f.container.querySelector('[aria-label="Next thread"]'));
+  assert.equal(f.container.querySelector("#next-slot")?.textContent, "next");
+  assert.deepEqual([...new Set(shown)], ["first", "next"]);
+  // Closing the panel keeps the thread view mounted, but not the control.
+  f.props.open = false;
+  await f.render();
+  assert.equal(f.container.querySelector("#next-slot"), null, "a closed panel has no slot");
+  f.props.open = true;
+  await f.render();
+  assert.equal(f.container.querySelector("#next-slot")?.textContent, "next");
+});
+
+/**
+ * NextWaiting on its own, with list_comment_inbox answered by the test.
+ * The control's InboxNext lives as long as its module and keeps the first
+ * call and onOtherAccount it was given, so those reach this test's through
+ * `nextHooks`, and each test binds its own account, which starts it over.
+ */
+const nextCalls = [];
+const nextHooks = { call: null, otherAccount: null };
+async function nextFixture(t, principal, props = {}) {
+  nextCalls.length = 0;
+  nextHooks.call = (operation, args) =>
+    new Promise((resolve, reject) => nextCalls.push({ operation, args, resolve, reject }));
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const opened = [];
+  let otherAccount = 0;
+  nextHooks.otherAccount = () => otherAccount++;
+  // The shell's InboxCount, as far as the control reads it.
+  const count = {
+    store: new Store({ name: "counted", principal, waiting: 2, read: 0 }),
+    refreshed: 0,
+    refresh() {
+      this.refreshed++;
+    },
+  };
+  const { waiting = 2, ...rest } = props;
+  if (waiting === null) count.store.update(() => ({ name: "unknown", principal, read: 0 }));
+  else count.store.update((value) => ({ ...value, waiting }));
+  const current = {
+    call: (...args) => nextHooks.call(...args),
+    onOtherAccount: () => nextHooks.otherAccount(),
+    open: (id, link) => opened.push({ id, ...link }),
+    count,
+    pageId: "page-a",
+    threadId: "t1",
+    ...rest,
+  };
+  const render = async ({ waiting, ...changes } = {}) => {
+    Object.assign(current, changes);
+    if (waiting !== undefined)
+      count.store.update(() => ({ name: "counted", principal, waiting, read: 0 }));
+    await act(() => root.render(createElement(NextWaiting, current)));
+    await tick();
+  };
+  await render();
+  t.after(async () => {
+    await act(() => root.unmount());
+    container.remove();
+  });
+  const row = (page, thread) => ({ page_id: page, thread_id: thread, title: `Plan ${page}` });
+  return {
+    opened,
+    render,
+    row,
+    count,
+    otherAccount: () => otherAccount,
+    button: () => container.querySelector("button.comments-next"),
+    /** Answer the latest read with `rows`, for `who`. */
+    async answer(rows, who = principal) {
+      await act(async () => {
+        nextCalls.at(-1).resolve({ principal: who, threads: rows });
+        await Promise.resolve();
+      });
+      await tick();
+    },
+  };
+}
+
+test("Next waiting thread shows only while a thread other than this one waits", async (t) => {
+  const f = await nextFixture(t, "user:next-shows");
+  assert.equal(nextCalls.length, 1, "showing the thread reads");
+  assert.deepEqual(nextCalls[0].args, { view: "waiting", limit: 10 });
+  assert.equal(f.button(), null, "nothing shows before the answer");
+  // The thread on screen, whose mark hasn't landed, is not offered.
+  await f.answer([f.row("page-a", "t1")]);
+  assert.equal(f.button(), null, "no disabled button: nothing at all");
+  // More threads come to wait: the control reads again.
+  await f.render({ waiting: 3 });
+  assert.equal(nextCalls.length, 2);
+  await f.answer([f.row("page-a", "t1"), f.row("page-b", "t9")]);
+  assert.equal(f.button()?.getAttribute("aria-label"), "Next waiting thread, 3 waiting");
+  assert.match(f.button().textContent, /3/);
+  // Fewer waiting (the mark landed) reads nothing more.
+  await f.render({ waiting: 2 });
+  assert.equal(nextCalls.length, 2);
+  assert.equal(f.button()?.getAttribute("aria-label"), "Next waiting thread, 2 waiting");
+});
+
+test("following Next waiting thread opens that row's Page with its thread", async (t) => {
+  const f = await nextFixture(t, "user:next-follows");
+  await f.answer([f.row("page-b", "t9"), f.row("page-a", "t2")]);
+  await act(async () => f.button().click());
+  assert.equal(nextCalls.length, 2, "pressing reads again");
+  await f.answer([f.row("page-b", "t9"), f.row("page-a", "t2")]);
+  assert.deepEqual(f.opened, [{ id: "page-b", thread: "t9", slug: "Plan-page-b" }]);
+  // A next thread on this same Page opens through the same call.
+  await f.render({ pageId: "page-b", threadId: "t9" });
+  await f.answer([f.row("page-b", "t9"), f.row("page-a", "t2")]);
+  await act(async () => f.button().click());
+  await f.answer([f.row("page-a", "t2")]);
+  assert.deepEqual(f.opened.at(-1), { id: "page-a", thread: "t2", slug: "Plan-page-a" });
+});
+
+test("Next waiting thread drops an answer for another account", async (t) => {
+  const f = await nextFixture(t, "user:next-mine");
+  await f.answer([f.row("page-b", "t9")], "user:someone-else");
+  assert.equal(f.button(), null);
+  assert.equal(f.otherAccount(), 1);
+  assert.deepEqual(f.opened, []);
+});
+
+test("Next waiting thread starts over when another account signs in", async (t) => {
+  const f = await nextFixture(t, "user:next-first");
+  await f.answer([f.row("page-b", "t9")]);
+  assert.ok(f.button(), "the first account's next thread is offered");
+  // The second account has fewer threads waiting: its count did not rise.
+  await act(async () => {
+    f.count.store.update(() => ({
+      name: "counted",
+      principal: "user:next-second",
+      waiting: 1,
+      read: 0,
+    }));
+  });
+  await tick();
+  assert.equal(f.button(), null, "the first account's row is not offered to the second");
+  assert.equal(nextCalls.length, 2, "the list is read again for the second account");
+  await f.answer([f.row("page-c", "t3")], "user:next-second");
+  assert.equal(f.button()?.getAttribute("aria-label"), "Next waiting thread, 1 waiting");
+  assert.equal(f.otherAccount(), 0);
+});
+
+test("Next waiting thread doesn't loop for a read-only credential whose threads stay unread", async (t) => {
+  const f = await nextFixture(t, "user:next-read-only");
+  // No marks are sent: every read lists both threads.
+  const both = [f.row("page-a", "t1"), f.row("page-b", "t9")];
+  await f.answer(both);
+  await act(async () => f.button().click());
+  await f.answer(both);
+  await f.render({ pageId: "page-b", threadId: "t9" });
+  await f.answer(both);
+  await act(async () => f.button().click());
+  await f.answer(both);
+  assert.deepEqual(
+    f.opened.map((open) => open.thread),
+    ["t9", "t1"],
+  );
+  // Back on the first thread, both were visited through the control.
+  await f.render({ pageId: "page-a", threadId: "t1" });
+  await f.answer(both);
+  assert.equal(f.button(), null);
+  assert.equal(f.opened.length, 2);
+});
+
+test("Next waiting thread reads an unknown count once, and the list only once threads wait", async (t) => {
+  const f = await nextFixture(t, "user:next-unknown", { waiting: null });
+  assert.equal(f.count.refreshed, 1, "an unknown count is read");
+  assert.equal(nextCalls.length, 0, "the list waits for the count");
+  await f.render();
+  assert.equal(f.count.refreshed, 1, "a render asks for nothing more");
+  await f.render({ waiting: 2 });
+  assert.equal(nextCalls.length, 1);
+  await f.answer([f.row("page-b", "t9")]);
+  assert.equal(f.button()?.getAttribute("aria-label"), "Next waiting thread, 2 waiting");
+  // Nothing waits: the control goes, with no read.
+  await f.render({ waiting: 0 });
+  assert.equal(f.button(), null);
+  assert.equal(nextCalls.length, 1);
+});
+
+test("Next waiting thread asks before leaving an unsent comment for another Page", async (t) => {
+  const answers = [];
+  const confirm = globalThis.confirm;
+  globalThis.confirm = (message) => (answers.push(message), answers.length > 1);
+  const draft = reloadGate.watchDrafts();
+  t.after(() => {
+    globalThis.confirm = confirm;
+    draft.stop();
+  });
+  draft.set(true);
+  const f = await nextFixture(t, "user:next-draft");
+  await f.answer([f.row("page-b", "t9")]);
+  await act(async () => f.button().click());
+  assert.equal(answers.length, 1, "it asks");
+  assert.equal(nextCalls.length, 1, "a no leaves the draft where it is");
+  assert.deepEqual(f.opened, []);
+  await act(async () => f.button().click());
+  assert.equal(answers.length, 2);
+  await f.answer([f.row("page-b", "t9")]);
+  assert.deepEqual(f.opened, [{ id: "page-b", thread: "t9", slug: "Plan-page-b" }]);
 });

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { cbor } from "@automerge/automerge-repo";
-import { AutomergeSyncBackend } from "./backend.mjs";
+import { cbor } from "../shared/cbor.mjs";
+import { SyncClient } from "./client.mjs";
 import { COMPACT_MAX_CHUNKS, DocStore, MemoryByteStore } from "./doc-store.mjs";
 import { SyncHost } from "./host.mjs";
 import { idle, newId, raw, until } from "./test-helpers.mjs";
@@ -65,7 +65,7 @@ for (const { title, failure, retry, bloomMiss } of [
   test(title, async () => {
     const bytes = new TestByteStore();
     let start;
-    const backend = await AutomergeSyncBackend.load({
+    const backend = await SyncClient.load({
       store: new DocStore(bytes),
       scheduleLocalSync: (_id, run) => {
         start = run;
@@ -82,11 +82,7 @@ for (const { title, failure, retry, bloomMiss } of [
         d.n = 0;
       },
     );
-    const store = () => {
-      const blob = A.getLastLocalChange(local);
-      const { hash, deps } = A.decodeChange(blob);
-      return backend.store(id, [{ kind: "commit", id: hash, parents: deps, blob }]);
-    };
+    const store = () => backend.store(id, A.getLastLocalChange(local));
     let peer = A.clone(local, { actor: seed.toString(16).padStart(32, "0") });
     let state = A.initSyncState();
     let receive;
@@ -137,6 +133,7 @@ for (const { title, failure, retry, bloomMiss } of [
       release();
       if (failure) {
         await assert.rejects(storing, /injected compaction failure/);
+        bytes.failNext(new Error("injected flush failure"));
         await assert.rejects(backend.flush(), (error) => error.code === "io");
         if (retry) {
           await store();
@@ -178,9 +175,7 @@ for (const { title, failure, retry, bloomMiss } of [
       } else assert.deepEqual(ack.heads, A.getHeads(peer));
       while (sent.length) answer();
       await backend.flush();
-      const events = backend.open(id).events[Symbol.asyncIterator]();
-      const { value } = await events.next();
-      assert.deepEqual(A.load(value.records[0].blob), peer, "the replica converges with the host");
+      assert.deepEqual(backend.doc(id), peer, "the replica converges with the host");
     } finally {
       release?.();
       await storing?.catch(() => {});
@@ -361,7 +356,7 @@ test("compaction also fires on chunk count, whatever the bytes", async () => {
 test("overlapping store() calls keep sync held until every persist completes", async () => {
   const bytes = new TestByteStore();
   const scheduled = [];
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(bytes),
     scheduleLocalSync: (_id, run) => {
       scheduled.push(run);
@@ -371,11 +366,7 @@ test("overlapping store() calls keep sync held until every persist completes", a
   let local = A.change(A.init({ actor: "01".repeat(16) }), { time: 0 }, (d) => {
     d.n = 0;
   });
-  const storeLast = () => {
-    const blob = A.getLastLocalChange(local);
-    const { hash, deps } = A.decodeChange(blob);
-    return backend.store(id, [{ kind: "commit", id: hash, parents: deps, blob }]);
-  };
+  const storeLast = () => backend.store(id, A.getLastLocalChange(local));
   let peer = A.clone(local, { actor: "02".repeat(16) });
   let state = A.initSyncState();
   let receive;
@@ -462,7 +453,7 @@ test("overlapping store() calls keep sync held until every persist completes", a
 
     // Coalescing scheduler (latest callback replaces earlier one) must never strand the hold.
     let latest;
-    const coalescing = await AutomergeSyncBackend.load({
+    const coalescing = await SyncClient.load({
       store: new DocStore(bytes),
       scheduleLocalSync: (_id, run) => {
         latest = run;
@@ -480,23 +471,11 @@ test("overlapping store() calls keep sync held until every persist completes", a
       local = A.change(local, { time: 0 }, (d) => {
         d.n = 3;
       });
-      const p1 = coalescing.store(id, [
-        (() => {
-          const blob = A.getLastLocalChange(local);
-          const { hash, deps } = A.decodeChange(blob);
-          return { kind: "commit", id: hash, parents: deps, blob };
-        })(),
-      ]);
+      const p1 = coalescing.store(id, A.getLastLocalChange(local));
       local = A.change(local, { time: 0 }, (d) => {
         d.n = 4;
       });
-      const p2 = coalescing.store(id, [
-        (() => {
-          const blob = A.getLastLocalChange(local);
-          const { hash, deps } = A.decodeChange(blob);
-          return { kind: "commit", id: hash, parents: deps, blob };
-        })(),
-      ]);
+      const p2 = coalescing.store(id, A.getLastLocalChange(local));
       releaseBoth();
       await Promise.all([p1, p2]);
       assert.equal(sent2.length, 0);
@@ -518,7 +497,7 @@ test("a synchronously throwing scheduleLocalSync clears the sync hold", async ()
   const bytes = new TestByteStore();
   let shouldThrow = false;
   let start;
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(bytes),
     scheduleLocalSync: (_id, run) => {
       if (shouldThrow) throw new Error("scheduler blew up");
@@ -529,11 +508,7 @@ test("a synchronously throwing scheduleLocalSync clears the sync hold", async ()
   let local = A.change(A.init({ actor: "03".repeat(16) }), { time: 0 }, (d) => {
     d.n = 0;
   });
-  const storeLast = () => {
-    const blob = A.getLastLocalChange(local);
-    const { hash, deps } = A.decodeChange(blob);
-    return backend.store(id, [{ kind: "commit", id: hash, parents: deps, blob }]);
-  };
+  const storeLast = () => backend.store(id, A.getLastLocalChange(local));
   let peer = A.clone(local, { actor: "04".repeat(16) });
   let state = A.initSyncState();
   let receive;

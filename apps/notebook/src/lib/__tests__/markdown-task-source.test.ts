@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import initMarkdownWasm, { project_markdown_json } from "../../wasm/runtimed-wasm/runtimed_wasm.js";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
-import { projectMarkdownPlan, setMarkdownProjectionProjector } from "../markdown-projection";
+import { projectMarkdownPlan, setMarkdownProjectionProjector } from "@/lib/markdown-projection";
 import { toggleMarkdownTaskMarker } from "../markdown-task-source";
 
 describe("toggleMarkdownTaskMarker", () => {

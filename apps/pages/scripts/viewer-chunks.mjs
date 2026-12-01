@@ -89,7 +89,7 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
   return {
     entryPoints: { app: path.join(app, "viewer/main.jsx") },
     alias: {
-      // Automerge Repo's default CBOR decoder probes new Function at startup,
+      // cbor-x's default decoder probes new Function at startup,
       // which reports a violation under the viewer's script-src policy.
       "cbor-x": require.resolve("cbor-x/index-no-eval"),
       // Resolve shared UI imports from this workspace so the shell and
@@ -185,15 +185,16 @@ const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.mjs";
  * The ceiling on the home route's critical path: app.js plus every chunk it
  * imports statically, in raw (uncompressed) bytes. The library at / can't
  * draw until all of it has downloaded and run. A deliberate number, not a
- * measurement: when it was last set the path was 1,171,669 bytes (1,144.2
- * KiB) raw, with the library's device cache in it, and the ceiling about 3%
- * above that. Its largest piece was the Wordgard editor chunk that
- * MarginThreads.jsx pulls in. The library's Inbox count and the tab's read
- * marks for the comment inbox (comment-inbox-count.mjs,
- * comment-inbox-marks.mjs) took it to 1,210,972 bytes; the inbox screen
- * itself is its own chunk. Raise it in a change that says why.
+ * measurement: the home shell holds the library's device cache, the Wordgard
+ * editor chunk that MarginThreads.jsx pulls in, the Inbox unread count and
+ * tab read-mark sender (comment-inbox-count.mjs, comment-inbox-marks.mjs),
+ * issuer-hosted profile pictures (ProfilePicture.jsx), and the shell wiring
+ * for linked-thread reveal and lazy NextWaiting (comment-reveal.mjs), which
+ * total 1,215,098 bytes raw (~1.6% below this ceiling). The Page editor,
+ * body search, Inbox screen, and NextWaiting chunk each load dynamically.
+ * Raise it in a change that says why.
  */
-export const CRITICAL_PATH_CEILING = 1_215_000;
+export const CRITICAL_PATH_CEILING = 1_235_000;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static

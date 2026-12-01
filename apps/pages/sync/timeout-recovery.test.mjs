@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { AutomergeSyncBackend } from "./backend.mjs";
+import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore } from "./doc-store.mjs";
 import { host } from "./test-helpers.mjs";
 
@@ -17,8 +17,8 @@ for (const order of ["refusal-before", "refusal-after", "none", "success-before"
     const h = await host();
     await h.seed(id, "page", base);
     const store = new DocStore(new MemoryByteStore());
-    const backend = await AutomergeSyncBackend.load({ store, syncTimeoutMs: 100 });
-    await backend.store(id, [{ kind: "document", heads: A.getHeads(local), blob: A.save(local) }]);
+    const backend = await SyncClient.load({ store, syncTimeoutMs: 100 });
+    await backend.store(id, A.save(local));
     t.after(async () => {
       await backend.close();
       A.free(base);

@@ -1,7 +1,7 @@
 import { useNotebookHost } from "@nteract/notebook-host";
 import { useEffect, useState } from "react";
 import type { DaemonInfo, GitInfo } from "@nteract/notebook-host";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 
 export function useGitInfo() {
   const host = useNotebookHost();

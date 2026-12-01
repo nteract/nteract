@@ -1,3 +1,4 @@
+// @ts-check
 // Shared token scanning and preservation checks, independent of tree representation.
 import { markerType } from "./node-registry.mjs";
 import { imageAlt, tokenizer } from "./markdown-tokenizer.mjs";
@@ -8,6 +9,20 @@ import {
   locate,
 } from "./markdown-scan.mjs";
 
+/**
+ * @typedef {{
+ *   type: string;
+ *   content: string;
+ *   children: MarkdownToken[] | null;
+ *   attrGet(name: string): string | null;
+ * }} MarkdownToken
+ * @typedef {{ kind: "text"; value?: undefined } | { kind: "link" | "image"; value: string | null }} LostContent
+ */
+
+/**
+ * @param {string} source
+ * @returns {{ text: string; tokens: MarkdownToken[] }}
+ */
 export function agentTokens(source) {
   const text = normalizeSource(source),
     env = {};
@@ -16,6 +31,11 @@ export function agentTokens(source) {
   if (found) throw unsupportedMarkdownError(found);
   return { text, tokens };
 }
+/**
+ * @param {string} text
+ * @param {{ value?: string | null }} lost
+ * @returns {never}
+ */
 export function refuseLoss(text, lost) {
   const at = lost.value ? Math.max(0, text.indexOf(lost.value)) : 0;
   throw unsupportedMarkdownError(
@@ -23,10 +43,17 @@ export function refuseLoss(text, lost) {
   );
 }
 /** Compare native text, link destinations and each image occurrence with the
- * tokens. A link with no visible text cannot carry its destination. */
+ * tokens. A link with no visible text cannot carry its destination.
+ * @param {readonly MarkdownToken[]} tokens
+ * @param {readonly import("@automerge/automerge/slim").Span[]} spans
+ * @returns {LostContent | null}
+ */
 export function lostSpansContent(tokens, spans) {
+  /** @type {{ text: string[]; links: Set<string | null>; images: string[]; bareLink: string | null }} */
   const carried = { text: [], links: new Set(), images: [], bareLink: null };
+  /** @param {readonly MarkdownToken[]} list */
   const walk = (list) => {
+    /** @type {{ href: string | null; text: boolean } | null} */
     let open = null;
     for (const token of list) {
       if (token.type === "inline") walk(token.children ?? []);
@@ -45,20 +72,23 @@ export function lostSpansContent(tokens, spans) {
   };
   walk(tokens);
   if (carried.bareLink !== null) return { kind: "link", value: carried.bareLink };
+  /** @type {{ text: string[]; links: Set<string | null>; images: string[] }} */
   const produced = { text: [], links: new Set(), images: [] };
   for (const span of spans) {
     if (span.type === "text") {
       produced.text.push(span.value);
       if (span.marks?.link) produced.links.add(JSON.parse(String(span.marks.link)).href);
     } else if (markerType(span.value) === "image") {
-      const attrs = span.value.attrs ?? {};
+      const attrs = /** @type {Record<string, unknown>} */ (span.value.attrs ?? {});
       produced.images.push(JSON.stringify([String(attrs.src), String(attrs.alt ?? "")]));
     }
   }
+  /** @param {readonly string[]} parts */
   const squash = (parts) => parts.join("").replace(/\s+/g, "");
   if (squash(carried.text) !== squash(produced.text)) return { kind: "text" };
   for (const href of carried.links)
     if (!produced.links.has(href)) return { kind: "link", value: href };
+  /** @type {Map<string, number>} */
   const remaining = new Map();
   for (const image of produced.images) remaining.set(image, (remaining.get(image) ?? 0) + 1);
   for (const image of carried.images) {

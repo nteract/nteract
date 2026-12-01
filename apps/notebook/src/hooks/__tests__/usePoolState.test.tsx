@@ -5,7 +5,7 @@ import {
   type PoolState,
   resetPoolState,
   setPoolState,
-} from "../../lib/pool-state";
+} from "@/components/notebook/state/pool-state";
 import { usePoolState } from "../usePoolState";
 
 function stateWithErrors(overrides: Partial<PoolState>): PoolState {

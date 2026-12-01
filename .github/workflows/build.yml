@@ -133,6 +133,8 @@ jobs:
               - "src/**"
               - "packages/sift/**"
               - "packages/sift-csv/**"
+              - "packages/sharing-panel/**"
+              - "packages/mermaid-renderer/**"
               - "crates/runtimed-wasm/**"
               - "crates/sift-wasm/**"
               - "crates/sift-csv-wasm/**"

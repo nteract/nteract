@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { PageSession } from "./session.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { encodeSnapshot, writeLocalPage } from "./local-pages.mjs";

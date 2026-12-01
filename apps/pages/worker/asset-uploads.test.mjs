@@ -882,14 +882,18 @@ test("the llms.txt image workflow: upload light and dark, interleave with text, 
   const dark = (await upload(w, grant, { body: webp })).body.asset_id;
   const read = (await w.call("owner", "read_page", { page_id: pageId, comments: "none" })).body;
   const [first] = read.blocks;
-  // The guide's batch: rewrite the first block, then append in order. Each
+  // The guide's batch: rewrite the first node, then append in order. Each
   // append writes after the last node of the Page's one block.
   const edit = await w.call("owner", "edit_page", {
     page_id: pageId,
     revision: read.revision,
     nonce: crypto.randomUUID(),
     operations: [
-      { op: "replace_block_markdown", node_id: first.node_id, markdown: "Intro paragraph." },
+      {
+        op: "replace_nodes",
+        node_id: read.outline.entries[0].node_id,
+        markdown: "Intro paragraph.",
+      },
       { op: "insert_image", asset_id: light, dark_asset_id: dark, alt: "Home screen" },
       { op: "insert_markdown", markdown: "Between the images." },
       { op: "insert_image", asset_id: dark, alt: "Settings screen" },

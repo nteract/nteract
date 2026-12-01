@@ -17,7 +17,7 @@ import { getBlobResolver, refreshBlobResolver } from "./blob-port";
 import { getExecutionById, setExecution } from "@/components/notebook/state/execution-store";
 import { getOutputById, setOutput } from "@/components/notebook/state/output-store";
 import { markExecutionPerformance } from "./execution-performance";
-import { logger } from "./logger";
+import { logger } from "@/lib/logger";
 import {
   applyExecutionViewChangeset as applyExecutionViewChangesetToStores,
   applyOutputChangeset as applyOutputChangesetToStores,

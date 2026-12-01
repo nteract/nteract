@@ -67,6 +67,10 @@ const FILTERS = ["open", "mine", "resolved"];
  * message while the tab is visible: the shell sends it to the comment inbox
  * as a read mark. A message that arrives while the tab is hidden is heard
  * when the tab shows again, if its thread still shows.
+ *
+ * `next(thread)`, when given, draws the thread view header's control to the
+ * account's next waiting thread (NextWaiting.jsx) beside `thread`, while the
+ * panel is open: closing it unmounts the control, which drops its read.
  */
 /** @param {() => void} changed */
 const subscribeVisibility = (changed) => {
@@ -92,6 +96,7 @@ export function CommentsPanel({
   onReveal,
   onSelect,
   onRead,
+  next = null,
 }) {
   const dialog = useRef(null),
     list = useRef(null);
@@ -757,6 +762,7 @@ export function CommentsPanel({
                   item="thread"
                   onStep={step}
                 />
+                {open && next?.(current)}
                 {!split && !mobile && (
                   <PaneExpand
                     className="comments-expand"

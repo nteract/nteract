@@ -1,14 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { EditorView } from "@codemirror/view";
 import type { NotebookCell } from "../../types";
-import { createNotebookController, type NotebookControllerHandle } from "../notebook-controller";
-import { getCellById, resetNotebookCells, replaceNotebookCells } from "../notebook-cells";
+import {
+  createNotebookController,
+  type NotebookControllerHandle,
+} from "@/components/notebook/state/notebook-controller";
+import {
+  getCellById,
+  resetNotebookCells,
+  replaceNotebookCells,
+} from "@/components/notebook/state/cell-store";
 import {
   clearPendingCellFocus,
   getAllCellEditors,
   registerCellEditor,
   requestCellEditorFocus,
-} from "../editor-registry";
+} from "@/components/notebook/state/editor-registry";
 
 function codeCell(id: string, source = ""): NotebookCell {
   return {

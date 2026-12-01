@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { DEFAULT_RUNTIME_STATE, type RuntimeState } from "runtimed";
-import { resetRuntimeState, setRuntimeState } from "../../lib/runtime-state";
+import { resetRuntimeState, setRuntimeState } from "@/components/notebook/state/runtime-state";
 import { useEnvProgress } from "../useEnvProgress";
 
 function cloneRuntimeState(): RuntimeState {

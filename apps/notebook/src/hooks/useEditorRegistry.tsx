@@ -7,8 +7,8 @@ import {
   requestCellEditorFocus,
   type CellCursorPosition,
   type CellFocusTarget,
-} from "../lib/editor-registry";
-import { logger } from "../lib/logger";
+} from "@/components/notebook/state/editor-registry";
+import { logger } from "@/lib/logger";
 
 interface EditorRegistryContextType {
   focusCell: (cellId: string, target?: CellCursorPosition | CellFocusTarget) => void;

@@ -16,6 +16,7 @@ import * as A from "@automerge/automerge/slim";
 import { UNREADABLE_NAME, markerParents, textPath } from "./richtext-format.mjs";
 import { markExpand } from "./marks.mjs";
 import { stampSpans } from "./schema-features.mjs";
+import { quotableNodeType } from "./richtext-notices.mjs";
 import { newerContent } from "./richtext-spans.mjs";
 import { markdownSpans } from "./richtext-page.mjs";
 import { nativeReadSpans, readChildren, readFingerprint, readKind } from "./native-read.mjs";
@@ -28,7 +29,10 @@ import { spendInPlaceRead } from "./insert-in-place.mjs";
 import { listStartWarning } from "./list-start-warning.mjs";
 
 const width = (span) => (span.type === "text" ? span.value.length : 1);
-const article = (kind) => `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}`;
+const article = (kind) =>
+  quotableNodeType(kind)
+    ? `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}`
+    : "a node this version of Pages doesn't know";
 const canonical = (value) =>
   JSON.stringify(value, (_key, item) =>
     item && typeof item === "object" && !Array.isArray(item)
@@ -66,7 +70,7 @@ function markdownlessMarkerInRange(spans, start, end) {
   for (const span of spans) {
     const spanWidth = width(span);
     if (offset >= end) break;
-    if (span.type === "block" && offset >= start) {
+    if (span.type === "block" && offset >= start && !span.value?.isEmbed) {
       const type = markerType(span.value) ?? UNREADABLE_NAME;
       if (MARKDOWNLESS_MARKERS.has(type)) return type;
       for (const name of [type, ...markerParents(span.value)]) {

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown, textPath } from "./richtext.mjs";
+import { blockMarkdown, setRichMarkdownKeepingNodes, textPath } from "./richtext.mjs";
 import { projectReadContent } from "./read-content.mjs";
 import { validateRichSpans } from "./richtext-spans.mjs";
 import { decode, encode } from "./wordgard-doc.mjs";
@@ -56,13 +56,9 @@ test("follow and pin survive storage, decode, admission and Markdown read-back w
     assert.equal(spans[0].value.attrs.src, undefined);
     const markdown = blockMarkdown(doc.blocks[key], pageId);
     assert.match(markdown, /source: usage/);
-    const rewritten = edit(doc, [
-      {
-        op: "replace_block_markdown",
-        node_id: read.block,
-        markdown: `Before\n\n${markdown}\n\nAfter`,
-      },
-    ]);
+    const rewritten = A.change(A.clone(doc), (draft) =>
+      setRichMarkdownKeepingNodes(draft, key, `Before\n\n${markdown}\n\nAfter`),
+    );
     assert.equal(entry(rewritten).node_id, read.node_id);
     assert.deepEqual(entry(rewritten).attrs, read.attrs);
   }
@@ -163,13 +159,9 @@ test("a source table's Markdown refuses a shifted container with node guidance",
   const markdown = blockMarkdown(doc.blocks[key], pageId);
   assert.throws(
     () =>
-      edit(doc, [
-        {
-          op: "replace_block_markdown",
-          node_id: blockAddress(doc, key),
-          markdown: `> New quote\n\nBetween\n\n${markdown}`,
-        },
-      ]),
+      A.change(A.clone(doc), (draft) =>
+        setRichMarkdownKeepingNodes(draft, key, `> New quote\n\nBetween\n\n${markdown}`),
+      ),
     (error) =>
       error.code === "markdownless_node" &&
       /holding dataframe usage changed position/.test(error.message),

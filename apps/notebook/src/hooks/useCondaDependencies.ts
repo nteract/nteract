@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { deriveEnvironmentYml } from "runtimed";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 import {
   addCondaDependency as addCondaDepWasm,
   clearCondaSection,
@@ -9,7 +9,7 @@ import {
   setCondaPython as setCondaPythonWasm,
   useCondaDeps,
 } from "../lib/notebook-metadata";
-import { useRuntimeState } from "../lib/runtime-state";
+import { useRuntimeState } from "@/components/notebook/state/runtime-state";
 
 export interface CondaDependencies {
   dependencies: string[];

@@ -675,10 +675,9 @@ const NODES = {
     state.closeBlock(node);
   },
   // A dataframe has no Markdown form. It reads as a labeled link to its
-  // asset on its own line. replace_block_markdown turns that exact line back
-  // into the node (setRichMarkdownKeepingNodes) and refuses a rewrite
-  // without it, so the link never silently replaces the node. Attrs this
-  // build can't read read as a notice, so a read never offers their src.
+  // asset on its own line. replace_nodes refuses any range containing one
+  // (markdownless_node), so the link never silently replaces the node. Attrs
+  // this build can't read read as a notice, so a read never offers their src.
   dataframe(state, node) {
     const attrs = node.param;
     if (!readDataframe(attrs)) notice(state, node, "dataframe");
@@ -689,8 +688,7 @@ const NODES = {
   // A view reads as bracketed text naming its view id, `[View: <view_id>]`:
   // only what the node stores, so the line stays the same when the view's
   // title changes, and no link, since a view has no address of its own.
-  // replace_block_markdown keeps the node for that exact line, as it does a
-  // dataframe's.
+  // replace_nodes refuses any range containing one (markdownless_node).
   view(state, node) {
     const view = readViewNode(node.param);
     if (!view) notice(state, node, "view");
@@ -698,8 +696,8 @@ const NODES = {
     state.closeBlock(node);
   },
   // A node this build doesn't know, written by a newer build. It reads as a
-  // notice naming its type, so a read never hides it. replace_block_markdown
-  // refuses the block (markdownlessNode).
+  // notice naming its type, so a read never hides it. replace_nodes refuses
+  // any range containing one (markdownless_node).
   unknownBlock: unrendered,
   // An aside (a container any synced client can write; a paste from outside
   // Pages makes none) has no Markdown form. It reads as the notice, then its

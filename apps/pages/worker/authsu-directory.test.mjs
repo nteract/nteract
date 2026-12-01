@@ -62,6 +62,15 @@ test("only an unexpired directory grant for this issuer, account and organizatio
   assert.equal(init.headers.authorization, "Bearer fixture-access");
   assert.equal(init.redirect, "manual");
   assert.deepEqual(JSON.parse(init.body), { memberId });
+  for (const picture of [
+    undefined,
+    "https://elsewhere.example/one",
+    issuer + "/api/pictures/one",
+  ]) {
+    response = () => Response.json({ members: [{ id: memberId, name: "Ada", picture }] });
+    const { member } = await directory.resolve(input);
+    assert.equal(member.imageUrl, picture?.startsWith(issuer) ? picture : null);
+  }
   for (const body of [
     {},
     { members: [{ id: organizationId, name: "Wrong person" }] },

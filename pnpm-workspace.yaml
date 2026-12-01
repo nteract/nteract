@@ -43,6 +43,24 @@ overrides:
   vitest: 'catalog:'
   '@codemirror/language': 6.12.2
   nwsapi: '>=2.2.28'
+  # The notebook's Vega renderer bundle (apps/notebook/src/renderer-plugins/vega.js)
+  # is committed, and is built from vega 6.2.0's dependency tree. apps/pages
+  # lists newer vega-expression, vega-interpreter and vega-scenegraph as direct
+  # dependencies, and pnpm prefers a workspace's direct versions for every
+  # range that accepts them. These pins hold the notebook's tree at the
+  # versions its bundle was built with, so a renderer-plugin rebuild
+  # reproduces the committed file. Remove them together with a rebuilt bundle,
+  # or when the notebook and Pages use one Vega version.
+  'vega-embed@7.1.0>vega-interpreter': 2.2.1
+  'vega-interpreter@2.2.1>vega-util': 2.1.0
+  'vega-functions@6.1.1>vega-expression': 6.1.0
+  'vega-selections@6.1.2>vega-expression': 6.1.0
+  'vega-selections@6.1.2>vega-util': 2.1.0
+  'vega-typings@2.1.0>vega-expression': 6.1.0
+  'vega-functions@6.1.1>vega-scenegraph': 5.1.0
+  'vega-label@2.1.0>vega-scenegraph': 5.1.0
+  'vega-view@6.1.0>vega-scenegraph': 5.1.0
+  'vega-view-transforms@5.1.0>vega-scenegraph': 5.1.0
   react: 19.2.7
   react-dom: 19.2.7
 peerDependencyRules:

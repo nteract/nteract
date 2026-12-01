@@ -1,22 +1,19 @@
 // Local-only OIDC + real celld R2 + Sift table qualification for dataframe nodes.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
+import {
+  api,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN;
-assert.equal(new URL(origin).origin, origin);
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS;
-const keys = JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"));
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const PARQUET = "application/vnd.apache.parquet";
 // A real two-row, three-column table (day, surface, events) written by pyarrow.
 const parquet =
@@ -33,55 +30,37 @@ const report = { completed: [], errors: [], csp: [] };
 const people = new Map();
 const created = [];
 let owner, viewer, pageId;
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Datasets E2E] ${name}`);
-};
-const retry = (value) => ({
+const complete = createStepLogger("Datasets E2E", report);
+const retry = () => ({
   nonce: crypto.randomUUID(),
 });
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body === undefined ? "GET" : "POST",
-        headers: { "Content-Type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
 async function signIn(email, contextOptions = {}) {
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 900 },
-    permissions: ["clipboard-read", "clipboard-write"],
-    ...contextOptions,
-  });
-  const page = await context.newPage();
-  people.set(email, page);
-  page.on("pageerror", (error) => {
-    report.errors.push(`${report.completed.length}: ${error.message}`);
-    if (report.errors.length <= 3) (report.stacks ??= []).push(`${email}: ${error.stack}`);
-  });
-  page.on("console", (message) => {
-    if (/Content Security Policy|Refused to/i.test(message.text())) report.csp.push(message.text());
-    // The smoke's own refused API calls log "Failed to load resource".
-    else if (message.type() === "error" && !message.text().startsWith("Failed to load resource"))
-      report.errors.push(`${report.completed.length}: console: ${message.text().slice(0, 500)}`);
-  });
-  const begin = await context.request.get(origin + "/api/auth/login", { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  return signInLocal(browser, origin, email, {
+    contextOptions: {
+      permissions: ["clipboard-read", "clipboard-write"],
+      ...contextOptions,
+    },
     timeout: 30000,
+    onPage: (page) => {
+      people.set(email, page);
+      page.on("pageerror", (error) => {
+        report.errors.push(`${report.completed.length}: ${error.message}`);
+        if (report.errors.length <= 3) (report.stacks ??= []).push(`${email}: ${error.stack}`);
+      });
+      page.on("console", (message) => {
+        if (/Content Security Policy|Refused to/i.test(message.text()))
+          report.csp.push(message.text());
+        // The smoke's own refused API calls log "Failed to load resource".
+        else if (
+          message.type() === "error" &&
+          !message.text().startsWith("Failed to load resource")
+        )
+          report.errors.push(
+            `${report.completed.length}: console: ${message.text().slice(0, 500)}`,
+          );
+      });
+    },
   });
-  return page;
 }
 async function editPage(operations) {
   const read = (await tool(owner, "read_page", { page_id: pageId })).body;
@@ -568,17 +547,14 @@ try {
   );
 
   const rewrite = await editPage([
-    { op: "replace_block_markdown", node_id: holderId, markdown: "gone" },
+    { op: "replace_nodes", node_id: node.nodes[0], markdown: "gone" },
   ]);
   assert.equal(rewrite.status, 400);
   assert.equal(rewrite.body.code, "markdownless_node", JSON.stringify(rewrite.body));
   const missing = await editPage([dataframe("0".repeat(64))]);
   assert.equal(missing.status, 404, JSON.stringify(missing.body));
   assert.equal(missing.body.code, "dataset_not_found");
-  const line = `[Dataframe: Usage by day](${dataset.asset_url})`;
-  const kept = await editPage([
-    { op: "replace_block_markdown", node_id: holderId, markdown: `Intro\n\n${line}` },
-  ]);
+  const kept = await editPage([{ op: "insert_markdown", after_node_id: null, markdown: "Intro" }]);
   assert.equal(kept.status, 200, JSON.stringify(kept.body));
   await expect(tables(viewer)).toHaveCount(1, { timeout: 15000 });
   await expect(tables(viewer).first()).toContainText("browser", { timeout: 20000 });
@@ -593,7 +569,9 @@ try {
   assert.ok([200, 201].includes(image.status), await image.clone().text());
   const notDataset = await editPage([dataframe((await image.json()).asset_id)]);
   assert.equal(notDataset.status, 415, JSON.stringify(notDataset.body));
-  complete("A rewrite keeps a dataframe by its line; missing assets and images can't become one");
+  complete(
+    "replace_nodes refuses a dataframe; insert_markdown writes before it; missing assets and images can't become one",
+  );
 
   // A person's path: drop a .parquet file into the editor.
   await content(owner).click();
@@ -719,7 +697,7 @@ try {
   await expect(selected(other)).toHaveCount(0);
   await expect.poll(drawnOutlines).toBe(1);
   const removed = await editPage([
-    { op: "delete_block", node_id: apart.body.result.edits[0].node_id },
+    { op: "delete_node", node_id: apart.body.result.edits[0].nodes[0] },
   ]);
   assert.equal(removed.status, 200, JSON.stringify(removed.body));
   for (const page of [owner, viewer]) await expect(tables(page)).toHaveCount(2, { timeout: 15000 });

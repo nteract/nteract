@@ -1,3 +1,19 @@
+// @ts-check
+/**
+ * @typedef {import("../types/pages.d.ts").PagesAgentAssertion} PagesAgentAssertion
+ * @typedef {{
+ *   principal: string;
+ *   displayName: string;
+ *   driver: string;
+ *   agent?: PagesAgentAssertion;
+ * }} StoredAuthor
+ * @typedef {{
+ *   principal?: string;
+ *   displayName?: string;
+ *   driver?: string;
+ * } | null | undefined} AuthorIdentity
+ */
+
 /**
  * The writer a stored record names: `{ principal, displayName, driver,
  * agent? }`. `identity` is the authenticated account (`principal`) with the
@@ -6,6 +22,9 @@
  * when it says something. A comment message's `author`, a source's
  * `producer.by` and a host edit's writer record (worker/host-writers.mjs) are
  * this value, so they never describe a writer differently.
+ * @param {AuthorIdentity} identity
+ * @param {PagesAgentAssertion | null | undefined} [agent]
+ * @returns {StoredAuthor}
  */
 export function authorOf(identity, agent) {
   return {
@@ -38,11 +57,15 @@ export const WRITER_LIMITS = Object.freeze({
  * account out of writing. Cutting never leaves half a surrogate pair. The
  * driver and agent labels are refused at the request's edge when over their
  * bounds.
+ * @template T
+ * @param {T} by
+ * @returns {T}
  */
 export function boundedWriter(by) {
-  if (!by || typeof by !== "object" || Array.isArray(by) || typeof by.displayName !== "string")
-    return by;
-  let displayName = by.displayName.slice(0, WRITER_LIMITS.displayName);
+  if (!by || typeof by !== "object" || Array.isArray(by)) return by;
+  const record = /** @type {Record<string, unknown>} */ (by);
+  if (typeof record.displayName !== "string") return by;
+  let displayName = record.displayName.slice(0, WRITER_LIMITS.displayName);
   if (/[\ud800-\udbff]$/.test(displayName)) displayName = displayName.slice(0, -1);
-  return { ...by, displayName };
+  return /** @type {T} */ ({ ...record, displayName });
 }

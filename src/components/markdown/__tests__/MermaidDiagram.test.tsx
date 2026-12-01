@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { MarkdownCodeBlock } from "../MarkdownCodeBlock";
 import { MermaidDiagram } from "../MermaidDiagram";
-import { mountMermaid } from "../mermaid-renderer";
+import { mountMermaid } from "@nteract/mermaid-renderer";
 import { ProjectedMarkdownView } from "../ProjectedMarkdownView";
 import { MarkdownOutput } from "../../outputs/markdown-output";
 
-vi.mock("../mermaid-renderer", () => ({ mountMermaid: vi.fn() }));
+vi.mock("@nteract/mermaid-renderer", () => ({ mountMermaid: vi.fn() }));
 const mount = vi.mocked(mountMermaid);
 
 describe("Mermaid Markdown blocks", () => {

@@ -1,13 +1,22 @@
 /* A grid card's image (PageCardImage.jsx) covers the JSON card beneath it,
-   top aligned, and only the current theme's image shows. */
+   top aligned, and only the current theme's image shows. A sibling card with
+   a two-line title stretches 1-line-title .index-card-preview boxes taller
+   than 4:3; object-fit: contain keeps the full 4:3 capture width without
+   cropping left/right margins, and background: var(--card) fills any extra
+   height at the bottom under the fade mask. Wider 16:9 hover link cards
+   (.page-link-card-preview) keep object-fit: cover so they fill the full width
+   without side bars. */
 .page-card-image {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   object-position: top center;
   background: var(--card);
+}
+.page-link-card-preview .page-card-image {
+  object-fit: cover;
 }
 :root.dark .page-card-image[data-theme="light"],
 :root:not(.dark) .page-card-image[data-theme="dark"] {

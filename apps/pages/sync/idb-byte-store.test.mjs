@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { AutomergeSyncBackend } from "./backend.mjs";
+import { SyncClient } from "./client.mjs";
 import { DocStore } from "./doc-store.mjs";
 import { IdbByteStore } from "./idb-byte-store.mjs";
 import { newId } from "./test-helpers.mjs";
@@ -21,22 +21,20 @@ test("the IndexedDB byte store round-trips, lists by prefix and removes", async 
   await store.destroy();
 });
 
-test("a backend over IndexedDB reopens its document", async () => {
+test("a sync client over IndexedDB reopens its document", async () => {
   const name = `t-${newId()}`;
   const id = newId();
   const doc = A.change(A.from({ n: 1 }), (d) => (d.n = 2));
-  const first = await AutomergeSyncBackend.load({
+  const first = await SyncClient.load({
     store: new DocStore(new IdbByteStore(name)),
   });
   for (const blob of A.getAllChanges(doc)) {
-    const c = A.decodeChange(blob);
-    await first.store(id, [{ kind: "commit", id: c.hash, parents: [...c.deps].sort(), blob }]);
+    await first.store(id, blob);
   }
   await first.close();
-  const second = await AutomergeSyncBackend.load({
+  const second = await SyncClient.load({
     store: new DocStore(new IdbByteStore(name)),
   });
-  const { value } = await second.open(id).events[Symbol.asyncIterator]().next();
-  assert.equal(A.load(value.records[0].blob).n, 2);
+  assert.equal(second.doc(id).n, 2);
   await second.close();
 });

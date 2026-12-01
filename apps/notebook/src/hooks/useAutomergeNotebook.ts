@@ -16,7 +16,7 @@ import {
   refreshBlobResolver,
 } from "../lib/blob-port";
 import { connectionScopeAllowsNotebookWrite } from "../lib/connection-scope";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 import {
   type CellSnapshot,
   cellSnapshotsToNotebookCells,
@@ -37,12 +37,12 @@ import {
 } from "../lib/project-runtime-stores";
 import { cloneNotebookFile, openNotebookFile, saveNotebook } from "../lib/notebook-file-ops";
 import { setNotebookHandle } from "../lib/notebook-metadata";
-import { resetPoolState } from "../lib/pool-state";
-import { resetRuntimeState, useRuntimeState } from "../lib/runtime-state";
+import { resetPoolState } from "@/components/notebook/state/pool-state";
+import { resetRuntimeState, useRuntimeState } from "@/components/notebook/state/runtime-state";
 import {
   notebookReadyIdentity,
   shouldPreserveBootstrapProjection,
-} from "../lib/bootstrap-preservation";
+} from "@/components/notebook/state/bootstrap-preservation";
 import { startNotebookSyncStoreBridge } from "../lib/notebook-sync-store-bridge";
 import {
   encode_heartbeat_presence,

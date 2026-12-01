@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -125,4 +126,12 @@ test("the intrinsic size is the size cards are captured at: 640×480 pixels", as
     [CARD_WIDTH * CARD_SCALE, CARD_HEIGHT * CARD_SCALE],
   );
   assert.deepEqual([CARD_IMAGE_WIDTH, CARD_IMAGE_HEIGHT], [640, 480]);
+});
+
+test("card-image.css fits the full 4:3 width on grid cards while keeping 16:9 hover cards filled", () => {
+  const css = readFileSync(new URL("./card-image.css", import.meta.url), "utf8");
+  assert.match(css, /\.page-card-image\s*\{[^}]*object-fit:\s*contain;/s);
+  assert.match(css, /\.page-card-image\s*\{[^}]*object-position:\s*top center;/s);
+  assert.match(css, /\.page-card-image\s*\{[^}]*background:\s*var\(--card\);/s);
+  assert.match(css, /\.page-link-card-preview\s+\.page-card-image\s*\{[^}]*object-fit:\s*cover;/s);
 });

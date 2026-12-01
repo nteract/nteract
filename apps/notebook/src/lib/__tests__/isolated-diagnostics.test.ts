@@ -3,9 +3,9 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { ISOLATED_DIAGNOSTICS_STORAGE_KEY } from "@/components/isolated";
 import { logNotebookIsolatedDiagnostic } from "../isolated-diagnostics";
-import { logger } from "../logger";
+import { logger } from "@/lib/logger";
 
-vi.mock("../logger", () => ({
+vi.mock("@/lib/logger", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { JupyterOutput } from "../../types";
-import { type CellChangeset, type ChangedFields, mergeChangesets } from "../cell-changeset";
+import { type CellChangeset, type ChangedFields, mergeChangesets } from "runtimed";
 import {
   type MaterializeDeps,
   materializeChangeset,
@@ -18,7 +18,7 @@ const structureProjectionCalls: Array<{
   upsertedCells?: Array<Record<string, unknown>>;
 }> = [];
 
-vi.mock("../notebook-cells", () => ({
+vi.mock("@/components/notebook/state/cell-store", () => ({
   getCellById: (id: string) => cellStore.get(id) ?? null,
   getCellIdsSnapshot: () => [...cellStore.keys()],
   updateCellById: (id: string, fn: (prev: Record<string, unknown>) => Record<string, unknown>) => {
@@ -27,9 +27,6 @@ vi.mock("../notebook-cells", () => ({
     cellStore.set(id, next);
     updateCalls.push({ cellId: id, cell: next });
   },
-}));
-
-vi.mock("@/components/notebook/state/cell-store", () => ({
   applyNotebookCellStructureProjection: ({
     orderedCellIds,
     upsertedCells = [],
@@ -60,7 +57,7 @@ vi.mock("../blob-port", () => ({
   refreshBlobPort: () => Promise.resolve(12345),
 }));
 
-vi.mock("../logger", () => ({
+vi.mock("@/lib/logger", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 

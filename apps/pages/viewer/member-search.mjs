@@ -6,6 +6,7 @@
 // One pure transition function holds the lifecycle. The stream around it
 // waits for typing to pause, asks the host, and cancels a search a newer
 // query replaces, so a slow answer never shows over a newer one.
+import { isLoopbackHost } from "../shared/public-origin.mjs";
 import {
   BehaviorSubject,
   Observable,
@@ -126,8 +127,8 @@ export function memberSearchTransition(state, event) {
 }
 
 /** Only well-formed members reach the picker: `{ id, name, imageUrl }`, with
- * `imageUrl` only as an `https:` URL. */
-export function shownMembers(value) {
+ * HTTPS pictures, or loopback pictures in local development. */
+export function shownMembers(value, location = globalThis.location) {
   if (!Array.isArray(value?.members)) throw Error("The server returned an unexpected answer");
   const members = [];
   for (const entry of value.members) {
@@ -135,10 +136,16 @@ export function shownMembers(value) {
     const name = entry.name.trim();
     if (!name) continue;
     let imageUrl = null;
-    try {
-      if (typeof entry.image_url === "string" && new URL(entry.image_url).protocol === "https:")
-        imageUrl = entry.image_url;
-    } catch {}
+    if (typeof entry.image_url === "string" && URL.canParse(entry.image_url)) {
+      const url = new URL(entry.image_url);
+      const local =
+        location?.protocol === "http:" &&
+        isLoopbackHost(location.hostname) &&
+        url.protocol === "http:" &&
+        isLoopbackHost(url.hostname);
+      if (!url.username && !url.password && (url.protocol === "https:" || local))
+        imageUrl = url.href;
+    }
     members.push({
       id: entry.id,
       name,

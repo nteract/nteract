@@ -7,9 +7,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { Repo, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { VirtualTimeScheduler, asyncScheduler } from "rxjs";
-import { AutomergeSyncBackend } from "../sync/backend.mjs";
+import { SyncClient } from "../sync/client.mjs";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";
 import { PlainHostStorage } from "../sync/plain-host-fixture.mjs";
 import { until } from "../sync/test-helpers.mjs";
@@ -705,9 +705,8 @@ async function hostWithSources(
     );
     backend.addConnection(transport, { hostId: "pages-host" });
   };
-  const backend = await AutomergeSyncBackend.load({ store: new DocStore(bytes) });
-  if (connect) attach(backend);
-  const repo = new Repo({ backend });
+  const repo = await SyncClient.load({ store: new DocStore(bytes) });
+  if (connect) attach(repo);
   t.after(() => repo.shutdown?.());
   /** The host's own write: a source pointing at `asset`. */
   const write = async (sourceId, asset, previous = null) => {
@@ -738,20 +737,18 @@ async function hostWithSources(
     sent,
     write,
     create,
-    connect: () => attach(backend),
+    connect: () => attach(repo),
     /** A browser on `store` that holds no connection until it connects. */
     browser: async (store) => {
-      const local = await AutomergeSyncBackend.load({ store: new DocStore(store) });
-      const localRepo = new Repo({ backend: local });
+      const localRepo = await SyncClient.load({ store: new DocStore(store) });
       t.after(() => localRepo.shutdown?.());
       return {
         repo: localRepo,
-        connect: () => attach(local),
+        connect: () => attach(localRepo),
         /** Persist what it holds and let go of the store, as a reload does. */
         async unload() {
           await localRepo.flush();
           await localRepo.shutdown();
-          await local.close();
         },
       };
     },

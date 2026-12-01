@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MarkdownProjectionPlan, MarkdownProjectionRun } from "../markdown-projection";
+import type { MarkdownProjectionPlan, MarkdownProjectionRun } from "@/lib/markdown-projection";
 
 vi.mock("../../wasm/runtimed-wasm/runtimed_wasm.js", () => ({
   project_markdown_json: vi.fn(() => {
@@ -8,11 +8,11 @@ vi.mock("../../wasm/runtimed-wasm/runtimed_wasm.js", () => ({
 }));
 
 describe("markdown projection", () => {
-  let module: typeof import("../markdown-projection");
+  let module: typeof import("@/lib/markdown-projection");
 
   beforeEach(async () => {
     vi.resetModules();
-    module = await import("../markdown-projection");
+    module = await import("@/lib/markdown-projection");
   });
 
   afterEach(() => {

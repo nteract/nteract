@@ -1,12 +1,7 @@
 /** Shared HTTP/URL safety guards and bounded body readers for Worker routes. */
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export { isLoopbackHost } from "../shared/public-origin.mjs";
 const CALLBACK_PATH = "/oidc";
-
-/** Whether `hostname` (as parsed by `URL.hostname`) is a local loopback host. */
-export function isLoopbackHost(hostname) {
-  return LOOPBACK_HOSTS.has(hostname);
-}
 
 /** A same-origin path to land on after sign-in, or `/`. The URL parser decides
  * what the browser would open, so a value it reads as another origin, such as

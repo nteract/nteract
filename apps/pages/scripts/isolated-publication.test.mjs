@@ -40,7 +40,7 @@ const tunnelId = "12345678-1234-4123-8123-123456789abc";
 const accountId = "1cfb529b94b3d6cde3aaf49d1d6ed5e6";
 const sharedConfig =
   "tunnel: b08c5d4e-41e9-4b75-8ada-4d4b84b58770\ningress:\n  - service: http_status:404\n";
-const deployment = deploymentProfile("page10").deployment;
+const deployment = deploymentProfile("pages2").deployment;
 const input = {
   manifest: { source_sha: "a".repeat(40), deployment },
   ownership: { hostname: deployment.hostname, prefix: deployment.prefix },
@@ -53,7 +53,7 @@ const input = {
     schema: 1,
     account_id: accountId,
     tunnel_id: tunnelId,
-    name: "nteract-page10",
+    name: "nteract-pages2",
     config_src: "local",
   },
   sharedConfig,
@@ -70,23 +70,23 @@ function inputFor(target) {
   };
 }
 
-test("dedicated page10 plan cannot use shared or unowned tunnel credentials", () => {
-  const plan = isolatedPublicationPlan({ ...input, target: "page10" });
-  assert.equal(plan.service, "cloudflared-page10.service");
-  assert.match(plan.config, /hostname: page10.runtimed.run/);
-  assert.match(plan.config, /http:\/\/127.0.0.1:9480/);
+test("dedicated pages2 plan cannot use shared or unowned tunnel credentials", () => {
+  const plan = isolatedPublicationPlan({ ...input, target: "pages2" });
+  assert.equal(plan.service, "cloudflared-pages2.service");
+  assert.match(plan.config, /hostname: page2.runtimed.run/);
+  assert.match(plan.config, /http:\/\/127.0.0.1:9482/);
   assert.ok(plan.config.endsWith("  - service: http_status:404\n"));
   assert.doesNotMatch(plan.config, /pages[.]runtimed[.]run|\*\.runtimed.run/);
   assert.doesNotMatch(plan.unit, /\/etc\/cloudflared\/|cloudflared\.service/);
   assert.ok(!JSON.stringify(plan).includes(input.credentials.TunnelSecret));
   for (const changed of [
-    { manifest: { ...input.manifest, deployment: deploymentProfile("pages2").deployment } },
+    { manifest: { ...input.manifest, deployment: deploymentProfile("page11").deployment } },
     { tunnelReceipt: { ...input.tunnelReceipt, name: "existing-tunnel" } },
     { credentials: { ...input.credentials, AccountTag: "f".repeat(32) } },
     { sharedConfig: "tunnel: " + tunnelId + "\n" },
     { sharedConfig: "unrecognized shared config" },
   ])
-    assert.throws(() => isolatedPublicationPlan({ ...input, target: "page10", ...changed }));
+    assert.throws(() => isolatedPublicationPlan({ ...input, target: "pages2", ...changed }));
 });
 
 function fixture(
@@ -95,20 +95,19 @@ function fixture(
     failStart = false,
     failRestart = false,
     interruptRollback = null,
-    target = "page10",
+    target = "pages2",
     misroutePath = null,
     neverReady = false,
     readyConnections = 4,
     failStop = null,
-    // Whether the host runs lab1's shared connector config.
-    sharedTunnel = true,
+    sharedTunnel = false,
   } = {},
 ) {
   const current = inputFor(target);
   const profile = deploymentProfile(target);
   const service = profile.deployment.service;
   const configDir = "/etc/" + service;
-  const root = fs.mkdtempSync(path.join(tmpdir(), "page10-isolated-publication-"));
+  const root = fs.mkdtempSync(path.join(tmpdir(), "pages2-isolated-publication-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const local = (file) => path.join(root, file);
   const write = (file, value, mode = 0o600) => {
@@ -354,10 +353,10 @@ function priorConfig(config) {
   return beforePreviews(config).replace(accountPaths, "").replace(whoamiPaths, "");
 }
 const configDir = (target) => "/etc/" + deploymentProfile(target).deployment.service;
-test("page10 installs fresh and refuses older route sets as predecessors", (t) => {
-  const f = fixture(t, { target: "page10" });
-  const plan = isolatedPublicationPlan(inputFor("page10"));
-  const installation = "/etc/nteract-page10/tunnel-installation.json";
+test("pages2 installs fresh and refuses older route sets as predecessors", (t) => {
+  const f = fixture(t, { target: "pages2" });
+  const plan = isolatedPublicationPlan(inputFor("pages2"));
+  const installation = "/etc/nteract-pages2/tunnel-installation.json";
   const receipt = (config, unit = plan.unitSha256) =>
     JSON.stringify({
       schema: 1,
@@ -372,12 +371,12 @@ test("page10 installs fresh and refuses older route sets as predecessors", (t) =
   assert.equal(fs.readFileSync(f.local(plan.configPath), "utf8"), plan.config);
   assert.equal(fs.readFileSync(f.local(installation), "utf8"), receipt(plan.config));
   assert.deepEqual(lifecycle(f), [
-    "start cloudflared-page10-a.service",
-    "enable cloudflared-page10-a.service",
+    "start cloudflared-pages2-a.service",
+    "enable cloudflared-pages2-a.service",
   ]);
   assert.equal(fs.existsSync(f.local(plan.unitPath)), false, "no legacy unit on a fresh install");
   // A route set without the index routes, Project links or Mermaid path is not
-  // a predecessor of Page10's. Each one is refused,
+  // a predecessor of pages2's. Each one is refused,
   // under either connector layout.
   for (const prior of [
     allowlisted(plan.config).replace(indexPaths, ""),
@@ -386,7 +385,7 @@ test("page10 installs fresh and refuses older route sets as predecessors", (t) =
   ])
     for (const unit of [digest(plan.unit), plan.unitSha256]) {
       assert.notEqual(prior, plan.config);
-      const g = fixture(t, { target: "page10" });
+      const g = fixture(t, { target: "pages2" });
       g.write(plan.configPath, prior);
       g.write(plan.unitPath, plan.unit);
       g.write(installation, receipt(prior, unit));
@@ -396,10 +395,10 @@ test("page10 installs fresh and refuses older route sets as predecessors", (t) =
     }
 });
 
-test("Page10 refuses Pages manifests, connector credentials and installation receipts", (t) => {
-  const value = inputFor("page10");
+test("pages2 refuses another target's manifests, connector credentials and installation receipts", (t) => {
+  const value = inputFor("pages2");
   assert.throws(
-    () => isolatedPublicationPlan({ ...value, target: "pages2" }),
+    () => isolatedPublicationPlan({ ...value, target: "page11" }),
     /Unexpected deployment target/,
   );
   assert.throws(
@@ -407,10 +406,10 @@ test("Page10 refuses Pages manifests, connector credentials and installation rec
       isolatedPublicationPlan({ ...value, frozenTunnelConfigs: ["tunnel: " + tunnelId + "\n"] }),
     /different tunnel/,
   );
-  const f = fixture(t, { target: "page10" });
-  const foreign = isolatedPublicationPlan(inputFor("pages2"));
+  const f = fixture(t, { target: "pages2" });
+  const foreign = isolatedPublicationPlan(inputFor("page11"));
   f.write(
-    "/etc/nteract-page10/tunnel-installation.json",
+    "/etc/nteract-pages2/tunnel-installation.json",
     JSON.stringify({
       schema: 1,
       tunnel_id: tunnelId,
@@ -422,7 +421,7 @@ test("Page10 refuses Pages manifests, connector credentials and installation rec
   assert.equal(f.writes.length, 0);
 });
 
-test("pages2 installs fresh and refuses Page10's receipts", (t) => {
+test("pages2 installs fresh and refuses page11's receipts", (t) => {
   const f = fixture(t, { target: "pages2", sharedTunnel: false });
   const plan = isolatedPublicationPlan(inputFor("pages2"));
   const installation = "/etc/nteract-pages2/tunnel-installation.json";
@@ -437,16 +436,16 @@ test("pages2 installs fresh and refuses Page10's receipts", (t) => {
     "start cloudflared-pages2-a.service",
     "enable cloudflared-pages2-a.service",
   ]);
-  // Page10's connector bytes are not pages2's to adopt, under either layout.
-  const page10 = isolatedPublicationPlan(inputFor("page10"));
-  for (const unit of [digest(page10.unit), page10.unitSha256]) {
-    const g = fixture(t, { target: "pages2", sharedTunnel: false });
+  // page11's connector bytes are not pages2's to adopt, under either layout.
+  const page11 = isolatedPublicationPlan(inputFor("page11"));
+  for (const unit of [digest(page11.unit), page11.unitSha256]) {
+    const g = fixture(t, { target: "pages2" });
     g.write(
       installation,
       JSON.stringify({
         schema: 1,
         tunnel_id: tunnelId,
-        config_sha256: digest(page10.config),
+        config_sha256: digest(page11.config),
         unit_sha256: unit,
       }) + "\n",
     );
@@ -454,19 +453,19 @@ test("pages2 installs fresh and refuses Page10's receipts", (t) => {
     assert.equal(g.writes.length, 0);
   }
   assert.throws(
-    () => isolatedPublicationPlan({ ...inputFor("pages2"), target: "page10" }),
+    () => isolatedPublicationPlan({ ...inputFor("pages2"), target: "page11" }),
     /Unexpected deployment target/,
   );
 });
 
-for (const target of ["page10"])
+for (const target of ["pages2"])
   test(`${target} publication retries leave the shared connector untouched`, (t) => {
     const { deployment, tunnelService } = deploymentProfile(target);
     // A slotted target never installs its legacy unit; it owns only its slots.
     const units = connectorSlots(target).length
       ? connectorSlots(target).map((slot) => slot.service)
       : [tunnelService];
-    const f = fixture(t, { target, failStart: true });
+    const f = fixture(t, { target, failStart: true, sharedTunnel: true });
     assert.throws(f.execute, /injected connector startup failure/);
     const installation = `/etc/${deployment.service}/tunnel-installation.json`;
     const receipt = fs.readFileSync(f.local(installation), "utf8");
@@ -515,7 +514,7 @@ const DOT_PROBES = [
   "/./internal/create",
   "/x/../dev/oidc/token",
 ];
-for (const target of ["page10"])
+for (const target of ["pages2"])
   test(`${target} publisher verifies refused and admitted paths before starting its connector`, (t) => {
     const f = fixture(t, { target });
     f.execute();
@@ -533,7 +532,7 @@ for (const target of ["page10"])
     for (const path of DOT_PROBES) assert.ok(probes.includes(host + path), path);
   });
 
-for (const target of ["page10"])
+for (const target of ["pages2"])
   test(`${target} publisher refuses to start a connector that drops a tag's encoded slash`, (t) => {
     const f = fixture(t, { target, misroutePath: tagPath + "/repo%3Aorg%2Fname" });
     assert.throws(() => f.execute(), /Dedicated tunnel route validation failed/);
@@ -545,7 +544,7 @@ for (const target of ["page10"])
   });
 
 for (const misroutePath of new Set(PROBES.map((path) => new URL(path, "https://x").pathname)))
-  for (const target of ["page10"])
+  for (const target of ["pages2"])
     test(`${target} does not activate a connector with misrouted path ${misroutePath}`, (t) => {
       const f = fixture(t, { target, misroutePath });
       assert.throws(f.execute, /Dedicated tunnel route validation failed/);
@@ -558,7 +557,7 @@ for (const misroutePath of new Set(PROBES.map((path) => new URL(path, "https://x
       );
     });
 
-// Connector slots: Page10 and Pages hand the tunnel between two units so a
+// Connector slots: pages2 and Pages hand the tunnel between two units so a
 // route change never leaves the edge without a connector.
 const recordPath = (target) => configDir(target) + "/tunnel-connector.json";
 function connectorRecord(f) {
@@ -618,7 +617,7 @@ function legacyInstall(f, { config = "previous", pending = null, newConfig = fal
 const installedReceipt = (f) =>
   fs.readFileSync(f.local(configDir(f.target) + "/tunnel-installation.json"), "utf8");
 
-for (const target of ["page10"]) {
+for (const target of ["pages2"]) {
   for (const phase of ["starting", "stopping", "reverting", "serving"])
     test(`${target} resumes unchanged-Sift legacy handoff at ${phase}, rolls back and retries`, (t) => {
       const f = fixture(t, { target, neverReady: true });
@@ -782,7 +781,7 @@ for (const target of ["page10"]) {
   });
 
   test(`${target} hands a route change from its legacy connector to slot a without a gap`, (t) => {
-    const f = fixture(t, { target });
+    const f = fixture(t, { target, sharedTunnel: true });
     const x = legacyInstall(f);
     const result = f.execute();
     assert.equal(result.routesUpdated, true);
@@ -1215,9 +1214,9 @@ test("unitActive is true only for exit 0 and `active`; exits 3 and 4 mean not ac
   );
 });
 
-// #4797's first real publish: Page10's legacy connector runs and neither slot
+// #4797's first real publish: pages2's legacy connector runs and neither slot
 // unit exists yet, so `systemctl is-active` exits 4 for both slots.
-for (const target of ["page10"])
+for (const target of ["pages2"])
   test(`${target} first publish after slots migrates a running legacy connector whose slots systemd doesn't know`, (t) => {
     const f = fixture(t, { target });
     const x = legacyInstall(f, { config: "current" });
@@ -1340,39 +1339,27 @@ test("page11 rejects a pages2 manifest or tunnel identity before publication wri
 });
 
 test("pages2 still checks a shared connector that appears on lab2", (t) => {
-  const f = fixture(t, { target: "pages2", sharedTunnel: false });
+  const f = fixture(t, { target: "pages2" });
   f.write("/etc/cloudflared/config.yml", "tunnel: " + tunnelId + "\n");
   assert.throws(f.execute, /different tunnel/);
   assert.deepEqual(lifecycle(f), []);
-  const g = fixture(t, { target: "pages2", sharedTunnel: false });
+  const g = fixture(t, { target: "pages2" });
   g.write("/etc/cloudflared/config.yml", sharedConfig);
   assert.equal(g.execute().sharedTunnelUnchanged, true);
 });
 
-test("lab1 targets still require the shared connector config", (t) => {
-  assert.throws(
-    () => isolatedPublicationPlan({ ...inputFor("page10"), sharedConfig: null }),
-    /shared tunnel configuration is required on lab1/,
-  );
-  assert.doesNotThrow(() => isolatedPublicationPlan({ ...inputFor("pages2"), sharedConfig: null }));
-  const f = fixture(t, { target: "page10", sharedTunnel: false });
-  assert.throws(f.execute);
-  assert.deepEqual(lifecycle(f), []);
-  assert.equal(fs.existsSync(f.local("/etc/nteract-page10/tunnel-installation.json")), false);
-});
-
-test("pages2 serves Page10's route set under its own hostname and listener", () => {
-  const page10 = deploymentProfile("page10").deployment;
+test("pages2 serves page11's route set under its own hostname and listener", () => {
+  const page11 = deploymentProfile("page11").deployment;
   const pages2 = deploymentProfile("pages2").deployment;
   assert.equal(
     routesFor("pages2"),
-    routesFor("page10")
-      .replaceAll("hostname: " + page10.hostname, "hostname: " + pages2.hostname)
-      .replace("http://" + page10.listen, "http://" + pages2.listen),
+    routesFor("page11")
+      .replaceAll("hostname: " + page11.hostname, "hostname: " + pages2.hostname)
+      .replace("http://" + page11.listen, "http://" + pages2.listen),
   );
 });
 
-const ACCOUNT_TARGETS = ["page10", "pages2"];
+const ACCOUNT_TARGETS = ["pages2", "page11"];
 
 // An installation on slot units at the route set `from(config)`, where
 // `config` is plan.config in the earlier allowlist form:
@@ -1400,8 +1387,8 @@ function slotInstall(f, from, { state = "sealed", edit = (config) => config } = 
   return { plan, base, receipt };
 }
 for (const state of ["sealed", "pending-old", "pending-new"])
-  test(`page10 publishes explicit previews from its existing slotted installation (${state})`, (t) => {
-    const f = fixture(t, { target: "page10" });
+  test(`pages2 publishes explicit previews from its existing slotted installation (${state})`, (t) => {
+    const f = fixture(t, { target: "pages2" });
     const x = slotInstall(f, beforePublishedPreviews, { state });
     const units = x.plan.slots.map((slot) => fs.readFileSync(f.local(slot.unitPath), "utf8"));
     const result = f.execute();
@@ -1417,8 +1404,8 @@ for (const state of ["sealed", "pending-old", "pending-new"])
     assert.equal(f.execute().routesUpdated, false);
   });
 
-test("a failed preview-route connector restores the sealed page10 routes and can retry", (t) => {
-  const f = fixture(t, { target: "page10" });
+test("a failed preview-route connector restores the sealed pages2 routes and can retry", (t) => {
+  const f = fixture(t, { target: "pages2" });
   const x = slotInstall(f, beforePublishedPreviews);
   f.failNextStart();
   assert.throws(f.execute, /injected connector startup failure/);
@@ -1428,14 +1415,14 @@ test("a failed preview-route connector restores the sealed page10 routes and can
   assert.equal(f.execute().routesUpdated, true);
 });
 
-test("page10 migrates the same sealed preview predecessor from a legacy connector", (t) => {
-  const f = fixture(t, { target: "page10" });
-  const plan = isolatedPublicationPlan(inputFor("page10"));
+test("pages2 migrates the same sealed preview predecessor from a legacy connector", (t) => {
+  const f = fixture(t, { target: "pages2" });
+  const plan = isolatedPublicationPlan(inputFor("pages2"));
   const previous = beforePublishedPreviews(plan.config);
   f.write(plan.configPath, previous);
   f.write(plan.unitPath, plan.unit);
   f.write(
-    configDir("page10") + "/tunnel-installation.json",
+    configDir("pages2") + "/tunnel-installation.json",
     slotReceipt(previous, digest(plan.unit)),
   );
   f.activate(plan.service);
@@ -1449,7 +1436,7 @@ test("preview-route migration adds either preview group alone", (t) => {
     (config) => config.replace(publishedPreviewPaths, ""),
     (config) => config.replace(publishedPreviewApiPaths, ""),
   ]) {
-    const f = fixture(t, { target: "page10" });
+    const f = fixture(t, { target: "pages2" });
     const x = slotInstall(f, from);
     assert.equal(f.execute().routesUpdated, true);
     assert.equal(fs.readFileSync(f.local(x.plan.configPath), "utf8"), x.plan.config);
@@ -1458,7 +1445,7 @@ test("preview-route migration adds either preview group alone", (t) => {
 });
 
 test("preview-route migration refuses unrelated edits even with matching receipts", (t) => {
-  const f = fixture(t, { target: "page10" });
+  const f = fixture(t, { target: "pages2" });
   slotInstall(f, (config) =>
     beforePublishedPreviews(config).replace("health|", "health|arbitrary|"),
   );
@@ -1474,7 +1461,7 @@ const accountInstall = (f, options) =>
 for (const target of ACCOUNT_TARGETS) {
   for (const state of ["sealed", "pending-old", "pending-new"])
     test(`${target} adds the account routes to its sealed installation (${state})`, (t) => {
-      const f = fixture(t, { target, sharedTunnel: target !== "pages2" });
+      const f = fixture(t, { target, sharedTunnel: false });
       const x = accountInstall(f, { state });
       const units = x.plan.slots.map((slot) => fs.readFileSync(f.local(slot.unitPath), "utf8"));
       // A failed new connector rolls back to the sealed pre-account
@@ -1512,7 +1499,7 @@ for (const target of ACCOUNT_TARGETS) {
       (config) => config + "# foreign edit\n",
       (config) => config.replace("health|", "health|private|"),
     ]) {
-      const f = fixture(t, { target, sharedTunnel: target !== "pages2" });
+      const f = fixture(t, { target, sharedTunnel: false });
       accountInstall(f, { edit });
       assert.throws(f.execute, /installation differs/);
       assert.equal(f.writes.length, 0);
@@ -1526,19 +1513,19 @@ const PREVIEW_TARGETS = ACCOUNT_TARGETS;
 
 // A set with Page slugs and without the REST routes was never published, but
 // it is one this tool generates, so it migrates like any other.
-for (const target of ["page10", "pages2", "page11"])
+for (const target of ["pages2", "page11"])
   test(`${target} migrates an installation with Page slugs and without the REST routes`, (t) => {
-    const f = fixture(t, { target, sharedTunnel: !["pages2", "page11"].includes(target) });
+    const f = fixture(t, { target, sharedTunnel: false });
     const x = slotInstall(f, (config) => config.replace(restPaths, ""));
     assert.equal(f.execute().routesUpdated, true);
     assert.equal(fs.readFileSync(f.local(x.plan.configPath), "utf8"), x.plan.config);
     assert.equal(installedReceipt(f), slotReceipt(x.plan.config, x.plan.unitSha256));
   });
 
-for (const target of ["page10", "pages2", "page11"])
+for (const target of ["pages2", "page11"])
   for (const state of ["sealed", "pending-old", "pending-new"])
     test(`${target} adds Page slugs to the REST release's installation (${state})`, (t) => {
-      const f = fixture(t, { target, sharedTunnel: !["pages2", "page11"].includes(target) });
+      const f = fixture(t, { target, sharedTunnel: false });
       const x = slotInstall(f, beforeSlugs, { state });
       const units = x.plan.slots.map((slot) => fs.readFileSync(f.local(slot.unitPath), "utf8"));
       const result = f.execute();
@@ -1560,7 +1547,7 @@ for (const target of ["page10", "pages2", "page11"])
 const previewInstall = (f, options) => slotInstall(f, beforePreviews, options);
 
 for (const target of PREVIEW_TARGETS) {
-  const shared = { target, sharedTunnel: target !== "pages2" };
+  const shared = { target, sharedTunnel: false };
   for (const state of ["sealed", "pending-old", "pending-new"])
     test(`${target} adds link previews, card images and Project assets to its sealed installation (${state})`, (t) => {
       const f = fixture(t, shared);
@@ -1681,10 +1668,10 @@ for (const target of PREVIEW_TARGETS) {
 const restInstall = (f, options) =>
   slotInstall(f, (config) => beforeSlugs(config).replace(restPaths, ""), options);
 
-for (const target of ["page10", "pages2", "page11"])
+for (const target of ["pages2", "page11"])
   for (const state of ["sealed", "pending-old", "pending-new"])
     test(`${target} adds the REST routes and Page slugs to the package release's installation (${state})`, (t) => {
-      const f = fixture(t, { target, sharedTunnel: !["pages2", "page11"].includes(target) });
+      const f = fixture(t, { target, sharedTunnel: false });
       const x = restInstall(f, { state });
       const units = x.plan.slots.map((slot) => fs.readFileSync(f.local(slot.unitPath), "utf8"));
       const result = f.execute();
@@ -1702,8 +1689,8 @@ for (const target of ["page10", "pages2", "page11"])
     });
 
 for (const state of ["sealed", "pending-old", "pending-new"])
-  test(`page10 publishes media guides from the previously deployed routes (${state})`, (t) => {
-    const f = fixture(t, { target: "page10" });
+  test(`pages2 publishes media guides from the previously deployed routes (${state})`, (t) => {
+    const f = fixture(t, { target: "pages2" });
     const x = slotInstall(f, beforeMediaGuides, { state });
     assert.equal(f.execute().routesUpdated, true);
     assert.equal(fs.readFileSync(f.local(x.plan.configPath), "utf8"), x.plan.config);
@@ -1713,7 +1700,7 @@ for (const state of ["sealed", "pending-old", "pending-new"])
   });
 
 test("media-guide migration rolls back a failed connector and retries", (t) => {
-  const f = fixture(t, { target: "page10" });
+  const f = fixture(t, { target: "pages2" });
   const x = slotInstall(f, beforeMediaGuides);
   f.failNextStart();
   assert.throws(f.execute, /injected connector startup failure/);
@@ -1724,7 +1711,7 @@ test("media-guide migration rolls back a failed connector and retries", (t) => {
 });
 
 test("media-guide migration refuses unrelated config edits even with a matching receipt", (t) => {
-  const f = fixture(t, { target: "page10" });
+  const f = fixture(t, { target: "pages2" });
   slotInstall(f, (config) => beforeMediaGuides(config).replace("health|", "health|arbitrary|"));
   assert.throws(f.execute, /installation differs/);
   assert.equal(f.writes.length, 0);
@@ -1737,7 +1724,6 @@ test("media-guide migration refuses unrelated config edits even with a matching 
 // Every target's routes, by sha256. Update a hash only when the routes change
 // on purpose.
 const ROUTES_SHA256 = {
-  page10: "955633300859bfb60a44075a0a8a48c9846e3452d5dcd49e9a9afbcc003abe5e",
   pages2: "1a5cb184dc12e433372f71568f651082610856f56302ac9859cfb6f56fcee34c",
   page12: "1abfaacd807e466c58f9984d105b7b945e1005004f2f48c86b2296650a5ccb9e",
   page11: "50a793dc36c54314ad717a555c23e021f32bbeb84a1f08bd01b796612f6f1e00",
@@ -1745,7 +1731,6 @@ const ROUTES_SHA256 = {
 // Every target's earlier allowlist form with no strippable group, by sha256.
 // A new strippable group leaves it unchanged.
 const EARLIER_BASE_SHA256 = {
-  page10: "a2b973dfa57ee7ea2a2ab8d6f0cfca4b7238e6ef12240dfc0a365e03daba9904",
   pages2: "74b3b8e3722dbd4b4a2ac1139716770cbc13a3bcf487c6f1f54fd3d239d92ea3",
   page12: "ce0d5dd4aaee8beff2a56c9694c26892ae93d5c60a726d9bdedbfa30da1f92d8",
   page11: "b93c2799039fc53156d085cce4000be367bb7d42e2609cd19a7dcb691598fe69",
@@ -1754,11 +1739,6 @@ const EARLIER_BASE_SHA256 = {
 // library catalog group, with it, then with the CSV reader's WASM group. Each stays one of the earlier form's
 // combinations, so an installation holding it is recognized.
 const INSTALLED_ROUTES_SHA256 = {
-  page10: [
-    "d66bcef8809207ba4f54db72c0ae31e73ba163efa850fe381e3c1c00ca878359",
-    "5715c9ff17e54fac23ab78937c60c1ed0680b3d3618986e92f4878a378173aff",
-    "7efebc83df79d4094479514e7698cf5a30e12284d0421b7e2a3f0e8aa8e79376",
-  ],
   pages2: [
     "08ce2af861a2563a4d091f4b04b937096da6a113b065ea0a3544d5a9f67e3ef0",
     "750b25e627106b73eec033ec80a23d649961d80e741a8499362aa79795b44a3f",
@@ -1833,10 +1813,10 @@ const STRIPPABLE_GROUPS = [
   "projectAssetPaths",
   "restPaths",
 ];
-const SLOTTED_TARGETS = ["page10", "pages2", "page11"];
+const SLOTTED_TARGETS = ["pages2", "page11"];
 const hostOptions = (target) => ({
   target,
-  sharedTunnel: !["pages2", "page11"].includes(target),
+  sharedTunnel: false,
 });
 // This target's config in the earlier allowlist form, without the
 // strippable groups `omit`.
@@ -1911,25 +1891,25 @@ test("every optional route group is either strippable or explicitly settled", ()
 });
 
 test("routesFor omits only strippable groups and uses only earlier strings", () => {
-  assert.throws(() => routesFor("page10", { omit: ["themePaths"] }), /Not a strippable/);
-  assert.throws(() => routesFor("page10", { omit: ["nonsense"] }), /Not a strippable/);
-  assert.throws(() => routesFor("page10", { use: { restPaths: "pages|" } }), /Not an earlier/);
-  assert.throws(() => routesFor("page10", { use: { admitAll: "internal/" } }), /Not an earlier/);
+  assert.throws(() => routesFor("pages2", { omit: ["themePaths"] }), /Not a strippable/);
+  assert.throws(() => routesFor("pages2", { omit: ["nonsense"] }), /Not a strippable/);
+  assert.throws(() => routesFor("pages2", { use: { restPaths: "pages|" } }), /Not an earlier/);
+  assert.throws(() => routesFor("pages2", { use: { admitAll: "internal/" } }), /Not an earlier/);
   // A config sealed with an earlier refusal string regenerates with it.
   const standIn = "^/old-refusal/";
   const registry = ROUTE_REGISTRY.map((entry) =>
     entry.name === "admitAll" ? { ...entry, earlier: [standIn] } : entry,
   );
-  const current = routesFor("page10", {}, registry);
-  const sealed = routesFor("page10", { use: { admitAll: standIn } }, registry);
+  const current = routesFor("pages2", {}, registry);
+  const sealed = routesFor("pages2", { use: { admitAll: standIn } }, registry);
   assert.match(sealed, /^ {4}path: \^\/old-refusal\/$/m);
   assert.equal(sealed, current.replace(refusedPaths, standIn));
   assert.notEqual(sealed, current);
   // An allowlist group shapes only the earlier form.
-  assert.equal(routesFor("page10", { omit: ["restPaths"] }), routesFor("page10"));
+  assert.equal(routesFor("pages2", { omit: ["restPaths"] }), routesFor("pages2"));
   assert.equal(
-    routesFor("page10", { omit: ["admitAll", "restPaths"] }),
-    routesFor("page10", { omit: ["admitAll"] }).replace(restPaths, ""),
+    routesFor("pages2", { omit: ["admitAll", "restPaths"] }),
+    routesFor("pages2", { omit: ["admitAll"] }).replace(restPaths, ""),
   );
 });
 
@@ -1941,8 +1921,8 @@ test("the library catalog group admits exactly the Worker's catalog paths", () =
   // The same source as the Worker route's pattern (shared/library-catalog.mjs).
   assert.equal(libraryCatalogPaths, LIBRARY_ROUTE + "|");
   const revision = "a".repeat(64);
-  const ingress = pagesIngress(routesFor("page10", { omit: ["admitAll"] }));
-  const without = pagesIngress(routesFor("page10", { omit: ["admitAll", "libraryCatalogPaths"] }));
+  const ingress = pagesIngress(routesFor("pages2", { omit: ["admitAll"] }));
+  const without = pagesIngress(routesFor("pages2", { omit: ["admitAll", "libraryCatalogPaths"] }));
   for (const [path, admitted] of [
     [`/catalog/${revision}/manifest.json`, true],
     [`/catalog/${revision}/d3.js`, true],
@@ -2069,14 +2049,14 @@ test("the CSV reader's WASM route is in the earlier form by default, omitted on 
   }
 });
 
-test("page10 migrates a legacy connector at an installation missing several groups", (t) => {
-  const f = fixture(t, { target: "page10" });
-  const plan = isolatedPublicationPlan(inputFor("page10"));
-  const previous = configWithout("page10", ["restPaths", "siftPaths", "accountPaths"]);
+test("pages2 migrates a legacy connector at an installation missing several groups", (t) => {
+  const f = fixture(t, { target: "pages2" });
+  const plan = isolatedPublicationPlan(inputFor("pages2"));
+  const previous = configWithout("pages2", ["restPaths", "siftPaths", "accountPaths"]);
   f.write(plan.configPath, previous);
   f.write(plan.unitPath, plan.unit);
   f.write(
-    configDir("page10") + "/tunnel-installation.json",
+    configDir("pages2") + "/tunnel-installation.json",
     slotReceipt(previous, digest(plan.unit)),
   );
   f.activate(plan.service);
@@ -2086,8 +2066,8 @@ test("page10 migrates a legacy connector at an installation missing several grou
 });
 
 test("a config one character off every generated combination is refused, receipt forged or not", (t) => {
-  const plan = isolatedPublicationPlan(inputFor("page10"));
-  const subset = configWithout("page10", ["restPaths", "whoamiPaths"]);
+  const plan = isolatedPublicationPlan(inputFor("pages2"));
+  const subset = configWithout("pages2", ["restPaths", "whoamiPaths"]);
   for (const changed of [
     subset.replace("health|", "healtH|"),
     subset.replace("health|", "healthy|"),
@@ -2097,13 +2077,13 @@ test("a config one character off every generated combination is refused, receipt
     plan.config.replace("internal/", "internaL/"),
   ]) {
     // The receipt forged to name the changed config.
-    const f = fixture(t, { target: "page10" });
+    const f = fixture(t, { target: "pages2" });
     slotInstall(f, () => changed);
     assert.throws(f.execute, /installation differs/);
     assert.equal(f.writes.length, 0);
     assert.deepEqual(lifecycle(f), []);
     // The receipt for the generated config, with the changed one on disk.
-    const g = fixture(t, { target: "page10" });
+    const g = fixture(t, { target: "pages2" });
     slotInstall(g, () => subset);
     g.write(plan.configPath, changed);
     assert.throws(g.execute, /Dedicated tunnel (installation differs|migration requires)/);
@@ -2113,8 +2093,8 @@ test("a config one character off every generated combination is refused, receipt
 });
 
 test("a receipt not byte-identical to one publication writes is refused", (t) => {
-  const plan = isolatedPublicationPlan(inputFor("page10"));
-  const subset = configWithout("page10", ["restPaths"]);
+  const plan = isolatedPublicationPlan(inputFor("pages2"));
+  const subset = configWithout("pages2", ["restPaths"]);
   const fields = {
     schema: 1,
     tunnel_id: tunnelId,
@@ -2176,9 +2156,9 @@ test("a receipt not byte-identical to one publication writes is refused", (t) =>
     line([fields]),
     "not json\n",
   ]) {
-    const f = fixture(t, { target: "page10" });
+    const f = fixture(t, { target: "pages2" });
     slotInstall(f, () => subset);
-    f.write(configDir("page10") + "/tunnel-installation.json", receipt);
+    f.write(configDir("pages2") + "/tunnel-installation.json", receipt);
     assert.throws(f.execute, /installation differs/, receipt);
     assert.equal(f.writes.length, 0);
     assert.deepEqual(lifecycle(f), []);
@@ -2192,8 +2172,8 @@ test("an interrupted migration from any generated combination rolls back to its 
     STRIPPABLE_GROUPS.filter((_, index) => index % 2 === 1),
     STRIPPABLE_GROUPS,
   ]) {
-    const f = fixture(t, { target: "page10" });
-    const x = slotInstall(f, () => configWithout("page10", omit), {
+    const f = fixture(t, { target: "pages2" });
+    const x = slotInstall(f, () => configWithout("pages2", omit), {
       state: "pending-new",
     });
     assert.equal(fs.readFileSync(f.local(x.plan.configPath), "utf8"), x.plan.config);

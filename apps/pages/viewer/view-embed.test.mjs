@@ -3,21 +3,44 @@
 // source decodes once, draws, and a rewritten source redraws; a view that
 // isn't on the Page and a removed source each show their one sentence. Also
 // measures what decoding and drawing a 100,000-row source costs.
-import test, { after, before } from "node:test";
+import test, { before } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import * as A from "@automerge/automerge";
 import { setWasmUrl } from "@nteract/sift";
 import { JSDOM } from "jsdom";
-import { tableFromIPC } from "apache-arrow";
+import {
+  DateDay,
+  Decimal,
+  Field,
+  Int32,
+  Int64,
+  IntervalDayTime,
+  List,
+  Map_,
+  RecordBatch,
+  Schema,
+  Struct,
+  Table,
+  TimeMicrosecond,
+  TimestampMicrosecond,
+  TimestampMillisecond,
+  TimestampNanosecond,
+  TimestampSecond,
+  Uint64,
+  Utf8,
+  makeData,
+  makeVector,
+  tableFromIPC,
+  vectorFromArray,
+} from "apache-arrow";
 import { BehaviorSubject, of } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { checkChartSpec } from "../shared/chart-spec.mjs";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
+import { parquetFromTable, parquetPairs } from "../test/parquet-fixture.mjs";
 import { chartTable } from "./chart-arrow.mjs";
 import { parquetColumns } from "./parquet-columns.mjs";
 import { PageSourceStore } from "./page-source-store.mjs";
@@ -28,8 +51,6 @@ import { DATAFRAME_LIMITS } from "./sift-dataset.mjs";
 import { VIEW_MEDIA_TYPE, projectView } from "./view-store.mjs";
 
 const require = createRequire(import.meta.url);
-const duck = require("@duckdb/duckdb-wasm/dist/duckdb-node-blocking.cjs");
-const duckDist = path.dirname(require.resolve("@duckdb/duckdb-wasm/dist/duckdb-eh.wasm"));
 setWasmUrl(
   `data:application/wasm;base64,${readFileSync(require.resolve("@nteract/sift/sift.wasm")).toString("base64")}`,
 );
@@ -151,61 +172,251 @@ const until = async (predicate, label) => {
   }
 };
 
-/** Parquet files written by DuckDB, by name. */
+function decimal128Data(scale, precision, values) {
+  const bytes = new Uint32Array(values.length * 4);
+  const valid = new Uint8Array(Math.ceil(values.length / 8));
+  let nullCount = 0;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (value === null) {
+      nullCount++;
+      continue;
+    }
+    valid[i >> 3] |= 1 << (i & 7);
+    let v = BigInt(value);
+    if (v < 0n) v = (1n << 128n) + v;
+    for (let word = 0; word < 4; word++) {
+      bytes[i * 4 + word] = Number((v >> BigInt(word * 32)) & 0xffffffffn);
+    }
+  }
+  return makeData({
+    type: new Decimal(scale, precision, 128),
+    length: values.length,
+    nullCount,
+    nullBitmap: nullCount ? valid : null,
+    data: bytes,
+  });
+}
+
+function nullableTypedData(type, TypedArrayCtor, values) {
+  const data = new TypedArrayCtor(values.length);
+  const valid = new Uint8Array(Math.ceil(values.length / 8));
+  let nullCount = 0;
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] === null) {
+      nullCount++;
+    } else {
+      valid[i >> 3] |= 1 << (i & 7);
+      data[i] = values[i];
+    }
+  }
+  return makeData({
+    type,
+    length: values.length,
+    nullCount,
+    nullBitmap: nullCount ? valid : null,
+    data,
+  });
+}
+
+function buildTable(fieldSpecs) {
+  const fields = fieldSpecs.map(([name, vec]) => new Field(name, vec.type, true));
+  const schema = new Schema(fields);
+  const length = fieldSpecs[0][1].length;
+  const structData = makeData({
+    type: new Struct(fields),
+    length,
+    children: fieldSpecs.map(([, vec]) => vec.data[0]),
+  });
+  return new Table(new RecordBatch(schema, structData));
+}
+
+/** Parquet files encoded in memory via Arrow IPC + Sift WASM, by name. */
 const files = {};
-let dir;
-before(async () => {
-  dir = mkdtempSync(path.join(tmpdir(), "pages-view-embed-"));
-  const db = await duck.createDuckDB(
-    {
-      mvp: { mainModule: `${duckDist}/duckdb-mvp.wasm`, mainWorker: "" },
-      eh: { mainModule: `${duckDist}/duckdb-eh.wasm`, mainWorker: "" },
-    },
-    new duck.VoidLogger(),
-    duck.NODE_RUNTIME,
+before(() => {
+  files.small = parquetPairs([
+    ["east", 3],
+    ["west", 5],
+    ["north", 2],
+  ]);
+  files.other = parquetPairs([
+    ["east", 9],
+    ["west", 1],
+  ]);
+
+  const largeCount = 100_000;
+  const largeRegions = Array.from({ length: largeCount }, (_, i) => `r${i % 20}`);
+  const largeTotals = BigInt64Array.from({ length: largeCount }, (_, i) => BigInt(i));
+  const largeShares = Array.from({ length: largeCount }, (_, i) => BigInt(i) * 5n);
+  files.large = parquetFromTable({
+    region: vectorFromArray(largeRegions, new Utf8()),
+    total: makeVector(largeTotals),
+    share: makeVector(decimal128Data(1, 18, largeShares)),
+  });
+
+  const day2024 = Date.UTC(2024, 0, 2) / 86_400_000;
+  const stamp2024Us = BigInt(Date.UTC(2024, 0, 2, 3, 4, 5, 123)) * 1000n;
+  const listValues = makeData({ type: new Int32(), length: 2, data: Int32Array.from([1, 2]) });
+  const listData = makeData({
+    type: new List(new Field("item", new Int32(), true)),
+    length: 2,
+    nullCount: 1,
+    nullBitmap: Uint8Array.from([0b01]),
+    valueOffsets: Int32Array.from([0, 2, 2]),
+    child: listValues,
+  });
+  const spanData = makeData({
+    type: new IntervalDayTime(),
+    length: 2,
+    nullCount: 1,
+    nullBitmap: Uint8Array.from([0b01]),
+    data: Int32Array.from([1, 0, 0, 0]),
+  });
+  files.typed = parquetFromTable(
+    buildTable([
+      ["price", makeVector(decimal128Data(2, 10, [1234n, null]))],
+      ["big", makeVector(nullableTypedData(new Int64(), BigInt64Array, [9007199254740993n, null]))],
+      ["unsigned", makeVector(nullableTypedData(new Uint64(), BigUint64Array, [5n, null]))],
+      [
+        "clock",
+        makeVector(
+          nullableTypedData(new TimeMicrosecond(), BigInt64Array, [43_201_500_000n, null]),
+        ),
+      ],
+      ["span", makeVector(spanData)],
+      ["day", makeVector(nullableTypedData(new DateDay(), Int32Array, [day2024, null]))],
+      [
+        "stamp",
+        makeVector(
+          nullableTypedData(new TimestampMicrosecond(), BigInt64Array, [stamp2024Us, null]),
+        ),
+      ],
+      ["region", vectorFromArray(["east", null], new Utf8())],
+      ["list", makeVector(listData)],
+      ["__proto__", makeVector(nullableTypedData(new Int32(), Int32Array, [7, null]))],
+      ["constructor", makeVector(nullableTypedData(new Int32(), Int32Array, [8, null]))],
+    ]),
   );
-  await db.instantiate();
-  const connection = db.connect();
-  const write = (name, sql) => {
-    const file = path.join(dir, `${name}.parquet`);
-    connection.query(`COPY (${sql}) TO '${file}' (FORMAT PARQUET)`);
-    files[name] = new Uint8Array(readFileSync(file));
-  };
-  write("small", "SELECT * FROM (VALUES ('east', 3), ('west', 5), ('north', 2)) t(region, total)");
-  write("other", "SELECT * FROM (VALUES ('east', 9), ('west', 1)) t(region, total)");
-  write(
-    "large",
-    "SELECT 'r' || (i % 20) AS region, i::BIGINT AS total, i * 0.5 AS share FROM range(100000) t(i)",
+
+  const atSec = BigInt(Date.UTC(2024, 0, 2, 3, 4, 5)) / 1000n;
+  const atMs = BigInt(Date.UTC(2024, 0, 2, 3, 4, 5, 123));
+  const atUs = atMs * 1000n + 456n;
+  const atNs = atMs * 1_000_000n + 456_789n;
+  const atZonedUs = BigInt(Date.UTC(2024, 0, 2, 1, 4, 5)) * 1000n;
+  files.stamps = parquetFromTable({
+    s: makeVector(
+      makeData({ type: new TimestampSecond(), length: 1, data: BigInt64Array.from([atSec]) }),
+    ),
+    ms: makeVector(
+      makeData({ type: new TimestampMillisecond(), length: 1, data: BigInt64Array.from([atMs]) }),
+    ),
+    us: makeVector(
+      makeData({ type: new TimestampMicrosecond(), length: 1, data: BigInt64Array.from([atUs]) }),
+    ),
+    ns: makeVector(
+      makeData({ type: new TimestampNanosecond(), length: 1, data: BigInt64Array.from([atNs]) }),
+    ),
+    zoned: makeVector(
+      makeData({
+        type: new TimestampMicrosecond("UTC"),
+        length: 1,
+        data: BigInt64Array.from([atZonedUs]),
+      }),
+    ),
+  });
+
+  const recordFields = [
+    new Field("count", new Int64(), true),
+    new Field("price", new Decimal(2, 5, 128), true),
+  ];
+  const recordData = makeData({
+    type: new Struct(recordFields),
+    length: 1,
+    children: [
+      makeData({ type: new Int64(), length: 1, data: BigInt64Array.from([9007199254740993n]) }),
+      decimal128Data(2, 5, [125n]),
+    ],
+  });
+  const countsChild = nullableTypedData(new Int64(), BigInt64Array, [9007199254740993n, null]);
+  const countsData = makeData({
+    type: new List(new Field("item", new Int64(), true)),
+    length: 1,
+    valueOffsets: Int32Array.from([0, 2]),
+    child: countsChild,
+  });
+  const pricesChild = decimal128Data(1, 4, [15n]);
+  const pricesData = makeData({
+    type: new List(new Field("item", new Decimal(1, 4, 128), true)),
+    length: 1,
+    valueOffsets: Int32Array.from([0, 1]),
+    child: pricesChild,
+  });
+  const lookupEntryField = new Field(
+    "entries",
+    new Struct([new Field("key", new Utf8(), false), new Field("value", new Int64(), true)]),
+    false,
   );
-  write(
-    "typed",
-    `SELECT * FROM (VALUES
-      (12.34::DECIMAL(10,2), 9007199254740993::BIGINT, 5::UBIGINT, '12:00:01.5'::TIME,
-       INTERVAL 1 DAY, DATE '2024-01-02', TIMESTAMP '2024-01-02 03:04:05.123', 'east'::VARCHAR,
-       [1, 2], 7, 8),
-      (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
-    ) t(price, big, unsigned, clock, span, day, stamp, region, list, "__proto__", "constructor")`,
+  const lookupEntries = makeData({
+    type: lookupEntryField.type,
+    length: 1,
+    children: [
+      vectorFromArray(["k"], new Utf8()).data[0],
+      makeData({ type: new Int64(), length: 1, data: BigInt64Array.from([2n]) }),
+    ],
+  });
+  const lookupData = makeData({
+    type: new Map_(lookupEntryField, false),
+    length: 1,
+    valueOffsets: Int32Array.from([0, 1]),
+    child: lookupEntries,
+  });
+  const memberEntries = [
+    ["constructor", 1],
+    ["toString", 2],
+    ["toJSON", 3],
+    ["toArray", 4],
+    ["__proto__", 5],
+    ["plain", 6],
+  ];
+  const membersData = makeData({
+    type: new Struct(memberEntries.map(([name]) => new Field(name, new Int32(), true))),
+    length: 1,
+    children: memberEntries.map(([, v]) =>
+      makeData({ type: new Int32(), length: 1, data: Int32Array.from([v]) }),
+    ),
+  });
+  const wideEntryField = new Field(
+    "entries",
+    new Struct([new Field("key", new Int64(), false), new Field("value", new Utf8(), true)]),
+    false,
   );
-  write(
-    "stamps",
-    `SELECT * FROM (VALUES
-      (TIMESTAMP_S '2024-01-02 03:04:05', TIMESTAMP_MS '2024-01-02 03:04:05.123',
-       TIMESTAMP '2024-01-02 03:04:05.123456', TIMESTAMP_NS '2024-01-02 03:04:05.123456789',
-       TIMESTAMPTZ '2024-01-02 03:04:05+02')
-    ) t(s, ms, us, ns, zoned)`,
-  );
-  write(
-    "nested",
-    `SELECT * FROM (VALUES
-      ({'count': 9007199254740993::BIGINT, 'price': 1.25::DECIMAL(5,2)},
-       [9007199254740993::BIGINT, NULL], [1.5::DECIMAL(4,1)], MAP {'k': 2::BIGINT},
-       {'constructor': 1, 'toString': 2, 'toJSON': 3, 'toArray': 4, '__proto__': 5, 'plain': 6},
-       MAP {9007199254740992::BIGINT: 'even', 9007199254740993::BIGINT: 'odd'})
-    ) t(record, counts, prices, lookup, members, wide)`,
-  );
-  connection.close();
+  const wideEntries = makeData({
+    type: wideEntryField.type,
+    length: 2,
+    children: [
+      makeData({
+        type: new Int64(),
+        length: 2,
+        data: BigInt64Array.from([9007199254740992n, 9007199254740993n]),
+      }),
+      vectorFromArray(["even", "odd"], new Utf8()).data[0],
+    ],
+  });
+  const wideData = makeData({
+    type: new Map_(wideEntryField, false),
+    length: 1,
+    valueOffsets: Int32Array.from([0, 2]),
+    child: wideEntries,
+  });
+  files.nested = parquetFromTable({
+    record: makeVector(recordData),
+    counts: makeVector(countsData),
+    prices: makeVector(pricesData),
+    lookup: makeVector(lookupData),
+    members: makeVector(membersData),
+    wide: makeVector(wideData),
+  });
 });
-after(() => rmSync(dir, { recursive: true, force: true }));
 
 function withDom(run) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body></body></html>", {

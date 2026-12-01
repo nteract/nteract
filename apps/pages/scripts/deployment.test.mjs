@@ -27,14 +27,7 @@ test("fingerprint follows imported auth source and ignores output, generated ups
     writeFileSync(absolute, value);
   };
   try {
-    for (const name of [
-      "package.json",
-      "upstream-provenance.json",
-      "patch-upstream.mjs",
-      "patch-wordgard.mjs",
-      "setup.mjs",
-      "UPSTREAM.md",
-    ])
+    for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
       write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
     write("apps/pages/worker.mjs", 'import "@cloud/identity.ts"; import "@nteract/session";');
     // Setup generates upstream/. An import into it is pinned by setup.mjs and
@@ -96,18 +89,18 @@ test("every deployable target owns a tunnel service, so publication never edits 
         profiles.deploymentProfile(target).frozenTargets ?? [],
       ]),
     ),
-    { page10: [], pages2: [], page11: ["pages2"], page12: ["pages2"] },
+    { pages2: [], page11: ["pages2"], page12: ["pages2"] },
   );
 });
 
 test("service firewall uses its own cgroup, table and mark", () => {
-  const rules = pagesFirewall(998, false, "page10");
-  assert.match(rules, /table inet nteract_page10/);
-  assert.match(rules, /system.slice\/nteract-page10.service/);
-  assert.match(rules, /0x00200000/);
+  const rules = pagesFirewall(998, false, "page11");
+  assert.match(rules, /table inet nteract_page11/);
+  assert.match(rules, /system.slice\/nteract-page11.service/);
+  assert.match(rules, /0x00008000/);
   assert.match(rules, /meta skuid \{ 0, 998 \}/);
   assert.doesNotMatch(rules, /nteract-pages.service|nteract_operator|0x40000000|0x80000000/);
-  assert.throws(() => pagesFirewall(0, false, "page10"));
+  assert.throws(() => pagesFirewall(0, false, "page11"));
   assert.throws(() => pagesFirewall(998), /Unknown Pages deployment target/);
 });
 
@@ -145,7 +138,7 @@ test("DNS defaults to read-only and creates only the exact owned CNAME", async (
   const before = await configureDns({
     token: "fixture",
     tunnelId,
-    target: "page10",
+    target: "page11",
     fetchImpl: fixture.fetchImpl,
   });
   assert.equal(before.present, false);
@@ -153,17 +146,17 @@ test("DNS defaults to read-only and creates only the exact owned CNAME", async (
   const created = await configureDns({
     token: "fixture",
     tunnelId,
-    target: "page10",
+    target: "page11",
     apply: true,
     fetchImpl: fixture.fetchImpl,
   });
   assert.equal(created.changed, true);
-  assert.equal(created.name, "page10.runtimed.run");
+  assert.equal(created.name, "page11.runtimed.run");
   assert.equal(fixture.calls.filter((call) => call.method === "POST").length, 1);
   const again = await configureDns({
     token: "fixture",
     tunnelId,
-    target: "page10",
+    target: "page11",
     apply: true,
     fetchImpl: fixture.fetchImpl,
   });
@@ -173,12 +166,12 @@ test("DNS defaults to read-only and creates only the exact owned CNAME", async (
 test("DNS refuses foreign ownership, another tunnel, and ambiguous records", async () => {
   const desired = {
     id: "b".repeat(32),
-    name: "page10.runtimed.run",
+    name: "page11.runtimed.run",
     type: "CNAME",
     content: `${tunnelId}.cfargotunnel.com`,
     proxied: true,
     ttl: 1,
-    comment: "nteract/pages:experiment:page10",
+    comment: "nteract/pages:experiment:page11",
   };
   for (const records of [
     [{ ...desired, comment: "foreign" }],
@@ -190,7 +183,7 @@ test("DNS refuses foreign ownership, another tunnel, and ambiguous records", asy
       configureDns({
         token: "fixture",
         tunnelId,
-        target: "page10",
+        target: "page11",
         apply: true,
         fetchImpl: fixture.fetchImpl,
       }),
@@ -203,7 +196,7 @@ test("DNS transport errors do not echo credentials", async () => {
     configureDns({
       token: "secret-value",
       tunnelId,
-      target: "page10",
+      target: "page11",
       fetchImpl: async () => {
         throw new Error("secret-value");
       },
@@ -390,7 +383,7 @@ function installFixture(
   {
     failure,
     previous = true,
-    target = "page10",
+    target = "page12",
     fresh = false,
     listeners = "",
     rules = "{}",
@@ -417,7 +410,7 @@ function installFixture(
       build_id: "0123456789ab",
       record_storage: CURRENT_RECORD_STORAGE,
       plain_storage_formats: CURRENT_PLAIN_STORAGE_FORMATS,
-      document_formats: ["page10", "page12"].includes(target)
+      document_formats: ["page12"].includes(target)
         ? { "pages.page": [3], "pages.comments": [2] }
         : { "pages.page": [1], "pages.comments": [1] },
       output_frame_path: OUTPUT_FRAME_PATH,
@@ -724,7 +717,7 @@ test("installer accepts an official runtime with allocator warning stdout", (t) 
     installedRuntime: { version: "WARN allocator background thread unavailable\ncelld 0.6.1\n" },
   });
   fixture.execute();
-  assert.equal(fixture.read("/opt/nteract-page10/celld"), "qualified runtime");
+  assert.equal(fixture.read("/opt/nteract-page12/celld"), "qualified runtime");
 });
 
 test("all Pages targets require the verified 0.6.3 Linux executable", () => {
@@ -749,7 +742,7 @@ test("all Pages targets require the verified 0.6.3 Linux executable", () => {
 for (const installed of ["celld 0.6.1", "celld 0.6.2", "celld 0.6.3"])
   test(`installation permits ${installed} to the pinned release and keeps telemetry on retry`, (t) => {
     const fixture = installFixture(t, {
-      target: "page10",
+      target: "page12",
       installedRuntime: {
         version: installed,
         ...(installed === "celld 0.6.3" && { bytes: "qualified runtime" }),
@@ -757,8 +750,8 @@ for (const installed of ["celld 0.6.1", "celld 0.6.2", "celld 0.6.3"])
     });
     fixture.execute();
     fixture.execute();
-    assert.equal(fixture.read("/opt/nteract-page10/celld"), "qualified runtime");
-    const unit = fixture.read("/etc/systemd/system/nteract-page10.service");
+    assert.equal(fixture.read("/opt/nteract-page12/celld"), "qualified runtime");
+    const unit = fixture.read("/etc/systemd/system/nteract-page12.service");
     assert.match(unit, /Environment=CELLD_OTEL=1\n/);
     assert.match(unit, /Environment=CELLD_OTEL_RETENTION=30d\n/);
     assert.doesNotMatch(unit, /CELLD_OTEL_(?:FLUSH_MS|FLUSH_BYTES|SINK)=/);
@@ -774,29 +767,29 @@ for (const installed of [
 ])
   test(`installation refuses to replace an existing ${installed} build before mutation`, (t) => {
     const fixture = installFixture(t, {
-      target: "page10",
+      target: "pages2",
       installedRuntime: { version: installed },
     });
     assert.throws(
       fixture.execute,
       /newer or unrecognized|same version but a different build|canonical celld release/,
     );
-    assert.equal(fixture.read("/opt/nteract-page10/celld"), "previous runtime");
+    assert.equal(fixture.read("/opt/nteract-pages2/celld"), "previous runtime");
     assert.equal(fs.existsSync(fixture.local(fixture.release)), false);
     assert.ok(fixture.calls.every(({ args }) => args[0] === "--version"));
   });
 
 test("runtime copy mismatch preserves the active executable and can be retried", (t) => {
   const fixture = installFixture(t, {
-    target: "page10",
+    target: "page12",
     failure: "runtime-copy",
     installedRuntime: { version: "celld 0.6.1" },
   });
   assert.throws(fixture.execute, /Copied celld differs/);
-  assert.equal(fixture.read("/opt/nteract-page10/celld"), "previous runtime");
+  assert.equal(fixture.read("/opt/nteract-page12/celld"), "previous runtime");
   assert.ok(fixture.calls.every(({ command }) => command !== "runuser"));
   fixture.execute();
-  assert.equal(fixture.read("/opt/nteract-page10/celld"), "qualified runtime");
+  assert.equal(fixture.read("/opt/nteract-page12/celld"), "qualified runtime");
 });
 
 test("installer rejects unqualified staged or changed source runtimes before mutation", (t) => {
@@ -880,12 +873,12 @@ test("deployment CLI requires an explicit allowlisted target", () => {
   const plan = (args) =>
     JSON.parse(execFileSync(process.execPath, [command.pathname, ...args], { encoding: "utf8" }));
   const pages2 = plan(["--target", "pages2", "plan"]),
-    page10 = plan(["--target", "page10", "plan"]);
+    page12 = plan(["--target", "page12", "plan"]);
   assert.equal(pages2.hostname, "page2.runtimed.run");
-  assert.equal(page10.hostname, "page10.runtimed.run");
+  assert.equal(page12.hostname, "page12.runtimed.run");
   for (const key of ["hostname", "service", "prefix", "listen", "internalListen"])
-    assert.notEqual(page10[key], pages2[key], key);
-  assert.equal(page10.bucket, pages2.bucket);
+    assert.notEqual(page12[key], pages2[key], key);
+  assert.equal(page12.bucket, pages2.bucket);
   assert.throws(
     () => execFileSync(process.execPath, [command.pathname, "plan"], { stdio: "pipe" }),
     /Name the Pages deployment target with --target/,
@@ -898,40 +891,40 @@ test("deployment CLI requires an explicit allowlisted target", () => {
 
 test("prepared stages and manifests cannot cross deployment targets", () => {
   const pages2 = profiles.deploymentProfile("pages2").deployment;
-  const page10 = profiles.deploymentProfile("page10").deployment;
-  assert.equal(profiles.stageTarget("/tmp/nteract-page10-stage-abcd1234"), "page10");
-  assert.equal(profiles.stagePattern("pages2").test("/tmp/nteract-page10-stage-abcd1234"), false);
-  assert.throws(() => profiles.stageTarget("/tmp/nteract-page10-stage-abcd1234/../other"));
+  const page12 = profiles.deploymentProfile("page12").deployment;
+  assert.equal(profiles.stageTarget("/tmp/nteract-page12-stage-abcd1234"), "page12");
+  assert.equal(profiles.stagePattern("pages2").test("/tmp/nteract-page12-stage-abcd1234"), false);
+  assert.throws(() => profiles.stageTarget("/tmp/nteract-page12-stage-abcd1234/../other"));
   assert.throws(() =>
-    profiles.verifyDeployment({ source_sha: "a".repeat(40), deployment: pages2 }, "page10"),
+    profiles.verifyDeployment({ source_sha: "a".repeat(40), deployment: pages2 }, "page12"),
   );
   assert.throws(() =>
-    profiles.verifyDeployment({ source_sha: "a".repeat(40), deployment: page10 }),
+    profiles.verifyDeployment({ source_sha: "a".repeat(40), deployment: page12 }),
   );
   assert.throws(() => profiles.stagePattern(), /Unknown Pages deployment target/);
 });
 
-test("page10 firewall refreshes only its own table and cgroup", () => {
-  const rules = pagesFirewall(999, true, "page10");
-  assert.match(rules, /^delete table inet nteract_page10\n/);
-  assert.match(rules, /system.slice\/nteract-page10.service/);
-  assert.match(rules, /0x00200000/);
+test("page11 firewall refreshes only its own table and cgroup", () => {
+  const rules = pagesFirewall(999, true, "page11");
+  assert.match(rules, /^delete table inet nteract_page11\n/);
+  assert.match(rules, /system.slice\/nteract-page11.service/);
+  assert.match(rules, /0x00008000/);
   assert.doesNotMatch(rules, /pages.live|0x00100000/);
 });
 
-test("page10 DNS is independently owned and never adopts another target's records", async () => {
+test("page11 DNS is independently owned and never adopts another target's records", async () => {
   const fixture = dnsFixture();
-  const args = { token: "fixture", tunnelId, target: "page10", fetchImpl: fixture.fetchImpl };
+  const args = { token: "fixture", tunnelId, target: "page11", fetchImpl: fixture.fetchImpl };
   assert.equal((await configureDns(args)).present, false);
   assert.ok(fixture.calls.every(({ method }) => method === "GET"));
   const created = await configureDns({ ...args, apply: true });
-  assert.equal(created.name, "page10.runtimed.run");
+  assert.equal(created.name, "page11.runtimed.run");
   assert.equal(created.changed, true);
   assert.equal((await configureDns({ ...args, apply: true })).changed, false);
   const foreign = dnsFixture([
     {
       id: "b".repeat(32),
-      name: "page10.runtimed.run",
+      name: "page11.runtimed.run",
       type: "CNAME",
       content: `${tunnelId}.cfargotunnel.com`,
       proxied: true,
@@ -994,8 +987,8 @@ for (const target of profiles.QUALIFIED_TARGETS)
     }
   });
 
-test("page10 installation rejects a pages2 manifest before running any host command", (t) => {
-  const fixture = installFixture(t, { target: "page10" });
+test("page12 installation rejects a pages2 manifest before running any host command", (t) => {
+  const fixture = installFixture(t, { target: "page12" });
   fixture.write(
     fixture.stage + "/manifest.json",
     JSON.stringify({
@@ -1007,27 +1000,27 @@ test("page10 installation rejects a pages2 manifest before running any host comm
   assert.equal(fixture.calls.length, 0);
 });
 
-test("new page10 setup tolerates foreign resources but rejects its own port or mark collisions", (t) => {
+test("new page12 setup tolerates foreign resources but rejects its own port or mark collisions", (t) => {
   const existing =
     "LISTEN 0 4096 127.0.0.1:9481 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:19481 0.0.0.0:*";
   const fixture = installFixture(t, {
-    target: "page10",
+    target: "page12",
     fresh: true,
     listeners: existing,
-    rules: '{"name":"nteract_page12","mark":16384}',
+    rules: '{"name":"nteract_other","mark":1048576}',
   });
   fixture.execute();
   assert.equal(
     JSON.parse(fixture.read(fixture.configDir + "/ownership.json")).hostname,
-    "page10.runtimed.run",
+    "page12.runtimed.run",
   );
   const prefixCheck = fixture.calls.find(({ command }) => command === "/usr/local/bin/aws");
-  assert.equal(prefixCheck.args[prefixCheck.args.indexOf("--prefix") + 1], "standalone/page10/");
+  assert.equal(prefixCheck.args[prefixCheck.args.indexOf("--prefix") + 1], "standalone/page12/");
   for (const collision of [
-    { listeners: existing + "\nLISTEN 0 4096 127.0.0.1:9480 0.0.0.0:*" },
-    { rules: '{"mark":2097152}' },
+    { listeners: existing + "\nLISTEN 0 4096 127.0.0.1:9484 0.0.0.0:*" },
+    { rules: '{"mark":16384}' },
   ]) {
-    const rejected = installFixture(t, { target: "page10", fresh: true, ...collision });
+    const rejected = installFixture(t, { target: "page12", fresh: true, ...collision });
     assert.throws(rejected.execute, /port is occupied|firewall namespace or mark is occupied/);
     assert.equal(
       rejected.calls.some(({ command }) => command === "useradd"),
@@ -1043,7 +1036,7 @@ test("every deploy profile owns distinct hosts, ports, prefixes and firewall res
   // Every profile, so a new one can't skip the check. Ports are compared
   // across hosts too: a profile may move hosts, and its ports must stay free.
   const targets = profiles.DEPLOYMENT_TARGETS;
-  assert.deepEqual(targets, ["page10", "pages2", "page11", "page12"]);
+  assert.deepEqual(targets, ["pages2", "page11", "page12"]);
   const seen = new Map();
   const claim = (kind, value, target) => {
     if (value === undefined) return;
@@ -1137,7 +1130,7 @@ for (const target of Object.keys(frozenBy))
   });
 
 test("company viewing and the catalog index are enabled for every serving target", (t) => {
-  for (const target of ["page10", "pages2", "page11", "page12"]) {
+  for (const target of ["pages2", "page11", "page12"]) {
     const f = installFixture(t, { target });
     f.execute();
     const config = JSON.parse(f.read(f.release + "/wrangler.json"));
@@ -1156,9 +1149,7 @@ test("company viewing and the catalog index are enabled for every serving target
 });
 
 const outputTarget = () =>
-  ["page10", "pages2", "page11", "page12"].find(
-    (target) => profiles.deploymentProfile(target).output,
-  );
+  ["pages2", "page11", "page12"].find((target) => profiles.deploymentProfile(target).output);
 
 test("the installer mounts the receipt's frame path once the output service serves its bootstrap", (t) => {
   const target = outputTarget();
@@ -1213,8 +1204,8 @@ test("the installer refuses a release whose frame bootstrap the output service d
   }
 });
 
-test("lab1 and lab2 serving targets retain the local build's isolated usage binding and UTC crons", (t) => {
-  for (const target of ["page10", "pages2"]) {
+test("lab2 serving targets retain the local build's isolated usage binding and UTC crons", (t) => {
+  for (const target of ["pages2", "page12"]) {
     const f = installFixture(t, { target });
     f.execute();
     const config = JSON.parse(f.read(f.release + "/wrangler.json"));
@@ -1226,13 +1217,13 @@ test("lab1 and lab2 serving targets retain the local build's isolated usage bind
     assert.deepEqual(config.triggers, { crons: ["5 0 * * *", "35 * * * *"] });
   }
   assert.notEqual(
-    profiles.deploymentProfile("page10").deployment.prefix,
+    profiles.deploymentProfile("page12").deployment.prefix,
     profiles.deploymentProfile("pages2").deployment.prefix,
   );
 });
 
 test("the installer writes the single session secret until a keyring file exists", (t) => {
-  const f = installFixture(t, { target: "page10" });
+  const f = installFixture(t, { target: "page12" });
   f.execute();
   const vars = JSON.parse(f.read(f.release + "/wrangler.json")).vars;
   assert.equal(vars.NOTEBOOK_CLOUD_APP_SESSION_SECRET, "fixture-only-session-secret");
@@ -1240,7 +1231,7 @@ test("the installer writes the single session secret until a keyring file exists
 });
 
 test("the installer writes a keyring file as the session keys var and drops the secret", (t) => {
-  const f = installFixture(t, { target: "page10" });
+  const f = installFixture(t, { target: "page12" });
   const keyring = {
     active: "k2",
     keys: { k1: "k1-fixture-session-key-".repeat(2), k2: "k2-fixture-session-key-".repeat(2) },
@@ -1254,7 +1245,7 @@ test("the installer writes a keyring file as the session keys var and drops the 
 });
 
 test("the installer refuses a malformed keyring file before it writes anything", (t) => {
-  const f = installFixture(t, { target: "page10" });
+  const f = installFixture(t, { target: "pages2" });
   f.write(
     f.configDir + "/session-keys.json",
     JSON.stringify({ active: "k2", keys: { k1: "k1-fixture-session-key-".repeat(2) } }),
@@ -1269,40 +1260,40 @@ test("the installer refuses a malformed keyring file before it writes anything",
   );
 });
 
-test("fresh Page10 installation owns its origin, storage, runtime and service", (t) => {
-  const target = "page10";
+test("fresh Page12 installation owns its origin, storage, runtime and service", (t) => {
+  const target = "page12";
   const profile = profiles.deploymentProfile(target);
   assert.deepEqual(profiles.selectTarget(["--target", target, "plan"]), { target, args: ["plan"] });
   assert.doesNotThrow(() => profiles.assertQualifiedDeploymentTarget(target));
   const f = installFixture(t, { target, fresh: true });
   f.execute();
   const config = JSON.parse(f.read(f.release + "/wrangler.json"));
-  assert.equal(config.vars.NOTEBOOK_CLOUD_PUBLIC_ORIGIN, "https://page10.runtimed.run");
-  assert.equal(config.vars.NOTEBOOK_CLOUD_OIDC_REDIRECT_URI, "https://page10.runtimed.run/oidc");
+  assert.equal(config.vars.NOTEBOOK_CLOUD_PUBLIC_ORIGIN, "https://page12.runtimed.run");
+  assert.equal(config.vars.NOTEBOOK_CLOUD_OIDC_REDIRECT_URI, "https://page12.runtimed.run/oidc");
   assert.equal(config.vars.PAGES_COMPANY_VIEW_DOMAINS, "anaconda.com");
   assert.equal(config.vars.PAGES_CATALOG_INDEX, "1");
   assert.equal(config.vars.PAGES_DEFAULT_PAGE_QUOTA, "250");
-  const unit = f.read("/etc/systemd/system/nteract-page10.service");
+  const unit = f.read("/etc/systemd/system/nteract-page12.service");
   assert.match(unit, /Environment=OTEL_TRACES_SAMPLER=always_on\n/);
-  assert.match(unit, /User=nteract-page10\n/);
-  assert.match(unit, /WorkingDirectory=\/var\/lib\/nteract-page10\n/);
+  assert.match(unit, /User=nteract-page12\n/);
+  assert.match(unit, /WorkingDirectory=\/var\/lib\/nteract-page12\n/);
   assert.match(
     unit,
-    /ExecStart=\/opt\/nteract-page10\/celld --bucket s3:\/\/[^ ]+\/standalone\/page10 /,
+    /ExecStart=\/opt\/nteract-page12\/celld --bucket s3:\/\/[^ ]+\/standalone\/page12 /,
   );
-  assert.match(unit, /--listen 127[.]0[.]0[.]1:9480 --internal-listen 127[.]0[.]0[.]1:19480/);
+  assert.match(unit, /--listen 127[.]0[.]0[.]1:9484 --internal-listen 127[.]0[.]0[.]1:19484/);
   // Each service starts from its own installed copy of the firewall helper and
   // profiles, so installing one target never changes another's copy.
   assert.match(
     unit,
-    /ExecStartPre=\+\/usr\/bin\/node \/opt\/nteract-page10\/firewall[.]mjs --target page10\n/,
+    /ExecStartPre=\+\/usr\/bin\/node \/opt\/nteract-page12\/firewall[.]mjs --target page12\n/,
   );
-  assert.equal(f.read("/opt/nteract-page10/firewall.mjs"), "fixture firewall");
-  assert.equal(f.read("/opt/nteract-page10/profiles.mjs"), "fixture profiles");
+  assert.equal(f.read("/opt/nteract-page12/firewall.mjs"), "fixture firewall");
+  assert.equal(f.read("/opt/nteract-page12/profiles.mjs"), "fixture profiles");
   const prefixCheck = f.calls.find(
     ({ command, args }) => command === "/usr/local/bin/aws" && args.includes("--prefix"),
   );
-  assert.equal(prefixCheck.args[prefixCheck.args.indexOf("--prefix") + 1], "standalone/page10/");
+  assert.equal(prefixCheck.args[prefixCheck.args.indexOf("--prefix") + 1], "standalone/page12/");
   assert.ok(
     f.calls
       .filter(
@@ -1311,7 +1302,7 @@ test("fresh Page10 installation owns its origin, storage, runtime and service", 
       )
       .every(({ args }) => args[1] === profile.deployment.service),
   );
-  assert.equal(profile.frozenTargets, undefined);
+  assert.deepEqual(profile.frozenTargets, ["pages2"]);
 });
 
 test("pages2 is a fresh lab2 target with Pages' flags and plain sync only", () => {
@@ -1325,7 +1316,7 @@ test("pages2 is a fresh lab2 target with Pages' flags and plain sync only", () =
     host: "lab2",
     hostname: "page2.runtimed.run",
     service: "nteract-pages2",
-    bucket: profiles.deploymentProfile("page10").deployment.bucket,
+    bucket: profiles.deploymentProfile("page12").deployment.bucket,
     prefix: "standalone/pages2",
     region: "us-east-1",
     listen: "127.0.0.1:9482",
@@ -1334,8 +1325,7 @@ test("pages2 is a fresh lab2 target with Pages' flags and plain sync only", () =
     requiredVersion: "celld 0.6.3",
   });
   assert.equal(profiles.stageTarget("/tmp/nteract-pages2-stage-abcd1234"), "pages2");
-  // Page10's flags carry over. Only owned resources differ, plus lab2's lack of
-  // a shared connector and of frozen neighbors.
+  // Feature flags match across lab2 targets; only owned resources and limits differ.
   const owned = [
     "deployment",
     "firewallTable",
@@ -1343,15 +1333,14 @@ test("pages2 is a fresh lab2 target with Pages' flags and plain sync only", () =
     "firewallComment",
     "tunnelService",
     "tunnelSlots",
-    "sharedTunnel",
+    "memory",
     "frozenTargets",
   ];
   const flags = (name) =>
     Object.fromEntries(
       Object.entries(profiles.deploymentProfile(name)).filter(([key]) => !owned.includes(key)),
     );
-  assert.deepEqual(flags("pages2"), flags("page10"));
-  assert.equal(profile.sharedTunnel, false);
+  assert.deepEqual(flags("pages2"), flags("page11"));
   assert.equal(profile.frozenTargets, undefined);
   assert.deepEqual(profile.d1, profiles.AUTH_D1);
   assert.deepEqual(profiles.unitMemory(profile), { maxRssMb: 2560, memoryMax: "4G" });
@@ -1380,7 +1369,6 @@ test("page11 owns a new namespace with its own plain backend storage floor", () 
   assert.equal(p.deployment.hostname, "page11.runtimed.run");
   assert.equal(p.deployment.prefix, "standalone/page11");
   assert.deepEqual(p.frozenTargets, ["pages2"]);
-  assert.equal(p.sharedTunnel, false);
   assert.equal(Number(p.firewallMark) & 0x00ff0000, 0, "avoid Tailscale's mark mask");
   assert.deepEqual(profiles.unitMemory(p), { maxRssMb: 1280, memoryMax: "2G" });
   assert.deepEqual(
@@ -1400,7 +1388,7 @@ test("page11 owns a new namespace with its own plain backend storage floor", () 
 
 test("page11 installation and retry preserve neighbors and own existing data", (t) => {
   const f = installFixture(t, { target: "page11", fresh: true });
-  const neighbors = ["nteract-pages2", "nteract-page10", "nteract-page12"];
+  const neighbors = ["nteract-pages2", "nteract-page12"];
   const sentinels = neighbors.flatMap((name) => [
     `/etc/${name}/ownership.json`,
     `/var/lib/${name}/keep`,
@@ -1464,7 +1452,7 @@ test("page11 DNS refuses neighboring ownership and retries only its own record",
   assert.equal((await configureDns(args)).present, false);
   assert.equal((await configureDns({ ...args, apply: true })).name, "page11.runtimed.run");
   assert.equal((await configureDns({ ...args, apply: true })).changed, false);
-  for (const owner of ["pages2", "page10", "page12"]) {
+  for (const owner of ["pages2", "page12"]) {
     const foreign = dnsFixture([
       {
         id: "b".repeat(32),
@@ -1524,7 +1512,7 @@ test("fresh pages2 installation owns page2.runtimed.run, its prefix and its unit
 // something it reads at startup changed.
 function liveFixture(t, options = {}) {
   const f = installFixture(t, {
-    target: "page10",
+    target: "page12",
     installedRuntime: { version: "celld 0.6.3", bytes: "qualified runtime" },
     ...options,
   });
@@ -1586,7 +1574,7 @@ for (const [input, reason] of [
 
 test("a rendered unit that differs on disk is rewritten, reloaded and restarted", (t) => {
   const f = liveFixture(t);
-  const unit = "/etc/systemd/system/nteract-page10.service";
+  const unit = "/etc/systemd/system/nteract-page12.service";
   const rendered = f.read(unit);
   const old = rendered.replace("CELLD_TOKIO_THREADS=2", "CELLD_TOKIO_THREADS=1");
   f.write(unit, old);
@@ -1617,7 +1605,7 @@ test("a changed firewall helper applies in place without a restart", (t) => {
   assert.deepEqual(commands(f, "restart"), []);
   assert.deepEqual(
     f.calls.filter(({ command }) => command === "/usr/bin/node").map(({ args }) => [...args]),
-    [["/opt/nteract-page10/firewall.mjs", "--target", "page10"]],
+    [["/opt/nteract-page12/firewall.mjs", "--target", "page12"]],
   );
   assert.equal(f.outputs.at(-1).firewall_applied, true);
 });
@@ -1642,7 +1630,7 @@ test("adoption that never serves the new build fails loudly and keeps the record
   nextRelease(f);
   assert.throws(
     f.execute,
-    /Local node 127[.]0[.]0[.]1:9480 build ba9876543210 did not serve within 120000 ms; last: ok=true build=0123456789ab/,
+    /Local node 127[.]0[.]0[.]1:9484 build ba9876543210 did not serve within 120000 ms; last: ok=true build=0123456789ab/,
   );
   assert.deepEqual(commands(f, "restart"), []);
   assert.equal(f.read(f.configDir + "/running.json"), before);
@@ -1729,8 +1717,8 @@ test("a record from an earlier process is ignored, and the current one observed"
 
 // Drop-ins and daemon-reload: the unit is what systemd loads, not only the
 // fragment the installer renders.
-const unitPath = "/etc/systemd/system/nteract-page10.service";
-const dropIn = "/etc/systemd/system/nteract-page10.service.d/zz-test.conf";
+const unitPath = "/etc/systemd/system/nteract-page12.service";
+const dropIn = "/etc/systemd/system/nteract-page12.service.d/zz-test.conf";
 const unitDigest = (fragment, dropIns = []) =>
   createHash("sha256").update(activation.unitInput(fragment, dropIns)).digest("hex");
 
@@ -1883,12 +1871,12 @@ test("a restart that never serves times out at 240 s and names the rollback", (t
   assert.match(
     message,
     new RegExp(
-      "previous deployment c0ffee0123456789 is recorded in /etc/nteract-page10/rollout-c{40}/previous-deployment[.]json",
+      "previous deployment c0ffee0123456789 is recorded in /etc/nteract-page12/rollout-c{40}/previous-deployment[.]json",
     ),
   );
   assert.match(
     message,
-    /sudo runuser -u nteract-page10 -- \/opt\/nteract-page10\/celld deploy \/opt\/nteract-page10\/releases\/a{40} --bucket s3:\/\/\S+\/standalone\/page10 --region us-east-1 --json/,
+    /sudo runuser -u nteract-page12 -- \/opt\/nteract-page12\/celld deploy \/opt\/nteract-page12\/releases\/a{40} --bucket s3:\/\/\S+\/standalone\/page12 --region us-east-1 --json/,
   );
   assert.equal(commands(f, "restart").length, 1);
   assert.ok(clock.now - start >= 240_000 && clock.now - start < 250_000);
@@ -1898,7 +1886,7 @@ test("a restart that never serves times out at 240 s and names the rollback", (t
 test("a timeout without an earlier deployment says so", (t) => {
   const clock = { now: 1_000_000 };
   const f = installFixture(t, {
-    target: "page10",
+    target: "page12",
     clock,
     health: () => JSON.stringify({ ok: false }),
   });
@@ -1906,20 +1894,20 @@ test("a timeout without an earlier deployment says so", (t) => {
 });
 
 // Fleet-wide serving: every live node's /state names the deployed version.
-const peer = { node: "node_" + "2".repeat(32), addr: "172.31.1.233:19480", expires_ms: 9e15 };
-const self = { node: "node_" + "1".repeat(32), addr: "172.31.1.152:19480", expires_ms: 9e15 };
+const peer = { node: "node_" + "2".repeat(32), addr: "172.31.1.233:19484", expires_ms: 9e15 };
+const self = { node: "node_" + "1".repeat(32), addr: "172.31.1.152:19484", expires_ms: 9e15 };
 
 test("install waits until every live node runs the deployed version", (t) => {
   const clock = { now: 1_000_000 };
   let polls = 0;
   const f = installFixture(t, {
-    target: "page10",
+    target: "page12",
     clock,
     nodes: [
       self,
       peer,
       { ...peer, node: "node_" + "3".repeat(32), expires_ms: 1 },
-      // lab1's previous process, same listener, lease not yet expired.
+      // lab2's previous process, same listener, lease not yet expired.
       { ...self, node: "node_" + "4".repeat(32), expires_ms: self.expires_ms - 5000 },
     ],
     nodeVersion: (addr, deployed) =>
@@ -1940,7 +1928,7 @@ test("install waits until every live node runs the deployed version", (t) => {
 test("a node that never adopts fails the install after the local record", (t) => {
   const clock = { now: 1_000_000 };
   const f = installFixture(t, {
-    target: "page10",
+    target: "page12",
     clock,
     nodes: [self, peer],
     nodeVersion: (addr, deployed) => (addr === peer.addr ? "0000000000000000" : deployed),
@@ -1970,10 +1958,10 @@ const PLAIN = {
 test("a release without plain storage is refused for a target that has enabled it", () => {
   for (const receipt of [PRE_PLAIN, { ...PRE_PLAIN, record_storage: ["local", "buffered"] }])
     assert.throws(
-      () => profiles.assertReleaseOpensTargetPages("page10", receipt),
+      () => profiles.assertReleaseOpensTargetPages("page12", receipt),
       (error) => {
-        assert.match(error.message, /^Refusing release d{12} \(build 9ae4ed83e44e\) for page10: /);
-        assert.match(error.message, /page10 may hold "automerge" Pages/);
+        assert.match(error.message, /^Refusing release d{12} \(build 9ae4ed83e44e\) for page12: /);
+        assert.match(error.message, /page12 may hold "automerge" Pages/);
         assert.match(error.message, /RECORD_STORAGE_HISTORY lists it\)/);
         assert.match(error.message, /Unsupported Page record storage mode/);
         return true;
@@ -1982,14 +1970,14 @@ test("a release without plain storage is refused for a target that has enabled i
 });
 
 test("a release that declares plain storage qualifies for a target that has enabled it", () => {
-  assert.doesNotThrow(() => profiles.assertReleaseOpensTargetPages("page10", PLAIN));
+  assert.doesNotThrow(() => profiles.assertReleaseOpensTargetPages("page12", PLAIN));
 });
 
 test("plain targets refuse receipts that know automerge but not the current plain format", () => {
   for (const formats of [undefined, [], ["v1"]]) {
     const receipt = { ...PLAIN, plain_storage_formats: formats };
     assert.throws(
-      () => profiles.assertReleaseOpensTargetPages("page10", receipt),
+      () => profiles.assertReleaseOpensTargetPages("page12", receipt),
       /plain_storage_formats.*doc-store-v2-host-actor-prefix/,
     );
     assert.throws(
@@ -1998,7 +1986,7 @@ test("plain targets refuse receipts that know automerge but not the current plai
     );
     assert.throws(
       () =>
-        profiles.assertReleaseOpensTargetPages("page10", receipt, [
+        profiles.assertReleaseOpensTargetPages("page12", receipt, [
           { mode: "automerge", release: "old" },
         ]),
       /plain_storage_formats/,
@@ -2009,17 +1997,17 @@ test("plain targets refuse receipts that know automerge but not the current plai
 test("a release must list the document formats a target's documents are in", () => {
   const format1 = { "pages.page": [1], "pages.comments": [1] };
   const format3 = { "pages.page": [3], "pages.comments": [2] };
-  // page10 holds pages.page 3 and pages.comments 2. The other targets hold
+  // page12 holds pages.page 3 and pages.comments 2. The other targets hold
   // format 1 of both.
   for (const [target, formats] of [
-    ["page10", format3],
+    ["page12", format3],
     ["pages2", format1],
     ["page11", format1],
   ])
     assert.doesNotThrow(() =>
       profiles.assertReleaseOpensTargetPages(target, { ...PLAIN, document_formats: formats }),
     );
-  // A current build reads pages.page 3: page10 accepts it and the format 1
+  // A current build reads pages.page 3: page12 accepts it and the format 1
   // targets refuse it.
   for (const target of ["pages2", "page11"])
     assert.throws(
@@ -2028,24 +2016,24 @@ test("a release must list the document formats a target's documents are in", () 
       target,
     );
   assert.throws(
-    () => profiles.assertReleaseOpensTargetPages("page10", { ...PLAIN, document_formats: format1 }),
-    /page10's pages\.page documents are in format 3/,
+    () => profiles.assertReleaseOpensTargetPages("page12", { ...PLAIN, document_formats: format1 }),
+    /page12's pages\.page documents are in format 3/,
   );
-  // A build that reads the formats before these doesn't open page10.
+  // A build that reads the formats before these doesn't open page12.
   assert.throws(
     () =>
-      profiles.assertReleaseOpensTargetPages("page10", {
+      profiles.assertReleaseOpensTargetPages("page12", {
         ...PLAIN,
         document_formats: { "pages.page": [2], "pages.comments": [1] },
       }),
-    /page10's pages\.page documents are in format 3/,
+    /page12's pages\.page documents are in format 3/,
   );
   // A receipt built before the field wrote and read format 1 of both types.
   const { document_formats: _absent, ...beforeField } = PLAIN;
   assert.doesNotThrow(() => profiles.assertReleaseOpensTargetPages("pages2", beforeField));
   assert.throws(
-    () => profiles.assertReleaseOpensTargetPages("page10", beforeField),
-    /page10's pages\.page documents are in format 3/,
+    () => profiles.assertReleaseOpensTargetPages("page12", beforeField),
+    /page12's pages\.page documents are in format 3/,
   );
   for (const [type, listed, format] of [
     ["pages.page", [2], 3],
@@ -2055,15 +2043,15 @@ test("a release must list the document formats a target's documents are in", () 
   ])
     assert.throws(
       () =>
-        profiles.assertReleaseOpensTargetPages("page10", {
+        profiles.assertReleaseOpensTargetPages("page12", {
           ...PLAIN,
           document_formats: { ...format3, [type]: listed },
         }),
       (error) => {
-        assert.match(error.message, /^Refusing release d{12} \(build 9ae4ed83e44e\) for page10: /);
+        assert.match(error.message, /^Refusing release d{12} \(build 9ae4ed83e44e\) for page12: /);
         assert.match(
           error.message,
-          new RegExp(`page10's ${type.replace(".", "\\.")} documents are in format ${format}`),
+          new RegExp(`page12's ${type.replace(".", "\\.")} documents are in format ${format}`),
         );
         assert.match(error.message, /lists document_formats/);
         return true;
@@ -2073,7 +2061,7 @@ test("a release must list the document formats a target's documents are in", () 
   // lists no formats opens no documents.
   for (const document_formats of [{}, null, [], "pages.page:3", { "pages.page": "3" }])
     assert.throws(
-      () => profiles.assertReleaseOpensTargetPages("page10", { ...PLAIN, document_formats }),
+      () => profiles.assertReleaseOpensTargetPages("page12", { ...PLAIN, document_formats }),
       /documents are in format 3/,
       JSON.stringify(document_formats),
     );
@@ -2081,7 +2069,7 @@ test("a release must list the document formats a target's documents are in", () 
 
 test("install refuses an old plain format before any write", (t) => {
   const f = installFixture(t, {
-    target: "page10",
+    target: "pages2",
     buildReceipt: { ...PLAIN, plain_storage_formats: undefined },
   });
   assert.throws(f.execute, /plain_storage_formats/);
@@ -2137,7 +2125,7 @@ for (const [label, receipt, error] of [
 
 test("a release the host ran with plain storage is named beside the target's history", () => {
   assert.deepEqual(
-    [...profiles.targetRecordStorage("page10", [{ mode: "automerge", release: "a2c9d5dded35" }])],
+    [...profiles.targetRecordStorage("page12", [{ mode: "automerge", release: "a2c9d5dded35" }])],
     [
       [
         "automerge",
@@ -2150,10 +2138,10 @@ test("a release the host ran with plain storage is named beside the target's his
   );
   assert.throws(
     () =>
-      profiles.assertReleaseOpensTargetPages("page10", PRE_PLAIN, [
+      profiles.assertReleaseOpensTargetPages("page12", PRE_PLAIN, [
         { mode: "automerge", release: "a2c9d5dded35" },
       ]),
-    /page10 may hold "automerge" Pages \(RECORD_STORAGE_HISTORY lists it; release a2c9d5dded35 on the host was configured with it\)/,
+    /page12 may hold "automerge" Pages \(RECORD_STORAGE_HISTORY lists it; release a2c9d5dded35 on the host was configured with it\)/,
   );
 });
 
@@ -2173,12 +2161,12 @@ test("pages2 refuses a release without plain storage from its history alone", ()
 });
 
 test("serving targets hold plain Pages for good, and no profile names record storage", () => {
-  for (const target of ["page10", "pages2", "page11", "page12"]) {
+  for (const target of ["pages2", "page11", "page12"]) {
     const profile = profiles.deploymentProfile(target);
     for (const key of ["recordStorage", "recordStorageMigration", "asyncPersistence"])
       assert.equal(profile[key], undefined, `${target} ${key}`);
   }
-  assert.deepEqual(profiles.RECORD_STORAGE_HISTORY.page10, ["automerge"]);
+  assert.deepEqual(profiles.RECORD_STORAGE_HISTORY.page12, ["automerge"]);
   assert.deepEqual(profiles.RECORD_STORAGE_HISTORY.pages2, ["automerge"]);
 });
 
@@ -2200,13 +2188,13 @@ test("the build receipt lists every record storage mode the Worker opens", async
   assert.match(worker, /!RECORD_STORAGE_MODES\.includes\(metadata\.recordStorage\)/);
 });
 
-test("Page10 refuses to install a release without plain storage before any write", (t) => {
+test("pages2 refuses to install a release without plain storage before any write", (t) => {
   const f = installFixture(t, {
-    target: "page10",
+    target: "pages2",
     installedRuntime: { version: "celld 0.6.3", bytes: "qualified runtime" },
     buildReceipt: { build_id: PRE_PLAIN.build_id },
   });
-  assert.throws(f.execute, /Refusing release a{12} \(build 9ae4ed83e44e\) for page10: /);
+  assert.throws(f.execute, /Refusing release a{12} \(build 9ae4ed83e44e\) for pages2: /);
   assert.ok(f.calls.every(({ args }) => args[0] === "--version"));
   assert.equal(fs.existsSync(f.local(f.release)), false);
   assert.equal(fs.existsSync(f.local(f.audit)), false);
@@ -2215,11 +2203,11 @@ test("Page10 refuses to install a release without plain storage before any write
 
 test("a host release configured with plain storage blocks a release without it", (t) => {
   const f = installFixture(t, {
-    target: "page10",
+    target: "pages2",
     buildReceipt: { build_id: PRE_PLAIN.build_id },
   });
   f.write(
-    "/opt/nteract-page10/releases/" + "e".repeat(40) + "/wrangler.json",
+    "/opt/nteract-pages2/releases/" + "e".repeat(40) + "/wrangler.json",
     JSON.stringify({ vars: { PAGES_RECORD_STORAGE: "automerge" } }),
   );
   assert.throws(f.execute, /release e{12} on the host was configured with it/);
@@ -2259,21 +2247,21 @@ test("a timeout does not name a rollback to a release without the plain format c
     message,
     /previous deployment c0ffee0123456789 is recorded in .*, but do not roll back/,
   );
-  assert.match(message, /Refusing release a{12} \(build 0123456789ab\) for page10: /);
+  assert.match(message, /Refusing release a{12} \(build 0123456789ab\) for page12: /);
   assert.doesNotMatch(message, /Roll back with/);
   assert.match(message, /plain_storage_formats/);
 });
 
 test("serving targets shed above 2.5 GB and a profile without memory keeps the default limits", () => {
-  for (const target of ["page10", "pages2"])
-    assert.deepEqual(profiles.unitMemory(profiles.deploymentProfile(target)), {
-      maxRssMb: 2560,
-      memoryMax: "4G",
-    });
-  assert.deepEqual(profiles.unitMemory(profiles.deploymentProfile("page11")), {
-    maxRssMb: 1280,
-    memoryMax: "2G",
+  assert.deepEqual(profiles.unitMemory(profiles.deploymentProfile("pages2")), {
+    maxRssMb: 2560,
+    memoryMax: "4G",
   });
+  for (const target of ["page11", "page12"])
+    assert.deepEqual(profiles.unitMemory(profiles.deploymentProfile(target)), {
+      maxRssMb: 1280,
+      memoryMax: "2G",
+    });
   assert.deepEqual(profiles.unitMemory({}), profiles.DEFAULT_MEMORY);
   assert.deepEqual(profiles.DEFAULT_MEMORY, { maxRssMb: 768, memoryMax: "1G" });
   for (const memory of [
@@ -2293,7 +2281,7 @@ const FIXTURE_KEYRING = {
 };
 
 test("the installer refuses a host with neither a keyring nor the single secret", (t) => {
-  const f = installFixture(t, { target: "page10" });
+  const f = installFixture(t, { target: "pages2" });
   fs.rmSync(f.local(f.configDir + "/session-secret"));
   assert.throws(f.execute, /Neither .*session-keys[.]json nor .*session-secret exists/);
   assert.equal(fs.existsSync(f.local(f.release)), false);
@@ -2318,7 +2306,7 @@ test("a keyring install records when the Worker began signing and carries it alo
   // The node reported the recorded deployment before this install: same line.
   assert.ok(
     f.calls.some(
-      ({ command, args }) => command === "curl" && args.at(-1) === "http://127.0.0.1:19480/state",
+      ({ command, args }) => command === "curl" && args.at(-1) === "http://127.0.0.1:19484/state",
     ),
   );
   nextRelease(f, "cd9876543210", "d");
@@ -2350,7 +2338,7 @@ test("a keyring install gives older release configs the current session vars", (
   f.execute();
   for (const sha of ["a", "c"])
     assert.doesNotMatch(
-      f.read("/opt/nteract-page10/releases/" + sha.repeat(40) + "/wrangler.json"),
+      f.read("/opt/nteract-page12/releases/" + sha.repeat(40) + "/wrangler.json"),
       /k1-fixture-session-key/,
     );
 });

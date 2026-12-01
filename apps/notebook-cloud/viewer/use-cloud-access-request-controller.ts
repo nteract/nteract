@@ -16,10 +16,10 @@
  * (`viewerInputs$`, Phase 6).
  */
 
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { BehaviorSubject } from "rxjs";
+import { useEffect, useRef } from "react";
 import { useObservableProjection } from "@/components/notebook/state/observable-binding";
 import { useCloudStores } from "./cloud-stores-context";
+import { useLiveInputs } from "./use-live-inputs";
 import type { CloudAccessRequestInputs } from "./cloud-access-request-store";
 import type { CloudAccessFactsProjection, CloudAccessRequestFacts } from "./cloud-access-facts";
 import type { CloudNotebookCatalogAccessScope } from "./cloud-notebook-catalog-access";
@@ -59,22 +59,6 @@ export interface UseCloudAccessRequestControllerParams {
   onRetryLiveConnection: () => void;
   /** Re-read prototype auth after a scope-refresh transition. */
   onRefreshAuth: () => void;
-}
-
-/**
- * A `BehaviorSubject` re-pushed on every render. Seeded synchronously so the
- * store's drivers read the current inputs the moment `activate` subscribes.
- */
-function useLiveInputs<T>(value: T): BehaviorSubject<T> {
-  const subjectRef = useRef<BehaviorSubject<T> | null>(null);
-  if (subjectRef.current === null) {
-    subjectRef.current = new BehaviorSubject(value);
-  }
-  const subject = subjectRef.current;
-  useLayoutEffect(() => {
-    subject.next(value);
-  });
-  return subject;
 }
 
 /**

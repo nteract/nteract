@@ -445,10 +445,11 @@ test("a Page holds ten views, each served; an eleventh is refused naming them", 
 
 test("set_view, then insert_node after a paragraph's id, puts the view inside its block", async (t) => {
   const h = await viewsHost(t);
+  const initial = await h.tool(h.host, "read_page", { comments: "none" });
   const prose = await h.edit(h.host, [
     {
-      op: "replace_block_markdown",
-      node_id: (await h.tool(h.host, "read_page", {})).body.blocks[0].node_id,
+      op: "replace_nodes",
+      node_id: initial.body.outline.entries[0].node_id,
       markdown: "Before the chart.\n\nAfter the chart.",
     },
   ]);
@@ -537,24 +538,24 @@ test("insert_node places a view the Page holds and refuses one it doesn't", asyn
   assert.ok(read.body.schema_features.includes("view"), "the Page carries the view stamp");
   assert.ok(documentFeatures(h.host.handle.doc()).includes("view"));
 
-  // A rewrite that keeps the line keeps the node.
-  const [block] = read.body.blocks;
-  const rewritten = await h.edit(h.host, [
-    { op: "replace_block_markdown", node_id: block.node_id, markdown: `Intro\n\n${line}` },
+  // insert_markdown adds text alongside the view, keeping the view node intact.
+  const added = await h.edit(h.host, [
+    { op: "insert_markdown", markdown: "Outro", after_node_id: entry.node_id },
   ]);
-  assert.equal(rewritten.status, 200, JSON.stringify(rewritten.body));
+  assert.equal(added.status, 200, JSON.stringify(added.body));
   const reread = await h.tool(h.host, "read_page", { comments: "none" });
   assert.equal(reread.body.outline.entries.filter((item) => item.type === "view").length, 1);
-  // One without it is refused.
+  assert.equal(reread.body.blocks[0].markdown, `Some text\n\n${line}\n\nOutro`);
+  // replace_nodes refuses to overwrite a view.
+  const node = reread.body.outline.entries.find((item) => item.type === "view");
   const dropped = await h.edit(h.host, [
-    { op: "replace_block_markdown", node_id: block.node_id, markdown: "Intro" },
+    { op: "replace_nodes", node_id: node.node_id, markdown: "Intro" },
   ]);
   assert.equal(dropped.status, 400);
   assert.equal(dropped.body.code, "markdownless_node");
-  assert.match(dropped.body.error, /a view with no line/);
+  assert.match(dropped.body.error, /a view.*delete_node/);
 
   // delete_node removes the embed and keeps the view.
-  const node = reread.body.outline.entries.find((item) => item.type === "view");
   const deleted = await h.edit(h.host, [{ op: "delete_node", node_id: node.node_id }]);
   assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
   assert.equal((await h.tool(h.host, "read_page", { views: true })).body.views.length, 1);

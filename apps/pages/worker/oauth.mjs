@@ -274,7 +274,7 @@ function publicClient(params, request, env) {
  * one every browser-session renewal uses (custom-providers.mjs). */
 async function currentSession(request, env, ctx, sessionProvider) {
   const refreshed = await serverOidcSessionStatus(request, env, async () => {}, {
-    ...browserSessionOptions,
+    ...browserSessionOptions(env),
     provider: sessionProvider?.(),
     hold: (work) => holdUntilSettled(ctx, work),
   });

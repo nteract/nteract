@@ -6,9 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
 import { startImageSource } from "./fixtures/local-mcp-image-source.mjs";
 import { imageDownloadUrl, imageFileId, imagePng } from "./fixtures/local-mcp-images.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
@@ -73,7 +71,7 @@ async function sessionApi(page, path, body) {
 const sessionTool = (name, args = {}) =>
   sessionApi(owner, "/api/tools", { operation: name, arguments: args });
 async function call(client, name, args = {}, allowed = true) {
-  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 30000 });
+  const result = await client.callTool({ name, arguments: args }, { timeout: 30000 });
   assert.equal(result.isError === true, !allowed, `${name}: ${JSON.stringify(result)}`);
   const value = JSON.parse(result.content[0].text);
   if (allowed) assert.deepEqual(result.structuredContent, value);
@@ -205,6 +203,7 @@ async function grant(page, scope) {
     await auth(provider, {
       serverUrl: endpoint,
       authorizationCode: returned.searchParams.get("code"),
+      iss: returned.searchParams.get("iss"),
       fetchFn: localFetch,
     }),
     "AUTHORIZED",

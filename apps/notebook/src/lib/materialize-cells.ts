@@ -1,16 +1,16 @@
 import type { JupyterOutput, NotebookCell } from "../types";
 import type { NotebookHandle } from "../wasm/runtimed-wasm/runtimed_wasm.js";
-import { logger } from "./logger";
-import { projectMarkdownPlan } from "./markdown-projection";
+import { logger } from "@/lib/logger";
+import { projectMarkdownPlan } from "@/lib/markdown-projection";
 import {
   type BlobResolverInput,
   isOutputManifest,
   resolveManifest,
   resolveManifestSync,
-} from "./manifest-resolution";
-import { getRuntimeState } from "./runtime-state";
+} from "@/components/isolated/output-manifest";
+import { getRuntimeState } from "@/components/notebook/state/runtime-state";
 
-export type { ContentRef, OutputManifest } from "./manifest-resolution";
+export type { ContentRef, OutputManifest } from "@/components/isolated/output-manifest";
 // Re-export shared manifest types and functions for downstream consumers
 export {
   isOutputManifest,
@@ -18,7 +18,7 @@ export {
   resolveDataBundle,
   resolveManifest,
   resolveManifestSync,
-} from "./manifest-resolution";
+} from "@/components/isolated/output-manifest";
 
 const RUNT_OUTPUT_CACHE_KEY = "_runt_output_cache_key";
 

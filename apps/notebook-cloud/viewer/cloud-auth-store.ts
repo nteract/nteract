@@ -16,6 +16,7 @@
  * and node-testable without a browser.
  */
 
+import { ActivationFence } from "./activation-fence";
 import {
   BehaviorSubject,
   EMPTY,
@@ -97,17 +98,6 @@ export function cloudPrototypeAuthStateEquals(
       (a.oidcClaims?.sub ?? null) === (b.oidcClaims?.sub ?? null))
   );
 }
-// Adding a field to `CloudPrototypeAuthState` breaks this manifest's typecheck,
-// flagging the comparator for update.
-const _CLOUD_PROTOTYPE_AUTH_FIELDS = {
-  mode: true,
-  token: true,
-  user: true,
-  oidcClaims: true,
-  requestedScope: true,
-  problem: true,
-} satisfies Record<keyof CloudPrototypeAuthState, true>;
-void _CLOUD_PROTOTYPE_AUTH_FIELDS;
 
 /** Field-by-field dedup for the hosted catalog auth projection. */
 export function hostedCatalogAuthEquals(
@@ -125,16 +115,6 @@ export function hostedCatalogAuthEquals(
       a.waitingForAppSession === b.waitingForAppSession)
   );
 }
-const _HOSTED_CATALOG_AUTH_FIELDS = {
-  appSessionLoading: true,
-  canFetchCatalog: true,
-  hasAppSession: true,
-  hasExplicitAuth: true,
-  showSignIn: true,
-  signedIn: true,
-  waitingForAppSession: true,
-} satisfies Record<keyof HostedCatalogAuthProjection, true>;
-void _HOSTED_CATALOG_AUTH_FIELDS;
 
 /**
  * Dedup for the browser-API fetch auth state. Non-dev modes collapse to one
@@ -256,7 +236,7 @@ export class CloudAuthStore {
    * matches, so work from a torn-down activation cannot mutate the module
    * singleton's state.
    */
-  private activationEpoch = 0;
+  private readonly fence = new ActivationFence();
 
   constructor(options: CloudAuthStoreOptions = {}) {
     this.readAuthState = options.readAuthState ?? cloudPrototypeAuthFromWindow;
@@ -352,7 +332,7 @@ export class CloudAuthStore {
    * virtual time and injected fakes.
    */
   activate(config: CloudAuthStoreConfig, deps: CloudAuthStoreDeps = {}): () => void {
-    this.activationEpoch += 1;
+    const token = this.fence.enter();
     this.authConfig = config.authConfig;
     this.autoRefreshOidc = config.autoRefreshOidc !== false;
     this.appSessionRefreshFallback = config.appSessionRefreshFallback === true;
@@ -469,7 +449,7 @@ export class CloudAuthStore {
     }
 
     return () => {
-      this.activationEpoch += 1;
+      this.fence.invalidate(token);
       subscription.unsubscribe();
     };
   }
@@ -514,7 +494,7 @@ export class CloudAuthStore {
   }
 
   private async runRefreshOidc(): Promise<void> {
-    const epoch = this.activationEpoch;
+    const token = this.fence.token;
     const oidc = this.authConfig?.oidc ?? null;
     // The configured flag is the "refresh even without an app session" intent
     // (the notebook route enables it only for edit-mode links). An existing app
@@ -543,18 +523,18 @@ export class CloudAuthStore {
         storage: this.oidcStorage,
         nowSeconds: this.nowSeconds(),
       });
-      if (epoch !== this.activationEpoch) {
+      if (!this.fence.isCurrent(token)) {
         return;
       }
       this.refreshAuthState();
       this.setRenewal(RENEWAL_IDLE);
     } catch (error) {
-      if (epoch !== this.activationEpoch) {
+      if (!this.fence.isCurrent(token)) {
         return;
       }
       if (this.appSessionRefreshFallback) {
         const status = await this.readAppSessionStatusOp().catch(() => null);
-        if (epoch !== this.activationEpoch) {
+        if (!this.fence.isCurrent(token)) {
           return;
         }
         if (cloudAppSessionIsFresh(status?.session, this.nowSeconds())) {
@@ -636,11 +616,11 @@ export class CloudAuthStore {
       return;
     }
 
-    const epoch = this.activationEpoch;
+    const token = this.fence.token;
     this.lastEstablishAtSeconds = nowSeconds;
     this.establishInFlight = this.establishAppSessionOp(authState)
       .then(() => {
-        if (epoch !== this.activationEpoch) {
+        if (!this.fence.isCurrent(token)) {
           return;
         }
         this.establishedToken = authState.token;

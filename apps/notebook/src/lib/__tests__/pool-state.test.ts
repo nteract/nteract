@@ -5,7 +5,7 @@ import {
   getPoolState,
   resetPoolState,
   setPoolState,
-} from "../pool-state";
+} from "@/components/notebook/state/pool-state";
 
 /**
  * pool-state.ts owns a module-level snapshot + subscriber Set. Tests

@@ -5,8 +5,8 @@ import {
   getNotebookQueueProjection,
   isExecutionRuntimeOwned,
   setCellExecutionPointer,
-} from "../notebook-executions";
-import { getOutputById } from "../notebook-outputs";
+} from "@/components/notebook/state/execution-store";
+import { getOutputById } from "@/components/notebook/state/output-store";
 import {
   applyExecutionViewChangeset,
   applyOutputChangeset,

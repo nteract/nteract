@@ -12,12 +12,11 @@ import {
 } from "./session.mjs";
 import { readLocalPage, decodeSnapshot, writeLocalPage, encodeSnapshot } from "./local-pages.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
-import { extractRecords } from "@automerge/automerge-repo/sedimentree/automerge";
 import {
   documentIdToBinary,
   generateAutomergeUrl,
   interpretAsDocumentId,
-} from "@automerge/automerge-repo";
+} from "../shared/automerge-url.mjs";
 import { readRegistration } from "../worker/registration.mjs";
 import { host as syncHost, until } from "../sync/test-helpers.mjs";
 import { framePipe } from "../sync/wire.mjs";
@@ -756,18 +755,10 @@ test("missing-heads receipt retries re-arm native catch-up before asking the hos
   const session = receiptSession();
   const events = [];
   session.backend = {
-    open(id) {
+    async synchronizeTree(id) {
       assert.deepEqual(id, documentIdToBinary(session.handle.documentId));
-      events.push("open");
-      return {
-        async synchronize() {
-          events.push("synchronize");
-          return { outcome: "complete" };
-        },
-        async close() {
-          events.push("close");
-        },
-      };
+      events.push("synchronize");
+      return { outcome: "complete" };
     },
   };
   t.mock.method(session, "connect", () => assert.fail("catch-up must not reconnect"));
@@ -782,7 +773,7 @@ test("missing-heads receipt retries re-arm native catch-up before asking the hos
   await session.saveReceipt();
   t.mock.timers.tick(500);
   await drainTasks();
-  assert.deepEqual(events, ["receipt", "open", "synchronize", "close", "receipt"]);
+  assert.deepEqual(events, ["receipt", "synchronize", "receipt"]);
   assert.equal(session.status, "Saved");
   assert.equal(session.problem, "");
   assert.equal(session.receiptRevision, 1, "catch-up keeps the same receipt generation");
@@ -792,19 +783,11 @@ test("native catch-up retains the receipt retry bound and cannot itself claim Sa
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const session = receiptSession();
   let rounds = 0,
-    closed = 0,
     requests = 0;
   session.backend = {
-    open() {
-      return {
-        async synchronize() {
-          rounds++;
-          return { outcome: "complete" };
-        },
-        async close() {
-          closed++;
-        },
-      };
+    async synchronizeTree() {
+      rounds++;
+      return { outcome: "complete" };
     },
   };
   t.mock.method(globalThis, "fetch", async () => {
@@ -818,7 +801,6 @@ test("native catch-up retains the receipt retry bound and cannot itself claim Sa
   }
   assert.equal(requests, 4);
   assert.equal(rounds, 3);
-  assert.equal(closed, 3);
   assert.notEqual(session.status, "Saved");
   assert.equal(session.receiptRetryTimer, undefined);
   t.mock.timers.tick(10000);
@@ -827,23 +809,15 @@ test("native catch-up retains the receipt retry bound and cannot itself claim Sa
   await session.close();
 });
 
-test("failed native catch-up closes its session and remains scheduled within the same budget", async (t) => {
+test("failed native catch-up remains scheduled within the same budget", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const session = receiptSession();
   let rounds = 0,
-    closed = 0,
     requests = 0;
   session.backend = {
-    open() {
-      return {
-        async synchronize() {
-          if (++rounds === 1) throw Error("Native synchronization failed");
-          return { outcome: "complete" };
-        },
-        async close() {
-          closed++;
-        },
-      };
+    async synchronizeTree() {
+      if (++rounds === 1) throw Error("Native synchronization failed");
+      return { outcome: "complete" };
     },
   };
   t.mock.method(globalThis, "fetch", async () =>
@@ -855,13 +829,12 @@ test("failed native catch-up closes its session and remains scheduled within the
   await session.saveReceipt();
   t.mock.timers.tick(500);
   await drainTasks();
-  assert.equal(closed, 1);
+  assert.equal(rounds, 1);
   assert.equal(requests, 1);
   assert.equal(session.receiptRetryAttempts, 2);
   t.mock.timers.tick(1000);
   await drainTasks();
   assert.equal(rounds, 2);
-  assert.equal(closed, 2);
   assert.equal(requests, 2);
   assert.equal(session.status, "Saved");
 });
@@ -871,7 +844,9 @@ test("unrelated receipt failures do not start native catch-up", async (t) => {
     await t.test(String(status), async (t) => {
       t.mock.timers.enable({ apis: ["setTimeout"] });
       const session = receiptSession();
-      session.backend = { open: () => assert.fail("unrelated error must not trigger catch-up") };
+      session.backend = {
+        synchronizeTree: () => assert.fail("unrelated error must not trigger catch-up"),
+      };
       let requests = 0;
       t.mock.method(globalThis, "fetch", async () =>
         ++requests === 1
@@ -888,61 +863,49 @@ test("unrelated receipt failures do not start native catch-up", async (t) => {
   }
 });
 
-test("native catch-up cannot publish a stale receipt after either asynchronous boundary", async (t) => {
-  for (const phase of ["synchronize", "close"]) {
-    for (const invalidate of ["revision", "signout", "account", "deleted", "closed"]) {
-      await t.test(`${phase}: ${invalidate}`, async (t) => {
-        t.mock.timers.enable({ apis: ["setTimeout"] });
-        const session = receiptSession();
-        session.identity = { principal: "original" };
-        let finish,
-          fail,
-          closed = 0,
-          requests = 0;
-        const pending = new Promise((resolve, reject) => {
-          finish = resolve;
-          fail = reject;
-        });
-        session.backend = {
-          open() {
-            return {
-              async synchronize() {
-                if (phase === "synchronize") await pending;
-                return { outcome: "complete" };
-              },
-              async close() {
-                closed++;
-                if (phase === "close") await pending;
-              },
-            };
-          },
-        };
-        t.mock.method(globalThis, "fetch", async () => {
-          requests++;
-          return Response.json({ error: "Requested edits have not arrived" }, { status: 409 });
-        });
-        await session.saveReceipt();
-        t.mock.timers.tick(500);
-        await drainTasks();
-        if (invalidate === "revision") session.receiptRevision++;
-        else if (invalidate === "signout") session.requireSignIn();
-        else if (invalidate === "account")
-          session.acceptAuthentication({ identity: { principal: "other" }, canWrite: true });
-        else if (invalidate === "deleted") {
-          session.phase$.update(() => ({ name: "retired", reason: "deleted" }));
-          session.status = "Deleted";
-          session.statusId = "deleted";
-        } else await session.close();
-        if (invalidate === "deleted") fail(Error("Stale native failure"));
-        else finish();
-        await drainTasks();
-        assert.equal(closed, 1);
-        assert.equal(requests, 1, "no stale HTTP receipt after native catch-up");
-        if (invalidate === "deleted") assert.equal(session.status, "Deleted");
-        assert.equal(session.receiptRetryTimer, undefined);
-        await session.close();
+test("native catch-up cannot publish a stale receipt after an asynchronous boundary", async (t) => {
+  for (const invalidate of ["revision", "signout", "account", "deleted", "closed"]) {
+    await t.test(`synchronize: ${invalidate}`, async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const session = receiptSession();
+      session.identity = { principal: "original" };
+      let finish,
+        fail,
+        requests = 0;
+      const pending = new Promise((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
       });
-    }
+      session.backend = {
+        async synchronizeTree() {
+          await pending;
+          return { outcome: "complete" };
+        },
+      };
+      t.mock.method(globalThis, "fetch", async () => {
+        requests++;
+        return Response.json({ error: "Requested edits have not arrived" }, { status: 409 });
+      });
+      await session.saveReceipt();
+      t.mock.timers.tick(500);
+      await drainTasks();
+      if (invalidate === "revision") session.receiptRevision++;
+      else if (invalidate === "signout") session.requireSignIn();
+      else if (invalidate === "account")
+        session.acceptAuthentication({ identity: { principal: "other" }, canWrite: true });
+      else if (invalidate === "deleted") {
+        session.phase$.update(() => ({ name: "retired", reason: "deleted" }));
+        session.status = "Deleted";
+        session.statusId = "deleted";
+      } else await session.close();
+      if (invalidate === "deleted") fail(Error("Stale native failure"));
+      else finish();
+      await drainTasks();
+      assert.equal(requests, 1, "no stale HTTP receipt after native catch-up");
+      if (invalidate === "deleted") assert.equal(session.status, "Deleted");
+      assert.equal(session.receiptRetryTimer, undefined);
+      await session.close();
+    });
   }
 });
 
@@ -1065,7 +1028,7 @@ test("duplicated tabs open a shared checkpoint larger than an ordinary edit batc
       draft.title = `Cached history ${i % 2}`;
     });
   const snapshot = A.save(doc);
-  assert.ok(extractRecords(doc).length > 128, "fixture must exceed ordinary batch admission");
+  assert.ok(A.getAllChanges(doc).length > 128, "fixture must exceed ordinary batch admission");
   const heads = A.getHeads(doc);
   await writeLocalPage(auth.identity, {
     principal: auth.identity.principal,
@@ -1109,16 +1072,10 @@ function concurrentMergeFixture(pageId) {
   const x = concurrent("1c".repeat(16), 1, "left");
   const y = concurrent("1d".repeat(16), 2, "right");
   const both = () => A.applyChanges(A.clone(base), [x, y])[0];
-  let m;
-  for (let time = 3; time < 4096 && !m; time++) {
-    const merged = A.change(A.clone(both(), { actor: "1e".repeat(16) }), { time }, (draft) => {
-      draft.title = "Merged";
-    });
-    const [head] = A.getHeads(merged);
-    if (extractRecords(merged).some((record) => record.kind === "fragment" && record.head === head))
-      [m] = A.getChanges(both(), merged);
-  }
-  assert.ok(m, "a fragment-headed merge within the timestamp bound");
+  const merged = A.change(A.clone(both(), { actor: "1e".repeat(16) }), { time: 3 }, (draft) => {
+    draft.title = "Merged";
+  });
+  const [m] = A.getChanges(both(), merged);
   return {
     base,
     head: A.decodeChange(m).hash,
@@ -1152,9 +1109,6 @@ test("reopening imports only checkpoint history the replica does not already hol
     pageId = "5d0f3a5e-2f4e-4a8e-9a43-3c1f0f6f2b71";
   const documentId = interpretAsDocumentId(generateAutomergeUrl());
   const { leftFirst, rightFirst } = concurrentMergeFixture(pageId);
-  // The same history, applied in two orders, encodes the fragment differently.
-  const fragment = (doc) => extractRecords(doc).find((record) => record.kind === "fragment");
-  assert.notDeepEqual(fragment(leftFirst).blob, fragment(rightFirst).blob);
   await writeLocalPage(auth.identity, checkpointPage(auth, pageId, documentId, rightFirst));
   const first = await PageSession.open(pageId, { authentication: auth });
   const seed = first.local.seed;

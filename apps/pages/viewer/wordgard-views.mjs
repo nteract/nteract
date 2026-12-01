@@ -4,7 +4,7 @@
 // Page's sources (page-source-store.mjs). Selecting the node and pressing
 // Backspace removes the embed; the view document stays.
 //
-// The embed is bare: the view's title, the chart in one thin border, and the
+// The embed is bare: the view's title, the chart with no card around it, and the
 // Maximize control Mermaid diagrams have. Each embed loads its renderer chunk
 // and reads its view and sources near the viewport.
 //
