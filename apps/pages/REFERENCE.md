@@ -1534,12 +1534,15 @@ hibernation (`ctx.acceptWebSocket` and `alarm()`) when supported by the host
 runtime, keeping only non-secret policy fields and HMAC-derived `{ kid, id }`
 lookup entries in each socket attachment ([hibernation.mjs](worker/hibernation.mjs));
 non-OIDC credentials (API keys, OAuth, Kilo tokens) and attachments that don't fit
-when the socket is accepted stay on the resident path. The documents a socket
-joined grow with the Page, one per view. Once they no longer fit, the Page DO keeps
-them under `host/socket-joined/<sender>` and the attachment moves to version 2,
-which names none. A cold wake restores them from there, closes a socket whose list
-is missing with `4503 temporarily_unavailable`, and deletes lists no open socket
-names. Closing the socket deletes its list. A single Page alarm drives browser dwell ticks (`page.read` /
+when the socket is accepted stay on the resident path. A socket joins up to 13
+documents: the Page, its comments, its sources and up to `MAX_VIEWS` (10) views.
+With a large identity they don't fit in the attachment. The Page DO then keeps them
+under `host/socket-joined/<sender>` and the attachment moves to version 2, which
+names none, so the socket keeps hibernating. A cold wake that restores sockets
+reads the lists back, closes a socket whose list is missing with `4503
+temporarily_unavailable`, and deletes lists no open socket names. Closing the
+socket deletes its list; a list whose close the host never saw otherwise stays
+until the Page is deleted. A single Page alarm drives browser dwell ticks (`page.read` /
 `page.visit`), 60-second OIDC session and organization membership re-checks
 (`readServerAppSessionByLookup` and `organizationLeases`), Project safety-net
 lease renewals, and fail-closed lease expiry. `PageActivity` stores its `{ epoch,

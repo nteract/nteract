@@ -12,25 +12,32 @@ import { SESSION_KEYRING_MAX_KEYS } from "@nteract/session";
  * sockets and attachments that don't fit when accepted stay on the resident
  * fallback path.
  *
- * The documents a socket joined grow with the Page: its own, its comments and
- * one per view. A version 1 attachment carries them in `joined`. Once they no
- * longer fit, the host keeps them in its storage under
- * `socketJoinedKey(senderId)` and writes a version 2 attachment, which names
- * none. A build that knows only version 1 closes such a socket on wake, which
- * is the safe outcome: it can't restore the socket's subscriptions.
+ * A socket joins the Page's document, its comments, its sources and one
+ * document per view, up to `MAX_VIEWS`: 13 ids at most at a time, about 450
+ * bytes. A version 1 attachment carries them in `joined`. With a large
+ * identity they don't fit; reserving room for them at accept would send those
+ * identities to the resident path. Instead, once they no longer fit, the host
+ * keeps them in its storage under `socketJoinedKey(senderId)` and writes a
+ * version 2 attachment, which names none, so the socket keeps hibernating. A
+ * build that knows only version 1 closes such a socket on wake, which is the
+ * safe outcome: it can't restore the socket's subscriptions.
  */
 
 export const ATTACHMENT_VERSION = 1;
 export const ATTACHMENT_JOINED_STORED_VERSION = 2;
 export const ATTACHMENT_MAX_BYTES = 1_900;
 export const OIDC_REAUTH_MS = 60_000;
-/** The most documents one socket's stored join list may name. A Page's
- * documents are its own, its comments, its sources and one per view. */
+/** A sanity bound on one socket's stored join list. A Page serves at most 13
+ * documents at a time, but `joined` never shrinks while the socket is open, so
+ * views deleted and created during a long session add ids. A longer list is
+ * read as malformed, and the socket reconnects on wake. */
 export const MAX_STORED_JOINED = 1_024;
 
 /** Page host key of the documents a version 2 socket joined. Normative in the
- * Page Durable Object while the socket is open; deleted when it closes, and
- * swept on cold wake when no open socket names it. */
+ * Page Durable Object while the socket is open; deleted when it closes. A list
+ * whose close the host never saw is swept on the next cold wake that restores
+ * sockets, and otherwise stays until `forgetContent()`: a few hundred bytes of
+ * document ids, nothing else. */
 export const SOCKET_JOINED_PREFIX = "host/socket-joined/";
 export const socketJoinedKey = (senderId) => `${SOCKET_JOINED_PREFIX}${senderId}`;
 
