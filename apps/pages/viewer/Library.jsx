@@ -75,6 +75,7 @@ import {
 } from "lucide-react";
 import {
   INBOX_PATH,
+  LIBRARY_DEFAULTS,
   LIBRARY_SORTS,
   clampPagesQuery,
   groupApplies,
@@ -287,7 +288,17 @@ export function Library({
   // (the current tab, say) does nothing, unless the listing failed.
   const choose = (patch) => {
     const current = normalizeLibraryView({ ...listing.params(), query: text, group });
-    const next = normalizeLibraryView({ ...current, ...patch });
+    const restoreDefaultGroup =
+      patch.sort !== undefined &&
+      patch.group === undefined &&
+      !groupApplies(LIBRARY_DEFAULTS.group, current.sort) &&
+      groupApplies(LIBRARY_DEFAULTS.group, patch.sort) &&
+      current.group === null;
+    const next = normalizeLibraryView({
+      ...current,
+      ...patch,
+      ...(restoreDefaultGroup ? { group: LIBRARY_DEFAULTS.group } : {}),
+    });
     if (sameLibraryView(next, current) && !view.failed) return;
     setGroup(next.group);
     reported.current = libraryRequest(next);

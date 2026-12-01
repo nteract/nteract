@@ -30,6 +30,7 @@ import {
   mergePageListings,
   LIBRARY_DEFAULTS,
   LIBRARY_SORTS,
+  defaultLibraryGroup,
   groupApplies,
   isLibraryRoute,
   libraryBase,
@@ -670,13 +671,22 @@ test("the library keeps its view in the address at / and /pages, defaults left o
     assert.equal(libraryPath(base, LIBRARY_DEFAULTS), base);
   }
   assert.equal(libraryPath("/", { access: "shared" }), "/?show=shared");
-  assert.equal(libraryPath("/", { group: "date" }), "/?group=date");
+  assert.equal(libraryPath("/", { group: "date" }), "/");
+  assert.equal(libraryPath("/", { group: null }), "/?group=none");
+  assert.equal(libraryPath("/", { group: "none" }), "/?group=none");
+  assert.equal(libraryPath("/", { group: "project" }), "/?group=project");
+  assert.equal(libraryPath("/", { sort: "title" }), "/?sort=title");
+  assert.equal(libraryPath("/", { sort: "title", group: null }), "/?sort=title");
+  assert.equal(libraryPath("/", { sort: "title", group: "project" }), "/?sort=title&group=project");
   assert.equal(isIndexRoute(readPageRoute("/?show=shared")), false, "Home starts the editor");
   assert.equal(isLibraryRoute(readPageRoute("/projects")), false);
   assert.equal(readPageRoute(`/?page=${id}&show=shared`).kind, "page", "legacy links still open");
 });
 
 test("one rule normalizes the library view: unknown values, Projects and date groups", () => {
+  assert.equal(LIBRARY_DEFAULTS.group, "date");
+  assert.equal(defaultLibraryGroup("activity"), "date");
+  assert.equal(defaultLibraryGroup("title"), null);
   assert.deepEqual(normalizeLibraryView(), LIBRARY_DEFAULTS);
   assert.deepEqual(normalizeLibraryView(null), LIBRARY_DEFAULTS);
   assert.deepEqual(
@@ -694,7 +704,11 @@ test("one rule normalizes the library view: unknown values, Projects and date gr
     { ...LIBRARY_DEFAULTS, access: "shared" },
     "list_pages refuses shared with project_id, so the shared tab drops the Project",
   );
+  assert.equal(normalizeLibraryView({ group: null }).group, null);
+  assert.equal(normalizeLibraryView({ group: "none" }).group, null);
+  assert.equal(normalizeLibraryView({ sort: "title" }).group, null);
   assert.equal(normalizeLibraryView({ sort: "title", group: "date" }).group, null);
+  assert.equal(normalizeLibraryView({ sort: "title", group: "none" }).group, null);
   assert.equal(normalizeLibraryView({ sort: "title", group: "project" }).group, "project");
   assert.equal(normalizeLibraryView({ group: "date" }).group, "date");
   assert.equal(groupApplies("date", "activity"), true);
@@ -709,9 +723,28 @@ test("one rule normalizes the library view: unknown values, Projects and date gr
     "/?show=shared",
     "an address list_pages would refuse is rewritten",
   );
-  assert.equal(readPageRoute("/pages?sort=title&group=date").path, "/pages?sort=title");
+  for (const [input, expectedPath, expectedGroup, expectedSort = "activity"] of [
+    ["/", "/", "date"],
+    ["/?group=date", "/", "date"],
+    ["/?group=none", "/?group=none", null],
+    ["/?group=project", "/?group=project", "project"],
+    ["/?sort=title", "/?sort=title", null, "title"],
+    ["/?sort=title&group=none", "/?sort=title", null, "title"],
+    ["/?sort=title&group=project", "/?sort=title&group=project", "project", "title"],
+    ["/pages?sort=title&group=date", "/pages?sort=title", null, "title"],
+  ]) {
+    const route = readPageRoute(input);
+    assert.equal(route.path, expectedPath, input);
+    assert.equal(route.library.group, expectedGroup, input);
+    assert.equal(route.library.sort, expectedSort, input);
+  }
   for (const view of [
     {},
+    { group: null },
+    { group: "none" },
+    { group: "project" },
+    { sort: "title" },
+    { sort: "title", group: null },
     { query: "x".repeat(300), access: "shared", group: "date" },
     { projectId: prj, sort: "title", group: "project" },
   ]) {
