@@ -305,6 +305,13 @@ import {
   removeDeletedPage,
   searchPushBounds,
 } from "./search-push-writer.mjs";
+import { commentInboxEnabled } from "./comment-inbox-gate.mjs";
+import { inboxThreads } from "./comment-inbox-push.mjs";
+import {
+  CommentInboxWriter,
+  commentInboxBounds,
+  removeDeletedInboxPage,
+} from "./comment-inbox-writer.mjs";
 import { allowedPageCards, parsePageCardIds, readPageCards } from "./page-cards.mjs";
 import {
   CARD_IMAGE_REVISION_KEY,
@@ -491,6 +498,12 @@ import {
   readSearchOwner,
   rememberSearchOwner,
 } from "./user-search-index.mjs";
+import {
+  CommentInboxError,
+  applyInboxPush,
+  applyInboxRemoval,
+  migrateCommentInbox,
+} from "./user-comment-inbox.mjs";
 import {
   activePageIds,
   applySearchPush,
@@ -2609,6 +2622,11 @@ export class Catalog {
       }
       if (pathname === "/internal/search-push" || pathname === "/internal/search-remove")
         return await this.searchWrite(request, pathname);
+      if (
+        pathname === "/internal/comment-inbox-push" ||
+        pathname === "/internal/comment-inbox-remove"
+      )
+        return await this.commentInboxWrite(request, pathname);
       if (pathname === "/internal/project-discovery") {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
@@ -4927,6 +4945,43 @@ export class Catalog {
     return known;
   }
 
+  /** This object's raw storage with the comment inbox's schema current
+   * (user-comment-inbox.mjs), or null while the comment inbox gate is off
+   * (comment-inbox-gate.mjs), when no inbox SQL runs. The schema migrates
+   * once per object life. Inbox SQL goes through `ctx.storage`, never the
+   * counted `storage`. */
+  commentInboxStorage() {
+    if (!commentInboxEnabled(this.env)) return null;
+    if (!this.commentInboxMigrated) {
+      migrateCommentInbox(this.ctx.storage);
+      this.commentInboxMigrated = true;
+    }
+    return this.ctx.storage;
+  }
+
+  /** `/internal/comment-inbox-push` (`{ source, push }`) and
+   * `/internal/comment-inbox-remove` (the removal) from a Page host
+   * (comment-inbox-writer.mjs). Unknown while the gate is off; host only. A
+   * malformed delivery is a 400 with the CommentInboxError's code. */
+  async commentInboxWrite(request, pathname) {
+    const storage = this.commentInboxStorage();
+    if (!storage) throw new HttpError(404, "Not found");
+    if (request.headers.has("authorization") || request.headers.has("cookie"))
+      throw new HttpError(403, "Host only");
+    const body = await readJson(request);
+    try {
+      return json(
+        pathname === "/internal/comment-inbox-push"
+          ? applyInboxPush(storage, body?.push, { source: body?.source })
+          : applyInboxRemoval(storage, body),
+      );
+    } catch (error) {
+      if (error instanceof CommentInboxError)
+        return Response.json({ error: error.message, code: error.code }, { status: 400 });
+      throw error;
+    }
+  }
+
   /** search_pages (search-catalog.mjs), in the `search` lane: read-only for
    * Catalog keys. Each search notices the backfill (search-backfill.mjs). */
   async searchPages(request, identity, args) {
@@ -5815,6 +5870,7 @@ export class Page {
       this.projectLease?.stop();
       this.pageCard?.stop();
       this.searchPush?.stop();
+      this.commentInbox?.stop();
       this.scheduledAlarmAt = undefined;
       this.unwatchContent();
     };
@@ -6598,6 +6654,7 @@ export class Page {
     entry.controller.deliverMessage(message);
     this.contentActivity?.pump();
     this.searchPush?.pump();
+    this.commentInbox?.pump();
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();
   }
@@ -6980,6 +7037,10 @@ export class Page {
         // fail and retry on their own.
         this.searchPush?.request();
         this.searchPush?.pump();
+        // And the readers' comment inboxes (comment-inbox-writer.mjs): a
+        // title change moves every row's snapshot.
+        this.commentInbox?.request();
+        this.commentInbox?.pump();
         return this.reportContent(value);
       },
       hold: (work) => holdUntilSettled(this.ctx, work),
@@ -6987,16 +7048,43 @@ export class Page {
     });
     this.pageCard ??= this.cardWriter();
     this.searchPush ??= this.searchPushWriter();
+    this.commentInbox ??= this.commentInboxWriter();
     await this.contentActivity.restore();
     await this.pageCard?.restore();
     await this.searchPush?.restore();
-    if (this.contentHandle === this.handle) return;
-    this.unwatchContent();
-    this.contentHandle = this.handle;
-    this.contentListener ??= ({ patches }) => {
-      if (changesContent(patches)) this.contentActivity.changed();
-    };
-    this.handle.on("change", this.contentListener);
+    // Every caller loads the comments document first (loadComments), so the
+    // restore compares the threads it holds.
+    await this.commentInbox?.restore();
+    if (this.contentHandle !== this.handle) {
+      this.unwatchContent();
+      this.contentHandle = this.handle;
+      this.contentListener ??= ({ patches }) => {
+        if (changesContent(patches)) this.contentActivity.changed();
+      };
+      this.handle.on("change", this.contentListener);
+    }
+    this.watchComments();
+  }
+
+  /** Ask the comment inbox writer for a pass on every change to the comments
+   * document: a message added, edited or deleted, a thread resolved or
+   * reopened. The writer coalesces requests during a pass, so there is no
+   * window. As for content, the listener runs on the repository's loop and
+   * only records; a live request's `pump()` starts the pass. One listener per
+   * handle; unwatchContent removes it. */
+  watchComments() {
+    if (!this.commentInbox || this.commentsWatched === this.commentsHandle) return;
+    this.unwatchComments();
+    if (typeof this.commentsHandle?.on !== "function") return;
+    this.commentsWatched = this.commentsHandle;
+    this.commentsListener ??= () => this.commentInbox?.request();
+    this.commentsHandle.on("change", this.commentsListener);
+  }
+
+  /** Detach the comments listener from the handle it was attached to. */
+  unwatchComments() {
+    this.commentsWatched?.off?.("change", this.commentsListener);
+    this.commentsWatched = undefined;
   }
 
   /** The card writer for this host, or null without a Page assets bucket. */
@@ -7069,12 +7157,51 @@ export class Page {
     });
   }
 
-  /** POST `body` to `principal`'s Catalog search route `path`, under
-   * searchPushBounds.timeoutMs: the search push writer's `send`
-   * (search-push-writer.mjs). The answer is read inside the deadline too: a
-   * body that never ends is a timeout. A 4xx rejects with SearchCallRefused
-   * (the Catalog answered); a 5xx, a throw or a timeout with another error. */
+  /** The comment inbox writer for this host (comment-inbox-writer.mjs), or
+   * null while the comment inbox gate is off (comment-inbox-gate.mjs) or
+   * there is no Catalog namespace to push to. It builds nothing until the
+   * comments document is open; the title is the Page document's, as
+   * listings store it. */
+  commentInboxWriter() {
+    if (!commentInboxEnabled(this.env) || !this.env.CATALOGS) return null;
+    return new CommentInboxWriter({
+      storage: this.ctx.storage,
+      build: async () => {
+        if (!this.commentsHandle || !this.handle) return null;
+        const comments = this.commentsHandle.doc();
+        return {
+          title: catalogTitle(this.handle.doc().title),
+          threads: inboxThreads(comments),
+          heads: A.getHeads(comments),
+        };
+      },
+      metadata: () => this.metadata,
+      heads: () => (this.commentsHandle ? A.getHeads(this.commentsHandle.doc()) : null),
+      send: (principal, path, body) =>
+        this.catalogSend(principal, path, body, {
+          timeoutMs: commentInboxBounds.timeoutMs,
+          label: "Comment inbox push",
+        }),
+      hold: (work) => holdUntilSettled(this.ctx, work),
+      onError: (error) => logFailure(error, "comment-inbox-push"),
+    });
+  }
+
+  /** The search push writer's `send` (search-push-writer.mjs): catalogSend
+   * under searchPushBounds.timeoutMs. */
   searchSend(principal, path, body) {
+    return this.catalogSend(principal, path, body, {
+      timeoutMs: searchPushBounds.timeoutMs,
+      label: "Search push",
+    });
+  }
+
+  /** POST `body` to `principal`'s Catalog host route `path`, under
+   * `timeoutMs`. The answer is read inside the deadline too: a body that
+   * never ends is a timeout. A 4xx rejects with SearchCallRefused (the
+   * Catalog answered); a 5xx, a throw or a timeout with another error, whose
+   * message starts with `label`. */
+  catalogSend(principal, path, body, { timeoutMs, label }) {
     return withTimeout(
       (async () => {
         const response = await this.env.CATALOGS.getByName(principal).fetch(
@@ -7089,12 +7216,12 @@ export class Page {
         }
         if (!response.ok) {
           await response.body?.cancel();
-          throw Error(`Search push failed with ${response.status}`);
+          throw Error(`${label} failed with ${response.status}`);
         }
         return await response.json();
       })(),
-      searchPushBounds.timeoutMs,
-      "Search push timed out",
+      timeoutMs,
+      `${label} timed out`,
     );
   }
 
@@ -7155,16 +7282,19 @@ export class Page {
     }
   }
 
-  /** Detach the content listener from the handle it was attached to. */
+  /** Detach the content listener, and the comments listener
+   * (watchComments), from the handles they were attached to. */
   unwatchContent() {
     this.contentHandle?.off?.("change", this.contentListener);
     this.contentHandle = undefined;
+    this.unwatchComments();
   }
 
   /** Stop recording for good and forget the stored content time, title
    * projection and card: the Page is being deleted. The search push record
-   * stays for `retireIndex`, which deletes it once every reader's index has
-   * answered its removal. A flush already storing
+   * and the comment inbox push record stay for `retireIndex`, which deletes
+   * each once every reader's index or inbox has answered its removal. A
+   * flush already storing
    * its time lands before this delete. A card write still running when it
    * stops deletes the object again as it ends, whether its put landed or
    * timed out (page-card-writer.mjs); a delete that still misses leaves an
@@ -7174,6 +7304,7 @@ export class Page {
     this.projectLease?.stop();
     this.pageCard?.stop({ deleting: true });
     this.searchPush?.stop();
+    this.commentInbox?.stop();
     this.scheduledAlarmAt = undefined;
     this.storedActivity = null;
     this.unwatchContent();
@@ -7237,6 +7368,13 @@ export class Page {
       () => this.flush(),
       COMMENTS_DOC,
     );
+    // Opened after watchContent (a boot opens it before): the inbox writer
+    // restored without its threads, so it watches the handle from here and
+    // asks for a pass over what it holds.
+    if (this.commentInbox && this.commentsWatched !== this.commentsHandle) {
+      this.watchComments();
+      this.commentInbox.request();
+    }
   }
 
   /** Serve the document `module` derives for this Page (`module.derived`)
@@ -7942,6 +8080,25 @@ export class Page {
     // lifecycle repeats it. With the search gate off it reads and writes
     // nothing (search-gate.mjs).
     if (searchIndexEnabled(this.env) && this.env.CATALOGS) await this.removeFromSearchIndexes();
+    // The same for every comment inbox that holds the Page, purged so its
+    // read marks go too. With the comment inbox gate off it reads and writes
+    // nothing (comment-inbox-gate.mjs).
+    if (commentInboxEnabled(this.env) && this.env.CATALOGS) await this.removeFromCommentInboxes();
+  }
+
+  /** removeDeletedInboxPage (comment-inbox-writer.mjs) for this deleted
+   * Page. Only with the comment inbox gate on. */
+  removeFromCommentInboxes() {
+    return removeDeletedInboxPage({
+      storage: this.ctx.storage,
+      metadata: this.metadata,
+      send: (principal, path, body) =>
+        this.catalogSend(principal, path, body, {
+          timeoutMs: commentInboxBounds.timeoutMs,
+          label: "Comment inbox push",
+        }),
+      onError: (error) => logFailure(error, "comment-inbox-remove"),
+    });
   }
 
   /** removeDeletedPage (search-push-writer.mjs) for this deleted Page: its
@@ -7988,6 +8145,8 @@ export class Page {
     // A new reader gets the Page, a revoked one a removal, at this revision.
     this.searchPush?.request();
     this.searchPush?.pump();
+    this.commentInbox?.request();
+    this.commentInbox?.pump();
   }
 
   /** The refusal for opening this Page's documents, or undefined. A record
@@ -8187,6 +8346,7 @@ export class Page {
       // does a search push pass that is queued or due for its retry.
       this.contentActivity?.pump();
       this.searchPush?.pump();
+      this.commentInbox?.pump();
       flushUsage(this.env, this.ctx);
       // Host-only routes for the owner's Catalog. The gateway never forwards
       // /internal/* paths, so only the host namespace reaches them.
@@ -8963,6 +9123,7 @@ export class Page {
       // on this request's hold.
       this.contentActivity?.pump();
       this.searchPush?.pump();
+      this.commentInbox?.pump();
       flushUsage(this.env, this.ctx);
     }
   }
@@ -9896,6 +10057,8 @@ export class Page {
         this.cacheTitle(undefined, { observe: true });
         this.searchPush?.request();
         this.searchPush?.pump();
+        this.commentInbox?.request();
+        this.commentInbox?.pump();
         return;
       case "retireIndex":
         await this.retireIndex();
@@ -9905,6 +10068,8 @@ export class Page {
         if (pageState(this.metadata) === "trashed") {
           this.searchPush?.request();
           this.searchPush?.pump();
+          this.commentInbox?.request();
+          this.commentInbox?.pump();
         }
         return;
       case "closePolicy":
@@ -9912,6 +10077,7 @@ export class Page {
         this.projectLease?.stop();
         this.pageCard?.stop();
         this.searchPush?.stop();
+        this.commentInbox?.stop();
         this.scheduledAlarmAt = undefined;
         this.unwatchContent();
         this.activity?.close();

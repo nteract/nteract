@@ -45,6 +45,8 @@ state, find out which kind it is.
 | Normative, in D1 only | `page_tags` | Every Page's tags | Restore point only. Nothing can rebuild it |
 | Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill`, `search_epoch` | Each account's full-text index of the Pages it reads, the backfill's backoff, and the search label the index was last brought current under. Written while search is on, the default; nothing writes them with `PAGES_SEARCH_INDEX=false` | Rebuild: clear the text and the Page hosts push it again. Clearing `search_epoch` asks every host again |
 | Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Restore point only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
+| Projection, in a Catalog object's SQLite | `comment_inbox_threads` | Each account's comment inbox rows, one per thread, built from each Page's comments document. Written only with `PAGES_COMMENT_INBOX` on | Rebuild: a Page host pushes its rows again on its next comment change. Arrival order follows the rebuild |
+| Normative, in a Durable Object | `comment_inbox_pages`, `comment_inbox_reads` and `comment_inbox_state` in a Catalog object's SQLite; `host/comment-inbox-push` in a Page host | The revisions and tombstones each inbox fences on, the read marks, the arrival counter, and each Page host's push revision and record of whose inbox holds its threads. Written only with `PAGES_COMMENT_INBOX` on | Restore point only. Read marks have no other copy, and an inbox refuses a lower revision |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Restore point. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
 For the first two rows the Durable Object is the source of truth and D1 is kept
@@ -140,6 +142,29 @@ default ([Body-text search](REFERENCE.md#body-text-search)). No profile sets
 - **An index is a set of candidates.** A search shows a row only after the
   access check a listing makes, so a row that outlives its access shows
   nothing. A shared Page shows no text unless its host opens its documents.
+
+The comment inbox push is off by default
+([Comment inbox push](REFERENCE.md#comment-inbox-push)). No profile sets
+`PAGES_COMMENT_INBOX`.
+
+| `PAGES_COMMENT_INBOX` | Comment inbox push |
+| --- | --- |
+| `true`, `1`, `on` or `yes`, in any letter case | On |
+| Unset, empty, or anything else | Off |
+
+- **Inbox on.** A Page host writes a `host/comment-inbox-push` record and
+  pushes its threads to the Catalogs of its owner and its thread
+  participants when its comments next change, or when it loads with
+  something pending. Each Catalog creates its inbox tables on the first
+  delivery. Threads older than the deploy reach an inbox only when their
+  Page's comments next change. Nothing reads the inbox yet.
+- **Deleting a Page waits for its inboxes.** With the inbox on, a permanent
+  deletion repeats its last step until every Catalog the record names has
+  removed the Page, as for search.
+- **Inbox off.** No Page host reads or writes `host/comment-inbox-push`, no
+  Catalog runs inbox SQL, and the inbox routes answer 404. Rows and records
+  stay where they are and are not read; comments, revocations and deletions
+  in that time reach no inbox.
 
 ## Optional Slack Work Objects
 

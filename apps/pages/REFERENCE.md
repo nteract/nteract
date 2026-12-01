@@ -5644,3 +5644,54 @@ new replies. If `omitted_messages` is present, `read_page_changes` with the
 returned `revision`, the previous comments baseline and `comments: "all"` reads
 the delta with its own byte budget. On `unavailable` retain the prior baseline;
 on `resync_required` omit that Page's baseline once for a fresh snapshot.
+
+### Comment inbox push
+
+Off by default. The Worker's `PAGES_COMMENT_INBOX` turns it on for `true`,
+`1`, `on` or `yes`, in any letter case
+([comment-inbox-gate.mjs](worker/comment-inbox-gate.mjs)). Any other value,
+or none, is off: no Page host or Catalog reads or writes anything described
+here, and the two Catalog routes answer 404. Nothing reads the inbox yet; the
+Recent comments dialog and `list_comment_activity` work as above. The design
+record is the
+[comment notifications memo](../../docs/memos/pages-comment-notifications.md).
+
+With the gate on, a Page host pushes its comment threads to the Catalogs of
+the people they concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.mjs)):
+
+- **Who receives it.** The Page's owner gets every thread as `owned`. Each
+  account that wrote a message that is not deleted gets the threads it wrote
+  in as `shared`, unless its member row is a removal. At most 64 accounts per
+  Page. A Page that is not active (in Trash, or deleted) has no recipients.
+- **What a push holds.** One row per thread: status, quoted passage, opening
+  message, message count, up to eight writers, and the newest message with
+  its author, driver and agent name. Text is on one line and cut to 160
+  characters. A push names every row the recipient should hold for the Page,
+  newest activity first, up to 200, and the Catalog replaces the Page's rows
+  with it.
+- **When.** Every change to the comments document asks for a pass: a new
+  message, an edit, a deletion, a resolve or a reopen. So do access and
+  lifecycle changes, a content flush (a title change moves the rows), and a
+  host that loads with something pending. The listener only records; the
+  pass runs on the next live request, as for search. A failed delivery
+  retries with backoff.
+- **The record.** `host/comment-inbox-push` in the Page host holds the push
+  revision, a snapshot of the rows and title, the comments document's heads,
+  and which revision each Catalog acknowledged (`held`). A principal is
+  written into `held` before its push or removal leaves.
+- **The fence.** Each push and removal carries the host's ACL revision, its
+  lifecycle revision and the push revision, which rises whenever the rows or
+  the title change. A Catalog refuses a delivery with any of the three below
+  what it stores.
+- **Removal.** A principal in `held` that is no longer a recipient gets a
+  removal: the Catalog deletes the Page's rows and keeps a tombstone of the
+  three revisions, and read marks stay. Trash removes the Page from every
+  inbox and a restore pushes it back. A permanent deletion sends a purged
+  removal, which drops read marks too, to every principal in `held`, and
+  repeats until each has answered before the record goes.
+
+In each Catalog the rows live in `comment_inbox_threads`, the fences and
+tombstones in `comment_inbox_pages`, and the read marks and arrival counter
+in `comment_inbox_reads` and `comment_inbox_state`
+([user-comment-inbox.mjs](worker/user-comment-inbox.mjs)). The Catalog
+creates them on the first delivery it receives with the gate on.
