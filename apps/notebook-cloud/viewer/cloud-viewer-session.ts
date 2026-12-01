@@ -256,7 +256,6 @@ export function useCloudViewerSession({
     kind: "loading",
     message: loadingPolicy.initialStatusMessage,
   });
-  const [, setCells] = useState<ResolvedCell[]>([]);
   const [metadataStore] = useState(() => new NotebookMetadataStore());
   const notebookMetadata = useNotebookMetadataStore(metadataStore);
   const notebookLanguageRef = useRef("python");
@@ -461,7 +460,6 @@ export function useCloudViewerSession({
       if (resolvedCells.length > 0) {
         paintedNotebookIdentityRef.current = `id:${config.notebookId}`;
       }
-      setCells(resolvedCells);
     },
     [config.notebookId],
   );

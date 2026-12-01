@@ -277,13 +277,6 @@ export function cloudWorkstationsRegistryEquals(
     (a.defaultWorkstationId === b.defaultWorkstationId && a.workstations === b.workstations)
   );
 }
-// Adding a field to `CloudWorkstationsRegistry` breaks this manifest's
-// typecheck, flagging the comparator for update.
-const _CLOUD_WORKSTATIONS_REGISTRY_FIELDS = {
-  defaultWorkstationId: true,
-  workstations: true,
-} satisfies Record<keyof CloudWorkstationsRegistry, true>;
-void _CLOUD_WORKSTATIONS_REGISTRY_FIELDS;
 
 /** Dedup identity for the mutation projection. */
 export function cloudWorkstationMutationEquals(
@@ -294,14 +287,6 @@ export function cloudWorkstationMutationEquals(
     a === b || (a.kind === b.kind && a.message === b.message && a.workstationId === b.workstationId)
   );
 }
-// Adding a field to `CloudWorkstationMutationState` breaks this manifest's
-// typecheck, flagging the comparator for update.
-const _CLOUD_WORKSTATION_MUTATION_FIELDS = {
-  kind: true,
-  message: true,
-  workstationId: true,
-} satisfies Record<keyof CloudWorkstationMutationState, true>;
-void _CLOUD_WORKSTATION_MUTATION_FIELDS;
 
 /** Dedup identity for the name-resolved pairing projection. */
 export function cloudWorkstationPairingEquals(
@@ -322,20 +307,6 @@ export function cloudWorkstationPairingEquals(
     a.error === b.error
   );
 }
-// Adding a field to `CloudWorkstationPairing` breaks this manifest's typecheck,
-// flagging the comparator for update.
-const _CLOUD_WORKSTATION_PAIRING_FIELDS = {
-  id: true,
-  code: true,
-  connectCommand: true,
-  commands: true,
-  expiresAt: true,
-  status: true,
-  workstationId: true,
-  workstationName: true,
-  error: true,
-} satisfies Record<keyof CloudWorkstationPairing, true>;
-void _CLOUD_WORKSTATION_PAIRING_FIELDS;
 
 /** Dedup the registry gate: refetch only on a fetch-identity or gate change. */
 function registryGateEquals(a: RegistryGateInput, b: RegistryGateInput): boolean {

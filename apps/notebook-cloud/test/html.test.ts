@@ -593,18 +593,17 @@ describe("HTML script serialization", () => {
     );
   });
 
-  it("serves the debug shell with browser hardening headers but no broad page CSP", async () => {
+  it("does not expose an inline WebSocket debug shell on /n/:notebookId/debug", async () => {
     const response = await worker.fetch(
       new Request("https://cloud.test/n/demo/debug"),
       fakeEnv(),
       fakeContext(),
     );
 
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
-    assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
-    assert.match(response.headers.get("Permissions-Policy") ?? "", /camera=\(\)/);
-    assert.equal(response.headers.get("Content-Security-Policy"), null);
+    const html = await response.text();
+    assert.doesNotMatch(html, /viewer_session=debug-browser/);
+    assert.doesNotMatch(html, /Send presence frame/);
+    assert.ok(response.headers.get("Content-Security-Policy"));
   });
 });
 

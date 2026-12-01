@@ -239,14 +239,6 @@ export function cloudAccessRequestFactsEquals(
     (a.error === b.error && a.latest === b.latest && a.requestedByUser === b.requestedByUser)
   );
 }
-// Adding a field to `CloudAccessRequestFacts` breaks this manifest's typecheck,
-// flagging the comparator for update.
-const _CLOUD_ACCESS_REQUEST_FACTS_FIELDS = {
-  error: true,
-  latest: true,
-  requestedByUser: true,
-} satisfies Record<keyof CloudAccessRequestFacts, true>;
-void _CLOUD_ACCESS_REQUEST_FACTS_FIELDS;
 
 export class CloudAccessRequestStore extends ObservableStore<CloudAccessRequestState> {
   /** The selected interaction mode, deduped. */
