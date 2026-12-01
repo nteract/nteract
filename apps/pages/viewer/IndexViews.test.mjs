@@ -303,7 +303,11 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   assert.equal(host.querySelector("h1").textContent, "Pages");
   assert.deepEqual(text(host, ".index-columns span"), ["Name", "Source", "Last activity", ""]);
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Untitled"]);
-  assert.ok(host.querySelector('ul.index-page-list[aria-label="Pages"]'), "one list named Pages");
+  assert.ok(
+    host.querySelector('ul.index-page-list[aria-label="Previous 7 days"]'),
+    "default view groups by date",
+  );
+  assert.ok(host.querySelector('ul.index-page-list[aria-label="No date"]'));
   assert.deepEqual(
     [...host.querySelectorAll(".index-row-link")].map((link) => link.getAttribute("href")),
     // A row links with its title's slug; an untitled one has none.
@@ -419,7 +423,7 @@ test("tabs list All, Your items or Shared with you, and each choice pushes the a
   await click(tab(host, "Your items"));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
-  assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Loose notes", "Launch", "Archive"]);
+  assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch", "Loose notes", "Archive"]);
   assert.equal(project.getAttribute("aria-disabled"), null);
 
   await click(tab(host, "All"));
@@ -462,7 +466,7 @@ test("a Project filter lists Your items in that Project; Any project clears it",
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned", project_id: projectId });
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch"]);
   assert.deepEqual(views.at(-1), [
-    { query: "", access: "owned", sort: "activity", projectId, group: null },
+    { query: "", access: "owned", sort: "activity", projectId, group: "date" },
     { replace: false },
   ]);
   assert.equal(tab(host, "Your items").getAttribute("aria-pressed"), "true", "Your items");
@@ -538,7 +542,7 @@ test("a Project the account can't list says so and offers to clear the filter", 
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
   assert.deepEqual(views.at(-1), [
-    { query: "", access: "owned", sort: "activity", projectId: null, group: null },
+    { query: "", access: "owned", sort: "activity", projectId: null, group: "date" },
     { replace: false },
   ]);
   assert.equal(host.querySelector(".library-filter-notice"), null);
@@ -585,8 +589,34 @@ test("sort by title, and group by Project or date with headings and counts", asy
       heading.querySelector(".library-group-count [aria-hidden=true]").textContent,
     ]);
 
+  // Default `/` groups by date without sending another request.
+  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Date");
+  assert.equal(calls.length, 2, "StrictMode's two loads, no extra request");
+  assert.deepEqual(headings(), [
+    ["Today", "2"],
+    ["Yesterday", "1"],
+    ["Previous 7 days", "1"],
+    ["September 2026", "1"],
+  ]);
+  const today = host.querySelector('ul[aria-label="Today"]');
+  assert.deepEqual(
+    [...today.querySelectorAll(".index-row-link")].map((link) => link.textContent),
+    ["Roadmap", "Launch"],
+  );
+  assert.equal(host.querySelectorAll(".index-columns").length, 1, "one column header");
+
+  // Explicitly choosing None ungroups into one list named Pages and writes group: null (?group=none).
+  await pick(host, "Group", "None");
+  assert.equal(calls.length, 2, "grouping is presentation: no request");
+  assert.equal(host.querySelector(".library-group"), null);
+  assert.ok(host.querySelector('ul.index-page-list[aria-label="Pages"]'), "one list named Pages");
+  assert.deepEqual(views.at(-1), [
+    { query: "", access: null, sort: "activity", projectId: null, group: null },
+    { replace: false },
+  ]);
+
   await pick(host, "Group", "Date");
-  assert.equal(calls.length, 2, "grouping is presentation: StrictMode's two loads, no request");
+  assert.equal(calls.length, 2, "grouping is presentation: no request");
   assert.deepEqual(headings(), [
     ["Today", "2"],
     ["Yesterday", "1"],
@@ -595,12 +625,6 @@ test("sort by title, and group by Project or date with headings and counts", asy
   ]);
   assert.deepEqual(views.at(-1)[0].group, "date");
   assert.deepEqual(views.at(-1)[1], { replace: false });
-  const today = host.querySelector('ul[aria-label="Today"]');
-  assert.deepEqual(
-    [...today.querySelectorAll(".index-row-link")].map((link) => link.textContent),
-    ["Roadmap", "Launch"],
-  );
-  assert.equal(host.querySelectorAll(".index-columns").length, 1, "one column header");
 
   await pick(host, "Group", "Project");
   assert.deepEqual(
@@ -648,13 +672,28 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Project");
   await key(host.querySelector('[role="menu"]'), { key: "Escape" });
 
+  // Switching back to Last activity while grouped by Project keeps Project grouping.
   await pick(host, "Sort", "Last activity");
+  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Project");
   await pick(host, "Group", "Date");
   await pick(host, "Sort", "Title");
   assert.equal(host.querySelector(".library-group"), null, "title sort ungroups date groups");
   assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: None");
   assert.deepEqual(views.at(-1), [
     { query: "", access: null, sort: "title", projectId: null, group: null },
+    { replace: false },
+  ]);
+  // Switching Last activity -> Title -> Last activity returns cleanly to default By date.
+  await pick(host, "Sort", "Last activity");
+  assert.equal(menuButton(host, "Group").getAttribute("aria-label"), "Group: Date");
+  assert.deepEqual(headings(), [
+    ["Today", "2"],
+    ["Yesterday", "1"],
+    ["Previous 7 days", "1"],
+    ["September 2026", "1"],
+  ]);
+  assert.deepEqual(views.at(-1), [
+    { query: "", access: null, sort: "activity", projectId: null, group: "date" },
     { replace: false },
   ]);
   await app.unmount();
@@ -957,7 +996,8 @@ test("drafts on this device lead All and Your items, and the offline fallback li
   );
   const { host } = app;
   assert.deepEqual(text(host, ".index-row-link").slice(0, 2), ["Draft", "Roadmap"]);
-  assert.deepEqual(text(host, ".index-row-local"), ["On this device"]);
+  assert.equal(host.querySelector(".library-group-label").textContent, "On this device");
+  assert.deepEqual(text(host, ".index-row-local"), [], "one label: the heading says it");
   assert.equal(text(host, ".index-row-link").filter((title) => title === "Roadmap").length, 1);
   // The server's search can't see a draft; its title is searched here.
   const input = host.querySelector('input[type="search"]');
@@ -972,12 +1012,10 @@ test("drafts on this device lead All and Your items, and the offline fallback li
   await setInput(input, "");
   await submitSearch(host);
   await settle();
-  await pick(host, "Group", "Date");
-  assert.equal(host.querySelector(".library-group-label").textContent, "On this device");
-  assert.deepEqual(text(host, ".index-row-local"), [], "one label: the heading says it");
   await pick(host, "Group", "Project");
   assert.equal(host.querySelector(".library-group-label").textContent, "On this device");
   await pick(host, "Group", "None");
+  assert.deepEqual(text(host, ".index-row-local"), ["On this device"]);
   await click(tab(host, "Your items"));
   await settle();
   assert.deepEqual(text(host, ".index-row-local"), ["On this device"]);
@@ -1001,6 +1039,8 @@ test("drafts on this device lead All and Your items, and the offline fallback li
     ),
   );
   assert.deepEqual(text(offline.host, ".index-row-link"), ["Draft", "Roadmap"]);
+  assert.equal(offline.host.querySelector(".library-group-label").textContent, "On this device");
+  await pick(offline.host, "Group", "None");
   assert.deepEqual(text(offline.host, ".index-row-local"), ["On this device", "On this device"]);
   assert.ok(button(offline.host, "Try again"));
   assert.equal(errors.length > 0, true, "the banner says the server is unreachable");
@@ -1054,9 +1094,12 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
     assert.equal(window.localStorage.getItem("nteract.pages.view"), "grid");
     assert.equal(toggle("Grid view").getAttribute("aria-pressed"), "true");
     assert.equal(app.host.querySelector(".index-columns"), null, "no column header in the grid");
-    const grid = app.host.querySelector('ul.index-grid[aria-label="Pages"]');
-    assert.ok(grid, "the grid keeps the list's name");
-    const cards = [...grid.querySelectorAll(".index-card-link")];
+    assert.ok(
+      app.host.querySelector('ul.index-grid[aria-label="Previous 7 days"]'),
+      "default grid groups by date",
+    );
+    const results = app.host.querySelector(".library-results");
+    const cards = [...results.querySelectorAll(".index-card-link")];
     assert.deepEqual(
       cards.map((card) => [card.textContent, card.getAttribute("href")]),
       [
@@ -1065,15 +1108,17 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
         ["Loose notes", `/p/${id(3)}/Loose-notes`],
       ],
     );
-    assert.equal(grid.querySelectorAll("a a").length, 0, "a card holds no link inside its link");
-    assert.equal(grid.querySelectorAll("a").length, 3, "each card is one link");
-    assert.equal(grid.querySelectorAll(".index-card-preview").length, 3);
+    assert.equal(results.querySelectorAll("a a").length, 0, "a card holds no link inside its link");
+    assert.equal(results.querySelectorAll("a").length, 3, "each card is one link");
+    assert.equal(results.querySelectorAll(".index-card-preview").length, 3);
     act(() => cards[0].dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
     await click(cards[0]);
     await click(cards[1], { metaKey: true });
     assert.deepEqual(events, [["warm"], ["open", id(1)]]);
     await click(cards[1]);
     assert.deepEqual(events.at(-1), ["open", id(2)]);
+    await pick(app.host, "Group", "None");
+    assert.ok(app.host.querySelector('ul.index-grid[aria-label="Pages"]'), "ungrouped grid");
     await pick(app.host, "Group", "Project");
     assert.ok(app.host.querySelector('ul.index-grid[aria-label="Launch"]'), "grouped grid");
     await mounted.pop().unmount();

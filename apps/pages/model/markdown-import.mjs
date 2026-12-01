@@ -1,3 +1,4 @@
+// @ts-check
 // Markdown to a native tree: literal imports, agent writes that refuse what
 // Pages can't represent, inline replacement Markdown, and the preservation
 // check behind both.
@@ -9,14 +10,25 @@ import { agentTokens, lostSpansContent, refuseLoss } from "./markdown-import-pol
 export { parseInlineMarkdown } from "./markdown-inline.mjs";
 
 /**
+ * @typedef {import("./markdown-import-policy.mjs").MarkdownToken} MarkdownToken
+ * @typedef {import("./markdown-import-policy.mjs").LostContent} LostContent
+ * @typedef {{ pagesLossy?: unknown[] }} TokenizerEnv
+ * @typedef {{ kind: "lossy-rule" } | LostContent} ImportLoss
+ */
+
+/**
  * Markdown as native rich text. Math and HTML Pages can't represent stay as
  * literal text, so this never fails on content and never writes a preserved
  * block. Content whose `kind` is not Markdown is all literal text. Use
  * `parseAgentMarkdown` for agent writes, which refuses such source instead.
+ * @param {string} source
+ * @param {{ kind?: string }} [options]
+ * @returns {ReturnType<typeof parseTokens>}
  */
 export function parseMarkdown(source, { kind = "markdown" } = {}) {
   if (kind !== "markdown") return literalDoc(source);
   const text = normalizeSource(source);
+  /** @type {TokenizerEnv} */
   let env = {};
   let tokens = tokenizer.parse(text, env);
   const scan = scanMarkdown(text, tokens);
@@ -29,9 +41,13 @@ export function parseMarkdown(source, { kind = "markdown" } = {}) {
 
 /** What the native parse of `source` would lose, before parseMarkdown
  * falls back to literal text: `lostContent` of that parse, or null. For
- * tests and diagnostics. */
+ * tests and diagnostics.
+ * @param {string} source
+ * @returns {ImportLoss | null}
+ */
 export function nativeImportLoss(source) {
   const text = normalizeSource(source);
+  /** @type {TokenizerEnv} */
   let env = {};
   let tokens = tokenizer.parse(text, env);
   const scan = scanMarkdown(text, tokens);
@@ -49,6 +65,9 @@ export function nativeImportLoss(source) {
  *
  * The specific rules name a construct for the error; this catches whatever
  * they miss, such as a link whose only content is a line break.
+ * @param {readonly MarkdownToken[]} tokens
+ * @param {ReturnType<typeof parseTokens>} doc
+ * @returns {LostContent | null}
  */
 export function lostContent(tokens, doc) {
   return lostSpansContent(tokens, encode(doc));
@@ -56,7 +75,10 @@ export function lostContent(tokens, doc) {
 
 /** Markdown an agent wrote, as native rich text. Throws a 400
  * `unsupported_markdown` refusal naming the first construct Pages can't
- * represent, so the agent can rewrite and retry. */
+ * represent, so the agent can rewrite and retry.
+ * @param {string} source
+ * @returns {ReturnType<typeof parseTokens>}
+ */
 export function parseAgentMarkdown(source) {
   const { text, tokens } = agentTokens(source);
   const doc = parseTokens(tokens);

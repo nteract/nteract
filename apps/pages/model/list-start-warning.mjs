@@ -1,5 +1,22 @@
+// @ts-check
 import { tokenizer } from "./markdown-tokenizer.mjs";
 import { normalizeSource } from "./markdown-scan.mjs";
+
+/**
+ * @typedef {{
+ *   type: string;
+ *   level: number;
+ *   content: string;
+ *   attrGet(name: string): string | null;
+ * }} MarkdownToken
+ * @typedef {{ start: number; first_item: string }} RenumberedList
+ * @typedef {{
+ *   code: "list_numbers_reset";
+ *   lists: RenumberedList[];
+ *   lists_truncated?: true;
+ *   suggested_action: string;
+ * }} ListStartWarning
+ */
 
 /** At most this many renumbered lists are named in one warning. */
 const MAX_LISTS = 32;
@@ -15,7 +32,11 @@ const maybeRenumbered = /(?:^|\D)(?:\d{2,9}|[02-9])[.)](?:[ \t]|$)/m;
 
 /** The text of the first inline run inside the list opened at `open`'s first
  * item, or "" when that item holds none (a code block, an empty item). The
- * scan ends at the item's own close, so it never reads past the item. */
+ * scan ends at the item's own close, so it never reads past the item.
+ * @param {readonly MarkdownToken[]} tokens
+ * @param {number} open
+ * @returns {string}
+ */
 function firstItemText(tokens, open) {
   const itemLevel = tokens[open].level + 1;
   for (let at = open + 1; at < tokens.length; at++) {
@@ -32,9 +53,12 @@ function firstItemText(tokens, open) {
  * numbers change. This advisory names each such list so the writer can
  * relabel text that depends on the numbers. Returns null when every ordered
  * list starts at 1. It never refuses or changes the write.
+ * @param {unknown} markdown
+ * @returns {ListStartWarning | null}
  */
 export function listStartWarning(markdown) {
   if (typeof markdown !== "string" || !maybeRenumbered.test(markdown)) return null;
+  /** @type {MarkdownToken[]} */
   let tokens;
   try {
     tokens = tokenizer.parse(normalizeSource(markdown), {});
@@ -42,6 +66,7 @@ export function listStartWarning(markdown) {
     // An advisory never rejects a write the import itself accepted.
     return null;
   }
+  /** @type {RenumberedList[]} */
   const lists = [];
   let truncated = false;
   for (const [index, token] of tokens.entries()) {
@@ -62,7 +87,7 @@ export function listStartWarning(markdown) {
   return {
     code: "list_numbers_reset",
     lists,
-    ...(truncated && { lists_truncated: true }),
+    ...(truncated && { lists_truncated: /** @type {const} */ (true) }),
     suggested_action:
       "Pages numbers every ordered list from 1, so these lists now read 1, 2, 3. The items are unchanged. If your text refers to the old numbers, relabel the items or the references.",
   };

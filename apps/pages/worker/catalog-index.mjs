@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * D1 projection of each account's Page catalog.
  *
@@ -62,6 +63,316 @@ import { holdUntilSettled } from "./request-hold.mjs";
 import { requirePageIdArgument, requireSpaceIdArgument, validSpaceId } from "./spaces.mjs";
 
 export { migrateSchema };
+
+/**
+ * @typedef {{
+ *   bind(...values: unknown[]): D1PreparedStatement;
+ *   first(): Promise<unknown>;
+ *   all(): Promise<{ results?: unknown[] }>;
+ *   run(): Promise<unknown>;
+ * }} D1PreparedStatement
+ * @typedef {{
+ *   prepare(query: string): D1PreparedStatement;
+ *   batch(statements: D1PreparedStatement[]): Promise<unknown[]>;
+ * }} D1Database
+ * @typedef {{
+ *   get(key: string): Promise<unknown>;
+ *   put(keyOrEntries: string | Record<string, unknown>, value?: unknown): Promise<void>;
+ *   delete(key: string): Promise<unknown>;
+ *   list(options?: { prefix?: string; startAfter?: string; limit?: number }): Promise<Map<string, unknown>>;
+ * }} CatalogStorage
+ * @typedef {{
+ *   waitUntil?(promise: Promise<unknown>): void;
+ * }} RequestContext
+ * @typedef {import("@nteract/session").SessionKeyringEnvironment & {
+ *   PAGES_CATALOG_INDEX?: unknown;
+ *   DB?: D1Database;
+ * }} CatalogEnv
+ * @typedef {import("./authz.mjs").MemberRow} MemberRow
+ * @typedef {import("./authz.mjs").DomainViewRecord} DomainViewRecord
+ * @typedef {import("./authz.mjs").OrganizationAccessRecord} OrganizationAccessRecord
+ * @typedef {{
+ *   readonly version: number;
+ *   readonly name: string;
+ *   readonly statements: readonly string[];
+ * }} CatalogMigration
+ * @typedef {{
+ *   key: string;
+ *   pageId: string;
+ *   token: string;
+ * }} PageIndexMark
+ * @typedef {"indexed" | "refused" | "unavailable"} PageIndexMarkOutcome
+ * @typedef {"owner" | "editor" | "viewer"} ListedRole
+ * @typedef {"owner" | "member" | "domain_opened"} AccessSource
+ * @typedef {"active" | "pending" | "trashed" | "deleted"} IndexedPageState
+ * @typedef {{
+ *   principal: string;
+ *   role: ListedRole;
+ *   source: AccessSource;
+ *   domain: string | null;
+ * }} AccessProjectionRow
+ * @typedef {{
+ *   principal: string;
+ *   domain: string;
+ * }} AudienceReader
+ * @typedef {{
+ *   pageId: string;
+ *   owner: string;
+ *   deleted?: boolean;
+ *   purged?: unknown;
+ *   lifecycleRevision?: number;
+ *   acl?: {
+ *     revision?: number;
+ *     members?: Record<string, MemberRow>;
+ *     domainView?: DomainViewRecord | null;
+ *     organizationAccess?: OrganizationAccessRecord | null;
+ *   } | null;
+ *   trash?: {
+ *     trashed_at?: string | number | null;
+ *     trashedAt?: string | number | null;
+ *   } | null;
+ * }} PageHostMetadata
+ * @typedef {{
+ *   page_id: string;
+ *   owner: string;
+ *   title: unknown;
+ *   state: IndexedPageState;
+ *   created_at: string;
+ *   updated_at: string;
+ *   trashed_at?: string | null;
+ *   revision?: number;
+ *   lifecycle?: number;
+ *   content_updated_at?: unknown;
+ *   keep_time?: boolean;
+ * }} PageUpsertInput
+ * @typedef {{
+ *   title: unknown;
+ *   updatedAt: string;
+ *   owner?: boolean;
+ *   lifecycle?: number;
+ *   keepTime?: boolean;
+ * }} UpsertAccessOptions
+ * @typedef {{
+ *   metadata: PageHostMetadata;
+ *   title: unknown;
+ *   observedAt: string;
+ *   reader?: AudienceReader;
+ *   readerOnly?: boolean;
+ *   contentUpdatedAt?: unknown;
+ *   keepTime?: boolean;
+ * }} ReportPageIndexInput
+ * @typedef {{
+ *   page_id: string;
+ *   principal: string;
+ *   revision?: number | null;
+ *   updated_at?: string | null;
+ * }} PruneIndexRow
+ * @typedef {"index" | "catalog"} ListSource
+ * @typedef {"owned" | "shared"} ListAccess
+ * @typedef {"activity" | "created" | "title"} PublicListSort
+ * @typedef {PublicListSort | "trashed"} ListSort
+ * @typedef {"page" | "notebook" | "dashboard" | "result"} ListKind
+ * @typedef {| { type: "tag"; tag: string }
+ *   | { type: "not"; operand: TagExpressionNode }
+ *   | { type: "and" | "or"; operands: TagExpressionNode[] }
+ * } TagExpressionNode
+ * @typedef {{
+ *   ast: TagExpressionNode;
+ *   canonical: string;
+ *   tags: string[];
+ * }} ParsedTagExpression
+ * @typedef {{
+ *   limit: number;
+ *   inTrash: boolean;
+ *   needle: string | null;
+ *   cursor: string | null;
+ *   spaceId: string | null;
+ *   parentId: string | null | undefined;
+ *   kind: ListKind | null;
+ *   access: ListAccess | null;
+ *   sort: ListSort;
+ *   tags: ParsedTagExpression | null;
+ *   includeTags: boolean;
+ * }} ListOptions
+ * @typedef {{
+ *   principal: string;
+ *   needle?: string | null;
+ *   inTrash?: boolean;
+ *   scope?: string;
+ *   source?: ListSource;
+ * }} CursorContext
+ * @typedef {{
+ *   updated_at: string;
+ *   page_id: string;
+ *   title_search?: string;
+ * }} CursorPayload
+ * @typedef {{
+ *   key: string;
+ *   page_id: string;
+ * }} TimePosition
+ * @typedef {{
+ *   title_search: string;
+ *   page_id: string;
+ * }} TitlePosition
+ * @typedef {TimePosition | TitlePosition} ListingPosition
+ * @typedef {{
+ *   page_id: string;
+ *   updated_at: string;
+ * }} SpacePosition
+ * @typedef {{
+ *   page_id: string;
+ *   title?: string;
+ *   title_search?: unknown;
+ *   created_at?: unknown;
+ *   updated_at?: unknown;
+ *   content_updated_at?: unknown;
+ *   activity_at?: unknown;
+ *   trashed_at?: unknown;
+ *   owned?: boolean;
+ *   revision?: number;
+ *   unmatched?: boolean;
+ * }} ListingRow
+ * @typedef {{
+ *   page_id: string;
+ *   title?: string;
+ *   title_search: string;
+ *   created_at?: string;
+ *   updated_at?: string;
+ *   content_updated_at?: string | null;
+ *   activity_at?: string;
+ *   trashed_at?: unknown;
+ *   owned: boolean;
+ *   revision?: number;
+ *   unmatched?: boolean;
+ * }} CandidateRow
+ * @typedef {{
+ *   page_id: string;
+ *   source: string;
+ *   updated_at: string;
+ *   updated_revision: number;
+ *   title: string;
+ *   title_search: string;
+ *   created_at: string;
+ *   content_updated_at: string | null;
+ *   activity_at: string;
+ *   trashed_at: string | null;
+ * }} IndexedCandidateRow
+ * @typedef {{
+ *   fields: readonly string[];
+ *   position(row: ListingRow): ListingPosition;
+ *   seek(position: ListingPosition): unknown;
+ *   compare(a: ListingRow, b: ListingRow): number;
+ *   follows(row: ListingRow, position: ListingPosition | null | undefined): boolean;
+ * }} ListOrder
+ * @typedef {{
+ *   principal: string;
+ *   audiences?: readonly string[];
+ *   inTrash?: boolean;
+ *   needle?: string | null;
+ *   after?: ListingPosition | null;
+ *   count?: number;
+ *   access?: ListAccess | null;
+ *   sort?: ListSort;
+ *   tags?: TagExpressionNode | null;
+ * }} ListingQueryParams
+ * @typedef {{
+ *   sql: string;
+ *   params: unknown[];
+ * }} SqlQuery
+ * @typedef {{
+ *   next(after: ListingPosition | null, count: number): Promise<CandidateRow[]>;
+ * }} CandidateSource
+ * @typedef {{
+ *   page_id: string;
+ *   title?: unknown;
+ *   created_at?: unknown;
+ *   updated_at?: unknown;
+ *   content_updated_at?: unknown;
+ *   trashed_at?: unknown;
+ *   lifecycle_revision?: number;
+ *   pending?: boolean;
+ *   reservation?: unknown;
+ * }} CatalogPageEntry
+ * @typedef {{
+ *   inTrash?: boolean;
+ *   needle?: string | null;
+ *   owned?: (entry: CatalogPageEntry) => boolean;
+ *   shared?: boolean;
+ *   sort?: ListSort;
+ *   keep?: ((pageIds: string[]) => Promise<Set<string>> | Set<string>) | null;
+ * }} CatalogSourceOptions
+ * @typedef {{
+ *   owner?: string;
+ *   title?: unknown;
+ *   state?: string;
+ *   role?: string;
+ *   source?: string;
+ *   domain?: string | null;
+ *   revision?: number;
+ *   lifecycle_revision?: number;
+ *   content_updated_at?: unknown;
+ *   title_observed_at?: unknown;
+ *   title_keep_time?: boolean;
+ * }} VerifiedSharedPage
+ * @typedef {| { status: "ok"; page: VerifiedSharedPage }
+ *   | { status: "denied" }
+ *   | { status: "unavailable" }
+ * } VerifySharedResult
+ * @typedef {(pageId: string) => Promise<VerifySharedResult>} VerifySharedFn
+ * @typedef {{
+ *   entry: CatalogPageEntry;
+ *   state: "active" | "trashed" | "deleted";
+ * }} OwnedIndexItem
+ * @typedef {"owned" | "trash" | "shared" | "rows" | "orphans" | "done" | "finished"} ReconcilePhase
+ * @typedef {{
+ *   epoch: string;
+ *   phase: ReconcilePhase;
+ *   after: string | null;
+ *   incomplete: boolean;
+ *   dirty: unknown;
+ * }} ReconcilePass
+ * @typedef {{
+ *   pageId: string;
+ *   updatedAt: string;
+ *   createdAt: string | undefined;
+ *   revision: number | undefined;
+ *   fromCatalog: boolean;
+ * }} SharedCheckItem
+ * @typedef {{
+ *   db: D1Database;
+ *   storage: CatalogStorage;
+ *   principal: string;
+ *   epoch: string;
+ *   verify: VerifySharedFn;
+ *   now?: number;
+ * }} ReconcileAccountOptions
+ * @typedef {{
+ *   db: D1Database;
+ *   storage: CatalogStorage;
+ *   principal: string;
+ *   verify: VerifySharedFn;
+ *   open: () => boolean;
+ *   write: (statements: D1PreparedStatement[]) => Promise<unknown>;
+ *   now: number;
+ * }} SettlePageMarksOptions
+ * @typedef {{
+ *   space_id: string;
+ *   title?: unknown;
+ *   created_at: string;
+ *   updated_at?: string;
+ *   pending?: boolean;
+ *   deletion?: unknown;
+ * }} CatalogSpaceEntry
+ * @typedef {{
+ *   db: D1Database;
+ *   storage: CatalogStorage;
+ *   principal: string;
+ *   epoch: string;
+ * }} ReconcileSpaceOptions
+ * @typedef {{
+ *   next(after: SpacePosition | null, count: number): Promise<SpacePosition[]>;
+ * }} SpaceCandidateSource
+ */
 
 export const CATALOG_MIGRATIONS = Object.freeze([
   Object.freeze({
@@ -234,8 +545,11 @@ const PAGE_MARK = "host/index/page/";
  * (account-index-machine.mjs `indexCooldownMachine`). */
 const UNAVAILABLE_UNTIL = "host/index/unavailable-until";
 const SPACES_DIRTY = "host/index/spaces-dirty";
-/** Per D1 binding: `SCHEMA_READY`, or the attempts running per calling
- * object (`catalogIndexDatabase`). */
+/**
+ * Per D1 binding: `SCHEMA_READY`, or the attempts running per calling
+ * object (`catalogIndexDatabase`).
+ * @type {WeakMap<D1Database, typeof SCHEMA_READY | WeakMap<RequestContext, Promise<D1Database>>>}
+ */
 const schemas = new WeakMap();
 const SCHEMA_READY = Symbol("catalog index schema ready");
 const encoder = new TextEncoder();
@@ -263,17 +577,31 @@ export const catalogIndexBounds = {
   cursorMaxAgeMs: 24 * 60 * 60 * 1000,
 };
 
-/** The configured value is an epoch label. Changing it reconciles every
+/**
+ * The configured value is an epoch label. Changing it reconciles every
  * account on its next listing; without a change, accounts still reconcile
  * every `reconcileIntervalMs`, and Page hosts re-report on first use after
- * a restart. */
+ * a restart.
+ * @param {CatalogEnv | null | undefined} env
+ * @returns {string | null}
+ */
 export function catalogIndexEpoch(env) {
   const value = typeof env?.PAGES_CATALOG_INDEX === "string" ? env.PAGES_CATALOG_INDEX.trim() : "";
   if (!value || value === "false" || !/^[A-Za-z0-9._-]{1,32}$/.test(value)) return null;
-  return env.DB?.prepare && env.DB.batch ? value : null;
+  return typeof env?.DB?.prepare === "function" && typeof env.DB.batch === "function"
+    ? value
+    : null;
 }
 
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} ms
+ * @param {string} [message]
+ * @returns {Promise<T>}
+ */
 export function withTimeout(promise, ms, message = "Catalog index timed out") {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   promise.catch?.(() => {});
   return Promise.race([
@@ -283,11 +611,22 @@ export function withTimeout(promise, ms, message = "Catalog index timed out") {
     }),
   ]).finally(() => clearTimeout(timer));
 }
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @returns {Promise<T>}
+ */
 const read = (promise) => withTimeout(promise, catalogIndexTimeouts.read);
 
-/** Apply pending migrations in order. Each migration and its version row
+/**
+ * Apply pending migrations in order. Each migration and its version row
  * commit in one batch; a racing isolate's duplicate version row rolls back
- * the loser, which then observes the winner's version. */
+ * the loser, which then observes the winner's version.
+ * @param {D1Database} db
+ * @param {readonly CatalogMigration[]} [migrations]
+ * @param {() => string} [now]
+ * @returns {Promise<number>}
+ */
 export async function migrateCatalogIndex(
   db,
   migrations = CATALOG_MIGRATIONS,
@@ -323,14 +662,18 @@ export async function migrateCatalogIndex(
  * slow first access warms the schema for later requests. Each call that starts
  * or joins an attempt holds it on its request (request-hold.mjs), so a request
  * that stops waiting can't strand it.
+ * @param {CatalogEnv} env
+ * @param {RequestContext} ctx
+ * @returns {Promise<D1Database>}
  */
 export function catalogIndexDatabase(env, ctx) {
   if (!ctx || typeof ctx !== "object")
     throw new TypeError("catalogIndexDatabase needs the calling object's ctx");
-  const db = env.DB;
-  let attempts = schemas.get(db);
-  if (attempts === SCHEMA_READY) return Promise.resolve(db);
-  if (!attempts) schemas.set(db, (attempts = new WeakMap()));
+  const db = /** @type {D1Database} */ (env.DB);
+  const existing = schemas.get(db);
+  if (existing === SCHEMA_READY) return Promise.resolve(db);
+  const attempts = existing ?? new WeakMap();
+  if (!existing) schemas.set(db, attempts);
   const running = attempts.get(ctx);
   if (running) {
     holdUntilSettled(ctx, running);
@@ -355,8 +698,12 @@ export function catalogIndexDatabase(env, ctx) {
   return attempt;
 }
 
-/** A fresh token per mark: a reconcile pass clears it only if no newer mark
- * arrived while the pass was running. */
+/**
+ * A fresh token per mark: a reconcile pass clears it only if no newer mark
+ * arrived while the pass was running.
+ * @param {CatalogStorage} storage
+ * @returns {Promise<void>}
+ */
 export async function markCatalogIndexDirty(storage) {
   await storage.put(DIRTY, crypto.randomUUID());
 }
@@ -367,6 +714,10 @@ export async function markCatalogIndexDirty(storage) {
  * `settlePageMark` once the write's own D1 rows land. With the index off, no
  * listing settles marks, so the account is marked dirty instead, which the
  * first pass after the index returns clears.
+ * @param {CatalogEnv} env
+ * @param {CatalogStorage} storage
+ * @param {readonly string[]} pageIds
+ * @returns {Promise<PageIndexMark[]>}
  */
 export async function markPagesForIndex(env, storage, pageIds) {
   if (!catalogIndexEpoch(env)) {
@@ -383,9 +734,15 @@ export async function markPagesForIndex(env, storage, pageIds) {
   return marks;
 }
 
-/** Settle the mark `{ key, pageId, token }` a writer read, with `outcome`
+/**
+ * Settle the mark `{ key, pageId, token }` a writer read, with `outcome`
  * (`pageIndexMarkMachine`). Reads the stored token and runs the effects with
- * no I/O between, so a newer mark survives. */
+ * no I/O between, so a newer mark survives.
+ * @param {CatalogStorage} storage
+ * @param {PageIndexMark} mark
+ * @param {PageIndexMarkOutcome} outcome
+ * @returns {Promise<void>}
+ */
 export async function settlePageMark(storage, { key, pageId, token }, outcome) {
   const state = pageIndexMarkState(await storage.get(key));
   const step = pageIndexMarkMachine.step(state, { type: "checked", token, outcome });
@@ -394,13 +751,22 @@ export async function settlePageMark(storage, { key, pageId, token }, outcome) {
     else if (effect.type === "clear") await storage.delete(key);
 }
 
-/** The account's D1 cooldown state at `now` (`indexCooldownMachine`). */
+/**
+ * The account's D1 cooldown state at `now` (`indexCooldownMachine`).
+ * @param {CatalogStorage} storage
+ * @param {number} [now]
+ */
 export async function readIndexCooldown(storage, now = Date.now()) {
   return indexCooldownState(await storage.get(UNAVAILABLE_UNTIL), now);
 }
 
-/** D1 couldn't serve a walk that began there: start or extend the cooldown,
- * so the walk's restart and other first pages read the Catalog for a while. */
+/**
+ * D1 couldn't serve a walk that began there: start or extend the cooldown,
+ * so the walk's restart and other first pages read the Catalog for a while.
+ * @param {CatalogStorage} storage
+ * @param {number} [now]
+ * @returns {Promise<void>}
+ */
 export async function coolIndex(storage, now = Date.now()) {
   const state = await readIndexCooldown(storage, now);
   const step = indexCooldownMachine.step(state, {
@@ -412,38 +778,65 @@ export async function coolIndex(storage, now = Date.now()) {
     if (effect.type === "store") await storage.put(UNAVAILABLE_UNTIL, effect.until);
 }
 
-/** True while any Page index mark is stored. */
+/**
+ * True while any Page index mark is stored.
+ * @param {CatalogStorage} storage
+ * @returns {Promise<boolean>}
+ */
 async function pageMarksPending(storage) {
   return (await storage.list({ prefix: PAGE_MARK, limit: 1 })).size > 0;
 }
 
-/** Lifecycle as the index stores it. Trash keeps a deleted tombstone plus a
- * trash record until purge. */
+/**
+ * Lifecycle as the index stores it. Trash keeps a deleted tombstone plus a
+ * trash record until purge.
+ * @param {PageHostMetadata | null | undefined} metadata
+ * @returns {IndexedPageState}
+ */
 export function indexedState(metadata) {
   const state = pageState(metadata);
   return state === "missing" ? "active" : state;
 }
-/** The host record's trash time as the Catalog's `trash/` entry stores it
- * (catalog.mjs `trashTime`), or null. */
+/**
+ * The host record's trash time as the Catalog's `trash/` entry stores it
+ * (catalog.mjs `trashTime`), or null.
+ * @param {PageHostMetadata | null | undefined} metadata
+ * @returns {string | null}
+ */
 const trashedAt = (metadata) =>
   trashTime(metadata?.trash?.trashed_at ?? metadata?.trash?.trashedAt);
 
-/** The first of `values` that is a listing time (`validTime`), else null. A
+/**
+ * The first of `values` that is a listing time (`validTime`), else null. A
  * Catalog entry's stored time is trusted only in that format: a number would
  * reach D1 as text such as "1790818740000.0", and another date string would
- * sort by its spelling. Neither can be sealed into a cursor. */
-const firstTime = (...values) => values.find(validTime) ?? null;
+ * sort by its spelling. Neither can be sealed into a cursor.
+ * @param {...unknown} values
+ * @returns {string | null}
+ */
+const firstTime = (...values) => /** @type {string | null} */ (values.find(validTime) ?? null);
 
-/** The index lists; it never grants. Its role column predates commenters and
- * accepts owner, editor and viewer, so a commenter lists as a viewer. */
+/**
+ * The index lists; it never grants. Its role column predates commenters and
+ * accepts owner, editor and viewer, so a commenter lists as a viewer.
+ * @param {"owner" | "editor" | "viewer" | "commenter"} role
+ * @returns {ListedRole}
+ */
 const listedRole = (role) => (role === "commenter" ? "viewer" : role);
 
-/** Principals a Page's host record lists. A link audience's readers (a
+/**
+ * Principals a Page's host record lists. A link audience's readers (a
  * company domain or an organization grant, `domain_opened` rows keyed by the
  * audience) appear only when observed opening the Page through the current
- * audience, and list with the grant's role. */
+ * audience, and list with the grant's role.
+ * @param {PageHostMetadata} metadata
+ * @param {CatalogEnv} env
+ * @param {AudienceReader} [reader]
+ * @returns {{ rows: AccessProjectionRow[]; memberKeys: string[]; domain: string | null }}
+ */
 export function accessRows(metadata, env, reader) {
   const members = metadata?.acl?.members ?? {};
+  /** @type {AccessProjectionRow[]} */
   const rows = [{ principal: metadata.owner, role: "owner", source: "owner", domain: null }];
   for (const principal of Object.keys(members)) {
     const { role } = pageGrant(metadata, principal);
@@ -454,6 +847,7 @@ export function accessRows(metadata, env, reader) {
   const domain = audience?.key ?? null;
   if (
     reader &&
+    audience &&
     domain &&
     reader.domain === domain &&
     reader.principal !== metadata.owner &&
@@ -468,12 +862,18 @@ export function accessRows(metadata, env, reader) {
   return { rows, memberKeys: Object.keys(members), domain };
 }
 
-/** True when moving from `previous` to `next` removes a listed principal,
+/**
+ * True when moving from `previous` to `next` removes a listed principal,
  * clears or changes the link audience, or tombstones a principal who could be
  * one of its readers. Pure grants never need a pre-commit index write. A
  * link audience's role change keeps its readers' rows until the next
  * report rewrites their role: the index lists, and each shared row is
- * verified with its Page host before it is shown. */
+ * verified with its Page host before it is shown.
+ * @param {PageHostMetadata} previous
+ * @param {PageHostMetadata} next
+ * @param {CatalogEnv} env
+ * @returns {boolean}
+ */
 export function listingRestricted(previous, next, env) {
   if (indexedState(next) !== "active") return true;
   const before = accessRows(previous, env),
@@ -488,29 +888,48 @@ export function listingRestricted(previous, next, env) {
   );
 }
 
+/** @param {string} title */
 const searchText = (title) => title.toLowerCase();
+/** @param {PageHostMetadata | null | undefined} metadata */
 const revisionOf = (metadata) => metadata?.acl?.revision ?? 0;
+/** @param {PageHostMetadata | null | undefined} metadata */
 const lifecycleOf = (metadata) => metadata?.lifecycleRevision ?? 0;
-/** True when the bound lifecycle revision is at least the Page row's. */
+/**
+ * True when the bound lifecycle revision is at least the Page row's.
+ * @param {string} pageId
+ */
 const lifecycleGuard = (pageId) =>
   `? >= coalesce((SELECT lifecycle_revision FROM pages_catalog_pages WHERE page_id = ${pageId}), 0)`;
 
-/** SQL for the later of two nullable timestamps. SQLite's two-argument max()
- * returns NULL when either is NULL. */
+/**
+ * SQL for the later of two nullable timestamps. SQLite's two-argument max()
+ * returns NULL when either is NULL.
+ * @param {string} a
+ * @param {string} b
+ */
 const laterSql = (a, b) => `nullif(max(coalesce(${a}, ''), coalesce(${b}, '')), '')`;
-/** SQL for the earlier of two NOT NULL timestamps, where '' means unknown: a
- * known time replaces '', and '' never replaces one. */
+/**
+ * SQL for the earlier of two NOT NULL timestamps, where '' means unknown: a
+ * known time replaces '', and '' never replaces one.
+ * @param {string} a
+ * @param {string} b
+ */
 const earlierSql = (a, b) =>
   `CASE WHEN ${a} = '' THEN ${b} WHEN ${b} = '' THEN ${a} ELSE min(${a}, ${b}) END`;
 
-/** Title follows the latest observation time. Lifecycle state follows the
+/**
+ * Title follows the latest observation time. Lifecycle state follows the
  * newest lifecycle revision, then observation time within one revision.
  * Location lives in the owner's Catalog, and these rows don't carry it. The ACL and
  * lifecycle revisions only move forward, and so does `content_updated_at`:
  * a delayed report can't move it back. A deleted tombstone never changes
  * again. With `keep_time`, a write whose title and state equal the row's
  * keeps the row's `updated_at`: it repeats an observation (index.mjs
- * `titleObservation`). */
+ * `titleObservation`).
+ * @param {D1Database} db
+ * @param {PageUpsertInput} page
+ * @returns {D1PreparedStatement}
+ */
 function pageUpsert(db, page) {
   const title = catalogTitle(page.title);
   const newerState = `excluded.lifecycle_revision > pages_catalog_pages.lifecycle_revision
@@ -562,7 +981,15 @@ function pageUpsert(db, page) {
 const revisionGuard = `updated_revision <= ? AND ? >= coalesce(
   (SELECT acl_revision FROM pages_catalog_pages WHERE page_id = pages_catalog_access.page_id), 0)`;
 
-/** Drop owner/member rows the host record no longer lists. */
+/**
+ * Drop owner/member rows the host record no longer lists.
+ * @param {D1Database} db
+ * @param {string} pageId
+ * @param {readonly AccessProjectionRow[]} rows
+ * @param {number} revision
+ * @param {number} lifecycle
+ * @returns {D1PreparedStatement}
+ */
 function deleteUnlisted(db, pageId, rows, revision, lifecycle) {
   return db
     .prepare(
@@ -582,8 +1009,17 @@ function deleteUnlisted(db, pageId, rows, revision, lifecycle) {
     );
 }
 
-/** Link-audience reader rows survive only under the same active audience, and
- * never for a principal with any explicit member record (including removal). */
+/**
+ * Link-audience reader rows survive only under the same active audience, and
+ * never for a principal with any explicit member record (including removal).
+ * @param {D1Database} db
+ * @param {string} pageId
+ * @param {string | null} domain
+ * @param {readonly string[]} memberKeys
+ * @param {number} revision
+ * @param {number} lifecycle
+ * @returns {D1PreparedStatement}
+ */
 function deleteDomainReaders(db, pageId, domain, memberKeys, revision, lifecycle) {
   return db
     .prepare(
@@ -595,7 +1031,8 @@ function deleteDomainReaders(db, pageId, domain, memberKeys, revision, lifecycle
     .bind(pageId, domain, domain, JSON.stringify(memberKeys), revision, revision, lifecycle);
 }
 
-/** Grants from a committed revision, each carrying the title snapshot its
+/**
+ * Grants from a committed revision, each carrying the title snapshot its
  * principal is now authorized to see. A delayed write from an older revision
  * finds a newer acl_revision and changes nothing; a principal no longer listed
  * keeps the last title it was authorized to see. Snapshots change only here:
@@ -607,7 +1044,14 @@ function deleteDomainReaders(db, pageId, domain, memberKeys, revision, lifecycle
  * Each row copies the Page row's `created_at` and `content_updated_at`, so
  * call this after `pageUpsert` in the same batch. The content time only moves
  * forward. With `keepTime`, a row whose snapshot already equals `title`
- * keeps its `updated_at`, as `pageUpsert` keeps the Page row's. */
+ * keeps its `updated_at`, as `pageUpsert` keeps the Page row's.
+ * @param {D1Database} db
+ * @param {string} pageId
+ * @param {readonly AccessProjectionRow[]} rows
+ * @param {number} revision
+ * @param {UpsertAccessOptions} options
+ * @returns {D1PreparedStatement}
+ */
 function upsertAccess(
   db,
   pageId,
@@ -658,8 +1102,16 @@ function upsertAccess(
     );
 }
 
-/** Delete one row only if nothing newer than the observed revision has
- * replaced it since: a regrant that lands first survives a delayed prune. */
+/**
+ * Delete one row only if nothing newer than the observed revision has
+ * replaced it since: a regrant that lands first survives a delayed prune.
+ * @param {D1Database} db
+ * @param {string} pageId
+ * @param {string} principal
+ * @param {number} revision
+ * @param {string | null} [updatedAt]
+ * @returns {D1PreparedStatement}
+ */
 function deleteObserved(db, pageId, principal, revision, updatedAt = null) {
   // A row rewritten since the listing read it (a restore or regrant at the
   // same ACL revision advances updated_at) survives a delayed prune.
@@ -672,11 +1124,17 @@ function deleteObserved(db, pageId, principal, revision, updatedAt = null) {
     .bind(pageId, principal, revision, updatedAt, updatedAt);
 }
 
-/** Full reconcile from a Page DO's committed host record. Runs after commit,
+/**
+ * Full reconcile from a Page DO's committed host record. Runs after commit,
  * so it may add grants. A deleted Page is retired, never reported.
  * `contentUpdatedAt` is the host's newest content time, when it has one.
  * `keepTime` repeats an observation: rows whose title already equals `title`
- * keep their `updated_at`, and new rows take `observedAt`. */
+ * keep their `updated_at`, and new rows take `observedAt`.
+ * @param {CatalogEnv} env
+ * @param {RequestContext} ctx
+ * @param {ReportPageIndexInput} input
+ * @returns {Promise<void>}
+ */
 export async function reportPageIndex(
   env,
   ctx,
@@ -725,7 +1183,8 @@ export async function reportPageIndex(
   ]);
 }
 
-/** Record a Page host's newest content time on its Page row and its owner and
+/**
+ * Record a Page host's newest content time on its Page row and its owner and
  * member access rows, in one batch. The time only moves forward, so a delayed
  * report changes nothing once a newer one has landed, and rows already at or
  * past it aren't rewritten. It inserts nothing: a Page without rows waits for
@@ -742,7 +1201,12 @@ export async function reportPageIndex(
  * Its account's reconcile pass (`reconcileIntervalMs`, on that reader's own
  * listings) also copies it. Until one of those, the row sorts by its older
  * time, and a reader's listing shows the time from the host's check either
- * way. A time further ahead of this clock than nodes skew writes nothing. */
+ * way. A time further ahead of this clock than nodes skew writes nothing.
+ * @param {CatalogEnv} env
+ * @param {RequestContext} ctx
+ * @param {{ pageId: string; contentUpdatedAt: string }} input
+ * @returns {Promise<void>}
+ */
 export async function reportContentActivity(env, ctx, { pageId, contentUpdatedAt }) {
   if (!validTime(contentUpdatedAt)) throw new TypeError("contentUpdatedAt must be an ISO time");
   if (!acceptedTime(contentUpdatedAt)) return;
@@ -764,11 +1228,18 @@ export async function reportContentActivity(env, ctx, { pageId, contentUpdatedAt
   ]);
 }
 
-/** Remove listing rows `metadata` no longer allows, before the host record
+/**
+ * Remove listing rows `metadata` no longer allows, before the host record
  * that restricts them is durable. Delete-only and reversible: if that record
  * never commits, the Page's next report restores the rows. A trashed or
  * deleted record keeps only the owner row here; `retirePageIndex` changes
- * lifecycle state after durability. */
+ * lifecycle state after durability.
+ * @param {CatalogEnv} env
+ * @param {RequestContext} ctx
+ * @param {PageHostMetadata} metadata
+ * @param {number} [revision]
+ * @returns {Promise<void>}
+ */
 export async function restrictPageIndex(env, ctx, metadata, revision = revisionOf(metadata)) {
   const db = await catalogIndexDatabase(env, ctx);
   const pageId = metadata.pageId;
@@ -789,11 +1260,19 @@ export async function restrictPageIndex(env, ctx, metadata, revision = revisionO
   ]);
 }
 
-/** A deleted Page's tombstone: no title, no access rows, and no later write
+/**
+ * A deleted Page's tombstone: no title, no access rows, and no later write
  * changes it. It leaves `page_tags` alone: those rows are the normative record,
  * not part of this projection, and the Page host deletes them itself on a
  * purge (`deletePageTags`). The tombstone is also the fence a late tag write
- * meets. */
+ * meets.
+ * @param {D1Database} db
+ * @param {string} pageId
+ * @param {string} owner
+ * @param {number} lifecycle
+ * @param {string} [now]
+ * @returns {D1PreparedStatement[]}
+ */
 function tombstoneStatements(db, pageId, owner, lifecycle, now = new Date().toISOString()) {
   return [
     db
@@ -809,8 +1288,15 @@ function tombstoneStatements(db, pageId, owner, lifecycle, now = new Date().toIS
   ];
 }
 
-/** Record a durable trash or deletion. Only call after the host record that
- * says so has crossed its durability barrier: a deleted tombstone is final. */
+/**
+ * Record a durable trash or deletion. Only call after the host record that
+ * says so has crossed its durability barrier: a deleted tombstone is final.
+ * @param {CatalogEnv} env
+ * @param {RequestContext} ctx
+ * @param {PageHostMetadata} metadata
+ * @param {string} [now]
+ * @returns {Promise<void>}
+ */
 export async function retirePageIndex(env, ctx, metadata, now = new Date().toISOString()) {
   const state = indexedState(metadata);
   if (state === "active") return;
@@ -849,8 +1335,13 @@ export async function retirePageIndex(env, ctx, metadata, now = new Date().toISO
   ]);
 }
 
-/** Best-effort removal of rows a listing found stale, guarded by the
- * revision each row had when the listing read it. */
+/**
+ * Best-effort removal of rows a listing found stale, guarded by the
+ * revision each row had when the listing read it.
+ * @param {D1Database} db
+ * @param {readonly PruneIndexRow[]} rows
+ * @returns {Promise<void>}
+ */
 export async function pruneIndexRows(db, rows) {
   if (!rows.length) return;
   await withTimeout(
@@ -872,28 +1363,39 @@ export const CURSOR_MAX_LENGTH = 8192;
  * ID, such as list_projects. */
 export const SHORT_CURSOR_MAX_LENGTH = 256;
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+/** @type {Map<string, Promise<CryptoKey>>} */
 const cursorKeys = new Map();
+/** @param {Uint8Array} bytes */
 const toBase64url = (bytes) =>
   btoa(String.fromCharCode(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
+/** @param {string} text */
 const fromBase64url = (text) =>
   Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (char) =>
     char.charCodeAt(0),
   );
 
-/** AES-GCM keys derived from the deployment's session keyring, the active key
+/**
+ * AES-GCM keys derived from the deployment's session keyring, the active key
  * first (see `sessionKeyring`). A cursor is sealed with the active key and
  * opens under any key, so cursors issued before a rotation keep working until
  * they expire. Without a key (tests), each isolate seals with its own random
  * key; a cursor from another isolate then fails closed and the client
- * restarts from the first page. A malformed keyring throws. */
+ * restarts from the first page. A malformed keyring throws.
+ * @param {CatalogEnv} env
+ * @returns {Promise<CryptoKey>[]}
+ */
 function cursorKeysFor(env) {
   const keyring = sessionKeyring(env);
   return keyring ? keyring.keys.map(({ secret }) => cursorKey(secret)) : [cursorKey("")];
 }
 
+/**
+ * @param {string} secret
+ * @returns {Promise<CryptoKey>}
+ */
 function cursorKey(secret) {
   let key = cursorKeys.get(secret);
   if (!key) {
@@ -919,11 +1421,15 @@ function cursorKey(secret) {
   }
   return key;
 }
-/** `scope` binds a cursor to everything else that shapes its listing: a
+/**
+ * `scope` binds a cursor to everything else that shapes its listing: a
  * Space, a parent, kind, access and sort (see `listScope`), or the Space
  * listing itself. Cursors without one keep their original bytes. `source`,
  * which needs a scope, binds a Page listing's cursor to the candidate source
- * that issued it (`LIST_SOURCES`); cursors without one keep their bytes too. */
+ * that issued it (`LIST_SOURCES`); cursors without one keep their bytes too.
+ * @param {CursorContext} context
+ * @returns {Uint8Array<ArrayBuffer>}
+ */
 const cursorContext = ({ principal, needle, inTrash, scope, source }) => {
   if (source !== undefined && !scope) throw new TypeError("A cursor source needs a scope");
   return encoder.encode(
@@ -945,10 +1451,12 @@ const cursorContext = ({ principal, needle, inTrash, scope, source }) => {
  * account's discovery time and the last projection's. A walk that switched
  * sources would resume one order from a position in the other and skip or
  * repeat rows, so every cursor names its source, and a walk continues on it.
+ * @type {readonly ListSource[]}
  */
 export const LIST_SOURCES = Object.freeze(["index", "catalog"]);
 
-/** Seal a cursor payload. The payload stays private, the cursor only opens
+/**
+ * Seal a cursor payload. The payload stays private, the cursor only opens
  * for the same principal, query, in_trash and scope (location, kind, access
  * and sort filters), and it expires after `cursorMaxAgeMs`. The payload is
  * `[updated_at, page_id, issued]`, plus `title_search` as a fourth element
@@ -957,7 +1465,13 @@ export const LIST_SOURCES = Object.freeze(["index", "catalog"]);
  * sort.
  * Page listings seal positions through `sealPosition`, which maps each
  * sort's position onto these slots. Spaces seal `{ updated_at, page_id }`
- * directly: a Space's own time is its key. */
+ * directly: a Space's own time is its key.
+ * @param {CatalogEnv} env
+ * @param {CursorContext} context
+ * @param {{ updated_at?: string | null; page_id: string; title_search?: string }} payload
+ * @param {number} [now]
+ * @returns {Promise<string>}
+ */
 export async function sealCursor(
   env,
   context,
@@ -965,6 +1479,7 @@ export async function sealCursor(
   now = Date.now(),
 ) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
+  /** @type {(string | number)[]} */
   const position = [updated_at ?? "", page_id, now];
   if (typeof title_search === "string") position.push(title_search);
   const sealed = new Uint8Array(
@@ -980,9 +1495,17 @@ export async function sealCursor(
   return CURSOR_PREFIX + toBase64url(bytes);
 }
 
-/** Open a sealed cursor. `maxLength` is the longest cursor the listing can
+/**
+ * Open a sealed cursor. `maxLength` is the longest cursor the listing can
  * issue: `CURSOR_MAX_LENGTH` for Page listings, `SHORT_CURSOR_MAX_LENGTH` for
- * listings whose positions carry no title key. */
+ * listings whose positions carry no title key.
+ * @param {CatalogEnv} env
+ * @param {CursorContext} context
+ * @param {unknown} cursor
+ * @param {number} [now]
+ * @param {{ maxLength?: number }} [options]
+ * @returns {Promise<CursorPayload>}
+ */
 export async function openCursor(
   env,
   context,
@@ -1036,59 +1559,94 @@ export async function openCursor(
   };
 }
 
-/** Seal a Page listing position (see `positionOf`) in the payload layout
+/**
+ * Seal a Page listing position (see `positionOf`) in the payload layout
  * `sealCursor` documents. An activity, created or trashed position seals its
  * key in the time slot, as builds since content activity have. A title position
  * seals its title key in the fourth slot and "" in the time slot, which no
- * title listing has ever read. */
+ * title listing has ever read.
+ * @param {CatalogEnv} env
+ * @param {CursorContext} context
+ * @param {ListSort} sort
+ * @param {ListingPosition} position
+ * @param {number} [now]
+ * @returns {Promise<string>}
+ */
 export async function sealPosition(env, context, sort, position, now = Date.now()) {
-  const { page_id } = requirePosition(sort, position);
+  const checked = requirePosition(sort, position);
+  if (!checked) throw new TypeError(`A ${sort} listing position is required`);
+  const { page_id } = checked;
   return sealCursor(
     env,
     context,
     sort === "title"
-      ? { updated_at: "", page_id, title_search: position.title_search }
-      : { updated_at: position.key, page_id },
+      ? {
+          updated_at: "",
+          page_id,
+          title_search: /** @type {TitlePosition} */ (checked).title_search,
+        }
+      : { updated_at: /** @type {TimePosition} */ (checked).key, page_id },
     now,
   );
 }
 
-/** Open a Page listing cursor into `sort`'s position shape. The scope binds
+/**
+ * Open a Page listing cursor into `sort`'s position shape. The scope binds
  * the sort, so a payload of the other layout is malformed: a title position
  * needs its title key, and a time-keyed one must not carry one. A title
  * cursor sealed with a row's `updated_at` in its time slot opens to the same
- * position as one sealed with "". */
+ * position as one sealed with "".
+ * @param {CatalogEnv} env
+ * @param {CursorContext} context
+ * @param {string} cursor
+ * @param {ListSort} sort
+ * @param {number} [now]
+ * @returns {Promise<ListingPosition>}
+ */
 export async function openPosition(env, context, cursor, sort, now = Date.now()) {
   const opened = await openCursor(env, context, cursor, now);
-  const title = sort === "title";
-  if (title !== (typeof opened.title_search === "string"))
+  if (sort === "title") {
+    if (typeof opened.title_search !== "string")
+      throw new HttpError(400, "Invalid cursor; restart from the first page", "invalid_cursor");
+    return { title_search: opened.title_search, page_id: opened.page_id };
+  }
+  if (typeof opened.title_search === "string")
     throw new HttpError(400, "Invalid cursor; restart from the first page", "invalid_cursor");
-  return title
-    ? { title_search: opened.title_search, page_id: opened.page_id }
-    : { key: opened.updated_at, page_id: opened.page_id };
+  return { key: opened.updated_at, page_id: opened.page_id };
 }
 
-/** Open a Page listing cursor: its position, and the source that issued it
+/**
+ * Open a Page listing cursor: its position, and the source that issued it
  * (`LIST_SOURCES`), or null for a cursor an earlier build sealed without
  * one. Each source seals under its own context, so a cursor opens under
  * exactly one; a cursor from an earlier build opens only without a source.
- * Anything else fails with `invalid_cursor`. */
+ * Anything else fails with `invalid_cursor`.
+ * @param {CatalogEnv} env
+ * @param {CursorContext} context
+ * @param {string} cursor
+ * @param {ListSort} sort
+ * @param {number} [now]
+ * @returns {Promise<{ position: ListingPosition; source: ListSource | null }>}
+ */
 export async function openListingCursor(env, context, cursor, sort, now = Date.now()) {
-  for (const source of [...LIST_SOURCES, undefined]) {
+  for (const source of /** @type {(ListSource | undefined)[]} */ ([...LIST_SOURCES, undefined])) {
     try {
       const position = await openPosition(env, { ...context, source }, cursor, sort, now);
       return { position, source: source ?? null };
     } catch (error) {
-      if (error?.code !== "invalid_cursor" || source === undefined) throw error;
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      if (code !== "invalid_cursor" || source === undefined) throw error;
     }
   }
+  throw new HttpError(400, "Invalid cursor; restart from the first page", "invalid_cursor");
 }
 
 export const LIST_DEFAULT_LIMIT = 50;
 export const LIST_LEGACY_LIMIT = 100;
 export const LIST_MAX_LIMIT = 100;
 
-/** Unknown keys are ignored: older clients sent arguments this tool never
+/**
+ * Unknown keys are ignored: older clients sent arguments this tool never
  * read. A call with none of the new arguments keeps the old page size.
  *
  * `access` narrows the listing to owned Pages ("owned") or Pages shared with
@@ -1102,8 +1660,12 @@ export const LIST_MAX_LIMIT = 100;
  * Under `in_trash`, "activity" means the most recently trashed first, and
  * the options carry the internal "trashed" order for it: in Trash, being
  * trashed is a Page's latest activity, and an edit can't happen there. The
- * caller never names "trashed". */
+ * caller never names "trashed".
+ * @param {Record<string, unknown>} [args]
+ * @returns {ListOptions}
+ */
 export function parseListArguments(args = {}) {
+  /** @param {string} message */
   const fail = (message) => new HttpError(400, message, "invalid_list_arguments");
   if (!args || typeof args !== "object" || Array.isArray(args))
     throw fail("Invalid list arguments");
@@ -1121,6 +1683,7 @@ export function parseListArguments(args = {}) {
       "include_tags",
     ].every((key) => args[key] === undefined) &&
     ["access", "sort"].every((key) => args[key] == null);
+  /** @type {ListOptions} */
   const options = {
     limit: legacy ? LIST_LEGACY_LIMIT : LIST_DEFAULT_LIMIT,
     inTrash: false,
@@ -1155,7 +1718,7 @@ export function parseListArguments(args = {}) {
     options.access = args.access;
   }
   if (args.sort !== undefined && args.sort !== null) {
-    if (!LIST_SORTS.includes(args.sort)) throw fail("sort must be activity, created or title");
+    if (!isPublicListSort(args.sort)) throw fail("sort must be activity, created or title");
     options.sort = args.sort;
   }
   if (args.space_id !== undefined && args.space_id !== null)
@@ -1167,8 +1730,7 @@ export function parseListArguments(args = {}) {
   } else if (args.parent_id !== undefined)
     options.parentId = requirePageIdArgument(args.parent_id, "parent_id");
   if (args.kind !== undefined) {
-    if (!["page", "notebook", "dashboard", "result"].includes(args.kind))
-      throw fail("kind must be page, notebook, dashboard or result");
+    if (!isListKind(args.kind)) throw fail("kind must be page, notebook, dashboard or result");
     options.kind = args.kind;
   }
   if (args.query !== undefined) {
@@ -1177,7 +1739,12 @@ export function parseListArguments(args = {}) {
     options.needle = searchText(args.query.trim()) || null;
   }
   if (args.limit !== undefined) {
-    if (!Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > LIST_MAX_LIMIT)
+    if (
+      typeof args.limit !== "number" ||
+      !Number.isSafeInteger(args.limit) ||
+      args.limit < 1 ||
+      args.limit > LIST_MAX_LIMIT
+    )
       throw fail(`limit must be an integer from 1 to ${LIST_MAX_LIMIT}`);
     options.limit = args.limit;
   }
@@ -1202,8 +1769,19 @@ export function parseListArguments(args = {}) {
   return options;
 }
 
-/** The sorts a caller can name. */
+/**
+ * The sorts a caller can name.
+ * @type {readonly PublicListSort[]}
+ */
 const LIST_SORTS = Object.freeze(["activity", "created", "title"]);
+/** @param {unknown} value @returns {value is PublicListSort} */
+const isPublicListSort = (value) =>
+  typeof value === "string" && /** @type {readonly string[]} */ (LIST_SORTS).includes(value);
+/** @type {readonly ListKind[]} */
+const LIST_KINDS = Object.freeze(["page", "notebook", "dashboard", "result"]);
+/** @param {unknown} value @returns {value is ListKind} */
+const isListKind = (value) =>
+  typeof value === "string" && /** @type {readonly string[]} */ (LIST_KINDS).includes(value);
 
 /** The name each sort seals into its cursor scope. A scope name stands for
  * one meaning of a position's key, so a cursor opens only where its key
@@ -1221,8 +1799,12 @@ const SCOPE_SORTS = Object.freeze({
   trashed: "trashed",
 });
 
-/** Cursor scope for a listing: its location, kind, access and sort, so a
- * cursor never opens under a different filter or order. */
+/**
+ * Cursor scope for a listing: its location, kind, access and sort, so a
+ * cursor never opens under a different filter or order.
+ * @param {Partial<ListOptions>} options
+ * @returns {string}
+ */
 export function listScope(options) {
   return JSON.stringify([
     options.spaceId ?? null,
@@ -1237,7 +1819,12 @@ export function listScope(options) {
   ]);
 }
 
+/** @param {string} value */
 export const escapeLike = (value) => value.replace(/[\\%_]/g, "\\$&");
+/**
+ * @param {string} title
+ * @param {string | null | undefined} needle
+ */
 export const titleMatches = (title, needle) => !needle || searchText(title).includes(needle);
 
 /** The longest `LIKE` or `GLOB` pattern D1 accepts, in UTF-8 bytes
@@ -1253,6 +1840,8 @@ export const LIKE_PATTERN_MAX_BYTES = 50;
  * dangling `\`. A cut pattern matches a superset of the rows the full needle
  * matches; `queryCatalogIndex` marks the rest. Every database gets the same
  * pattern, so a search behaves the same on celld's SQLite as on D1.
+ * @param {string} needle
+ * @returns {string}
  */
 export function likePattern(needle) {
   let budget = LIKE_PATTERN_MAX_BYTES - 2;
@@ -1266,14 +1855,23 @@ export function likePattern(needle) {
   }
   return `%${escaped}%`;
 }
-/** The title key a title-sorted listing orders by: the same lowercased,
+/**
+ * The title key a title-sorted listing orders by: the same lowercased,
  * capped title the index stores as `title_search`. An empty title sorts
- * first; a missing one is stored as "Untitled" and sorts as that word. */
+ * first; a missing one is stored as "Untitled" and sorts as that word.
+ * @param {unknown} title
+ * @returns {string}
+ */
 export const titleKey = (title) => searchText(catalogTitle(title));
 
-/** Code point order of two strings: the order SQLite's BINARY collation gives
+/**
+ * Code point order of two strings: the order SQLite's BINARY collation gives
  * the UTF-8 text D1 stores. Plain `<` compares UTF-16 code units, which puts
- * astral characters (surrogate pairs) before U+E000–U+FFFF. */
+ * astral characters (surrogate pairs) before U+E000–U+FFFF.
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
 export function compareText(a, b) {
   if (a === b) return 0;
   const length = Math.min(a.length, b.length);
@@ -1290,59 +1888,103 @@ export function compareText(a, b) {
   return a.length < b.length ? -1 : 1;
 }
 
-/** The activity key: the Page's content time once known, else `updated_at`.
- * The index generates `activity_at` with the same rule. */
-export const activityKey = (row) => row.content_updated_at || row.updated_at || "";
+/**
+ * The activity key: the Page's content time once known, else `updated_at`.
+ * The index generates `activity_at` with the same rule.
+ * @param {{ content_updated_at?: unknown; updated_at?: unknown }} row
+ * @returns {string}
+ */
+export const activityKey = (row) =>
+  /** @type {string} */ (row.content_updated_at || row.updated_at || "");
+/**
+ * @param {{ page_id: string }} a
+ * @param {{ page_id: string }} b
+ */
 const comparePageIds = (a, b) => (a.page_id < b.page_id ? -1 : a.page_id > b.page_id ? 1 : 0);
-/** A stored title key as the title order reads it: any value but a string
- * reads as "". */
+/**
+ * A stored title key as the title order reads it: any value but a string
+ * reads as "".
+ * @param {unknown} value
+ * @returns {string}
+ */
 const keyText = (value) => (typeof value === "string" ? value : "");
-/** A stored time key as the time orders read it: anything but a listing time
+/**
+ * A stored time key as the time orders read it: anything but a listing time
  * (`validTime`) reads as "", so a malformed key (a number, "2026-10-01", an
  * RFC 1123 date) sorts last instead of jumping the order or sealing a cursor
  * `openCursor` refuses. Reconciliation indexes the same entry by its fallback
- * time, and the Catalog source computes that fallback too (`catalogSource`). */
-const timeKey = (value) => (validTime(value) ? value : "");
-/** Newest first by an ISO time key (plain `<` is byte order over ASCII), then
+ * time, and the Catalog source computes that fallback too (`catalogSource`).
+ * @param {unknown} value
+ * @returns {string}
+ */
+const timeKey = (value) => (validTime(value) ? /** @type {string} */ (value) : "");
+/**
+ * Newest first by an ISO time key (plain `<` is byte order over ASCII), then
  * Page ID descending. A missing key is "" and sorts last, as SQLite puts ''
  * after every timestamp in a descending index. Positions are
- * `{ key, page_id }`. `read` turns a stored key into its sort key. */
+ * `{ key, page_id }`. `read` turns a stored key into its sort key.
+ * @template {{ page_id: string }} TRow
+ * @param {(row: TRow) => unknown} stored
+ * @param {(value: unknown) => string} [read]
+ */
 const newestBy = (stored, read = timeKey) => {
+  /** @param {TRow} row */
   const key = (row) => read(stored(row));
   return {
     fields: ["key", "page_id"],
+    /** @param {TRow} row @returns {TimePosition} */
     position: (row) => ({ key: key(row), page_id: row.page_id }),
-    seek: (position) => position.key,
+    /** @param {ListingPosition} position */
+    seek: (position) => ("key" in position ? position.key : undefined),
+    /** @param {TRow} a @param {TRow} b */
     compare: (a, b) => (key(a) === key(b) ? -comparePageIds(a, b) : key(a) < key(b) ? 1 : -1),
-    follows: (row, position) =>
-      !position ||
-      key(row) < position.key ||
-      (key(row) === position.key && row.page_id < position.page_id),
+    /** @param {TRow} row @param {ListingPosition | null | undefined} position */
+    follows: (row, position) => {
+      if (!position || !("key" in position)) return !position;
+      return (
+        key(row) < position.key || (key(row) === position.key && row.page_id < position.page_id)
+      );
+    },
   };
 };
+/** @param {ListingRow} row */
 const titleOf = (row) => keyText(row.title_search);
-/** One listing order. `position(row)` is where a page that stopped on `row`
+/**
+ * One listing order. `position(row)` is where a page that stopped on `row`
  * resumes, in the one shape this order's positions have. `compare` sorts
  * candidate rows, `follows(row, position)` keeps the rows strictly after a
  * position, and `seek(position)` is the key `listingQuery` compares. Each
  * matches the ORDER BY and keyset condition of the same sort there.
  * "trashed" lists only Trash (see `parseListArguments`): its key is
- * `trashed_at`, or "" without one, as D1 generates `trash_key`. */
+ * `trashed_at`, or "" without one, as D1 generates `trash_key`.
+ * @type {Record<ListSort, ListOrder>}
+ */
 const ORDERS = {
-  activity: newestBy((row) => row.activity_at ?? activityKey(row)),
-  created: newestBy((row) => row.created_at),
+  activity: newestBy(/** @param {ListingRow} row */ (row) => row.activity_at ?? activityKey(row)),
+  created: newestBy(/** @param {ListingRow} row */ (row) => row.created_at),
   title: {
     fields: ["page_id", "title_search"],
+    /** @param {ListingRow} row @returns {TitlePosition} */
     position: (row) => ({ title_search: titleOf(row), page_id: row.page_id }),
-    seek: (position) => position.title_search,
+    /** @param {ListingPosition} position */
+    seek: (position) => ("title_search" in position ? position.title_search : undefined),
+    /** @param {ListingRow} a @param {ListingRow} b */
     compare: (a, b) => compareText(titleOf(a), titleOf(b)) || comparePageIds(a, b),
-    follows: (row, position) =>
-      !position ||
-      compareText(titleOf(row), position.title_search) > 0 ||
-      (titleOf(row) === position.title_search && row.page_id > position.page_id),
+    /** @param {ListingRow} row @param {ListingPosition | null | undefined} position */
+    follows: (row, position) => {
+      if (!position || !("title_search" in position)) return !position;
+      return (
+        compareText(titleOf(row), position.title_search) > 0 ||
+        (titleOf(row) === position.title_search && row.page_id > position.page_id)
+      );
+    },
   },
-  trashed: newestBy((row) => row.trashed_at),
+  trashed: newestBy(/** @param {ListingRow} row */ (row) => row.trashed_at),
 };
+/**
+ * @param {ListSort} sort
+ * @returns {ListOrder}
+ */
 const listOrder = (sort) => ORDERS[sort] ?? ORDERS.activity;
 
 /**
@@ -1354,12 +1996,20 @@ const listOrder = (sort) => ORDERS[sort] ?? ORDERS.activity;
  * `{ title_search, page_id }`. The cursor seal, the scan's refetch position
  * and the next cursor all come from here, and every source reads only this
  * shape, so a raw row can't stand in for a position.
+ * @param {ListSort} sort
+ * @param {ListingRow} row
+ * @returns {ListingPosition}
  */
 export const positionOf = (sort, row) => listOrder(sort).position(row);
 
-/** `position` unchanged when it has exactly `sort`'s position fields, or
+/**
+ * `position` unchanged when it has exactly `sort`'s position fields, or
  * null for a first page. Anything else is a programming error: a source
- * handed a raw row would seek by the wrong key. */
+ * handed a raw row would seek by the wrong key.
+ * @param {ListSort} sort
+ * @param {ListingPosition | null | undefined} position
+ * @returns {ListingPosition | null}
+ */
 export function requirePosition(sort, position) {
   if (position == null) return null;
   const { fields } = listOrder(sort);
@@ -1374,21 +2024,35 @@ export function requirePosition(sort, position) {
   return position;
 }
 
-/** Spaces list by `updated_at`, newest first. A Space position is
+/**
+ * Spaces list by `updated_at`, newest first. A Space position is
  * `{ updated_at, page_id }`: a Space row's own time is its key, so a raw row
- * is already its position, and `before` compares it as stored. */
-const newestFirst = newestBy((row) => row.updated_at ?? "", keyText).compare;
+ * is already its position, and `before` compares it as stored.
+ */
+const newestFirst = newestBy(
+  /** @param {SpacePosition} row */ (row) => row.updated_at ?? "",
+  keyText,
+).compare;
+/**
+ * @param {SpacePosition} row
+ * @param {SpacePosition | null | undefined} after
+ * @returns {boolean}
+ */
 const before = (row, after) =>
   !after ||
   (row.updated_at ?? "") < after.updated_at ||
   ((row.updated_at ?? "") === after.updated_at && row.page_id < after.page_id);
 
-/** SQL and parameters for one page of D1 candidates. The SQL text depends
+/**
+ * SQL and parameters for one page of D1 candidates. The SQL text depends
  * only on `access`, `sort` and whether `after` holds a position; every value
  * is a bound parameter. `after` is null or a `positionOf(sort, …)`.
  * `tags` is a parsed tag expression: the candidates (projection rows) are
  * narrowed by joining the normative `page_tags` table through an `EXISTS` per
- * tag. Tags are read here, never copied into the projection. */
+ * tag. Tags are read here, never copied into the projection.
+ * @param {ListingQueryParams} query
+ * @returns {SqlQuery}
+ */
 export function listingQuery({
   principal,
   audiences = [],
@@ -1416,8 +2080,9 @@ export function listingQuery({
   // A continuation page compares a row value, which SQLite turns into a range
   // seek on the listing index after `principal = ?`. A first page has no
   // position, so it carries no keyset predicate at all.
-  const continued = requirePosition(sort, after) !== null;
-  const key = continued ? listOrder(sort).seek(after) : null;
+  const checked = requirePosition(sort, after);
+  const continued = checked !== null;
+  const key = continued ? listOrder(sort).seek(checked) : null;
   const keyset = !continued ? "" : `AND (${column}, a.page_id) ${title ? ">" : "<"} (?, ?)`;
   return {
     sql: `SELECT a.page_id, a.source, a.updated_at, a.updated_revision, a.title, a.title_search,
@@ -1441,22 +2106,34 @@ export function listingQuery({
       pattern,
       pattern,
       ...(tag ? tag.params : []),
-      ...(continued ? [key, after.page_id] : []),
+      ...(continued ? [key, checked.page_id] : []),
       count,
     ],
   };
 }
 
-/** The trashed order's query. A trash time lives on the Page row, so it walks
+/**
+ * The trashed order's query. A trash time lives on the Page row, so it walks
  * `pages_catalog_pages_trash` from `owner = ?` and joins the caller's own
  * access row for its title snapshot and times, where the other sorts walk the
  * access row's indexes. The candidates are the ones the other sorts list
  * under `in_trash`, owner rows of trashed Pages: an owner row's principal is
  * its Page row's `owner`. `access` needs no filter, since every row here is
- * an owner row. */
+ * an owner row.
+ * @param {{
+ *   principal: string;
+ *   inTrash?: boolean;
+ *   pattern: string | null;
+ *   after?: ListingPosition | null;
+ *   count?: number;
+ *   tags?: TagExpressionNode | null;
+ * }} query
+ * @returns {SqlQuery}
+ */
 function trashQuery({ principal, inTrash, pattern, after, count, tags = null }) {
   if (inTrash !== true) throw new TypeError("The trashed order lists only Trash");
-  const continued = requirePosition("trashed", after) !== null;
+  const checked = /** @type {TimePosition | null} */ (requirePosition("trashed", after));
+  const continued = checked !== null;
   const tag = tags ? tagPredicate(tags, "p.page_id") : null;
   return {
     sql: `SELECT a.page_id, a.source, a.updated_at, a.updated_revision, a.title, a.title_search,
@@ -1475,13 +2152,14 @@ function trashQuery({ principal, inTrash, pattern, after, count, tags = null }) 
       pattern,
       pattern,
       ...(tag ? tag.params : []),
-      ...(continued ? [after.key, after.page_id] : []),
+      ...(continued ? [checked.key, checked.page_id] : []),
       count,
     ],
   };
 }
 
-/** Up to `count` candidate rows from D1 after `after`, in the listing's
+/**
+ * Up to `count` candidate rows from D1 after `after`, in the listing's
  * order: newest activity, creation or trash first, or by title key. `access` keeps
  * only owner rows ("owned") or only non-owner rows ("shared").
  *
@@ -1491,7 +2169,11 @@ function trashQuery({ principal, inTrash, pattern, after, count, tags = null }) 
  * order: it counts toward the caller's scan bound and moves the scan's
  * position past it, but never lists. Dropping it here instead would return
  * fewer than `count` rows from a walk with more rows to read, which the scan
- * takes as the end of the walk. */
+ * takes as the end of the walk.
+ * @param {D1Database} db
+ * @param {ListingQueryParams} query
+ * @returns {Promise<CandidateRow[]>}
+ */
 export async function queryCatalogIndex(db, query) {
   const { sql, params } = listingQuery(query);
   const result = await db
@@ -1499,7 +2181,8 @@ export async function queryCatalogIndex(db, query) {
     .bind(...params)
     .all();
   const needle = query.needle;
-  return (result.results ?? []).map((row) => ({
+  const rows = /** @type {IndexedCandidateRow[]} */ (result.results ?? []);
+  return rows.map((row) => ({
     ...(needle && !keyText(row.title_search).includes(needle) && { unmatched: true }),
     page_id: row.page_id,
     title: row.title,
@@ -1514,7 +2197,8 @@ export async function queryCatalogIndex(db, query) {
   }));
 }
 
-/** Candidate source over the Catalog entries: for when the index is off or
+/**
+ * Candidate source over the Catalog entries: for when the index is off or
  * unavailable, and for listings filtered by location, which only the
  * Catalog's entries record. `owned(entry)` keeps an owned entry; `shared`
  * says whether shared entries are candidates. Every entry is read: rows
@@ -1535,12 +2219,20 @@ export async function queryCatalogIndex(db, query) {
  * two sources. Owned rows converge to one order: a content time reaches both
  * from one flush that retries until both writes land, and D1's `created_at`
  * holds the host's first report time until reconciliation imports the
- * Catalog's earlier creation time (README, "Catalog index"). */
+ * Catalog's earlier creation time (README, "Catalog index").
+ * @param {CatalogStorage} storage
+ * @param {CatalogSourceOptions} options
+ * @returns {Promise<CandidateSource>}
+ */
 export async function catalogSource(
   storage,
   { inTrash, needle, owned = () => true, shared = true, sort = "activity", keep = null },
 ) {
   const order = listOrder(sort);
+  /**
+   * @param {string} prefix
+   * @returns {Promise<CatalogPageEntry[]>}
+   */
   const list = async (prefix) => [...(await listAll(storage, prefix)).values()];
   const entries = inTrash
     ? (await list("trash/")).map((entry) => ({ entry, owned: true }))
@@ -1575,12 +2267,17 @@ export async function catalogSource(
   return memorySource(kept ? rows.filter((row) => kept.has(row.page_id)) : rows, sort);
 }
 
-/** Candidate source over the child IDs a shared parent's owner Catalog
+/**
+ * Candidate source over the child IDs a shared parent's owner Catalog
  * returned. The caller's discovery cache doesn't decide which children are
  * candidates: each one is checked with the caller's credentials before its
  * title is shown. IDs carry no time or title, so rows order by Page ID alone:
  * descending for activity and created (every time key is empty), ascending
- * for title (every title key is empty). */
+ * for title (every title key is empty).
+ * @param {Iterable<string>} pageIds
+ * @param {ListSort} [sort]
+ * @returns {CandidateSource}
+ */
 export function childIdSource(pageIds, sort = "activity") {
   const order = listOrder(sort);
   const rows = [...new Set(pageIds)]
@@ -1590,7 +2287,12 @@ export function childIdSource(pageIds, sort = "activity") {
   return memorySource(rows, sort);
 }
 
-/** A candidate source over rows already sorted in `sort`'s order. */
+/**
+ * A candidate source over rows already sorted in `sort`'s order.
+ * @param {CandidateRow[]} rows
+ * @param {ListSort} sort
+ * @returns {CandidateSource}
+ */
 function memorySource(rows, sort) {
   const { follows } = listOrder(sort);
   return {
@@ -1603,8 +2305,13 @@ function memorySource(rows, sort) {
 
 export class CatalogIndexUnavailable extends Error {}
 
-/** Candidate source over D1. Its errors are marked so the listing can fall
- * back to the Catalog entries instead of failing. */
+/**
+ * Candidate source over D1. Its errors are marked so the listing can fall
+ * back to the Catalog entries instead of failing.
+ * @param {D1Database} db
+ * @param {ListingQueryParams} query
+ * @returns {CandidateSource}
+ */
 export function indexSource(db, query) {
   return {
     next: async (after, count) => {
@@ -1619,13 +2326,22 @@ export function indexSource(db, query) {
   };
 }
 
-/** Statements for one verified grant. The Page host's own title observation
+/**
+ * Statements for one verified grant. The Page host's own title observation
  * time orders the snapshot, so a fresh title is never paired with an older
  * discovery timestamp. With the host's `title_keep_time`, rows that already
  * hold the title keep their `updated_at`, as they do for the host's own
  * reports of that observation: a restart from a build without the stored
  * observation re-observes an unchanged title now. A changed title, and an
- * ACL commit's or a restore's observation, still move them. */
+ * ACL commit's or a restore's observation, still move them.
+ * @param {D1Database} db
+ * @param {string} principal
+ * @param {string} pageId
+ * @param {VerifiedSharedPage} page
+ * @param {string} fallbackAt
+ * @param {string | undefined} createdAt
+ * @returns {D1PreparedStatement[]}
+ */
 function sharedStatements(db, principal, pageId, page, fallbackAt, createdAt) {
   const observed =
     typeof page.title_observed_at === "string" && isoTime.test(page.title_observed_at)
@@ -1634,7 +2350,7 @@ function sharedStatements(db, principal, pageId, page, fallbackAt, createdAt) {
   return [
     pageUpsert(db, {
       page_id: pageId,
-      owner: page.owner,
+      owner: /** @type {string} */ (page.owner),
       title: page.title,
       state: "active",
       created_at: createdAt ?? observed,
@@ -1666,12 +2382,19 @@ function sharedStatements(db, principal, pageId, page, fallbackAt, createdAt) {
   ];
 }
 
-/** Statements that index one owned Catalog entry (`page/` as "active",
+/**
+ * Statements that index one owned Catalog entry (`page/` as "active",
  * `trash/` as "trashed") exactly as a reconcile pass does. Only listing
  * times reach D1 (`firstTime`); the fallback reads the same entry with the
  * same fallbacks (`catalogSource`). An entry with neither time is indexed at
  * '', which the fallback reads too: every writer writes the same value, so
- * it never moves the row. */
+ * it never moves the row.
+ * @param {D1Database} db
+ * @param {string} principal
+ * @param {CatalogPageEntry} entry
+ * @param {"active" | "trashed"} state
+ * @returns {D1PreparedStatement[]}
+ */
 function ownedEntryStatements(db, principal, entry, state) {
   const updatedAt = firstTime(entry.updated_at, entry.created_at) ?? "";
   return [
@@ -1710,6 +2433,11 @@ function ownedEntryStatements(db, principal, entry, state) {
  * rows, false when the index is off, and rejects when the write fails. The
  * caller marked the Pages first (`markPagesForIndex`) and settles the marks
  * only on true; a mark left behind is settled by the next listing.
+ * @param {CatalogEnv} env
+ * @param {RequestContext} ctx
+ * @param {string} principal
+ * @param {readonly OwnedIndexItem[]} items
+ * @returns {Promise<boolean>}
  */
 export async function indexOwnedEntries(env, ctx, principal, items) {
   if (!catalogIndexEpoch(env) || typeof principal !== "string") return false;
@@ -1722,6 +2450,24 @@ export async function indexOwnedEntries(env, ctx, principal, items) {
   if (statements.length) await withTimeout(db.batch(statements), catalogIndexTimeouts.write);
   return true;
 }
+
+/**
+ * @param {unknown} value
+ * @returns {value is CatalogPageEntry}
+ */
+const isCatalogPageEntry = (value) =>
+  Boolean(
+    value &&
+    typeof value === "object" &&
+    validPageId(/** @type {{ page_id?: unknown }} */ (value).page_id),
+  );
+
+/**
+ * @param {unknown} value
+ * @returns {value is ReconcilePass}
+ */
+const isReconcilePass = (value) =>
+  Boolean(value && typeof value === "object" && "epoch" in value && "phase" in value);
 
 /**
  * Read whether this account's rows are usable, and advance its reconcile pass
@@ -1746,6 +2492,8 @@ export async function indexOwnedEntries(env, ctx, principal, items) {
  * account index is `ready` (account-index-machine.mjs) when this call returns.
  * A pass still running, or one that started before the Catalog's latest write,
  * leaves it `unsynced` or `behind`, and the listing reads the Catalog entries.
+ * @param {ReconcileAccountOptions} options
+ * @returns {Promise<boolean>}
  */
 export async function reconcileAccountIndex({
   db,
@@ -1757,40 +2505,60 @@ export async function reconcileAccountIndex({
 }) {
   const deadline = Date.now() + catalogIndexTimeouts.reconcile;
   const open = () => Date.now() < deadline;
-  const marker = await read(
-    db
-      .prepare("SELECT epoch, synced_at FROM pages_catalog_accounts WHERE principal = ?")
-      .bind(principal)
-      .first(),
+  const marker = /** @type {{ epoch?: string; synced_at?: string } | null} */ (
+    await read(
+      db
+        .prepare("SELECT epoch, synced_at FROM pages_catalog_accounts WHERE principal = ?")
+        .bind(principal)
+        .first(),
+    )
   );
   const current = marker?.epoch === epoch;
   const dirty = await storage.get(DIRTY);
   const state = accountIndexState({ current, dirty });
   let verifications = 0;
   let entries = 0;
+  /** @param {D1PreparedStatement[]} statements */
   const write = (statements) =>
     statements.length
       ? withTimeout(db.batch(statements), catalogIndexTimeouts.write)
       : Promise.resolve();
   verifications += await settlePageMarks({ db, storage, principal, verify, open, write, now });
-  let pass = await storage.get(SYNC);
-  if (pass && pass.epoch !== epoch) pass = undefined;
+  const rawPass = await storage.get(SYNC);
+  /** @type {ReconcilePass | undefined} */
+  let storedPass = isReconcilePass(rawPass) && rawPass.epoch === epoch ? rawPass : undefined;
   const due =
     state.name !== "ready" ||
-    pass !== undefined ||
-    !(Date.parse(marker.synced_at) > now - catalogIndexBounds.reconcileIntervalMs);
+    storedPass !== undefined ||
+    !(Date.parse(marker?.synced_at ?? "") > now - catalogIndexBounds.reconcileIntervalMs);
   if (!due) return !(await pageMarksPending(storage));
-  pass ??= { epoch, phase: "owned", after: null, incomplete: false, dirty: dirty ?? null };
-  /** Commit a unit and the position after it, in that order. */
+  /** @type {ReconcilePass} */
+  const pass = storedPass ?? {
+    epoch,
+    phase: "owned",
+    after: null,
+    incomplete: false,
+    dirty: dirty ?? null,
+  };
+  /**
+   * Commit a unit and the position after it, in that order.
+   * @param {D1PreparedStatement[]} statements
+   * @param {Partial<Pick<ReconcilePass, "phase" | "after">>} position
+   */
   const commit = async (statements, position) => {
     await write(statements);
     Object.assign(pass, position);
     await storage.put(SYNC, pass);
   };
-  /** Verify a group concurrently; deletes carry the revision observed before
-   * the check, so a regrant that lands meanwhile survives. */
+  /**
+   * Verify a group concurrently; deletes carry the revision observed before
+   * the check, so a regrant that lands meanwhile survives.
+   * @param {readonly SharedCheckItem[]} group
+   * @returns {Promise<D1PreparedStatement[]>}
+   */
   const checkShared = async (group) => {
     verifications += group.length;
+    /** @type {D1PreparedStatement[]} */
     const statements = [];
     const results = await Promise.all(group.map(({ pageId }) => verify(pageId)));
     for (const [index, result] of results.entries()) {
@@ -1807,22 +2575,25 @@ export async function reconcileAccountIndex({
     }
     return statements;
   };
-  const observedRevisions = async (pageIds) =>
-    new Map(
-      (
-        (
-          await read(
-            db
-              .prepare(
-                `SELECT page_id, updated_revision FROM pages_catalog_access
-                WHERE principal = ? AND page_id IN (SELECT value FROM json_each(?))`,
-              )
-              .bind(principal, JSON.stringify(pageIds))
-              .all(),
-          )
-        ).results ?? []
-      ).map((row) => [row.page_id, row.updated_revision]),
+  /**
+   * @param {readonly string[]} pageIds
+   * @returns {Promise<Map<string, number>>}
+   */
+  const observedRevisions = async (pageIds) => {
+    const result = await read(
+      db
+        .prepare(
+          `SELECT page_id, updated_revision FROM pages_catalog_access
+          WHERE principal = ? AND page_id IN (SELECT value FROM json_each(?))`,
+        )
+        .bind(principal, JSON.stringify(pageIds))
+        .all(),
     );
+    const rows = /** @type {{ page_id: string; updated_revision: number }[]} */ (
+      result.results ?? []
+    );
+    return new Map(rows.map((row) => [row.page_id, row.updated_revision]));
+  };
   // One owner write holds at most 24 entries (two statements each).
   const ownerUnit = 24;
   while (
@@ -1843,9 +2614,10 @@ export async function reconcileAccountIndex({
           })
         ).entries(),
       ];
+      /** @type {D1PreparedStatement[]} */
       const statements = [];
       for (const [, entry] of listed) {
-        if (entry?.pending || !validPageId(entry?.page_id)) continue;
+        if (!isCatalogPageEntry(entry) || entry.pending) continue;
         statements.push(
           ...ownedEntryStatements(
             db,
@@ -1862,7 +2634,7 @@ export async function reconcileAccountIndex({
         statements,
         listed.length < room
           ? { phase: pass.phase === "owned" ? "trash" : "shared", after: null }
-          : { after: listed.at(-1)[0] },
+          : { after: listed[listed.length - 1][0] },
       );
     } else if (pass.phase === "shared") {
       const room = Math.min(
@@ -1878,7 +2650,8 @@ export async function reconcileAccountIndex({
           })
         ).entries(),
       ];
-      const valid = listed.map(([, entry]) => entry).filter((entry) => validPageId(entry?.page_id));
+      const valid = listed.map(([, entry]) => entry).filter(isCatalogPageEntry);
+      /** @type {D1PreparedStatement[]} */
       let statements = [];
       if (valid.length) {
         const revisions = await observedRevisions(valid.map((entry) => entry.page_id));
@@ -1896,7 +2669,9 @@ export async function reconcileAccountIndex({
       entries += listed.length;
       await commit(
         statements,
-        listed.length < room ? { phase: "rows", after: null } : { after: listed.at(-1)[0] },
+        listed.length < room
+          ? { phase: "rows", after: null }
+          : { after: listed[listed.length - 1][0] },
       );
     } else if (pass.phase === "rows" || pass.phase === "orphans") {
       const owner = pass.phase === "orphans";
@@ -1907,21 +2682,25 @@ export async function reconcileAccountIndex({
             catalogIndexBounds.verifications - verifications,
           );
       const rows =
-        (
-          await read(
-            db
-              .prepare(
-                `SELECT a.page_id, a.updated_at, a.updated_revision, p.created_at
+        /** @type {{ page_id: string; updated_at: string; updated_revision: number; created_at: string }[]} */ (
+          (
+            await read(
+              db
+                .prepare(
+                  `SELECT a.page_id, a.updated_at, a.updated_revision, p.created_at
                 FROM pages_catalog_access a
                 JOIN pages_catalog_pages p ON p.page_id = a.page_id
                 WHERE a.principal = ? AND (a.source = 'owner') = ? AND (? IS NULL OR a.page_id > ?)
                 ORDER BY a.page_id LIMIT ?`,
-              )
-              .bind(principal, owner ? 1 : 0, pass.after, pass.after, room)
-              .all(),
-          )
-        ).results ?? [];
+                )
+                .bind(principal, owner ? 1 : 0, pass.after, pass.after, room)
+                .all(),
+            )
+          ).results ?? []
+        );
+      /** @type {D1PreparedStatement[]} */
       let statements = [];
+      /** @type {SharedCheckItem[]} */
       const unchecked = [];
       for (const row of rows) {
         if (owner) {
@@ -1948,7 +2727,7 @@ export async function reconcileAccountIndex({
         statements,
         rows.length < room
           ? { phase: owner ? "done" : "orphans", after: null }
-          : { after: rows.at(-1).page_id },
+          : { after: rows[rows.length - 1].page_id },
       );
     } else if (pass.phase === "done") {
       await storage.delete(SYNC);
@@ -1986,17 +2765,31 @@ export async function reconcileAccountIndex({
  * verification budget, and an answer is written as a pass writes it. A Page
  * with no entry has nothing to list. Every write lands before a mark clears.
  * Returns the Page checks it spent.
+ * @param {SettlePageMarksOptions} options
+ * @returns {Promise<number>}
  */
 async function settlePageMarks({ db, storage, principal, verify, open, write, now }) {
+  /** @type {PageIndexMark[]} */
   const marks = [
     ...(await storage.list({ prefix: PAGE_MARK, limit: catalogIndexBounds.pageMarks })).entries(),
-  ].map(([key, token]) => ({ key, pageId: key.slice(PAGE_MARK.length), token }));
+  ].map(([key, token]) => ({
+    key,
+    pageId: key.slice(PAGE_MARK.length),
+    token: /** @type {string} */ (token),
+  }));
   if (!marks.length) return 0;
-  const live = (entry) =>
-    entry && !entry.pending && !entry.reservation && validPageId(entry.page_id);
+  /**
+   * @param {unknown} entry
+   * @returns {entry is CatalogPageEntry}
+   */
+  const live = (entry) => isCatalogPageEntry(entry) && !entry.pending && !entry.reservation;
+  /** @type {D1PreparedStatement[]} */
   const statements = [];
+  /** @type {PageIndexMark[]} */
   const indexed = [];
+  /** @type {PageIndexMark[]} */
   const refused = [];
+  /** @type {{ mark: PageIndexMark; entry: Partial<CatalogPageEntry> | undefined }[]} */
   const shared = [];
   for (const mark of marks) {
     const { pageId } = mark;
@@ -2011,7 +2804,11 @@ async function settlePageMarks({ db, storage, principal, verify, open, write, no
     else if (live(trashed))
       statements.push(...ownedEntryStatements(db, principal, trashed, "trashed"));
     else if (entry) {
-      shared.push({ mark, entry });
+      shared.push({
+        mark,
+        entry:
+          typeof entry === "object" ? /** @type {Partial<CatalogPageEntry>} */ (entry) : undefined,
+      });
       continue;
     } else if (await storage.get(`host/deleted/${pageId}`))
       statements.push(...tombstoneStatements(db, pageId, principal, 0));
@@ -2019,7 +2816,7 @@ async function settlePageMarks({ db, storage, principal, verify, open, write, no
   }
   let checks = 0;
   if (shared.length && open()) {
-    const rows =
+    const rows = /** @type {{ page_id: string }[]} */ (
       (
         await read(
           db
@@ -2032,8 +2829,10 @@ async function settlePageMarks({ db, storage, principal, verify, open, write, no
             .bind(principal, JSON.stringify(shared.map(({ mark }) => mark.pageId)))
             .all(),
         )
-      ).results ?? [];
+      ).results ?? []
+    );
     const found = new Set(rows.map((row) => row.page_id));
+    /** @type {PageIndexMark[]} */
     const unchecked = [];
     for (const item of shared) (found.has(item.mark.pageId) ? indexed : unchecked).push(item.mark);
     const entries = new Map(shared.map(({ mark, entry }) => [mark.pageId, entry]));
@@ -2058,8 +2857,8 @@ async function settlePageMarks({ db, storage, principal, verify, open, write, no
               principal,
               mark.pageId,
               result.page,
-              firstTime(entry.updated_at) ?? new Date(now).toISOString(),
-              firstTime(entry.created_at) ?? undefined,
+              firstTime(entry?.updated_at) ?? new Date(now).toISOString(),
+              firstTime(entry?.created_at) ?? undefined,
             ),
           );
           indexed.push(mark);
@@ -2080,14 +2879,32 @@ const SPACES_SYNCED = "host/index/spaces-synced";
 /** Most `space/` entries one account reconcile reads. */
 const SPACE_RECONCILE_LIMIT = 200;
 
-/** A `space/` entry a listing shows: created and not being deleted. */
-const listedSpace = (entry) => validSpaceId(entry?.space_id) && !entry.pending && !entry.deletion;
+/**
+ * A `space/` entry a listing shows: created and not being deleted.
+ * @param {unknown} entry
+ * @returns {entry is CatalogSpaceEntry}
+ */
+const listedSpace = (entry) => {
+  if (!entry || typeof entry !== "object") return false;
+  const space = /** @type {Partial<CatalogSpaceEntry>} */ (entry);
+  return validSpaceId(space.space_id) && !space.pending && !space.deletion;
+};
 
-/** The owner's Space entries changed; the next Space listing rewrites them. */
+/**
+ * The owner's Space entries changed; the next Space listing rewrites them.
+ * @param {CatalogStorage} storage
+ * @returns {Promise<void>}
+ */
 export async function markSpaceIndexDirty(storage) {
   await storage.put(SPACES_DIRTY, crypto.randomUUID());
 }
 
+/**
+ * @param {D1Database} db
+ * @param {string} owner
+ * @param {CatalogSpaceEntry} entry
+ * @returns {D1PreparedStatement}
+ */
 function spaceUpsert(db, owner, entry) {
   const title = catalogTitle(entry.title);
   return db
@@ -2120,13 +2937,15 @@ function spaceUpsert(db, owner, entry) {
  * Catalog entries stay the authority: a listing confirms every D1 candidate
  * against them, so a stale row can hide a Space for one listing but never
  * show one.
+ * @param {ReconcileSpaceOptions} options
+ * @returns {Promise<void>}
  */
 export async function reconcileSpaceIndex({ db, storage, principal, epoch }) {
   const dirty = await storage.get(SPACES_DIRTY);
   if (dirty === undefined && (await storage.get(SPACES_SYNCED)) === epoch) return;
   const entries = [
     ...(await storage.list({ prefix: "space/", limit: SPACE_RECONCILE_LIMIT })).values(),
-  ].filter((entry) => listedSpace(entry));
+  ].filter(listedSpace);
   await withTimeout(
     db.batch([
       ...entries.map((entry) => spaceUpsert(db, principal, entry)),
@@ -2143,8 +2962,13 @@ export async function reconcileSpaceIndex({ db, storage, principal, epoch }) {
   if ((await storage.get(SPACES_DIRTY)) === dirty) await storage.delete(SPACES_DIRTY);
 }
 
-/** Space candidates from D1, newest first. Rows reuse the listing cursor's
- * `page_id` slot for the Space ID. */
+/**
+ * Space candidates from D1, newest first. Rows reuse the listing cursor's
+ * `page_id` slot for the Space ID.
+ * @param {D1Database} db
+ * @param {{ principal: string }} options
+ * @returns {SpaceCandidateSource}
+ */
 export function spaceIndexSource(db, { principal }) {
   return {
     next: async (after, count) => {
@@ -2168,7 +2992,10 @@ export function spaceIndexSource(db, { principal }) {
             )
             .all(),
         );
-        return (result.results ?? []).map((row) => ({
+        const rows = /** @type {{ space_id: string; updated_at: string }[]} */ (
+          result.results ?? []
+        );
+        return rows.map((row) => ({
           page_id: row.space_id,
           updated_at: row.updated_at,
         }));
@@ -2179,12 +3006,17 @@ export function spaceIndexSource(db, { principal }) {
   };
 }
 
-/** Space candidates from the owner's Catalog entries. */
+/**
+ * Space candidates from the owner's Catalog entries.
+ * @param {CatalogStorage} storage
+ * @returns {Promise<SpaceCandidateSource>}
+ */
 export async function spaceCatalogSource(storage) {
+  /** @type {SpacePosition[]} */
   const rows = [
     ...(await storage.list({ prefix: "space/", limit: SPACE_RECONCILE_LIMIT })).values(),
   ]
-    .filter((entry) => listedSpace(entry))
+    .filter(listedSpace)
     .map((entry) => ({
       page_id: entry.space_id,
       updated_at: entry.updated_at ?? entry.created_at,

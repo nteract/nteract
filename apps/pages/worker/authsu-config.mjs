@@ -6,6 +6,7 @@
  * client id is the URL of a client metadata document Pages serves itself
  * (`AUTHSU_CLIENT_PATH`), which authsu fetches to learn the callback. */
 
+import { issuerProfilePicture } from "@nteract/session";
 import { identityProvider } from "../identity-provider.mjs";
 import { isLoopbackHost } from "./http-safety.mjs";
 
@@ -83,6 +84,7 @@ export const authsuPrincipal = (namespace, subject) =>
 export function authsuIdentity(config, claims) {
   const principal = authsuPrincipal(config.namespace, claims.sub);
   const name = typeof claims.name === "string" ? claims.name.trim() : "";
+  const avatarUrl = issuerProfilePicture(config.issuer, claims.picture);
   const email = typeof claims.email === "string" ? claims.email.trim() : "";
   return {
     principal,
@@ -95,6 +97,7 @@ export function authsuIdentity(config, claims) {
       transport: "host-session-cookie",
       principalNamespace: config.namespace,
       ...(name ? { displayName: name } : {}),
+      ...(avatarUrl && { avatarUrl }),
       ...(email ? { email, emailVerified: false } : {}),
     },
   };

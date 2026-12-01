@@ -8,6 +8,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@nteract/mermaid-renderer": "workspace:*",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"
   },

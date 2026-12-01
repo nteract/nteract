@@ -132,11 +132,14 @@ export const LIBRARY_DEFAULTS = Object.freeze({
   access: null,
   sort: LIBRARY_SORTS[0].value,
   projectId: null,
-  group: null,
+  group: "date",
 });
 /** Whether `group` applies under `sort`: date groups need a dated order. */
 export const groupApplies = (group, sort) =>
   group !== "date" || LIBRARY_SORTS.some((entry) => entry.value === sort && entry.dated);
+/** The library's default grouping under `sort` (omitted from the address). */
+export const defaultLibraryGroup = (sort) =>
+  groupApplies(LIBRARY_DEFAULTS.group, sort) ? LIBRARY_DEFAULTS.group : null;
 
 /**
  * The one rule for the library's view, wherever it comes from (the address,
@@ -153,8 +156,13 @@ export function normalizeLibraryView(input = {}) {
     : LIBRARY_DEFAULTS.sort;
   const access = LIBRARY_ACCESS.includes(value.access) ? value.access : null;
   const projectId = access !== "shared" && isProjectId(value.projectId) ? value.projectId : null;
-  const group =
-    LIBRARY_GROUPS.includes(value.group) && groupApplies(value.group, sort) ? value.group : null;
+  const requested =
+    value.group === null || value.group === "none"
+      ? null
+      : LIBRARY_GROUPS.includes(value.group)
+        ? value.group
+        : LIBRARY_DEFAULTS.group;
+  const group = groupApplies(requested, sort) ? requested : null;
   return Object.freeze({
     query: normalizePagesQuery(value.query),
     access: projectId ? "owned" : access,
@@ -184,13 +192,13 @@ export const sameLibraryView = (a, b) => {
 };
 
 /** A library view read from an address's search: `q`, `show` (owned or
- * shared), `sort` (title), `group` (project or date) and `project`. */
+ * shared), `sort` (title), `group` (none, project or date) and `project`. */
 export const readLibraryView = (search) =>
   normalizeLibraryView({
     query: search.get("q"),
     access: search.get("show"),
     sort: search.get("sort"),
-    group: search.get("group"),
+    group: search.has("group") ? search.get("group") : undefined,
     projectId: search.get("project"),
   });
 
@@ -205,7 +213,8 @@ export function libraryPath(base, view = LIBRARY_DEFAULTS) {
   if (current.query) search.set("q", current.query);
   if (current.access) search.set("show", current.access);
   if (current.sort !== LIBRARY_DEFAULTS.sort) search.set("sort", current.sort);
-  if (current.group) search.set("group", current.group);
+  if (current.group !== defaultLibraryGroup(current.sort))
+    search.set("group", current.group ?? "none");
   if (current.projectId) search.set("project", current.projectId);
   return `${base}${url.search}`;
 }

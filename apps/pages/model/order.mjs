@@ -1,7 +1,22 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 
+/**
+ * @typedef {{ position?: unknown; [key: string]: unknown }} OrderedBlock
+ * @typedef {{ blocks?: Record<string, OrderedBlock> }} BlocksDoc
+ */
+
+/**
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+/**
+ * @param {OrderedBlock | null | undefined} block
+ * @returns {string}
+ */
 const position = (block) => {
   const value = block?.position;
   return A.isRawString(value) ? value.toString() : typeof value === "string" ? value : "";
@@ -10,15 +25,22 @@ const position = (block) => {
 /** Match NotebookDoc's map membership and (position, stable ID) ordering.
  * Pages use the maintained JS generator's keys, not NotebookDoc's hex encoding.
  * Locale comparison is unsuitable for these case-sensitive ordering keys.
+ * @param {BlocksDoc | null | undefined} doc
+ * @returns {string[]}
  */
 export function orderedBlockIds(doc) {
-  return Object.keys(doc?.blocks ?? {}).sort(
-    (a, b) => compare(position(doc.blocks[a]), position(doc.blocks[b])) || compare(a, b),
+  const blocks = doc?.blocks ?? {};
+  return Object.keys(blocks).sort(
+    (a, b) => compare(position(blocks[a]), position(blocks[b])) || compare(a, b),
   );
 }
 
 /** Allocate an atomic scalar position. Omitted anchor appends; null prepends.
  * A move excludes its existing block from the neighbors without replacing it.
+ * @param {{ blocks: Record<string, OrderedBlock> }} doc
+ * @param {string | null | undefined} [afterBlockId]
+ * @param {string} [excludedId]
+ * @returns {A.ImmutableString}
  */
 export function positionForInsertion(doc, afterBlockId, excludedId) {
   const ids = orderedBlockIds(doc).filter((id) => id !== excludedId);
@@ -29,8 +51,8 @@ export function positionForInsertion(doc, afterBlockId, excludedId) {
         ? ids.length
         : ids.indexOf(afterBlockId) + 1;
   if (afterBlockId != null && index === 0) throw Error("Block anchor not found");
-  const at = (index) =>
-    index >= 0 && index < ids.length ? position(doc.blocks[ids[index]]) : null;
+  /** @param {number} idx */
+  const at = (idx) => (idx >= 0 && idx < ids.length ? position(doc.blocks[ids[idx]]) : null);
   const left = at(index - 1),
     right = at(index);
   if (left === null || right === null || left !== right)

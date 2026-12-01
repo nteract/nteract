@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { chromium, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
 import { redirectingClient } from "./fixtures/local-api-keys.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import { OAUTH_REFRESH_REUSE_SECONDS } from "../shared/oauth-grant.mjs";
@@ -24,7 +22,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
   assert.equal(base.hostname, "localhost");
   assert.equal(base.username + base.password, "");
   await mkdir(output, { recursive: true });
-  const report = { completed: [], errors: [], sdk: "@modelcontextprotocol/sdk" };
+  const report = { completed: [], errors: [], sdk: "@modelcontextprotocol/client" };
   const complete = (step) => {
     report.completed.push(step);
     console.log(`[OAuth E2E] ${step}`);
@@ -268,7 +266,12 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     const code = returned.searchParams.get("code");
     assert.ok(code);
     assert.equal(
-      await auth(client, { serverUrl: endpoint, authorizationCode: code, fetchFn: localFetch }),
+      await auth(client, {
+        serverUrl: endpoint,
+        authorizationCode: code,
+        iss: returned.searchParams.get("iss"),
+        fetchFn: localFetch,
+      }),
       "AUTHORIZED",
     );
     assert.ok(client.data.tokens.access_token.startsWith("pages_at_"));
@@ -311,7 +314,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     return client;
   }
   async function call(client, name, args = {}, allowed = true) {
-    const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 20000 });
+    const result = await client.callTool({ name, arguments: args }, { timeout: 20000 });
     assert.equal(result.isError === true, !allowed, `${name}: ${JSON.stringify(result)}`);
     return result.content?.[0]?.type === "text" ? JSON.parse(result.content[0].text) : result;
   }

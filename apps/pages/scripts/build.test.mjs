@@ -383,7 +383,7 @@ for (const fails of [true, false])
 test("browser bundles keep Mermaid as a separate dynamic local module", async () => {
   const result = await build({
     stdin: {
-      contents: `export const loadDiagram = () => import(${JSON.stringify(mermaidSource(app))});`,
+      contents: 'export const loadDiagram = () => import("@nteract/mermaid-renderer");',
       resolveDir: app,
     },
     bundle: true,
@@ -405,7 +405,8 @@ test("an eager Mermaid source import fails the browser build instead of growing 
   await assert.rejects(
     build({
       stdin: {
-        contents: `import {mountMermaid} from ${JSON.stringify(mermaidSource(app))}; console.log(mountMermaid);`,
+        contents:
+          'import {mountMermaid} from "@nteract/mermaid-renderer"; console.log(mountMermaid);',
         resolveDir: app,
       },
       bundle: true,
@@ -600,6 +601,24 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.equal(inboxLoads.includes(editor), false, "the inbox chunk doesn't load the editor");
   for (const input of inputsOf(inboxLoads))
     assert.doesNotMatch(input, /wordgard|CommentRichText/, `the inbox chunk loads ${input}`);
+  // The Comments panel's Next waiting thread control loads when the panel
+  // shows a thread while threads wait, and brings nothing of the editor.
+  const [nextWaiting] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/NextWaiting.jsx",
+  );
+  assert.ok(nextWaiting, "NextWaiting.jsx is its own chunk");
+  for (const nextOnly of [
+    "viewer/NextWaiting.jsx",
+    "viewer/comment-inbox-next.mjs",
+    "viewer/comment-inbox-next-machine.mjs",
+  ]) {
+    assert.equal(shell.includes(nextOnly), false, nextOnly);
+    assert.ok(inputsOf([nextWaiting]).includes(nextOnly), nextOnly);
+  }
+  const nextLoads = [...staticClosure(nextWaiting)];
+  assert.equal(nextLoads.includes(editor), false, "the next-thread chunk doesn't load the editor");
+  for (const input of inputsOf(nextLoads))
+    assert.doesNotMatch(input, /wordgard|CommentRichText/, `the next-thread chunk loads ${input}`);
   // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
     [
@@ -611,7 +630,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
         ),
       ),
     ].sort(),
-    [editor, shrink, bodySearch, inbox].sort(),
+    [editor, shrink, bodySearch, inbox, nextWaiting].sort(),
   );
   assert.ok(chunks.every((file) => VIEWER_CHUNK.test(file)));
   // The home route's critical path is app.js and its static chunks, within
@@ -904,7 +923,7 @@ test("the Worker's own pages load the hashed theme and stylesheet", async () => 
 test("the editor imports Mermaid from the URL the build passes", async () => {
   const result = await build({
     stdin: {
-      contents: `export const loadDiagram = () => import(${JSON.stringify(mermaidSource(app))});`,
+      contents: 'export const loadDiagram = () => import("@nteract/mermaid-renderer");',
       resolveDir: app,
     },
     bundle: true,

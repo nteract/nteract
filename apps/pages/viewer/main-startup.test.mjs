@@ -46,6 +46,8 @@ for (const [key, value] of Object.entries({
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   requestAnimationFrame: (fn) => setTimeout(fn, 0),
   cancelAnimationFrame: (id) => clearTimeout(id),
+  // jsdom has no CSS namespace; block lookups escape ids with it.
+  CSS: { escape: (value) => String(value).replace(/["\\]/g, "\\$&") },
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
   saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -402,7 +404,7 @@ test("?grid=1 opens the library on the grid; a no-query reload keeps the stored 
     history.replaceState(null, "", "/pages?grid=1");
     await boot(signedIn, listing);
     await settle();
-    assert.ok(document.querySelector('ul.index-grid[aria-label="Pages"]'), "the grid shows");
+    assert.ok(document.querySelector('ul.index-grid[aria-label="No date"]'), "the grid shows");
     const toggle = document.querySelector('[role="group"][aria-label="Display"]');
     assert.equal(
       toggle.querySelector('[aria-label="Grid view"]').getAttribute("aria-pressed"),
@@ -589,25 +591,42 @@ test("Back and Forward over a grouping ask for nothing", async () => {
   const app = await boot(signedIn, gatedCatalog({}));
   await settle();
   const from = app.requests.length;
-  const group = document.querySelector('button[aria-label^="Group: "]');
-  await click(group);
-  await click(
-    [...document.querySelectorAll('[role="menuitemradio"]')].find(
-      (item) => item.querySelector(".library-menu-label").textContent === "Project",
-    ),
-  );
-  await settle();
+  const pickGroup = async (label) => {
+    await click(document.querySelector('button[aria-label^="Group: "]'));
+    await click(
+      [...document.querySelectorAll('[role="menuitemradio"]')].find(
+        (item) => item.querySelector(".library-menu-label").textContent === label,
+      ),
+    );
+    await settle();
+  };
+  await pickGroup("Project");
   assert.equal(location.pathname + location.search, "/?group=project");
   const control = document.querySelector('button[aria-label^="Group: "]');
   control.focus();
   history.back();
   await settle();
   assert.equal(location.pathname + location.search, "/");
-  assert.equal(markup(".library-group"), null);
+  assert.equal(
+    document.querySelector(".library-group-heading")?.dataset.accent,
+    "date",
+    "Back restores default date grouping",
+  );
   history.forward();
   await settle();
   assert.equal(location.pathname + location.search, "/?group=project");
-  assert.ok(document.querySelector(".library-group"), "the groups come back");
+  assert.equal(
+    document.querySelector(".library-group-heading")?.dataset.accent,
+    "items",
+    "the Project groups come back",
+  );
+  await pickGroup("None");
+  assert.equal(location.pathname + location.search, "/?group=none");
+  assert.equal(markup(".library-group"), null);
+  history.back();
+  await settle();
+  assert.equal(location.pathname + location.search, "/?group=project");
+  assert.ok(document.querySelector(".library-group"));
   assert.deepEqual(listings(app.requests, from), { list_pages: 0, list_projects: 0 });
   assert.equal(document.activeElement, control, "focus stays on the control");
   history.replaceState(null, "", "/");
@@ -1021,6 +1040,13 @@ test("comment close returns focus only while the closing interaction still owns 
   editable.remove();
   other.remove();
 });
+/** A thread on a block of the Page, as ?thread= names it. */
+const LINKED_THREAD = Object.freeze({
+  id: "t1",
+  state: "open",
+  target: { kind: "block", blockId: "b1" },
+  messages: [],
+});
 test("Back to an address with ?thread= opens that thread, as a direct load does", async (t) => {
   t.after(() => {
     delete globalThis.__openPage;
@@ -1036,7 +1062,7 @@ test("Back to an address with ?thread= opens that thread, as a direct load does"
   globalThis.__openPage = async (id) => {
     const session = fakeSession(id, "one", "Thread fixture");
     const snapshot = session.snapshot;
-    session.snapshot = () => ({ ...snapshot(), comments: [{ id: "t1", state: "open" }] });
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
     return session;
   };
   const address = `/p/${ROADMAP}?thread=t1`;
@@ -1053,6 +1079,47 @@ test("Back to an address with ?thread= opens that thread, as a direct load does"
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   assert.equal(await until(() => panel()), "t1", "Back opens it again");
   assert.equal(location.search, "?thread=t1");
+});
+test("a linked thread reveals its passage on a load, and not on a Back that restores a position", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  const targets = [];
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target }) => {
+      if (open && target) targets.push(target);
+      return open
+        ? createElement("div", { id: "page-comments" }, `${target?.id}:${!!target?.reveal}`)
+        : null;
+    },
+  };
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Thread fixture");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
+    return session;
+  };
+  const address = `/p/${ROADMAP}?thread=t1`;
+  history.replaceState(null, "", address);
+  await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
+  const panel = () => document.querySelector("#page-comments")?.textContent;
+  assert.equal(await until(() => panel()), "t1:true", "a direct load reveals the passage");
+  await settle();
+  // Re-renders keep the one request the editors reveal once.
+  assert.equal(new Set(targets.map((target) => target.request)).size, 1);
+  // The reader scrolled; the entry records it, as HeadingAnchors does.
+  history.replaceState({ scroll: { path: `${location.pathname}${location.search}`, y: 40 } }, "");
+  history.pushState(null, "", "/");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  history.back();
+  await until(() => location.search === "?thread=t1" || null);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  assert.equal(await until(() => panel()), "t1:false", "Back restores, it doesn't reveal");
 });
 test("a thread asked for on a visit that never loaded its comments stays with that visit", async (t) => {
   t.after(() => {
@@ -1081,7 +1148,7 @@ test("a thread asked for on a visit that never loaded its comments stays with th
   globalThis.__openPage = async (id) => {
     const session = fakeSession(id, "one", "Thread fixture");
     const snapshot = session.snapshot;
-    session.snapshot = () => ({ ...snapshot(), comments: [{ id: "t1", state: "open" }] });
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
     return session;
   };
   history.pushState(null, "", `/p/${ROADMAP}`);
@@ -1122,6 +1189,122 @@ test("the Comments panel's read marks name the account of the Page's session", a
     marks: [{ thread_id: "t1", message_id: "m1" }],
     expected_principal: "one",
   });
+});
+test("a fresh tab at a thread's address reads the unknown Inbox count for Next waiting thread", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target, next }) =>
+      open && target
+        ? createElement("div", { id: "page-comments" }, target.id, next?.({ id: target.id }))
+        : null,
+  };
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Roadmap");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
+    // Read-only: no mark is sent whose answer would carry the count.
+    return { ...session, credentialCanWrite: false };
+  };
+  const reads = [];
+  history.replaceState(null, "", `/p/${ROADMAP}?thread=t1`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: { breadcrumbs: [] },
+    list_comment_inbox: (args) => {
+      reads.push(args);
+      return {
+        threads: [
+          { page_id: ROADMAP, thread_id: "t1", title: "Roadmap" },
+          { page_id: PLAN, thread_id: "t9", title: "Plan" },
+        ],
+        unread: { total: 2, shared: 0, waiting: 2, pages: {} },
+        principal: "one",
+      };
+    },
+  });
+  const shown = await until(() =>
+    document.querySelector('#page-comments button[aria-label^="Next waiting thread"]'),
+  );
+  assert.equal(shown?.getAttribute("aria-label"), "Next waiting thread, 2 waiting");
+  assert.deepEqual(
+    reads.map((args) => args.limit),
+    [1, 10],
+    "the count once, then the list",
+  );
+});
+test("Next waiting thread shows while the Inbox counts threads, and opens the next one's Page", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target, next }) =>
+      open && target
+        ? createElement("div", { id: "page-comments" }, target.id, next?.({ id: target.id }))
+        : null,
+  };
+  const opened = [];
+  globalThis.__openPage = async (id) => {
+    opened.push(id);
+    const session = fakeSession(id, "one", id === PLAN ? "Plan" : "Roadmap");
+    const snapshot = session.snapshot;
+    const thread = id === PLAN ? "t9" : "t1";
+    session.snapshot = () => ({ ...snapshot(), comments: [{ ...LINKED_THREAD, id: thread }] });
+    // A read-only credential: it sends no marks, so the threads stay unread.
+    return { ...session, credentialCanWrite: false };
+  };
+  const reads = [];
+  const rows = [
+    { page_id: ROADMAP, thread_id: "t1", title: "Roadmap" },
+    { page_id: PLAN, thread_id: "t9", title: "Plan" },
+  ];
+  history.replaceState(null, "", "/");
+  await boot(signedIn, {
+    ...catalog,
+    read_page: { breadcrumbs: [] },
+    list_comment_inbox: (args) => {
+      reads.push(args);
+      return {
+        threads: args.limit === 1 ? rows.slice(0, 1) : rows,
+        unread: { total: 2, shared: 0, waiting: 2, pages: {} },
+        principal: "one",
+      };
+    },
+  });
+  await until(() => document.querySelector(".library-inbox-count") || null);
+  // Following an Inbox row: the Page opens with its thread.
+  history.pushState(null, "", `/p/${ROADMAP}?thread=t1`);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  const control = () =>
+    document.querySelector('#page-comments button[aria-label^="Next waiting thread"]');
+  const shown = await until(control);
+  assert.equal(shown?.getAttribute("aria-label"), "Next waiting thread, 2 waiting");
+  assert.deepEqual(reads.at(-1), { view: "waiting", limit: 10 });
+  await act(() => shown.click());
+  await until(() => opened.includes(PLAN) || null);
+  assert.equal(readPageRoute(location.href).pageId, PLAN);
+  assert.equal(location.search, "?thread=t9");
+  assert.equal(
+    await until(() => document.querySelector("#page-comments")?.firstChild?.textContent),
+    "t9",
+  );
+  // On Plan, the Roadmap thread waits too, and the control offers it once.
+  const back = await until(control);
+  await act(() => back.click());
+  await until(() => readPageRoute(location.href).pageId === ROADMAP || null);
+  assert.equal(location.search, "?thread=t1");
+  await settle();
+  // Both threads were visited through the control: it doesn't come back.
+  assert.equal(control(), null, "a read-only credential doesn't go round in a loop");
 });
 const pageAction = (label) =>
   [...document.querySelectorAll(".fake-page-actions button")].find(
@@ -1615,7 +1798,10 @@ const accountMenuItems = () =>
 test("the account menu shows memberships and keeps a personal email in the name's hover title", async (t) => {
   cleanUp(t);
   history.replaceState(null, "", "/pages");
-  let accountMenu = { organizations: ["Anaconda", "Example Labs"] };
+  let accountMenu = {
+    organizations: ["Anaconda", "Example Labs"],
+    picture: "https://auth.example/p.jpg",
+  };
   let identity = { principal: "work", displayName: "Example Person" };
   await boot(() => Response.json({ identity, accountMenu, canWrite: true }), {
     list_pages: () => ({ pages: [], principal: identity.principal }),
@@ -1629,6 +1815,12 @@ test("the account menu shows memberships and keeps a personal email in the name'
   );
   assert.equal(name().hasAttribute("title"), false);
 
+  const summary = document.querySelector(".account-actions summary");
+  const img = summary.querySelector("img");
+  assert.equal(img.src, accountMenu.picture);
+  assert.equal(img.getAttribute("referrerpolicy"), "no-referrer");
+  await act(async () => img.dispatchEvent(new window.Event("error")));
+  assert.ok(summary.querySelector("svg"));
   identity = { principal: "personal", displayName: "Example Person" };
   accountMenu = { email: "person@example.test" };
   await sessionCheck();

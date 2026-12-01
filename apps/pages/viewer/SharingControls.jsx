@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, Copy, Image, Share2 } from "lucide-react";
-import { SharingPanel, nativePrimitives } from "../../../src/components/sharing/SharingPanel.tsx";
+import { SharingPanel, nativePrimitives } from "@nteract/sharing-panel";
 
 /** Grantable Page roles and their labels, weakest first. */
 import { ROLE_LABELS } from "./sharing-roles.mjs";

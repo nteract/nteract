@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { SharingPanel, type SharingAccessRow, type SharingPanelProps } from "../SharingPanel";
+import {
+  SharingPanel,
+  type SharingAccessRow,
+  type SharingPanelProps,
+} from "@nteract/sharing-panel";
 import { CloudSharingPanel } from "../../../../apps/notebook-cloud/viewer/sharing-panel";
 import { buildCloudShareAccessProjection } from "../../../../apps/notebook-cloud/viewer/sharing-client";
 
@@ -232,7 +236,7 @@ describe("SharingPanel host boundary", () => {
 
 describe("concealEmail", () => {
   it("masks the local part with a fixed width and keeps the domain", async () => {
-    const { concealEmail } = await import("../SharingPanel");
+    const { concealEmail } = await import("@nteract/sharing-panel");
     expect(concealEmail("kkelley@anaconda.com")).toBe("k•••@anaconda.com");
     expect(concealEmail("rgbkrk@gmail.com")).toBe("r•••@gmail.com");
     expect(concealEmail("Kyle Kelley")).toBe("Kyle Kelley");

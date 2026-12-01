@@ -1,7 +1,7 @@
 // Arrow columns a Parquet reader writes rarely or never (dictionaries of
 // decimals and 64-bit integers, negative and zero decimal scales), built
 // directly, read through the chart table as the renderer reads them.
-// view-embed.test.mjs reads the types DuckDB writes from real Parquet.
+// view-embed.test.mjs reads the Parquet types written via Arrow IPC + Sift WASM.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Decimal, Dictionary, Int32, Int64, Table, makeData, makeVector } from "apache-arrow";

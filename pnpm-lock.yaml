@@ -80,9 +80,15 @@ importers:
       '@lezer/lr':
         specifier: ^1.4.8
         version: 1.4.8
+      '@nteract/mermaid-renderer':
+        specifier: workspace:*
+        version: link:packages/mermaid-renderer
       '@nteract/notebook-host':
         specifier: workspace:*
         version: link:packages/notebook-host
+      '@nteract/sharing-panel':
+        specifier: workspace:*
+        version: link:packages/sharing-panel
       '@nteract/sift':
         specifier: workspace:*
         version: link:packages/sift
@@ -609,6 +615,9 @@ importers:
       '@nteract/session':
         specifier: workspace:*
         version: link:../../packages/session
+      '@nteract/sharing-panel':
+        specifier: workspace:*
+        version: link:../../packages/sharing-panel
       lucide-react:
         specifier: ^0.513.0
         version: 0.513.0(react@19.2.7)
@@ -740,12 +749,18 @@ importers:
       '@nteract/local-oidc':
         specifier: workspace:*
         version: link:../../packages/local-oidc
+      '@nteract/mermaid-renderer':
+        specifier: workspace:*
+        version: link:../../packages/mermaid-renderer
       '@nteract/output-frame':
         specifier: workspace:*
         version: link:../../packages/output-frame
       '@nteract/session':
         specifier: workspace:*
         version: link:../../packages/session
+      '@nteract/sharing-panel':
+        specifier: workspace:*
+        version: link:../../packages/sharing-panel
       '@nteract/sift':
         specifier: 0.7.0-nightly.43424567443
         version: 0.7.0-nightly.43424567443(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -837,15 +852,9 @@ importers:
         specifier: 0.7.0
         version: 0.7.0
     devDependencies:
-      '@duckdb/duckdb-wasm':
-        specifier: 1.32.0
-        version: 1.32.0
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
-      '@modelcontextprotocol/sdk':
-        specifier: 1.29.0
-        version: 1.29.0(zod@4.4.3)
       '@playwright/test':
         specifier: 1.59.1
         version: 1.59.1
@@ -898,6 +907,9 @@ importers:
 
   apps/renderer-test:
     dependencies:
+      '@nteract/mermaid-renderer':
+        specifier: workspace:*
+        version: link:../../packages/mermaid-renderer
       react:
         specifier: 19.2.7
         version: 19.2.7
@@ -983,6 +995,15 @@ importers:
       jose:
         specifier: ^6.2.2
         version: 6.2.2
+
+  packages/mermaid-renderer:
+    dependencies:
+      dompurify:
+        specifier: '*'
+        version: 3.4.17
+      pele:
+        specifier: '*'
+        version: 1.8.0
 
   packages/notebook-host:
     dependencies:
@@ -1108,6 +1129,15 @@ importers:
       '@nteract/identity':
         specifier: workspace:*
         version: link:../identity
+
+  packages/sharing-panel:
+    dependencies:
+      lucide-react:
+        specifier: '*'
+        version: 0.513.0(react@19.2.7)
+      react:
+        specifier: 19.2.7
+        version: 19.2.7
 
   packages/sift:
     dependencies:
@@ -1928,9 +1958,6 @@ packages:
     resolution: {integrity: sha512-+MKAJEOfaBe5SmV6t34p80MMKhjvUz0vRrvVJbPT0WElzaOJ/1xs+D+KDv+tD/NE5ujfrChEcshd4fLn0wpiqg==}
     peerDependencies:
       react: 19.2.7
-
-  '@duckdb/duckdb-wasm@1.32.0':
-    resolution: {integrity: sha512-IewXTNYEjsZCPE9weUWgtjGxUlMRo7qhX0GF6tq/KjK8bnY+RAl4cyUdYUfcdzbyb4b9ZxPC+FOsCcxgaKFWMg==}
 
   '@earendil-works/pi-agent-core@0.74.0':
     resolution: {integrity: sha512-6GMR7/wwjEJ1EsXLWEz03QOWin4AMrJ/AZoMpgm5DJ6GHsF6q6GOhQbj5Zip4dow3vo/TmBAVqM+vmGfrjGAFQ==}
@@ -12906,10 +12933,6 @@ snapshots:
       react: 19.2.7
       tslib: 2.8.1
 
-  '@duckdb/duckdb-wasm@1.32.0':
-    dependencies:
-      apache-arrow: 17.0.0
-
   '@earendil-works/pi-agent-core@0.74.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(ws@8.21.0)(zod@4.4.3)':
     dependencies:
       '@earendil-works/pi-ai': 0.74.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(supports-color@8.1.1)(ws@8.21.0)(zod@4.4.3)
@@ -20385,7 +20408,7 @@ snapshots:
       saxes: 6.0.0
       symbol-tree: 3.2.4
       tough-cookie: 6.0.1
-      undici: 7.24.8
+      undici: 7.29.1
       w3c-xmlserializer: 5.0.0
       webidl-conversions: 8.0.1
       whatwg-mimetype: 5.0.0

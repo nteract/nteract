@@ -12,42 +12,28 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import {
+  api,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-card-images";
+const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-card-images" });
 const shots = process.env.PAGES_CARD_SHOTS || output;
-await mkdir(output, { recursive: true });
 await mkdir(shots, { recursive: true });
 const report = { completed: [], errors: [], captures: [] };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Card images E2E] ${name}`);
-};
-const browser = await chromium.launch({ headless: true });
+const complete = createStepLogger("Card images E2E", report);
+const browser = await launchSmokeBrowser();
 const PARQUET = "application/vnd.apache.parquet";
 const VEGA_LITE = "application/vnd.vegalite.v6+json";
 // A real two-row, three-column table (day, surface, events) written by pyarrow.
 const parquet =
   "UEFSMRUEFTgVOEwVBBUAEgAACgAAADIwMjYtMTEtMDEKAAAAMjAyNi0xMS0wMhUAFRIVEiwVBBUQFQYVBhw2ACgKMjAyNi0xMS0wMhgKMjAyNi0xMS0wMRERAAAAAgAAAAQBAQMCFQQVJBUkTBUEFQASAAADAAAAbWNwBwAAAGJyb3dzZXIVABUSFRIsFQQVEBUGFQYcNgAoA21jcBgHYnJvd3NlchERAAAAAgAAAAQBAQMCFQQVIBUgTBUEFQASAAAqAAAAAAAAAAcAAAAAAAAAFQAVEhUSLBUEFRAVBhUGHBgIKgAAAAAAAAAYCAcAAAAAAAAAFgAoCCoAAAAAAAAAGAgHAAAAAAAAABERAAAAAgAAAAQBAQMCFQQZTDUAGAZzY2hlbWEVBgAVDCUCGANkYXklAEwcAAAAFQwlAhgHc3VyZmFjZSUATBwAAAAVBCUCGAZldmVudHMAFgQZHBk8JgAcFQwZNQAGEBkYA2RheRUAFgQWxAEWxAEmXCYIHDYAKAoyMDI2LTExLTAyGAoyMDI2LTExLTAxEREAGSwVBBUAFQIAFQAVEBUCADwWKBkGGSYABAAAACYAHBUMGTUABhAZGAdzdXJmYWNlFQAWBBacARacASaMAibMARw2ACgDbWNwGAdicm93c2VyEREAGSwVBBUAFQIAFQAVEBUCADwWFBkGGSYABAAAACYAHBUEGTUABhAZGAZldmVudHMVABYEFswBFswBJqQDJugCHBgIKgAAAAAAAAAYCAcAAAAAAAAAFgAoCCoAAAAAAAAAGAgHAAAAAAAAABERABksFQQVABUCABUAFRAVAgA8KQYZJgAEAAAAFqwEFgQmCBasBAAZHBgMQVJST1c6c2NoZW1hGKwCLy8vLy85Z0FBQUFRQUFBQUFBQUtBQXdBQmdBRkFBZ0FDZ0FBQUFBQkJBQU1BQUFBQ0FBSUFBQUFCQUFJQUFBQUJBQUFBQU1BQUFCOEFBQUFRQUFBQUFRQUFBQ2cvLy8vQUFBQkFoQUFBQUFnQUFBQUJBQUFBQUFBQUFBR0FBQUFaWFpsYm5SekFBQUlBQXdBQ0FBSEFBZ0FBQUFBQUFBQlFBQUFBTmovLy84QUFBRUZFQUFBQUJnQUFBQUVBQUFBQUFBQUFBY0FBQUJ6ZFhKbVlXTmxBTXovLy84UUFCUUFDQUFHQUFjQURBQUFBQkFBRUFBQUFBQUFBUVVRQUFBQUdBQUFBQVFBQUFBQUFBQUFBd0FBQUdSaGVRQUVBQVFBQkFBQUFBQUFBQUE9ABggcGFycXVldC1jcHAtYXJyb3cgdmVyc2lvbiAyNi4wLjAZPBwAABwAABwAAADYAgAAUEFSMQ==";
 
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
 /** Fetch a card image route from `page`, never from the browser cache. */
 const fetchImage = (page, url) =>
   page.evaluate(async (url) => {
@@ -61,47 +47,41 @@ const fetchImage = (page, url) =>
     };
   }, url);
 
-async function signIn(email, viewport = { width: 1280, height: 900 }, options = {}) {
-  const context = await browser.newContext({ viewport, ...options });
-  // Each capture's shell, read just after it rasterizes (card-shell.mjs
-  // measures `pages-card-capture` while the shell is still mounted): the
-  // status of each chart in it and how many marks it drew. Each shell's
-  // document is kept, to check the shell emptied it before it went.
-  await context.addInitScript(() => {
-    const measure = performance.measure.bind(performance);
-    window.__cardShellCharts = [];
-    window.__cardShellDocs = new Set();
-    performance.measure = (name, ...rest) => {
-      if (name === "pages-card-capture")
-        for (const frame of document.querySelectorAll("iframe")) {
-          const shell = frame.contentDocument?.querySelector(".card-shell");
-          if (!shell) continue;
-          window.__cardShellDocs.add(frame.contentDocument);
-          window.__cardShellCharts.push(
-            [...shell.querySelectorAll("figure.pages-chart:not(.pages-view-placeholder)")].map(
-              (figure) => ({
-                status: figure.dataset.chartStatus,
-                snapshot: !!figure.querySelector(".pages-chart-canvas img.pages-chart-snapshot"),
-                message: figure.querySelector(".pages-chart-message")?.textContent || "",
-              }),
-            ),
-          );
-        }
-      return measure(name, ...rest);
-    };
+const recordCardShellCharts = () => {
+  const measure = performance.measure.bind(performance);
+  window.__cardShellCharts = [];
+  window.__cardShellDocs = new Set();
+  performance.measure = (name, ...rest) => {
+    if (name === "pages-card-capture")
+      for (const frame of document.querySelectorAll("iframe")) {
+        const shell = frame.contentDocument?.querySelector(".card-shell");
+        if (!shell) continue;
+        window.__cardShellDocs.add(frame.contentDocument);
+        window.__cardShellCharts.push(
+          [...shell.querySelectorAll("figure.pages-chart:not(.pages-view-placeholder)")].map(
+            (figure) => ({
+              status: figure.dataset.chartStatus,
+              snapshot: !!figure.querySelector(".pages-chart-canvas img.pages-chart-snapshot"),
+              message: figure.querySelector(".pages-chart-message")?.textContent || "",
+            }),
+          ),
+        );
+      }
+    return measure(name, ...rest);
+  };
+};
+
+// Each capture's shell, read just after it rasterizes (card-shell.mjs
+// measures `pages-card-capture` while the shell is still mounted): the
+// status of each chart in it and how many marks it drew. Each shell's
+// document is kept, to check the shell emptied it before it went.
+const signIn = (email, viewport = { width: 1280, height: 900 }, options = {}) =>
+  signInLocal(browser, origin, email, {
+    viewport,
+    contextOptions: options,
+    initScripts: [recordCardShellCharts],
+    onError: (error) => report.errors.push(`${email}: ${error.stack}`),
   });
-  const page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(`${email}: ${error.stack}`));
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
-  });
-  return page;
-}
 
 async function openGrid(page) {
   await page.goto(`${origin}/?grid=1`);

@@ -4590,7 +4590,7 @@ reload, Back and a shared link reproduce it
 | `show` | `owned`, `shared` | the Your items or Shared with you tab: `access` |
 | `sort` | `title` | `sort: "title"`; omitted is Last activity |
 | `project` | a Project ID | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses) |
-| `group` | `project`, `date` | group sections over the loaded rows; `date` needs Last activity |
+| `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date` |
 
 Library navigation, grouping, drafts, and view modes:
 

@@ -14,7 +14,11 @@ import { handleLocalOidcRequest } from "@cloud/dev-oidc.ts";
 import { loadServerSession, assertSessionKeyring } from "@nteract/session";
 import { sessionKeysFailure } from "./session-keys.mjs";
 import { httpsRedirect, withTransportSecurity } from "./transport-security.mjs";
-import { browserAccountMenu, browserSessionOptions } from "./browser-account.mjs";
+import {
+  browserAccountMenu,
+  browserSessionOptions,
+  localPictureOrigin,
+} from "./browser-account.mjs";
 import { logAuthEvent, sessionRowPrincipal } from "./auth-events.mjs";
 import {
   createPageData,
@@ -1921,7 +1925,7 @@ const gateway = {
       if (url.pathname === "/api/auth/login" && request.method === "GET")
         return beginServerOidcLogin(request, env);
       if (url.pathname === "/oidc")
-        return completeServerOidcLogin(request, env, noop, signInCallbackOptions);
+        return completeServerOidcLogin(request, env, noop, signInCallbackOptions(env));
       if (url.pathname === "/api/auth/logout" && request.method === "POST") {
         requireSameOrigin(request, env);
         // The audit line names who signed out; a missing or unreadable
@@ -1945,7 +1949,7 @@ const gateway = {
         let refreshed;
         if (!request.headers.has("authorization")) {
           refreshed = await serverOidcSessionStatus(request, env, noop, {
-            ...browserSessionOptions,
+            ...browserSessionOptions(env),
             provider: browserSessionProvider(env, request),
             hold: (work) => holdUntilSettled(ctx, work),
           });
@@ -2315,7 +2319,12 @@ const gateway = {
       // (link-previews.mjs). Only /p/<id>/{meta,card}.json and
       // /project/<id>/{meta,card}.json; everything else under /p/, /project/
       // and /s/ is the app's.
-      if (env.PAGES_OUTPUT_FRAME_URL !== undefined || env.PAGES_LIBRARY_ORIGIN !== undefined) {
+      const pictureOrigin = localPictureOrigin(env);
+      if (
+        env.PAGES_OUTPUT_FRAME_URL !== undefined ||
+        env.PAGES_LIBRARY_ORIGIN !== undefined ||
+        pictureOrigin
+      ) {
         env = Object.create(env, {
           ASSETS: {
             value: outputFrameAssets(
@@ -2323,6 +2332,7 @@ const gateway = {
               env.PAGES_OUTPUT_FRAME_URL,
               env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || url.origin,
               env.PAGES_LIBRARY_ORIGIN,
+              pictureOrigin,
             ),
           },
         });

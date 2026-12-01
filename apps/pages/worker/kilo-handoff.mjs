@@ -279,7 +279,7 @@ async function completeHandoff(request, env, config) {
       expiresAt: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
       bundle: { kind: "kilo-handoff", appUrl: config.appUrl, userId: account.id },
     },
-    browserSessionOptions,
+    browserSessionOptions(env),
   );
   return noStore(
     new Response(null, {
