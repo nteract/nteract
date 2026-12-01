@@ -115,8 +115,10 @@ section and `docs/adr/frontend-sync-bridge.md` Decision 8 before editing
   - **Epoch transitions:** `dispose`, `reset`, and a signed-out closed gate bump
     the epoch; a transient `loading` gate is a recoverable dip and keeps
     in-flight work alive.
-  - **Typed comparators:** write named field-by-field comparators, never
-    deep-equal or JSON serialization.
+  - **Typed comparators:** write named field-by-field comparators with a
+    colocated completeness manifest, never deep-equal or JSON serialization.
+    Missing fields fail `pnpm --dir apps/notebook-cloud typecheck` (the node
+    `test` script will not catch them).
 
 ## Visual language
 

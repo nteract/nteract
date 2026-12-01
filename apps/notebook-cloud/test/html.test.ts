@@ -593,13 +593,14 @@ describe("HTML script serialization", () => {
     );
   });
 
-  it("does not expose an inline WebSocket debug shell on /n/:notebookId/debug", async () => {
+  it("falls through to the notebook viewer shell instead of exposing a debug shell on /n/:notebookId/debug", async () => {
     const response = await worker.fetch(
       new Request("https://cloud.test/n/demo/debug"),
       fakeEnv(),
       fakeContext(),
     );
 
+    assert.equal(response.status, 200);
     const html = await response.text();
     assert.doesNotMatch(html, /viewer_session=debug-browser/);
     assert.doesNotMatch(html, /Send presence frame/);

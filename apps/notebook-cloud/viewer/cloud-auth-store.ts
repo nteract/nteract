@@ -97,6 +97,17 @@ export function cloudPrototypeAuthStateEquals(
       (a.oidcClaims?.sub ?? null) === (b.oidcClaims?.sub ?? null))
   );
 }
+// Adding a field to `CloudPrototypeAuthState` breaks this manifest's typecheck,
+// flagging the comparator for update.
+const _CLOUD_PROTOTYPE_AUTH_FIELDS = {
+  mode: true,
+  token: true,
+  user: true,
+  oidcClaims: true,
+  requestedScope: true,
+  problem: true,
+} satisfies Record<keyof CloudPrototypeAuthState, true>;
+void _CLOUD_PROTOTYPE_AUTH_FIELDS;
 
 /** Field-by-field dedup for the hosted catalog auth projection. */
 export function hostedCatalogAuthEquals(
@@ -114,6 +125,16 @@ export function hostedCatalogAuthEquals(
       a.waitingForAppSession === b.waitingForAppSession)
   );
 }
+const _HOSTED_CATALOG_AUTH_FIELDS = {
+  appSessionLoading: true,
+  canFetchCatalog: true,
+  hasAppSession: true,
+  hasExplicitAuth: true,
+  showSignIn: true,
+  signedIn: true,
+  waitingForAppSession: true,
+} satisfies Record<keyof HostedCatalogAuthProjection, true>;
+void _HOSTED_CATALOG_AUTH_FIELDS;
 
 /**
  * Dedup for the browser-API fetch auth state. Non-dev modes collapse to one

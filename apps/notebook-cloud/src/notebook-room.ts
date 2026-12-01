@@ -3865,6 +3865,9 @@ export class NotebookRoom {
     }
   }
 
+  /// Arm or disarm the periodic room summary refresh alarm. Keep the branch
+  /// decision and storage writes synchronous before the first `await` so
+  /// another room event cannot interleave between deciding and writing.
   private async refreshRoomSummaryWatch(notebookId: string, occupantCount: number): Promise<void> {
     const storage = this.state.storage;
     if (!storage.setAlarm || !storage.deleteAlarm) {
@@ -3895,8 +3898,10 @@ export class NotebookRoom {
 
   /// Arm or disarm the runtime_peer-gone reconciliation alarm to match current
   /// membership: arm (grace window) when no `runtime_peer` is attached, disarm
-  /// when one is present. Called when a `runtime_peer` joins or leaves. A no-op
-  /// where the storage backend doesn't expose the alarm API (e.g. test fakes).
+  /// when one is present. Called when a `runtime_peer` joins or leaves. Keep
+  /// the membership check and storage writes ahead of the first `await` so
+  /// another join/leave cannot interleave before the write is submitted. A
+  /// no-op where the storage backend doesn't expose the alarm API (e.g. test fakes).
   private refreshRuntimePeerWatch(notebookId: string): void {
     const storage = this.state.storage;
     if (!storage.setAlarm || !storage.deleteAlarm) {
