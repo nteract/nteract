@@ -133,7 +133,7 @@ Both receive a local model with `model.get/set/on/off`, a no-op `save_changes()`
 
 ### File inputs and `File` object API
 
-`files` maps up to 16 `data/<alias>` names to embedder-supplied file providers:
+`files` maps up to 32 `data/<alias>` names to embedder-supplied file providers:
 
 ```ts
 {
@@ -220,7 +220,7 @@ The message carries only names, data, and ports; the frame ignores undeclared na
 
 ## Read budget
 
-A module view can bind up to 16 files, and each `read(offset, length)` triggers an embedder request (often an authorized range request).
+A module view can bind up to 32 files, and each `read(offset, length)` triggers an embedder request (often an authorized range request).
 One shared read budget per mount bounds that load (`src/read-budget.mjs`):
 
 - At most 8 reads are in flight at once across the view.
@@ -231,6 +231,11 @@ One shared read budget per mount bounds that load (`src/read-budget.mjs`):
 Reads with invalid intervals reject immediately with `Invalid file read.` without waiting.
 Aborting a waiting read's signal removes it without spending a token or reaching the source.
 Disposing the mount drops all waiting reads without a reply.
+
+## Snapshots
+
+`handle.snapshot({ scale? })` requests a PNG raster from a mounted view that registered a `host.onSnapshot(fn)` handler inside the frame (used for chart Maximize, card exports, and link-preview captures).
+The host validates the returned PNG signature, IHDR dimensions (`<= 10,000` per axis and `<= 25,000,000` pixels), and byte limit (`<= 5 MiB`), copies the bytes out of any oversized backing buffer, and resolves to `{ bytes, width, height }` or `null` if the view is not ready, has no handler, fails, or times out.
 
 ## Relationship to notebook outputs
 

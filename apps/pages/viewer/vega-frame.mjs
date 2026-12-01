@@ -86,44 +86,250 @@ const ALLOWED_BIND_ATTRS = new Set([
   "labels",
   "placeholder",
   "debounce",
-  "element",
 ]);
 
-export function sanitizeBindings(vgSpec) {
-  if (!vgSpec || !Array.isArray(vgSpec.signals)) return vgSpec;
-  const signals = vgSpec.signals.map((signal) => {
-    if (!signal || typeof signal !== "object" || !signal.bind || typeof signal.bind !== "object")
-      return signal;
+function sanitizeSignals(signals) {
+  const list = Array.isArray(signals) ? signals : [signals];
+  const result = [];
+  for (const signal of list) {
+    // Strip user-defined "cursor" signals so a spec cannot override Vega's
+    // internal cursor signal with a runtime expression like `'ur'+'l(...)'`.
+    if (signal && typeof signal === "object" && signal.name === "cursor") continue;
+    if (!signal || typeof signal !== "object" || !("bind" in signal)) {
+      result.push(signal);
+      continue;
+    }
     const bind = signal.bind;
-    if (bind.input !== undefined && !ALLOWED_BIND_INPUTS.has(bind.input)) {
+    if (
+      !bind ||
+      typeof bind !== "object" ||
+      typeof bind.input !== "string" ||
+      !ALLOWED_BIND_INPUTS.has(bind.input)
+    ) {
       const { bind: _dropped, ...rest } = signal;
-      return rest;
+      result.push(rest);
+      continue;
     }
     const clean = {};
     for (const [key, value] of Object.entries(bind)) {
       if (ALLOWED_BIND_ATTRS.has(key)) clean[key] = value;
     }
-    return { ...signal, bind: clean };
-  });
-  return { ...vgSpec, signals };
+    result.push({ ...signal, bind: clean });
+  }
+  return result;
 }
 
-/** Text-only tooltip formatter: escapes all keys and values into a table and
- * never emits `<img>` for an `image` field, preventing URL requests on hover. */
+function sanitizeMarks(marks) {
+  const list = Array.isArray(marks) ? marks : [marks];
+  return list.map((mark) => {
+    if (!mark || typeof mark !== "object") return mark;
+    const hasSignals = mark.signals != null;
+    const hasMarks = mark.marks != null;
+    if (!hasSignals && !hasMarks) return mark;
+    return {
+      ...mark,
+      ...(hasSignals && { signals: sanitizeSignals(mark.signals) }),
+      ...(hasMarks && { marks: sanitizeMarks(mark.marks) }),
+    };
+  });
+}
+
+export function sanitizeBindings(vgSpec) {
+  if (!vgSpec || typeof vgSpec !== "object") return vgSpec;
+  const hasSignals = vgSpec.signals != null;
+  const hasMarks = vgSpec.marks != null;
+  const hasConfigSignals =
+    vgSpec.config && typeof vgSpec.config === "object" && vgSpec.config.signals != null;
+  if (!hasSignals && !hasMarks && !hasConfigSignals) return vgSpec;
+  return {
+    ...vgSpec,
+    ...(hasSignals && { signals: sanitizeSignals(vgSpec.signals) }),
+    ...(hasMarks && { marks: sanitizeMarks(vgSpec.marks) }),
+    ...(hasConfigSignals && {
+      config: { ...vgSpec.config, signals: sanitizeSignals(vgSpec.config.signals) },
+    }),
+  };
+}
+
+const CHART_CURSORS = new Set([
+  "auto",
+  "default",
+  "none",
+  "context-menu",
+  "help",
+  "pointer",
+  "progress",
+  "wait",
+  "cell",
+  "crosshair",
+  "text",
+  "vertical-text",
+  "alias",
+  "copy",
+  "move",
+  "no-drop",
+  "not-allowed",
+  "grab",
+  "grabbing",
+  "all-scroll",
+  "col-resize",
+  "row-resize",
+  "n-resize",
+  "e-resize",
+  "s-resize",
+  "w-resize",
+  "ne-resize",
+  "nw-resize",
+  "se-resize",
+  "sw-resize",
+  "ew-resize",
+  "ns-resize",
+  "nesw-resize",
+  "nwse-resize",
+  "zoom-in",
+  "zoom-out",
+]);
+
+const PAINT =
+  /^(?:#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()\\;:"']*\))$/i;
+const BLENDS = new Set([
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "color-dodge",
+  "color-burn",
+  "hard-light",
+  "soft-light",
+  "difference",
+  "exclusion",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+]);
+const CSS_ESCAPE = /\\(?:([0-9a-fA-F]{1,6})\s?|(.))/gs;
+const CSS_RESOURCE = /(?:^|[^\w-])(?:url|src|image-set|-webkit-image-set)\(/i;
+const loadsResource = (text) =>
+  CSS_RESOURCE.test(
+    text.replace(CSS_ESCAPE, (_m, hex, char) =>
+      hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff) || 0xfffd) : char,
+    ),
+  );
+const safeColor = (value) => (typeof value === "string" && PAINT.test(value.trim()) ? value : null);
+
+/** A fill or stroke the SVG renderer may write: a color, or a gradient whose
+ * stops are colors. Vega writes its own `url(#id)` for a gradient. */
+export function safePaint(value) {
+  if (value && typeof value === "object" && value.gradient) {
+    for (const stop of Array.isArray(value.stops) ? value.stops : [])
+      if (stop && typeof stop === "object") stop.color = safeColor(stop.color) ?? "transparent";
+    return Array.isArray(value.stops) ? value : null;
+  }
+  return safeColor(value);
+}
+
+/** Clean scene item properties that reach SVG attributes, inline CSS, or cursor. */
+export function cleanItem(item) {
+  for (const key of ["fill", "stroke"])
+    if (item[key] != null) {
+      const safe = safePaint(item[key]);
+      if (safe !== item[key]) item[key] = safe;
+    }
+  if (
+    item.font != null &&
+    (typeof item.font !== "string" || loadsResource(item.font) || /[\\();{}]/.test(item.font))
+  )
+    item.font = null;
+  if (item.blend != null && !BLENDS.has(item.blend)) item.blend = null;
+  if (item.cursor != null && !CHART_CURSORS.has(item.cursor)) item.cursor = null;
+}
+
+/** Vega's SVG renderer with per-item sanitization before DOM writes. */
+class PagesSVGRenderer extends vega.SVGRenderer {
+  _update(mdef, el, item) {
+    if (item) cleanItem(item);
+    return super._update(mdef, el, item);
+  }
+  style(el, item) {
+    if (item) cleanItem(item);
+    return super.style(el, item);
+  }
+  background(color) {
+    if (!arguments.length) return super.background();
+    return super.background(safeColor(color));
+  }
+}
+
+/** Keep cursor updates scoped to `root` and clear any value outside
+ * `CHART_CURSORS` after Vega's own `setCursor` writer runs. Registering via
+ * `view.add(..., { cursor })` after `new vega.View(...)` guarantees a strictly
+ * higher dataflow rank than `initializeCursor`'s writer (unlike
+ * `addSignalListener`, which shares the signal's rank and runs before it). */
+export function installCursorGuard(view, root) {
+  view.globalCursor(false);
+  if (!view._signals?.cursor) return;
+  view.add(
+    null,
+    () => {
+      const cur = root.style.cursor;
+      if (cur && !CHART_CURSORS.has(cur)) root.style.removeProperty("cursor");
+    },
+    { cursor: view._signals.cursor },
+  );
+}
+
+const PAGES_SVG_RENDERER = "pages-svg";
+vega.renderModule(PAGES_SVG_RENDERER, {
+  ...vega.renderModule("svg"),
+  renderer: PagesSVGRenderer,
+});
+
+const TOOLTIP_ROWS_MAX = 40;
+const TOOLTIP_TEXT_MAX = 400;
+
+function clampTooltipText(text) {
+  return text.length > TOOLTIP_TEXT_MAX ? `${text.slice(0, TOOLTIP_TEXT_MAX - 1)}…` : text;
+}
+
+function tooltipCellText(item) {
+  if (item == null) return "";
+  if (typeof item === "string") return clampTooltipText(item);
+  if (item instanceof Date)
+    return Number.isNaN(item.getTime()) ? "Invalid date" : item.toISOString();
+  if (typeof item !== "object") return clampTooltipText(String(item));
+  try {
+    const serialized = JSON.stringify(item, (_key, val) =>
+      typeof val === "bigint" ? val.toString() : val,
+    );
+    return clampTooltipText(serialized ?? "[Value]");
+  } catch {
+    return "[Value]";
+  }
+}
+
+/** Text-only tooltip formatter: escapes all keys and values into a bounded
+ * table and never emits `<img>` for an `image` field. */
 export function formatSafeTooltip(value, sanitize) {
   if (value == null) return "";
-  if (typeof value !== "object") return sanitize(String(value));
+  if (typeof value !== "object" || value instanceof Date || Array.isArray(value))
+    return sanitize(tooltipCellText(value));
   const entries = Object.entries(value);
   if (!entries.length) return "";
   const title = Object.hasOwn(value, "title") ? value.title : undefined;
-  let html = title != null ? `<h2>${sanitize(String(title))}</h2>` : "";
-  const rows = entries.filter(([key]) => key !== "title");
+  let html = title != null ? `<h2>${sanitize(tooltipCellText(title))}</h2>` : "";
+  const rows = entries.filter(([key, cell]) => key !== "title" && cell !== undefined);
   if (rows.length) {
     html += "<table>";
-    for (const [key, cell] of rows) {
-      if (cell === undefined) continue;
-      const text = cell !== null && typeof cell === "object" ? JSON.stringify(cell) : String(cell);
-      html += `<tr><td class="key">${sanitize(key)}:</td><td class="value">${sanitize(text)}</td></tr>`;
+    const shown = Math.min(rows.length, TOOLTIP_ROWS_MAX);
+    for (let i = 0; i < shown; i++) {
+      const [key, cell] = rows[i];
+      html += `<tr><td class="key">${sanitize(clampTooltipText(key))}:</td><td class="value">${sanitize(tooltipCellText(cell))}</td></tr>`;
+    }
+    if (rows.length > TOOLTIP_ROWS_MAX) {
+      html += `<tr><td class="key">…</td><td class="value">more fields</td></tr>`;
     }
     html += "</table>";
   }
@@ -148,11 +354,18 @@ function resolveTheme(doc, context) {
   const computed = doc.defaultView?.getComputedStyle?.(doc.documentElement);
   const token = (name, fallback) =>
     vars[name]?.trim() || computed?.getPropertyValue(name)?.trim() || fallback;
+  // Filter color tokens through safeColor so CSS expressions like color-mix()
+  // from @nteract/output-frame's fallback stylesheet fall back to hex defaults
+  // instead of being stripped to null by PagesSVGRenderer.
+  const colorToken = (name, fallback) =>
+    safeColor(vars[name]?.trim()) ||
+    safeColor(computed?.getPropertyValue(name)?.trim()) ||
+    fallback;
   return {
     dark,
-    text: token("--foreground", dark ? "#eaecef" : "#111827"),
-    muted: token("--muted-foreground", dark ? "#9ca3af" : "#6b7280"),
-    line: token("--border", dark ? "#2c3440" : "#e5e7eb"),
+    text: colorToken("--foreground", dark ? "#eaecef" : "#111827"),
+    muted: colorToken("--muted-foreground", dark ? "#9ca3af" : "#6b7280"),
+    line: colorToken("--border", dark ? "#2c3440" : "#e5e7eb"),
     font: token("--output-ui-font", FALLBACK_FONT),
   };
 }
@@ -358,6 +571,7 @@ export function mountVegaChart(spec, datasetBindings = []) {
     if (signal.aborted) return;
 
     let currentView = null;
+    let drawing = false;
     let currentWidth = Math.max(
       MIN_WIDTH,
       Math.floor(el.clientWidth || el.getBoundingClientRect().width || 640),
@@ -367,12 +581,13 @@ export function mountVegaChart(spec, datasetBindings = []) {
 
     const disposeView = () => {
       if (!currentView) return;
+      const closing = currentView;
+      currentView = null;
       try {
-        currentView.finalize();
+        closing.finalize();
       } catch {
         // Ignore teardown errors on aborted mounts.
       }
-      currentView = null;
     };
 
     const paramNames = Array.isArray(spec.params)
@@ -380,7 +595,7 @@ export function mountVegaChart(spec, datasetBindings = []) {
       : [];
     const lastParams = new Map();
     const captureParams = () => {
-      if (!currentView || !paramNames.length) return;
+      if (!currentView || drawing || !paramNames.length) return;
       for (const name of paramNames) {
         try {
           lastParams.set(name, currentView.signal(name));
@@ -408,11 +623,16 @@ export function mountVegaChart(spec, datasetBindings = []) {
         expr: expressionInterpreter,
         loader: deniedLoader,
         logLevel: vega.Warn,
-        renderer: "svg",
+        renderer: PAGES_SVG_RENDERER,
         container: root,
         hover: true,
         tooltip: tooltip.call,
       });
+      installCursorGuard(view, root);
+      // Track the mounted view immediately so supersede or abort finalizes it
+      // even if `runAsync()` is still in flight.
+      currentView = view;
+      drawing = true;
       for (const [name, rows] of datasets) {
         try {
           view.data(name, rows);
@@ -433,6 +653,10 @@ export function mountVegaChart(spec, datasetBindings = []) {
           await view.runAsync();
         }
       } catch (error) {
+        if (currentView === view) {
+          currentView = null;
+          drawing = false;
+        }
         try {
           view.finalize();
         } catch {
@@ -441,6 +665,10 @@ export function mountVegaChart(spec, datasetBindings = []) {
         throw error;
       }
       if (signal.aborted || token !== generation) {
+        if (currentView === view) {
+          currentView = null;
+          drawing = false;
+        }
         try {
           view.finalize();
         } catch {
@@ -448,29 +676,48 @@ export function mountVegaChart(spec, datasetBindings = []) {
         }
         return;
       }
-      currentView = view;
+      drawing = false;
     };
 
-    await draw();
-    if (signal.aborted) {
-      disposeView();
-      return;
-    }
-
+    let mounted = false;
+    let pendingContextRedraw = false;
     const stopContext = host.onContextChange((next) => {
       currentContext = next;
+      if (!mounted) {
+        pendingContextRedraw = true;
+        return;
+      }
       void draw().catch((error) => console.error("Vega-Lite theme redraw failed", error));
     });
 
+    try {
+      await draw();
+      while (pendingContextRedraw && !signal.aborted) {
+        pendingContextRedraw = false;
+        await draw();
+      }
+    } catch (error) {
+      stopContext?.();
+      disposeView();
+      throw error;
+    }
+    if (signal.aborted) {
+      stopContext?.();
+      disposeView();
+      return;
+    }
+    mounted = true;
+
     const stopSnapshot = host.onSnapshot?.(async ({ scale = 2 } = {}) => {
-      if (!currentView) return null;
+      if (!currentView || drawing) return null;
+      const safeScale = Number.isFinite(scale) && scale > 0 ? Math.min(scale, 4) : 2;
       try {
-        const canvas = await currentView.toCanvas(scale);
+        const canvas = await currentView.toCanvas(safeScale);
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
         if (!blob) return null;
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        const width = Math.round(canvas.width / scale) || 1;
-        const height = Math.round(canvas.height / scale) || 1;
+        const width = Math.round(canvas.width / safeScale) || 1;
+        const height = Math.round(canvas.height / safeScale) || 1;
         return { bytes, width, height };
       } catch {
         return null;
@@ -486,21 +733,23 @@ export function mountVegaChart(spec, datasetBindings = []) {
           .then(async (rows) => {
             if (signal.aborted || updateSeq.get(key) !== seq) return;
             datasets.set(name, rows);
-            if (!currentView) {
+            if (!currentView || drawing) {
               await draw();
               return;
             }
+            const targetView = currentView;
             try {
-              currentView.change(
+              targetView.change(
                 name,
                 vega
                   .changeset()
                   .remove(() => true)
                   .insert(rows),
               );
-              await currentView.runAsync();
+              await targetView.runAsync();
             } catch {
-              if (!signal.aborted && updateSeq.get(key) === seq) await draw();
+              if (!signal.aborted && targetView === currentView && updateSeq.get(key) === seq)
+                await draw();
             }
           })
           .catch((error) => console.error("Vega-Lite dataset update failed", error));

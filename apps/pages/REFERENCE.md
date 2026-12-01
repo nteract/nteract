@@ -2600,9 +2600,9 @@ from Arrow JS on purpose:
 The editor, editable or read-only, draws each `view` node as its chart
 ([viewer/wordgard-views.mjs](viewer/wordgard-views.mjs)). Cards and previews
 draw the node's own figure naming its view id, and load no chart code. Near
-the viewport an embed loads the chart chunk
-([viewer/view-chart.mjs](viewer/view-chart.mjs): Vega, Vega-Lite and the
-Arrow decoder) and holds its view while the chart is mounted.
+the viewport an embed loads the chart embed chunk
+([viewer/view-chart.mjs](viewer/view-chart.mjs): the `@nteract/output-frame`
+host adapter and `ColumnSet` decoder) and holds its view while the chart is mounted.
 
 The viewer opens each held view's document read-only by its derived id on the
 live connection ([viewer/view-replicas.mjs](viewer/view-replicas.mjs)), with
@@ -2621,11 +2621,11 @@ draws.
 Each data name resolves through the Page's source store: `{ source_id }`
 follows the source, and `{ source_id, revision }` reads that revision's
 history state. Each source version is fetched and decoded once
-([viewer/view-arrow.mjs](viewer/view-arrow.mjs)) into Arrow IPC bytes. Each
-chart sends its own copy to the chart Worker, which reads the values as a
-chart reads them ([viewer/chart-arrow.mjs](viewer/chart-arrow.mjs)): decimals
-at their scale, 64-bit integers and times as numbers, nested values as plain
-arrays and objects. A data name whose source is missing, or whose pinned
+([viewer/view-arrow.mjs](viewer/view-arrow.mjs)) and passed into the
+cross-origin `@nteract/output-frame` sandbox as a `ColumnSet` file, where the
+`@nteract/vega-chart` catalog module ([viewer/vega-frame.mjs](viewer/vega-frame.mjs))
+renders the interactive Vega-Lite chart with `vega-interpreter` and per-item
+SVG sanitization. A data name whose source is missing, or whose pinned
 revision the history no longer holds, draws as no rows with one sentence
 naming the source under the chart. A spec `checkChartSpec` refuses, or one
 the renderer refuses at draw, shows its sentence; a chart that throws
