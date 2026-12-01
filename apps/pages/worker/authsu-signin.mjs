@@ -398,12 +398,14 @@ async function grantFrom(config, tokens, { nonce, expiresInCap }) {
 /** Records the organization authsu named for `identity`'s account as
  * membership evidence, so the person and any Pages agent they connect hold a
  * lease for it (organization-memberships.mjs). An account authsu named no
- * organization for records none. Resolves to whether the directory credential
- * Pages exchanged for carries `directory:read`. A failed write is the caller's
- * to handle: a session over a missing record would read an older listing. */
+ * organization for records none. Resolves to `{ directoryScope,
+ * credentialSeconds }`: whether the directory credential Pages exchanged for
+ * carries `directory:read`, and how long it lasts (null when there is none).
+ * A failed write is the caller's to handle: a session over a missing record
+ * would read an older listing. */
 async function recordOrganization(env, identity, organizationId, sentAt, tokens, config, fetcher) {
   const directory = organizationDirectory(env);
-  if (!directory) return false;
+  if (!directory) return { directoryScope: false, credentialSeconds: null };
   // The exchange never fails the sign-in or renewal: without a credential
   // the organization is still recorded, and only member search is off.
   const exchanged = await exchangeDirectoryCredential(
@@ -426,12 +428,30 @@ async function recordOrganization(env, identity, organizationId, sentAt, tokens,
     credential,
     capabilities,
   );
-  return exchanged.directoryScope;
+  return {
+    directoryScope: exchanged.directoryScope,
+    credentialSeconds: credential ? exchanged.expiresIn : null,
+  };
 }
 
 // A session's proof is renewed this often. authsu's access token lives 15
 // minutes; the session's own proof is bounded by it too.
 const PROOF_CAP_SECONDS = 15 * 60;
+
+/** How long the session's proof lasts after a sign-in or renewal. Pages keeps
+ * no access token to exchange again, so a directory credential is replaced
+ * only when the session renews, and it lives `credentialSeconds` (authsu's
+ * exchanged token, five minutes). Renewal starts a couple of minutes before
+ * the proof ends, so a proof no longer than the credential keeps member
+ * search working until the next renewal replaces it. A session without a
+ * credential is bounded only by authsu's access token. */
+function proofSeconds(tokens, credentialSeconds) {
+  return Math.min(
+    tokens.expires_in,
+    PROOF_CAP_SECONDS,
+    credentialSeconds === null ? Infinity : credentialSeconds,
+  );
+}
 
 /** `GET` on the callback: finishes the sign-in authsu sent back. */
 async function completeLogin(request, env, config, fetcher) {
@@ -537,9 +557,9 @@ async function completeLogin(request, env, config, fetcher) {
       throw error;
     }
     // A session is created only over a stored answer, as for Kilo.
-    let directoryScope;
+    let recorded;
     try {
-      directoryScope = await recordOrganization(
+      recorded = await recordOrganization(
         env,
         grant.identity,
         grant.organizationId,
@@ -551,6 +571,7 @@ async function completeLogin(request, env, config, fetcher) {
     } catch {
       return finish(signInFailed(503, "membership_unrecorded", returnTo));
     }
+    const { directoryScope, credentialSeconds } = recorded;
     let sessionCookie;
     try {
       sessionCookie = await createServerSession(
@@ -558,7 +579,10 @@ async function completeLogin(request, env, config, fetcher) {
         env,
         {
           identity: grant.identity,
-          expiresAt: grant.expiresAt,
+          expiresAt: Math.min(
+            grant.expiresAt,
+            Math.floor(Date.now() / 1000) + proofSeconds(tokens, credentialSeconds),
+          ),
           bundle: {
             kind: "authsu",
             issuer: config.issuer,
@@ -644,9 +668,9 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
       // the next renewal can write fresh evidence. If a new ID token changed
       // or removed the organization, the old lease cannot authorize this session.
       const organizationId = authsuOrganizationId(claims);
-      let directoryScope = false;
+      let recorded = { directoryScope: false, credentialSeconds: null };
       try {
-        directoryScope = await recordOrganization(
+        recorded = await recordOrganization(
           env,
           identity,
           organizationId,
@@ -666,11 +690,11 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
         // A renewal that does carry an ID token updates what is kept.
         ...(tokens.id_token && { profile: profileOf(claims) }),
       };
-      if (directoryScope) nextBundle.directoryScope = true;
+      if (recorded.directoryScope) nextBundle.directoryScope = true;
       else delete nextBundle.directoryScope;
       return {
         identity,
-        expiresAt: Math.floor(Date.now() / 1000) + Math.min(tokens.expires_in, PROOF_CAP_SECONDS),
+        expiresAt: Math.floor(Date.now() / 1000) + proofSeconds(tokens, recorded.credentialSeconds),
         bundle: nextBundle,
       };
     },

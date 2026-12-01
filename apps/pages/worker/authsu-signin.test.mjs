@@ -1547,30 +1547,64 @@ test("a renewal exchanges the fresh access token again, and the old credential i
   assert.equal((await searchAs(f, cookie)).status, 200);
 });
 
-test("a renewal whose exchange fails keeps the session and leaves no credential until the next", async (t) => {
+test("a renewal whose exchange fails keeps the session, renews the evidence and leaves no credential until the next", async (t) => {
   const f = await directoryFixture(t);
-  const cookie = await signInWithOrg(f);
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  await signInWithOrg(f);
+  const evidence = () =>
+    f.env.DB.sqlite.prepare("SELECT verified_at_ms FROM pages_organization_memberships").get()
+      .verified_at_ms;
+  const signedInAt = evidence();
   assert.ok(storedMembership(f).directory_credential);
   // authsu is briefly down for the exchange only: the refresh itself works.
-  const real = f.env.DB;
   let down = true;
-  const authsuFetchMock = (url, init) =>
+  const hooked = (url, init) =>
     down && String(init?.body).includes("token-exchange")
       ? Promise.resolve(new Response(null, { status: 503 }))
       : fetch(url, init);
-  const provider = authsuSessionProvider(f.env, f.request("/"), authsuFetchMock);
+  const provider = authsuSessionProvider(f.env, f.request("/"), hooked);
   const bundle = await sessionBundle(f);
+  clock += 10 * 60 * 1000;
   const first = await provider.refresh(bundle);
   assert.ok(first.identity);
+  assert.ok(evidence() > signedInAt, "the organization evidence was renewed");
   assert.equal(storedMembership(f).directory_credential, null);
+  assert.deepEqual(JSON.parse(storedMembership(f).capabilities), []);
   assert.equal("directoryScope" in first.bundle, false);
   assert.ok(first.bundle.refreshToken !== bundle.refreshToken, "the rotated token is kept");
+  // With no credential the proof is bounded by authsu's access token alone.
+  assert.equal(first.expiresAt, Math.floor(clock / 1000) + 900);
   down = false;
+  clock += 10 * 60 * 1000;
   const second = await provider.refresh(first.bundle);
   assert.equal(second.bundle.directoryScope, true);
   assert.ok(storedMembership(f).directory_credential);
-  assert.ok(real);
-  assert.ok(cookie);
+});
+
+test("a session with a directory credential is renewed before the credential ends", async (t) => {
+  const f = await directoryFixture(t);
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  const cookie = await signInWithOrg(f);
+  const row = () =>
+    f.env.DB.sqlite.prepare("SELECT access_expires_at FROM oidc_server_sessions").get();
+  // The exchanged token lives five minutes and nothing re-exchanges it between
+  // renewals, so the session's proof is no longer than that. Renewal starts two
+  // minutes before the proof ends, so the credential is replaced before it lapses.
+  assert.equal(row().access_expires_at, Math.floor(clock / 1000) + 300);
+  assert.equal((await searchAs(f, cookie)).status, 200);
+  clock += 4 * 60 * 1000;
+  assert.equal((await searchAs(f, cookie)).status, 200);
+  // A request near the end of the proof renews it and the credential with it.
+  resetMembershipCache();
+  const before = storedMembership(f).directory_credential;
+  const status = await worker.fetch(f.request("/api/auth/session", { cookie }), f.env);
+  assert.ok((await status.json()).identity);
+  assert.notEqual(storedMembership(f).directory_credential, before);
+  assert.equal(row().access_expires_at, Math.floor(clock / 1000) + 300);
+  clock += 4 * 60 * 1000;
+  assert.equal((await searchAs(f, cookie)).status, 200);
 });
 
 test("an exchange the issuer refuses or answers wrongly leaves no credential", async (t) => {
@@ -1603,6 +1637,7 @@ test("an exchange the issuer refuses or answers wrongly leaves no credential", a
     "a fractional lifetime": body({ ...good, expires_in: 1.5 }),
     "a string lifetime": body({ ...good, expires_in: "300" }),
     "a scope outside the allow-list": body({ ...good, scope: "org:read directory:read admin" }),
+    "a scope without directory:read": body({ ...good, scope: "org:read" }),
     "a repeated scope": body({ ...good, scope: "org:read org:read" }),
     "an empty scope": body({ ...good, scope: "" }),
     "no scope": body({ ...good, scope: undefined }),
@@ -1671,6 +1706,30 @@ test("the fixture issues exchanged tokens only to the app client, for a live app
     await refused(response, 401, "invalid_client");
   }
   await refused(await post({ client_secret: CLIENT_SECRET }, null), 401, "invalid_client");
+  // Basic is strict standard base64, as authsu reads it.
+  const strict = Buffer.from(`app.susu.dev:${CLIENT_SECRET}`).toString("base64url");
+  if (strict !== Buffer.from(`app.susu.dev:${CLIENT_SECRET}`).toString("base64"))
+    await refused(await post({}, `Basic ${strict}`), 401, "invalid_client");
+  await refused(
+    await post({}, `Basic ${basic("app.susu.dev", CLIENT_SECRET).slice(6)}!`),
+    401,
+    "invalid_client",
+  );
+  // authsu's order: audience before scope before the subject itself.
+  await refused(
+    await post({ audience: "https://other.example", scope: "admin", subject_token: "susu_at_x" }),
+    400,
+    "invalid_target",
+  );
+  await refused(await post({ scope: "admin", subject_token: "susu_at_x" }), 400, "invalid_scope");
+  await refused(
+    await post({
+      requested_token_type: "urn:ietf:params:oauth:token-type:jwt",
+      subject_token: "susu_at_x",
+    }),
+    400,
+    "invalid_request",
+  );
   await refused(await post({ client_assertion: "x" }), 400, "invalid_request");
   await refused(await post({ audience: "https://other.example" }), 400, "invalid_target");
   await refused(await post({ audience: `${f.origin}` }), 400, "invalid_target");
@@ -1680,6 +1739,21 @@ test("the fixture issues exchanged tokens only to the app client, for a live app
   await refused(await post({ subject_token: "susu_rt_not_an_access_token" }), 400, "invalid_grant");
   f.authsu.revoke(withOrg.id);
   await refused(await post({}), 400, "invalid_grant");
+});
+
+test("an issuer whose app client secret is unusable answers 503, not invalid_client", async (t) => {
+  const f = await directoryFixture(t, {}, { appClientSecret: "too short" });
+  await signInWithOrg(f);
+  const answer = await fetch(`${f.authsu.origin}/oauth/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      authorization: exchangesOf(f)[0].authorization,
+    },
+    body: new URLSearchParams(exchangesOf(f)[0]),
+  });
+  assert.equal(answer.status, 503);
+  assert.equal(storedMembership(f).directory_credential, null);
 });
 
 test("the directory route takes exchanged tokens only, never the app token", async (t) => {

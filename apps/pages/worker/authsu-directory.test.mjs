@@ -383,10 +383,11 @@ test("exchangeDirectoryCredential seals the exchanged token and reports its scop
     );
   const ok = await run();
   assert.equal(ok.directoryScope, true);
+  assert.equal(ok.expiresIn, 300);
   assert.ok(ok.credential && !ok.credential.includes("exchanged-token"));
   // The scope reflects what the exchange says: an answer without directory:read seals nothing.
   answer = () => Response.json(response({ scope: "org:read" }));
-  assert.deepEqual(await run(), { credential: null, directoryScope: false });
+  assert.deepEqual(await run(), { credential: null, directoryScope: false, expiresIn: null });
   answer = () => Response.json(response());
   // Nothing is sent without a secret, an organization or a subject.
   calls = 0;
@@ -395,7 +396,7 @@ test("exchangeDirectoryCredential seals the exchanged token and reports its scop
     await run({}, "app-token", null),
     await run({}, null),
   ])
-    assert.deepEqual(none, { credential: null, directoryScope: false });
+    assert.deepEqual(none, { credential: null, directoryScope: false, expiresIn: null });
   assert.equal(calls, 0);
   // A refusal or an outage is no credential, and never an error.
   for (const failing of [
@@ -404,14 +405,15 @@ test("exchangeDirectoryCredential seals the exchanged token and reports its scop
     () => Response.json({}),
   ]) {
     answer = failing;
-    assert.deepEqual(await run(), { credential: null, directoryScope: false });
+    assert.deepEqual(await run(), { credential: null, directoryScope: false, expiresIn: null });
   }
   // Each failure leaves one line naming the state, and nothing that identifies
   // a person, a token or the secret.
-  // (401, 503 and an empty body: refused, unavailable, refused)
+  // (an org:read-only answer, 401, 503 and an empty body: refused, refused,
+  // unavailable, refused)
   assert.deepEqual(
     warnings.map((line) => JSON.parse(line).state),
-    ["refused", "unavailable", "refused"],
+    ["refused", "refused", "unavailable", "refused"],
   );
   assert.ok(warnings.every((line) => !line.includes(SECRET) && !line.includes("app-token")));
   // A sealing failure is not hidden as an authsu outage.

@@ -155,6 +155,9 @@ export async function startLocalAuthsu({
   const basicCredentials = (header) => {
     const match = /^Basic (.+)$/i.exec(header ?? "");
     if (!match) return null;
+    // Strict standard base64, as Go's base64.StdEncoding reads it.
+    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(match[1]))
+      return null;
     const decoded = Buffer.from(match[1], "base64").toString("utf8");
     const colon = decoded.indexOf(":");
     if (colon < 0) return null;
@@ -173,7 +176,9 @@ export async function startLocalAuthsu({
 
   /** RFC 8693 at the token endpoint, for the app client alone. */
   const exchange = (req, res, form) => {
-    if (!appClientSecret) return oauthError(res, 503, "temporarily_unavailable");
+    // Without a usable secret the service is broken, not the client: 503.
+    if (!appClientSecret || !/^[\x21-\x7e]{32,256}$/.test(appClientSecret))
+      return oauthError(res, 503, "temporarily_unavailable");
     const credentials = basicCredentials(req.headers.authorization);
     if (
       !credentials ||
@@ -182,11 +187,11 @@ export async function startLocalAuthsu({
       (form.has("client_id") && form.get("client_id") !== APP_CLIENT_ID)
     )
       return oauthError(res, 401, "invalid_client", { "www-authenticate": 'Basic realm="authsu"' });
+    // authsu's order: the assertion, the subject token's type and presence, the
+    // audience, the scope, the requested type, and only then the subject itself.
     if (form.has("client_assertion") || form.has("client_assertion_type"))
       return oauthError(res, 400, "invalid_request");
     if (form.get("subject_token_type") !== ACCESS_TOKEN_TYPE || !form.has("subject_token"))
-      return oauthError(res, 400, "invalid_request");
-    if (form.has("requested_token_type") && form.get("requested_token_type") !== ACCESS_TOKEN_TYPE)
       return oauthError(res, 400, "invalid_request");
     const audience = form.get("audience") ?? form.get("resource");
     if (
@@ -204,6 +209,8 @@ export async function startLocalAuthsu({
       asked.some((name) => !EXCHANGE_SCOPES.includes(name))
     )
       return oauthError(res, 400, "invalid_scope");
+    if (form.has("requested_token_type") && form.get("requested_token_type") !== ACCESS_TOKEN_TYPE)
+      return oauthError(res, 400, "invalid_request");
     // The subject must be a live access token of the user's grant for the app.
     const grant = appAccessTokens.get(form.get("subject_token"));
     if (
@@ -248,7 +255,10 @@ export async function startLocalAuthsu({
           ...(appClientSecret ? [EXCHANGE_GRANT] : []),
         ],
         code_challenge_methods_supported: ["S256"],
-        token_endpoint_auth_methods_supported: ["none"],
+        token_endpoint_auth_methods_supported: [
+          "none",
+          ...(appClientSecret ? ["client_secret_basic"] : []),
+        ],
         id_token_signing_alg_values_supported: ["RS256"],
         subject_types_supported: ["public"],
       });

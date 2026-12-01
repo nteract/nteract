@@ -128,12 +128,13 @@ export function directoryCredentialStep(state, event) {
 
 /** Trades the user's access token (`subjectToken`, from the code or refresh
  * response just received) for a directory credential and seals it for
- * `principal` and `organizationId`. Resolves to `{ credential, directoryScope
- * }`: the sealed credential (null when there is none to hold, see
- * `DIRECTORY_CREDENTIAL`) and whether the exchange response's `scope` named
- * `directory:read`. It never throws for what authsu does, so a directory
- * outage cannot end a sign-in or a renewal; a sealing failure still throws,
- * as any use of the session key would. */
+ * `principal` and `organizationId`. Resolves to `{ credential, directoryScope,
+ * expiresIn }`: the sealed credential (null when there is none to hold, see
+ * `DIRECTORY_CREDENTIAL`), whether the exchange response's `scope` named
+ * `directory:read`, and the credential's lifetime in seconds. It never throws
+ * for what authsu does, so a directory outage cannot end a sign-in or a
+ * renewal; a sealing failure still throws, as any use of the session key
+ * would. */
 export async function exchangeDirectoryCredential(
   env,
   config,
@@ -147,13 +148,17 @@ export async function exchangeDirectoryCredential(
     type: "start",
     enabled: Boolean(secret && organizationId && subjectToken),
   });
-  const none = { credential: null, directoryScope: false };
+  const none = { credential: null, directoryScope: false, expiresIn: null };
   if (state !== DIRECTORY_CREDENTIAL.exchanging) return none;
   const sentAt = Date.now();
   let issued = null;
   try {
     issued = await exchangeForDirectoryToken(fetcher, config.issuer, secret, subjectToken);
-    state = directoryCredentialStep(state, { type: "issued" });
+    // A credential without `directory:read` opens nothing: it is a refusal, and
+    // is logged as one.
+    state = directoryCredentialStep(state, {
+      type: hasDirectoryScope(issued) ? "issued" : "rejected",
+    });
   } catch (error) {
     if (error instanceof AuthsuUnavailable)
       state = directoryCredentialStep(state, { type: "unreachable" });
@@ -171,6 +176,7 @@ export async function exchangeDirectoryCredential(
   return {
     credential: await sealDirectoryAccess(env, config, principal, organizationId, issued, sentAt),
     directoryScope: hasDirectoryScope(issued),
+    expiresIn: issued.expires_in,
   };
 }
 

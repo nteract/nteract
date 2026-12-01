@@ -1555,7 +1555,8 @@ public origin (`NOTEBOOK_CLOUD_PUBLIC_ORIGIN`) as the RFC 8707 `resource` on
 the authorize request and on the code and refresh exchanges, because authsu
 issues Pages a grant only for that app resource. `PAGES_AUTHSU_RESOURCE` is no
 longer a separate setting: leave it unset. A value other than the Pages origin
-fails sign-in at startup. Keep the existing Pages
+(including a trailing slash or a path) makes sign-in and session renewal fail
+on every request until it is removed. Keep the existing Pages
 D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
@@ -1595,7 +1596,7 @@ Configure the issuer and its passkey UI as well:
    that issuer. Pages requests `openid email profile offline_access`. The app
    resource defines `pages:*` and `mcp:*` scopes of its own, and authsu's own
    scopes (such as `directory:read`) are `invalid_scope` there. Pages reaches
-   them only by the [token exchange](#authsu-passkey-sign-in) below.
+   them only by the [token exchange](#authsu-directory-token-exchange) below.
 3. Check the issuer's `/.well-known/openid-configuration` returns its exact
    issuer origin. The issuer must be able to fetch the public Pages client
    document. Check that the document lists `https://pages.example.org/oidc`
@@ -1620,6 +1621,8 @@ The issuer can supply an organization ID, which Pages can offer under **Link
 access** on Pages and Projects. authsu supplies no verified email address for
 claiming email invitations. Its native bearer tokens cannot authorize the
 Pages MCP endpoint. Use the OAuth credentials issued by Pages.
+
+#### authsu directory token exchange
 
 Searching an authsu organization for people to share with needs a credential
 for authsu's own API, and the sign-in token is for the Pages app resource. Pages
@@ -1651,16 +1654,21 @@ answered `invalid_client`, and an issuer without the secret configured answers
 503. In every case people still sign in, sessions still renew and **Link
 access** by organization stays available; only the member search in the **Share**
 menu is unavailable, until the next renewal after the secret is right. After
-rotating `APP_CLIENT_SECRET` in authsu, set the same value here before or just
-after; searches fail with a sign-in-again message in between.
+rotating `APP_CLIENT_SECRET` in authsu, set the same value here; until then
+the exchange is refused and member search is simply unavailable. Pages logs a
+`pages.authsu.directory_credential` line naming `refused` or `unavailable`,
+and nothing else, each time it ends up with no credential.
 
 The exchanged token is the only directory credential, it lasts five minutes,
-and Pages does not keep the user's access token to exchange it again. A session
-renews about every 15 minutes (its proof is bounded by authsu's access token),
-and each renewal exchanges the fresh access token and replaces the credential.
-Between a credential expiring and the next renewal, member search answers that
-the person should sign in again. The session's renewal is the only point where
-a new access token exists, so that is where Pages re-exchanges.
+and Pages does not keep the user's access token to exchange it again. The
+session's renewal is the only point where a fresh access token exists, so that
+is where Pages exchanges again. To keep a credential from lapsing before that,
+a session that holds one has a proof of at most five minutes, and the browser
+renews it a couple of minutes before it ends, which replaces the credential.
+A session without one keeps authsu's 15-minute proof. If the exchange fails
+at a renewal, the session and the organization evidence still renew; only the
+credential is missing, and member search is unavailable until the next
+renewal obtains one.
 
 ### Kilo sign-in
 
