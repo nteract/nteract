@@ -623,6 +623,12 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
               JSON.stringify(body),
               /Visible selected passage|Unselected body sentinel|Private comment sentinel/,
             );
+            // The caller's own reading marker from the read above: presence
+            // names its block and, on a read without content, not its text.
+            const [marker] = body.presence.agents[0].targets;
+            assert.equal(marker.node_id, block);
+            assert.equal(marker.status, "attached");
+            assert.equal("quote" in marker, false);
           },
         ],
         [

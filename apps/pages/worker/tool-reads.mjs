@@ -185,6 +185,35 @@ function viewsRead(views, { views: list, view_id }) {
   };
 }
 
+/** `presence` as one read returns it. A `quote` is Page text: the passage of
+ * a browser selection, a progress target or an agent's marker, the three
+ * places a roster holds one (PageActivity.read). It stays only where `blocks`,
+ * the blocks this read returns, holds the passage's block whole. A read
+ * without content or of nodes returns no blocks, and a section or a search
+ * returns partial ones: those keep where the passage is and omit its text.
+ * A list added to the roster with passages of its own needs the same scoping
+ * here. */
+function presenceFor(presence, blocks) {
+  const whole = new Set(blocks.filter((block) => !block.partial).map((block) => block.node_id));
+  const scoped = (passage) => {
+    if (passage?.quote === undefined || whole.has(passage.node_id)) return passage;
+    const { quote: _quote, ...located } = passage;
+    return located;
+  };
+  const withTargets = (entry) =>
+    Array.isArray(entry.targets) ? { ...entry, targets: entry.targets.map(scoped) } : entry;
+  return {
+    ...presence,
+    ...(presence.participants && {
+      participants: presence.participants.map((peer) =>
+        peer.selection ? { ...peer, selection: scoped(peer.selection) } : peer,
+      ),
+    }),
+    ...(presence.progress && { progress: presence.progress.map(withTargets) }),
+    ...(presence.agents && { agents: presence.agents.map(withTargets) }),
+  };
+}
+
 /** One captured CRDT revision supplies content, comments and revisions.
  * `revisions` is the host's handle table: `handles([[doc, heads], ...])`
  * names revisions, minting handles when needed, and `heads(doc, handle)`
@@ -201,7 +230,11 @@ function viewsRead(views, { views: list, view_id }) {
  * viewReads). Alone, they read them without the Page's content; beside
  * other selectors, such as include_content false, they add them to that
  * read. An outline entry for a view node carries its view's title and media
- * type. */
+ * type.
+ *
+ * read_page adds `presence`, the host's `getPresence(doc)`, while anyone is
+ * on the Page, with passage text only for the blocks it returns whole
+ * (presenceFor). */
 export async function readTool(
   doc,
   operation,
@@ -245,13 +278,14 @@ export async function readTool(
     content ??= projectReadContent(doc, { include_content: false }, summaries);
     return outlinePage(content.outline, settings.offset, settings.limit);
   };
-  const activePresence = () => {
+  // Who is on the Page, for a read returning `blocks`; nothing when it is idle.
+  const activePresence = (blocks) => {
     if (!getPresence) return undefined;
     const presence = getPresence(doc);
     return presence?.participants?.length > 0 ||
       presence?.progress?.length > 0 ||
       presence?.agents?.length > 0
-      ? presence
+      ? presenceFor(presence, blocks)
       : undefined;
   };
   try {
@@ -278,18 +312,20 @@ export async function readTool(
       // A read with no selector: every block whole and every thread with its
       // messages, without an outline or a budget.
       legacy = true;
-      const presence = activePresence();
+      const blocks = orderedBlockIds(doc).map((key) => agentBlock(doc, key));
+      const presence = activePresence(blocks);
       payload = {
         page_id: doc.page_id,
         title: doc.title,
-        blocks: orderedBlockIds(doc).map((key) => agentBlock(doc, key)),
+        blocks,
         comments: projectReadComments(doc, { state: "all" }, commentsDoc),
         ...(presence && { presence }),
       };
     } else {
       content = projectReadContent(doc, contentArgs, summaries);
       const mode = args.comments ?? (args.include_content === false ? "none" : "summary");
-      const presence = args.include_content === false ? undefined : activePresence();
+      const presence =
+        args.include_content === false ? undefined : activePresence(content.blocks);
       payload = {
         page_id: doc.page_id,
         title: doc.title,
