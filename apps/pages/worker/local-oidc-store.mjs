@@ -9,7 +9,7 @@
 // host. Production sign-in uses a real IdP and never reaches this module.
 //
 // The key row lasts as long as the D1 database. E2E runs start from an empty
-// database; `npm run dev` keeps its key across restarts with the rest of its
+// database; `pnpm run dev` keeps its key across restarts with the rest of its
 // state.
 import { isolateSetup } from "./isolate-setup.mjs";
 

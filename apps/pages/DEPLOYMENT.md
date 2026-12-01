@@ -2768,7 +2768,8 @@ The output shell is its own Worker, `output/worker.mjs`, on its own domain.
 `pnpm run build` bundles it into `dist/output/worker.js`, and the
 [release package](#deployment-neutral-release-package) ships that module as
 `output/worker.js`. `wrangler.output.toml` deploys the same module by hand
-to `pages.kilousercontent.com`; its build command is `pnpm run build`. Its
+to `pages.kilousercontent.com`; its build command is `pnpm run build`. Deploy
+it from `apps/pages`, so that the build command runs in this package. Its
 `/health` answers `pages-output-v2 <build_id>`. Run unbundled, as in
 `scripts/output-smoke.mjs`, it answers `pages-output-v2` with no id.
 
