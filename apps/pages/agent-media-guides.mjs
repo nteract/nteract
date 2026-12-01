@@ -248,7 +248,7 @@ const primary = rgb(host.getContext().styles.variables["--primary"]);
 
 ## Requests and placement
 
-Each view is its own document, and one edit_page request writes one document, so a batch with set_view holds nothing else: plan one request for each view you create or change. The Page's sources are another document, so set_source and delete_source share a batch only with each other. Body edits such as insert_node, insert_markdown and replace_block_markdown share a third kind of batch.
+Each view is its own document, and one edit_page request writes one document, so a batch with set_view holds nothing else: plan one request for each view you create or change. The Page's sources are another document, so set_source and delete_source share a batch only with each other. Body edits such as insert_node, insert_markdown and replace_nodes share a third kind of batch.
 
 To put a view between two passages, give insert_node the node_id of the paragraph, heading, list or other top-level node it follows, from read_page's outline or a receipt's nodes. The view goes into that node's block, directly after it, and nothing else in the block changes, so comment threads stay where they are. A list or quote is one node: the view goes after its last item. An image's id is refused with wrong_address_kind; name the paragraph that holds it. A block's id puts the view in a block of its own after that block. Omit after_node_id to append after the Page's last node, or pass null to put the view before its first; both go inside the Page's last or first block.
 ${edit("place-between", [place("activity", "<node_id of the paragraph the view follows>")])}

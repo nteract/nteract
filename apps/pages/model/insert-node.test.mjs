@@ -9,7 +9,7 @@ import {
   projectPage,
   validateNodeInsertion,
 } from "./page.mjs";
-import { textPath, validateRich } from "./richtext.mjs";
+import { setRichMarkdownKeepingNodes, textPath, validateRich } from "./richtext.mjs";
 import { documentFeatures } from "./schema-features.mjs";
 import { decode, encode, PagesDataframe } from "./wordgard-doc.mjs";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
@@ -27,6 +27,8 @@ const edit = (doc, operations) => {
   });
   return { doc: next, result };
 };
+const rewriteBlock = (doc, id, markdown) =>
+  A.change(A.clone(doc), (draft) => setRichMarkdownKeepingNodes(draft, id, markdown));
 // A new Page with `operations` in a block of their own after "Intro".
 const ownBlock = (operations) => {
   const doc = fresh();
@@ -96,19 +98,17 @@ test("the editor decodes and re-encodes a dataframe to the same marker", () => {
   assert.deepEqual(A.getHeads(after), A.getHeads(doc));
 });
 
-test("replace_block_markdown refuses a block holding a dataframe", () => {
+test("replace_nodes refuses a dataframe; delete_node removes it", () => {
   const { doc } = ownBlock([dataframe()]);
   const [, id] = orderedBlockIds(doc);
+  const [node_id] = nodeAddresses(doc, id);
   assert.throws(
-    () =>
-      edit(doc, [
-        { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown: "gone" },
-      ]),
+    () => edit(doc, [{ op: "replace_nodes", node_id, markdown: "gone" }]),
     (error) => error.code === "markdownless_node" && /no Markdown form/.test(error.message),
   );
-  // Deleting the block is still allowed.
-  const deleted = edit(doc, [{ op: "delete_block", node_id: blockAddress(doc, id) }]).doc;
-  assert.equal(orderedBlockIds(deleted).length, 1);
+  // Deleting the node is still allowed.
+  const deleted = edit(doc, [{ op: "delete_node", node_id }]).doc;
+  assert.equal(projectPage(deleted).blocks[1].markdown, "");
 });
 
 test("Markdown never creates a dataframe", () => {
@@ -242,17 +242,9 @@ test("a lossy dataframe projection cannot authorize a Markdown rewrite", () => {
         frames = dataframes(doc, id);
       const object = A.getObjectId(doc.blocks[id], "richText");
       const cursor = A.getCursor(doc, textPath(id), dataframeIndex(doc, id));
-      assert.throws(
-        () =>
-          edit(doc, [
-            {
-              op: "replace_block_markdown",
-              node_id: blockAddress(doc, id),
-              markdown: "hello\n\nworld",
-            },
-          ]),
-        { code: "markdownless_node" },
-      );
+      assert.throws(() => rewriteBlock(doc, id, "hello\n\nworld"), {
+        code: "markdownless_node",
+      });
       assert.deepEqual(A.getHeads(doc), heads);
       assert.deepEqual(A.save(doc), bytes);
       assert.equal(A.getObjectId(doc.blocks[id], "richText"), object);
@@ -273,23 +265,17 @@ test("a lossy dataframe projection cannot authorize a Markdown rewrite", () => {
   }
 });
 
-test("replace_block_markdown keeps a dataframe whose read-back line is unchanged", () => {
+test("setRichMarkdownKeepingNodes keeps a dataframe whose read-back line is unchanged", () => {
   const { doc, id } = mixed();
   const markdown = projectPage(doc).blocks[0].markdown;
   assert.equal(markdown, `hello\n\n[Dataframe: Usage by day](${src})\n\nworld`);
   const before = dataframes(doc, id);
-  const { doc: after } = edit(doc, [
-    {
-      op: "replace_block_markdown",
-      node_id: blockAddress(doc, id),
-      markdown: markdown.replace("hello", "hi"),
-    },
-  ]);
+  const after = rewriteBlock(doc, id, markdown.replace("hello", "hi"));
   assert.deepEqual(dataframes(after, id), before);
   assert.equal(projectPage(after).blocks[0].markdown, markdown.replace("hello", "hi"));
 });
 
-test("replace_block_markdown refuses to drop or edit a dataframe's line", () => {
+test("setRichMarkdownKeepingNodes refuses to drop or edit a dataframe's line", () => {
   const { doc, id } = mixed();
   for (const markdown of [
     "hello\n\nworld",
@@ -297,7 +283,7 @@ test("replace_block_markdown refuses to drop or edit a dataframe's line", () => 
     `hello [Dataframe: Usage by day](${src}) world`,
   ])
     assert.throws(
-      () => edit(doc, [{ op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown }]),
+      () => rewriteBlock(doc, id, markdown),
       (error) =>
         error.code === "markdownless_node" &&
         error.message.includes(`[Dataframe: Usage by day](${src})`),
@@ -321,21 +307,12 @@ test("a dataframe stored in a quote or list item echoes back there, and can't mo
     assert.ok(!markdown.includes(`\n\n${line}\n\n`), `${label}: the line is inside its container`);
     const cursor = A.getCursor(doc, textPath(id), dataframeIndex(doc, id));
     for (const rewrite of [markdown, markdown.replace("hello", "hi")]) {
-      const { doc: after } = edit(doc, [
-        { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown: rewrite },
-      ]);
+      const after = rewriteBlock(doc, id, rewrite);
       assert.equal(projectPage(after).blocks[0].markdown, rewrite, label);
       assert.equal(A.getCursor(after, textPath(id), dataframeIndex(after, id)), cursor, label);
     }
     assert.throws(
-      () =>
-        edit(doc, [
-          {
-            op: "replace_block_markdown",
-            node_id: blockAddress(doc, id),
-            markdown: `hello\n\n${line}\n\nworld`,
-          },
-        ]),
+      () => rewriteBlock(doc, id, `hello\n\n${line}\n\nworld`),
       (error) =>
         error.code === "markdownless_node" && /out of the quote or list item/.test(error.message),
       label,
@@ -348,37 +325,17 @@ test("a block holding two identical dataframes keeps one line for each", () => {
   const { doc, id } = mixed([dataframeMarker(), dataframeMarker()]);
   const markdown = projectPage(doc).blocks[0].markdown;
   assert.equal(markdown, `hello\n\n${line}\n\n${line}\n\nworld`);
-  const { doc: after } = edit(doc, [
-    {
-      op: "replace_block_markdown",
-      node_id: blockAddress(doc, id),
-      markdown: markdown.replace("hello", "hi"),
-    },
-  ]);
+  const after = rewriteBlock(doc, id, markdown.replace("hello", "hi"));
   assert.equal(dataframes(after, id).length, 2);
   // Dropping one names the line and says the block holds two.
   assert.throws(
-    () =>
-      edit(doc, [
-        {
-          op: "replace_block_markdown",
-          node_id: blockAddress(doc, id),
-          markdown: `hello\n\n${line}\n\nworld`,
-        },
-      ]),
+    () => rewriteBlock(doc, id, `hello\n\n${line}\n\nworld`),
     (error) =>
       error.code === "markdownless_node" &&
       error.message.includes(`${line} (the block holds 2; keep one line for each)`),
   );
   assert.throws(
-    () =>
-      edit(doc, [
-        {
-          op: "replace_block_markdown",
-          node_id: blockAddress(doc, id),
-          markdown: `hello\n\n${line}\n\n${line}\n\n${line}\n\nworld`,
-        },
-      ]),
+    () => rewriteBlock(doc, id, `hello\n\n${line}\n\n${line}\n\n${line}\n\nworld`),
     /appears more times than the block has/,
   );
 });
@@ -390,26 +347,19 @@ test("duplicate dataframe lines with different hidden attrs refuse Markdown rewr
   second.value.attrs.future = "second";
   const { doc, id } = mixed([first, second]);
   assert.throws(
-    () =>
-      edit(doc, [
-        {
-          op: "replace_block_markdown",
-          node_id: blockAddress(doc, id),
-          markdown: projectPage(doc).blocks[0].markdown,
-        },
-      ]),
+    () => rewriteBlock(doc, id, projectPage(doc).blocks[0].markdown),
     (error) =>
       error.code === "markdownless_node" && /different hidden attributes/.test(error.message),
   );
 });
 
-test("replace_block_markdown keeps a dataframe only as its own top-level line, once", () => {
+test("setRichMarkdownKeepingNodes keeps a dataframe only as its own top-level line, once", () => {
   const { doc, id } = mixed();
   const line = `[Dataframe: Usage by day](${src})`;
   const other = `[Dataframe: Other](/api/pages/${pageId}/assets/${"f".repeat(64)})`;
   const refused = (markdown, pattern) =>
     assert.throws(
-      () => edit(doc, [{ op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown }]),
+      () => rewriteBlock(doc, id, markdown),
       (error) => error.code === "markdownless_node" && pattern.test(error.message),
       markdown,
     );
@@ -433,13 +383,7 @@ test("replace_block_markdown keeps a dataframe only as its own top-level line, o
     return -1;
   };
   const cursor = A.getCursor(doc, textPath(id), markerAt(doc));
-  const { doc: after } = edit(doc, [
-    {
-      op: "replace_block_markdown",
-      node_id: blockAddress(doc, id),
-      markdown: `Intro\n\nhello\n\n${line}\n\nworld`,
-    },
-  ]);
+  const after = rewriteBlock(doc, id, `Intro\n\nhello\n\n${line}\n\nworld`);
   assert.deepEqual(dataframes(after, id), before);
   assert.equal(A.getCursor(after, textPath(id), markerAt(after)), cursor);
   // A line in a heading reads like the node too: refused, not kept as a link.
@@ -447,26 +391,14 @@ test("replace_block_markdown keeps a dataframe only as its own top-level line, o
   refused(`# ${other}\n\nhello\n\n${line}\n\nworld`, /doesn't hold/);
   // Moving the line among its neighbours keeps the node and its attrs, but
   // updateSpans writes a new marker for it.
-  const { doc: reordered } = edit(doc, [
-    {
-      op: "replace_block_markdown",
-      node_id: blockAddress(doc, id),
-      markdown: `hello\n\nworld\n\n${line}`,
-    },
-  ]);
+  const reordered = rewriteBlock(doc, id, `hello\n\nworld\n\n${line}`);
   assert.deepEqual(
     dataframes(reordered, id).map((span) => span.value),
     before.map((span) => span.value),
   );
   assert.notEqual(A.getCursor(reordered, textPath(id), markerAt(reordered)), cursor);
   // Ordinary links stay links.
-  const { doc: linked } = edit(doc, [
-    {
-      op: "replace_block_markdown",
-      node_id: blockAddress(doc, id),
-      markdown: `hello\n\n${line}\n\n[docs](https://example.com)`,
-    },
-  ]);
+  const linked = rewriteBlock(doc, id, `hello\n\n${line}\n\n[docs](https://example.com)`);
   assert.equal(dataframes(linked, id).length, 1);
 });
 
@@ -509,9 +441,7 @@ test("a later build's dataframe attrs and media type decode, encode and survive 
     );
   assert.deepEqual(plain(dataframes(written, id)), plain(dataframes(doc, id)));
   const markdown = projectPage(doc).blocks[0].markdown.replace("hello", "hi");
-  const { doc: after } = edit(doc, [
-    { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown },
-  ]);
+  const after = rewriteBlock(doc, id, markdown);
   assert.deepEqual(dataframes(after, id), dataframes(doc, id));
 });
 
@@ -523,7 +453,7 @@ test("a stored dataframe this build can't read projects a notice and refuses a r
   assert.equal(markdown, "hello\n\n\\[Unsupported node: dataframe\\]\n\nworld");
   assert.doesNotMatch(markdown, /evil/);
   assert.throws(
-    () => edit(doc, [{ op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown }]),
+    () => rewriteBlock(doc, id, markdown),
     (error) => error.code === "markdownless_node",
   );
 });
@@ -538,13 +468,7 @@ test("a stored title with a newline reads back on one line and still round-trips
   ]);
   const markdown = projectPage(doc).blocks[0].markdown;
   assert.equal(markdown, `hello\n\n[Dataframe: Usage by day](${src})\n\nworld`);
-  const { doc: after } = edit(doc, [
-    {
-      op: "replace_block_markdown",
-      node_id: blockAddress(doc, id),
-      markdown: markdown.replace("hello", "hi"),
-    },
-  ]);
+  const after = rewriteBlock(doc, id, markdown.replace("hello", "hi"));
   assert.deepEqual(dataframes(after, id), dataframes(doc, id));
 });
 
@@ -571,10 +495,7 @@ test("a peer-written dataframe inside a table cell projects a notice and refuses
   assert.match(markdown, /Unsupported node: dataframe/);
   assert.doesNotMatch(markdown, /assets/);
   assert.throws(
-    () =>
-      edit(next, [
-        { op: "replace_block_markdown", node_id: blockAddress(next, id), markdown: "x" },
-      ]),
+    () => rewriteBlock(next, id, "x"),
     (error) => error.code === "markdownless_node",
   );
   const decoded = decode(A.spans(next, textPath(id)));
@@ -590,7 +511,7 @@ test("a synced dataframe naming another Page's asset reads as a notice and refus
   assert.equal(markdown, "hello\n\n\\[Unsupported node: dataframe\\]\n\nworld");
   assert.doesNotMatch(markdown, /44444444/);
   assert.throws(
-    () => edit(doc, [{ op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown }]),
+    () => rewriteBlock(doc, id, markdown),
     (error) => error.code === "markdownless_node",
   );
   // replace_match beside it still works, and leaves it alone.

@@ -10,7 +10,12 @@ import { Leaf, Mark } from "wordgard/doc";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
 import { projectReadContent } from "./read-content.mjs";
-import { blockMarkdown, parseAgentMarkdown, textPath } from "./richtext.mjs";
+import {
+  blockMarkdown,
+  parseAgentMarkdown,
+  setRichMarkdownKeepingNodes,
+  textPath,
+} from "./richtext.mjs";
 import { updateSpansConfig } from "./marks.mjs";
 import { stampSpans } from "./schema-features.mjs";
 import { textSegments } from "./replace-match.mjs";
@@ -260,14 +265,7 @@ test("a semantically unchanged read-back write commutes with a peer's concurrent
         const markdown = projectReadContent(doc, {}).blocks[0].markdown;
         const beforeSpans = plainSpans(A.spans(doc, textPath(id)));
         const rewrite = A.change(A.clone(doc, { actor: ACTORS[0] }), (draft) =>
-          applyPageOperation(draft, {
-            operation: "edit_page",
-            arguments: {
-              operations: [
-                { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown },
-              ],
-            },
-          }),
+          setRichMarkdownKeepingNodes(draft, id, markdown),
         );
         const targets = words(doc, id).filter((word) => word.segment.offset === segment.offset);
         const { word, occurrence: at } = targets[wordPick % targets.length];
@@ -326,14 +324,7 @@ test("unchanged multi-span formatting writes no ops and preserves a peer's unmar
     const source = blockMarkdown(doc.blocks[id]);
     const rewrite = keep(
       A.change(A.clone(doc, { actor: ACTORS[0] }), (draft) =>
-        applyPageOperation(draft, {
-          operation: "edit_page",
-          arguments: {
-            operations: [
-              { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown: source },
-            ],
-          },
-        }),
+        setRichMarkdownKeepingNodes(draft, id, source),
       ),
     );
     assert.deepEqual(A.getHeads(rewrite), A.getHeads(doc));

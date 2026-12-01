@@ -9,7 +9,7 @@ import {
   orderedBlockIds,
   projectPage,
 } from "./page.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.mjs";
 import { pageMarkdown } from "./markdown-export.mjs";
 
 test("lists that start at 1, bullets and plain prose raise no warning", () => {
@@ -68,7 +68,9 @@ test("a long first item is cut, and more than 32 lists are capped", () => {
 test("Markdown edits keep the items, number them from 1, and say so in the edit's entry", () => {
   let doc = A.from(createPageData({ pageId: "list-start", title: "Lists" }));
   doc = A.change(doc, (draft) => initializePage(draft, "Intro."));
-  const first = blockAddress(doc, orderedBlockIds(doc)[0]);
+  const firstKey = orderedBlockIds(doc)[0];
+  const first = blockAddress(doc, firstKey);
+  const [intro] = nodeAddresses(doc, firstKey);
   let result;
   doc = A.change(doc, (draft) => {
     result = applyPageOperation(draft, {
@@ -76,7 +78,7 @@ test("Markdown edits keep the items, number them from 1, and say so in the edit'
       arguments: {
         operations: [
           { op: "insert_markdown", markdown: "6. six\n7. seven", after_node_id: first },
-          { op: "replace_block_markdown", node_id: first, markdown: "Intro.\n\n1. fine" },
+          { op: "replace_nodes", node_id: intro, markdown: "Intro.\n\n1. fine" },
         ],
       },
     });

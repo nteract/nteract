@@ -102,6 +102,7 @@ test("GET llms.txt is readable without authentication and explains the supported
     "Sign In",
   ])
     assert.equal(guide.includes(stale), false, stale);
+  assert.doesNotMatch(guide, /\b(replace_block_markdown|delete_block|move_block)\b/);
   for (const { name } of tools) assert.ok(guide.includes(name), name);
   assert.ok(
     guide.indexOf("Ask the human for their step early") < guide.indexOf("### Kilo Desktop"),
@@ -165,7 +166,9 @@ test("GET llms.txt is readable without authentication and explains the supported
     "replace_match",
     "context_before/context_after",
     "format_match",
-    "replace_block_markdown",
+    "replace_nodes",
+    "delete_node",
+    "move_nodes",
     "never streams keystrokes",
     "only the owner can manage access",
     "expected_revision",

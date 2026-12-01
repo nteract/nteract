@@ -327,9 +327,10 @@ test("every operation's writes reach the next operation on the blocks it wrote",
     after_node_id: addresses[0].paragraph,
   };
   const rewrite = {
-    op: "replace_block_markdown",
-    node_id: addresses[4].block,
-    markdown: `A new lead paragraph.\n\n${section(4)}\n\n${section(5)}`,
+    op: "replace_nodes",
+    node_id: addresses[4].heading,
+    through_node_id: addresses[4].paragraph,
+    markdown: `A new lead paragraph.\n\n## Section ${tag(4)}\n\nReplaced paragraph ${tag(4)}.`,
   };
   // A move writes the marker attributes it read, so it shows a stale read
   // of a retyped heading.
@@ -350,7 +351,7 @@ test("every operation's writes reach the next operation on the blocks it wrote",
       "move_nodes, both blocks",
       [ops.move(4, null, 1), ops.replace(3, "block"), ops.replace(5, "block")],
     ],
-    ["replace_block_markdown", [rewrite, ops.replace(5, "block")]],
+    ["replace_nodes", [rewrite, ops.replace(5, "block")]],
     ["set_node, then a move of its node", [ops.retitle(1), moveHeading]],
   ];
   for (const [name, operations] of cases)

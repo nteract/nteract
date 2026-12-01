@@ -97,13 +97,11 @@ Merge invariants every reader follows:
    that refuses at a stale revision, rewrites visible comment anchors as a host
    write, and returns the new ids. Multi-block Pages nobody joins stay readable
    and editable node by node.
-5. **Retire the three legacy block operations.** With in-place inserts,
-   `replace_nodes`, range `delete_node`, and `move_nodes` in place, the node
-   contract covers every edit. Move `scripts/project-transfer.mjs` off
-   `replace_block_markdown` and `delete_block`, then remove
-   `replace_block_markdown`, `delete_block`, `move_block` and block-ID
-   addressing from the agent contract. The block key stays internal to storage,
-   sync, presence and the comments document.
+5. **Finish retiring block-ID agent addressing and harden `move_nodes`.** With
+   in-place inserts, `replace_nodes`, range `delete_node`, and `move_nodes`
+   replacing the legacy block operations, finish removing remaining block-ID
+   addressing from the agent contract so the block key stays internal to
+   storage, sync, presence, and the comments document.
    - **Open details on `move_nodes`:** (a) Journal Page and comment-anchor
      rewrites in one entry to close the restart window between the two writes;
      (b) run a concurrent-writer eval alongside typing into moved nodes;
@@ -128,7 +126,7 @@ Merge invariants every reader follows:
 | --- | --- | --- |
 | Any time | A snapshot file with no regenerate command, or a test that compares against a fixed commit | It pins code that no longer exists and cannot follow an intended change |
 | Once no deployed target binds it | The `PageRecords` declaration and binding, `recordStorage` stamps and guards, `stored-form.mjs` | Legacy format-1 guards. `PageRecords` already has an empty body and nothing calls it; removing it takes a `deleted_classes` migration |
-| With step 5 above | `replace_block_markdown`, `delete_block`, `move_block` and block-ID agent addressing | Replaced by `replace_nodes`, range `delete_node`, `move_nodes`, and in-place inserts |
+| With step 5 above | Remaining block-ID agent addressing | Replaced by top-level node IDs with `replace_nodes`, range `delete_node`, `move_nodes`, and in-place inserts |
 
 Keep tests that state behavior: concurrent edits, comment anchors, access
 decisions, receipts, persistence and recovery, and the property tests.

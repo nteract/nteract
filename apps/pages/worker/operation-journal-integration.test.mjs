@@ -153,11 +153,17 @@ function richMutationFixture(t, markdown = "## Introduction\n\nOriginal body.") 
 
 test("opening title warnings describe receipt heads before concurrent native edits during flush", async (t) => {
   const f = richMutationFixture(t);
+  const [first, last] = nodeAddresses(f.handle.doc(), f.blockId);
   const args = {
     nonce: "opening-title-concurrent",
     revision: await f.revision(),
     operations: [
-      { op: "replace_block_markdown", node_id: f.block, markdown: "# Guide\n\nTool body." },
+      {
+        op: "replace_nodes",
+        node_id: first,
+        through_node_id: last,
+        markdown: "# Guide\n\nTool body.",
+      },
     ],
   };
   let flushes = 0;
@@ -190,6 +196,7 @@ test("opening title warnings describe receipt heads before concurrent native edi
 for (const recovery of ["retry", "startup"]) {
   test(`opening title warning survives pending ${recovery}, later edits, and terminal replay`, async (t) => {
     const f = richMutationFixture(t);
+    const [first, last] = nodeAddresses(f.handle.doc(), f.blockId);
     const operation = "edit_page";
     const args = {
       nonce: `opening-title-${recovery}`,
@@ -212,8 +219,9 @@ for (const recovery of ["retry", "startup"]) {
             ]
           : [
               {
-                op: "replace_block_markdown",
-                node_id: f.block,
+                op: "replace_nodes",
+                node_id: first,
+                through_node_id: last,
                 markdown: "# Guide\n\nAccepted body.",
               },
             ],
@@ -360,18 +368,24 @@ test("a edit_page receipt names the marks a replace_match dropped, per edit and 
 
 test("a Markdown edit whose list restarts at 1 lists the warning with its edit", async (t) => {
   const f = richMutationFixture(t);
+  const [first, last] = nodeAddresses(f.handle.doc(), f.blockId);
   const args = {
     nonce: "list-numbers-reset-receipt",
     revision: await f.revision(),
     operations: [
-      { op: "replace_block_markdown", node_id: f.block, markdown: "Steps.\n\n3. Third\n4. Fourth" },
+      {
+        op: "replace_nodes",
+        node_id: first,
+        through_node_id: last,
+        markdown: "Steps.\n\n3. Third\n4. Fourth",
+      },
     ],
   };
   const receipt = await documentMutation(f.context(args, "edit_page"));
   const [entry] = receipt.result.edits[0].warnings;
   assert.equal(entry.code, "list_numbers_reset");
   assert.deepEqual(entry.lists, [{ start: 3, first_item: "Third" }]);
-  assert.deepEqual(receipt.warnings, [{ ...entry, edit_index: 0, node_id: f.block }]);
+  assert.deepEqual(receipt.warnings, [{ ...entry, edit_index: 0, node_id: first }]);
   // The items are kept and numbered from 1.
   assert.match(f.handle.doc().blocks[f.blockId].richText, /Third/);
   // An exact retry replays the same warning.
@@ -380,10 +394,13 @@ test("a Markdown edit whose list restarts at 1 lists the warning with its edit",
 
 test("old receipts without warnings are replayed unchanged despite a currently duplicate heading", async (t) => {
   const f = richMutationFixture(t);
+  const [first, last] = nodeAddresses(f.handle.doc(), f.blockId);
   const args = {
     nonce: "opening-title-old-receipt",
     revision: await f.revision(),
-    operations: [{ op: "replace_block_markdown", node_id: f.block, markdown: "# Guide\n\nBody." }],
+    operations: [
+      { op: "replace_nodes", node_id: first, through_node_id: last, markdown: "# Guide\n\nBody." },
+    ],
   };
   await documentMutation(f.context(args));
   const key = await f.key(args);

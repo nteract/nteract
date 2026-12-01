@@ -63,7 +63,7 @@ test("set_title takes back a stored title over the limit unchanged", () => {
   assert.deepEqual(A.getHeads(echoed), A.getHeads(doc));
   // Beside a body edit, the batch applies whole.
   const { after } = apply(doc, [
-    { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown: "Changed" },
+    { op: "replace_nodes", node_id: nodeAddresses(doc, id)[0], markdown: "Changed" },
     { op: "set_title", title: long },
   ]);
   assert.equal(after.title, long);
@@ -118,13 +118,14 @@ test("edit_page rejects fields from another operation", () => {
 
 test("a Markdown operation without Markdown is refused", () => {
   const { doc, id } = fixture("Keep this paragraph.\n\n- and this list");
-  const node_id = blockAddress(doc, id);
+  const block_id = blockAddress(doc, id);
+  const nodes = nodeAddresses(doc, id);
   for (const markdown of [undefined, null, 7, ["text"]]) {
     const field = markdown === undefined ? {} : { markdown };
     refuses(
       doc,
-      [{ op: "replace_block_markdown", node_id, ...field }],
-      /replace_block_markdown requires a markdown string/,
+      [{ op: "replace_nodes", node_id: nodes[0], ...field }],
+      /replace_nodes requires a markdown string/,
     );
     refuses(
       doc,
@@ -137,17 +138,20 @@ test("a Markdown operation without Markdown is refused", () => {
     doc,
     [
       { op: "set_title", title: "Changed" },
-      { op: "replace_block_markdown", node_id },
+      { op: "replace_nodes", node_id: nodes[0] },
     ],
     /requires a markdown string/,
   );
-  // A rewrite still works, and so does an explicit empty string: Page
-  // transfer empties a block that way (scripts/project-transfer.mjs).
-  // An empty insert after a block's id makes an empty block; with no anchor
-  // it adds an empty paragraph to the last block.
+  // A rewrite still works; an empty insert after a block's id makes an empty
+  // block, and with no anchor it adds an empty paragraph to the last block.
   const { after } = apply(doc, [
-    { op: "replace_block_markdown", node_id, markdown: "Rewritten." },
-    { op: "insert_markdown", markdown: "", after_node_id: node_id },
+    {
+      op: "replace_nodes",
+      node_id: nodes[0],
+      through_node_id: nodes.at(-1),
+      markdown: "Rewritten.",
+    },
+    { op: "insert_markdown", markdown: "", after_node_id: block_id },
   ]);
   assert.equal(md(after, id).trim(), "Rewritten.");
   assert.equal(orderedBlockIds(after).length, 2);
@@ -156,7 +160,15 @@ test("a Markdown operation without Markdown is refused", () => {
   assert.deepEqual(orderedBlockIds(appended), [id]);
   assert.equal(nodeAddresses(appended, id).length, nodeAddresses(doc, id).length + 1);
   assert.equal(md(appended, id).trim(), md(doc, id).trim());
-  const emptied = apply(doc, [{ op: "replace_block_markdown", node_id, markdown: "" }]).after;
+  // replace_nodes refuses empty Markdown; delete_node empties the block.
+  refuses(
+    doc,
+    [{ op: "replace_nodes", node_id: nodes[0], markdown: "" }],
+    /replace_nodes requires non-empty Markdown/,
+  );
+  const emptied = apply(doc, [
+    { op: "delete_node", node_id: nodes[0], through_node_id: nodes.at(-1) },
+  ]).after;
   assert.equal(md(emptied, id).trim(), "");
 });
 

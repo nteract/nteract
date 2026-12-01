@@ -9,7 +9,7 @@ import { Leaf, Mark } from "wordgard/doc";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
 import { projectReadContent } from "./read-content.mjs";
-import { textPath } from "./richtext.mjs";
+import { setRichMarkdownKeepingNodes, textPath } from "./richtext.mjs";
 import { blockAddress } from "./addresses.mjs";
 import { updateSpansConfig } from "./marks.mjs";
 import { stampFeatures, stampSpans } from "./schema-features.mjs";
@@ -131,16 +131,7 @@ test("agent read-back replacement preserves independently generated editor trees
         const read = projectReadContent(doc, {});
         const markdown = read.blocks[0].markdown;
         const after = keep(
-          A.change(A.clone(doc), (draft) =>
-            applyPageOperation(draft, {
-              operation: "edit_page",
-              arguments: {
-                operations: [
-                  { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown },
-                ],
-              },
-            }),
-          ),
+          A.change(A.clone(doc), (draft) => setRichMarkdownKeepingNodes(draft, id, markdown)),
         );
         const decoded = decode(A.spans(after, textPath(id)));
         assert.equal(decoded.lossy, false);

@@ -40,15 +40,16 @@ async function session(t) {
 
 test("a section move keeps its comments attached; a retry replays the receipt", async (t) => {
   const { call } = await session(t);
-  const read = await call("read_page", {});
-  const [block] = read.blocks;
+  const read = await call("read_page", { include_content: false });
+  const [entry] = read.outline.entries;
+  const block = { node_id: entry.block };
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
     operations: [
       {
-        op: "replace_block_markdown",
-        node_id: block.node_id,
+        op: "replace_nodes",
+        node_id: entry.node_id,
         markdown: "## One\n\nFirst body.\n\n## Two\n\nSecond body.",
       },
     ],
@@ -106,15 +107,16 @@ test("a move and a comment call may carry the same nonce", async (t) => {
   // Lanes keep one account's writes of different kinds apart. The move's own
   // write to the comments document must not take the comment lane's key.
   const { call } = await session(t);
-  const read = await call("read_page", {});
-  const [block] = read.blocks;
+  const read = await call("read_page", { include_content: false });
+  const [entry] = read.outline.entries;
+  const block = { node_id: entry.block };
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
     operations: [
       {
-        op: "replace_block_markdown",
-        node_id: block.node_id,
+        op: "replace_nodes",
+        node_id: entry.node_id,
         markdown: "Alpha\n\nBeta note\n\nGamma",
       },
     ],
@@ -162,12 +164,13 @@ test("a move and a comment call may carry the same nonce", async (t) => {
 
 test("move_nodes needs the current revision and refuses target scope", async (t) => {
   const { call } = await session(t);
-  const read = await call("read_page", {});
-  const [block] = read.blocks;
+  const read = await call("read_page", { include_content: false });
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
-    operations: [{ op: "replace_block_markdown", node_id: block.node_id, markdown: "A\n\nB" }],
+    operations: [
+      { op: "replace_nodes", node_id: read.outline.entries[0].node_id, markdown: "A\n\nB" },
+    ],
   });
   const [a, b] = written.result.edits[0].nodes;
   const stale = await call(
@@ -209,15 +212,16 @@ test("move_nodes needs the current revision and refuses target scope", async (t)
 
 test("a retry after the comments write failed re-anchors the threads", async (t) => {
   const { f, call } = await session(t);
-  const read = await call("read_page", {});
-  const [block] = read.blocks;
+  const read = await call("read_page", { include_content: false });
+  const [entry] = read.outline.entries;
+  const block = { node_id: entry.block };
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
     operations: [
       {
-        op: "replace_block_markdown",
-        node_id: block.node_id,
+        op: "replace_nodes",
+        node_id: entry.node_id,
         markdown: "Alpha\n\nBeta note\n\nGamma",
       },
     ],

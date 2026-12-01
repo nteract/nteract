@@ -1,13 +1,11 @@
 import * as A from "@automerge/automerge/slim";
 import { textPath, updateSpansExactly } from "./richtext-format.mjs";
-import { quotableNodeType } from "./richtext-notices.mjs";
-import { markdownlessNode, newerContent, readableMarker } from "./richtext-spans.mjs";
+import { newerContent, readableMarker } from "./richtext-spans.mjs";
 import { readKind } from "./native-read.mjs";
 import {
   repairBlockMarkers,
   setRichEmpty,
   setRichMarkdown,
-  setRichMarkdownKeepingNodes,
   setRichImage,
   setRichNode,
   projectedBlock,
@@ -282,10 +280,7 @@ const PASSAGE_OPS = new Set(["replace_match", "format_match", "set_node"]);
 const LOCATOR = ["node_id", "match_text", "context_before", "context_after", "occurrence"];
 const EDIT_FIELDS = new Map([
   ["set_title", ["title"]],
-  ["replace_block_markdown", ["node_id", "markdown"]],
   ["insert_markdown", ["markdown", "after_node_id"]],
-  ["move_block", ["node_id", "after_node_id"]],
-  ["delete_block", ["node_id"]],
   ["delete_node", ["node_id", "through_node_id"]],
   ["replace_nodes", ["node_id", "through_node_id", "markdown"]],
   ["move_nodes", ["node_id", "through_node_id", "after_node_id"]],
@@ -304,9 +299,7 @@ const takenFields = (name) => {
 /** Refuse a field operation `op` doesn't take, naming the fields it does
  * take, and a Markdown operation without a Markdown string. The flat schema
  * marks no field required, so a request that leaves `markdown` out reaches
- * here; read as an empty string it would erase the block
- * replace_block_markdown names. An explicit empty string is a stated rewrite
- * and is written. */
+ * here. */
 export function validateEditFields(op) {
   const fields = EDIT_FIELDS.get(op.op);
   if (!fields) return;
@@ -328,19 +321,8 @@ export function validateEditFields(op) {
 // the node (model/insert-in-place.mjs). Omitted writes after the Page's last
 // node and null before its first, inside the edge block where they can go
 // (model/flow-placement.mjs).
-// move_block's takes a block's id only.
-const BLOCK = ["block"];
 const PLACE = ["block", "node"];
 const ADDRESSES = new Map([
-  ["replace_block_markdown", [["node_id", BLOCK]]],
-  ["delete_block", [["node_id", BLOCK]]],
-  [
-    "move_block",
-    [
-      ["node_id", BLOCK],
-      ["after_node_id", BLOCK],
-    ],
-  ],
   ["insert_markdown", [["after_node_id", PLACE]]],
   ["insert_image", [["after_node_id", PLACE]]],
   ["insert_node", [["after_node_id", PLACE]]],
@@ -637,7 +619,7 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
     const { index } = target;
     if (!readableMarker(spans[index].value))
       throw newerContent(
-        "This image holds values from a newer version of Pages that this version can't read, so set_image can't change it. Remove it with delete_node, or remove its block with delete_block and the block's id.",
+        "This image holds values from a newer version of Pages that this version can't read, so set_image can't change it. Remove it with delete_node.",
       );
     const attrs = { ...spans[index].value.attrs };
     if (op.asset_id !== undefined)
@@ -656,12 +638,6 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
     trace?.push({ type: "block", block_id: id });
     return { op: "set_image", node_id: op.node_id, block: blockAddress(doc, id) };
   }
-  if (op.op === "move_block") {
-    const after = afterKey(at.after_node_id);
-    if (after !== id) doc.blocks[id].position = positionForInsertion(doc, after, id);
-    trace?.push({ type: "block", block_id: id });
-    return;
-  }
   if (PASSAGE_OPS.has(op.op)) {
     const input = scoped(op, target);
     const edit =
@@ -672,29 +648,6 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
           : setNode(doc, id, input, trace, context);
     const { op: name, ...rest } = edit;
     return { op: name, node_id: op.node_id, ...rest };
-  }
-  if (op.op === "replace_block_markdown") {
-    const node = markdownlessNode(doc.blocks[id], doc.page_id);
-    if (node)
-      throw Object.assign(
-        Error(
-          `This block holds ${quotableNodeType(node) ? `${/^[aeiou]/.test(node) ? "an" : "a"} ${node}` : "a node this version of Pages doesn't know"}, which has no Markdown form, so a Markdown rewrite would lose it. Remove it with delete_node, or with delete_block and the block's id when read_page reports no node_id for it. edit_page still edits text in the nodes this version reads; it answers newer_content for text in the node itself.`,
-        ),
-        { code: "markdownless_node" },
-      );
-    // A dataframe's read-back line, left unchanged, keeps the node. Runs
-    // after the unknown-node refusal: with no dataframe in the block it
-    // falls through to a plain rewrite.
-    setRichMarkdownKeepingNodes(doc, id, op.markdown);
-    trace?.push({ type: "block", block_id: id });
-    return withListWarning(
-      { op: "replace_block_markdown", node_id: op.node_id, nodes: nodeAddresses(doc, id) },
-      op.markdown,
-    );
-  }
-  if (op.op === "delete_block") {
-    delete doc.blocks[id];
-    return;
   }
   if (op.op === "delete_node")
     return deleteNode(
@@ -727,8 +680,7 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
  * to keep it apart, so two alike on either side of the deleted run would join
  * into one. Deleting all nodes of a block leaves the one empty paragraph a
  * block always has, with a marker of its own, and keeps the block: removing
- * the block's map entry would discard what a peer writes into it concurrently.
- * An agent that wants the block gone uses delete_block. */
+ * the block's map entry would discard what a peer writes into it concurrently. */
 function deleteNode(doc, op, { first, last }, trace, reads) {
   if (first.key !== last.key)
     throw Object.assign(
@@ -751,7 +703,7 @@ function deleteNode(doc, op, { first, last }, trace, reads) {
   } catch {
     throw Object.assign(
       Error(
-        "This block holds nodes this version of Pages reads differently from how they're stored, so delete_node can't remove one. Use delete_block with the block's id, or rewrite the block with replace_block_markdown.",
+        "This block holds nodes this version of Pages reads differently from how they're stored, so delete_node can't remove one.",
       ),
       { code: "node_not_found" },
     );
@@ -771,7 +723,7 @@ function deleteNode(doc, op, { first, last }, trace, reads) {
     // Throwing aborts the whole change, the splice included.
     throw Object.assign(
       Error(
-        `delete_node would join the ${name(first.index - 1)} before ${subject} and the ${name(last.index + 1)} after ${pronoun} into one. Delete one of them first, earlier in the same batch, or rewrite the block with replace_block_markdown.`,
+        `delete_node would join the ${name(first.index - 1)} before ${subject} and the ${name(last.index + 1)} after ${pronoun} into one. Delete one of them first, earlier in the same batch, or replace the spanning run with replace_nodes.`,
       ),
       { code: "nodes_would_join" },
     );
@@ -827,12 +779,9 @@ function applyOperation(doc, { operation, arguments: args = {}, trace, comments 
   // An in-place insert's anchor block is repaired the same way, so no
   // unmarked text after the anchor is taken into the new nodes.
   for (const op of operations) {
-    const key =
-      op.op === "delete_block"
-        ? undefined
-        : INSERTS.has(op.op)
-          ? (nodeBlockOf(index, op.after_node_id) ?? flowBlock(doc, op))
-          : blockOf(index, op.node_id);
+    const key = INSERTS.has(op.op)
+      ? (nodeBlockOf(index, op.after_node_id) ?? flowBlock(doc, op))
+      : blockOf(index, op.node_id);
     // An insert with no anchor has its edge block repaired here even when it
     // then falls back to a new block; the repair is the same normalization
     // any edit to that block makes. A move writes into its anchor's block as

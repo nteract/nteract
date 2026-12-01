@@ -8,6 +8,7 @@ import { Blockquote, HorizontalRule, Paragraph } from "wordgard/types";
 import { decode, encode, PagesDataframe, schema } from "./wordgard-doc.mjs";
 import { blockAddresses } from "./node-addresses.mjs";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
+import { positionForInsertion } from "./order.mjs";
 import { blockMarkdown, parseMarkdown, richDoc, textPath } from "./richtext.mjs";
 import { updateSpansConfig } from "./marks.mjs";
 import { projectReadContent } from "./read-content.mjs";
@@ -206,27 +207,40 @@ test("a block's id and its nodes' ids hold through rewrites, moves, save and loa
     A.splice(draft, textPath(id), draft.blocks[id].richText.indexOf("First") + 5, 0, " typed"),
   );
   const rewrite = edit(doc, [
-    { op: "replace_block_markdown", node_id: block, markdown: "## New\n\nText" },
+    {
+      op: "replace_nodes",
+      node_id: nodes[0],
+      through_node_id: nodes.at(-1),
+      markdown: "## New\n\nText",
+    },
   ]);
-  // A rewrite reports the block's id and its nodes' ids as they are now.
+  // A rewrite reports the block's id and its new nodes' ids.
   assert.deepEqual(rewrite.result.edits, [
-    { op: "replace_block_markdown", node_id: block, nodes: nodeAddresses(rewrite.doc, id) },
+    {
+      op: "replace_nodes",
+      node_id: nodes[0],
+      through_node_id: nodes.at(-1),
+      block,
+      nodes: nodeAddresses(rewrite.doc, id),
+    },
   ]);
   // Each row: what happened, the document after it, and whether the block's
   // nodes keep their ids. A Markdown rewrite keeps the block's id; its nodes
-  // keep theirs only where the rewrite keeps them.
+  // get fresh ids where the rewrite replaces them.
   const rows = [
-    ["replace_block_markdown", rewrite.doc, false],
+    ["replace_nodes", rewrite.doc, false],
     [
-      "move_block after another block",
-      edit(doc, [{ op: "move_block", node_id: block, after_node_id: blockAddress(doc, second) }])
-        .doc,
+      "block move after another block",
+      A.change(A.clone(doc), (draft) => {
+        draft.blocks[id].position = positionForInsertion(draft, second, id);
+      }),
       true,
     ],
     [
-      "move_block to the start",
-      edit(doc, [{ op: "move_block", node_id: blockAddress(doc, second), after_node_id: null }])
-        .doc,
+      "block move to the start",
+      A.change(A.clone(doc), (draft) => {
+        draft.blocks[second].position = positionForInsertion(draft, null, second);
+      }),
       true,
     ],
     ["save and load", A.load(A.save(doc)), true],
@@ -354,9 +368,6 @@ test("delete_node removes a dataframe and an unknown node, which have no text", 
     A.spans(emptied, textPath(block)).map((span) => String(span.value.type)),
     ["paragraph"],
   );
-  // delete_block, by the block's id, removes the block insert_node made.
-  const removed = patch(doc, [{ op: "delete_block", node_id: frame.block }]);
-  assert.deepEqual(orderedBlockIds(removed), [orderedBlockIds(doc)[0]]);
 
   const unknown = fixture("Before\n\nAfter");
   const withChart = A.change(unknown.doc, (draft) =>
@@ -420,15 +431,12 @@ test("a block the binding can't place reads with null ids, and its stored marker
   assert.ok(entries.length > 0);
   assert.ok(entries.every((entry) => entry.node_id === null));
   // The heading's stored marker is a cursor, but the block gives its nodes
-  // no ids, so it names nothing; delete_block still takes the block's id.
+  // no ids, so it names nothing.
   const heading = A.getCursor(doc, textPath(id), doc.blocks[id].richText.indexOf("Heading") - 1);
   for (const node_id of [heading, "1@" + "0".repeat(32)])
     refuses(doc, [{ op: "delete_node", node_id }], (error) => error.code === "node_not_found");
-  const removed = edit(doc, [
-    { op: "insert_markdown", markdown: "Kept" },
-    { op: "delete_block", node_id: blockAddress(doc, id) },
-  ]).doc;
-  assert.equal(Object.hasOwn(removed.blocks, id), false);
+  const appended = edit(doc, [{ op: "insert_markdown", markdown: "Kept" }]).doc;
+  assert.equal(orderedBlockIds(appended).length, 2);
 });
 
 test("delete_node refuses an id that doesn't name a live node", () => {
@@ -457,15 +465,11 @@ test("delete_node refuses an id that doesn't name a live node", () => {
   for (const node_id of [undefined, null, "", 7, id, `1@${"a".repeat(MAX_NODE_ID)}`])
     refuses(doc, [{ op: "delete_node", node_id }], /node_id must be an id from read_page/);
   // Each refusal names the field that holds the bad id.
-  for (const op of ["insert_markdown", "move_block"])
-    refuses(
-      doc,
-      [{ op, after_node_id: "nope", markdown: "x", node_id: blockAddress(doc, id) }].map(
-        ({ markdown, node_id, ...rest }) =>
-          op === "move_block" ? { ...rest, node_id } : { ...rest, markdown },
-      ),
-      /^Error: after_node_id must be an id from read_page/,
-    );
+  for (const operation of [
+    { op: "insert_markdown", markdown: "x", after_node_id: "nope" },
+    { op: "move_nodes", node_id: outline(doc, id)[0].node_id, after_node_id: "nope" },
+  ])
+    refuses(doc, [operation], /^Error: after_node_id must be an id from read_page/);
   refuses(
     doc,
     [{ op: "insert_markdown", markdown: "x", after_node_id: "1@ab" }],
