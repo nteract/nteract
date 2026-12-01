@@ -251,7 +251,7 @@ impl Fixture {
                                 let (mut client_read, mut client_write) = client.split();
                                 let (mut daemon_read, mut daemon_write) = daemon.split();
                                 let outbound = async {
-                                    while let Some(frame) = connection::recv_frame(&mut client_read).await? {
+                                    while let Some(frame) = connection::recv_raw_frame(&mut client_read).await? {
                                         if frame.first() == Some(&(connection::NotebookFrameType::AutomergeSync as u8)) {
                                             let gate = { sync_gates.lock().unwrap().get_mut(&path).and_then(VecDeque::pop_front) };
                                             if let Some(gate) = gate {

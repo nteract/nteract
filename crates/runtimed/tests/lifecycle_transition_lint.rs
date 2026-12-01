@@ -13,10 +13,10 @@
 //! Two rules over `notebook_sync_server/lifecycle.rs`:
 //!
 //! 1. Any function body that mutates lifecycle state (`source_tx.send*`,
-//!    `availability_tx.send*`, `task_claimed.store`, writes to `staged`
-//!    or `prepared_projection`) must call `lock_transition` before its
-//!    first mutation. Guard clauses before the lock are fine; mutating
-//!    before locking is not.
+//!    `availability_tx.send*`, `task_claimed.{store,swap,compare_exchange,fetch_*}`,
+//!    writes to `staged` or `prepared_projection`) must call `lock_transition`
+//!    before its first mutation. Guard clauses before the lock are fine;
+//!    mutating before locking is not.
 //! 2. The file must never acquire the notebook document lock. Lock
 //!    order is document-before-transition everywhere else, so a doc
 //!    acquisition inside lifecycle inverts the order and can deadlock.
@@ -27,6 +27,9 @@ const MUTATION_TOKENS: &[&str] = &[
     "source_tx.send",
     "availability_tx.send",
     "task_claimed.store",
+    "task_claimed.swap",
+    "task_claimed.compare_exchange",
+    "task_claimed.fetch_",
     "self.staged.write",
     "self.prepared_projection.write",
 ];
@@ -237,6 +240,9 @@ fn mutation_variants() -> Vec<String> {
         "self.source_tx.send_replace(state);",
         "self.availability_tx.send_replace(availability);",
         "self.task_claimed.store(true, Ordering::Release);",
+        "self.task_claimed.swap(true, Ordering::AcqRel);",
+        "self.task_claimed.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire);",
+        "self.task_claimed.fetch_or(true, Ordering::AcqRel);",
         "*self.staged.write().unwrap() = Some(artifact);",
         "*self.prepared_projection.write().unwrap() = Some(projection);",
     ];

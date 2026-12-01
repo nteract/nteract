@@ -5,9 +5,24 @@
 # bodies across files; listing them here teaches it to flag direct uses
 # inside `tokio::select!` arms — the exact pattern that produced the
 # `frame too large: 1818192238 bytes` desync fixed in PR #2182.
+#
+# The raw untyped frame reader is named `recv_raw_frame` so listing it
+# here does not collide with the cancel-safe `FrameSource::recv_frame`
+# trait method.
 
 [rules.cancel-unsafe-in-select]
 extra = [
     "recv_typed_frame",
     "send_typed_frame",
+    "recv_raw_frame",
+    "send_frame",
+    "recv_json_frame",
+    "send_json_frame",
+    "recv_control_frame",
+    "recv_preamble",
+    "send_preamble",
+    "send_raw_typed_frame",
+    "send_typed_json_frame",
+    "recv_typed_bootstrap_frame",
+    "send_typed_bootstrap_frame",
 ]
