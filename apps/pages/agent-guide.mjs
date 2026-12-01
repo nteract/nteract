@@ -1628,13 +1628,19 @@ To restructure a run of nodes (headings, lists, tables), rewrite them with
 edit_page replace_nodes (keeping untouched neighbours and their comment
 anchors), or use insert_markdown, move_nodes and delete_node.
 
-Table nodes in read_page report rows: [{ node_id }] (header row first). Row ids
-edit a table without rewriting it:
+Table nodes in read_page report rows: [{ node_id }] (header row first; tables
+inside quotes or list items have no rows). Row ids edit a table without
+rewriting it:
 - replace_match or format_match with node_id set to a row id scopes matching to
-  that row; add column (header cell text) to target one cell (omitting
-  match_text on replace_match replaces the whole cell, including empty cells,
-  while keeping the row's node_id). Under conflict_scope target, concurrent
-  edits to other rows or cells land without conflicting.
+  that row; add column (matched against the header cell's plain visible text —
+  e.g. column "Owner" for **Owner**; an empty header can't be named) to target
+  one cell. Omitting match_text on replace_match replaces the whole cell
+  (including empty cells, and renaming a header cell when node_id is the header
+  row) while keeping the row's node_id; it refuses cells holding an image or
+  line break (use match_text there) and detaches comments anchored in that cell
+  (match_text keeps them). Under conflict_scope target, concurrent text edits
+  to other rows or cells, and row inserts or deletes elsewhere, land without
+  conflicting.
 - insert_markdown with after_node_id set to a row id (including the header row)
   inserts one or more GFM table rows right after it and returns the new row ids
   in nodes. Passing the table's node_id inserts top-level content after the

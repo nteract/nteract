@@ -120,6 +120,7 @@ function remapTarget(target, patches, conflict) {
   let nodeStart = target.address.start;
   let nodeEnd = target.address.end;
   let markers = target.markers;
+  const childScoped = target.childTarget !== null && target.childTarget !== undefined;
   for (const patch of patches) {
     if (!samePath(patch.path.slice(0, 3), target.path)) continue;
     if (patch.action === "mark" && patch.path.length === 3) continue;
@@ -142,7 +143,11 @@ function remapTarget(target, patches, conflict) {
       (structural && at > nodeStart && at < nodeEnd) ||
       (removed &&
         markers.some(
-          (index) => index >= at && index < at + removed && index >= nodeStart && index <= nodeEnd,
+          (index) =>
+            index >= at &&
+            index < at + removed &&
+            index >= nodeStart &&
+            (childScoped ? index < nodeEnd : index <= nodeEnd),
         ))
     )
       conflict(target, "target_structure_changed");
@@ -156,7 +161,7 @@ function remapTarget(target, patches, conflict) {
     if (at + removed <= nodeStart) {
       nodeStart += inserted - removed;
       nodeEnd += inserted - removed;
-    } else if (at < nodeEnd || (!structural && at === nodeEnd)) {
+    } else if (at < nodeEnd || (!structural && inserted > 0 && at === nodeEnd)) {
       nodeEnd += inserted - removed;
     }
     markers = markers

@@ -423,10 +423,10 @@ export function insertTableRows(doc, anchor, markdown, { trace, touched, budget,
       editField: "after_node_id",
     });
   const header = beforeRows[0];
-  if (beforeRows.some((row) => row.cells.length > header.cells.length))
+  if (beforeRows[anchor.rowIndex].cells.length > header.cells.length)
     throw refused(
       "ragged_table",
-      "This table has a row wider than its header row; repair the table with replace_nodes on the table's node_id.",
+      "This table row has more cells than the header row; repair the table with replace_nodes on the table's node_id.",
       "after_node_id",
     );
   const beforeIds = beforeRows.map((row) => row.id);

@@ -494,3 +494,69 @@ test("conflict_scope target: empty cell fill lands past unrelated row insert, co
       e.details?.conflicts?.[0]?.reason === "target_text_changed",
   );
 });
+
+test("conflict_scope target: deleting adjacent rows or post-table paragraphs does not bounce edits to surviving rows", () => {
+  const fourRowTable = [
+    "| Item | Status |",
+    "| --- | --- |",
+    "| R1 | Open |",
+    "| R2 | Open |",
+    "| R3 | Open |",
+    "| R4 | Open |",
+    "",
+    "Trailing paragraph.",
+  ].join("\n");
+  const base = makePage(fourRowTable);
+  const baseHeads = A.getHeads(base);
+  const read = projectReadContent(base);
+  const { tableId, rowIds } = tableInfo(base);
+  const trailingId = read.outline[1].node_id;
+  const [, r1, r2, r3, r4] = rowIds;
+
+  // 1. delete R2 vs stale edit to R1 (row above) -> lands.
+  const delR2 = edit(base, [{ op: "delete_node", node_id: r2 }]).doc;
+  const landR1 = editTarget(delR2, baseHeads, [
+    { op: "replace_match", node_id: r1, column: "Status", replacement: "Merged" },
+  ]).doc;
+  assert.match(tableInfo(landR1).markdown, /\| R1 \| Merged \|/);
+  assert.doesNotMatch(tableInfo(landR1).markdown, /\| R2 \|/);
+
+  // 2. delete R2 vs stale edit to R3 (row below) -> lands.
+  const landR3AfterR2 = editTarget(delR2, baseHeads, [
+    { op: "replace_match", node_id: r3, column: "Status", replacement: "Merged" },
+  ]).doc;
+  assert.match(tableInfo(landR3AfterR2).markdown, /\| R3 \| Merged \|/);
+
+  // 3. delete R3 vs stale edit to R1 (not adjacent) -> lands.
+  const delR3 = edit(base, [{ op: "delete_node", node_id: r3 }]).doc;
+  const landR1AfterR3 = editTarget(delR3, baseHeads, [
+    { op: "replace_match", node_id: r1, column: "Status", replacement: "Merged" },
+  ]).doc;
+  assert.match(tableInfo(landR1AfterR3).markdown, /\| R1 \| Merged \|/);
+
+  // 4. delete R4 (last row) vs stale edit to R3 -> lands.
+  const delR4 = edit(base, [{ op: "delete_node", node_id: r4 }]).doc;
+  const landR3AfterR4 = editTarget(delR4, baseHeads, [
+    { op: "replace_match", node_id: r3, column: "Status", replacement: "Merged" },
+  ]).doc;
+  assert.match(tableInfo(landR3AfterR4).markdown, /\| R3 \| Merged \|/);
+  assert.doesNotMatch(tableInfo(landR3AfterR4).markdown, /\| R4 \|/);
+
+  // 5. delete paragraph after the table vs stale edit to R4 (last row) -> lands.
+  const delTrailing = edit(base, [{ op: "delete_node", node_id: trailingId }]).doc;
+  const landR4AfterDelPara = editTarget(delTrailing, baseHeads, [
+    { op: "replace_match", node_id: r4, column: "Status", replacement: "Merged" },
+  ]).doc;
+  assert.match(tableInfo(landR4AfterDelPara).markdown, /\| R4 \| Merged \|/);
+  assert.doesNotMatch(tableInfo(landR4AfterDelPara).markdown, /Trailing paragraph/);
+
+  // 6. insert paragraph after the table vs stale edit to R4 (last row) -> lands.
+  const insAfterTable = edit(base, [
+    { op: "insert_markdown", after_node_id: tableId, markdown: "Inserted below." },
+  ]).doc;
+  const landR4AfterInsPara = editTarget(insAfterTable, baseHeads, [
+    { op: "replace_match", node_id: r4, column: "Status", replacement: "Merged" },
+  ]).doc;
+  assert.match(tableInfo(landR4AfterInsPara).markdown, /\| R4 \| Merged \|/);
+  assert.match(tableInfo(landR4AfterInsPara).markdown, /Inserted below/);
+});
