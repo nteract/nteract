@@ -307,7 +307,7 @@ test("guide teaches project_id content addressing and document_id with no home c
     prose,
     /call read_page with project_id instead of page_id, and edit it with edit_page the same way/,
   );
-  assert.match(prose, /page_id is the content document's ID \(document_id on get_project\)/);
+  assert.match(prose, /page_id is the content document's ID \(document_id on list_projects\)/);
   assert.match(
     prose,
     /Returns project_id, title, description, revision, role \(owner, editor, commenter or viewer\), owner, url and document_id/,
@@ -320,7 +320,7 @@ test("guide teaches project_id content addressing and document_id with no home c
   assert.match(prose, /direct access never reveals the Project/);
   assert.match(
     prose,
-    /update_project changes catalog metadata, not the content document's title or body/,
+    /manage_project action "update" changes catalog metadata, not the content document's title or body/,
   );
   assert.match(
     prose,
@@ -349,7 +349,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   assert.match(prose, /No outbound email is sent or required/);
   assert.match(prose, /Do not search an email directory or look up a principal ID/);
   assert.match(prose, /claim requires the recipient's verified email/);
-  assert.match(prose, /Claim occurs on an authenticated get_project or list_projects call/);
+  assert.match(prose, /Claim occurs on an authenticated list_projects call/);
   assert.match(prose, /not asynchronously on sign-in/);
   assert.match(
     prose,
@@ -363,7 +363,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   assert.match(prose, /Invites contain id, email, role and expiresAt \(epoch milliseconds\)/);
   assert.match(prose, /an old receipt is not a fresh roster/);
   assert.match(prose, /Project company-domain sharing is not supported/);
-  assert.match(prose, /manage_project_access takes action: set_organization_access/);
+  assert.match(prose, /manage_access takes action: set_organization_access/);
   assert.match(prose, /list_projects shows the Project only after they open its url once/);
   assert.match(prose, /send them the link yourself/);
   assert.match(prose, /up to 15 seconds after revocation/);

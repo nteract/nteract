@@ -259,7 +259,7 @@ try {
   const mixup = await mcp("owner", "read_page", { page_id: project.project_id });
   assert.equal(mixup.isError, true);
   assert.equal(mixup.body.code, "project_id_as_page_id");
-  const other = await mcp("editor", "get_project", { project_id: project.project_id });
+  const other = await mcp("editor", "list_projects", { project_id: project.project_id });
   assert.equal(other.isError, true);
   assert.equal(other.body.code, "project_not_found");
   const otherContent = await mcp("editor", "read_page", { project_id: project.project_id });

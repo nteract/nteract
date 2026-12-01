@@ -132,7 +132,7 @@ test("CLEAR reaches the Page as null, over MCP, the tools route and REST, and nu
       g.env,
     );
   for (const role of [CLEAR, null]) {
-    assert.equal((await sent(() => g.mcp("manage_page_access", access(role)))).role, null);
+    assert.equal((await sent(() => g.mcp("manage_access", access(role)))).role, null);
     assert.equal(
       (await sent(() => g.tool("bearer", "manage_page_access", access(role)))).role,
       null,
@@ -140,7 +140,7 @@ test("CLEAR reaches the Page as null, over MCP, the tools route and REST, and nu
     assert.equal((await sent(() => rest(access(role)))).role, null);
   }
   assert.equal((await sent(() => rest(access("viewer")))).role, "viewer");
-  assert.equal((await sent(() => g.mcp("manage_page_access", access("editor")))).role, "editor");
+  assert.equal((await sent(() => g.mcp("manage_access", access("editor")))).role, "editor");
 
   const setNode = (align) => ({
     op: "set_node",
@@ -219,6 +219,7 @@ test("every /api/tools operation declares the arguments it takes", () => {
   );
   assert.deepEqual(schemaless.sort(), [
     "list_comment_inbox",
+    "manage_project_access",
     "mark_comment_inbox_read",
     "page_cards",
     "read_page_presence",

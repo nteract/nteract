@@ -147,7 +147,7 @@ test("authsu sign-in uses the Pages account label and cannot claim email invitat
 test("OAuth-only access endpoint instructions gate email invites and company domains on the provider", () => {
   const accessParagraph = (env) => {
     const guide = agentGuide(env);
-    const start = guide.indexOf("\nget_page_access returns your effective access;");
+    const start = guide.indexOf("\nget_access with page_id returns your effective access;");
     assert.notEqual(start, -1);
     const end = guide.indexOf("\n\n", start + 1);
     return guide.slice(start + 1, end === -1 ? undefined : end).replace(/\s+/g, " ");

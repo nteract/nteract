@@ -8,12 +8,7 @@ import { richContentInstructions } from "./model/rich-content-guide.mjs";
 import { INLINE_SOURCE_MEDIA_TYPES } from "./shared/sources.mjs";
 import { VIEW_FORMATS } from "./shared/views.mjs";
 import { DATAFRAME_MEDIA_TYPES } from "./shared/dataset-assets.mjs";
-import {
-  RENAMED_TOOLS,
-  refusalCode,
-  renamedTool,
-  withBrowserLinks,
-} from "./worker/project-api.mjs";
+import { RENAMED_TOOLS, refusalCode, withBrowserLinks } from "./worker/project-api.mjs";
 import { mcpSessionId, usageDropped } from "./worker/usage.mjs";
 import { normalizeAgentAssertions } from "./shared/client-provenance.mjs";
 import { PROJECT_CONTENT_OPERATIONS } from "./worker/project-content.mjs";
@@ -247,18 +242,22 @@ const tool = (name, description, properties, required, annotations, share = fals
 };
 export const tools = [
   tool(
-    "get_page_access",
-    "Read Page access, sharing revision, members, invites, domain/org options (pages:share).",
-    { page_id: page },
-    ["page_id"],
+    "get_access",
+    "Read Page or Project access, sharing revision, members, invites, and domain/org options (pages:share). Pass page_id or project_id, never both.",
+    {
+      page_id: page,
+      project_id: project,
+    },
+    [],
     READ,
     true,
   ),
   tool(
-    "manage_page_access",
-    "Update direct Page sharing (owner, pages:share; excludes sub-pages). role:'none' removes; no invite email sent.",
+    "manage_access",
+    "Share a Page (direct only, excludes sub-pages) or whole Project as owner (pages:share). Pass page_id or project_id, never both. role:'none' removes; no invite email sent.",
     {
       page_id: page,
+      project_id: project,
       action: choice(
         "invite",
         "set_role",
@@ -275,33 +274,7 @@ export const tools = [
       expected_revision: accessRevision,
       nonce,
     },
-    ["page_id", "action", "expected_revision", "nonce"],
-    DESTRUCTIVE,
-    true,
-  ),
-  tool(
-    "get_project_access",
-    "Read Project sharing revision, members, invites (expiresAt ms), org options (owner, pages:share).",
-    { project_id: project },
-    ["project_id"],
-    READ,
-    true,
-  ),
-  tool(
-    "manage_project_access",
-    "Share Project + Pages (owner, pages:share). invite: exact email (no email sent); role:'none' removes.",
-    {
-      project_id: project,
-      action: choice("invite", "set_role", "revoke_invite", "set_organization_access"),
-      email: string,
-      invite_id: string,
-      principal: accessPrincipal,
-      role: accessRole,
-      organization_id: nullableString,
-      expected_revision: accessRevision,
-      nonce,
-    },
-    ["project_id", "action", "expected_revision", "nonce"],
+    ["action", "expected_revision", "nonce"],
     DESTRUCTIVE,
     true,
   ),
@@ -459,20 +432,10 @@ export const tools = [
     WRITE,
   ),
   tool(
-    "create_project",
-    "Create Project (editable content + Pages). Returns project_id, document_id, url.",
-    {
-      title: string,
-      description: string,
-      nonce,
-    },
-    ["title", "nonce"],
-    WRITE,
-  ),
-  tool(
     "list_projects",
-    "List your Projects (document_id; claims pending invites).",
+    "List your Projects or read one Project's metadata + document_id with project_id (claims pending invites; share /project/ url). Content: read_page with project_id.",
     {
+      project_id: project,
       cursor: string,
       limit: integer,
     },
@@ -480,23 +443,17 @@ export const tools = [
     READ,
   ),
   tool(
-    "get_project",
-    "Read Project metadata + document_id (claims pending invites; share /project/ url). Content: read_page with project_id.",
-    { project_id: project },
-    ["project_id"],
-    READ,
-  ),
-  tool(
-    "update_project",
-    "Update Project title/description at expected_revision (doesn't edit its content).",
+    "manage_project",
+    "Create a Project (action:'create', title, description?, nonce) or update its catalog title/description (action:'update', project_id, expected_revision, nonce; doesn't edit content).",
     {
+      action: choice("create", "update"),
       project_id: project,
       title: string,
       description: string,
-      expected_revision: { ...integer, description: "From get_project." },
+      expected_revision: { ...integer, description: "From list_projects." },
       nonce,
     },
-    ["project_id", "expected_revision", "nonce"],
+    ["action", "nonce"],
     WRITE,
   ),
   tool(
@@ -562,6 +519,8 @@ export const tools = [
  * is listed here, and the agent guide documents each one. */
 export const MCP_ERROR_CODES = Object.freeze([
   "unknown_tool",
+  "tool_renamed",
+  "invalid_arguments",
   "changes_budget_exceeded",
   "read_metadata_budget_exceeded",
   "mcp_request_id_too_large",
@@ -679,6 +638,75 @@ const securityHeaders = (response) => {
  * Everything else, `initialize` first, is served under the negotiated legacy
  * revision with JSON responses.
  */
+/** Retired MCP tool names mapped to their consolidated replacements. Internal
+ * /api/operations keeps the granular names so storage, receipts, and REST
+ * routes stay unchanged. */
+export const MCP_RENAMED_TOOLS = Object.freeze({
+  ...RENAMED_TOOLS,
+  create_space: "manage_project",
+  get_space: "list_projects",
+  update_space: "manage_project",
+  get_page_access: "get_access",
+  get_project_access: "get_access",
+  manage_page_access: "manage_access",
+  manage_project_access: "manage_access",
+  get_project: "list_projects",
+  create_project: "manage_project",
+  update_project: "manage_project",
+});
+
+/** Translate a consolidated MCP tool call into the underlying host operation
+ * and arguments, or throw a 400 invalid_arguments refusal. */
+function translateMcpToolCall(name, rawArgs) {
+  const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
+  if (name === "get_access" || name === "manage_access") {
+    const hasPage = args.page_id !== undefined;
+    const hasProject = args.project_id !== undefined;
+    if (hasPage === hasProject) {
+      throw Object.assign(new Error(`${name} requires page_id or project_id, never both`), {
+        code: "invalid_arguments",
+      });
+    }
+    const target = hasPage
+      ? name === "get_access"
+        ? "get_page_access"
+        : "manage_page_access"
+      : name === "get_access"
+        ? "get_project_access"
+        : "manage_project_access";
+    return { operation: target, args };
+  }
+  if (name === "list_projects") {
+    if (args.project_id !== undefined) {
+      if (args.cursor !== undefined || args.limit !== undefined) {
+        throw Object.assign(
+          new Error("list_projects with project_id does not take cursor or limit"),
+          { code: "invalid_arguments" },
+        );
+      }
+      return { operation: "get_project", args: { project_id: args.project_id } };
+    }
+    return { operation: "list_projects", args };
+  }
+  if (name === "manage_project") {
+    const { action, ...rest } = args;
+    if (action === "create") {
+      if (rest.project_id !== undefined || rest.expected_revision !== undefined) {
+        throw Object.assign(
+          new Error("manage_project action 'create' does not take project_id or expected_revision"),
+          { code: "invalid_arguments" },
+        );
+      }
+      return { operation: "create_project", args: rest };
+    }
+    if (action === "update") return { operation: "update_project", args: rest };
+    throw Object.assign(new Error("manage_project requires action 'create' or 'update'"), {
+      code: "invalid_arguments",
+    });
+  }
+  return { operation: name, args: rawArgs ?? {} };
+}
+
 export async function handleMcp(request, invoke, env, { onInitialize, canShare } = {}) {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -801,10 +829,12 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
     server.setRequestHandler("tools/call", async ({ params }, ctx) => {
       const requestId = ctx.mcpReq.id;
       const descriptor = allTools.find((tool) => tool.name === params.name);
-      if (!descriptor && Object.hasOwn(RENAMED_TOOLS, params.name)) {
+      if (!descriptor && Object.hasOwn(MCP_RENAMED_TOOLS, params.name)) {
         // A client with a cached tool list: name the replacement.
-        const error = renamedTool(params.name);
-        return failed({ error: error.message, code: error.code });
+        return failed({
+          error: `\`${params.name}\` was renamed \`${MCP_RENAMED_TOOLS[params.name]}\``,
+          code: "tool_renamed",
+        });
       }
       if (!descriptor) return failed({ error: "Unknown tool", code: "unknown_tool" });
       let agent;
@@ -813,10 +843,16 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
       } catch (error) {
         return failed({ error: error.message, code: error.code });
       }
+      let dispatched;
+      try {
+        dispatched = translateMcpToolCall(params.name, params.arguments);
+      } catch (error) {
+        return failed({ error: error.message, code: error.code ?? "invalid_arguments" });
+      }
       try {
         const result = await invoke(
-          params.name,
-          params.arguments ?? {},
+          dispatched.operation,
+          dispatched.args,
           withClient(agent ? { agent } : undefined, ctx),
         );
         const received = await result.json();

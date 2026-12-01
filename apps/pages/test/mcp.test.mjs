@@ -245,10 +245,8 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
   const destructive = { ...write, destructiveHint: true };
   // A new tool fails here until its hints are chosen.
   const intended = {
-    get_page_access: read,
-    get_project_access: read,
-    manage_page_access: destructive,
-    manage_project_access: destructive,
+    get_access: read,
+    manage_access: destructive,
     list_pages: read,
     search_pages: read,
     read_page: read,
@@ -256,12 +254,10 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     list_comment_activity: read,
     list_page_comments: read,
     list_projects: read,
-    get_project: read,
     create_page: write,
     edit_page: write,
     manage_page_comment: write,
-    create_project: write,
-    update_project: write,
+    manage_project: write,
     restore_page: write,
     move_page: write,
     create_page_asset_upload: { ...write, openWorldHint: true },
@@ -357,14 +353,12 @@ test("search_pages is listed and callable by default, and neither where search i
 
 test("Project tools describe document_id and project_id content addressing, never a home", () => {
   const descriptor = (name) => tools.find((tool) => tool.name === name);
-  assert.match(descriptor("create_project").description, /editable content.*Pages/i);
-  assert.match(descriptor("create_project").description, /project_id, document_id.*url/);
+  assert.match(descriptor("manage_project").description, /Create a Project.*update/i);
+  assert.match(descriptor("manage_project").description, /doesn't edit content/);
   assert.match(
-    descriptor("get_project").description,
+    descriptor("list_projects").description,
     /document_id[\s\S]*read_page with project_id/,
   );
-  assert.match(descriptor("list_projects").description, /document_id/);
-  assert.match(descriptor("update_project").description, /doesn't edit its content/);
   assert.match(descriptor("move_page").description, /Project content is protected/);
   assert.match(descriptor("delete_page").description, /Project content protected/);
   assert.doesNotMatch(JSON.stringify(tools), /home/i);
@@ -464,16 +458,16 @@ test("every Page tool takes project_id in place of page_id for Project content",
 });
 
 test("sharing tools preserve access guards and require separate OAuth consent", async () => {
+  const descriptor = tools.find((tool) => tool.name === "manage_access");
+  assert.deepEqual(descriptor.securitySchemes[0].scopes, [
+    "pages:read",
+    "pages:write",
+    "pages:share",
+  ]);
+  assert.equal(descriptor.inputSchema.properties.retry_token, undefined);
+  assert.ok(descriptor.inputSchema.required.includes("expected_revision"));
   for (const target of ["page", "project"]) {
-    const name = `manage_${target}_access`;
-    const descriptor = tools.find((tool) => tool.name === name);
-    assert.deepEqual(descriptor.securitySchemes[0].scopes, [
-      "pages:read",
-      "pages:write",
-      "pages:share",
-    ]);
-    assert.equal(descriptor.inputSchema.properties.retry_token, undefined);
-    assert.ok(descriptor.inputSchema.required.includes("expected_revision"));
+    const internalName = `manage_${target}_access`;
     const args = {
       [`${target}_id`]: target === "page" ? pageId : "prj_fixture",
       action: "set_role",
@@ -482,10 +476,10 @@ test("sharing tools preserve access guards and require separate OAuth consent", 
       expected_revision: 3,
       nonce: "share-test-0001",
     };
-    const req = request("tools/call", { name, arguments: args });
+    const req = request("tools/call", { name: "manage_access", arguments: args });
     req.headers.set("authorization", "Bearer pages_at_fixture");
     const response = await handleMcp(req, async (operation, received) => {
-      assert.equal(operation, name);
+      assert.equal(operation, internalName);
       assert.deepEqual(received, args);
       return Response.json(
         { code: "oauth_insufficient_scope", error: "Sharing consent required" },
@@ -499,34 +493,29 @@ test("sharing tools preserve access guards and require separate OAuth consent", 
       /scope="pages:read pages:write pages:share"/,
     );
   }
-  assert.deepEqual(
-    tools.find((tool) => tool.name === "manage_project_access").inputSchema.properties.action,
-    {
-      type: "string",
-      enum: ["invite", "set_role", "revoke_invite", "set_organization_access"],
-    },
-  );
+  assert.deepEqual(descriptor.inputSchema.properties.action, {
+    type: "string",
+    enum: ["invite", "set_role", "revoke_invite", "set_domain_view", "set_organization_access"],
+  });
 });
 
 test("Project discovery descriptions distinguish claim reads from Page listings", () => {
   const descriptor = (name) => tools.find((tool) => tool.name === name);
-  for (const name of ["get_project", "list_projects"])
-    assert.match(descriptor(name).description, /claims pending invites/);
-  assert.match(descriptor("get_project").description, /\/project\/ url/);
+  assert.match(descriptor("list_projects").description, /claims pending invites/);
+  assert.match(descriptor("list_projects").description, /\/project\/ url/);
   assert.match(descriptor("list_pages").description, /unopened Project Pages may be omitted/);
   assert.match(
     descriptor("list_pages").inputSchema.properties.project_id.description,
     /owners\/members/,
   );
-  assert.match(descriptor("get_project_access").description, /expiresAt ms/);
+  assert.match(descriptor("get_access").description, /sharing revision/);
 });
 
 test("Project email invitations forward exact email without requiring principal lookup", async () => {
-  const descriptor = tools.find((tool) => tool.name === "manage_project_access");
+  const descriptor = tools.find((tool) => tool.name === "manage_access");
   assert.ok(!descriptor.inputSchema.required.includes("principal"));
   assert.ok(!descriptor.inputSchema.required.includes("role"));
-  assert.match(descriptor.description, /exact email/);
-  assert.match(descriptor.description, /no email sent/);
+  assert.match(descriptor.description, /no invite email sent/);
   for (const fields of [
     { action: "invite", email: "known.person@example.com", role: "commenter" },
     { action: "revoke_invite", invite_id: "invite-fixture" },
@@ -539,7 +528,7 @@ test("Project email invitations forward exact email without requiring principal 
     };
     const receipt = { project_id: args.project_id, revision: 8, members: {}, invites: [] };
     const response = await handleMcp(
-      request("tools/call", { name: "manage_project_access", arguments: args }),
+      request("tools/call", { name: "manage_access", arguments: args }),
       async (operation, received) => {
         assert.equal(operation, "manage_project_access");
         assert.deepEqual(received, args);
@@ -994,8 +983,7 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
           type: "oauth2",
           scopes: [
             ...([
-              "get_page_access",
-              "get_project_access",
+              "get_access",
               "list_pages",
               "search_pages",
               "read_page",
@@ -1003,18 +991,10 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "list_comment_activity",
               "list_page_comments",
               "list_projects",
-              "get_project",
             ].includes(tool.name)
               ? ["pages:read"]
               : ["pages:read", "pages:write"]),
-            ...([
-              "get_page_access",
-              "get_project_access",
-              "manage_page_access",
-              "manage_project_access",
-            ].includes(tool.name)
-              ? ["pages:share"]
-              : []),
+            ...(["get_access", "manage_access"].includes(tool.name) ? ["pages:share"] : []),
           ],
         },
       ],
@@ -1454,12 +1434,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
   });
   const fullTools = (await full.json()).result.tools;
   const gatedTools = (await gated.json()).result.tools;
-  const shareNames = [
-    "get_page_access",
-    "manage_page_access",
-    "get_project_access",
-    "manage_project_access",
-  ];
+  const shareNames = ["get_access", "manage_access"];
   for (const name of shareNames) {
     assert.ok(
       fullTools.some((t) => t.name === name),
@@ -1469,7 +1444,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
   }
   const savedBytes =
     Buffer.byteLength(JSON.stringify(fullTools)) - Buffer.byteLength(JSON.stringify(gatedTools));
-  assert.ok(savedBytes > 2400, `expected >2.4 KB savings, got ${savedBytes} B`);
+  assert.ok(savedBytes > 1300, `expected >1.3 KB savings, got ${savedBytes} B`);
 
   // Calling a gated share tool directly still hits invoke and returns the pages:share challenge.
   const direct = await handleMcp(
@@ -1485,7 +1460,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
         id: 2,
         method: "tools/call",
         params: {
-          name: "manage_page_access",
+          name: "manage_access",
           arguments: {
             page_id: "33333333-3333-4333-8333-333333333333",
             action: "invite",
@@ -1497,11 +1472,13 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
         },
       }),
     }),
-    async () =>
-      Response.json(
+    async (operation) => {
+      assert.equal(operation, "manage_page_access");
+      return Response.json(
         { code: "oauth_insufficient_scope", error: "Missing pages:share scope" },
         { status: 403 },
-      ),
+      );
+    },
     { canShare: false },
   );
   const body = await direct.json();
@@ -1537,6 +1514,83 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
   assert.doesNotMatch(initFull.result.instructions, /Sharing tools are hidden/);
   assert.match(initGated.result.instructions, /Sharing tools are hidden.*pages:share/);
   assert.ok(initGated.result.instructions.length <= 1400);
+});
+
+test("consolidated access and project tools route cleanly and retired names return tool_renamed", async () => {
+  const seen = [];
+  const invoke = async (operation, args) => {
+    seen.push({ operation, args });
+    return Response.json({ ok: true });
+  };
+  for (const [name, args, expectedOp, expectedArgs] of [
+    ["get_access", { page_id: pageId }, "get_page_access", { page_id: pageId }],
+    ["get_access", { project_id: "prj_1" }, "get_project_access", { project_id: "prj_1" }],
+    ["list_projects", { project_id: "prj_1" }, "get_project", { project_id: "prj_1" }],
+    ["list_projects", { limit: 10 }, "list_projects", { limit: 10 }],
+    [
+      "manage_project",
+      { action: "create", title: "Demo", nonce: "n1" },
+      "create_project",
+      { title: "Demo", nonce: "n1" },
+    ],
+    [
+      "manage_project",
+      {
+        action: "update",
+        project_id: "prj_1",
+        title: "Renamed",
+        expected_revision: 2,
+        nonce: "n2",
+      },
+      "update_project",
+      { project_id: "prj_1", title: "Renamed", expected_revision: 2, nonce: "n2" },
+    ],
+  ]) {
+    seen.length = 0;
+    const res = await (
+      await handleMcp(request("tools/call", { name, arguments: args }), invoke)
+    ).json();
+    assert.equal(res.result.isError, undefined, `${name}: ${JSON.stringify(res)}`);
+    assert.deepEqual(seen, [{ operation: expectedOp, args: expectedArgs }]);
+  }
+
+  // Invalid combinations fail cleanly before invoke().
+  for (const [name, args] of [
+    ["get_access", {}],
+    ["get_access", { page_id: pageId, project_id: "prj_1" }],
+    ["manage_access", { action: "invite", expected_revision: 1, nonce: "n" }],
+    ["list_projects", { project_id: "prj_1", limit: 5 }],
+    ["manage_project", { action: "delete", nonce: "n" }],
+    ["manage_project", { action: "create", project_id: "prj_1", title: "x", nonce: "n" }],
+  ]) {
+    const res = await (
+      await handleMcp(request("tools/call", { name, arguments: args }), async () =>
+        assert.fail("must not invoke"),
+      )
+    ).json();
+    assert.equal(res.result.isError, true);
+    assert.equal(res.result.structuredContent.code, "invalid_arguments");
+  }
+
+  // Retired names return tool_renamed naming the consolidated replacement.
+  for (const [oldName, replacement] of [
+    ["get_page_access", "get_access"],
+    ["get_project_access", "get_access"],
+    ["manage_page_access", "manage_access"],
+    ["manage_project_access", "manage_access"],
+    ["get_project", "list_projects"],
+    ["create_project", "manage_project"],
+    ["update_project", "manage_project"],
+  ]) {
+    const res = await (
+      await handleMcp(request("tools/call", { name: oldName, arguments: {} }), async () =>
+        assert.fail("must not invoke"),
+      )
+    ).json();
+    assert.equal(res.result.isError, true);
+    assert.equal(res.result.structuredContent.code, "tool_renamed");
+    assert.match(res.result.structuredContent.error, new RegExp(replacement));
+  }
 });
 
 test("MCP Events stays unavailable until durable delivery and safe transport are integrated", async () => {
