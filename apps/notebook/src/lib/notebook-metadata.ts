@@ -240,7 +240,8 @@ export interface RuntMetadata {
 export interface NotebookMetadataSnapshot {
   kernelspec?: KernelspecSnapshot;
   language_info?: LanguageInfoSnapshot;
-  runt: RuntMetadata;
+  /** Omitted on the wire while the section is empty (a vanilla Jupyter notebook). */
+  runt?: RuntMetadata;
 }
 
 // ---------------------------------------------------------------------------
@@ -489,6 +490,7 @@ export async function setDenoFlexibleNpmImports(enabled: boolean): Promise<boole
   const raw = _handle.get_metadata_snapshot();
   const snapshot = raw && typeof raw === "object" ? (raw as NotebookMetadataSnapshot) : null;
   if (!snapshot) return false;
+  snapshot.runt ??= { schema_version: "1" };
   try {
     const deno = typedSection<DenoMetadata>(snapshot.runt.deno, DENO_FIELDS);
     snapshot.runt.deno = deno
