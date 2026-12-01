@@ -19,9 +19,12 @@ import { browser, host, reconnect } from "./test-helpers.mjs";
 //   and the next edit on that client is accepted;
 // - an edit whose local persist fails is reported to its caller;
 // - a reload after a clean flush yields the document held in memory, and a
-//   reload never drops an edit its caller saw accepted.
+//   reload never drops an edit its caller saw accepted;
+// - no client call hangs, and no client error escapes from a timer or frame.
 //
-// Replay one case with PAGES_SYNC_SEED=<seed>. PAGES_SYNC_RUNS=<n> adds n
+// DURABILITY keeps every edit well inside the limit. LIMITS sets a small limit
+// and adds near-limit and oversized edits. Waits count event-loop turns, never
+// wall time. Replay one case with PAGES_SYNC_SEED=<seed>. PAGES_SYNC_RUNS=<n> adds n
 // random seeds. A failure prints the seed and the step list.
 
 /**
@@ -229,6 +232,30 @@ function changeSize(doc, fn) {
   return size;
 }
 
+/** Turns any one client call may take before the test calls it hung. */
+const SETTLE_TURNS = TIMEOUT_TURNS * 4;
+
+/**
+ * `promise`, or a Violation if it has not settled after SETTLE_TURNS turns.
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {string} what
+ * @returns {Promise<T>}
+ */
+async function bounded(promise, what) {
+  let done = false;
+  const guard = (async () => {
+    for (let i = 0; i < SETTLE_TURNS && !done; i++) await new Promise((r) => setTimeout(r, 0));
+    if (!done) throw new Violation(`${what} did not settle within ${SETTLE_TURNS} turns`);
+  })();
+  try {
+    return /** @type {T} */ (await Promise.race([promise, guard]));
+  } finally {
+    done = true;
+    guard.catch(() => {});
+  }
+}
+
 /** Let queued frames and persistence run. */
 const turns = async (/** @type {number} */ n) => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
@@ -240,8 +267,9 @@ const turns = async (/** @type {number} */ n) => {
  * @param {Profile} profile
  * @param {{ clients: number; steps: Step[] }} plan
  * @param {(line: string) => void} log
+ * @param {unknown[]} faults errors the sync client threw outside any call
  */
-async function run(seed, { limit }, plan, log) {
+async function run(seed, { limit }, plan, log, faults) {
   const random = prng(seed ^ 0x9e3779b9);
   const syncHost = await host();
   /** @type {{ name: string; client: Client; handle: Handle; connected: boolean; mustAccept: boolean }[]} */
@@ -254,12 +282,12 @@ async function run(seed, { limit }, plan, log) {
 
   const first = await makeClient(syncHost, "c0", new MemoryByteStore(), limit);
   first.connect();
-  const created = await first.create({ e: {}, last: "" });
+  const created = await bounded(first.create({ e: {}, last: "" }), "create");
   const treeId = treeIdOf(created);
   const url = created.url;
   syncHost.register(treeId);
-  await first.flush();
-  await first.synchronize(treeId);
+  await bounded(first.flush(), "c0 flush");
+  await bounded(first.synchronize(treeId), "c0 sync round");
   replicas.push({ name: "c0", client: first, handle: created, connected: true, mustAccept: false });
   for (let i = 1; i < plan.clients; i++) {
     const client = await makeClient(syncHost, `c${i}`, new MemoryByteStore(), limit);
@@ -267,7 +295,7 @@ async function run(seed, { limit }, plan, log) {
     replicas.push({
       name: `c${i}`,
       client,
-      handle: await client.find(url),
+      handle: await bounded(client.find(url), `c${i} find`),
       connected: true,
       mustAccept: false,
     });
@@ -280,7 +308,7 @@ async function run(seed, { limit }, plan, log) {
     const live = replicas.filter((r) => r.connected);
     for (let round = 0; round < 40; round++) {
       for (const r of live) {
-        const { outcome } = await r.client.synchronize(treeId);
+        const { outcome } = await bounded(r.client.synchronize(treeId), `${r.name} sync round`);
         if (outcome !== "complete") log(`  ${label}: ${r.name} round ${round} ${outcome}`);
       }
       await turns(2);
@@ -339,14 +367,14 @@ async function run(seed, { limit }, plan, log) {
     const over = bytes > limit;
     const near = !over && bytes > limit - MARGIN;
     if (kind === "fail-persist") {
-      await r.client.flush().catch(() => {});
+      await bounded(r.client.flush(), `${r.name} flush`).catch(() => {});
       r.client.bytes.failNext();
     }
     /** @type {"accepted" | "rejected"} */
     let outcome = "accepted";
     let reason = "";
     try {
-      await r.handle.change(fn);
+      await bounded(Promise.resolve(r.handle.change(fn)), `${r.name} change`);
     } catch (error) {
       outcome = "rejected";
       reason = String(/** @type {any} */ (error)?.message ?? error);
@@ -360,7 +388,7 @@ async function run(seed, { limit }, plan, log) {
     }
     if (kind === "fail-persist") {
       if (outcome === "accepted") {
-        const flushed = await r.client.flush().then(
+        const flushed = await bounded(r.client.flush(), `${r.name} flush`).then(
           () => "flush resolved",
           () => "flush then rejected",
         );
@@ -384,18 +412,18 @@ async function run(seed, { limit }, plan, log) {
   /** @param {number} i */
   async function reload(i) {
     const r = replicas[i];
-    const flushed = await r.client.flush().then(
+    const flushed = await bounded(r.client.flush(), `${r.name} flush`).then(
       () => true,
       () => false,
     );
     const before = r.handle.doc();
     const held = { heads: headsOf(before), content: content(before), keys: editKeys(before) };
-    await r.client.close().catch(() => {});
+    await bounded(r.client.close(), `${r.name} close`).catch(() => {});
     let client;
     let handle;
     try {
       client = await makeClient(syncHost, r.name, r.client.bytes, limit);
-      handle = await client.find(url);
+      handle = await bounded(client.find(url), `${r.name} find`);
     } catch (error) {
       throw new Violation(`${r.name} could not reopen from its store: ${error}`);
     }
@@ -420,51 +448,64 @@ async function run(seed, { limit }, plan, log) {
     if (r.connected) client.connect();
   }
 
-  for (const [index, step] of plan.steps.entries()) {
-    log(`step ${index}: ${JSON.stringify(step)}`);
-    try {
-      switch (step.kind) {
-        case "edit":
-        case "oversize":
-        case "fail-persist":
-          await edit(step.client, step.size, step.kind);
-          break;
-        case "disconnect":
-          if (!replicas[step.client].connected) break;
-          replicas[step.client].client.disconnect();
-          replicas[step.client].connected = false;
-          await turns(2);
-          break;
-        case "reconnect":
-          if (replicas[step.client].connected) break;
-          replicas[step.client].client.connect();
-          replicas[step.client].connected = true;
-          break;
-        case "reload":
-          await reload(step.client);
-          break;
-        case "settle":
-          await converge(`settle at step ${index}`);
-          break;
-      }
-    } catch (error) {
-      if (error instanceof Violation) error.message = `step ${index}: ${error.message}`;
-      throw error;
-    }
+  const noFaults = () => {
+    if (faults.length) throw new Violation(`a sync client threw outside any call: ${faults[0]}`);
+  };
+  try {
+    await steps();
+  } finally {
+    for (const r of replicas) await bounded(r.client.close(), `${r.name} close`).catch(() => {});
   }
-  for (const r of replicas)
-    if (!r.connected) {
-      r.client.connect();
-      r.connected = true;
+
+  async function steps() {
+    for (const [index, step] of plan.steps.entries()) {
+      log(`step ${index}: ${JSON.stringify(step)}`);
+      try {
+        switch (step.kind) {
+          case "edit":
+          case "oversize":
+          case "fail-persist":
+            await edit(step.client, step.size, step.kind);
+            break;
+          case "disconnect":
+            if (!replicas[step.client].connected) break;
+            replicas[step.client].client.disconnect();
+            replicas[step.client].connected = false;
+            await turns(2);
+            break;
+          case "reconnect":
+            if (replicas[step.client].connected) break;
+            replicas[step.client].client.connect();
+            replicas[step.client].connected = true;
+            break;
+          case "reload":
+            await reload(step.client);
+            break;
+          case "settle":
+            await converge(`settle at step ${index}`);
+            break;
+        }
+        await turns(1);
+        noFaults();
+      } catch (error) {
+        if (error instanceof Violation) error.message = `step ${index}: ${error.message}`;
+        throw error;
+      }
     }
-  await converge("final settle");
-  const final = await hostDoc();
-  check(
-    editKeys(final).join(",") === [...accepted.keys()].sort().join(","),
-    `final: the host holds ${editKeys(final)}, accepted ${[...accepted.keys()].sort()}`,
-  );
-  for (let i = 0; i < replicas.length; i++) await reload(i);
-  for (const r of replicas) await r.client.close().catch(() => {});
+    for (const r of replicas)
+      if (!r.connected) {
+        r.client.connect();
+        r.connected = true;
+      }
+    await converge("final settle");
+    const final = await hostDoc();
+    check(
+      editKeys(final).join(",") === [...accepted.keys()].sort().join(","),
+      `final: the host holds ${editKeys(final)}, accepted ${[...accepted.keys()].sort()}`,
+    );
+    for (let i = 0; i < replicas.length; i++) await reload(i);
+    noFaults();
+  }
 }
 
 // ---- Seeds --------------------------------------------------------------------
@@ -480,24 +521,39 @@ function seeds() {
   return [...DEFAULT_SEEDS, ...extra];
 }
 
-/** @param {Profile} profile */
+/**
+ * Run every seed. A client error thrown from a timer or frame handler is
+ * captured and reported against the seed that caused it, instead of ending
+ * the test without one.
+ * @param {Profile} profile
+ */
 async function property(profile) {
   const failures = [];
-  for (const seed of seeds()) {
-    const plan = generate(seed, profile);
-    /** @type {string[]} */
-    const lines = [];
-    try {
-      await run(seed, profile, plan, (line) => lines.push(line));
-    } catch (error) {
-      failures.push(
-        [
-          `seed ${seed} (${plan.clients} clients): ${/** @type {Error} */ (error).message}`,
-          `replay: PAGES_SYNC_SEED=${seed}`,
-          ...lines,
-        ].join("\n"),
-      );
+  /** @type {unknown[]} */
+  const faults = [];
+  process.setUncaughtExceptionCaptureCallback((error) => faults.push(error));
+  try {
+    for (const seed of seeds()) {
+      faults.length = 0;
+      const plan = generate(seed, profile);
+      /** @type {string[]} */
+      const lines = [];
+      try {
+        await run(seed, profile, plan, (line) => lines.push(line), faults);
+      } catch (error) {
+        failures.push(
+          [
+            `seed ${seed} (${plan.clients} clients): ${/** @type {Error} */ (error).message}`,
+            `replay: PAGES_SYNC_SEED=${seed}`,
+            ...lines,
+          ].join("\n"),
+        );
+      }
+      // Let a failed run's timers drain before the next seed starts.
+      await turns(5);
     }
+  } finally {
+    process.setUncaughtExceptionCaptureCallback(null);
   }
   assert.equal(failures.length, 0, failures.join("\n\n"));
 }
