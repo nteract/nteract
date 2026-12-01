@@ -5,7 +5,9 @@ import { proposeAccessUpdate } from "./access.mjs";
 import { SqlStorage } from "./catalog-fixture.mjs";
 import { CATALOG_LANE_HEADER, INBOX_LANE } from "./catalog-lanes.mjs";
 import { world } from "./projects-fixture.mjs";
-import { applyInboxPush, migrateCommentInbox } from "./user-comment-inbox.mjs";
+import { sqliteObject } from "../test/sqlite-object.mjs";
+import { readInbox } from "./comment-inbox-read.mjs";
+import { applyInboxPush, markInboxRead, migrateCommentInbox } from "./user-comment-inbox.mjs";
 
 // The comment inbox's person-facing operations through the public gateway:
 // real Catalogs over SQLite, and real Page hosts answering the shared-Page
@@ -109,12 +111,31 @@ test("a shared row is listed only while the Page host admits the account", async
   assert.equal(answer.body.partial, false);
   assert.deepEqual(
     answer.body.unread,
-    { total: 2, shared: 2, pages: { [open]: 1, [closed]: 1 } },
-    "the count makes no access check and says which part is shared",
+    { total: 2, shared: 2, pages: { [open]: 1 } },
+    "the sums make no access check; a Page is named only once its host confirms",
   );
 
   await share(open, w.member, null);
-  assert.deepEqual(ids(await list("member")), [], "a revoked member sees nothing of the row");
+  const revoked = await list("member");
+  assert.deepEqual(ids(revoked), [], "a revoked member sees nothing of the row");
+  assert.deepEqual(revoked.body.unread, { total: 2, shared: 2, pages: {} });
+});
+
+test("a shared Page whose documents this build does not open lists no row", async (t) => {
+  const { w, push, create, share, list, ids } = await inboxWorld(t);
+  const pageId = await create();
+  await share(pageId, w.member, "viewer");
+  push(w.member, pageId, [thread("a", "m1", person(OTHER))], "shared");
+  assert.deepEqual(ids(await list("member")), ["a"]);
+  // read_page refuses this Page's body to everyone, so its stored quotes
+  // and previews are returned to no member either.
+  const host = w.page(pageId);
+  host.metadata = { ...host.metadata, documentFormats: { "pages.page": 99, "pages.comments": 1 } };
+  await host.ctx.storage.put("host/document", host.metadata);
+  const answer = await list("member");
+  assert.deepEqual(ids(answer), []);
+  assert.equal(answer.body.partial, false);
+  assert.deepEqual(answer.body.unread.pages, {});
 });
 
 test("a Page host that does not answer leaves its rows out and says partial", async (t) => {
@@ -128,6 +149,7 @@ test("a Page host that does not answer leaves its rows out and says partial", as
   const answer = await list("member");
   assert.deepEqual(ids(answer), ["up"]);
   assert.equal(answer.body.partial, true);
+  assert.deepEqual(answer.body.unread, { total: 2, shared: 2, pages: { [up]: 1 } });
   const again = await list("member");
   assert.deepEqual(ids(again), ["down", "up"], "newest arrival first, once the host answers");
   assert.equal(again.body.partial, false);
@@ -160,39 +182,93 @@ test("a mark reads a thread, and mark-all reads what the listing showed", async 
     marks: [{ thread_id: "a", message_id: "m1" }],
   });
   assert.equal(marked.status, 200, JSON.stringify(marked.body));
-  assert.deepEqual(marked.body.unread, { total: 1, shared: 0, pages: { [pageId]: 1 } });
+  assert.deepEqual(marked.body, {
+    held: true,
+    unread: { total: 1, shared: 0, pages: { [pageId]: 1 } },
+  });
   assert.equal(w.faults.get(pageId), "before");
   const listing = await list("owner");
   assert.deepEqual(ids(listing), ["b"]);
   const all = await mark("owner", { through: listing.body.cursor });
   assert.equal(all.status, 200, JSON.stringify(all.body));
-  assert.deepEqual(all.body.unread, { total: 0, shared: 0, pages: {} });
+  assert.deepEqual(all.body, { unread: { total: 0, shared: 0, pages: {} } });
+  const ahead = await mark("owner", { through: listing.body.cursor + 1 });
+  assert.equal(ahead.status, 400, "a cursor no listing returned");
+  assert.equal(ahead.body.code, "invalid_comment_inbox");
 });
 
-test("a mark ahead of the push needs a Page the account can open", async (t) => {
+test("a mark is kept only for a Page the inbox holds, and asks no Page host", async (t) => {
   const { w, push, create, share, list, mark, ids } = await inboxWorld(t);
   const pageId = await create();
   const marks = [{ thread_id: "a", message_id: "m1" }];
-  // The member's view of the Page showed the thread before any push arrived.
   await share(pageId, w.member, "commenter");
+  w.faults.set(pageId, "before");
+  const kept = () =>
+    w.catalogStorage(w.member).sql.exec("SELECT count(*) AS n FROM comment_inbox_reads").one().n;
+  // The member's view of the Page showed the thread before the Page's first
+  // push reached this inbox. Nothing would remove a mark kept now if the
+  // Page were deleted, so none is kept, and the answer says so.
+  await list("member");
   const ahead = await mark("member", { page_id: pageId, marks });
   assert.equal(ahead.status, 200, JSON.stringify(ahead.body));
+  assert.equal(ahead.body.held, false);
+  assert.deepEqual(ahead.body.unread, { total: 0, shared: 0, pages: {} });
+  assert.equal(kept(), 0);
   push(w.member, pageId, [thread("a", "m1", person(OTHER))], "shared");
-  assert.deepEqual(ids(await list("member")), [], "the mark held until its push");
+  const again = await mark("member", { page_id: pageId, marks });
+  assert.equal(again.body.held, true);
+  assert.deepEqual(
+    again.body.unread,
+    { total: 0, shared: 0, pages: {} },
+    "a mark names only the account's own Pages in its counts",
+  );
+  assert.equal(w.faults.get(pageId), "before", "no mark reached the Page host");
+  w.faults.delete(pageId);
+  assert.deepEqual(ids(await list("member")), []);
 
-  const stranger = await mark("stranger", { page_id: pageId, marks });
-  assert.equal(stranger.status, 404, JSON.stringify(stranger.body));
-  assert.equal(stranger.body.code, "page_not_found");
-  const unknown = await mark("owner", { page_id: crypto.randomUUID(), marks });
-  assert.equal(unknown.status, 404, JSON.stringify(unknown.body));
+  const project = await mark("owner", { page_id: `prj_${crypto.randomUUID()}`, marks });
+  assert.equal(project.status, 400, JSON.stringify(project.body));
+  assert.equal(project.body.code, "project_id_as_page_id");
+  const invalid = await mark("owner", { page_id: "not-a-page", marks });
+  assert.equal(invalid.status, 400, JSON.stringify(invalid.body));
+  assert.equal(invalid.body.code, "invalid_page_id");
+});
 
-  const other = await create("Other");
-  w.faults.set(other, "before");
-  const unavailable = await mark("owner", { page_id: other, marks });
-  assert.equal(unavailable.status, 503, JSON.stringify(unavailable.body));
-  assert.equal(unavailable.body.code, "page_unavailable");
-  const retried = await mark("owner", { page_id: other, marks });
-  assert.equal(retried.status, 200, JSON.stringify(retried.body));
+test("a listing's rows and counts are one reading of the inbox", async (t) => {
+  const storage = sqliteObject(t);
+  migrateCommentInbox(storage);
+  const PAGE = "00000001-0000-4000-8000-000000000000";
+  applyInboxPush(
+    storage,
+    {
+      page_id: PAGE,
+      title: "Plan",
+      acl_revision: 1,
+      lifecycle_revision: 1,
+      revision: 1,
+      truncated: false,
+      threads: [thread("a", "m1", person(OTHER))],
+    },
+    { source: "shared" },
+  );
+  // Another tab marks the thread read while the Page host is being asked.
+  const confirm = async () => {
+    markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+    return /** @type {const} */ ("ok");
+  };
+  const answer = await readInbox({
+    storage,
+    principal: "user:fixture:me",
+    args: {},
+    confirm,
+    map: (items, _limit, task) => Promise.all(items.map(task)),
+    concurrency: 1,
+  });
+  assert.deepEqual(
+    answer.threads.map((row) => [row.thread_id, row.unread]),
+    [["a", true]],
+  );
+  assert.deepEqual(answer.unread, { total: 1, shared: 1, pages: { [PAGE]: 1 } });
 });
 
 test("malformed calls are refused before anything is asked or written", async (t) => {
@@ -207,6 +283,7 @@ test("malformed calls are refused before anything is asked or written", async (t
     [mark, { page_id: pageId, marks: [] }, "invalid_comment_inbox"],
     [mark, { page_id: pageId, marks: [{ thread_id: "a" }] }, "invalid_comment_inbox"],
     [mark, { through: -1 }, "invalid_comment_inbox"],
+    [mark, { through: 1 }, "invalid_comment_inbox"],
     [mark, { through: 1, page_id: pageId }, "invalid_comment_inbox"],
   ]) {
     const refused = await call("owner", args);

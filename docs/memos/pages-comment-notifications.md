@@ -345,7 +345,10 @@ argument for harnesses with background calls.
    state machine under its own name; the two should share a runner once the
    second one has run.
 3. The inbox read and the mark-read operation over `/api/tools`
-   (`list_comment_inbox`, `mark_comment_inbox_read`). Done. The agent's read
+   (`list_comment_inbox`, `mark_comment_inbox_read`). Done. A mark is kept
+   only for a Page the inbox holds, since a Page's deletion reaches no other
+   inbox; a viewer whose mark is answered `held: false` sends it again once
+   a listing shows the Page. The agent's read
    through tools that exist (see
    [The queue, without a new tool](#the-queue-without-a-new-tool)) waits on
    the second decision above.

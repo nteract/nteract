@@ -17,12 +17,15 @@
  *
  * `confirm(pageId)` is that check, given by the Catalog: `"ok"`,
  * `"denied"`, or `"unavailable"` for a host that did not answer in time.
+ *
+ * The unread counts make no such check. `total` and `shared` are sums over
+ * every row, so `shared` can count rows a listing leaves out. The per-Page
+ * counts name Pages, so they carry a `shared` Page only when its host
+ * confirmed access in the same request.
  */
 import { HttpError } from "./auth.mjs";
 import {
   CommentInboxError,
-  checkInboxMarks,
-  inboxHolds,
   inboxUnread,
   listInbox,
   markInboxRead,
@@ -44,7 +47,7 @@ export const commentInboxUnavailable = () =>
 
 /** The codes these operations answer that errorResponse does not carry
  * (auth.mjs CLIENT_ERROR_CODES). */
-const INBOX_REFUSAL_CODES = Object.freeze(["comment_inbox_unavailable", "page_unavailable"]);
+const INBOX_REFUSAL_CODES = Object.freeze(["comment_inbox_unavailable"]);
 
 /**
  * An inbox refusal as its JSON response, with its code: a CommentInboxError
@@ -67,17 +70,22 @@ export function inboxRefusal(error) {
 }
 
 /**
- * The unread counts as JSON. `shared` is the part of `total` on Pages the
- * account does not own, counted without the access check a listing makes,
- * so it can exceed what `list_comment_inbox` returns.
+ * inboxUnread's counts as JSON. `shared` is the part of `total` on Pages
+ * the account does not own, counted without the access check a listing
+ * makes, so it can exceed what `list_comment_inbox` returns. `pages` has
+ * the account's own Pages and the `shared` Pages `confirmed` tests true
+ * for.
  *
- * @param {InboxStorage} storage
- * @param {string} principal
+ * @param {ReturnType<typeof inboxUnread>} counts
+ * @param {(pageId: string) => boolean} [confirmed]
  * @returns {UnreadCounts}
  */
-function unreadCounts(storage, principal) {
-  const { total, shared, pages } = inboxUnread(storage, { principal });
-  return { total, shared, pages: Object.fromEntries(pages) };
+function namedCounts({ total, shared, pages }, confirmed = () => false) {
+  /** @type {Record<string, number>} */
+  const named = {};
+  for (const [pageId, { source, unread }] of pages)
+    if (source === "owned" || confirmed(pageId)) named[pageId] = unread;
+  return { total, shared, pages: named };
 }
 
 /**
@@ -98,8 +106,10 @@ function unreadCounts(storage, principal) {
  * whose Page the host denies is left out without a word, as a search hit
  * is. `next_before` is the last row the store returned, kept or not, so a
  * page that lost every row to the check still leads to the next one. A
- * complete read is every `next_before` page and then one listing with
- * `after` set to the first page's `cursor`.
+ * complete read is every `next_before` page and then a catch-up with
+ * `after` set to the first page's `cursor` (listInbox). The rows and the
+ * counts are one reading of the inbox, taken before any host is asked: a
+ * mark that lands while the hosts answer changes neither.
  *
  * @param {{
  *   storage: InboxStorage,
@@ -118,6 +128,7 @@ export async function readInbox({ storage, principal, args, confirm, map, concur
     before: args.before ?? undefined,
     limit: args.limit ?? undefined,
   });
+  const counts = inboxUnread(storage, { principal });
   const shared = [
     ...new Set(listing.threads.filter((row) => row.source === "shared").map((row) => row.page_id)),
   ];
@@ -131,46 +142,37 @@ export async function readInbox({ storage, principal, args, confirm, map, concur
     cursor: listing.cursor,
     next_before: listing.more && last ? last.activity_seq : null,
     partial: answers.includes("unavailable"),
-    unread: unreadCounts(storage, principal),
+    unread: namedCounts(counts, (pageId) => answered.get(pageId) === "ok"),
   };
 }
 
 /**
- * `mark_comment_inbox_read`: record what the account's person has seen, and
- * answer `{ unread }` as it stands afterwards. `args` is one of:
+ * `mark_comment_inbox_read`: record what the account's person has seen.
+ * `args` is one of:
  *
  * - `{ page_id, marks: [{ thread_id, message_id }] }`: for each thread of
- *   one Page, the newest message the person's view displayed.
+ *   one Page, the newest message the person's view displayed. Answers
+ *   `{ held, unread }`.
  * - `{ through }`: every row as it stood at a `cursor` a listing returned.
+ *   Answers `{ unread }`.
  *
- * Marks are kept for a Page the inbox holds, or one the Page host confirms
- * the account can open: a view of the Page can be ahead of the host's push,
- * and a mark for a Page nobody can name would only grow the table. A Page
- * the host denies is `page_not_found`; a host that does not answer is a 503
- * `page_unavailable`, and the viewer sends the mark again.
+ * `unread` is the counts as they stand afterwards, its `pages` the
+ * account's own Pages only: a mark asks no Page host. `held` is whether the
+ * inbox holds the Page and kept the marks (markInboxRead). A view of a Page
+ * can be ahead of the Page's first push to this account, and the answer to
+ * its mark is then `held: false`; the viewer sends the mark again once a
+ * listing shows the Page.
  *
- * @param {{
- *   storage: InboxStorage,
- *   principal: string,
- *   args: Record<string, any>,
- *   confirm: Confirm,
- * }} write
+ * @param {{ storage: InboxStorage, principal: string, args: Record<string, any> }} write
  */
-export async function markInbox({ storage, principal, args, confirm }) {
+export function markInbox({ storage, principal, args }) {
+  const unread = () => namedCounts(inboxUnread(storage, { principal }));
   if (args.through !== undefined && args.through !== null) {
     if (args.page_id !== undefined || args.marks !== undefined)
       throw new CommentInboxError("through doesn't combine with page_id or marks");
     markInboxReadThrough(storage, { through: args.through });
-    return { unread: unreadCounts(storage, principal) };
+    return { unread: unread() };
   }
-  const read = { pageId: args.page_id, marks: args.marks };
-  checkInboxMarks(read);
-  if (!inboxHolds(storage, read.pageId)) {
-    const answer = await confirm(read.pageId);
-    if (answer === "unavailable")
-      throw new HttpError(503, "The Page did not answer; send the mark again", "page_unavailable");
-    if (answer !== "ok") throw new HttpError(404, "Page not found", "page_not_found");
-  }
-  markInboxRead(storage, read);
-  return { unread: unreadCounts(storage, principal) };
+  const held = markInboxRead(storage, { pageId: args.page_id, marks: args.marks });
+  return { held, unread: unread() };
 }

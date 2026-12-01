@@ -139,11 +139,26 @@ test("a thread the account only holds notifies once, until the account takes par
   assert.deepEqual(ids(), ["a"], "a reply after the account wrote in it");
 });
 
-test("a read mark that arrives before its message's push still holds", (t) => {
+test("a mark is kept only for a Page the inbox holds", (t) => {
   const { storage, apply, ids } = inbox(t);
-  markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+  const mark = () =>
+    markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+  const kept = () => storage.sql.exec("SELECT count(*) AS n FROM comment_inbox_reads").one().n;
+  // No push has named the Page, so its deletion would not reach this inbox.
+  assert.equal(mark(), false);
+  assert.equal(kept(), 0);
   apply(push(PAGE, 1, [thread("a", "m1", person(OTHER))]));
+  assert.deepEqual(ids(), ["a"]);
+  assert.equal(mark(), true);
   assert.deepEqual(ids(), []);
+  applyInboxRemoval(storage, {
+    page_id: PAGE,
+    acl_revision: 1,
+    lifecycle_revision: 2,
+    revision: 1,
+  });
+  assert.equal(mark(), false, "a Page in Trash takes no new mark");
+  assert.equal(kept(), 1, "and keeps the ones it had, for its return");
 });
 
 test("rows order by arrival, and a row moves only when its newest message changes", (t) => {
@@ -248,7 +263,8 @@ test("a late mark for an older message leaves the thread read", (t) => {
 });
 
 test("a thread keeps its latest few marks", (t) => {
-  const { storage } = inbox(t);
+  const { storage, apply } = inbox(t);
+  for (const pageId of [PAGE, SECOND]) apply(push(pageId, 1, [thread("held", "x", person(ME))]));
   for (let n = 1; n <= INBOX_MARKS_PER_THREAD + 3; n++)
     markInboxRead(storage, {
       pageId: PAGE,
@@ -266,7 +282,7 @@ test("a thread keeps its latest few marks", (t) => {
 });
 
 test("late marks for older messages never evict the mark that reads the row", (t) => {
-  const { storage, apply, ids } = inbox(t);
+  const { storage, apply, ids, list } = inbox(t);
   const mark = (message_id) =>
     markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id }] });
   const last = INBOX_MARKS_PER_THREAD + 1;
@@ -277,7 +293,7 @@ test("late marks for older messages never evict the mark that reads the row", (t
   assert.deepEqual(ids(), [], "a full set of delayed marks arrived after the newest");
   // The same through mark-all, which prunes every Page.
   apply(push(SECOND, 1, [thread("b", "n1", person(OTHER))]));
-  markInboxReadThrough(storage, { through: 9 });
+  markInboxReadThrough(storage, { through: list().cursor });
   assert.deepEqual(ids(), []);
   assert.equal(
     storage.sql.exec("SELECT count(*) AS n FROM comment_inbox_reads WHERE page_id = ?", PAGE).one()
@@ -422,18 +438,48 @@ test("the unread count is per Page, and mark-all reads only what the person saw"
     total: 3,
     shared: 2,
     pages: new Map([
-      [PAGE, 1],
-      [SECOND, 2],
+      [PAGE, { source: "owned", unread: 1 }],
+      [SECOND, { source: "shared", unread: 2 }],
     ]),
   });
   const { cursor } = list();
+  // A cursor no listing returned yet: sent again after a lost answer, it
+  // would read the rows that arrived in between.
+  assert.throws(
+    () => markInboxReadThrough(storage, { through: cursor + 1 }),
+    (error) => error instanceof CommentInboxError,
+  );
+  assert.equal(inboxUnread(storage, { principal: ME }).total, 3);
   apply(push(PAGE, 2, [thread("a", "m5", person(OTHER)), thread("b", "m2", person(ME))]));
   markInboxReadThrough(storage, { through: cursor });
   assert.deepEqual(inboxUnread(storage, { principal: ME }), {
     total: 1,
     shared: 0,
-    pages: new Map([[PAGE, 1]]),
+    pages: new Map([[PAGE, { source: "owned", unread: 1 }]]),
   });
+});
+
+test("a catch-up after a cursor pages with the same after", (t) => {
+  const { apply, list } = inbox(t);
+  apply(push(PAGE, 1, [thread("old", "m1", person(OTHER))]));
+  const { cursor } = list();
+  apply(
+    push(PAGE, 2, [
+      thread("old", "m1", person(OTHER)),
+      thread("first", "m2", person(OTHER)),
+      thread("second", "m3", person(OTHER)),
+    ]),
+  );
+  const newest = list({ after: cursor, limit: 1 });
+  assert.equal(newest.threads.length, 1);
+  assert.equal(newest.more, true, "one listing is not the whole catch-up");
+  const rest = list({ after: cursor, before: newest.threads[0].activity_seq, limit: 1 });
+  assert.equal(rest.more, false);
+  assert.deepEqual(
+    [newest.threads[0].thread_id, rest.threads[0].thread_id].sort(),
+    ["first", "second"],
+    "the rows that arrived after the cursor, and not the one before it",
+  );
 });
 
 test("the inbox holds a Page a host pushed, until a removal", (t) => {

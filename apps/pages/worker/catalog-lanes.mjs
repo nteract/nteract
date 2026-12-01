@@ -41,10 +41,10 @@
  *   host calls it while this Catalog's queue waits on that same host: a
  *   purge the Catalog started removes the Page from this inbox before it
  *   answers. In the queue that call would wait for the purge that is
- *   waiting for it. A listing or a mark awaits Page hosts (the shared-Page
- *   check), and a Page host may push into this lane while either waits, so
- *   nothing here may wait for the serial queue or for another request in
- *   this lane. The Catalog checks that a `/internal/catalog` request in this
+ *   waiting for it. A listing awaits Page hosts (the shared-Page check),
+ *   and a Page host may push into this lane while it waits, so nothing here
+ *   may wait for the serial queue or for another request in this lane. A
+ *   mark awaits nothing. The Catalog checks that a `/internal/catalog` request in this
  *   lane names one of INBOX_OPERATIONS and refuses anything else.
  *
  * The gateway builds every Catalog forward with `forwarded()`, which copies

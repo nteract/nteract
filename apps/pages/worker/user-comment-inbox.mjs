@@ -600,13 +600,17 @@ export function inboxHolds(storage, pageId) {
  * message_id }]`, on one Page: for each thread, the newest message their
  * view displayed (model/comment-order.mjs). A mark joins the thread's
  * earlier ones and never replaces them, so a late request that names an
- * older message leaves the thread read. Nothing checks that the inbox holds
- * the thread, because the person's view of the Page can be ahead of the
- * host's push; the caller admits only Pages the account can open. Marks for
+ * older message leaves the thread read.
+ *
+ * Marks are kept only for a Page the inbox holds (inboxHolds), and the
+ * answer says whether they were. A Page's permanent deletion reaches the
+ * inboxes the Page pushed to and no others, so a mark for any other Page
+ * would have nothing to remove it; a purged Page is one of those. Within a
+ * held Page nothing checks that the inbox holds the thread, because the
+ * person's view of the Page can be ahead of the host's push. Marks for
  * threads the inbox does not hold are kept for the INBOX_READ_MARKS_MAX
  * threads of the Page marked last, so a caller that names made-up threads
- * cannot grow the table. A purged Page takes no mark: the request was
- * admitted before the deletion and nothing would remove what it wrote.
+ * cannot grow the table.
  *
  * @param {InboxStorage} storage
  * @param {{
@@ -614,12 +618,13 @@ export function inboxHolds(storage, pageId) {
  *   marks: { thread_id: string, message_id: string }[],
  *   now?: number,
  * }} read As received; refused unless it holds this shape.
+ * @returns {boolean} Whether the inbox holds the Page and kept the marks.
  */
 export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
   checkInboxMarks({ pageId, marks });
   const { sql } = storage;
-  storage.transactionSync(() => {
-    if (fenceOf(sql, pageId)?.purged) return;
+  return storage.transactionSync(() => {
+    if (!inboxHolds(storage, pageId)) return false;
     for (const { thread_id, message_id } of marks)
       sql.exec(
         `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
@@ -650,13 +655,16 @@ export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
       pageId,
       INBOX_READ_MARKS_MAX,
     );
+    return true;
   });
 }
 
 /**
  * Mark every row read as it stood at `through`, an `activity_seq` a listing
  * returned as its `cursor`. A row that took a later number stays unread, so
- * a reply that arrives while the person looks at the list is not lost.
+ * a reply that arrives while the person looks at the list is not lost. A
+ * `through` ahead of the inbox's counter is refused: sent again after a
+ * lost answer, it would read rows that arrived in between.
  *
  * @param {InboxStorage} storage
  * @param {{ through: number, now?: number }} read
@@ -665,6 +673,9 @@ export function markInboxReadThrough(storage, { through, now = Date.now() }) {
   if (!isCount(through)) throw invalid("through must be a cursor a listing returned");
   const { sql } = storage;
   storage.transactionSync(() => {
+    const state = sql.exec("SELECT activity_seq FROM comment_inbox_state WHERE id = 1").one();
+    if (through > Number(state.activity_seq))
+      throw invalid("through must be a cursor a listing returned");
     sql.exec(
       `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
       SELECT page_id, thread_id, last_message_id, ? FROM comment_inbox_threads
@@ -715,9 +726,11 @@ const VIEW_FILTER = Object.freeze({
  * reader that kept the last `cursor` it was given; `before` keeps rows that
  * arrived before an `activity_seq`, for the next page. A row whose newest
  * message changes takes a new number, so a row that moves up between two
- * `before` pages is in neither: a complete read is the `before` pages and
- * then one listing with `after` set to the first page's `cursor`. Rows are
- * candidates: see the module header for `shared` ones.
+ * `before` pages is in neither. A complete read is the `before` pages, then
+ * a catch-up: a listing with `after` set to the first page's `cursor`, and
+ * its own `before` pages with that same `after`. The reader keeps a new
+ * cursor only once a catch-up ends. Rows are candidates: see the module
+ * header for `shared` ones.
  *
  * @param {InboxStorage} storage
  * @param {{
@@ -782,14 +795,20 @@ export function listInbox(
 
 /**
  * How many rows are unread for this account's person: `{ total, shared,
- * pages }`. `pages` maps each Page with any to its count, and `shared` is
- * the part of `total` on Pages the account does not own. Nothing here
- * confirms access, so `shared` can count rows a listing would leave out;
- * `total - shared` counts only the account's own Pages.
+ * pages }`. `pages` maps each Page with any to `{ source, unread }`, and
+ * `shared` is the part of `total` on Pages the account does not own.
+ * Nothing here confirms access, so `shared` can count rows a listing would
+ * leave out, and a `shared` entry of `pages` names a Page the account may
+ * no longer open: a caller returns such an entry only for a Page whose host
+ * confirmed access. `total - shared` counts only the account's own Pages.
  *
  * @param {InboxStorage} storage
  * @param {{ principal: string }} query
- * @returns {{ total: number, shared: number, pages: Map<string, number> }}
+ * @returns {{
+ *   total: number,
+ *   shared: number,
+ *   pages: Map<string, { source: "owned" | "shared", unread: number }>,
+ * }}
  */
 export function inboxUnread(storage, { principal }) {
   if (!isText(principal, PRINCIPAL_MAX) || !principal) throw invalid("principal is required");
@@ -807,5 +826,11 @@ export function inboxUnread(storage, { principal }) {
     total += row.unread;
     if (row.source === "shared") shared += row.unread;
   }
-  return { total, shared, pages: new Map(rows.map((row) => [row.page_id, row.unread])) };
+  return {
+    total,
+    shared,
+    pages: new Map(
+      rows.map((row) => [row.page_id, { source: row.source, unread: Number(row.unread) }]),
+    ),
+  };
 }

@@ -1607,8 +1607,9 @@ async function searchPages(request, env, identity, args) {
  * (comment-inbox-read.mjs), in the caller's own Catalog. They read and
  * write only the account's inbox tables, so they run in the Catalog's
  * `inbox` lane, outside its serial queue (catalog-lanes.mjs), under the
- * tool deadline. A mark names message ids, so a repeat writes nothing new
- * and either operation is safe to send again.
+ * tool deadline. A mark names message ids, and a mark-all a cursor the
+ * inbox has already reached, so a repeat writes nothing new and either
+ * operation is safe to send again.
  */
 async function commentInbox(request, env, identity, operation, args) {
   const timing = timingFor(request);
@@ -5052,17 +5053,17 @@ export class Catalog {
       const storage = this.commentInboxStorage();
       if (!storage) throw commentInboxUnavailable();
       const principal = identity.principal;
-      const confirm = (pageId) => this.confirmInboxPage(request, pageId);
       if (operation === "mark_comment_inbox_read") {
         requireWrite(identity);
-        return json(await markInbox({ storage, principal, args, confirm }));
+        if (args.page_id !== undefined) requirePageIdArgument(args.page_id);
+        return json(markInbox({ storage, principal, args }));
       }
       return json({
         ...(await readInbox({
           storage,
           principal,
           args,
-          confirm,
+          confirm: (pageId) => this.confirmInboxPage(request, pageId),
           map: boundedMap,
           concurrency: sharedCheckBounds.concurrency,
         })),
@@ -5077,12 +5078,17 @@ export class Catalog {
 
   /** Whether the caller can open one Page, for the comment inbox
    * (comment-inbox-read.mjs `confirm`): the Page host's check with the
-   * caller's credentials finds the Page active. A Page in Trash is denied,
-   * as its rows are removed from every inbox. */
+   * caller's credentials finds the Page active with its documents opened
+   * (`documents_unopened` absent), as a shared search hit needs
+   * (confirmSearchHit). A Page in Trash is denied, as its rows are removed
+   * from every inbox; so is one whose documents this build does not open,
+   * since read_page serves none of it. */
   async confirmInboxPage(request, pageId) {
     const check = await this.verifyShared(request, pageId);
     if (check.status === "unavailable") return "unavailable";
-    return check.status === "ok" && (!check.page?.state || check.page.state === "active")
+    return check.status === "ok" &&
+      (!check.page?.state || check.page.state === "active") &&
+      check.page?.documents_unopened !== true
       ? "ok"
       : "denied";
   }
@@ -5795,15 +5801,22 @@ export class Catalog {
   }
 }
 
+/** Whether a shared-Page check reports `documents_unopened`: a reader of
+ * the search index or of the comment inbox is on (search-gate.mjs,
+ * comment-inbox-gate.mjs). Both return a shared Page's stored text only for
+ * a Page whose documents open. */
+const formatsReported = (env) => searchIndexEnabled(env) || commentInboxEnabled(env);
+
 /** A shared-Page check's answer. A check answered from the host record and
  * one answered by the loaded host both build it here. Fields after title let
  * the caller's Catalog index this grant; the listing returns only page_id,
  * title and content_updated_at from it. `observed` is the title's observation
- * (`{ at, keep }`). With `search` (the search gate is on, search-gate.mjs),
- * `documents_unopened: true` marks a record whose documents this build does
- * not open (formatRefusal): its body is served to no one, so search shows
- * none of its text (search-catalog.mjs). Listings ignore it. */
-function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt, search = false }) {
+ * (`{ at, keep }`). With `formats` (formatsReported), `documents_unopened:
+ * true` marks a record whose documents this build does not open
+ * (formatRefusal): its body is served to no one, so search shows none of
+ * its text (search-catalog.mjs) and the comment inbox none of its rows
+ * (comment-inbox-read.mjs). Listings ignore it. */
+function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt, formats = false }) {
   const access = pageAccess(metadata, identity);
   const audience = openedAudienceKey(metadata, identity, access);
   return {
@@ -5823,7 +5836,7 @@ function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt, 
     ...(observed?.keep && { title_keep_time: true }),
     // When this host last accepted a content change, or null.
     content_updated_at: contentUpdatedAt ?? null,
-    ...(search && !recordFormatsWritten(metadata) && { documents_unopened: true }),
+    ...(formats && !recordFormatsWritten(metadata) && { documents_unopened: true }),
   };
 }
 
@@ -6117,7 +6130,7 @@ export class Page {
         title: stored.title,
         observed: { at: stored.observed_at, keep: stored.keep !== false },
         contentUpdatedAt: acceptedTime(activity?.content_updated_at),
-        search: searchIndexEnabled(this.env),
+        formats: formatsReported(this.env),
       }),
     );
   }
@@ -8787,7 +8800,7 @@ export class Page {
                 keep: this.titleProjection?.record?.keep !== false,
               },
               contentUpdatedAt: this.contentActivity?.value ?? null,
-              search: searchIndexEnabled(this.env),
+              formats: formatsReported(this.env),
             },
           ),
         );
