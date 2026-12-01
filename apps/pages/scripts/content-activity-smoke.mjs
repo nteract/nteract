@@ -189,11 +189,19 @@ async function inboxLink(label, timeout = 30_000) {
   for (;;) {
     await tab.goto(origin + "/pages");
     const link = tab.locator("a.library-inbox");
-    await expect(link).toBeVisible();
-    if (label.test((await link.getAttribute("aria-label")) ?? "")) return link;
-    if (Date.now() >= deadline)
-      throw Error(`The Inbox never read ${label}: ${await link.getAttribute("aria-label")}`);
-    await sleep(500);
+    // The count arrives after the library paints. Wait for its answer before
+    // deciding to load again: a reload drops the request in flight.
+    try {
+      await expect(link).toHaveAttribute("aria-label", label, {
+        timeout: Math.max(1_000, Math.min(10_000, deadline - Date.now())),
+      });
+      return link;
+    } catch (error) {
+      if (Date.now() >= deadline)
+        throw Error(`The Inbox never read ${label}: ${await link.getAttribute("aria-label")}`, {
+          cause: error,
+        });
+    }
   }
 }
 
