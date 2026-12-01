@@ -126,14 +126,12 @@ export const searchBackfillMachine = defineMachine({
     ["scheduled", "failed", "only a running pass reports an outcome"],
     ["complete", "passed", "only a running pass reports an outcome"],
     ["complete", "failed", "only a running pass reports an outcome"],
-    ["unknown", "unarmed", "only entering scheduled arms the alarm"],
-    ["running", "unarmed", "only entering scheduled arms the alarm"],
-    ["complete", "unarmed", "only entering scheduled arms the alarm"],
   ],
   cases: {
     "unknown/noticed": ["due", "waiting", "nothing"],
     "complete/noticed": ["due", "waiting", "nothing"],
     "scheduled/noticed": ["sooner", "not-sooner"],
+    "scheduled/unarmed": ["current", "stale"],
     "running/passed": ["more", "waiting", "done", "changed"],
     "running/changed": ["first", "again"],
   },
@@ -163,7 +161,7 @@ export const searchBackfillMachine = defineMachine({
         retryTime(event.retryAt);
       },
       failed: (event) => time(event.now, "now"),
-      unarmed: () => {},
+      unarmed: (event) => time(event.at, "at"),
       changed: () => {},
     },
     effects: { arm: (effect) => time(effect.at, "at"), pass: () => {} },
@@ -214,7 +212,8 @@ export const searchBackfillMachine = defineMachine({
         return schedule(event.now + retryDelay(attempt), attempt);
       }
       case "unarmed":
-        // scheduled only (see unreachable).
+        if (state.name !== "scheduled" || state.at !== event.at)
+          return reject(state, "the failed arm no longer owns the scheduled state");
         return { state: { name: "unknown" }, effects: [] };
       case "changed":
         if (state.name === "running")
@@ -312,8 +311,10 @@ export async function backfillPass({
       if (!missing.has(pageId)) outcome.clear.push(pageId);
       else if (declined(answer)) outcome.settle.push(pageId);
       else outcome.raise.push(pageId);
-    } else if (answer.recipient === true) outcome.settle.push(pageId);
-    else outcome.tombstone.push(pageId);
+    } else if (answer.recipient === true) {
+      if (answer.outcome === "synced") outcome.settle.push(pageId);
+      else outcome.raise.push(pageId);
+    } else outcome.tombstone.push(pageId);
   }
   dropIndexedPages(storage, outcome.drop);
   for (const pageId of outcome.tombstone) {
@@ -381,7 +382,7 @@ export class SearchBackfill {
       await this.arm(at);
     } catch (error) {
       this.onError(error);
-      await this.#step({ type: "unarmed" });
+      await this.#step({ type: "unarmed", at });
     }
   }
 

@@ -675,19 +675,15 @@ const CACHE_HINTS = Object.freeze({
  */
 export const SEARCH_TOOL = tool(
   "search_pages",
-  "Search titles and body text of Pages you own or were shared directly; best matches first, each with up to 3 sections (heading is read_page's section; snippet marks are [start, end]). Project-member and link-only Pages aren't searched: use list_pages. indexing.pending or partial:true: a miss doesn't prove absence. See /llms/search.txt.",
+  "Search titles and body text of owned or directly shared Pages (up to 3 sections/Page). Not for Project-member or link-only Pages (use list_pages). See /llms/search.txt.",
   {
     query: {
       ...string,
-      description:
-        'All words must match (stemmed; last word as prefix); "quotes" match a phrase. Empty lists newest.',
+      description: 'All words match (last word prefix); "quotes" for phrases; empty lists newest.',
     },
-    limit: { ...integer, description: "1-50, default 20. No cursor." },
-    sort: {
-      ...choice(...SEARCH_SORTS),
-      description: "relevance (default) or recent (newest content first).",
-    },
-    project_id: { ...project, description: "Only this Project's Pages; a Project you own." },
+    limit: { ...integer, description: "1-50 (default 20); no cursor." },
+    sort: choice(...SEARCH_SORTS),
+    project_id: { ...project, description: "Owned Project filter." },
     access: { ...choice("owned", "shared"), description: "shared excludes project_id." },
   },
   [],

@@ -268,7 +268,10 @@ export function Library({
     reported.current = libraryRequest(next);
     applied.current = libraryPath("/", next);
     latest.current.onViewChange(next, { replace: false });
-    if (!sameLibraryRequest(next, listing.params()) || view.failed) listing.load(next);
+    if (!sameLibraryRequest(next, listing.params()) || view.failed) {
+      listing.load(next);
+      if (view.failed) bodySearch.show(next);
+    }
   };
 
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
@@ -423,7 +426,9 @@ export function Library({
           onSubmit={(event) => {
             event.preventDefault();
             // A search reports itself once it lists, like typing.
-            listing.load({ ...listing.params(), query: text });
+            const next = { ...listing.params(), query: text };
+            listing.load(next);
+            bodySearch.show(next);
           }}
         >
           <label className="picker-search library-search">
@@ -563,7 +568,15 @@ export function Library({
         )}
         {view.failed && !unknownProject && (
           <p className="index-status library-state">
-            <button className="subtle-button" onClick={() => onRetry(() => listing.load(params))}>
+            <button
+              className="subtle-button"
+              onClick={() =>
+                onRetry(() => {
+                  listing.load(params);
+                  bodySearch.show(params);
+                })
+              }
+            >
               Try again
             </button>
           </p>

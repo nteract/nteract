@@ -2431,3 +2431,50 @@ test("a library that unmounts while the chunk loads asks nothing once it is in",
   await settle();
   assert.deepEqual(searches(calls), []);
 });
+
+test("Try again and Enter resubmit both retry a failed body search for the same query", async () => {
+  const calls = [];
+  let failList = true;
+  let failBody = true;
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        view: { query: "heron" },
+        tool: async (name, args) => {
+          calls.push([name, args]);
+          if (name === "search_pages") {
+            return later(() => {
+              if (failBody) throw new TypeError("Failed to fetch");
+              return bodyAnswer([bodyHit(7)]);
+            });
+          }
+          if (failList) throw new TypeError("Failed to fetch");
+          return { pages: [], next_cursor: null };
+        },
+        onRetry: (retry) => retry(),
+      }),
+    ),
+  );
+  const { host } = app;
+  await settle();
+  assert.equal(host.querySelector(".library-text"), null);
+  const beforeTryAgain = searches(calls).length;
+  assert.ok(beforeTryAgain >= 1);
+
+  // Try again recovers list_pages, while search_pages still fails transiently.
+  failList = false;
+  await click(button(host, "Try again"));
+  await settle();
+  const afterTryAgain = searches(calls).length;
+  assert.ok(afterTryAgain > beforeTryAgain, "Try again re-runs body search");
+  assert.equal(host.querySelector(".library-text"), null);
+
+  // Pressing Enter on the unchanged query retries search_pages and shows hits.
+  failBody = false;
+  await submitSearch(host);
+  await settle();
+  assert.ok(searches(calls).length > afterTryAgain, "Enter resubmit re-runs body search");
+  assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7"]);
+  await app.unmount();
+});

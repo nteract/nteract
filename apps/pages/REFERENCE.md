@@ -5459,7 +5459,8 @@ On by default. The Worker's `PAGES_SEARCH_INDEX` sets it
 | Anything else | Off. A mistyped value never runs under the default label |
 
 With search off, no Page host or Catalog reads or writes anything described
-here, and `search_pages` answers 404 `search_unavailable`. The design record
+here, `/api/tools` `search_pages` answers 404 `search_unavailable`, and MCP
+omits the tool and answers `unknown_tool`. The design record
 is the [indexed search memo](../../docs/memos/pages-indexed-search.md).
 
 Each Catalog stores the label its index was last brought current under. A
