@@ -39,7 +39,7 @@
 //   (model/page.mjs).
 //
 // Every other write is dropped by `settle`: set_node, set_image, a dataframe
-// edit, replace_block_markdown, move_block, delete_block and a new block.
+// edit, and a new block.
 // The batch's marker repair runs before any operation and calls `forget`.
 import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.mjs";

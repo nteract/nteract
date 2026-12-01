@@ -7,12 +7,13 @@ import { applyPageOperation, createPageData, initializePage, orderedBlockIds } f
 import {
   blockMarkdown,
   markdownlessNode,
+  quotableNodeType,
   textPath,
   unknownNodeNotice,
   validateRichSpans,
 } from "./richtext.mjs";
 import { projectReadContent } from "./read-content.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.mjs";
 import { pagePreview } from "./page-preview.mjs";
 
 const S = (value) => new A.ImmutableString(value);
@@ -82,19 +83,22 @@ test("the notice quotes only a short identifier", () => {
   assert.equal(unknownNodeNotice(undefined), "[Unsupported node]");
 });
 
-test("replace_block_markdown refuses a block holding an unknown node; text edits keep it", () => {
+test("replace_nodes refuses a range holding an unknown node; text edits keep it", () => {
   const { doc, id } = futureChart();
   assert.equal(markdownlessNode(doc.blocks[id]), "future-chart");
+  const nodes = nodeAddresses(doc, id);
   assert.throws(
     () =>
       apply(doc, [
         {
-          op: "replace_block_markdown",
-          node_id: blockAddress(doc, id),
+          op: "replace_nodes",
+          node_id: nodes[0],
+          through_node_id: nodes.at(-1),
           markdown: "Before\n\nAfter",
         },
       ]),
-    (error) => error.code === "markdownless_node" && /holds a future-chart/.test(error.message),
+    (error) =>
+      error.code === "markdownless_node" && /would lose a future-chart/.test(error.message),
   );
   const edited = apply(doc, [
     {
@@ -135,31 +139,46 @@ test("markdownlessNode names unknown types and unknown parents, never known ones
     (text) => text.indexOf("After") - 1,
   );
   assert.equal(markdownlessNode(nested.doc.blocks[nested.id]), "callout");
+  const nodes = nodeAddresses(nested.doc, nested.id);
   assert.throws(
     () =>
       apply(nested.doc, [
         {
-          op: "replace_block_markdown",
-          node_id: blockAddress(nested.doc, nested.id),
+          op: "replace_nodes",
+          node_id: nodes[0],
+          through_node_id: nodes.at(-1),
           markdown: "x",
         },
       ]),
-    (error) => error.code === "markdownless_node",
+    (error) => error.code === "newer_content",
   );
 });
 
-test("the refusal quotes only a short identifier", () => {
+test("read_page quotes only a short identifier for an unknown node, and replace_nodes refuses it", () => {
   const odd = withUnknown(
     "Before\n\nAfter",
     { type: "<b>bad</b>", parents: [], attrs: {}, isEmbed: false },
     (text) => text.indexOf("After") - 1,
   );
+  assert.equal(quotableNodeType(markdownlessNode(odd.doc.blocks[odd.id])), null);
+  const read = projectReadContent(odd.doc, {});
+  const unknown = read.outline.find((entry) => entry.type === "unknown");
+  assert.equal(unknown?.node_type, null);
+  assert.ok(read.blocks[0].markdown.includes("Unsupported node"));
+  assert.ok(!read.blocks[0].markdown.includes("<b>"));
+  const nodes = nodeAddresses(odd.doc, odd.id);
   assert.throws(
     () =>
       apply(odd.doc, [
-        { op: "replace_block_markdown", node_id: blockAddress(odd.doc, odd.id), markdown: "x" },
+        {
+          op: "replace_nodes",
+          node_id: nodes[0],
+          through_node_id: nodes.at(-1),
+          markdown: "x",
+        },
       ]),
     (error) =>
+      error.code === "markdownless_node" &&
       /a node this version of Pages doesn't know/.test(error.message) &&
       !error.message.includes("<b>"),
   );

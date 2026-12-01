@@ -562,9 +562,8 @@ test("a stored pages-opaque marker an older build wrote reads as an unknown node
 });
 
 test("a list item that opens with a block other than a paragraph reads back and writes back unchanged", async () => {
-  const { applyPageOperation, createPageData, initializePage, orderedBlockIds } =
-    await import("./page.mjs");
-  const { blockMarkdown, textPath } = await import("./richtext.mjs");
+  const { createPageData, initializePage, orderedBlockIds } = await import("./page.mjs");
+  const { blockMarkdown, setRichMarkdownKeepingNodes, textPath } = await import("./richtext.mjs");
   const { updateSpansConfig } = await import("./marks.mjs");
   const { stampSpans } = await import("./schema-features.mjs");
   const pageId = "44444444-4444-4444-8444-444444444444";
@@ -679,14 +678,7 @@ test("a list item that opens with a block other than a paragraph reads back and 
     assert.ok(read.outline[0].node_id, expected);
     // Writing the read back unchanged writes nothing.
     const after = A.change(A.clone(doc), (draft) =>
-      applyPageOperation(draft, {
-        operation: "edit_page",
-        arguments: {
-          operations: [
-            { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown: expected },
-          ],
-        },
-      }),
+      setRichMarkdownKeepingNodes(draft, id, expected),
     );
     assert.deepEqual(A.getHeads(after), A.getHeads(doc), expected);
     assert.equal(blockMarkdown(after.blocks[id]), expected);

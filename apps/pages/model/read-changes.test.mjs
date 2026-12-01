@@ -813,6 +813,7 @@ test("inserted and moved blocks carry before_node_id, so the feed rebuilds block
     const last = blockAddress(doc, orderedBlockIds(doc).at(-1));
     doc = edit(doc, [{ op: "insert_markdown", markdown, after_node_id: last }]);
   }
+  const keys = orderedBlockIds(doc);
   const blocks = (current) => orderedBlockIds(current).map((key) => blockAddress(current, key));
   const baseline = blocks(doc);
   const heads = A.getHeads(doc);
@@ -823,17 +824,28 @@ test("inserted and moved blocks carry before_node_id, so the feed rebuilds block
     draft.blocks[key] = { position: positionForInsertion(draft, null), richText: "" };
     setRichMarkdown(draft, key, "Front");
   });
+  const moved = A.change(A.clone(doc), (draft) => {
+    draft.blocks[keys[2]].position = positionForInsertion(draft, null, keys[2]);
+  });
+  const replacedBlock = A.change(A.clone(doc), (draft) => {
+    delete draft.blocks[keys[1]];
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          { op: "insert_markdown", markdown: "Replacement", after_node_id: baseline[0] },
+        ],
+      },
+    });
+  });
   const cases = {
     "a block at the front": front,
     "insert between": [{ op: "insert_markdown", markdown: "Between", after_node_id: baseline[0] }],
     "insert after the last block": [
       { op: "insert_markdown", markdown: "End", after_node_id: baseline[2] },
     ],
-    "a move": [{ op: "move_block", node_id: baseline[2], after_node_id: null }],
-    "insert next to a deletion": [
-      { op: "delete_block", node_id: baseline[1] },
-      { op: "insert_markdown", markdown: "Replacement", after_node_id: baseline[0] },
-    ],
+    "a move": moved,
+    "insert next to a deletion": replacedBlock,
   };
   for (const [name, change] of Object.entries(cases)) {
     const after = Array.isArray(change) ? edit(doc, change) : change;

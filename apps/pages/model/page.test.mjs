@@ -11,7 +11,8 @@ import {
 import { projectComments } from "./comments.mjs";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { richDoc } from "./richtext.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { refusalReason } from "./edit-refusals.mjs";
 import { PagesLink, PagesImage } from "./wordgard-doc.mjs";
 function page(markdown = "Hello 🌊 people") {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Test" }));
@@ -185,16 +186,34 @@ test("replace_match keeps an empty paragraph Markdown can't represent", () => {
   assert.equal(richDoc(matched.blocks[id]).content.length, 2);
   assert.equal(projectPage(matched).blocks[0].markdown, "Hope you can change this.");
 });
-test("replace_block_markdown replaces the block with exactly the Markdown it is given", () => {
+test("replace_nodes replaces the nodes with exactly the Markdown it is given", () => {
   const { doc, id } = leadingEmptyParagraph();
+  const nodes = nodeAddresses(doc, id);
   const replaced = edit(doc, [
     {
-      op: "replace_block_markdown",
-      node_id: blockAddress(doc, id),
+      op: "replace_nodes",
+      node_id: nodes[0],
+      through_node_id: nodes.at(-1),
       markdown: projectPage(doc).blocks[0].markdown,
     },
   ]);
   // Markdown has no empty paragraph, so the replacement has one paragraph.
   assert.equal(richDoc(replaced.blocks[id]).content.length, 1);
   assert.equal(projectPage(replaced).blocks[0].markdown, "Hope you can edit this.");
+});
+test("retired block operations are refused with op_unknown", () => {
+  const doc = page();
+  const id = orderedBlockIds(doc)[0];
+  const node_id = blockAddress(doc, id);
+  for (const op of [
+    { op: "replace_block_markdown", node_id, markdown: "Rewritten" },
+    { op: "delete_block", node_id },
+    { op: "move_block", node_id, after_node_id: null },
+  ]) {
+    assert.throws(
+      () => edit(doc, [op]),
+      (error) => error.editReason === "op_unknown" && refusalReason(error) === "op_unknown",
+      op.op,
+    );
+  }
 });

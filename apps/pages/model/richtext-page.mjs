@@ -454,7 +454,7 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
   const moved = unmatched.find((entry) => shifted.has(entry));
   if (moved && !unmatched.some((entry) => textElsewhere.has(entry)))
     refuse(
-      `The ${container(moved)} holding ${moved.kind.name} ${moved.kind.name === VIEW_BLOCK ? readViewNode(moved.node.param).view_id : moved.node.param.binding.source_id} changed position: a ${container(moved)} was added, removed or moved before it, or the ${moved.kind.name}'s line went into another ${container(moved)}. A Markdown rewrite can't follow a ${moved.kind.name} through that. Make the structural change with insert_node, move_block and delete_node by node_id, or change only text outside the ${moved.kind.name}'s ${container(moved)} with replace_match or insert_markdown.`,
+      `The ${container(moved)} holding ${moved.kind.name} ${moved.kind.name === VIEW_BLOCK ? readViewNode(moved.node.param).view_id : moved.node.param.binding.source_id} changed position: a ${container(moved)} was added, removed or moved before it, or the ${moved.kind.name}'s line went into another ${container(moved)}. A Markdown rewrite can't follow a ${moved.kind.name} through that. Make the structural change with insert_node, move_nodes and delete_node by node_id, or change only text outside the ${moved.kind.name}'s ${container(moved)} with replace_match or insert_markdown.`,
     );
   const movedText = unmatched.find((entry) => textElsewhere.has(entry));
   if (movedText) problems.set("moved", movedText.kind);

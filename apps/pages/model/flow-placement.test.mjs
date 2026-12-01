@@ -129,10 +129,11 @@ test("a last block too long to search with a passage operation is left as it is"
   assert.ok(result.edits[0].node_id);
 });
 
-test("with blocks deleted, a batch's appends make one new block and fill it", () => {
-  const doc = page("Old");
+test("with no blocks, a batch's appends make one new block and fill it", () => {
+  const doc = A.change(page("Old"), (draft) => {
+    delete draft.blocks[KEY];
+  });
   const { doc: after } = edit(doc, [
-    { op: "delete_block", node_id: blockAddress(doc, KEY) },
     { op: "insert_markdown", markdown: "One" },
     { op: "insert_markdown", markdown: "Two" },
   ]);
@@ -141,49 +142,13 @@ test("with blocks deleted, a batch's appends make one new block and fill it", ()
   assert.equal(all(after), "One\n\nTwo");
 });
 
-test("an append never lands in a block a later operation deletes or rewrites", () => {
-  const doc = page("Old body");
-  const block = blockAddress(doc, KEY);
-  for (const operations of [
-    [
-      { op: "insert_markdown", markdown: "Kept" },
-      { op: "delete_block", node_id: block },
-    ],
-    [
-      { op: "delete_block", node_id: block },
-      { op: "insert_markdown", markdown: "Kept" },
-    ],
-  ]) {
-    const { doc: after } = edit(doc, operations);
-    assert.equal(all(after), "Kept", JSON.stringify(operations.map((op) => op.op)));
-  }
-  const { doc: rewritten } = edit(doc, [
-    { op: "insert_markdown", markdown: "Kept", after_node_id: null },
-    { op: "replace_block_markdown", node_id: block, markdown: "New body" },
-  ]);
-  assert.equal(all(rewritten), "Kept\n\nNew body");
-  // A rewrite earlier in the batch is followed by the appends, in its block.
-  const { doc: first } = edit(doc, [
-    { op: "replace_block_markdown", node_id: block, markdown: "New body" },
-    { op: "insert_markdown", markdown: "Then this" },
-  ]);
-  assert.deepEqual(orderedBlockIds(first), [KEY]);
-  assert.equal(all(first), "New body\n\nThen this");
-});
-
-test("an append stays out of a block a later operation moves or inserts after", () => {
+test("an append stays out of a block a later operation inserts after", () => {
   // The Page holds two blocks: KEY, then `last`.
   let doc = page("First");
   doc = edit(doc, [
     { op: "insert_markdown", markdown: "> Quote", after_node_id: blockAddress(doc, KEY) },
   ]).doc;
   const last = orderedBlockIds(doc).at(-1);
-  // A later move of the last block leaves the append at the end of the Page.
-  const moved = edit(doc, [
-    { op: "insert_markdown", markdown: "Tail" },
-    { op: "move_block", node_id: blockAddress(doc, last), after_node_id: null },
-  ]).doc;
-  assert.equal(all(moved), "> Quote\n\nFirst\n\nTail");
   // A later insert after the last block's id goes after it, then the append.
   const after = edit(doc, [
     { op: "insert_markdown", markdown: "Appended" },

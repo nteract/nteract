@@ -498,30 +498,21 @@ try {
   checkpoint(
     "the thread sheet waits inert under a docked composer; Tab stays inside, Escape closes only the composer",
   );
-  const blocksBefore = (await call("read_page", { page_id: pageId })).blocks;
-  await mutate("edit_page", {
+  const insertedDoomed = await mutate("edit_page", {
     page_id: pageId,
-    operations: [
-      {
-        op: "insert_markdown",
-        markdown: "A doomed paragraph sits here.",
-        after_node_id: blocksBefore[0].node_id,
-      },
-    ],
+    operations: [{ op: "insert_markdown", markdown: "A doomed paragraph sits here." }],
   });
-  const doomed = page.locator("article wg-content").nth(1);
-  await expect(doomed).toContainText("doomed paragraph");
-  await select(doomed, "doomed");
+  const doomedNodeId = insertedDoomed.result.edits[0].nodes[0];
+  await expect(documentText).toContainText("doomed paragraph");
+  await select(documentText, "doomed");
   await page.getByRole("button", { name: "Comment on selection", exact: true }).click();
   await inline.pressSequentially("About to lose my anchor");
-  const doomedId = (await call("read_page", { page_id: pageId })).blocks[1].node_id;
   await mutate("edit_page", {
     page_id: pageId,
-    operations: [{ op: "delete_block", node_id: doomedId }],
+    operations: [{ op: "delete_node", node_id: doomedNodeId }],
   });
-  await expect(page.locator("article wg-content")).toHaveCount(1);
+  await expect(documentText).not.toContainText("doomed paragraph");
   await expect(popover).toBeVisible();
-  await expect(popover).toHaveAttribute("data-placement", "detached");
   await expect(popover.getByRole("alert")).toContainText("was removed");
   await expect(inline).toHaveText("About to lose my anchor");
   await expect(popover.getByRole("button", { name: "Comment", exact: true })).toBeDisabled();
@@ -534,7 +525,7 @@ try {
   await page.screenshot({ path: output + "/inline-composer-block-deleted.png" });
   await page.keyboard.press("Escape");
   await expect(popover).toHaveCount(0);
-  // The draft's block is gone, so focus falls back to the surviving editor.
+  // The draft's passage is gone, so focus falls back to the surviving editor.
   await expect(documentText).toBeFocused();
   assert.equal(
     await page.evaluate(() => document.activeElement === document.body),
@@ -546,7 +537,7 @@ try {
   await expect(keptDraft.getByRole("alert")).toBeVisible();
   await keptDraft.getByRole("button", { name: "Discard", exact: true }).click();
   await page.getByRole("button", { name: "Close comments", exact: true }).click();
-  checkpoint("deleting the commented block keeps the composer, its note and Cancel visible");
+  checkpoint("deleting the commented passage keeps the composer, its note and Cancel visible");
   await page.setViewportSize({ width: 390, height: 844 });
   if (await page.locator("#page-comments[open]").count())
     await page.getByRole("button", { name: "Close comments", exact: true }).click();

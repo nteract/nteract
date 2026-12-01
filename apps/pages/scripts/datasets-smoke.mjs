@@ -547,17 +547,14 @@ try {
   );
 
   const rewrite = await editPage([
-    { op: "replace_block_markdown", node_id: holderId, markdown: "gone" },
+    { op: "replace_nodes", node_id: node.nodes[0], markdown: "gone" },
   ]);
   assert.equal(rewrite.status, 400);
   assert.equal(rewrite.body.code, "markdownless_node", JSON.stringify(rewrite.body));
   const missing = await editPage([dataframe("0".repeat(64))]);
   assert.equal(missing.status, 404, JSON.stringify(missing.body));
   assert.equal(missing.body.code, "dataset_not_found");
-  const line = `[Dataframe: Usage by day](${dataset.asset_url})`;
-  const kept = await editPage([
-    { op: "replace_block_markdown", node_id: holderId, markdown: `Intro\n\n${line}` },
-  ]);
+  const kept = await editPage([{ op: "insert_markdown", after_node_id: null, markdown: "Intro" }]);
   assert.equal(kept.status, 200, JSON.stringify(kept.body));
   await expect(tables(viewer)).toHaveCount(1, { timeout: 15000 });
   await expect(tables(viewer).first()).toContainText("browser", { timeout: 20000 });
@@ -572,7 +569,9 @@ try {
   assert.ok([200, 201].includes(image.status), await image.clone().text());
   const notDataset = await editPage([dataframe((await image.json()).asset_id)]);
   assert.equal(notDataset.status, 415, JSON.stringify(notDataset.body));
-  complete("A rewrite keeps a dataframe by its line; missing assets and images can't become one");
+  complete(
+    "replace_nodes refuses a dataframe; insert_markdown writes before it; missing assets and images can't become one",
+  );
 
   // A person's path: drop a .parquet file into the editor.
   await content(owner).click();
@@ -698,7 +697,7 @@ try {
   await expect(selected(other)).toHaveCount(0);
   await expect.poll(drawnOutlines).toBe(1);
   const removed = await editPage([
-    { op: "delete_block", node_id: apart.body.result.edits[0].node_id },
+    { op: "delete_node", node_id: apart.body.result.edits[0].nodes[0] },
   ]);
   assert.equal(removed.status, 200, JSON.stringify(removed.body));
   for (const page of [owner, viewer]) await expect(tables(page)).toHaveCount(2, { timeout: 15000 });
