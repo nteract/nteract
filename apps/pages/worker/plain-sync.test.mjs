@@ -58,8 +58,8 @@ async function fixture(t) {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
   const storage = new Storage();
-  // The write costs are plain sync's own, without search.
-  const env = { ...auth.env, PAGES_SEARCH_INDEX: "false" };
+  // The write costs are plain sync's own, without search or the comment inbox.
+  const env = { ...auth.env, PAGES_SEARCH_INDEX: "false", PAGES_COMMENT_INBOX: "false" };
   const token = auth.apiKey();
   const pages = [];
   const page = () => {

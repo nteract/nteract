@@ -502,6 +502,7 @@ import {
   CommentInboxError,
   applyInboxPush,
   applyInboxRemoval,
+  commentInboxExists,
   migrateCommentInbox,
 } from "./user-comment-inbox.mjs";
 import {
@@ -4961,14 +4962,26 @@ export class Catalog {
 
   /** `/internal/comment-inbox-push` (`{ source, push }`) and
    * `/internal/comment-inbox-remove` (the removal) from a Page host
-   * (comment-inbox-writer.mjs). Unknown while the gate is off; host only. A
-   * malformed delivery is a 400 with the CommentInboxError's code. */
+   * (comment-inbox-writer.mjs). Host only. A malformed delivery is a 400
+   * with the CommentInboxError's code.
+   *
+   * Unknown while the gate is off, with one exception: a purged Page's
+   * removal is honored, so turning the inbox off never strands a deleted
+   * Page's rows. An object with no inbox tables holds nothing and says so
+   * without creating any. */
   async commentInboxWrite(request, pathname) {
-    const storage = this.commentInboxStorage();
-    if (!storage) throw new HttpError(404, "Not found");
+    const enabled = this.commentInboxStorage();
+    const removing = pathname === "/internal/comment-inbox-remove";
+    if (!enabled && !removing) throw new HttpError(404, "Not found");
     if (request.headers.has("authorization") || request.headers.has("cookie"))
       throw new HttpError(403, "Host only");
     const body = await readJson(request);
+    if (!enabled) {
+      if (body?.purged !== true) throw new HttpError(404, "Not found");
+      if (!commentInboxExists(this.ctx.storage)) return json({ applied: true });
+      migrateCommentInbox(this.ctx.storage);
+    }
+    const storage = this.ctx.storage;
     try {
       return json(
         pathname === "/internal/comment-inbox-push"
@@ -6657,6 +6670,11 @@ export class Page {
     this.commentInbox?.pump();
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();
+    // The frame's change is applied after its handler hands it over, so a
+    // comment it carries asks for an inbox pass only now. A resident
+    // socket's `serve()` starts that pass; a socket woken from hibernation
+    // has no such loop, so this handler pumps once more before it ends.
+    this.commentInbox?.pump();
   }
 
   async webSocketClose(ws, code, reason) {
@@ -8080,14 +8098,15 @@ export class Page {
     // lifecycle repeats it. With the search gate off it reads and writes
     // nothing (search-gate.mjs).
     if (searchIndexEnabled(this.env) && this.env.CATALOGS) await this.removeFromSearchIndexes();
-    // The same for every comment inbox that holds the Page, purged so its
-    // read marks go too. With the comment inbox gate off it reads and writes
-    // nothing (comment-inbox-gate.mjs).
-    if (commentInboxEnabled(this.env) && this.env.CATALOGS) await this.removeFromCommentInboxes();
+    // The same for every comment inbox the Page reached, purged so its read
+    // marks go too. It runs whatever the comment inbox gate says: a Page
+    // pushed while the inbox was on is removed after it is turned off. A
+    // Page that never pushed has no record, and the step reads one key.
+    if (this.env.CATALOGS) await this.removeFromCommentInboxes();
   }
 
   /** removeDeletedInboxPage (comment-inbox-writer.mjs) for this deleted
-   * Page. Only with the comment inbox gate on. */
+   * Page. */
   removeFromCommentInboxes() {
     return removeDeletedInboxPage({
       storage: this.ctx.storage,
@@ -10744,6 +10763,7 @@ export class Page {
       Promise.all([
         disconnected,
         this.contentActivity?.serve(disconnected),
+        this.commentInbox?.serve(disconnected),
         projectLease.serve(disconnected),
         usageSession.serve(disconnected),
       ]),

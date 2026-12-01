@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { catalogFixture, id, owner } from "./catalog-fixture.mjs";
-import { listInbox } from "./user-comment-inbox.mjs";
+import { commentInboxExists, listInbox } from "./user-comment-inbox.mjs";
 
 // The comment inbox routes on a real Catalog object with SQLite storage.
 
-/** A Catalog world with search off, and the comment inbox on unless
- * `gate: false`. */
+/** A Catalog world with search off. The comment inbox is on, as by
+ * default, unless `gate: false` sets PAGES_COMMENT_INBOX to `false`. */
 async function inboxWorld(t, { gate = true } = {}) {
   const f = await catalogFixture(t, { sql: true });
   f.env.PAGES_SEARCH_INDEX = "false";
-  if (gate) f.env.PAGES_COMMENT_INBOX = "true";
+  if (!gate) f.env.PAGES_COMMENT_INBOX = "false";
   /** A host-to-host request to `principal`'s Catalog. */
   const host = async (principal, path, body, headers = {}) => {
     const response = await f.catalog(principal).fetch(
@@ -123,4 +123,34 @@ test("a valid push applies and lists; a malformed one is refused with its code",
   });
   assert.deepEqual(removed, { status: 200, body: { applied: true } });
   assert.deepEqual(listInbox(w.catalog(owner).ctx.storage, { principal: owner }).threads, []);
+});
+
+test("with the gate off a purged Page's removal still applies, and creates no table", async (t) => {
+  const w = await inboxWorld(t);
+  await w.host(owner, "/internal/comment-inbox-push", { source: "owned", push: push(1) });
+  w.env.PAGES_COMMENT_INBOX = "false";
+  const purge = (n) => ({
+    page_id: id(n),
+    acl_revision: 1,
+    lifecycle_revision: 2,
+    revision: 1,
+    purged: true,
+  });
+  const storage = w.catalog(owner).ctx.storage;
+  assert.deepEqual(await w.host(owner, "/internal/comment-inbox-remove", purge(1)), {
+    status: 200,
+    body: { applied: true },
+  });
+  assert.deepEqual(
+    storage.sql.exec("SELECT page_id FROM comment_inbox_threads").toArray(),
+    [],
+    "the deleted Page's rows are gone",
+  );
+  // An account the inbox never reached holds nothing, and gets no tables.
+  const other = "user:fixture:never-reached";
+  assert.deepEqual(await w.host(other, "/internal/comment-inbox-remove", purge(1)), {
+    status: 200,
+    body: { applied: true },
+  });
+  assert.equal(commentInboxExists(w.catalog(other).ctx.storage), false);
 });

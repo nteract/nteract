@@ -35,6 +35,15 @@ import { SearchCallRefused, pushWriterMachine } from "./search-push-writer.mjs";
  * ones are stored as the outcome, and any failed delivery fails the pass.
  * Deliveries run `commentInboxBounds.concurrency` at a time.
  *
+ * The record also keeps `reached`: every principal a push was ever sent
+ * to. A removal for Trash or lost access leaves the read marks in that
+ * principal's inbox and takes the principal out of `held`, so `held` alone
+ * would let a later purge skip an inbox that still has marks.
+ * removeDeletedInboxPage sends the purge to everyone in `reached`.
+ *
+ * A Page with no record and no recipient, such as one nobody has commented
+ * on, sends and stores nothing: most Pages never write a record.
+ *
  * An active Page whose comments document is not open sends and stores
  * nothing: its recipients depend on the threads, so nothing is known about
  * who should hold it. A Page that is not active has no recipients, so every
@@ -44,13 +53,36 @@ import { SearchCallRefused, pushWriterMachine } from "./search-push-writer.mjs";
  * events and effect. As there, `requested` and `restored` start nothing;
  * only `start` and `tick`, from a live request's `pump()`, do, because
  * celld drops I/O started in a request that has already responded. The
- * comments document's `change` listener only calls `request()`.
+ * comments document's `change` listener only calls `request()`. A comment
+ * that arrives over a socket is applied after its frame's handler has
+ * pumped, so each resident socket's request also runs `serve()`, which
+ * pumps when a request arrives.
  */
 export const commentInboxBounds = Object.freeze({ concurrency: 4, timeoutMs: 10_000 });
 
 export const commentInboxWriterMachine = pushWriterMachine("comment-inbox-writer");
 
 const RECORD_LABEL = "comment inbox push";
+
+/** The stored comment inbox push record: search-push.mjs's pushRecord shape
+ * plus `reached`, a sorted list of principals (absent reads as none). */
+function inboxRecord(value) {
+  const record = pushRecord(value, RECORD_LABEL);
+  if (!record) return null;
+  const reached = record.reached ?? [];
+  if (!Array.isArray(reached) || reached.some((principal) => typeof principal !== "string"))
+    throw Error(`The ${RECORD_LABEL} record is malformed`);
+  return record.reached ? record : { ...record, reached };
+}
+
+/** `record` holding `reached` (sorted), or `record` itself when it already
+ * does. */
+function withReached(record, reached) {
+  const known = record?.reached;
+  const same =
+    known?.length === reached.length && known.every((principal, i) => principal === reached[i]);
+  return !record || same ? record : { ...record, reached };
+}
 
 /**
  * Runs the machine for one Page host.
@@ -77,6 +109,8 @@ export class CommentInboxWriter {
   #started = 0;
   /** `sync()` calls waiting for pass `pass` to end. */
   #waiters = [];
+  /** Resolvers for `serve()` loops waiting for a request. */
+  #sleepers = new Set();
   constructor({
     storage,
     build,
@@ -123,24 +157,48 @@ export class CommentInboxWriter {
   }
 
   async #pending() {
-    const record = pushRecord(await this.storage.get(COMMENT_INBOX_PUSH_KEY), RECORD_LABEL);
+    const record = inboxRecord(await this.storage.get(COMMENT_INBOX_PUSH_KEY));
     const metadata = this.metadata();
     if (pageState(metadata) !== "active")
       return Boolean(record) && syncPending(record, { heads: null, recipients: [] });
     const built = await this.build();
     if (!built) return false;
-    if (!record) return true;
+    const recipients = inboxRecipients(metadata, built.threads);
+    if (!record) return recipients.length > 0;
     return (
-      syncPending(record, {
-        heads: this.heads(),
-        recipients: inboxRecipients(metadata, built.threads),
-      }) || record.snapshot !== (await inboxSnapshot(built))
+      syncPending(record, { heads: this.heads(), recipients }) ||
+      record.snapshot !== (await inboxSnapshot(built))
     );
   }
 
-  /** Ask for a pass. Safe from any context: it waits for `pump()`. */
+  /** Ask for a pass. Safe from any context: it waits for `pump()`, which a
+   * `serve()` loop runs at once when there is one. */
   request() {
     this.#step({ type: "requested" });
+    this.#wake();
+  }
+
+  /** From a live request that stays open, such as a resident socket's: pump
+   * whenever a pass is asked for, until `until` settles or the host stops.
+   * Its continuations run in the caller's request, so a pass it starts is
+   * held by a request that has not responded. */
+  async serve(until) {
+    let open = true;
+    const close = () => {
+      open = false;
+      this.#wake();
+    };
+    until.then(close, close);
+    while (open && !this.#stopped) {
+      this.pump();
+      await new Promise((resolve) => this.#sleepers.add(resolve));
+    }
+  }
+
+  #wake() {
+    const sleepers = [...this.#sleepers];
+    this.#sleepers.clear();
+    for (const resolve of sleepers) resolve();
   }
 
   /** From a live request: start a queued pass, or a retry that is due.
@@ -176,7 +234,10 @@ export class CommentInboxWriter {
   #step(event) {
     const result = commentInboxWriterMachine.step(this.#state, event);
     this.#state = result.state;
-    if (this.#stopped) this.#answer(Infinity, "stopped");
+    if (this.#stopped) {
+      this.#answer(Infinity, "stopped");
+      this.#wake();
+    }
     for (const effect of result.effects)
       if (effect.type === "sync") this.hold(this.#sync(++this.#started));
   }
@@ -206,7 +267,7 @@ export class CommentInboxWriter {
 
   /** One pass. Returns `synced` or `failed`, or nothing once stopped. */
   async #pass() {
-    const record = pushRecord(await this.storage.get(COMMENT_INBOX_PUSH_KEY), RECORD_LABEL);
+    const record = inboxRecord(await this.storage.get(COMMENT_INBOX_PUSH_KEY));
     if (this.#stopped) return;
     const metadata = this.metadata();
     // Without a record every principal in `held` would read as removed.
@@ -215,18 +276,27 @@ export class CommentInboxWriter {
     const built = active ? await this.build() : null;
     if (this.#stopped) return;
     if (active && !built) return "synced";
+    const recipients = inboxRecipients(metadata, built?.threads ?? []);
+    if (!record && !recipients.length) return "synced";
     const state = built ? nextPushState(record, await inboxSnapshot(built), null) : null;
     const plan = planSync(record, {
-      recipients: inboxRecipients(metadata, built?.threads ?? []),
+      recipients,
       revision: state?.revision ?? null,
       built: Boolean(state),
     });
-    const ahead = aheadRecord(record, {
-      state,
-      heads: built?.heads ?? null,
-      pushes: plan.pushes,
-      removals: plan.removals,
-    });
+    // aheadRecord builds a record of its own fields, so `reached` is put on
+    // whatever it returns: everyone reached before, and this pass's pushes.
+    const ahead = withReached(
+      aheadRecord(record, {
+        state,
+        heads: built?.heads ?? null,
+        pushes: plan.pushes,
+        removals: plan.removals,
+      }),
+      [
+        ...new Set([...(record?.reached ?? []), ...plan.pushes.map((push) => push.principal)]),
+      ].sort(),
+    );
     if (this.#stopped) return;
     if (ahead !== record) {
       await this.storage.put(COMMENT_INBOX_PUSH_KEY, ahead);
@@ -298,20 +368,23 @@ export class CommentInboxWriter {
 
 /**
  * The comment inbox step of a permanent deletion (purge or tombstone), run
- * by the Page host's `retireIndex` lifecycle effect while the comment inbox
- * gate is on. The writer is stopped by then; the record
- * (`COMMENT_INBOX_PUSH_KEY`) still names every principal whose inbox may
- * hold the Page.
+ * by the Page host's `retireIndex` lifecycle effect whatever the comment
+ * inbox gate says: a deployment that turned the inbox off still removes a
+ * deleted Page from the inboxes it reached, and a Catalog honors a purged
+ * removal with the gate off (comment-inbox-gate.mjs). The writer is stopped
+ * by then; the record (`COMMENT_INBOX_PUSH_KEY`) still names every
+ * principal whose inbox may hold the Page's rows (`held`) or its read marks
+ * (`reached`).
  *
  * Sends `/internal/comment-inbox-remove`, purged, at `metadata`'s revisions
  * (the deleted record's) and the record's push revision, to every principal
- * in `held`, `bounds.concurrency` at a time, through `send` (the writer's
- * contract). A principal leaves `held` on the answers removeDeletedPage
- * (search-push-writer.mjs) drops one for: a 200, logged through `onError`
- * when not `applied`, or a 400, logged. Every other outcome keeps it. The
- * reduced record is stored; once `held` is empty the record is deleted.
- * Throws while any principal is kept, so the lifecycle repeats the step. No
- * record: nothing to do.
+ * in `held` or `reached`, `bounds.concurrency` at a time, through `send`
+ * (the writer's contract). A principal leaves both on the answers
+ * removeDeletedPage (search-push-writer.mjs) drops one for: a 200, logged
+ * through `onError` when not `applied`, or a 400, logged. Every other
+ * outcome keeps it. The reduced record is stored; once no principal is left
+ * the record is deleted. Throws while any principal is kept, so the
+ * lifecycle repeats the step. No record: nothing to do.
  */
 export async function removeDeletedInboxPage({
   storage,
@@ -320,9 +393,9 @@ export async function removeDeletedInboxPage({
   onError = () => {},
   bounds = commentInboxBounds,
 }) {
-  const record = pushRecord(await storage.get(COMMENT_INBOX_PUSH_KEY), RECORD_LABEL);
+  const record = inboxRecord(await storage.get(COMMENT_INBOX_PUSH_KEY));
   if (!record) return;
-  const principals = Object.keys(record.held);
+  const principals = [...new Set([...Object.keys(record.held), ...record.reached])];
   const body = inboxRemoval({
     pageId: metadata.pageId,
     ...pushRevisions(metadata),
@@ -353,7 +426,12 @@ export async function removeDeletedInboxPage({
   if (left.length < principals.length)
     await storage.put(COMMENT_INBOX_PUSH_KEY, {
       ...record,
-      held: Object.fromEntries(left.map((principal) => [principal, record.held[principal]])),
+      held: Object.fromEntries(
+        left
+          .filter((principal) => Object.hasOwn(record.held, principal))
+          .map((principal) => [principal, record.held[principal]]),
+      ),
+      reached: record.reached.filter((principal) => left.includes(principal)),
     });
   throw Error(`${left.length} comment inboxes did not answer the Page's removal`, {
     cause: unanswered,

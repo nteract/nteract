@@ -16,10 +16,12 @@
  *   changed, so the inbox sorts by arrival and a reader's cursor is one
  *   number for every Page. A message's `created_at` is its author's clock
  *   and orders nothing.
- * - Read marks. `comment_inbox_reads` holds, per thread, the id of the
- *   newest message the account's person has seen. A mark may arrive before
- *   the push that describes its message, and it outlives a removal, so a
- *   Page that leaves Trash notifies no one again.
+ * - Read marks. `comment_inbox_reads` holds, per thread, the ids of the
+ *   last few messages the account's person was shown as its newest
+ *   (INBOX_MARKS_PER_THREAD). A mark may arrive before the push that
+ *   describes its message, and a late request from another tab may name an
+ *   older message; keeping a few means neither undoes a newer mark. Marks
+ *   outlive a removal, so a Page that leaves Trash notifies no one again.
  *
  * Unread. A row is unread for the account's person when its newest message
  * was written by anyone else, their own agent included
@@ -107,16 +109,17 @@ export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
       )`,
       `CREATE INDEX IF NOT EXISTS comment_inbox_threads_activity
         ON comment_inbox_threads (activity_seq)`,
-      // Normative, the only copy: the newest message of a thread this
-      // account's person has seen. No push, removal or rebuild of the
-      // projection clears it; a push drops the marks of threads the Page no
-      // longer has, and a purged Page's removal drops the Page's.
+      // Normative, the only copy: messages this account's person was shown
+      // as the newest of a thread, the latest INBOX_MARKS_PER_THREAD per
+      // thread. No removal or rebuild of the projection clears it; a push
+      // drops the marks of threads it no longer names, and a purged Page's
+      // removal drops the Page's.
       `CREATE TABLE IF NOT EXISTS comment_inbox_reads (
         page_id TEXT NOT NULL,
         thread_id TEXT NOT NULL,
         message_id TEXT NOT NULL,
         read_at INTEGER NOT NULL,
-        PRIMARY KEY (page_id, thread_id)
+        PRIMARY KEY (page_id, thread_id, message_id)
       )`,
       // Normative: the arrival counter. It never decreases, so a cursor a
       // reader kept stays meaningful after rows are deleted.
@@ -128,6 +131,17 @@ export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
     ]),
   }),
 ]);
+
+/** Whether this object has inbox tables: the inbox was on for it at some
+ * time. A deployment that turned the inbox off still honors a purged
+ * Page's removal for an object that has them. */
+export function commentInboxExists(storage) {
+  return (
+    storage.sql
+      .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'comment_inbox_schema'")
+      .toArray().length > 0
+  );
+}
 
 /** Create or upgrade the inbox tables. Returns the schema version. */
 export function migrateCommentInbox(storage, now) {
@@ -144,6 +158,8 @@ const ID_MAX = 256;
 const PRINCIPAL_MAX = 1024;
 /** The most read marks one markInboxRead call takes. */
 export const INBOX_READ_MARKS_MAX = COMMENT_INBOX_BOUNDS.threads;
+/** The read marks kept per thread, newest first. */
+export const INBOX_MARKS_PER_THREAD = 4;
 export const INBOX_DEFAULT_LIMIT = 50;
 export const INBOX_MAX_LIMIT = 100;
 
@@ -285,8 +301,10 @@ function reserveActivity(sql, count) {
  * A row keeps its `activity_seq` while its newest message is the one
  * stored. A new row, or a row whose newest message changed, takes the next
  * numbers, the push's newest row the highest. Unless the push is
- * `truncated`, the read marks of threads it does not name are dropped: the
- * thread is gone, or this account no longer takes part in it.
+ * `truncated`, a thread the inbox held and the push does not name loses its
+ * read marks: the thread is gone, or this account no longer takes part in
+ * it. Marks for a thread the inbox never held stay, because the person's
+ * view of the Page can be ahead of a push still on its way.
  */
 export function applyInboxPush(storage, push, { source, now = Date.now() }) {
   const threads = validatePush(push, source);
@@ -335,13 +353,16 @@ export function applyInboxPush(storage, push, { source, now = Date.now() }) {
         thread.last.preview,
         arrival.get(thread.thread_id) ?? held.get(thread.thread_id).activity_seq,
       );
-    if (!push.truncated)
-      sql.exec(
-        `DELETE FROM comment_inbox_reads WHERE page_id = ? AND thread_id NOT IN
-          (SELECT thread_id FROM comment_inbox_threads WHERE page_id = ?)`,
-        push.page_id,
-        push.page_id,
-      );
+    if (!push.truncated) {
+      const named = new Set(threads.map((thread) => thread.thread_id));
+      for (const thread_id of held.keys())
+        if (!named.has(thread_id))
+          sql.exec(
+            "DELETE FROM comment_inbox_reads WHERE page_id = ? AND thread_id = ?",
+            push.page_id,
+            thread_id,
+          );
+    }
     sql.exec(
       `INSERT INTO comment_inbox_pages (page_id, source, title, acl_revision,
         lifecycle_revision, revision, truncated, removed, applied_at)
@@ -405,13 +426,32 @@ export function applyInboxRemoval(storage, removal, { now = Date.now() } = {}) {
   });
 }
 
+/** Keep the latest INBOX_MARKS_PER_THREAD marks of each thread, of one Page
+ * or of every Page. */
+function pruneMarks(sql, pageId = null) {
+  sql.exec(
+    `DELETE FROM comment_inbox_reads WHERE rowid IN (
+      SELECT rowid FROM (
+        SELECT rowid, row_number() OVER (
+          PARTITION BY page_id, thread_id ORDER BY read_at DESC, rowid DESC
+        ) AS place
+        FROM comment_inbox_reads WHERE ? IS NULL OR page_id = ?
+      ) WHERE place > ?
+    )`,
+    pageId,
+    pageId,
+    INBOX_MARKS_PER_THREAD,
+  );
+}
+
 /**
  * Record that this account's person has seen `marks`, `[{ thread_id,
  * message_id }]`, on one Page: for each thread, the newest message their
- * view displayed. A mark replaces the thread's earlier one. Nothing checks
- * that the inbox holds the thread, because the person's view of the Page
- * can be ahead of the host's push; the caller admits only Pages the account
- * can open.
+ * view displayed (model/comment-order.mjs). A mark joins the thread's
+ * earlier ones and never replaces them, so a late request that names an
+ * older message leaves the thread read. Nothing checks that the inbox holds
+ * the thread, because the person's view of the Page can be ahead of the
+ * host's push; the caller admits only Pages the account can open.
  */
 export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
   if (!isId(pageId)) throw invalid("page_id is required");
@@ -426,13 +466,14 @@ export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
       sql.exec(
         `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
         VALUES (?, ?, ?, ?)
-        ON CONFLICT (page_id, thread_id) DO UPDATE SET
-          message_id = excluded.message_id, read_at = excluded.read_at`,
+        ON CONFLICT (page_id, thread_id, message_id) DO UPDATE SET
+          read_at = max(read_at, excluded.read_at)`,
         pageId,
         thread_id,
         message_id,
         now,
       );
+    pruneMarks(sql, pageId);
   });
 }
 
@@ -443,15 +484,19 @@ export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
  */
 export function markInboxReadThrough(storage, { through, now = Date.now() }) {
   if (!isCount(through)) throw invalid("through must be a cursor a listing returned");
-  storage.sql.exec(
-    `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
-    SELECT page_id, thread_id, last_message_id, ? FROM comment_inbox_threads
-    WHERE activity_seq <= ?
-    ON CONFLICT (page_id, thread_id) DO UPDATE SET
-      message_id = excluded.message_id, read_at = excluded.read_at`,
-    now,
-    through,
-  );
+  const { sql } = storage;
+  storage.transactionSync(() => {
+    sql.exec(
+      `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
+      SELECT page_id, thread_id, last_message_id, ? FROM comment_inbox_threads
+      WHERE activity_seq <= ?
+      ON CONFLICT (page_id, thread_id, message_id) DO UPDATE SET
+        read_at = max(read_at, excluded.read_at)`,
+      now,
+      through,
+    );
+    pruneMarks(sql);
+  });
 }
 
 /** SQL for "row `t` is unread for the person of the account bound next":

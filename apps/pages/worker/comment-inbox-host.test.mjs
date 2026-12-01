@@ -32,8 +32,10 @@ const contextFor = (storage, held) => ({
   waitUntil: (work) => held.push(work),
 });
 
-/** A Page host and its readers' inboxes, with PAGES_COMMENT_INBOX on or
- * unset. Search is off, so only inbox calls reach the Catalogs. */
+/** A Page host and its readers' inboxes. `gate: true` leaves
+ * PAGES_COMMENT_INBOX unset, so the inbox is on as by default; `gate: false`
+ * sets it to `false`. Search is off, so only inbox calls reach the
+ * Catalogs. */
 async function host(t, { gate }) {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
@@ -63,7 +65,7 @@ async function host(t, { gate }) {
   const env = {
     ...auth.env,
     PAGES_SEARCH_INDEX: "false",
-    ...(gate && { PAGES_COMMENT_INBOX: "true" }),
+    ...(!gate && { PAGES_COMMENT_INBOX: "false" }),
     CATALOGS: {
       getByName: (principal) => ({
         fetch: async (request) => {

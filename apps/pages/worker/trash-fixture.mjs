@@ -66,7 +66,8 @@ export const commentsUuid = "c0000000-0000-4000-8000-000000000001";
  * caller has mocked, and `docBytes` loads that document instead of building
  * a new one, with an empty comments document. Body-text search is off unless
  * `search` is true, since the tests built on this fixture measure the Page
- * host's own writes; with `search` each Catalog's storage has SQLite. */
+ * host's own writes; with `search` each Catalog's storage has SQLite. The
+ * comment inbox push is off for the same reason, whatever `search` says. */
 export async function fixture(
   t,
   { env: extraEnv = {}, auth: shared, docBytes, memberRole = "editor", search = false } = {},
@@ -125,6 +126,7 @@ export async function fixture(
   const env = {
     ...auth.env,
     ...(!search && { PAGES_SEARCH_INDEX: "false" }),
+    PAGES_COMMENT_INBOX: "false",
     ...extraEnv,
     PAGES: {
       getByName: () => ({

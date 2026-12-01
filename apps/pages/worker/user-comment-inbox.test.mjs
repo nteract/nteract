@@ -4,8 +4,10 @@ import { sqliteObject } from "../test/sqlite-object.mjs";
 import { COMMENT_INBOX_BOUNDS } from "./comment-inbox-push.mjs";
 import {
   CommentInboxError,
+  INBOX_MARKS_PER_THREAD,
   INBOX_MAX_LIMIT,
   applyInboxPush,
+  commentInboxExists,
   applyInboxRemoval,
   inboxUnread,
   listInbox,
@@ -54,7 +56,9 @@ const push = (page_id, revision, threads, extra = {}) => ({
 
 function inbox(t) {
   const storage = sqliteObject(t);
+  assert.equal(commentInboxExists(storage), false);
   migrateCommentInbox(storage);
+  assert.equal(commentInboxExists(storage), true);
   const apply = (body, source = "owned") => applyInboxPush(storage, body, { source });
   const list = (options = {}) => listInbox(storage, { principal: ME, ...options });
   const ids = (options) => list(options).threads.map((row) => row.thread_id);
@@ -182,14 +186,15 @@ test("views filter by status, and agents see open threads a person spoke last in
   assert.deepEqual(ids({ view: "unread" }), ["agent-open", "theirs-resolved"]);
 });
 
-test("a push replaces the Page's rows and drops the marks of threads it no longer names", (t) => {
+test("a push replaces the Page's rows and drops the marks of threads it held and no longer names", (t) => {
   const { storage, apply, ids } = inbox(t);
   const marks = () =>
     storage.sql
       .exec("SELECT thread_id FROM comment_inbox_reads ORDER BY thread_id")
       .toArray()
       .map((row) => row.thread_id);
-  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER)), thread("b", "m2", person(OTHER))]));
+  const rows = [thread("a", "m1", person(OTHER)), thread("b", "m2", person(OTHER))];
+  apply(push(PAGE, 1, rows));
   markInboxRead(storage, {
     pageId: PAGE,
     marks: [
@@ -197,11 +202,62 @@ test("a push replaces the Page's rows and drops the marks of threads it no longe
       { thread_id: "b", message_id: "m2" },
     ],
   });
-  apply(push(PAGE, 2, [thread("a", "m1", person(OTHER))], { truncated: true }));
+  apply(push(PAGE, 2, rows.slice(0, 1), { truncated: true }));
   assert.deepEqual(ids({ view: "open" }), ["a"]);
   assert.deepEqual(marks(), ["a", "b"], "a truncated push says nothing about absent threads");
-  apply(push(PAGE, 3, [thread("a", "m1", person(OTHER))]));
+  apply(push(PAGE, 3, rows));
+  apply(push(PAGE, 4, rows.slice(0, 1)));
   assert.deepEqual(marks(), ["a"]);
+});
+
+test("a mark for a thread the inbox has not received yet survives an older push", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  apply(push(PAGE, 1, [thread("a", "m1", person(ME))]));
+  // The person reads a new thread while the push before it is still on its way.
+  markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "b", message_id: "m2" }] });
+  apply(push(PAGE, 2, [thread("a", "m1", person(ME), { status: "resolved" })]));
+  apply(
+    push(PAGE, 3, [
+      thread("b", "m2", person(OTHER)),
+      thread("a", "m1", person(ME), { status: "resolved" }),
+    ]),
+  );
+  assert.deepEqual(ids(), []);
+});
+
+test("a late mark for an older message leaves the thread read", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  const mark = (message_id) =>
+    markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id }] });
+  apply(push(PAGE, 1, [thread("a", "m2", person(OTHER), { message_count: 2 })]));
+  mark("m2");
+  mark("m1");
+  assert.deepEqual(ids(), [], "another tab's delayed request named the message before");
+  // The same when the newer mark was ahead of its push.
+  mark("m3");
+  mark("m2");
+  apply(push(PAGE, 2, [thread("a", "m3", person(OTHER), { message_count: 3 })]));
+  assert.deepEqual(ids(), []);
+  markInboxReadThrough(storage, { through: 0 });
+  assert.deepEqual(ids(), [], "mark-all at an old cursor undoes nothing");
+});
+
+test("a thread keeps its latest few marks", (t) => {
+  const { storage } = inbox(t);
+  for (let n = 1; n <= INBOX_MARKS_PER_THREAD + 3; n++)
+    markInboxRead(storage, {
+      pageId: PAGE,
+      marks: [{ thread_id: "a", message_id: `m${n}` }],
+      now: n,
+    });
+  markInboxRead(storage, { pageId: SECOND, marks: [{ thread_id: "a", message_id: "m1" }] });
+  assert.deepEqual(
+    storage.sql
+      .exec("SELECT message_id FROM comment_inbox_reads WHERE page_id = ? ORDER BY read_at", PAGE)
+      .toArray()
+      .map((row) => row.message_id),
+    ["m4", "m5", "m6", "m7"],
+  );
 });
 
 test("a stale push changes nothing, and a replay applies", (t) => {

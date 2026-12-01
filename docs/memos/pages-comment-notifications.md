@@ -6,11 +6,11 @@ its writer
 ([comment-inbox-writer.mjs](../../apps/pages/worker/comment-inbox-writer.mjs))
 and the Catalog's inbox store
 ([user-comment-inbox.mjs](../../apps/pages/worker/user-comment-inbox.mjs))
-are wired, off by default behind `PAGES_COMMENT_INBOX`
+are wired and on by default; `PAGES_COMMENT_INBOX=false` turns the push off
 ([comment-inbox-gate.mjs](../../apps/pages/worker/comment-inbox-gate.mjs)).
-With it on, Page hosts push and Catalogs store. No route reads the inbox,
-and the library still shows the Recent comments dialog. Two choices are open
-(see [Decisions needed](#decisions-needed)).
+Page hosts push and Catalogs store. No route reads the inbox, and the
+library still shows the Recent comments dialog. Two choices are open (see
+[Decisions needed](#decisions-needed)).
 
 ## The need
 
@@ -103,8 +103,9 @@ The host sends a thread to:
 Each row says whether the recipient is `participating`: their account, as
 the person or as their agent, wrote in the thread.
 
-A person whose member row is a removal gets nothing. A Page in Trash has no
-recipients, so every Catalog removes it; a restore pushes it back.
+A person whose member row is a removal gets nothing. A Page with no thread
+has no recipients, and neither has a Page in Trash, so every Catalog removes
+it; a restore pushes it back.
 
 The owner's rows are `owned`. A participant's are `shared`: they were
 admitted when they wrote, and the host cannot see a lapsed organization or
@@ -136,10 +137,12 @@ every other message:
 | You reply in it, and they answer | Unread: you take part now |
 | An editor who never wrote in the thread | Holds nothing |
 
-Opening a thread marks it read: the viewer sends the id of the last message
-it displayed, and the Catalog keeps that id as the read mark. The mark is a
-message id, not a time or a counter, so it is correct even when it arrives
-before the push that describes the message.
+Opening a thread marks it read: the viewer sends the id of the thread's
+newest message as it displayed it, and the Catalog keeps a thread's last
+four such ids as its read marks. A mark is a message id, not a time or a
+counter, so it is correct even when it arrives before the push that
+describes the message. Keeping four means a late request from another tab,
+naming an older message, cannot make a read thread unread.
 
 Google Docs makes the same split as a per-document setting: all comments,
 comments for you, or none. A per-Page setting can sit on top of this rule
@@ -172,7 +175,14 @@ keeps a Project owner's inbox quiet.
 Each Catalog keeps a counter. When a push changes a thread's last message,
 the row takes the next number as its `activity_seq`. The inbox sorts by it,
 and a reader that wants only what is new passes the last number it saw as a
-cursor. Message times are for display. An author's clock orders nothing.
+cursor.
+
+The host picks a thread's newest message without a clock too. Automerge
+names each message by the operation that created it, and a writer's next
+operation is numbered above every one it has seen. A reply therefore sorts
+after the message it answers whatever either clock says
+([comment-order.mjs](../../apps/pages/model/comment-order.mjs)). Message
+times are for display. An author's clock orders nothing.
 
 ### Fences and removal
 
@@ -190,12 +200,18 @@ rows change, the push revision rises, and the push applies.
 Read marks outlive a removal. A Page that leaves Trash does not notify
 anyone again.
 
+A permanent deletion is the one removal that clears read marks. The host
+keeps every account it ever pushed to (`reached`), because a Catalog that
+answered a Trash removal has left `held` and still has marks. The purge goes
+to all of them, and it runs with the setting off: a deleted Page never
+pushes again, so nothing else could take it out of an inbox.
+
 ### Where the state lives
 
 | State | Home | Kind |
 | --- | --- | --- |
 | Threads and messages | The Page's comments document | Normative |
-| What each Catalog acknowledged (`host/comment-inbox-push`) | Page host storage | Normative; nothing can regenerate a delivered removal |
+| What each Catalog acknowledged, and every account reached (`host/comment-inbox-push`) | Page host storage | Normative; nothing can regenerate a delivered removal |
 | Thread rows (`comment_inbox_threads`) | Catalog SQLite | Projection of the comments document; `activity_seq` is assigned on arrival, so a rebuild orders by the rebuild |
 | Page fences and tombstones (`comment_inbox_pages`) | Catalog SQLite | Normative |
 | Read marks and the arrival counter (`comment_inbox_reads`, `comment_inbox_state`) | Catalog SQLite | Normative; the only copy |
@@ -293,14 +309,11 @@ argument for harnesses with background calls.
 
 ## Decisions needed
 
-1. **The gate.** Whether the push runs on every deployment as search does,
-   or starts off behind a setting until the inbox UI ships. Rows that nobody
-   reads cost storage and nothing else.
-2. **`shared` rows in the unread count.** The count is cheap only if it
+1. **`shared` rows in the unread count.** The count is cheap only if it
    skips the access confirmation. A person whose organization membership
    lapsed could then see a number for threads the inbox will not list.
 
-3. **How an agent reads the queue.** The three ways above. The proposal is
+2. **How an agent reads the queue.** The three ways above. The proposal is
    the line on tool results plus `list_page_comments` without a Page, and
    the deletion of `list_comment_activity`.
 
@@ -317,7 +330,8 @@ argument for harnesses with background calls.
 1. The host's planner and the Catalog's store, with tests. Done.
 2. The host writer and its routes: a `change` listener on the comments
    handle that only records, a pass run by the next live request, removal on
-   purge. Done, off by default behind `PAGES_COMMENT_INBOX`. The writer runs
+   purge. Done, and on by default: the Recent comments dialog it replaces is
+   being removed, so there is nothing to hold the push back for. The writer runs
    [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs)'s
    state machine under its own name; the two should share a runner once the
    second one has run.
@@ -329,9 +343,9 @@ argument for harnesses with background calls.
 5. The host's set of writing accounts, and writers as recipients.
 6. MCP Events delivery from the Catalog.
 
-A Page reaches a Catalog's inbox when its host next handles a comment
-change. Threads older than the first deploy stay out until then, or until a
-backfill like search's asks each host.
+A Page reaches a Catalog's inbox when its host next loads: a host with
+threads and no record pushes them. A Page whose host never loads stays out
+until a backfill like search's asks it.
 
 ## What this does not change
 

@@ -72,27 +72,62 @@ test("a row is a thread: its first message, its newest, and who wrote in it", ()
   c.change((draft) => {
     draft.threads[thread.thread_id].target.quote = "ships on the 14th";
   });
-  assert.deepEqual(inboxThreads(c.doc), [
-    {
-      thread_id: thread.thread_id,
-      status: "open",
-      quote: "ships on the 14th",
-      opening: "Is the date right?",
-      message_count: 3,
-      actors: [
-        guest,
-        { ...ownersAgent, agent: { name: "Claude", model: "claude-fable-5-2" } },
-        owner,
-      ],
-      last: {
-        message_id: last.message_id,
-        created_at: "2026-11-30T12:02:00.000Z",
-        author: owner,
-        preview: "Yes, the 14th.",
-      },
-      participants: [GUEST, OWNER].sort(),
+  const [{ newest, ...row }, ...rest] = inboxThreads(c.doc);
+  assert.deepEqual(rest, []);
+  assert.ok(newest.counter > 0 && newest.actor, "the newest message's place in creation order");
+  assert.deepEqual(row, {
+    thread_id: thread.thread_id,
+    status: "open",
+    quote: "ships on the 14th",
+    opening: "Is the date right?",
+    message_count: 3,
+    actors: [
+      guest,
+      { ...ownersAgent, agent: { name: "Claude", model: "claude-fable-5-2" } },
+      owner,
+    ],
+    last: {
+      message_id: last.message_id,
+      created_at: "2026-11-30T12:02:00.000Z",
+      author: owner,
+      preview: "Yes, the 14th.",
     },
-  ]);
+    participants: [GUEST, OWNER].sort(),
+  });
+});
+
+test("a reply is the newest message even when its author's clock runs behind", () => {
+  const c = conversation();
+  const thread = c.start("First", owner);
+  const reply = c.reply(thread.thread_id, "Written second", guest);
+  c.change((draft) => {
+    draft.threads[thread.thread_id].messages[reply.message_id].createdAt =
+      "2020-01-01T00:00:00.000Z";
+  });
+  const other = c.start("A thread written before the reply's clock time", owner);
+  c.change((draft) => {
+    draft.threads[other.thread_id].messages[other.message_id].createdAt =
+      "2019-01-01T00:00:00.000Z";
+  });
+  const rows = inboxThreads(c.doc);
+  assert.deepEqual(
+    rows.map((row) => row.thread_id),
+    [other.thread_id, thread.thread_id],
+    "rows order by when their newest message was written",
+  );
+  assert.equal(rows[1].last.message_id, reply.message_id);
+  assert.equal(rows[1].last.created_at, "2020-01-01T00:00:00.000Z", "the clock is still shown");
+  assert.equal(rows[1].opening, "First");
+});
+
+test("text is cut in the unit the Catalog measures, never through a character", () => {
+  const c = conversation();
+  c.start("\u{1F600}".repeat(100), owner);
+  c.start("x" + "\u{1F600}".repeat(100), owner);
+  const [odd, even] = inboxThreads(c.doc).map((row) => row.opening);
+  assert.equal(even.length, COMMENT_INBOX_BOUNDS.text);
+  assert.equal(odd.length, COMMENT_INBOX_BOUNDS.text - 1, "the half pair at the cut is dropped");
+  assert.equal(odd, "x" + "\u{1F600}".repeat(79));
 });
 
 test("deleted messages leave the row, and a thread with none left has no row", () => {
@@ -145,6 +180,7 @@ test("the owner and each participant are recipients; a removed member is not", (
   ]);
   const trashed = { ...active(members), deleted: true, trash: { at: "2026-11-30T12:00:00.000Z" } };
   assert.deepEqual(inboxRecipients(trashed, threads), []);
+  assert.deepEqual(inboxRecipients(active(members), []), [], "a Page with no thread");
 });
 
 test("a Page pushes to at most the bounded number of Catalogs", () => {
@@ -214,6 +250,26 @@ test("a push past the bound carries the newest rows and says it is truncated", (
   assert.equal(push.truncated, true);
   assert.equal(push.threads.length, COMMENT_INBOX_BOUNDS.threads);
   assert.equal(push.threads[0].thread_id, "t0");
+});
+
+test("a push stays inside its byte budget whatever its rows hold", () => {
+  const padding = "\u00e9".repeat(4000);
+  const threads = Array.from({ length: COMMENT_INBOX_BOUNDS.threads }, (_, n) => ({
+    thread_id: `t${n}`,
+    padding,
+    participants: [OWNER],
+  }));
+  const push = inboxPush(
+    { pageId, title: "", threads, aclRevision: 0, lifecycleRevision: 0, state: { revision: 1 } },
+    { principal: OWNER, source: "owned" },
+  );
+  assert.equal(push.truncated, true);
+  assert.ok(push.threads.length > 0 && push.threads.length < COMMENT_INBOX_BOUNDS.threads);
+  assert.equal(push.threads[0].thread_id, "t0", "the newest rows are the ones kept");
+  assert.ok(
+    new TextEncoder().encode(JSON.stringify(push.threads)).length <=
+      COMMENT_INBOX_BOUNDS.bytes + push.threads.length,
+  );
 });
 
 test("the push revision rises with a reply, a resolve, a deletion or a new title", async () => {

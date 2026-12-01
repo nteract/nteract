@@ -27,6 +27,7 @@
  */
 import { WRITER_LIMITS } from "../model/author.mjs";
 import { actorKey } from "../model/comment-actor.mjs";
+import { byCreated, createdOrder } from "../model/comment-order.mjs";
 import { commentBodyProjection } from "../model/comment-read.mjs";
 import { commentThreads } from "../model/comments-doc.mjs";
 import { memberRow, pageState } from "./authz.mjs";
@@ -46,12 +47,16 @@ export const COMMENT_INBOX_BUILDER_VERSION = 1;
 
 /**
  * - `threads`: the most rows one push carries.
- * - `text`: the most characters of a quote, an opening or a preview.
+ * - `bytes`: the most UTF-8 bytes of rows one push carries, well inside the
+ *   1 MiB a Catalog reads from a host call (worker/auth.mjs readJson).
+ * - `text`: the most UTF-16 code units of a quote, an opening or a preview,
+ *   the unit the Catalog measures them in.
  * - `actors`: the most writers a row names.
  * - `recipients`: the most Catalogs one Page pushes to, the owner included.
  */
 export const COMMENT_INBOX_BOUNDS = Object.freeze({
   threads: 200,
+  bytes: 512 * 1024,
   text: 160,
   actors: 8,
   recipients: 64,
@@ -61,10 +66,13 @@ export const COMMENT_INBOX_SOURCES = Object.freeze(["owned", "shared"]);
 
 const READER_ROLES = new Set(["viewer", "commenter", "editor"]);
 
-/** `value` on one line, cut to `max` characters without splitting one. */
+/** `value` on one line, cut to `max` UTF-16 code units, the unit `length`
+ * counts and the Catalog checks. The cut never leaves half a surrogate
+ * pair. */
 function line(value, max) {
   const text = value === null || value === undefined ? "" : String(value);
-  return Array.from(text.replace(/\s+/gu, " ").trim()).slice(0, max).join("");
+  const cut = text.replace(/\s+/gu, " ").trim().slice(0, max);
+  return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
 /** A message's author within WRITER_LIMITS, holding only the fields an
@@ -82,11 +90,6 @@ function rowAuthor(author) {
 
 const preview = (message) => line(commentBodyProjection(message).body, COMMENT_INBOX_BOUNDS.text);
 
-/** Oldest first. Two messages at one time order by id, so every host reads
- * the same newest message. */
-const byTime = (a, b) =>
-  a.created_at.localeCompare(b.created_at) || a.message_id.localeCompare(b.message_id);
-
 /**
  * One row per thread of `commentsDoc` that has a message not deleted, newest
  * activity first:
@@ -101,12 +104,15 @@ const byTime = (a, b) =>
  *   actors,         // each writer once, oldest first, at most BOUNDS.actors
  *   last: { message_id, created_at, author, preview },
  *   participants,   // every writing account; for inboxRecipients, never sent
+ *   newest,         // `last`'s createdOrder; orders the rows, never sent
  * }
  * ```
  *
- * Text is on one line and cut to BOUNDS.text. A message's `created_at` is
- * its author's clock: it picks the newest message of a thread and is shown
- * to people, and no inbox orders by it.
+ * Text is on one line and cut to BOUNDS.text. A thread's first and newest
+ * messages, and the rows themselves, are in the order the messages were
+ * written (model/comment-order.mjs), so a reply is the newest message even
+ * when its author's clock runs behind. `created_at` is that clock, for
+ * display.
  */
 export function inboxThreads(commentsDoc) {
   const rows = [];
@@ -117,9 +123,10 @@ export function inboxThreads(commentsDoc) {
         message_id,
         created_at: String(message.createdAt ?? ""),
         author: rowAuthor(message.author),
+        order: createdOrder(message),
         message,
       }))
-      .sort(byTime);
+      .sort((a, b) => byCreated(a.order, b.order));
     if (!messages.length) continue;
     const actors = new Map();
     const participants = new Set();
@@ -143,12 +150,10 @@ export function inboxThreads(commentsDoc) {
         preview: preview(last.message),
       },
       participants: [...participants].sort(),
+      newest: last.order,
     });
   }
-  return rows.sort(
-    (a, b) =>
-      b.last.created_at.localeCompare(a.last.created_at) || a.thread_id.localeCompare(b.thread_id),
-  );
+  return rows.sort((a, b) => byCreated(b.newest, a.newest));
 }
 
 /**
@@ -164,10 +169,11 @@ export function inboxThreads(commentsDoc) {
  * it shows one.
  *
  * At most BOUNDS.recipients. None while the Page is not active (trashed or
- * deleted), as for searchRecipients.
+ * deleted), as for searchRecipients, and none for a Page with no thread: an
+ * inbox holds threads, so a Page without one reaches no Catalog.
  */
 export function inboxRecipients(metadata, threads) {
-  if (pageState(metadata) !== "active") return [];
+  if (pageState(metadata) !== "active" || !threads.length) return [];
   const members = metadata.acl?.members;
   const recipients = [{ principal: metadata.owner, source: "owned" }];
   const seen = new Set([metadata.owner]);
@@ -209,7 +215,8 @@ export async function inboxSnapshot({ title, threads }) {
  * account wrote in the thread, as its person or as its agent. An inbox
  * notifies on every reply to a thread its account takes part in, and once
  * for a thread it only holds (user-comment-inbox.mjs). Past BOUNDS.threads
- * the push carries the rows with the newest activity and says `truncated`.
+ * or BOUNDS.bytes the push carries the rows with the newest activity that
+ * fit and says `truncated`.
  */
 export function inboxPush(
   { pageId, title, threads, aclRevision, lifecycleRevision, state },
@@ -219,17 +226,24 @@ export function inboxPush(
     source === "owned"
       ? threads
       : threads.filter((thread) => thread.participants.includes(principal));
+  const encoder = new TextEncoder();
+  const sent = [];
+  let bytes = 0;
+  for (const { participants, newest: _newest, ...row } of rows) {
+    if (sent.length === COMMENT_INBOX_BOUNDS.threads) break;
+    const wire = { ...row, participating: participants.includes(principal) };
+    bytes += encoder.encode(JSON.stringify(wire)).length;
+    if (bytes > COMMENT_INBOX_BOUNDS.bytes) break;
+    sent.push(wire);
+  }
   return {
     page_id: pageId,
     title,
     acl_revision: aclRevision,
     lifecycle_revision: lifecycleRevision,
     revision: state.revision,
-    truncated: rows.length > COMMENT_INBOX_BOUNDS.threads,
-    threads: rows.slice(0, COMMENT_INBOX_BOUNDS.threads).map(({ participants, ...row }) => ({
-      ...row,
-      participating: participants.includes(principal),
-    })),
+    truncated: sent.length < rows.length,
+    threads: sent,
   };
 }
 

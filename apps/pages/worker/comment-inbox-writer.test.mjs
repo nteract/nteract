@@ -17,6 +17,7 @@ import {
   applyInboxPush,
   applyInboxRemoval,
   listInbox,
+  markInboxRead,
   migrateCommentInbox,
 } from "./user-comment-inbox.mjs";
 
@@ -99,6 +100,20 @@ function harness(t, { comments, metadata = metadataFor() }) {
     delete: async (key) => void values.delete(key),
     sync: async () => void storage.syncs++,
   };
+  const send = async (principal, path, body) => {
+    calls.push({
+      principal,
+      path,
+      body,
+      stored: structuredClone(values.get(COMMENT_INBOX_PUSH_KEY)),
+    });
+    await state.before?.(principal, path, body);
+    if (state.fail.has(principal)) throw Error(`${principal} is unavailable`);
+    const inbox = inboxOf(principal);
+    return path === "/internal/comment-inbox-push"
+      ? applyInboxPush(inbox, body.push, { source: body.source, now: state.now })
+      : applyInboxRemoval(inbox, body, { now: state.now });
+  };
   const writer = new CommentInboxWriter({
     storage,
     build: async () => {
@@ -109,20 +124,7 @@ function harness(t, { comments, metadata = metadataFor() }) {
     },
     metadata: () => state.metadata,
     heads: () => (state.comments?.doc ? A.getHeads(state.comments.doc) : null),
-    send: async (principal, path, body) => {
-      calls.push({
-        principal,
-        path,
-        body,
-        stored: structuredClone(values.get(COMMENT_INBOX_PUSH_KEY)),
-      });
-      await state.before?.(principal, path, body);
-      if (state.fail.has(principal)) throw Error(`${principal} is unavailable`);
-      const inbox = inboxOf(principal);
-      return path === "/internal/comment-inbox-push"
-        ? applyInboxPush(inbox, body.push, { source: body.source, now: state.now })
-        : applyInboxRemoval(inbox, body, { now: state.now });
-    },
+    send,
     hold: (work) => holds.push(work),
     onError: (error) => errors.push(error),
     now: () => state.now,
@@ -140,6 +142,7 @@ function harness(t, { comments, metadata = metadataFor() }) {
     listInbox(inboxOf(principal), { principal, view: "open" }).threads.map((row) => row.thread_id);
   return {
     writer,
+    send,
     state,
     values,
     storage,
@@ -313,6 +316,89 @@ test("a trashed Page sends removals to everyone in held without building", async
   assert.deepEqual(h.record().held, { [OWNER]: 1, [GUEST]: 1 });
 });
 
+test("a purge reaches the inboxes that answered Trash, and drops their read marks", async (t) => {
+  const c = conversation(t);
+  const thread = c.start("Guest asks", guest);
+  const h = harness(t, { comments: c });
+  await h.writer.restore();
+  await h.pass();
+  assert.deepEqual(h.record().reached, [GUEST, OWNER].sort());
+  markInboxRead(h.inbox(OWNER), {
+    pageId,
+    marks: [{ thread_id: thread.thread_id, message_id: thread.message_id }],
+  });
+  h.state.metadata = metadataFor({ lifecycleRevision: 1, trashed: true });
+  await h.pass();
+  assert.deepEqual(h.record().held, {}, "both Catalogs answered the Trash removal");
+  assert.deepEqual(h.record().reached, [GUEST, OWNER].sort(), "and may still hold read marks");
+  const marks = () =>
+    h.inbox(OWNER).sql.exec("SELECT count(*) AS n FROM comment_inbox_reads").one().n;
+  assert.equal(marks(), 1);
+  h.calls.length = 0;
+  await removeDeletedInboxPage({
+    storage: h.storage,
+    metadata: { ...metadataFor({ lifecycleRevision: 2, trashed: true }), purged: true },
+    send: h.send,
+  });
+  assert.deepEqual(h.calls.map((call) => [call.principal, call.body.purged]).sort(), [
+    [GUEST, true],
+    [OWNER, true],
+  ]);
+  assert.equal(marks(), 0);
+  assert.equal(h.values.has(COMMENT_INBOX_PUSH_KEY), false);
+});
+
+test("a Page with no thread reaches no Catalog, and its last thread's deletion removes it", async (t) => {
+  const c = conversation(t);
+  const h = harness(t, { comments: c });
+  await h.writer.restore();
+  assert.equal(h.writer.state.name, "idle");
+  assert.equal(await h.pass(), "synced");
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.record(), undefined);
+  const thread = c.start("The only thread", owner);
+  await h.pass();
+  assert.deepEqual(h.listed(OWNER), [thread.thread_id]);
+  c.act({ action: "delete_message", ...thread }, owner);
+  await h.pass();
+  assert.deepEqual(
+    h.removals().map((call) => call.principal),
+    [OWNER],
+  );
+  assert.deepEqual(h.listed(OWNER), []);
+  assert.deepEqual(h.record().held, {});
+});
+
+test("a serving request starts the pass a change asks for", async (t) => {
+  const c = conversation(t);
+  const h = harness(t, { comments: c });
+  await h.writer.restore();
+  let hangUp;
+  const served = h.writer.serve(new Promise((resolve) => (hangUp = resolve)));
+  await h.settle();
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.record(), undefined, "a Page nobody has commented on writes no record");
+  // The change listener can only ask: no request pumps after it.
+  c.start("Written over the socket", guest);
+  h.writer.request();
+  await new Promise((resolve) => setImmediate(resolve));
+  await h.settle();
+  assert.deepEqual(
+    h
+      .pushes()
+      .map((call) => call.principal)
+      .sort(),
+    [GUEST, OWNER],
+  );
+  hangUp();
+  await served;
+  h.writer.request();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.writer.state.name, "queued", "nothing pumps once the socket is gone");
+  h.writer.stop();
+  await h.writer.serve(new Promise(() => {}));
+});
+
 test("a stop mid-pass stores nothing more and answers stopped", async (t) => {
   const c = conversation(t);
   c.start("Guest asks", guest);
@@ -400,6 +486,7 @@ test("removeDeletedInboxPage keeps a principal whose Catalog did not answer and 
         contentUpdatedAt: null,
         heads: [],
         held: { [OWNER]: 4, [GUEST]: 0, "user:r": 4, "user:q": 3 },
+        reached: [OWNER, "user:trashed"],
       },
     ],
   ]);
@@ -429,7 +516,12 @@ test("removeDeletedInboxPage keeps a principal whose Catalog did not answer and 
     path: "/internal/comment-inbox-remove",
     body: { page_id: pageId, acl_revision: 5, lifecycle_revision: 7, revision: 4, purged: true },
   });
+  assert.ok(
+    sent.some((call) => call.principal === "user:trashed"),
+    "a principal only in reached gets the purge too",
+  );
   assert.deepEqual(values.get(COMMENT_INBOX_PUSH_KEY).held, { [GUEST]: 0, "user:q": 3 });
+  assert.deepEqual(values.get(COMMENT_INBOX_PUSH_KEY).reached, []);
   sent.length = 0;
   down = new Set();
   await removeDeletedInboxPage({ storage, metadata, send });
