@@ -11,7 +11,7 @@
  *   context, so nothing on plain HTTP can work.
  * - `https` -> the response gains `Strict-Transport-Security`.
  * - absent or unreadable -> served as-is. That covers the local listener
- *   (operator calls on the host, deploy health polls), `npm run dev` and tests.
+ *   (operator calls on the host, deploy health polls), `pnpm run dev` and tests.
  *
  * `X-Forwarded-Proto` is not read. The gateway already treats it as
  * untrusted client input (see mcp-gateway and access-gateway tests), and

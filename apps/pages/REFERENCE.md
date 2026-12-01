@@ -3345,7 +3345,7 @@ document an adopted one replaces.
 Edits from the API go through the host's Repo and the same admission queue.
 `sync/*.test.mjs` covers the backend, host, store and gates;
 `worker/plain-sync.test.mjs` covers registration, restart and a browser
-through the Page host; `npm run test:contract` runs Repo 3's
+through the Page host; `pnpm run test:contract` runs Repo 3's
 backend contract.
 
 ### Edit writers

@@ -1,8 +1,9 @@
 {
-  "repository": "https://github.com/automerge/automerge-repo",
+  "upstream": "https://github.com/automerge/automerge-repo.git",
   "revision": "afec0444191a5a662e065f24193bef58ab07122a",
-  "automerge": "https://github.com/nteract/automerge/releases/download/js%2Fautomerge-3.5.0-nteract.1/automerge-automerge-3.5.0-nteract.1.tgz",
-  "patch": {
+  "package": "packages/automerge-repo",
+  "automerge": "https://github.com/nteract/automerge/releases/download/js/automerge-3.5.0-nteract.1/automerge-automerge-3.5.0-nteract.1.tgz",
+  "patches": {
     "documentDelegate": [
       {
         "path": "packages/automerge-repo/src/DocumentDelegate.ts",

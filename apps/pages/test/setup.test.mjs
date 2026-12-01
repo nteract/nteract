@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { controllerAcquisitionCompatibility, revision, setup } from "../setup.mjs";
+import { revision, setup } from "../setup.mjs";
 
 test("symlinked CLI executes setup validation instead of silently succeeding", (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), "pages-setup-cli-"));
@@ -23,115 +23,107 @@ test("symlinked CLI executes setup validation instead of silently succeeding", (
 
 const AUTOMERGE_PIN = "https://example.org/automerge-3.5.0-fixture.tgz";
 
-function fixture({ lock = true, tracked = true, changed = false, regular = true } = {}) {
+function fixture({ installed = true, cached = false, wordgardLinked = true } = {}) {
   const calls = [];
   const written = new Map();
+  const symlinks = [];
+  const renames = [];
   return {
     calls,
     written,
+    symlinks,
+    renames,
     options: {
       root: "/fixture/",
       chdir() {},
       exec(file, args) {
         calls.push([file, args]);
-        if (args[0] === "show") {
-          if (!tracked) throw new Error("not in HEAD");
-          return Buffer.from(changed ? "different" : "lock");
-        }
-        if (args.includes("rev-parse")) return revision;
+        if (args.includes("rev-parse")) return cached ? revision : "";
         return "";
       },
       fs: {
-        existsSync: (file) => (file === "package-lock.json" ? lock : false),
-        lstatSync: () => ({ isFile: () => regular }),
+        existsSync: (file) => {
+          if (file === path.join("node_modules", "@automerge")) return installed;
+          if (file === path.join("node_modules", "wordgard")) return installed;
+          if (file === path.join(".source-cache/automerge-repo", ".git")) return cached;
+          return false;
+        },
+        lstatSync: () => ({ isSymbolicLink: () => wordgardLinked }),
+        realpathSync: (file) => `/store/${file}`,
         mkdirSync() {},
         cpSync() {},
+        rmSync() {},
+        renameSync: (from, to) => renames.push([from, to]),
+        symlinkSync: (from, to) => symlinks.push([from, to]),
         writeFileSync: (file, text) => written.set(file, text),
         readFileSync: (file) =>
-          file === "package-lock.json"
-            ? Buffer.from("lock")
-            : file === "package.json"
-              ? JSON.stringify({ dependencies: { "@automerge/automerge": AUTOMERGE_PIN } })
-              : JSON.stringify({
-                  dependencies: {
-                    "@automerge/automerge": "catalog:",
-                    debug: "catalog:",
-                  },
-                }),
+          file === "package.json"
+            ? JSON.stringify({ dependencies: { "@automerge/automerge": AUTOMERGE_PIN } })
+            : JSON.stringify({
+                dependencies: {
+                  "@automerge/automerge": "catalog:",
+                  debug: "catalog:",
+                },
+              }),
       },
       patch: () => {
         calls.push(["patch-upstream"]);
         return {};
       },
-      patchEditor: () => {
-        calls.push(["patch-wordgard"]);
+      patchEditor: (dir) => {
+        calls.push(["patch-wordgard", dir]);
       },
     },
   };
 }
 
-test("acquisition installs from the committed lock without executing the compiler", () => {
+test("setup fetches, patches, compiles, and links pinned automerge-repo and wordgard", () => {
   const f = fixture();
-  setup(["--acquire-only"], f.options);
-  assert.equal(controllerAcquisitionCompatibility, "pages-acquire-v1");
-  assert.deepEqual(f.calls[0], ["git", ["show", "HEAD:./package-lock.json"]]);
-  assert.deepEqual(
-    f.calls.filter(([file]) => file === "npm"),
-    [["npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]]],
-  );
-  assert.deepEqual(f.calls.at(-1), ["patch-wordgard"]);
+  setup([], f.options);
   const fetch = f.calls.find(([, args]) => args?.includes("fetch"));
-  assert.ok(fetch[1].includes("https://github.com/automerge/automerge-repo.git"));
-  assert.equal(fetch[1].at(-1), revision);
-});
-
-test("setup gives automerge-repo the Automerge build Pages pins", () => {
-  const f = fixture();
-  setup(["--acquire-only"], f.options);
+  assert.ok(fetch[1].includes(revision));
+  assert.deepEqual(
+    f.calls.filter(([file]) => file === "pnpm"),
+    [["pnpm", ["run", "build:upstream"]]],
+  );
   const upstream = JSON.parse(f.written.get("upstream/packages/automerge-repo/package.json"));
   assert.equal(upstream.dependencies["@automerge/automerge"], AUTOMERGE_PIN);
   assert.equal(JSON.parse(f.written.get("upstream-provenance.json")).automerge, AUTOMERGE_PIN);
+  assert.deepEqual(f.renames, [
+    [path.join("node_modules", ".wordgard-patched"), path.join("node_modules", "wordgard")],
+  ]);
+  assert.ok(
+    f.calls.some(
+      ([name, dir]) =>
+        name === "patch-wordgard" && dir === path.join("node_modules", ".wordgard-patched"),
+    ),
+  );
+  assert.deepEqual(f.symlinks, [
+    [
+      path.dirname("/store/" + path.join("node_modules", "wordgard")),
+      path.join("node_modules", ".wordgard-patched", "node_modules"),
+    ],
+    [
+      path.join("..", "..", "upstream/packages/automerge-repo"),
+      path.join("node_modules", "@automerge", "automerge-repo"),
+    ],
+  ]);
 });
 
-test("acquisition rejects missing, uncommitted, changed or symlink locks before fetching", () => {
-  for (const input of [
-    { lock: false },
-    { tracked: false },
-    { changed: true },
-    { regular: false },
-  ]) {
-    const f = fixture(input);
-    assert.throws(() => setup(["--acquire-only"], f.options));
-    assert.ok(f.calls.every(([file, args]) => file === "git" && args[0] === "show"));
-  }
+test("setup skips re-patching wordgard once materialized as a local directory", () => {
+  const f = fixture({ wordgardLinked: false });
+  setup([], f.options);
+  assert.equal(f.renames.length, 0);
+  assert.ok(!f.calls.some(([name]) => name === "patch-wordgard"));
 });
 
-test("normal setup preserves install fallback and compilation; unknown modes refuse", () => {
-  for (const lock of [true, false]) {
-    const f = fixture({ lock });
-    setup([], f.options);
-    assert.deepEqual(
-      f.calls.filter(([file]) => file === "npm"),
-      [
-        ["npm", [lock ? "ci" : "install", "--ignore-scripts", "--no-audit", "--no-fund"]],
-        ["npm", ["run", "build:upstream"]],
-      ],
-    );
-  }
-  for (const args of [["--unknown"], ["--acquire-only", "extra"]]) {
+test("setup refuses unknown arguments and missing workspace install", () => {
+  for (const args of [["--unknown"], ["--acquire-only"]]) {
     const f = fixture();
     assert.throws(() => setup(args, f.options), /Usage/);
     assert.equal(f.calls.length, 0);
   }
-});
-
-test("failed acquisition never runs patching of installed packages or compilation", () => {
-  const f = fixture(),
-    exec = f.options.exec;
-  f.options.exec = (file, args) => {
-    if (file === "npm") throw new Error("install failed");
-    return exec(file, args);
-  };
-  assert.throws(() => setup(["--acquire-only"], f.options), /install failed/);
-  assert.ok(!f.calls.some(([file]) => file === "patch-wordgard"));
+  const missing = fixture({ installed: false });
+  assert.throws(() => setup([], missing.options), /pnpm install/);
+  assert.equal(missing.calls.length, 0);
 });

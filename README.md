@@ -382,7 +382,7 @@ nteract/nteract
 Choose the workflow for the project you're changing:
 
 - **Notebooks and runtime:** use the prerequisites and `cargo xtask` commands below.
-- **Pages:** use its [npm workspace setup and tests](apps/pages/README.md#run-locally).
+- **Pages:** use its [setup and tests](apps/pages/README.md#run-locally). It is a package in the root pnpm workspace.
 - **Sift:** use its [standalone development guide](packages/sift/README.md#quick-start).
 
 ### Prerequisites

@@ -15,7 +15,6 @@
       "@nteract/identity": ["../../packages/identity/src/index.ts"],
       "@nteract/local-oidc": ["../../packages/local-oidc/src/index.ts"],
       "@nteract/session": ["../../packages/session/src/index.ts"],
-      "jose": ["./node_modules/jose/dist/types/index.d.ts"],
       "dompurify": ["./node_modules/dompurify/dist/purify.cjs.d.ts"],
       "pele": ["./node_modules/pele/dist/index.d.ts"]
     }
