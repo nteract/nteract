@@ -5619,8 +5619,9 @@ a later authentication check.
 
 `read_page_presence` returns recent browser selections and agent activity without
 the body or edit authority. Content `read_page` calls automatically include the same
-`presence` projection whenever `participants`, `progress`, or `agents` is
-non-empty, and omit `presence` on idle Pages and `include_content: false` outline reads. Peer identity comes from authenticated admission,
+`presence` projection (excluding the caller's own inferred agent entry) whenever
+`participants`, `progress`, or `agents` is non-empty, and omit `presence` on
+idle Pages and `include_content: false` outline reads. Peer identity comes from authenticated admission,
 while driver labels and progress text remain claims. Selection is not proof of
 typing, and progress is not proof of a completed edit. Counts, message sizes, and
 wire bytes are bounded. The UI clears its quiet activity disclosure on
