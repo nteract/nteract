@@ -55,7 +55,7 @@ try {
         view_revision: null,
       },
     ]);
-    await edit([{ op: "insert_node", node: { type: "view", attrs: { view_id: id } } }]);
+    await edit([{ op: "insert_node", type: "view", attrs: { view_id: id } }]);
   }
   const read = await tool("read_page", { page_id, view_id: "activity" });
   assert.equal(read.view.view_type, "module");

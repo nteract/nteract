@@ -850,7 +850,8 @@ test("an upload's insert operation places each file as the block its type calls 
   assert.deepEqual(image.insert, { op: "insert_image", asset_id: image.asset_id });
   assert.deepEqual(table.insert, {
     op: "insert_node",
-    node: { type: "dataframe", attrs: { asset_id: table.asset_id } },
+    type: "dataframe",
+    attrs: { asset_id: table.asset_id },
   });
   const edit = async (operations) => {
     const read = (await w.call("owner", "read_page", { page_id: pageId, comments: "none" })).body;
@@ -1282,7 +1283,8 @@ for (const [mediaType, source] of [
       mediaType === "text/csv"
         ? {
             op: "insert_node",
-            node: { type: "dataframe", attrs: { asset_id: assetId, media_type: "text/csv" } },
+            type: "dataframe",
+            attrs: { asset_id: assetId, media_type: "text/csv" },
           }
         : null,
     );
@@ -1401,7 +1403,8 @@ for (const [mediaType, bytes, tableAttrs] of [
       assert.equal(receipt.source_id, source_id);
       assert.deepEqual(receipt.insert, {
         op: "insert_node",
-        node: { type: "dataframe", attrs: { binding: { source_id }, ...tableAttrs } },
+        type: "dataframe",
+        attrs: { binding: { source_id }, ...tableAttrs },
       });
     }
     const unnamedGrant = await issued(w, { page_id: pageId, content_type: mediaType });
@@ -1409,7 +1412,8 @@ for (const [mediaType, bytes, tableAttrs] of [
     assert.equal(unnamed.status, 200);
     assert.deepEqual(unnamed.body.insert, {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: uploaded.body.asset_id, ...tableAttrs } },
+      type: "dataframe",
+      attrs: { asset_id: uploaded.body.asset_id, ...tableAttrs },
     });
     const { revision } = (await w.call("owner", "read_page", { page_id: pageId })).body;
     const placed = await w.call("owner", "edit_page", {

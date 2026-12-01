@@ -828,7 +828,7 @@ Show it with a dataframe node. Dataframes have no Markdown syntax; place one
 with an edit_page operation:
 
 \`\`\`json
-{"op": "insert_node", "node": {"type": "dataframe", "attrs": {"asset_id": "<asset_id>", "title": "Usage by day"}}, "after_node_id": "<node_id of the paragraph it follows>"}
+{"op": "insert_node", "type": "dataframe", "attrs": {"asset_id": "<asset_id>", "title": "Usage by day"}, "after_node_id": "<node_id of the paragraph it follows>"}
 \`\`\`
 
 asset_id is the upload's asset_id; title is optional, up to 200 characters.
@@ -952,7 +952,7 @@ the Page's sources. Make one in three calls:
 3. Place it with insert_node:
 
 \`\`\`json
-{"op": "insert_node", "node": {"type": "view", "attrs": {"view_id": "daily"}}, "after_node_id": "<node_id of the paragraph it follows>"}
+{"op": "insert_node", "type": "view", "attrs": {"view_id": "daily"}, "after_node_id": "<node_id of the paragraph it follows>"}
 \`\`\`
 
 view_id follows the source_id rules. The spec reads data only by name,

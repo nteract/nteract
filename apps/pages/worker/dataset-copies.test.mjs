@@ -181,7 +181,8 @@ async function setup(t) {
 
 const dataframe = (asset_id, asset_from) => ({
   op: "insert_node",
-  node: { type: "dataframe", attrs: { asset_id } },
+  type: "dataframe",
+  attrs: { asset_id },
   ...(asset_from !== undefined && { asset_from }),
 });
 const source = (source_id, asset_id, asset_from) => ({
@@ -361,7 +362,7 @@ test("a malformed asset_from, or one on an operation without an asset, is invali
     dataframe(absentId, 7),
     dataframe(absentId, `${a}x`),
     { op: "set_title", title: "x", asset_from: a },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "v" } }, asset_from: a },
+    { op: "insert_node", type: "view", attrs: { view_id: "v" }, asset_from: a },
   ]) {
     const refused = await edit({ page_id: b }, [op]);
     assert.equal(refused.status, 400, JSON.stringify(op));

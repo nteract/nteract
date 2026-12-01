@@ -144,7 +144,8 @@ test("replace_nodes refuses markdownless nodes (dataframe, view, unknown)", () =
   doc = edit(doc, [
     {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: ASSET, title: "T" } },
+      type: "dataframe",
+      attrs: { asset_id: ASSET, title: "T" },
       after_node_id: ids(doc)[0],
     },
   ]).doc;
@@ -167,7 +168,8 @@ test("replace_nodes refuses markdownless nodes (dataframe, view, unknown)", () =
   viewDoc = edit(viewDoc, [
     {
       op: "insert_node",
-      node: { type: "view", attrs: { view_id: "chart-1" } },
+      type: "view",
+      attrs: { view_id: "chart-1" },
       after_node_id: ids(viewDoc)[0],
     },
   ]).doc;

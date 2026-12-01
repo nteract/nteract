@@ -41,7 +41,8 @@ const textSource = (source_id, name, media_type, text, source_revision = null) =
 const INLINE_LIMITS = `text holds up to ${INLINE_SOURCE_MAX_BYTES / 1024} KiB of UTF-8, and one batch up to ${INLINE_SOURCE_BATCH_MAX_BYTES / 1024} KiB of text in all, counted as JSON with its escapes (a control character takes six bytes)`;
 const place = (view_id, after_node_id = "<node_id of the paragraph the view follows>") => ({
   op: "insert_node",
-  node: { type: "view", attrs: { view_id } },
+  type: "view",
+  attrs: { view_id },
   after_node_id,
 });
 const link = (origin, path, title) => `[${title}](${origin}${path})`;

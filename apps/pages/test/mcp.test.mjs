@@ -1510,6 +1510,33 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
     body.result._meta["mcp/www_authenticate"][0],
     /scope="pages:read pages:write pages:share"/,
   );
+
+  // Initialize instructions mention sharing only when the connection lacks pages:share.
+  const initFull = await (
+    await handleMcp(
+      request("initialize", {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1.0" },
+      }),
+      async () => assert.fail("unexpected call"),
+      { canShare: true },
+    )
+  ).json();
+  const initGated = await (
+    await handleMcp(
+      request("initialize", {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1.0" },
+      }),
+      async () => assert.fail("unexpected call"),
+      { canShare: false },
+    )
+  ).json();
+  assert.doesNotMatch(initFull.result.instructions, /Sharing tools are hidden/);
+  assert.match(initGated.result.instructions, /Sharing tools are hidden.*pages:share/);
+  assert.ok(initGated.result.instructions.length <= 1400);
 });
 
 test("MCP Events stays unavailable until durable delivery and safe transport are integrated", async () => {

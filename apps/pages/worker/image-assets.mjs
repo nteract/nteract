@@ -370,7 +370,7 @@ function assetInsertOperation({ asset_id, mime_type }, sourceId) {
   if (DATAFRAME_MEDIA_TYPES.includes(mime_type)) {
     const attrs = sourceId ? { binding: { source_id: sourceId } } : { asset_id };
     if (mime_type === CSV_MEDIA_TYPE) attrs.media_type = mime_type;
-    return { op: "insert_node", node: { type: "dataframe", attrs } };
+    return { op: "insert_node", type: "dataframe", attrs };
   }
   return OUTPUT_ASSET_TYPES.includes(mime_type) ? null : { op: "insert_image", asset_id };
 }

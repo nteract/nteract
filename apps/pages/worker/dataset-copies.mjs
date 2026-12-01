@@ -66,9 +66,7 @@ function namedAsset(op) {
     case "set_source":
       return { assetId: op.asset_id, kind: "dataset" };
     case "insert_node":
-      return op.node?.type === "dataframe"
-        ? { assetId: op.node?.attrs?.asset_id, kind: "dataset" }
-        : undefined;
+      return op.type === "dataframe" ? { assetId: op.attrs?.asset_id, kind: "dataset" } : undefined;
     case "set_node":
       return op.attrs && Object.hasOwn(op.attrs, "asset_id")
         ? { assetId: op.attrs.asset_id, kind: "dataset" }

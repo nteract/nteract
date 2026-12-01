@@ -143,10 +143,8 @@ try {
     operations: [
       {
         op: "insert_node",
-        node: {
-          type: "dataframe",
-          attrs: { asset_id: dataset.body.asset_id, title: "Usage by day" },
-        },
+        type: "dataframe",
+        attrs: { asset_id: dataset.body.asset_id, title: "Usage by day" },
       },
       { op: "insert_markdown", markdown: CODE },
     ],
@@ -349,7 +347,7 @@ try {
       data: { usage: { source_id: "usage" } },
       view_revision: null,
     },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "by_surface" } } },
+    { op: "insert_node", type: "view", attrs: { view_id: "by_surface" } },
   ]) {
     const current = await tool(owner, "read_page", { page_id: chartId, comments: "none" });
     const result = await tool(owner, "edit_page", {

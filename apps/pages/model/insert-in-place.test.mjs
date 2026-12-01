@@ -122,7 +122,8 @@ test("insert_node after a node writes a view or a dataframe into the block", () 
   const { doc: after, result } = edit(doc, [
     {
       op: "insert_node",
-      node: { type: "view", attrs: { view_id: "daily" } },
+      type: "view",
+      attrs: { view_id: "daily" },
       after_node_id: alpha,
     },
   ]);
@@ -144,7 +145,8 @@ test("insert_node after a node writes a view or a dataframe into the block", () 
   const framed = edit(after, [
     {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: ASSET, title: "Usage" } },
+      type: "dataframe",
+      attrs: { asset_id: ASSET, title: "Usage" },
       after_node_id: now[1],
     },
   ]);
@@ -385,7 +387,8 @@ test("unmarked text after a leaf gets its marker before the insert, so it stays 
   doc = edit(doc, [
     {
       op: "insert_node",
-      node: { type: "view", attrs: { view_id: "daily" } },
+      type: "view",
+      attrs: { view_id: "daily" },
       after_node_id: intro,
     },
   ]).doc;
@@ -439,7 +442,7 @@ test("an inline image's id is refused as an anchor; its paragraph's id is taken"
   for (const operation of [
     { op: "insert_markdown", markdown: "x", after_node_id: image },
     { op: "insert_image", asset_id: ASSET, alt: "", after_node_id: image },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "a" } }, after_node_id: image },
+    { op: "insert_node", type: "view", attrs: { view_id: "a" }, after_node_id: image },
   ])
     refused(
       doc,
@@ -471,7 +474,7 @@ test("inserts chain across requests by the ids each receipt returns", () => {
   const [first, last] = ids(start);
   const { doc: batched, result } = edit(start, [
     { op: "insert_markdown", markdown: "Three", after_node_id: first },
-    { op: "insert_node", node: { type: "view", attrs: { view_id: "two" } }, after_node_id: first },
+    { op: "insert_node", type: "view", attrs: { view_id: "two" }, after_node_id: first },
     { op: "insert_markdown", markdown: "One", after_node_id: first },
     { op: "insert_markdown", markdown: "Last", after_node_id: last },
   ]);

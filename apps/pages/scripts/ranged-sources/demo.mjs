@@ -42,7 +42,7 @@ try {
       data: { activity: { source_id: "project-activity", revision: "1" } },
     },
   ]);
-  await edit([{ op: "insert_node", node: { type: "view", attrs: { view_id: "daily" } } }]);
+  await edit([{ op: "insert_node", type: "view", attrs: { view_id: "daily" } }]);
   const read = await tool("read_page", { page_id, view_id: "daily" });
   assert.equal(saved.result.edits[0].catalog_revision, read.view.catalog_revision);
   assert.match(read.view.catalog_revision, /^[a-f0-9]{64}$/);

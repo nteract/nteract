@@ -105,7 +105,7 @@ test("edit_page rejects fields from another operation", () => {
         node: { type: "dataframe", attrs: { asset_id: "a".repeat(64) } },
       },
     ],
-    /insert_node takes top-level type and attrs, or legacy node, not both/,
+    /insert_node does not take node; it takes type, attrs and after_node_id/,
   );
   refuses(doc, [null], /Each operation is an object with an op/);
   refuses(doc, [[]], /Each operation is an object with an op/);

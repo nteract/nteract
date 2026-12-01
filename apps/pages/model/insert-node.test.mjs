@@ -40,7 +40,8 @@ const ownBlock = (operations) => {
 };
 const dataframe = (attrs = {}) => ({
   op: "insert_node",
-  node: { type: "dataframe", attrs: { asset_id: assetId, title: "Usage by day", ...attrs } },
+  type: "dataframe",
+  attrs: { asset_id: assetId, title: "Usage by day", ...attrs },
 });
 
 test("insert_node writes one dataframe marker in its own block and stamps the feature", () => {
@@ -129,9 +130,9 @@ test("Markdown never creates a dataframe", () => {
 test("insert_node refuses malformed operations before touching the Page", () => {
   for (const op of [
     { op: "insert_node" },
-    { op: "insert_node", node: { type: "image", attrs: { asset_id: assetId } } },
-    { op: "insert_node", node: { type: "dataframe", attrs: {} } },
-    { op: "insert_node", node: { type: "dataframe", attrs: { asset_id: "x" } } },
+    { op: "insert_node", type: "image", attrs: { asset_id: assetId } },
+    { op: "insert_node", type: "dataframe", attrs: {} },
+    { op: "insert_node", type: "dataframe", attrs: { asset_id: "x" } },
     dataframe({ media_type: "text/tab-separated-values" }),
     dataframe({ src: "https://example.com/x.parquet" }),
     dataframe({ title: "x".repeat(201) }),
@@ -165,10 +166,8 @@ test("insert_node takes a CSV dataframe, by asset or by source", () => {
   const bound = edit(fresh(), [
     {
       op: "insert_node",
-      node: {
-        type: "dataframe",
-        attrs: { binding: { source_id: "cities" }, media_type: "text/csv", title: "Cities" },
-      },
+      type: "dataframe",
+      attrs: { binding: { source_id: "cities" }, media_type: "text/csv", title: "Cities" },
     },
   ]);
   assert.equal(bound.result.edits[0].attrs.media_type, "text/csv");

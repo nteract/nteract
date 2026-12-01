@@ -144,21 +144,6 @@ export function validateImageChange(op) {
 }
 const NODE_INSERTION_USAGE =
   'insert_node requires type ("dataframe" or "view"), attrs ({asset_id or binding, title?, media_type?} or {view_id}), and optional after_node_id';
-
-/** Normalize flat `{ op: "insert_node", type, attrs }` and legacy `{ op: "insert_node", node: { type, attrs } }`. */
-function insertNodeSpec(op) {
-  if (!isPlainObject(op)) return null;
-  if (op.node !== undefined) {
-    if (op.type !== undefined || op.attrs !== undefined) return { conflict: true };
-    return isPlainObject(op.node)
-      ? { type: op.node.type, attrs: op.node.attrs, legacy: true }
-      : null;
-  }
-  if (op.type !== undefined || op.attrs !== undefined) {
-    return { type: op.type, attrs: op.attrs, legacy: false };
-  }
-  return null;
-}
 const isPlainObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 /** The first key of `value` outside `keys`, or undefined. */
 const extraKey = (value, keys) => Object.keys(value).find((key) => !keys.includes(key));
@@ -200,35 +185,24 @@ const NODE_INSERTIONS = Object.freeze({
  * shape, the node type and the attrs an agent may set. Null when it can. */
 function nodeInsertionProblem(op) {
   if (!isPlainObject(op)) return NODE_INSERTION_USAGE;
-  const spec = insertNodeSpec(op);
-  if (spec?.conflict) return "insert_node takes top-level type and attrs, or legacy node, not both";
-  if (op.node !== undefined) {
-    const extra = extraKey(op, ["op", "node", "after_node_id"]);
-    if (extra !== undefined)
-      return `insert_node does not take ${String(extra).slice(0, 64)}; it takes type, attrs and after_node_id`;
-    if (!spec) return NODE_INSERTION_USAGE;
-    const extraNode = extraKey(op.node, ["type", "attrs"]);
-    if (extraNode !== undefined)
-      return `insert_node's node takes type and attrs, not ${quoted(extraNode)}`;
-  } else {
-    const extra = extraKey(op, ["op", "type", "attrs", "after_node_id"]);
-    if (extra !== undefined)
-      return `insert_node does not take ${String(extra).slice(0, 64)}; it takes type, attrs and after_node_id`;
-    if (!spec) return NODE_INSERTION_USAGE;
-  }
+  const extra = extraKey(op, ["op", "type", "attrs", "after_node_id"]);
+  if (extra !== undefined)
+    return `insert_node does not take ${String(extra).slice(0, 64)}; it takes type, attrs and after_node_id`;
+  if (op.type === undefined) return NODE_INSERTION_USAGE;
   const types = insertedTypes("insert_node");
-  if (!types.includes(spec.type))
-    return `insert_node type must be ${types.join(" or ")}, not ${quoted(spec.type)}`;
+  if (!types.includes(op.type))
+    return `insert_node type must be ${types.join(" or ")}, not ${quoted(op.type)}`;
   if (!afterAnchor(op.after_node_id))
     return "after_node_id must be a block's or a top-level node's id, or null to insert first";
-  return NODE_INSERTIONS[spec.type].problem(spec.attrs);
+  if (op.attrs === undefined) return "insert_node requires attrs";
+  return NODE_INSERTIONS[op.type].problem(op.attrs);
 }
 /** Check an insert_node operation without a Page: its shape, the node type and
  * the attrs an agent may set. Returns the agent's attrs. */
 export function validateNodeInsertion(op) {
   const problem = nodeInsertionProblem(op);
   if (problem) throw refused("field_invalid", problem);
-  return insertNodeSpec(op).attrs;
+  return op.attrs;
 }
 /** The view ids a batch's insert_node operations name, each once, in order.
  * Each operation is validated first; an invalid one throws. The host checks
@@ -236,8 +210,7 @@ export function validateNodeInsertion(op) {
 export function insertedViews(operations) {
   const views = [];
   for (const op of operations) {
-    const spec = insertNodeSpec(op);
-    if (!insertOperation(op?.op)?.[spec?.type]?.view) continue;
+    if (!insertOperation(op?.op)?.[op?.type]?.view) continue;
     const { view_id } = validateNodeInsertion(op);
     if (!views.includes(view_id)) views.push(view_id);
   }
@@ -271,8 +244,7 @@ export function insertedAssets(operations, pageId) {
     const types = insertOperation(name);
     if (!types) continue;
     // insert_image creates one type; insert_node names its type.
-    const spec = name === "insert_node" ? insertNodeSpec(op) : null;
-    const insert = name === "insert_node" ? types[spec?.type] : Object.values(types)[0];
+    const insert = name === "insert_node" ? types[op?.type] : Object.values(types)[0];
     if (!insert) {
       validateNodeInsertion(op);
       continue;
@@ -575,7 +547,7 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
   }
   if (op.op === "insert_node") {
     const input = validateNodeInsertion(op);
-    const nodeType = insertNodeSpec(op).type;
+    const nodeType = op.type;
     const attrs = NODE_INSERTIONS[nodeType].stored(doc.page_id, input);
     const node = { type: nodeType, attrs };
     let placed;

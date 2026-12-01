@@ -125,7 +125,8 @@ test("a dataframe adds its title; a Page with no text adds nothing", async (t) =
   const frame = edit(page("Intro"), [
     {
       op: "insert_node",
-      node: { type: "dataframe", attrs: { asset_id: "d".repeat(64), title: "Usage by day" } },
+      type: "dataframe",
+      attrs: { asset_id: "d".repeat(64), title: "Usage by day" },
     },
   ]);
   t.after(() => A.free(frame));

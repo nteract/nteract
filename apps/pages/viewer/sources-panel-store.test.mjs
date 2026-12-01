@@ -41,17 +41,15 @@ function pageWithViews() {
       appendBlocks(draft, [
         {
           op: "insert_node",
-          node: {
-            type: "dataframe",
-            attrs: {
-              binding: { source_id: "usage" },
-              media_type: "application/vnd.apache.parquet",
-              title: "Data",
-            },
+          type: "dataframe",
+          attrs: {
+            binding: { source_id: "usage" },
+            media_type: "application/vnd.apache.parquet",
+            title: "Data",
           },
         },
-        { op: "insert_node", node: { type: "view", attrs: { view_id: "chart" } } },
-        { op: "insert_node", node: { type: "view", attrs: { view_id: "chart" } } },
+        { op: "insert_node", type: "view", attrs: { view_id: "chart" } },
+        { op: "insert_node", type: "view", attrs: { view_id: "chart" } },
       ]);
     },
   );
@@ -79,13 +77,11 @@ test("attached tables appear without named sources and never become named-source
       draft,
       ["Results", "Second placement"].map((title) => ({
         op: "insert_node",
-        node: {
-          type: "dataframe",
-          attrs: {
-            asset_id: "a".repeat(64),
-            title,
-            media_type: "application/vnd.apache.parquet",
-          },
+        type: "dataframe",
+        attrs: {
+          asset_id: "a".repeat(64),
+          title,
+          media_type: "application/vnd.apache.parquet",
         },
       })),
     );
