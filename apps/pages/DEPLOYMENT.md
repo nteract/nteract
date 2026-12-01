@@ -43,8 +43,8 @@ state, find out which kind it is.
 | Normative, in a Durable Object | Page host, per-account Catalog, Project (`Space`) objects | The Page's host record, access list, lifecycle, receipts and its documents; each account's `page/<id>`, `shared/<id>`, `trash/<id>` and `space/<id>` entries | Restore point only ([Restore points](#restore-points)) |
 | Projection, in D1 | `pages_catalog_pages`, `pages_catalog_access`, `pages_catalog_spaces`, `pages_catalog_accounts` | A copy of the Durable Object state above, written from it for listing and search | Rebuild: reconciliation regenerates the rows from the Durable Objects. Never edit by hand |
 | Normative, in D1 only | `page_tags` | Every Page's tags | Restore point only. Nothing can rebuild it |
-| Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill`, `search_epoch` | Each account's full-text index of the Pages it reads, the backfill's backoff, and the gate label the index was last brought current under, written only while `PAGES_SEARCH_INDEX` is set | Rebuild: clear the text and the Page hosts push it again. Clearing `search_epoch` asks every host again |
-| Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text | Restore point only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
+| Projection, in a Catalog object's SQLite | `search_sections`, `search_fts`, `search_backfill`, `search_epoch` | Each account's full-text index of the Pages it reads, the backfill's backoff, and the search label the index was last brought current under. Written while search is on, the default; nothing writes them with `PAGES_SEARCH_INDEX=false` | Rebuild: clear the text and the Page hosts push it again. Clearing `search_epoch` asks every host again |
+| Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Restore point only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, sign-in sessions and OAuth grants | Restore point. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
 For the first two rows the Durable Object is the source of truth and D1 is kept
@@ -79,51 +79,64 @@ Where `page_tags` is read together with the projection, the projection only
 supplies candidates (Pages the caller can see) and `page_tags` decides whether
 a candidate matches. See [Page tags](REFERENCE.md#page-tags).
 
-The search index is the first SQL in a Durable Object. It exists only where
-`PAGES_SEARCH_INDEX` is set ([Body-text search](REFERENCE.md#body-text-search)).
-No profile sets it. Its value is an epoch label: 1 to 32 letters, digits, `.`,
-`_` or `-`, such as `1`. Unset, empty, `false` or any other value is off.
+The search index is the first SQL in a Durable Object. Search is on by
+default ([Body-text search](REFERENCE.md#body-text-search)). No profile sets
+`PAGES_SEARCH_INDEX`, so every profile runs it under the label `1`.
 
-- **Gate off.** No Page host reads or writes `host/search-push`, no Catalog
-  runs SQL or arms an alarm, and `search_pages` answers 404
-  `search_unavailable`.
-- **Gate set.** Each Page host pushes its Page to its readers' Catalogs when it
-  next loads, and each Catalog creates its search tables on the first push or
-  search it receives.
-- **What setting it costs.** An account's first search starts its backfill.
-  Each pass loads up to 20 of that account's Page hosts, four at a time, a
-  second apart, until every Page the account owns or has shared with it is
-  indexed. Each load opens the Page's document, and each Page then calls the
-  Catalog of every direct reader. On a deployment with existing Pages, expect
-  one such wave per person who searches. Watch Durable Object request and
+| `PAGES_SEARCH_INDEX` | Search |
+| --- | --- |
+| Unset, or empty after trimming | On, under the label `1` |
+| `false` | Off |
+| An epoch label: 1 to 32 letters, digits, `.`, `_` or `-` | On, under that label |
+| Anything else | Off. A mistyped value never runs under the default label |
+
+- **Search on.** Each Page host pushes its Page to its readers' Catalogs when
+  it next loads, and each Catalog creates its search tables on the first push
+  or search it receives.
+- **What the first deploy starts writing.** A deploy of a build with search
+  starts from nothing. Each Page host writes a `host/search-push` record as it
+  loads and pushes to the Catalog of each direct reader. Each of those
+  Catalogs creates its index tables in its SQLite storage. An account's first
+  search starts its backfill and arms one Catalog alarm for it. Each pass
+  loads up to 20 of that account's Page hosts, four at a time, a second
+  apart, until every Page the account owns or has shared with it is indexed.
+  Each load opens the Page's document, and each Page then calls the Catalog
+  of every direct reader. On a deployment with existing Pages, expect one
+  such wave per person who searches. Watch Durable Object request and
   duration counts for the Page class, `search-push` and `search-backfill`
-  failures in the Worker log, and each Catalog object's storage size: an index
-  measured about three times the size of the text it holds. After the wave,
-  each content flush sends one small push to each direct reader, and a search
-  that follows a change to the account's entries lists them once to compare
-  them with the index.
-- **Deleting a Page waits for its readers.** With the gate set, a permanent
+  failures in the Worker log, and each Catalog object's storage size: an
+  index measured about three times the size of the text it holds. After the
+  wave, each content flush sends one small push to each direct reader, and a
+  search that follows a change to the account's entries lists them once to
+  compare them with the index.
+- **Deleting a Page waits for its readers.** With search on, a permanent
   deletion repeats its last step until every Catalog that may hold the Page's
   text has removed it, or refused the removal's form with a 400. A Catalog
   that stays unreachable, or answers any other refusal, holds that Page's
-  deletion open.
-- **Gate unset again.** Pushes, searches and the backfill stop. The tables and
-  `host/search-push` records stay where they are and are not read. Edits,
-  revocations and deletions in that time reach no index, and a Page deleted
-  while the gate is off keeps its record, which names the people it was
-  shared with.
-- **Gate set again: use a new label.** Each Catalog stores the label its index
-  was last brought current under. On its first search or push under a
-  different label, a Catalog marks every row it holds incomplete and clears
-  its backfill bookkeeping, and its backfill asks every Page's host again: the host pushes current text, or
-  answers that the account no longer reads the Page. The backfill also
-  sweeps every row whose Page the account's entries no longer list. A Page
-  deleted while the gate was off loses its rows, and its host sends the
-  removals its record still names, then deletes the record. Under the same
-  label nothing is marked: the sweep still runs, but a row whose Page the
-  entries still list keeps whatever the gate-off period left behind until
-  its host next pushes. The new label costs one more wave
-  per person who searches.
+  deletion open. A deployment whose Catalogs cannot run the search SQL (a
+  Catalog class without SQLite storage) cannot finish a purge: purges stay
+  open until `PAGES_SEARCH_INDEX` is set to `false`.
+- **Turning search off.** Set `PAGES_SEARCH_INDEX=false` and deploy. No Page
+  host reads or writes `host/search-push`, no Catalog runs SQL or arms an
+  alarm, the search routes answer 404, and `search_pages` answers 404
+  `search_unavailable`. The MCP tool list drops `search_pages`, and
+  `/llms.txt` drops its search section. The tables and `host/search-push`
+  records stay where they are and are not read. Edits, revocations and
+  deletions in that time reach no index, and a Page deleted while search is
+  off keeps its record, which names the people it was shared with.
+- **Turning search back on: use a new label.** Set a label the deployment has
+  not used before, such as `2`, not the unset default. Each Catalog stores
+  the label its index was last brought current under. On its first search or
+  push under a different label, a Catalog marks every row it holds
+  incomplete and clears its backfill bookkeeping, and its backfill asks
+  every Page's host again: the host pushes current text, or answers that the
+  account no longer reads the Page. The backfill also sweeps every row whose
+  Page the account's entries no longer list. A Page deleted while search was
+  off loses its rows, and its host sends the removals its record still
+  names, then deletes the record. Under the same label nothing is marked:
+  the sweep still runs, but a row whose Page the entries still list keeps
+  whatever the off period left behind until its host next pushes. The new
+  label costs one more wave per person who searches.
 - **An index is a set of candidates.** A search shows a row only after the
   access check a listing makes, so a row that outlives its access shows
   nothing. A shared Page shows no text unless its host opens its documents.

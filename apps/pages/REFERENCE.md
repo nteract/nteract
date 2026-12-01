@@ -5448,18 +5448,26 @@ but GET is 405. In a tag expression, write spaces as `+` or `%20`.
 
 ### Body-text search
 
-Off unless the Worker has `PAGES_SEARCH_INDEX` set to an epoch label: 1 to
-32 letters, digits, `.`, `_` or `-` ([search-gate.mjs](worker/search-gate.mjs)).
-Unset, empty, `false` or any other value is off. With the gate off, no Page
-host or Catalog reads or writes anything described here, and `search_pages`
-answers 404 `search_unavailable`. The design record is the
-[indexed search memo](../../docs/memos/pages-indexed-search.md).
+On by default. The Worker's `PAGES_SEARCH_INDEX` sets it
+([search-gate.mjs](worker/search-gate.mjs)):
+
+| Value | Search |
+| --- | --- |
+| Unset, or empty after trimming | On, under the label `1` |
+| `false` | Off |
+| An epoch label: 1 to 32 letters, digits, `.`, `_` or `-` | On, under that label |
+| Anything else | Off. A mistyped value never runs under the default label |
+
+With search off, no Page host or Catalog reads or writes anything described
+here, and `search_pages` answers 404 `search_unavailable`. The design record
+is the [indexed search memo](../../docs/memos/pages-indexed-search.md).
 
 Each Catalog stores the label its index was last brought current under. A
 Catalog that finds a different label marks every live row incomplete and
 forgets every Page its backfill settled or backed off, so its next backfill
-asks every Page's host again. Nothing reaches the indexes while
-the gate is off, so turning search back on after it was off takes a new label.
+asks every Page's host again. Nothing reaches the indexes while search is
+off, so turning it back on takes a label the deployment has not used before,
+such as `2`, not the unset default.
 
 **The index.** Each account's Catalog object holds a full-text index of the
 Pages that account owns and the Pages shared with it directly, in the object's
@@ -5487,19 +5495,19 @@ A permanent deletion finishes only when every Catalog that may hold the Page
 has removed it. A Catalog leaves the record on a 200 answer or a 400 (it read
 the removal and refused its form); any other answer, or none, keeps it. The
 step repeats, as a failed tag delete does, while any Catalog is kept; the
-record goes with the last one. A Page deleted while the gate was off keeps its
+record goes with the last one. A Page deleted while search was off keeps its
 record. When a Catalog's backfill later asks about it, the host sends the
 removals the record still names before it answers.
 
-**`search_pages`.** An MCP tool and an `/api/tools` operation. The MCP tool
-is listed after `list_pages` only where the gate is set
-(`listedTools` in [mcp.mjs](mcp.mjs)), and there `list_pages`' `query`
-description points to it. Elsewhere the tool list is unchanged and a call
-answers `unknown_tool`. The tool's description points to an agent guide,
+**`search_pages`.** An MCP tool and an `/api/tools` operation. With search
+on, the MCP tool is listed after `list_pages` (`listedTools` in
+[mcp.mjs](mcp.mjs)), and `list_pages`' `query` description points to it.
+With search off, the tool list is `tools` alone and a call answers
+`unknown_tool`. The tool's description points to an agent guide,
 `/llms/search.txt` ([agent-search-guide.mjs](agent-search-guide.mjs)): query
 syntax, what is searched, the answer's fields and when a miss does not prove
-absence. `/llms.txt` links the guide only where the gate is set; elsewhere
-`/llms.txt` is unchanged and the guide's path answers 404.
+absence. With search on, `/llms.txt` links the guide. With search off,
+`/llms.txt` has no search section and the guide's path answers 404.
 
 | Argument | Meaning |
 | --- | --- |

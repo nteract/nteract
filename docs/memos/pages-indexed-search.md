@@ -2,13 +2,15 @@
 
 **Status:** Research, 2026-11-29, and a first wiring, 2026-11-30. Scope is
 decided (see [Decisions](#decisions)). The per-user index is wired into the
-Page host and the Catalog behind the `PAGES_SEARCH_INDEX` gate, which is off
-everywhere. With the gate set, `search_pages`, an MCP tool and an `/api/tools`
-operation, searches the bodies of the Pages a person owns and the Pages
-shared with them directly. The library's search box asks it beside the title
-search and shows body matches as an "In the text" section above the rows.
-With the gate off, search in Pages is title-only, the tool is not listed, and
-the library asks once per tab and then looks as it did before.
+Page host and the Catalog, and it is on by default. `PAGES_SEARCH_INDEX`
+turns it off with `false` and names its epoch label otherwise. With search
+on, `search_pages`, an MCP tool and an `/api/tools` operation, searches the
+bodies of the Pages a person owns and the Pages shared with them directly.
+The library's search box asks it beside the title search and shows body
+matches as an "In the text" section above the rows. With search off, search
+in Pages is title-only, the tool is not listed, and the library asks once
+per tab and then looks as it does without body search. Nothing here has run
+on Cloudflare.
 
 ## The need
 
@@ -86,7 +88,7 @@ object. It is the first Durable Object SQL in Pages.
 
 | File | What it does |
 | --- | --- |
-| [search-gate.mjs](../../apps/pages/worker/search-gate.mjs) | The `PAGES_SEARCH_INDEX` gate, whose value is an epoch label. |
+| [search-gate.mjs](../../apps/pages/worker/search-gate.mjs) | `PAGES_SEARCH_INDEX`: unset is on under the label `1`, `false` is off, a valid label is on under that label, anything else is off. |
 | [user-search-index.mjs](../../apps/pages/worker/user-search-index.mjs) | The index: tables, a fenced push, a fenced removal, activity, `searchIndex` and `mergeHits`. |
 | [search-push.mjs](../../apps/pages/worker/search-push.mjs) | The Page host's side, with no I/O: who receives a Page's rows, what one push carries, and the plan for one sync pass. |
 | [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs) | The Page host's sync passes as a state machine: when one runs, what it stores before it sends, how it retries. |
@@ -102,7 +104,7 @@ node scripts/user-search-prototype.mjs --scale 2000
 ```
 
 [REFERENCE.md](../../apps/pages/REFERENCE.md#body-text-search) states the
-behavior with the gate set.
+behavior with search on.
 
 ### What it holds
 
@@ -112,7 +114,7 @@ behavior with the gate set.
   and the tombstones are not rebuildable, because no Page host re-sends a
   removal. A rebuild clears the text and keeps them.
 - `search_backfill` holds the backfill's per-Page backoff, and
-  `search_epoch` the gate label the index was last brought current under.
+  `search_epoch` the search label the index was last brought current under.
   Both are bookkeeping; clearing either causes more asks.
 - `page_activity` is normative: when this account's person last edited and
   last opened each Page. It has its own migration chain, so clearing the
@@ -138,20 +140,25 @@ a removal that lands without one does not hide a later grant.
 A pass runs after each content-activity flush, after an access change, after
 a move to Trash or a restore, and when a host loads and its record shows
 something pending: no record, changed heads or content time, a recipient
-that is behind, or a principal to remove. A Page created or opened after the
-gate is set therefore indexes itself. A failed pass waits with backoff and
+that is behind, or a principal to remove. A Page created or opened with
+search on therefore indexes itself, and the first deploy of a build with
+search starts from nothing: each Page reaches its readers' indexes when its
+host next loads, and an account's first search starts its backfill. A failed pass waits with backoff and
 retries on the Page's next request; no timer is armed.
 
 A permanent deletion sends the removals again as its own step and repeats
 that step until every Catalog in the record has removed the Page. A Catalog
 leaves the record on a 200 answer, or on a 400, which no retry can change.
 Any other refusal, a 5xx, a throw or a timeout keeps it. Only an empty record
-goes. With the gate set, a purge cannot leave a Page's text in a reader's
-index.
+goes. With search on, a purge cannot leave a Page's text in a reader's
+index. A Catalog that cannot run the search SQL holds every purge of a Page
+it may hold open until search is set to `false`.
 
-With the gate off, nothing reaches the indexes: an edit, a revocation or a
+With search off, nothing reaches the indexes: an edit, a revocation or a
 purge leaves each reader's rows as they were, and a purged Page keeps its
-record. The gate's value is an epoch label for that reason. Each Catalog
+record. The setting's value is an epoch label for that reason, and turning
+search back on takes a label the deployment has not used before, such as
+`2`, not the unset default. Each Catalog
 stores the label it last brought its index current under. Under a new label
 it marks every live row incomplete and deletes every `search_backfill` row,
 so its backfill asks every Page's host again, settled ones included (see the
@@ -276,7 +283,7 @@ backfill also sweeps: `unlistedPages` names every live row whose Page those
 entries do not list. A search arms the Catalog's alarm. Each alarm asks the
 hosts of up to 20 Pages to run a pass, four at a time, then reads the index
 again and arms the next alarm. A change to the section builder's version, or
-to the gate's label, puts every Page behind and reuses the same pass.
+to the search label, puts every Page behind and reuses the same pass.
 
 The ask names the account. The host pushes to it whatever its record says,
 which is how an index that lost its text gets it back. It answers whether the
@@ -300,8 +307,9 @@ compare. The Catalog had no alarm before this one.
 ### The wiring on celld
 
 `node scripts/local-sharing-e2e.mjs --search` from `apps/pages` runs the real
-Worker under celld 0.6.3 with the gate set
-([search-smoke.mjs](../../apps/pages/scripts/search-smoke.mjs)). Durable
+Worker under celld 0.6.3 with `PAGES_SEARCH_INDEX` unset, so search is on
+as by default ([search-smoke.mjs](../../apps/pages/scripts/search-smoke.mjs)),
+then restarts it with `false` and again under the label `2`. Durable
 Object SQL in the Catalog, `transactionSync` and the Catalog's alarm all ran
 there, and celld refused nothing. Two runs on a development Mac, each step
 polled until the search showed it:
@@ -312,7 +320,7 @@ polled until the search showed it:
 | Edit to searchable | 97 ms | 328 ms |
 | Share to searchable by the new reader | 260 ms | 241 ms |
 | Restore to searchable | 236 ms | 18 ms |
-| Backfill of two Pages after a restart with the gate set | 265 ms | 263 ms |
+| Backfill of two Pages after a restart with search on | 265 ms | 263 ms |
 | `search_pages`, 14 calls, p50 / p95 | 22 / 59 ms | 20 / 56 ms |
 
 The edit time is the first change after a quiet minute, which flushes at
@@ -320,7 +328,7 @@ once. A later change in the same minute waits for the window to end. The
 runs above restarted with the same label. The suite now restarts under a new
 label, which asks every Page the owner's index held again; its backfill time
 is not measured here. The suite does not cover a purge or a host that stays
-loaded while the gate changes.
+loaded while the setting changes.
 
 ### Limits
 
@@ -336,7 +344,8 @@ loaded while the gate changes.
 - Nothing calls `recordPageActivity`, and `page_activity` is not created.
   Ranking uses the text match and the content time only.
 - A permanent deletion waits for every Catalog that may hold the Page. One
-  that stays unreachable holds the deletion open.
+  that stays unreachable holds the deletion open. Search is on by default,
+  so this holds on every deployment that does not set `false`.
 - A Page whose documents its host cannot open is never indexed. A shared
   row pushed before that shows no text. An owned one still shows its snippet
   to its owner, since an owned hit wakes no Page object; opening it shows the
@@ -344,9 +353,15 @@ loaded while the gate changes.
 - A Project's content document is in its owner's index and is never shown:
   the Catalog does not list it as a Page. Each push for it makes the sweep
   ask its host once more at the next comparison.
-- Turning the gate back on under the same label marks nothing: a listed row
-  keeps whatever the gate-off period left behind until its host next pushes.
-  Only the sweep of unlisted rows runs.
+- Turning search back on under the same label marks nothing: a listed row
+  keeps whatever the off period left behind until its host next pushes.
+  Only the sweep of unlisted rows runs. Unsetting `false` returns to the
+  label `1`, so it is the same label for a deployment that never set
+  another.
+- Nothing here has run on Cloudflare. Search is on by default, so the first
+  Cloudflare deploy of this build is also the first run of Durable Object
+  SQL, FTS5 and the Catalog's alarm there, under real load, for every
+  account that searches.
 - A new label asks every Page's host again for each account that searches.
 - A host evicted before its trailing content flush loses up to a minute of
   edits from the index until the Page is next loaded, when the changed heads
@@ -490,19 +505,23 @@ Made 2026-11-29.
 Made 2026-11-30.
 
 6. **Wire the smallest usable slice.** Page host pushes, a search route with
-   the access check, and a backfill, behind one gate that is off by default.
-   Opens, Project members and link-audience readers come later.
+   the access check, and a backfill, behind one setting,
+   `PAGES_SEARCH_INDEX`. Opens, Project members and link-audience readers come later.
 7. **Search is its own MCP tool, `search_pages`.** Not a mode on
    `list_pages`. It takes five arguments, each with one meaning, and returns
    ranked Pages with passages and no cursor. A mode would have left seven of
    `list_pages`' eleven arguments without meaning and put two result shapes
    under one name, and the portable schema subset cannot say "only in this
    mode". The cost is one more tool and about 1.2 KB on 24 KB of tool
-   definitions. The tool is listed only where the gate is set. Its
+   definitions. The tool is listed only where search is on. Its
    description is short, like the other tools'; the detail an agent needs is
    in a guide at `/llms/search.txt`
    ([agent-search-guide.mjs](../../apps/pages/agent-search-guide.mjs)),
-   which `/llms.txt` links only where the gate is set.
+   which `/llms.txt` links only where search is on.
+8. **Body-text search is on by default.** A deployment that does not set
+   `PAGES_SEARCH_INDEX` runs search under the label `1`. Only an explicit
+   `false` turns it off. An invalid value is off too, so a typo never runs
+   under the default label.
 
 ## Open questions
 
@@ -522,5 +541,3 @@ Made 2026-11-30.
    with the person's identity. `page_activity` is a new stored fact about a
    person.
 4. **Link-audience readers.** They get rows from no path.
-5. **Turning the gate on for a deployment.** No profile sets
-   `PAGES_SEARCH_INDEX`. Nothing here has run on Cloudflare.
