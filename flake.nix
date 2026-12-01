@@ -41,6 +41,16 @@
           '';
         });
 
+        # nixpkgs fetchPnpmDeps runs `pnpm config set manage-package-manager-versions false`
+        # for pnpm 10; pnpm 11 rejects that key in global config.yaml, so pass it via env.
+        pnpm_11_fetch = pkgs.writeShellScriptBin "pnpm" ''
+          if [ "$1" = "config" ] && [ "$2" = "set" ] && [ "$3" = "manage-package-manager-versions" ]; then
+            exit 0
+          fi
+          export npm_config_manage_package_manager_versions=false
+          exec "${pnpm_11}/bin/pnpm" "$@"
+        '';
+
         # Shared dependency lists
 
         tauriLibs = with pkgs; [
@@ -106,7 +116,7 @@
           pname = "nteract-desktop-js";
           inherit version;
           src = filteredSrc;
-          pnpm = pnpm_11;
+          pnpm = pnpm_11_fetch;
           fetcherVersion = 2;
           # The Nix workflow updates this only after matching pnpmDeps.drvPath.
           # For a lockfile change, run `nix build .#pnpmDeps --no-link` and copy
