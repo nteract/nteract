@@ -70,7 +70,7 @@ export const USAGE_D1 = Object.freeze({
 });
 
 const shared = {
-  host: "lab1",
+  host: "lab2",
   bucket: "nteract-celld-lab-621741996708",
   region: "us-east-1",
   runtime: CELLD_RELEASE.path,
@@ -95,80 +95,11 @@ export function unitMemory(profile) {
   return { maxRssMb, memoryMax };
 }
 const targets = Object.freeze({
-  page10: Object.freeze({
-    deployment: Object.freeze({
-      host: shared.host,
-      hostname: "page10.runtimed.run",
-      service: "nteract-page10",
-      bucket: shared.bucket,
-      prefix: "standalone/page10",
-      region: shared.region,
-      listen: "127.0.0.1:9480",
-      internalListen: "127.0.0.1:19480",
-      runtime: shared.runtime,
-      requiredVersion: shared.requiredVersion,
-    }),
-    sharing: true,
-    oauth: true,
-    theme: true,
-    // The viewer loads its editor from content-hashed /chunks/*.js files.
-    viewerChunks: true,
-    // The shell's own files (app.js, app.css, theme.js, mermaid.js and both
-    // WASM runtimes) ship under content-hashed names too.
-    viewerAssets: true,
-    // A Project opens at /project/<id>; older /s/<id> links open it too.
-    projectLinks: true,
-    // The viewer's index routes: /projects and /pages.
-    indexRoutes: true,
-    // Sift's hashed WASM, for Parquet dataframe nodes.
-    siftTables: true,
-    whoami: true,
-    // /api/auth/logout-all and /api/auth/grants[/<handle>/revoke]: sign out
-    // everywhere and connected agents (worker/account-auth.mjs).
-    accountRoutes: true,
-    // /p/<id>/meta.json and /card.json, and the same under /project/<id>:
-    // what a link shows its reader (worker/link-previews.mjs).
-    linkPreviews: true,
-    // /api/pages/<id>/card-image[/<hash>-<theme>.<ext>]: grid card images
-    // (worker/card-images.mjs).
-    cardImages: true,
-    // /api/projects/<id>/assets[/<sha256>]: a Project's assets, which belong
-    // to its content document.
-    projectAssets: true,
-    firewallTable: "nteract_page10",
-    firewallMark: "0x00200000",
-    firewallComment: "nteract/preview-infra standalone-page10",
-    companyViewDomains: "anaconda.com",
-    catalogIndex: "1",
-    // Each account's Page limit when no quota rule matches it
-    // (worker/page-quota.mjs). It also bounds that account's Trash.
-    pageQuota: "250",
-    // The D1 database holding pages_quota_rules, for scripts/quota-rules.mjs.
-    d1: AUTH_D1,
-    // The Cloudflare edge forwards an unsampled traceparent, and celld's
-    // default parent-based sampler then drops every request-scoped log line.
-    otelTracesSampler: "always_on",
-    // celld sheds cells above CELLD_MAX_RSS_MB. At 768 MB production shed its
-    // D1 cell repeatedly and signed-in requests failed while it restored.
-    // lab1 has 31 GB; MemoryMax stays above the shedding threshold.
-    memory: SERVING_MEMORY,
-    // tunnelService is the single connector unit earlier releases installed.
-    // Publication hands the tunnel to these two slots and alternates between
-    // them, so a route change never stops the last connector
-    // (connector-slots.mjs). Metrics listeners serve cloudflared's /ready.
-    tunnelService: "cloudflared-page10.service",
-    tunnelSlots: Object.freeze({
-      a: Object.freeze({ service: "cloudflared-page10-a.service", metrics: "127.0.0.1:29480" }),
-      b: Object.freeze({ service: "cloudflared-page10-b.service", metrics: "127.0.0.1:29490" }),
-    }),
-  }),
-  // page2.runtimed.run (target pages2): a fresh, empty target on its own host, lab2 (m7i.large,
-  // 8 GB). Pages' flags; it has only ever held plain Automerge Pages. Its listeners,
-  // firewall table and mark, tunnel and prefix are distinct from every lab1
-  // profile, so neither host can mistake the other's resources for its own.
+  // page2.runtimed.run (target pages2): a demo target on lab2 (m7i.large,
+  // 8 GB). It has only ever held plain Automerge Pages.
   pages2: Object.freeze({
     deployment: Object.freeze({
-      host: "lab2",
+      host: shared.host,
       hostname: "page2.runtimed.run",
       service: "nteract-pages2",
       bucket: shared.bucket,
@@ -213,21 +144,17 @@ const targets = Object.freeze({
     otelTracesSampler: "always_on",
     // m7i.large has 8 GB. MemoryMax 4G leaves the host room for cloudflared.
     memory: SERVING_MEMORY,
-    // lab2 runs no shared cloudflared connector (/etc/cloudflared/config.yml);
-    // publication checks it only if one appears.
-    sharedTunnel: false,
     tunnelService: "cloudflared-pages2.service",
     tunnelSlots: Object.freeze({
       a: Object.freeze({ service: "cloudflared-pages2-a.service", metrics: "127.0.0.1:29482" }),
       b: Object.freeze({ service: "cloudflared-pages2-b.service", metrics: "127.0.0.1:29492" }),
     }),
-    // lab2 holds no other Pages target, so nothing is frozen beside it.
   }),
   // Separate rich-text experiment using the plain Automerge doc-store backend.
   // Its storage floor protects that backend, not pages2's rich-text model.
   page11: Object.freeze({
     deployment: Object.freeze({
-      host: "lab2",
+      host: shared.host,
       hostname: "page11.runtimed.run",
       service: "nteract-page11",
       bucket: shared.bucket,
@@ -263,7 +190,6 @@ const targets = Object.freeze({
     otelTracesSampler: "always_on",
     // lab2 also hosts pages2 with a 4G ceiling; leave room for the OS.
     memory: Object.freeze({ maxRssMb: 1280, memoryMax: "2G" }),
-    sharedTunnel: false,
     tunnelService: "cloudflared-page11.service",
     tunnelSlots: Object.freeze({
       a: Object.freeze({ service: "cloudflared-page11-a.service", metrics: "127.0.0.1:29483" }),
@@ -273,7 +199,7 @@ const targets = Object.freeze({
   }),
   page12: Object.freeze({
     deployment: Object.freeze({
-      host: "lab2",
+      host: shared.host,
       hostname: "page12.runtimed.run",
       service: "nteract-page12",
       bucket: shared.bucket,
@@ -314,7 +240,6 @@ const targets = Object.freeze({
     otelTracesSampler: "always_on",
     // lab2 also hosts pages2 with a 4G ceiling; leave room for the OS.
     memory: Object.freeze({ maxRssMb: 1280, memoryMax: "2G" }),
-    sharedTunnel: false,
     tunnelService: "cloudflared-page12.service",
     tunnelSlots: Object.freeze({
       a: Object.freeze({ service: "cloudflared-page12-a.service", metrics: "127.0.0.1:29484" }),
@@ -331,12 +256,12 @@ export function deploymentProfile(target) {
 }
 
 // Every profile is a live target. Installation and publication run only for
-// these four; app qualification is separate and must precede installation.
-export const QUALIFIED_TARGETS = Object.freeze(["page10", "pages2", "page11", "page12"]);
+// these three; app qualification is separate and must precede installation.
+export const QUALIFIED_TARGETS = Object.freeze(["pages2", "page11", "page12"]);
 export function assertQualifiedDeploymentTarget(target) {
   deploymentProfile(target);
   if (!QUALIFIED_TARGETS.includes(target))
-    throw new Error("This build deploys only page10, pages2, page11 and page12");
+    throw new Error("This build deploys only pages2, page11 and page12");
 }
 
 // The record storage each target may hold Pages in, beyond the native modes
@@ -345,7 +270,6 @@ export function assertQualifiedDeploymentTarget(target) {
 // `automerge` Pages: assertReleaseOpensTargetPages refuses one that can't,
 // including a rollback to a build from before plain sync.
 export const RECORD_STORAGE_HISTORY = Object.freeze({
-  page10: Object.freeze(["automerge"]),
   pages2: Object.freeze(["automerge"]),
   page11: Object.freeze(["automerge"]),
   page12: Object.freeze(["automerge"]),
@@ -358,7 +282,6 @@ export const RECORD_STORAGE_HISTORY = Object.freeze({
 const FORMAT_1_DOCUMENTS = Object.freeze({ "pages.page": 1, "pages.comments": 1 });
 const FORMAT_3_DOCUMENTS = Object.freeze({ "pages.page": 3, "pages.comments": 2 });
 export const TARGET_DOCUMENT_FORMATS = Object.freeze({
-  page10: FORMAT_3_DOCUMENTS,
   pages2: FORMAT_1_DOCUMENTS,
   page11: FORMAT_1_DOCUMENTS,
   page12: FORMAT_3_DOCUMENTS,

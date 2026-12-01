@@ -14,8 +14,8 @@ import {
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 
-test("deployment targets are exactly the four qualified profiles", () => {
-  assert.deepEqual(QUALIFIED_TARGETS, ["page10", "pages2", "page11", "page12"]);
+test("deployment targets are exactly the three qualified profiles", () => {
+  assert.deepEqual(QUALIFIED_TARGETS, ["pages2", "page11", "page12"]);
   assert.deepEqual(DEPLOYMENT_TARGETS, QUALIFIED_TARGETS);
   for (const target of QUALIFIED_TARGETS)
     assert.doesNotThrow(() => assertQualifiedDeploymentTarget(target), target);
@@ -53,7 +53,7 @@ test("operator entrypoints reject an unnamed or unknown target before external c
     [["--target", "pages-next"], unknown],
     [["--target", "elsewhere"], unknown],
   ]) {
-    const stage = "/tmp/nteract-page10-stage-ZZguard1";
+    const stage = "/tmp/nteract-page12-stage-ZZguard1";
     reject("deploy.mjs", [...prefix, "prepare"], message);
     reject("deploy.mjs", [...prefix, "upload", path.join(directory, "absent-stage")], message);
     reject("deploy.mjs", [...prefix, "install", stage, "--apply"], message);
@@ -133,7 +133,7 @@ const fakeSsh = (log, manifest) =>
   `#!/bin/sh\ncase "$*" in\n  *"cat "*manifest.json*) cat '${manifest}' ;;\n  *) printf '%s\\n' "$@" > '${log}'; echo '{}' ;;\nesac\n`;
 
 test("install refuses an old staged plain format before the host installer", (t) => {
-  const directory = mkdtempSync(path.join(tmpdir(), "page10-install-storage-"));
+  const directory = mkdtempSync(path.join(tmpdir(), "page12-install-storage-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const log = path.join(directory, "ssh-args");
   const manifest = path.join(directory, "manifest.json");
@@ -150,20 +150,20 @@ test("install refuses an old staged plain format before the host installer", (t)
   );
   writeFileSync(path.join(directory, "ssh"), fakeSsh(log, manifest), { mode: 0o700 });
   const env = { ...process.env, PATH: directory + path.delimiter + process.env.PATH };
-  const stage = `/tmp/${deploymentProfile("page10").deployment.service}-stage-ZZstorag`;
+  const stage = `/tmp/${deploymentProfile("page12").deployment.service}-stage-ZZstorag`;
   const result = spawnSync(
     process.execPath,
-    [path.join(scripts, "deploy.mjs"), "--target", "page10", "install", stage, "--apply"],
+    [path.join(scripts, "deploy.mjs"), "--target", "page12", "install", stage, "--apply"],
     { env, encoding: "utf8", timeout: 5000 },
   );
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /Refusing release d{12} \(build 9ae4ed83e44e\) for page10: /);
+  assert.match(result.stderr, /Refusing release d{12} \(build 9ae4ed83e44e\) for page12: /);
   assert.equal(existsSync(log), false, "the host installer must not run");
   assert.match(result.stderr, /plain_storage_formats/);
 });
 
 test("install --restart reaches the host installer; other extra flags do not", (t) => {
-  const directory = mkdtempSync(path.join(tmpdir(), "page10-install-restart-"));
+  const directory = mkdtempSync(path.join(tmpdir(), "page12-install-restart-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const log = path.join(directory, "ssh-args");
   const manifest = path.join(directory, "manifest.json");
@@ -181,9 +181,9 @@ test("install --restart reaches the host installer; other extra flags do not", (
   );
   writeFileSync(path.join(directory, "ssh"), fakeSsh(log, manifest), { mode: 0o700 });
   const env = { ...process.env, PATH: directory + path.delimiter + process.env.PATH };
-  const stage = `/tmp/${deploymentProfile("page10").deployment.service}-stage-ZZrstart`;
+  const stage = `/tmp/${deploymentProfile("page12").deployment.service}-stage-ZZrstart`;
   const deploy = (...args) =>
-    spawnSync(process.execPath, [path.join(scripts, "deploy.mjs"), "--target", "page10", ...args], {
+    spawnSync(process.execPath, [path.join(scripts, "deploy.mjs"), "--target", "page12", ...args], {
       env,
       encoding: "utf8",
       timeout: 5000,
@@ -195,7 +195,7 @@ test("install --restart reaches the host installer; other extra flags do not", (
   assert.equal(result.status, 0, result.stderr);
   assert.match(
     lastCommand(),
-    /install[.]mjs' '\/tmp\/nteract-page10-stage-ZZrstart' --apply --restart$/,
+    /install[.]mjs' '\/tmp\/nteract-page12-stage-ZZrstart' --apply --restart$/,
   );
   result = deploy("install", stage, "--apply");
   assert.equal(result.status, 0, result.stderr);
@@ -214,7 +214,7 @@ test("install --restart reaches the host installer; other extra flags do not", (
 });
 
 test("rotate-key streams this checkout's keyring helper to the host under the deployment lock", (t) => {
-  const directory = mkdtempSync(path.join(tmpdir(), "page10-rotate-key-"));
+  const directory = mkdtempSync(path.join(tmpdir(), "page12-rotate-key-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const log = path.join(directory, "ssh-args");
   const input = path.join(directory, "ssh-stdin");
@@ -225,7 +225,7 @@ test("rotate-key streams this checkout's keyring helper to the host under the de
   );
   const env = { ...process.env, PATH: directory + path.delimiter + process.env.PATH };
   const deploy = (...args) =>
-    spawnSync(process.execPath, [path.join(scripts, "deploy.mjs"), "--target", "page10", ...args], {
+    spawnSync(process.execPath, [path.join(scripts, "deploy.mjs"), "--target", "page12", ...args], {
       env,
       encoding: "utf8",
       timeout: 5000,
@@ -234,22 +234,22 @@ test("rotate-key streams this checkout's keyring helper to the host under the de
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), '{"applied":false}');
   const [, , host, command] = readFileSync(log, "utf8").trim().split("\n");
-  assert.equal(host, deploymentProfile("page10").deployment.host);
+  assert.equal(host, deploymentProfile("page12").deployment.host);
   assert.equal(
     command,
     "sudo flock -n /run/nteract-pages-next-deploy.lock node --input-type=module - 'rotate' " +
-      "'--file' '/etc/nteract-page10/session-keys.json' " +
-      "'--secret-file' '/etc/nteract-page10/session-secret' '--move-secret' '--apply' '--from' 'k1'",
+      "'--file' '/etc/nteract-page12/session-keys.json' " +
+      "'--secret-file' '/etc/nteract-page12/session-secret' '--move-secret' '--apply' '--from' 'k1'",
   );
   assert.equal(
     readFileSync(input, "utf8"),
     readFileSync(path.join(scripts, "deployment", "session-keys.mjs"), "utf8"),
   );
-  // Page10 issues OAuth grants, so retiring waits their 30-day lifetime.
+  // Page12 issues OAuth grants, so retiring waits their 30-day lifetime.
   assert.equal(deploy("retire-key").status, 0);
   assert.match(
     readFileSync(log, "utf8"),
-    /'--installed'\n?.*'\/etc\/nteract-page10\/session-keys-active.json' '--state-url' 'http:\/\/127[.]0[.]0[.]1:19480\/state' '--overlap-days' '30'/,
+    /'--installed'\n?.*'\/etc\/nteract-page12\/session-keys-active.json' '--state-url' 'http:\/\/127[.]0[.]0[.]1:19484\/state' '--overlap-days' '30'/,
   );
   rmSync(log);
   const refused = deploy("rotate-key", "--force");

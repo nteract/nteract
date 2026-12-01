@@ -106,11 +106,10 @@ export function isolatedPublicationPlan({
     throw new Error(
       "Dedicated " + target + " tunnel credentials and provisioning receipt required",
     );
-  // `sharedConfig` is null only on a host without a shared connector, which
-  // the profile must declare with `sharedTunnel: false`.
-  if (sharedConfig === null && deploymentProfile(target).sharedTunnel !== false)
-    throw new Error("The shared tunnel configuration is required on " + deployment.host);
-  for (const config of [...(sharedConfig === null ? [] : [sharedConfig]), ...frozenTunnelConfigs]) {
+  for (const config of [
+    ...(sharedConfig === null || sharedConfig === undefined ? [] : [sharedConfig]),
+    ...frozenTunnelConfigs,
+  ]) {
     const existingId = /^tunnel:\s*["']?([a-f0-9-]{36})["']?\s*$/m.exec(config)?.[1];
     if (!existingId || existingId === tunnelId)
       throw new Error("Isolated targets must use a different tunnel from frozen connectors");
@@ -214,11 +213,10 @@ export function publishIsolated(
       throw new Error("Invalid or unsafe dedicated tunnel JSON file: " + file);
     }
   };
-  // lab1 runs a shared connector beside the isolated ones, and publication
-  // must leave it untouched. A host declared without one (`sharedTunnel:
-  // false`) checks it the same way if it exists, and otherwise that it stays absent.
+  // lab2 runs no shared cloudflared connector (/etc/cloudflared/config.yml);
+  // publication checks it if one appears, and otherwise verifies it stays absent.
   const sharedConfigPath = "/etc/cloudflared/config.yml";
-  const shared = profile.sharedTunnel !== false || filesystem.existsSync(sharedConfigPath);
+  const shared = filesystem.existsSync(sharedConfigPath);
   const sharedConfig = shared ? read(sharedConfigPath) : null;
   const sharedPid = shared
     ? run("systemctl", ["show", "cloudflared.service", "--property=MainPID", "--value"])
