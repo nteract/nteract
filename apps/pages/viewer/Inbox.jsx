@@ -48,6 +48,9 @@ export const INBOX_PARTIAL_MESSAGE = "Some Pages did not answer.";
  *   updates. `marks`: the shell's InboxMarks.
  * - onOpen(pageId, { slug, thread }): open a Page, with a thread shown.
  * - onViewChange(view): a filter was chosen; the owner pushes its address.
+ * - onError(message): a failure that leaves rows on screen, for the banner.
+ *   onRetry(retry) runs each request a person starts (a filter, Load more,
+ *   Retry, Mark all read), so the owner clears that banner first.
  */
 export function Inbox({
   tool,
@@ -60,6 +63,7 @@ export function Inbox({
   onViewChange,
   onOpen,
   onError,
+  onRetry = (retry) => retry(),
   onOtherAccount,
 }) {
   const latest = useRef(null);
@@ -87,7 +91,7 @@ export function Inbox({
   const choose = (next) => {
     if (next === chosen && !view.failed) return;
     onViewChange(next);
-    listing.load(next);
+    onRetry(() => listing.load(next));
   };
   const followRow = (row, shownRow) => () => {
     if (canWrite)
@@ -111,7 +115,7 @@ export function Inbox({
             className="subtle-button"
             disabled={!view.canMarkAll}
             aria-busy={view.marking || undefined}
-            onClick={() => listing.markAll()}
+            onClick={() => onRetry(() => listing.markAll())}
           >
             <CheckCheck size={16} aria-hidden="true" /> Mark all read
           </button>
@@ -146,7 +150,7 @@ export function Inbox({
               type="button"
               className="subtle-button"
               disabled={view.refreshing}
-              onClick={() => listing.refresh()}
+              onClick={() => onRetry(() => listing.refresh())}
             >
               Retry
             </button>
@@ -163,7 +167,11 @@ export function Inbox({
           view.failed && (
             <p className="index-status inbox-state inbox-failed" role="alert">
               <span>{snapshot.state.message || "The inbox couldn't load."}</span>
-              <button type="button" className="subtle-button" onClick={() => listing.refresh()}>
+              <button
+                type="button"
+                className="subtle-button"
+                onClick={() => onRetry(() => listing.refresh())}
+              >
                 Retry
               </button>
             </p>
@@ -210,14 +218,14 @@ export function Inbox({
             )}
           </section>
         ))}
-        <InboxFooter view={view} listing={listing} />
+        <InboxFooter view={view} listing={listing} onRetry={onRetry} />
       </div>
     </main>
   );
 }
 
 /** Load more under the rows, its progress, or its retry. */
-function InboxFooter({ view, listing }) {
+function InboxFooter({ view, listing, onRetry }) {
   if (view.loadingMore)
     return (
       <button type="button" className="subtle-button index-more" disabled>
@@ -226,13 +234,21 @@ function InboxFooter({ view, listing }) {
     );
   if (view.stalled)
     return (
-      <button type="button" className="subtle-button index-more" onClick={() => listing.more()}>
+      <button
+        type="button"
+        className="subtle-button index-more"
+        onClick={() => onRetry(() => listing.more())}
+      >
         Try again
       </button>
     );
   if (view.canLoadMore)
     return (
-      <button type="button" className="subtle-button index-more" onClick={() => listing.more()}>
+      <button
+        type="button"
+        className="subtle-button index-more"
+        onClick={() => onRetry(() => listing.more())}
+      >
         Load more threads
       </button>
     );

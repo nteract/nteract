@@ -2586,6 +2586,7 @@ function App() {
                   void open(id, { slug: link?.slug ?? null, thread: link?.thread ?? null })
                 }
                 onError={reportListing(index.visit, index.principal)}
+                onRetry={retryListing}
                 onOtherAccount={() => accountHooks.otherAccount()}
               />
             </Suspense>

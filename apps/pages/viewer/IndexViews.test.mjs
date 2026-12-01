@@ -2826,3 +2826,45 @@ test("the inbox says it is empty only once the whole view was read", async () =>
     await unmount();
   }
 });
+
+test("each request the inbox starts goes through onRetry, which clears the banner first", async () => {
+  const replies = [];
+  const tool = () => {
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+  let banner = "";
+  const { host, unmount } = await mount(
+    createElement(
+      Inbox,
+      inboxProps({
+        tool,
+        onError: (message) => (banner = message),
+        onRetry: (retry) => {
+          banner = "";
+          retry();
+        },
+      }),
+    ),
+  );
+  try {
+    await act(async () =>
+      replies.at(-1).resolve(inboxAnswer([inboxThread(1, "t1")], { next_before: 9 })),
+    );
+    await settle();
+    await click(button(host, "Load more threads"));
+    await act(async () => replies.at(-1).reject(new Error("Offline")));
+    await settle();
+    assert.equal(banner, "Offline");
+    await click(button(host, "Try again"));
+    assert.equal(banner, "", "a retry clears the banner");
+    await act(async () => replies.at(-1).resolve(inboxAnswer([inboxThread(2, "t2")])));
+    await settle();
+    banner = "Earlier failure";
+    await click(markAllRead(host));
+    assert.equal(banner, "", "Mark all read goes through onRetry too");
+  } finally {
+    await unmount();
+  }
+});
