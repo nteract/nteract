@@ -448,7 +448,7 @@ test("a set but malformed client secret logs disabled; an unset one stays quiet"
       fetcher,
     );
   const malformed = `${SECRET}\n`;
-  for (const secret of [undefined, malformed, "short"])
+  for (const secret of [undefined, "", malformed, "short"])
     assert.deepEqual(await run(secret), {
       credential: null,
       directoryScope: false,

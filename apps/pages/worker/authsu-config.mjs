@@ -66,8 +66,8 @@ export function authsuIssuer(env) {
  * issues Pages a grant only for the app resource, compared whole, and answers
  * any other value `invalid_target`. `PAGES_AUTHSU_RESOURCE` is either unset or
  * that same origin. Any other value throws here, and `authsuConfigFailure`
- * turns that into a logged 500 for every request, so a stale override fails at
- * Pages and not at authsu. Session and OAuth-grant contexts read the variable
+ * turns that into a logged 500 at the Worker entry, so a stale override fails
+ * at Pages and not at authsu. Session and OAuth-grant contexts read the variable
  * too, and an unset or equal value leaves them unchanged. */
 export function authsuResource(env, origin) {
   const configured = env?.PAGES_AUTHSU_RESOURCE?.trim();
@@ -98,15 +98,22 @@ export function authsuSignIn(env, request) {
 }
 
 /**
- * A 500 for every request while an authsu setting is set but unusable; null
- * otherwise, including for a deployment without authsu. Checking at the entry
- * point turns a bad setting into a failed health check, and the log names the
- * setting, as `sessionKeysFailure` does for the session keys. An error other
- * than `AuthsuConfigError` is left to the request that meets it.
+ * A 500 for every request past the library route while `PAGES_AUTHSU_URL` is
+ * unusable, or while `PAGES_AUTHSU_RESOURCE` differs from
+ * `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`; null otherwise, including for a deployment
+ * without authsu. It reads `env` alone, as `sessionKeysFailure` does: a
+ * deployment that takes its origin from each request has no single origin to
+ * compare, so its resource is checked only by the sign-in that meets it.
+ * Checking here turns a bad setting into a failed health check, and the log
+ * names the setting. An error other than `AuthsuConfigError` (two sign-in
+ * providers, an unparseable public origin) is left to the request that meets
+ * it.
  */
-export function authsuConfigFailure(env, request) {
+export function authsuConfigFailure(env) {
   try {
-    authsuSignIn(env, request);
+    if (!authsuIssuer(env)) return null;
+    const publicOrigin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN?.trim();
+    if (publicOrigin) authsuResource(env, new URL(publicOrigin).origin);
     return null;
   } catch (error) {
     if (!(error instanceof AuthsuConfigError)) return null;

@@ -728,13 +728,25 @@ test("an unusable authsu setting fails every request with a log naming the setti
   const f = await fixture(t);
   const logged = [];
   t.mock.method(console, "error", (...args) => logged.push(args));
-  assert.equal(authsuConfigFailure(f.env, f.request("/")), null);
-  assert.equal(authsuConfigFailure({ PAGES_AUTHSU_URL: undefined }, f.request("/")), null);
+  const pages = { ...f.env, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example.test" };
+  const elsewhere = { PAGES_AUTHSU_RESOURCE: "https://elsewhere.example" };
+  for (const fine of [
+    pages,
+    { ...pages, PAGES_AUTHSU_RESOURCE: "https://pages.example.test" },
+    { PAGES_AUTHSU_URL: undefined, ...elsewhere },
+    // Without a configured origin there is nothing to compare at the entry.
+    { ...f.env, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: undefined, ...elsewhere },
+    // Errors that are not an authsu setting are left to the request.
+    { ...pages, PAGES_KILO_APP_URL: "https://kilo.example" },
+    { ...pages, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "not a url", ...elsewhere },
+  ])
+    assert.equal(authsuConfigFailure(fine), null);
+  assert.equal(logged.length, 0);
   for (const [env, setting] of [
-    [{ ...f.env, PAGES_AUTHSU_RESOURCE: "https://elsewhere.example" }, "PAGES_AUTHSU_RESOURCE"],
-    [{ ...f.env, PAGES_AUTHSU_URL: "https://auth.example/path" }, "PAGES_AUTHSU_URL"],
+    [{ ...pages, ...elsewhere }, "PAGES_AUTHSU_RESOURCE"],
+    [{ ...pages, PAGES_AUTHSU_URL: "https://auth.example/path" }, "PAGES_AUTHSU_URL"],
   ]) {
-    const response = authsuConfigFailure(env, f.request("/"));
+    const response = authsuConfigFailure(env);
     assert.equal(response.status, 500);
     assert.deepEqual(await response.json(), {
       error: "Pages is misconfigured",

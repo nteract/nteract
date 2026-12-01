@@ -153,7 +153,7 @@ export async function exchangeDirectoryCredential(
   if (state !== DIRECTORY_CREDENTIAL.exchanging) {
     // An unset secret is a deployment without member search and stays quiet.
     // A set one that authsu would never accept is a mistake to surface.
-    if (secret === null && env?.PAGES_AUTHSU_CLIENT_SECRET !== undefined)
+    if (secret === null && env?.PAGES_AUTHSU_CLIENT_SECRET)
       console.warn(
         JSON.stringify({
           event: "pages.authsu.directory_credential",

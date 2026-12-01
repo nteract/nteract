@@ -1561,7 +1561,9 @@ issues Pages a grant only for that app resource. Leave `PAGES_AUTHSU_RESOURCE`
 unset. Any value other than the Pages origin (including a trailing slash or a
 path) makes every request answer 500 `server_misconfigured`, health checks
 included, and logs `config.authsu_invalid` naming the setting, until it is
-removed. A malformed `PAGES_AUTHSU_URL` fails the same way. Keep the existing Pages
+removed. A malformed `PAGES_AUTHSU_URL` fails the same way. A deployment that
+leaves `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` unset has no origin to compare at
+startup, so a wrong resource there fails only sign-in and renewal. Keep the existing Pages
 D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
@@ -1657,8 +1659,8 @@ authenticates with HTTP Basic only: the client id `app.susu.dev` (authsu's name
 for the app, not the Pages client document URL) and the secret, each
 form-urlencoded and then base64 encoded. It sends no `client_secret` or
 `client_assertion` parameter. The token authsu issues lasts five minutes and has
-no refresh token. Pages seals it for the account and organization and keeps neither the user's access token nor the exchanged one
-in the clear.
+no refresh token. Pages seals it for the account and organization and keeps
+neither the user's access token nor the exchanged one in the clear.
 
 Without the secret, or with one that is not 32 to 256 visible ASCII characters,
 Pages sends no exchange and the directory is off. A wrong or rotated secret is
@@ -1671,7 +1673,7 @@ the exchange is refused and member search is unavailable. Each time Pages
 ends up with no credential it logs a `pages.authsu.directory_credential` line
 naming the state and nothing else: `refused`, `unavailable`, or `disabled`
 with `reason: "client_secret_unusable"` for a secret that is set but
-malformed. An unset secret logs nothing.
+malformed. An unset or empty secret logs nothing.
 
 The exchanged token is the only directory credential, it lasts five minutes,
 and Pages does not keep the user's access token to exchange it again. The
