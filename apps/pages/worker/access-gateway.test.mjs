@@ -106,6 +106,30 @@ test("a session from the single secret keeps working after the keyring rotates t
   assert.equal(retired.status, 401, "a k1 session id is unknown once k1 is retired");
 });
 
+test("an unusable authsu resource fails every request, health included, and names the setting", async (t) => {
+  const fixture = await gatewayFixture(t);
+  fixture.env.PAGES_AUTHSU_URL = "https://auth.example.test";
+  fixture.env.PAGES_AUTHSU_RESOURCE = "https://elsewhere.example.test";
+  const logged = [];
+  t.mock.method(console, "error", (...args) => logged.push(args));
+  for (const url of [`${privateOrigin}/health`, fixture.request().url]) {
+    const response = await worker.fetch(
+      new Request(url, { headers: { cookie: fixture.cookie } }),
+      fixture.env,
+    );
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), {
+      error: "Pages is misconfigured",
+      code: "server_misconfigured",
+    });
+  }
+  assert.equal(fixture.forwarded.length, 0);
+  assert.deepEqual(
+    logged.map(([, line]) => line.event),
+    ["config.authsu_invalid", "config.authsu_invalid"],
+  );
+});
+
 test("a malformed session keyring fails every request, health included, without logging a secret", async (t) => {
   const fixture = await gatewayFixture(t);
   const secret = "private-short-secret";

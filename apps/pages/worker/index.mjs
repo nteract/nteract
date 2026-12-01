@@ -14,6 +14,7 @@ import {
   serverOidcSessionStatus,
 } from "@nteract/session";
 import { sessionKeysFailure } from "./session-keys.mjs";
+import { authsuConfigFailure } from "./authsu-config.mjs";
 import { httpsRedirect, withTransportSecurity } from "./transport-security.mjs";
 import {
   browserAccountMenu,
@@ -1847,6 +1848,8 @@ export default {
       if (library) return withTransportSecurity(request, library);
       const misconfigured = sessionKeysFailure(env);
       if (misconfigured) return withTransportSecurity(request, misconfigured);
+      const authsuMisconfigured = authsuConfigFailure(env, request);
+      if (authsuMisconfigured) return withTransportSecurity(request, authsuMisconfigured);
       return withTransportSecurity(
         request,
         advertiseBuild(request, await gateway.fetch(request, legibleEnv(env), ctx)),
