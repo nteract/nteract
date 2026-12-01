@@ -603,7 +603,7 @@ test("Mark all read marks through the first cursor, then lists again", async () 
   await settle();
   assert.equal(view().canMarkAll, true);
   listing.markAll();
-  assert.deepEqual(calls[1].args, { through: 77 });
+  assert.deepEqual(calls[1].args, { through: 77, expected_principal: "user:me" });
   assert.equal(calls[1].operation, "mark_comment_inbox_read");
   assert.deepEqual(threads(), ["t1", "t2"], "rows stay while the mark is in flight");
   calls[1].resolve({ unread: { total: 0, shared: 0, pages: {} } });
@@ -716,4 +716,24 @@ test("a partial page with no rows is not an empty inbox", async () => {
   assert.equal(calls.length, 1, "a partial page is not followed");
   assert.equal(view().partial, true);
   assert.equal(view().complete, false);
+});
+
+test("Mark all read refused for another account shows nothing new and asks who is signed in", async () => {
+  const { listing, calls, view, threads, reports, otherAccount } = harness();
+  listing.load("unread");
+  calls[0].resolve(answer([row(pageA, "t1")], { cursor: 77 }));
+  await settle();
+  listing.markAll();
+  calls[1].reject(
+    Object.assign(Error("Sign in with the inbox's account to mark it read"), {
+      status: 403,
+      code: "inbox_other_account",
+    }),
+  );
+  await settle();
+  assert.equal(otherAccount(), 1);
+  assert.deepEqual(reports, [OTHER_ACCOUNT_MESSAGE]);
+  assert.equal(view().marking, false);
+  assert.deepEqual(threads(), ["t1"]);
+  assert.equal(calls.length, 2, "nothing is listed again");
 });

@@ -16,28 +16,44 @@ import {
 } from "./comment-inbox-marks.mjs";
 
 const PAGE = "1a160b47-6df1-4983-81eb-000000000001";
-const target = (thread = "t1", message = "m1", page = PAGE) => ({
+const ME = "user:me";
+const target = (thread = "t1", message = "m1", page = PAGE, principal = ME) => ({
   page_id: page,
+  principal,
   thread_id: thread,
   message_id: message,
 });
 const mark = (status, request = null, at = target()) => ({
   [markId(at)]: { ...at, status, request },
 });
-const running = (marks = {}, next = 1) => ({ name: "running", next, marks });
-const stopped = { name: "stopped", next: 3, marks: {} };
+const running = (marks = {}, next = 1, flights = {}, recount = false) => ({
+  name: "running",
+  next,
+  marks,
+  flights,
+  recount,
+});
+const stopped = { name: "stopped", next: 3, marks: {}, flights: {}, recount: false };
 const S = {
   empty: running(),
   pending: running(mark("pending")),
-  sending: running(mark("sending", 1), 2),
+  sending: running(mark("sending", 1), 2, { 1: false }),
   held: running(mark("retryHeld", 1), 2),
-  resending: running(mark("resending", 2), 3),
+  resending: running(mark("resending", 2), 3, { 2: false }),
 };
+/** Two requests in flight, for two Pages, each overlapping the other. */
+const OTHER_PAGE = "1a160b47-6df1-4983-81eb-000000000009";
+const both = running(
+  { ...mark("sending", 1), ...mark("sending", 2, target("t9", "m1", OTHER_PAGE)) },
+  3,
+  { 1: true, 2: true },
+);
 const rejected = (state, reason) => ({ state, effects: [], rejected: reason });
 const send = (request) => ({
   type: "send",
   request,
   page_id: PAGE,
+  principal: ME,
   marks: [{ thread_id: "t1", message_id: "m1" }],
 });
 
@@ -46,7 +62,7 @@ const ROWS = [
     case: "new",
     state: S.empty,
     event: { type: "mark", ...target() },
-    expect: { state: S.pending, effects: [{ type: "batch", page_id: PAGE }] },
+    expect: { state: S.pending, effects: [{ type: "batch", page_id: PAGE, principal: ME }] },
   },
   {
     case: "repeat",
@@ -62,46 +78,120 @@ const ROWS = [
     expect: { state: running(mark("pending", null, target("t1", "m2"))), effects: [] },
   },
   {
+    case: "noAccount",
+    state: S.empty,
+    event: { type: "mark", ...target(), principal: null },
+    expect: rejected(S.empty, REJECT.noAccount),
+  },
+  {
+    case: "new",
+    note: "another account's mark for the same Page is its own batch",
+    state: S.pending,
+    event: { type: "mark", ...target("t1", "m1", PAGE, "user:other") },
+    expect: {
+      state: running({
+        ...mark("pending"),
+        ...mark("pending", null, target("t1", "m1", PAGE, "user:other")),
+      }),
+      effects: [{ type: "batch", page_id: PAGE, principal: "user:other" }],
+    },
+  },
+  {
     case: "pending",
     state: S.pending,
-    event: { type: "flush", page_id: PAGE },
+    event: { type: "flush", page_id: PAGE, principal: ME },
     expect: { state: S.sending, effects: [send(1)] },
   },
   {
     case: "none",
     state: S.sending,
-    event: { type: "flush", page_id: PAGE },
+    event: { type: "flush", page_id: PAGE, principal: ME },
     expect: rejected(S.sending, REJECT.empty),
+  },
+  {
+    case: "pending",
+    note: "a request sent while another flies overlaps it",
+    state: running(
+      { ...mark("sending", 1, target("t9", "m1", OTHER_PAGE)), ...mark("pending") },
+      2,
+      { 1: false },
+    ),
+    event: { type: "flush", page_id: PAGE, principal: ME },
+    expect: {
+      state: running(
+        { ...mark("sending", 1, target("t9", "m1", OTHER_PAGE)), ...mark("sending", 2) },
+        3,
+        { 1: true, 2: true },
+      ),
+      effects: [send(2)],
+    },
   },
   {
     case: "held",
     state: S.sending,
-    event: { type: "answered", request: 1, held: true },
-    expect: { state: running(mark("sent"), 2), effects: [] },
+    event: { type: "answered", request: 1, held: true, total: 4 },
+    expect: { state: running(mark("sent"), 2), effects: [{ type: "observe", total: 4 }] },
   },
   {
     case: "notHeld",
     state: S.sending,
-    event: { type: "answered", request: 1, held: false },
-    expect: { state: S.held, effects: [{ type: "hold", request: 1 }] },
+    event: { type: "answered", request: 1, held: false, total: 4 },
+    expect: {
+      state: S.held,
+      effects: [
+        { type: "hold", request: 1 },
+        { type: "observe", total: 4 },
+      ],
+    },
   },
   {
     case: "repeated",
+    note: "a repeat the inbox still doesn't hold leaves the table, unconfirmed",
     state: S.resending,
-    event: { type: "answered", request: 2, held: false },
-    expect: { state: running(mark("sent"), 3), effects: [] },
+    event: { type: "answered", request: 2, held: false, total: null },
+    expect: { state: running({}, 3), effects: [] },
   },
   {
     case: "unknown",
     state: S.held,
-    event: { type: "answered", request: 1, held: true },
+    event: { type: "answered", request: 1, held: true, total: 0 },
     expect: rejected(S.held, REJECT.unknown),
   },
   {
+    case: "overlapped",
+    note: "its total may be older than the other request's: neither counts",
+    state: both,
+    event: { type: "answered", request: 2, held: true, total: 0 },
+    expect: {
+      state: running(
+        { ...mark("sending", 1), ...mark("sent", null, target("t9", "m1", OTHER_PAGE)) },
+        3,
+        { 1: true },
+        true,
+      ),
+      effects: [],
+    },
+  },
+  {
+    case: "last",
+    state: running(
+      { ...mark("sending", 1), ...mark("sent", null, target("t9", "m1", OTHER_PAGE)) },
+      3,
+      { 1: true },
+      true,
+    ),
+    event: { type: "answered", request: 1, held: true, total: 7 },
+    expect: {
+      state: running({ ...mark("sent"), ...mark("sent", null, target("t9", "m1", OTHER_PAGE)) }, 3),
+      effects: [{ type: "recount" }],
+    },
+  },
+  {
     case: "quiet",
+    note: "an unconfirmed mark leaves the table, so a later visit can send it",
     state: S.sending,
     event: { type: "failed", request: 1, stop: false },
-    expect: { state: running(mark("sent"), 2), effects: [] },
+    expect: { state: running({}, 2), effects: [] },
   },
   {
     case: "stop",
@@ -134,9 +224,9 @@ const ROWS = [
   },
   {
     case: "marks",
-    state: S.held,
+    state: both,
     event: { type: "reset" },
-    expect: { state: { ...MARKS_INITIAL, next: 2 }, effects: [{ type: "cancel" }] },
+    expect: { state: { ...MARKS_INITIAL, next: 3 }, effects: [{ type: "cancel" }] },
   },
   {
     case: "empty",
@@ -146,8 +236,8 @@ const ROWS = [
   },
   ...[
     { type: "mark", ...target() },
-    { type: "flush", page_id: PAGE },
-    { type: "answered", request: 1, held: true },
+    { type: "flush", page_id: PAGE, principal: ME },
+    { type: "answered", request: 1, held: true, total: null },
     { type: "failed", request: 1, stop: false },
     { type: "retry", request: 1 },
     { type: "stop" },
@@ -164,7 +254,7 @@ test("the mark sender answers every state and event", async () => {
     rows: ROWS.length,
     pairs: 14,
     unreachable: 0,
-    cases: 16,
+    cases: 19,
   });
 });
 
@@ -178,6 +268,8 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 function harness() {
   const calls = [];
   const unread = [];
+  let recounts = 0;
+  let otherAccount = 0;
   const scheduler = new VirtualTimeScheduler();
   const marks = new InboxMarks(
     {
@@ -187,6 +279,8 @@ function harness() {
         return reply.promise;
       },
       onUnread: (total) => unread.push(total),
+      onRecount: () => recounts++,
+      onOtherAccount: () => otherAccount++,
     },
     { scheduler },
   );
@@ -198,7 +292,14 @@ function harness() {
     scheduler.flush();
     scheduler.frame = now;
   };
-  return { marks, calls, unread, advance };
+  return {
+    marks,
+    calls,
+    unread,
+    advance,
+    recounts: () => recounts,
+    otherAccount: () => otherAccount,
+  };
 }
 const OTHER = "1a160b47-6df1-4983-81eb-000000000002";
 
@@ -222,17 +323,23 @@ test("marks for one Page close together share one request; each mark goes once",
             { thread_id: "t1", message_id: "m1" },
             { thread_id: "t2", message_id: "m5" },
           ],
+          expected_principal: ME,
         },
       ],
       [
         "mark_comment_inbox_read",
-        { page_id: OTHER, marks: [{ thread_id: "t9", message_id: "m1" }] },
+        {
+          page_id: OTHER,
+          marks: [{ thread_id: "t9", message_id: "m1" }],
+          expected_principal: ME,
+        },
       ],
     ],
   );
   calls[0].resolve({ held: true, unread: { total: 4, shared: 0, pages: {} } });
+  calls[1].resolve({ held: true, unread: { total: 3, shared: 0, pages: {} } });
   await settle();
-  assert.deepEqual(unread, [4]);
+  assert.deepEqual(unread, [], "overlapping answers report no total");
   marks.mark(target("t1", "m1"));
   advance(MARK_BATCH_MS * 4);
   assert.equal(calls.length, 2, "a mark already sent is never sent again");
@@ -253,7 +360,11 @@ test("a mark the inbox doesn't hold yet goes once more after the hold, then stop
   await settle();
   advance(MARK_HOLD_MS * 3);
   assert.equal(calls.length, 2, "one repeat, then nothing");
-  assert.equal(Object.values(marks.snapshot().marks)[0].status, "sent");
+  assert.deepEqual(marks.snapshot().marks, {}, "unconfirmed, the mark leaves the table");
+  // A later visit to the thread asks again, and that goes.
+  marks.mark(target());
+  advance(MARK_BATCH_MS);
+  assert.equal(calls.length, 3);
 });
 
 test("a failure is silent; sign-out, a read-only credential or no inbox stops the sender", async () => {
@@ -263,25 +374,36 @@ test("a failure is silent; sign-out, a read-only credential or no inbox stops th
   calls[0].reject(new Error("Offline"));
   await settle();
   assert.equal(marks.snapshot().name, "running");
+  marks.mark(target("t1"));
+  advance(MARK_BATCH_MS);
+  assert.equal(calls.length, 2, "a failed mark can be asked for again");
+  calls[1].resolve({ held: true });
+  await settle();
   marks.mark(target("t2"));
   advance(MARK_BATCH_MS);
-  calls[1].reject(Object.assign(Error("read-only"), { status: 403 }));
+  calls[2].reject(Object.assign(Error("read-only"), { status: 403 }));
   await settle();
   assert.equal(marks.snapshot().name, "stopped");
   marks.mark(target("t3"));
   advance(MARK_BATCH_MS);
-  assert.equal(calls.length, 2, "nothing is sent once stopped");
+  assert.equal(calls.length, 3, "nothing is sent once stopped");
   marks.reset();
   marks.mark(target("t3"));
   advance(MARK_BATCH_MS);
-  assert.equal(calls.length, 3, "another account starts over");
+  assert.equal(calls.length, 4, "another account starts over");
   for (const error of [
     { status: 401 },
     { status: 404, code: "comment_inbox_unavailable" },
     { status: 403 },
   ])
     assert.equal(stopsMarks(error), true);
-  for (const error of [{ status: 500 }, { code: "NETWORK_ERROR" }, { status: 400 }, null])
+  for (const error of [
+    { status: 500 },
+    { code: "NETWORK_ERROR" },
+    { status: 400 },
+    { status: 403, code: "inbox_other_account" },
+    null,
+  ])
     assert.equal(stopsMarks(error), false);
 });
 
@@ -342,4 +464,52 @@ test("the newest message is the one written last in the document, whatever its c
     message_id: "reply",
   });
   assert.equal(newestMessage({ id: "t", messages: [] }, sourceOf), null);
+});
+
+test("a mark names its account, is not sent without one, and a refusal for another account rechecks who is signed in", async () => {
+  const { marks, calls, advance, otherAccount } = harness();
+  marks.mark({ ...target(), principal: null });
+  advance(MARK_BATCH_MS * 2);
+  assert.equal(calls.length, 0, "no account, no mark");
+  marks.mark(target());
+  advance(MARK_BATCH_MS);
+  assert.equal(calls[0].args.expected_principal, ME);
+  calls[0].reject(
+    Object.assign(Error("Sign in with the inbox's account to mark it read"), {
+      status: 403,
+      code: "inbox_other_account",
+    }),
+  );
+  await settle();
+  assert.equal(otherAccount(), 1);
+  assert.equal(marks.snapshot().name, "running", "not a read-only credential");
+  assert.deepEqual(marks.snapshot().marks, {});
+});
+
+test("overlapping mark requests read the count again once the last settles, in either order", async () => {
+  for (const order of [
+    [0, 1],
+    [1, 0],
+  ]) {
+    const { marks, calls, advance, unread, recounts } = harness();
+    marks.mark(target("t1"));
+    marks.mark(target("t9", "m1", OTHER));
+    advance(MARK_BATCH_MS);
+    assert.equal(calls.length, 2);
+    const totals = [5, 4];
+    calls[order[0]].resolve({ held: true, unread: { total: totals[order[0]] } });
+    await settle();
+    assert.equal(recounts(), 0, "one request still flies");
+    calls[order[1]].resolve({ held: true, unread: { total: totals[order[1]] } });
+    await settle();
+    assert.deepEqual(unread, [], `${order}: no answer's total is taken as current`);
+    assert.equal(recounts(), 1, `${order}: the count is read once`);
+    // A lone request afterwards reports its total again.
+    marks.mark(target("t2"));
+    advance(MARK_BATCH_MS);
+    calls[2].resolve({ held: true, unread: { total: 3 } });
+    await settle();
+    assert.deepEqual(unread, [3]);
+    assert.equal(recounts(), 1);
+  }
 });

@@ -5839,12 +5839,17 @@ keeps no marks.
   number; `comment_inbox_unavailable` hides it for the account in this
   tab. The answers to the inbox screen's reads and to marks move the
   number too, and cancel a count call still in flight, so its older total
-  can't come back.
+  can't come back. Mark requests that overlapped report no total, since
+  their answers can arrive out of order; the count is read again once the
+  last of them settles.
 - **The account.** Every `list_comment_inbox` answer names its
   `principal`. The count and the screen publish nothing from an answer for
   an account other than the one the library shows. The screen says
   "Another account answered. Checking who is signed in.", and both ask the
-  shell to check who is signed in, as the library listings do.
+  shell to check who is signed in, as the library listings do. Every mark
+  sends `expected_principal`, the account whose rows or Page session it
+  read, and a mark with no known account isn't sent. A 403
+  `inbox_other_account` takes the same path.
 - **The screen.** `/inbox` ([Inbox.jsx](viewer/Inbox.jsx)) lists the
   threads newest arrival first, grouped by Page where each Page first
   appears, with the Comments panel's rows. The view (`unread`, the default;
@@ -5867,19 +5872,22 @@ keeps no marks.
   as it keeps a heading's fragment, so a reload or **Back** to it opens
   the thread again. **Copy link** and the canonical address leave it out.
 - **Marks.** Following a row sends a mark for its `last.message_id`,
-  unless the credential can't write. The
-  Comments panel sends one when it shows a thread, and again when a new
-  message arrives while it shows, naming the thread's newest message in
-  the order the host uses ([comment-order.mjs](model/comment-order.mjs)).
-  A message the person wrote from the browser needs none. Each thread and
-  message is sent once per tab, and marks for one Page within half a
-  second share a request
+  unless the credential can't write. The Comments panel sends one when it
+  shows a thread while the tab can be seen, and again when a new message
+  arrives while it shows, naming the thread's newest message in the order
+  the host uses ([comment-order.mjs](model/comment-order.mjs)). A reply
+  that arrives while the tab is hidden is marked when the tab shows again,
+  if its thread still shows. A message the person wrote from the browser
+  needs none. Marks for one Page within half a second share a request
   ([comment-inbox-marks.mjs](viewer/comment-inbox-marks.mjs)). The
   navigation never waits for one.
+- **Once each.** A mark the server kept (`held: true`) is never sent again
+  in the tab. A mark it didn't confirm is forgotten, so a later visit to
+  the thread sends it again; nothing resends it on its own.
 - **`held: false`.** The Page's first push hasn't reached the account's
-  inbox. The viewer sends the same mark once more after five seconds, then
-  stops.
-- **Stopping.** A failed mark is silent. A 401, a 403 (a read-only
-  credential) or `comment_inbox_unavailable` stops marks for the rest of
+  inbox. The viewer sends the same mark once more after five seconds. If
+  that isn't held either, the mark is forgotten.
+- **Stopping.** A failed mark is silent. A 401, a 403 for a read-only
+  credential or `comment_inbox_unavailable` stops marks for the rest of
   the tab's session with that account; a session without write access
   sends none.

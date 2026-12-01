@@ -107,6 +107,11 @@ export function unreadTotal(/** @type {any} */ answer) {
 /** Whether a failed tool call says the deployment has no inbox. */
 export const inboxUnavailable = (/** @type {any} */ error) => error?.code === INBOX_UNAVAILABLE;
 
+/** Whether a failed mark_comment_inbox_read says another account signed in
+ * since the rows it marks were read (its `expected_principal` is not the
+ * signed-in account). */
+export const markedForAnother = (/** @type {any} */ error) => error?.code === "inbox_other_account";
+
 /**
  * Runs countTransition for the library. `call` is the viewer's `tool`.
  * The store holds the state; the library reads it with useStore.

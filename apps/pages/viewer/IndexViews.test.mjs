@@ -2597,7 +2597,9 @@ test("the inbox groups threads by Page in the server's order and draws each as t
     assert.equal(markAllRead(host).disabled, false);
 
     await click(first);
-    assert.deepEqual(marked, [{ page_id: id(1), thread_id: "t1", message_id: "t1-m3" }]);
+    assert.deepEqual(marked, [
+      { page_id: id(1), principal: "user:alice", thread_id: "t1", message_id: "t1-m3" },
+    ]);
     assert.deepEqual(opened, [[id(1), { slug: "Plan-1", thread: "t1" }]]);
     await click(first, { ctrlKey: true });
     assert.equal(marked.length, 1, "a modified click opens a tab and marks nothing");
@@ -2656,7 +2658,10 @@ test("inbox filters, Load more, Mark all read, a partial answer and the empty st
     assert.equal(host.querySelector(".inbox-notice"), null);
 
     await click(markAllRead(host));
-    assert.deepEqual(calls.at(-1), ["mark_comment_inbox_read", { through: 80 }]);
+    assert.deepEqual(calls.at(-1), [
+      "mark_comment_inbox_read",
+      { through: 80, expected_principal: "user:alice" },
+    ]);
     await answer({ unread: { total: 0, shared: 0, pages: {} } });
     await settle();
     assert.deepEqual(calls.at(-1), ["list_comment_inbox", { view: "unread", limit: 50 }]);

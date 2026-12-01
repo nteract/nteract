@@ -12,7 +12,7 @@
 import { Observable, Subscription, asyncScheduler, timer } from "rxjs";
 import { isAgentAuthor } from "../model/comment-actor.mjs";
 import { byCreated, createdOrder } from "../model/comment-order.mjs";
-import { inboxUnavailable, unreadTotal } from "./comment-inbox-count.mjs";
+import { inboxUnavailable, markedForAnother, unreadTotal } from "./comment-inbox-count.mjs";
 import { marksMachine } from "./comment-inbox-marks-machine.mjs";
 
 /**
@@ -33,13 +33,15 @@ export const MARK_HOLD_MS = 5_000;
 
 /**
  * Whether a failed mark request stops marks for the session: the session
- * ended (401), the credential can't write (403), or the deployment has no
- * inbox.
+ * ended (401), the credential can't write (403, but not a mark for another
+ * account), or the deployment has no inbox.
  *
  * @param {any} error
  */
 export const stopsMarks = (error) =>
-  error?.status === 401 || error?.status === 403 || inboxUnavailable(error);
+  error?.status === 401 ||
+  (error?.status === 403 && !markedForAnother(error)) ||
+  inboxUnavailable(error);
 
 /**
  * The newest message of `thread` that is not deleted, as the Page host
@@ -90,6 +92,8 @@ export class InboxMarks {
   #state = marksMachine.initial;
   #call;
   #onUnread;
+  #onRecount;
+  #onOtherAccount;
   #scheduler;
   #batchMs;
   #holdMs;
@@ -98,17 +102,23 @@ export class InboxMarks {
   /**
    * - call: the viewer's `tool`.
    * - onUnread(total): the unread total a mark's answer carried, for the
-   *   Inbox count.
+   *   Inbox count, when no other mark request overlapped it.
+   * - onRecount(): mark requests overlapped, so their totals may be out of
+   *   order; read the count again. Called once the last one settles.
+   * - onOtherAccount(): the server refused a mark because another account
+   *   signed in since its rows or Page session were read.
    *
-   * @param {{ call: ToolCall, onUnread?: (total: number) => void }} options
+   * @param {{ call: ToolCall, onUnread?: (total: number) => void, onRecount?: () => void, onOtherAccount?: () => void }} options
    * @param {{ scheduler?: import("rxjs").SchedulerLike, batchMs?: number, holdMs?: number }} [timing]
    */
   constructor(
-    { call, onUnread = () => {} },
+    { call, onUnread = () => {}, onRecount = () => {}, onOtherAccount = () => {} },
     { scheduler = asyncScheduler, batchMs = MARK_BATCH_MS, holdMs = MARK_HOLD_MS } = {},
   ) {
     this.#call = call;
     this.#onUnread = onUnread;
+    this.#onRecount = onRecount;
+    this.#onOtherAccount = onOtherAccount;
     this.#scheduler = scheduler;
     this.#batchMs = batchMs;
     this.#holdMs = holdMs;
@@ -118,10 +128,19 @@ export class InboxMarks {
   snapshot() {
     return this.#state;
   }
-  /** Mark `thread_id` of `page_id` read through `message_id`. Never waits
-   * and never throws: the request goes when the Page's batch closes. */
-  mark(/** @type {MarkTarget} */ { page_id, thread_id, message_id }) {
-    this.#dispatch({ type: "mark", page_id, thread_id, message_id });
+  /** Mark `thread_id` of `page_id` read through `message_id`, for the
+   * account `principal` whose Page session or inbox rows showed it. Never
+   * waits and never throws: the request goes when the batch closes. With no
+   * account, nothing is sent. */
+  mark(
+    /** @type {Omit<MarkTarget, "principal"> & { principal: string | null }} */ {
+      page_id,
+      principal,
+      thread_id,
+      message_id,
+    },
+  ) {
+    this.#dispatch({ type: "mark", page_id, principal: principal ?? null, thread_id, message_id });
   }
   /** Send nothing more this session. */
   stop() {
@@ -144,13 +163,23 @@ export class InboxMarks {
   #run(effect) {
     switch (effect.type) {
       case "batch":
-        this.#after(this.#batchMs, { type: "flush", page_id: effect.page_id });
+        this.#after(this.#batchMs, {
+          type: "flush",
+          page_id: effect.page_id,
+          principal: effect.principal,
+        });
         return;
       case "hold":
         this.#after(this.#holdMs, { type: "retry", request: effect.request });
         return;
       case "send":
         this.#send(effect);
+        return;
+      case "observe":
+        this.#onUnread(effect.total);
+        return;
+      case "recount":
+        this.#onRecount();
         return;
       case "cancel":
         this.#work.unsubscribe();
@@ -164,11 +193,12 @@ export class InboxMarks {
     this.#work.add(timer(ms, this.#scheduler).subscribe(() => this.#dispatch(event)));
   }
 
-  /** @param {{ request: number, page_id: string, marks: { thread_id: string, message_id: string }[] }} effect */
-  #send({ request, page_id, marks }) {
+  /** @param {{ request: number, page_id: string, principal: string, marks: { thread_id: string, message_id: string }[] }} effect */
+  #send({ request, page_id, principal, marks }) {
+    const args = { page_id, marks, expected_principal: principal };
     const reply = new Observable((/** @type {import("rxjs").Subscriber<any>} */ subscriber) => {
       const controller = new AbortController();
-      this.#call("mark_comment_inbox_read", { page_id, marks }, { signal: controller.signal }).then(
+      this.#call("mark_comment_inbox_read", args, { signal: controller.signal }).then(
         (answer) => {
           subscriber.next(answer);
           subscriber.complete();
@@ -179,12 +209,17 @@ export class InboxMarks {
     });
     this.#work.add(
       reply.subscribe({
-        next: (answer) => {
-          const total = unreadTotal(answer);
-          if (total !== null) this.#onUnread(total);
-          this.#dispatch({ type: "answered", request, held: answer?.held === true });
+        next: (answer) =>
+          this.#dispatch({
+            type: "answered",
+            request,
+            held: answer?.held === true,
+            total: unreadTotal(answer),
+          }),
+        error: (error) => {
+          this.#dispatch({ type: "failed", request, stop: stopsMarks(error) });
+          if (markedForAnother(error)) this.#onOtherAccount();
         },
-        error: (error) => this.#dispatch({ type: "failed", request, stop: stopsMarks(error) }),
       }),
     );
   }

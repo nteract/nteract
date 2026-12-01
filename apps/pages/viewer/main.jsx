@@ -208,7 +208,12 @@ const inboxCount = new InboxCount({
 // chunk that fails to load reaches the shell's ScreenBoundary, which offers
 // Reload.
 const Inbox = lazy(() => import("./Inbox.jsx").then((module) => ({ default: module.Inbox })));
-const inboxMarks = new InboxMarks({ call: tool, onUnread: (total) => inboxCount.observe(total) });
+const inboxMarks = new InboxMarks({
+  call: tool,
+  onUnread: (total) => inboxCount.observe(total),
+  onRecount: () => inboxCount.refresh(),
+  onOtherAccount: () => accountHooks.otherAccount(),
+});
 /** Forget the rows and Projects remembered for the account: it signed out or
  * another one signed in. The Browse picker closes and drops its walk; nothing
  * here starts a request. With `device`, the library's device cache goes too
@@ -2471,7 +2476,12 @@ function App() {
                 }}
                 onRead={
                   session.credentialCanWrite
-                    ? (mark) => inboxMarks.mark({ page_id: session.pageId, ...mark })
+                    ? (mark) =>
+                        inboxMarks.mark({
+                          page_id: session.pageId,
+                          principal: session.identity?.principal ?? null,
+                          ...mark,
+                        })
                     : undefined
                 }
               />

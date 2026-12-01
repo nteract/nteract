@@ -29,12 +29,13 @@ import {
   asyncScheduler,
   map,
   mergeMap,
+  of,
   switchMap,
   timer,
 } from "rxjs";
 import { failureMessage } from "./alerts.mjs";
 import { INBOX_UNAVAILABLE, inboxMachine } from "./comment-inbox-machine.mjs";
-import { unreadTotal } from "./comment-inbox-count.mjs";
+import { markedForAnother, unreadTotal } from "./comment-inbox-count.mjs";
 import { Store } from "./store.mjs";
 import { pageLinkPath, pageTitleSlug } from "../shared/routes.mjs";
 import { plainText, threadPreview, threadTitle } from "./comment-thread-display.mjs";
@@ -72,6 +73,8 @@ export const INBOX_PAGE_SIZE = 50;
 export const INBOX_LOADING_DELAY_MS = 400;
 /** What the screen says about an answer for another account. */
 export const OTHER_ACCOUNT_MESSAGE = "Another account answered. Checking who is signed in.";
+/** What Mark all read says when the screen knows no account. */
+export const NO_ACCOUNT_MESSAGE = "Sign in to mark the inbox read.";
 
 const NO_ROWS = Object.freeze(/** @type {InboxRow[]} */ ([]));
 const NO_ANSWER = Object.freeze({ rows: NO_ROWS, total: null });
@@ -313,15 +316,24 @@ export class InboxListing {
   }
 
   /**
-   * Mark all read through `through`, as the event its answer sends. It is
-   * never aborted: once sent, it lands.
+   * Mark all read through `through`, as the event its answer sends. It names
+   * the account whose rows it marks (`expected_principal`), so the server
+   * refuses it when another account signed in since; that refusal takes the
+   * other-account path. With no account, nothing is sent. It is never
+   * aborted: once sent, it lands.
    *
    * @param {InboxEffect & { type: "mark" }} effect
    * @returns {Observable<InboxEvent>}
    */
   #mark({ key, through }) {
+    const principal = this.#principal;
+    if (!principal)
+      return of(
+        /** @type {InboxEvent} */ ({ type: "markFailed", key, message: NO_ACCOUNT_MESSAGE }),
+      );
+    const args = { through, expected_principal: principal };
     return new Observable((/** @type {import("rxjs").Subscriber<InboxEvent>} */ subscriber) =>
-      reply((signal) => this.#call("mark_comment_inbox_read", { through }, { signal }), {
+      reply((signal) => this.#call("mark_comment_inbox_read", args, { signal }), {
         abortable: false,
       }).subscribe({
         next: (answer) => {
@@ -329,8 +341,15 @@ export class InboxListing {
           if (total !== null) this.#onUnread(total);
           subscriber.next({ type: "marked", key });
         },
-        error: (error) =>
-          subscriber.next({ type: "markFailed", key, message: failureMessage(error) }),
+        error: (error) => {
+          const other = markedForAnother(error);
+          subscriber.next({
+            type: "markFailed",
+            key,
+            message: other ? OTHER_ACCOUNT_MESSAGE : failureMessage(error),
+          });
+          if (other) this.#onOtherAccount();
+        },
         complete: () => subscriber.complete(),
       }),
     );

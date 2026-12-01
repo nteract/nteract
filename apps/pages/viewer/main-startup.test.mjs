@@ -802,7 +802,7 @@ const { BehaviorSubject } = await import("rxjs");
 const { RECOVERY_RERUNS } = await import("./signed-out-recovery.mjs");
 const { CHECK_FAILED_MESSAGE, SAME_ACCOUNT_MESSAGE, SIGNED_OUT_MESSAGE } =
   await import("./picker-walk.mjs");
-const { createElement } = await import("react");
+const { createElement, useEffect } = await import("react");
 const PLAN = "2b160b47-6df1-4983-81eb-489ca5a26812";
 const PROJECT = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
 const ROADMAP_AND_PLAN = [
@@ -1059,6 +1059,38 @@ test("a thread asked for on a visit that never loaded its comments stays with th
   await settle();
   assert.equal(document.querySelector("#page-comments"), null, "no thread opened");
   assert.equal(location.search, "");
+});
+test("the Comments panel's read marks name the account of the Page's session", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ onRead }) => {
+      useEffect(() => onRead?.({ thread_id: "t1", message_id: "m1" }), [onRead]);
+      return null;
+    },
+  };
+  globalThis.__openPage = async (id) => ({
+    ...fakeSession(id, "one", "Mark fixture"),
+    credentialCanWrite: true,
+  });
+  const marked = [];
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: { breadcrumbs: [] },
+    mark_comment_inbox_read: (args) => (marked.push(args), { held: true }),
+  });
+  await until(() => marked.length > 0 || null, 3000);
+  assert.deepEqual(marked[0], {
+    page_id: ROADMAP,
+    marks: [{ thread_id: "t1", message_id: "m1" }],
+    expected_principal: "one",
+  });
 });
 const pageAction = (label) =>
   [...document.querySelectorAll(".fake-page-actions button")].find(

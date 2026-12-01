@@ -93,6 +93,7 @@ export function Inbox({
     if (canWrite)
       marks?.mark({
         page_id: row.page_id,
+        principal,
         thread_id: row.thread_id,
         message_id: row.last.message_id,
       });
