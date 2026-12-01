@@ -120,6 +120,10 @@
           src = filteredSrc;
           pnpm = pnpm_11_fetch;
           fetcherVersion = 2;
+          # pnpm 11 records build-dir symlinks under v11/projects/ (nixpkgs strips v10/projects/ only).
+          preFixup = ''
+            rm -rf "$out/v11/projects"
+          '';
           # The Nix workflow updates this only after matching pnpmDeps.drvPath.
           # For a lockfile change, run `nix build .#pnpmDeps --no-link` and copy
           # that derivation's "got:" hash here; keep pnpm_11's hash unchanged.
