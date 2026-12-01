@@ -986,32 +986,21 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
             warn!("[runtime-state] {}", e);
         }
     } else {
-        // Kernel launched with prewarmed - check if metadata now has inline deps
-        let current_inline = check_inline_deps(&current_metadata);
+        use notebook_protocol::connection::{EnvSource, PackageManager};
 
-        if let Some(ref inline_source) = current_inline {
-            use notebook_protocol::connection::{EnvSource, PackageManager};
-            let added = match inline_source {
-                EnvSource::Inline(PackageManager::Uv) => {
-                    get_inline_uv_deps(&current_metadata).unwrap_or_default()
-                }
-                EnvSource::Inline(PackageManager::Conda) => {
-                    get_inline_conda_deps(&current_metadata).unwrap_or_default()
-                }
-                EnvSource::Inline(PackageManager::Pixi) => {
-                    current_metadata.pixi_dependencies().to_vec()
-                }
-                _ => vec![],
-            };
+        // With no launch baseline, only the current inline packages are pending.
+        let added = match check_inline_deps(&current_metadata) {
+            Some(EnvSource::Inline(PackageManager::Uv)) => current_metadata.uv_dependencies(),
+            Some(EnvSource::Inline(PackageManager::Conda)) => current_metadata.conda_dependencies(),
+            Some(EnvSource::Inline(PackageManager::Pixi)) => current_metadata.pixi_dependencies(),
+            _ => &[],
+        };
 
-            if !added.is_empty() {
-                if let Err(e) = room
-                    .state
-                    .with_doc(|sd| sd.set_env_sync(false, &added, &[], false, false))
-                {
-                    warn!("[runtime-state] {}", e);
-                }
-            }
+        if let Err(e) = room
+            .state
+            .with_doc(|sd| sd.set_env_sync(added.is_empty(), added, &[], false, false))
+        {
+            warn!("[runtime-state] {}", e);
         }
     }
 }

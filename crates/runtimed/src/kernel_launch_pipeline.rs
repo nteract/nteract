@@ -1716,7 +1716,7 @@ mod tests {
             attempt,
             runtime_agent_id: "agent-auto-1",
             kernel_type: "python",
-            env_source: &EnvSource::Prewarmed(manager),
+            env_source: &EnvSource::Prewarmed(manager.clone()),
             launched_config: &launched_config,
             apply: None,
         })
@@ -1746,6 +1746,24 @@ mod tests {
             "auto-launch completion must detect inline deps edited during preparation"
         );
         assert_eq!(state.env.added, vec!["polars".to_string()]);
+
+        {
+            let mut doc = room.doc.write().await;
+            let removed = match manager {
+                PackageManager::Uv => doc.remove_uv_dependency("polars"),
+                PackageManager::Pixi => doc.remove_pixi_dependency("polars"),
+                _ => unreachable!("test covers UV and Pixi"),
+            };
+            assert!(removed.unwrap());
+        }
+        check_and_broadcast_sync_state(&room).await;
+
+        let env = room.state.read(|sd| sd.read_state().env).unwrap();
+        assert!(
+            env.in_sync,
+            "removing the pending dependency must clear drift"
+        );
+        assert!(env.added.is_empty());
     }
 
     #[tokio::test]
