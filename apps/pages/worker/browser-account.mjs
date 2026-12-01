@@ -16,9 +16,12 @@ export async function browserAccountMenu(request, env, identity) {
   const names = (identity.organizations ?? [])
     .filter(({ id, name }) => name !== id && !name.includes("@"))
     .map(({ name }) => name);
-  if (names.length) return { accountMenu: { organizations: names } };
+  const picture = identity.avatarUrl ? { picture: identity.avatarUrl } : {};
+  if (names.length) return { accountMenu: { organizations: names, ...picture } };
   const session = await rememberedServerAppSession(env, request);
   if (session?.principal !== identity.principal) return {};
   const email = await readServerAccountEmail(env, session);
-  return email ? { accountMenu: { email } } : {};
+  return email || identity.avatarUrl
+    ? { accountMenu: { ...(email && { email }), ...picture } }
+    : {};
 }

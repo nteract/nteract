@@ -76,6 +76,20 @@ export function authsuSignIn(env, request) {
 export const authsuPrincipal = (namespace, subject) =>
   `${namespace}:${encodeURIComponent(subject)}`;
 
+/** Optional public profile image on this deployment's configured issuer.
+ * Origin is already validated by authsuIssuer, including local test issuers. */
+export function authsuPicture(issuer, picture) {
+  if (!issuer || typeof picture !== "string" || picture.length > 2048 || !URL.canParse(picture))
+    return null;
+  const url = new URL(picture);
+  return ["https:", "http:"].includes(url.protocol) &&
+    url.origin === issuer &&
+    !url.username &&
+    !url.password
+    ? url.href
+    : null;
+}
+
 /** The identity an authsu account stands for: its id and, when authsu sent
  * them, its name and address. The address is reported as authsu reports it.
  * authsu doesn't verify addresses, so it is never marked verified here, and
@@ -83,6 +97,7 @@ export const authsuPrincipal = (namespace, subject) =>
 export function authsuIdentity(config, claims) {
   const principal = authsuPrincipal(config.namespace, claims.sub);
   const name = typeof claims.name === "string" ? claims.name.trim() : "";
+  const avatarUrl = authsuPicture(config.issuer, claims.picture);
   const email = typeof claims.email === "string" ? claims.email.trim() : "";
   return {
     principal,
@@ -95,6 +110,7 @@ export function authsuIdentity(config, claims) {
       transport: "host-session-cookie",
       principalNamespace: config.namespace,
       ...(name ? { displayName: name } : {}),
+      ...(avatarUrl && { avatarUrl }),
       ...(email ? { email, emailVerified: false } : {}),
     },
   };

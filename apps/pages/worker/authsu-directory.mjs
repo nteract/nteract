@@ -20,7 +20,12 @@ import {
   MEMBER_SEARCH,
   retryAfterMs,
 } from "./organization-directory.mjs";
-import { authsuIssuer, authsuPrincipal, authsuPrincipalNamespace } from "./authsu-config.mjs";
+import {
+  authsuIssuer,
+  authsuPicture,
+  authsuPrincipal,
+  authsuPrincipalNamespace,
+} from "./authsu-config.mjs";
 import { authsuFetch, discardBody, readLimited } from "./authsu-http.mjs";
 
 export const DIRECTORY_SCOPE = "directory:read";
@@ -154,7 +159,14 @@ async function lookup(env, fetcher, { principal, organizationId, credential }, s
     )
   )
     throw new DirectoryProtocolError();
-  return { members: members.map(({ id, name }) => ({ id, name, imageUrl: null, accountId: id })) };
+  return {
+    members: members.map(({ id, name, picture }) => ({
+      id,
+      name,
+      imageUrl: authsuPicture(issuer, picture),
+      accountId: id,
+    })),
+  };
 }
 
 /** authsu's organization directory for `env`. `memberships(account)` reads

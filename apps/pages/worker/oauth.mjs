@@ -275,6 +275,7 @@ function publicClient(params, request, env) {
 async function currentSession(request, env, ctx, sessionProvider) {
   const refreshed = await serverOidcSessionStatus(request, env, async () => {}, {
     ...browserSessionOptions,
+    retainAvatarUrl: !!env.PAGES_AUTHSU_URL,
     provider: sessionProvider?.(),
     hold: (work) => holdUntilSettled(ctx, work),
   });

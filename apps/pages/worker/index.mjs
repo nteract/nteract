@@ -136,6 +136,7 @@ import {
 } from "./custom-providers.mjs";
 import { applyCommentRewrites, moveComments } from "../model/move-nodes.mjs";
 import { signInCallbackOptions } from "./sign-in-failure.mjs";
+import { authsuIssuer } from "./authsu-config.mjs";
 import { localOidcStore } from "./local-oidc-store.mjs";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.mjs";
 import { openingTitleWarning } from "../model/title-warning.mjs";
@@ -1946,6 +1947,7 @@ const gateway = {
         if (!request.headers.has("authorization")) {
           refreshed = await serverOidcSessionStatus(request, env, noop, {
             ...browserSessionOptions,
+            retainAvatarUrl: !!env.PAGES_AUTHSU_URL,
             provider: browserSessionProvider(env, request),
             hold: (work) => holdUntilSettled(ctx, work),
           });
@@ -2315,7 +2317,15 @@ const gateway = {
       // (link-previews.mjs). Only /p/<id>/{meta,card}.json and
       // /project/<id>/{meta,card}.json; everything else under /p/, /project/
       // and /s/ is the app's.
-      if (env.PAGES_OUTPUT_FRAME_URL !== undefined || env.PAGES_LIBRARY_ORIGIN !== undefined) {
+      const localPictureOrigin =
+        env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && env.PAGES_AUTHSU_URL?.startsWith("http://")
+          ? authsuIssuer(env)
+          : null;
+      if (
+        env.PAGES_OUTPUT_FRAME_URL !== undefined ||
+        env.PAGES_LIBRARY_ORIGIN !== undefined ||
+        localPictureOrigin
+      ) {
         env = Object.create(env, {
           ASSETS: {
             value: outputFrameAssets(
@@ -2323,6 +2333,7 @@ const gateway = {
               env.PAGES_OUTPUT_FRAME_URL,
               env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || url.origin,
               env.PAGES_LIBRARY_ORIGIN,
+              localPictureOrigin,
             ),
           },
         });

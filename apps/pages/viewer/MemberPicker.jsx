@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { ProfilePicture } from "./ProfilePicture.jsx";
 import { createMemberSearch, MAX_MEMBER_QUERY } from "./member-search.mjs";
 import { ROLE_LABELS } from "./sharing-roles.mjs";
 
@@ -10,28 +11,6 @@ export function initials(name) {
     .filter(Boolean);
   const letters = words.length > 1 ? [words[0], words.at(-1)] : words.slice(0, 1);
   return letters.map((word) => [...word][0].toUpperCase()).join("");
-}
-
-/** A member's avatar, or their initials when there is none or it fails to
- * load. The image is requested without a referrer, so the avatar's host
- * doesn't learn which Page is open. */
-function Avatar({ name, imageUrl }) {
-  const [brokenUrl, setBrokenUrl] = useState(null);
-  return imageUrl && brokenUrl !== imageUrl ? (
-    <img
-      className="member-picker-avatar"
-      src={imageUrl}
-      alt=""
-      referrerPolicy="no-referrer"
-      loading="lazy"
-      decoding="async"
-      onError={() => setBrokenUrl(imageUrl)}
-    />
-  ) : (
-    <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
-      {initials(name)}
-    </span>
-  );
 }
 
 /** What the status line says for a search state. */
@@ -178,7 +157,14 @@ export function MemberPicker({ organizations, preferred, busy, onGrant, search }
               aria-label={`Add ${member.name}${member.accountId ? `, account ${member.accountId}` : ""}, ${ROLE_LABELS[role]}`}
               onClick={() => void grant(member)}
             >
-              <Avatar name={member.name} imageUrl={member.imageUrl} />
+              <ProfilePicture
+                imageUrl={member.imageUrl}
+                fallback={
+                  <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
+                    {initials(member.name)}
+                  </span>
+                }
+              />
               <span className="member-picker-name">
                 {member.name}
                 {member.accountId && (

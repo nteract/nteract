@@ -19,6 +19,7 @@ export interface AppSessionEnvironment extends ServerSessionEnvironment {
 export interface CloudAppSession {
   cacheKey: string;
   sealedAccountEmail?: string;
+  avatarUrl?: string;
   displayName?: string;
   expiresAt: number;
   issuedAt: number;
@@ -167,12 +168,14 @@ export async function createServerAppSession(
   cacheKey: string,
   expiresAt: number,
   nowSeconds: number,
-  { retainAccountEmail = false } = {},
+  { retainAccountEmail = false, retainAvatarUrl = false } = {},
 ): Promise<CloudAppSession> {
   const proof = await verifiedEmailProof(env, identity, nowSeconds);
   return {
     provider: "oidc",
     cacheKey,
+    ...(retainAvatarUrl &&
+      identity.metadata.avatarUrl && { avatarUrl: identity.metadata.avatarUrl }),
     ...(retainAccountEmail && proof.verified_email_binding && identity.metadata.email
       ? {
           sealedAccountEmail: await sealServerSecret(

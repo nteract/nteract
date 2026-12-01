@@ -126,12 +126,13 @@ export interface ServerOidcCallbackFailure {
   accountRejected: boolean;
 }
 
-interface AccountEmailOptions {
+interface AccountProfileOptions {
   /** Keep the verified address sealed for the signed-in person's own account menu. */
   retainAccountEmail?: boolean;
+  retainAvatarUrl?: boolean;
 }
 
-export interface ServerOidcCallbackOptions extends AccountEmailOptions {
+export interface ServerOidcCallbackOptions extends AccountProfileOptions {
   /**
    * Same-origin path for a browser that already holds a session when a stale or
    * repeated callback arrives. Defaults to `/`.
@@ -175,7 +176,7 @@ export type ServerOidcAuthEvent =
     };
 export type ServerOidcAuthEventListener = (event: ServerOidcAuthEvent) => void;
 
-export interface ServerOidcSessionOptions extends AccountEmailOptions {
+export interface ServerOidcSessionOptions extends AccountProfileOptions {
   /** Receives session expiry outcomes for an application's audit log. */
   onAuthEvent?: ServerOidcAuthEventListener;
   /** Renews sessions with this provider in place of the OIDC token endpoint. */
