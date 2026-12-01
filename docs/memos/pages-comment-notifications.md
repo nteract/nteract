@@ -10,7 +10,9 @@ are wired and on by default; `PAGES_COMMENT_INBOX=false` turns the push off
 ([comment-inbox-gate.mjs](../../apps/pages/worker/comment-inbox-gate.mjs)).
 Page hosts push and Catalogs store. `/api/tools` reads the inbox and takes
 read marks, and the library's Inbox shows it; the Recent comments dialog is
-gone. Two choices are open (see [Decisions needed](#decisions-needed)).
+gone. The badge counts the threads waiting on the person
+([Decided](#decided)); one choice is open
+([Decisions needed](#decisions-needed)).
 
 ## The need
 
@@ -228,14 +230,16 @@ before the deletion cannot leave a mark behind.
 The Comments panel and its review flow stay as they are. The inbox is that
 panel across Pages.
 
-- **Library:** an **Inbox** button with the unread count replaces Recent
-  comments. The count comes from one `list_comment_inbox` call with
+- **Library:** an **Inbox** button with the count of threads waiting on
+  the person (`unread.waiting`) replaces Recent comments. The count comes
+  from one `list_comment_inbox` call with
   `limit: 1`, made after the library paints. It does not ride on the
   library's listing, because a listing can be answered without the
   account's Catalog.
 - **Inbox:** the panel's rows, grouped by Page where the panel groups by
   heading. The same avatars, agent badges, quote chips, and the Move, Open
-  and Reply keys. Filters: Unread, Open, Resolved.
+  and Reply keys. Filters: For you (the default, exactly the threads the
+  badge counts), Unread, Open, Resolved.
 - **Opening a row** goes to the Page with `?thread=`, which the viewer
   already reads. The thread navigator can continue into the next unread
   thread on another Page.
@@ -316,15 +320,23 @@ starts a run on its own. MCP Events is the one mechanism here that is a push
 to the agent and not a read the agent has to remember. Then the `wait`
 argument for harnesses with background calls.
 
+## Decided
+
+- **The badge counts threads waiting on you.** The library's Inbox badge
+  shows `unread.waiting`: unread threads the account takes part in
+  (`participating`). A new thread on a Page the account owns but never
+  joined is unread and is not counted. The inbox screen's default view, For
+  you (`view: "waiting"`), lists exactly those threads, and its Mark all
+  read sends `view: "waiting"` so it clears only them. The read still
+  answers `total` and `shared`, so a later badge for every unread thread
+  needs no change to the store. That later badge carries the open question
+  about `shared` rows: the counts skip the access confirmation, so a person
+  whose organization membership lapsed could see a number for threads the
+  inbox will not list.
+
 ## Decisions needed
 
-1. **`shared` rows in the unread count.** The count is cheap only if it
-   skips the access confirmation. A person whose organization membership
-   lapsed could then see a number for threads the inbox will not list. The
-   read answers both numbers, `total` and the `shared` part of it, so the
-   badge can show either without another change to the store.
-
-2. **How an agent reads the queue.** The three ways above. The proposal is
+1. **How an agent reads the queue.** The three ways above. The proposal is
    the line on tool results plus `list_page_comments` without a Page, and
    the deletion of `list_comment_activity`.
 
