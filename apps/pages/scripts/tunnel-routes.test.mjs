@@ -21,7 +21,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NOTEBOOK_CLOUD_LOCAL_OIDC_MOUNT_PATH } from "@cloud/dev-oidc.ts";
+import { NOTEBOOK_CLOUD_LOCAL_OIDC_MOUNT_PATH } from "@nteract/local-oidc";
 import { MEDIA_GUIDES } from "../agent-media-guides.mjs";
 import { refusedPaths, routesFor } from "./deployment/routes.mjs";
 import { QUALIFIED_TARGETS, deploymentProfile } from "./deployment/profiles.mjs";

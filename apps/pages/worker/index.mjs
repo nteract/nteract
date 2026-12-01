@@ -4,14 +4,15 @@ import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.mjs";
 import { hasNonce } from "../model/nonce.mjs";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { handleLocalOidcRequest } from "@nteract/local-oidc";
 import {
+  assertSessionKeyring,
   beginServerOidcLogin,
   completeServerOidcLogin,
   deleteServerOidcSession,
+  loadServerSession,
   serverOidcSessionStatus,
-} from "@cloud/server-oidc.ts";
-import { handleLocalOidcRequest } from "@cloud/dev-oidc.ts";
-import { loadServerSession, assertSessionKeyring } from "@nteract/session";
+} from "@nteract/session";
 import { sessionKeysFailure } from "./session-keys.mjs";
 import { httpsRedirect, withTransportSecurity } from "./transport-security.mjs";
 import {

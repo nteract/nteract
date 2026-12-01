@@ -10,7 +10,7 @@ import { deploymentProfile } from "./profiles.mjs";
 //   Objects call one another on these paths only (tunnel-routes.test.mjs
 //   reads the source to hold that), so no request from outside may name one.
 //   The gateway refuses them as well.
-// - `dev/oidc`: the loopback test issuer (@cloud/dev-oidc.ts
+// - `dev/oidc`: the loopback test issuer (@nteract/local-oidc
 //   NOTEBOOK_CLOUD_LOCAL_OIDC_MOUNT_PATH), which signs in whoever asks. The
 //   gateway mounts it only on a localhost hostname with NOTEBOOK_CLOUD_LOCAL_OIDC
 //   set.

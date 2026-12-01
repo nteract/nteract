@@ -66,23 +66,21 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
         const name = specifier.text;
         let base = name.startsWith(".")
           ? path.resolve(path.dirname(file), name)
-          : name.startsWith("@cloud/")
-            ? path.join(root, "apps/notebook-cloud/src", name.slice(7))
-            : name === "@nteract/output-frame"
-              ? path.join(root, "packages/output-frame/src/host.mjs")
-              : name.startsWith("@nteract/output-frame/")
-                ? path.join(root, "packages/output-frame/src", name.slice(22))
-                : name === "@nteract/local-oidc"
-                  ? path.join(root, "packages/local-oidc/src/index.ts")
-                  : name === "@nteract/identity"
-                    ? path.join(root, "packages/identity/src/index.ts")
-                    : name === "@nteract/session"
-                      ? path.join(root, "packages/session/src/index.ts")
-                      : name === "@nteract/sharing-panel"
-                        ? path.join(root, "packages/sharing-panel/src/index.ts")
-                        : name === "@nteract/mermaid-renderer"
-                          ? path.join(root, "packages/mermaid-renderer/src/index.ts")
-                          : undefined;
+          : name === "@nteract/output-frame"
+            ? path.join(root, "packages/output-frame/src/host.mjs")
+            : name.startsWith("@nteract/output-frame/")
+              ? path.join(root, "packages/output-frame/src", name.slice(22))
+              : name === "@nteract/local-oidc"
+                ? path.join(root, "packages/local-oidc/src/index.ts")
+                : name === "@nteract/identity"
+                  ? path.join(root, "packages/identity/src/index.ts")
+                  : name === "@nteract/session"
+                    ? path.join(root, "packages/session/src/index.ts")
+                    : name === "@nteract/sharing-panel"
+                      ? path.join(root, "packages/sharing-panel/src/index.ts")
+                      : name === "@nteract/mermaid-renderer"
+                        ? path.join(root, "packages/mermaid-renderer/src/index.ts")
+                        : undefined;
         // An import into a generated directory, such as the pinned upstream
         // checkout, is not source: setup.mjs and upstream-provenance.json pin it.
         if (base && generated(base)) base = undefined;

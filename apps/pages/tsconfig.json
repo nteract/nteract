@@ -6,9 +6,6 @@
     "jsx": "react-jsx",
     "allowJs": true,
     "paths": {
-      "@cloud/*": [
-        "../notebook-cloud/src/*"
-      ],
       "@nteract/identity": [
         "../../packages/identity/src/index.ts"
       ],

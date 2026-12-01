@@ -29,22 +29,20 @@ test("fingerprint follows imported auth source and ignores output, generated ups
   try {
     for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
       write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
-    write("apps/pages/worker.mjs", 'import "@cloud/identity.ts"; import "@nteract/session";');
+    write("apps/pages/worker.mjs", 'import "@nteract/session"; import "@nteract/local-oidc";');
     // Setup generates upstream/. An import into it is pinned by setup.mjs and
     // upstream-provenance.json, so the fingerprint neither follows nor needs it.
     write(
       "apps/pages/contract.vitest.mjs",
       'import "./upstream/packages/automerge-repo/test/contract.ts";',
     );
-    write(
-      "apps/notebook-cloud/src/identity.ts",
-      'import "./verify.ts"; import "@nteract/local-oidc"; import "@nteract/identity";',
-    );
-    write("apps/notebook-cloud/src/verify.ts", "export const verified = true;");
     write("packages/local-oidc/src/index.ts", "export const local = true;");
     write("packages/identity/src/index.ts", 'export * from "./scope-capabilities";');
     write("packages/identity/src/scope-capabilities.ts", "export const scopes = ['reader'];");
-    write("packages/session/src/index.ts", 'export * from "./session-keyring.ts";');
+    write(
+      "packages/session/src/index.ts",
+      'export * from "./session-keyring.ts"; export * from "@nteract/identity";',
+    );
     write("packages/session/src/session-keyring.ts", "export const kid = 'k1';");
     const original = sourceFingerprint(app, { root });
     assert.equal(sourceFingerprint(app, { root }).sha256, original.sha256);
@@ -61,7 +59,7 @@ test("fingerprint follows imported auth source and ignores output, generated ups
       write("apps/pages/" + output, "not an input");
     write("unrelated/README.md", "unrelated change");
     assert.equal(sourceFingerprint(app, { root }).sha256, original.sha256);
-    write("apps/notebook-cloud/src/verify.ts", "export const verified = false;");
+    write("packages/session/src/session-keyring.ts", "export const kid = 'k2';");
     assert.notEqual(sourceFingerprint(app, { root }).sha256, original.sha256);
     const updated = sourceFingerprint(app, { root }).sha256;
     write("apps/pages/new.mjs", "export const feature = true;");
