@@ -89,8 +89,9 @@ const ALLOWED_BIND_ATTRS = new Set([
 ]);
 
 function sanitizeSignals(signals) {
+  const list = Array.isArray(signals) ? signals : [signals];
   const result = [];
-  for (const signal of signals) {
+  for (const signal of list) {
     // Strip user-defined "cursor" signals so a spec cannot override Vega's
     // internal cursor signal with a runtime expression like `'ur'+'l(...)'`.
     if (signal && typeof signal === "object" && signal.name === "cursor") continue;
@@ -119,10 +120,11 @@ function sanitizeSignals(signals) {
 }
 
 function sanitizeMarks(marks) {
-  return marks.map((mark) => {
+  const list = Array.isArray(marks) ? marks : [marks];
+  return list.map((mark) => {
     if (!mark || typeof mark !== "object") return mark;
-    const hasSignals = Array.isArray(mark.signals);
-    const hasMarks = Array.isArray(mark.marks);
+    const hasSignals = mark.signals != null;
+    const hasMarks = mark.marks != null;
     if (!hasSignals && !hasMarks) return mark;
     return {
       ...mark,
@@ -134,13 +136,18 @@ function sanitizeMarks(marks) {
 
 export function sanitizeBindings(vgSpec) {
   if (!vgSpec || typeof vgSpec !== "object") return vgSpec;
-  const hasSignals = Array.isArray(vgSpec.signals);
-  const hasMarks = Array.isArray(vgSpec.marks);
-  if (!hasSignals && !hasMarks) return vgSpec;
+  const hasSignals = vgSpec.signals != null;
+  const hasMarks = vgSpec.marks != null;
+  const hasConfigSignals =
+    vgSpec.config && typeof vgSpec.config === "object" && vgSpec.config.signals != null;
+  if (!hasSignals && !hasMarks && !hasConfigSignals) return vgSpec;
   return {
     ...vgSpec,
     ...(hasSignals && { signals: sanitizeSignals(vgSpec.signals) }),
     ...(hasMarks && { marks: sanitizeMarks(vgSpec.marks) }),
+    ...(hasConfigSignals && {
+      config: { ...vgSpec.config, signals: sanitizeSignals(vgSpec.config.signals) },
+    }),
   };
 }
 
@@ -732,7 +739,8 @@ export function mountVegaChart(spec, datasetBindings = []) {
               );
               await targetView.runAsync();
             } catch {
-              if (!signal.aborted && updateSeq.get(key) === seq) await draw();
+              if (!signal.aborted && targetView === currentView && updateSeq.get(key) === seq)
+                await draw();
             }
           })
           .catch((error) => console.error("Vega-Lite dataset update failed", error));

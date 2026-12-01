@@ -327,6 +327,13 @@ test("formatSafeTooltip never emits img tags and sanitizeBindings strips unsafe 
         ],
       },
     ],
+    config: {
+      signals: [
+        { name: "cursor", update: "'ur' + 'l(https://evil.example/cfg), auto'" },
+        { name: "cfgBeacon", bind: { input: "image", src: "https://evil.example/px.gif" } },
+        { name: "cfgRange", bind: { input: "range", min: 0, element: "body" } },
+      ],
+    },
   });
   assert.equal(
     sanitized.signals.some((s) => s.name === "cursor"),
@@ -342,6 +349,18 @@ test("formatSafeTooltip never emits img tags and sanitizeBindings strips unsafe 
     "nested cursor signal stripped",
   );
   assert.deepEqual(sanitized.marks[0].signals[0].bind, { input: "range", min: 1 });
+  assert.equal(
+    sanitized.config.signals.some((s) => s.name === "cursor"),
+    false,
+    "config cursor signal stripped",
+  );
+  assert.equal("bind" in sanitized.config.signals[0], false, "config disallowed bind dropped");
+  assert.deepEqual(sanitized.config.signals[1].bind, { input: "range", min: 0 });
+  // Single-object config.signals (which vega-parser wraps via array()) is also sanitized.
+  const singleConfig = sanitizeBindings({
+    config: { signals: { name: "cursor", value: "url(https://evil.example/s), auto" } },
+  });
+  assert.deepEqual(singleConfig.config.signals, []);
 });
 
 test("formatSafeTooltip handles Date, BigInt, cyclic/null-proto objects, and caps rows/text", () => {
