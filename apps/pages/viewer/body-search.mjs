@@ -1,12 +1,14 @@
 // Interprets body-search-machine.mjs for the Pages library: search_pages
 // asked beside the title search, and what the "In the text" section shows.
 //
-// Library.jsx hands `show` every request its listing lists (the listing's own
-// debounce, so both searches run in step) and reads the store. One request
-// is in flight at a time. Once search is known to exist, a newer one aborts
-// it through its AbortSignal; before that, the newer one waits (the
-// machine's `checking` state). An answer for a superseded key never reaches
-// the store.
+// This module loads with the body-search chunk (body-search-chunk.mjs) on
+// the library's first listed query. From then on BodySearchLoader hands
+// `show` every request the library's listing lists (the listing's own
+// debounce, so both searches run in step), and the library reads the store.
+// One request is in flight at a time. Once search is known to exist, a newer
+// one aborts it through its AbortSignal; before that, the newer one waits
+// (the machine's `checking` state). An answer for a superseded key never
+// reaches the store.
 //
 // BodySearch is bound to the account the library shows (`bind`), as the
 // card loader is (page-cards.mjs). It asks nothing without one, and an
@@ -15,11 +17,12 @@
 // from that account's memory.
 //
 // A deployment without body search answers search_unavailable once; the tab
-// remembers it for the account (BODY_SEARCH_MEMORY) and never asks for it
-// again, so the library looks and requests exactly as it does without this
-// module. Any other failure shows nothing: the title search is the primary
-// result.
+// remembers it for the account (BODY_SEARCH_MEMORY, body-search-loader.mjs)
+// and never asks for it again, so the library looks and requests exactly as
+// it does without this module. Any other failure shows nothing: the title
+// search is the primary result.
 import { bodySearchMachine, bodySearchStart } from "./body-search-machine.mjs";
+import { BODY_SEARCH_MEMORY } from "./body-search-loader.mjs";
 import { Store } from "./store.mjs";
 import { libraryRequest, pagePath } from "../shared/routes.mjs";
 
@@ -31,14 +34,6 @@ export const BODY_SEARCH_SECTIONS = 3;
 export const SEARCH_UNAVAILABLE = "search_unavailable";
 /** search_pages' code for a Project the caller doesn't own. */
 export const SEARCH_SCOPE_UNAVAILABLE = "search_scope_unavailable";
-
-/** What this tab knows about search_pages, by the principal it was learned
- * for: true once it answered that account, false once it refused as
- * unavailable, absent before either. The key is the account because an
- * answer is the account's own, so another account in the tab starts
- * unknown. One per tab, like the listing cache; every library mount reads
- * it. */
-export const BODY_SEARCH_MEMORY = new Map();
 
 const isText = (value) => typeof value === "string";
 /** Whether `id` is a Page ID a link can carry (pagePath's rule). */

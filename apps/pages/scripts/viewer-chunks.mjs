@@ -185,6 +185,7 @@ export function viewerSplit(metafile) {
 }
 
 const EDITOR_ENTRY_INPUT = "../viewer/page-editor.mjs";
+const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.mjs";
 /**
  * The ceiling on the home route's critical path: app.js plus every chunk it
  * imports statically, in raw (uncompressed) bytes. The library at / can't
@@ -200,7 +201,9 @@ export const CRITICAL_PATH_CEILING = 1_207_000;
  * The home route's critical path, checked: the files (app.js and its static
  * chunks) and their raw size. Throws when the path holds the Page editor's
  * entry or a WASM runtime, which load only when the editor starts
- * (viewer/editor-loader.mjs), or when it grows past `ceiling`.
+ * (viewer/editor-loader.mjs), the library's body-search chunk, which loads
+ * on its first listed query (viewer/body-search-loader.mjs), or when it
+ * grows past `ceiling`.
  */
 export function criticalPath(metafile, ceiling = CRITICAL_PATH_CEILING) {
   const files = staticOutputs(metafile);
@@ -208,6 +211,10 @@ export function criticalPath(metafile, ceiling = CRITICAL_PATH_CEILING) {
     for (const input of Object.keys(metafile.outputs[file].inputs)) {
       if (input === EDITOR_ENTRY_INPUT)
         throw new Error(`app.js must load page-editor.mjs lazily; ${file} holds it statically`);
+      if (input === BODY_SEARCH_ENTRY_INPUT)
+        throw new Error(
+          `app.js must load body-search-chunk.mjs lazily; ${file} holds it statically`,
+        );
       if (WASM_RUNTIME_INPUT.test(input) || input.endsWith(".wasm"))
         throw new Error(`app.js must not reach a WASM runtime statically; ${file} holds ${input}`);
     }

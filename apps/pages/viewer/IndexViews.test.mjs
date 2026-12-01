@@ -45,7 +45,7 @@ const require = createRequire(import.meta.url);
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export { SubPages } from "./ProjectView.jsx"; export { CommentActivity } from "./CommentActivity.jsx";',
+      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export { SubPages } from "./ProjectView.jsx"; export { CommentActivity } from "./CommentActivity.jsx"; export * as bodySearchChunk from "./body-search-chunk.mjs";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -66,9 +66,10 @@ const bundle = await build({
     },
   ],
 });
-const { IndexNav, Library, ProjectsIndex, SubPages, CommentActivity } = await import(
-  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
-);
+const { IndexNav, Library, ProjectsIndex, SubPages, CommentActivity, bodySearchChunk } =
+  await import(
+    `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
+  );
 const { createElement, act, StrictMode } = await import("react");
 const { ListingCache } = await import("./listing-cache.mjs");
 const { VirtualTimeScheduler } = await import("rxjs");
@@ -167,6 +168,9 @@ const libraryProps = (overrides) => ({
   principal: "user:alice",
   // Each mount's own memory of search_pages, as a fresh tab has.
   searchMemory: new Map(),
+  // The body-search chunk, already resolved: its import never waits on the
+  // module loader.
+  loadBodySearch: () => Promise.resolve(bodySearchChunk),
   projects: [],
   onNavigate: () => {},
   onViewChange: () => {},
@@ -2267,4 +2271,163 @@ test("fast typing before search is known shows the newest query's matches", asyn
   await settle();
   assert.deepEqual(text(app.host, ".library-text-title"), ["Field notes 7"]);
   await app.unmount();
+});
+
+/** A body-search chunk import the test settles: `loads` counts the imports
+ * started, and `resolve()` or `reject()` settles the newest one inside act(). */
+function heldChunk() {
+  const imports = [];
+  return {
+    load: () => {
+      const pending = deferred();
+      imports.push(pending);
+      return pending.promise;
+    },
+    get loads() {
+      return imports.length;
+    },
+    resolve: () => act(async () => imports.at(-1).resolve(bodySearchChunk)),
+    reject: () =>
+      act(async () =>
+        imports.at(-1).reject(new TypeError("Failed to fetch dynamically imported module")),
+      ),
+  };
+}
+
+test("the body-search chunk loads on the first listed query, not before", async () => {
+  const calls = [];
+  const chunk = heldChunk();
+  const tool = searchingTool(calls, () => bodyAnswer([bodyHit(7)]));
+  const app = await mount(
+    createElement(Library, libraryProps({ tool, loadBodySearch: chunk.load })),
+  );
+  const { host } = app;
+  await click(tab(host, "Your items"));
+  await settle();
+  assert.equal(chunk.loads, 0, "listing without a query loads nothing");
+  await searchFor(host, "heron");
+  assert.equal(chunk.loads, 1);
+  // While it loads, the library looks as it does without body search.
+  assert.equal(host.querySelector(".library-text"), null);
+  assert.deepEqual(searches(calls), []);
+  await chunk.resolve();
+  await settle();
+  assert.deepEqual(searches(calls), [
+    ["search_pages", { query: "heron", limit: 10, access: "owned" }],
+  ]);
+  assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7"]);
+  await searchFor(host, "egret");
+  assert.equal(chunk.loads, 1, "the chunk loads once");
+  await app.unmount();
+});
+
+test("an account remembered as having no body search never loads the chunk", async () => {
+  const calls = [];
+  const chunk = heldChunk();
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: searchingTool(calls, () => bodyAnswer([bodyHit(7)])),
+        searchMemory: new Map([["user:alice", false]]),
+        loadBodySearch: chunk.load,
+        view: { query: "heron" },
+      }),
+    ),
+  );
+  await searchFor(app.host, "egret");
+  assert.equal(chunk.loads, 0);
+  assert.deepEqual(searches(calls), []);
+  assert.equal(app.host.querySelector(".library-empty-note"), null);
+  await app.unmount();
+});
+
+test("queries listed while the chunk loads ask only the newest once it is in", async () => {
+  const calls = [];
+  const chunk = heldChunk();
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: searchingTool(calls, (args) => bodyAnswer([bodyHit(args.query === "egret" ? 8 : 7)])),
+        loadBodySearch: chunk.load,
+      }),
+    ),
+  );
+  const { host } = app;
+  await searchFor(host, "heron");
+  await searchFor(host, "egret");
+  assert.equal(chunk.loads, 1);
+  await chunk.resolve();
+  await settle();
+  assert.deepEqual(searches(calls), [["search_pages", { query: "egret", limit: 10 }]]);
+  assert.deepEqual(text(host, ".library-text-title"), ["Field notes 8"]);
+  await app.unmount();
+});
+
+test("an account change while the chunk loads asks for the account shown once it is in", async () => {
+  const calls = [];
+  const chunk = heldChunk();
+  const tool = searchingTool(calls, () =>
+    bodyAnswer([bodyHit(7, { title: "Bob's notes" })], { principal: "user:bob" }),
+  );
+  const props = libraryProps({ tool, loadBodySearch: chunk.load });
+  const app = await mount(createElement(Library, props));
+  await searchFor(app.host, "heron");
+  await app.rerender(createElement(Library, { ...props, principal: "user:bob" }));
+  await chunk.resolve();
+  await settle();
+  assert.deepEqual(searches(calls), [["search_pages", { query: "heron", limit: 10 }]]);
+  assert.deepEqual(text(app.host, ".library-text-title"), ["Bob's notes"]);
+  await app.unmount();
+});
+
+test("a chunk that fails to load shows nothing and loads again at the next query", async () => {
+  const calls = [];
+  const errors = [];
+  const chunk = heldChunk();
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: searchingTool(calls, () => bodyAnswer([bodyHit(7)])),
+        loadBodySearch: chunk.load,
+        onError: (message) => errors.push(message),
+      }),
+    ),
+  );
+  const { host } = app;
+  await searchFor(host, "heron");
+  await chunk.reject();
+  await settle();
+  assert.equal(host.querySelector(".library-text"), null);
+  assert.deepEqual(searches(calls), []);
+  assert.equal(chunk.loads, 1, "a failure alone loads nothing");
+  await searchFor(host, "egret");
+  assert.equal(chunk.loads, 2);
+  await chunk.resolve();
+  await settle();
+  assert.deepEqual(searches(calls), [["search_pages", { query: "egret", limit: 10 }]]);
+  assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7"]);
+  assert.deepEqual(errors, [], "nothing reaches the banner");
+  await app.unmount();
+});
+
+test("a library that unmounts while the chunk loads asks nothing once it is in", async () => {
+  const calls = [];
+  const chunk = heldChunk();
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: searchingTool(calls, () => bodyAnswer([bodyHit(7)])),
+        loadBodySearch: chunk.load,
+      }),
+    ),
+  );
+  await searchFor(app.host, "heron");
+  await app.unmount();
+  await chunk.resolve();
+  await settle();
+  assert.deepEqual(searches(calls), []);
 });

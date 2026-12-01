@@ -5580,6 +5580,10 @@ has answered for the account, one request is in flight at a time and a newer
 query waits for it instead of aborting it. So a deployment that answers
 `search_unavailable` is asked once per tab and account; the library then
 looks and requests as it does without body search.
+The body-search code is its own chunk, not on the home route's critical
+path: the library imports it on the first listed query, for an account the
+tab does not remember as having no body search, and asks `search_pages` once
+it has loaded ([body-search-loader.mjs](viewer/body-search-loader.mjs)).
 
 ### Progress and presence
 

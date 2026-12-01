@@ -36,11 +36,14 @@
 //
 // A non-empty query also asks search_pages (body-search.mjs) for each request
 // the Listing lists, so both searches share its debounce. Its matches show
-// as the "In the text" section above the rows (BodySearchSection.jsx). Body
-// search is bound to `principal`, the account the library shows: it asks
-// nothing while that is unknown, and the section shows only answers for it.
-// A deployment without body search shows nothing of it and is never asked
-// again in this tab for that account.
+// as the "In the text" section above the rows (BodySearchSection.jsx). That
+// code is its own chunk, which BodySearchLoader (body-search-loader.mjs)
+// imports on the first listed query; until it is in, the library shows no
+// body search. Body search is bound to `principal`, the account the library
+// shows: it asks nothing while that is unknown, and the section shows only
+// answers for it. A deployment without body search shows nothing of it and
+// is never asked again in this tab for that account, nor is the chunk
+// loaded for it.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowDownUp,
@@ -91,7 +94,6 @@ import {
   writeFolds,
 } from "./library-folds.mjs";
 import { listingCache } from "./listing-cache.mjs";
-import { useStore } from "./store.mjs";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.mjs";
 import { Clock } from "./clock.mjs";
 import { PageCardPreview } from "./PageCardPreview.jsx";
@@ -99,8 +101,8 @@ import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.mjs";
 import { CardShrinkOffers } from "./card-shrink-offers.mjs";
 import { CommentActivity } from "./CommentActivity.jsx";
 import { ChoiceMenu } from "./ChoiceMenu.jsx";
-import { BODY_SEARCH_MEMORY, BodySearch, bodySearchView } from "./body-search.mjs";
-import { BodySearchSection, SEARCH_COVERAGE } from "./BodySearchSection.jsx";
+import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.mjs";
+import { Store, useStore } from "./store.mjs";
 import { ActivityTime, IndexNav, ListingFooter, follow, useConnected } from "./IndexViews.jsx";
 
 /** The tabs, list_pages' `access`. */
@@ -160,6 +162,7 @@ export function Library({
   onAnswer,
   cache = listingCache,
   searchMemory = BODY_SEARCH_MEMORY,
+  loadBodySearch,
   clock: givenClock,
 }) {
   const start = useMemo(() => normalizeLibraryView(shown), []);
@@ -194,7 +197,13 @@ export function Library({
   });
   // search_pages beside the title search, for each request the listing lists.
   const bodySearch = useConnected(
-    () => new BodySearch({ call: tool, memory: searchMemory, principal }),
+    () =>
+      new BodySearchLoader({
+        call: tool,
+        memory: searchMemory,
+        principal,
+        ...(loadBodySearch ? { load: loadBodySearch } : {}),
+      }),
   );
   // The request the address last showed. Mounting lists the route's own view,
   // so it never reports a change; a choice reports itself before it loads, and
@@ -244,7 +253,10 @@ export function Library({
   }, [bodySearch, principal]);
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
-  const bodyState = useStore(bodySearch.store);
+  // The loaded body search, once its chunk is in.
+  useStore(bodySearch.store);
+  const { search: textSearch, module: textModule } = bodySearch;
+  const bodyState = useStore(textSearch?.store ?? NO_TEXT_SEARCH);
   // The params a choice starts from: what is listed, with the text typed so
   // far, so a choice made mid-search carries it. Choosing what already shows
   // (the current tab, say) does nothing, unless the listing failed.
@@ -392,8 +404,8 @@ export function Library({
   // only for the account shown, so another account's render before the
   // rebind shows none of it.
   const body =
-    bodySearch.principal === (principal || null)
-      ? bodySearchView(bodyState, params.access)
+    textSearch?.principal === (principal || null)
+      ? textModule.bodySearchView(bodyState, params.access)
       : NO_BODY_SEARCH;
   const textSection = normalizePagesQuery(text) ? body.section : null;
   const empty = view.empty && rows.length === 0 && !unknownProject && !textSection?.results.length;
@@ -534,7 +546,12 @@ export function Library({
         )}
         {/* Matches in Page text, above the title matches. */}
         {textSection && (
-          <BodySearchSection section={textSection} now={now} onOpen={onOpen} onWarm={onWarm} />
+          <textModule.BodySearchSection
+            section={textSection}
+            now={now}
+            onOpen={onOpen}
+            onWarm={onWarm}
+          />
         )}
         {/* Only over an empty body: above rows (pending copies on this
             device) it would push them down when the first page lands. The
@@ -555,7 +572,7 @@ export function Library({
           (params.query && body.available ? (
             <div className="library-state library-empty-state">
               <p className="muted index-status library-empty">{emptyMessage(params)}</p>
-              <p className="muted library-empty-note">{SEARCH_COVERAGE}</p>
+              <p className="muted library-empty-note">{textModule.SEARCH_COVERAGE}</p>
             </div>
           ) : (
             <p className="muted index-status library-empty library-state">{emptyMessage(params)}</p>
@@ -586,6 +603,8 @@ export function Library({
 
 const EMPTY = Object.freeze([]);
 const NO_BODY_SEARCH = Object.freeze({ section: null, available: false });
+/** The store the library reads while body search hasn't loaded. */
+const NO_TEXT_SEARCH = new Store(null);
 
 /** The window whose localStorage holds the display mode, when there is one. */
 const browser = () => (typeof window === "undefined" ? undefined : window);

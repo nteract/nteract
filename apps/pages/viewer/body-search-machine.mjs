@@ -18,7 +18,7 @@
  *
  * `available` says whether search_pages has answered for this account, so
  * the library may say what body search covers. It starts from the tab's
- * memory (body-search.mjs `BODY_SEARCH_MEMORY`). While it is false the tab
+ * memory (body-search-loader.mjs `BODY_SEARCH_MEMORY`). While it is false the tab
  * doesn't know whether the deployment has body search: at most one request
  * is in flight, and a newer query waits for it rather than aborting it, so a
  * deployment without body search sees one request.
