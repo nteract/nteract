@@ -258,25 +258,26 @@ test("presence quotes a passage only where the same read returns its block whole
   assert.deepEqual(quotes(await body()), [selection, target, reading]);
   assert.deepEqual(quotes(await body({ comments: "none" })), [selection, target, reading]);
 
-  // A read without content says where each passage is and never what it says.
+  // A read without content has no presence, so none of the Page's text.
   const outline = await body({ include_content: false });
+  assert.equal(outline.presence, undefined);
+  assert.doesNotMatch(JSON.stringify(outline), /Keep this passage|Other content/);
+
+  // A read of some blocks quotes the passages in those blocks. The others
+  // keep where they are and lose only their text.
+  assert.deepEqual(quotes(await body({ node_ids: [first] })), [selection, undefined, reading]);
+  const other = await body({ node_ids: [second] });
+  assert.deepEqual(quotes(other), [undefined, target, undefined]);
+  const located = ({ quote: _quote, ...passage }) => passage;
+  assert.deepEqual(passages(other.presence), [located(roster[0]), roster[1], located(roster[2])]);
   assert.deepEqual(
-    passages(outline.presence),
-    roster.map(({ quote: _quote, ...located }) => located),
-  );
-  assert.deepEqual(
-    passages(outline.presence).map(({ node_id, status }) => [node_id, status]),
+    passages(other.presence).map(({ node_id, status }) => [node_id, status]),
     [
       [first, "attached"],
       [second, "attached"],
       [first, "attached"],
     ],
   );
-  assert.doesNotMatch(JSON.stringify(outline), /Keep this passage|Other content/);
-
-  // A read of some blocks quotes the passages in those blocks.
-  assert.deepEqual(quotes(await body({ node_ids: [first] })), [selection, undefined, reading]);
-  assert.deepEqual(quotes(await body({ node_ids: [second] })), [undefined, target, undefined]);
 
   // A section or search read returns its blocks in part, so it quotes nothing.
   for (const selector of [{ section: "First" }, { search: ["Keep this"] }]) {

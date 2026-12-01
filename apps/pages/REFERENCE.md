@@ -5640,11 +5640,10 @@ while the passage is attached.
 | --- | --- |
 | `read_page_presence` | Every attached passage |
 | `read_page` of the whole Page: `page_id` alone, or selectors that leave content on and name no `node_ids`, `section` or `search` | Every attached passage |
-| `read_page` with `include_content: false` | None |
 | `read_page` with `node_ids` naming blocks | Passages in those blocks |
 | `read_page` with `node_ids` naming nodes | None: nodes come back as `nodes`, with no block |
 | `read_page` with `section` or `search` | None: these return blocks in part (`partial: true`) |
-| `read_page` of sources or views alone, a refused `read_page` (such as `read_budget_exceeded`), `list_page_comments`, `read_page_changes` | No `presence` |
+| `read_page` with `include_content: false` or of sources or views alone, a refused `read_page` (such as `read_budget_exceeded`), `list_page_comments`, `read_page_changes` | No `presence` |
 
 An agent that needs the text of a passage it was not given reads that block by
 `node_ids`.

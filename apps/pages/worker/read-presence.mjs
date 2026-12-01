@@ -20,9 +20,8 @@
 /**
  * `presence` as one read returns it. A `quote` is Page text, so it stays only
  * where `blocks`, the blocks this read returns, holds the passage's block
- * whole. A read without content or of nodes returns no blocks, and a section
- * or a search returns partial ones: those keep where the passage is and omit
- * its text.
+ * whole. A read of nodes returns no blocks, and a section or a search returns
+ * partial ones: those keep where the passage is and omit its text.
  *
  * Selections, progress targets and agent targets are the three places a
  * roster holds a passage. A list added to the roster with passages of its own

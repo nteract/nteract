@@ -204,9 +204,9 @@ function viewsRead(views, { views: list, view_id }) {
  * read. An outline entry for a view node carries its view's title and media
  * type.
  *
- * read_page adds `presence`, the host's `getPresence(doc)`, while anyone is
- * on the Page, with passage text only for the blocks it returns whole
- * (read-presence.mjs). */
+ * A read_page that returns content adds `presence`, the host's
+ * `getPresence(doc)`, while anyone is on the Page, with passage text only for
+ * the blocks it returns whole (read-presence.mjs). */
 export async function readTool(
   doc,
   operation,
@@ -296,8 +296,8 @@ export async function readTool(
     } else {
       content = projectReadContent(doc, contentArgs, summaries);
       const mode = args.comments ?? (args.include_content === false ? "none" : "summary");
-      const presence =
-        args.include_content === false ? undefined : activePresence(content.blocks);
+      // A read without content has no presence.
+      const presence = args.include_content === false ? undefined : activePresence(content.blocks);
       payload = {
         page_id: doc.page_id,
         title: doc.title,

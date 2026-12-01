@@ -596,8 +596,6 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
       const f = await fixture(t, scope);
       const { page, doc, block, threadId } = readPageFixture(t, f, role);
       const heads = A.getHeads(doc);
-      // The first read's reading marker lasts 10 s; the reads share one instant.
-      t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
       let authority;
       for (const [name, args, check] of [
         [
@@ -625,12 +623,9 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
               JSON.stringify(body),
               /Visible selected passage|Unselected body sentinel|Private comment sentinel/,
             );
-            // The caller's own reading marker from the read above: presence
-            // names its block and, on a read without content, not its text.
-            const [marker] = body.presence.agents[0].targets;
-            assert.equal(marker.node_id, block);
-            assert.equal(marker.status, "attached");
-            assert.equal("quote" in marker, false);
+            // The read above left the caller's own reading marker on the
+            // Page. A read without content has no presence to carry it.
+            assert.equal(body.presence, undefined);
           },
         ],
         [
