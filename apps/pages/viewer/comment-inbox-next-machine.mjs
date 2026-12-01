@@ -15,9 +15,13 @@
  * goes on to the next page, up to NEXT_PAGES pages.
  *
  * Leaving the Page unmounts the Comments panel, whose reply drafts live
- * nowhere else. So a press with an unsent draft on the Page (`drafts`) asks
- * before following a row on another Page (`ask`); one asked during a read
- * (`stay`) follows only a row on this Page, and offers any other.
+ * nowhere else. So a press with an unsent draft on the Page (`drafts`) looks
+ * on this Page first (`stay`). Its read follows the newest such row that is
+ * on this Page, and the draft stays. A row on another Page that is newer
+ * does not stop it: the read keeps the newest one it passes (`elsewhere`)
+ * and goes on to more pages while none on this Page turns up. When the
+ * pages run out with nothing on this Page, the read settles offering
+ * `elsewhere` and asks whether to leave the draft for it (`ask`).
  *
  * States, each for one account (`principal`):
  * - idle: no thread shows with something waiting, or the last read failed.
@@ -26,7 +30,10 @@
  *   `page_id`; `pages` pages of it have answered so far. A read again for
  *   the same thread keeps the row it offered (`next`) on screen meanwhile.
  *   With `follow`, the person pressed the control, and the answer opens the
- *   next thread; with `stay` as well, only a thread on this Page.
+ *   next thread; with `stay` as well, the next thread on this Page.
+ *   `elsewhere` is the newest row on another Page that a `stay` read has
+ *   passed in the pages answered so far, or null; it is null in every other
+ *   state, and outside a `stay` read.
  * - ready: read `read` answered; `next` is the row to offer, or null when
  *   nothing else waits. The control shows only with a row.
  * - unavailable: the deployment has no inbox. Nothing reads again for this
@@ -36,14 +43,15 @@
  * - bind: the account the panel shows. Another account starts over at idle
  *   with nothing visited, and drops the read in flight.
  * - show: the panel shows thread `thread_id` of Page `page_id` while
- *   threads wait. It reads again (`fetch`), replacing a read in flight. For
- *   the thread already on screen, a press that read was following still
- *   follows.
+ *   threads wait. It reads again (`fetch`) from the first page, replacing a
+ *   read in flight and its `elsewhere`. For the thread already on screen, a
+ *   press that read was following still follows, and still stays.
  * - hide: no thread shows, the panel closed, or nothing waits. Drops the
  *   read in flight.
  * - press: the person pressed the control, with or without an unsent draft
  *   on the Page (`drafts`). It reads again and follows the answer's next
- *   row; pressed during a read, it follows that read's.
+ *   row; pressed during a read, it follows that read's. With `drafts`, the
+ *   read stays.
  * - answered / failed: read `read` answered with `rows`, newest first, and
  *   the list's cursor for more (`before`), or failed. Only the latest read
  *   counts: an answer for a thread no longer on screen was for an older
@@ -53,8 +61,9 @@
  * Effects: `fetch` reads the list for `principal` as read `read`, from
  * cursor `before` (null: the newest rows); `cancel` drops the read in
  * flight; `open` opens Page `page_id` with thread `thread_id` shown; `ask`
- * asks the person whether to leave an unsent draft, and a yes presses again
- * without it.
+ * asks the person whether to leave an unsent draft for the row offered
+ * (`next`), and a yes presses again without it. That press follows the
+ * newest row anywhere, which may be newer than the one offered.
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
@@ -71,6 +80,7 @@ import { defineMachine, reject } from "../shared/machine.mjs";
  *   follow: boolean,
  *   stay: boolean,
  *   next: NextRow | null,
+ *   elsewhere: NextRow | null,
  *   visited: readonly string[],
  * }} NextState
  * @typedef {{ type: "bind", principal: string | null }
@@ -134,6 +144,11 @@ const checkState = (value) => {
     check(showing, "a row is offered only beside a thread");
     checkRow(value.next);
   }
+  if (value.elsewhere !== null) {
+    check(value.stay, "only a read that stays keeps a row elsewhere");
+    checkRow(value.elsewhere);
+    check(value.elsewhere.page_id !== value.page_id, "the row kept elsewhere is on another Page");
+  }
 };
 /** @param {any} value */
 const checkRead = (value) => check(isRead(value.read), "read is a count");
@@ -148,8 +163,19 @@ export const nextSpec = Object.freeze({
     "idle/show": ["read", "noAccount"],
     "loading/show": ["same", "other"],
     "loading/press": ["follow", "already"],
-    "ready/press": ["read", "ask", "none"],
-    "loading/answered": ["offer", "none", "follow", "held", "nowhere", "more", "last", "stale"],
+    "ready/press": ["read", "stay", "none"],
+    "loading/answered": [
+      "offer",
+      "none",
+      "follow",
+      "here",
+      "more",
+      "moreElsewhere",
+      "last",
+      "ask",
+      "nowhere",
+      "stale",
+    ],
     "loading/failed": ["failed", "stale"],
     "loading/unavailable": ["unavailable", "stale"],
   },
@@ -211,6 +237,7 @@ export const NEXT_INITIAL = Object.freeze({
   follow: false,
   stay: false,
   next: null,
+  elsewhere: null,
   visited: Object.freeze(/** @type {string[]} */ ([])),
 });
 
@@ -230,11 +257,13 @@ const away = (current, name) => ({
   follow: false,
   stay: false,
   next: null,
+  elsewhere: null,
 });
 
 /**
  * Read `read + 1` for thread `thread_id` of Page `page_id`, from its first
- * page. The row offered for that same thread stays on screen while it reads.
+ * page, with nothing kept elsewhere. The row offered for that same thread
+ * stays on screen while it reads.
  *
  * @param {NextState} current
  * @param {{ page_id: string, thread_id: string }} shown
@@ -255,12 +284,21 @@ function fetch(current, { page_id, thread_id }, { follow, stay }) {
       follow,
       stay,
       next: same ? current.next : null,
+      elsewhere: null,
     },
     effects: [
       { type: "fetch", principal: /** @type {string} */ (current.principal), read, before: null },
     ],
   };
 }
+
+/** The fields of a row the machine keeps. */
+const nextRow = (/** @type {NextRow} */ row) => ({
+  page_id: row.page_id,
+  thread_id: row.thread_id,
+  title: row.title,
+  message_id: row.message_id,
+});
 
 /** The thread on screen while loading or ready. */
 const shown = (/** @type {NextState} */ state) => ({
@@ -304,8 +342,6 @@ function transition(current, input) {
         ? reject(current, REJECT.following)
         : { state: { ...current, follow: true, stay: input.drafts }, effects: [] };
     if (current.name !== "ready" || current.next === null) return reject(current, REJECT.nothing);
-    if (input.drafts && current.next.page_id !== current.page_id)
-      return { state: current, effects: [{ type: "ask" }] };
     return fetch(current, shown(current), { follow: true, stay: input.drafts });
   }
   if (current.name !== "loading" || input.read !== current.read)
@@ -313,13 +349,21 @@ function transition(current, input) {
   if (input.type === "unavailable") return { state: away(current, "unavailable"), effects: [] };
   if (input.type === "failed") return { state: away(current, "idle"), effects: [] };
   const here = threadKey(shown(current));
+  const waits = (/** @type {NextRow} */ row) =>
+    threadKey(row) !== here && !current.visited.includes(visitKey(row));
+  // A read that stays looks for a row on this Page, and keeps the first row
+  // on another Page it passes; any other read takes the first row.
   const found = input.rows.find(
-    (row) => threadKey(row) !== here && !current.visited.includes(visitKey(row)),
+    (row) => waits(row) && (!current.stay || row.page_id === current.page_id),
   );
+  const passed = current.stay
+    ? (current.elsewhere ?? input.rows.find((row) => waits(row) && row.page_id !== current.page_id))
+    : undefined;
+  const elsewhere = passed ? nextRow(passed) : null;
   if (!found && input.before !== null && current.pages + 1 < NEXT_PAGES) {
     const read = current.read + 1;
     return {
-      state: { ...current, read, pages: current.pages + 1 },
+      state: { ...current, read, pages: current.pages + 1, elsewhere },
       effects: [
         {
           type: "fetch",
@@ -330,21 +374,24 @@ function transition(current, input) {
       ],
     };
   }
-  const next = found
-    ? {
-        page_id: found.page_id,
-        thread_id: found.thread_id,
-        title: found.title,
-        message_id: found.message_id,
-      }
-    : null;
-  const ready = { ...current, name: /** @type {NextName} */ ("ready"), pages: 0, follow: false };
-  if (current.follow && next && (!current.stay || next.page_id === current.page_id))
+  const next = found ? nextRow(found) : null;
+  /** @type {NextState} */
+  const ready = {
+    ...current,
+    name: "ready",
+    pages: 0,
+    follow: false,
+    stay: false,
+    elsewhere: null,
+  };
+  if (current.follow && next)
     return {
-      state: { ...ready, stay: false, next: null, visited: [...current.visited, visitKey(next)] },
+      state: { ...ready, next: null, visited: [...current.visited, visitKey(next)] },
       effects: [{ type: "open", ...next }],
     };
-  return { state: { ...ready, stay: false, next }, effects: [] };
+  if (current.stay)
+    return { state: { ...ready, next: elsewhere }, effects: elsewhere ? [{ type: "ask" }] : [] };
+  return { state: { ...ready, next }, effects: [] };
 }
 
 export const nextMachine = defineMachine({

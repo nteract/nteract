@@ -9,8 +9,10 @@
  * Reads are latest only: each `fetch` effect replaces the read in flight
  * (switchMap), which aborts it, and `cancel` drops it. Nothing reads on a
  * timer: the panel asks when it shows a thread, and the control when it is
- * pressed. `ask` asks the person with `confirmLeave` whether to leave an
- * unsent draft for another Page; a yes presses again without it.
+ * pressed. A press with an unsent draft reads for a thread on this Page
+ * first. When none waits, the read settles with `ask`, and `confirmLeave`
+ * asks the person whether to leave the draft for another Page; a yes presses
+ * again without it.
  *
  * A list_comment_inbox answer names the account that answered. One that
  * names another account than the read's (another window signed in) offers
