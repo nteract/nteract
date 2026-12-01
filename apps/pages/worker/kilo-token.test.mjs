@@ -31,7 +31,8 @@ const unique = () => ({ iat: Math.floor(Date.now() / 1000) - (++minted % 500) })
 /** A Kilo deployment beside a fake Kilo. Every outbound request is recorded
  * and every console line is captured. */
 async function fixture(t, extra = {}) {
-  const kilo = await startLocalKiloHandoff({ deployments: { [audience]: origin }, secret });
+  const deployment = extra.PAGES_KILO_AUDIENCE ?? audience;
+  const kilo = await startLocalKiloHandoff({ deployments: { [deployment]: origin }, secret });
   const env = {
     DB: sqliteD1(t).open(),
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
@@ -127,6 +128,72 @@ test("only a token for this deployment's audience and purpose goes to Kilo", asy
   });
   assert.deepEqual(outbound, []);
   assert.deepEqual(kilo.exchanges(), []);
+});
+
+test("only a Pages-dev UTS tools token is forwarded, and only Kilo's answer confers identity", async (t) => {
+  const deployment = "pages-dev";
+  const { env, kilo, outbound } = await fixture(t, { PAGES_KILO_AUDIENCE: deployment });
+  const iat = Math.floor(Date.now() / 1000);
+  const claims = {
+    aud: deployment,
+    scope: "pages-dev:tools.use",
+    sub: "unsigned-subject",
+    iat,
+    exp: iat + 300,
+  };
+  const header = { alg: "EdDSA", typ: "at+jwt" };
+  const token = (overrides = {}, protectedHeader = header, signature = "sig") =>
+    `${encode(protectedHeader)}.${encode({ ...claims, ...overrides })}.${signature}`;
+  const candidate = token();
+  for (const [bearer, deploymentEnv] of [
+    [candidate, { ...env, PAGES_KILO_AUDIENCE: "pages" }],
+    [token({ aud: "pages" }), { ...env, PAGES_KILO_AUDIENCE: "pages" }],
+    [token({ scope: "pages-dev:profile.read" }), env],
+    [token({}, { ...header, typ: "JWT" }), env],
+    [token({}, { ...header, alg: "HS256" }), env],
+  ]) {
+    await assert.rejects(authenticate(request(bearer), deploymentEnv), {
+      status: 401,
+      code: "api_keys_unsupported",
+    });
+  }
+  for (const path of ["/api/auth/session", `/api/pages/${pageId}/sync`, "/api/assets/raw"]) {
+    await assert.rejects(authenticate(request(candidate, { path }), env), { status: 403 });
+  }
+  assert.deepEqual(outbound, []);
+
+  // The loopback receiver refuses the untrusted shape unless it answers with identity.
+  await assert.rejects(authenticate(request(candidate), env), {
+    status: 401,
+    code: "invalid_kilo_token",
+  });
+  const accepted = token({}, header, "accepted");
+  const holder = person();
+  const accept = (_req, res) =>
+    res
+      .writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ user: holder, organizations: [] }));
+  kilo.respond(accept);
+  const identity = await authenticate(request(accepted), env);
+  assert.equal(identity.principal, `user:kilo:${encodeURIComponent(holder.id)}`);
+  assert.equal(identity.credentialKind, "kilo-token");
+  assert.ok(identity.expiresAt <= claims.exp * 1000);
+  const { token: forwarded, ...exchange } = kilo.exchanges().at(-1);
+  assert.ok(forwarded === accepted);
+  assert.deepEqual(exchange, {
+    authorization: `Bearer ${secret}`,
+    audience: deployment,
+    fields: ["audience", "token"],
+  });
+  const whoami = await worker.fetch(request(accepted, { path: "/whoami", method: "GET" }), env);
+  assert.equal(whoami.status, 200);
+  assert.deepEqual((await whoami.json()).credential, { kind: "kilo-token", can_write: true });
+  assert.deepEqual(outbound, Array(2).fill(kilo.origin + KILO_EXCHANGE_PATH));
+
+  const exp = iat + 20;
+  const nearExpiry = token({ iat: exp - 300, exp });
+  kilo.respond(accept);
+  assert.equal((await authenticate(request(nearExpiry), env)).expiresAt, exp * 1000);
 });
 
 test("on a deployment without Kilo sign-in a Kilo token is an API key, as before", async (t) => {

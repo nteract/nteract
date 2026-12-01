@@ -8,11 +8,10 @@
  * answer is the person, and the identity built from it is the one the browser
  * sign-in builds (kilo-config.mjs).
  *
- * Which bearer is a Kilo token is decided from its unverified claims: a JWT
- * whose `aud` is this deployment's audience and whose `tokenPurpose` is
- * `delegated-workload`. Those claims choose the check and never become
- * identity. Every other bearer, and every bearer on a deployment without Kilo
- * sign-in, is left to the paths in auth.mjs.
+ * Unverified claims select the check, never the identity: a JWT for this
+ * deployment with `tokenPurpose: delegated-workload`, or a UTS `at+jwt` for
+ * `pages-dev` with `pages-dev:tools.use`. Every other bearer, and every bearer
+ * on a deployment without Kilo sign-in, is left to the paths in auth.mjs.
  *
  * A token Kilo accepted is leased in this isolate (kilo-token-lease.mjs) until
  * its own `exp` less a clock allowance, for no longer than its own lifetime
@@ -43,6 +42,8 @@ export const KILO_TOKEN_PURPOSE = "delegated-workload";
 /** The longest token Kilo mints. A longer bearer is not a Kilo token. */
 export const MAX_KILO_TOKEN_LENGTH = 4096;
 const JWT = /^[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+$/;
+const UTS_AUDIENCE = "pages-dev";
+const UTS_SCOPE = "pages-dev:tools.use";
 
 /** How long Kilo's refusal of a token answers repeats of it without an
  * exchange: an invalid token can't become valid, and an account Kilo blocks
@@ -65,14 +66,9 @@ const lease = kiloTokenLease({
   rememberFor: (failure) => REMEMBER_REFUSAL_MS[failure?.code] ?? 0,
 });
 
-/** The claims of a JWT, read without checking its signature, or null for a
- * bearer that isn't a JWT with a JSON object payload. Never throws. */
-export function unverifiedClaims(token) {
-  if (typeof token !== "string" || token.length > MAX_KILO_TOKEN_LENGTH) return null;
-  const match = JWT.exec(token);
-  if (!match) return null;
+function unverifiedJsonObject(segment) {
   try {
-    const text = atob(match[1].replaceAll("-", "+").replaceAll("_", "/"));
+    const text = atob(segment.replaceAll("-", "+").replaceAll("_", "/"));
     const claims = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(
         Uint8Array.from(text, (char) => char.charCodeAt(0)),
@@ -84,16 +80,29 @@ export function unverifiedClaims(token) {
   }
 }
 
-/** This deployment's Kilo settings and the token's unverified claims when
- * `token` is a Kilo agent token minted for this deployment, or null. A
- * deployment without Kilo sign-in reads no claims. */
+/** The claims of a JWT, read without checking its signature, or null for a
+ * bearer that isn't a JWT with a JSON object payload. Never throws. */
+export function unverifiedClaims(token) {
+  if (typeof token !== "string" || token.length > MAX_KILO_TOKEN_LENGTH) return null;
+  const match = JWT.exec(token);
+  return match ? unverifiedJsonObject(match[1]) : null;
+}
+
+/** The exchange recipient and lease inputs for a Kilo agent token. The
+ * authenticated exchange, not this classifier, verifies the token. */
 export function kiloToken(env, request, token) {
   if (!env?.PAGES_KILO_APP_URL) return null;
   const claims = unverifiedClaims(token);
-  if (claims?.tokenPurpose !== KILO_TOKEN_PURPOSE || typeof claims.aud !== "string") return null;
+  if (typeof claims?.aud !== "string") return null;
+  const header =
+    claims.aud === UTS_AUDIENCE && claims.scope === UTS_SCOPE
+      ? unverifiedJsonObject(token.slice(0, token.indexOf(".")))
+      : null;
+  const uts = header?.alg === "EdDSA" && header.typ === "at+jwt";
+  if (!uts && claims.tokenPurpose !== KILO_TOKEN_PURPOSE) return null;
   const config = kiloSignIn(env, request);
   if (!config || claims.aud !== config.audience) return null;
-  return { config, claims };
+  return { config, claims, uts };
 }
 
 const unavailable = (reason) => {
@@ -132,7 +141,7 @@ async function digest(text) {
  * coded error when Kilo refuses it (401 `invalid_kilo_token`, 403
  * `account_unavailable`) or can't answer (503 `sign_in_unavailable`,
  * retryable). */
-export async function kiloTokenAccount({ config, claims }, token) {
+export async function kiloTokenAccount({ config, claims, uts }, token) {
   const key = await digest(`${config.appUrl}\u0000${config.audience}\u0000${token}`);
   return lease.resolve(key, async () => {
     const sentAt = Date.now();
@@ -170,6 +179,11 @@ export async function kiloTokenAccount({ config, claims }, token) {
     // the identity this request carries is valid: Kilo accepted the token,
     // so it authorizes its own request either way.
     const until = leaseEnd(claims, { sentAt, settledAt });
+    // An unleased UTS identity must not outlive its verified access token.
+    const requestUntil = until ?? settledAt + UNLEASED_VALIDITY_MS;
+    const expiresAt = uts ? Math.min(requestUntil, claims.exp * 1000) : requestUntil;
+    if (uts && !(expiresAt > settledAt))
+      throw refused(401, "invalid_kilo_token", "The Kilo token expired", "token_expired");
     const value = Object.freeze({
       id: answer.id,
       name: answer.name,
@@ -181,7 +195,7 @@ export async function kiloTokenAccount({ config, claims }, token) {
       ...(answer.memberSearchProof && { memberSearchProof: answer.memberSearchProof }),
       directoryCapabilities: answer.directoryCapabilities,
       verifiedAt: sentAt,
-      until: until ?? settledAt + UNLEASED_VALIDITY_MS,
+      until: expiresAt,
     });
     void logAuthEvent({
       action: "kilo_token.accepted",
