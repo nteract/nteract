@@ -12,6 +12,25 @@ import {
 } from "./oidc-session-store.ts";
 import { sessionKeyring } from "./session-keyring.ts";
 
+/** An optional public profile image issued by the named origin. */
+export function issuerProfilePicture(
+  origin: string | null | undefined,
+  value: unknown,
+): string | null {
+  if (!origin || typeof value !== "string" || value.length > 2048 || !URL.canParse(value))
+    return null;
+  const url = new URL(value);
+  const local =
+    url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return (url.protocol === "https:" || local) &&
+    url.origin === origin &&
+    !url.username &&
+    !url.password &&
+    url.href.length <= 2048
+    ? url.href
+    : null;
+}
+
 export interface AppSessionEnvironment extends ServerSessionEnvironment {
   NOTEBOOK_CLOUD_APP_SESSION_SECRET?: string;
 }
@@ -19,6 +38,7 @@ export interface AppSessionEnvironment extends ServerSessionEnvironment {
 export interface CloudAppSession {
   cacheKey: string;
   sealedAccountEmail?: string;
+  avatarUrl?: string;
   displayName?: string;
   expiresAt: number;
   issuedAt: number;
@@ -167,12 +187,17 @@ export async function createServerAppSession(
   cacheKey: string,
   expiresAt: number,
   nowSeconds: number,
-  { retainAccountEmail = false } = {},
+  {
+    retainAccountEmail = false,
+    pictureOrigin,
+  }: { retainAccountEmail?: boolean; pictureOrigin?: string | null } = {},
 ): Promise<CloudAppSession> {
+  const avatarUrl = issuerProfilePicture(pictureOrigin, identity.metadata.avatarUrl);
   const proof = await verifiedEmailProof(env, identity, nowSeconds);
   return {
     provider: "oidc",
     cacheKey,
+    ...(avatarUrl && { avatarUrl }),
     ...(retainAccountEmail && proof.verified_email_binding && identity.metadata.email
       ? {
           sealedAccountEmail: await sealServerSecret(

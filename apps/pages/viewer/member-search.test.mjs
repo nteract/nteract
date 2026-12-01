@@ -137,6 +137,10 @@ test("only well-formed members are shown, with https avatars only", () => {
       { id: "b", name: "Bad avatar", imageUrl: null },
     ],
   );
+  const loopback = "http://127.0.0.1:8788/api/pictures/one";
+  const localMembers = { members: [{ id: "a", name: "Ada", image_url: loopback }] };
+  assert.equal(shownMembers(localMembers, new URL("http://localhost:9894"))[0].imageUrl, loopback);
+  assert.equal(shownMembers(localMembers, new URL("https://pages.example"))[0].imageUrl, null);
   assert.throws(() => shownMembers({}));
 });
 

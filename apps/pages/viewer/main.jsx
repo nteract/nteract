@@ -27,6 +27,7 @@ import {
   UserRound,
   Unplug,
 } from "lucide-react";
+import { ProfilePicture } from "./ProfilePicture.jsx";
 import { observeSignedOut, request, tool } from "./request.mjs";
 import {
   failureMessage,
@@ -2003,7 +2004,10 @@ function App() {
           {menuAccount && (
             <details className="account-actions" ref={accountDisclosure}>
               <summary className="icon-button" aria-label="Account" title="Account">
-                <UserRound size={19} aria-hidden="true" />
+                <ProfilePicture
+                  imageUrl={menuAccount.picture}
+                  fallback={<UserRound size={19} aria-hidden="true" />}
+                />
               </summary>
               <div className="menu-popover">
                 <p

@@ -64,6 +64,7 @@ export {
   createServerAppSession,
   readCloudAppSession,
   readServerAccountEmail,
+  issuerProfilePicture,
   type AppSessionEnvironment,
   type CloudAppSession,
 } from "./app-session.ts";

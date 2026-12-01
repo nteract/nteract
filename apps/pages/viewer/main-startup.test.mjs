@@ -1632,7 +1632,10 @@ const accountMenuItems = () =>
 test("the account menu shows memberships and keeps a personal email in the name's hover title", async (t) => {
   cleanUp(t);
   history.replaceState(null, "", "/pages");
-  let accountMenu = { organizations: ["Anaconda", "Example Labs"] };
+  let accountMenu = {
+    organizations: ["Anaconda", "Example Labs"],
+    picture: "https://auth.example/p.jpg",
+  };
   let identity = { principal: "work", displayName: "Example Person" };
   await boot(() => Response.json({ identity, accountMenu, canWrite: true }), {
     list_pages: () => ({ pages: [], principal: identity.principal }),
@@ -1646,6 +1649,12 @@ test("the account menu shows memberships and keeps a personal email in the name'
   );
   assert.equal(name().hasAttribute("title"), false);
 
+  const summary = document.querySelector(".account-actions summary");
+  const img = summary.querySelector("img");
+  assert.equal(img.src, accountMenu.picture);
+  assert.equal(img.getAttribute("referrerpolicy"), "no-referrer");
+  await act(async () => img.dispatchEvent(new window.Event("error")));
+  assert.ok(summary.querySelector("svg"));
   identity = { principal: "personal", displayName: "Example Person" };
   accountMenu = { email: "person@example.test" };
   await sessionCheck();

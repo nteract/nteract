@@ -6,6 +6,7 @@ import { OUTPUT_FRAME_URL } from "./anywidget-view.mjs";
 /**
  * @param {string} [frameUrl]
  * @param {string | null} [libraryOrigin]
+ * @param {string | null} [localPictureOrigin] The validated HTTP loopback authsu issuer.
  */
-export const viewerCsp = (frameUrl = OUTPUT_FRAME_URL, libraryOrigin) =>
-  `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src 'self' blob:; connect-src 'self'${libraryOrigin ? " " + libraryOrigin : ""}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src ${new URL(frameUrl).origin}`;
+export const viewerCsp = (frameUrl = OUTPUT_FRAME_URL, libraryOrigin, localPictureOrigin) =>
+  `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:${localPictureOrigin ? " " + localPictureOrigin : ""}; media-src 'self' blob:; connect-src 'self'${libraryOrigin ? " " + libraryOrigin : ""}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src ${new URL(frameUrl).origin}`;

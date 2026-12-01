@@ -24,6 +24,7 @@
  * the address without a verification proof (authsu-config.mjs). */
 import {
   createServerSession,
+  issuerProfilePicture,
   evictOidcMetadata,
   loadOidcMetadata,
   ServerSessionGrantRejected,
@@ -356,7 +357,8 @@ function signInFailed(status, reason, returnTo = "/") {
 /** The part of an ID token's claims a renewal keeps: what authsu said about the
  * person at sign-in, bounded so a sealed bundle stays small. */
 const MAX_PROFILE_LENGTH = 512;
-function profileOf(claims) {
+function profileOf(config, claims) {
+  const picture = issuerProfilePicture(config.issuer, claims.picture);
   const keep = (value) =>
     typeof value === "string" && value.trim()
       ? value.trim().slice(0, MAX_PROFILE_LENGTH)
@@ -366,6 +368,7 @@ function profileOf(claims) {
     // authsu's organization id for the account. It is fixed for the account's
     // life, so the copy kept at sign-in stays right across renewals.
     ...(organizationId && { [AUTHSU_ORGANIZATION_CLAIM]: organizationId }),
+    ...(picture && { picture }),
     ...(keep(claims.name) && { name: keep(claims.name) }),
     ...(keep(claims.email) && {
       email: keep(claims.email),
@@ -385,7 +388,7 @@ async function grantFrom(config, tokens, { nonce, expiresInCap }) {
   return {
     identity: authsuIdentity(config, claims),
     subject: claims.sub,
-    profile: profileOf(claims),
+    profile: profileOf(config, claims),
     organizationId: authsuOrganizationId(claims),
     expiresAt: now + Math.min(tokens.expires_in, expiresInCap),
   };
@@ -566,7 +569,7 @@ async function completeLogin(request, env, config, fetcher) {
             ...(directoryScope && { directoryScope: true }),
           },
         },
-        browserSessionOptions,
+        browserSessionOptions(env),
       );
     } catch {
       return finish(signInFailed(503, "session_unrecorded", returnTo));
@@ -630,7 +633,7 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
               throw new ServerSessionGrantRejected();
             throw new AuthsuUnavailable();
           })
-        : { ...profileOf(bundle.profile ?? {}), sub: bundle.subject };
+        : { ...profileOf(config, bundle.profile ?? {}), sub: bundle.subject };
       const identity = authsuIdentity(config, claims);
       // A failed evidence write leaves the previous lease and its expiry in
       // place. When the organization is unchanged, save the rotated token so
@@ -652,7 +655,7 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
         client: clientBinding(config),
         refreshToken: tokens.refresh_token,
         // A renewal that does carry an ID token updates what is kept.
-        ...(tokens.id_token && { profile: profileOf(claims) }),
+        ...(tokens.id_token && { profile: profileOf(config, claims) }),
       };
       if (directoryScope) nextBundle.directoryScope = true;
       else delete nextBundle.directoryScope;

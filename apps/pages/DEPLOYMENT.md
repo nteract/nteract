@@ -1559,6 +1559,12 @@ set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
 and issuer paired with the same accounts to preserve document ownership. A
 different issuer needs a distinct principal namespace.
 
+Authsu can supply an optional issuer-hosted `picture` URL in a profile-scoped
+ID token and in organization directory entries. Pages uses the sign-in picture
+on the account button and the directory picture in member search. Signing in
+again reads a new picture claim. A missing or unavailable picture uses the
+existing account icon or member initials.
+
 When upgrading from the initial authsu adapter, switch traffic to the new
 version in one cutover. Users sign in once after the cutover. During a
 split rollout the two versions can clear each other's session cookies. Rolling

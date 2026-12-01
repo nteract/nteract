@@ -123,6 +123,22 @@ test("gateway applies runtime frame configuration to root, bare and slugged Page
   }
 });
 
+test("a local authsu issuer can serve profile images only under img-src", async () => {
+  const origin = "http://localhost:9894";
+  const issuer = "http://127.0.0.1:8788";
+  const env = {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+    PAGES_AUTHSU_URL: issuer,
+    ASSETS: { fetch: async () => asset() },
+  };
+  const shell = await worker.fetch(new Request(origin + "/pages"), env);
+  assert.equal(
+    shell.headers.get("content-security-policy"),
+    VIEWER_CSP.replace("https: data:;", `https: data: ${issuer};`),
+  );
+});
+
 test("PAGES_LIBRARY_ORIGIN is a bare HTTPS origin", () => {
   for (const value of ["https://libraries.example", "https://libraries.example/"])
     assert.equal(libraryOrigin(value), "https://libraries.example");
