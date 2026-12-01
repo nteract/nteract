@@ -13,6 +13,7 @@ import { celldCborPlugin } from "./celld-cbor.mjs";
 import { CELLD_RELEASE, parseRuntimeVersion } from "./deployment/profiles.mjs";
 import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
+import { selectSuite } from "./local-sharing-suites.mjs";
 import { digestHash, publicShellAssetDefine, viewerAsset } from "./viewer-chunks.mjs";
 import { WORKER_MODULES, workerWasmPlugin } from "./worker-modules.mjs";
 
@@ -20,61 +21,7 @@ const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const output = path.resolve(
   process.env.PAGES_E2E_OUTPUT || path.join(app, "test-results", `sharing-${Date.now()}`),
 );
-const domainView = process.argv.includes("--domain-view");
-const images = process.argv.includes("--images");
-const datasets = process.argv.includes("--datasets");
-const views = process.argv.includes("--views");
-const viewsLayout = process.argv.includes("--views-layout");
-const viewsStored = process.argv.includes("--views-stored");
-const sourcesPanel = process.argv.includes("--sources-panel");
-const mcpImages = process.argv.includes("--mcp-images");
-const taskLists = process.argv.includes("--task-lists");
-const admission = process.argv.includes("--admission");
-const buildUpdate = process.argv.includes("--build-update");
-const trash = process.argv.includes("--trash");
-const unopened = process.argv.includes("--unopened");
-const projects = process.argv.includes("--projects");
-const revocation = process.argv.includes("--revocation");
-const coldOpen = process.argv.includes("--cold-open");
-const commenter = process.argv.includes("--commenter");
-const contentActivity = process.argv.includes("--content-activity");
-const search = process.argv.includes("--search");
-const cards = process.argv.includes("--cards");
-const cardImages = process.argv.includes("--card-images");
-const listingBench = process.argv.includes("--listing-bench");
-const homeBoot = process.argv.includes("--home-boot");
-const libraryLcp = process.argv.includes("--library-lcp");
-if (
-  [
-    domainView,
-    images,
-    datasets,
-    views,
-    viewsLayout,
-    viewsStored,
-    sourcesPanel,
-    mcpImages,
-    taskLists,
-    admission,
-    buildUpdate,
-    trash,
-    unopened,
-    projects,
-    revocation,
-    coldOpen,
-    commenter,
-    contentActivity,
-    search,
-    cards,
-    cardImages,
-    listingBench,
-    homeBoot,
-    libraryLcp,
-  ].filter(Boolean).length > 1
-)
-  throw new Error(
-    "Choose one qualification: --sources-panel, --domain-view, --images, --datasets, --views, --views-layout, --views-stored, --mcp-images, --task-lists, --admission, --build-update, --trash, --unopened, --projects, --revocation, --cold-open, --commenter, --content-activity, --search, --cards, --card-images, --listing-bench, --home-boot or --library-lcp",
-  );
+const suite = selectSuite(process.argv.slice(2));
 const children = new Set();
 let canceled = false;
 async function stop(child) {
@@ -113,7 +60,7 @@ async function run(command, args, options, onMessage) {
     () => {
       void stop(child);
     },
-    coldOpen || listingBench || libraryLcp ? 1_800_000 : 180000,
+    suite.longTimeout ? 1_800_000 : 180000,
   );
   let code;
   try {
@@ -162,7 +109,7 @@ try {
   outputFrame = await startLocalOutputFrame(origin);
   // The MCP image smoke serves synthetic downloads from this loopback port. The
   // fixture Worker forwards them there with this run's fixture identity.
-  const imageSource = mcpImages
+  const imageSource = suite.imageSource
     ? { port: await freePort(), identity: randomBytes(16).toString("hex") }
     : null;
   const runtime = path.join(scratch, "runtime");
@@ -183,22 +130,11 @@ try {
     buildId = receipt.build_id;
     libraryRevision = receipt.library_catalog?.revision;
   } catch {
-    if (buildUpdate) throw new Error("--build-update needs dist/build-receipt.json; build first");
+    if (suite.needsReceipt)
+      throw new Error(`${suite.flag} needs dist/build-receipt.json; build first`);
   }
   const workerBuild = {
-    entryPoints: [
-      path.join(
-        app,
-        "scripts/fixtures",
-        mcpImages
-          ? "local-mcp-image-worker.mjs"
-          : domainView
-            ? "local-domain-sharing-worker.mjs"
-            : unopened
-              ? "local-unopened-worker.mjs"
-              : "local-sharing-worker.mjs",
-      ),
-    ],
+    entryPoints: [path.join(app, "scripts/fixtures", suite.worker)],
     bundle: true,
     format: "esm",
     platform: "browser",
@@ -229,7 +165,7 @@ try {
       path.join(runtime, ".dev.vars"),
       Object.entries({
         PAGES_E2E_ONLY: "true",
-        ...(domainView ? { PAGES_COMPANY_VIEW_DOMAINS: "anaconda.com" } : {}),
+        ...(suite.domainView ? { PAGES_COMPANY_VIEW_DOMAINS: "anaconda.com" } : {}),
         PAGES_CATALOG_INDEX: "1",
         NOTEBOOK_CLOUD_APP_SESSION_SECRET: sessionSecret,
         NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
@@ -256,8 +192,7 @@ try {
       .filter((key) => process.env[key] !== undefined)
       .map((key) => [key, process.env[key]]),
   );
-  if (images || datasets || views || viewsLayout || viewsStored || mcpImages || coldOpen)
-    hostEnv.CELLD_MAX_REQUEST_BODY_BYTES = String(6 * 1024 * 1024);
+  if (suite.largeBody) hostEnv.CELLD_MAX_REQUEST_BODY_BYTES = String(6 * 1024 * 1024);
   const version = parseRuntimeVersion(
     execFileSync(process.env.CELLD_BIN || "celld", ["--version"], {
       encoding: "utf8",
@@ -381,57 +316,7 @@ try {
   };
   await run(
     process.execPath,
-    [
-      sourcesPanel
-        ? "scripts/sources-panel-smoke.mjs"
-        : cards
-          ? "scripts/cards-smoke.mjs"
-          : cardImages
-            ? "scripts/card-images-smoke.mjs"
-            : contentActivity
-              ? "scripts/content-activity-smoke.mjs"
-              : search
-                ? "scripts/search-smoke.mjs"
-                : revocation
-                  ? "scripts/revocation-smoke.mjs"
-                  : coldOpen
-                    ? "scripts/cold-open-benchmark.mjs"
-                    : commenter
-                      ? "scripts/commenter-smoke.mjs"
-                      : projects
-                        ? "scripts/projects-smoke.mjs"
-                        : trash
-                          ? "scripts/trash-smoke.mjs"
-                          : unopened
-                            ? "scripts/unopened-page-smoke.mjs"
-                            : admission
-                              ? "scripts/admission-smoke.mjs"
-                              : taskLists
-                                ? "scripts/task-lists-smoke.mjs"
-                                : mcpImages
-                                  ? "scripts/mcp-image-import-smoke.mjs"
-                                  : images
-                                    ? "scripts/images-smoke.mjs"
-                                    : datasets
-                                      ? "scripts/datasets-smoke.mjs"
-                                      : views
-                                        ? "scripts/views-smoke.mjs"
-                                        : viewsLayout
-                                          ? "scripts/views-layout-smoke.mjs"
-                                          : viewsStored
-                                            ? "scripts/views-stored-smoke.mjs"
-                                            : domainView
-                                              ? "scripts/domain-sharing-smoke.mjs"
-                                              : buildUpdate
-                                                ? "scripts/build-update-smoke.mjs"
-                                                : listingBench
-                                                  ? "scripts/listing-benchmark.mjs"
-                                                  : homeBoot
-                                                    ? "scripts/home-boot-smoke.mjs"
-                                                    : libraryLcp
-                                                      ? "scripts/library-lcp-benchmark.mjs"
-                                                      : "scripts/sharing-smoke.mjs",
-    ],
+    [suite.script],
     {
       env: {
         ...process.env,
@@ -444,18 +329,16 @@ try {
           PAGES_E2E_FIXTURE_ID: imageSource.identity,
         }),
       },
-      ...((admission || buildUpdate || listingBench || unopened || search) && {
+      ...(suite.ipc && {
         stdio: ["inherit", "inherit", "inherit", "ipc"],
       }),
     },
-    admission || buildUpdate || listingBench || unopened || search ? restartOnRequest : undefined,
+    suite.ipc ? restartOnRequest : undefined,
   );
   const result = JSON.parse(await readFile(path.join(output, "report.json"), "utf8"));
   if (!result.cleaned || result.failure)
     throw new Error("Sharing qualification did not complete cleanly");
-  console.log(
-    `${coldOpen ? "Cold-open benchmark" : listingBench ? "Listing benchmark" : admission ? "Local admission and reconnect" : buildUpdate ? "Deploy while open" : "Local OIDC, sharing and MCP"} qualification passed. Artifacts: ${output}`,
-  );
+  console.log(`${suite.label} qualification passed. Artifacts: ${output}`);
 } finally {
   await Promise.all([...children].map(stop));
   await outputFrame?.close();

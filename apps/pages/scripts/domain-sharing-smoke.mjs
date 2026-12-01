@@ -1,30 +1,21 @@
 // Local-only company link sharing: browser, native sync, API key and OAuth MCP.
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import { expectPendingInvite } from "./sharing-rows.mjs";
+import {
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN;
-assert.equal(new URL(origin).origin, origin);
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const keys = JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"));
-const output = process.env.PAGES_SCREENSHOTS;
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const report = { completed: [], errors: [] };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Domain E2E] ${name}`);
-};
+const complete = createStepLogger("Domain E2E", report);
 const retry = (read) => {
   return {
     nonce: crypto.randomUUID(),
@@ -102,21 +93,12 @@ async function denyMcpWrite(token) {
     false,
   );
 }
-async function signIn(email) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const page = await context.newPage();
-  pages.set(email, page);
-  page.on("pageerror", (error) => report.errors.push(error.message));
-  const begin = await context.request.get(origin + "/api/auth/login", { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+const signIn = (email) =>
+  signInLocal(browser, origin, email, {
     timeout: 30000,
+    onError: (error) => report.errors.push(error.message),
+    onPage: (page) => pages.set(email, page),
   });
-  return page;
-}
 async function openSharing() {
   if (!(await owner.getByRole("dialog", { name: "Share Page" }).isVisible())) {
     // Access may already be prefetched; opening a cached panel need not fetch.

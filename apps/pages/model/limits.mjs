@@ -1,3 +1,4 @@
+// @ts-check
 import { extractRecords } from "@automerge/automerge-repo/sedimentree/automerge";
 import { recordBytes } from "@automerge/automerge-repo/sedimentree";
 
@@ -9,11 +10,24 @@ export const BACKEND_LIMITS = Object.freeze({
   maxSnapshotBytes: 16 * 1024 * 1024,
 });
 export const MAX_STORED_BYTES = 1_900_000;
+/**
+ * @param {string} value
+ * @returns {number}
+ */
 const encodedSize = (value) => new TextEncoder().encode(value).byteLength;
+/**
+ * @param {string} message
+ * @returns {never}
+ */
 const tooLarge = (message) => {
   throw Object.assign(new Error(message), { status: 413 });
 };
 
+/**
+ * @param {string} key
+ * @param {number} byteLength
+ * @returns {void}
+ */
 export function assertStoredSize(key, byteLength) {
   if (encodedSize(key) + byteLength > MAX_STORED_BYTES)
     tooLarge("This prototype limits each stored value and key to 1,900,000 bytes");
@@ -22,6 +36,10 @@ export function assertStoredSize(key, byteLength) {
 // Check the document's records against BACKEND_LIMITS before creating a
 // replayable API intent. Otherwise an oversized change would fail on every
 // recovery attempt.
+/**
+ * @param {import("@automerge/automerge/slim").Doc<unknown>} doc
+ * @returns {void}
+ */
 export function assertDocumentLimits(doc) {
   const records = extractRecords(doc);
   let total = 0;
@@ -35,6 +53,12 @@ export function assertDocumentLimits(doc) {
     tooLarge("This prototype limits document history to 16 MiB");
 }
 
+/**
+ * @param {string} key
+ * @param {readonly { readonly byteLength: number }[]} binaries
+ * @param {unknown} metadata
+ * @returns {void}
+ */
 export function assertIntentSize(key, binaries, metadata) {
   // Host intents use binary typed arrays. Reserve ample space for structured-clone tags and object/array bookkeeping.
   const bytes = binaries.reduce((size, value) => size + value.byteLength + 64, 4096);

@@ -27,23 +27,25 @@
 // PAGES_SEARCH_INDEX unset, so search is on as by default, and restarts it on
 // request.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import {
+  createStepLogger,
+  launchSmokeBrowser,
+  restartCelld as restartCelldIpc,
+  signIn as signInLocal,
+  smokeEnv,
+  tool as browserTool,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const keyFile = process.env.PAGES_E2E_KEY_FILE;
-assert.ok(keyFile, "Run through local-sharing-e2e.mjs --search for fixture API keys");
-const keys = JSON.parse(await readFile(keyFile, "utf8"));
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-search";
-await mkdir(output, { recursive: true });
+const { origin, output, keys } = await smokeEnv({
+  defaultOutput: "/tmp/pages-search",
+  requireKeys: true,
+  keyHint: "Run through local-sharing-e2e.mjs --search for fixture API keys",
+});
 const report = { completed: [], errors: [], timings: {} };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Search E2E] ${name}`);
-};
+const complete = createStepLogger("Search E2E", report);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long a check polls before it fails. */
 const DEADLINE_MS = 30_000;
@@ -51,18 +53,7 @@ const searchLatencies = [];
 const WIDE = { width: 1280, height: 900 };
 const NARROW = { width: 390, height: 844 };
 
-function restartCelld(vars) {
-  return new Promise((resolve, reject) => {
-    const listener = (message) => {
-      if (message?.type === "celld-restarted") resolve();
-      else if (message?.type === "celld-restart-failed") reject(new Error(message.message));
-      else return;
-      process.off("message", listener);
-    };
-    process.on("message", listener);
-    process.send({ type: "restart-celld", vars });
-  });
-}
+const restartCelld = (vars) => restartCelldIpc({ vars });
 
 /** One /api/tools call as `who`: `{ status, body }`. */
 async function tool(who, operation, args = {}) {
@@ -127,38 +118,19 @@ async function setRole(pageId, principal, role) {
 /** A browser signed in as `email` through the local OIDC flow, on the
  * library. Every search_pages request it sends is counted. */
 async function signIn(browser, email) {
-  const context = await browser.newContext({ viewport: WIDE });
-  const page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(error.message));
   const searched = [];
-  page.on("request", (request) => {
-    if (request.url().endsWith("/api/tools") && request.postData()?.includes('"search_pages"'))
-      searched.push(JSON.parse(request.postData()).arguments);
-  });
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
+  const page = await signInLocal(browser, origin, email, {
+    viewport: WIDE,
+    onError: (error) => report.errors.push(error.message),
+    onPage: (p) => {
+      p.on("request", (request) => {
+        if (request.url().endsWith("/api/tools") && request.postData()?.includes('"search_pages"'))
+          searched.push(JSON.parse(request.postData()).arguments);
+      });
+    },
   });
   return { page, searched };
 }
-
-/** One /api/tools call with the browser's session. */
-const browserTool = (page, operation, args = {}) =>
-  page.evaluate(
-    async ({ operation, args }) => {
-      const response = await fetch("/api/tools", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operation, arguments: args }),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { operation, args },
-  );
 
 /** Type `query` into the library's search box, from an empty box. */
 async function typeSearch(page, query) {
@@ -178,7 +150,7 @@ async function shoot(page, viewport, name) {
   await page.screenshot({ path: path.join(output, name), fullPage: false });
 }
 
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 try {
   const pageId = await create(
     `Quarterly zephyr review ${Date.now()}`,

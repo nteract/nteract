@@ -2,38 +2,25 @@
 // hides the Page when the owner removes them, a reload never renders the local
 // copy, the notice downloads it, and a re-grant opens the Page again.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-revocation-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+import { readFile, writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
+import {
+  api,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
+
+const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-revocation-browser" });
+const browser = await launchSmokeBrowser();
 const report = { completed: [], errors: [] };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Revocation E2E] ${name}`);
-};
+const complete = createStepLogger("Revocation E2E", report);
 const BODY = "Only collaborators should read this sentence.";
 const TYPED = " The collaborator typed this.";
 const COMMENT = "A comment the archive keeps.";
 let pageId, owner, collaborator;
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
 async function access(action) {
   const current = await api(owner, `/api/access?page=${pageId}`);
   assert.equal(current.status, 200);
@@ -70,23 +57,11 @@ async function select(page, text) {
   }, text);
   await page.waitForTimeout(60);
 }
-async function signIn(email) {
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 900 },
-    acceptDownloads: true,
+const signIn = (email) =>
+  signInLocal(browser, origin, email, {
+    contextOptions: { acceptDownloads: true },
+    onError: (error) => report.errors.push(error.message),
   });
-  const page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(error.message));
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
-  });
-  return page;
-}
 try {
   owner = await signIn("dev@localhost");
   collaborator = await signIn("alice@localhost");

@@ -1,7 +1,14 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
+
+/** @typedef {string | number | boolean | null} ImageAttrScalar */
 
 // The image codecs carry opaque scalar attrs, never interpret them as DOM
 // attributes. Reject values JSON or the native string codec would change.
+/**
+ * @param {unknown} value
+ * @returns {Record<string, ImageAttrScalar> | null}
+ */
 export function imageAttrs(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const entries = Object.entries(value).map(([key, v]) => [
@@ -18,5 +25,5 @@ export function imageAttrs(value) {
     )
   )
     return null;
-  return Object.fromEntries(entries);
+  return /** @type {Record<string, ImageAttrScalar>} */ (Object.fromEntries(entries));
 }

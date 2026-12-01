@@ -1,3 +1,4 @@
+// @ts-check
 // The shape of an address, and nothing else. A module that only checks
 // whether a string could be an address imports this, not addresses.mjs,
 // which reads the document.

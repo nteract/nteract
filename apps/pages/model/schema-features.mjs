@@ -1,3 +1,4 @@
+// @ts-check
 // Schema features: which non-baseline marks and block types a Page uses.
 //
 // The stamp lives at the Page document root as `schema: { features: [...] }`,
@@ -23,32 +24,68 @@ import featureFile from "./features.json" with { type: "json" };
 import { MARK_REGISTRY } from "./marks.mjs";
 import { markerParents } from "./richtext-format.mjs";
 
+/**
+ * @typedef {{ marks: readonly { name: string; feature?: string }[] }} MarkRegistryLike
+ * @typedef {Readonly<{
+ *   ids: readonly string[];
+ *   marks: Map<string, string>;
+ *   blocks: Map<string, string>;
+ *   attributes: Map<string, string>;
+ * }>} FeatureRegistry
+ * @typedef {Readonly<{
+ *   editable: boolean;
+ *   unsupported: readonly string[];
+ *   refused: boolean;
+ * }>} SchemaGateState
+ * @typedef {(
+ *   | { type: "observe"; doc: unknown }
+ *   | { type: "refused" }
+ *   | { type: "edit" }
+ *   | { type: "reload" }
+ * )} SchemaGateEvent
+ * @typedef {{ schema?: { features?: string[] }; [key: string]: unknown }} StampableDoc
+ */
+
 export const FEATURE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 /** Reported for a stamp entry that is not a string, or a stamp that is not
  * `{ features: [...] }`. It can't match a registered id, so the Page stays
  * read-only. */
 export const MALFORMED_FEATURE = "!malformed";
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isMap = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** The feature registry from features.json and marks.json. Throws when the
  * files disagree: a malformed or repeated id, a mark naming an unlisted
- * feature, or a block type listed under two features. */
+ * feature, or a block type listed under two features.
+ * @param {unknown} [features]
+ * @param {MarkRegistryLike} [marks]
+ * @returns {FeatureRegistry}
+ */
 export function featureRegistry(features = featureFile, marks = MARK_REGISTRY) {
   if (!isMap(features) || !Array.isArray(features.features))
     throw Error("features.json needs a features list");
-  const ids = new Set(),
-    blocks = new Map(),
-    attributes = new Map(),
-    markFeatures = new Map();
+  /** @type {Set<string>} */
+  const ids = new Set();
+  /** @type {Map<string, string>} */
+  const blocks = new Map();
+  /** @type {Map<string, string>} */
+  const attributes = new Map();
+  /** @type {Map<string, string>} */
+  const markFeatures = new Map();
   for (const feature of features.features) {
     if (!isMap(feature) || typeof feature.id !== "string" || !FEATURE_ID.test(feature.id))
-      throw Error(`Invalid schema feature id: ${feature?.id}`);
+      throw Error(
+        `Invalid schema feature id: ${/** @type {{ id?: unknown } | null | undefined} */ (feature)?.id}`,
+      );
     if (ids.has(feature.id)) throw Error(`Schema feature ${feature.id} is listed twice`);
     if (typeof feature.description !== "string" || !feature.description)
       throw Error(`Schema feature ${feature.id} needs a description`);
     ids.add(feature.id);
-    for (const attr of feature.attributes ?? []) {
+    for (const attr of /** @type {unknown[]} */ (feature.attributes ?? [])) {
       if (
         !isMap(attr) ||
         typeof attr.block !== "string" ||
@@ -61,7 +98,7 @@ export function featureRegistry(features = featureFile, marks = MARK_REGISTRY) {
       if (attributes.has(key)) throw Error(`Attribute ${key} belongs to two schema features`);
       attributes.set(key, feature.id);
     }
-    for (const block of feature.blocks ?? []) {
+    for (const block of /** @type {unknown[]} */ (feature.blocks ?? [])) {
       if (typeof block !== "string" || !block)
         throw Error(`Schema feature ${feature.id} lists an invalid block type`);
       if (blocks.has(block)) throw Error(`Block type ${block} belongs to two schema features`);
@@ -88,7 +125,10 @@ export const BUILD_FEATURES = FEATURE_REGISTRY.ids;
 
 let active = FEATURE_REGISTRY;
 /** Test seam: writers stamp from `registry` until the returned function runs.
- * Production code never calls this. */
+ * Production code never calls this.
+ * @param {FeatureRegistry} registry
+ * @returns {() => void}
+ */
 export function installFeatureRegistryForTests(registry) {
   const previous = active;
   active = registry;
@@ -98,6 +138,11 @@ export function installFeatureRegistryForTests(registry) {
 }
 
 // Every concurrent value of `object[key]`: one when there is no conflict.
+/**
+ * @param {Record<string, unknown>} object
+ * @param {string} key
+ * @returns {unknown[]}
+ */
 function values(object, key) {
   let conflicts;
   try {
@@ -109,9 +154,13 @@ function values(object, key) {
   return object[key] === undefined ? [] : [object[key]];
 }
 
-/** The document's stamp as a sorted set of ids. Empty when unstamped. */
+/** The document's stamp as a sorted set of ids. Empty when unstamped.
+ * @param {unknown} doc
+ * @returns {string[]}
+ */
 export function documentFeatures(doc) {
-  if (!doc) return [];
+  if (!isMap(doc)) return [];
+  /** @type {Set<string>} */
   const ids = new Set();
   for (const schema of values(doc, "schema")) {
     if (!isMap(schema)) {
@@ -126,14 +175,22 @@ export function documentFeatures(doc) {
   return [...ids].sort();
 }
 
-/** Stamped ids a build lacks. Pure; the reader and native gates share it. */
+/** Stamped ids a build lacks. Pure; the reader and native gates share it.
+ * @param {Iterable<string>} stamp
+ * @param {Iterable<string>} build
+ * @returns {string[]}
+ */
 export function missingFeatures(stamp, build) {
   const known = new Set(build);
   return [...new Set(stamp)].filter((id) => !known.has(id)).sort();
 }
 
 /** The reader gate: the document's features this build doesn't have. A
- * non-empty result means read-only. */
+ * non-empty result means read-only.
+ * @param {unknown} doc
+ * @param {Iterable<string>} [build]
+ * @returns {string[]}
+ */
 export function unsupportedFeatures(doc, build = BUILD_FEATURES) {
   return missingFeatures(documentFeatures(doc), build);
 }
@@ -141,7 +198,10 @@ export function unsupportedFeatures(doc, build = BUILD_FEATURES) {
 const MAX_DECLARED = 64;
 /** A client's declared build features, from a comma-separated query value.
  * Absent means a build from before the stamp: the baseline. Returns null for
- * a malformed value. */
+ * a malformed value.
+ * @param {unknown} value
+ * @returns {string[] | null}
+ */
 export function parseDeclaredFeatures(value) {
   if (value === null || value === undefined || value === "") return [];
   const ids = String(value).split(",");
@@ -150,21 +210,29 @@ export function parseDeclaredFeatures(value) {
 }
 
 /** Features that native rich-text spans need: their marks, block types and
- * block parents. */
+ * block parents.
+ * @param {readonly A.Span[]} spans
+ * @param {FeatureRegistry} [registry]
+ * @returns {string[]}
+ */
 export function spanFeatures(spans, registry = active) {
   if (!registry.marks.size && !registry.blocks.size && !registry.attributes?.size) return [];
+  /** @type {Set<string>} */
   const needed = new Set();
   for (const span of spans) {
     if (span.type === "text") {
-      for (const name of Object.keys(span.marks ?? {}))
-        if (registry.marks.has(name)) needed.add(registry.marks.get(name));
+      for (const name of Object.keys(span.marks ?? {})) {
+        const feature = registry.marks.get(name);
+        if (feature !== undefined) needed.add(feature);
+      }
     } else if (span.type === "block") {
-      for (const name of Object.keys(span.value?.attrs ?? {})) {
+      const attrs = /** @type {Record<string, unknown> | undefined} */ (span.value?.attrs);
+      for (const name of Object.keys(attrs ?? {})) {
         const feature = registry.attributes?.get(`${markerType(span.value)}:${name}`);
-        if (feature && span.value.attrs[name] != null) needed.add(feature);
+        if (feature && attrs?.[name] != null) needed.add(feature);
       }
       for (const type of [markerType(span.value), ...markerParents(span.value)]) {
-        const feature = registry.blocks.get(type);
+        const feature = type ? registry.blocks.get(type) : undefined;
         if (feature) needed.add(feature);
       }
     }
@@ -172,11 +240,19 @@ export function spanFeatures(spans, registry = active) {
   return [...needed].sort();
 }
 
-/** Features that writing these mark names needs. */
+/** Features that writing these mark names needs.
+ * @param {Iterable<string>} names
+ * @param {FeatureRegistry} [registry]
+ * @returns {string[]}
+ */
 export function markFeatures(names, registry = active) {
   if (!registry.marks.size) return [];
+  /** @type {Set<string>} */
   const needed = new Set();
-  for (const name of names) if (registry.marks.has(name)) needed.add(registry.marks.get(name));
+  for (const name of names) {
+    const feature = registry.marks.get(name);
+    if (feature !== undefined) needed.add(feature);
+  }
   return [...needed].sort();
 }
 
@@ -186,7 +262,11 @@ export function markFeatures(names, registry = active) {
  * It also repairs concurrent first stamps: when the visible list lacks an id
  * that only a conflicting `schema` or `features` value holds, it copies the id
  * in. Every writer calls this in its own change, with no ids for baseline
- * content, so the list converges on the next write of any kind. */
+ * content, so the list converges on the next write of any kind.
+ * @param {StampableDoc} doc
+ * @param {readonly string[]} [ids]
+ * @returns {string[]}
+ */
 export function stampFeatures(doc, ids = []) {
   const present = documentFeatures(doc);
   if (present.includes(MALFORMED_FEATURE)) {
@@ -212,12 +292,26 @@ export function stampFeatures(doc, ids = []) {
   return missing;
 }
 
+/**
+ * @param {StampableDoc} doc
+ * @param {readonly A.Span[]} spans
+ * @returns {string[]}
+ */
 export const stampSpans = (doc, spans) => stampFeatures(doc, spanFeatures(spans));
+/**
+ * @param {StampableDoc} doc
+ * @param {Iterable<string>} names
+ * @returns {string[]}
+ */
 export const stampMarks = (doc, names) => stampFeatures(doc, markFeatures(names));
 
 /** The host's write gate. Throws a 409 `unsupported_schema_feature` refusal
  * when the document names a feature this build can't express, so a host write
- * never edits content it doesn't understand. */
+ * never edits content it doesn't understand.
+ * @param {unknown} doc
+ * @param {Iterable<string>} [build]
+ * @returns {void}
+ */
 export function requireSupportedSchema(doc, build = BUILD_FEATURES) {
   const features = unsupportedFeatures(doc, build);
   if (!features.length) return;
@@ -247,6 +341,7 @@ export function requireSupportedSchema(doc, build = BUILD_FEATURES) {
  *   editable and re-derives on its first `observe`.
  *
  * Pure: the session stores the state and runs effects from `editable`.
+ * @type {SchemaGateState}
  */
 export const SCHEMA_GATE_INITIAL = Object.freeze({
   editable: true,
@@ -254,11 +349,22 @@ export const SCHEMA_GATE_INITIAL = Object.freeze({
   refused: false,
 });
 
+/**
+ * @param {string[]} unsupported
+ * @param {boolean} refused
+ * @returns {SchemaGateState}
+ */
 const gateState = (unsupported, refused) =>
   !unsupported.length && !refused
     ? SCHEMA_GATE_INITIAL
     : Object.freeze({ editable: false, unsupported: Object.freeze(unsupported), refused });
 
+/**
+ * @param {SchemaGateState} gate
+ * @param {SchemaGateEvent} event
+ * @param {Iterable<string>} [build]
+ * @returns {{ gate: SchemaGateState; allowed: boolean }}
+ */
 export function schemaGateStep(gate, event, build = BUILD_FEATURES) {
   switch (event.type) {
     case "observe": {
@@ -280,17 +386,26 @@ export function schemaGateStep(gate, event, build = BUILD_FEATURES) {
     case "reload":
       return { gate: SCHEMA_GATE_INITIAL, allowed: true };
   }
-  throw Error(`Unknown schema gate event ${event?.type}`);
+  throw Error(
+    `Unknown schema gate event ${/** @type {{ type?: unknown } | undefined} */ (event)?.type}`,
+  );
 }
 
-/** The gate a fresh session derives from `doc`. */
+/** The gate a fresh session derives from `doc`.
+ * @param {unknown} doc
+ * @param {Iterable<string>} [build]
+ * @returns {SchemaGateState}
+ */
 export function schemaGate(doc, build = BUILD_FEATURES) {
   return schemaGateStep(SCHEMA_GATE_INITIAL, { type: "observe", doc }, build).gate;
 }
 
 /** The native and receipt refusal for a peer whose build lacks a stamped id.
  * Its message is the viewer's notice, so a build from before the stamp shows
- * it as a save problem. */
+ * it as a save problem.
+ * @param {readonly string[]} features
+ * @returns {Error & { status: number; code: string; details: { features: readonly string[] } }}
+ */
 export function schemaUnsupported(features) {
   return Object.assign(
     Error("This Page uses features this version doesn't support. Reload to update."),

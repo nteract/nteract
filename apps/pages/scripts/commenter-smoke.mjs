@@ -10,63 +10,31 @@
 // Runs under local-sharing-e2e.mjs --commenter, which supplies PAGES_ORIGIN,
 // PAGES_SCREENSHOTS and PAGES_E2E_KEY_FILE.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
 import { plainPeer } from "./plain-peer.mjs";
 import { mobileCommentWalkthrough } from "./mobile-comment-walkthrough.mjs";
 import { expectPendingInvite } from "./sharing-rows.mjs";
+import {
+  api,
+  createMcpClient,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const keys = process.env.PAGES_E2E_KEY_FILE
-  ? JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"))
-  : null;
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-commenter-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const { origin, output, keys } = await smokeEnv({ defaultOutput: "/tmp/pages-commenter-browser" });
+const browser = await launchSmokeBrowser();
 const report = { completed: [], errors: [] };
 let pageId, owner, commenter;
 
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
+const callMcp = createMcpClient({ origin, keys, driver: "E2E agent" });
 async function mcp(name, operation, args) {
-  const response = await fetch(`${origin}/mcp`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${keys[name]}`,
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "X-Pages-Driver": "E2E agent",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: crypto.randomUUID(),
-      method: "tools/call",
-      params: { name: operation, arguments: args },
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  const body = await response.json();
-  assert.equal(response.status, 200, JSON.stringify(body));
-  return {
-    error: body.result?.isError === true,
-    body: JSON.parse(body.result.content[0].text),
-  };
+  const { isError, body } = await callMcp(name, operation, args);
+  return { error: isError, body };
 }
 const content = (page) => page.locator("article wg-content").first();
 /** A raw peer for `page`'s signed-in account: it syncs the comments document
@@ -117,26 +85,12 @@ async function select(page, locator, text) {
 try {
   const people = [];
   for (const email of ["dev@localhost", "alice@localhost"]) {
-    const ctx = await browser.newContext();
-    const page = await ctx.newPage();
-    page.on("pageerror", (error) => report.errors.push(error.message));
-    const begin = await ctx.request.get(`${origin}/api/auth/login`, {
-      maxRedirects: 0,
-    });
-    assert.equal(begin.status(), 302);
-    const authorize = new URL(begin.headers().location);
-    authorize.searchParams.set("login_hint", email);
-    await page.goto(authorize.href, {
-      waitUntil: "domcontentloaded",
-      timeout: 60000,
-    });
-    await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-      timeout: 60000,
-    });
-    // Every socket a tab opens: a reconnect would show up as a second one.
-    page.sockets = [];
-    page.on("websocket", (socket) => page.sockets.push(socket.url()));
-    people.push(page);
+    people.push(
+      await signInLocal(browser, origin, email, {
+        viewport: null,
+        onError: (error) => report.errors.push(error.message),
+      }),
+    );
   }
   [owner, commenter] = people;
   const created = await tool(owner, "create_page", {

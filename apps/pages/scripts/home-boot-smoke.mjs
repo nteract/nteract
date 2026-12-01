@@ -7,37 +7,25 @@
 // downloads once. Each load is a fresh browser context, so nothing comes from
 // the HTTP cache. Records request start times in report.json.
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import {
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-home-boot";
-await mkdir(output, { recursive: true });
+const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-home-boot" });
 const report = { completed: [], errors: [], timings: {} };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Home boot E2E] ${name}`);
-};
-const browser = await chromium.launch({ headless: true });
+const complete = createStepLogger("Home boot E2E", report);
+const browser = await launchSmokeBrowser();
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 390, height: 844 };
 const ROWS = ".index-row-link, .index-card-link";
 
-async function signIn(email) {
-  const context = await browser.newContext({ viewport: WIDE });
-  const page = await context.newPage();
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
-  });
-  return page;
-}
+const signIn = (email) => signInLocal(browser, origin, email, { viewport: WIDE });
 
 /** A signed-in tab with an empty HTTP cache. */
 async function fresh(storageState, viewport) {
