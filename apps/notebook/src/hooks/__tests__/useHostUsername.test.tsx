@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createFixtureNotebookHost } from "../../../../elements/components/fixture-notebook-host";
-import { logger } from "../../lib/logger";
+import { logger } from "@/lib/logger";
 import { useHostUsername } from "../useHostUsername";
 
 function deferredUsername() {

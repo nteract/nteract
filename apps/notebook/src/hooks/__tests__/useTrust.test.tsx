@@ -39,7 +39,7 @@ vi.mock("@nteract/notebook-host", () => ({
   useNotebookHost: () => mocks.host,
 }));
 
-vi.mock("../../lib/runtime-state", () => ({
+vi.mock("@/components/notebook/state/runtime-state", () => ({
   useRuntimeState: () => ({
     trust: {
       status: "untrusted",

@@ -34,7 +34,7 @@ import {
   projectedMarkdownPreviewHeight,
   projectMarkdownPlan,
   resolveMarkdownProjection,
-} from "../lib/markdown-projection";
+} from "@/lib/markdown-projection";
 import { cn } from "@/lib/utils";
 import { usePresenceContext } from "@/components/notebook/presence-context";
 import { useCellKeyboardNavigation } from "../hooks/useCellKeyboardNavigation";
@@ -48,10 +48,13 @@ import {
   useIsPreviousCellFromFocused,
   useSearchQuery,
 } from "@/components/notebook/state/cell-ui-state";
-import { onEditorRegistered, onEditorUnregistered } from "../lib/cursor-registry";
-import { registerCellEditor, unregisterCellEditor } from "../lib/editor-registry";
+import { onEditorRegistered, onEditorUnregistered } from "@/components/notebook/cursor-registry";
+import {
+  registerCellEditor,
+  unregisterCellEditor,
+} from "@/components/notebook/state/editor-registry";
 import { logNotebookIsolatedDiagnostic } from "../lib/isolated-diagnostics";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 import {
   isMeasuredElementFound,
   registerMarkdownHeadingNavigator,
@@ -62,7 +65,7 @@ import {
 } from "@/components/notebook/fragment-navigation";
 import { createNotebookViewModelFromNotebookCells } from "@/components/notebook/state/view-model-store";
 import { rewriteMarkdownAssetRefs } from "../lib/markdown-assets";
-import { openUrl } from "../lib/open-url";
+import { openUrl } from "@/lib/open-url";
 import { toggleMarkdownTaskMarker } from "../lib/markdown-task-source";
 import { presenceSenderExtension } from "../lib/presence-sender";
 import { sourceRangeAnchorFromRenderedMarkdownSelection } from "../lib/rendered-markdown-source-comment";

@@ -1,6 +1,6 @@
 import type { NotebookHost } from "@nteract/notebook-host";
 import { NotebookClient } from "runtimed";
-import { logger } from "./logger";
+import { logger } from "@/lib/logger";
 
 /**
  * Notebook file operations — save, open, clone.

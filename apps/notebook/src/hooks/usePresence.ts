@@ -5,7 +5,7 @@ import {
   sendPresenceFrame,
   type NotebookInteractionTarget,
 } from "runtimed";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 import {
   encode_cursor_presence,
   encode_focus_presence,

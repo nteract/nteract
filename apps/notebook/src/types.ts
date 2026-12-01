@@ -1,4 +1,4 @@
-import type { MarkdownProjectionPlan } from "./lib/markdown-projection";
+import type { MarkdownProjectionPlan } from "@/lib/markdown-projection";
 
 /** Cell metadata (arbitrary JSON object, preserves unknown keys) */
 export type CellMetadata = Record<string, unknown>;

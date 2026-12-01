@@ -30,8 +30,11 @@ import {
   useSearchActiveOffset,
   useSearchQuery,
 } from "@/components/notebook/state/cell-ui-state";
-import { onEditorRegistered, onEditorUnregistered } from "../lib/cursor-registry";
-import { registerCellEditor, unregisterCellEditor } from "../lib/editor-registry";
+import { onEditorRegistered, onEditorUnregistered } from "@/components/notebook/cursor-registry";
+import {
+  registerCellEditor,
+  unregisterCellEditor,
+} from "@/components/notebook/state/editor-registry";
 import { markExecutionPerformance } from "../lib/execution-performance";
 import { useKernelCompletionExtension } from "../lib/kernel-completion";
 import {
@@ -41,7 +44,7 @@ import {
 } from "@/components/notebook/state/execution-store";
 import { logNotebookIsolatedDiagnostic } from "../lib/isolated-diagnostics";
 import { useCellOutputs } from "@/components/notebook/state/output-store";
-import { openUrl } from "../lib/open-url";
+import { openUrl } from "@/lib/open-url";
 import { presenceSenderExtension } from "../lib/presence-sender";
 import { commentHighlightExtension } from "../lib/comment-highlight-extension";
 import { refreshCellCommentHighlights } from "../lib/comment-highlights";

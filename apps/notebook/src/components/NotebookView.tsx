@@ -57,7 +57,7 @@ import {
   setOutputFocusedCellId,
   useOutputFocusedCellId,
 } from "@/components/notebook/state/output-focus-store";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 import { useOutputProjectionFailures } from "@/components/notebook/state/runtime-store-projection";
 import { computeCanMutateCells } from "@/components/notebook/mutation-gate";
 import { getFocusAfterCellDeletion } from "../lib/cell-deletion-focus";

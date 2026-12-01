@@ -1,8 +1,8 @@
 import { useNotebookHost } from "@nteract/notebook-host";
 import type { TrustInfo, TyposquatWarning } from "@nteract/notebook-host";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { logger } from "../lib/logger";
-import { useRuntimeState, useRuntimeStateLoaded } from "../lib/runtime-state";
+import { logger } from "@/lib/logger";
+import { useRuntimeState, useRuntimeStateLoaded } from "@/components/notebook/state/runtime-state";
 import { usePixiDeps } from "../lib/notebook-metadata";
 import { useCondaDependencies } from "./useCondaDependencies";
 import { useDependencies } from "./useDependencies";

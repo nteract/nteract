@@ -121,7 +121,7 @@ Execution requests use `NotebookClient` on `host.transport`. The daemon reads ce
 
 ### CellChangeset
 
-Shape originates in Rust (`notebook-doc/src/diff.rs`). TypeScript source of truth: `packages/runtimed/src/cell-changeset.ts`. App re-exports through `apps/notebook/src/lib/cell-changeset.ts` and `frame-pipeline.ts`:
+Shape originates in Rust (`notebook-doc/src/diff.rs`). TypeScript source of truth: `packages/runtimed/src/cell-changeset.ts` (re-exported by `runtimed` and `frame-pipeline.ts`):
 - `CellChangeset`: `{ changed, added, removed, order_changed }`
 - `ChangedCell`: `{ cell_id, fields }` with boolean flags per field
 - `mergeChangesets()`: union semantics for coalescing window

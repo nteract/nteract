@@ -4,15 +4,15 @@ import {
   resetNotebookCells,
   updateCellById,
   updateCellSourceById,
-} from "../notebook-cells";
+} from "@/components/notebook/state/cell-store";
 import {
   resetNotebookExecutions,
   setCellExecutionPointer,
   setExecution,
-} from "../notebook-executions";
-import { resetNotebookOutputs, setOutput } from "../notebook-outputs";
-import { createNotebookViewModelFromNotebookCells } from "../notebook-view-model";
-import { setMarkdownProjectionProjector } from "../markdown-projection";
+} from "@/components/notebook/state/execution-store";
+import { resetNotebookOutputs, setOutput } from "@/components/notebook/state/output-store";
+import { createNotebookViewModelFromNotebookCells } from "@/components/notebook";
+import { setMarkdownProjectionProjector } from "@/lib/markdown-projection";
 import type { NotebookCell } from "../../types";
 
 const codeCell = (id: string, source = "", executionCount: number | null = null): NotebookCell => ({

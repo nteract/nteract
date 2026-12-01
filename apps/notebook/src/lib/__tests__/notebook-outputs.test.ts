@@ -7,7 +7,7 @@ import {
   resetNotebookOutputs,
   setOutput,
   useOutput,
-} from "../notebook-outputs";
+} from "@/components/notebook/state/output-store";
 
 // The useOutput hook is shaped like React's useSyncExternalStore; here we
 // reach into the subscribe/get pair via the exported module-level helpers

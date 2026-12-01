@@ -16,8 +16,8 @@ import {
   useCellProjectionVersion,
   useMaterializeVersion,
   useSourceVersion,
-} from "../notebook-cells";
-import { setMarkdownProjectionProjector } from "../markdown-projection";
+} from "@/components/notebook/state/cell-store";
+import { setMarkdownProjectionProjector } from "@/lib/markdown-projection";
 
 const codeCell = (id: string, source = ""): NotebookCell => ({
   cell_type: "code",

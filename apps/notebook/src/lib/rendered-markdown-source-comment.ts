@@ -2,7 +2,7 @@ import {
   sourceRangeAnchorFromOffsets,
   type SourceRangeCommentAnchor,
 } from "./comment-source-anchor";
-import type { MarkdownProjectionRun } from "./markdown-projection";
+import type { MarkdownProjectionRun } from "@/lib/markdown-projection";
 
 export const MARKDOWN_SOURCE_RUN_SELECTOR = "[data-markdown-source-run='true']";
 

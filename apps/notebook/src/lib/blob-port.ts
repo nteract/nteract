@@ -1,6 +1,6 @@
 import type { HostBlobResolver, NotebookHost } from "@nteract/notebook-host";
 import { useSyncExternalStore } from "react";
-import { logger } from "./logger";
+import { logger } from "@/lib/logger";
 
 // ---------------------------------------------------------------------------
 // Blob resolver store — single source of truth for host-owned blob access.

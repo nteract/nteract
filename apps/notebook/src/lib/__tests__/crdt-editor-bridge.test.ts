@@ -2,7 +2,10 @@
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { createCrdtBridge, remoteChangesFromTextAttributions } from "../crdt-editor-bridge";
+import {
+  createCrdtBridge,
+  remoteChangesFromTextAttributions,
+} from "@/components/notebook/crdt-editor-bridge";
 
 let views: EditorView[] = [];
 

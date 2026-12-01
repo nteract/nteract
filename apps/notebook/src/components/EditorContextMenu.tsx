@@ -11,7 +11,7 @@ import {
   sourceRangeAnchorFromSelection,
   type SourceRangeCommentAnchor,
 } from "../lib/comment-source-anchor";
-import { getCellEditor } from "../lib/editor-registry";
+import { getCellEditor } from "@/components/notebook/state/editor-registry";
 
 interface EditorSelectionRange {
   from: number;

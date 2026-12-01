@@ -23,9 +23,9 @@
 import { peerColor } from "@/components/editor/remote-cursors";
 import { type AttributionMark, addTextAttributions } from "@/components/editor/text-attribution";
 import { isTextAttributionEvent, type TextAttribution } from "runtimed";
-import { findPeerColorByActorLabel } from "./cursor-registry";
-import { getCellEditor } from "./editor-registry";
-import { subscribeBroadcast } from "./notebook-frame-bus";
+import { findPeerColorByActorLabel } from "@/components/notebook/cursor-registry";
+import { getCellEditor } from "@/components/notebook/state/editor-registry";
+import { subscribeBroadcast } from "@/components/notebook/state/notebook-frame-bus";
 
 // ── Color cache ──────────────────────────────────────────────────────
 

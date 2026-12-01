@@ -1,5 +1,5 @@
 import { normalizeBlobResolver } from "runtimed";
-import type { BlobResolverInput } from "./manifest-resolution";
+import type { BlobResolverInput } from "@/components/isolated/output-manifest";
 
 function blobUrl(blobResolver: BlobResolverInput, hash: string): string {
   return normalizeBlobResolver(blobResolver).url({ blob: hash });

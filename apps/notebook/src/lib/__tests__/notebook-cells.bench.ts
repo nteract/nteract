@@ -7,7 +7,7 @@ import {
   resetNotebookCells,
   updateCellById,
   updateNotebookCells,
-} from "../notebook-cells";
+} from "@/components/notebook/state/cell-store";
 
 // ── Test data generators ──────────────────────────────────────────────
 

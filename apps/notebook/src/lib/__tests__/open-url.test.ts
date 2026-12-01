@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { NotebookHost } from "@nteract/notebook-host";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { openUrl, setOpenUrlHost } from "../open-url";
+import { openUrl, setOpenUrlHost } from "@/lib/open-url";
 
 const opened: string[] = [];
 

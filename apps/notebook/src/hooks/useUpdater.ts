@@ -1,7 +1,7 @@
 import { useNotebookHost } from "@nteract/notebook-host";
 import type { HostUpdateStatus } from "@nteract/notebook-host";
 import { useCallback, useSyncExternalStore } from "react";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 
 export type UpdateStatus = HostUpdateStatus;
 

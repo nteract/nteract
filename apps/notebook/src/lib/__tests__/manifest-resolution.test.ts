@@ -9,7 +9,7 @@ import {
   resolveDataBundle,
   resolveManifest,
   resolveManifestSync,
-} from "../manifest-resolution";
+} from "@/components/isolated/output-manifest";
 
 // ---------------------------------------------------------------------------
 // Mock fetch globally for blob-store resolution tests

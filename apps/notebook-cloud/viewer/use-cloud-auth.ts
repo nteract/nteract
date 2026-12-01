@@ -20,12 +20,3 @@ export function cloudAppSessionsEqual(
     a.display_name === b.display_name
   );
 }
-
-const _CLOUD_APP_SESSION_FIELDS = {
-  provider: true,
-  expires_at: true,
-  cache_key: true,
-  account_key: true,
-  display_name: true,
-} satisfies Record<keyof CloudAppSession, true>;
-void _CLOUD_APP_SESSION_FIELDS;

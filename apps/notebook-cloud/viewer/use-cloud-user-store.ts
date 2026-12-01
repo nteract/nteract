@@ -7,30 +7,14 @@
  * store's synchronous resolver to build the shared `ActorDisplay`.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { BehaviorSubject } from "rxjs";
+import { useEffect, useMemo } from "react";
 import { notebookActorProjectionFromLabel, type ActorDisplay } from "runtimed";
 import { useObservableProjection } from "@/components/notebook/state/observable-binding";
 import { useCloudStores } from "./cloud-stores-context";
 import type { CloudResolvedProfile, CloudUserStoreInputs } from "./cloud-user-store";
 import { cloudBrowserApiAuthStateForFetch, fetchWithCloudPrototypeAuth } from "./collaborator-auth";
 import { useCloudAuthState } from "./use-cloud-auth-store";
-
-/**
- * A `BehaviorSubject` re-pushed on every render. Seeded synchronously so the
- * store's driver reads the current inputs the moment `activate` subscribes.
- */
-function useLiveInputs<T>(value: T): BehaviorSubject<T> {
-  const subjectRef = useRef<BehaviorSubject<T> | null>(null);
-  if (subjectRef.current === null) {
-    subjectRef.current = new BehaviorSubject(value);
-  }
-  const subject = subjectRef.current;
-  useLayoutEffect(() => {
-    subject.next(value);
-  });
-  return subject;
-}
+import { useLiveInputs } from "./use-live-inputs";
 
 function principalFromActorLabel(actorLabel: string | null | undefined): string {
   const trimmed = actorLabel?.trim();

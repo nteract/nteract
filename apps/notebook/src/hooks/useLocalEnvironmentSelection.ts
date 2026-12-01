@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Observable } from "rxjs";
 import { EnvironmentSelectionStore, type ConnectionStatus, type NotebookClient } from "runtimed";
 import { useObservableProjection } from "@/components/notebook/state/observable-binding";
-import { subscribeBroadcast } from "../lib/notebook-frame-bus";
+import { subscribeBroadcast } from "@/components/notebook/state/notebook-frame-bus";
 
 const environmentSelectionBroadcasts$ = new Observable<unknown>((subscriber) =>
   subscribeBroadcast((payload) => subscriber.next(payload)),
