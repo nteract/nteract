@@ -54,7 +54,7 @@ const readSelectors = {
   node_ids: {
     type: "array",
     items: string,
-    description: "Block/node IDs.",
+    description: "Node IDs.",
   },
   section: { ...string, description: "Exact heading text." },
   section_occurrence: { ...integer, description: "1-based heading occurrence." },
@@ -132,7 +132,7 @@ const editOperation = {
       ),
       description: "Op fields only; see /llms.txt, /llms/views.txt.",
     },
-    node_id: { ...string, description: "Block/node/image ID." },
+    node_id: { ...string, description: "Node/image ID." },
     through_node_id: {
       ...string,
       description: "delete_node/move_nodes/replace_nodes: last node in run.",
@@ -166,23 +166,6 @@ const editOperation = {
       description: "Dark asset (null clears); transparent backgrounds on diagrams.",
     },
     alt: string,
-    node: {
-      type: "object",
-      properties: {
-        type: choice("dataframe", "view"),
-        attrs: {
-          type: "object",
-          properties: {
-            asset_id: string,
-            binding: sourceBinding,
-            title: string,
-            media_type: choice(...DATAFRAME_MEDIA_TYPES),
-            view_id: string,
-          },
-        },
-      },
-      required: ["type", "attrs"],
-    },
     ...locator,
     column: { ...string, description: "Header text for replace/format_match on a row." },
     replacement: { ...string, description: "Literal text." },
@@ -192,8 +175,11 @@ const editOperation = {
       description: `highlight: ${HIGHLIGHT_COLORS.join("/")}/#rrggbb.`,
     },
     remove: { type: "array", items: choice(...MARK_NAMES) },
-    all: { ...boolean, description: "format_match: all in block." },
-    type: { ...choice(...retypeTargets("paragraph")), description: "set_node type." },
+    all: { ...boolean, description: "format_match: all in node." },
+    type: {
+      ...choice(...retypeTargets("paragraph"), "dataframe", "view"),
+      description: "set_node or insert_node type.",
+    },
     attrs: {
       type: "object",
       properties: {
@@ -201,6 +187,7 @@ const editOperation = {
         asset_id: string,
         title: nullableString,
         media_type: choice(...DATAFRAME_MEDIA_TYPES),
+        view_id: string,
         ...Object.fromEntries(
           Object.entries(SETTABLE_ATTRS).map(([name, attr]) => [name, attrSchema(attr)]),
         ),
@@ -396,7 +383,7 @@ export const tools = [
     {
       page_id: page,
       state: choice("open", "resolved", "all"),
-      node_id: { ...string, description: "Block ID." },
+      node_id: { ...string, description: "Node ID." },
       thread_ids: { type: "array", items: string },
       include_messages: boolean,
       max_bytes: readBudget,
@@ -640,27 +627,34 @@ export const SEARCH_TOOL = tool(
 /** list_pages' `query` description where search_pages is listed beside it. */
 const SEARCHED_QUERY_DESCRIPTION = "Title substring (body: search_pages).";
 
+const isShareTool = (entry) => entry.securitySchemes?.[0]?.scopes?.includes("pages:share") === true;
+
 /** The tools a deployment lists and calls. With search off it is `tools`
  * itself. With search on, the default, SEARCH_TOOL follows list_pages, and
  * list_pages is a new descriptor whose `query` description points to it;
- * the shared `tools` entry is never changed. */
-export function listedTools(env) {
-  if (!searchIndexEnabled(env)) return tools;
-  return tools.flatMap((entry) => {
-    if (entry.name !== "list_pages") return [entry];
-    const { properties } = entry.inputSchema;
-    const listPages = {
-      ...entry,
-      inputSchema: {
-        ...entry.inputSchema,
-        properties: {
-          ...properties,
-          query: { ...properties.query, description: SEARCHED_QUERY_DESCRIPTION },
-        },
-      },
-    };
-    return [listPages, SEARCH_TOOL];
-  });
+ * the shared `tools` entry is never changed. When `canShare` is false (an
+ * OAuth token without `pages:share`), sharing tools are omitted from
+ * `tools/list` while remaining callable so direct calls still receive the
+ * `WWW-Authenticate` `pages:share` scope challenge. */
+export function listedTools(env, { canShare = true } = {}) {
+  const base = !searchIndexEnabled(env)
+    ? tools
+    : tools.flatMap((entry) => {
+        if (entry.name !== "list_pages") return [entry];
+        const { properties } = entry.inputSchema;
+        const listPages = {
+          ...entry,
+          inputSchema: {
+            ...entry.inputSchema,
+            properties: {
+              ...properties,
+              query: { ...properties.query, description: SEARCHED_QUERY_DESCRIPTION },
+            },
+          },
+        };
+        return [listPages, SEARCH_TOOL];
+      });
+  return canShare ? base : base.filter((entry) => !isShareTool(entry));
 }
 
 const SERVER_INFO = Object.freeze({ name: PRODUCT_NAME, version: "0.1.0" });
@@ -685,7 +679,7 @@ const securityHeaders = (response) => {
  * Everything else, `initialize` first, is served under the negotiated legacy
  * revision with JSON responses.
  */
-export async function handleMcp(request, invoke, env, { onInitialize } = {}) {
+export async function handleMcp(request, invoke, env, { onInitialize, canShare } = {}) {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   // A tunnel may terminate TLS before this request reaches the runtime. Only
@@ -791,15 +785,19 @@ export async function handleMcp(request, invoke, env, { onInitialize } = {}) {
         "Projects have editable content (pass project_id prj_… instead of page_id, never both, to Page tools) and a hierarchy of Pages. Link Pages with the result's url field. Don't repeat the title as an opening heading (advisory: opening_heading_repeats_title).\n" +
         "Every write takes a unique nonce (resend same nonce+args to retry); Page edits take revision (r…) from a read. superseded:true with applied:false means not applied.\n" +
         richContentInstructions(origin),
-      cacheHints: CACHE_HINTS,
+      cacheHints:
+        canShare === false
+          ? { ...CACHE_HINTS, "tools/list": { ttlMs: 60_000, cacheScope: "private" } }
+          : CACHE_HINTS,
     });
-    const listed = listedTools(env);
+    const allTools = listedTools(env, { canShare: true });
+    const listed = canShare === false ? listedTools(env, { canShare: false }) : allTools;
     server.setRequestHandler("tools/list", async () => ({
       tools: listed,
     }));
     server.setRequestHandler("tools/call", async ({ params }, ctx) => {
       const requestId = ctx.mcpReq.id;
-      const descriptor = listed.find((tool) => tool.name === params.name);
+      const descriptor = allTools.find((tool) => tool.name === params.name);
       if (!descriptor && Object.hasOwn(RENAMED_TOOLS, params.name)) {
         // A client with a cached tool list: name the replacement.
         const error = renamedTool(params.name);

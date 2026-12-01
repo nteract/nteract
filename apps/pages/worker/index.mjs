@@ -2039,6 +2039,7 @@ const gateway = {
           },
           env,
           {
+            canShare: !(identity.credentialKind === "oauth" && !identity.canShare),
             onInitialize: (params) => {
               const declared = declaredLabels(request);
               const mcpClient = mcpClientLabel(params.clientInfo);

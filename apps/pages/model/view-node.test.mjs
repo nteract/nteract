@@ -124,25 +124,47 @@ test("insert_node refuses a malformed view node, naming the attr and its rule", 
       JSON.stringify(attrs),
     );
   for (const [op, message] of [
-    [{ op: "insert_node" }, /: insert_node requires node: /],
+    [{ op: "insert_node" }, /: insert_node requires type /],
+    [
+      { op: "insert_node", type: "view", attrs: { view_id: "a" }, after: "x" },
+      /: insert_node does not take after; it takes type, attrs and after_node_id$/,
+    ],
     [
       { op: "insert_node", node: { type: "view", attrs: { view_id: "a" } }, after: "x" },
-      /: insert_node does not take after; it takes node and after_node_id$/,
+      /: insert_node does not take after; it takes type, attrs and after_node_id$/,
     ],
     [
       { op: "insert_node", node: { type: "view", attrs: { view_id: "a" }, id: 1 } },
       /: insert_node's node takes type and attrs, not "id"$/,
     ],
     [
-      { op: "insert_node", node: { type: "chart", attrs: { view_id: "a" } } },
-      /: node\.type must be .*view, not "chart"$/,
+      {
+        op: "insert_node",
+        type: "view",
+        attrs: { view_id: "a" },
+        node: { type: "view", attrs: { view_id: "a" } },
+      },
+      /: insert_node takes top-level type and attrs, or legacy node, not both$/,
     ],
     [
-      { op: "insert_node", node: { type: "view", attrs: { view_id: "a" } }, after_node_id: 7 },
+      { op: "insert_node", type: "chart", attrs: { view_id: "a" } },
+      /: insert_node type must be .*view, not "chart"$/,
+    ],
+    [
+      { op: "insert_node", node: { type: "chart", attrs: { view_id: "a" } } },
+      /: insert_node type must be .*view, not "chart"$/,
+    ],
+    [
+      { op: "insert_node", type: "view", attrs: { view_id: "a" }, after_node_id: 7 },
       /: after_node_id must be a block's or a top-level node's id, or null to insert first$/,
     ],
   ])
     assert.throws(() => validateNodeInsertion(op), message, JSON.stringify(op));
+
+  // Flat top-level type + attrs works end to end alongside legacy node wrapper.
+  const flatResult = ownBlock([{ op: "insert_node", type: "view", attrs: { view_id: "daily" } }]);
+  assert.equal(flatResult.result.edits[0].type, "view");
+  assert.equal(projectPage(flatResult.doc).blocks[1].markdown, line("daily"));
 });
 
 test("a view reads back as its line, from the node alone", () => {

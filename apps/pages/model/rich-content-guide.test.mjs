@@ -41,7 +41,7 @@ test("a block with no Markdown form is covered by its node operation", () => {
     false,
   );
   assert.ok(NODE_OPERATIONS.some(([type]) => type === "dataframe"));
-  assert.match(richContentGuide(), /insert_node with node \{type: "dataframe"/);
+  assert.match(richContentGuide(), /insert_node with type "dataframe"/);
 });
 
 const editOps = ["format_match", "occurrence", "all:true", "replacement_markdown", "set_node"];

@@ -37,12 +37,9 @@ export const BLOCK_SYNTAX = Object.freeze([
 export const NODE_OPERATIONS = Object.freeze([
   [
     "dataframe",
-    'insert_node with node {type: "dataframe", attrs: {asset_id, title}} shows an uploaded Parquet or CSV dataset as a table (add media_type text/csv for a CSV); attrs {binding: {source_id, revision?}, title?} follows a source or pins a retained revision. A revision pin draws only while the history of the source still holds that revision (its newest 50 states), so a table that must keep its data names the dataset with asset_id. set_node with its node_id and attrs changes either reference in place, without match_text',
+    'insert_node with type "dataframe" and attrs {asset_id, title} shows an uploaded Parquet or CSV dataset as a table (add media_type text/csv for a CSV); attrs {binding: {source_id, revision?}, title?} follows a source or pins a retained revision. A revision pin draws only while the history of the source still holds that revision (its newest 50 states), so a table that must keep its data names the dataset with asset_id. set_node with its node_id and attrs changes either reference in place, without match_text',
   ],
-  [
-    "view",
-    'insert_node with node {type: "view", attrs: {view_id}} places a view defined by set_view',
-  ],
+  ["view", 'insert_node with type "view" and attrs {view_id} places a view defined by set_view'],
 ]);
 
 const markNames = (marks = MARK_REGISTRY) => marks.marks.map((mark) => mark.name);
