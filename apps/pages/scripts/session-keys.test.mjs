@@ -346,7 +346,7 @@ test("retire on a host waits for the installed keyring and its overlap, then del
     "--installed",
     "/etc/s/active.json",
     "--state-url",
-    "http://127.0.0.1:19480/state",
+    "http://127.0.0.1:19484/state",
     "--overlap-days",
     "30",
   ];
@@ -397,7 +397,7 @@ test("retire on a host waits for the installed keyring and its overlap, then del
   assert.equal(done.applied, true);
   assert.equal(fs.files["/etc/s/session-secret.k1"], undefined);
   assert.deepEqual(Object.keys(parseKeyring(fs.files["/etc/s/k.json"]).keys), ["k2"]);
-  assert.deepEqual(urls.at(-1), "http://127.0.0.1:19480/state");
+  assert.deepEqual(urls.at(-1), "http://127.0.0.1:19484/state");
   // A retry reports there is nothing left to retire.
   assert.deepEqual(main(apply, { fs, now: NOW + 32 * DAY, liveVersion: live("v2") }), {
     before: { active: "k2", kids: ["k2"], activated_at: keyring.activated_at, source: "keyring" },
@@ -422,13 +422,13 @@ test("the CLI refuses unknown flags, a short overlap and a host with neither key
 });
 
 test("deploy.mjs maps rotate-key and retire-key onto the service's own files", () => {
-  const deployment = { service: "nteract-page10", internalListen: "127.0.0.1:19480" };
+  const deployment = { service: "nteract-page12", internalListen: "127.0.0.1:19484" };
   assert.deepEqual(hostKeyCommand("rotate-key", [], deployment), [
     "rotate",
     "--file",
-    "/etc/nteract-page10/session-keys.json",
+    "/etc/nteract-page12/session-keys.json",
     "--secret-file",
-    "/etc/nteract-page10/session-secret",
+    "/etc/nteract-page12/session-secret",
     "--move-secret",
   ]);
   assert.deepEqual(
@@ -443,13 +443,13 @@ test("deploy.mjs maps rotate-key and retire-key onto the service's own files", (
     [
       "retire",
       "--file",
-      "/etc/nteract-page10/session-keys.json",
+      "/etc/nteract-page12/session-keys.json",
       "--secret-file",
-      "/etc/nteract-page10/session-secret",
+      "/etc/nteract-page12/session-secret",
       "--installed",
-      "/etc/nteract-page10/session-keys-active.json",
+      "/etc/nteract-page12/session-keys-active.json",
       "--state-url",
-      "http://127.0.0.1:19480/state",
+      "http://127.0.0.1:19484/state",
       "--overlap-days",
       "30",
       "--kid",
