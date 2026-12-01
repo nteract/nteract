@@ -1055,7 +1055,7 @@ test("Next waiting thread reads an unknown count once, and the list only once th
   assert.equal(nextCalls.length, 1);
 });
 
-test("Next waiting thread asks before leaving an unsent comment for another Page", async (t) => {
+test("Next waiting thread checks this Page before asking to leave an unsent comment for another Page", async (t) => {
   const answers = [];
   const confirm = globalThis.confirm;
   globalThis.confirm = (message) => (answers.push(message), answers.length > 1);
@@ -1068,11 +1068,16 @@ test("Next waiting thread asks before leaving an unsent comment for another Page
   const f = await nextFixture(t, "user:next-draft");
   await f.answer([f.row("page-b", "t9")]);
   await act(async () => f.button().click());
-  assert.equal(answers.length, 1, "it asks");
-  assert.equal(nextCalls.length, 1, "a no leaves the draft where it is");
+  assert.equal(answers.length, 0, "it checks this Page first before asking");
+  assert.equal(nextCalls.length, 2);
+  await f.answer([f.row("page-b", "t9")]);
+  assert.equal(answers.length, 1, "it asks once nothing on this Page waits");
+  assert.equal(nextCalls.length, 2, "a no leaves the draft where it is");
   assert.deepEqual(f.opened, []);
   await act(async () => f.button().click());
+  await f.answer([f.row("page-b", "t9")]);
   assert.equal(answers.length, 2);
+  assert.equal(nextCalls.length, 4, "a yes follows without the draft guard");
   await f.answer([f.row("page-b", "t9")]);
   assert.deepEqual(f.opened, [{ id: "page-b", thread: "t9", slug: "Plan-page-b" }]);
 });
