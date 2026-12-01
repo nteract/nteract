@@ -44,13 +44,13 @@ const layered = (size = {}) => ({
 });
 
 /** Draw `spec` at `width` headlessly; the SVG's size and its text's extent. */
-async function draw(spec, width) {
+async function draw(spec, width, data = rows) {
   const config = themeConfig(theme, textLimits(spec, width));
   const view = new vega.View(vega.parse(compileChart(spec, width, config), null, { ast: true }), {
     expr: expressionInterpreter,
     renderer: "none",
   });
-  view.data("disconnects", rows);
+  view.data("disconnects", data);
   await view.runAsync();
   const svg = await view.toSVG();
   view.finalize();
@@ -118,4 +118,44 @@ test("a composite spec keeps its natural size", () => {
   const compiled = compileChart(concat, 890, themeConfig(theme));
   assert.notDeepEqual(compiled.autosize, { type: "fit-x", contains: "padding" });
   assert.notDeepEqual(compiled.padding, FRAME_PADDING);
+});
+
+test("autosize options without a type keep the frame's fit", async () => {
+  const spec = layered({ width: "container", autosize: { resize: true } });
+  const compiled = compileChart(spec, 800, themeConfig(theme));
+  assert.deepEqual(compiled.autosize, { resize: true, type: "fit-x", contains: "padding" });
+  assert.equal((await draw(spec, 800)).width, 800);
+  const typed = layered({ width: "container", autosize: { type: "pad", resize: true } });
+  assert.equal(compileChart(typed, 800, themeConfig(theme)).autosize.type, "pad");
+});
+
+test("a padding from the spec or its config is the spec's", () => {
+  assert.equal(compileChart(layered({ padding: 32 }), 800, themeConfig(theme)).padding, 32);
+  assert.equal(
+    compileChart(layered({ config: { padding: 32 } }), 800, themeConfig(theme)).padding,
+    32,
+  );
+  assert.deepEqual(compileChart(layered(), 800, themeConfig(theme)).padding, FRAME_PADDING);
+});
+
+test("a container height on a discrete y axis steps a row per category", async () => {
+  const categories = Array.from({ length: 100 }, (_, i) => ({ at: `c${i}`, n: i }));
+  const spec = {
+    data: { name: "disconnects" },
+    height: "container",
+    mark: "bar",
+    encoding: {
+      x: { field: "n", type: "quantitative" },
+      y: { field: "at", type: "nominal" },
+    },
+  };
+  assert.equal(sizedSpec(spec, 800).height, undefined);
+  const drawn = await draw(spec, 800, categories);
+  assert.equal(drawn.width, 800);
+  assert.ok(drawn.height > 100 * 20, `a 20px step per category (${drawn.height})`);
+  const continuous = {
+    ...spec,
+    encoding: { ...spec.encoding, y: { field: "n", type: "quantitative" } },
+  };
+  assert.equal(sizedSpec(continuous, 800).height, 260);
 });

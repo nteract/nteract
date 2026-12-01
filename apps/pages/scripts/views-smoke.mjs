@@ -324,9 +324,13 @@ function layoutProblems(layout) {
   const problems = [];
   if (layout.rootScroll > 0) problems.push(`chart root scrolls by ${layout.rootScroll}px`);
   if (layout.docScroll > 0) problems.push(`frame document scrolls by ${layout.docScroll}px`);
-  // The frame's own viewport rounds a fractional column width to a pixel.
+  // A single or layered chart fills the frame: the frame's own viewport
+  // rounds a fractional column width to a pixel, and the chart draws at the
+  // width rounded down. A chart still at an earlier width is too narrow.
   if (layout.svgWidth > layout.viewWidth)
     problems.push(`svg ${layout.svgWidth}px is wider than the frame ${layout.viewWidth}px`);
+  if (layout.svgWidth < layout.viewWidth - 1)
+    problems.push(`svg ${layout.svgWidth}px is narrower than the frame ${layout.viewWidth}px`);
   // A text box is up to a pixel wider than the glyphs Vega measures.
   if (layout.labelRight > layout.viewWidth + 1)
     problems.push(`a label ends at ${layout.labelRight}px, past the frame's ${layout.viewWidth}px`);

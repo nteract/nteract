@@ -2631,7 +2631,8 @@ renders the interactive Vega-Lite chart with `vega-interpreter` and per-item
 SVG sanitization. The chart sits in the text column with no card around it.
 A single or layered spec with no width, or `width: "container"`, fills the
 column's width with its axes and labels inside, and redraws when the column
-resizes; a `"container"` height takes the default plot height. A spec's own
+resizes. A `"container"` height is read as unset: a continuous y axis gets
+the default plot height and a discrete one a row per category. A spec's own
 numeric width and a composite spec (concat, facet, repeat) keep their size
 and scroll sideways when wider than the column. A data name whose source is missing, or whose pinned
 revision the history no longer holds, draws as no rows with one sentence

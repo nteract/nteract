@@ -367,23 +367,32 @@ export function formatSafeTooltip(value, sanitize) {
   return html;
 }
 
+/** Whether `autosize` names its own type: a string, or an object with
+ * `type`. An object with only options (`resize`, `contains`) does not. */
+const namesAutosizeType = (autosize) =>
+  typeof autosize === "string" || (autosize != null && autosize.type !== undefined);
+
 /** Compile `spec` for a frame `width` px wide. A single or layered chart
  * with a numeric width fits it with its axes and labels inside (`fit-x`); one
  * whose width comes from a step fits its height instead. Only a spec's own
- * width can make it wider than the frame. */
+ * width can make it wider than the frame. A spec's `autosize` that names a
+ * type is the spec's; one with only options keeps them under the frame's
+ * type. A padding the spec or its config sets is the spec's. */
 export function compileChart(spec, width, config) {
   const compiled = vl.compile(sizedSpec(spec, width), { config }).spec;
-  if (isComposite(spec) || spec.autosize !== undefined) return sanitizeBindings(compiled);
+  if (isComposite(spec) || namesAutosizeType(spec.autosize)) return sanitizeBindings(compiled);
   const type =
     typeof compiled.width === "number"
       ? "fit-x"
       : typeof compiled.height === "number"
         ? "fit-y"
         : "pad";
+  const options = typeof spec.autosize === "object" && spec.autosize ? spec.autosize : {};
+  const ownPadding = spec.padding !== undefined || spec.config?.padding !== undefined;
   return sanitizeBindings({
     ...compiled,
-    autosize: { type, contains: "padding" },
-    ...(spec.padding === undefined && { padding: FRAME_PADDING }),
+    autosize: { ...options, type, contains: "padding" },
+    ...(!ownPadding && { padding: FRAME_PADDING }),
   });
 }
 
