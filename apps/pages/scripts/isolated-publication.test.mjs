@@ -436,10 +436,10 @@ test("pages2 installs fresh and refuses page11's receipts", (t) => {
     "start cloudflared-pages2-a.service",
     "enable cloudflared-pages2-a.service",
   ]);
-  // pages2's connector bytes are not pages2's to adopt, under either layout.
+  // page11's connector bytes are not pages2's to adopt, under either layout.
   const page11 = isolatedPublicationPlan(inputFor("page11"));
   for (const unit of [digest(page11.unit), page11.unitSha256]) {
-    const g = fixture(t, { target: "pages2", sharedTunnel: false });
+    const g = fixture(t, { target: "pages2" });
     g.write(
       installation,
       JSON.stringify({
@@ -465,14 +465,14 @@ for (const target of ["pages2"])
     const units = connectorSlots(target).length
       ? connectorSlots(target).map((slot) => slot.service)
       : [tunnelService];
-    const f = fixture(t, { target, failStart: true });
+    const f = fixture(t, { target, failStart: true, sharedTunnel: true });
     assert.throws(f.execute, /injected connector startup failure/);
     const installation = `/etc/${deployment.service}/tunnel-installation.json`;
     const receipt = fs.readFileSync(f.local(installation), "utf8");
     for (let i = 0; i < 2; i++) {
       const result = f.execute();
       assert.equal(result.frozenTargetsUnchanged, undefined);
-      assert.equal(result.sharedTunnelAbsent, true);
+      assert.equal(result.sharedTunnelUnchanged, true);
       assert.equal(result.routesUpdated, false);
       assert.equal(fs.readFileSync(f.local(installation), "utf8"), receipt);
     }
@@ -781,14 +781,14 @@ for (const target of ["pages2"]) {
   });
 
   test(`${target} hands a route change from its legacy connector to slot a without a gap`, (t) => {
-    const f = fixture(t, { target });
+    const f = fixture(t, { target, sharedTunnel: true });
     const x = legacyInstall(f);
     const result = f.execute();
     assert.equal(result.routesUpdated, true);
     assert.equal(result.connectorSlot, "a");
     assert.equal(result.connectorHandoff, true);
     assert.equal(result.service, x.a);
-    assert.equal(result.sharedTunnelAbsent, true);
+    assert.equal(result.sharedTunnelUnchanged, true);
     assert.equal(fs.readFileSync(f.local(x.plan.configPath), "utf8"), x.plan.config);
     assert.equal(installedReceipt(f), x.final);
     assert.deepEqual(connectorRecord(f), {

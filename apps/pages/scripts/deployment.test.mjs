@@ -1211,7 +1211,7 @@ test("the installer refuses a release whose frame bootstrap the output service d
   }
 });
 
-test("lab1 and lab2 serving targets retain the local build's isolated usage binding and UTC crons", (t) => {
+test("lab2 serving targets retain the local build's isolated usage binding and UTC crons", (t) => {
   for (const target of ["pages2", "page12"]) {
     const f = installFixture(t, { target });
     f.execute();
@@ -1332,8 +1332,7 @@ test("pages2 is a fresh lab2 target with Pages' flags and plain sync only", () =
     requiredVersion: "celld 0.6.3",
   });
   assert.equal(profiles.stageTarget("/tmp/nteract-pages2-stage-abcd1234"), "pages2");
-  // Page12's flags carry over. Only owned resources differ, plus lab2's lack of
-  // a shared connector and of frozen neighbors.
+  // Feature flags match across lab2 targets; only owned resources and limits differ.
   const owned = [
     "deployment",
     "firewallTable",
@@ -1915,7 +1914,7 @@ test("install waits until every live node runs the deployed version", (t) => {
       self,
       peer,
       { ...peer, node: "node_" + "3".repeat(32), expires_ms: 1 },
-      // lab1's previous process, same listener, lease not yet expired.
+      // lab2's previous process, same listener, lease not yet expired.
       { ...self, node: "node_" + "4".repeat(32), expires_ms: self.expires_ms - 5000 },
     ],
     nodeVersion: (addr, deployed) =>

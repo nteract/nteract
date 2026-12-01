@@ -30,7 +30,7 @@ export const USAGE = `Usage:
 
 Options:
   --target NAME     Required: pages2, page11 or page12.
-  --file PATH       Read SQL from PATH. Use - for stdin.
+  --file PATH       Read SQL from PATH. "-" as the SQL reads stdin.
   --ssh-host HOST   SSH destination; the profile's host (lab2) by default.
 
 The database also holds the auth and OIDC tables. A failed write may still
