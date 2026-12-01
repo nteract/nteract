@@ -200,6 +200,28 @@ test("validates the file descriptor and exact HTTPS download host before network
   assert.equal(f.calls.authorize.length, 0);
 });
 
+test("attachment refusals identify the recovery path without disclosing the URL", async (t) => {
+  const f = setup(t);
+  for (const [download_url, code] of [
+    ["https://tenant.example/private?sig=temporary-secret", "unsupported_file_download_host"],
+    [
+      "https://files.oaiusercontent.com:444/private?sig=temporary-secret",
+      "invalid_file_download_url",
+    ],
+    ["/private?sig=temporary-secret", "invalid_file_download_url"],
+  ]) {
+    const response = await f.run({ file: descriptor({ download_url }) });
+    assert.equal(response.status, 400);
+    const refusal = await response.json();
+    assert.equal(refusal.code, code);
+    assert.match(refusal.error, /without file and POST the bytes/);
+    assert.match(refusal.error, /Insert image/);
+    assert.doesNotMatch(JSON.stringify(refusal), /tenant|private|temporary-secret|file-fixture/);
+  }
+  assert.equal(f.calls.fetch.length, 0);
+  assert.equal(f.env.PAGES_ASSETS.objects.size, 0);
+});
+
 test("accepts explicit default HTTPS port and a minimal file descriptor", async (t) => {
   const f = setup(t);
   const response = await f.run({

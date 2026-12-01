@@ -57,6 +57,10 @@ export const DATA_FORMAT_ADVICE =
 export const VISUAL_CHOICE_ADVICE =
   "Prefer a view or Mermaid over an image for charts, tables, flow diagrams and UI mockups: views inherit the Page's live light and dark themes, fonts and width. Reserve images for photos, screenshots of external software and raster artwork. When you generate a diagram or illustration as an image, export it on a transparent background with neutral translucent surfaces rather than an opaque page color, and pair light and dark files with dark_asset_id. Do not embed a dark-themed third-party chart screenshot on a Page when you have the data: plot the numbers in a view and link the source.";
 
+export const IMAGE_TRANSFER_PATHS = `- For a workspace image you can read in Codex, Claude Code, Kilo, OpenCode or another client with HTTP access to Pages, call create_page_asset_upload with page_id and content_type. POST the raw bytes to upload_url with the returned headers.
+- For a chat attachment, call create_page_asset_upload with page_id and the client-supplied file alone. ChatGPT uses openai/fileParams for this handoff. A generated image also needs to be available to the tool as a file. A chat preview or a sandbox path alone cannot transfer it.
+- If the attachment URL is refused, use the byte upload above when the original file is readable and Pages is reachable. Otherwise give the person the Page link and ask them to use Insert image in the browser. That action uploads and inserts the image. Read the Page back to confirm placement.`;
+
 export const MEDIA_GUIDES = Object.freeze([
   {
     path: "/llms/assets-and-sources.txt",
@@ -108,7 +112,13 @@ ${INLINE_LIMITS}. Pages stores the text as it would store an upload of the same 
 
 ## Upload a file
 
-Create a Page with create_page or read an existing Page with read_page. Keep its page_id and revision. Request an upload capability for each file:
+For an image, choose the path available in this session:
+
+${IMAGE_TRANSFER_PATHS}
+
+After an agent upload returns asset_id, call read_page for the latest revision. Pass the receipt's insert operation and descriptive alt text to edit_page, then confirm the asset_id and alt text with read_page. A stale_revision on insertion only requires a fresh read and edit with a new nonce. Reuse the stored asset.
+
+For a workspace file, request an upload capability on the destination Page. For example, to upload a Parquet dataset:
 ${call("create_page_asset_upload", { page_id: "<page_id>", content_type: "application/vnd.apache.parquet", source: { source_id: "daily", name: "Daily usage" } })}
 POST that file's raw bytes to the returned upload_url using the returned headers. Use the returned example command as a template. Do not send multipart or base64, and do not send your account credential to that URL. With source, the transfer also creates the named source and returns source_id and source_revision. Omit source to store bytes alone. A capability expires within ten minutes; request a new one if it expires. Identical bytes reuse the same asset ID.
 

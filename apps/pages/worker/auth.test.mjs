@@ -481,13 +481,13 @@ test("JSON tool refusals carry a code: rejected key, unknown operation, bad argu
     operation: "create_page_asset_upload",
     arguments: { page_id: crypto.randomUUID(), file: {} },
   });
-  assert.deepEqual(badImport, {
-    status: 400,
-    body: {
-      error: "file takes the download_url and file_id your client supplied",
-      code: "invalid_request",
-    },
-  });
+  assert.equal(badImport.status, 400);
+  assert.equal(badImport.body.code, "invalid_request");
+  assert.match(
+    badImport.body.error,
+    /file takes the download_url and file_id your client supplied/,
+  );
+  assert.match(badImport.body.error, /without file and POST the bytes/);
   const mixed = await call({
     operation: "create_page_asset_upload",
     arguments: { page_id: crypto.randomUUID(), file: {}, size: 1 },
