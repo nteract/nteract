@@ -9,6 +9,7 @@
     "allowImportingTsExtensions": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"],
+    "typeRoots": ["./node_modules/@types"],
     "paths": {
       "@cloud/*": ["../notebook-cloud/src/*"],
       "@nteract/identity": ["../../packages/identity/src/index.ts"],
@@ -23,8 +24,12 @@
     "types/**/*.d.ts",
     "**/*.ts",
     "**/*.tsx",
-    "**/*.mjs",
-    "**/*.jsx"
+    "shared/**/*.mjs",
+    "worker/**/*.mjs",
+    "model/**/*.mjs",
+    "sync/**/*.mjs",
+    "output/**/*.mjs",
+    "mcp.mjs"
   ],
   "exclude": [
     "node_modules",
