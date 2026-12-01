@@ -1384,7 +1384,7 @@ No route is exempt. The deploy helpers poll `/health` and `/state` on the
 local listener, which carries no Cloudflare headers, and outside probes use
 `https://`. The same goes for operator calls on the host such as
 `curl -H 'Host: page10.runtimed.run' http://127.0.0.1:9480/...`, and for
-`npm run dev` on localhost. `X-Forwarded-Proto` is not read: the gateway treats
+`pnpm run dev` on localhost. `X-Forwarded-Proto` is not read: the gateway treats
 it as untrusted client input.
 
 HSTS has no `includeSubDomains` or `preload`. Other `runtimed.run` hosts are not
@@ -2446,7 +2446,7 @@ one pin and one digest cover the Pages Worker and the frame shell it embeds.
 
 | File | Contents |
 | --- | --- |
-| `output/worker.js` | One ES module with no imports, the frame bootstrap document inlined. `npm run build` bundles it from `output/worker.mjs` |
+| `output/worker.js` | One ES module with no imports, the frame bootstrap document inlined. `pnpm run build` bundles it from `output/worker.mjs` |
 | `output/wrangler.json` | `outputStructuralConfig()` in [cloudflare-stage.mjs](scripts/cloudflare-stage.mjs): `main`, `no_bundle`, `compatibility_date`. No name, route, account, `workers_dev`, binding or variable |
 
 The manifest lists both files in `entries` and their structural fields as
@@ -2765,10 +2765,10 @@ environment. Changing this setting does not grant widgets credentials, Page
 write access, or microphone access.
 
 The output shell is its own Worker, `output/worker.mjs`, on its own domain.
-`npm run build` bundles it into `dist/output/worker.js`, and the
+`pnpm run build` bundles it into `dist/output/worker.js`, and the
 [release package](#deployment-neutral-release-package) ships that module as
 `output/worker.js`. `wrangler.output.toml` deploys the same module by hand
-to `pages.kilousercontent.com`; its build command is `npm run build`. Its
+to `pages.kilousercontent.com`; its build command is `pnpm run build`. Its
 `/health` answers `pages-output-v2 <build_id>`. Run unbundled, as in
 `scripts/output-smoke.mjs`, it answers `pages-output-v2` with no id.
 
@@ -2838,7 +2838,7 @@ directory. For an R2 bucket behind a custom domain, with a CORS rule that
 allows `GET` and `HEAD` from any origin:
 
 ```sh
-npm run build
+pnpm run build
 node scripts/publish-library-catalog.mjs <bucket>
 ```
 

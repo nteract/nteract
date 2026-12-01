@@ -3,7 +3,7 @@
 //
 // manifest.json is {imports: id → file name, files: file name → sha256 of its
 // bytes}. The catalog's revision is the sha256 of the manifest's text, so the
-// revision names every byte. npm run build writes the catalog under
+// revision names every byte. pnpm run build writes the catalog under
 // dist/public/catalog/<revision>/, the Pages Worker serves it from there
 // (worker/library-catalog.mjs), and a view's catalog_revision pins one.
 import { build } from "esbuild";
