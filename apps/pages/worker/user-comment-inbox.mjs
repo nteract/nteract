@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One account's comment inbox, in the SQLite storage of that account's
  * Catalog Durable Object: the threads that concern the account, across
@@ -20,7 +21,8 @@
  *   last few messages the account's person was shown as its newest
  *   (INBOX_MARKS_PER_THREAD). A mark may arrive before the push that
  *   describes its message, and a late request from another tab may name an
- *   older message; keeping a few means neither undoes a newer mark. Marks
+ *   older message; keeping a few means neither undoes a newer mark. The
+ *   mark that names a row's current newest message is always kept. Marks
  *   outlive a removal, so a Page that leaves Trash notifies no one again.
  *
  * Unread. A row is unread for the account's person when its newest message
@@ -46,6 +48,12 @@
  * can stop being a recipient with no access change, by deleting its only
  * message, and its next comment raises only the push revision.
  *
+ * A permanently deleted Page's removal says `purged`, and that is the last
+ * state the Page has here. It applies whatever the fence holds, drops the
+ * Page's read marks, and from then on the Page takes no push and no read
+ * mark: a deleted Page's host never pushes again, so a mark that arrived
+ * late would have nothing to remove it.
+ *
  * `shared` rows can outlive the access that put them here. A reader that
  * shows one confirms the account's access with the Page host first, as
  * search does for a shared hit. This module confirms nothing.
@@ -56,12 +64,35 @@ import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
 import { COMMENT_INBOX_BOUNDS, COMMENT_INBOX_SOURCES } from "./comment-inbox-push.mjs";
 import { migrateObjectSchema } from "./object-sql-schema.mjs";
 
+/**
+ * @typedef {import("./comment-inbox-push.mjs").InboxAuthor} InboxAuthor
+ * @typedef {import("./comment-inbox-push.mjs").InboxWireThread} InboxWireThread
+ * @typedef {import("./comment-inbox-push.mjs").InboxPush} InboxPush
+ * @typedef {import("./comment-inbox-push.mjs").InboxRemoval} InboxRemoval
+ * @typedef {import("./comment-inbox-push.mjs").InboxSource} InboxSource
+ *
+ * @typedef {{ toArray(): any[], one(): any }} SqlCursor
+ * @typedef {{ exec(query: string, ...bindings: unknown[]): SqlCursor }} Sql
+ * @typedef {{ sql: Sql, transactionSync: <T>(work: () => T) => T }} InboxStorage
+ *   The part of a Durable Object's `ctx.storage` the inbox uses.
+ *
+ * @typedef {{ acl_revision: number, lifecycle_revision: number, revision: number }} Revisions
+ * @typedef {Revisions & { removed: number, purged: number }} Fence
+ *   A `comment_inbox_pages` row's fence columns.
+ * @typedef {"unread" | "open" | "resolved" | "agents"} InboxView
+ */
+
 export class CommentInboxError extends Error {
+  /**
+   * @param {string} message
+   * @param {string} [code]
+   */
   constructor(message, code = "invalid_comment_inbox") {
     super(message);
     this.code = code;
   }
 }
+/** @param {string} message */
 const invalid = (message) => new CommentInboxError(message);
 
 export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
@@ -71,8 +102,10 @@ export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
     statements: Object.freeze([
       // Normative: one row per Page a host has pushed or removed, the write
       // fence. `removed` marks a tombstone: no title, no source, no thread
-      // rows, only the three revisions. No host can regenerate a removal it
-      // already delivered, so nothing clears this table.
+      // rows, only the three revisions. `purged` marks the tombstone of a
+      // permanently deleted Page, which nothing reopens. No host can
+      // regenerate a removal it already delivered, so nothing clears this
+      // table.
       `CREATE TABLE IF NOT EXISTS comment_inbox_pages (
         page_id TEXT PRIMARY KEY,
         source TEXT CHECK (source IN ('owned', 'shared')),
@@ -82,6 +115,7 @@ export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
         revision INTEGER NOT NULL DEFAULT 0,
         truncated INTEGER NOT NULL DEFAULT 0,
         removed INTEGER NOT NULL DEFAULT 0,
+        purged INTEGER NOT NULL DEFAULT 0,
         applied_at INTEGER NOT NULL
       )`,
       // Projection of a Page's comments document: one row per thread, as
@@ -111,7 +145,8 @@ export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
         ON comment_inbox_threads (activity_seq)`,
       // Normative, the only copy: messages this account's person was shown
       // as the newest of a thread, the latest INBOX_MARKS_PER_THREAD per
-      // thread. No removal or rebuild of the projection clears it; a push
+      // thread and the one naming the row's newest message. No removal or
+      // rebuild of the projection clears it; a push
       // drops the marks of threads it no longer names, and a purged Page's
       // removal drops the Page's.
       `CREATE TABLE IF NOT EXISTS comment_inbox_reads (
@@ -132,9 +167,13 @@ export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
   }),
 ]);
 
-/** Whether this object has inbox tables: the inbox was on for it at some
+/**
+ * Whether this object has inbox tables: the inbox was on for it at some
  * time. A deployment that turned the inbox off still honors a purged
- * Page's removal for an object that has them. */
+ * Page's removal for an object that has them.
+ *
+ * @param {InboxStorage} storage
+ */
 export function commentInboxExists(storage) {
   return (
     storage.sql
@@ -143,7 +182,12 @@ export function commentInboxExists(storage) {
   );
 }
 
-/** Create or upgrade the inbox tables. Returns the schema version. */
+/**
+ * Create or upgrade the inbox tables. Returns the schema version.
+ *
+ * @param {InboxStorage} storage
+ * @param {() => string} [now] The time a migration is recorded at, ISO.
+ */
 export function migrateCommentInbox(storage, now) {
   return migrateObjectSchema(storage, {
     table: "comment_inbox_schema",
@@ -158,7 +202,8 @@ const ID_MAX = 256;
 const PRINCIPAL_MAX = 1024;
 /** The most read marks one markInboxRead call takes. */
 export const INBOX_READ_MARKS_MAX = COMMENT_INBOX_BOUNDS.threads;
-/** The read marks kept per thread, newest first. */
+/** The read marks kept per thread, latest received first, beside the mark
+ * that names the row's newest message. */
 export const INBOX_MARKS_PER_THREAD = 4;
 export const INBOX_DEFAULT_LIMIT = 50;
 export const INBOX_MAX_LIMIT = 100;
@@ -170,20 +215,31 @@ export const INBOX_MAX_LIMIT = 100;
  * - `open`, `resolved`: every row with that status.
  * - `agents`: open rows whose newest message a person wrote, this account's
  *   or anyone's. They wait on an agent.
+ *
+ * @type {readonly InboxView[]}
  */
 export const INBOX_VIEWS = Object.freeze(["unread", "open", "resolved", "agents"]);
 
-const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+/** @type {(value: unknown) => value is number} */
+const isCount = (value) => Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0;
+/** @type {(value: unknown, max: number) => value is string} */
 const isText = (value, max) => typeof value === "string" && value.length <= max;
+/** @type {(value: unknown) => value is string} */
 const isId = (value) => isText(value, ID_MAX) && value.length > 0;
 
+/** @param {any} value A push or a removal, as received. */
 function validateRevisions(value) {
   if (!isCount(value?.acl_revision) || !isCount(value?.lifecycle_revision))
     throw invalid("acl_revision and lifecycle_revision must be non-negative integers");
   if (!isCount(value.revision)) throw invalid("revision must be a non-negative integer");
 }
 
-/** `author` holding exactly an author's fields, or a refusal. */
+/**
+ * `author` holding exactly an author's fields, or a refusal.
+ *
+ * @param {any} author As received.
+ * @returns {InboxAuthor}
+ */
 function validAuthor(author) {
   const agent = author?.agent;
   if (
@@ -210,7 +266,12 @@ function validAuthor(author) {
   };
 }
 
-/** `thread` as a stored row's values, or a refusal. */
+/**
+ * `thread` as a stored row's values, or a refusal.
+ *
+ * @param {any} thread As received.
+ * @returns {InboxWireThread}
+ */
 function validThread(thread) {
   const { text, actors } = COMMENT_INBOX_BOUNDS;
   if (!isId(thread?.thread_id)) throw invalid("thread_id is required");
@@ -243,9 +304,16 @@ function validThread(thread) {
   };
 }
 
-/** The threads of `push`, validated, or a refusal. */
+/**
+ * The threads of `push`, validated, or a refusal.
+ *
+ * @param {any} push As received.
+ * @param {unknown} source
+ * @returns {InboxWireThread[]}
+ */
 function validatePush(push, source) {
-  if (!COMMENT_INBOX_SOURCES.includes(source)) throw invalid("source must be 'owned' or 'shared'");
+  if (!COMMENT_INBOX_SOURCES.includes(/** @type {InboxSource} */ (source)))
+    throw invalid("source must be 'owned' or 'shared'");
   if (!isId(push?.page_id)) throw invalid("page_id is required");
   if (!isText(push.title, MAX_PAGE_TITLE))
     throw invalid(`title must be a string of at most ${MAX_PAGE_TITLE} characters`);
@@ -253,34 +321,50 @@ function validatePush(push, source) {
   if (typeof push.truncated !== "boolean") throw invalid("truncated must be a boolean");
   if (!Array.isArray(push.threads) || push.threads.length > COMMENT_INBOX_BOUNDS.threads)
     throw invalid(`threads must list at most ${COMMENT_INBOX_BOUNDS.threads} rows`);
+  /** @type {InboxWireThread[]} */
   const threads = push.threads.map(validThread);
   if (new Set(threads.map((thread) => thread.thread_id)).size !== threads.length)
     throw invalid("A push names each thread once");
   return threads;
 }
 
+/** @type {(sql: Sql, pageId: string) => Fence | undefined} */
 const fenceOf = (sql, pageId) =>
   sql
     .exec(
-      `SELECT acl_revision, lifecycle_revision, revision, removed
+      `SELECT acl_revision, lifecycle_revision, revision, removed, purged
       FROM comment_inbox_pages WHERE page_id = ?`,
       pageId,
     )
     .toArray()[0];
 
-/** Whether `delivery` is below the `stored` fence in any revision. */
+/**
+ * Whether `delivery` is below the `stored` fence in any revision.
+ *
+ * @type {(stored: Revisions, delivery: Revisions) => boolean}
+ */
 const stale = (stored, delivery) =>
   delivery.acl_revision < stored.acl_revision ||
   delivery.lifecycle_revision < stored.lifecycle_revision ||
   delivery.revision < stored.revision;
 
-/** Whether `delivery` is above the `stored` fence in any revision. */
+/**
+ * Whether `delivery` is above the `stored` fence in any revision.
+ *
+ * @type {(stored: Revisions, delivery: Revisions) => boolean}
+ */
 const newer = (stored, delivery) =>
   delivery.acl_revision > stored.acl_revision ||
   delivery.lifecycle_revision > stored.lifecycle_revision ||
   delivery.revision > stored.revision;
 
-/** Take the next `count` arrival numbers; returns the first. */
+/**
+ * Take the next `count` arrival numbers; returns the first.
+ *
+ * @param {Sql} sql
+ * @param {number} count
+ * @returns {number}
+ */
 function reserveActivity(sql, count) {
   const { activity_seq } = sql
     .exec(
@@ -295,8 +379,8 @@ function reserveActivity(sql, count) {
 /**
  * Apply one Page's push (comment-inbox-push.mjs inboxPush) from a host that
  * reaches this account as `source`: the Page's rows become exactly the
- * push's. Returns `{ applied }`; false for a stale push, or for one over a
- * tombstone that no revision passes.
+ * push's. Returns `{ applied }`; false for a stale push, for one over a
+ * tombstone that no revision passes, or for a purged Page.
  *
  * A row keeps its `activity_seq` while its newest message is the one
  * stored. A new row, or a row whose newest message changed, takes the next
@@ -305,13 +389,21 @@ function reserveActivity(sql, count) {
  * read marks: the thread is gone, or this account no longer takes part in
  * it. Marks for a thread the inbox never held stay, because the person's
  * view of the Page can be ahead of a push still on its way.
+ *
+ * @param {InboxStorage} storage
+ * @param {InboxPush} push As received; refused unless it holds this shape.
+ * @param {{ source: InboxSource, now?: number }} options
+ * @returns {{ applied: boolean }}
  */
 export function applyInboxPush(storage, push, { source, now = Date.now() }) {
   const threads = validatePush(push, source);
   const { sql } = storage;
   return storage.transactionSync(() => {
     const stored = fenceOf(sql, push.page_id);
-    if (stored && (stale(stored, push) || (stored.removed && !newer(stored, push))))
+    if (
+      stored &&
+      (stored.purged || stale(stored, push) || (stored.removed && !newer(stored, push)))
+    )
       return { applied: false };
     const held = new Map(
       sql
@@ -393,8 +485,16 @@ export function applyInboxPush(storage, push, { source, now = Date.now() }) {
  * the rows back. A removal for a Page the inbox never held writes the
  * tombstone too. Read marks stay unless the removal says `purged`.
  *
- * Refused when any revision is lower than the stored one. Returns
- * `{ applied }`.
+ * Refused when any revision is lower than the stored one, unless the
+ * removal says `purged`: a permanent deletion applies at any revisions,
+ * because the host that sends it deletes its own record of this inbox on
+ * the answer. Any removal of an already purged Page changes nothing and is
+ * applied. Returns `{ applied }`.
+ *
+ * @param {InboxStorage} storage
+ * @param {InboxRemoval} removal As received; refused unless it holds this shape.
+ * @param {{ now?: number }} [options]
+ * @returns {{ applied: boolean }}
  */
 export function applyInboxRemoval(storage, removal, { now = Date.now() } = {}) {
   if (!isId(removal?.page_id)) throw invalid("page_id is required");
@@ -403,39 +503,60 @@ export function applyInboxRemoval(storage, removal, { now = Date.now() } = {}) {
     throw invalid("purged must be a boolean");
   const { sql } = storage;
   return storage.transactionSync(() => {
+    const purged = removal.purged === true;
     const stored = fenceOf(sql, removal.page_id);
-    if (stored && stale(stored, removal)) return { applied: false };
+    if (stored?.purged) return { applied: true };
+    if (stored && !purged && stale(stored, removal)) return { applied: false };
     sql.exec("DELETE FROM comment_inbox_threads WHERE page_id = ?", removal.page_id);
-    if (removal.purged)
-      sql.exec("DELETE FROM comment_inbox_reads WHERE page_id = ?", removal.page_id);
+    if (purged) sql.exec("DELETE FROM comment_inbox_reads WHERE page_id = ?", removal.page_id);
+    // A purge can arrive below the stored fence, so each revision keeps the
+    // higher value.
     sql.exec(
       `INSERT INTO comment_inbox_pages (page_id, acl_revision, lifecycle_revision, revision,
-        removed, applied_at)
-      VALUES (?, ?, ?, ?, 1, ?)
+        removed, purged, applied_at)
+      VALUES (?, ?, ?, ?, 1, ?, ?)
       ON CONFLICT (page_id) DO UPDATE SET
-        source = NULL, title = '', acl_revision = excluded.acl_revision,
-        lifecycle_revision = excluded.lifecycle_revision, revision = excluded.revision,
-        truncated = 0, removed = 1, applied_at = excluded.applied_at`,
+        source = NULL, title = '',
+        acl_revision = max(acl_revision, excluded.acl_revision),
+        lifecycle_revision = max(lifecycle_revision, excluded.lifecycle_revision),
+        revision = max(revision, excluded.revision),
+        truncated = 0, removed = 1, purged = excluded.purged,
+        applied_at = excluded.applied_at`,
       removal.page_id,
       removal.acl_revision,
       removal.lifecycle_revision,
       removal.revision,
+      purged ? 1 : 0,
       now,
     );
     return { applied: true };
   });
 }
 
-/** Keep the latest INBOX_MARKS_PER_THREAD marks of each thread, of one Page
- * or of every Page. */
+/**
+ * Bound each thread's marks, of one Page or of every Page: the mark naming
+ * the row's newest message stays, and of the others the latest
+ * INBOX_MARKS_PER_THREAD received. The inbox cannot order two message ids,
+ * so arrival is the only order it has for the rest; the mark that makes the
+ * row read must not depend on it, or late marks for older messages would
+ * make a read thread unread.
+ *
+ * @param {Sql} sql
+ * @param {string | null} [pageId]
+ */
 function pruneMarks(sql, pageId = null) {
   sql.exec(
     `DELETE FROM comment_inbox_reads WHERE rowid IN (
       SELECT rowid FROM (
-        SELECT rowid, row_number() OVER (
-          PARTITION BY page_id, thread_id ORDER BY read_at DESC, rowid DESC
+        SELECT r.rowid AS rowid, row_number() OVER (
+          PARTITION BY r.page_id, r.thread_id ORDER BY r.read_at DESC, r.rowid DESC
         ) AS place
-        FROM comment_inbox_reads WHERE ? IS NULL OR page_id = ?
+        FROM comment_inbox_reads r
+        WHERE (? IS NULL OR r.page_id = ?) AND NOT EXISTS (
+          SELECT 1 FROM comment_inbox_threads t
+          WHERE t.page_id = r.page_id AND t.thread_id = r.thread_id
+            AND t.last_message_id = r.message_id
+        )
       ) WHERE place > ?
     )`,
     pageId,
@@ -451,7 +572,16 @@ function pruneMarks(sql, pageId = null) {
  * earlier ones and never replaces them, so a late request that names an
  * older message leaves the thread read. Nothing checks that the inbox holds
  * the thread, because the person's view of the Page can be ahead of the
- * host's push; the caller admits only Pages the account can open.
+ * host's push; the caller admits only Pages the account can open. A purged
+ * Page takes no mark: the request was admitted before the deletion and
+ * nothing would remove what it wrote.
+ *
+ * @param {InboxStorage} storage
+ * @param {{
+ *   pageId: string,
+ *   marks: { thread_id: string, message_id: string }[],
+ *   now?: number,
+ * }} read As received; refused unless it holds this shape.
  */
 export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
   if (!isId(pageId)) throw invalid("page_id is required");
@@ -462,6 +592,7 @@ export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
       throw invalid("Each mark needs thread_id and message_id");
   const { sql } = storage;
   storage.transactionSync(() => {
+    if (fenceOf(sql, pageId)?.purged) return;
     for (const { thread_id, message_id } of marks)
       sql.exec(
         `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
@@ -481,6 +612,9 @@ export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
  * Mark every row read as it stood at `through`, an `activity_seq` a listing
  * returned as its `cursor`. A row that took a later number stays unread, so
  * a reply that arrives while the person looks at the list is not lost.
+ *
+ * @param {InboxStorage} storage
+ * @param {{ through: number, now?: number }} read
  */
 export function markInboxReadThrough(storage, { through, now = Date.now() }) {
   if (!isCount(through)) throw invalid("through must be a cursor a listing returned");
@@ -508,6 +642,7 @@ const UNREAD = `NOT (t.last_principal = ? AND t.last_agent = 0)
     WHERE r.page_id = t.page_id AND r.thread_id = t.thread_id
       AND (t.participating = 0 OR r.message_id = t.last_message_id))`;
 
+/** @type {Readonly<Record<InboxView, string>>} */
 const VIEW_FILTER = Object.freeze({
   unread: UNREAD,
   open: "t.status = 'open'",
@@ -533,6 +668,15 @@ const VIEW_FILTER = Object.freeze({
  * reader that kept the last `cursor` it was given; `before` keeps rows that
  * arrived before an `activity_seq`, for the next page. Rows are candidates:
  * see the module header for `shared` ones.
+ *
+ * @param {InboxStorage} storage
+ * @param {{
+ *   principal: string,
+ *   view?: InboxView,
+ *   after?: number,
+ *   before?: number | null,
+ *   limit?: number,
+ * }} query
  */
 export function listInbox(
   storage,
@@ -589,6 +733,10 @@ export function listInbox(
  * How many rows are unread for this account's person: `{ total, pages }`,
  * where `pages` maps each Page with any to its count. It counts `shared`
  * rows unconfirmed.
+ *
+ * @param {InboxStorage} storage
+ * @param {{ principal: string }} query
+ * @returns {{ total: number, pages: Map<string, number> }}
  */
 export function inboxUnread(storage, { principal }) {
   if (!isText(principal, PRINCIPAL_MAX) || !principal) throw invalid("principal is required");

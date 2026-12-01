@@ -103,7 +103,10 @@ The host sends a thread to:
 Each row says whether the recipient is `participating`: their account, as
 the person or as their agent, wrote in the thread.
 
-A person whose member row is a removal gets nothing. A Page with no thread
+A person whose member row is a removal gets nothing, even while a Project
+still admits them: the host holds the Project's access list only as a lease,
+and recipients read from a lease would come and go with it. They read the
+thread on the Page. A Page with no thread
 has no recipients, and neither has a Page in Trash, so every Catalog removes
 it; a restore pushes it back.
 
@@ -138,11 +141,12 @@ every other message:
 | An editor who never wrote in the thread | Holds nothing |
 
 Opening a thread marks it read: the viewer sends the id of the thread's
-newest message as it displayed it, and the Catalog keeps a thread's last
-four such ids as its read marks. A mark is a message id, not a time or a
+newest message as it displayed it, and the Catalog keeps such ids as the
+thread's read marks: the one that names the row's newest message, and the
+last four others it received. A mark is a message id, not a time or a
 counter, so it is correct even when it arrives before the push that
-describes the message. Keeping four means a late request from another tab,
-naming an older message, cannot make a read thread unread.
+describes the message. Late requests from another tab, naming older
+messages, cannot make a read thread unread.
 
 Google Docs makes the same split as a per-document setting: all comments,
 comments for you, or none. A per-Page setting can sit on top of this rule
@@ -204,7 +208,10 @@ A permanent deletion is the one removal that clears read marks. The host
 keeps every account it ever pushed to (`reached`), because a Catalog that
 answered a Trash removal has left `held` and still has marks. The purge goes
 to all of them, and it runs with the setting off: a deleted Page never
-pushes again, so nothing else could take it out of an inbox.
+pushes again, so nothing else could take it out of an inbox. For the same
+reason a purge is final in a Catalog. It applies at any revisions, and the
+Page then takes no push and no read mark, so a mark-read request admitted
+before the deletion cannot leave a mark behind.
 
 ### Where the state lives
 

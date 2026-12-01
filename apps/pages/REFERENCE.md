@@ -5660,8 +5660,10 @@ concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.mjs)):
 
 - **Who receives it.** The Page's owner gets every thread as `owned`. Each
   account that wrote a message that is not deleted gets the threads it wrote
-  in as `shared`, unless its member row is a removal. At most 64 accounts per
-  Page. A Page that is not active (in Trash, or deleted) has no recipients.
+  in as `shared`, unless its member row is a removal. That holds even while
+  a Project still admits the account: it reads the thread on the Page, not
+  in its inbox. At most 64 accounts per Page. A Page that is not active (in
+  Trash, or deleted) has no recipients.
 - **What a push holds.** One row per thread: status, quoted passage, opening
   message, message count, up to eight writers, the newest message with its
   author, driver and agent name, and whether the recipient's account wrote
@@ -5675,12 +5677,14 @@ concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.mjs)):
   its author's clock and is only shown.
 - **When.** Every change to the comments document asks for a pass: a new
   message, an edit, a deletion, a resolve or a reopen. So do access and
-  lifecycle changes, a content flush (a title change moves the rows), and a
-  host that loads with something pending. The listener only records; a live
-  request starts the pass, as for search. A comment that arrives over a
-  socket is applied after its frame's handler has run, so each resident
-  socket's request also starts a pass when one is asked for. A failed
-  delivery retries with backoff.
+  lifecycle changes, a content flush that finds a new title (a body edit
+  asks for none), and a host that loads with something pending. The listener
+  only records; a live request starts the pass, as for search. A comment
+  that arrives over a socket is applied on the sync host's queue, after its
+  frame's handler has handed it over. Each resident socket's request starts
+  a pass when one is asked for, and the handler of a comments frame waits
+  for the frame to be applied and then starts one, which covers a socket
+  woken from hibernation. A failed delivery retries with backoff.
 - **The record.** `host/comment-inbox-push` in the Page host holds the push
   revision, a snapshot of the rows and title, the comments document's heads,
   which revision each Catalog acknowledged (`held`), and every account a
@@ -5694,17 +5698,20 @@ concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.mjs)):
   removal: the Catalog deletes the Page's rows and keeps a tombstone of the
   three revisions, and read marks stay. Trash removes the Page from every
   inbox and a restore pushes it back. A permanent deletion sends a purged
-  removal, which drops read marks too, to every principal in `held` or
-  `reached`, and repeats until each has answered before the record goes. It
-  runs with the setting off as well.
+  removal to every principal in `held` or `reached`, and repeats until each
+  Catalog has applied it before the record goes. It runs with the setting
+  off as well. A purge is the last state a Page has in an inbox: the Catalog
+  applies it at any revisions, drops the Page's read marks, and from then on
+  takes no push and no read mark for the Page.
 
 A row is unread for the account's person when someone else, their own agent
 included, wrote its newest message and no read mark covers it. A thread the
 account takes part in needs a mark that names its newest message, so every
 reply counts. A thread the account only holds, as the Page's owner does,
-needs any mark, so it counts once. A Catalog keeps a thread's last four
-marks, so a mark that arrives ahead of its push, or a late one for an older
-message, does not make a read thread unread.
+needs any mark, so it counts once. A Catalog keeps the mark that names a
+row's newest message and the last four others it received, so a mark that
+arrives ahead of its push, or late ones for older messages, do not make a
+read thread unread.
 
 A Catalog takes a push or a removal outside its serial queue, in the `inbox`
 lane ([catalog-lanes.mjs](worker/catalog-lanes.mjs)). A purge the Catalog

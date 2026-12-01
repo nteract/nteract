@@ -260,6 +260,28 @@ test("a thread keeps its latest few marks", (t) => {
   );
 });
 
+test("late marks for older messages never evict the mark that reads the row", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  const mark = (message_id) =>
+    markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id }] });
+  const last = INBOX_MARKS_PER_THREAD + 1;
+  apply(push(PAGE, 1, [thread("a", `m${last}`, person(OTHER), { message_count: last })]));
+  mark(`m${last}`);
+  assert.deepEqual(ids(), []);
+  for (let n = 1; n <= INBOX_MARKS_PER_THREAD; n++) mark(`m${n}`);
+  assert.deepEqual(ids(), [], "a full set of delayed marks arrived after the newest");
+  // The same through mark-all, which prunes every Page.
+  apply(push(SECOND, 1, [thread("b", "n1", person(OTHER))]));
+  markInboxReadThrough(storage, { through: 9 });
+  assert.deepEqual(ids(), []);
+  assert.equal(
+    storage.sql.exec("SELECT count(*) AS n FROM comment_inbox_reads WHERE page_id = ?", PAGE).one()
+      .n,
+    INBOX_MARKS_PER_THREAD + 1,
+    "the row's mark and the latest few others",
+  );
+});
+
 test("a stale push changes nothing, and a replay applies", (t) => {
   const { apply, list } = inbox(t);
   const current = push(PAGE, 5, [thread("a", "m2", person(OTHER))], { acl_revision: 4 });
@@ -296,17 +318,61 @@ test("a removal leaves a tombstone only a higher revision passes", (t) => {
   assert.deepEqual(apply({ ...first, acl_revision: 6, revision: 4 }, "shared"), { applied: true });
 });
 
-test("a removal for a Page never held fences it, and a purge drops its read marks", (t) => {
-  const { storage, apply, ids } = inbox(t);
+test("a removal for a Page never held fences it", (t) => {
+  const { storage, apply } = inbox(t);
   const removal = { page_id: PAGE, acl_revision: 2, lifecycle_revision: 2, revision: 2 };
   assert.deepEqual(applyInboxRemoval(storage, removal), { applied: true });
   assert.deepEqual(apply(push(PAGE, 2, [thread("a", "m1", person(OTHER))])), { applied: false });
-  markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
-  applyInboxRemoval(storage, { ...removal, lifecycle_revision: 3, purged: true });
-  apply(
-    push(PAGE, 2, [thread("a", "m1", person(OTHER))], { acl_revision: 2, lifecycle_revision: 4 }),
+});
+
+test("a purge is the last state a Page has", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  const marks = () =>
+    storage.sql.exec("SELECT message_id FROM comment_inbox_reads WHERE page_id = ?", PAGE).toArray()
+      .length;
+  const mark = () =>
+    markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+  apply(push(PAGE, 5, [thread("a", "m1", person(OTHER))], { acl_revision: 4 }));
+  mark();
+  assert.equal(marks(), 1);
+  // Below the stored fence in every revision: a purge applies anyway.
+  const purge = {
+    page_id: PAGE,
+    acl_revision: 1,
+    lifecycle_revision: 0,
+    revision: 1,
+    purged: true,
+  };
+  assert.deepEqual(applyInboxRemoval(storage, purge), { applied: true });
+  assert.deepEqual(ids({ view: "open" }), []);
+  assert.equal(marks(), 0, "the purge dropped the read marks");
+  // A request admitted before the deletion arrives after it.
+  mark();
+  assert.equal(marks(), 0, "a purged Page takes no read mark");
+  assert.deepEqual(
+    apply(
+      push(PAGE, 9, [thread("a", "m1", person(OTHER))], { acl_revision: 9, lifecycle_revision: 9 }),
+    ),
+    { applied: false },
+    "no revision reopens a purged Page",
   );
-  assert.deepEqual(ids(), ["a"], "no mark is left to read it");
+  assert.deepEqual(applyInboxRemoval(storage, purge), { applied: true }, "a replay");
+  assert.deepEqual(
+    applyInboxRemoval(storage, { ...purge, purged: false, revision: 0 }),
+    { applied: true },
+    "a removal of a purged Page has nothing left to remove",
+  );
+  assert.deepEqual(
+    storage.sql
+      .exec(
+        `SELECT acl_revision, lifecycle_revision, revision, removed, purged
+        FROM comment_inbox_pages WHERE page_id = ?`,
+        PAGE,
+      )
+      .one(),
+    { acl_revision: 4, lifecycle_revision: 1, revision: 5, removed: 1, purged: 1 },
+    "the tombstone keeps the highest revisions",
+  );
 });
 
 test("the unread count is per Page, and mark-all reads only what the person saw", (t) => {

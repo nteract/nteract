@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { COMMENT_INBOX_PUSH_KEY } from "./comment-inbox-push.mjs";
+import { commentsDocumentId } from "./comments-store.mjs";
 import { Page } from "./index.mjs";
+import { treeOf } from "./plain-sync.mjs";
 import { Storage } from "./trash-fixture.mjs";
 import {
   applyInboxPush,
@@ -241,6 +243,105 @@ test("with the gate on, comments, replies, resolves, Trash and restore reach the
     );
   assert.equal(h.listed(owner, "resolved")[0].unread, false, "the read mark outlived Trash");
   assert.deepEqual(h.listed(owner, "unread"), []);
+});
+
+test("a new title reaches the rows, and a body edit asks for no inbox pass", async (t) => {
+  const h = await host(t, { gate: true });
+  await h.create();
+  const owner = h.page.metadata.owner;
+  await h.comment("owner", {
+    action: "add",
+    node_id: await h.firstBlock(),
+    body: "Is Friday right?",
+  });
+  assert.equal(h.listed(owner)[0].title, "Launch plan");
+  let requests = 0;
+  const request = h.page.commentInbox.request.bind(h.page.commentInbox);
+  h.page.commentInbox.request = () => {
+    requests++;
+    request();
+  };
+  const edit = async (nonce, operations) => {
+    const read = await h.tool("read_page", { comments: "none" });
+    const response = await h.tool("edit_page", { revision: read.body.revision, nonce, operations });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+  };
+  // The first content change after a quiet window flushes in its request.
+  const calls = h.inboxCalls().length;
+  await edit("comment-inbox-host-title", [{ op: "set_title", title: "Launch plan, revised" }]);
+  await h.settle();
+  assert.equal(h.page.contentActivity.pending, false, "the edit's request ran the flush");
+  assert.equal(requests, 1);
+  assert.equal(h.inboxCalls().length, calls + 1);
+  assert.equal(h.listed(owner)[0].title, "Launch plan, revised");
+
+  // A body edit in the same window flushes at the window's end, a minute
+  // on. The test runs that flush's report itself and does not wait.
+  await edit("comment-inbox-host-body", [
+    {
+      op: "replace_match",
+      node_id: await h.firstBlock(),
+      match_text: "Friday",
+      replacement: "Monday",
+    },
+  ]);
+  await h.page.contentActivity.report(new Date().toISOString());
+  assert.equal(requests, 1, "the body is not part of a row");
+  assert.equal(h.inboxCalls().length, calls + 1);
+});
+
+test("a comments frame's handler starts the pass only once the frame is applied", async (t) => {
+  const h = await host(t, { gate: true });
+  await h.create();
+  const { page } = h;
+  const owner = page.metadata.owner;
+  const added = await h.comment("owner", {
+    action: "add",
+    node_id: await h.firstBlock(),
+    body: "Is Friday right?",
+  });
+  const comments = commentsDocumentId(page.commentsUuid);
+  const frame = { t: "sync", doc: treeOf(comments) };
+  // The frame's admission, held open past everything else its handler does.
+  let admit;
+  const admitted = new Promise((resolve) => {
+    admit = resolve;
+  });
+  const settled = page.plain.settled.bind(page.plain);
+  page.plain.settled = async (id) => {
+    await admitted;
+    return settled(id);
+  };
+  let pumps = 0;
+  const pump = page.commentInbox.pump.bind(page.commentInbox);
+  page.commentInbox.pump = () => {
+    pumps++;
+    pump();
+  };
+
+  await page.pumpCommentInboxAfter({ t: "sync", doc: "another-document" });
+  await page.pumpCommentInboxAfter({ t: "eph", doc: frame.doc });
+  await page.pumpCommentInboxAfter(undefined);
+  assert.equal(pumps, 0, "only a comments sync frame waits and pumps");
+
+  const calls = h.inboxCalls().length;
+  const handled = page.pumpCommentInboxAfter(frame);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(pumps, 0, "the frame is not applied yet");
+  // The frame's change is applied on the sync host's queue, under no
+  // request: its listener only asks for a pass.
+  await page.commentsHandle.change((draft) => {
+    draft.threads[added.thread_id].status = { value: "resolved", at: new Date().toISOString() };
+  });
+  await h.settle();
+  assert.equal(pumps, 0);
+  assert.equal(h.inboxCalls().length, calls, "nothing has started the pass");
+  admit();
+  await handled;
+  assert.equal(pumps, 1);
+  await h.settle();
+  assert.equal(h.inboxCalls().length, calls + 1, "the handler's pump started the pass");
+  assert.equal(h.listed(owner, "resolved")[0].thread_id, added.thread_id);
 });
 
 test("a purge repeats until every inbox that holds the Page has removed it", async (t) => {

@@ -503,12 +503,14 @@ test("removeDeletedInboxPage keeps a principal whose Catalog did not answer and 
     if (principal === "user:r") throw new SearchCallRefused(400);
     if (principal === "user:q" && down.has(principal)) throw new SearchCallRefused(404);
     if (down.has(principal)) throw Error("Comment inbox push timed out");
+    // No inbox answers a purge this way, so it confirms nothing.
+    if (principal === "user:trashed" && down.size) return { applied: false };
     return { applied: true };
   };
   const logged = [];
   await assert.rejects(
     removeDeletedInboxPage({ storage, metadata, send, onError: (error) => logged.push(error) }),
-    /2 comment inboxes/,
+    /3 comment inboxes/,
   );
   assert.equal(logged.length, 1, "the 400 is logged");
   assert.deepEqual(sent[0], {
@@ -521,11 +523,18 @@ test("removeDeletedInboxPage keeps a principal whose Catalog did not answer and 
     "a principal only in reached gets the purge too",
   );
   assert.deepEqual(values.get(COMMENT_INBOX_PUSH_KEY).held, { [GUEST]: 0, "user:q": 3 });
-  assert.deepEqual(values.get(COMMENT_INBOX_PUSH_KEY).reached, []);
+  assert.deepEqual(
+    values.get(COMMENT_INBOX_PUSH_KEY).reached,
+    ["user:trashed"],
+    "a 200 that did not apply keeps its principal",
+  );
   sent.length = 0;
   down = new Set();
   await removeDeletedInboxPage({ storage, metadata, send });
-  assert.deepEqual(sent.map((call) => call.principal).sort(), [GUEST, "user:q"].sort());
+  assert.deepEqual(
+    sent.map((call) => call.principal).sort(),
+    [GUEST, "user:q", "user:trashed"].sort(),
+  );
   assert.equal(values.has(COMMENT_INBOX_PUSH_KEY), false);
   sent.length = 0;
   await removeDeletedInboxPage({ storage, metadata, send });

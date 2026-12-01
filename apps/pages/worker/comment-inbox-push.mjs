@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The Page host's side of the comment inbox: which threads a Page's comments
  * document holds, who each one concerns, and what one push carries. Pure; no
@@ -62,21 +63,72 @@ export const COMMENT_INBOX_BOUNDS = Object.freeze({
   recipients: 64,
 });
 
+/** @type {readonly InboxSource[]} */
 export const COMMENT_INBOX_SOURCES = Object.freeze(["owned", "shared"]);
+
+/**
+ * What crosses from a Page host to a Catalog, and the host's own row.
+ *
+ * @typedef {"owned" | "shared"} InboxSource
+ * @typedef {{ principal: string, source: InboxSource }} InboxRecipient
+ * @typedef {{ name?: string, model?: string }} InboxAgent
+ * @typedef {{ principal: string, displayName: string, driver: string, agent?: InboxAgent }} InboxAuthor
+ * @typedef {{ message_id: string, created_at: string, author: InboxAuthor, preview: string }} InboxLast
+ * @typedef {{
+ *   thread_id: string,
+ *   status: "open" | "resolved",
+ *   quote: string,
+ *   opening: string,
+ *   message_count: number,
+ *   actors: InboxAuthor[],
+ *   last: InboxLast,
+ * }} InboxRow
+ * @typedef {InboxRow & {
+ *   participants: string[],
+ *   newest: { counter: number, actor: string },
+ * }} InboxThread A row as the host builds it (inboxThreads).
+ * @typedef {InboxRow & { participating: boolean }} InboxWireThread A row as one recipient is sent it.
+ * @typedef {{
+ *   page_id: string,
+ *   title: string,
+ *   acl_revision: number,
+ *   lifecycle_revision: number,
+ *   revision: number,
+ *   truncated: boolean,
+ *   threads: InboxWireThread[],
+ * }} InboxPush The body's `push` of `/internal/comment-inbox-push`.
+ * @typedef {{
+ *   page_id: string,
+ *   acl_revision: number,
+ *   lifecycle_revision: number,
+ *   revision: number,
+ *   purged?: true,
+ * }} InboxRemoval The body of `/internal/comment-inbox-remove`.
+ */
 
 const READER_ROLES = new Set(["viewer", "commenter", "editor"]);
 
-/** `value` on one line, cut to `max` UTF-16 code units, the unit `length`
+/**
+ * `value` on one line, cut to `max` UTF-16 code units, the unit `length`
  * counts and the Catalog checks. The cut never leaves half a surrogate
- * pair. */
+ * pair.
+ *
+ * @param {unknown} value
+ * @param {number} max
+ */
 function line(value, max) {
   const text = value === null || value === undefined ? "" : String(value);
   const cut = text.replace(/\s+/gu, " ").trim().slice(0, max);
   return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
-/** A message's author within WRITER_LIMITS, holding only the fields an
- * author has (model/author.mjs). Its labels are what the writer supplied. */
+/**
+ * A message's author within WRITER_LIMITS, holding only the fields an
+ * author has (model/author.mjs). Its labels are what the writer supplied.
+ *
+ * @param {any} author
+ * @returns {InboxAuthor}
+ */
 function rowAuthor(author) {
   const name = line(author?.agent?.name, WRITER_LIMITS.agentName);
   const model = line(author?.agent?.model, WRITER_LIMITS.agentModel);
@@ -88,6 +140,7 @@ function rowAuthor(author) {
   };
 }
 
+/** @param {any} message */
 const preview = (message) => line(commentBodyProjection(message).body, COMMENT_INBOX_BOUNDS.text);
 
 /**
@@ -113,8 +166,12 @@ const preview = (message) => line(commentBodyProjection(message).body, COMMENT_I
  * written (model/comment-order.mjs), so a reply is the newest message even
  * when its author's clock runs behind. `created_at` is that clock, for
  * display.
+ *
+ * @param {unknown} commentsDoc The comments document, or nothing.
+ * @returns {InboxThread[]}
  */
 export function inboxThreads(commentsDoc) {
+  /** @type {InboxThread[]} */
   const rows = [];
   for (const [thread_id, thread] of Object.entries(commentThreads(commentsDoc))) {
     const messages = Object.entries(thread?.messages ?? {})
@@ -127,7 +184,8 @@ export function inboxThreads(commentsDoc) {
         message,
       }))
       .sort((a, b) => byCreated(a.order, b.order));
-    if (!messages.length) continue;
+    const last = messages.at(-1);
+    if (!last) continue;
     const actors = new Map();
     const participants = new Set();
     for (const { author } of messages) {
@@ -135,7 +193,6 @@ export function inboxThreads(commentsDoc) {
       const key = actorKey(author);
       if (!actors.has(key)) actors.set(key, author);
     }
-    const last = messages.at(-1);
     rows.push({
       thread_id,
       status: String(thread.status?.value) === "resolved" ? "resolved" : "open",
@@ -161,20 +218,30 @@ export function inboxThreads(commentsDoc) {
  * owner as `owned`, then as `shared` each account that wrote in a thread of
  * `threads` (inboxThreads), most recent activity first.
  *
- * A participant whose member row is not a reading role is left out: a
- * removal tombstone revokes, whatever else would admit them. A participant
- * with no member row was admitted another way (a Project, an organization
- * or a domain grant) when they wrote, and the host cannot see that access
- * lapse, so a reader of `shared` rows confirms access with this host before
- * it shows one.
+ * A participant whose member row is not a reading role is left out, as
+ * searchRecipients leaves one out: the row is a revocation this record
+ * holds. A Project can still admit that person (a removal row blocks the
+ * organization and domain grants, never Project membership), and then they
+ * read the thread on the Page and not in their inbox. Telling the two apart
+ * needs the Project's access list, which the host holds only as a lease
+ * that lapses and is absent after a restart; recipients read from it would
+ * come and go with the lease. A participant with no member row was admitted
+ * another way (a Project, an organization or a domain grant) when they
+ * wrote, and the host cannot see that access lapse, so a reader of `shared`
+ * rows confirms access with this host before it shows one.
  *
  * At most BOUNDS.recipients. None while the Page is not active (trashed or
  * deleted), as for searchRecipients, and none for a Page with no thread: an
  * inbox holds threads, so a Page without one reaches no Catalog.
+ *
+ * @param {any} metadata The Page's host record.
+ * @param {InboxThread[]} threads
+ * @returns {InboxRecipient[]}
  */
 export function inboxRecipients(metadata, threads) {
   if (pageState(metadata) !== "active" || !threads.length) return [];
   const members = metadata.acl?.members;
+  /** @type {InboxRecipient[]} */
   const recipients = [{ principal: metadata.owner, source: "owned" }];
   const seen = new Set([metadata.owner]);
   for (const thread of threads)
@@ -195,6 +262,8 @@ export function inboxRecipients(metadata, threads) {
  * The snapshot naming a Page's rows: SHA-256 hex of the builder's version,
  * the title and every row, participants included. It identifies a replay;
  * nextPushState orders two of them.
+ *
+ * @param {{ title: string, threads: InboxThread[] }} built
  */
 export async function inboxSnapshot({ title, threads }) {
   const digest = await crypto.subtle.digest(
@@ -217,6 +286,17 @@ export async function inboxSnapshot({ title, threads }) {
  * for a thread it only holds (user-comment-inbox.mjs). Past BOUNDS.threads
  * or BOUNDS.bytes the push carries the rows with the newest activity that
  * fit and says `truncated`.
+ *
+ * @param {{
+ *   pageId: string,
+ *   title: string,
+ *   threads: InboxThread[],
+ *   aclRevision: number,
+ *   lifecycleRevision: number,
+ *   state: { revision: number },
+ * }} inputs
+ * @param {InboxRecipient} recipient
+ * @returns {InboxPush}
  */
 export function inboxPush(
   { pageId, title, threads, aclRevision, lifecycleRevision, state },
@@ -227,6 +307,7 @@ export function inboxPush(
       ? threads
       : threads.filter((thread) => thread.participants.includes(principal));
   const encoder = new TextEncoder();
+  /** @type {InboxWireThread[]} */
   const sent = [];
   let bytes = 0;
   for (const { participants, newest: _newest, ...row } of rows) {
@@ -251,6 +332,15 @@ export function inboxPush(
  * The removal for an account that held this Page and is no longer a
  * recipient, at the host's three revisions. `purged` says the Page is
  * permanently deleted, so the inbox drops its read marks too.
+ *
+ * @param {{
+ *   pageId: string,
+ *   aclRevision: number,
+ *   lifecycleRevision: number,
+ *   revision: number,
+ *   purged?: boolean,
+ * }} inputs
+ * @returns {InboxRemoval}
  */
 export function inboxRemoval({ pageId, aclRevision, lifecycleRevision, revision, purged = false }) {
   return {
@@ -258,6 +348,6 @@ export function inboxRemoval({ pageId, aclRevision, lifecycleRevision, revision,
     acl_revision: aclRevision,
     lifecycle_revision: lifecycleRevision,
     revision,
-    ...(purged && { purged: true }),
+    ...(purged && { purged: /** @type {const} */ (true) }),
   };
 }

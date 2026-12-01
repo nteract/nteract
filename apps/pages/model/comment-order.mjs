@@ -22,7 +22,7 @@ import * as A from "@automerge/automerge/slim";
 export function createdOrder(message) {
   const id = message && typeof message === "object" ? A.getObjectId(message) : null;
   const at = typeof id === "string" ? id.indexOf("@") : -1;
-  const counter = at > 0 ? Number(id.slice(0, at)) : 0;
+  const counter = at > 0 ? Number(id.slice(0, at)) : NaN;
   return Number.isSafeInteger(counter)
     ? { counter, actor: id.slice(at + 1) }
     : { counter: 0, actor: "" };

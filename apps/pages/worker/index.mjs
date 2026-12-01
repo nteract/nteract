@@ -6666,16 +6666,30 @@ export class Page {
       }
       return;
     }
-    entry.controller.deliverMessage(message);
+    const frame = entry.controller.deliverMessage(message);
     this.contentActivity?.pump();
     this.searchPush?.pump();
     this.commentInbox?.pump();
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();
-    // The frame's change is applied after its handler hands it over, so a
-    // comment it carries asks for an inbox pass only now. A resident
-    // socket's `serve()` starts that pass; a socket woken from hibernation
-    // has no such loop, so this handler pumps once more before it ends.
+    await this.pumpCommentInboxAfter(frame);
+  }
+
+  /**
+   * Start the inbox pass a comments frame asks for, from the handler that
+   * received it. The frame's change is applied on the sync host's queue,
+   * after admission and storage, and only then does the comments listener
+   * ask for a pass. A resident socket's `serve()` starts that pass whenever
+   * it is asked for; a socket woken from hibernation has no such loop, and
+   * a pass started after this handler ends would lose its Catalog calls. So
+   * the handler waits for the frame to be applied or refused, and pumps.
+   * Any other frame returns at once.
+   */
+  async pumpCommentInboxAfter(frame) {
+    if (!this.commentInbox || !this.commentsUuid || frame?.t !== "sync") return;
+    const comments = commentsDocumentId(this.commentsUuid);
+    if (frame.doc !== treeOf(comments)) return;
+    await this.plain.settled(comments);
     this.commentInbox?.pump();
   }
 
@@ -7057,9 +7071,12 @@ export class Page {
         // fail and retry on their own.
         this.searchPush?.request();
         this.searchPush?.pump();
-        // And the readers' comment inboxes (comment-inbox-writer.mjs): a
-        // title change moves every row's snapshot.
-        this.commentInbox?.request();
+        // And the readers' comment inboxes (comment-inbox-writer.mjs), when
+        // the title is not the one the writer last built with: a row
+        // carries the Page's title and nothing else of its body, so an edit
+        // to the body asks for no pass.
+        if (this.commentInbox && this.commentInboxTitle !== this.listedTitle())
+          this.commentInbox.request();
         this.commentInbox?.pump();
         return this.reportContent(value);
       },
@@ -7189,8 +7206,9 @@ export class Page {
       build: async () => {
         if (!this.commentsHandle || !this.handle) return null;
         const comments = this.commentsHandle.doc();
+        this.commentInboxTitle = this.listedTitle();
         return {
-          title: catalogTitle(this.handle.doc().title),
+          title: this.commentInboxTitle,
           threads: inboxThreads(comments),
           heads: A.getHeads(comments),
         };
@@ -7205,6 +7223,12 @@ export class Page {
       hold: (work) => holdUntilSettled(this.ctx, work),
       onError: (error) => logFailure(error, "comment-inbox-push"),
     });
+  }
+
+  /** The open Page's title as listings store it, or undefined before the
+   * Page document is open. */
+  listedTitle() {
+    return this.handle ? catalogTitle(this.handle.doc().title) : undefined;
   }
 
   /** The search push writer's `send` (search-push-writer.mjs): catalogSend

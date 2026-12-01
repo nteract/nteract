@@ -379,10 +379,19 @@ export class CommentInboxWriter {
  * Sends `/internal/comment-inbox-remove`, purged, at `metadata`'s revisions
  * (the deleted record's) and the record's push revision, to every principal
  * in `held` or `reached`, `bounds.concurrency` at a time, through `send`
- * (the writer's contract). A principal leaves both on the answers
- * removeDeletedPage (search-push-writer.mjs) drops one for: a 200, logged
- * through `onError` when not `applied`, or a 400, logged. Every other
- * outcome keeps it. The reduced record is stored; once no principal is left
+ * (the writer's contract). A principal leaves both only when its Catalog
+ * purged the Page or can never take this removal:
+ *
+ * - A 200 with `applied: true`. An inbox applies a purged removal at any
+ *   revisions (applyInboxRemoval), so this is the answer of every Catalog
+ *   that read it: the rows and read marks are gone, or there were none.
+ * - A 400 (SearchCallRefused), logged: the Catalog read the removal and
+ *   refused its form. Repeating the same body cannot change that, and
+ *   keeping the principal would hold the Page's deletion open for good.
+ *
+ * Every other outcome keeps it, a 200 that is not `applied` included: no
+ * inbox gives that answer to a purge, so it says nothing about what the
+ * Catalog holds. The reduced record is stored; once no principal is left
  * the record is deleted. Throws while any principal is kept, so the
  * lifecycle repeats the step. No record: nothing to do.
  */
@@ -406,9 +415,9 @@ export async function removeDeletedInboxPage({
   const answered = await boundedMap(principals, bounds.concurrency, async (principal) => {
     try {
       const answer = await send(principal, "/internal/comment-inbox-remove", body);
-      if (answer?.applied !== true)
-        onError(Error("A comment inbox refused a deleted Page's removal at its final revisions"));
-      return true;
+      if (answer?.applied === true) return true;
+      unanswered ??= Error("A comment inbox did not apply a deleted Page's removal");
+      return false;
     } catch (error) {
       if (error instanceof SearchCallRefused && error.status === 400) {
         onError(error);
