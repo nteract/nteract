@@ -30,6 +30,7 @@ const row = (page, thread, message = "m1") => ({
 const ROW_A1 = row(A, "t1");
 const ROW_A2 = row(A, "t2");
 const ROW_B1 = row(B, "t1");
+const ROW_B2 = row(B, "t2");
 
 /** @typedef {import("./comment-inbox-next-machine.mjs").NextState} NextState */
 /** @returns {NextState} */
@@ -46,6 +47,8 @@ const unbound = state({ principal: null, read: 0 });
 const onA = { page_id: A, thread_id: "t1" };
 const loading = state({ name: "loading", ...onA, read: 2 });
 const following = state({ name: "loading", ...onA, read: 2, follow: true });
+/** A press with an unsent draft, reading for a thread on this Page. */
+const staying = { ...following, stay: true };
 const offered = state({ name: "ready", ...onA, read: 2, next: ROW_B1 });
 const none = state({ name: "ready", ...onA, read: 2 });
 const unavailable = state({ name: "unavailable", read: 2 });
@@ -120,10 +123,20 @@ const ROWS = [
   {
     case: "same",
     note: "more threads wait while a press reads: the new read still follows",
-    state: { ...following, stay: true },
+    state: staying,
     event: { type: "show", ...onA },
     expect: {
       state: state({ name: "loading", ...onA, read: 3, follow: true, stay: true }),
+      effects: [fetch()],
+    },
+  },
+  {
+    case: "same",
+    note: "a read again that stays starts from the first page; the row on screen stays",
+    state: { ...staying, pages: 2, next: ROW_B1, elsewhere: ROW_B2 },
+    event: { type: "show", ...onA },
+    expect: {
+      state: { ...staying, read: 3, next: ROW_B1 },
       effects: [fetch()],
     },
   },
@@ -193,15 +206,18 @@ const ROWS = [
     expect: rejected(none, REJECT.nothing),
   },
   {
-    case: "ask",
-    note: "an unsent draft on this Page: following a row on another Page asks first",
+    case: "stay",
+    note: "an unsent draft with a row on another Page offered: it reads for one on this Page first",
     state: offered,
     event: { type: "press", drafts: true },
-    expect: { state: offered, effects: [{ type: "ask" }] },
+    expect: {
+      state: state({ name: "loading", ...onA, read: 3, next: ROW_B1, follow: true, stay: true }),
+      effects: [fetch()],
+    },
   },
   {
-    case: "read",
-    note: "an unsent draft stays with a row on this Page, as stepping does",
+    case: "stay",
+    note: "an unsent draft with a row on this Page offered",
     state: { ...offered, next: ROW_A2 },
     event: { type: "press", drafts: true },
     expect: {
@@ -214,7 +230,7 @@ const ROWS = [
     note: "pressed during a read with an unsent draft: only this Page's rows are followed",
     state: loading,
     event: { type: "press", drafts: true },
-    expect: { state: { ...following, stay: true }, effects: [] },
+    expect: { state: staying, effects: [] },
   },
   {
     state: unavailable,
@@ -268,9 +284,9 @@ const ROWS = [
     },
   },
   {
-    case: "follow",
+    case: "here",
     note: "with an unsent draft, a row on this Page is followed",
-    state: { ...following, stay: true },
+    state: staying,
     event: { type: "answered", read: 2, rows: [ROW_A1, ROW_A2], before: null },
     expect: {
       state: { ...none, visited: [visitKey(ROW_A2)] },
@@ -278,11 +294,65 @@ const ROWS = [
     },
   },
   {
-    case: "held",
-    note: "with an unsent draft, a row on another Page is offered, not followed",
-    state: { ...following, stay: true },
+    case: "here",
+    note: "a newer row on another Page does not hide this Page's row below it",
+    state: staying,
+    event: { type: "answered", read: 2, rows: [ROW_B1, ROW_A1, ROW_A2], before: 40 },
+    expect: {
+      state: { ...none, visited: [visitKey(ROW_A2)] },
+      effects: [{ type: "open", ...ROW_A2 }],
+    },
+  },
+  {
+    case: "here",
+    note: "this Page's row on a later page is followed; the row kept elsewhere goes",
+    state: { ...staying, pages: 2, elsewhere: ROW_B1 },
+    event: { type: "answered", read: 2, rows: [ROW_B2, ROW_A2], before: 20 },
+    expect: {
+      state: { ...none, visited: [visitKey(ROW_A2)] },
+      effects: [{ type: "open", ...ROW_A2 }],
+    },
+  },
+  {
+    case: "moreElsewhere",
+    note: "nothing on this Page and more rows: the read goes on, keeping the row on another Page",
+    state: staying,
+    event: { type: "answered", read: 2, rows: [ROW_A1, ROW_B1], before: 40 },
+    expect: {
+      state: { ...staying, read: 3, pages: 1, elsewhere: ROW_B1 },
+      effects: [fetch(3, 40)],
+    },
+  },
+  {
+    case: "moreElsewhere",
+    note: "the newest row elsewhere is kept over older ones on later pages",
+    state: { ...staying, pages: 1, elsewhere: ROW_B1 },
+    event: { type: "answered", read: 2, rows: [ROW_B2], before: 30 },
+    expect: {
+      state: { ...staying, read: 3, pages: 2, elsewhere: ROW_B1 },
+      effects: [fetch(3, 30)],
+    },
+  },
+  {
+    case: "moreElsewhere",
+    note: "nothing waits on the first page at all: the read goes on with nothing kept",
+    state: staying,
+    event: { type: "answered", read: 2, rows: [ROW_A1], before: 40 },
+    expect: { state: { ...staying, read: 3, pages: 1 }, effects: [fetch(3, 40)] },
+  },
+  {
+    case: "ask",
+    note: "the list ends with nothing on this Page: the row elsewhere is offered, and asked about",
+    state: staying,
     event: { type: "answered", read: 2, rows: [ROW_A1, ROW_B1], before: null },
-    expect: { state: offered, effects: [] },
+    expect: { state: offered, effects: [{ type: "ask" }] },
+  },
+  {
+    case: "ask",
+    note: "NEXT_PAGES reached with nothing on this Page: the row kept from an earlier page",
+    state: { ...staying, pages: NEXT_PAGES - 1, elsewhere: ROW_B1 },
+    event: { type: "answered", read: 2, rows: [ROW_B2], before: 40 },
+    expect: { state: offered, effects: [{ type: "ask" }] },
   },
   {
     case: "more",
@@ -305,11 +375,25 @@ const ROWS = [
     expect: { state: none, effects: [] },
   },
   {
+    case: "nowhere",
+    note: "with an unsent draft and nothing waiting anywhere: no row, nothing asked",
+    state: staying,
+    event: { type: "answered", read: 2, rows: [ROW_A1], before: null },
+    expect: { state: none, effects: [] },
+  },
+  {
     case: "stale",
     note: "an answer for an older read (another thread on screen then) is dropped",
     state: loading,
     event: { type: "answered", read: 1, rows: [ROW_B1], before: null },
     expect: rejected(loading, REJECT.stale),
+  },
+  {
+    case: "stale",
+    note: "an older read's answer leaves a read that stays, and its row elsewhere, alone",
+    state: { ...staying, read: 3, pages: 1, elsewhere: ROW_B1 },
+    event: { type: "answered", read: 2, rows: [ROW_A2], before: null },
+    expect: rejected({ ...staying, read: 3, pages: 1, elsewhere: ROW_B1 }, REJECT.stale),
   },
   {
     state: offered,
@@ -326,6 +410,13 @@ const ROWS = [
   {
     case: "failed",
     state: { ...loading, next: ROW_B1 },
+    event: { type: "failed", read: 2 },
+    expect: { state: state({ read: 2 }), effects: [] },
+  },
+  {
+    case: "failed",
+    note: "a failed read that stays drops its row elsewhere",
+    state: { ...staying, pages: 1, elsewhere: ROW_B1 },
     event: { type: "failed", read: 2 },
     expect: { state: state({ read: 2 }), effects: [] },
   },
@@ -376,7 +467,7 @@ test("the next-thread machine covers every state and event", async () => {
     rows: ROWS.length,
     pairs: 28,
     unreachable: 0,
-    cases: 23,
+    cases: 25,
   });
 });
 
@@ -590,27 +681,57 @@ test("a read goes on through more pages, up to NEXT_PAGES, for a thread to offer
   assert.equal(h.snapshot().next, null);
 });
 
-test("leaving an unsent comment for another Page asks first", async () => {
+test("an unsent comment opens a thread on this Page before one elsewhere", async () => {
+  const h = harness();
+  h.next.bind(ME);
+  h.next.show(A, "t1");
+  await h.answer([ROW_B1, ROW_A2]);
+  assert.deepEqual(h.snapshot().next, ROW_B1);
+  // The newest row is on Page B; Page A's own thread sits below it.
+  h.next.press(true);
+  assert.equal(h.calls.length, 2);
+  await h.answer([ROW_B1, ROW_A2]);
+  assert.deepEqual(h.opened, [{ page_id: A, link: { thread: "t2", title: "Page a" } }]);
+  assert.deepEqual(h.asked, []);
+  // The same, with Page A's thread on a later page of the list.
+  h.next.show(A, "t1");
+  await h.answer([ROW_B2]);
+  h.next.press(true);
+  await h.answer([ROW_B2], ME, 50);
+  assert.deepEqual(h.calls.at(-1)?.args, { view: "waiting", limit: NEXT_PAGE_SIZE, before: 50 });
+  await h.answer([row(A, "t3")]);
+  assert.deepEqual(h.opened.at(-1), { page_id: A, link: { thread: "t3", title: "Page a" } });
+  assert.deepEqual(h.asked, []);
+});
+
+test("leaving an unsent comment for another Page asks once, when this Page has none", async () => {
   const h = harness();
   h.next.bind(ME);
   h.next.show(A, "t1");
   await h.answer([ROW_A1, ROW_B1]);
-  // No: nothing reads, nothing opens, the row stays offered.
-  h.next.press(true);
-  assert.deepEqual(h.asked, [LEAVE_UNSENT]);
-  assert.equal(h.calls.length, 1);
-  assert.deepEqual(h.snapshot().next, ROW_B1);
-  // Yes: the press goes ahead as one without a draft.
-  h.leave(true);
+  // No: nothing opens, and the row stays offered.
   h.next.press(true);
   assert.equal(h.calls.length, 2);
   await h.answer([ROW_A1, ROW_B1]);
-  assert.deepEqual(h.opened, [{ page_id: B, link: { thread: "t1", title: "Page b" } }]);
-  // A row on this Page is followed without asking: the draft stays.
-  h.next.show(A, "t1");
-  await h.answer([ROW_A2]);
+  assert.deepEqual(h.asked, [LEAVE_UNSENT]);
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(h.opened, []);
+  assert.equal(h.snapshot().name, "ready");
+  assert.deepEqual(h.snapshot().next, ROW_B1);
+  // Yes: the press goes ahead as one without a draft, and follows the newest row.
+  h.leave(true);
   h.next.press(true);
-  await h.answer([ROW_A2]);
+  await h.answer([ROW_A1, ROW_B1]);
   assert.equal(h.asked.length, 2);
-  assert.deepEqual(h.opened.at(-1), { page_id: A, link: { thread: "t2", title: "Page a" } });
+  assert.equal(h.calls.length, 4);
+  await h.answer([ROW_A1, ROW_B1]);
+  assert.deepEqual(h.opened, [{ page_id: B, link: { thread: "t1", title: "Page b" } }]);
+  // Pressed during a read, with nothing waiting on this Page: it asks too.
+  h.leave(false);
+  h.next.show(A, "t1");
+  h.next.press(true);
+  await h.answer([ROW_A1, ROW_B2]);
+  assert.equal(h.asked.length, 3);
+  assert.deepEqual(h.snapshot().next, ROW_B2);
+  assert.equal(h.opened.length, 1);
 });
