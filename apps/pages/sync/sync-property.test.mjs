@@ -39,6 +39,12 @@ const LIMITS = { limit: 4096, large: [4096 - 420, 4096 - 180], oversize: true };
 /** Room for per-record overhead a backend may count against the limit. */
 const MARGIN = 256;
 /**
+ * Bytes by which the test's measure of a change may exceed the change the
+ * client makes. The measure runs on a clone, and the change's timestamp can
+ * differ by a second.
+ */
+const SLACK = 32;
+/**
  * A sync round's timeout, counted in event-loop turns rather than wall time.
  * A frame crosses the in-process pipe in one turn, so an answered round never
  * comes close.
@@ -71,7 +77,9 @@ const turnTimer = {
  * into sedimentree fragments, and a fragment of several sub-limit edits can
  * exceed `maxRecordBytes`. A refused edit stays in the Repo document and is
  * resubmitted with every later write, so each later edit is rejected too, and
- * the stored changes that depend on it stop the store from loading.
+ * the stored changes that depend on it stop the store from loading. The
+ * viewer passes no `maxRecordBytes`, so in a browser the limit is the
+ * backend's 16 MiB default.
  */
 const LIMITS_TODO =
   "Repo backend: a refused edit stays in memory, later edits fail, and the store no longer loads";
@@ -220,12 +228,13 @@ const headsOf = (/** @type {A.Doc<any>} */ doc) => [...A.getHeads(doc)].sort();
 const editKeys = (/** @type {any} */ doc) => Object.keys(doc?.e ?? {}).sort();
 
 /**
- * Size of the change `fn` makes to `doc`, measured on a throwaway clone.
+ * Size of the change `fn` makes to `doc`, measured on a throwaway clone with
+ * the same actor, so its sequence number and op counter match.
  * @param {A.Doc<any>} doc
  * @param {A.ChangeFn<any>} fn
  */
 function changeSize(doc, fn) {
-  const scratch = A.clone(doc);
+  const scratch = A.clone(doc, { actor: A.getActorId(doc) });
   const changed = A.change(scratch, fn);
   const size = A.getLastLocalChange(changed)?.byteLength ?? 0;
   A.free(changed);
@@ -361,10 +370,11 @@ async function run(seed, { limit }, plan, log, faults) {
     } catch (error) {
       throw new Violation(`${r.name}'s document can't be read for ${key}: ${error}`);
     }
-    // A backend may count record overhead (ids, parents) against the limit, so
-    // a change within MARGIN of it may go either way. Past the limit it must be
-    // refused; below the margin it must be accepted.
-    const over = bytes > limit;
+    // A backend may count record overhead (ids, parents) against the limit, and
+    // the measure may be off by SLACK, so a change from MARGIN below the limit
+    // to SLACK above it may go either way. Beyond that band it must be
+    // refused; below it, accepted.
+    const over = bytes > limit + SLACK;
     const near = !over && bytes > limit - MARGIN;
     if (kind === "fail-persist") {
       await bounded(r.client.flush(), `${r.name} flush`).catch(() => {});
