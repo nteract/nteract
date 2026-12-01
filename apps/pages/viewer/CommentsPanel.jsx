@@ -42,6 +42,7 @@ import {
   reviewKey,
 } from "./comment-nav.mjs";
 import { PageExcerpt, PassageSnippet } from "./PageExcerpt.jsx";
+import { threadMark } from "./comment-inbox-marks.mjs";
 import "./comments.css";
 
 const NO_COMPOSER = new Store({ state: { name: "idle" }, composer: null, body: "" });
@@ -53,6 +54,10 @@ const FILTERS = ["open", "mine", "resolved"];
  * owns which view shows; this component renders it and runs the effects
  * (scroll, focus) after each transition. Reply drafts live here, keyed by
  * thread, so leaving a thread never loses one.
+ *
+ * `onRead({ thread_id, message_id })`, when given, hears which thread the
+ * open panel shows and its newest message (threadMark), once per thread and
+ * message: the shell sends it to the comment inbox as a read mark.
  */
 export function CommentsPanel({
   open,
@@ -66,6 +71,7 @@ export function CommentsPanel({
   onComposeFromReading,
   onReveal,
   onSelect,
+  onRead,
 }) {
   const dialog = useRef(null),
     list = useRef(null);
@@ -319,6 +325,18 @@ export function CommentsPanel({
     // Light the passage of whichever thread is showing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id]);
+  // The thread on screen, read through its newest message: again when a new
+  // message arrives while it shows.
+  const read =
+    open && current
+      ? threadMark(current, (id) => session.commentMessage(current.id, id), principal)
+      : null;
+  const readKey = read ? `${read.thread_id}\n${read.message_id}` : null;
+  useEffect(() => {
+    if (read) onRead?.(read);
+    // Only a thread or message newly shown is news.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readKey]);
   // A comment kept from the inline composer lists at the top of the list;
   // return there so it isn't hidden behind an open thread.
   const keptKey = keptDraft ? keptDraft.composer : null;

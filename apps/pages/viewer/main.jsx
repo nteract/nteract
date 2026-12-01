@@ -1,5 +1,13 @@
 import "../../../src/styles/notebook-tokens.css";
-import React, { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
@@ -29,8 +37,10 @@ import {
 import { listLocalPages, markLocalPageTrashed, retireLocalPage } from "./local-catalog.mjs";
 import { recoveryDownloadAction } from "./recovery-capture.mjs";
 import {
+  INBOX_PATH,
   LIBRARY_DEFAULTS,
   PROJECTS_PATH,
+  inboxPath,
   isIndexRoute,
   isLibraryRoute,
   libraryBase,
@@ -69,6 +79,8 @@ import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.
 import { pageCreations } from "./page-create-machine.mjs";
 import { ProjectsIndex } from "./IndexViews.jsx";
 import { Library } from "./Library.jsx";
+import { InboxCount } from "./comment-inbox-count.mjs";
+import { InboxMarks } from "./comment-inbox-marks.mjs";
 import { listProjectPages, pageLocation, watchPageLocation } from "./projects.mjs";
 import { closeTrashedSessions, inTrash, moveToTrashError, restorePage } from "./trash.mjs";
 import { listAllPages } from "./page-list.mjs";
@@ -184,6 +196,15 @@ const picker = new PickerWalk({
 // account, like the listing cache.
 const pageRefs = new PageRefs();
 provideChitRefs(pageRefs);
+// The account's comment inbox: the library's unread count, and the read
+// marks the Comments panel and the inbox screen send. Both live as long as
+// the shell, so a mark asked for just before a navigation still goes.
+const inboxCount = new InboxCount({ call: tool });
+// The inbox screen is its own chunk: the library at / never needs it. A
+// chunk that fails to load reaches the shell's ScreenBoundary, which offers
+// Reload.
+const Inbox = lazy(() => import("./Inbox.jsx").then((module) => ({ default: module.Inbox })));
+const inboxMarks = new InboxMarks({ call: tool, onUnread: (total) => inboxCount.observe(total) });
 /** Forget the rows and Projects remembered for the account: it signed out or
  * another one signed in. The Browse picker closes and drops its walk; nothing
  * here starts a request. With `device`, the library's device cache goes too
@@ -193,6 +214,8 @@ function forgetAccountData({ device = true } = {}) {
   projectList.reset();
   picker.forget();
   pageRefs.clear(null);
+  inboxCount.reset();
+  inboxMarks.reset();
   return cleared;
 }
 /** The same, for a tool call the server refused as signed out, before the
@@ -255,9 +278,9 @@ function App() {
     // latest answer, or null.
     [quota, setQuota] = useState(null),
     [projectOpen, setProjectOpen] = useState(null),
-    // A listing screen: { kind: "projects" | "pages" | "home", library, visit,
-    // principal } or null. "home" and "pages" are the Pages library at / and
-    // /pages. `visit` remounts the listing for each navigation to it; Back
+    // A listing screen: { kind: "projects" | "pages" | "home" | "inbox",
+    // library, inbox, visit, principal } or null. "home" and "pages" are the
+    // Pages library at / and /pages; `inbox` is the comment inbox's view. `visit` remounts the listing for each navigation to it; Back
     // and Forward from one library address to another keep it, and the
     // mounted library takes the new `library` (normalizeLibraryView), which
     // also follows the view chosen there. Null shows the library at the
@@ -671,8 +694,12 @@ function App() {
       projectId = null,
       anchor = null,
       slug = null,
+      thread = null,
     } = {},
   ) {
+    // A thread to show once the Page's comments are in, as ?thread= does on
+    // a direct load.
+    if (thread && id) setLinkedThread({ pageId: id, id: thread });
     if (historyMode !== "none")
       writePageRoute(projectId ?? id, {
         replace: historyMode === "replace",
@@ -807,18 +834,26 @@ function App() {
       void openProject(route.projectId, { anchor });
     }
   }
-  /** Show an index route (readPageRoute's `projects` or `pages`). */
+  /** Show an index route (readPageRoute's `projects`, `pages` or `inbox`). */
   function openIndex(route, { historyMode = "push" } = {}) {
     home(null, { historyMode: "none", refreshCatalog: false });
     if (historyMode !== "none") writeRoute(route.path, { replace: historyMode === "replace" });
-    setIndex(listingVisit(route.kind, route.library));
+    setIndex({ ...listingVisit(route.kind, route.library), inbox: route.inbox });
   }
-  /** The Pages · Projects nav and the switcher's index links. Pages opens
-   * the library at /. */
+  /** The Pages · Projects nav, the switcher's index links and the library's
+   * Inbox. Pages opens the library at /. */
   function navigateIndex(kind) {
     if (kind === "projects") openIndex(readPageRoute(PROJECTS_PATH));
+    else if (kind === "inbox") openIndex(readPageRoute(INBOX_PATH));
     else home(null);
   }
+  /** A filter chosen on the inbox: its address follows, as a new history
+   * entry, while visit `visit` still shows. */
+  const followInbox = (visit) => (view) => {
+    if (indexVisits.current !== visit || readPageRoute(location.href).kind !== "inbox") return;
+    setIndex((current) => (current?.visit === visit ? { ...current, inbox: view } : current));
+    writeRoute(inboxPath(view), { state: { pageId: null } });
+  };
   /** Whether listing visit `visit` is still on screen for the account that
    * started it, at a listing address. */
   const indexCurrent = (visit, principal) => {
@@ -1725,7 +1760,9 @@ function App() {
         ? page.title || "Untitled"
         : index?.kind === "projects" && !projectOpen && !trashOpen && !opening
           ? "Projects"
-          : undefined,
+          : index?.kind === "inbox" && !projectOpen && !trashOpen && !opening
+            ? "Inbox"
+            : undefined,
     );
   }, [page?.title, index, projectOpen, trashOpen, opening]);
   // The open Page's title as this tab has it, over a listing's older copy.
@@ -2415,6 +2452,11 @@ function App() {
                   // Panel selections highlight the passage without drilling in.
                   selectThreadTarget(id, "panel");
                 }}
+                onRead={
+                  session.credentialCanWrite
+                    ? (mark) => inboxMarks.mark({ page_id: session.pageId, ...mark })
+                    : undefined
+                }
               />
               <CommentPopover
                 key={`popover-${session.pageId}`}
@@ -2497,6 +2539,23 @@ function App() {
               onError={reportListing(index.visit, index.principal)}
               onRetry={retryListing}
             />
+          ) : index?.kind === "inbox" ? (
+            <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
+              <Inbox
+                key={index.visit}
+                tool={tool}
+                principal={index.principal}
+                view={index.inbox}
+                count={inboxCount}
+                marks={inboxMarks}
+                onNavigate={navigateIndex}
+                onViewChange={followInbox(index.visit)}
+                onOpen={(id, link) =>
+                  void open(id, { slug: link?.slug ?? null, thread: link?.thread ?? null })
+                }
+                onError={reportListing(index.visit, index.principal)}
+              />
+            </Suspense>
           ) : trashOpen ? (
             <TrashView
               tool={tool}
@@ -2535,6 +2594,8 @@ function App() {
               onOpenProject={(id) => openProject(id)}
               onCreate={create}
               onTrash={showTrash}
+              inboxCount={inboxCount}
+              onOpenInbox={() => navigateIndex("inbox")}
               onCopyLink={copyLink}
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}

@@ -763,3 +763,47 @@ test("the passage card copies the rendered paragraph, formatting and all, read-o
     "unrendered passages fall back to text",
   );
 });
+
+test("a thread on screen is read through its newest message, once per message", async (t) => {
+  // The stored messages, written in this order; the projection sorts by
+  // createdAt, which puts the newest reply first.
+  let stored = A.from({ first: { messages: {} }, next: { messages: {} } });
+  const write = (thread, id) =>
+    (stored = A.change(stored, (draft) => {
+      draft[thread].messages[id] = { body: id };
+    }));
+  for (const id of ["first-0", "first-1", "first-2"]) write("first", id);
+  write("next", "next-0");
+  const read = [];
+  const f = await fixture(t, { onRead: (mark) => read.push(mark) });
+  f.props.session.commentMessage = (thread, id) => stored[thread]?.messages[id];
+  f.props.threads[0].messages.reverse();
+  await f.render();
+  assert.deepEqual(read, [], "the list alone reads nothing");
+  await f.open("first");
+  assert.deepEqual(read, [{ thread_id: "first", message_id: "first-2" }]);
+  await f.render();
+  assert.equal(read.length, 1, "the same message is news once");
+  write("first", "first-3");
+  f.props.threads = f.props.threads.map((thread) =>
+    thread.id === "first"
+      ? {
+          ...thread,
+          messages: [
+            ...thread.messages,
+            { id: "first-3", body: "Later", author: { displayName: "Ada", driver: "Browser" } },
+          ],
+        }
+      : thread,
+  );
+  await f.render();
+  assert.deepEqual(read.at(-1), { thread_id: "first", message_id: "first-3" });
+  await f.click(f.container.querySelector('[aria-label="Next thread"]'));
+  assert.deepEqual(read.at(-1), { thread_id: "next", message_id: "next-0" });
+  const count = read.length;
+  f.props.open = false;
+  await f.render();
+  f.props.open = true;
+  await f.render();
+  assert.equal(read.length, count + 1, "reopening the panel on a thread reads it again");
+});

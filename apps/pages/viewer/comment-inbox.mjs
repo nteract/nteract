@@ -287,7 +287,7 @@ export function answerPage(answer) {
  * @param {readonly InboxRow[]} rows
  */
 export function inboxGroups(rows) {
-  /** @type {Map<string, { pageId: string, title: string, href: string, truncated: boolean, rows: InboxRow[] }>} */
+  /** @type {Map<string, { pageId: string, title: string, href: string, slug: string | null, truncated: boolean, rows: InboxRow[] }>} */
   const groups = new Map();
   for (const row of rows) {
     let group = groups.get(row.page_id);
@@ -296,6 +296,7 @@ export function inboxGroups(rows) {
         pageId: row.page_id,
         title: row.title || "Untitled",
         href: pageLinkPath({ page_id: row.page_id, title: row.title }),
+        slug: pageTitleSlug(row.title),
         truncated: false,
         rows: [],
       };

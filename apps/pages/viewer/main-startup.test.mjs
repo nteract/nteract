@@ -274,6 +274,71 @@ test("/pages and /projects render from the shell without importing the editor", 
   assert.equal(location.pathname, "/projects", "the trailing slash is dropped");
 });
 
+test("/inbox renders from the shell, keeps its filter in the address, and the library links to it", async () => {
+  const inbox = (args) => ({
+    threads:
+      args.limit === 1
+        ? []
+        : [
+            {
+              page_id: "44444444-4444-4444-8444-444444444444",
+              title: "Roadmap",
+              source: "owned",
+              page_truncated: false,
+              thread_id: "t1",
+              status: args.view === "resolved" ? "resolved" : "open",
+              quote: "",
+              opening: "Ship it?",
+              message_count: 1,
+              participating: false,
+              actors: [],
+              last: {
+                message_id: "m1",
+                created_at: "2026-11-30T12:00:00.000Z",
+                author: { principal: "two", displayName: "Ada", driver: "browser" },
+                preview: "Ship it?",
+              },
+              activity_seq: 3,
+              unread: args.view !== "resolved",
+            },
+          ],
+    cursor: 3,
+    next_before: null,
+    partial: false,
+    unread: { total: 1, shared: 0, pages: {} },
+    principal: "one",
+  });
+  history.replaceState(null, "", "/inbox?view=resolved");
+  try {
+    const before = globalThis.__editorImports ?? 0;
+    const app = await boot(signedIn, { ...catalog, list_comment_inbox: inbox });
+    await settle();
+    assert.equal(document.querySelector("main h1")?.textContent, "Inbox");
+    assert.equal(document.title, "Inbox · Pages");
+    assert.ok(app.requests.includes("list_comment_inbox"));
+    assert.equal(
+      document.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+      "Resolved",
+    );
+    assert.equal(globalThis.__editorImports ?? 0, before, "/inbox imported the editor");
+    await act(() => [...document.querySelectorAll('[role="tab"]')][1].click());
+    await settle();
+    assert.equal(location.pathname + location.search, "/inbox?view=open");
+    await act(() => document.querySelector(".index-nav a").click());
+    await settle();
+    assert.equal(location.pathname, "/");
+    const link = document.querySelector("a.library-inbox");
+    assert.equal(link?.getAttribute("aria-label"), "Inbox, 1 unread");
+    await act(() => link.click());
+    await settle();
+    assert.equal(location.pathname + location.search, "/inbox");
+    assert.equal(document.querySelector("main h1")?.textContent, "Inbox");
+    assert.deepEqual(app.banners(), []);
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
 test("Home is the Pages library and starts the editor import at boot", async () => {
   history.replaceState(null, "", "/");
   const before = globalThis.__editorImports ?? 0;

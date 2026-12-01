@@ -581,6 +581,13 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     assert.equal(shell.includes(textOnly), false, textOnly);
     assert.ok(inputsOf([bodySearch]).includes(textOnly), textOnly);
   }
+  // The comment inbox screen loads when /inbox shows.
+  const [inbox] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/Inbox.jsx",
+  );
+  assert.ok(inbox, "Inbox.jsx is its own chunk");
+  for (const inboxOnly of ["viewer/Inbox.jsx", "viewer/comment-inbox-machine.mjs"])
+    assert.equal(shell.includes(inboxOnly), false, inboxOnly);
   // The lazy chunks app.js and its static chunks import.
   assert.deepEqual(
     [
@@ -592,7 +599,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
         ),
       ),
     ].sort(),
-    [editor, shrink, bodySearch].sort(),
+    [editor, shrink, bodySearch, inbox].sort(),
   );
   assert.ok(chunks.every((file) => VIEWER_CHUNK.test(file)));
   // The home route's critical path is app.js and its static chunks, within
