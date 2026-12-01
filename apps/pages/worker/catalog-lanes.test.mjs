@@ -60,7 +60,10 @@ test("the gateway sends the comment inbox's operations in the inbox lane", async
       async fetch(request) {
         const body = await request.clone().json();
         seen.push({ operation: body.operation, lane: request.headers.get(CATALOG_LANE_HEADER) });
-        return Response.json({ threads: [], unread: { total: 0, shared: 0, pages: {} } });
+        return Response.json({
+          threads: [],
+          unread: { total: 0, shared: 0, waiting: 0, pages: {} },
+        });
       },
     }),
   };

@@ -4,22 +4,26 @@
 // imports reaches the editor or Wordgard (scripts/build.test.mjs checks).
 //
 // One InboxListing (comment-inbox.mjs) owns the requests and the rows; React
-// keeps no copy of them. The view (Unread, Open, Resolved) lives in the
-// address, which the owner writes through onViewChange; Back to another view
-// mounts the screen again.
+// keeps no copy of them. The view (For you, Unread, Open, Resolved) lives in
+// the address, which the owner writes through onViewChange; Back to another
+// view mounts the screen again. For you, the default, lists the unread
+// threads the account takes part in: exactly what the library's Inbox count
+// counts. Unread lists every unread thread, including new threads on Pages
+// the account owns and never joined.
 //
 // A row is a link to its Page with the thread open. Following it sends a read
 // mark for the row's newest message (InboxMarks) and navigates at once: the
-// mark sender outlives this screen, so the request still goes. A credential
-// that can't write (`canWrite` false) sends no marks and offers no Mark all
-// read; its rows still open.
+// mark sender outlives this screen, so the request still goes. Mark all read
+// covers the rows the chosen view lists (markScope). A credential that can't
+// write (`canWrite` false) sends no marks and offers no Mark all read; its
+// rows still open.
 //
 // Rows show only while the reading lists them: a new filter's first page, or
 // its failure, shows none of the last filter's. The empty message shows only
 // for a complete reading (comment-inbox-machine.mjs).
 import { useEffect, useId, useMemo, useRef } from "react";
 import { CheckCheck, ChevronRight, MessageSquare } from "lucide-react";
-import { normalizeInboxView } from "../shared/routes.mjs";
+import { inboxPath, normalizeInboxView } from "../shared/routes.mjs";
 import { INBOX_SCREEN_VIEWS, inboxView } from "./comment-inbox-machine.mjs";
 import { InboxListing, inboxGroups, inboxRow } from "./comment-inbox.mjs";
 import { attribution, bylineParts, relativeTime } from "./comment-thread-display.mjs";
@@ -30,16 +34,38 @@ import "./comments.css";
 
 const NO_GROUPS = Object.freeze([]);
 /** The filters, list_comment_inbox's `view`. */
-const FILTER_LABELS = Object.freeze({ unread: "Unread", open: "Open", resolved: "Resolved" });
+const FILTER_LABELS = Object.freeze({
+  waiting: "For you",
+  unread: "Unread",
+  open: "Open",
+  resolved: "Resolved",
+});
 
 /** What an empty inbox says, for the view it listed. */
 export const INBOX_EMPTY = Object.freeze({
+  waiting: "Nothing is waiting on you.",
   unread: "You're all caught up.",
   open: "No open threads.",
   resolved: "No resolved threads.",
 });
 export const INBOX_UNAVAILABLE_MESSAGE = "The comment inbox is not available here.";
 export const INBOX_PARTIAL_MESSAGE = "Some Pages did not answer.";
+/** What an empty view says when its own count is above zero and nothing
+ * arrived while it was read: the server counts every row but lists only the
+ * rows on Pages the account can open. Mark all read is named only for a
+ * credential that has it. */
+export const unlistedMessage = (count, canWrite = true) =>
+  (count === 1
+    ? "1 unread thread is on a Page you can't open now."
+    : `${count} unread threads are on Pages you can't open now.`) +
+  (canWrite ? (count === 1 ? " Mark all read clears it." : " Mark all read clears them.") : "");
+/** What an empty view says when its count is above zero but threads arrived
+ * while it was read, so the count and the list may not describe the same
+ * threads. */
+export const INBOX_CHANGED_MESSAGE = "New activity arrived while the inbox loaded.";
+/** What an empty For you says of the unread threads it leaves out. */
+export const otherUnreadMessage = (count) =>
+  count === 1 ? "1 other thread is unread." : `${count} other threads are unread.`;
 
 /**
  * - principal: the account the screen shows; an answer for another one
@@ -137,6 +163,9 @@ export function Inbox({
                 onClick={() => choose(name)}
               >
                 {FILTER_LABELS[name]}
+                {name === "waiting" && view.rows && view.waiting > 0 && (
+                  <span className="comments-filter-count">{view.waiting}</span>
+                )}
                 {name === "unread" && view.rows && view.unread > 0 && (
                   <span className="comments-filter-count">{view.unread}</span>
                 )}
@@ -180,8 +209,40 @@ export function Inbox({
             </p>
           )
         )}
-        {view.complete && groups.length === 0 && (
-          <p className="muted index-status inbox-state">{INBOX_EMPTY[chosen]}</p>
+        {view.unlisted > 0 && (
+          <p className="muted index-status inbox-state">
+            {unlistedMessage(view.unlisted, canWrite)}
+          </p>
+        )}
+        {view.unsettled && (
+          <p className="inbox-notice inbox-changed" role="status">
+            <span>{INBOX_CHANGED_MESSAGE}</span>
+            <button
+              type="button"
+              className="subtle-button"
+              disabled={view.refreshing}
+              onClick={() => onRetry(() => listing.refresh())}
+            >
+              Retry
+            </button>
+          </p>
+        )}
+        {view.complete && groups.length === 0 && view.unlisted === 0 && !view.unsettled && (
+          <p className="muted index-status inbox-state">
+            {INBOX_EMPTY[chosen]}
+            {chosen === "waiting" && view.unread > view.waiting && (
+              <>
+                {" "}
+                <a
+                  className="inbox-other-unread"
+                  href={inboxPath("unread")}
+                  onClick={follow(() => choose("unread"))}
+                >
+                  {otherUnreadMessage(view.unread - view.waiting)}
+                </a>
+              </>
+            )}
+          </p>
         )}
         {(view.rows ? groups : NO_GROUPS).map((group, index) => (
           <section

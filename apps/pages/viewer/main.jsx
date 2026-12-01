@@ -197,9 +197,10 @@ const picker = new PickerWalk({
 // account, like the listing cache.
 const pageRefs = new PageRefs();
 provideChitRefs(pageRefs);
-// The account's comment inbox: the library's unread count, and the read
-// marks the Comments panel and the inbox screen send. Both live as long as
-// the shell, so a mark asked for just before a navigation still goes.
+// The account's comment inbox: the library's Inbox count (threads waiting
+// on the person), and the read marks the Comments panel and the inbox screen
+// send. Both live as long as the shell, so a mark asked for just before a
+// navigation still goes.
 const inboxCount = new InboxCount({
   call: tool,
   onOtherAccount: () => accountHooks.otherAccount(),
@@ -210,7 +211,7 @@ const inboxCount = new InboxCount({
 const Inbox = lazy(() => import("./Inbox.jsx").then((module) => ({ default: module.Inbox })));
 const inboxMarks = new InboxMarks({
   call: tool,
-  onUnread: (total) => inboxCount.observe(total),
+  onUnread: (waiting) => inboxCount.observe(waiting),
   onRecount: () => inboxCount.refresh(),
   onOtherAccount: () => accountHooks.otherAccount(),
 });

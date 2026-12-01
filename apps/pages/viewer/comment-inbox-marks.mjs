@@ -12,7 +12,7 @@
 import { Observable, Subscription, asyncScheduler, timer } from "rxjs";
 import { isAgentAuthor } from "../model/comment-actor.mjs";
 import { byCreated, createdOrder } from "../model/comment-order.mjs";
-import { inboxUnavailable, markedForAnother, unreadTotal } from "./comment-inbox-count.mjs";
+import { inboxUnavailable, markedForAnother, unreadWaiting } from "./comment-inbox-count.mjs";
 import { marksMachine } from "./comment-inbox-marks-machine.mjs";
 
 /**
@@ -101,14 +101,15 @@ export class InboxMarks {
 
   /**
    * - call: the viewer's `tool`.
-   * - onUnread(total): the unread total a mark's answer carried, for the
-   *   Inbox count, when no other mark request overlapped it.
-   * - onRecount(): mark requests overlapped, so their totals may be out of
+   * - onUnread(waiting): the `waiting` count a mark's answer carried
+   *   (unreadWaiting), for the Inbox count, when no other mark request
+   *   overlapped it.
+   * - onRecount(): mark requests overlapped, so their counts may be out of
    *   order; read the count again. Called once the last one settles.
    * - onOtherAccount(): the server refused a mark because another account
    *   signed in since its rows or Page session were read.
    *
-   * @param {{ call: ToolCall, onUnread?: (total: number) => void, onRecount?: () => void, onOtherAccount?: () => void }} options
+   * @param {{ call: ToolCall, onUnread?: (waiting: number) => void, onRecount?: () => void, onOtherAccount?: () => void }} options
    * @param {{ scheduler?: import("rxjs").SchedulerLike, batchMs?: number, holdMs?: number }} [timing]
    */
   constructor(
@@ -184,7 +185,7 @@ export class InboxMarks {
         this.#send(effect);
         return;
       case "observe":
-        this.#onUnread(effect.total);
+        this.#onUnread(effect.waiting);
         return;
       case "recount":
         this.#onRecount();
@@ -222,7 +223,7 @@ export class InboxMarks {
             type: "answered",
             request,
             held: answer?.held === true,
-            total: unreadTotal(answer),
+            waiting: unreadWaiting(answer),
           }),
         error: (error) => {
           this.#dispatch({ type: "failed", request, stop: stopsMarks(error) });

@@ -5764,9 +5764,10 @@ describes either, so they add nothing to an agent's tool list. Both answer
 404 `comment_inbox_unavailable` with the inbox off. They run in the
 account's own Catalog, in its `inbox` lane, outside the serial queue.
 
-`list_comment_inbox` takes `view` (`unread`, the default; `open`;
-`resolved`; `agents`, the open threads a person spoke last in), `limit`
-(1 to 100, default 50), and the cursors `before` and `after`. It answers:
+`list_comment_inbox` takes `view` (`unread`, the default; `waiting`, the
+unread threads the account takes part in; `open`; `resolved`; `agents`, the
+open threads a person spoke last in), `limit` (1 to 100, default 50), and
+the cursors `before` and `after`. It answers:
 
 - `threads`: one row per thread, newest arrival first, with `page_id`,
   `title`, `source`, `page_truncated`, `thread_id`, `status`, `quote`,
@@ -5778,12 +5779,15 @@ account's own Catalog, in its `inbox` lane, outside the serial queue.
 - `cursor`: the inbox's arrival counter now.
 - `next_before`: the `before` of the next page, or null on the last one.
 - `partial`: true when a Page host did not answer and its rows are left out.
-- `unread`: `{ total, shared, pages }`, where `shared` is the part of
-  `total` on Pages the account does not own and `pages` maps a Page id to
-  its count.
+- `unread`: `{ total, shared, waiting, pages }`, where `shared` is the
+  part of `total` on Pages the account does not own, `waiting` is the part
+  of `total` in threads the account takes part in (`participating`), the
+  rows the `waiting` view lists, and `pages` maps a Page id to its count.
 
-A row whose newest message changes takes a new arrival number, so a row
-that moves up during a read is on none of its `next_before` pages. A
+A row whose newest message changes takes a new arrival number, and so does
+a row the account begins taking part in (`participating` turns true), so it
+joins the `waiting` view after any `cursor` returned before. A row that
+moves up during a read is on none of its `next_before` pages. A
 complete read is those pages and then a catch-up: a call with `after` set
 to the first page's `cursor`, and that call's own `next_before` pages with
 the same `after`. A reader that keeps a cursor replaces it only when a
@@ -5799,7 +5803,7 @@ documents this build does not open, as `search_pages` leaves out such a
 hit.
 
 The rows and the `unread` counts are one reading of the inbox, taken before
-any host is asked. `total` and `shared` make no access check: `shared` can
+any host is asked. `total`, `shared` and `waiting` make no access check: `shared` can
 count rows a listing leaves out, and `total - shared` counts only the
 account's own Pages. `pages` names Pages, so it has the account's own Pages
 and the `shared` Pages a host confirmed in the same call, and no other.
@@ -5819,10 +5823,13 @@ read; when it names another account than the signed-in one, the mark is
   a Page's first push to the account; the answer is then `held: false`,
   nothing is kept, and the viewer sends the mark once more a few seconds
   later. A Project id is 400 `project_id_as_page_id`.
-- `{ through }`: every row as it stood at a `cursor` a listing returned. It
-  answers `{ unread }`. A row that arrived later stays unread. A `through`
-  ahead of the inbox's counter is 400: sent again after a lost answer, it
-  would read rows that arrived in between.
+- `{ through, view }`: every row of `view` as it stood at a `cursor` a
+  listing returned. `view` is `unread` (the default, every row) or
+  `waiting` (rows of threads the account takes part in, so an unread thread
+  the account never joined stays unread); any other value, or `view`
+  without `through`, is 400. It answers `{ unread }`. A row that arrived
+  later stays unread. A `through` ahead of the inbox's counter is 400: sent
+  again after a lost answer, it would read rows that arrived in between.
 
 A mark names message ids, so sending one twice changes nothing. Marking
 read is a person's action; an agent's queue is the `agents` view, which
@@ -5830,16 +5837,18 @@ keeps no marks.
 
 #### Comment inbox in the viewer
 
-- **The count.** The library's **Inbox** control shows `unread.total` from
-  one `list_comment_inbox` call with `limit: 1`
+- **The count.** The library's **Inbox** control shows `unread.waiting`,
+  the unread threads waiting on the person, from one `list_comment_inbox`
+  call with `limit: 1`
   ([comment-inbox-count.mjs](viewer/comment-inbox-count.mjs)). The call
   goes out after the library paints, beside its own listing, and again
   when the tab regains focus or becomes visible and on each return to the
   library. Nothing polls. A failed call shows the control without a
   number; `comment_inbox_unavailable` hides it for the account in this
   tab. The answers to the inbox screen's reads and to marks move the
-  number too, and cancel a count call still in flight, so its older total
-  can't come back. Mark requests that overlapped report no total, since
+  number with their own `unread.waiting`, and cancel a count call still in
+  flight, so its older count can't come back. Every number the control
+  takes is a `waiting` count. Mark requests that overlapped report no count, since
   their answers can arrive out of order; the count is read again once the
   last of them settles.
 - **The account.** Every `list_comment_inbox` answer names its
@@ -5852,8 +5861,22 @@ keeps no marks.
   `inbox_other_account` takes the same path.
 - **The screen.** `/inbox` ([Inbox.jsx](viewer/Inbox.jsx)) lists the
   threads newest arrival first, grouped by Page where each Page first
-  appears, with the Comments panel's rows. The view (`unread`, the default;
-  `open`; `resolved`) is the address's `view`. Choosing another view clears
+  appears, with the Comments panel's rows. The view is the address's
+  `view`: **For you** (`waiting`, the default and the bare `/inbox`) lists
+  exactly the threads the Inbox count counts; **Unread** (`unread`) lists
+  every unread thread, new threads on Pages the account owns and never
+  joined included; then **Open** and **Resolved**. An unknown `view` is
+  For you. An empty For you says "Nothing is waiting on you.", and when
+  other threads are unread it says how many and links to Unread. When For
+  you or Unread is read to its end with no rows and its own count above
+  zero, the counted threads are on Pages the account can't open now, and
+  the screen says so, and that **Mark all read** clears them when the
+  credential can write. The count comes from the newest page and the rows
+  from every page, so that holds only when no row arrived during the read
+  (a later page's `cursor` above the first page's). After an arrival the
+  view is read again from its first page once; if that read sees another
+  arrival, the screen says "New activity arrived while the inbox loaded."
+  with **Retry**. Choosing another view clears
   the rows until its first page lands. **Load more** follows
   `next_before`. A page with no rows and a `next_before` (the host left
   out rows it couldn't confirm access to) is followed without a click, up
@@ -5862,7 +5885,9 @@ keeps no marks.
   answer keeps its rows and adds one line, "Some Pages did not answer.",
   with **Retry**, which lists the first page again. The view says it is
   empty only when it was read to its end with nothing left out.
-- **Mark all read** sends `{ through }` with the first answer's `cursor`.
+- **Mark all read** sends `{ through, view }` with the first answer's
+  `cursor`. From For you `view` is `waiting`, so it clears only the rows
+  For you lists; from any other view it is `unread`.
   Choosing another view while it is in flight doesn't cancel it; when it
   lands, the view selected then is listed again. A credential that can't
   write gets no **Mark all read**.

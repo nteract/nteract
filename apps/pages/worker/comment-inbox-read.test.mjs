@@ -16,7 +16,7 @@ import { applyInboxPush, markInboxRead, migrateCommentInbox } from "./user-comme
 
 const OTHER = "user:fixture:other";
 const person = (principal) => ({ principal, displayName: "Person", driver: "Browser" });
-const thread = (thread_id, message_id, author) => ({
+const thread = (thread_id, message_id, author, extra = {}) => ({
   thread_id,
   status: "open",
   quote: "",
@@ -25,6 +25,7 @@ const thread = (thread_id, message_id, author) => ({
   participating: true,
   actors: [author],
   last: { message_id, created_at: "2026-11-30T12:00:00.000Z", author, preview: "Preview" },
+  ...extra,
 });
 
 /** A world whose Catalogs keep inboxes. `push(principal, pageId, threads,
@@ -86,7 +87,7 @@ test("an owner lists its own rows without asking any Page host", async (t) => {
   assert.equal(answer.body.partial, false);
   assert.equal(answer.body.next_before, null);
   assert.equal(answer.body.principal, w.owner);
-  assert.deepEqual(answer.body.unread, { total: 1, shared: 0, pages: { [pageId]: 1 } });
+  assert.deepEqual(answer.body.unread, { total: 1, shared: 0, waiting: 1, pages: { [pageId]: 1 } });
   const [row] = answer.body.threads;
   assert.equal(row.page_id, pageId);
   assert.equal(row.source, "owned");
@@ -111,14 +112,14 @@ test("a shared row is listed only while the Page host admits the account", async
   assert.equal(answer.body.partial, false);
   assert.deepEqual(
     answer.body.unread,
-    { total: 2, shared: 2, pages: { [open]: 1 } },
+    { total: 2, shared: 2, waiting: 2, pages: { [open]: 1 } },
     "the sums make no access check; a Page is named only once its host confirms",
   );
 
   await share(open, w.member, null);
   const revoked = await list("member");
   assert.deepEqual(ids(revoked), [], "a revoked member sees nothing of the row");
-  assert.deepEqual(revoked.body.unread, { total: 2, shared: 2, pages: {} });
+  assert.deepEqual(revoked.body.unread, { total: 2, shared: 2, waiting: 2, pages: {} });
 });
 
 test("a shared row on a Page in Trash is left out", async (t) => {
@@ -168,7 +169,7 @@ test("a Page host that does not answer leaves its rows out and says partial", as
   const answer = await list("member");
   assert.deepEqual(ids(answer), ["up"]);
   assert.equal(answer.body.partial, true);
-  assert.deepEqual(answer.body.unread, { total: 2, shared: 2, pages: { [up]: 1 } });
+  assert.deepEqual(answer.body.unread, { total: 2, shared: 2, waiting: 2, pages: { [up]: 1 } });
   // The partial answer's cursor is already past the row it left out, so a
   // reader that kept it would never be shown that row.
   assert.deepEqual(ids(await list("member", { after: answer.body.cursor })), []);
@@ -206,17 +207,46 @@ test("a mark reads a thread, and mark-all reads what the listing showed", async 
   assert.equal(marked.status, 200, JSON.stringify(marked.body));
   assert.deepEqual(marked.body, {
     held: true,
-    unread: { total: 1, shared: 0, pages: { [pageId]: 1 } },
+    unread: { total: 1, shared: 0, waiting: 1, pages: { [pageId]: 1 } },
   });
   assert.equal(w.faults.get(pageId), "before");
   const listing = await list("owner");
   assert.deepEqual(ids(listing), ["b"]);
   const all = await mark("owner", { through: listing.body.cursor });
   assert.equal(all.status, 200, JSON.stringify(all.body));
-  assert.deepEqual(all.body, { unread: { total: 0, shared: 0, pages: {} } });
+  assert.deepEqual(all.body, { unread: { total: 0, shared: 0, waiting: 0, pages: {} } });
   const ahead = await mark("owner", { through: listing.body.cursor + 1 });
   assert.equal(ahead.status, 400, "a cursor no listing returned");
   assert.equal(ahead.body.code, "invalid_comment_inbox");
+});
+
+test("waiting counts the threads the account takes part in, and its mark-all reads only those", async (t) => {
+  const { w, push, create, list, mark, ids } = await inboxWorld(t);
+  const pageId = await create();
+  push(w.owner, pageId, [
+    thread("joined", "m1", person(OTHER)),
+    thread("owned-only", "m2", person(OTHER), { participating: false }),
+  ]);
+  const waiting = await list("owner", { view: "waiting" });
+  assert.equal(waiting.status, 200, JSON.stringify(waiting.body));
+  assert.deepEqual(ids(waiting), ["joined"], "the waiting view lists what waiting counts");
+  assert.deepEqual(waiting.body.unread, {
+    total: 2,
+    shared: 0,
+    waiting: 1,
+    pages: { [pageId]: 2 },
+  });
+  const all = await mark("owner", { through: waiting.body.cursor, view: "waiting" });
+  assert.equal(all.status, 200, JSON.stringify(all.body));
+  const left = { total: 1, shared: 0, waiting: 0, pages: { [pageId]: 1 } };
+  assert.deepEqual(all.body, { unread: left });
+  assert.deepEqual(
+    ids(await list("owner")),
+    ["owned-only"],
+    "the thread never joined stays unread",
+  );
+  const rest = await mark("owner", { through: waiting.body.cursor, view: "unread" });
+  assert.deepEqual(rest.body.unread, { total: 0, shared: 0, waiting: 0, pages: {} });
 });
 
 test("a mark is kept only for a Page the inbox holds, and asks no Page host", async (t) => {
@@ -234,14 +264,14 @@ test("a mark is kept only for a Page the inbox holds, and asks no Page host", as
   const ahead = await mark("member", { page_id: pageId, marks });
   assert.equal(ahead.status, 200, JSON.stringify(ahead.body));
   assert.equal(ahead.body.held, false);
-  assert.deepEqual(ahead.body.unread, { total: 0, shared: 0, pages: {} });
+  assert.deepEqual(ahead.body.unread, { total: 0, shared: 0, waiting: 0, pages: {} });
   assert.equal(kept(), 0);
   push(w.member, pageId, [thread("a", "m1", person(OTHER))], "shared");
   const again = await mark("member", { page_id: pageId, marks });
   assert.equal(again.body.held, true);
   assert.deepEqual(
     again.body.unread,
-    { total: 0, shared: 0, pages: {} },
+    { total: 0, shared: 0, waiting: 0, pages: {} },
     "a mark names only the account's own Pages in its counts",
   );
   assert.equal(w.faults.get(pageId), "before", "no mark reached the Page host");
@@ -314,12 +344,13 @@ test("a listing's rows and counts are one reading of the inbox", async (t) => {
     answer.threads.map((row) => [row.thread_id, row.unread]),
     [["a", true]],
   );
-  assert.deepEqual(answer.unread, { total: 1, shared: 1, pages: { [PAGE]: 1 } });
+  assert.deepEqual(answer.unread, { total: 1, shared: 1, waiting: 1, pages: { [PAGE]: 1 } });
 });
 
 test("malformed calls are refused before anything is asked or written", async (t) => {
   const { w, create, list, mark } = await inboxWorld(t);
   const pageId = await create();
+  const marks = [{ thread_id: "a", message_id: "m1" }];
   w.faults.set(pageId, "before");
   for (const [call, args, code] of [
     [list, { view: "everything" }, "invalid_comment_inbox"],
@@ -331,6 +362,11 @@ test("malformed calls are refused before anything is asked or written", async (t
     [mark, { through: -1 }, "invalid_comment_inbox"],
     [mark, { through: 1 }, "invalid_comment_inbox"],
     [mark, { through: 1, page_id: pageId }, "invalid_comment_inbox"],
+    [mark, { through: 0, view: "open" }, "invalid_comment_inbox"],
+    [mark, { through: 0, view: null }, "invalid_comment_inbox"],
+    [mark, { through: 0, view: "" }, "invalid_comment_inbox"],
+    [mark, { page_id: pageId, marks, view: null }, "invalid_comment_inbox"],
+    [mark, { page_id: pageId, marks, view: "waiting" }, "invalid_comment_inbox"],
   ]) {
     const refused = await call("owner", args);
     assert.equal(refused.status, 400, JSON.stringify([args, refused.body]));
