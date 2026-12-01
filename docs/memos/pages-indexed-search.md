@@ -493,13 +493,12 @@ Made 2026-11-30.
    the access check, and a backfill, behind one gate that is off by default.
    Opens, Project members and link-audience readers come later.
 7. **Search is its own MCP tool, `search_pages`.** Not a mode on
-   `list_pages`. It takes four arguments, each with one meaning, and returns
+   `list_pages`. It takes five arguments, each with one meaning, and returns
    ranked Pages with passages and no cursor. A mode would have left seven of
    `list_pages`' eleven arguments without meaning and put two result shapes
    under one name, and the portable schema subset cannot say "only in this
-   mode". The cost is one more tool, 24 where the gate is set, and about
-   1.5 KB on 38 KB of tool definitions. The tool is listed only where the
-   gate is set.
+   mode". The cost is one more tool and about 1.2 KB on 24 KB of tool
+   definitions. The tool is listed only where the gate is set.
 
 ## Open questions
 
