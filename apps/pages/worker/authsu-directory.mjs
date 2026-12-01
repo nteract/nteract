@@ -12,7 +12,7 @@
  * authsu gives the organization no name in the token, so Pages names it
  * `AUTHSU_ORGANIZATION_NAME`. Issuers offering directory:read also let
  * members search and re-resolve colleagues using their own access grant. */
-import { openServerSecret, sealServerSecret } from "@nteract/session";
+import { issuerProfilePicture, openServerSecret, sealServerSecret } from "@nteract/session";
 import {
   DirectoryUnavailable,
   DirectoryProtocolError,
@@ -20,12 +20,7 @@ import {
   MEMBER_SEARCH,
   retryAfterMs,
 } from "./organization-directory.mjs";
-import {
-  authsuIssuer,
-  authsuPicture,
-  authsuPrincipal,
-  authsuPrincipalNamespace,
-} from "./authsu-config.mjs";
+import { authsuIssuer, authsuPrincipal, authsuPrincipalNamespace } from "./authsu-config.mjs";
 import { authsuFetch, discardBody, readLimited } from "./authsu-http.mjs";
 
 export const DIRECTORY_SCOPE = "directory:read";
@@ -163,7 +158,7 @@ async function lookup(env, fetcher, { principal, organizationId, credential }, s
     members: members.map(({ id, name, picture }) => ({
       id,
       name,
-      imageUrl: authsuPicture(issuer, picture),
+      imageUrl: issuerProfilePicture(issuer, picture),
       accountId: id,
     })),
   };

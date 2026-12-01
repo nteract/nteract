@@ -413,6 +413,37 @@ function devIdentity(): AuthenticatedConnection {
   };
 }
 
+describe("server account picture", () => {
+  it("keeps a bounded public picture only from the configured origin", async () => {
+    const env = { NOTEBOOK_CLOUD_APP_SESSION_SECRET: SESSION_SECRET };
+    const identity = oidcIdentity();
+    const origin = "https://auth.example";
+    const create = (pictureOrigin?: string) =>
+      createServerAppSession(env, identity, "session-a", 2000, 1000, { pictureOrigin });
+    identity.metadata.avatarUrl = origin + "/p.jpg";
+    assert.equal((await create()).avatarUrl, undefined);
+    assert.equal((await create(origin)).avatarUrl, origin + "/p.jpg");
+    for (const invalid of [
+      undefined,
+      "",
+      "bad",
+      "https://elsewhere.example/p",
+      origin + "/p".repeat(1025),
+      "https://user@auth.example/p",
+      "blob:https://auth.example/one",
+      "http://auth.example/p",
+    ]) {
+      identity.metadata.avatarUrl = invalid;
+      assert.equal((await create(origin)).avatarUrl, undefined);
+    }
+    const local = "http://127.0.0.1:8788";
+    identity.metadata.avatarUrl = local + "/p";
+    assert.equal((await create(local)).avatarUrl, local + "/p");
+    identity.metadata.avatarUrl = "http://auth.example/p";
+    assert.equal((await create("http://auth.example")).avatarUrl, undefined);
+  });
+});
+
 describe("server account email", () => {
   it("seals only an opted-in, verified address and binds it to that person's session", async () => {
     const env = { NOTEBOOK_CLOUD_APP_SESSION_SECRET: SESSION_SECRET };

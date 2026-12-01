@@ -12,7 +12,6 @@ import { identityProvider } from "../identity-provider.mjs";
 import {
   authsuClientDocument,
   authsuIdentity,
-  authsuPicture,
   authsuSignIn,
   AUTHSU_CLIENT_PATH,
 } from "./authsu-config.mjs";
@@ -191,21 +190,6 @@ test("a sign-in that starts and ends in one browser makes a session for the pers
   assert.equal(stored.includes(person.email), false);
   assert.equal(stored.includes("susu_at_"), false);
   assert.equal(stored.includes("susu_rt_"), false);
-});
-
-test("authsu pictures stay on the configured issuer", () => {
-  const issuer = "https://auth.example";
-  for (const bad of [
-    undefined,
-    {},
-    "not a URL",
-    "http://auth.example/p.jpg",
-    "https://elsewhere.example/p.jpg",
-    "https://user@auth.example/p",
-    "blob:https://auth.example/one",
-  ])
-    assert.equal(authsuPicture(issuer, bad), null);
-  assert.equal(authsuPicture(issuer, issuer + "/p.jpg"), issuer + "/p.jpg");
 });
 
 test("an address authsu reports is never treated as verified", async (t) => {

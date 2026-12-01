@@ -68,8 +68,8 @@ export interface ProviderSessionEnvironment extends AppSessionEnvironment {
 export interface ProviderSessionOptions {
   /** Keep the verified address sealed for the signed-in person's own account menu. */
   retainAccountEmail?: boolean;
-  /** Keep the public profile image selected by the identity provider. */
-  retainAvatarUrl?: boolean;
+  /** Accept profile images only from this origin. */
+  pictureOrigin?: string | null;
   /** Told about the sign-in, for an application's audit log. Never fails it. */
   onAuthEvent?: (event: { type: "sign_in"; principal: string }) => void;
 }

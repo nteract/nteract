@@ -21,8 +21,8 @@ export function signInFailurePage({ status, accountRejected }) {
   );
 }
 
-export const signInCallbackOptions = {
+export const signInCallbackOptions = (env) => ({
   homePath: SIGN_IN_HOME,
-  ...browserSessionOptions,
+  ...browserSessionOptions(env),
   failurePage: signInFailurePage,
-};
+});

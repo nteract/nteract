@@ -129,7 +129,7 @@ export interface ServerOidcCallbackFailure {
 interface AccountProfileOptions {
   /** Keep the verified address sealed for the signed-in person's own account menu. */
   retainAccountEmail?: boolean;
-  retainAvatarUrl?: boolean;
+  pictureOrigin?: string | null;
 }
 
 export interface ServerOidcCallbackOptions extends AccountProfileOptions {

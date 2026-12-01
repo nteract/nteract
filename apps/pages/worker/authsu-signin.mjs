@@ -24,6 +24,7 @@
  * the address without a verification proof (authsu-config.mjs). */
 import {
   createServerSession,
+  issuerProfilePicture,
   evictOidcMetadata,
   loadOidcMetadata,
   ServerSessionGrantRejected,
@@ -44,7 +45,6 @@ import {
   AUTHSU_SCOPE,
   authsuClientDocument,
   authsuIdentity,
-  authsuPicture,
   authsuSignIn,
 } from "./authsu-config.mjs";
 import {
@@ -358,7 +358,7 @@ function signInFailed(status, reason, returnTo = "/") {
  * person at sign-in, bounded so a sealed bundle stays small. */
 const MAX_PROFILE_LENGTH = 512;
 function profileOf(config, claims) {
-  const picture = authsuPicture(config.issuer, claims.picture);
+  const picture = issuerProfilePicture(config.issuer, claims.picture);
   const keep = (value) =>
     typeof value === "string" && value.trim()
       ? value.trim().slice(0, MAX_PROFILE_LENGTH)
@@ -569,7 +569,7 @@ async function completeLogin(request, env, config, fetcher) {
             ...(directoryScope && { directoryScope: true }),
           },
         },
-        { ...browserSessionOptions, retainAvatarUrl: true },
+        browserSessionOptions(env),
       );
     } catch {
       return finish(signInFailed(503, "session_unrecorded", returnTo));

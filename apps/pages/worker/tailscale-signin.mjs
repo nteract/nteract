@@ -93,7 +93,7 @@ async function signIn(request, env, config) {
     request,
     env,
     grantFor(config, requester),
-    browserSessionOptions,
+    browserSessionOptions(env),
   );
   return noStore(
     new Response(null, { status: 303, headers: { Location: returnTo, "Set-Cookie": cookie } }),
