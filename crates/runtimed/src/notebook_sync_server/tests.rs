@@ -8999,6 +8999,67 @@ async fn test_check_and_broadcast_sync_state_captured_uv_prewarmed_reports_addit
 }
 
 #[tokio::test]
+async fn clearing_the_last_metadata_section_clears_prewarmed_pixi_drift() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (room, _path) = test_room_with_path(&tmp, "clear-pixi.ipynb");
+    *room.runtime_agent_launched_config.write().await = Some(LaunchedEnvConfig::default());
+    room.state
+        .with_doc(|sd| {
+            sd.set_kernel_info("python", "python", "pixi:prewarmed")?;
+            sd.set_lifecycle(&RuntimeLifecycle::Running(KernelActivity::Idle))
+        })
+        .unwrap();
+
+    room.doc
+        .write()
+        .await
+        .add_pixi_dependency("polars")
+        .unwrap();
+    check_and_broadcast_sync_state(&room).await;
+    assert_eq!(
+        room.state.read(|sd| sd.read_state().env.added).unwrap(),
+        ["polars"]
+    );
+
+    {
+        let mut doc = room.doc.write().await;
+        doc.clear_pixi_section().unwrap();
+        assert!(doc.get_metadata_snapshot().is_none());
+    }
+    check_and_broadcast_sync_state(&room).await;
+    let env = room.state.read(|sd| sd.read_state().env).unwrap();
+    assert!(env.in_sync);
+    assert!(env.added.is_empty());
+}
+
+#[tokio::test]
+async fn inline_pixi_edit_preserves_project_environment_sync_state() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (room, _path) = test_room_with_path(&tmp, "project.ipynb");
+    *room.runtime_agent_launched_config.write().await = Some(LaunchedEnvConfig {
+        pyproject_path: Some(tmp.path().join("pyproject.toml")),
+        ..Default::default()
+    });
+    room.state
+        .with_doc(|sd| {
+            sd.set_kernel_info("python", "python", "uv:pyproject")?;
+            sd.set_lifecycle(&RuntimeLifecycle::Running(KernelActivity::Idle))?;
+            sd.set_env_sync(true, &[], &[], false, false)
+        })
+        .unwrap();
+
+    room.doc
+        .write()
+        .await
+        .add_pixi_dependency("polars")
+        .unwrap();
+    check_and_broadcast_sync_state(&room).await;
+    let env = room.state.read(|sd| sd.read_state().env).unwrap();
+    assert!(env.in_sync);
+    assert!(env.added.is_empty());
+}
+
+#[tokio::test]
 async fn test_check_and_broadcast_sync_state_no_metadata() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (room, _path) = test_room_with_path(&tmp, "no_meta.ipynb");

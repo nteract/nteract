@@ -914,19 +914,12 @@ pub(crate) async fn process_markdown_assets(room: &NotebookRoom) {
 /// Check if the current metadata differs from kernel's launched config and broadcast sync state.
 /// Called after metadata sync to notify all clients about dependency drift.
 ///
-/// Handles two cases:
-/// 1. Kernel launched with inline deps - track drift (additions/removals)
-/// 2. Kernel launched with prewarmed - detect when user adds inline deps (needs restart)
+/// Tracked environments compare against their launch baseline. A prewarmed
+/// kernel without a baseline reports inline additions until they are cleared.
 pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
-    // Get current metadata from doc
-    let current_metadata = {
-        let doc = room.doc.read().await;
-        doc.get_metadata_snapshot()
-    };
+    use notebook_protocol::connection::{EnvSource, PackageManager};
 
-    let Some(current_metadata) = current_metadata else {
-        return;
-    };
+    let current_metadata = room.doc.read().await.get_metadata_snapshot();
 
     // Read launched_config from room (set when runtime agent launched/restarted).
     // Clone the config and drop the guard before any `.await` to avoid holding
@@ -939,16 +932,22 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
         }
     };
 
-    // Check kernel is actually running via RuntimeStateDoc
-    {
-        let lifecycle = room
-            .state
-            .read(|sd| sd.read_state().kernel.lifecycle)
-            .unwrap_or(RuntimeLifecycle::NotStarted);
-        if !matches!(lifecycle, RuntimeLifecycle::Running(_)) {
-            return;
-        }
+    let Ok(kernel) = room.state.read(|sd| sd.read_state().kernel) else {
+        return;
+    };
+    if !matches!(kernel.lifecycle, RuntimeLifecycle::Running(_)) {
+        return;
     }
+    let prewarmed = matches!(
+        EnvSource::parse(&kernel.env_source),
+        EnvSource::Prewarmed(_)
+    );
+    let current_metadata = match current_metadata {
+        Some(metadata) => metadata,
+        // Clearing the last dependency section can remove the entire snapshot.
+        None if prewarmed => NotebookMetadataSnapshot::default(),
+        None => return,
+    };
 
     if launched.local_environment.is_some() {
         if let Err(error) = room
@@ -970,7 +969,6 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
     if is_tracking {
         // Kernel launched with inline deps - compute drift
         let diff = compute_env_sync_diff(&launched, &current_metadata);
-        let _in_sync = diff.is_none();
 
         // Write to RuntimeStateDoc
         if let Err(e) = room.state.with_doc(|sd| match &diff {
@@ -986,29 +984,24 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
             warn!("[runtime-state] {}", e);
         }
     } else {
-        // Kernel launched with prewarmed - check if metadata now has inline deps
-        let current_inline = check_inline_deps(&current_metadata);
-
-        if let Some(ref inline_source) = current_inline {
-            use notebook_protocol::connection::{EnvSource, PackageManager};
-            let added = match inline_source {
-                EnvSource::Inline(PackageManager::Uv) => {
-                    get_inline_uv_deps(&current_metadata).unwrap_or_default()
-                }
-                EnvSource::Inline(PackageManager::Conda) => {
-                    get_inline_conda_deps(&current_metadata).unwrap_or_default()
-                }
-                _ => vec![],
-            };
-
-            if !added.is_empty() {
-                if let Err(e) = room
-                    .state
-                    .with_doc(|sd| sd.set_env_sync(false, &added, &[], false, false))
-                {
-                    warn!("[runtime-state] {}", e);
-                }
+        // Without a tracked baseline, report the selected inline package list.
+        let added = match check_inline_deps(&current_metadata) {
+            Some(EnvSource::Inline(PackageManager::Uv)) => current_metadata.uv_dependencies(),
+            Some(EnvSource::Inline(PackageManager::Conda)) => current_metadata.conda_dependencies(),
+            Some(EnvSource::Inline(PackageManager::Pixi)) if prewarmed => {
+                current_metadata.pixi_dependencies()
             }
+            _ => &[],
+        };
+
+        if added.is_empty() && !prewarmed {
+            return;
+        }
+        if let Err(e) = room
+            .state
+            .with_doc(|sd| sd.set_env_sync(added.is_empty(), added, &[], false, false))
+        {
+            warn!("[runtime-state] {}", e);
         }
     }
 }
