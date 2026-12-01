@@ -319,6 +319,13 @@ export class SyncHost {
     });
   }
 
+  /** Resolves once the work queued for `id` so far has run: every frame
+   * handed over before the call is applied or refused, and its `change`
+   * listeners have run. Never rejects; an unknown `id` resolves at once. */
+  async settled(id) {
+    await this.#docs.get(id)?.queue;
+  }
+
   /** Heads of the last durable commit (what /api/saved reports). */
   async durableHeads(id) {
     const doc = this.#docs.get(id);

@@ -194,10 +194,18 @@ export const SEARCH_PUSH_KEY = "host/search-push";
 
 const isRevision = (value) => Number.isSafeInteger(value) && value >= 0;
 
-/** The stored record, or null when there is none. A record without
- * `contentUpdatedAt` reads with it null. Throws for a malformed one: reading
- * it as absent would restart its revision. */
+/** The stored search push record (`SEARCH_PUSH_KEY`), as pushRecord reads
+ * it. */
 export function searchPushRecord(value) {
+  return pushRecord(value, "search push");
+}
+
+/** A stored push record of this shape, or null when there is none: the
+ * search push record, and the comment inbox's (comment-inbox-push.mjs),
+ * which `label` names in the error. A record without `contentUpdatedAt`
+ * reads with it null. Throws for a malformed one: reading it as absent would
+ * restart its revision. */
+export function pushRecord(value, label) {
   if (value === undefined || value === null) return null;
   const valid =
     typeof value === "object" &&
@@ -211,7 +219,7 @@ export function searchPushRecord(value) {
     value.held !== null &&
     typeof value.held === "object" &&
     Object.values(value.held).every(isRevision);
-  if (!valid) throw Error("The search push record is malformed");
+  if (!valid) throw Error(`The ${label} record is malformed`);
   return value.contentUpdatedAt === undefined ? { ...value, contentUpdatedAt: null } : value;
 }
 

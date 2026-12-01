@@ -30,6 +30,14 @@
  *   may wait for the serial queue or for another request in this lane. The
  *   Catalog checks that a `/internal/catalog` request in this lane names
  *   `search_pages` and refuses anything else.
+ * - `inbox`: the comment inbox (user-comment-inbox.mjs).
+ *   `/internal/comment-inbox-push` and `/internal/comment-inbox-remove` from
+ *   Page hosts. This lane writes only the inbox tables in the object's
+ *   SQLite, each write one synchronous transaction, and never awaits another
+ *   host. A Page host calls it while this Catalog's queue waits on that same
+ *   host: a purge the Catalog started removes the Page from this inbox
+ *   before it answers. In the queue that call would wait for the purge that
+ *   is waiting for it.
  *
  * The gateway builds every Catalog forward with `forwarded()`, which copies
  * only an allowlist of the caller's headers, so a client can't send
@@ -45,14 +53,18 @@ export const SEARCH_LANE = "search";
 /** Host-only routes of the `search` lane. */
 const SEARCH_PATHS = new Set(["/internal/search-push", "/internal/search-remove"]);
 
-/** `queued`, `location`, `discovery`, `cards` or `search` for one Catalog
- * request. */
+/** Host-only routes of the `inbox` lane. */
+const INBOX_PATHS = new Set(["/internal/comment-inbox-push", "/internal/comment-inbox-remove"]);
+
+/** `queued`, `location`, `discovery`, `cards`, `search` or `inbox` for one
+ * Catalog request. */
 export function catalogLane(request) {
   const { pathname } = new URL(request.url);
   if (pathname === "/internal/location") return "location";
   if (pathname === "/internal/project-discovery" || pathname === "/internal/space/access-changed")
     return "discovery";
   if (SEARCH_PATHS.has(pathname)) return "search";
+  if (INBOX_PATHS.has(pathname)) return "inbox";
   if (pathname === "/internal/catalog") {
     const lane = request.headers.get(CATALOG_LANE_HEADER);
     if (lane === CARDS_LANE) return "cards";

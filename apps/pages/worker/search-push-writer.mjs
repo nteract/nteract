@@ -73,103 +73,109 @@ const ms = (value, label) => {
 const attempts = (state) => count(state.attempt, "attempt");
 const at = (event) => ms(event.now, "now");
 
-export const searchPushWriterMachine = defineMachine({
-  name: "search-push-writer",
-  states: ["unread", "idle", "queued", "syncing", "waiting", "stopped"],
-  events: ["restored", "requested", "start", "tick", "synced", "failed", "stop"],
-  initial: { name: "unread" },
-  unreachable: [
-    ["unread", "synced", "only a running pass reports an outcome"],
-    ["unread", "failed", "only a running pass reports an outcome"],
-    ["idle", "synced", "only a running pass reports an outcome"],
-    ["idle", "failed", "only a running pass reports an outcome"],
-    ["queued", "synced", "only a running pass reports an outcome"],
-    ["queued", "failed", "only a running pass reports an outcome"],
-    ["waiting", "synced", "only a running pass reports an outcome"],
-    ["waiting", "failed", "only a running pass reports an outcome"],
-  ],
-  cases: {
-    "unread/restored": ["pending", "settled"],
-    "syncing/requested": ["first", "again"],
-    "waiting/tick": ["early", "due"],
-    "syncing/synced": ["done", "again"],
-    "syncing/failed": ["done", "again"],
-  },
-  validate: {
-    states: {
-      unread: () => {},
-      idle: () => {},
-      queued: attempts,
-      syncing: (state) => {
-        attempts(state);
-        if (typeof state.again !== "boolean") throw Error("again must be a boolean");
-      },
-      waiting: (state) => {
-        count(state.attempt, "attempt", 1);
-        ms(state.retryAt, "retryAt");
-      },
-      stopped: () => {},
+/** The machine the module comment describes, named `name`. The search push
+ * writer and the comment inbox writer (comment-inbox-writer.mjs) each run
+ * one, so a change to its states or transitions changes both. */
+export const pushWriterMachine = (name) =>
+  defineMachine({
+    name,
+    states: ["unread", "idle", "queued", "syncing", "waiting", "stopped"],
+    events: ["restored", "requested", "start", "tick", "synced", "failed", "stop"],
+    initial: { name: "unread" },
+    unreachable: [
+      ["unread", "synced", "only a running pass reports an outcome"],
+      ["unread", "failed", "only a running pass reports an outcome"],
+      ["idle", "synced", "only a running pass reports an outcome"],
+      ["idle", "failed", "only a running pass reports an outcome"],
+      ["queued", "synced", "only a running pass reports an outcome"],
+      ["queued", "failed", "only a running pass reports an outcome"],
+      ["waiting", "synced", "only a running pass reports an outcome"],
+      ["waiting", "failed", "only a running pass reports an outcome"],
+    ],
+    cases: {
+      "unread/restored": ["pending", "settled"],
+      "syncing/requested": ["first", "again"],
+      "waiting/tick": ["early", "due"],
+      "syncing/synced": ["done", "again"],
+      "syncing/failed": ["done", "again"],
     },
-    events: {
-      restored: (event) => {
-        if (typeof event.pending !== "boolean") throw Error("pending must be a boolean");
+    validate: {
+      states: {
+        unread: () => {},
+        idle: () => {},
+        queued: attempts,
+        syncing: (state) => {
+          attempts(state);
+          if (typeof state.again !== "boolean") throw Error("again must be a boolean");
+        },
+        waiting: (state) => {
+          count(state.attempt, "attempt", 1);
+          ms(state.retryAt, "retryAt");
+        },
+        stopped: () => {},
       },
-      requested: () => {},
-      start: () => {},
-      tick: at,
-      synced: () => {},
-      failed: at,
-      stop: () => {},
+      events: {
+        restored: (event) => {
+          if (typeof event.pending !== "boolean") throw Error("pending must be a boolean");
+        },
+        requested: () => {},
+        start: () => {},
+        tick: at,
+        synced: () => {},
+        failed: at,
+        stop: () => {},
+      },
+      effects: { sync: () => {} },
     },
-    effects: { sync: () => {} },
-  },
-  transition(state, event) {
-    if (state.name === "stopped") return reject(state, "the Page host stopped");
-    const queue = (attempt) => ({ state: { name: "queued", attempt }, effects: [] });
-    const run = (attempt) => ({
-      state: { name: "syncing", again: false, attempt },
-      effects: [{ type: "sync" }],
-    });
-    switch (event.type) {
-      case "restored":
-        if (state.name !== "unread") return reject(state, "the writer is past its restore");
-        return event.pending ? queue(0) : { state: { name: "idle" }, effects: [] };
-      case "requested":
-        // Before the read nothing is known: the pass reads the record itself.
-        if (state.name === "unread" || state.name === "idle") return queue(0);
-        if (state.name === "waiting") return queue(state.attempt);
-        if (state.name === "syncing")
-          return state.again
-            ? reject(state, "another pass is already asked for")
-            : { state: { ...state, again: true }, effects: [] };
-        return reject(state, "a pass is already queued");
-      case "start":
-        if (state.name === "queued") return run(state.attempt);
-        if (state.name === "syncing") return reject(state, "a pass is running");
-        return reject(state, "no pass is queued");
-      case "tick":
-        if (state.name !== "waiting") return reject(state, "no retry waits");
-        if (event.now < state.retryAt) return reject(state, "the retry is not due yet");
-        return run(state.attempt);
-      case "synced":
-        // syncing only (see unreachable).
-        if (state.again) return queue(0);
-        return { state: { name: "idle" }, effects: [] };
-      case "failed": {
-        // syncing only (see unreachable). A request during the failed pass
-        // queues at once, as one during `waiting` does.
-        const attempt = state.attempt + 1;
-        if (state.again) return queue(attempt);
-        return {
-          state: { name: "waiting", attempt, retryAt: event.now + retryDelay(attempt) },
-          effects: [],
-        };
+    transition(state, event) {
+      if (state.name === "stopped") return reject(state, "the Page host stopped");
+      const queue = (attempt) => ({ state: { name: "queued", attempt }, effects: [] });
+      const run = (attempt) => ({
+        state: { name: "syncing", again: false, attempt },
+        effects: [{ type: "sync" }],
+      });
+      switch (event.type) {
+        case "restored":
+          if (state.name !== "unread") return reject(state, "the writer is past its restore");
+          return event.pending ? queue(0) : { state: { name: "idle" }, effects: [] };
+        case "requested":
+          // Before the read nothing is known: the pass reads the record itself.
+          if (state.name === "unread" || state.name === "idle") return queue(0);
+          if (state.name === "waiting") return queue(state.attempt);
+          if (state.name === "syncing")
+            return state.again
+              ? reject(state, "another pass is already asked for")
+              : { state: { ...state, again: true }, effects: [] };
+          return reject(state, "a pass is already queued");
+        case "start":
+          if (state.name === "queued") return run(state.attempt);
+          if (state.name === "syncing") return reject(state, "a pass is running");
+          return reject(state, "no pass is queued");
+        case "tick":
+          if (state.name !== "waiting") return reject(state, "no retry waits");
+          if (event.now < state.retryAt) return reject(state, "the retry is not due yet");
+          return run(state.attempt);
+        case "synced":
+          // syncing only (see unreachable).
+          if (state.again) return queue(0);
+          return { state: { name: "idle" }, effects: [] };
+        case "failed": {
+          // syncing only (see unreachable). A request during the failed pass
+          // queues at once, as one during `waiting` does.
+          const attempt = state.attempt + 1;
+          if (state.again) return queue(attempt);
+          return {
+            state: { name: "waiting", attempt, retryAt: event.now + retryDelay(attempt) },
+            effects: [],
+          };
+        }
+        case "stop":
+          return { state: { name: "stopped" }, effects: [] };
       }
-      case "stop":
-        return { state: { name: "stopped" }, effects: [] };
-    }
-  },
-});
+    },
+  });
+
+export const searchPushWriterMachine = pushWriterMachine("search-push-writer");
 
 /**
  * Runs the machine for one Page host.

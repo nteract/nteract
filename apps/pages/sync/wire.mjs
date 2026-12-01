@@ -155,7 +155,9 @@ export function socketTransport(
  * SyncHost transport for a Cloudflare/celld hibernatable WebSocket accepted
  * via `ctx.acceptWebSocket(socket)`. Events arrive through Durable Object
  * methods (`webSocketMessage`, `webSocketClose`, `webSocketError`) and are
- * forwarded via the returned controller.
+ * forwarded via the returned controller. `deliverMessage` returns the frame
+ * it handed to the transport's handlers, or undefined for a closed socket
+ * or a frame it refused.
  */
 export function hibernatingSocketTransport(
   socket,
@@ -205,7 +207,7 @@ export function hibernatingSocketTransport(
   return {
     transport,
     deliverMessage(data) {
-      if (closed) return;
+      if (closed) return undefined;
       const raw =
         data instanceof ArrayBuffer
           ? new Uint8Array(data)
@@ -225,9 +227,11 @@ export function hibernatingSocketTransport(
         } catch {
           /* Telemetry must never prevent rejecting a malformed frame. */
         }
-        return transport.close(4400, "request_rejected");
+        transport.close(4400, "request_rejected");
+        return undefined;
       }
       for (const h of messages) h(frame);
+      return frame;
     },
     deliverClose(code, reason) {
       finish(pendingClose ?? { code, reason, peer: true });
