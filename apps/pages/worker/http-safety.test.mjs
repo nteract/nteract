@@ -143,10 +143,7 @@ test("readBoundedBytes with awaitCancel: false does not hang on a blocked tee br
       return new Promise(() => {});
     },
   });
-  await assert.rejects(
-    readBoundedBytes(blocked, 5, { awaitCancel: false }),
-    BodyTooLargeError,
-  );
+  await assert.rejects(readBoundedBytes(blocked, 5, { awaitCancel: false }), BodyTooLargeError);
   assert.equal(cancelStarted, true);
   assert.equal(blocked.locked, false);
 
