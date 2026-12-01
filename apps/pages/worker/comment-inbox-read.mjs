@@ -185,11 +185,12 @@ export function markInbox({ storage, principal, args }) {
   if (args.through !== undefined && args.through !== null) {
     if (args.page_id !== undefined || args.marks !== undefined)
       throw new CommentInboxError("through doesn't combine with page_id or marks");
-    markInboxReadThrough(storage, { through: args.through, view: args.view ?? undefined });
+    // Only an omitted view takes the default; markInboxReadThrough refuses
+    // null and every other value.
+    markInboxReadThrough(storage, { through: args.through, view: args.view });
     return { unread: unread() };
   }
-  if (args.view !== undefined && args.view !== null)
-    throw new CommentInboxError("view goes with through");
+  if (args.view !== undefined) throw new CommentInboxError("view goes with through");
   const held = markInboxRead(storage, { pageId: args.page_id, marks: args.marks });
   return { held, unread: unread() };
 }

@@ -13,9 +13,12 @@
  * them are decided here and nowhere else:
  *
  * - Order. `comment_inbox_state` holds a counter. A row takes the next
- *   number as its `activity_seq` when it is new or its newest message
- *   changed, so the inbox sorts by arrival and a reader's cursor is one
- *   number for every Page. A message's `created_at` is its author's clock
+ *   number as its `activity_seq` when it is new, its newest message
+ *   changed, or the account began taking part in it (`participating` went
+ *   from false to true), so the inbox sorts by arrival and a reader's
+ *   cursor is one number for every Page. A row that joins the `waiting`
+ *   view always arrives after any cursor a listing returned before it
+ *   joined. A message's `created_at` is its author's clock
  *   and orders nothing.
  * - Read marks. `comment_inbox_reads` holds, per thread, the ids of the
  *   last few messages the account's person was shown as its newest
@@ -391,8 +394,11 @@ function reserveActivity(sql, count) {
  * tombstone that no revision passes, or for a purged Page.
  *
  * A row keeps its `activity_seq` while its newest message is the one
- * stored. A new row, or a row whose newest message changed, takes the next
- * numbers, the push's newest row the highest. Unless the push is
+ * stored and the account's taking part is unchanged. A new row, a row whose
+ * newest message changed, and a row the account began taking part in take
+ * the next numbers, the push's newest row the highest. The last keeps a
+ * Mark all read of the `waiting` view (markInboxReadThrough) from marking a
+ * row that joined that view after the listing whose cursor it sends. Unless the push is
  * `truncated`, a thread the inbox held and the push does not name loses its
  * read marks: the thread is gone, or this account no longer takes part in
  * it. Marks for a thread the inbox never held stay, because the person's
@@ -416,16 +422,20 @@ export function applyInboxPush(storage, push, { source, now = Date.now() }) {
     const held = new Map(
       sql
         .exec(
-          `SELECT thread_id, last_message_id, activity_seq
+          `SELECT thread_id, last_message_id, participating, activity_seq
           FROM comment_inbox_threads WHERE page_id = ?`,
           push.page_id,
         )
         .toArray()
         .map((row) => [row.thread_id, row]),
     );
-    const moved = threads.filter(
-      (thread) => held.get(thread.thread_id)?.last_message_id !== thread.last.message_id,
-    );
+    const moved = threads.filter((thread) => {
+      const stored = held.get(thread.thread_id);
+      return (
+        stored?.last_message_id !== thread.last.message_id ||
+        (!stored.participating && thread.participating)
+      );
+    });
     // The push lists newest activity first, so its last moved row arrived
     // earliest.
     let next = moved.length ? reserveActivity(sql, moved.length) : 0;

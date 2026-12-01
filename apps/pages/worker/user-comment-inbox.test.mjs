@@ -490,6 +490,25 @@ test("waiting counts and lists the unread threads the account takes part in", (t
   assert.deepEqual(ids({ view: "waiting" }), ["owned-only", "joined"]);
 });
 
+test("a thread the account joins without a new message arrives after an older cursor", (t) => {
+  const { storage, apply, list, ids } = inbox(t);
+  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER), { participating: false })]));
+  const { cursor } = list({ view: "waiting" });
+  assert.deepEqual(ids({ view: "waiting" }), []);
+  // The account's offline reply merges before the newest message: the
+  // newest message is the same, and the account now takes part.
+  apply(push(PAGE, 2, [thread("a", "m1", person(OTHER), { message_count: 2 })]));
+  const [row] = list({ view: "waiting" }).threads;
+  assert.ok(row.activity_seq > cursor, "joining takes a new arrival number");
+  assert.deepEqual(ids({ view: "waiting", after: cursor }), ["a"], "a catch-up finds it");
+  markInboxReadThrough(storage, { through: cursor, view: "waiting" });
+  assert.deepEqual(ids({ view: "waiting" }), ["a"], "a Mark all read from before it joined");
+  assert.equal(list({ view: "waiting" }).threads[0].unread, true);
+  // A push that changes nothing keeps the number.
+  apply(push(PAGE, 3, [thread("a", "m1", person(OTHER), { message_count: 2 })]));
+  assert.equal(list({ view: "waiting" }).threads[0].activity_seq, row.activity_seq);
+});
+
 test("mark-all for waiting leaves unread threads the account never joined unread", (t) => {
   const { storage, apply, list, ids } = inbox(t);
   apply(

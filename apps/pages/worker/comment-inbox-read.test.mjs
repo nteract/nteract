@@ -363,6 +363,9 @@ test("malformed calls are refused before anything is asked or written", async (t
     [mark, { through: 1 }, "invalid_comment_inbox"],
     [mark, { through: 1, page_id: pageId }, "invalid_comment_inbox"],
     [mark, { through: 0, view: "open" }, "invalid_comment_inbox"],
+    [mark, { through: 0, view: null }, "invalid_comment_inbox"],
+    [mark, { through: 0, view: "" }, "invalid_comment_inbox"],
+    [mark, { page_id: pageId, marks, view: null }, "invalid_comment_inbox"],
     [mark, { page_id: pageId, marks, view: "waiting" }, "invalid_comment_inbox"],
   ]) {
     const refused = await call("owner", args);
