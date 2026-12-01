@@ -147,13 +147,15 @@ export class ClientHandle {
 
   /**
    * Apply a local Automerge change synchronously, notify listeners, persist
-   * asynchronously, and schedule outbound sync.
+   * asynchronously, and schedule outbound sync. Returns a promise that resolves
+   * once persisted or rejects if local persistence fails.
    * @param {(doc: any) => void} callback
    * @param {A.ChangeOptions<any>} [options]
+   * @returns {Promise<void>}
    */
   change(callback, options) {
     if (this.#deleted) throw new SyncClientError("change", "deleted", "Document is deleted");
-    this.#client._change(this.#treeId, this, callback, options);
+    return this.#client._change(this.#treeId, this, callback, options);
   }
 
   /**
@@ -551,10 +553,7 @@ export class SyncClient {
         waiter.reject(new SyncClientError("synchronize", "deleted", "Deleted"));
       await tree.queue.catch(() => {});
       await this.#store.remove(id);
-      if (tree.doc) {
-        A.free(tree.doc);
-        tree.doc = null;
-      }
+      tree.doc = null;
     } finally {
       this.#deleting.delete(id);
       release();
@@ -683,6 +682,7 @@ export class SyncClient {
    * @param {ClientHandle} sourceHandle
    * @param {(doc: any) => void} callback
    * @param {A.ChangeOptions<any>} [options]
+   * @returns {Promise<void>}
    */
   _change(treeId, sourceHandle, callback, options) {
     this.#assertOpen("change");
@@ -690,6 +690,7 @@ export class SyncClient {
     if (!tree || tree.deleted || !tree.doc)
       throw new SyncClientError("change", "not-ready", "Document is not ready");
     const before = tree.doc;
+    const beforeHeads = A.getHeads(before);
     /** @type {A.Patch[]} */
     let patches = [];
     /** @type {A.PatchInfo<any> | null} */
@@ -703,9 +704,22 @@ export class SyncClient {
       },
     };
     const next = A.change(before, changeOpts, callback);
+    if (next === before || sameHeads(beforeHeads, A.getHeads(next))) {
+      tree.doc = next;
+      return Promise.resolve();
+    }
     const change = A.getLastLocalChange(next);
-    if (!change) return;
+    if (!change) {
+      tree.doc = next;
+      return Promise.resolve();
+    }
     if (change.byteLength > this.#opts.maxRecordBytes) {
+      // A.change mutated the shared Automerge handle and marked `before` outdated;
+      // clone a fresh handle at `beforeHeads` so later edits still work and the
+      // refused change is never advertised to the host.
+      const rolledBack = A.clone(A.view(next, beforeHeads), { actor: A.getActorId(next) });
+      tree.doc = rolledBack;
+      for (const handle of Array.from(tree.handles)) handle._snapshotDoc(rolledBack);
       throw new SyncClientError("store", "invalid-record", "Record exceeds its size limit");
     }
     tree.doc = next;
@@ -731,13 +745,15 @@ export class SyncClient {
         if (tree.scheduledSync === token) tree.scheduledSync = 0;
       }
     };
-    void this.#enqueue(tree, async () => {
-      try {
-        await this.#persist(tree, change);
-      } finally {
-        releaseAndSchedule();
-      }
-    }).catch(() => {});
+    return /** @type {Promise<void>} */ (
+      this.#enqueue(tree, async () => {
+        try {
+          await this.#persist(tree, change);
+        } finally {
+          releaseAndSchedule();
+        }
+      })
+    );
   }
 
   /**
@@ -752,12 +768,22 @@ export class SyncClient {
     const before = tree.doc;
     const beforeHeads = A.getHeads(before);
     const next = callback(before);
-    if (!next || next === before) return;
+    if (!next || next === before || sameHeads(beforeHeads, A.getHeads(next))) {
+      if (next) tree.doc = next;
+      return;
+    }
     const added = A.getChangesSince(next, beforeHeads);
-    if (!added.length) return;
+    if (!added.length) {
+      tree.doc = next;
+      return;
+    }
     for (const blob of added) {
-      if (blob.byteLength > this.#opts.maxRecordBytes)
+      if (blob.byteLength > this.#opts.maxRecordBytes) {
+        const rolledBack = A.clone(A.view(next, beforeHeads), { actor: A.getActorId(next) });
+        tree.doc = rolledBack;
+        for (const handle of Array.from(tree.handles)) handle._snapshotDoc(rolledBack);
         throw new SyncClientError("store", "invalid-record", "Record exceeds its size limit");
+      }
     }
     const chunk = concat(added);
     tree.doc = next;
@@ -1177,6 +1203,14 @@ function hasData(tree) {
 /** @param {TreeState} tree @returns {string[]} */
 function headsOf(tree) {
   return tree.doc ? [...A.getHeads(tree.doc)].sort() : [];
+}
+
+/**
+ * @param {string[]} left
+ * @param {string[]} right
+ */
+function sameHeads(left, right) {
+  return left.length === right.length && left.every((head, i) => head === right[i]);
 }
 
 /**

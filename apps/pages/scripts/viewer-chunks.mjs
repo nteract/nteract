@@ -89,7 +89,7 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
   return {
     entryPoints: { app: path.join(app, "viewer/main.jsx") },
     alias: {
-      // Automerge Repo's default CBOR decoder probes new Function at startup,
+      // cbor-x's default decoder probes new Function at startup,
       // which reports a violation under the viewer's script-src policy.
       "cbor-x": require.resolve("cbor-x/index-no-eval"),
       // Resolve shared UI imports from this workspace so the shell and

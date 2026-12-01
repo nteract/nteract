@@ -40,15 +40,13 @@ export function assertStoredSize(key, byteLength) {
  * @returns {void}
  */
 export function assertDocumentLimits(doc) {
-  const changes = A.getAllChanges(doc);
-  let total = 0;
-  for (const change of changes) {
-    const size = change.byteLength;
-    if (size + 512 > BACKEND_LIMITS.maxRecordBytes)
+  for (const change of A.getAllChanges(doc)) {
+    if (change.byteLength + 512 > BACKEND_LIMITS.maxRecordBytes)
       tooLarge("This prototype limits each history record to 900 KiB");
-    total += size;
   }
-  if (total > BACKEND_LIMITS.maxSnapshotBytes)
+  // Measure compacted storage (what the host persists on compaction and gates
+  // in plain sync), not raw per-change headers which inflate small edits ~16x.
+  if (A.save(doc).byteLength > BACKEND_LIMITS.maxSnapshotBytes)
     tooLarge("This prototype limits document history to 16 MiB");
 }
 

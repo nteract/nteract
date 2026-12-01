@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
+import { assertDocumentLimits } from "../model/limits.mjs";
 import { documentIdToBinary } from "../shared/automerge-url.mjs";
 import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore, OBJECT_PART_BYTES } from "./doc-store.mjs";
@@ -376,4 +378,109 @@ test("a document snapshot is bounded by the snapshot limit, not the record limit
     (e) => e.code === "invalid-record",
   );
   await backend.close();
+});
+
+test("an oversized local change rolls back cleanly and never syncs", async () => {
+  const bytes = new MemoryByteStore();
+  const sent = [];
+  const client = await SyncClient.load({
+    store: new DocStore(bytes),
+    maxRecordBytes: 1024,
+  });
+  const handle = await client.create({ text: "init" });
+  const initHeads = A.getHeads(handle.doc());
+  const huge = crypto.getRandomValues(new Uint8Array(2500)).join(",");
+  assert.throws(
+    () =>
+      handle.change((d) => {
+        d.text = huge;
+      }),
+    (e) => e.code === "invalid-record",
+  );
+  assert.equal(handle.doc().text, "init");
+  assert.deepEqual(A.getHeads(handle.doc()), initHeads);
+  // Subsequent edits still succeed on the rolled-back handle.
+  await handle.change((d) => {
+    d.text = "small";
+  });
+  assert.equal(handle.doc().text, "small");
+  client.addConnection({
+    send: (frame) => sent.push(frame),
+    onMessage: () => {},
+    onClose: () => {},
+    close: () => {},
+  });
+  await idle();
+  assert.ok(sent.length > 0);
+  const firstHeads = A.decodeSyncMessage(sent[0].m).heads;
+  assert.deepEqual(firstHeads, A.getHeads(handle.doc()));
+  await client.close();
+});
+
+test("handle.change returns a persistence promise that rejects on storage failure", async () => {
+  const bytes = new MemoryByteStore();
+  const client = await SyncClient.load({ store: new DocStore(bytes) });
+  const handle = await client.create({ n: 0 });
+  bytes.failNext();
+  await assert.rejects(
+    handle.change((d) => {
+      d.n = 1;
+    }),
+  );
+  await assert.rejects(client.close(), (e) => e.code === "io");
+});
+
+test("a no-op handle.change emits nothing, writes no chunk, and schedules no sync", async () => {
+  const bytes = new MemoryByteStore();
+  let scheduled = 0;
+  const client = await SyncClient.load({
+    store: new DocStore(bytes),
+    scheduleLocalSync: (_id, start) => {
+      scheduled++;
+      queueMicrotask(start);
+    },
+  });
+  const handle = await client.create({ n: 1 });
+  await client.flush();
+  const writesBefore = bytes.writes;
+  const scheduledBefore = scheduled;
+  let emitted = 0;
+  handle.on("change", () => emitted++);
+  await handle.change(() => {});
+  await client.flush();
+  assert.equal(emitted, 0);
+  assert.equal(bytes.writes, writesBefore);
+  assert.equal(scheduled, scheduledBefore);
+  await client.close();
+});
+
+test("store rejects corrupt Automerge checksums and malformed headers", async () => {
+  const client = await SyncClient.load({
+    store: new DocStore(new MemoryByteStore()),
+  });
+  const id = newId();
+  const valid = A.save(A.from({ text: "ok" }));
+  const badChecksum = valid.slice();
+  badChecksum[5] ^= 0xff;
+  for (const bad of [new Uint8Array(), new Uint8Array([1, 2, 3, 4]), badChecksum]) {
+    await assert.rejects(client.store(id, bad), (e) => e.code === "invalid-record");
+  }
+  await client.close();
+});
+
+test("assertDocumentLimits measures compacted snapshot size instead of raw change sum", () => {
+  let doc = A.from({ text: "" }, { actor: "ab".repeat(16) });
+  for (let i = 0; i < 500; i++) {
+    doc = A.change(doc, (d) => {
+      A.splice(d, ["text"], i, 0, "a");
+    });
+  }
+  assert.doesNotThrow(() => assertDocumentLimits(doc));
+  const oversized = A.from({
+    text: randomBytes(700 * 1024).toString("base64"),
+  });
+  assert.throws(
+    () => assertDocumentLimits(oversized),
+    (e) => e.status === 413,
+  );
 });
