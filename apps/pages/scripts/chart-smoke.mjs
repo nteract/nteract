@@ -1,7 +1,8 @@
 // Headless browser smoke for Vega-Lite charts inside @nteract/output-frame:
 // verifies cross-origin sandboxed iframe rendering, interactive Vega-Lite
 // controls (bound slider + hover tooltip + point selection), live light/dark
-// theme switching, bounded PNG snapshots, and card-mode rasterization.
+// theme switching, bounded PNG snapshots, card-mode rasterization, and zero
+// off-origin requests from a hostile declarative spec.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -23,6 +24,7 @@ await mkdir(outDir, { recursive: true });
 const site = await mkdtemp(path.join(tmpdir(), "pages-chart-smoke-"));
 
 let siteServer;
+let attackerServer;
 let outputFrame;
 let browser;
 
@@ -30,6 +32,15 @@ try {
   await writeFrameHtml(app);
   const catalog = await buildLibraryCatalog(app);
   await writeLibraryCatalog(path.join(site, "catalog"), catalog);
+
+  const attackerHits = [];
+  attackerServer = createServer((req, res) => {
+    attackerHits.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end("blocked");
+  });
+  await new Promise((resolve) => attackerServer.listen(0, "127.0.0.1", resolve));
+  const attackerOrigin = `http://127.0.0.1:${attackerServer.address().port}`;
 
   await build({
     entryPoints: [path.join(app, "scripts/fixtures/chart-fixture.mjs")],
@@ -67,6 +78,7 @@ try {
   <head>
     <meta charset="utf-8" />
     <meta name="pages-output-frame-url" content="${frameUrl}" />
+    <meta name="pages-chart-smoke-attacker" content="${attackerOrigin}" />
     <link rel="stylesheet" href="/styles.css" />
     <style>
       :root { --background: #fff; --foreground: #111827; --muted-foreground: #6b7280; --border: #e5e7eb; --card: #fff; --card-foreground: #111827; }
@@ -128,6 +140,14 @@ try {
   const context = await browser.newContext({ viewport: { width: 960, height: 1200 } });
   const page = await context.newPage();
   const errors = [];
+  const offOriginRequests = [];
+  const allowedOrigins = new Set([new URL(pageOrigin).origin, outputFrame.origin]);
+  page.on("request", (req) => {
+    const url = req.url();
+    if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+    const origin = new URL(url).origin;
+    if (!allowedOrigins.has(origin)) offOriginRequests.push(`${req.resourceType()} ${url}`);
+  });
   page.on("pageerror", (error) => errors.push(error.stack || String(error)));
   page.on("response", (res) => {
     if (res.status() >= 400) errors.push(`HTTP ${res.status()} ${res.url()}`);
@@ -138,8 +158,8 @@ try {
 
   await page.goto(pageOrigin);
   const figures = page.locator("figure.pages-chart");
-  await expect(figures).toHaveCount(3);
-  for (let i = 0; i < 3; i++) {
+  await expect(figures).toHaveCount(4);
+  for (let i = 0; i < 4; i++) {
     await expect
       .poll(async () => await figures.nth(i).getAttribute("data-chart-status"), { timeout: 15000 })
       .not.toBe("drawing");
@@ -205,6 +225,41 @@ try {
   await page.waitForTimeout(300);
   await expect(firstFrame.locator("path[role='graphics-symbol']")).toHaveCount(4);
   await expect(interactiveFrame.locator("path[role='graphics-symbol']")).toHaveCount(2);
+
+  // 7. Hostile spec renders cleanly, preserves frame <head>, emits text-only
+  // tooltips (no <img>), blocks cursor/paint/font/background URLs, and issues
+  // zero off-origin network requests even when hovered.
+  const hostileFrame = figures.nth(3).frameLocator(".pages-chart-canvas iframe");
+  const hostileBars = hostileFrame.locator('path[aria-roledescription="bar"]');
+  await expect(hostileBars).toHaveCount(4);
+  await hostileBars.first().hover();
+  const hostileTooltip = hostileFrame.locator("#vg-tooltip-element");
+  await expect(hostileTooltip).toHaveClass(/visible/);
+  await expect(hostileTooltip).toContainText("tooltip.png");
+  await expect(hostileTooltip.locator("img")).toHaveCount(0);
+  await expect(hostileFrame.locator("head style[data-pages-vega]")).toHaveCount(1);
+  await expect(hostileFrame.locator('input[type="image"]')).toHaveCount(0);
+  const hostileDom = await hostileFrame.locator("body").evaluate((body) => ({
+    bodyCursor: body.style.cursor,
+    rootCursor: body.querySelector(".pages-vega-root")?.style.cursor ?? "",
+    pointFill: body.querySelector('path[aria-roledescription="point"]')?.getAttribute("fill"),
+    pointStroke: body.querySelector('path[aria-roledescription="point"]')?.getAttribute("stroke"),
+  }));
+  assert.equal(hostileDom.bodyCursor, "", "body cursor stays untouched");
+  assert.equal(/url\(/i.test(hostileDom.rootCursor), false, "root cursor has no url()");
+  assert.equal(hostileDom.pointFill, null, "unsafe fill url() stripped");
+  assert.equal(hostileDom.pointStroke, null, "unsafe stroke url() stripped");
+  assert.deepEqual(
+    attackerHits,
+    [],
+    `hostile chart reached off-origin server: ${attackerHits.join(", ")}`,
+  );
+  assert.deepEqual(
+    offOriginRequests,
+    [],
+    `hostile chart made off-origin requests: ${offOriginRequests.join(", ")}`,
+  );
+
   await page.screenshot({ path: path.join(outDir, "chart-smoke-dark.png"), fullPage: true });
 
   assert.deepEqual(errors, [], `unexpected browser errors: ${errors.join("\n")}`);
@@ -215,5 +270,6 @@ try {
   await browser?.close();
   await outputFrame?.close();
   if (siteServer) await new Promise((resolve) => siteServer.close(resolve));
+  if (attackerServer) await new Promise((resolve) => attackerServer.close(resolve));
   await rm(site, { recursive: true, force: true });
 }
