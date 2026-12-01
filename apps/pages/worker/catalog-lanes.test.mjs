@@ -38,6 +38,12 @@ test("catalogLane: search routes and the search header on /internal/catalog take
   assert.equal(lane("/internal/search-sync"), "queued");
 });
 
+test("catalogLane: the comment inbox's host routes take the inbox lane", () => {
+  assert.equal(lane("/internal/comment-inbox-push"), "inbox");
+  assert.equal(lane("/internal/comment-inbox-remove"), "inbox");
+  assert.equal(lane("/internal/comment-inbox"), "queued");
+});
+
 async function cardsWorld(t) {
   const w = await world(t);
   const assets = cardBucket();

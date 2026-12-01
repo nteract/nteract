@@ -154,3 +154,25 @@ test("with the gate off a purged Page's removal still applies, and creates no ta
   });
   assert.equal(commentInboxExists(w.catalog(other).ctx.storage), false);
 });
+
+test("an inbox delivery lands while the Catalog's queue is held", async (t) => {
+  const w = await inboxWorld(t);
+  // A purge this Catalog started holds its queue until the Page host
+  // answers, and the host removes the Page from this inbox before it does.
+  let release;
+  const running = w.catalog(owner).queue(() => new Promise((resolve) => (release = resolve)));
+  const delivered = w.host(owner, "/internal/comment-inbox-push", {
+    source: "owned",
+    push: push(1),
+  });
+  let timer;
+  const answer = await Promise.race([
+    delivered,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error("the push waited for the queue")), 2000);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  assert.deepEqual(answer, { status: 200, body: { applied: true } });
+  release();
+  await running;
+});

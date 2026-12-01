@@ -1,3 +1,4 @@
+// @ts-check
 /** The values that say the comment inbox is on, as unset does, compared
  * without case. Every other value turns it off. */
 const ON_VALUES = new Set(["true", "1", "on", "yes"]);
@@ -32,6 +33,9 @@ const ON_VALUES = new Set(["true", "1", "on", "yes"]);
  * The Page hosts and the Catalogs read the same value, so one deployment is
  * all on or all off. A host with the inbox on that pushes to a Catalog
  * still off (a deploy in progress) gets a 404 and retries later.
+ *
+ * @param {{ PAGES_COMMENT_INBOX?: unknown } | null | undefined} env
+ * @returns {boolean}
  */
 export function commentInboxEnabled(env) {
   const raw = env?.PAGES_COMMENT_INBOX;

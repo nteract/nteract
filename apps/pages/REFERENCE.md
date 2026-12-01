@@ -5706,6 +5706,12 @@ needs any mark, so it counts once. A Catalog keeps a thread's last four
 marks, so a mark that arrives ahead of its push, or a late one for an older
 message, does not make a read thread unread.
 
+A Catalog takes a push or a removal outside its serial queue, in the `inbox`
+lane ([catalog-lanes.mjs](worker/catalog-lanes.mjs)). A purge the Catalog
+started holds that queue until the Page host answers, and the host removes
+the Page from this same inbox first, so a queued removal would wait on the
+purge that waits on it.
+
 In each Catalog the rows live in `comment_inbox_threads`, the fences and
 tombstones in `comment_inbox_pages`, and the read marks and arrival counter
 in `comment_inbox_reads` and `comment_inbox_state`

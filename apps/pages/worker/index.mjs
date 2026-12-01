@@ -2381,12 +2381,13 @@ export class Catalog {
     if (lane === "discovery") return this.run(request);
     // A gateway forward that asks for phase timings gets them back in an
     // internal header (server-timing.mjs). `queue` is the wait for this
-    // Catalog's serial queue; a `cards` or `search` request never waits
-    // there and records no `queue` phase.
+    // Catalog's serial queue; a `cards`, `search` or `inbox` request never
+    // waits there and records no `queue` phase.
     const timing = request.headers.has(TIMING_REQUEST_HEADER) ? createTiming() : NO_TIMING;
     attachTiming(request, timing);
     let started;
-    if (lane === "cards" || lane === "search") started = this.run(request, { lane });
+    if (lane === "cards" || lane === "search" || lane === "inbox")
+      started = this.run(request, { lane });
     else {
       const endQueue = timing.start("queue");
       started = this.queue(() => {
@@ -2598,9 +2599,10 @@ export class Catalog {
   async locationShape() {
     return migrateLocationShape(this.storage);
   }
-  /** One Catalog request. `lane` is `cards` or `search` for a request that
-   * runs outside the serial queue (catalog-lanes.mjs); a `cards` request may
-   * only name `page_cards`, a `search` one only `search_pages` or a search
+  /** One Catalog request. `lane` is `cards`, `search` or `inbox` for a
+   * request that runs outside the serial queue (catalog-lanes.mjs); a
+   * `cards` request may only name `page_cards`, a `search` one only
+   * `search_pages` or a search route, and an `inbox` one is always an inbox
    * route. */
   async run(request, { lane = "queued" } = {}) {
     try {
