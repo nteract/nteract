@@ -156,5 +156,69 @@ describe("refresh-machine", () => {
     expect(stepRefresh(lapsed.state, { type: "abandoned_deleted" }).state.kind).toBe(
       "done_expired",
     );
+    // A missed abandoned delete while following immediately finishes if another owner updated/deleted the row.
+    expect(
+      stepRefresh(lapsed.state, {
+        type: "abandoned_missed",
+        generationChanged: true,
+        rowAbsent: false,
+      }).state.kind,
+    ).toBe("done_updated");
+    expect(
+      stepRefresh(lapsed.state, {
+        type: "abandoned_missed",
+        generationChanged: false,
+        rowAbsent: true,
+      }).state.kind,
+    ).toBe("done_updated");
+    // Same generation still present continues polling until cap.
+    expect(
+      stepRefresh(lapsed.state, {
+        type: "abandoned_missed",
+        generationChanged: false,
+        rowAbsent: false,
+      }),
+    ).toEqual({
+      state: { kind: "waiting_poll", polls: 2 },
+      effects: [{ type: "schedule_poll", delayMs: REFRESH_POLL_MS }],
+    });
+  });
+
+  it("handles claim_lost by following the new owner or accepting a saved generation", () => {
+    const claimable = { access_expires_at: NOW, lease: null, lease_until: 0, retry_after: 0 };
+    const claiming = stepRefresh(INITIAL_REFRESH_STATE, {
+      type: "start",
+      row: claimable,
+      now: NOW,
+    }).state;
+
+    // Owner already advanced generation before we reloaded.
+    expect(
+      stepRefresh(claiming, {
+        type: "claim_lost",
+        row: { ...claimable, generation: 2 },
+        initialGeneration: 1,
+        now: NOW,
+      }).state.kind,
+    ).toBe("done_updated");
+
+    // Another owner holds the lease on the same generation -> poll.
+    expect(
+      stepRefresh(claiming, {
+        type: "claim_lost",
+        row: {
+          access_expires_at: NOW,
+          lease: "other",
+          lease_until: NOW + 30,
+          retry_after: 0,
+          generation: 1,
+        },
+        initialGeneration: 1,
+        now: NOW,
+      }),
+    ).toEqual({
+      state: { kind: "waiting_poll", polls: 1 },
+      effects: [{ type: "schedule_poll", delayMs: REFRESH_POLL_MS }],
+    });
   });
 });

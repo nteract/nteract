@@ -48,7 +48,7 @@ export {
   encodePrincipalComponent,
 };
 
-function isLoopbackWorkerRequest(
+export function isLoopbackWorkerRequest(
   request: Request,
   url = new URL(request.url),
   options: { trustHeaders?: boolean } = {},

@@ -21,6 +21,7 @@ import {
   serverSessionContext,
   serverSessionCookie,
   touchServerSession,
+  type ServerSessionEnvironment,
   type ServerSessionRow,
 } from "./oidc-session-store.ts";
 import {
@@ -61,18 +62,20 @@ export {
   type ServerSessionProvider,
 };
 
-export interface ServerOidcEnvironment extends IdentityEnvironment, SessionKeyringEnvironment {
+export interface ServerOidcEnvironment
+  extends IdentityEnvironment, ServerSessionEnvironment, SessionKeyringEnvironment {
   DB?: SessionDatabase;
   NOTEBOOK_CLOUD_PUBLIC_ORIGIN?: string;
   NOTEBOOK_CLOUD_OIDC_REDIRECT_URI?: string;
   NOTEBOOK_CLOUD_OIDC_CLIENT_SECRET?: string;
   NOTEBOOK_CLOUD_OIDC_TOKEN_AUTH_METHOD?: string;
-  NOTEBOOK_CLOUD_OIDC_TOKEN_ENDPOINT_AUTH_METHOD?: string;
-  NOTEBOOK_CLOUD_OIDC_SCOPES?: string;
   NOTEBOOK_CLOUD_LOCAL_OIDC?: string;
-  NOTEBOOK_CLOUD_COOKIE_DOMAIN?: string;
 }
 type Env = ServerOidcEnvironment;
+
+const defaultServerOidcLog: ServerOidcLogger = (level, event, fields) => {
+  console[level]("[session]", { event, timestamp: new Date().toISOString(), ...fields });
+};
 
 const LOGIN_COOKIE = "__Host-nteract_cloud_oidc_login";
 const LOGIN_SECONDS = 600;
@@ -366,7 +369,7 @@ function logFailure(
         : error instanceof ProviderUnavailable
           ? "provider_unavailable"
           : "validation_or_storage";
-  log?.("warn", event, {
+  (log ?? defaultServerOidcLog)("warn", event, {
     phase,
     kind,
     ...(reason ? { reason } : {}),
@@ -1135,7 +1138,7 @@ async function endAbandonedSession(
     .run();
   if (removed.meta?.changes !== 1) return false;
   // Static fields only: no session id, principal or token.
-  options.log?.("warn", "auth.server_session.expired", {
+  (options.log ?? defaultServerOidcLog)("warn", "auth.server_session.expired", {
     phase: "refresh",
     kind: "lease_abandoned",
   });

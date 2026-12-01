@@ -147,6 +147,7 @@ export {
   authenticateRequestWithProviders,
   encodePrincipalComponent,
   isAnonymousViewer,
+  isLoopbackWorkerRequest,
   operatorFromActorLabelOrOperator,
   parseActorLabel,
   parseScope,
@@ -172,5 +173,7 @@ export {
   type ServerOidcCallbackFailure,
   type ServerOidcCallbackOptions,
   type ServerOidcEnvironment,
+  type ServerOidcLogFieldValue,
+  type ServerOidcLogger,
   type ServerOidcSessionOptions,
 } from "./server-oidc.ts";

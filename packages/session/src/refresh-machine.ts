@@ -155,10 +155,10 @@ export function stepRefresh(state: RefreshState, event: RefreshEvent): RefreshTr
         return { state: { kind: "done_expired" }, effects: [] };
       }
       if (event.type === "abandoned_missed") {
+        if (event.rowAbsent || event.generationChanged) {
+          return { state: { kind: "done_updated" }, effects: [] };
+        }
         if (state.origin === "initial") {
-          if (event.rowAbsent || event.generationChanged) {
-            return { state: { kind: "done_updated" }, effects: [] };
-          }
           return { state: { kind: "done_unavailable" }, effects: [] };
         }
         if (state.polls >= REFRESH_MAX_POLLS) {

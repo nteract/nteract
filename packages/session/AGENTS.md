@@ -24,8 +24,9 @@ Browser sign-in sessions for nteract notebooks and Pages. This is auth code.
 - The store tests run on in-memory `node:sqlite` through `SessionDatabase`.
   For each new write, test that stale row values cannot overwrite newer state.
   Test expiry at the boundary second.
-- `apps/notebook-cloud/src/server-oidc.ts` drives the refresh lifecycle: the
-  lease claim, the retry delay, the abandoned-lease end, and the wait loop.
-  Code that moves here follows the repository state-machine rule: named states
-  and events, one pure transition function, effects after the transition.
+- `src/server-oidc.ts` drives the refresh lifecycle through the pure state
+  machine in `src/refresh-machine.ts` (lease claim, retry delay, abandoned-lease
+  end, and owner-wait poll loop). Any further async auth lifecycle code added
+  here follows the repository state-machine rule: named states and events, one
+  pure transition function, effects after the transition.
 - Never log or return a session token, a sealed secret, or a key.
