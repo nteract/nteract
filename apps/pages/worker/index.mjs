@@ -8770,7 +8770,6 @@ export class Page {
       const unopened = this.formatRefusal();
       if (unopened && !RECORD_ROUTES.includes(url.pathname)) throw unopened;
       if (url.pathname === "/internal/comment-authors") {
-        if (state !== "active") throw new HttpError(404, "Page unavailable");
         const { principals } = await readJson(request);
         const wanted = new Set(principals);
         const authors = [];

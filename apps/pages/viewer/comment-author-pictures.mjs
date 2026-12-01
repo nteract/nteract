@@ -1,7 +1,7 @@
 // @ts-check
 import { useEffect, useMemo, useState } from "react";
 import { isAgentAuthor } from "../model/comment-actor.mjs";
-import { request } from "./request.mjs";
+import { isUnansweredFailure, request } from "./request.mjs";
 
 /**
  * @param {Array<{messages?: Array<{deletedAt?: unknown, author?: {principal?: string, driver?: string}}>}>} threads
@@ -37,11 +37,14 @@ export function useCommentAuthorPictures(pageId, reader, threads) {
     const endpoint = `/api/pages/${encodeURIComponent(pageId)}/comment-author-pictures`;
     const scope = { pageId, reader };
     const controller = new AbortController();
+    const principals = JSON.parse(authors);
+    const pictures = new Map();
+    let offset = 0;
     async function load() {
-      const principals = JSON.parse(authors);
-      const pictures = new Map();
-      for (let i = 0; i < principals.length; i += 50) {
-        const batch = principals.slice(i, i + 50);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("focus", resume);
+      while (offset < principals.length && !controller.signal.aborted) {
+        const batch = principals.slice(offset, offset + 50);
         const response = await request(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -52,12 +55,28 @@ export function useCommentAuthorPictures(pageId, reader, threads) {
           const url = response.pictures?.[principal];
           if (typeof url === "string") pictures.set(principal, url);
         }
+        offset += batch.length;
+        if (!controller.signal.aborted) setResult({ ...scope, pictures: new Map(pictures) });
       }
-      if (!controller.signal.aborted) setResult({ ...scope, pictures });
     }
     // Pictures are optional. Initials also work offline or after access changes.
-    void load().catch(() => {});
-    return () => controller.abort();
+    function resume() {
+      void load().catch((error) => {
+        if (controller.signal.aborted) return;
+        if (isUnansweredFailure(error)) {
+          window.addEventListener("online", resume);
+          window.addEventListener("focus", resume);
+        } else {
+          setResult(null);
+        }
+      });
+    }
+    resume();
+    return () => {
+      controller.abort();
+      window.removeEventListener("online", resume);
+      window.removeEventListener("focus", resume);
+    };
   }, [pageId, reader, authors]);
   return pageId && reader && result?.pageId === pageId && result.reader === reader
     ? result.pictures

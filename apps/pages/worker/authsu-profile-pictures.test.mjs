@@ -69,8 +69,10 @@ test("a verified removal fences delayed older tokens, and a cross-origin claim c
   await observe(issuer + "/one", 10, 99);
   await observe(issuer + "/one", 10, 100);
   assert.equal(await picture(), undefined);
-  await observe(issuer + "/two", 10, 150);
+  await observe(issuer + "/one", 10, 120);
+  assert.equal(await picture(), undefined);
+  await observe(issuer + "/two", 11, 150);
   assert.equal(await picture(), issuer + "/two");
-  await observe("https://elsewhere.test/image", 11, 200);
+  await observe("https://elsewhere.test/image", 11, 140);
   assert.equal(await picture(), undefined);
 });

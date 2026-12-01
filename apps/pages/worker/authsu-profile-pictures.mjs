@@ -53,9 +53,10 @@ export async function recordAuthsuProfilePicture(
      ON CONFLICT (issuer, principal) DO UPDATE SET
        picture = excluded.picture, issued_at = excluded.issued_at,
        requested_at_ms = excluded.requested_at_ms
-     WHERE (excluded.issued_at, excluded.requested_at_ms) > (issued_at, requested_at_ms)
-        OR ((excluded.issued_at, excluded.requested_at_ms) = (issued_at, requested_at_ms)
-            AND excluded.picture IS NULL)`,
+     WHERE excluded.issued_at > issued_at
+        OR (excluded.issued_at = issued_at AND
+            (excluded.picture IS NULL OR
+             (picture IS NOT NULL AND excluded.requested_at_ms > requested_at_ms)))`,
     )
     .bind(issuer, principal, issuerProfilePicture(issuer, picture), issuedAt, requestedAtMs)
     .run();
