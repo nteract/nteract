@@ -27,7 +27,7 @@ import {
   UserRound,
   Unplug,
 } from "lucide-react";
-import { ProfilePicture } from "./ProfilePicture.jsx";
+import { ProfilePicture, ViewerProfile } from "./ProfilePicture.jsx";
 import { observeSignedOut, request, tool } from "./request.mjs";
 import {
   failureMessage,
@@ -2711,7 +2711,9 @@ function App() {
   // Page blocks and comments read what's open, whose own links get no glyph.
   return (
     <CurrentPage.Provider value={session?.pageId ?? null}>
-      <CurrentProject.Provider value={currentProjectId}>{body}</CurrentProject.Provider>
+      <CurrentProject.Provider value={currentProjectId}>
+        <ViewerProfile.Provider value={menuAccount}>{body}</ViewerProfile.Provider>
+      </CurrentProject.Provider>
     </CurrentPage.Provider>
   );
 }

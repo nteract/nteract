@@ -193,6 +193,12 @@ button.anchor-chip:hover {
   letter-spacing: 0.01em;
   user-select: none;
 }
+.comment-avatar-picture {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
 .comment-avatar-agent {
   border-radius: 30%;
 }
