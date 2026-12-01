@@ -345,7 +345,8 @@ function App() {
   }
   const bootPreviewState = useStore(bootPreview.store);
   const editorUnavailable = useStore(editor.store, editorFailed);
-  // The Inbox count, for the Comments panel's Next waiting thread control.
+  // The Inbox count, for the Comments panel's Next waiting thread control:
+  // loaded while threads wait or the count is unknown.
   const inbox = useStore(inboxCount.store);
   // The account's Projects, once list_projects answered for this account.
   const projectState = useStore(projectList.store);
@@ -2513,17 +2514,16 @@ function App() {
                     : undefined
                 }
                 next={
-                  inbox.waiting > 0
+                  inbox.principal && inbox.waiting !== 0 && inbox.name !== "unavailable"
                     ? (thread) => (
                         <Suspense fallback={null}>
                           <NextWaiting
                             call={tool}
                             onOtherAccount={() => accountHooks.otherAccount()}
                             open={open}
-                            principal={inbox.principal}
+                            count={inboxCount}
                             pageId={session.pageId}
                             threadId={thread.id}
-                            waiting={inbox.waiting}
                           />
                         </Suspense>
                       )

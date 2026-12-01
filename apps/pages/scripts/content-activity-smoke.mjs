@@ -356,6 +356,11 @@ async function checkInbox(pageId, title) {
   const next = tab.getByRole("button", { name: /^Next waiting thread, \d+ waiting$/ });
   await expect(next).toBeVisible();
   await tab.screenshot({ path: path.join(output, "next-waiting.png") });
+  // Closing the panel takes the control with it; reopening brings it back.
+  await tab.getByRole("button", { name: "Close comments" }).click();
+  await expect(next).toHaveCount(0);
+  await tab.getByRole("button", { name: "Comments", exact: true }).click();
+  await expect(next).toBeVisible();
   await tab.setViewportSize({ width: 390, height: 844 });
   await expect(next).toBeVisible();
   await tab.screenshot({ path: path.join(output, "next-waiting-narrow.png") });

@@ -91,6 +91,7 @@ const bundle = (file) =>
 const { CommentsPanel } = await load("./CommentsPanel.jsx");
 const { default: NextWaiting } = await load("./NextWaiting.jsx");
 const { reloadGate } = await import("./build-freshness.mjs");
+const { Store } = await import("./store.mjs");
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const tick = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
@@ -875,6 +876,13 @@ test("the thread view's header draws the next-thread slot beside the thread on s
   await f.click(f.container.querySelector('[aria-label="Next thread"]'));
   assert.equal(f.container.querySelector("#next-slot")?.textContent, "next");
   assert.deepEqual([...new Set(shown)], ["first", "next"]);
+  // Closing the panel keeps the thread view mounted, but not the control.
+  f.props.open = false;
+  await f.render();
+  assert.equal(f.container.querySelector("#next-slot"), null, "a closed panel has no slot");
+  f.props.open = true;
+  await f.render();
+  assert.equal(f.container.querySelector("#next-slot")?.textContent, "next");
 });
 
 /**
@@ -894,18 +902,30 @@ async function nextFixture(t, principal, props = {}) {
   const opened = [];
   let otherAccount = 0;
   nextHooks.otherAccount = () => otherAccount++;
+  // The shell's InboxCount, as far as the control reads it.
+  const count = {
+    store: new Store({ name: "counted", principal, waiting: 2, read: 0 }),
+    refreshed: 0,
+    refresh() {
+      this.refreshed++;
+    },
+  };
+  const { waiting = 2, ...rest } = props;
+  if (waiting === null) count.store.update(() => ({ name: "unknown", principal, read: 0 }));
+  else count.store.update((value) => ({ ...value, waiting }));
   const current = {
     call: (...args) => nextHooks.call(...args),
     onOtherAccount: () => nextHooks.otherAccount(),
     open: (id, link) => opened.push({ id, ...link }),
-    principal,
+    count,
     pageId: "page-a",
     threadId: "t1",
-    waiting: 2,
-    ...props,
+    ...rest,
   };
-  const render = async (changes = {}) => {
+  const render = async ({ waiting, ...changes } = {}) => {
     Object.assign(current, changes);
+    if (waiting !== undefined)
+      count.store.update(() => ({ name: "counted", principal, waiting, read: 0 }));
     await act(() => root.render(createElement(NextWaiting, current)));
     await tick();
   };
@@ -919,6 +939,7 @@ async function nextFixture(t, principal, props = {}) {
     opened,
     render,
     row,
+    count,
     otherAccount: () => otherAccount,
     button: () => container.querySelector("button.comments-next"),
     /** Answer the latest read with `rows`, for `who`. */
@@ -995,4 +1016,42 @@ test("Next waiting thread doesn't loop for a read-only credential whose threads 
   await f.answer(both);
   assert.equal(f.button(), null);
   assert.equal(f.opened.length, 2);
+});
+
+test("Next waiting thread reads an unknown count once, and the list only once threads wait", async (t) => {
+  const f = await nextFixture(t, "user:next-unknown", { waiting: null });
+  assert.equal(f.count.refreshed, 1, "an unknown count is read");
+  assert.equal(nextCalls.length, 0, "the list waits for the count");
+  await f.render();
+  assert.equal(f.count.refreshed, 1, "a render asks for nothing more");
+  await f.render({ waiting: 2 });
+  assert.equal(nextCalls.length, 1);
+  await f.answer([f.row("page-b", "t9")]);
+  assert.equal(f.button()?.getAttribute("aria-label"), "Next waiting thread, 2 waiting");
+  // Nothing waits: the control goes, with no read.
+  await f.render({ waiting: 0 });
+  assert.equal(f.button(), null);
+  assert.equal(nextCalls.length, 1);
+});
+
+test("Next waiting thread asks before leaving an unsent comment for another Page", async (t) => {
+  const answers = [];
+  const confirm = globalThis.confirm;
+  globalThis.confirm = (message) => (answers.push(message), answers.length > 1);
+  const draft = reloadGate.watchDrafts();
+  t.after(() => {
+    globalThis.confirm = confirm;
+    draft.stop();
+  });
+  draft.set(true);
+  const f = await nextFixture(t, "user:next-draft");
+  await f.answer([f.row("page-b", "t9")]);
+  await act(async () => f.button().click());
+  assert.equal(answers.length, 1, "it asks");
+  assert.equal(nextCalls.length, 1, "a no leaves the draft where it is");
+  assert.deepEqual(f.opened, []);
+  await act(async () => f.button().click());
+  assert.equal(answers.length, 2);
+  await f.answer([f.row("page-b", "t9")]);
+  assert.deepEqual(f.opened, [{ id: "page-b", thread: "t9", slug: "Plan-page-b" }]);
 });

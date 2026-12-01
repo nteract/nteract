@@ -1173,6 +1173,54 @@ test("the Comments panel's read marks name the account of the Page's session", a
     expected_principal: "one",
   });
 });
+test("a fresh tab at a thread's address reads the unknown Inbox count for Next waiting thread", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target, next }) =>
+      open && target
+        ? createElement("div", { id: "page-comments" }, target.id, next?.({ id: target.id }))
+        : null,
+  };
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Roadmap");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
+    // Read-only: no mark is sent whose answer would carry the count.
+    return { ...session, credentialCanWrite: false };
+  };
+  const reads = [];
+  history.replaceState(null, "", `/p/${ROADMAP}?thread=t1`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: { breadcrumbs: [] },
+    list_comment_inbox: (args) => {
+      reads.push(args);
+      return {
+        threads: [
+          { page_id: ROADMAP, thread_id: "t1", title: "Roadmap" },
+          { page_id: PLAN, thread_id: "t9", title: "Plan" },
+        ],
+        unread: { total: 2, shared: 0, waiting: 2, pages: {} },
+        principal: "one",
+      };
+    },
+  });
+  const shown = await until(() =>
+    document.querySelector('#page-comments button[aria-label^="Next waiting thread"]'),
+  );
+  assert.equal(shown?.getAttribute("aria-label"), "Next waiting thread, 2 waiting");
+  assert.deepEqual(
+    reads.map((args) => args.limit),
+    [1, 10],
+    "the count once, then the list",
+  );
+});
 test("Next waiting thread shows while the Inbox counts threads, and opens the next one's Page", async (t) => {
   t.after(() => {
     delete globalThis.__openPage;

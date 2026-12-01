@@ -69,7 +69,8 @@ const FILTERS = ["open", "mine", "resolved"];
  * when the tab shows again, if its thread still shows.
  *
  * `next(thread)`, when given, draws the thread view header's control to the
- * account's next waiting thread (NextWaiting.jsx) beside `thread`.
+ * account's next waiting thread (NextWaiting.jsx) beside `thread`, while the
+ * panel is open: closing it unmounts the control, which drops its read.
  */
 /** @param {() => void} changed */
 const subscribeVisibility = (changed) => {
@@ -761,7 +762,7 @@ export function CommentsPanel({
                   item="thread"
                   onStep={step}
                 />
-                {next?.(current)}
+                {open && next?.(current)}
                 {!split && !mobile && (
                   <PaneExpand
                     className="comments-expand"

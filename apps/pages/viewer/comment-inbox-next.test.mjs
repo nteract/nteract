@@ -2,8 +2,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runTable } from "../shared/machine-test.mjs";
-import { NEXT_INITIAL, REJECT, nextMachine, visitKey } from "./comment-inbox-next-machine.mjs";
-import { InboxNext, NEXT_PAGE_SIZE, nextRows } from "./comment-inbox-next.mjs";
+import {
+  NEXT_INITIAL,
+  NEXT_PAGES,
+  REJECT,
+  nextMachine,
+  visitKey,
+} from "./comment-inbox-next-machine.mjs";
+import {
+  InboxNext,
+  LEAVE_UNSENT,
+  NEXT_PAGE_SIZE,
+  nextBefore,
+  nextRows,
+} from "./comment-inbox-next.mjs";
 
 const ME = "user:me";
 const A = "1a160b47-6df1-4983-81eb-00000000000a";
@@ -42,7 +54,12 @@ const rejected = (/** @type {NextState} */ at, /** @type {string} */ reason) => 
   effects: [],
   rejected: reason,
 });
-const fetch = (read = 3) => ({ type: "fetch", principal: ME, read });
+const fetch = (read = 3, /** @type {number | null} */ before = null) => ({
+  type: "fetch",
+  principal: ME,
+  read,
+  before,
+});
 const rebound = (/** @type {number} */ read) => ({
   state: state({ principal: "user:other", read }),
   effects: [{ type: "cancel" }],
@@ -101,6 +118,16 @@ const ROWS = [
     },
   },
   {
+    case: "same",
+    note: "more threads wait while a press reads: the new read still follows",
+    state: { ...following, stay: true },
+    event: { type: "show", ...onA },
+    expect: {
+      state: state({ name: "loading", ...onA, read: 3, follow: true, stay: true }),
+      effects: [fetch()],
+    },
+  },
+  {
     case: "other",
     note: "another thread replaces the read, and its row goes",
     state: state({ name: "loading", ...onA, read: 2, next: ROW_B1, follow: true }),
@@ -137,59 +164,88 @@ const ROWS = [
     expect: rejected(unavailable, REJECT.unavailable),
   },
   // press
-  { state: idle, event: { type: "press" }, expect: rejected(idle, REJECT.nothing) },
+  { state: idle, event: { type: "press", drafts: false }, expect: rejected(idle, REJECT.nothing) },
   {
     case: "follow",
     state: loading,
-    event: { type: "press" },
+    event: { type: "press", drafts: false },
     expect: { state: following, effects: [] },
   },
   {
     case: "already",
     state: following,
-    event: { type: "press" },
+    event: { type: "press", drafts: false },
     expect: rejected(following, REJECT.following),
   },
   {
     case: "read",
     state: offered,
-    event: { type: "press" },
+    event: { type: "press", drafts: false },
     expect: {
       state: state({ name: "loading", ...onA, read: 3, next: ROW_B1, follow: true }),
       effects: [fetch()],
     },
   },
-  { case: "none", state: none, event: { type: "press" }, expect: rejected(none, REJECT.nothing) },
+  {
+    case: "none",
+    state: none,
+    event: { type: "press", drafts: false },
+    expect: rejected(none, REJECT.nothing),
+  },
+  {
+    case: "ask",
+    note: "an unsent draft on this Page: following a row on another Page asks first",
+    state: offered,
+    event: { type: "press", drafts: true },
+    expect: { state: offered, effects: [{ type: "ask" }] },
+  },
+  {
+    case: "read",
+    note: "an unsent draft stays with a row on this Page, as stepping does",
+    state: { ...offered, next: ROW_A2 },
+    event: { type: "press", drafts: true },
+    expect: {
+      state: state({ name: "loading", ...onA, read: 3, next: ROW_A2, follow: true, stay: true }),
+      effects: [fetch()],
+    },
+  },
+  {
+    case: "follow",
+    note: "pressed during a read with an unsent draft: only this Page's rows are followed",
+    state: loading,
+    event: { type: "press", drafts: true },
+    expect: { state: { ...following, stay: true }, effects: [] },
+  },
   {
     state: unavailable,
-    event: { type: "press" },
+    event: { type: "press", drafts: false },
     expect: rejected(unavailable, REJECT.unavailable),
   },
   // answered
   {
     state: idle,
-    event: { type: "answered", read: 1, rows: [ROW_B1] },
+    event: { type: "answered", read: 1, rows: [ROW_B1], before: null },
     expect: rejected(idle, REJECT.stale),
   },
   {
     case: "offer",
     note: "the newest row that is not the thread on screen",
     state: loading,
-    event: { type: "answered", read: 2, rows: [ROW_A1, ROW_B1, ROW_A2] },
+    event: { type: "answered", read: 2, rows: [ROW_A1, ROW_B1, ROW_A2], before: null },
     expect: { state: offered, effects: [] },
   },
   {
     case: "offer",
     note: "a thread already visited is passed over",
     state: { ...loading, visited: [visitKey(ROW_B1)] },
-    event: { type: "answered", read: 2, rows: [ROW_B1, ROW_A2] },
+    event: { type: "answered", read: 2, rows: [ROW_B1, ROW_A2], before: null },
     expect: { state: { ...offered, next: ROW_A2, visited: [visitKey(ROW_B1)] }, effects: [] },
   },
   {
     case: "offer",
     note: "a visited thread with a message since the visit is offered again",
     state: { ...loading, visited: [visitKey(ROW_B1)] },
-    event: { type: "answered", read: 2, rows: [row(B, "t1", "m2"), ROW_A2] },
+    event: { type: "answered", read: 2, rows: [row(B, "t1", "m2"), ROW_A2], before: null },
     expect: {
       state: { ...offered, next: row(B, "t1", "m2"), visited: [visitKey(ROW_B1)] },
       effects: [],
@@ -199,39 +255,70 @@ const ROWS = [
     case: "none",
     note: "an unlanded mark lists the thread on screen; it is not offered",
     state: loading,
-    event: { type: "answered", read: 2, rows: [ROW_A1] },
+    event: { type: "answered", read: 2, rows: [ROW_A1], before: null },
     expect: { state: none, effects: [] },
   },
   {
     case: "follow",
     state: following,
-    event: { type: "answered", read: 2, rows: [ROW_A1, ROW_B1] },
+    event: { type: "answered", read: 2, rows: [ROW_A1, ROW_B1], before: null },
     expect: {
       state: { ...none, visited: [visitKey(ROW_B1)] },
       effects: [{ type: "open", ...ROW_B1 }],
     },
   },
   {
+    case: "follow",
+    note: "with an unsent draft, a row on this Page is followed",
+    state: { ...following, stay: true },
+    event: { type: "answered", read: 2, rows: [ROW_A1, ROW_A2], before: null },
+    expect: {
+      state: { ...none, visited: [visitKey(ROW_A2)] },
+      effects: [{ type: "open", ...ROW_A2 }],
+    },
+  },
+  {
+    case: "held",
+    note: "with an unsent draft, a row on another Page is offered, not followed",
+    state: { ...following, stay: true },
+    event: { type: "answered", read: 2, rows: [ROW_A1, ROW_B1], before: null },
+    expect: { state: offered, effects: [] },
+  },
+  {
+    case: "more",
+    note: "no thread to offer and more rows: the read goes on, still following",
+    state: following,
+    event: { type: "answered", read: 2, rows: [ROW_A1], before: 40 },
+    expect: { state: { ...following, read: 3, pages: 1 }, effects: [fetch(3, 40)] },
+  },
+  {
+    case: "last",
+    note: "the last page a read goes through ends it, whatever the cursor",
+    state: { ...following, pages: NEXT_PAGES - 1 },
+    event: { type: "answered", read: 2, rows: [ROW_A1], before: 40 },
+    expect: { state: none, effects: [] },
+  },
+  {
     case: "nowhere",
     state: following,
-    event: { type: "answered", read: 2, rows: [] },
+    event: { type: "answered", read: 2, rows: [], before: null },
     expect: { state: none, effects: [] },
   },
   {
     case: "stale",
     note: "an answer for an older read (another thread on screen then) is dropped",
     state: loading,
-    event: { type: "answered", read: 1, rows: [ROW_B1] },
+    event: { type: "answered", read: 1, rows: [ROW_B1], before: null },
     expect: rejected(loading, REJECT.stale),
   },
   {
     state: offered,
-    event: { type: "answered", read: 2, rows: [ROW_A2] },
+    event: { type: "answered", read: 2, rows: [ROW_A2], before: null },
     expect: rejected(offered, REJECT.stale),
   },
   {
     state: unavailable,
-    event: { type: "answered", read: 2, rows: [ROW_B1] },
+    event: { type: "answered", read: 2, rows: [ROW_B1], before: null },
     expect: rejected(unavailable, REJECT.unavailable),
   },
   // failed
@@ -289,7 +376,7 @@ test("the next-thread machine covers every state and event", async () => {
     rows: ROWS.length,
     pairs: 28,
     unreachable: 0,
-    cases: 19,
+    cases: 23,
   });
 });
 
@@ -310,6 +397,10 @@ test("nextRows keeps the rows that name a Page and a thread", () => {
     ],
   );
   assert.deepEqual(nextRows(null), []);
+  assert.equal(nextBefore({ next_before: 12 }), 12);
+  assert.equal(nextBefore({ next_before: null }), null);
+  assert.equal(nextBefore({ next_before: -1 }), null);
+  assert.equal(nextBefore(null), null);
   assert.deepEqual(nextRows({ threads: "no" }), []);
 });
 
@@ -330,7 +421,11 @@ function harness() {
   /** @type {{ page_id: string, link: { thread: string, title: string } }[]} */
   const opened = [];
   let otherAccount = 0;
+  /** @type {string[]} */
+  const asked = [];
+  let leave = false;
   const next = new InboxNext({
+    confirmLeave: (message) => (asked.push(message), leave),
     call: (operation, args, { signal }) => {
       const reply = deferred();
       calls.push({ operation, args, signal, resolve: reply.resolve, reject: reply.reject });
@@ -340,9 +435,13 @@ function harness() {
   });
   next.opener((page_id, link) => opened.push({ page_id, link }));
   /** Answer the latest read with `rows`, as the host lists them, for `principal`. */
-  const answer = async (/** @type {ReturnType<typeof row>[]} */ rows, principal = ME) => {
+  const answer = async (
+    /** @type {ReturnType<typeof row>[]} */ rows,
+    principal = ME,
+    /** @type {number | null} */ next_before = null,
+  ) => {
     const threads = rows.map(({ message_id, ...listed }) => ({ ...listed, last: { message_id } }));
-    calls.at(-1)?.resolve({ principal, threads, unread: { waiting: rows.length } });
+    calls.at(-1)?.resolve({ principal, threads, next_before, unread: { waiting: rows.length } });
     await settle();
   };
   return {
@@ -351,6 +450,9 @@ function harness() {
     opened,
     answer,
     otherAccount: () => otherAccount,
+    asked,
+    /** Whether the person says yes when asked to leave a draft. */
+    leave: (/** @type {boolean} */ yes) => (leave = yes),
     snapshot: () => next.store.snapshot(),
   };
 }
@@ -457,4 +559,58 @@ test("a deployment without an inbox stops asking for the account", async () => {
   assert.equal(h.snapshot().name, "idle");
   h.next.show(A, "t1");
   assert.equal(h.calls.length, 3);
+});
+
+test("a press survives a read again for the thread on screen", async () => {
+  const h = harness();
+  h.next.bind(ME);
+  h.next.show(A, "t1");
+  h.next.press();
+  // More threads come to wait while the press's read is in flight.
+  h.next.show(A, "t1");
+  assert.equal(h.calls[0].signal.aborted, true);
+  await h.answer([ROW_A1, ROW_B1]);
+  assert.deepEqual(h.opened, [{ page_id: B, link: { thread: "t1", title: "Page b" } }]);
+});
+
+test("a read goes on through more pages, up to NEXT_PAGES, for a thread to offer", async () => {
+  const h = harness();
+  h.next.bind(ME);
+  h.next.show(A, "t1");
+  await h.answer([ROW_A1], ME, 90);
+  assert.deepEqual(h.calls[1].args, { view: "waiting", limit: NEXT_PAGE_SIZE, before: 90 });
+  await h.answer([ROW_B1]);
+  assert.deepEqual(h.snapshot().next, ROW_B1);
+  // A list with nothing to offer stops after NEXT_PAGES pages.
+  const start = h.calls.length;
+  h.next.show(A, "t1");
+  for (let page = 0; page < NEXT_PAGES; page++) await h.answer([ROW_A1], ME, 90 - page);
+  assert.equal(h.calls.length - start, NEXT_PAGES);
+  assert.equal(h.snapshot().name, "ready");
+  assert.equal(h.snapshot().next, null);
+});
+
+test("leaving an unsent comment for another Page asks first", async () => {
+  const h = harness();
+  h.next.bind(ME);
+  h.next.show(A, "t1");
+  await h.answer([ROW_A1, ROW_B1]);
+  // No: nothing reads, nothing opens, the row stays offered.
+  h.next.press(true);
+  assert.deepEqual(h.asked, [LEAVE_UNSENT]);
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.snapshot().next, ROW_B1);
+  // Yes: the press goes ahead as one without a draft.
+  h.leave(true);
+  h.next.press(true);
+  assert.equal(h.calls.length, 2);
+  await h.answer([ROW_A1, ROW_B1]);
+  assert.deepEqual(h.opened, [{ page_id: B, link: { thread: "t1", title: "Page b" } }]);
+  // A row on this Page is followed without asking: the draft stays.
+  h.next.show(A, "t1");
+  await h.answer([ROW_A2]);
+  h.next.press(true);
+  await h.answer([ROW_A2]);
+  assert.equal(h.asked.length, 2);
+  assert.deepEqual(h.opened.at(-1), { page_id: A, link: { thread: "t2", title: "Page a" } });
 });

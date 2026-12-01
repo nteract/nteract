@@ -5,10 +5,12 @@
  *
  * One InboxNext lives as long as its chunk, so the threads it took the
  * person to (`visited`) last for the tab, across Pages; `bind` with another
- * account forgets them, and a new message in one makes it next again. Reads are latest only: each `fetch` effect replaces
- * the read in flight (switchMap), which aborts it, and `cancel` drops it.
- * Nothing reads on a timer: the panel asks when it shows a thread, and the
- * control when it is pressed.
+ * account forgets them, and a new message in one makes it next again.
+ * Reads are latest only: each `fetch` effect replaces the read in flight
+ * (switchMap), which aborts it, and `cancel` drops it. Nothing reads on a
+ * timer: the panel asks when it shows a thread, and the control when it is
+ * pressed. `ask` asks the person with `confirmLeave` whether to leave an
+ * unsent draft for another Page; a yes presses again without it.
  *
  * A list_comment_inbox answer names the account that answered. One that
  * names another account than the read's (another window signed in) offers
@@ -27,6 +29,11 @@ import { Store } from "./store.mjs";
  * @typedef {import("./comment-inbox-count.mjs").ToolCall} ToolCall
  * @typedef {(page_id: string, link: { thread: string, title: string }) => void} OpenThread
  */
+
+/** What `ask` asks before a press leaves an unsent comment for another
+ * Page. */
+export const LEAVE_UNSENT =
+  "You have an unsent comment on this Page. Open the next waiting thread and discard it?";
 
 /** Rows one read asks for: the newest few the For you list holds. */
 export const NEXT_PAGE_SIZE = 10;
@@ -56,20 +63,31 @@ export function nextRows(answer) {
     }));
 }
 
+/** The cursor of a list_comment_inbox answer's next page, or null when it
+ * has none. @param {any} answer @returns {number | null} */
+export const nextBefore = (answer) =>
+  Number.isSafeInteger(answer?.next_before) && answer.next_before >= 0 ? answer.next_before : null;
+
 export class InboxNext {
   store = new Store(/** @type {NextState} */ (nextMachine.initial));
   #call;
   #onOtherAccount;
+  #confirmLeave;
   /** @type {OpenThread} */
   #open = () => {};
-  /** @type {Subject<{ principal: string, read: number } | null>} */
+  /** @type {Subject<{ principal: string, read: number, before: number | null } | null>} */
   #requests = new Subject();
   #subscription = new Subscription();
 
-  /** @param {{ call: ToolCall, onOtherAccount?: () => void }} options */
-  constructor({ call, onOtherAccount = () => {} }) {
+  /** @param {{ call: ToolCall, onOtherAccount?: () => void, confirmLeave?: (message: string) => boolean }} options */
+  constructor({
+    call,
+    onOtherAccount = () => {},
+    confirmLeave = (message) => globalThis.confirm(message),
+  }) {
     this.#call = call;
     this.#onOtherAccount = onOtherAccount;
+    this.#confirmLeave = confirmLeave;
     this.#subscription.add(
       this.#requests
         .pipe(switchMap((request) => (request ? this.#read(request) : of(null))))
@@ -97,9 +115,10 @@ export class InboxNext {
   hide() {
     this.#dispatch({ type: "hide" });
   }
-  /** The person pressed the control. */
-  press() {
-    this.#dispatch({ type: "press" });
+  /** The person pressed the control, with an unsent comment draft on the
+   * Page or not. */
+  press(drafts = false) {
+    this.#dispatch({ type: "press", drafts });
   }
 
   /** @param {NextEvent} event */
@@ -109,20 +128,30 @@ export class InboxNext {
     for (const effect of effects)
       if (effect.type === "open")
         this.#open(effect.page_id, { thread: effect.thread_id, title: effect.title });
-      else
+      else if (effect.type === "ask") {
+        if (this.#confirmLeave(LEAVE_UNSENT)) this.press(false);
+      } else
         this.#requests.next(
-          effect.type === "fetch" ? { principal: effect.principal, read: effect.read } : null,
+          effect.type === "fetch"
+            ? { principal: effect.principal, read: effect.read, before: effect.before }
+            : null,
         );
   }
 
-  /** Read `read` for `principal`, as the event its answer sends.
-   * Unsubscribing aborts it. @returns {Observable<NextEvent>} */
-  #read(/** @type {{ principal: string, read: number }} */ { principal, read }) {
+  /** Read `read` for `principal`, from cursor `before`, as the event its
+   * answer sends. Unsubscribing aborts it. @returns {Observable<NextEvent>} */
+  #read(
+    /** @type {{ principal: string, read: number, before: number | null }} */ {
+      principal,
+      read,
+      before,
+    },
+  ) {
     return new Observable((/** @type {import("rxjs").Subscriber<any>} */ subscriber) => {
       const controller = new AbortController();
       this.#call(
         "list_comment_inbox",
-        { view: "waiting", limit: NEXT_PAGE_SIZE },
+        { view: "waiting", limit: NEXT_PAGE_SIZE, ...(before !== null && { before }) },
         { signal: controller.signal },
       ).then(
         (answer) => {
@@ -142,7 +171,7 @@ export class InboxNext {
         /** @type {NextEvent} */
         const event = other
           ? { type: "failed", read }
-          : { type: "answered", read, rows: nextRows(answer) };
+          : { type: "answered", read, rows: nextRows(answer), before: nextBefore(answer) };
         return event;
       }),
       catchError((error) =>
