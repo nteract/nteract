@@ -45,9 +45,14 @@ import {
 export const commentInboxUnavailable = () =>
   new HttpError(404, "The comment inbox is not available", "comment_inbox_unavailable");
 
+/** A mark whose `expected_principal` names another account than the one
+ * signed in: the browser read another account's rows. */
+export const inboxOtherAccount = () =>
+  new HttpError(403, "Sign in with the inbox's account to mark it read", "inbox_other_account");
+
 /** The codes these operations answer that errorResponse does not carry
  * (auth.mjs CLIENT_ERROR_CODES). */
-const INBOX_REFUSAL_CODES = Object.freeze(["comment_inbox_unavailable"]);
+const INBOX_REFUSAL_CODES = Object.freeze(["comment_inbox_unavailable", "inbox_other_account"]);
 
 /**
  * An inbox refusal as its JSON response, with its code: a CommentInboxError
@@ -158,6 +163,9 @@ export async function readInbox({ storage, principal, args, confirm, map, concur
  *   `{ held, unread }`.
  * - `{ through }`: every row as it stood at a `cursor` a listing returned.
  *   Answers `{ unread }`.
+ *
+ * The Catalog takes `expected_principal` off before calling: it refuses a
+ * mark for another account (inboxOtherAccount) before anything is written.
  *
  * `unread` is the counts as they stand afterwards, its `pages` the
  * account's own Pages only: a mark asks no Page host. `held` is whether the

@@ -5807,6 +5807,9 @@ and the `shared` Pages a host confirmed in the same call, and no other.
 `mark_comment_inbox_read` takes one of two forms. It needs a credential
 that can write, and it asks no Page host. Its `unread` is the counts as
 they stand afterwards, with only the account's own Pages in `pages`.
+Either form takes `expected_principal`, the account whose rows the caller
+read; when it names another account than the signed-in one, the mark is
+403 `inbox_other_account` and nothing is written.
 
 - `{ page_id, marks: [{ thread_id, message_id }] }`: for up to 200 threads
   of one Page, the newest message the person's view displayed. It answers
