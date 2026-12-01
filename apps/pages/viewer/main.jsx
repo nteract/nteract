@@ -280,7 +280,8 @@ function App() {
     [projectOpen, setProjectOpen] = useState(null),
     // A listing screen: { kind: "projects" | "pages" | "home" | "inbox",
     // library, inbox, visit, principal } or null. "home" and "pages" are the
-    // Pages library at / and /pages; `inbox` is the comment inbox's view. `visit` remounts the listing for each navigation to it; Back
+    // Pages library at / and /pages; `inbox` is the comment inbox's view.
+    // `visit` remounts the listing for each navigation to it; Back
     // and Forward from one library address to another keep it, and the
     // mounted library takes the new `library` (normalizeLibraryView), which
     // also follows the view chosen there. Null shows the library at the

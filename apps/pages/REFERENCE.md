@@ -5814,8 +5814,8 @@ they stand afterwards, with only the account's own Pages in `pages`.
   for, because a Page's permanent deletion reaches the inboxes the Page
   pushed to and would leave any other mark behind. A view can be ahead of
   a Page's first push to the account; the answer is then `held: false`,
-  nothing is kept, and the viewer sends the mark again once a listing shows
-  the Page. A Project id is 400 `project_id_as_page_id`.
+  nothing is kept, and the viewer sends the mark once more a few seconds
+  later. A Project id is 400 `project_id_as_page_id`.
 - `{ through }`: every row as it stood at a `cursor` a listing returned. It
   answers `{ unread }`. A row that arrived later stays unread. A `through`
   ahead of the inbox's counter is 400: sent again after a lost answer, it

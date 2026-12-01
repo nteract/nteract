@@ -163,8 +163,8 @@ export async function readInbox({ storage, principal, args, confirm, map, concur
  * account's own Pages only: a mark asks no Page host. `held` is whether the
  * inbox holds the Page and kept the marks (markInboxRead). A view of a Page
  * can be ahead of the Page's first push to this account, and the answer to
- * its mark is then `held: false`; the viewer sends the mark again once a
- * listing shows the Page.
+ * its mark is then `held: false`; the viewer sends the mark once more a
+ * few seconds later (viewer/comment-inbox-marks-machine.mjs).
  *
  * @param {{ storage: InboxStorage, principal: string, args: Record<string, any> }} write
  */
