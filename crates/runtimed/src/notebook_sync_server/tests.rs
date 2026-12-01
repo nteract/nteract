@@ -9033,6 +9033,33 @@ async fn clearing_the_last_metadata_section_clears_prewarmed_pixi_drift() {
 }
 
 #[tokio::test]
+async fn inline_pixi_edit_preserves_project_environment_sync_state() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (room, _path) = test_room_with_path(&tmp, "project.ipynb");
+    *room.runtime_agent_launched_config.write().await = Some(LaunchedEnvConfig {
+        pyproject_path: Some(tmp.path().join("pyproject.toml")),
+        ..Default::default()
+    });
+    room.state
+        .with_doc(|sd| {
+            sd.set_kernel_info("python", "python", "uv:pyproject")?;
+            sd.set_lifecycle(&RuntimeLifecycle::Running(KernelActivity::Idle))?;
+            sd.set_env_sync(true, &[], &[], false, false)
+        })
+        .unwrap();
+
+    room.doc
+        .write()
+        .await
+        .add_pixi_dependency("polars")
+        .unwrap();
+    check_and_broadcast_sync_state(&room).await;
+    let env = room.state.read(|sd| sd.read_state().env).unwrap();
+    assert!(env.in_sync);
+    assert!(env.added.is_empty());
+}
+
+#[tokio::test]
 async fn test_check_and_broadcast_sync_state_no_metadata() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (room, _path) = test_room_with_path(&tmp, "no_meta.ipynb");

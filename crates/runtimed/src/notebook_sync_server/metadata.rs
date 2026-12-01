@@ -988,7 +988,9 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
         let added = match check_inline_deps(&current_metadata) {
             Some(EnvSource::Inline(PackageManager::Uv)) => current_metadata.uv_dependencies(),
             Some(EnvSource::Inline(PackageManager::Conda)) => current_metadata.conda_dependencies(),
-            Some(EnvSource::Inline(PackageManager::Pixi)) => current_metadata.pixi_dependencies(),
+            Some(EnvSource::Inline(PackageManager::Pixi)) if prewarmed => {
+                current_metadata.pixi_dependencies()
+            }
             _ => &[],
         };
 
