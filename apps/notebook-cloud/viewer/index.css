@@ -1,6 +1,7 @@
 @source "./**/*.{ts,tsx}";
 @source "../../notebook/src/**/*.{ts,tsx}";
 @source "../../../src/components/**/*.{ts,tsx}";
+@source "../../../packages/sharing-panel/src/**/*.{ts,tsx}";
 
 @import "../../notebook/src/index.css";
 @import "../../../src/styles/dashboard-atoms.css";

@@ -483,7 +483,7 @@ function MermaidHostScenarioApp() {
   const admission = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let disposed = false;
-    void import("@/components/markdown/mermaid-renderer").then(({ sanitizeMermaidSvg }) => {
+    void import("@nteract/mermaid-renderer").then(({ sanitizeMermaidSvg }) => {
       if (disposed) return;
       admission.current?.replaceChildren(
         sanitizeMermaidSvg(`<svg xmlns="http://www.w3.org/2000/svg" onload="window.mermaidProbe=true">

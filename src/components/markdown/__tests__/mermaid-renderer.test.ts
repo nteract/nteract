@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render as renderMermaid } from "pele";
-import { mountMermaid, sanitizeMermaidSvg } from "../mermaid-renderer";
+import { mountMermaid, sanitizeMermaidSvg } from "@nteract/mermaid-renderer";
 
 describe("Mermaid SVG admission", () => {
   it("removes active markup, external resources, and page-level CSS", () => {

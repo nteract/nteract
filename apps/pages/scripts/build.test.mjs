@@ -383,7 +383,7 @@ for (const fails of [true, false])
 test("browser bundles keep Mermaid as a separate dynamic local module", async () => {
   const result = await build({
     stdin: {
-      contents: `export const loadDiagram = () => import(${JSON.stringify(mermaidSource(app))});`,
+      contents: 'export const loadDiagram = () => import("@nteract/mermaid-renderer");',
       resolveDir: app,
     },
     bundle: true,
@@ -405,7 +405,8 @@ test("an eager Mermaid source import fails the browser build instead of growing 
   await assert.rejects(
     build({
       stdin: {
-        contents: `import {mountMermaid} from ${JSON.stringify(mermaidSource(app))}; console.log(mountMermaid);`,
+        contents:
+          'import {mountMermaid} from "@nteract/mermaid-renderer"; console.log(mountMermaid);',
         resolveDir: app,
       },
       bundle: true,
@@ -904,7 +905,7 @@ test("the Worker's own pages load the hashed theme and stylesheet", async () => 
 test("the editor imports Mermaid from the URL the build passes", async () => {
   const result = await build({
     stdin: {
-      contents: `export const loadDiagram = () => import(${JSON.stringify(mermaidSource(app))});`,
+      contents: 'export const loadDiagram = () => import("@nteract/mermaid-renderer");',
       resolveDir: app,
     },
     bundle: true,

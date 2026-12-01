@@ -37,7 +37,7 @@ export function MermaidDiagram({ source, fallback }: { source: string; fallback:
 
     // Keep Pele and the SVG sanitizer out of the initial notebook bundle.
     // The isolated output build inlines this import into its on-demand Markdown plugin.
-    void import("./mermaid-renderer")
+    void import("@nteract/mermaid-renderer")
       .then(({ mountMermaid }) => {
         if (disposed) return;
         const diagram = mountMermaid(element, source, id, {

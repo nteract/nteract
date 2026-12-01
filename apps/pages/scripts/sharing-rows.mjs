@@ -7,7 +7,7 @@ import { ROLE_LABELS } from "../viewer/sharing-roles.mjs";
 
 /**
  * `alice@localhost` → `a•••@localhost`. Mirrors `concealEmail` in
- * src/components/sharing/SharingPanel.tsx; change both together.
+ * packages/sharing-panel/src/SharingPanel.tsx; change both together.
  */
 export const maskedEmail = (email) => `${email[0]}•••${email.slice(email.indexOf("@"))}`;
 
