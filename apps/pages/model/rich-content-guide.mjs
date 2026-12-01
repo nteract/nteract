@@ -100,7 +100,7 @@ export function typedReadFields() {
 
 /** The targeted rich-text operations, in one paragraph. */
 export function richEditOperations() {
-  return "To change existing content without rewriting it, use edit_page: format_match adds or removes formatting on matched text (occurrence:n picks one match, all:true formats every match in the block); replace_match with replacement_markdown rewrites text with inline formatting; set_node takes {type, attrs} with the names read_page reports: it checks a task (attrs.checked), sets a code block's language (attrs.language), makes a paragraph a heading or changes its level (type heading, attrs.level) or aligns a table column (attrs.align). edit_page's delete_node removes one top-level node by its node_id, including a node with no text, such as a rule or a dataframe, and move_nodes moves a run of top-level nodes (node_id through through_node_id) to after another node (after_node_id), keeping their comments attached.";
+  return "To change existing content without rewriting it, use edit_page: format_match adds or removes formatting on matched text (occurrence:n picks one match, all:true formats every match in the block); replace_match with replacement_markdown rewrites text with inline formatting; set_node takes {type, attrs} with the names read_page reports: it checks a task (attrs.checked), sets a code block's language (attrs.language), makes a paragraph a heading or changes its level (type heading, attrs.level) or aligns a table column (attrs.align). edit_page's delete_node removes one top-level node by its node_id or a run through through_node_id, including a node with no text, such as a rule or a dataframe; replace_nodes rewrites one node or a run (node_id through through_node_id) with Markdown while keeping untouched neighbours and their comment anchors; and move_nodes moves a run of top-level nodes (node_id through through_node_id) to after another node (after_node_id), keeping their comments attached.";
 }
 
 /** The rich-content paragraph for the MCP server instructions. */
@@ -129,7 +129,7 @@ dark_asset_id:null removes the alternate. Child-index paths remain revision-loca
 Pages stores native nodes, not Markdown. Each paragraph, heading, list item,
 code block, table cell, image and dataframe is a node with typed attributes,
 and formatting is a native mark on its characters. Markdown is one way to read
-and write them; node operations (insert_image, insert_node, set_node, delete_node) are the
+and write them; node operations (insert_image, insert_node, set_node, delete_node, replace_nodes, move_nodes) are the
 other. Some nodes have no Markdown form: ${NODE_OPERATIONS.map(([, text]) => text).join("; ")}
 (see Datasets below). They read back as a line of their own: a dataframe's
 is a labeled link, a view's the text [View: <view_id>];

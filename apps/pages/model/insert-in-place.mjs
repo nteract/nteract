@@ -48,11 +48,16 @@ const INSERT_BUDGET =
 /** Count block `key`'s length against the batch before an operation reads
  * it, refusing before anything is written. `message` is the refusal for an
  * operation other than an insert. */
-export function spendInPlaceRead(budget, doc, key, message = INSERT_BUDGET) {
+export function spendInPlaceRead(
+  budget,
+  doc,
+  key,
+  message = INSERT_BUDGET,
+  field = "after_node_id",
+) {
   if (!budget) return;
   budget.inPlace = (budget.inPlace ?? 0) + doc.blocks[key].richText.length;
-  if (budget.inPlace > MAX_BATCH_IN_PLACE_UNITS)
-    throw refused("in_place_budget", message, "after_node_id");
+  if (budget.inPlace > MAX_BATCH_IN_PLACE_UNITS) throw refused("in_place_budget", message, field);
 }
 const article = (kind) => `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}`;
 // Stored attrs come back in whatever key order Automerge keeps.

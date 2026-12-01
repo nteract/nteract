@@ -17,6 +17,7 @@ import {
 } from "./richtext-page.mjs";
 import { insertInPlace, spendInPlaceRead } from "./insert-in-place.mjs";
 import { moveNodes } from "./move-nodes.mjs";
+import { replaceNodes } from "./replace-nodes.mjs";
 import { flowAnchor, flowBlock, flowEdge } from "./flow-placement.mjs";
 import { nodeIds } from "./node-ids.mjs";
 import { imageIds, spanImageIds } from "./image-ids.mjs";
@@ -285,7 +286,8 @@ const EDIT_FIELDS = new Map([
   ["insert_markdown", ["markdown", "after_node_id"]],
   ["move_block", ["node_id", "after_node_id"]],
   ["delete_block", ["node_id"]],
-  ["delete_node", ["node_id"]],
+  ["delete_node", ["node_id", "through_node_id"]],
+  ["replace_nodes", ["node_id", "through_node_id", "markdown"]],
   ["move_nodes", ["node_id", "through_node_id", "after_node_id"]],
   ["replace_match", [...LOCATOR, "replacement", "replacement_markdown"]],
   ["format_match", [...LOCATOR, "all", "add", "remove"]],
@@ -342,7 +344,20 @@ const ADDRESSES = new Map([
   ["insert_markdown", [["after_node_id", PLACE]]],
   ["insert_image", [["after_node_id", PLACE]]],
   ["insert_node", [["after_node_id", PLACE]]],
-  ["delete_node", [["node_id", ["node"]]]],
+  [
+    "delete_node",
+    [
+      ["node_id", ["node"]],
+      ["through_node_id", ["node"]],
+    ],
+  ],
+  [
+    "replace_nodes",
+    [
+      ["node_id", ["node"]],
+      ["through_node_id", ["node"]],
+    ],
+  ],
   [
     "move_nodes",
     [
@@ -681,7 +696,21 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
     delete doc.blocks[id];
     return;
   }
-  if (op.op === "delete_node") return deleteNode(doc, op, target, trace, context.reads);
+  if (op.op === "delete_node")
+    return deleteNode(
+      doc,
+      op,
+      { first: target, last: at.through_node_id ?? target },
+      trace,
+      context.reads,
+    );
+  if (op.op === "replace_nodes")
+    return replaceNodes(
+      doc,
+      op,
+      { first: target, last: at.through_node_id ?? target },
+      { trace, ...context },
+    );
   if (op.op === "move_nodes")
     return moveNodes(
       doc,
@@ -691,16 +720,29 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
     );
   throw refused("op_unknown", "Unsupported edit operation");
 }
-/** Delete the top-level node `target` names: its marker through the next
- * node's marker, so its text, marks and children go with it and its
- * neighbours keep their identity. Refused when the block ends up with fewer
- * than one node less: a list has no marker of its own to keep it apart, so
- * two alike on either side of the deleted node would join into one.
- * Deleting a block's only node leaves the one empty paragraph a block always
- * has, with a marker of its own, and keeps the block: removing the block's
- * map entry would discard what a peer writes into it concurrently. An agent
- * that wants the block gone uses delete_block. */
-function deleteNode(doc, op, { key: id, index, start, end }, trace, reads) {
+/** Delete the top-level node `first` through `last` (or `first` alone): from
+ * `first`'s marker through `last`'s end, so their text, marks and children go
+ * with them and their neighbours keep their identity. Refused when the block
+ * ends up with fewer than `count` nodes less: a list has no marker of its own
+ * to keep it apart, so two alike on either side of the deleted run would join
+ * into one. Deleting all nodes of a block leaves the one empty paragraph a
+ * block always has, with a marker of its own, and keeps the block: removing
+ * the block's map entry would discard what a peer writes into it concurrently.
+ * An agent that wants the block gone uses delete_block. */
+function deleteNode(doc, op, { first, last }, trace, reads) {
+  if (first.key !== last.key)
+    throw Object.assign(
+      Error(
+        "delete_node deletes nodes of one block: node_id and through_node_id name nodes in different blocks",
+      ),
+      { status: 400, code: "invalid_delete", editField: "through_node_id" },
+    );
+  if (last.index < first.index)
+    throw Object.assign(
+      Error("delete_node needs through_node_id at or after node_id in the Page"),
+      { status: 400, code: "invalid_delete", editField: "through_node_id" },
+    );
+  const id = first.key;
   const tree = reads.tree(id);
   // The node's type comes from the readable tree, which must name the same
   // nodes as the stored markers.
@@ -714,25 +756,37 @@ function deleteNode(doc, op, { key: id, index, start, end }, trace, reads) {
       { code: "node_not_found" },
     );
   }
-  const type = readKind(tree.nodes[index]);
-  A.splice(doc, textPath(id), start, end - start);
+  const type = readKind(tree.nodes[first.index]);
+  const count = last.index - first.index + 1;
+  A.splice(doc, textPath(id), first.start, last.end - first.start);
   if (!doc.blocks[id].richText.length) setRichEmpty(doc, id);
   reads.wrote(id);
   // Removing whole top-level nodes keeps the tree valid; check it anyway, so
   // a malformed result can never be committed.
   const result = reads.tree(id);
-  if (result.nodes.length < tree.nodes.length - 1) {
-    const name = (offset) => readKind(tree.nodes[index + offset]);
+  if (count < tree.nodes.length && result.nodes.length < tree.nodes.length - count) {
+    const name = (index) => readKind(tree.nodes[index]);
+    const subject = count === 1 ? "this node" : "these nodes";
+    const pronoun = count === 1 ? "it" : "them";
     // Throwing aborts the whole change, the splice included.
     throw Object.assign(
       Error(
-        `delete_node would join the ${name(-1)} before this node and the ${name(1)} after it into one. Delete one of them first, earlier in the same batch, or rewrite the block with replace_block_markdown.`,
+        `delete_node would join the ${name(first.index - 1)} before ${subject} and the ${name(last.index + 1)} after ${pronoun} into one. Delete one of them first, earlier in the same batch, or rewrite the block with replace_block_markdown.`,
       ),
       { code: "nodes_would_join" },
     );
   }
   trace?.push({ type: "block", block_id: id });
-  return { op: "delete_node", node_id: op.node_id, block: blockAddress(doc, id), type };
+  return {
+    op: "delete_node",
+    node_id: op.node_id,
+    ...(op.through_node_id !== undefined && {
+      through_node_id: op.through_node_id,
+      deleted: count,
+    }),
+    block: blockAddress(doc, id),
+    type,
+  };
 }
 export function applyPageOperation(doc, options) {
   const result = applyOperation(doc, options);

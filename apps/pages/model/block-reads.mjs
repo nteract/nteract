@@ -32,8 +32,9 @@
 //
 // - format_match: `marked` (model/replace-match.mjs).
 // - replace_match: `spliced` for each splice, then `marked`.
-// - in-place inserts and move_nodes: `wrote` before the read that checks
-//   the write (model/insert-in-place.mjs, model/move-nodes.mjs).
+// - in-place inserts, replace_nodes and move_nodes: `wrote` before the read
+//   that checks the write (model/insert-in-place.mjs, model/replace-nodes.mjs,
+//   model/move-nodes.mjs).
 // - delete_node: `wrote` before the read that checks the write
 //   (model/page.mjs).
 //

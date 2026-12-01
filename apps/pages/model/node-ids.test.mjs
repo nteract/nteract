@@ -967,3 +967,74 @@ test("a task list keeps its id when an item is checked", () => {
     assert.equal(idOf(checked, id, "task-list"), list, target);
   }
 });
+
+test("delete_node with through_node_id deletes a run of nodes and reports the count", () => {
+  const { doc, id } = fixture("Alpha\n\n## Plan\n\n- one\n- two\n\n> quoted\n\nClosing");
+  const before = outline(doc, id).map((entry) => entry.node_id);
+  const [alpha, heading, , quote, closing] = before;
+  const { doc: after, result } = edit(doc, [
+    { op: "delete_node", node_id: heading, through_node_id: quote },
+  ]);
+  assert.equal(blockMarkdown(after.blocks[id]), "Alpha\n\nClosing");
+  assert.deepEqual(
+    outline(after, id).map((entry) => entry.node_id),
+    [alpha, closing],
+  );
+  assert.deepEqual(result.edits, [
+    {
+      op: "delete_node",
+      node_id: heading,
+      through_node_id: quote,
+      deleted: 3,
+      block: blockAddress(doc, id),
+      type: "heading",
+    },
+  ]);
+
+  // Same node for node_id and through_node_id deletes 1 node and reports through_node_id + deleted: 1.
+  const singleRange = edit(doc, [
+    { op: "delete_node", node_id: heading, through_node_id: heading },
+  ]);
+  assert.equal(singleRange.result.edits[0].through_node_id, heading);
+  assert.equal(singleRange.result.edits[0].deleted, 1);
+
+  // Deleting all nodes in the block leaves one empty paragraph with a new id.
+  const emptied = edit(doc, [{ op: "delete_node", node_id: alpha, through_node_id: closing }]);
+  assert.equal(blockMarkdown(emptied.doc.blocks[id]), "");
+  const [left] = outline(emptied.doc, id);
+  assert.equal(left.type, "paragraph");
+  assert.equal(typeof left.node_id, "string");
+  assert.ok(!before.includes(left.node_id));
+  assert.equal(emptied.result.edits[0].deleted, 5);
+});
+
+test("delete_node with through_node_id refuses joins, cross-block runs, and reversed runs", () => {
+  const { doc, id } = fixture("- a\n\nOne\n\nTwo\n\n- b");
+  const [, one, two] = outline(doc, id).map((entry) => entry.node_id);
+  refuses(
+    doc,
+    [{ op: "delete_node", node_id: one, through_node_id: two }],
+    (error) =>
+      error.code === "nodes_would_join" &&
+      /would join the bullet-list before these nodes and the bullet-list after them into one/.test(
+        error.message,
+      ),
+  );
+  // Reversed range.
+  refuses(
+    doc,
+    [{ op: "delete_node", node_id: two, through_node_id: one }],
+    (error) => error.code === "invalid_delete" && error.status === 400,
+  );
+  // Cross-block range.
+  const twoBlocks = edit(doc, [
+    { op: "insert_markdown", markdown: "Other", after_node_id: blockAddress(doc, id) },
+  ]).doc;
+  const otherId = orderedBlockIds(twoBlocks)[1];
+  const otherNode = outline(twoBlocks, otherId)[0].node_id;
+  refuses(
+    twoBlocks,
+    [{ op: "delete_node", node_id: one, through_node_id: otherNode }],
+    (error) => error.code === "invalid_delete" && error.status === 400,
+  );
+});

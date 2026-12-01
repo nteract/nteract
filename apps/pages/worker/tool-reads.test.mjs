@@ -49,7 +49,7 @@ test("presence is automatic when active, omitted when idle, captured before the 
   const result = await readTool(
     doc,
     "read_page",
-    { include_content: false },
+    { comments: "none" },
     {
       commentsDoc: commentsOf.get(doc),
       getPresence(captured) {
@@ -99,7 +99,7 @@ test("presence is automatic when active, omitted when idle, captured before the 
   const withAgent = await readTool(
     doc,
     "read_page",
-    { include_content: false },
+    { comments: "none" },
     {
       commentsDoc: commentsOf.get(doc),
       getPresence: () => activeAgent,
@@ -108,11 +108,21 @@ test("presence is automatic when active, omitted when idle, captured before the 
   );
   assert.deepEqual(withAgent.body.presence, activeAgent);
 
+  // Outline-only reads (include_content: false) omit presence so agent quotes
+  // never leak body passages into content-free responses.
+  const outlineOnly = await readTool(
+    doc,
+    "read_page",
+    { include_content: false },
+    { commentsDoc: commentsOf.get(doc), getPresence: () => activeAgent, revisions },
+  );
+  assert.equal(outlineOnly.body.presence, undefined);
+
   const idle = { heads, observed_at: 125, participants: [], progress: [], agents: [] };
   const idleSelected = await readTool(
     doc,
     "read_page",
-    { include_content: false },
+    { comments: "none" },
     { commentsDoc: commentsOf.get(doc), getPresence: () => idle, revisions },
   );
   assert.equal(idleSelected.body.presence, undefined);
@@ -127,7 +137,7 @@ test("presence is automatic when active, omitted when idle, captured before the 
   const tooBig = await readTool(
     doc,
     "read_page",
-    { include_content: false, max_bytes: 4096 },
+    { comments: "none", max_bytes: 4096 },
     {
       getPresence: () => ({ participants: [], progress: [{ message: "x".repeat(10000) }] }),
       revisions,

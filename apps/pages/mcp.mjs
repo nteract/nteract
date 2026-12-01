@@ -124,6 +124,7 @@ const editOperation = {
         "set_image",
         "insert_node",
         "delete_node",
+        "replace_nodes",
         "move_nodes",
         "replace_match",
         "format_match",
@@ -135,7 +136,10 @@ const editOperation = {
       description: "Op fields only; see /llms.txt, /llms/views.txt.",
     },
     node_id: { ...string, description: "Block/node/image ID." },
-    through_node_id: { ...string, description: "move_nodes: end ID." },
+    through_node_id: {
+      ...string,
+      description: "delete_node/move_nodes/replace_nodes: last node in run.",
+    },
     title: nullableString,
     markdown: string,
     after_node_id: {

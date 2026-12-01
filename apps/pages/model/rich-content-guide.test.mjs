@@ -67,7 +67,7 @@ test("server instructions carry only the Markdown rules Pages adds, and /llms.tx
 test("edit_page advertises set_node, occurrence, all and replacement_markdown", () => {
   const patch = tools.find((tool) => tool.name === "edit_page");
   const operation = patch.inputSchema.properties.operations.items;
-  for (const name of ["replace_match", "format_match", "set_node", "delete_node"])
+  for (const name of ["replace_match", "format_match", "set_node", "delete_node", "replace_nodes"])
     assert.ok(operation.properties.op.enum.includes(name), name);
   for (const field of ["replacement_markdown", "occurrence", "type", "attrs", "node_id"])
     assert.ok(operation.properties[field], field);

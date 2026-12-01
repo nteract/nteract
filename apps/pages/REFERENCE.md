@@ -6,7 +6,7 @@ code and its colocated tests for exact contracts; this file maps them. The
 protected deployed service may run an earlier revision.
 
 All reads and writes go through Wordgard; ProseMirror is absent from the
-production graph. [DIRECTION.md](DIRECTION.md#what-changes-from-today) lists
+production graph. [DIRECTION.md](DIRECTION.md#open-work) lists
 what the next format and tool surface change.
 
 ## Published link previews
