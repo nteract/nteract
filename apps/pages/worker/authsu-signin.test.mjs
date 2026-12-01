@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openServerSecret, readServerAppSession, SERVER_SESSION_COOKIE } from "@nteract/session";
 import { world } from "./projects-fixture.mjs";
+import { blockAddress } from "../model/addresses.mjs";
+import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import worker from "./index.mjs";
 import { ServerSessionGrantRejected } from "@nteract/session";
 import { startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
@@ -25,6 +27,7 @@ import {
 import { browserSessionProvider, handleProviderDocument } from "./custom-providers.mjs";
 import { handleOAuth } from "./oauth.mjs";
 import { authenticate } from "./auth.mjs";
+import { authsuProfilePictures } from "./authsu-profile-pictures.mjs";
 import { AUTHSU_ORGANIZATION_NAME, authsuDirectory } from "./authsu-directory.mjs";
 import {
   organizationDirectory,
@@ -611,6 +614,8 @@ test("a renewal keeps the name and profile picture authsu gave at sign-in", asyn
   f.authsu.claims((claims) => ({ ...claims, picture }));
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
+  const principal = principalFor(person);
+  assert.equal((await authsuProfilePictures(f.env, [principal])).get(principal), picture);
   const cookie = setCookie(done, SERVER_SESSION_COOKIE);
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?, retry_after = 0")
@@ -620,12 +625,18 @@ test("a renewal keeps the name and profile picture authsu gave at sign-in", asyn
   assert.equal(body.identity.displayName, "Ada");
   assert.equal(body.accountMenu.picture, picture);
   assert.equal(body.identity.picture, undefined);
+  assert.equal((await authsuProfilePictures(f.env, [principal])).get(principal), picture);
   assert.equal(f.authsu.exchanges().filter((e) => e.grant_type === "refresh_token").length, 1);
   // The renewed session still names the person, not their principal.
   const renewed = await sessionOf(f, {
     headers: { getSetCookie: () => status.headers.getSetCookie() },
   });
   assert.equal(renewed.displayName, "Ada");
+  f.authsu.claims((claims) => claims);
+  const nextLogin = await begin(f);
+  const nextDone = await callback(f, await throughAuthsu(nextLogin.authorize), nextLogin.cookie);
+  assert.equal(nextDone.status, 303);
+  assert.equal((await authsuProfilePictures(f.env, [principal])).has(principal), false);
 });
 
 test("a renewal whose ID token names another person ends the session", async (t) => {
@@ -652,10 +663,15 @@ test("a renewal whose ID token names another person ends the session", async (t)
     );
   const bundle = refreshBundle(f);
   // The same person: the grant carries the rotated token.
-  f.authsu.respond(answer(token({ sub: person.id, name: "Ada" })));
+  const picture = f.authsu.origin + "/api/pictures/renewed";
+  f.authsu.respond(answer(token({ sub: person.id, name: "Ada", picture })));
   const grant = await provider.refresh(bundle);
   assert.equal(grant.bundle.refreshToken, "susu_rt_next");
   assert.equal(grant.identity.principal, `user:authsu:${encodeURIComponent(person.id)}`);
+  assert.equal(
+    (await authsuProfilePictures(f.env, [grant.identity.principal])).get(grant.identity.principal),
+    picture,
+  );
   // A refresh may repeat the stored nonce or omit it. A nonce without a match is refused.
   const nonce = "n".repeat(43);
   for (const [held, returned, accepts] of [
@@ -674,7 +690,14 @@ test("a renewal whose ID token names another person ends the session", async (t)
   await assert.rejects(provider.refresh(bundle), ServerSessionGrantRejected);
   // A refresh with no ID token names the person the session already holds.
   f.authsu.respond(answer(undefined));
-  assert.equal((await provider.refresh(bundle)).identity.principal, grant.identity.principal);
+  assert.equal(
+    (await provider.refresh({ ...bundle, profile: { picture } })).identity.principal,
+    grant.identity.principal,
+  );
+  assert.equal(
+    (await authsuProfilePictures(f.env, [grant.identity.principal])).has(grant.identity.principal),
+    false,
+  );
 });
 
 test("authsu sign-in is off unless the deployment names authsu", async (t) => {
@@ -1386,6 +1409,90 @@ test("private home starts sign-in for guests and opens Pages for a returning ses
   const returning = await visit(setCookie(completed, SERVER_SESSION_COOKIE));
   assert.equal(returning.status, 302);
   assert.equal(returning.headers.get("location"), "/pages");
+});
+
+function browserRoutes(f, w) {
+  const call = async (cookie, path, body, headers = {}) => {
+    const response = await worker.fetch(
+      new Request(new URL(path, f.origin), {
+        method: body ? "POST" : "GET",
+        headers: {
+          ...(cookie && { cookie }),
+          origin: f.origin,
+          "content-type": "application/json",
+          ...headers,
+        },
+        ...(body && { body: JSON.stringify(body) }),
+      }),
+      w.env,
+    );
+    return { status: response.status, data: await response.json() };
+  };
+  const tool = (cookie, operation, args, headers) =>
+    call(cookie, "/api/tools", { operation, arguments: args }, headers);
+  return { call, tool };
+}
+
+test("comment pictures are limited to readable Pages and their visible human authors", async (t) => {
+  const second = { ...withOrg, id: "0190a0b0-0000-7000-8000-00000000a002" };
+  const f = await fixture(t);
+  const w = await world(t, { authsu: f.env });
+  f.env.DB = w.env.DB;
+  const picture = f.authsu.origin + "/api/pictures/owner";
+  f.authsu.claims((claims) => ({ ...claims, picture }));
+  const owner = await signInWithOrg(f);
+  const reader = await signInWithOrg(f, second);
+  const { call, tool } = browserRoutes(f, w);
+  const created = await tool(owner, "create_page", {
+    title: "Discussion",
+    markdown: "Hello",
+    nonce: w.key(),
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  const page = created.data.page_id;
+  const pictures = (cookie, principals) =>
+    call(cookie, `/api/pages/${page}/comment-author-pictures`, { principals });
+  const who = principalFor(person);
+  const asked = [who, principalFor(second)];
+  assert.equal((await pictures(null, asked)).status, 401);
+  assert.equal((await pictures(reader, [])).status, 403);
+  assert.equal((await pictures(owner, Array(51).fill(who))).status, 400);
+  assert.deepEqual((await pictures(owner, asked)).data, { pictures: {} });
+  const access = `/api/access?page=${page}`;
+  const grant = await call(owner, access, {
+    action: "set_role",
+    principal: principalFor(second),
+    role: "viewer",
+    expected_revision: (await call(owner, access)).data.access.revision,
+    nonce: w.key(),
+  });
+  assert.equal(grant.status, 200, JSON.stringify(grant.data));
+  // The Project fixture stubs the transport and opens just the Page document.
+  const host = w.page(page);
+  host.commentsUuid = crypto.randomUUID();
+  let comments = newCommentsDoc(host.commentsUuid);
+  host.commentsHandle = {
+    doc: () => comments,
+    async update(fn) {
+      comments = fn(comments);
+    },
+    broadcast() {},
+  };
+  const doc = host.handle.doc();
+  const node_id = blockAddress(doc, Object.keys(doc.blocks)[0]);
+  const comment = (args, headers) =>
+    tool(owner, "manage_page_comment", { page_id: page, nonce: w.key(), ...args }, headers);
+  const add = { action: "add", node_id, body: "Hello" };
+  const agent = await comment(add, { "x-pages-driver": "Assistant" });
+  assert.equal(agent.status, 200, JSON.stringify(agent.data));
+  assert.deepEqual((await pictures(reader, asked)).data, { pictures: {} });
+  const human = await comment(add);
+  assert.equal(human.status, 200, JSON.stringify(human.data));
+  assert.deepEqual((await pictures(reader, asked)).data, { pictures: { [who]: picture } });
+  const { thread_id, message_id } = human.data.result;
+  const deleted = await comment({ action: "delete_message", thread_id, message_id });
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.data));
+  assert.deepEqual((await pictures(reader, asked)).data, { pictures: {} });
 });
 
 test("failed authsu callbacks clear their per-state login cookie once observed or consumed", async (t) => {

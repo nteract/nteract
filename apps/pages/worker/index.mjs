@@ -41,6 +41,9 @@ import {
   unsupportedFeatures,
 } from "../model/schema-features.mjs";
 import { unsupportedMarkdown, unsupportedMarkdownError } from "../model/markdown-scan.mjs";
+import { isAgentAuthor } from "../model/comment-actor.mjs";
+import { commentThreads } from "../model/comments-doc.mjs";
+import { authsuProfilePictures } from "./authsu-profile-pictures.mjs";
 import { applyComment, commentsMigrated } from "../model/comments.mjs";
 import { guardCommentIntent, passageComment } from "../model/comment-guard.mjs";
 import { authorOf } from "../model/author.mjs";
@@ -2237,6 +2240,29 @@ const gateway = {
             authorizeSource: (sourceId) => authorizeImage(request, env, sourceId, false),
           }),
         );
+      }
+      const picturesRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/comment-author-pictures$/);
+      if (picturesRoute) {
+        if (request.method !== "POST") throw new HttpError(405, "Use POST");
+        const identity = await authenticate(request, env);
+        if (identity.credentialKind !== "oidc")
+          throw new HttpError(403, "A signed-in browser session is required");
+        const pageId = picturesRoute[1];
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
+        const body = await readJson(request);
+        if (
+          !Array.isArray(body?.principals) ||
+          body.principals.length > 50 ||
+          body.principals.some((p) => typeof p !== "string" || !p.length || p.length > 512)
+        )
+          throw new HttpError(400, "Provide up to 50 author principals", "invalid_arguments");
+        const admitted = await env.PAGES.getByName(pageId).fetch(
+          forwarded(request, "/internal/comment-authors", { principals: body.principals }),
+        );
+        if (!admitted.ok) return admitted;
+        const { principals } = await admitted.json();
+        const pictures = await authsuProfilePictures(env, principals);
+        return json({ pictures: Object.fromEntries(pictures) });
       }
       const cardImageRoute = url.pathname.match(
         /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,
@@ -8743,6 +8769,26 @@ export class Page {
       // closes with this refusal (connect); every other route is refused.
       const unopened = this.formatRefusal();
       if (unopened && !RECORD_ROUTES.includes(url.pathname)) throw unopened;
+      if (url.pathname === "/internal/comment-authors") {
+        const { principals } = await readJson(request);
+        const wanted = new Set(principals);
+        const authors = [];
+        if (wanted.size && this.env.PAGES_AUTHSU_URL) {
+          await this.loadComments();
+          // The caller can name any account. Only visible human messages in
+          // this Page's persisted discussion admit a picture lookup.
+          threads: for (const thread of Object.values(commentThreads(this.commentsView()))) {
+            for (const message of Object.values(thread.messages)) {
+              const author = message.author;
+              if (!message.deletedAt && !isAgentAuthor(author) && wanted.delete(author.principal)) {
+                authors.push(author.principal);
+                if (!wanted.size) break threads;
+              }
+            }
+          }
+        }
+        return json({ principals: authors });
+      }
       if (url.pathname === ASSET_AUTHORIZE_PATH) {
         const args = await readJson(request);
         if (args.page_id !== this.metadata.pageId || typeof args.write !== "boolean")

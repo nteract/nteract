@@ -1573,8 +1573,12 @@ different issuer needs a distinct principal namespace.
 Authsu can supply an optional issuer-hosted `picture` URL in a profile-scoped
 ID token and in organization directory entries. Pages uses the sign-in picture
 on the account button and the directory picture in member search. Signing in
-again reads a new picture claim. A missing or unavailable picture uses the
-existing account icon or member initials.
+again reads a new picture claim. Pages records the last verified picture URL
+for each issuer and principal in its D1 database. Readers of a Page can see
+that picture on the author's browser comments, including comments written
+before upload. An author with an existing session can sign in again to make
+their picture available after upgrading. If the issuer removes a picture or
+the image fails to load, the comment shows the author's initials.
 
 When upgrading from the initial authsu adapter, switch traffic to the new
 version in one cutover. Users sign in once after the cutover. During a

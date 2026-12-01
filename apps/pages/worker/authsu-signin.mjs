@@ -43,6 +43,7 @@ import {
   sealServerSecret,
   secretHash,
 } from "@nteract/session";
+import { recordAuthsuProfilePicture } from "./authsu-profile-pictures.mjs";
 import { browserSessionOptions } from "./browser-account.mjs";
 import { recordOidcEvent } from "./auth-events.mjs";
 import { migrateSchema } from "./catalog-index.mjs";
@@ -393,9 +394,27 @@ async function grantFrom(config, tokens, { nonce, expiresInCap }) {
     identity: authsuIdentity(config, claims),
     subject: claims.sub,
     profile: profileOf(config, claims),
+    issuedAt: claims.iat,
     organizationId: authsuOrganizationId(claims),
     expiresAt: now + Math.min(tokens.expires_in, expiresInCap),
   };
+}
+
+// Profile decoration is optional. A storage failure must not interrupt sign-in
+// or discard a rotated refresh token. Only verified ID-token observations enter D1.
+async function rememberPicture(db, issuer, identity, issuedAt, sentAt) {
+  try {
+    await recordAuthsuProfilePicture(
+      db,
+      issuer,
+      identity.principal,
+      identity.metadata.avatarUrl,
+      issuedAt,
+      sentAt,
+    );
+  } catch {
+    console.warn("Authsu profile picture could not be recorded");
+  }
 }
 
 /** Records the organization authsu named for `identity`'s account as
@@ -575,6 +594,7 @@ async function completeLogin(request, env, config, fetcher) {
       return finish(signInFailed(503, "membership_unrecorded", returnTo));
     }
     const { directoryScope, credentialSeconds } = recorded;
+    await rememberPicture(env.DB, config.issuer, grant.identity, grant.issuedAt, sentAt);
     let sessionCookie;
     try {
       sessionCookie = await createServerSession(
@@ -686,6 +706,8 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
         if (organizationId !== authsuOrganizationId(bundle.profile))
           throw new ServerSessionGrantRejected();
       }
+      if (tokens.id_token)
+        await rememberPicture(env.DB, config.issuer, identity, claims.iat, sentAt);
       const nextBundle = {
         ...bundle,
         client: clientBinding(config),

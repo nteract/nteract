@@ -27,7 +27,9 @@ import {
   UserRound,
   Unplug,
 } from "lucide-react";
-import { ProfilePicture, ViewerProfile } from "./ProfilePicture.jsx";
+import { useCommentAuthorPictures } from "./comment-author-pictures.mjs";
+import { sharingAvailable } from "./sharing-access.mjs";
+import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.jsx";
 import { observeSignedOut, request, tool } from "./request.mjs";
 import {
   failureMessage,
@@ -1170,6 +1172,13 @@ function App() {
   }, []);
   const page = session?.snapshot(),
     threads = page?.comments ?? [];
+  const authorPictures = useCommentAuthorPictures(
+    session && sharingAvailable(session) && session.identity.principal === account?.principal
+      ? session.pageId
+      : undefined,
+    account?.principal,
+    threads,
+  );
   const [linkedThread, setLinkedThread] = useState(() => ({
     pageId: readPageRoute(location.href).pageId,
     id: new URL(location.href).searchParams.get("thread"),
@@ -2727,7 +2736,11 @@ function App() {
   return (
     <CurrentPage.Provider value={session?.pageId ?? null}>
       <CurrentProject.Provider value={currentProjectId}>
-        <ViewerProfile.Provider value={menuAccount}>{body}</ViewerProfile.Provider>
+        <ViewerProfile.Provider value={menuAccount}>
+          <CommentAuthorPictures.Provider value={authorPictures}>
+            {body}
+          </CommentAuthorPictures.Provider>
+        </ViewerProfile.Provider>
       </CurrentProject.Provider>
     </CurrentPage.Provider>
   );
