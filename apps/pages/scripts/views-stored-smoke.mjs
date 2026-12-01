@@ -167,7 +167,7 @@ const drawn = (locator) =>
   locator.locator("figure.pages-chart:not(.pages-view-placeholder)[data-chart-status=rendered]");
 const sentence = (locator) => locator.locator(".pages-view-placeholder .pages-chart-message");
 async function expectLabels(locator, labels) {
-  const axis = chartOf(locator).locator(".pages-chart-canvas svg");
+  const axis = chartOf(locator).frameLocator(".pages-chart-canvas iframe").locator("svg");
   for (const label of labels) await expect(axis).toContainText(label, { timeout: 30000 });
 }
 

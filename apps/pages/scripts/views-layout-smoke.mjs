@@ -28,7 +28,7 @@ const VEGA_LITE = "application/vnd.vegalite.v6+json";
 /** The most layout shift a reload of a Page with drawn charts may report. */
 const SHIFT_BOUND = 0.02;
 /** wordgard.css's default reserve for a chart embed. */
-const DEFAULT_RESERVE = 387;
+const DEFAULT_RESERVE = 401;
 /** How far another platform's fonts may move a default chart's height. */
 const DEFAULT_TOLERANCE = 4;
 

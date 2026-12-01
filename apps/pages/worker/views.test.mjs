@@ -330,10 +330,10 @@ test("every set_view refusal creates no document, no listed view and no writer",
     // the spec reads.
     [{ spec: refusedByChart, data: {} }, 400, "invalid_view", expected.error],
     [
-      { spec: { ...SPEC, mark: "bogus" } },
+      { spec: { ...SPEC, $schema: "https://vega.github.io/schema/vega/v5.json" } },
       400,
       "invalid_view",
-      checkChartSpec({ ...SPEC, mark: "bogus" }).error,
+      checkChartSpec({ ...SPEC, $schema: "https://vega.github.io/schema/vega/v5.json" }).error,
     ],
     [
       { data: {} },

@@ -118,7 +118,9 @@ async function createFrame(document, signal) {
   document.body.append(frame);
   const inner = frame.contentDocument;
   const links = [];
-  for (const node of document.querySelectorAll('link[rel="stylesheet"], style')) {
+  for (const node of document.querySelectorAll(
+    'link[rel="stylesheet"], style, meta[name="pages-output-frame-url"], meta[name="pages-library-origin"]',
+  )) {
     const copy = inner.importNode(node, true);
     if (copy.localName === "link") links.push(copy);
     inner.head.append(copy);

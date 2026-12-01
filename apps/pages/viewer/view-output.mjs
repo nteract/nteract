@@ -47,13 +47,12 @@ export function mount(container, options) {
                 caption.remove();
               };
             }
-            let mounted, release;
+            let mounted;
             void (
               kind === "anywidget" ? import("./anywidget-view.mjs") : import("./view-chart.mjs")
             )
               .then((renderer) => {
                 if (subscriber.closed) return;
-                release = renderer.warm?.(container.ownerDocument);
                 mounted = renderer.mount(container, { ...options, view$ });
               })
               .catch(() => {
@@ -61,7 +60,6 @@ export function mount(container, options) {
               });
             return () => {
               mounted?.destroy();
-              release?.();
               container.replaceChildren();
             };
           }),

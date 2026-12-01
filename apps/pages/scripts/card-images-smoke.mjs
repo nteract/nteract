@@ -81,8 +81,8 @@ async function signIn(email, viewport = { width: 1280, height: 900 }, options = 
             [...shell.querySelectorAll("figure.pages-chart:not(.pages-view-placeholder)")].map(
               (figure) => ({
                 status: figure.dataset.chartStatus,
-                marks: figure.querySelectorAll(".pages-chart-canvas path[role='graphics-symbol']")
-                  .length,
+                snapshot: !!figure.querySelector(".pages-chart-canvas img.pages-chart-snapshot"),
+                message: figure.querySelector(".pages-chart-message")?.textContent || "",
               }),
             ),
           );
@@ -400,7 +400,7 @@ try {
   for (const charts of report.chartShells.slice(-2)) {
     assert.equal(charts.length, 1, JSON.stringify(report.chartShells));
     assert.equal(charts[0].status, "rendered", JSON.stringify(report.chartShells));
-    assert.equal(charts[0].marks, 2, JSON.stringify(report.chartShells));
+    assert.equal(charts[0].snapshot, true, JSON.stringify(report.chartShells));
   }
   let chartImage;
   await expect
