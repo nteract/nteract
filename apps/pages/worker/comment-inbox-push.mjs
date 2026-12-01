@@ -1,0 +1,244 @@
+/**
+ * The Page host's side of the comment inbox: which threads a Page's comments
+ * document holds, who each one concerns, and what one push carries. Pure; no
+ * I/O. The Catalog side is worker/user-comment-inbox.mjs, and
+ * docs/memos/pages-comment-notifications.md has the design.
+ *
+ * A row is one thread, read from the comments document
+ * (model/comments-doc.mjs): its status, the passage it quotes, its first
+ * message, who wrote in it and its newest message. A push is every row one
+ * recipient should hold for one Page, newest activity first, and the
+ * recipient's Catalog replaces the Page's rows with it. A thread that is
+ * deleted, or that a recipient no longer takes part in, is absent from the
+ * next push; nothing sends a removal for one thread.
+ *
+ * Every push carries the host's ACL and lifecycle revisions and its comment
+ * push `revision`, which rises each time the rows or the title change
+ * (inboxSnapshot names them). The recipient's inbox fences on all three.
+ *
+ * The host's record of what each Catalog acknowledged
+ * (`COMMENT_INBOX_PUSH_KEY`) has the search push record's shape, and
+ * search-push.mjs's nextPushState, planSync, aheadRecord, settledRecord and
+ * syncPending plan a pass over it. `heads` there are the comments
+ * document's, and `contentUpdatedAt` is always null. The revision is one
+ * number for the Page, so a change to any thread sends each recipient its
+ * rows again, changed or not.
+ */
+import { WRITER_LIMITS } from "../model/author.mjs";
+import { actorKey } from "../model/comment-actor.mjs";
+import { commentBodyProjection } from "../model/comment-read.mjs";
+import { commentThreads } from "../model/comments-doc.mjs";
+import { memberRow, pageState } from "./authz.mjs";
+
+/**
+ * The comment push record, normative in the Page host's storage: `{
+ * revision, snapshot, contentUpdatedAt: null, heads, held }`, as
+ * search-push.mjs describes for `SEARCH_PUSH_KEY`. Nothing can regenerate
+ * it: a lower revision would be refused by every inbox, and a lost `held`
+ * entry would leave a removed reader's rows in place.
+ */
+export const COMMENT_INBOX_PUSH_KEY = "host/comment-inbox-push";
+
+/** Bumped when inboxThreads changes what a row holds, so every host takes a
+ * new push revision and every inbox takes the new rows. */
+export const COMMENT_INBOX_BUILDER_VERSION = 1;
+
+/**
+ * - `threads`: the most rows one push carries.
+ * - `text`: the most characters of a quote, an opening or a preview.
+ * - `actors`: the most writers a row names.
+ * - `recipients`: the most Catalogs one Page pushes to, the owner included.
+ */
+export const COMMENT_INBOX_BOUNDS = Object.freeze({
+  threads: 200,
+  text: 160,
+  actors: 8,
+  recipients: 64,
+});
+
+export const COMMENT_INBOX_SOURCES = Object.freeze(["owned", "shared"]);
+
+const READER_ROLES = new Set(["viewer", "commenter", "editor"]);
+
+/** `value` on one line, cut to `max` characters without splitting one. */
+function line(value, max) {
+  const text = value === null || value === undefined ? "" : String(value);
+  return Array.from(text.replace(/\s+/gu, " ").trim()).slice(0, max).join("");
+}
+
+/** A message's author within WRITER_LIMITS, holding only the fields an
+ * author has (model/author.mjs). Its labels are what the writer supplied. */
+function rowAuthor(author) {
+  const name = line(author?.agent?.name, WRITER_LIMITS.agentName);
+  const model = line(author?.agent?.model, WRITER_LIMITS.agentModel);
+  return {
+    principal: typeof author?.principal === "string" ? author.principal : "",
+    displayName: line(author?.displayName, WRITER_LIMITS.displayName),
+    driver: line(author?.driver, WRITER_LIMITS.driver),
+    ...((name || model) && { agent: { ...(name && { name }), ...(model && { model }) } }),
+  };
+}
+
+const preview = (message) => line(commentBodyProjection(message).body, COMMENT_INBOX_BOUNDS.text);
+
+/** Oldest first. Two messages at one time order by id, so every host reads
+ * the same newest message. */
+const byTime = (a, b) =>
+  a.created_at.localeCompare(b.created_at) || a.message_id.localeCompare(b.message_id);
+
+/**
+ * One row per thread of `commentsDoc` that has a message not deleted, newest
+ * activity first:
+ *
+ * ```
+ * {
+ *   thread_id,
+ *   status: "open" | "resolved",
+ *   quote,          // the passage a selection thread points at, or ""
+ *   opening,        // the first message's text
+ *   message_count,  // messages not deleted
+ *   actors,         // each writer once, oldest first, at most BOUNDS.actors
+ *   last: { message_id, created_at, author, preview },
+ *   participants,   // every writing account; for inboxRecipients, never sent
+ * }
+ * ```
+ *
+ * Text is on one line and cut to BOUNDS.text. A message's `created_at` is
+ * its author's clock: it picks the newest message of a thread and is shown
+ * to people, and no inbox orders by it.
+ */
+export function inboxThreads(commentsDoc) {
+  const rows = [];
+  for (const [thread_id, thread] of Object.entries(commentThreads(commentsDoc))) {
+    const messages = Object.entries(thread?.messages ?? {})
+      .filter(([, message]) => message && !message.deletedAt)
+      .map(([message_id, message]) => ({
+        message_id,
+        created_at: String(message.createdAt ?? ""),
+        author: rowAuthor(message.author),
+        message,
+      }))
+      .sort(byTime);
+    if (!messages.length) continue;
+    const actors = new Map();
+    const participants = new Set();
+    for (const { author } of messages) {
+      if (author.principal) participants.add(author.principal);
+      const key = actorKey(author);
+      if (!actors.has(key)) actors.set(key, author);
+    }
+    const last = messages.at(-1);
+    rows.push({
+      thread_id,
+      status: String(thread.status?.value) === "resolved" ? "resolved" : "open",
+      quote: line(thread.target?.quote, COMMENT_INBOX_BOUNDS.text),
+      opening: preview(messages[0].message),
+      message_count: messages.length,
+      actors: [...actors.values()].slice(0, COMMENT_INBOX_BOUNDS.actors),
+      last: {
+        message_id: last.message_id,
+        created_at: last.created_at,
+        author: last.author,
+        preview: preview(last.message),
+      },
+      participants: [...participants].sort(),
+    });
+  }
+  return rows.sort(
+    (a, b) =>
+      b.last.created_at.localeCompare(a.last.created_at) || a.thread_id.localeCompare(b.thread_id),
+  );
+}
+
+/**
+ * The accounts whose inbox holds this Page, `[{ principal, source }]`: the
+ * owner as `owned`, then as `shared` each account that wrote in a thread of
+ * `threads` (inboxThreads), most recent activity first.
+ *
+ * A participant whose member row is not a reading role is left out: a
+ * removal tombstone revokes, whatever else would admit them. A participant
+ * with no member row was admitted another way (a Project, an organization
+ * or a domain grant) when they wrote, and the host cannot see that access
+ * lapse, so a reader of `shared` rows confirms access with this host before
+ * it shows one.
+ *
+ * At most BOUNDS.recipients. None while the Page is not active (trashed or
+ * deleted), as for searchRecipients.
+ */
+export function inboxRecipients(metadata, threads) {
+  if (pageState(metadata) !== "active") return [];
+  const members = metadata.acl?.members;
+  const recipients = [{ principal: metadata.owner, source: "owned" }];
+  const seen = new Set([metadata.owner]);
+  for (const thread of threads)
+    for (const principal of thread.participants) {
+      if (recipients.length >= COMMENT_INBOX_BOUNDS.recipients) return recipients;
+      if (seen.has(principal)) continue;
+      seen.add(principal);
+      const revoked =
+        members &&
+        Object.hasOwn(members, principal) &&
+        !READER_ROLES.has(memberRow(members, principal)?.role);
+      if (!revoked) recipients.push({ principal, source: "shared" });
+    }
+  return recipients;
+}
+
+/**
+ * The snapshot naming a Page's rows: SHA-256 hex of the builder's version,
+ * the title and every row, participants included. It identifies a replay;
+ * nextPushState orders two of them.
+ */
+export async function inboxSnapshot({ title, threads }) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify([COMMENT_INBOX_BUILDER_VERSION, title, threads])),
+  );
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The push for one recipient of one Page. `title` is the title as listings
+ * store it (catalogTitle in worker/catalog.mjs), `threads` is inboxThreads'
+ * output, the revisions are search-push.mjs's pushRevisions, and `state` is
+ * the host's nextPushState for inboxSnapshot.
+ *
+ * The owner takes every thread; any other recipient takes the threads they
+ * wrote in. Past BOUNDS.threads the push carries the rows with the newest
+ * activity and says `truncated`.
+ */
+export function inboxPush(
+  { pageId, title, threads, aclRevision, lifecycleRevision, state },
+  { principal, source },
+) {
+  const rows =
+    source === "owned"
+      ? threads
+      : threads.filter((thread) => thread.participants.includes(principal));
+  return {
+    page_id: pageId,
+    title,
+    acl_revision: aclRevision,
+    lifecycle_revision: lifecycleRevision,
+    revision: state.revision,
+    truncated: rows.length > COMMENT_INBOX_BOUNDS.threads,
+    threads: rows
+      .slice(0, COMMENT_INBOX_BOUNDS.threads)
+      .map(({ participants: _participants, ...row }) => row),
+  };
+}
+
+/**
+ * The removal for an account that held this Page and is no longer a
+ * recipient, at the host's three revisions. `purged` says the Page is
+ * permanently deleted, so the inbox drops its read marks too.
+ */
+export function inboxRemoval({ pageId, aclRevision, lifecycleRevision, revision, purged = false }) {
+  return {
+    page_id: pageId,
+    acl_revision: aclRevision,
+    lifecycle_revision: lifecycleRevision,
+    revision,
+    ...(purged && { purged: true }),
+  };
+}

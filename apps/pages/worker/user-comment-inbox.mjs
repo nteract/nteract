@@ -1,0 +1,547 @@
+/**
+ * One account's comment inbox, in the SQLite storage of that account's
+ * Catalog Durable Object: the threads that concern the account, across
+ * every Page, and which of them its person has read. Every function is
+ * synchronous and takes the object's `ctx.storage`. The Page host's side is
+ * worker/comment-inbox-push.mjs, and docs/memos/pages-comment-notifications.md
+ * has the design.
+ *
+ * A Page host pushes every row this account should hold for the Page
+ * (inboxPush), and applyInboxPush replaces the Page's rows with them. The
+ * rows are a projection of the Page's comments document. Two things about
+ * them are decided here and nowhere else:
+ *
+ * - Order. `comment_inbox_state` holds a counter. A row takes the next
+ *   number as its `activity_seq` when it is new or its newest message
+ *   changed, so the inbox sorts by arrival and a reader's cursor is one
+ *   number for every Page. A message's `created_at` is its author's clock
+ *   and orders nothing.
+ * - Read marks. `comment_inbox_reads` holds, per thread, the id of the
+ *   newest message the account's person has seen. A mark may arrive before
+ *   the push that describes its message, and it outlives a removal, so a
+ *   Page that leaves Trash notifies no one again.
+ *
+ * Unread. A row is unread for the account's person when its newest message
+ * was written by anyone else, their own agent included
+ * (model/comment-actor.mjs), and no read mark names that message. So the
+ * person's own comment is never unread, and replying to a thread reads it.
+ *
+ * The write fence. Each push and removal carries the Page host's
+ * `acl_revision`, `lifecycle_revision` and comment push `revision`. The
+ * host is single-threaded and none of the three ever decreases, so a
+ * delivery with any one lower than the stored value is stale and changes
+ * nothing. A removal deletes the Page's rows and leaves a tombstone holding
+ * the three revisions; a tombstoned Page takes a push only when one of the
+ * three is higher. The push revision is part of that because an account
+ * can stop being a recipient with no access change, by deleting its only
+ * message, and its next comment raises only the push revision.
+ *
+ * `shared` rows can outlive the access that put them here. A reader that
+ * shows one confirms the account's access with the Page host first, as
+ * search does for a shared hit. This module confirms nothing.
+ */
+import { WRITER_LIMITS } from "../model/author.mjs";
+import { isAgentAuthor } from "../model/comment-actor.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
+import { COMMENT_INBOX_BOUNDS, COMMENT_INBOX_SOURCES } from "./comment-inbox-push.mjs";
+import { migrateObjectSchema } from "./object-sql-schema.mjs";
+
+export class CommentInboxError extends Error {
+  constructor(message, code = "invalid_comment_inbox") {
+    super(message);
+    this.code = code;
+  }
+}
+const invalid = (message) => new CommentInboxError(message);
+
+export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
+  Object.freeze({
+    version: 1,
+    name: "comment_inbox",
+    statements: Object.freeze([
+      // Normative: one row per Page a host has pushed or removed, the write
+      // fence. `removed` marks a tombstone: no title, no source, no thread
+      // rows, only the three revisions. No host can regenerate a removal it
+      // already delivered, so nothing clears this table.
+      `CREATE TABLE IF NOT EXISTS comment_inbox_pages (
+        page_id TEXT PRIMARY KEY,
+        source TEXT CHECK (source IN ('owned', 'shared')),
+        title TEXT NOT NULL DEFAULT '',
+        acl_revision INTEGER NOT NULL DEFAULT 0,
+        lifecycle_revision INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL DEFAULT 0,
+        truncated INTEGER NOT NULL DEFAULT 0,
+        removed INTEGER NOT NULL DEFAULT 0,
+        applied_at INTEGER NOT NULL
+      )`,
+      // Projection of a Page's comments document: one row per thread, as
+      // the host's last applied push named it. `last_principal` and
+      // `last_agent` repeat `last_author` for the unread test. `activity_seq`
+      // is assigned here on arrival, so a rebuild from the hosts orders the
+      // rows by the rebuild.
+      `CREATE TABLE IF NOT EXISTS comment_inbox_threads (
+        page_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('open', 'resolved')),
+        quote TEXT NOT NULL,
+        opening TEXT NOT NULL,
+        message_count INTEGER NOT NULL,
+        actors TEXT NOT NULL,
+        last_message_id TEXT NOT NULL,
+        last_created_at TEXT NOT NULL,
+        last_author TEXT NOT NULL,
+        last_principal TEXT NOT NULL,
+        last_agent INTEGER NOT NULL,
+        last_preview TEXT NOT NULL,
+        activity_seq INTEGER NOT NULL,
+        PRIMARY KEY (page_id, thread_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS comment_inbox_threads_activity
+        ON comment_inbox_threads (activity_seq)`,
+      // Normative, the only copy: the newest message of a thread this
+      // account's person has seen. No push, removal or rebuild of the
+      // projection clears it; a push drops the marks of threads the Page no
+      // longer has, and a purged Page's removal drops the Page's.
+      `CREATE TABLE IF NOT EXISTS comment_inbox_reads (
+        page_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        read_at INTEGER NOT NULL,
+        PRIMARY KEY (page_id, thread_id)
+      )`,
+      // Normative: the arrival counter. It never decreases, so a cursor a
+      // reader kept stays meaningful after rows are deleted.
+      `CREATE TABLE IF NOT EXISTS comment_inbox_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        activity_seq INTEGER NOT NULL
+      )`,
+      `INSERT OR IGNORE INTO comment_inbox_state (id, activity_seq) VALUES (1, 0)`,
+    ]),
+  }),
+]);
+
+/** Create or upgrade the inbox tables. Returns the schema version. */
+export function migrateCommentInbox(storage, now) {
+  return migrateObjectSchema(storage, {
+    table: "comment_inbox_schema",
+    migrations: COMMENT_INBOX_MIGRATIONS,
+    ...(now && { now }),
+  });
+}
+
+/** The most characters of a thread id or a message id (model/comments.mjs
+ * bounds one at 256 UTF-8 bytes). */
+const ID_MAX = 256;
+const PRINCIPAL_MAX = 1024;
+/** The most read marks one markInboxRead call takes. */
+export const INBOX_READ_MARKS_MAX = COMMENT_INBOX_BOUNDS.threads;
+export const INBOX_DEFAULT_LIMIT = 50;
+export const INBOX_MAX_LIMIT = 100;
+
+/**
+ * What listInbox can ask for:
+ *
+ * - `unread`: rows unread for the account's person, open or resolved.
+ * - `open`, `resolved`: every row with that status.
+ * - `agents`: open rows whose newest message a person wrote, this account's
+ *   or anyone's. They wait on an agent.
+ */
+export const INBOX_VIEWS = Object.freeze(["unread", "open", "resolved", "agents"]);
+
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const isText = (value, max) => typeof value === "string" && value.length <= max;
+const isId = (value) => isText(value, ID_MAX) && value.length > 0;
+
+function validateRevisions(value) {
+  if (!isCount(value?.acl_revision) || !isCount(value?.lifecycle_revision))
+    throw invalid("acl_revision and lifecycle_revision must be non-negative integers");
+  if (!isCount(value.revision)) throw invalid("revision must be a non-negative integer");
+}
+
+/** `author` holding exactly an author's fields, or a refusal. */
+function validAuthor(author) {
+  const agent = author?.agent;
+  if (
+    !isText(author?.principal, PRINCIPAL_MAX) ||
+    !isText(author.displayName, WRITER_LIMITS.displayName) ||
+    !isText(author.driver, WRITER_LIMITS.driver) ||
+    (agent !== undefined &&
+      (agent === null ||
+        typeof agent !== "object" ||
+        (agent.name !== undefined && !isText(agent.name, WRITER_LIMITS.agentName)) ||
+        (agent.model !== undefined && !isText(agent.model, WRITER_LIMITS.agentModel))))
+  )
+    throw invalid("An author needs principal, displayName and driver within their bounds");
+  return {
+    principal: author.principal,
+    displayName: author.displayName,
+    driver: author.driver,
+    ...(agent && {
+      agent: {
+        ...(agent.name !== undefined && { name: agent.name }),
+        ...(agent.model !== undefined && { model: agent.model }),
+      },
+    }),
+  };
+}
+
+/** `thread` as a stored row's values, or a refusal. */
+function validThread(thread) {
+  const { text, actors } = COMMENT_INBOX_BOUNDS;
+  if (!isId(thread?.thread_id)) throw invalid("thread_id is required");
+  if (thread.status !== "open" && thread.status !== "resolved")
+    throw invalid("status must be 'open' or 'resolved'");
+  if (!isText(thread.quote, text) || !isText(thread.opening, text))
+    throw invalid(`quote and opening must be strings of at most ${text} characters`);
+  if (!isCount(thread.message_count) || !thread.message_count)
+    throw invalid("message_count must be a positive integer");
+  if (!Array.isArray(thread.actors) || thread.actors.length > actors)
+    throw invalid(`actors must list at most ${actors} authors`);
+  const last = thread.last;
+  if (!isId(last?.message_id) || !isText(last.created_at, 64) || !isText(last.preview, text))
+    throw invalid("last needs message_id, created_at and a preview within its bound");
+  return {
+    thread_id: thread.thread_id,
+    status: thread.status,
+    quote: thread.quote,
+    opening: thread.opening,
+    message_count: thread.message_count,
+    actors: thread.actors.map(validAuthor),
+    last: {
+      message_id: last.message_id,
+      created_at: last.created_at,
+      author: validAuthor(last.author),
+      preview: last.preview,
+    },
+  };
+}
+
+/** The threads of `push`, validated, or a refusal. */
+function validatePush(push, source) {
+  if (!COMMENT_INBOX_SOURCES.includes(source)) throw invalid("source must be 'owned' or 'shared'");
+  if (!isId(push?.page_id)) throw invalid("page_id is required");
+  if (!isText(push.title, MAX_PAGE_TITLE))
+    throw invalid(`title must be a string of at most ${MAX_PAGE_TITLE} characters`);
+  validateRevisions(push);
+  if (typeof push.truncated !== "boolean") throw invalid("truncated must be a boolean");
+  if (!Array.isArray(push.threads) || push.threads.length > COMMENT_INBOX_BOUNDS.threads)
+    throw invalid(`threads must list at most ${COMMENT_INBOX_BOUNDS.threads} rows`);
+  const threads = push.threads.map(validThread);
+  if (new Set(threads.map((thread) => thread.thread_id)).size !== threads.length)
+    throw invalid("A push names each thread once");
+  return threads;
+}
+
+const fenceOf = (sql, pageId) =>
+  sql
+    .exec(
+      `SELECT acl_revision, lifecycle_revision, revision, removed
+      FROM comment_inbox_pages WHERE page_id = ?`,
+      pageId,
+    )
+    .toArray()[0];
+
+/** Whether `delivery` is below the `stored` fence in any revision. */
+const stale = (stored, delivery) =>
+  delivery.acl_revision < stored.acl_revision ||
+  delivery.lifecycle_revision < stored.lifecycle_revision ||
+  delivery.revision < stored.revision;
+
+/** Whether `delivery` is above the `stored` fence in any revision. */
+const newer = (stored, delivery) =>
+  delivery.acl_revision > stored.acl_revision ||
+  delivery.lifecycle_revision > stored.lifecycle_revision ||
+  delivery.revision > stored.revision;
+
+/** Take the next `count` arrival numbers; returns the first. */
+function reserveActivity(sql, count) {
+  const { activity_seq } = sql
+    .exec(
+      `UPDATE comment_inbox_state SET activity_seq = activity_seq + ? WHERE id = 1
+      RETURNING activity_seq`,
+      count,
+    )
+    .one();
+  return activity_seq - count + 1;
+}
+
+/**
+ * Apply one Page's push (comment-inbox-push.mjs inboxPush) from a host that
+ * reaches this account as `source`: the Page's rows become exactly the
+ * push's. Returns `{ applied }`; false for a stale push, or for one over a
+ * tombstone that no revision passes.
+ *
+ * A row keeps its `activity_seq` while its newest message is the one
+ * stored. A new row, or a row whose newest message changed, takes the next
+ * numbers, the push's newest row the highest. Unless the push is
+ * `truncated`, the read marks of threads it does not name are dropped: the
+ * thread is gone, or this account no longer takes part in it.
+ */
+export function applyInboxPush(storage, push, { source, now = Date.now() }) {
+  const threads = validatePush(push, source);
+  const { sql } = storage;
+  return storage.transactionSync(() => {
+    const stored = fenceOf(sql, push.page_id);
+    if (stored && (stale(stored, push) || (stored.removed && !newer(stored, push))))
+      return { applied: false };
+    const held = new Map(
+      sql
+        .exec(
+          `SELECT thread_id, last_message_id, activity_seq
+          FROM comment_inbox_threads WHERE page_id = ?`,
+          push.page_id,
+        )
+        .toArray()
+        .map((row) => [row.thread_id, row]),
+    );
+    const moved = threads.filter(
+      (thread) => held.get(thread.thread_id)?.last_message_id !== thread.last.message_id,
+    );
+    // The push lists newest activity first, so its last moved row arrived
+    // earliest.
+    let next = moved.length ? reserveActivity(sql, moved.length) : 0;
+    const arrival = new Map([...moved].reverse().map((thread) => [thread.thread_id, next++]));
+    sql.exec("DELETE FROM comment_inbox_threads WHERE page_id = ?", push.page_id);
+    for (const thread of threads)
+      sql.exec(
+        `INSERT INTO comment_inbox_threads (page_id, thread_id, status, quote, opening,
+          message_count, actors, last_message_id, last_created_at, last_author,
+          last_principal, last_agent, last_preview, activity_seq)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        push.page_id,
+        thread.thread_id,
+        thread.status,
+        thread.quote,
+        thread.opening,
+        thread.message_count,
+        JSON.stringify(thread.actors),
+        thread.last.message_id,
+        thread.last.created_at,
+        JSON.stringify(thread.last.author),
+        thread.last.author.principal,
+        isAgentAuthor(thread.last.author) ? 1 : 0,
+        thread.last.preview,
+        arrival.get(thread.thread_id) ?? held.get(thread.thread_id).activity_seq,
+      );
+    if (!push.truncated)
+      sql.exec(
+        `DELETE FROM comment_inbox_reads WHERE page_id = ? AND thread_id NOT IN
+          (SELECT thread_id FROM comment_inbox_threads WHERE page_id = ?)`,
+        push.page_id,
+        push.page_id,
+      );
+    sql.exec(
+      `INSERT INTO comment_inbox_pages (page_id, source, title, acl_revision,
+        lifecycle_revision, revision, truncated, removed, applied_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+      ON CONFLICT (page_id) DO UPDATE SET
+        source = excluded.source, title = excluded.title,
+        acl_revision = excluded.acl_revision,
+        lifecycle_revision = excluded.lifecycle_revision, revision = excluded.revision,
+        truncated = excluded.truncated, removed = 0, applied_at = excluded.applied_at`,
+      push.page_id,
+      source,
+      push.title,
+      push.acl_revision,
+      push.lifecycle_revision,
+      push.revision,
+      push.truncated ? 1 : 0,
+      now,
+    );
+    return { applied: true };
+  });
+}
+
+/**
+ * Remove one Page from this inbox (comment-inbox-push.mjs inboxRemoval):
+ * the account is no longer a recipient, or the Page left the active state.
+ * Its rows go and its `comment_inbox_pages` row stays as a tombstone
+ * holding the three revisions, so a delayed or replayed push can't bring
+ * the rows back. A removal for a Page the inbox never held writes the
+ * tombstone too. Read marks stay unless the removal says `purged`.
+ *
+ * Refused when any revision is lower than the stored one. Returns
+ * `{ applied }`.
+ */
+export function applyInboxRemoval(storage, removal, { now = Date.now() } = {}) {
+  if (!isId(removal?.page_id)) throw invalid("page_id is required");
+  validateRevisions(removal);
+  if (removal.purged !== undefined && typeof removal.purged !== "boolean")
+    throw invalid("purged must be a boolean");
+  const { sql } = storage;
+  return storage.transactionSync(() => {
+    const stored = fenceOf(sql, removal.page_id);
+    if (stored && stale(stored, removal)) return { applied: false };
+    sql.exec("DELETE FROM comment_inbox_threads WHERE page_id = ?", removal.page_id);
+    if (removal.purged)
+      sql.exec("DELETE FROM comment_inbox_reads WHERE page_id = ?", removal.page_id);
+    sql.exec(
+      `INSERT INTO comment_inbox_pages (page_id, acl_revision, lifecycle_revision, revision,
+        removed, applied_at)
+      VALUES (?, ?, ?, ?, 1, ?)
+      ON CONFLICT (page_id) DO UPDATE SET
+        source = NULL, title = '', acl_revision = excluded.acl_revision,
+        lifecycle_revision = excluded.lifecycle_revision, revision = excluded.revision,
+        truncated = 0, removed = 1, applied_at = excluded.applied_at`,
+      removal.page_id,
+      removal.acl_revision,
+      removal.lifecycle_revision,
+      removal.revision,
+      now,
+    );
+    return { applied: true };
+  });
+}
+
+/**
+ * Record that this account's person has seen `marks`, `[{ thread_id,
+ * message_id }]`, on one Page: for each thread, the newest message their
+ * view displayed. A mark replaces the thread's earlier one. Nothing checks
+ * that the inbox holds the thread, because the person's view of the Page
+ * can be ahead of the host's push; the caller admits only Pages the account
+ * can open.
+ */
+export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
+  if (!isId(pageId)) throw invalid("page_id is required");
+  if (!Array.isArray(marks) || !marks.length || marks.length > INBOX_READ_MARKS_MAX)
+    throw invalid(`marks must list 1 to ${INBOX_READ_MARKS_MAX} threads`);
+  for (const mark of marks)
+    if (!isId(mark?.thread_id) || !isId(mark.message_id))
+      throw invalid("Each mark needs thread_id and message_id");
+  const { sql } = storage;
+  storage.transactionSync(() => {
+    for (const { thread_id, message_id } of marks)
+      sql.exec(
+        `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (page_id, thread_id) DO UPDATE SET
+          message_id = excluded.message_id, read_at = excluded.read_at`,
+        pageId,
+        thread_id,
+        message_id,
+        now,
+      );
+  });
+}
+
+/**
+ * Mark every row read as it stood at `through`, an `activity_seq` a listing
+ * returned as its `cursor`. A row that took a later number stays unread, so
+ * a reply that arrives while the person looks at the list is not lost.
+ */
+export function markInboxReadThrough(storage, { through, now = Date.now() }) {
+  if (!isCount(through)) throw invalid("through must be a cursor a listing returned");
+  storage.sql.exec(
+    `INSERT INTO comment_inbox_reads (page_id, thread_id, message_id, read_at)
+    SELECT page_id, thread_id, last_message_id, ? FROM comment_inbox_threads
+    WHERE activity_seq <= ?
+    ON CONFLICT (page_id, thread_id) DO UPDATE SET
+      message_id = excluded.message_id, read_at = excluded.read_at`,
+    now,
+    through,
+  );
+}
+
+/** SQL for "row `t` is unread for the person of the account bound next". */
+const UNREAD = `NOT (t.last_principal = ? AND t.last_agent = 0)
+  AND NOT EXISTS (SELECT 1 FROM comment_inbox_reads r
+    WHERE r.page_id = t.page_id AND r.thread_id = t.thread_id
+      AND r.message_id = t.last_message_id)`;
+
+const VIEW_FILTER = Object.freeze({
+  unread: UNREAD,
+  open: "t.status = 'open'",
+  resolved: "t.status = 'resolved'",
+  agents: "t.status = 'open' AND t.last_agent = 0",
+});
+
+/**
+ * One page of this account's inbox, newest arrival first:
+ *
+ * ```
+ * {
+ *   threads: [{ page_id, title, source, thread_id, status, quote, opening,
+ *     message_count, actors, last: { message_id, created_at, author,
+ *     preview }, activity_seq, unread }],
+ *   cursor,  // the inbox's arrival counter now
+ *   more,    // whether older rows match
+ * }
+ * ```
+ *
+ * `principal` is this account, for the unread test. `view` is one of
+ * INBOX_VIEWS. `after` keeps rows that arrived after that cursor, for a
+ * reader that kept the last `cursor` it was given; `before` keeps rows that
+ * arrived before an `activity_seq`, for the next page. Rows are candidates:
+ * see the module header for `shared` ones.
+ */
+export function listInbox(
+  storage,
+  { principal, view = "unread", after = 0, before = null, limit = INBOX_DEFAULT_LIMIT },
+) {
+  if (!isText(principal, PRINCIPAL_MAX) || !principal) throw invalid("principal is required");
+  if (!INBOX_VIEWS.includes(view)) throw invalid(`view must be one of ${INBOX_VIEWS.join(", ")}`);
+  if (!isCount(after) || (before !== null && !isCount(before)))
+    throw invalid("after and before must be cursors a listing returned");
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > INBOX_MAX_LIMIT)
+    throw invalid(`limit must be 1 to ${INBOX_MAX_LIMIT}`);
+  const { sql } = storage;
+  const rows = sql
+    .exec(
+      `SELECT t.*, p.title, p.source, (${UNREAD}) AS unread
+      FROM comment_inbox_threads t JOIN comment_inbox_pages p ON p.page_id = t.page_id
+      WHERE (${VIEW_FILTER[view]}) AND t.activity_seq > ? AND t.activity_seq < ?
+      ORDER BY t.activity_seq DESC LIMIT ?`,
+      principal,
+      ...(view === "unread" ? [principal] : []),
+      after,
+      before ?? Number.MAX_SAFE_INTEGER,
+      limit + 1,
+    )
+    .toArray();
+  const cursor = sql.exec("SELECT activity_seq FROM comment_inbox_state WHERE id = 1").one();
+  return {
+    threads: rows.slice(0, limit).map((row) => ({
+      page_id: row.page_id,
+      title: row.title,
+      source: row.source,
+      thread_id: row.thread_id,
+      status: row.status,
+      quote: row.quote,
+      opening: row.opening,
+      message_count: row.message_count,
+      actors: JSON.parse(row.actors),
+      last: {
+        message_id: row.last_message_id,
+        created_at: row.last_created_at,
+        author: JSON.parse(row.last_author),
+        preview: row.last_preview,
+      },
+      activity_seq: row.activity_seq,
+      unread: Boolean(row.unread),
+    })),
+    cursor: cursor.activity_seq,
+    more: rows.length > limit,
+  };
+}
+
+/**
+ * How many rows are unread for this account's person: `{ total, pages }`,
+ * where `pages` maps each Page with any to its count. It counts `shared`
+ * rows unconfirmed.
+ */
+export function inboxUnread(storage, { principal }) {
+  if (!isText(principal, PRINCIPAL_MAX) || !principal) throw invalid("principal is required");
+  const pages = new Map(
+    storage.sql
+      .exec(
+        `SELECT t.page_id, count(*) AS unread FROM comment_inbox_threads t
+        WHERE ${UNREAD} GROUP BY t.page_id`,
+        principal,
+      )
+      .toArray()
+      .map((row) => [row.page_id, row.unread]),
+  );
+  let total = 0;
+  for (const count of pages.values()) total += count;
+  return { total, pages };
+}

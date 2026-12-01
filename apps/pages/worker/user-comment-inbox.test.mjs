@@ -1,0 +1,303 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { sqliteObject } from "../test/sqlite-object.mjs";
+import { COMMENT_INBOX_BOUNDS } from "./comment-inbox-push.mjs";
+import {
+  CommentInboxError,
+  INBOX_MAX_LIMIT,
+  applyInboxPush,
+  applyInboxRemoval,
+  inboxUnread,
+  listInbox,
+  markInboxRead,
+  markInboxReadThrough,
+  migrateCommentInbox,
+} from "./user-comment-inbox.mjs";
+
+const ME = "user:fixture:me";
+const OTHER = "user:fixture:other";
+const PAGE = "00000001-0000-4000-8000-000000000000";
+const SECOND = "00000002-0000-4000-8000-000000000000";
+
+const person = (principal) => ({ principal, displayName: "Person", driver: "Browser" });
+const agent = (principal, name = "Claude") => ({
+  principal,
+  displayName: "Person",
+  driver: "Claude Code",
+  agent: { name },
+});
+
+/** A thread row whose newest message is `message_id`, written by `author`. */
+const thread = (thread_id, message_id, author, extra = {}) => ({
+  thread_id,
+  status: "open",
+  quote: "",
+  opening: "Opening",
+  message_count: 1,
+  actors: [author],
+  last: { message_id, created_at: "2026-11-30T12:00:00.000Z", author, preview: "Preview" },
+  ...extra,
+});
+
+const push = (page_id, revision, threads, extra = {}) => ({
+  page_id,
+  title: "Plan",
+  acl_revision: 1,
+  lifecycle_revision: 1,
+  revision,
+  truncated: false,
+  threads,
+  ...extra,
+});
+
+function inbox(t) {
+  const storage = sqliteObject(t);
+  migrateCommentInbox(storage);
+  const apply = (body, source = "owned") => applyInboxPush(storage, body, { source });
+  const list = (options = {}) => listInbox(storage, { principal: ME, ...options });
+  const ids = (options) => list(options).threads.map((row) => row.thread_id);
+  return { storage, apply, list, ids };
+}
+
+test("a pushed thread lists with its Page, and is unread by who spoke last", (t) => {
+  const { apply, list } = inbox(t);
+  assert.deepEqual(
+    apply(
+      push(PAGE, 1, [
+        thread("by-me", "m1", person(ME)),
+        thread("by-my-agent", "m2", agent(ME)),
+        thread("by-another", "m3", person(OTHER), { quote: "the 14th", message_count: 4 }),
+      ]),
+    ),
+    { applied: true },
+  );
+  const { threads, cursor, more } = list({ view: "open" });
+  assert.deepEqual(
+    threads.map((row) => [row.thread_id, row.unread]),
+    [
+      ["by-me", false],
+      ["by-my-agent", true],
+      ["by-another", true],
+    ],
+  );
+  assert.deepEqual(threads[2], {
+    page_id: PAGE,
+    title: "Plan",
+    source: "owned",
+    thread_id: "by-another",
+    status: "open",
+    quote: "the 14th",
+    opening: "Opening",
+    message_count: 4,
+    actors: [person(OTHER)],
+    last: {
+      message_id: "m3",
+      created_at: "2026-11-30T12:00:00.000Z",
+      author: person(OTHER),
+      preview: "Preview",
+    },
+    activity_seq: 1,
+    unread: true,
+  });
+  assert.equal(cursor, 3);
+  assert.equal(more, false);
+});
+
+test("reading a message clears its thread until a newer one arrives", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER))]));
+  assert.deepEqual(ids(), ["a"]);
+  markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+  assert.deepEqual(ids(), []);
+  apply(push(PAGE, 2, [thread("a", "m2", agent(ME), { message_count: 2 })]));
+  assert.deepEqual(ids(), ["a"]);
+  apply(push(PAGE, 3, [thread("a", "m3", person(ME), { message_count: 3 })]));
+  assert.deepEqual(ids(), [], "replying reads the thread");
+});
+
+test("a read mark that arrives before its message's push still holds", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER))]));
+  assert.deepEqual(ids(), []);
+});
+
+test("rows order by arrival, and a row moves only when its newest message changes", (t) => {
+  const { apply, list, ids } = inbox(t);
+  apply(push(PAGE, 1, [thread("new", "m2", person(OTHER)), thread("old", "m1", person(OTHER))]));
+  apply(push(SECOND, 1, [thread("elsewhere", "m3", person(OTHER))]));
+  assert.deepEqual(ids(), ["elsewhere", "new", "old"]);
+  const seen = list().cursor;
+  // A resolve changes the row and not its place.
+  apply(
+    push(PAGE, 2, [
+      thread("new", "m2", person(OTHER), { status: "resolved" }),
+      thread("old", "m1", person(OTHER)),
+    ]),
+  );
+  assert.deepEqual(ids(), ["elsewhere", "new", "old"]);
+  assert.deepEqual(ids({ after: seen }), []);
+  apply(
+    push(PAGE, 3, [
+      thread("old", "m4", person(OTHER), { message_count: 2 }),
+      thread("new", "m2", person(OTHER), { status: "resolved" }),
+    ]),
+  );
+  assert.deepEqual(ids(), ["old", "elsewhere", "new"]);
+  assert.deepEqual(ids({ after: seen }), ["old"]);
+  const first = list({ limit: 2 });
+  assert.equal(first.more, true);
+  assert.deepEqual(ids({ before: first.threads.at(-1).activity_seq }), ["new"]);
+});
+
+test("views filter by status, and agents see open threads a person spoke last in", (t) => {
+  const { apply, ids } = inbox(t);
+  apply(
+    push(PAGE, 1, [
+      thread("mine-open", "m1", person(ME)),
+      thread("agent-open", "m2", agent(OTHER)),
+      thread("theirs-resolved", "m3", person(OTHER), { status: "resolved" }),
+    ]),
+  );
+  assert.deepEqual(ids({ view: "open" }), ["mine-open", "agent-open"]);
+  assert.deepEqual(ids({ view: "resolved" }), ["theirs-resolved"]);
+  assert.deepEqual(ids({ view: "agents" }), ["mine-open"]);
+  assert.deepEqual(ids({ view: "unread" }), ["agent-open", "theirs-resolved"]);
+});
+
+test("a push replaces the Page's rows and drops the marks of threads it no longer names", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  const marks = () =>
+    storage.sql
+      .exec("SELECT thread_id FROM comment_inbox_reads ORDER BY thread_id")
+      .toArray()
+      .map((row) => row.thread_id);
+  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER)), thread("b", "m2", person(OTHER))]));
+  markInboxRead(storage, {
+    pageId: PAGE,
+    marks: [
+      { thread_id: "a", message_id: "m1" },
+      { thread_id: "b", message_id: "m2" },
+    ],
+  });
+  apply(push(PAGE, 2, [thread("a", "m1", person(OTHER))], { truncated: true }));
+  assert.deepEqual(ids({ view: "open" }), ["a"]);
+  assert.deepEqual(marks(), ["a", "b"], "a truncated push says nothing about absent threads");
+  apply(push(PAGE, 3, [thread("a", "m1", person(OTHER))]));
+  assert.deepEqual(marks(), ["a"]);
+});
+
+test("a stale push changes nothing, and a replay applies", (t) => {
+  const { apply, list } = inbox(t);
+  const current = push(PAGE, 5, [thread("a", "m2", person(OTHER))], { acl_revision: 4 });
+  apply(current);
+  for (const older of [
+    { revision: 4 },
+    { acl_revision: 3, revision: 9 },
+    { lifecycle_revision: 0, revision: 9 },
+  ])
+    assert.deepEqual(apply({ ...current, threads: [], ...older }), { applied: false });
+  assert.deepEqual(apply(current), { applied: true });
+  const { threads, cursor } = list();
+  assert.equal(threads.length, 1);
+  assert.equal(cursor, 1, "a replay moves no row");
+});
+
+test("a removal leaves a tombstone only a higher revision passes", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  const first = push(PAGE, 2, [thread("a", "m1", person(OTHER))], { acl_revision: 4 });
+  apply(first, "shared");
+  markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+  const removal = { page_id: PAGE, acl_revision: 4, lifecycle_revision: 1, revision: 3 };
+  assert.deepEqual(applyInboxRemoval(storage, { ...removal, revision: 1 }), { applied: false });
+  assert.deepEqual(applyInboxRemoval(storage, removal), { applied: true });
+  assert.deepEqual(ids({ view: "open" }), []);
+  assert.deepEqual(apply(first, "shared"), { applied: false }, "the push it replaced");
+  assert.deepEqual(apply({ ...first, revision: 3 }, "shared"), { applied: false }, "a replay");
+  // The account comments again: only the push revision rises.
+  assert.deepEqual(apply({ ...first, revision: 4 }, "shared"), { applied: true });
+  assert.deepEqual(ids({ view: "open" }), ["a"]);
+  assert.deepEqual(ids(), [], "the read mark outlived the removal");
+  // Access returns after a revocation: only the ACL revision rises.
+  applyInboxRemoval(storage, { ...removal, acl_revision: 5, revision: 4 });
+  assert.deepEqual(apply({ ...first, acl_revision: 6, revision: 4 }, "shared"), { applied: true });
+});
+
+test("a removal for a Page never held fences it, and a purge drops its read marks", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  const removal = { page_id: PAGE, acl_revision: 2, lifecycle_revision: 2, revision: 2 };
+  assert.deepEqual(applyInboxRemoval(storage, removal), { applied: true });
+  assert.deepEqual(apply(push(PAGE, 2, [thread("a", "m1", person(OTHER))])), { applied: false });
+  markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a", message_id: "m1" }] });
+  applyInboxRemoval(storage, { ...removal, lifecycle_revision: 3, purged: true });
+  apply(
+    push(PAGE, 2, [thread("a", "m1", person(OTHER))], { acl_revision: 2, lifecycle_revision: 4 }),
+  );
+  assert.deepEqual(ids(), ["a"], "no mark is left to read it");
+});
+
+test("the unread count is per Page, and mark-all reads only what the person saw", (t) => {
+  const { storage, apply, list } = inbox(t);
+  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER)), thread("b", "m2", person(ME))]));
+  apply(push(SECOND, 1, [thread("c", "m3", agent(ME)), thread("d", "m4", person(OTHER))]));
+  assert.deepEqual(inboxUnread(storage, { principal: ME }), {
+    total: 3,
+    pages: new Map([
+      [PAGE, 1],
+      [SECOND, 2],
+    ]),
+  });
+  const { cursor } = list();
+  apply(push(PAGE, 2, [thread("a", "m5", person(OTHER)), thread("b", "m2", person(ME))]));
+  markInboxReadThrough(storage, { through: cursor });
+  assert.deepEqual(inboxUnread(storage, { principal: ME }), {
+    total: 1,
+    pages: new Map([[PAGE, 1]]),
+  });
+});
+
+test("malformed pushes, removals, marks and listings are refused", (t) => {
+  const { storage, apply, list } = inbox(t);
+  const row = thread("a", "m1", person(OTHER));
+  const refused = (run) => assert.throws(run, CommentInboxError);
+  refused(() => apply(push(PAGE, 1, [row]), "project"));
+  refused(() => apply(push("", 1, [row])));
+  refused(() => apply(push(PAGE, -1, [row])));
+  refused(() => apply(push(PAGE, 1, [row, row])));
+  refused(() => apply(push(PAGE, 1, [row], { truncated: undefined })));
+  refused(() => apply(push(PAGE, 1, [{ ...row, status: "closed" }])));
+  refused(() => apply(push(PAGE, 1, [{ ...row, message_count: 0 }])));
+  refused(() => apply(push(PAGE, 1, [{ ...row, opening: "x".repeat(161) }])));
+  refused(() => apply(push(PAGE, 1, [{ ...row, last: { ...row.last, author: {} } }])));
+  refused(() =>
+    apply(
+      push(
+        PAGE,
+        1,
+        Array.from({ length: COMMENT_INBOX_BOUNDS.threads + 1 }, (_, n) => ({
+          ...row,
+          thread_id: `t${n}`,
+        })),
+      ),
+    ),
+  );
+  refused(() => applyInboxRemoval(storage, { page_id: PAGE, acl_revision: 1 }));
+  refused(() => markInboxRead(storage, { pageId: PAGE, marks: [] }));
+  refused(() => markInboxRead(storage, { pageId: PAGE, marks: [{ thread_id: "a" }] }));
+  refused(() => list({ view: "everything" }));
+  refused(() => list({ limit: INBOX_MAX_LIMIT + 1 }));
+  refused(() => list({ principal: "" }));
+  assert.deepEqual(list({ view: "open" }).threads, [], "a refused push stores nothing");
+});
+
+test("an author keeps only an author's fields", (t) => {
+  const { apply, list } = inbox(t);
+  const author = { ...agent(OTHER), agent: { name: "Claude", model: "m", secret: "x" }, extra: 1 };
+  apply(push(PAGE, 1, [thread("a", "m1", author)]));
+  assert.deepEqual(list().threads[0].last.author, {
+    principal: OTHER,
+    displayName: "Person",
+    driver: "Claude Code",
+    agent: { name: "Claude", model: "m" },
+  });
+});
