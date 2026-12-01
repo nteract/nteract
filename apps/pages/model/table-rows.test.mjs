@@ -331,7 +331,8 @@ test("row ids are refused with wrong_address_kind by non-row ops and comments; c
     {
       op: "insert_node",
       after_node_id: rowIds[1],
-      node: { type: "view", attrs: { view_id: "v1" } },
+      type: "view",
+      attrs: { view_id: "v1" },
     },
   ]) {
     assert.throws(() => edit(doc, [op]), { status: 400, code: "wrong_address_kind" });
