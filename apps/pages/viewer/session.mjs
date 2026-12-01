@@ -17,8 +17,8 @@ import {
   take,
   timer,
 } from "rxjs";
-import { Repo, documentIdToBinary } from "@automerge/automerge-repo";
-import { AutomergeSyncBackend } from "../sync/backend.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.mjs";
+import { SyncClient } from "../sync/client.mjs";
 import { DocStore } from "../sync/doc-store.mjs";
 import { IdbByteStore } from "../sync/idb-byte-store.mjs";
 import { socketTransport } from "../sync/wire.mjs";
@@ -302,12 +302,6 @@ export const signingKeyRefused = (admission, cause) =>
     code: "SIGNING_KEY_REFUSED",
     admission,
   });
-/** A whole document as one record for AutomergeSyncBackend.store. */
-const documentRecord = (doc) => ({
-  kind: "document",
-  heads: A.getHeads(doc),
-  blob: A.save(doc),
-});
 /** Resolves when `socket` opens; rejects if it closes or errors first. */
 function socketOpened(socket) {
   return new Promise((resolve, reject) => {
@@ -1863,9 +1857,7 @@ export class PageSession {
     if (!(await holds())) return;
     const checkpoint = A.load(decodeSnapshot(record.comments_snapshot));
     try {
-      await backend.store(documentIdToBinary(record.comments_document_id), [
-        documentRecord(checkpoint),
-      ]);
+      await backend.store(documentIdToBinary(record.comments_document_id), checkpoint);
     } finally {
       A.free(checkpoint);
     }
@@ -2196,28 +2188,29 @@ export class PageSession {
     this.localScope = scope;
     await this.openBackend();
   }
-  /** The Repo and plain Automerge sync backend for this replica, over a
-   * snapshot and chunks in this tab's IndexedDB database. */
+  /** Plain Automerge sync client for this replica, over a snapshot and chunks
+   * in this tab's IndexedDB database. */
   async openBackend() {
     // The host names connections; presence from this tab arrives at peers
     // under the sender id it sends with the socket.
     this.senderId = `b-${crypto.randomUUID()}`;
     this.databaseName = `pages-plain-${this.localScope}-${this.local.seed.slice(0, 16)}`;
     this.storage = new IdbByteStore(this.databaseName);
-    const backend = await AutomergeSyncBackend.load({
+    const backend = await SyncClient.load({
       store: new DocStore(this.storage),
       ...BACKEND_LIMITS,
+      peerId: this.senderId,
       scheduleLocalSync: this.outbound.scheduleLocalSync,
       onRefusal: (evidence) => {
         if (this.backend === backend) this.observeRefusal(evidence);
       },
     });
     this.backend = backend;
-    this.repo = new Repo({ backend: this.backend });
+    this.repo = backend;
   }
   /** Merge a stored checkpoint into this replica before a lookup. */
   async storeCheckpoint(id, doc) {
-    await this.backend.store(id, [documentRecord(doc)]);
+    await this.backend.store(id, doc);
   }
   /** This session's Automerge actor: every local edit it makes carries it. */
   actor() {
@@ -3525,13 +3518,10 @@ export class PageSession {
         // catch-up on that connection without replacing the live document or
         // resetting this receipt's bounded retry budget.
         for (const handle of [this.handle, this.commentsHandle].filter(Boolean)) {
-          const tree = this.backend.open(documentIdToBinary(handle.documentId));
-          try {
-            await tree.synchronize();
-            if (!isCurrent()) return;
-          } finally {
-            await tree.close();
-          }
+          await this.backend.synchronizeTree(documentIdToBinary(handle.documentId), {
+            create: true,
+          });
+          if (!isCurrent()) return;
         }
         if (!isCurrent()) return;
       }

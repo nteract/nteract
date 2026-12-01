@@ -2,12 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.mjs";
+import { positionForInsertion } from "./order.mjs";
 import { blockAddress } from "./addresses.mjs";
 
 function edit(doc, operations) {
   return A.change(doc, (draft) =>
     applyPageOperation(draft, { operation: "edit_page", arguments: { operations } }),
   );
+}
+function moveBlock(doc, id, afterBlockId) {
+  return A.change(doc, (draft) => {
+    if (afterBlockId !== id)
+      draft.blocks[id].position = positionForInsertion(draft, afterBlockId, id);
+  });
+}
+function deleteBlock(doc, id) {
+  return A.change(doc, (draft) => {
+    delete draft.blocks[id];
+  });
 }
 function fixture(count = 3) {
   let doc = A.from(createPageData({ pageId: "ordering-test" }));
@@ -125,13 +137,7 @@ test("moves preserve block/text identity and unknown fields without rewriting ot
     draft.blocks[first].extension = { keep: true };
   });
   const originalPositions = positions(doc);
-  const moved = edit(doc, [
-    {
-      op: "move_block",
-      node_id: blockAddress(doc, first),
-      after_node_id: blockAddress(doc, third),
-    },
-  ]);
+  const moved = moveBlock(doc, first, third);
   assert.deepEqual(orderedBlockIds(moved), [second, third, first]);
   assert.equal(A.getObjectId(moved.blocks[first]), A.getObjectId(doc.blocks[first]));
   assert.equal(
@@ -141,29 +147,15 @@ test("moves preserve block/text identity and unknown fields without rewriting ot
   assert.equal(String(moved.blocks[second].position), originalPositions[second]);
   assert.equal(String(moved.blocks[third].position), originalPositions[third]);
   assert.equal(moved.extension.keep && moved.blocks[first].extension.keep, true);
-  const restored = edit(moved, [
-    { op: "move_block", node_id: blockAddress(moved, first), after_node_id: null },
-  ]);
+  const restored = moveBlock(moved, first, null);
   assert.deepEqual(orderedBlockIds(restored), [first, second, third]);
 });
 
 test("concurrent moves of one block resolve to one scalar position rather than merged text", () => {
   const doc = fixture(),
     [first, second, third] = orderedBlockIds(doc);
-  const left = edit(A.clone(doc), [
-    {
-      op: "move_block",
-      node_id: blockAddress(doc, first),
-      after_node_id: blockAddress(doc, third),
-    },
-  ]);
-  const right = edit(A.clone(doc), [
-    {
-      op: "move_block",
-      node_id: blockAddress(doc, first),
-      after_node_id: blockAddress(doc, second),
-    },
-  ]);
+  const left = moveBlock(A.clone(doc), first, third);
+  const right = moveBlock(A.clone(doc), first, second);
   const merged = assertConverged(left, right);
   const choices = [String(left.blocks[first].position), String(right.blocks[first].position)];
   assert.ok(choices.includes(String(merged.blocks[first].position)));
@@ -184,31 +176,26 @@ test("concurrent moves of one block resolve to one scalar position rather than m
 test("concurrent moves of different blocks converge without duplicate membership", () => {
   const doc = fixture(4),
     [first, second, third, fourth] = orderedBlockIds(doc);
-  const left = edit(A.clone(doc), [
-    {
-      op: "move_block",
-      node_id: blockAddress(doc, first),
-      after_node_id: blockAddress(doc, fourth),
-    },
-  ]);
-  const right = edit(A.clone(doc), [
-    { op: "move_block", node_id: blockAddress(doc, third), after_node_id: null },
-  ]);
+  const left = moveBlock(A.clone(doc), first, fourth);
+  const right = moveBlock(A.clone(doc), third, null);
   assert.deepEqual(orderedBlockIds(assertConverged(left, right)), [third, second, fourth, first]);
 });
 
 test("delete wins over a concurrent move while inserts after the deleted anchor survive", () => {
   const doc = fixture(),
     [first, second, third] = orderedBlockIds(doc);
-  const removed = edit(A.clone(doc), [{ op: "delete_block", node_id: blockAddress(doc, second) }]);
-  const changed = edit(A.clone(doc), [
-    {
-      op: "move_block",
-      node_id: blockAddress(doc, second),
-      after_node_id: blockAddress(doc, third),
-    },
-    { op: "insert_markdown", after_node_id: blockAddress(doc, second), markdown: "Survives" },
-  ]);
+  const removed = deleteBlock(A.clone(doc), second);
+  const changed = A.change(A.clone(doc), (draft) => {
+    draft.blocks[second].position = positionForInsertion(draft, third, second);
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          { op: "insert_markdown", after_node_id: blockAddress(doc, second), markdown: "Survives" },
+        ],
+      },
+    });
+  });
   const merged = assertConverged(removed, changed);
   assert.equal(Object.hasOwn(merged.blocks, second), false);
   assert.equal(Object.keys(merged.blocks).length, 3);
@@ -220,13 +207,7 @@ test("move into a collided group repairs its gap without replacing the moved blo
   const { doc, inserted } = collidingInsertions();
   const original = orderedBlockIds(doc),
     movedId = original.at(-1);
-  const moved = edit(doc, [
-    {
-      op: "move_block",
-      node_id: blockAddress(doc, movedId),
-      after_node_id: blockAddress(doc, inserted[0]),
-    },
-  ]);
+  const moved = moveBlock(doc, movedId, inserted[0]);
   assert.deepEqual(orderedBlockIds(moved), [original[0], inserted[0], movedId, inserted[1]]);
   assert.equal(A.getObjectId(moved.blocks[movedId]), A.getObjectId(doc.blocks[movedId]));
   assert.equal(

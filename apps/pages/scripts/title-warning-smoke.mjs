@@ -235,12 +235,21 @@ try {
   complete(stage);
 
   stage = "an introduction and distinct heading need no warning";
+  const { outline: initialOutline } = await mcp("read_page", {
+    page_id: pageId,
+    include_content: false,
+  });
   const edit = {
     page_id: pageId,
     revision: initial.revision,
     ...retry(),
     operations: [
-      { op: "replace_block_markdown", node_id: initial.blocks[0].node_id, markdown: introduction },
+      {
+        op: "replace_nodes",
+        node_id: initialOutline.entries[0].node_id,
+        through_node_id: initialOutline.entries.at(-1).node_id,
+        markdown: introduction,
+      },
     ],
   };
   const edited = await mcp("edit_page", edit);

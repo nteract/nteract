@@ -6,9 +6,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown } from "./richtext.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "./page.mjs";
+import { blockMarkdown, setRichMarkdownKeepingNodes } from "./richtext.mjs";
 
 const pageId = "77777777-7777-4777-8777-777777777777";
 const item = (i) =>
@@ -17,12 +16,7 @@ const LIST = Array.from({ length: 16 }, (_, i) => item(i + 1)).join("\n");
 
 function rewrite(doc, key, markdown) {
   return A.change(doc, (draft) => {
-    applyPageOperation(draft, {
-      operation: "edit_page",
-      arguments: {
-        operations: [{ op: "replace_block_markdown", node_id: blockAddress(doc, key), markdown }],
-      },
-    });
+    setRichMarkdownKeepingNodes(draft, key, markdown);
   });
 }
 

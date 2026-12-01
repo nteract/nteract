@@ -46,7 +46,7 @@ test("transition covers every state and event", () => {
   assert.equal(again.state, "active");
   assert.equal(again.seq, active.seq + 1);
   assert.equal(transition(active, read(5000)).state, "reading");
-  // A write with no target (delete_block) keeps the caret and resets its clock.
+  // A write with no target (set_title) keeps the caret and resets its clock.
   const kept = transition(active, { type: "write", at: 9000, targets: [] });
   assert.deepEqual(kept.targets, active.targets);
   assert.equal(kept.lastCall, 9000);
@@ -156,13 +156,18 @@ test("a deletion is a caret, format_match selects its range, block ops target th
   ]));
   assert.equal(targets[0].kind, "block");
   assert.notEqual(targets[0].block_id, id);
-  // The last operation of a batch wins; a trailing delete keeps nothing new.
-  // Targets name blocks by key, as browsers do.
-  ({ targets } = edit(after, [
+  const newBlockId = targets[0].block_id;
+  // The last operation of a batch wins; a trailing op with no trace target
+  // keeps the earlier target. Targets name blocks by key, as browsers do.
+  ({ after, targets } = edit(after, [
     { op: "format_match", node_id: block, match_text: "this", add: { strong: true } },
-    { op: "delete_block", node_id: blockAddress(after, targets[0].block_id) },
+    { op: "set_title", title: "Renamed" },
   ]));
   assert.equal(targets[0].kind, "text");
+  ({ targets } = edit(after, [
+    { op: "delete_node", node_id: nodeAddresses(after, newBlockId)[0] },
+  ]));
+  assert.deepEqual(targets, [{ kind: "block", block_id: newBlockId }]);
 });
 
 async function readBody(doc, args) {

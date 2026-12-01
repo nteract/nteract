@@ -1,4 +1,4 @@
-import { cbor } from "@automerge/automerge-repo";
+import { cbor } from "../shared/cbor.mjs";
 
 // Frames between a browser and the Page host, CBOR in binary WebSocket frames.
 //
@@ -10,7 +10,7 @@ import { cbor } from "@automerge/automerge-repo";
 //                  { t: "refused", doc, r?, code, message, fatal }
 //                  { t: "eph",  doc, e, sender }  sender is stamped by the host
 //
-// Documents are named by their sedimentree id: 64 hex digits, or 32 for a
+// Documents are named by their canonical hex tree id: 64 hex digits, or 32 for a
 // short (16-byte) Automerge document id. The host answers a frame
 // only after any change it carried is durable, so a reply is the ack.
 

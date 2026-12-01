@@ -178,7 +178,7 @@ ${part.authErrorItems}
   when the Page has a comments document). Reconsider the edit against the
   current content, then send a new request with that revision and a new nonce;
   read again only when you need the changed text. Read before resending an edit
-  that rewrites content, such as replace_block_markdown, or it overwrites the
+  that rewrites content, such as replace_nodes, or it overwrites the
   change that refused it. For delete_page, look at the Page again before
   deleting it.
 - invalid_edit_selector: the request can't apply as written: zero or
@@ -188,7 +188,7 @@ ${part.authErrorItems}
   unchanged fails again.
 - replace_match_too_large: one replace_match changes more text than it can diff
   while keeping comment anchors on the words it leaves alone. Split it into
-  smaller replace_match operations, or use replace_block_markdown if the block
+  smaller replace_match operations, or use replace_nodes if the node
   has no comments to keep.
 - invalid_comment_selector: the comment's thread, message, block or selected_text
   wasn't found, or thread_id/thread_ids is malformed. A thread_ids batch with
@@ -201,37 +201,34 @@ ${part.authErrorItems}
   "table-cells", "empty-link", "definition" or "unrepresentable"), line,
   column and excerpt. Rewrite that part as code, escaped text or plain
   Markdown and retry with a new nonce.
-- markdownless_node: replace_block_markdown or replace_nodes would lose a node
-  with no Markdown form. Two causes:
-  - A dataframe, view or aside is inside the replaced block or node range. For
-    replace_nodes, exclude that node from the range or remove it with
-    delete_node first. For replace_block_markdown, keep a dataframe's
-    [Dataframe: <title>](<src>) read-back line unchanged to keep the node; the
-    error lists the lines. To remove a dataframe, delete_node it by its node_id.
-  - The block holds a node a newer version of Pages added (it reads as
+- markdownless_node: replace_nodes would lose a node with no Markdown form.
+  Two causes:
+  - A dataframe, view or aside is inside the replaced node range. Exclude that
+    node from the range, or remove it first: to remove a dataframe, view or
+    aside, delete_node it by its node_id.
+  - The range holds a node a newer version of Pages added (it reads as
     [Unsupported node: <type>]). Edit the text around it with replace_match,
     format_match or set_node; text in the node itself answers
-    newer_content. To remove the node, use delete_node, or delete_block with
-    the block's id when read_page gives the node no node_id.
+    newer_content. To remove the node, use delete_node by its node_id.
 - newer_content (409): the edit touches a node from a newer version of Pages
   that this version can't read. replace_match and format_match answer it
   when match_text is in that node's own text; set_node when it would change
   that node, or write a node with attributes or parents this version can't
   read; set_image when the image is one it can't read. Text in the other
-  nodes of the same block stays editable. Remove the node with delete_node,
-  or the whole block with delete_block and the block's id.
+  nodes of the same block stays editable. Remove the node with delete_node
+  by its node_id.
   Retrying unchanged fails again.
 - node_not_found: a node_id doesn't name a block, node or image in this Page.
   It was deleted, or it isn't an id a read gave: read the outline again. A
-  block holding a node this version can't place gives its nodes no ids; use
-  delete_block or replace_block_markdown with the block's id there. Repeating
-  the request unchanged fails again.
+  block holding a node this version can't place gives its nodes no ids; edit
+  its readable text with replace_match, format_match or set_node using the
+  block's id. Repeating the request unchanged fails again.
 - wrong_address_kind (400): the id names another kind of thing than the field
-  takes, such as a heading's id for delete_block or an image's in node_ids.
-  The message says what the id names and which operation takes it. Block ops
-  take a block's id (the block field of its first outline entry), delete_node,
-  replace_nodes and move_nodes a node's, set_image an image's (summary.images),
-  and an insert's after_node_id a node's.
+  takes, such as a block's id for delete_node or an image's in node_ids.
+  The message says what the id names and which operation takes it. delete_node,
+  replace_nodes and move_nodes take a top-level node's id, set_image an image's
+  (summary.images), and an insert's after_node_id a top-level node's (or a
+  block's id to insert in a new block after it).
 - nodes_would_join: delete_node, replace_nodes or move_nodes would leave two
   lists or quotes of the same kind side by side, and they'd merge into one.
   Each op is checked as it applies, so include the adjacent list in the range,
@@ -842,23 +839,14 @@ asset exists on this Page and is a dataset: a missing asset is
 dataset_not_found (404), an image is 415.
 
 read_page shows a dataframe as a labeled link on its own line,
-[Dataframe: <title>](<src>), so you can see where it is. replace_block_markdown
-keeps a dataframe when that exact line is still in your Markdown, where the
-dataframe is stored: at the top level of the block, or inside the same kind of
-quote or list item. It refuses the rewrite with markdownless_node when the line is missing or
-edited, appears more times than the block has dataframes with that line, moves
-into or out of a quote, list, table or heading, or reads like a dataframe the
-block doesn't hold. The line never creates or copies a dataframe: use
-insert_node for a new one. Moving the line among its neighbours keeps the
-dataframe's attrs but writes it as a new node.
-In a block with no dataframe, such a line stays a link. replace_match and
-set_node edit around a dataframe without touching it; delete_node removes it
-by the node_id read_page's outline reports. Its block's other nodes stay; when
-the dataframe was the block's only node, as in the block insert_node made for
-it, the block stays holding one empty paragraph. To remove that block too,
-use delete_block with the block's id (the block field of its outline entry),
-after reading it if it may hold anything else. A missing asset is
-dataset_not_found (404).
+[Dataframe: <title>](<src>), so you can see where it is. That line never
+creates or copies a dataframe: use insert_node for a new one. replace_nodes
+refuses with markdownless_node any range containing a dataframe; exclude it
+from the range, move it with move_nodes, change its source or title with
+set_node, or remove it with delete_node using the node_id read_page's outline
+reports. replace_match and set_node edit around a dataframe without touching
+it. When a dataframe was its block's only node, delete_node leaves one empty
+paragraph in its place. A missing asset is dataset_not_found (404).
 
 ${part.datasetReaderParagraph}
 
@@ -994,8 +982,9 @@ read_page with views:true lists each view's view_id, title, media_type,
 revision and data; view_id:"<view_id>" reads one with its spec and producer.
 The outline shows a view node with attrs {view_id} and summary {title,
 media_type}, and Markdown shows it as the text [View: <view_id>], with no link.
-That line keeps the node through replace_block_markdown, as a dataframe's
-does. delete_node removes the node and keeps the view.
+replace_nodes refuses with markdownless_node a range containing a view;
+exclude it, move it with move_nodes, or remove it with delete_node (which
+removes the placement and keeps the view).
 
 ## JSON tools
 
@@ -1064,8 +1053,8 @@ page_quota_exceeded with limit and count; tell the person rather than retrying.
   replacement_markdown), format_match to add or remove formatting over one match, the
   occurrence-th match or every match (all:true), and set_node to check a task, set a
   code block's language, change a heading level or align a table column. See Rich content.
-  The same operations list also takes set_title, replace_nodes, replace_block_markdown, insert_markdown, insert_image,
-  insert_node, move_block, delete_block, delete_node, or move_nodes operations. Every
+  The same operations list also takes set_title, replace_nodes, insert_markdown, insert_image,
+  insert_node, delete_node, or move_nodes operations. Every
   operation names what it acts on by node_id; see Addresses below. A batch of
   set_source operations sets the Page's named sources; see Named sources. One
   set_view defines a reusable view. Use view_type module for new JavaScript,
@@ -1273,9 +1262,8 @@ stays the same while text around it changes. A block's id is its
 blocks[].node_id and the block field on its first outline entry. A node's id
 is its outline node_id. An image's is its node_id in summary.images.
 
-Each field takes only the kinds named here. replace_block_markdown, delete_block and move_block
-take a block's id as node_id, and move_block's after_node_id is a block's id.
-An insert's after_node_id takes a top-level node's id, which writes the new
+Each field takes only the kinds named here. An insert's after_node_id takes
+a top-level node's id, which writes the new
 content into that node's block directly after it. With after_node_id omitted the content
 goes after the Page's last node, and with null before its first, inside the
 Page's last or first block: a Page built by appends stays one block. It gets
@@ -1330,9 +1318,10 @@ a slug of the heading's visible text (lowercase, punctuation dropped, spaces as
 hyphens), numbered -1, -2, … for repeats in document order, so it changes when
 the heading's text does.
 ${typedReadFields()}
-A node's id lasts as long as its opening marker does. A replace_block_markdown
-rewrite diffs the block and can replace markers, so use the nodes its receipt
-lists, or read the outline again, before using an id.
+A node's id lasts as long as its opening marker does. replace_nodes and
+move_nodes mint new ids for the rewritten or moved nodes while keeping
+untouched neighbours' ids, so use the nodes their receipt lists, or read
+the outline again, before addressing those nodes.
 Pass that read's revision as revision when using outline_offset > 0.
 A concurrent change returns read_revision_changed and a fresh outline; choose again.
 
@@ -1348,11 +1337,8 @@ ids only and narrows them. An image's id is wrong_address_kind; an id that names
 nothing is read_target_not_found.
 
 A selected section or search hit has partial:true on each returned block slice,
-with the slice's node ids in nodes. Never replace_block_markdown with a partial
-slice: that would discard the rest of the block. Use replace_match for the
-intended passage, with the current revision and the block's or node's id.
-Replacing a whole block with its exported Markdown drops an empty first
-paragraph, because Markdown cannot represent one. Use replace_match to keep it.
+with the slice's node ids in nodes. Use replace_match for the intended passage,
+or replace_nodes on the slice's node ids, with the current revision.
 
 Selected reads default to comments:"summary"; outline-only reads default to none.
 Explicit comments modes none, summary, open and all use compact projections without
@@ -1616,7 +1602,7 @@ changes nothing. A top-level checked, language, heading_level or align is
 refused with invalid_edit_selector naming the type or attrs field to use.
 
 Markdown is a projection of the rich text, not its storage. Highlights read as
-<mark data-color="green">text</mark>; insert_markdown, replace_nodes, replace_block_markdown and
+<mark data-color="green">text</mark>; insert_markdown, replace_nodes and
 create_page accept that tag. ~~text~~ is strikethrough, --- on its own line is a
 horizontal rule, and reference links ([text][ref] with a [ref]: definition)
 become ordinary links. Pages has no math and no other HTML: a write with
@@ -1653,11 +1639,11 @@ Pending admitted edits remain recoverable with their original request. Never
 answer an uncertain result by resending under a new nonce; read back and
 reconcile first.
 
-For move_block, after_node_id is the preceding block's id. For insert_markdown,
-insert_image and insert_node it is the id of the top-level node the new content
-follows, inside that node's block.
-null places it before the Page's first node and omission after its last, both
-inside an existing block where they can go.
+For insert_markdown, insert_image and insert_node, after_node_id is the id of
+the top-level node the new content follows, inside that node's block; null
+places it before the Page's first node and omission after its last, both inside
+an existing block where they can go. For move_nodes, after_node_id is required:
+a top-level node's id, or null for the start of the Page.
 For a comment, use action add with a block's node_id and body. Add
 selected_text to anchor it to a passage in that block; a node's id instead finds
 selected_text in that node. occurrence is one-based and defaults to 1. Replies use thread_id and body;

@@ -3,7 +3,7 @@ import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.mjs";
 
 import { hasNonce } from "../model/nonce.mjs";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import {
   beginServerOidcLogin,
   completeServerOidcLogin,

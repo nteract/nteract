@@ -66,7 +66,7 @@ test("each reason names the operation that refused, at its index in the batch", 
       [lead, { op: "set_node", node_id: block, match_text: "Alpha", attrs: { checked: true } }],
       "attrs",
     ],
-    ["address_malformed", [lead, { op: "delete_block", node_id: "no-such-block" }], "node_id"],
+    ["address_malformed", [lead, { op: "delete_node", node_id: "no-such-block" }], "node_id"],
     [
       "inline_markdown",
       [
@@ -142,22 +142,23 @@ test("a batch-level refusal names no operation", () => {
 
 test("coded refusals from inside a batch name their operation too", () => {
   const doc = page(SOURCE);
-  const [alpha, , , list] = nodeAddresses(doc, KEY);
-  const missing = refusal(doc, [lead, { op: "delete_block", node_id: "999999@abcdef" }]);
+  const block = blockAddress(doc, KEY);
+  const [, , , list] = nodeAddresses(doc, KEY);
+  const missing = refusal(doc, [lead, { op: "delete_node", node_id: "999999@abcdef" }]);
   assert.equal(missing.code, "node_not_found");
   assert.deepEqual(missing.editAt, {
     index: 1,
-    op: "delete_block",
+    op: "delete_node",
     field: "node_id",
     node_id: "999999@abcdef",
   });
-  const wrongKind = refusal(doc, [lead, { op: "delete_block", node_id: alpha }]);
+  const wrongKind = refusal(doc, [lead, { op: "delete_node", node_id: block }]);
   assert.equal(wrongKind.code, "wrong_address_kind");
   assert.deepEqual(wrongKind.editAt, {
     index: 1,
-    op: "delete_block",
+    op: "delete_node",
     field: "node_id",
-    node_id: alpha,
+    node_id: block,
   });
   const join = refusal(doc, [
     lead,

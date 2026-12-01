@@ -114,7 +114,7 @@ test("ordinary inserted images remain editable through Markdown", () => {
   const { after, result } = apply(before, [
     ownBlock(before, { op: "insert_image", asset_id, alt: "Diagram", title: "Title" }),
   ]);
-  const { node_id, asset_url } = result.edits[0];
+  const { node_id, nodes, asset_url } = result.edits[0];
   const key = keyOf(after, node_id);
   const marker = A.spans(after, ["blocks", key, "richText"]).find(
     (span) => span.type === "block" && String(span.value.type) === "image",
@@ -122,17 +122,17 @@ test("ordinary inserted images remain editable through Markdown", () => {
   assert.ok(!Object.hasOwn(marker.value.attrs, "dark_src"));
   const changed = apply(after, [
     {
-      op: "replace_block_markdown",
-      node_id,
+      op: "replace_nodes",
+      node_id: nodes[0],
       markdown: `![Changed](${asset_url} "New title")`,
     },
-  ]).after;
-  const image = richDoc(changed.blocks[key]).firstChild.firstChild;
+  ]);
+  const image = richDoc(changed.after.blocks[key]).firstChild.firstChild;
   assert.equal(image.param.alt, "Changed");
   assert.equal(image.param.title, "New title");
   assert.equal(image.param.src, asset_url);
-  const removed = apply(changed, [
-    { op: "replace_block_markdown", node_id, markdown: "Gone" },
+  const removed = apply(changed.after, [
+    { op: "replace_nodes", node_id: changed.result.edits[0].nodes[0], markdown: "Gone" },
   ]).after;
   assert.equal(projectPage(removed).blocks.find((block) => block.id === key).markdown, "Gone");
 });

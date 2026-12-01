@@ -41,13 +41,18 @@ async function session(t) {
 
 test("an insert after a node lands in its block; receipts chain the next request", async (t) => {
   const { f, call } = await session(t);
-  const read = await call("read_page", {});
-  const [block] = read.blocks;
+  const read = await call("read_page", { include_content: false });
+  const [entry] = read.outline.entries;
+  const block = { node_id: entry.block };
   const written = await call("edit_page", {
     revision: read.revision,
     nonce: nonce(),
     operations: [
-      { op: "replace_block_markdown", node_id: block.node_id, markdown: "First.\n\nLast." },
+      {
+        op: "replace_nodes",
+        node_id: entry.node_id,
+        markdown: "First.\n\nLast.",
+      },
     ],
   });
   const [first, last] = written.result.edits[0].nodes;

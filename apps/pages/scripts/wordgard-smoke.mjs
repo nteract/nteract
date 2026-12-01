@@ -1435,37 +1435,31 @@ try {
     await expect(content(page).locator("pre .wordgard-diagram")).toHaveCount(0);
   checkpoint(stage);
 
-  stage = "deleting an inactive block retains active cursor presence";
+  stage = "deleting an inactive node retains active cursor presence";
   current = await call(a, "read_page", { page_id: code.page_id });
-  await call(a, "edit_page", {
+  const insertedDisposable = await call(a, "edit_page", {
     page_id: code.page_id,
     revision: current.revision,
     nonce: crypto.randomUUID(),
-    operations: [
-      {
-        op: "insert_markdown",
-        after_node_id: current.blocks.at(-1).node_id,
-        markdown: "Disposable inactive block.",
-      },
-    ],
+    operations: [{ op: "insert_markdown", markdown: "Disposable inactive paragraph." }],
   });
-  await expect(content(a)).toHaveCount(4);
-  await expect(content(b)).toHaveCount(4);
+  const disposableNodeId = insertedDisposable.result.edits[0].nodes[0];
+  assert.ok(disposableNodeId);
+  await expect(content(a).last()).toContainText("Disposable inactive paragraph.");
+  await expect(content(b).last()).toContainText("Disposable inactive paragraph.");
   await selectText(a, "Dashboard", true);
   await cursorGeometry(b, "Dashboard", { reveal: true });
   await expect(b.locator(".peer-caret > span")).toHaveCount(1);
   await expect(b.locator(".peer-caret > span")).toBeVisible();
   current = await call(a, "read_page", { page_id: code.page_id });
-  const disposable = current.blocks.find((block) =>
-    block.markdown.includes("Disposable inactive block."),
-  );
-  assert.ok(disposable);
   await call(a, "edit_page", {
     page_id: code.page_id,
     revision: current.revision,
     nonce: crypto.randomUUID(),
-    operations: [{ op: "delete_block", node_id: disposable.node_id }],
+    operations: [{ op: "delete_node", node_id: disposableNodeId }],
   });
+  await expect(content(a).last()).not.toContainText("Disposable inactive paragraph.");
+  await expect(content(b).last()).not.toContainText("Disposable inactive paragraph.");
   await expect(content(a)).toHaveCount(3);
   await expect(content(b)).toHaveCount(3);
   await expect(b.locator(".peer-caret > span")).toHaveCount(1);

@@ -6,7 +6,7 @@ import { setRichMarkdown, textPath } from "./richtext.mjs";
 import { richFromSource } from "./richtext-test-support.mjs";
 import { openingTitleWarning } from "./title-warning.mjs";
 import { stampFeatures } from "./schema-features.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { nodeAddresses } from "./addresses.mjs";
 
 function page(title, blocks) {
   return A.change(A.from({ title, blocks: {} }), (doc) => {
@@ -143,7 +143,7 @@ test("a malformed document gives no warning", () => {
   assert.equal(openingTitleWarning(null), null);
 });
 
-test("current post-batch title and block order determine the warning", () => {
+test("current post-batch title and node order determine the warning", () => {
   let doc = page("Original title", [
     { id: "intro", markdown: "Opening prose." },
     { id: "heading", markdown: "# Current title" },
@@ -155,17 +155,17 @@ test("current post-batch title and block order determine the warning", () => {
       arguments: {
         operations: [
           { op: "set_title", title: "Current title" },
-          { op: "move_block", node_id: blockAddress(draft, "heading"), after_node_id: null },
+          { op: "move_nodes", node_id: nodeAddresses(draft, "heading")[0], after_node_id: null },
         ],
       },
     }),
   );
-  assert.equal(openingTitleWarning(doc).node_id, nodeAddresses(doc, "heading")[0]);
+  assert.equal(openingTitleWarning(doc).node_id, nodeAddresses(doc, "intro")[0]);
   doc = A.change(doc, (draft) =>
     applyPageOperation(draft, {
       operation: "edit_page",
       arguments: {
-        operations: [{ op: "delete_block", node_id: blockAddress(draft, "heading") }],
+        operations: [{ op: "delete_node", node_id: nodeAddresses(draft, "intro")[0] }],
       },
     }),
   );

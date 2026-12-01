@@ -22,7 +22,7 @@ import {
   orderedBlockIds,
   projectPage,
 } from "./page.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { nodeAddresses } from "./addresses.mjs";
 import { currentForm } from "./richtext-test-support.mjs";
 
 // An agent comment that rendered as one opaque monospace block. Its prose
@@ -103,7 +103,7 @@ test("manage_page_comment add with body_format markdown stores the diagnosis as 
   assert.ok(decode(markdownCommentSpans(commentMarkdown(message))).doc.eq(stored));
 });
 
-test("create_page and replace_block_markdown store the diagnosis as native rich text", () => {
+test("create_page and replace_nodes store the diagnosis as native rich text", () => {
   let doc = A.change(A.from(createPageData({ pageId: "page_fixture", title: "Test" })), (d) =>
     initializePage(d, BODY),
   );
@@ -114,9 +114,7 @@ test("create_page and replace_block_markdown store the diagnosis as native rich 
     applyPageOperation(d, {
       operation: "edit_page",
       arguments: {
-        operations: [
-          { op: "replace_block_markdown", node_id: blockAddress(doc, id), markdown: BODY },
-        ],
+        operations: [{ op: "replace_nodes", node_id: nodeAddresses(doc, id)[0], markdown: BODY }],
       },
     }),
   );

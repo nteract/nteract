@@ -1,4 +1,4 @@
-import { cbor } from "@automerge/automerge-repo";
+import { cbor } from "../shared/cbor.mjs";
 import { authorOf, boundedWriter } from "../model/author.mjs";
 
 // Who wrote a host edit. A journaled host mutation a caller asked for

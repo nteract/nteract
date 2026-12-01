@@ -95,7 +95,7 @@ export function markdownRules() {
  * changed nodes carry, in one paragraph. Every description of them reads this
  * function, so they can't disagree. */
 export function typedReadFields() {
-  return `read_page's outline entries and read_page_changes' changed nodes carry typed fields beside the Markdown. node_id names a top-level node for as long as it exists: it stays the same while the node's text, marks and attributes change and nodes are added or removed around it. It is null for every node of a block holding a node this version can't place, and for a paragraph of unmarked text: content a merge left with no marker of its own, as when one person deletes a paragraph while another types or puts an image into it. Text-matching operations still reach such a paragraph, and any edit_page write to its block gives it a node_id. Two writers that do that at once can leave an empty paragraph beside it; delete_node removes it. A merge can also leave a node stored inside containers that can't hold it, as when two people indent the same list item at once. Every read shows it where it fits, and the next edit_page write to its block stores it there; its node_id almost always stays the same. A list has no marker of its own, so its id is its first item's: when that item goes (deleted or moved, or a replace_block_markdown rewrite replaces it), the list gets a new id. A quote has its own marker. If a peer types into a node while it's deleted, the new characters survive at the end of the node before it. A node_id names its block too, so it needs no block id beside it. Their type is the name set_node and insert_node take: the stored block name (code-block, heading, dataframe), bullet-list, ordered-list or task-list for a list, and unknown for a node this version doesn't know or whose stored values it can't read, including a pages-opaque block an older build stored. attrs holds a node's own stored attributes under the names set_node and insert_node take: {level} for a heading, {language} for a code block, {asset_id, src, media_type, title} or {binding: {source_id, revision?}, media_type, title} for a dataframe on this Page, {view_id} for a view. summary holds values computed from a node's children: {items, checked_count, checked} for a task list (one boolean per direct item) and {rows, columns, align} for a table (rows counts the header row, columns is the widest row, align has one entry per column); for a view, its {title, media_type}. An outline lists at most ${OUTLINE_MAX_ITEMS} values in checked or align, with checked_truncated or align_truncated past that; read_page_changes lists all of them, and they count toward its max_bytes. A dataframe this version can't show, such as one naming another Page's asset, reads as an [Unsupported node: dataframe] paragraph with none of its stored values, and a node this version doesn't know carries node_type.`;
+  return `read_page's outline entries and read_page_changes' changed nodes carry typed fields beside the Markdown. node_id names a top-level node for as long as it exists: it stays the same while the node's text, marks and attributes change and nodes are added or removed around it. It is null for every node of a block holding a node this version can't place, and for a paragraph of unmarked text: content a merge left with no marker of its own, as when one person deletes a paragraph while another types or puts an image into it. Text-matching operations still reach such a paragraph, and any edit_page write to its block gives it a node_id. Two writers that do that at once can leave an empty paragraph beside it; delete_node removes it. A merge can also leave a node stored inside containers that can't hold it, as when two people indent the same list item at once. Every read shows it where it fits, and the next edit_page write to its block stores it there; its node_id almost always stays the same. A list has no marker of its own, so its id is its first item's: when that item goes (deleted, moved, or replaced by replace_nodes), the list gets a new id. A quote has its own marker. If a peer types into a node while it's deleted, the new characters survive at the end of the node before it. A node_id names its block too, so it needs no block id beside it. Their type is the name set_node and insert_node take: the stored block name (code-block, heading, dataframe), bullet-list, ordered-list or task-list for a list, and unknown for a node this version doesn't know or whose stored values it can't read, including a pages-opaque block an older build stored. attrs holds a node's own stored attributes under the names set_node and insert_node take: {level} for a heading, {language} for a code block, {asset_id, src, media_type, title} or {binding: {source_id, revision?}, media_type, title} for a dataframe on this Page, {view_id} for a view. summary holds values computed from a node's children: {items, checked_count, checked} for a task list (one boolean per direct item) and {rows, columns, align} for a table (rows counts the header row, columns is the widest row, align has one entry per column); for a view, its {title, media_type}. An outline lists at most ${OUTLINE_MAX_ITEMS} values in checked or align, with checked_truncated or align_truncated past that; read_page_changes lists all of them, and they count toward its max_bytes. A dataframe this version can't show, such as one naming another Page's asset, reads as an [Unsupported node: dataframe] paragraph with none of its stored values, and a node this version doesn't know carries node_type.`;
 }
 
 /** The targeted rich-text operations, in one paragraph. */
@@ -132,28 +132,17 @@ and formatting is a native mark on its characters. Markdown is one way to read
 and write them; node operations (insert_image, insert_node, set_node, delete_node, replace_nodes, move_nodes) are the
 other. Some nodes have no Markdown form: ${NODE_OPERATIONS.map(([, text]) => text).join("; ")}
 (see Datasets below). They read back as a line of their own: a dataframe's
-is a labeled link, a view's the text [View: <view_id>];
-replace_block_markdown keeps the node when that line is unchanged and stays
-where the node is stored: at the top level of the block, or inside the same kind
-of quote or list item. It refuses with markdownless_node a rewrite that drops or edits the
-line, takes it into or out of a quote, list, table or heading, has more copies
-of a dataframe's line than the block has such dataframes, or adds a line that
-reads like a dataframe the block doesn't hold: Markdown never creates or copies
-a node. A view's line is plain text: one naming a view the block doesn't hold
-stays text. Views with different ids may be reordered among the paragraphs of
-one container by reordering their lines, but a view can't change container
-(another quote or list item, or one added or removed before its own), and
-adding or removing a copy of a stored view's line makes the rewrite ambiguous:
-both are refused. Make such structural changes with insert_node, move_block
-and delete_node.
-Moving the line among its neighbours keeps the node's attrs but writes it as a
-new node.
+is a labeled link, a view's the text [View: <view_id>]. Markdown never creates
+or copies them, and replace_nodes refuses with markdownless_node any range
+holding a dataframe, view, aside, or unknown node: exclude the node from the
+range, or manage it with insert_node, move_nodes, set_node and delete_node.
 ${typedReadFields()}
 ${richEditOperations()}
 For new JavaScript, save a module view with set_view and place it with insert_node. Its module field is a JavaScript source, data binds ranged files, and imports names shared JavaScript sources. read_page.libraries lists standard libraries on this host. See /llms/views.txt for a working example. Existing widgets that need a model can use view_type anywidget and the frontend adapter in /llms/anywidget.txt.
 
 
-These operations keep comment anchors and untouched characters in place, so
-prefer them to replace_block_markdown for small changes.
+These targeted operations keep comment anchors and untouched characters in
+place, so prefer replace_match, format_match and set_node to replace_nodes
+for small changes.
 `;
 }

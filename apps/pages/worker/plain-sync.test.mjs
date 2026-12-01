@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readRevision } from "./operation-journal.mjs";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { Repo, cbor, generateAutomergeUrl, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { cbor } from "../shared/cbor.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { BUILD_FORMATS } from "../model/document-types.mjs";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { AutomergeSyncBackend } from "../sync/backend.mjs";
+import { SyncClient } from "../sync/client.mjs";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";
 import { framePipe } from "../sync/wire.mjs";
 import { Page } from "./index.mjs";
@@ -777,10 +778,10 @@ test("a browser syncs an automerge Page through connect, and its actor is attrib
   });
   assert.equal(conn.role, "owner");
 
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
   });
-  const repo = new Repo({ backend });
+  const repo = backend;
   try {
     backend.addConnection(link.client, { hostId: HOST_SENDER_ID });
     const handle = await repo.find(f.args.document_id);
@@ -862,10 +863,10 @@ async function connectBrowser(page, identity, senderId) {
     features: [...BUILD_FEATURES],
     senderId,
   });
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
   });
-  const repo = new Repo({ backend });
+  const repo = backend;
   backend.addConnection(link.client, { hostId: HOST_SENDER_ID });
   return { repo, backend, link };
 }

@@ -108,10 +108,9 @@ issuer; `cargo xtask dev` doesn't start it.
    `.ts`/`.tsx` files and `.mjs` files marked `// @ts-check` are strictly
    checked by `tsconfig.typecheck.json`; add `// @ts-check` or migrate to `.ts`
    when touching boundary modules.
-3. Sync backend changes: also run `pnpm run test:contract`.
-4. Browser changes: run the relevant E2E suites and check wide and narrow
+3. Browser changes: run the relevant E2E suites and check wide and narrow
    widths ([Verify changes](README.md#verify-changes)).
-5. From the repo root, before committing: `cargo xtask lint --fix`.
+4. From the repo root, before committing: `cargo xtask lint --fix`.
 
 The targets the deployment helpers know are demos and can be reset. A
 deployment someone made from the

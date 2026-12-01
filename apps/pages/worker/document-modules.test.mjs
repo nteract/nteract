@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { interpretAsDocumentId } from "@automerge/automerge-repo";
+import { interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { MEMBER_TYPES } from "../model/document-types.mjs";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
 import { PlainHostStorage } from "../sync/plain-host-fixture.mjs";

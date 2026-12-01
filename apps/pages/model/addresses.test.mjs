@@ -5,6 +5,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
+import { positionForInsertion } from "./order.mjs";
 import { textPath } from "./richtext.mjs";
 import { projectReadContent } from "./read-content.mjs";
 import { nodeIds } from "./node-ids.mjs";
@@ -171,15 +172,17 @@ test("a deleted node, a deleted block and its nodes, and a cursor off a marker n
   notFound(addressIndex(withoutNode), heading);
   assert.equal(resolve(addressIndex(withoutNode), nodesOf(doc, first)[0]).key, first);
 
-  const withoutBlock = edit(doc, [{ op: "delete_block", node_id: blockAddress(doc, second) }]);
+  const withoutBlock = A.change(A.clone(doc), (draft) => {
+    delete draft.blocks[second];
+  });
   const index = addressIndex(withoutBlock);
   for (const id of [blockAddress(doc, second), ...nodesOf(doc, second)]) notFound(index, id);
   assert.equal(resolve(index, blockAddress(doc, third)).key, third);
 
   // One writer deletes the block while another edits a node in it.
-  const deleted = edit(A.clone(doc, { actor: "0a".repeat(16) }), [
-    { op: "delete_block", node_id: blockAddress(doc, second) },
-  ]);
+  const deleted = A.change(A.clone(doc, { actor: "0a".repeat(16) }), (draft) => {
+    delete draft.blocks[second];
+  });
   const typed = edit(A.clone(doc, { actor: "0b".repeat(16) }), [
     { op: "replace_match", node_id: quote, match_text: "quoted", replacement: "quoted more" },
   ]);
@@ -194,13 +197,20 @@ test("a block's id outlives a rewrite, a move, save and load, and a merge", () =
   const id = blockAddress(doc, second);
   const nodes = nodesOf(doc, second);
   const rewritten = edit(doc, [
-    { op: "replace_block_markdown", node_id: id, markdown: "Rewritten\n\n## Fresh" },
+    {
+      op: "replace_nodes",
+      node_id: nodes[0],
+      through_node_id: nodes.at(-1),
+      markdown: "Rewritten\n\n## Fresh",
+    },
   ]);
   assert.equal(blockAddress(rewritten, second), id);
   assert.deepEqual(resolve(addressIndex(rewritten), id), { kind: "block", key: second });
   assert.notDeepEqual(nodesOf(rewritten, second), nodes);
 
-  const moved = edit(doc, [{ op: "move_block", node_id: id, after_node_id: null }]);
+  const moved = A.change(A.clone(doc), (draft) => {
+    draft.blocks[second].position = positionForInsertion(draft, null, second);
+  });
   assert.equal(orderedBlockIds(moved)[0], second);
   const loaded = A.load(A.save(moved));
   const peer = edit(A.clone(doc, { actor: "0c".repeat(16) }), [
@@ -251,9 +261,9 @@ test("a node's id outlives edits inside and before it, a retype, a move, save an
   ]);
   assert.equal(typeOf(later, closing), "heading");
   assert.deepEqual(at(later, closing), expected(third, 2));
-  later = edit(later, [
-    { op: "move_block", node_id: blockAddress(doc, third), after_node_id: null },
-  ]);
+  later = A.change(A.clone(later), (draft) => {
+    draft.blocks[third].position = positionForInsertion(draft, null, third);
+  });
   assert.equal(orderedBlockIds(later)[0], third);
   assert.deepEqual(at(later, closing), expected(third, 2));
   later = A.load(A.save(later));
@@ -437,14 +447,14 @@ test("every operation refuses an id of the wrong kind, naming what takes it", ()
   const block = blockAddress(doc, keys[0]);
   const [paragraph, heading] = nodesOf(doc, keys[0]);
   const [{ id: image }] = imageIds(doc, keys[0]);
-  for (const node of [paragraph, image]) {
+  for (const target of [block, image]) {
     for (const operation of [
-      { op: "replace_block_markdown", node_id: node, markdown: "x" },
-      { op: "delete_block", node_id: node },
-      { op: "move_block", node_id: node },
-      { op: "move_block", node_id: blockAddress(doc, keys[1]), after_node_id: node },
+      { op: "replace_nodes", node_id: target, markdown: "x" },
+      { op: "delete_node", node_id: target },
+      { op: "move_nodes", node_id: target, after_node_id: null },
+      { op: "move_nodes", node_id: nodesOf(doc, keys[1])[0], after_node_id: target },
     ])
-      refusedKind(doc, operation, /takes a block's id/);
+      refusedKind(doc, operation, /takes a node's id/);
   }
   // An insert takes a block's id or a top-level node's; an inline image is
   // neither.
@@ -462,8 +472,8 @@ test("every operation refuses an id of the wrong kind, naming what takes it", ()
     );
   refusedKind(
     doc,
-    { op: "delete_block", node_id: heading },
-    /^This id names a heading; delete_node removes it, replace_nodes rewrites it, move_nodes moves it, and an insert's after_node_id puts new content after it\. delete_block takes a block's id/,
+    { op: "set_image", node_id: heading, alt: "x" },
+    /^This id names a heading; delete_node removes it, replace_nodes rewrites it, move_nodes moves it, and an insert's after_node_id puts new content after it\. set_image takes an image's id/,
   );
   refusedKind(
     doc,
@@ -488,7 +498,7 @@ test("every operation refuses an id of the wrong kind, naming what takes it", ()
     () =>
       edit(doc, [
         { op: "set_title", title: "Changed" },
-        { op: "delete_block", node_id: heading },
+        { op: "delete_node", node_id: block },
       ]),
     { code: "wrong_address_kind" },
   );
@@ -501,7 +511,7 @@ test("old address fields are refused like any field an operation doesn't take", 
   const { doc, keys } = page();
   const block = blockAddress(doc, keys[0]);
   for (const operation of [
-    { op: "delete_block", block_id: keys[0] },
+    { op: "delete_node", block_id: keys[0] },
     { op: "replace_match", node_id: block, node_index: 0, match_text: "Intro", replacement: "x" },
     { op: "insert_markdown", markdown: "x", after_block_id: keys[0] },
     { op: "set_image", node_id: imageIds(doc, keys[0])[0].id, image_id: "1@ab", alt: "x" },
@@ -514,7 +524,7 @@ test("old address fields are refused like any field an operation doesn't take", 
       JSON.stringify(operation),
     );
   // A block's key is not an address.
-  assert.throws(() => edit(doc, [{ op: "delete_block", node_id: keys[0] }]), /node_id must be/);
+  assert.throws(() => edit(doc, [{ op: "delete_node", node_id: keys[0] }]), /node_id must be/);
 });
 
 test("a node's id scopes a text operation to that node, a block's id to the whole block", () => {
@@ -552,20 +562,29 @@ test("results name what each operation addressed, by id", () => {
   const [{ id: image }] = imageIds(doc, keys[0]);
   const block = blockAddress(doc, keys[0]);
   const second = blockAddress(doc, keys[1]);
+  const [list, quote] = nodesOf(doc, keys[1]);
+  const [closing] = nodesOf(doc, keys[2]).slice(-1);
   const { doc: after, result } = editResult(doc, [
     { op: "delete_node", node_id: heading },
     { op: "set_image", node_id: image, alt: "A chart" },
-    { op: "replace_block_markdown", node_id: second, markdown: "One\n\n## Two" },
-    { op: "move_block", node_id: second, after_node_id: null },
+    { op: "replace_nodes", node_id: list, through_node_id: quote, markdown: "One\n\n## Two" },
+    { op: "move_nodes", node_id: closing, after_node_id: null },
     { op: "set_title", title: "Renamed" },
   ]);
   assert.deepEqual(result.edits, [
     { op: "delete_node", node_id: heading, block, type: "heading" },
     { op: "set_image", node_id: image, block },
-    { op: "replace_block_markdown", node_id: second, nodes: nodesOf(after, keys[1]) },
+    {
+      op: "replace_nodes",
+      node_id: list,
+      through_node_id: quote,
+      block: second,
+      nodes: nodesOf(after, keys[1]),
+    },
+    { op: "move_nodes", block, nodes: [nodesOf(after, keys[0])[0]] },
   ]);
   assert.equal(nodesOf(after, keys[1]).length, 2);
-  assert.equal(nodesOf(after, keys[0])[0], paragraph);
+  assert.equal(nodesOf(after, keys[0])[1], paragraph);
   // No block key reaches a result.
   const text = JSON.stringify(result);
   for (const key of keys) assert.ok(!text.includes(key), key);
@@ -618,20 +637,22 @@ test("inserts return the new ids, and the next request uses them with no read", 
   const { doc: second, result: next } = editResult(first, [
     { op: "replace_match", node_id: markdown.nodes[1], match_text: "Body", replacement: "Changed" },
     { op: "set_image", node_id: picture.image, alt: "Retitled" },
-    { op: "move_block", node_id: markdown.node_id, after_node_id: null },
+    {
+      op: "move_nodes",
+      node_id: markdown.nodes[0],
+      through_node_id: markdown.nodes[1],
+      after_node_id: null,
+    },
     { op: "insert_markdown", markdown: "After the image", after_node_id: picture.nodes[0] },
     { op: "delete_node", node_id: table.nodes[0] },
   ]);
-  assert.equal(next.edits.length, 4);
-  assert.equal(orderedBlockIds(second)[0], added[0]);
+  assert.equal(next.edits.length, 5);
+  assert.equal(next.edits[2].removed_block, true);
+  assert.deepEqual(orderedBlockIds(second), keys);
   const blocks = projectReadContent(second, {}).blocks;
-  assert.equal(
-    blocks.find((entry) => entry.node_id === markdown.node_id)?.markdown,
-    "## New\n\nChanged text",
-  );
   assert.match(
     blocks.find((entry) => entry.node_id === picture.block)?.markdown,
-    /^!\[Retitled\]\([^)]*\)\n\nAfter the image\n\nIntro /,
+    /^## New\n\nChanged text\n\n!\[Retitled\]\([^)]*\)\n\nAfter the image\n\nIntro /,
   );
   assert.deepEqual(nodesOf(second, keys[2]), nodesOf(doc, keys[2]));
 });
@@ -653,7 +674,7 @@ test("ids resolve again after each operation, so a batch can address what moved"
   assert.throws(
     () =>
       edit(doc, [
-        { op: "delete_block", node_id: blockAddress(doc, keys[0]) },
+        { op: "delete_node", node_id: second, through_node_id: third },
         { op: "delete_node", node_id: third },
       ]),
     { code: "node_not_found" },

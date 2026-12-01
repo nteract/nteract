@@ -7,6 +7,7 @@ import {
   applyPageOperation,
   orderedBlockIds,
 } from "../model/page.mjs";
+import { positionForInsertion } from "../model/order.mjs";
 import { projectComments } from "../model/comments.mjs";
 import { blockAddress } from "../model/addresses.mjs";
 import { comment as addComment, newCommentsDoc } from "../model/comments-test-support.mjs";
@@ -70,19 +71,9 @@ test("a draft belongs to its captured block after another block becomes the edit
     draft = captureCommentDraft(doc, first, { text: "same passage", occurrence: 1 });
   doc = A.change(doc, (d) => {
     A.splice(d, path(second), d.blocks[second].richText.length, 0, " edited elsewhere");
-    applyPageOperation(d, {
-      operation: "edit_page",
-      arguments: {
-        operations: [
-          {
-            op: "move_block",
-            node_id: blockAddress(d, first),
-            after_node_id: blockAddress(d, second),
-          },
-        ],
-      },
-    });
+    d.blocks[first].position = positionForInsertion(d, second, first);
   });
+  assert.deepEqual(orderedBlockIds(doc), [second, first]);
   assert.deepEqual(resolveCommentDraft(doc, draft), {
     block_id: first,
     selected_text: "same passage",

@@ -6,8 +6,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { AutomergeSyncBackend } from "../sync/backend.mjs";
-import { generateAutomergeUrl, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { SyncClient } from "../sync/client.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { PageSession } from "./session.mjs";
 import { encodeSnapshot, listLocalPages, readLocalPage, writeLocalPage } from "./local-pages.mjs";
 import { store } from "./local-catalog.mjs";
@@ -78,7 +78,7 @@ function host(t) {
     this.send = () => {};
     this.close = () => {};
   });
-  t.mock.method(AutomergeSyncBackend.prototype, "addConnection", () => {});
+  t.mock.method(SyncClient.prototype, "addConnection", () => {});
   const auth = {
     identity: { principal: crypto.randomUUID(), displayName: "Kyle", driver: "Browser" },
     canWrite: true,

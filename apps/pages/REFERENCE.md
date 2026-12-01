@@ -162,7 +162,7 @@ them. The write's receipt carries a `list_numbers_reset` warning
 ([list-start-warning.mjs](model/list-start-warning.mjs)): each such list's
 `start` and the start of its first item's text (`first_item`), capped at 32
 lists (`lists_truncated`). It covers `create_page`, `insert_markdown` and
-`replace_block_markdown`. The editor resets a typed start to 1 too
+`replace_nodes`. The editor resets a typed start to 1 too
 (`wordgardListStarts`), with no warning.
 
 The interface keeps navigation and account actions outside the document, with
@@ -433,17 +433,14 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   - *Insertion, Markdown & schema gating:* dropping or pasting a `.parquet` file
     uploads and inserts it undoably; agents use `edit_page` `insert_node`.
     Dataframes have no Markdown creation syntax; reads project
-    `[Dataframe: <title>](<src>)` on its own line. In `replace_block_markdown`,
-    leaving that exact line intact preserves the original node (unknown attrs
-    included) at top level or inside the same container kind; moving it among
-    neighbors keeps attrs and writes a new marker. Rewrites fail with
-    `markdownless_node` if they drop or edit the line, move it into or out of a
-    container or heading, repeat it past existing matching nodes, or add a
-    dataframe line the block doesn't hold. Gated by the `dataframe` schema
-    feature: decoding is lenient (unknown media types or attrs under the same
-    feature render `"This build can't show…"` and write back unchanged), while
-    writers (`insert_node`, upload) validate strictly. Dataframes with unreadable
-    attrs decode as unknown nodes and reject Markdown block rewrites. Each block
+    `[Dataframe: <title>](<src>)` on its own line. `replace_nodes` refuses any
+    range containing a dataframe with `markdownless_node`; agents manage
+    dataframes with `insert_node`, `set_node`, `move_nodes`, and `delete_node`.
+    Gated by the `dataframe` schema feature: decoding is lenient (unknown media
+    types or attrs under the same feature render `"This build can't show…"` and
+    write back unchanged), while writers (`insert_node`, upload) validate
+    strictly. Dataframes with unreadable attrs decode as unknown nodes and
+    refuse `replace_nodes` with `markdownless_node`. Each block
     editor sits in `viewer/BlockBoundary.jsx`, so draw failures cannot unmount
     the viewer.
   - *Same-Page & cross-Page copy/paste (`viewer/copy-registry.mjs`, `viewer/dataframe-copy-machine.mjs`):*
@@ -2584,16 +2581,10 @@ from Arrow JS on purpose:
   listing existing views in the message and `details.view_ids`); malformed view
   nodes return `400 invalid_edit_selector` naming the field and rule.
   `delete_node` removes the node while keeping the view document.
-- **Markdown & `replace_block_markdown`:** Markdown reads a view as
-  `[View: <view_id>]` (brackets escaped) with no link. `replace_block_markdown`
-  preserves the node when that exact line stays at the same occurrence count
-  within the same container instance (blockquotes and list items are identified
-  by ordinal). Plain prose `[View: x]` naming no stored view is allowed alongside
-  other nodes. Views with distinct IDs can reorder among paragraphs inside one
-  container. Rewrites fail with `markdownless_node` (directing callers to
-  `insert_node`, `move_block`, and `delete_node`) if a view changes container,
-  if an earlier container of the same kind is added/removed/moved, or if a
-  stored view's line is duplicated or dropped anywhere in the block.
+- **Markdown & `replace_nodes`:** Markdown reads a view as
+  `[View: <view_id>]` (brackets escaped) with no link. `replace_nodes`
+  refuses any range containing a view with `markdownless_node`; manage view
+  placements with `insert_node`, `move_nodes`, and `delete_node`.
 - **Outline & comments:** outline entries carry `type: "view"`, `attrs: {
   view_id }`, and `summary: { title, media_type }` when the view exists.
   Comments refuse view nodes.
@@ -3179,13 +3170,11 @@ Page from an earlier build) is refused with "Unsupported Page record storage
 mode", unless the Page is deleted. A draft registers on plain sync whatever
 `record_storage` it names.
 
-Browsers keep Repo 3 and run `AutomergeSyncBackend`
-([sync/backend.mjs](sync/backend.mjs)), a `SedimentreeBackend` that keeps a
-mirror Automerge document per tree and speaks CBOR frames
-([sync/wire.mjs](sync/wire.mjs)) over the authenticated WebSocket. Repo
-receives a whole document as one `document` record (an `A.save()` chunk; see
-`patch-document-record.mjs` in [UPSTREAM.md](UPSTREAM.md)) and increments
-as loose commits. History is stored as a snapshot plus chunks under one
+Browsers run `SyncClient` ([sync/client.mjs](sync/client.mjs)), which holds
+one live Automerge document per open tree and speaks CBOR frames
+([sync/wire.mjs](sync/wire.mjs)) directly over the authenticated WebSocket
+without `automerge-repo` or Sedimentree. History is stored as a snapshot plus
+chunks under one
 manifest per document ([sync/doc-store.mjs](sync/doc-store.mjs)): IndexedDB in
 the browser ([sync/idb-byte-store.mjs](sync/idb-byte-store.mjs)) and the Page's
 Durable Object storage under `plain/` on the host. Every write is one
@@ -3351,11 +3340,10 @@ connection has no receive limit. Each preview is a clone of the live
 document; the host frees every preview it doesn't adopt and the live
 document an adopted one replaces.
 
-Edits from the API go through the host's Repo and the same admission queue.
-`sync/*.test.mjs` covers the backend, host, store and gates;
+Edits from the API go through the host's `HostRepo` and the same admission
+queue. `sync/*.test.mjs` covers the client, host, store and gates;
 `worker/plain-sync.test.mjs` covers registration, restart and a browser
-through the Page host; `pnpm run test:contract` runs Repo 3's
-backend contract.
+through the Page host.
 
 ### Edit writers
 
@@ -3853,8 +3841,8 @@ replacement ([`textSplices`](model/replace-match.mjs)):
 - **Anchor preservation:** shared words keep their characters so comment anchors
   stay attached, and an identical replacement writes nothing. Words changed
   beyond a prefix/suffix are replaced whole (anchors ending in the word detach;
-  anchors starting in it shrink to the remaining words). Unlike
-  `replace_block_markdown`'s character-level LCS (`updateSpans`), this avoids
+  anchors starting in it shrink to the remaining words). Unlike a
+  character-level LCS (`updateSpans`), this avoids
   leaving stray letters such as an anchor on `"table"` stuck to the `"e"` of
   `"desk"`. The agent caret covers the changed words.
 - **Diff budget:** capped at 2,000 token edits. Beyond that, the texts split at
@@ -3981,12 +3969,10 @@ the readable mark brings nothing back.
     edits to partially drawn blocks (`"This block holds content from a newer
     version of Pages"`).
   - *Recovery & edits:* owners remove such nodes via `delete_node` when
-    `read_page` provides a `node_id`, or `delete_block` (using the block's
-    `node_id`) when none is reported (such as an unknown node or unreadable
-    dataframe followed by unmarked text). Known nodes with a Markdown form
-    (e.g., invalid heading level or image) can also be recovered by rewriting
-    the whole block via `replace_block_markdown` (which refuses blocks holding
-    unknown nodes, asides, or unkeepable dataframes and names both recoveries).
+    `read_page` provides a `node_id`. `replace_nodes` refuses any range
+    holding unknown nodes, asides, dataframes, or views with
+    `markdownless_node`, and blocks with lossy newer content refuse
+    `replace_nodes` with `newer_content`.
     `replace_match`, `format_match`, and `set_node` work on surrounding text;
     text inside the newer node itself returns `newer_content`.
 - `adjusted`: every name is known, but `nestIn` re-homed a node or dropped
@@ -4016,10 +4002,9 @@ Text and marks in the nodes this build reads stay editable in a block that
 also holds newer content. Those edits splice characters and marks and write
 no marker. Repair leaves a `newer` and lossy block alone, so the match is
 found in the stored spans: unmarked text stays unmarked (no node id), and
-markers with adjusted nesting keep their stored parents. `delete_node`,
-`delete_block` and `move_block` still work, and so does
-`replace_block_markdown`, which replaces the block whole and refuses a
-block holding a node it can't keep.
+markers with adjusted nesting keep their stored parents. `delete_node`
+still works on any node with an id, and `replace_nodes` works on non-lossy
+ranges that exclude markdownless and newer nodes.
 
 An aside (`PagesAside`) is a known container with no Markdown form. Any
 synced client can store one; no agent tool or Markdown import writes one.
@@ -4036,10 +4021,9 @@ The Markdown serializer
 throws. A block node it has no renderer for reads like an aside: the
 notice, then its content. An inline leaf with no renderer reads as the
 notice inline, and a mark with no Markdown projection reads as its text,
-unmarked. Besides the stored markers above, `replace_block_markdown`
-refuses a block holding anything else the serializer draws as a notice
-(`noticeNode`, which renders the block), so a rewrite never turns a node
-into literal notice text.
+unmarked. `replace_nodes` refuses any range holding a markdownless or unknown
+node (`markdownless_node`), so a rewrite never turns a node into literal notice
+text.
 
 A block whose only problem is adjusted nesting is repaired, because storing
 the drawn tree loses nothing a reader showed. Every host tool write to a
@@ -4289,7 +4273,8 @@ targets follow the same rule with `revision`, failing with
 still replay the recorded receipt; these guards run only for new intents.
 
 `edit_page` supports structural operations including `insert_markdown`,
-`move_block`, and `insert_image`:
+`insert_image`, `insert_node`, `delete_node`, `replace_nodes`, and
+`move_nodes`:
 
 - **Block vs. in-place placement:** `after_node_id` accepts a block's
   `node_id`, which puts the content in a new block after that block, `null`,
@@ -4310,10 +4295,10 @@ still replay the recorded receipt; these guards run only for new intents.
   content this build reads lossily or nodes it can't name, or the new
   content would join a list of the same kind at that end. It does the same
   when a later operation in the batch names the edge block by its own id, in
-  `node_id` or `after_node_id` (`delete_block`, `replace_block_markdown`,
-  `move_block`, an insert after the block), so no later operation drops the
-  insert, moves it with the block or places content before it, and for `null` when the first block opens with unmarked text the
-  batch didn't repair. The receipt then reports the new block's `node_id` and
+  `node_id` or `after_node_id` (such as an insert after the block or a
+  block-scoped passage edit), so no later operation places content before it or
+  matches across it unexpectedly, and for `null` when the first block opens with
+  unmarked text the batch didn't repair. The receipt then reports the new block's `node_id` and
   `nodes`. The batch repairs the edge block's markers before any operation
   runs, whether or not the insert lands there. Concurrent writers that
   append at the same end share the last block: two lists of the same kind
