@@ -437,10 +437,10 @@ test("/projects and /pages are exact index routes with an optional trailing slas
   assert.equal(pagesPath("a&b"), "/pages?q=a%26b");
   assert.equal(readPageRoute(pagesPath("a&b=c")).library.query, "a&b=c");
 });
-test("/inbox is an index route whose view lives in the address, unread by default", () => {
-  for (const path of ["/inbox", "/inbox/", "/inbox?view=unread", "/inbox?view=nonsense"])
-    assert.deepEqual(readPageRoute(path), { kind: "inbox", inbox: "unread", path: INBOX_PATH });
-  for (const view of ["open", "resolved"])
+test("/inbox is an index route whose view lives in the address, waiting by default", () => {
+  for (const path of ["/inbox", "/inbox/", "/inbox?view=waiting", "/inbox?view=nonsense"])
+    assert.deepEqual(readPageRoute(path), { kind: "inbox", inbox: "waiting", path: INBOX_PATH });
+  for (const view of ["unread", "open", "resolved"])
     assert.deepEqual(readPageRoute(`/inbox?view=${view}`), {
       kind: "inbox",
       inbox: view,
@@ -449,11 +449,12 @@ test("/inbox is an index route whose view lives in the address, unread by defaul
   assert.equal(isIndexRoute(readPageRoute("/inbox?view=open")), true);
   for (const path of ["/inbox/x", "/inboxes", "/Inbox"])
     assert.equal(readPageRoute(path).kind, "missing", path);
-  assert.deepEqual(INBOX_VIEWS, ["unread", "open", "resolved"]);
+  assert.deepEqual(INBOX_VIEWS, ["waiting", "unread", "open", "resolved"]);
   assert.equal(inboxPath(), "/inbox");
   assert.equal(inboxPath("resolved"), "/inbox?view=resolved");
   assert.equal(inboxPath("agents"), "/inbox", "a view the screen doesn't show is the default");
-  assert.equal(normalizeInboxView(null), "unread");
+  assert.equal(inboxPath("unread"), "/inbox?view=unread", "every unread thread");
+  assert.equal(normalizeInboxView(null), "waiting");
 });
 test("a /pages query has one rule for the box, the request and the address", () => {
   assert.equal(PAGES_QUERY_MAX, 200);

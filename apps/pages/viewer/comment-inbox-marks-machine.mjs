@@ -52,13 +52,14 @@
  * `flights` holds each request in flight and whether another request was in
  * flight at any time during its life (`true`). Answers can arrive in
  * another order than the server took the requests, so only an answer whose
- * request overlapped no other reports its unread total (`observe`). Once a
+ * request overlapped no other reports its `waiting` count, the Inbox count's
+ * number (comment-inbox-count.mjs), as `observe`. Once a
  * request that overlapped settles, `recount` is set, and when the last
  * request settles the count is read again (`recount` effect).
  *
  * Effects: `batch` starts a batch timer; `send` sends one request; `hold`
  * starts the retry timer for a request answered `held: false`; `observe`
- * reports an answer's unread total; `recount` asks for the count again;
+ * reports an answer's `waiting` count; `recount` asks for the count again;
  * `cancel` drops every timer and request in flight.
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
@@ -70,7 +71,7 @@ import { defineMachine, reject } from "../shared/machine.mjs";
  * @typedef {{ page_id: string, principal: string, thread_id: string, message_id: string }} MarkTarget
  * @typedef {({ type: "mark" } & Omit<MarkTarget, "principal"> & { principal: string | null })
  *   | { type: "flush", page_id: string, principal: string }
- *   | { type: "answered", request: number, held: boolean, total: number | null }
+ *   | { type: "answered", request: number, held: boolean, waiting: number | null }
  *   | { type: "failed", request: number, stop: boolean }
  *   | { type: "retry", request: number }
  *   | { type: "stop" }
@@ -78,7 +79,7 @@ import { defineMachine, reject } from "../shared/machine.mjs";
  * @typedef {{ type: "batch", page_id: string, principal: string }
  *   | { type: "send", request: number, page_id: string, principal: string, marks: { thread_id: string, message_id: string }[] }
  *   | { type: "hold", request: number }
- *   | { type: "observe", total: number }
+ *   | { type: "observe", waiting: number }
  *   | { type: "recount" }
  *   | { type: "cancel" }} MarksEffect
  * @typedef {{ state: MarksState, effects: MarksEffect[], rejected?: string }} MarksStep
@@ -157,8 +158,8 @@ export const marksSpec = Object.freeze({
         check(isRequest(value.request), "request is required");
         check(typeof value.held === "boolean", "held is a boolean");
         check(
-          value.total === null || (Number.isSafeInteger(value.total) && value.total >= 0),
-          "total is a count or null",
+          value.waiting === null || (Number.isSafeInteger(value.waiting) && value.waiting >= 0),
+          "waiting is a count or null",
         );
       },
       failed: (/** @type {any} */ value) => {
@@ -178,7 +179,7 @@ export const marksSpec = Object.freeze({
       },
       hold: (/** @type {any} */ value) => check(isRequest(value.request), "request is required"),
       observe: (/** @type {any} */ value) =>
-        check(Number.isSafeInteger(value.total) && value.total >= 0, "total is a count"),
+        check(Number.isSafeInteger(value.waiting) && value.waiting >= 0, "waiting is a count"),
       recount: () => {},
       cancel: () => {},
     },
@@ -320,8 +321,8 @@ function transition(current, input) {
   /** @type {MarksEffect[]} */
   const effects = holding ? [{ type: "hold", request: input.request }] : [];
   let recount = current.recount || overlapped;
-  if (input.type === "answered" && input.total !== null && !overlapped)
-    effects.push({ type: "observe", total: input.total });
+  if (input.type === "answered" && input.waiting !== null && !overlapped)
+    effects.push({ type: "observe", waiting: input.waiting });
   if (recount && Object.keys(flights).length === 0) {
     effects.push({ type: "recount" });
     recount = false;

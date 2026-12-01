@@ -437,6 +437,7 @@ test("the unread count is per Page, and mark-all reads only what the person saw"
   assert.deepEqual(inboxUnread(storage, { principal: ME }), {
     total: 3,
     shared: 2,
+    waiting: 3,
     pages: new Map([
       [PAGE, { source: "owned", unread: 1 }],
       [SECOND, { source: "shared", unread: 2 }],
@@ -455,8 +456,78 @@ test("the unread count is per Page, and mark-all reads only what the person saw"
   assert.deepEqual(inboxUnread(storage, { principal: ME }), {
     total: 1,
     shared: 0,
+    waiting: 1,
     pages: new Map([[PAGE, { source: "owned", unread: 1 }]]),
   });
+});
+
+test("waiting counts and lists the unread threads the account takes part in", (t) => {
+  const { storage, apply, ids } = inbox(t);
+  const held = { participating: false };
+  apply(
+    push(PAGE, 1, [
+      thread("joined", "m1", person(OTHER)),
+      thread("owned-only", "m2", person(OTHER), held),
+      thread("read", "m3", person(ME)),
+    ]),
+  );
+  const counts = () => {
+    const { total, waiting } = inboxUnread(storage, { principal: ME });
+    return { total, waiting };
+  };
+  assert.deepEqual(counts(), { total: 2, waiting: 1 }, "a thread the account never joined");
+  assert.deepEqual(ids({ view: "waiting" }), ["joined"], "the waiting view lists what it counts");
+  assert.deepEqual(ids({ view: "unread" }), ["joined", "owned-only"]);
+  // The account replies in the thread, and then someone answers it.
+  apply(
+    push(PAGE, 2, [
+      thread("joined", "m1", person(OTHER)),
+      thread("owned-only", "m4", person(OTHER), { message_count: 3 }),
+      thread("read", "m3", person(ME)),
+    ]),
+  );
+  assert.deepEqual(counts(), { total: 2, waiting: 2 }, "joining moves a thread into waiting");
+  assert.deepEqual(ids({ view: "waiting" }), ["owned-only", "joined"]);
+});
+
+test("a thread the account joins without a new message arrives after an older cursor", (t) => {
+  const { storage, apply, list, ids } = inbox(t);
+  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER), { participating: false })]));
+  const { cursor } = list({ view: "waiting" });
+  assert.deepEqual(ids({ view: "waiting" }), []);
+  // The account's offline reply merges before the newest message: the
+  // newest message is the same, and the account now takes part.
+  apply(push(PAGE, 2, [thread("a", "m1", person(OTHER), { message_count: 2 })]));
+  const [row] = list({ view: "waiting" }).threads;
+  assert.ok(row.activity_seq > cursor, "joining takes a new arrival number");
+  assert.deepEqual(ids({ view: "waiting", after: cursor }), ["a"], "a catch-up finds it");
+  markInboxReadThrough(storage, { through: cursor, view: "waiting" });
+  assert.deepEqual(ids({ view: "waiting" }), ["a"], "a Mark all read from before it joined");
+  assert.equal(list({ view: "waiting" }).threads[0].unread, true);
+  // A push that changes nothing keeps the number.
+  apply(push(PAGE, 3, [thread("a", "m1", person(OTHER), { message_count: 2 })]));
+  assert.equal(list({ view: "waiting" }).threads[0].activity_seq, row.activity_seq);
+});
+
+test("mark-all for waiting leaves unread threads the account never joined unread", (t) => {
+  const { storage, apply, list, ids } = inbox(t);
+  apply(
+    push(PAGE, 1, [
+      thread("joined", "m1", person(OTHER)),
+      thread("owned-only", "m2", person(OTHER), { participating: false }),
+    ]),
+  );
+  markInboxReadThrough(storage, { through: list({ view: "waiting" }).cursor, view: "waiting" });
+  assert.deepEqual(ids({ view: "waiting" }), []);
+  assert.deepEqual(ids({ view: "unread" }), ["owned-only"]);
+  const { total, waiting } = inboxUnread(storage, { principal: ME });
+  assert.deepEqual([total, waiting], [1, 0]);
+  markInboxReadThrough(storage, { through: list().cursor, view: "unread" });
+  assert.deepEqual(ids({ view: "unread" }), []);
+  assert.throws(
+    () => markInboxReadThrough(storage, { through: list().cursor, view: "open" }),
+    CommentInboxError,
+  );
 });
 
 test("a catch-up after a cursor pages with the same after", (t) => {

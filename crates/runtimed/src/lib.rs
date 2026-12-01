@@ -83,6 +83,7 @@ pub mod sync_server;
 pub mod task_supervisor;
 pub mod terminal_size;
 pub mod test_kernel;
+pub mod trust;
 pub(crate) mod trusted_packages;
 pub mod user_error;
 pub(crate) mod uv_project;

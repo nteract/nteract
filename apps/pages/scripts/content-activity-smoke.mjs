@@ -15,9 +15,11 @@
 // change observed outside a live request waits for one to run its effects"
 // (worker/content-activity.test.mjs) is what pins that hold.
 //
-// Then comments: another account starts a thread on the owner's Page, and the
-// owner's library shows it in the Inbox, which opens the thread on its Page
-// and marks it read. list_comment_activity is checked over MCP.
+// Then comments: another account starts a thread on the owner's Page, the
+// owner's agent replies, and the other account answers. The thread waits on
+// the owner, so the owner's library counts it in the Inbox, which opens the
+// thread on its Page and marks it read. list_comment_activity is checked
+// over MCP.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -205,9 +207,36 @@ async function inboxLink(label, timeout = 30_000) {
   }
 }
 
-/** Another account comments on the owner's Page. The owner's library counts
- * it, /inbox lists it under the Page's title, following it opens the thread
- * on the Page and marks it read, and the count is gone on the way back. */
+/** The /inbox row whose text holds `opening`, once its preview shows
+ * `reply`. The owner's agent's reply already counts the thread as waiting,
+ * so the badge can read 1 before the other account's last reply reaches the
+ * owner's Catalog; a row followed then would mark the earlier message. The
+ * screen lists once per visit, so /inbox is loaded again until the reply
+ * shows. */
+async function finalReplyRow(opening, reply, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const row = tab.locator(".inbox-row").filter({ hasText: opening });
+    try {
+      await expect(row).toContainText(reply, {
+        timeout: Math.max(1_000, Math.min(5_000, deadline - Date.now())),
+      });
+      return row;
+    } catch (error) {
+      if (Date.now() >= deadline)
+        throw Error(`The Inbox row never showed ${reply}: ${await row.allTextContents()}`, {
+          cause: error,
+        });
+      await tab.reload();
+    }
+  }
+}
+
+/** Another account comments on the owner's Page, and answers the owner's
+ * agent's reply. The owner's library counts the thread, which waits on the
+ * owner (a thread the owner never joined is not counted), /inbox lists it
+ * under the Page's title, following it opens the thread on the Page and
+ * marks it read, and the count is gone on the way back. */
 async function checkInbox(pageId, title) {
   await signedInTab();
   const alice = (await mcp("list_pages", { limit: 1 }, "editor")).principal;
@@ -221,7 +250,7 @@ async function checkInbox(pageId, title) {
     nonce: crypto.randomUUID(),
   });
   const { blocks } = await mcp("read_page", { page_id: pageId }, "editor");
-  await mcp(
+  const opened = await mcp(
     "manage_page_comment",
     {
       page_id: pageId,
@@ -232,15 +261,33 @@ async function checkInbox(pageId, title) {
     },
     "editor",
   );
-  const link = await inboxLink(/^Inbox, \d+ unread$/);
-  await expect(link).toHaveAttribute("aria-label", "Inbox, 1 unread");
+  const thread_id = opened.result.thread_id;
+  await mcp("manage_page_comment", {
+    page_id: pageId,
+    action: "reply",
+    thread_id,
+    body: "Which day?",
+    nonce: crypto.randomUUID(),
+  });
+  await mcp(
+    "manage_page_comment",
+    {
+      page_id: pageId,
+      action: "reply",
+      thread_id,
+      body: "Friday works.",
+      nonce: crypto.randomUUID(),
+    },
+    "editor",
+  );
+  const link = await inboxLink(/^Inbox, \d+ waiting on you$/);
+  await expect(link).toHaveAttribute("aria-label", "Inbox, 1 waiting on you");
   await tab.screenshot({ path: path.join(output, "library-inbox.png") });
   await link.click();
   await expect(tab).toHaveURL(`${origin}/inbox`);
   await expect(tab.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
   await expect(tab.locator(".inbox-group-heading")).toHaveText(title);
-  const row = tab.locator(".inbox-row").filter({ hasText: "Can we ship?" });
-  await expect(row).toBeVisible();
+  const row = await finalReplyRow("Can we ship?", "Friday works.");
   await tab.screenshot({ path: path.join(output, "inbox.png") });
   const marked = tab.waitForResponse(
     (response) =>
@@ -252,6 +299,7 @@ async function checkInbox(pageId, title) {
   await expect(tab.locator(".thread-messages")).toContainText("Can we ship?");
   const answer = await (await marked).json();
   assert.equal(answer.held, true, "the owner's inbox holds the Page");
+  assert.equal(answer.unread.waiting, 0);
   assert.equal(answer.unread.total, 0);
   await tab.goBack();
   await expect(tab).toHaveURL(`${origin}/inbox`);

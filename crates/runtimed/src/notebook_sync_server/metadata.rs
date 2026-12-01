@@ -4,10 +4,10 @@ use kernel_launch::CommandOutputExt;
 use runtime_doc::{KernelErrorReason, RuntimeLifecycle, TrustRuntimeState};
 
 pub struct TrustState {
-    pub status: runt_trust::TrustStatus,
+    pub status: crate::trust::TrustStatus,
     pub pep723_dependencies: Vec<String>,
     #[allow(dead_code)]
-    pub info: runt_trust::TrustInfo,
+    pub info: crate::trust::TrustInfo,
     /// If true, kernel launch is pending user trust approval
     #[allow(dead_code)]
     pub pending_launch: bool,
@@ -22,18 +22,18 @@ fn enrich_trust_info(room: &NotebookRoom, trust: &mut TrustState) {
     }
 }
 
-fn trust_status_str(status: &runt_trust::TrustStatus) -> &'static str {
+fn trust_status_str(status: &crate::trust::TrustStatus) -> &'static str {
     match status {
-        runt_trust::TrustStatus::Trusted => "trusted",
-        runt_trust::TrustStatus::Untrusted => "untrusted",
-        runt_trust::TrustStatus::NoDependencies => "no_dependencies",
+        crate::trust::TrustStatus::Trusted => "trusted",
+        crate::trust::TrustStatus::Untrusted => "untrusted",
+        crate::trust::TrustStatus::NoDependencies => "no_dependencies",
     }
 }
 
-fn trust_needs_approval(status: &runt_trust::TrustStatus) -> bool {
+fn trust_needs_approval(status: &crate::trust::TrustStatus) -> bool {
     !matches!(
         status,
-        runt_trust::TrustStatus::Trusted | runt_trust::TrustStatus::NoDependencies
+        crate::trust::TrustStatus::Trusted | crate::trust::TrustStatus::NoDependencies
     )
 }
 
@@ -64,7 +64,7 @@ pub(crate) async fn seed_trust_from_doc_metadata(room: &NotebookRoom, source: &s
 
     let info = trust_info_from_snapshot(&snapshot);
 
-    if matches!(info.status, runt_trust::TrustStatus::NoDependencies) {
+    if matches!(info.status, crate::trust::TrustStatus::NoDependencies) {
         return;
     }
 
@@ -1170,9 +1170,9 @@ pub(crate) fn missing_conda_env_yml_decision(
 
 pub(crate) fn environment_yml_trust_info(
     config: &crate::project_file::EnvironmentYmlConfig,
-) -> runt_trust::TrustInfo {
-    runt_trust::TrustInfo {
-        status: runt_trust::TrustStatus::Untrusted,
+) -> crate::trust::TrustInfo {
+    crate::trust::TrustInfo {
+        status: crate::trust::TrustStatus::Untrusted,
         uv_dependencies: vec![],
         approved_uv_dependencies: vec![],
         conda_dependencies: config.dependencies.clone(),
@@ -1194,7 +1194,7 @@ pub(crate) fn environment_yml_trust_info(
 #[cfg(test)]
 pub(crate) fn project_file_deps_match_trust_info(
     notebook_path: &Path,
-    info: &runt_trust::TrustInfo,
+    info: &crate::trust::TrustInfo,
 ) -> bool {
     let Some(parent) = notebook_path.parent() else {
         return false;
@@ -1214,8 +1214,8 @@ pub(crate) fn project_file_deps_match_trust_info(
 /// ecosystems, PEP 723 cell dependencies merged into `uv_dependencies`).
 pub(crate) fn project_file_covered_trust_info(
     detected: &crate::project_file::DetectedProjectFile,
-    info: &runt_trust::TrustInfo,
-) -> Option<runt_trust::TrustInfo> {
+    info: &crate::trust::TrustInfo,
+) -> Option<crate::trust::TrustInfo> {
     // Order-insensitive compare: `extract_pyproject_deps` already sorts,
     // but a hand-edited .ipynb may hold deps in any order. Sort both
     // sides so the match is stable regardless of source ordering.
@@ -1237,7 +1237,7 @@ pub(crate) fn project_file_covered_trust_info(
         }
         crate::project_file::ProjectFileKind::EnvironmentYml => {
             let env_config = crate::project_file::parse_environment_yml(&detected.path).ok()?;
-            // Channels are part of the signed trust payload (runt_trust
+            // Channels are part of the signed trust payload (`crate::trust`
             // extracts them into TrustInfo) and conda channel priority
             // affects package resolution, so channel order matters.
             // Compare exact, preserving order. A notebook with matching
@@ -1265,7 +1265,7 @@ pub(crate) fn project_file_covered_trust_info(
 }
 
 /// `info` with every dependency and channel list cleared.
-fn empty_trust_info(info: &runt_trust::TrustInfo) -> runt_trust::TrustInfo {
+fn empty_trust_info(info: &crate::trust::TrustInfo) -> crate::trust::TrustInfo {
     let mut empty = info.clone();
     empty.uv_dependencies.clear();
     empty.approved_uv_dependencies.clear();
@@ -1346,7 +1346,7 @@ pub(crate) fn verify_trust_from_file(
 /// they cannot disagree about the same metadata.
 pub(crate) fn trust_info_from_snapshot(
     snapshot: &NotebookMetadataSnapshot,
-) -> runt_trust::TrustInfo {
+) -> crate::trust::TrustInfo {
     let typed = notebook_doc::metadata::RuntMetadata {
         uv: snapshot.runt.uv.clone(),
         conda: snapshot.runt.conda.clone(),
@@ -1357,11 +1357,11 @@ pub(crate) fn trust_info_from_snapshot(
     if let Ok(runt_value) = serde_json::to_value(&typed) {
         metadata.insert("runt".to_string(), runt_value);
     }
-    runt_trust::extract_trust_info(&metadata)
+    crate::trust::extract_trust_info(&metadata)
 }
 
 /// Extract every dependency covered by notebook approval from canonical doc state.
-pub(crate) fn trust_info_from_doc(doc: &NotebookDoc) -> runt_trust::TrustInfo {
+pub(crate) fn trust_info_from_doc(doc: &NotebookDoc) -> crate::trust::TrustInfo {
     let snapshot = doc.get_metadata_snapshot().unwrap_or_default();
     let mut info = trust_info_from_snapshot(&snapshot);
     let pep723_dependencies = pep723_dependencies_from_cells(&doc.get_cells()).unwrap_or_default();
@@ -1385,7 +1385,7 @@ pub(crate) fn pep723_dependencies_from_cells(
         .unwrap_or_default())
 }
 
-fn include_pep723_dependencies(info: &mut runt_trust::TrustInfo, dependencies: Vec<String>) {
+fn include_pep723_dependencies(info: &mut crate::trust::TrustInfo, dependencies: Vec<String>) {
     for dependency in dependencies {
         // PEP 723 uses one Python-package identity regardless of the UV or Pixi installer.
         if !info.uv_dependencies.contains(&dependency) {
@@ -1393,9 +1393,9 @@ fn include_pep723_dependencies(info: &mut runt_trust::TrustInfo, dependencies: V
         }
     }
     if !info.uv_dependencies.is_empty()
-        && matches!(info.status, runt_trust::TrustStatus::NoDependencies)
+        && matches!(info.status, crate::trust::TrustStatus::NoDependencies)
     {
-        info.status = runt_trust::TrustStatus::Untrusted;
+        info.status = crate::trust::TrustStatus::Untrusted;
     }
 }
 
@@ -1413,7 +1413,7 @@ pub(crate) fn verify_trust_from_snapshot(
 }
 
 fn trust_state_from_info(
-    mut info: runt_trust::TrustInfo,
+    mut info: crate::trust::TrustInfo,
     pep723_dependencies: Vec<String>,
     store: &crate::trusted_packages::TrustedPackageStore,
 ) -> TrustState {
@@ -1440,21 +1440,21 @@ fn trust_state_from_info(
 /// Allowlist enrichment - populating `info.approved_*_dependencies` - is the
 /// caller's responsibility; this helper only consults membership.
 pub(crate) fn finalize_trust_status(
-    info: &runt_trust::TrustInfo,
+    info: &crate::trust::TrustInfo,
     store: &crate::trusted_packages::TrustedPackageStore,
-) -> runt_trust::TrustStatus {
-    if matches!(info.status, runt_trust::TrustStatus::NoDependencies) {
-        return runt_trust::TrustStatus::NoDependencies;
+) -> crate::trust::TrustStatus {
+    if matches!(info.status, crate::trust::TrustStatus::NoDependencies) {
+        return crate::trust::TrustStatus::NoDependencies;
     }
     match store.all_dependencies_approved(info) {
-        Ok(true) => runt_trust::TrustStatus::Trusted,
-        Ok(false) => runt_trust::TrustStatus::Untrusted,
+        Ok(true) => crate::trust::TrustStatus::Trusted,
+        Ok(false) => crate::trust::TrustStatus::Untrusted,
         Err(error) => {
             warn!(
                 "[trust] allowlist query failed, treating notebook as untrusted: {}",
                 error
             );
-            runt_trust::TrustStatus::Untrusted
+            crate::trust::TrustStatus::Untrusted
         }
     }
 }
@@ -2713,7 +2713,7 @@ pub(crate) async fn trust_allows_auto_launch_error_publish(room: &NotebookRoom) 
     let trust = room.trust_state.read().await;
     matches!(
         trust.status,
-        runt_trust::TrustStatus::Trusted | runt_trust::TrustStatus::NoDependencies
+        crate::trust::TrustStatus::Trusted | crate::trust::TrustStatus::NoDependencies
     )
 }
 

@@ -2,7 +2,7 @@
 paths:
   - crates/kernel-env/**
   - crates/kernel-launch/**
-  - crates/runt-trust/**
+  - crates/runtimed/src/trust.rs
   - crates/runtimed/src/inline_env*
   - crates/runtimed/src/project_file*
   - crates/runtimed/src/uv_project*

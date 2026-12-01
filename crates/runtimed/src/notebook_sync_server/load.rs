@@ -3546,7 +3546,7 @@ mod source_trust_tests {
         let (room, _path) = room_with_pep723_source(&tmp);
         {
             let trust = room.trust_state.read().await;
-            assert_eq!(trust.status, runt_trust::TrustStatus::Untrusted);
+            assert_eq!(trust.status, crate::trust::TrustStatus::Untrusted);
             assert_eq!(trust.pep723_dependencies.len(), 2);
             write_trust_to_runtime_state(&room, &trust);
         }
@@ -3567,13 +3567,13 @@ mod source_trust_tests {
             doc.update_source("early-cell", "print('loading')").unwrap();
             assert_eq!(
                 verify_trust_from_doc(&doc, &room.trusted_packages).status,
-                runt_trust::TrustStatus::NoDependencies
+                crate::trust::TrustStatus::NoDependencies
             );
         }
         check_and_update_trust_state(&room).await;
 
         let trust = room.trust_state.read().await;
-        assert_eq!(trust.status, runt_trust::TrustStatus::Untrusted);
+        assert_eq!(trust.status, crate::trust::TrustStatus::Untrusted);
         assert_eq!(trust.pep723_dependencies.len(), 2);
         let projected = room.state.read(|sd| sd.read_state().trust).unwrap();
         assert_eq!(projected.status, "untrusted");

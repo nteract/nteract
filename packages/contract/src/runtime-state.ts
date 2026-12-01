@@ -171,7 +171,7 @@ export type EnvProgressEvent = EnvProgressPhase & {
 };
 
 /**
- * Trust status mirrors `runt_trust::TrustStatus` serialized with
+ * Trust status mirrors `runtimed::trust::TrustStatus` serialized with
  * `rename_all = "snake_case"`.
  */
 export type TrustStatus = "trusted" | "untrusted" | "no_dependencies";

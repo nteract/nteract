@@ -6,12 +6,9 @@
 //! every dependency name and package source is present in a per-machine SQLite
 //! allowlist.
 //!
-//! This crate provides the structural types and the dependency-extraction
-//! helpers. It does not own the gating decision: callers pull a
-//! `TrustInfo` out of metadata and pair it with the allowlist store to
-//! finalize a `TrustStatus`.
-
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+//! This module provides the structural types and the dependency-extraction
+//! helpers. Callers pull a `TrustInfo` out of metadata and pair it with the
+//! allowlist store to finalize a `TrustStatus`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -70,8 +67,7 @@ pub struct TrustInfo {
     pub approved_pixi_channels: Vec<String>,
 }
 
-/// Get UV metadata from new path (runt.uv) or legacy path (uv)
-pub fn get_uv_metadata(metadata: &HashMap<String, serde_json::Value>) -> Option<serde_json::Value> {
+fn get_uv_metadata(metadata: &HashMap<String, serde_json::Value>) -> Option<serde_json::Value> {
     if let Some(runt) = metadata.get("runt") {
         if let Some(uv) = runt.get("uv") {
             return Some(uv.clone());
@@ -80,10 +76,7 @@ pub fn get_uv_metadata(metadata: &HashMap<String, serde_json::Value>) -> Option<
     metadata.get("uv").cloned()
 }
 
-/// Get conda metadata from new path (runt.conda) or legacy path (conda)
-pub fn get_conda_metadata(
-    metadata: &HashMap<String, serde_json::Value>,
-) -> Option<serde_json::Value> {
+fn get_conda_metadata(metadata: &HashMap<String, serde_json::Value>) -> Option<serde_json::Value> {
     if let Some(runt) = metadata.get("runt") {
         if let Some(conda) = runt.get("conda") {
             return Some(conda.clone());
@@ -92,48 +85,11 @@ pub fn get_conda_metadata(
     metadata.get("conda").cloned()
 }
 
-/// Get pixi metadata from runt.pixi
-pub fn get_pixi_metadata(
-    metadata: &HashMap<String, serde_json::Value>,
-) -> Option<serde_json::Value> {
+fn get_pixi_metadata(metadata: &HashMap<String, serde_json::Value>) -> Option<serde_json::Value> {
     metadata
         .get("runt")
         .and_then(|runt| runt.get("pixi"))
         .cloned()
-}
-
-/// Check if a notebook has any dependencies configured.
-pub fn has_dependencies(metadata: &HashMap<String, serde_json::Value>) -> bool {
-    if let Some(uv) = get_uv_metadata(metadata) {
-        if let Some(deps) = uv.get("dependencies").and_then(|v| v.as_array()) {
-            if !deps.is_empty() {
-                return true;
-            }
-        }
-    }
-
-    if let Some(conda) = get_conda_metadata(metadata) {
-        if let Some(deps) = conda.get("dependencies").and_then(|v| v.as_array()) {
-            if !deps.is_empty() {
-                return true;
-            }
-        }
-    }
-
-    if let Some(pixi) = get_pixi_metadata(metadata) {
-        if let Some(deps) = pixi.get("dependencies").and_then(|v| v.as_array()) {
-            if !deps.is_empty() {
-                return true;
-            }
-        }
-        if let Some(deps) = pixi.get("pypi_dependencies").and_then(|v| v.as_array()) {
-            if !deps.is_empty() {
-                return true;
-            }
-        }
-    }
-
-    false
 }
 
 /// Extract notebook trust information from metadata.
@@ -285,7 +241,6 @@ mod tests {
 
     #[test]
     fn test_trust_info_serialization() {
-        // Verify TrustInfo serializes with status as a simple string, not nested object
         let info = TrustInfo {
             status: TrustStatus::NoDependencies,
             uv_dependencies: vec![],

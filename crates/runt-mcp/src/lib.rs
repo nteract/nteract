@@ -24,6 +24,7 @@ use tokio::sync::RwLock;
 pub mod attachments;
 mod bokeh;
 pub mod cli;
+mod client_branding;
 pub mod cloud;
 pub mod daemon_watch;
 pub mod editing;
@@ -862,13 +863,13 @@ impl ServerHandler for NteractMcp {
                 drop(current);
                 if let Some(info) = context.client_info() {
                     if let Some(label) =
-                        mcp_client_branding::display_name(&info.name, info.title.as_deref())
+                        client_branding::display_name(&info.name, info.title.as_deref())
                     {
                         *self.peer_label.write().await = label.into_owned();
                     }
                     // The operator slug comes from the raw implementation name,
                     // not the display label: notebook surfaces match brand marks
-                    // against the client roster in `mcp-client-branding`, which is
+                    // against the client roster in `client_branding`, which is
                     // keyed by that raw name ("claude-code", "codex-mcp-client").
                     *self.operator.write().await =
                         agent_operator(&info.name, &self.operator_session);

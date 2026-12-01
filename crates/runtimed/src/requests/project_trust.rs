@@ -630,7 +630,7 @@ mod tests {
     }
 
     fn assert_no_project_package_approval(room: &NotebookRoom) {
-        let mut info = runt_trust::extract_trust_info(&std::collections::HashMap::from([(
+        let mut info = crate::trust::extract_trust_info(&std::collections::HashMap::from([(
             "runt".to_string(),
             json!({"uv":{"dependencies":["pandas", "unreviewed"]}}),
         )]));

@@ -305,7 +305,7 @@ test("/inbox renders from the shell, keeps its filter in the address, and the li
     cursor: 3,
     next_before: null,
     partial: false,
-    unread: { total: 1, shared: 0, pages: {} },
+    unread: { total: 2, shared: 0, waiting: 1, pages: {} },
     principal: "one",
   });
   history.replaceState(null, "", "/inbox?view=resolved");
@@ -321,14 +321,14 @@ test("/inbox renders from the shell, keeps its filter in the address, and the li
       "Resolved",
     );
     assert.equal(globalThis.__editorImports ?? 0, before, "/inbox imported the editor");
-    await act(() => [...document.querySelectorAll('[role="tab"]')][1].click());
+    await act(() => [...document.querySelectorAll('[role="tab"]')][2].click());
     await settle();
     assert.equal(location.pathname + location.search, "/inbox?view=open");
     await act(() => document.querySelector(".index-nav a").click());
     await settle();
     assert.equal(location.pathname, "/");
     const link = document.querySelector("a.library-inbox");
-    assert.equal(link?.getAttribute("aria-label"), "Inbox, 1 unread");
+    assert.equal(link?.getAttribute("aria-label"), "Inbox, 1 waiting on you");
     await act(() => link.click());
     await settle();
     assert.equal(location.pathname + location.search, "/inbox");

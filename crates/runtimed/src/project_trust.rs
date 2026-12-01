@@ -237,8 +237,8 @@ pub(crate) fn reconcilable_trust_info(
     notebook_path: &Path,
     approved: Option<&DetectedProjectFile>,
     trust: &crate::notebook_sync_server::TrustState,
-) -> Option<runt_trust::TrustInfo> {
-    if !matches!(trust.status, runt_trust::TrustStatus::Untrusted)
+) -> Option<crate::trust::TrustInfo> {
+    if !matches!(trust.status, crate::trust::TrustStatus::Untrusted)
         || !trust.pep723_dependencies.is_empty()
     {
         return None;

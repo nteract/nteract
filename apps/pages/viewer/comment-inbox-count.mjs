@@ -1,20 +1,23 @@
 // @ts-check
 /**
- * The library's Inbox count: list_comment_inbox's `unread.total` for the
+ * The library's Inbox count: list_comment_inbox's `unread.waiting` for the
  * signed-in account, read with `limit: 1` (the row it lists goes unused).
+ * `waiting` counts the unread threads the account takes part in, the rows
+ * the inbox screen's default view (For you) lists. Every number this count
+ * takes, read or observed, is an answer's `waiting` (unreadWaiting).
  *
  * One state per account (`principal`):
  * - unknown: no answer yet, or the last request failed. The Inbox control
  *   shows without a number.
- * - counted: `total` threads are unread.
+ * - counted: `waiting` threads wait on the account's person.
  * - unavailable: the deployment has no inbox (`comment_inbox_unavailable`).
  *   The control hides, and nothing asks again for this account in this tab.
  *
  * Every state carries `read`, the number of the one count read whose answer
- * it still takes. A refresh starts read `read + 1`. A total another answer
+ * it still takes. A refresh starts read `read + 1`. A count another answer
  * reported (`observed`) is newer than any read in flight, whose server
  * snapshot may predate the mark that changed it, so it also moves `read` on
- * and cancels that read: a late answer can't put an older total back.
+ * and cancels that read: a late answer can't put an older count back.
  *
  * Events:
  * - bind: the account the library shows. Another account starts over at
@@ -23,8 +26,9 @@
  *   regains focus or becomes visible, and so on each return from the inbox,
  *   which mounts the library anew. Nothing polls.
  * - counted / failed: read `read` for `principal` answered.
- * - observed: the inbox screen or the mark sender reported the total its own
- *   answer carried, so the number follows a mark without another request.
+ * - observed: the inbox screen or the mark sender reported the `waiting`
+ *   count its own answer carried, so the number follows a mark without
+ *   another request.
  * - unavailable: a read or the inbox screen found no inbox.
  *
  * An event for an account other than the bound one changes nothing. A read
@@ -39,13 +43,13 @@ const INBOX_UNAVAILABLE = "comment_inbox_unavailable";
 
 /**
  * @typedef {{ name: "unknown", principal: string | null, read: number }
- *   | { name: "counted", principal: string, total: number, read: number }
+ *   | { name: "counted", principal: string, waiting: number, read: number }
  *   | { name: "unavailable", principal: string, read: number }} CountState
  * @typedef {{ type: "bind", principal: string | null }
  *   | { type: "refresh" }
- *   | { type: "counted", principal: string, read: number, total: number }
+ *   | { type: "counted", principal: string, read: number, waiting: number }
  *   | { type: "failed", principal: string, read: number }
- *   | { type: "observed", principal: string, total: number }
+ *   | { type: "observed", principal: string, waiting: number }
  *   | { type: "unavailable", principal: string }} CountEvent
  * @typedef {{ type: "fetch", principal: string, read: number } | { type: "cancel" }} CountEffect
  * @typedef {(operation: string, args: Record<string, unknown>, options: { signal: AbortSignal }) => Promise<any>} ToolCall
@@ -85,7 +89,7 @@ export function countTransition(state, event) {
     return { state: { name: "unavailable", principal, read }, effects: [{ type: "cancel" }] };
   if (event.type === "observed")
     return {
-      state: { name: "counted", principal, total: event.total, read: read + 1 },
+      state: { name: "counted", principal, waiting: event.waiting, read: read + 1 },
       effects: [{ type: "cancel" }],
     };
   // counted and failed answer one read; only the latest counts.
@@ -94,15 +98,24 @@ export function countTransition(state, event) {
     return state.name === "unknown"
       ? stay
       : { state: { name: "unknown", principal, read }, effects: [] };
-  if (state.name === "counted" && state.total === event.total) return stay;
-  return { state: { name: "counted", principal, total: event.total, read }, effects: [] };
+  if (state.name === "counted" && state.waiting === event.waiting) return stay;
+  return { state: { name: "counted", principal, waiting: event.waiting, read }, effects: [] };
 }
 
-/** The unread total an answer carries, or null when it carries none. */
-export function unreadTotal(/** @type {any} */ answer) {
-  const total = answer?.unread?.total;
-  return Number.isSafeInteger(total) && total >= 0 ? total : null;
-}
+/** @param {unknown} value @returns {number | null} */
+const countOrNull = (value) =>
+  Number.isSafeInteger(value) && /** @type {number} */ (value) >= 0
+    ? /** @type {number} */ (value)
+    : null;
+
+/** Every unread thread an answer counts (`unread.total`), or null when it
+ * carries none. */
+export const unreadTotal = (/** @type {any} */ answer) => countOrNull(answer?.unread?.total);
+
+/** The unread threads waiting on the account's person that an answer counts
+ * (`unread.waiting`), or null when it carries none. The Inbox count shows
+ * this number. */
+export const unreadWaiting = (/** @type {any} */ answer) => countOrNull(answer?.unread?.waiting);
 
 /** Whether a failed tool call says the deployment has no inbox. */
 export const inboxUnavailable = (/** @type {any} */ error) => error?.code === INBOX_UNAVAILABLE;
@@ -145,13 +158,13 @@ export class InboxCount {
   refresh() {
     this.#dispatch({ type: "refresh" });
   }
-  /** An unread total another answer carried, for `principal`, by default
-   * the bound account. */
+  /** The `waiting` count another answer carried (unreadWaiting), for
+   * `principal`, by default the bound account. */
   observe(
-    /** @type {number | null} */ total,
+    /** @type {number | null} */ waiting,
     /** @type {string | null} */ principal = this.store.snapshot().principal,
   ) {
-    if (principal && total !== null) this.#dispatch({ type: "observed", principal, total });
+    if (principal && waiting !== null) this.#dispatch({ type: "observed", principal, waiting });
   }
   /** Another request for `principal` found the inbox unavailable. */
   unavailable(/** @type {string | null} */ principal) {
@@ -192,12 +205,12 @@ export class InboxCount {
           answer.principal !== "" &&
           answer.principal !== principal;
         if (other) this.#onOtherAccount();
-        const total = other ? null : unreadTotal(answer);
+        const waiting = other ? null : unreadWaiting(answer);
         /** @type {CountEvent} */
         const event =
-          total === null
+          waiting === null
             ? { type: "failed", principal, read }
-            : { type: "counted", principal, read, total };
+            : { type: "counted", principal, read, waiting };
         return event;
       }),
       catchError((error) =>

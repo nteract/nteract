@@ -19,13 +19,12 @@ daemon:
       - 'crates/kernel-env/**'
       - 'crates/kernel-launch/**'
       - 'crates/runt/**'
-      - 'crates/runt-trust/**'
       - 'crates/runt-workspace/**'
 
 trust:
   - changed-files:
     - any-glob-to-any-file:
-      - 'crates/runt-trust/**'
+      - 'crates/runtimed/src/trust.rs'
       - 'crates/notebook/src/trust.rs'
       - 'crates/runtimed/src/requests/guarded.rs'
       - 'apps/notebook/src/hooks/useTrust.ts'

@@ -357,7 +357,7 @@ impl TrustedPackageStore {
         }
     }
 
-    pub(crate) fn add_from_info(&self, info: &runt_trust::TrustInfo, source: &str) -> Result<()> {
+    pub(crate) fn add_from_info(&self, info: &crate::trust::TrustInfo, source: &str) -> Result<()> {
         let identities = identities_from_trust_info(info);
         if identities.is_empty() {
             return Ok(());
@@ -404,7 +404,7 @@ impl TrustedPackageStore {
         Ok(())
     }
 
-    pub(crate) fn enrich_info(&self, info: &mut runt_trust::TrustInfo) -> Result<()> {
+    pub(crate) fn enrich_info(&self, info: &mut crate::trust::TrustInfo) -> Result<()> {
         info.approved_uv_dependencies =
             self.approved_raw_specs(SpecSource::Pypi, &info.uv_dependencies)?;
         info.approved_conda_dependencies = self.approved_raw_specs(
@@ -428,7 +428,7 @@ impl TrustedPackageStore {
         Ok(())
     }
 
-    pub(crate) fn all_dependencies_approved(&self, info: &runt_trust::TrustInfo) -> Result<bool> {
+    pub(crate) fn all_dependencies_approved(&self, info: &crate::trust::TrustInfo) -> Result<bool> {
         let identities = identities_from_trust_info(info);
         if identities.is_empty() {
             return Ok(false);
@@ -691,7 +691,7 @@ impl TrustedPackageStore {
     }
 }
 
-pub(crate) fn identities_from_trust_info(info: &runt_trust::TrustInfo) -> Vec<PackageIdentity> {
+pub(crate) fn identities_from_trust_info(info: &crate::trust::TrustInfo) -> Vec<PackageIdentity> {
     let conda = SpecSource::Conda {
         channel_ecosystem: ECOSYSTEM_CONDA_CHANNEL,
     };
@@ -859,9 +859,9 @@ mod tests {
         Some(SpecIdentity::Exact(spec.into()))
     }
 
-    fn empty_info() -> runt_trust::TrustInfo {
-        runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+    fn empty_info() -> crate::trust::TrustInfo {
+        crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec![],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
@@ -989,7 +989,7 @@ mod tests {
             // uv interprets the original bare archive argument as a local file.
             let registry_name = normalize_registry_name(spec).unwrap();
             store.seed_defaults("pypi", &[&registry_name]).unwrap();
-            let info = runt_trust::TrustInfo {
+            let info = crate::trust::TrustInfo {
                 uv_dependencies: vec![spec.into()],
                 ..empty_info()
             };
@@ -1038,7 +1038,7 @@ mod tests {
             "numpy+x;y.tar.gz ; python_version > '3'",
             "numpy+x.tar.gz ; python_version > '3'",
         ] {
-            let info = runt_trust::TrustInfo {
+            let info = crate::trust::TrustInfo {
                 uv_dependencies: vec![spec.into()],
                 ..empty_info()
             };
@@ -1073,7 +1073,7 @@ mod tests {
             assert!(!store.all_dependencies_approved(&info).unwrap());
             assert_eq!(classify_spec(CONDA, spec), exact(spec));
         }
-        let notebook_defaults = runt_trust::TrustInfo {
+        let notebook_defaults = crate::trust::TrustInfo {
             conda_dependencies: vec!["numpy".into()],
             conda_channels: vec!["defaults".into()],
             ..empty_info()
@@ -1127,7 +1127,7 @@ mod tests {
             (vec![direct.to_string()], vec![]),
             (vec![], vec![direct.to_string()]),
         ] {
-            let info = runt_trust::TrustInfo {
+            let info = crate::trust::TrustInfo {
                 uv_dependencies: uv,
                 pixi_pypi_dependencies: pixi_pypi,
                 ..empty_info()
@@ -1138,7 +1138,7 @@ mod tests {
             );
         }
 
-        let info = runt_trust::TrustInfo {
+        let info = crate::trust::TrustInfo {
             uv_dependencies: vec!["pandas".into(), direct.into()],
             ..empty_info()
         };
@@ -1149,7 +1149,7 @@ mod tests {
         store.add_from_info(&info, "test").unwrap();
         assert!(store.all_dependencies_approved(&info).unwrap());
 
-        let other_url = runt_trust::TrustInfo {
+        let other_url = crate::trust::TrustInfo {
             uv_dependencies: vec!["numpy @ https://example.test/other.whl".into()],
             ..empty_info()
         };
@@ -1158,7 +1158,7 @@ mod tests {
             "approving one direct reference must not approve another URL"
         );
 
-        let plain = runt_trust::TrustInfo {
+        let plain = crate::trust::TrustInfo {
             uv_dependencies: vec!["numpy>=2".into()],
             ..empty_info()
         };
@@ -1169,7 +1169,7 @@ mod tests {
     fn unrecognized_specs_fail_closed() {
         let tmp = tempfile::TempDir::new().unwrap();
         let store = seeded_store(&tmp);
-        let info = runt_trust::TrustInfo {
+        let info = crate::trust::TrustInfo {
             uv_dependencies: vec!["pandas".into(), "@ https://example.test/x.whl".into()],
             ..empty_info()
         };
@@ -1188,7 +1188,7 @@ mod tests {
             (vec!["conda-forge::numpy".to_string()], vec![]),
             (vec![], vec!["conda-forge::numpy".to_string()]),
         ] {
-            let info = runt_trust::TrustInfo {
+            let info = crate::trust::TrustInfo {
                 conda_dependencies: conda,
                 pixi_dependencies: pixi,
                 ..empty_info()
@@ -1196,7 +1196,7 @@ mod tests {
             assert!(store.all_dependencies_approved(&info).unwrap());
         }
 
-        let untrusted_channel = runt_trust::TrustInfo {
+        let untrusted_channel = crate::trust::TrustInfo {
             conda_dependencies: vec!["https://example.test/conda::numpy".into()],
             ..empty_info()
         };
@@ -1211,7 +1211,7 @@ mod tests {
         store.add_from_info(&untrusted_channel, "test").unwrap();
         assert!(store.all_dependencies_approved(&untrusted_channel).unwrap());
 
-        let bracket_channel = runt_trust::TrustInfo {
+        let bracket_channel = crate::trust::TrustInfo {
             conda_dependencies: vec!["numpy[channel=https://example.test/other]".into()],
             ..empty_info()
         };
@@ -1225,7 +1225,7 @@ mod tests {
         let direct = "numpy @ https://example.test/numpy.whl";
         store.seed_defaults("pypi", &[direct]).unwrap();
 
-        let info = runt_trust::TrustInfo {
+        let info = crate::trust::TrustInfo {
             uv_dependencies: vec![direct.into()],
             ..empty_info()
         };
@@ -1236,8 +1236,8 @@ mod tests {
     fn store_inserts_idempotently_and_checks_by_ecosystem() {
         let tmp = tempfile::TempDir::new().unwrap();
         let store = TrustedPackageStore::open(tmp.path().join("trusted.sqlite")).unwrap();
-        let info = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec!["Pandas>=2".into()],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec!["numpy=1.26".into()],
@@ -1261,8 +1261,8 @@ mod tests {
         pypi_only.conda_dependencies.clear();
         assert!(store.all_dependencies_approved(&pypi_only).unwrap());
 
-        let conda_not_pypi = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let conda_not_pypi = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec!["numpy".into()],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
@@ -1283,8 +1283,8 @@ mod tests {
     fn enriches_approved_raw_specs() {
         let tmp = tempfile::TempDir::new().unwrap();
         let store = TrustedPackageStore::open(tmp.path().join("trusted.sqlite")).unwrap();
-        let approved = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let approved = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec!["pandas".into()],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
@@ -1310,8 +1310,8 @@ mod tests {
     fn conda_channels_are_part_of_trust_identity() {
         let tmp = tempfile::TempDir::new().unwrap();
         let store = TrustedPackageStore::open(tmp.path().join("trusted.sqlite")).unwrap();
-        let package_only = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let package_only = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec![],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec!["pandas".into()],
@@ -1327,7 +1327,7 @@ mod tests {
         };
         store.add_from_info(&package_only, "test").unwrap();
 
-        let with_channel = runt_trust::TrustInfo {
+        let with_channel = crate::trust::TrustInfo {
             conda_channels: vec!["conda-forge".into()],
             ..package_only.clone()
         };
@@ -1362,8 +1362,8 @@ mod tests {
             .seed_defaults("pypi", &["pandas", "matplotlib"])
             .unwrap();
 
-        let info = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec!["pandas>=2".into(), "matplotlib".into()],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
@@ -1389,8 +1389,8 @@ mod tests {
             .seed_defaults("conda", &["pandas", "matplotlib"])
             .unwrap();
 
-        let info = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec![],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec!["pandas".into(), "matplotlib".into()],
@@ -1407,8 +1407,8 @@ mod tests {
         assert!(store.all_dependencies_approved(&info).unwrap());
 
         // Pypi ecosystem should NOT see conda-seeded packages
-        let pypi_only = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let pypi_only = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec!["pandas".into()],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
@@ -1438,8 +1438,8 @@ mod tests {
             ])
             .unwrap();
 
-        let info = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec![],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
@@ -1468,8 +1468,8 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let store = TrustedPackageStore::open(tmp.path().join("trusted.sqlite")).unwrap();
 
-        let info = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec!["pandas".into()],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
@@ -1504,8 +1504,8 @@ mod tests {
     #[test]
     fn add_from_info_returns_error_when_store_unavailable() {
         let store = TrustedPackageStore::unavailable("disk full");
-        let info = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::Untrusted,
+        let info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
             uv_dependencies: vec!["pandas".into()],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
@@ -1535,8 +1535,8 @@ mod tests {
         // Empty TrustInfo carries no identities; nothing to persist, so the
         // store's availability is irrelevant.
         let store = TrustedPackageStore::unavailable("disk full");
-        let info = runt_trust::TrustInfo {
-            status: runt_trust::TrustStatus::NoDependencies,
+        let info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::NoDependencies,
             uv_dependencies: vec![],
             approved_uv_dependencies: vec![],
             conda_dependencies: vec![],
