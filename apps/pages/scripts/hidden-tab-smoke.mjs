@@ -163,7 +163,20 @@ async function mutate(page, operation, args = {}) {
 }
 // The browsers the Page's host holds a socket from.
 const participants = async () =>
-  (await call(a, "read_page_presence", { page_id: pageId })).participants.length;
+  a.evaluate(async (id) => {
+    const response = await fetch("/api/tools", {
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(10000),
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Pages-Driver": "Hidden tab QA",
+      },
+      body: JSON.stringify({ operation: "read_page_presence", arguments: { page_id: id } }),
+    });
+    if (!response.ok) throw Error(`read_page_presence: HTTP ${response.status}`);
+    return (await response.json()).participants.length;
+  }, pageId);
 
 /** Hold every matching request until `release()`, which lets them through. */
 async function hold(context, pattern) {

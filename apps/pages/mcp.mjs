@@ -65,7 +65,6 @@ const readSelectors = {
   },
   context_nodes: { ...integer, description: "Search hit neighbors (0-2, default 1)." },
   include_content: { ...boolean, description: "false=outline only." },
-  include_presence: boolean,
   comments: { ...choice("none", "summary", "open", "all"), description: "none for body work." },
   outline_offset: integer,
   outline_limit: integer,
@@ -403,42 +402,6 @@ export const tools = [
     },
     ["page_id"],
     READ,
-  ),
-  tool(
-    "read_page_presence",
-    "Read selections and agent progress (not proof of typing or a lock).",
-    { page_id: page },
-    ["page_id"],
-    READ,
-  ),
-  tool(
-    "report_page_progress",
-    "Publish/renew edit progress (expires 60s; clear when done).",
-    {
-      page_id: page,
-      progress_id: string,
-      lease_token: { ...string, description: "Private; never put in Page/comments." },
-      message: string,
-      targets: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: {
-            node_id: string,
-            match_text: string,
-            context_before: string,
-            context_after: string,
-          },
-          required: ["node_id", "match_text"],
-        },
-        description: "Up to 3 passages (needs revision; [] clears).",
-      },
-      revision,
-      clear: boolean,
-    },
-    ["page_id"],
-    // Starting a session without a lease creates another one.
-    { ...WRITE, idempotentHint: false },
   ),
   {
     ...tool(
@@ -918,10 +881,10 @@ export async function handleMcp(request, invoke, env, { onInitialize } = {}) {
         oversizedChangeRequestId = !fits(minimal);
         return minimal;
       } catch {
-        // No answer reached this server. Reads and writes with a nonce are safe to
-        // repeat; a progress session is renewed only with its own lease. An
-        // upload URL stores nothing, so asking for another is always safe; a
-        // file sent again stores the same bytes under the same asset_id.
+        // No answer reached this server. Reads and writes with a nonce are safe
+        // to repeat. An upload URL stores nothing, so asking for another is
+        // always safe; a file sent again stores the same bytes under the same
+        // asset_id.
         if (params.name === ASSET_UPLOAD_OPERATION)
           return failed({
             code: "outcome_unknown",
@@ -931,32 +894,26 @@ export async function handleMcp(request, invoke, env, { onInitialize } = {}) {
             retryable: true,
           });
         return failed(
-          params.name === "report_page_progress"
+          descriptor.annotations.readOnlyHint
             ? {
-                code: "outcome_unknown",
-                error:
-                  "Progress request failed; the document was not edited. If you have its progress_id and lease_token, retry that session. A lost creation response may leave a temporary indicator that expires within 60 seconds; do not loop creating sessions.",
+                code: "read_failed",
+                error: "Read failed; no document edit was requested. Retry the read.",
+                retryable: true,
               }
-            : descriptor.annotations.readOnlyHint
+            : hasNonce(params.arguments)
               ? {
-                  code: "read_failed",
-                  error: "Read failed; no document edit was requested. Retry the read.",
+                  code: "outcome_unknown",
+                  error:
+                    "Request failed; outcome may be unknown. Retry with the same nonce and arguments.",
                   retryable: true,
                 }
-              : hasNonce(params.arguments)
-                ? {
-                    code: "outcome_unknown",
-                    error:
-                      "Request failed; outcome may be unknown. Retry with the same nonce and arguments.",
-                    retryable: true,
-                  }
-                : {
-                    // A write without a valid nonce has no receipt to return.
-                    code: "outcome_unknown",
-                    error:
-                      "Request failed; outcome may be unknown. Read back and reconcile before retrying.",
-                    retryable: false,
-                  },
+              : {
+                  // A write without a valid nonce has no receipt to return.
+                  code: "outcome_unknown",
+                  error:
+                    "Request failed; outcome may be unknown. Read back and reconcile before retrying.",
+                  retryable: false,
+                },
         );
       }
     });

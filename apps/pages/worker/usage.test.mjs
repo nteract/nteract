@@ -256,7 +256,7 @@ test("MCP clientInfo from initialize is carried onto tool-call usage events", as
   const call = await post(
     {
       method: "tools/call",
-      params: { name: "read_page_presence", arguments: { page_id: pageId } },
+      params: { name: "read_page", arguments: { page_id: pageId } },
     },
     session,
   );
@@ -268,7 +268,7 @@ test("MCP clientInfo from initialize is carried onto tool-call usage events", as
   assert.equal(initialized.model, "claude-opus-5.5");
   const tool = usage.find((line) => line.action === "tool.call");
   assert.equal(tool.surface, "mcp");
-  assert.equal(tool.operation, "read_page_presence");
+  assert.equal(tool.operation, "read_page");
   assert.equal(tool.client, "claude-code/2.1.0");
   assert.equal(tool.mcp_client, "claude-code/2.1.0");
   assert.equal(tool.model, "claude-opus-5.5");
@@ -279,9 +279,9 @@ test("MCP clientInfo from initialize is carried onto tool-call usage events", as
   assert.match(tool.session, /^[0-9a-f]{16}$/);
   assert.doesNotMatch(JSON.stringify(usage), new RegExp(token));
 
-  const readPresence = {
+  const readPage = {
     method: "tools/call",
-    params: { name: "read_page_presence", arguments: { page_id: pageId } },
+    params: { name: "read_page", arguments: { page_id: pageId } },
   };
   const toolCalls = () =>
     lines.filter((line) => line.event === USAGE_EVENT && line.action === "tool.call");
@@ -289,7 +289,7 @@ test("MCP clientInfo from initialize is carried onto tool-call usage events", as
   // A plain-UUID session id issued before this format still works after a
   // deploy: same presence tag shape, no client from the id.
   const before = toolCalls().length;
-  const legacy = await post(readPresence, "11111111-1111-4111-8111-111111111111");
+  const legacy = await post(readPage, "11111111-1111-4111-8111-111111111111");
   assert.equal(legacy.status, 200);
   const legacyCall = toolCalls().slice(before).at(-1);
   assert.match(legacyCall.session, /^[0-9a-f]{16}$/);
@@ -304,7 +304,7 @@ test("MCP clientInfo from initialize is carried onto tool-call usage events", as
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
-  const forged = await post(readPresence, `22222222-2222-4222-8222-222222222222.${forgedLabel}`);
+  const forged = await post(readPage, `22222222-2222-4222-8222-222222222222.${forgedLabel}`);
   assert.equal(forged.status, 200);
   const forgedCall = toolCalls().at(-1);
   assert.equal(forgedCall.mcp_client, 'admin{"principal":"x"}');

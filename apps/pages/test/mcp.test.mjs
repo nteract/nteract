@@ -60,7 +60,7 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // so the catalog has a budget in characters of JSON. The budget is a round
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
-const TOOL_CATALOG_BUDGET = 23_000;
+const TOOL_CATALOG_BUDGET = 21_500;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
@@ -209,7 +209,6 @@ test("MCP gives every refusal a stable code in text and structured content", asy
     ["edit_page", "outcome_unknown", false, { nonce: "short" }],
     ["edit_page", "outcome_unknown", false, { nonce: "x".repeat(65) }],
     ["create_page_asset_upload", "outcome_unknown", true],
-    ["report_page_progress", "outcome_unknown", undefined],
   ]) {
     const body = await call(name, thrown, args);
     assert.equal(body.code, code, name);
@@ -256,7 +255,6 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     read_page_changes: read,
     list_comment_activity: read,
     list_page_comments: read,
-    read_page_presence: read,
     list_projects: read,
     get_project: read,
     create_page: write,
@@ -266,7 +264,6 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     update_project: write,
     restore_page: write,
     move_page: write,
-    report_page_progress: { ...write, idempotentHint: false },
     create_page_asset_upload: { ...write, openWorldHint: true },
     delete_page: destructive,
     purge_page: destructive,
@@ -401,8 +398,6 @@ test("every Page tool takes project_id in place of page_id for Project content",
     "read_page",
     "read_page_changes",
     "list_page_comments",
-    "read_page_presence",
-    "report_page_progress",
     "create_page_asset_upload",
     "edit_page",
     "manage_page_comment",
@@ -830,57 +825,22 @@ test("MCP preserves actionable read-budget errors and does not suggest mutation 
   assert.match(message, /Retry the read/);
   assert.doesNotMatch(message, /same key|Private internals/);
 });
-test("MCP advertises ephemeral progress with write scope and reads presence without edit authority", async () => {
-  const progress = tools.find((tool) => tool.name === "report_page_progress");
-  assert.deepEqual(progress.securitySchemes[0].scopes, ["pages:read", "pages:write"]);
-  assert.equal(progress.annotations.destructiveHint, false);
-  assert.equal(progress.inputSchema.properties.retry_token, undefined);
-  assert.match(progress.inputSchema.properties.targets.description, /Up to 3/);
-  const presence = tools.find((tool) => tool.name === "read_page_presence");
-  assert.deepEqual(presence.securitySchemes[0].scopes, ["pages:read"]);
-  assert.match(presence.description, /not proof|do not prove/);
-  for (const [name, args, body] of [
-    [
-      "report_page_progress",
-      { page_id: pageId, message: "Checking the summary" },
-      {
-        page_id: pageId,
-        progress_id: "activity-1",
-        lease_token: "private-capability",
-      },
-    ],
-    [
-      "read_page_presence",
-      { page_id: pageId },
-      { page_id: pageId, participants: [], progress: [], heads: [] },
-    ],
-  ]) {
+test("MCP retires read_page_presence, report_page_progress, and read_page include_presence", async () => {
+  const catalog = listedTools({});
+  const names = new Set(catalog.map((tool) => tool.name));
+  assert.equal(names.has("read_page_presence"), false);
+  assert.equal(names.has("report_page_progress"), false);
+  const readPage = catalog.find((tool) => tool.name === "read_page");
+  assert.equal(readPage.inputSchema.properties.include_presence, undefined);
+  for (const name of ["read_page_presence", "report_page_progress"]) {
     const response = await handleMcp(
-      request("tools/call", { name, arguments: args }),
-      async (op, received) => {
-        assert.equal(op, name);
-        assert.deepEqual(received, args);
-        return Response.json(body);
-      },
+      request("tools/call", { name, arguments: { page_id: pageId } }),
+      async () => assert.fail(`${name} must not run over MCP`),
     );
-    assert.deepEqual((await response.json()).result.structuredContent, {
-      ...body,
-      url: `https://pages.example/p/${pageId}`,
-    });
+    const result = (await response.json()).result;
+    assert.equal(result.isError, true, name);
+    assert.equal(result.structuredContent.code, "unknown_tool", name);
   }
-  const failed = await handleMcp(
-    request("tools/call", {
-      name: "report_page_progress",
-      arguments: { page_id: pageId, message: "Working" },
-    }),
-    async () => {
-      throw Error("Private server details");
-    },
-  );
-  const message = (await failed.json()).result.content[0].text;
-  assert.match(message, /document was not edited/);
-  assert.match(message, /expires within 60 seconds/);
-  assert.doesNotMatch(message, /idempotency|same key|Private server details/);
 });
 test("MCP creation and listings use the configured HTTPS origin behind an HTTP proxy", async () => {
   const response = await handleMcp(
@@ -1042,7 +1002,6 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "read_page_changes",
               "list_comment_activity",
               "list_page_comments",
-              "read_page_presence",
               "list_projects",
               "get_project",
             ].includes(tool.name)
@@ -1434,7 +1393,7 @@ test("every write takes a nonce, a Page write a revision, and nothing takes head
     "since_heads",
   ])
     assert.doesNotMatch(schemas, new RegExp(name), name);
-  const unkeyed = new Set(["report_page_progress", "create_page_asset_upload"]);
+  const unkeyed = new Set(["create_page_asset_upload"]);
   for (const tool of tools) {
     if (tool.annotations.readOnlyHint || unkeyed.has(tool.name)) continue;
     const { properties, required } = tool.inputSchema;

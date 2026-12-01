@@ -92,6 +92,23 @@ test("a scripted session names everything by node_id, and nothing by a block's k
     seen.push([name, result.structuredContent]);
     return result.structuredContent;
   };
+  const apiTool = async (operation, args) => {
+    const response = await worker.fetch(
+      new Request(`${origin}/api/tools`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${f.tokens.owner}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ operation, arguments: { page_id: pageId, ...args } }),
+      }),
+      f.env,
+    );
+    const body = await response.json();
+    assert.equal(response.status, 200, `${operation}: ${JSON.stringify(body)}`);
+    seen.push([operation, body]);
+    return body;
+  };
 
   let read = await call("read_page", { comments: "all" });
   const [first] = read.blocks;
@@ -185,16 +202,17 @@ test("a scripted session names everything by node_id, and nothing by a block's k
   assert.deepEqual(Object.keys(listed.comments[0].selectionContext.start), ["offsetUtf16"]);
   const byNode = await call("list_page_comments", { node_id: added.nodes[1] }, { ok: false });
   assert.equal(byNode.code, "wrong_address_kind");
-  const progress = await call("report_page_progress", {
+  const progress = await apiTool("report_page_progress", {
     message: "Reviewing the plan",
     revision: read.revision,
     targets: [{ node_id: added.node_id, match_text: "Plan" }],
   });
   assert.equal(progress.targets[0].node_id, added.node_id);
-  const presence = await call("read_page_presence", {});
+  const presence = await apiTool("read_page_presence", {});
   assert.equal(presence.progress[0].targets[0].node_id, added.node_id);
   await call("read_page_changes", { since_revision: inserted.revision, comments: "all" });
-  await call("read_page", {});
+  const withPresence = await call("read_page", {});
+  assert.equal(withPresence.presence.progress[0].targets[0].node_id, added.node_id);
 
   const blockKeys = Object.keys(f.page.handle.doc().blocks);
   assert.ok(blockKeys.length >= 2);

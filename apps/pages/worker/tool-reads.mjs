@@ -27,7 +27,6 @@ const selectorKeys = [
   "search",
   "context_nodes",
   "include_content",
-  "include_presence",
   "comments",
   "outline_offset",
   "outline_limit",
@@ -72,8 +71,6 @@ function validate(operation, args) {
   const limit = integer(args.outline_limit, 100, 1, 100, "outline_limit");
   if (args.comments !== undefined && !["none", "summary", "open", "all"].includes(args.comments))
     invalid("comments must be none, summary, open or all");
-  if (args.include_presence !== undefined && typeof args.include_presence !== "boolean")
-    invalid("include_presence must be a boolean");
   if (args.sources !== undefined && typeof args.sources !== "boolean")
     invalid("sources must be a boolean: true lists the Page's sources");
   if (args.source_id !== undefined && typeof args.source_id !== "string")
@@ -248,6 +245,15 @@ export async function readTool(
     content ??= projectReadContent(doc, { include_content: false }, summaries);
     return outlinePage(content.outline, settings.offset, settings.limit);
   };
+  const activePresence = () => {
+    if (!getPresence) return undefined;
+    const presence = getPresence(doc);
+    return presence?.participants?.length > 0 ||
+      presence?.progress?.length > 0 ||
+      presence?.agents?.length > 0
+      ? presence
+      : undefined;
+  };
   try {
     settings = validate(operation, args);
     await checkRevision(args, heads, settings.offset, revisions);
@@ -272,15 +278,18 @@ export async function readTool(
       // A read with no selector: every block whole and every thread with its
       // messages, without an outline or a budget.
       legacy = true;
+      const presence = activePresence();
       payload = {
         page_id: doc.page_id,
         title: doc.title,
         blocks: orderedBlockIds(doc).map((key) => agentBlock(doc, key)),
         comments: projectReadComments(doc, { state: "all" }, commentsDoc),
+        ...(presence && { presence }),
       };
     } else {
       content = projectReadContent(doc, contentArgs, summaries);
       const mode = args.comments ?? (args.include_content === false ? "none" : "summary");
+      const presence = activePresence();
       payload = {
         page_id: doc.page_id,
         title: doc.title,
@@ -300,7 +309,7 @@ export async function readTool(
                 commentsDoc,
               ),
         ...(content.selection && { selection: content.selection }),
-        ...(args.include_presence && { presence: getPresence(doc) }),
+        ...(presence && { presence }),
         ...(await reads()),
       };
     }
