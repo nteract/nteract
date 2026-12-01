@@ -1,25 +1,21 @@
 // Local-only OIDC + real celld R2 + Wordgard image qualification.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
+import {
+  api,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN;
-assert.equal(new URL(origin).origin, origin);
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS;
-const keys = JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"));
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 // POST that observes an early response. celld can answer 413 from the
 // headers and close the socket before an oversized body is written, so fetch
 // reports EPIPE instead of the status. Ask for 100-continue, stream the body in
@@ -80,28 +76,10 @@ const report = { completed: [], errors: [] };
 const people = new Map();
 const created = [];
 let owner, editor, viewer, pageId, assetUrl;
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Images E2E] ${name}`);
-};
-const retry = (value) => ({
+const complete = createStepLogger("Images E2E", report);
+const retry = () => ({
   nonce: crypto.randomUUID(),
 });
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body === undefined ? "GET" : "POST",
-        headers: { "Content-Type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
 async function access(action) {
   const current = await api(owner, `/api/access?page=${pageId}`);
   assert.equal(current.status, 200);
@@ -114,17 +92,11 @@ async function access(action) {
   return result;
 }
 async function signIn(email, { hasTouch = false } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch });
-  const page = await context.newPage();
-  people.set(email, page);
-  page.on("pageerror", (error) => report.errors.push(error.message));
-  const begin = await context.request.get(origin + "/api/auth/login", { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  const page = await signInLocal(browser, origin, email, {
+    contextOptions: { hasTouch },
     timeout: 30000,
+    onError: (error) => report.errors.push(error.message),
+    onPage: (p) => people.set(email, p),
   });
   return page;
 }

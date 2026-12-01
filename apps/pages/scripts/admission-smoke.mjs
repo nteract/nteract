@@ -2,35 +2,24 @@
 // Run through `node scripts/local-sharing-e2e.mjs --admission`, which owns the
 // celld process and restarts it on request over IPC.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { readFile, writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { eventually, plainPeer } from "./plain-peer.mjs";
+import {
+  launchSmokeBrowser,
+  restartCelld,
+  signIn as signInLocal,
+  smokeEnv,
+} from "./smoke-harness.mjs";
 import { BUILD_FORMATS } from "../model/document-types.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
+const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-admission-browser" });
 const celldLog = process.env.PAGES_CELLD_LOG;
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-admission-browser";
-await mkdir(output, { recursive: true });
 assert.equal(typeof process.send, "function", "run through local-sharing-e2e.mjs --admission");
 
 const report = { completed: [], errors: [], closes: {} };
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 let pageId, owner, member, stranger;
-
-function restartCelld() {
-  return new Promise((resolve, reject) => {
-    const listener = (message) => {
-      if (message?.type === "celld-restarted") resolve();
-      else if (message?.type === "celld-restart-failed") reject(new Error(message.message));
-      else return;
-      process.off("message", listener);
-    };
-    process.on("message", listener);
-    process.send({ type: "restart-celld" });
-  });
-}
 
 async function api(page, path, body, headers = {}) {
   return page.evaluate(
@@ -102,27 +91,12 @@ const recordBanners = () => {
 const banners = (page) => page.evaluate(() => window.__pagesBanners);
 const clearBanners = (page) => page.evaluate(() => (window.__pagesBanners.length = 0));
 
-async function signIn(email) {
-  const context = await browser.newContext();
-  await context.addInitScript(recordCloses);
-  await context.addInitScript(recordBanners);
-  const page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(error.message));
-  const begin = await context.request.get(`${origin}/api/auth/login`, {
-    maxRedirects: 0,
+const signIn = (email) =>
+  signInLocal(browser, origin, email, {
+    viewport: null,
+    initScripts: [recordCloses, recordBanners],
+    onError: (error) => report.errors.push(error.message),
   });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, {
-    waitUntil: "domcontentloaded",
-    timeout: 60000,
-  });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
-  });
-  return page;
-}
 
 async function admissionLogs() {
   const text = celldLog ? await readFile(celldLog, "utf8") : "";

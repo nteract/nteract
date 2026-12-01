@@ -1,36 +1,14 @@
 // Three distinct local OIDC accounts exercise the real Worker and native sockets.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { expectPendingInvite } from "./sharing-rows.mjs";
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-assert.equal(new URL(origin).origin, origin);
-const keys = process.env.PAGES_E2E_KEY_FILE
-  ? JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"))
-  : null;
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-sharing-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+import { api, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.mjs";
+
+const { origin, output, keys } = await smokeEnv({ defaultOutput: "/tmp/pages-sharing-browser" });
+const browser = await launchSmokeBrowser();
 const report = { completed: [], errors: [] };
 let pageId, owner, editor, viewer;
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-async function tool(page, operation, args = {}) {
-  return api(page, "/api/tools", { operation, arguments: args });
-}
 async function access(action) {
   const current = await api(owner, `/api/access?page=${pageId}`);
   assert.equal(current.status, 200);

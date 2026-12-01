@@ -21,50 +21,34 @@
 // thread on its Page and marks it read. list_comment_activity is checked
 // over MCP.
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import {
+  createMcpClient,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const keyFile = process.env.PAGES_E2E_KEY_FILE;
-assert.ok(keyFile, "Run through local-sharing-e2e.mjs --content-activity for fixture API keys");
-const keys = JSON.parse(await readFile(keyFile, "utf8"));
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-content-activity";
-await mkdir(output, { recursive: true });
+const { origin, output, keys } = await smokeEnv({
+  defaultOutput: "/tmp/pages-content-activity",
+  requireKeys: true,
+  keyHint: "Run through local-sharing-e2e.mjs --content-activity for fixture API keys",
+});
 const report = { completed: [], errors: [] };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Content activity E2E] ${name}`);
-};
+const complete = createStepLogger("Content activity E2E", report);
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 // Longer than the creation request's own held work (its title projection and
 // the record store's 1 s persistence timer).
 const SETTLE_MS = 3000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const callMcp = createMcpClient({ origin, keys, driver: "Content activity E2E agent" });
 async function mcp(operation, args = {}, who = "owner") {
-  const response = await fetch(`${origin}/mcp`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${keys[who]}`,
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "X-Pages-Driver": "Content activity E2E agent",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: crypto.randomUUID(),
-      method: "tools/call",
-      params: { name: operation, arguments: args },
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  assert.equal(response.status, 200);
-  const result = (await response.json()).result;
-  const body = JSON.parse(result.content[0].text);
-  assert.notEqual(result.isError, true, `${operation}: ${JSON.stringify(body)}`);
+  const { isError, body } = await callMcp(who, operation, args);
+  assert.notEqual(isError, true, `${operation}: ${JSON.stringify(body)}`);
   return body;
 }
 
@@ -167,20 +151,12 @@ async function tabEdits(pageId) {
 }
 
 async function signedInTab() {
-  browser ??= await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  tab = await context.newPage();
-  tab.on("pageerror", (error) => report.errors.push(error.message));
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", "dev@localhost");
-  await tab.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(tab.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
+  browser ??= await launchSmokeBrowser();
+  tab = await signInLocal(browser, origin, "dev@localhost", {
+    onError: (error) => report.errors.push(error.message),
   });
   await sleep(SETTLE_MS);
-  return context;
+  return tab.context();
 }
 
 /** The library's Inbox control once its count reads `label`. The Page

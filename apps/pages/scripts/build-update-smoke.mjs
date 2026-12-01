@@ -3,34 +3,25 @@
 // owns celld and, on request over IPC, restarts it with the Worker and viewer
 // assets moved to another build id: a deploy under an open tab.
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
+import {
+  launchSmokeBrowser,
+  restartCelld,
+  signIn as signInLocal,
+  smokeEnv,
+} from "./smoke-harness.mjs";
 import { MIN_VIEWER_PROTOCOL } from "../shared/build-identity.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-build-update-browser";
-await mkdir(output, { recursive: true });
+const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-build-update-browser" });
 assert.equal(typeof process.send, "function", "run through local-sharing-e2e.mjs --build-update");
 
 const report = { completed: [], errors: [] };
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 let owner, pageId, diagramId;
 
-function deploy(build) {
-  return new Promise((resolve, reject) => {
-    const listener = (message) => {
-      if (message?.type === "celld-restarted") resolve();
-      else if (message?.type === "celld-restart-failed") reject(new Error(message.message));
-      else return;
-      process.off("message", listener);
-    };
-    process.on("message", listener);
-    process.send({ type: "restart-celld", build });
-  });
-}
+const deploy = (build) => restartCelld({ build });
 async function api(page, path, body) {
   return page.evaluate(
     async ({ path, body }) => {
@@ -65,21 +56,12 @@ const recordBanners = () => {
   }).observe(document, { childList: true, subtree: true, characterData: true });
 };
 const redBanners = (page) => page.evaluate(() => window.__pagesBanners);
-async function signIn(email) {
-  const context = await browser.newContext();
-  await context.addInitScript(recordBanners);
-  const page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(error.message));
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
+const signIn = (email) =>
+  signInLocal(browser, origin, email, {
+    viewport: null,
+    initScripts: [recordBanners],
+    onError: (error) => report.errors.push(error.message),
   });
-  return page;
-}
 /** Click Reload and wait for the document itself to be replaced. */
 async function reloadFromBanner(page) {
   await page.evaluate(() => {

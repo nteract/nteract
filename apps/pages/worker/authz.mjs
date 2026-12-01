@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The authorization seam.
  *
@@ -33,7 +34,86 @@
  * role a credential holds even when the ceiling removed every write.
  */
 
-/** Every capability decide() can return. Execute is out of scope for Pages. */
+/**
+ * @typedef {"read" | "comment" | "edit" | "share" | "administer" | "trash" | "restore" | "purge" | "create_items" | "manage_members" | "move_within" | "move_out"} Capability
+ * @typedef {"page" | "project"} ObjectType
+ * @typedef {"owner" | "editor" | "commenter" | "viewer"} Relation
+ * @typedef {Relation | "none"} HeldRelation
+ * @typedef {"viewer" | "commenter" | "editor" | "none"} MemberRole
+ * @typedef {"viewer" | "commenter" | "editor"} LinkRole
+ * @typedef {"direct" | "project" | "group" | "organization"} Via
+ * @typedef {"active" | "trashed" | "deleted" | "missing"} PageLifecycle
+ * @typedef {{ type: string; id: string | null | undefined }} Subject
+ * @typedef {{ type: string; id: string; expires_at: number }} Membership
+ * @typedef {{
+ *   id: string | undefined;
+ *   expires_at: number | undefined;
+ *   can_write?: boolean;
+ *   memberships?: readonly Membership[];
+ * }} AuthzPrincipal
+ * @typedef {{
+ *   owner?: readonly Subject[];
+ *   project?: readonly Subject[];
+ *   editor?: readonly Subject[];
+ *   commenter?: readonly Subject[];
+ *   viewer?: readonly Subject[];
+ *   removed?: readonly Subject[];
+ * }} AuthzRelations
+ * @typedef {{
+ *   type: "project";
+ *   id: string | null | undefined;
+ *   revision?: number;
+ *   relations?: AuthzRelations;
+ *   valid_until?: number;
+ *   members?: Record<string, unknown>;
+ * }} AuthzContainer
+ * @typedef {{
+ *   type: ObjectType;
+ *   id: string | null;
+ *   revision?: number;
+ *   lifecycle: PageLifecycle | string;
+ *   relations?: AuthzRelations;
+ *   container?: AuthzContainer | null;
+ * }} AuthzObject
+ * @typedef {{ relation: Relation | null; via: Via | null }} DecisionBasis
+ * @typedef {{
+ *   capabilities: Capability[];
+ *   valid_until: number | null;
+ *   revision: number;
+ *   authority_token: null;
+ *   basis: Readonly<DecisionBasis>;
+ * }} AuthzDecision
+ * @typedef {{ via: Via; until: number }} ReachPath
+ * @typedef {{ relation: Relation; grants: readonly Capability[]; via: Via; until: number }} RelationPath
+ * @typedef {{ role: MemberRole; generation: number }} MemberRow
+ * @typedef {{ domain?: string; namespace?: string; role?: unknown }} DomainViewRecord
+ * @typedef {{ id?: string; namespace?: string; role?: unknown }} OrganizationAccessRecord
+ * @typedef {{
+ *   revision?: number;
+ *   members?: Record<string, unknown>;
+ *   domainView?: DomainViewRecord | null;
+ *   organizationAccess?: OrganizationAccessRecord | null;
+ * }} AclRecord
+ * @typedef {{
+ *   pageId?: string | null;
+ *   owner?: string;
+ *   deleted?: boolean;
+ *   trash?: unknown;
+ *   purged?: unknown;
+ *   acl?: AclRecord | null;
+ *   projectAccess?: AuthzContainer | null;
+ * }} PageMetadataRecord
+ * @typedef {{
+ *   space_id?: string | null;
+ *   owner?: string;
+ *   acl?: AclRecord | null;
+ * }} ProjectRecord
+ * @typedef {import("../types/pages.d.ts").PagesCompactIdentity} PagesCompactIdentity
+ */
+
+/** Every capability decide() can return. Execute is out of scope for Pages.
+ * @type {readonly Capability[]}
+ */
 export const CAPABILITIES = Object.freeze([
   "read",
   "comment",
@@ -49,6 +129,7 @@ export const CAPABILITIES = Object.freeze([
   "move_out",
 ]);
 
+/** @type {readonly Capability[]} */
 const PAGE_CAPABILITIES = [
   "read",
   "comment",
@@ -62,6 +143,7 @@ const PAGE_CAPABILITIES = [
   "move_within",
   "move_out",
 ];
+/** @type {readonly Capability[]} */
 const PROJECT_CAPABILITIES = [
   "read",
   "edit",
@@ -76,13 +158,17 @@ const PROJECT_CAPABILITIES = [
   "move_out",
 ];
 
-/** Capabilities per object type; each is a permission of that definition in schema.zed. */
+/** Capabilities per object type; each is a permission of that definition in schema.zed.
+ * @type {Readonly<Record<ObjectType, readonly Capability[]>>}
+ */
 export const OBJECT_CAPABILITIES = Object.freeze({
   page: Object.freeze(PAGE_CAPABILITIES),
   project: Object.freeze(PROJECT_CAPABILITIES),
 });
 
-/** What each relation grants on its own object. Mirrors schema.zed. */
+/** What each relation grants on its own object. Mirrors schema.zed.
+ * @type {Record<ObjectType, Record<Relation, readonly Capability[]>>}
+ */
 const GRANTS = {
   page: {
     owner: PAGE_CAPABILITIES,
@@ -99,7 +185,9 @@ const GRANTS = {
 };
 
 /** What a project relation grants on an item the project holds: the
- * `project->` arrows in schema.zed's page definition. */
+ * `project->` arrows in schema.zed's page definition.
+ * @type {Record<Relation, readonly Capability[]>}
+ */
 const INHERITED = {
   owner: PAGE_CAPABILITIES,
   editor: ["read", "comment", "edit", "create_items"],
@@ -107,18 +195,37 @@ const INHERITED = {
   viewer: ["read"],
 };
 
-/** A trashed item keeps these, for principals who may restore it. */
+/** A trashed item keeps these, for principals who may restore it.
+ * @type {ReadonlySet<Capability>}
+ */
 const TRASHED_KEEP = new Set(["read", "administer", "restore", "purge"]);
+/** @type {Record<Relation, number>} */
 const RANK = { owner: 4, editor: 3, commenter: 2, viewer: 1 };
+/** @type {Record<Via, number>} */
 const VIA_PREFERENCE = { direct: 0, project: 1, group: 2, organization: 3 };
+/** @type {Readonly<DecisionBasis>} */
 const NO_BASIS = Object.freeze({ relation: null, via: null });
 
+/**
+ * @template T
+ * @param {readonly T[] | null | undefined} value
+ * @returns {readonly T[]}
+ */
 const subjects = (value) => (Array.isArray(value) ? value : []);
+/**
+ * @param {string | undefined} id
+ * @returns {{ type: "user"; id: string | undefined }}
+ */
 const user = (id) => ({ type: "user", id });
 
 /** A leased membership counts only while its lease is current. Built-in
  * company view memberships always carry the email-domain lease's expiry, and
- * organization memberships the organization lease's. */
+ * organization memberships the organization lease's.
+ * @param {AuthzPrincipal} principal
+ * @param {Subject} subject
+ * @param {number} now
+ * @returns {number | null}
+ */
 function membershipUntil(principal, subject, now) {
   for (const membership of subjects(principal.memberships)) {
     if (
@@ -132,9 +239,16 @@ function membershipUntil(principal, subject, now) {
   return null;
 }
 
-/** Paths from one relation's subjects to the principal: [{ via, until }]. */
+/** Paths from one relation's subjects to the principal: [{ via, until }].
+ * @param {AuthzPrincipal} principal
+ * @param {readonly Subject[] | undefined} relation
+ * @param {number} now
+ * @param {{ exclude?: boolean }} [options]
+ * @returns {ReachPath[]}
+ */
 function reach(principal, relation, now, { exclude = false } = {}) {
   if (exclude) return [];
+  /** @type {ReachPath[]} */
   const found = [];
   for (const subject of subjects(relation)) {
     if (subject?.type === "user") {
@@ -147,7 +261,11 @@ function reach(principal, relation, now, { exclude = false } = {}) {
   return found;
 }
 
-/** The leased copy of the item's project, when it matches and is current. */
+/** The leased copy of the item's project, when it matches and is current.
+ * @param {AuthzObject} object
+ * @param {number} now
+ * @returns {AuthzContainer | null}
+ */
 function containerFor(object, now) {
   const project = subjects(object.relations?.project)[0];
   const container = object.container;
@@ -156,15 +274,26 @@ function containerFor(object, now) {
   return container;
 }
 
-/** Step 1: every relation path that reaches the principal. */
+/** Step 1: every relation path that reaches the principal.
+ * @param {AuthzPrincipal} principal
+ * @param {AuthzObject} object
+ * @param {number} now
+ * @returns {RelationPath[]}
+ */
 function relationPaths(principal, object, now) {
   const relations = object.relations ?? {};
+  /** @type {RelationPath[]} */
   const paths = [];
+  /**
+   * @param {Relation} relation
+   * @param {readonly Capability[]} grants
+   * @param {readonly ReachPath[]} found
+   */
   const add = (relation, grants, found) => {
     for (const path of found) paths.push({ relation, grants, ...path });
   };
   if (object.type === "project") {
-    for (const relation of ["owner", "editor", "commenter", "viewer"])
+    for (const relation of /** @type {const} */ (["owner", "editor", "commenter", "viewer"]))
       add(relation, GRANTS.project[relation], reach(principal, relations[relation], now));
     return paths;
   }
@@ -188,7 +317,7 @@ function relationPaths(principal, object, now) {
   const container = placed ? containerFor(object, now) : null;
   if (container) {
     const until = container.valid_until ?? Infinity;
-    for (const relation of ["owner", "editor", "commenter", "viewer"])
+    for (const relation of /** @type {const} */ (["owner", "editor", "commenter", "viewer"]))
       for (const path of reach(principal, container.relations?.[relation], now))
         paths.push({
           relation,
@@ -200,8 +329,14 @@ function relationPaths(principal, object, now) {
   return paths;
 }
 
-/** Steps 2 and 3 over a set of paths. Returns capabilities and the basis. */
+/** Steps 2 and 3 over a set of paths. Returns capabilities and the basis.
+ * @param {readonly RelationPath[]} paths
+ * @param {AuthzObject} object
+ * @param {AuthzPrincipal} principal
+ * @returns {{ capabilities: Capability[]; basis: Readonly<DecisionBasis> }}
+ */
 function evaluate(paths, object, principal) {
+  /** @type {Set<Capability>} */
   let capabilities = new Set(paths.flatMap((path) => path.grants));
   let basisPaths = paths;
   if (object.lifecycle === "trashed") {
@@ -215,6 +350,7 @@ function evaluate(paths, object, principal) {
   const basis = basisPaths.reduce(
     (best, path) =>
       !best.relation ||
+      !best.via ||
       RANK[path.relation] > RANK[best.relation] ||
       (RANK[path.relation] === RANK[best.relation] &&
         VIA_PREFERENCE[path.via] < VIA_PREFERENCE[best.via])
@@ -228,13 +364,28 @@ function evaluate(paths, object, principal) {
   return { capabilities: order.filter((name) => capabilities.has(name)), basis };
 }
 
+/**
+ * @param {readonly Capability[]} a
+ * @param {readonly Capability[]} b
+ * @returns {boolean}
+ */
 const sameSet = (a, b) => a.length === b.length && a.every((name, index) => name === b[index]);
 
 /** The built-in decision. See the module comment for the contract. `actorChain`
  * is carried for attribution; built-in decisions never depend on it, and a
- * verified chain may only narrow a person's capabilities. */
+ * verified chain may only narrow a person's capabilities.
+ * @param {AuthzPrincipal | null | undefined} principal
+ * @param {readonly unknown[]} actorChain
+ * @param {AuthzObject | null | undefined} object
+ * @param {number} now
+ * @returns {AuthzDecision}
+ */
 export function decide(principal, actorChain, object, now) {
-  const revision = Number.isSafeInteger(object?.revision) ? object.revision : 0;
+  const revision =
+    typeof object?.revision === "number" && Number.isSafeInteger(object.revision)
+      ? object.revision
+      : 0;
+  /** @type {AuthzDecision} */
   const denied = {
     capabilities: [],
     valid_until: null,
@@ -243,10 +394,13 @@ export function decide(principal, actorChain, object, now) {
     basis: NO_BASIS,
   };
   if (!object || !OBJECT_CAPABILITIES[object.type]) return denied;
+  const expiresAt = principal?.expires_at;
   if (
-    typeof principal?.id !== "string" ||
-    !Number.isFinite(principal.expires_at) ||
-    !(principal.expires_at > now)
+    !principal ||
+    typeof principal.id !== "string" ||
+    typeof expiresAt !== "number" ||
+    !Number.isFinite(expiresAt) ||
+    !(expiresAt > now)
   )
     return denied;
   const paths = relationPaths(principal, object, now);
@@ -254,7 +408,7 @@ export function decide(principal, actorChain, object, now) {
   if (!capabilities.length) return { ...denied, basis };
   // The decision holds until the credential expires or the first lease whose
   // loss would change the capabilities, whichever comes first.
-  let validUntil = principal.expires_at;
+  let validUntil = expiresAt;
   for (const until of [...new Set(paths.map((path) => path.until))].sort((a, b) => a - b)) {
     if (!(until < validUntil)) break;
     const remaining = evaluate(
@@ -276,6 +430,9 @@ export function decide(principal, actorChain, object, now) {
  * Disclosure of a trashed or deleted item asks this question: the lifecycle
  * overlay removes every capability, but the owner and current grant holders
  * may still learn what happened to it.
+ * @param {AuthzObject | null | undefined} object
+ * @param {string | null | undefined} principal
+ * @returns {HeldRelation}
  */
 export function heldRelation(object, principal) {
   if (typeof principal !== "string" || !object) return "none";
@@ -285,8 +442,10 @@ export function heldRelation(object, principal) {
     -Infinity,
   );
   return paths.reduce(
-    (best, path) => (RANK[path.relation] > (RANK[best] ?? 0) ? path.relation : best),
-    "none",
+    /** @param {HeldRelation} best */
+    (best, path) =>
+      RANK[path.relation] > (best === "none" ? 0 : RANK[best]) ? path.relation : best,
+    /** @type {HeldRelation} */ ("none"),
   );
 }
 
@@ -300,6 +459,8 @@ export function heldRelation(object, principal) {
  * as unavailable to every caller. It is distinguished from a permanent
  * deletion by its `trash` entry and the absence of `purged`. Records deleted
  * before Trash existed have neither field and remain permanently deleted.
+ * @param {PageMetadataRecord | null | undefined} metadata
+ * @returns {PageLifecycle}
  */
 export function pageState(metadata) {
   if (!metadata) return "missing";
@@ -307,22 +468,34 @@ export function pageState(metadata) {
   return metadata.trash && !metadata.purged ? "trashed" : "deleted";
 }
 
+/** @type {ReadonlySet<string>} */
 const roles = new Set(["viewer", "commenter", "editor", "none"]);
 
+/**
+ * @param {unknown} member
+ * @returns {MemberRow | null}
+ */
 function readRow(member) {
+  if (!member || typeof member !== "object") return null;
+  const row = /** @type {{ role?: unknown; generation?: unknown }} */ (member);
   if (
-    !member ||
-    !roles.has(member.role) ||
-    !Number.isSafeInteger(member.generation) ||
-    member.generation < 1
+    typeof row.role !== "string" ||
+    !roles.has(row.role) ||
+    typeof row.generation !== "number" ||
+    !Number.isSafeInteger(row.generation) ||
+    row.generation < 1
   )
     return null;
-  return { role: member.role, generation: member.generation };
+  return { role: /** @type {MemberRole} */ (row.role), generation: row.generation };
 }
 
 /** A stored member row, or null when the row is absent or unreadable. Role
  * "none" is a removal tombstone: it keeps the generation so a regrant cannot
- * revive an earlier signing key. One lookup, whatever the ACL's size. */
+ * revive an earlier signing key. One lookup, whatever the ACL's size.
+ * @param {Record<string, unknown> | null | undefined} members
+ * @param {string} principal
+ * @returns {MemberRow | null}
+ */
 export function memberRow(members, principal) {
   return members && Object.hasOwn(members, principal) ? readRow(members[principal]) : null;
 }
@@ -330,7 +503,11 @@ export function memberRow(members, principal) {
 /** A company domain as an organization subject. Built-in mode has no tenants: a
  * Page's company audience and a credential's verified email-domain lease
  * name the same organization when namespace and domain both match. Both sides
- * are host-written strings. */
+ * are host-written strings.
+ * @param {unknown} namespace
+ * @param {unknown} domain
+ * @returns {string | null}
+ */
 const companyOrganization = (namespace, domain) =>
   typeof namespace === "string" && typeof domain === "string"
     ? JSON.stringify([namespace, domain])
@@ -339,19 +516,27 @@ const companyOrganization = (namespace, domain) =>
 /** A provider-reported organization as an organization subject: a Page's
  * organization grant and a credential's organization lease name the same one
  * when namespace and id both match. Its three-element key never equals a
- * two-element company key. */
+ * two-element company key.
+ * @param {unknown} namespace
+ * @param {unknown} id
+ * @returns {string | null}
+ */
 const accountOrganization = (namespace, id) =>
   typeof namespace === "string" && typeof id === "string" && id
     ? JSON.stringify(["organization", namespace, id])
     : null;
+/** @type {ReadonlySet<string>} */
 const LINK_ROLES = new Set(["viewer", "commenter", "editor"]);
 
 /** The role a Page's company domain grant (`acl.domainView`) names: its
  * `role`, viewer when it has no `role` field, or null when it names anything
- * else. */
+ * else.
+ * @param {DomainViewRecord | null | undefined} domainView
+ * @returns {LinkRole | null}
+ */
 export function domainViewRole(domainView) {
   const role = domainView?.role === undefined ? "viewer" : domainView.role;
-  return LINK_ROLES.has(role) ? role : null;
+  return typeof role === "string" && LINK_ROLES.has(role) ? /** @type {LinkRole} */ (role) : null;
 }
 
 /**
@@ -367,12 +552,19 @@ export function domainViewRole(domainView) {
  * Project membership. The optional transient
  * projectAccess comes only from the owner's Catalog placement. The immutable
  * Page owner retains direct authority even when the Project lease expires.
+ * @param {PageMetadataRecord | null | undefined} metadata
+ * @param {string | null | undefined} principal
+ * @returns {AuthzObject}
  */
 export function pageObject(metadata, principal) {
   const lifecycle = pageState(metadata);
+  /** @type {Subject[]} */
   const editor = [];
+  /** @type {Subject[]} */
   const commenter = [];
+  /** @type {Subject[]} */
   const viewer = [];
+  /** @type {Subject[]} */
   const removed = [];
   const members = metadata?.acl?.members;
   if (typeof principal === "string" && members && Object.hasOwn(members, principal)) {
@@ -382,15 +574,20 @@ export function pageObject(metadata, principal) {
     else if (row?.role === "viewer") viewer.push(user(principal));
     else removed.push(user(principal));
   }
+  /** @type {Record<LinkRole, Subject[]>} */
   const byRole = { editor, commenter, viewer };
   const domainView = metadata?.acl?.domainView;
   const companyRole = domainViewRole(domainView);
   const company = companyRole && companyOrganization(domainView?.namespace, domainView?.domain);
-  if (company) byRole[companyRole].push({ type: "organization", id: company });
+  if (company && companyRole) byRole[companyRole].push({ type: "organization", id: company });
   const shared = metadata?.acl?.organizationAccess;
-  const organization =
-    shared && LINK_ROLES.has(shared.role) && accountOrganization(shared.namespace, shared.id);
-  if (organization) byRole[shared.role].push({ type: "organization", id: organization });
+  const sharedRole =
+    typeof shared?.role === "string" && LINK_ROLES.has(shared.role)
+      ? /** @type {LinkRole} */ (shared.role)
+      : null;
+  const organization = sharedRole && accountOrganization(shared?.namespace, shared?.id);
+  if (organization && sharedRole)
+    byRole[sharedRole].push({ type: "organization", id: organization });
   const container = principal === metadata?.owner ? null : metadata?.projectAccess;
   return {
     type: "page",
@@ -413,22 +610,31 @@ export function pageObject(metadata, principal) {
  * member row in the relation its role names, and the organization grant in
  * the relation its role names. A Page in the Project reaches all of them
  * through its `project` container. Projects have no removal tombstone, so a
- * member row and the organization grant combine and the higher role wins. */
+ * member row and the organization grant combine and the higher role wins.
+ * @param {ProjectRecord | null | undefined} record
+ * @returns {AuthzObject}
+ */
 export function projectObject(record) {
+  /** @type {{ owner: Subject[]; editor: Subject[]; commenter: Subject[]; viewer: Subject[] }} */
   const relations = {
     owner: record ? [user(record.owner)] : [],
     editor: [],
     commenter: [],
     viewer: [],
   };
-  for (const principal of Object.keys(record?.acl?.members ?? {})) {
-    const row = memberRow(record.acl.members, principal);
-    if (row && relations[row.role]) relations[row.role].push(user(principal));
+  const members = record?.acl?.members;
+  for (const principal of Object.keys(members ?? {})) {
+    const row = memberRow(members, principal);
+    if (row && row.role !== "none") relations[row.role].push(user(principal));
   }
   const shared = record?.acl?.organizationAccess;
-  const organization =
-    shared && LINK_ROLES.has(shared.role) && accountOrganization(shared.namespace, shared.id);
-  if (organization) relations[shared.role].push({ type: "organization", id: organization });
+  const sharedRole =
+    typeof shared?.role === "string" && LINK_ROLES.has(shared.role)
+      ? /** @type {LinkRole} */ (shared.role)
+      : null;
+  const organization = sharedRole && accountOrganization(shared?.namespace, shared?.id);
+  if (organization && sharedRole)
+    relations[sharedRole].push({ type: "organization", id: organization });
   return {
     type: "project",
     id: record?.space_id ?? null,
@@ -444,24 +650,31 @@ export function projectObject(record) {
  * scope is its ceiling. Its memberships are its leases: a verified company
  * email-domain lease and one lease per organization the provider reported.
  * Each counts only when it was issued for the identity's own namespace.
+ * @param {Partial<PagesCompactIdentity> | null | undefined} identity
+ * @returns {AuthzPrincipal}
  */
 export function principalOf(identity) {
+  /** @type {Membership[]} */
   const memberships = [];
   const evidence = identity?.domainAccess;
+  const evidenceExpiresAt = evidence?.expiresAt;
   const company =
     evidence &&
-    identity.namespace === evidence.namespace &&
-    Number.isFinite(evidence.expiresAt) &&
+    identity?.namespace === evidence.namespace &&
+    typeof evidenceExpiresAt === "number" &&
+    Number.isFinite(evidenceExpiresAt) &&
     companyOrganization(evidence.namespace, evidence.domain);
-  if (company)
-    memberships.push({ type: "organization", id: company, expires_at: evidence.expiresAt });
+  if (company && typeof evidenceExpiresAt === "number")
+    memberships.push({ type: "organization", id: company, expires_at: evidenceExpiresAt });
   for (const lease of subjects(identity?.organizations)) {
+    const leaseExpiresAt = lease?.expiresAt;
     const organization =
-      identity.namespace === lease?.namespace &&
-      Number.isFinite(lease.expiresAt) &&
+      identity?.namespace === lease?.namespace &&
+      typeof leaseExpiresAt === "number" &&
+      Number.isFinite(leaseExpiresAt) &&
       accountOrganization(lease.namespace, lease.id);
-    if (organization)
-      memberships.push({ type: "organization", id: organization, expires_at: lease.expiresAt });
+    if (organization && typeof leaseExpiresAt === "number")
+      memberships.push({ type: "organization", id: organization, expires_at: leaseExpiresAt });
   }
   return {
     id: identity?.principal,
@@ -473,7 +686,12 @@ export function principalOf(identity) {
 
 /** Whether `identity` holds a current lease for the Page's organization
  * grant: what tells a role held through it from one held through company
- * view, which reach the principal by the same `organization` path. */
+ * view, which reach the principal by the same `organization` path.
+ * @param {PageMetadataRecord | null | undefined} metadata
+ * @param {Partial<PagesCompactIdentity> | null | undefined} identity
+ * @param {number} now
+ * @returns {boolean}
+ */
 export function holdsOrganizationGrant(metadata, identity, now) {
   const shared = metadata?.acl?.organizationAccess;
   const id = shared && accountOrganization(shared.namespace, shared.id);
@@ -481,5 +699,7 @@ export function holdsOrganizationGrant(metadata, identity, now) {
 }
 
 /** No verified delegation exists in this build. Driver labels (`x-operator`,
- * `x-pages-driver`) are attribution only and never enter the chain. */
+ * `x-pages-driver`) are attribution only and never enter the chain.
+ * @type {readonly unknown[]}
+ */
 export const NO_ACTOR_CHAIN = Object.freeze([]);

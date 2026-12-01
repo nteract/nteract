@@ -65,9 +65,7 @@
     "wordgard": "0.7.0"
   },
   "devDependencies": {
-    "@duckdb/duckdb-wasm": "1.32.0",
     "@modelcontextprotocol/client": "2.4.0",
-    "@modelcontextprotocol/sdk": "1.29.0",
     "@playwright/test": "1.59.1",
     "@types/debug": "4.1.12",
     "@types/node": "22.20.0",

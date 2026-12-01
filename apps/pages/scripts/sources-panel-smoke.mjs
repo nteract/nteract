@@ -1,11 +1,9 @@
 // Real local host, OIDC, source writes and view replicas. No live Page is used.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
 const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9894";
@@ -75,30 +73,15 @@ async function upload(bytes, contentType) {
   assert.ok(result.ok(), await result.text());
   return (await result.json()).asset_id;
 }
-async function parquet() {
-  const require = createRequire(import.meta.url);
-  const duck = require("@duckdb/duckdb-wasm/dist/duckdb-node-blocking.cjs");
-  const dist = path.dirname(require.resolve("@duckdb/duckdb-wasm/dist/duckdb-eh.wasm"));
-  const db = await duck.createDuckDB(
-    {
-      mvp: { mainModule: `${dist}/duckdb-mvp.wasm`, mainWorker: "" },
-      eh: { mainModule: `${dist}/duckdb-eh.wasm`, mainWorker: "" },
-    },
-    new duck.VoidLogger(),
-    duck.NODE_RUNTIME,
+function parquet() {
+  return parquetPairs(
+    [
+      ["Platform", 8420],
+      ["Research", 6180],
+      ["Product", 3820],
+    ],
+    ["team", "calls"],
   );
-  await db.instantiate();
-  const connection = db.connect();
-  const dir = await mkdtemp(path.join(tmpdir(), "sources-panel-"));
-  try {
-    connection.query(
-      `COPY (SELECT * FROM (VALUES ('Platform', 8420), ('Research', 6180), ('Product', 3820)) t(team, calls)) TO '${dir}/usage.parquet' (FORMAT PARQUET)`,
-    );
-    return await readFile(`${dir}/usage.parquet`);
-  } finally {
-    connection.close();
-    await rm(dir, { recursive: true, force: true });
-  }
 }
 try {
   const login = await context.request.get(origin + "/api/auth/login", { maxRedirects: 0 });

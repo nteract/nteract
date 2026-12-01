@@ -21,20 +21,21 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import {
+  api,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-cards";
+const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-cards" });
 const shots = process.env.PAGES_CARD_SHOTS || output;
-await mkdir(output, { recursive: true });
 await mkdir(shots, { recursive: true });
 const report = { completed: [], errors: [] };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Cards E2E] ${name}`);
-};
+const complete = createStepLogger("Cards E2E", report);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Past the one-minute content window, plus the flush and its card write.
 const TRAILING_MS = 100_000;
@@ -43,38 +44,13 @@ const shoot = async (page, name) => {
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(shots, name) });
 };
-const browser = await chromium.launch({ headless: true });
-
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
-
-async function signIn(email, viewport = { width: 1280, height: 900 }, options = {}) {
-  const context = await browser.newContext({ viewport, ...options });
-  const page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(error.message));
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
+const browser = await launchSmokeBrowser();
+const signIn = (email, viewport = { width: 1280, height: 900 }, options = {}) =>
+  signInLocal(browser, origin, email, {
+    viewport,
+    contextOptions: options,
+    onError: (error) => report.errors.push(error.message),
   });
-  return page;
-}
 
 const PAGES = [
   {

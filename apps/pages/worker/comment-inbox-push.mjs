@@ -256,10 +256,9 @@ export function inboxRecipients(metadata, threads) {
       if (recipients.length >= COMMENT_INBOX_BOUNDS.recipients) return recipients;
       if (seen.has(principal)) continue;
       seen.add(principal);
+      const role = memberRow(members, principal)?.role;
       const revoked =
-        members &&
-        Object.hasOwn(members, principal) &&
-        !READER_ROLES.has(memberRow(members, principal)?.role);
+        Boolean(members && Object.hasOwn(members, principal)) && (!role || !READER_ROLES.has(role));
       if (!revoked) recipients.push({ principal, source: "shared" });
     }
   return recipients;

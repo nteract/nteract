@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Who wrote a comment message, read from its `author`
  * (model/comments-doc.mjs).
@@ -12,11 +13,26 @@
  * thread already holds the account's access to it.
  */
 
+/**
+ * @typedef {{
+ *   principal?: unknown;
+ *   driver?: unknown;
+ *   agent?: { name?: unknown } | null;
+ * } | null | undefined} CommentAuthorLike
+ */
+
 const BROWSER = "browser";
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 const trimmed = (value) => (typeof value === "string" ? value.trim() : "");
 
-/** Whether an agent, not the account's person, wrote under `author`. */
+/** Whether an agent, not the account's person, wrote under `author`.
+ * @param {CommentAuthorLike} author
+ * @returns {author is { principal?: unknown; driver: string; agent?: { name?: unknown } | null }}
+ */
 export function isAgentAuthor(author) {
   const driver = trimmed(author?.driver);
   return Boolean(driver) && driver.toLowerCase() !== BROWSER;
@@ -27,6 +43,8 @@ export function isAgentAuthor(author) {
  * the same account, and either both its person or both the same agent. An
  * agent is the driver plus the name it gave, compared without case, so two
  * agents on one driver stay apart.
+ * @param {CommentAuthorLike} author
+ * @returns {string}
  */
 export function actorKey(author) {
   const principal = typeof author?.principal === "string" ? author.principal : "";

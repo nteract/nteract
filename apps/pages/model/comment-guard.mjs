@@ -1,3 +1,4 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
 import {
   captureSelectionTarget,
@@ -7,28 +8,53 @@ import {
 } from "./comments.mjs";
 import { addressIndex, resolveAddressFor } from "./addresses.mjs";
 
+/**
+ * @param {number} status
+ * @param {string} message
+ * @param {string} [code]
+ * @param {Record<string, unknown>} [details]
+ * @returns {never}
+ */
 const fail = (status, message, code, details) => {
   throw Object.assign(Error(message), {
     status,
-    ...(code && { code }),
-    ...(details && { details }),
+    ...(code ? { code } : {}),
+    ...(details ? { details } : {}),
   });
 };
+/**
+ * @param {unknown} heads
+ * @returns {heads is A.Heads}
+ */
 const headsShape = (heads) =>
   Array.isArray(heads) &&
   heads.length > 0 &&
   heads.length <= 128 &&
   heads.every((head) => typeof head === "string" && /^[a-f0-9]{64}$/.test(head));
+/**
+ * @param {readonly string[]} a
+ * @param {readonly string[]} b
+ * @returns {boolean}
+ */
 const sameHeads = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
 /** Whether a comment write is a comment on selected text: the one comment
- * write that names a Page revision, to find its text. */
+ * write that names a Page revision, to find its text.
+ * @param {string} operation
+ * @param {{ action?: unknown; selected_text?: unknown } | null | undefined} args
+ * @returns {boolean}
+ */
 export const passageComment = (operation, args) =>
   operation !== "reply_page_comment" && (args?.action ?? "add") === "add" && !!args?.selected_text;
 
 /** Where a new comment's node_id points in `doc`: its block's key, and the
  * node's text range when it names a node. A comment on a block names the
- * block's id; a node's id scopes selected_text to that node. */
+ * block's id; a node's id scopes selected_text to that node.
+ * @param {A.Doc<unknown>} doc
+ * @param {{ node_id?: unknown }} args
+ * @param {readonly ("block" | "node")[]} kinds
+ * @returns {{ key: string; within: { start: number; end: number } | undefined }}
+ */
 function commentTarget(doc, args, kinds) {
   try {
     const target = resolveAddressFor(addressIndex(doc), doc, args.node_id, {
@@ -41,7 +67,12 @@ function commentTarget(doc, args, kinds) {
       within: target.kind === "node" ? { start: target.start, end: target.end } : undefined,
     };
   } catch (error) {
-    fail(400, error.message, error.code ?? "invalid_comment_selector");
+    const err = /** @type {{ message?: unknown; code?: unknown }} */ (error);
+    fail(
+      400,
+      typeof err?.message === "string" ? err.message : String(error),
+      typeof err?.code === "string" ? err.code : "invalid_comment_selector",
+    );
   }
 }
 
@@ -60,6 +91,11 @@ function commentTarget(doc, args, kinds) {
  *
  * The caller must build its edit from this same snapshot without awaiting.
  * Receipt replay never calls this: an exact retry returns its recorded result.
+ * @param {A.Doc<unknown>} current
+ * @param {string} operation
+ * @param {Record<string, unknown>} args
+ * @param {unknown} [baseHeads]
+ * @returns {Record<string, unknown>}
  */
 export function guardCommentIntent(current, operation, args, baseHeads) {
   const action = operation === "reply_page_comment" ? "reply" : (args.action ?? "add");
@@ -89,11 +125,11 @@ export function guardCommentIntent(current, operation, args, baseHeads) {
         base,
         key,
         String(args.selected_text),
-        args.occurrence ?? 1,
+        /** @type {number} */ (args.occurrence ?? 1),
         within,
       );
     } catch (error) {
-      fail(400, error.message, "invalid_comment_selector");
+      fail(400, error instanceof Error ? error.message : String(error), "invalid_comment_selector");
     }
     if (selectionContext(current, target)?.status !== "attached")
       fail(

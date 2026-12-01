@@ -1,3 +1,4 @@
+// @ts-check
 // A Page's search sections: its body text cut at headings, as rows a search
 // index stores. This is a pure projection of a loaded Page document; it does
 // no I/O, and nothing it returns is normative. The Page host pushes the rows
@@ -36,6 +37,31 @@ import { readChildren, readKind } from "./native-read.mjs";
 import { DATAFRAME_TITLE_MAX } from "../shared/dataset-assets.mjs";
 
 /**
+ * @typedef {{
+ *   isText?: boolean;
+ *   param?: unknown;
+ *   content?: readonly unknown[];
+ *   type?: { spec?: { inlineContent?: boolean } };
+ * }} ReadableNode
+ * @typedef {{
+ *   nodeId: string | null;
+ *   node: ReadableNode;
+ *   heading?: string;
+ *   anchor?: string;
+ *   headingPath: string[];
+ * }} ReadNodeEntry
+ * @typedef {{
+ *   anchor: string | null;
+ *   heading: string | null;
+ *   heading_path: string[];
+ *   node_id: string | null;
+ * }} SearchRowFields
+ * @typedef {SearchRowFields & { part: number; text: string; bytes: number }} OpenSearchRow
+ * @typedef {SearchRowFields & { ordinal: number; part: number; text: string }} UnhashedSearchSection
+ * @typedef {UnhashedSearchSection & { hash: string }} SearchSection
+ */
+
+/**
  * The builder's own version, hashed into every row's `hash`. Bump it when
  * this module projects the same document differently (what counts as text,
  * the budgets, where a row splits), so each Page's next write replaces every
@@ -55,11 +81,16 @@ export const SEARCH_HEADING_MAX_BYTES = 1024;
 export const SEARCH_PATH_HEADING_MAX_BYTES = 256;
 
 const encoder = new TextEncoder();
+/** @param {string} text */
 const utf8 = (text) => encoder.encode(text).length;
 
 /** The longest prefix of `text` within `max` UTF-8 bytes, cut on a code
  * point, and the rest. The cut moves back to the last whitespace, which
- * starts the rest, when that keeps at least half the room. */
+ * starts the rest, when that keeps at least half the room.
+ * @param {string} text
+ * @param {number} max
+ * @returns {[string, string]}
+ */
 export function splitBytes(text, max) {
   if (text.length <= max / 3 || utf8(text) <= max) return [text, ""];
   const room = new Uint8Array(Math.max(0, max));
@@ -70,24 +101,32 @@ export function splitBytes(text, max) {
   return [text.slice(0, cut), text.slice(cut)];
 }
 
-/** A node's visible text, children on their own lines (see the header). */
+/** A node's visible text, children on their own lines (see the header).
+ * @param {ReadableNode} node
+ * @returns {string}
+ */
 export function searchText(node) {
+  const param = /** @type {Record<string, unknown> | undefined} */ (node.param);
   switch (readKind(node)) {
     case "image":
-      return String(node.param.alt ?? "");
+      return String(param?.alt ?? "");
     case "hard-break":
       return "\n";
     case "dataframe":
-      return String(node.param.title ?? "").slice(0, DATAFRAME_TITLE_MAX);
+      return String(param?.title ?? "").slice(0, DATAFRAME_TITLE_MAX);
     case "view":
       return "";
   }
-  if (node.isText) return node.param;
+  if (node.isText) return /** @type {string} */ (node.param);
   return readChildren(node)
     .map(searchText)
-    .join(node.type?.spec.inlineContent ? "" : "\n");
+    .join(node.type?.spec?.inlineContent ? "" : "\n");
 }
 
+/**
+ * @param {UnhashedSearchSection} row
+ * @returns {Promise<string>}
+ */
 async function rowHash(row) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -111,6 +150,9 @@ async function rowHash(row) {
  * `{ ordinal, part, anchor, heading, heading_path, node_id, text, hash }`,
  * ordinals from 0 in document order. A document this build can't read gives
  * no rows and `truncated: true`.
+ * @param {unknown} doc
+ * @param {{ rowMaxBytes?: number; maxRows?: number; pageMaxBytes?: number }} [options]
+ * @returns {Promise<{ sections: SearchSection[]; truncated: boolean }>}
  */
 export async function pageSearchSections(
   doc,
@@ -120,15 +162,23 @@ export async function pageSearchSections(
     pageMaxBytes = SEARCH_PAGE_MAX_BYTES,
   } = {},
 ) {
+  /** @type {OpenSearchRow[]} */
   const rows = [];
   let truncated = false;
   let budget = pageMaxBytes;
+  /** @type {OpenSearchRow | null} */
   let current = null;
+  /** @type {string | null | undefined} */
   let firstNodeId;
+  /** @param {SearchRowFields} fields */
   const rowHeadingBytes = (fields) =>
     (fields.heading === null ? 0 : utf8(fields.heading)) +
     utf8(JSON.stringify(fields.heading_path));
   // Starts a row; false when a budget refuses it.
+  /**
+   * @param {SearchRowFields} fields
+   * @param {number} part
+   */
   const open = (fields, part) => {
     if (rows.length >= maxRows) return false;
     const headingBytes = rowHeadingBytes(fields);
@@ -139,9 +189,12 @@ export async function pageSearchSections(
     return true;
   };
   // Adds one node's text to the current row, continuing in new rows.
+  /** @param {string} text */
   const append = (text) => {
+    if (!current) return false;
     let rest = current.text ? `\n${text}` : text;
     while (rest) {
+      if (!current) return false;
       const room = Math.min(rowMaxBytes - current.bytes, budget);
       const [head, tail] = splitBytes(rest, room);
       current.text += head;
@@ -162,7 +215,8 @@ export async function pageSearchSections(
     return true;
   };
   try {
-    for (const entry of readNodeEntries(doc)) {
+    for (const rawEntry of readNodeEntries(doc)) {
+      const entry = /** @type {ReadNodeEntry} */ (/** @type {unknown} */ (rawEntry));
       if (firstNodeId === undefined) firstNodeId = entry.nodeId;
       if (entry.heading !== undefined) {
         const [heading] = splitBytes(entry.heading, SEARCH_HEADING_MAX_BYTES);
@@ -172,7 +226,9 @@ export async function pageSearchSections(
             heading,
             heading_path: entry.headingPath
               .slice(0, -1)
-              .map((path) => splitBytes(path, SEARCH_PATH_HEADING_MAX_BYTES)[0]),
+              .map(
+                (/** @type {string} */ path) => splitBytes(path, SEARCH_PATH_HEADING_MAX_BYTES)[0],
+              ),
             node_id: entry.nodeId,
           },
           0,
@@ -187,7 +243,7 @@ export async function pageSearchSections(
       if (!text) continue;
       if (
         !current &&
-        !open({ anchor: null, heading: null, heading_path: [], node_id: firstNodeId }, 0)
+        !open({ anchor: null, heading: null, heading_path: [], node_id: firstNodeId ?? null }, 0)
       ) {
         truncated = true;
         break;

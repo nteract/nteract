@@ -7,111 +7,59 @@
 // (never missing or failed) until the connection answers. Measures the time
 // from navigation to the drawn chart with the connection held.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
+import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { chartChunkName, installRecorder, summarize, timeReload } from "./chart-start-timing.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
+import {
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN;
-assert.equal(new URL(origin).origin, origin);
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS;
-const keys = JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"));
-await mkdir(output, { recursive: true });
+const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
 
 const PARQUET = "application/vnd.apache.parquet";
 const VEGA_LITE = "application/vnd.vegalite.v6+json";
 
-/** Parquet files written by DuckDB, by name. */
-async function writeParquet() {
-  const require = createRequire(import.meta.url);
-  const duck = require("@duckdb/duckdb-wasm/dist/duckdb-node-blocking.cjs");
-  const dist = path.dirname(require.resolve("@duckdb/duckdb-wasm/dist/duckdb-eh.wasm"));
-  const db = await duck.createDuckDB(
-    {
-      mvp: { mainModule: `${dist}/duckdb-mvp.wasm`, mainWorker: "" },
-      eh: { mainModule: `${dist}/duckdb-eh.wasm`, mainWorker: "" },
-    },
-    new duck.VoidLogger(),
-    duck.NODE_RUNTIME,
-  );
-  await db.instantiate();
-  const connection = db.connect();
-  const dir = await mkdtemp(path.join(tmpdir(), "pages-views-stored-"));
-  const files = {};
-  const write = async (name, sql) => {
-    const file = path.join(dir, `${name}.parquet`);
-    connection.query(`COPY (${sql}) TO '${file}' (FORMAT PARQUET)`);
-    files[name] = await readFile(file);
-  };
-  await write(
-    "first",
-    "SELECT * FROM (VALUES ('east', 3), ('west', 5), ('north', 2)) t(region, total)",
-  );
-  await write(
-    "second",
-    "SELECT * FROM (VALUES ('east', 9), ('west', 1), ('south', 4)) t(region, total)",
-  );
-  connection.close();
-  await rm(dir, { recursive: true, force: true });
-  return files;
-}
-const parquet = await writeParquet();
+const parquet = {
+  first: parquetPairs([
+    ["east", 3],
+    ["west", 5],
+    ["north", 2],
+  ]),
+  second: parquetPairs([
+    ["east", 9],
+    ["west", 1],
+    ["south", 4],
+  ]),
+};
 
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const report = { completed: [], errors: [], csp: [], measurements: {} };
 const people = new Map();
 const created = [];
 let owner;
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Views stored E2E] ${name}`);
-};
+const complete = createStepLogger("Views stored E2E", report);
 const retry = () => ({ nonce: crypto.randomUUID() });
-async function api(page, url, body) {
-  return page.evaluate(
-    async ({ url, body }) => {
-      const response = await fetch(url, {
-        method: body === undefined ? "GET" : "POST",
-        headers: { "Content-Type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { url, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
 
 async function signIn(email) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const page = await context.newPage();
-  people.set(`${email}-${people.size}`, page);
-  page.on("pageerror", (error) => {
-    report.errors.push(`${report.completed.length}: ${error.message}`);
-  });
-  page.on("console", (message) => {
-    if (/Content Security Policy|Refused to/i.test(message.text())) report.csp.push(message.text());
-  });
-  const begin = await context.request.get(origin + "/api/auth/login", { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  return signInLocal(browser, origin, email, {
     timeout: 30000,
+    onPage: (page) => {
+      people.set(`${email}-${people.size}`, page);
+      page.on("pageerror", (error) => {
+        report.errors.push(`${report.completed.length}: ${error.message}`);
+      });
+      page.on("console", (message) => {
+        if (/Content Security Policy|Refused to/i.test(message.text()))
+          report.csp.push(message.text());
+      });
+    },
   });
-  return page;
 }
 
 async function editOk(pageId, operations) {

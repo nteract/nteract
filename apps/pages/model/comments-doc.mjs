@@ -1,4 +1,41 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
+
+/**
+ * @typedef {{
+ *   blockId: string;
+ *   textObjectId: string;
+ *   relativePositionBase64: string;
+ * }} CommentEndpoint
+ * @typedef {(
+ *   | { kind: "block"; blockId: string; quote?: undefined }
+ *   | { kind: "selection"; anchor: CommentEndpoint; head: CommentEndpoint; quote?: string }
+ * )} CommentAnchor
+ * @typedef {{
+ *   principal: string;
+ *   displayName: string;
+ *   driver: string;
+ *   agent?: import("../types/pages.d.ts").PagesAgentAssertion;
+ * }} CommentAuthor
+ * @typedef {{
+ *   richText: string;
+ *   bodyFormat?: "plain";
+ *   author: CommentAuthor;
+ *   createdAt: string;
+ *   deletedAt: string | null;
+ * }} CommentMessage
+ * @typedef {{
+ *   target: CommentAnchor;
+ *   author: CommentAuthor;
+ *   createdAt: string;
+ *   status: { value: "open" | "resolved"; at: string };
+ *   messages: Record<string, CommentMessage>;
+ * }} CommentThread
+ * @typedef {{
+ *   threads: Record<string, CommentThread>;
+ *   schema?: { features?: string[] };
+ * }} CommentsDoc
+ */
 
 /** A Page's comments live in their own Automerge document, owned by the Page
  * Durable Object and synced beside the Page document on the same socket. Its
@@ -73,7 +110,10 @@ export const COMMENT_QUOTE_FEATURE = "comment-quote";
 export const COMMENT_QUOTE_LENGTH = 320;
 export const COMMENT_AGENT_FEATURE = "comment-agent";
 
-/** Hex of 16 bytes: the genesis actor for a comments document. */
+/** Hex of 16 bytes: the genesis actor for a comments document.
+ * @param {string} uuid
+ * @returns {string}
+ */
 function genesisActor(uuid) {
   const hex = String(uuid).replaceAll("-", "").toLowerCase();
   if (!/^[0-9a-f]{32}$/.test(hex)) throw Error("Invalid comments document id");
@@ -84,10 +124,13 @@ function genesisActor(uuid) {
  * document's id, so writing it twice stores the same change: a host that
  * crashed between creating the document and recording it in the Page record
  * creates the identical genesis again. Nothing else ever writes with this
- * actor. */
+ * actor.
+ * @param {string} uuid
+ * @returns {A.Doc<CommentsDoc>}
+ */
 export function commentsGenesis(uuid) {
   return A.change(
-    A.init({ actor: genesisActor(uuid) }),
+    /** @type {A.Doc<CommentsDoc>} */ (A.init({ actor: genesisActor(uuid) })),
     { time: 0, message: "comments document" },
     (doc) => {
       doc.threads = {};
@@ -95,8 +138,16 @@ export function commentsGenesis(uuid) {
   );
 }
 
-/** The thread map of a comments document, or an empty object. */
+/** The thread map of a comments document, or an empty object.
+ * @param {unknown} commentsDoc
+ * @returns {Record<string, CommentThread>}
+ */
 export function commentThreads(commentsDoc) {
-  const threads = commentsDoc?.threads;
-  return threads && typeof threads === "object" && !Array.isArray(threads) ? threads : {};
+  const threads =
+    commentsDoc && typeof commentsDoc === "object"
+      ? /** @type {{ threads?: unknown }} */ (commentsDoc).threads
+      : undefined;
+  return threads && typeof threads === "object" && !Array.isArray(threads)
+    ? /** @type {Record<string, CommentThread>} */ (threads)
+    : {};
 }

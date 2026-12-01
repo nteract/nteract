@@ -28,6 +28,25 @@ import {
 export const FIRST_DAY_MS = Date.UTC(2026, 10, 1);
 const DAY_MS = 86_400_000;
 
+/** Encode an Arrow `Table` (or column record) directly to Parquet bytes via Sift WASM.
+ * Returns a Node `Buffer` (which is a `Uint8Array` subclass) so Playwright's
+ * `APIRequestContext.post({ data })` sends raw binary bytes instead of JSON. */
+export function parquetFromTable(tableOrColumns) {
+  const table = tableOrColumns instanceof Table ? tableOrColumns : new Table(tableOrColumns);
+  return Buffer.from(write_parquet_ipc(tableToIPC(table)));
+}
+
+/** Build a small string/integer two-column Parquet buffer for view & source smokes. */
+export function parquetPairs(rows, [labelCol, valueCol] = ["region", "total"]) {
+  return parquetFromTable({
+    [labelCol]: vectorFromArray(
+      rows.map(([label]) => label),
+      new Utf8(),
+    ),
+    [valueCol]: makeVector(Int32Array.from(rows, ([, value]) => value)),
+  });
+}
+
 export function parquetFixture({
   days = 7,
   people = (i) => 3 + ((i * 5) % 11),

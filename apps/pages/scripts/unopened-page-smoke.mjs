@@ -10,61 +10,28 @@
 //   menu, and the library shows no copy of it; opening it again by its
 //   address and moving it to Trash again leaves none either.
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
+import {
+  api,
+  createStepLogger,
+  launchSmokeBrowser,
+  restartCelld,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-unopened-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-unopened-browser" });
+const browser = await launchSmokeBrowser();
 const report = { completed: [], errors: [] };
-const complete = (name) => {
-  report.completed.push(name);
-  console.log(`[Unopened Page E2E] ${name}`);
-};
+const complete = createStepLogger("Unopened Page E2E", report);
 const pages = {};
 
-function restartCelld() {
-  return new Promise((resolve, reject) => {
-    const listener = (message) => {
-      if (message?.type === "celld-restarted") resolve();
-      else if (message?.type === "celld-restart-failed") reject(new Error(message.message));
-      else return;
-      process.off("message", listener);
-    };
-    process.on("message", listener);
-    process.send({ type: "restart-celld" });
-  });
-}
-async function api(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { path, body },
-  );
-}
-const tool = (page, operation, args = {}) =>
-  api(page, "/api/tools", { operation, arguments: args });
 async function signIn(name, email) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(`${name}: ${error.message}`));
-  page.on("dialog", (dialog) => dialog.accept());
-  const begin = await context.request.get(`${origin}/api/auth/login`, { maxRedirects: 0 });
-  assert.equal(begin.status(), 302);
-  const authorize = new URL(begin.headers().location);
-  authorize.searchParams.set("login_hint", email);
-  await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
-    timeout: 60000,
+  const page = await signInLocal(browser, origin, email, {
+    acceptDialogs: true,
+    onError: (error) => report.errors.push(`${name}: ${error.message}`),
   });
   pages[name] = page;
   return page;

@@ -1,3 +1,4 @@
+// @ts-check
 // The rich-text codec's public names in one place. Each job lives in its own
 // module; import from that module when only one job is needed:
 //
