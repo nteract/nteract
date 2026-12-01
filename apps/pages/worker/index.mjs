@@ -7565,7 +7565,7 @@ export class Page {
       pageId: this.metadata.pageId,
       access: (identity) => this.policy.account(identity, true),
       readAccess: (identity) => this.policy.account(identity),
-      profiles: () => this.plain.profiles(),
+      profiles: () => this.plain?.profiles() ?? {},
       onChange: (snapshot) => this.broadcastActivity(snapshot),
       ...(this.storedActivity && {
         epoch: this.storedActivity.epoch,

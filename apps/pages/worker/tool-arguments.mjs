@@ -57,6 +57,19 @@ export const API_ARGUMENTS = Object.freeze({
   // The share dialog's organization member picker (grant_organization_member,
   // organization-members.mjs). The MCP tool doesn't offer it yet.
   manage_project_access: ["member_id"],
+  // Presence and explicit progress leases are served over /api/tools rather
+  // than the MCP tool catalog.
+  read_page_presence: ["page_id", "project_id"],
+  report_page_progress: [
+    "page_id",
+    "project_id",
+    "progress_id",
+    "lease_token",
+    "message",
+    "targets",
+    "revision",
+    "clear",
+  ],
 });
 
 /** Arguments of the operations only the REST routes call. */

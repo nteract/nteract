@@ -4207,8 +4207,7 @@ doesn't, because clients read an absent hint as destructive and open-world.
 Reads are read-only. Keyed writes are idempotent and not destructive: edits stay
 in Automerge history. `delete_page`, `purge_page` and `delete_project` are destructive; Trash is
 reversible, but it revokes every collaborator's access until restored.
-`report_page_progress` is not idempotent because each call without a lease
-starts another session. `create_page_asset_upload` is an ordinary write (it
+`create_page_asset_upload` is an ordinary write (it
 needs write scope). It is open-world, because with `file` it downloads the
 client's file, and idempotent: without `file` a repeat issues another
 equivalent capability, and with it the same bytes reuse one asset.
@@ -5601,19 +5600,23 @@ it has loaded ([body-search-loader.mjs](viewer/body-search-loader.mjs)).
 
 ### Progress and presence
 
-`report_page_progress` creates an independent host-memory session with a private
-lease token. Only its caller can update or clear it; status expires within 60
-seconds and requires current edit access. It creates no document changes or
-receipts. Optional passage targets use native cursor anchors and detach when
-the passage is replaced/deleted. Restart and access changes clear activity;
-external credential revocation is observed on a later authentication check.
+`read_page_presence` and `report_page_progress` are `/api/tools` operations
+(retired from the MCP tool catalog). `report_page_progress` creates an
+independent host-memory session with a private lease token. Only its caller can
+update or clear it; status expires within 60 seconds and requires current edit
+access. It creates no document changes or receipts. Optional passage targets use
+native cursor anchors and detach when the passage is replaced/deleted. Restart
+and access changes clear activity; external credential revocation is observed on
+a later authentication check.
 
 `read_page_presence` returns recent browser selections and agent activity without
-the body or edit authority; `read_page({include_presence:true,...})` includes the
-same projection. Peer identity comes from authenticated admission, while driver
-labels and progress text remain claims. Selection is not proof of typing, and
-progress is not proof of a completed edit. Counts, message sizes, and wire bytes
-are bounded. The UI clears its quiet activity disclosure on connection/access loss.
+the body or edit authority. `read_page` automatically includes the same
+`presence` projection whenever `participants`, `progress`, or `agents` is
+non-empty, and omits `presence` on idle Pages. Peer identity comes from authenticated admission,
+while driver labels and progress text remain claims. Selection is not proof of
+typing, and progress is not proof of a completed edit. Counts, message sizes, and
+wire bytes are bounded. The UI clears its quiet activity disclosure on
+connection/access loss.
 
 
 ### Recent comments across Pages

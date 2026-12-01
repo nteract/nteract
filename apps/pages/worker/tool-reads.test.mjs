@@ -36,21 +36,26 @@ const read = (doc, args = {}, op = "read_page") =>
     commentsDoc: commentsOf.get(doc),
   });
 
-test("presence is opt-in, captured before the revision is named, and counted in the read budget", async (t) => {
+test("presence is automatic when active, omitted when idle, captured before the revision is named, and counted in the read budget", async (t) => {
   const { doc, revisions } = fixture(t);
   const heads = A.getHeads(doc);
   const events = [];
-  const presence = { heads, observed_at: 123, participants: [], progress: [] };
+  const activeParticipant = {
+    heads,
+    observed_at: 123,
+    participants: [{ principal: "user:one", displayName: "One" }],
+    progress: [],
+  };
   const result = await readTool(
     doc,
     "read_page",
-    { include_content: false, include_presence: true },
+    { include_content: false },
     {
       commentsDoc: commentsOf.get(doc),
       getPresence(captured) {
         events.push("presence");
         assert.equal(captured, doc);
-        return presence;
+        return activeParticipant;
       },
       revisions: {
         ...revisions,
@@ -62,22 +67,76 @@ test("presence is opt-in, captured before the revision is named, and counted in 
     },
   );
   assert.deepEqual(events, ["presence", "revisions"]);
-  assert.deepEqual(result.body.presence, presence);
+  assert.deepEqual(result.body.presence, activeParticipant);
   assert.deepEqual(await revisions.heads("page", result.body.revision), heads);
   assert.deepEqual(A.getHeads(doc), heads);
+
+  const activeProgress = {
+    heads,
+    observed_at: 124,
+    participants: [],
+    progress: [{ message: "Reviewing" }],
+  };
+  const withProgress = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id },
+    {
+      commentsDoc: commentsOf.get(doc),
+      getPresence: () => activeProgress,
+      revisions,
+    },
+  );
+  assert.deepEqual(withProgress.body.presence, activeProgress);
+
+  const activeAgent = {
+    heads,
+    observed_at: 124,
+    participants: [],
+    progress: [],
+    agents: [{ session: "agent-1", state: "reading" }],
+  };
+  const withAgent = await readTool(
+    doc,
+    "read_page",
+    { include_content: false },
+    {
+      commentsDoc: commentsOf.get(doc),
+      getPresence: () => activeAgent,
+      revisions,
+    },
+  );
+  assert.deepEqual(withAgent.body.presence, activeAgent);
+
+  const idle = { heads, observed_at: 125, participants: [], progress: [], agents: [] };
+  const idleSelected = await readTool(
+    doc,
+    "read_page",
+    { include_content: false },
+    { commentsDoc: commentsOf.get(doc), getPresence: () => idle, revisions },
+  );
+  assert.equal(idleSelected.body.presence, undefined);
+  const idleLegacy = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id },
+    { commentsDoc: commentsOf.get(doc), getPresence: () => idle, revisions },
+  );
+  assert.equal(idleLegacy.body.presence, undefined);
+
   const tooBig = await readTool(
     doc,
     "read_page",
-    { include_content: false, include_presence: true, max_bytes: 4096 },
+    { include_content: false, max_bytes: 4096 },
     {
-      getPresence: () => ({ progress: [{ message: "x".repeat(10000) }] }),
+      getPresence: () => ({ participants: [], progress: [{ message: "x".repeat(10000) }] }),
       revisions,
     },
   );
   assert.equal(tooBig.status, 413);
   assert.equal(tooBig.body.presence, undefined);
-  assert.equal((await read(doc, { include_presence: "yes" })).status, 400);
-  assert.equal((await read(doc, { include_presence: false })).body.presence, undefined);
+  assert.equal((await read(doc, { include_presence: true })).status, 400);
+  assert.equal((await read(doc, { include_presence: false })).status, 400);
 });
 
 test("a read with only page_id returns every block and thread by id; explicit body reads exclude comments and keep the revision", async (t) => {

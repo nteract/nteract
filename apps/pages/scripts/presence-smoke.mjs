@@ -76,8 +76,33 @@ async function mcp(page, name, args = {}) {
   if (result.isError) throw Error(`${name}: tool error ${result.data.code ?? "unspecified"}`);
   return result.data;
 }
+async function rawApiTool(page, operation, args = {}) {
+  return page.evaluate(
+    async ({ operation, args, driver }) => {
+      const response = await fetch("/api/tools", {
+        method: "POST",
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Pages-Driver": driver,
+        },
+        body: JSON.stringify({ operation, arguments: args }),
+      });
+      const data = await response.json();
+      return { isError: !response.ok, status: response.status, data };
+    },
+    { operation, args, driver },
+  );
+}
+async function apiTool(page, operation, args = {}) {
+  const result = await rawApiTool(page, operation, args);
+  if (result.isError)
+    throw Error(`${operation}: HTTP ${result.status} ${result.data.code ?? "unspecified"}`);
+  return result.data;
+}
 const read = () => mcp(a, "read_page", { page_id: pageId });
-const presence = () => mcp(a, "read_page_presence", { page_id: pageId });
+const presence = () => apiTool(a, "read_page_presence", { page_id: pageId });
 async function mutate(name, args) {
   return mcp(a, name, {
     ...args,
@@ -85,7 +110,7 @@ async function mutate(name, args) {
   });
 }
 async function update(lease, fields) {
-  return mcp(a, "report_page_progress", {
+  return apiTool(a, "report_page_progress", {
     page_id: pageId,
     progress_id: lease.progress_id,
     lease_token: lease.lease_token,
@@ -245,7 +270,7 @@ try {
 
   stage = "two same-account agent leases appear and update independently without document writes";
   const baseline = await read();
-  const first = await mcp(a, "report_page_progress", {
+  const first = await apiTool(a, "report_page_progress", {
     page_id: pageId,
     message: "Checking the shared passage",
     targets: [{ node_id: baseline.blocks[0].node_id, match_text: anchorText }],
@@ -253,7 +278,7 @@ try {
   });
   assert.equal(typeof first.lease_token, "string");
   leases.push(first);
-  const second = await mcp(a, "report_page_progress", {
+  const second = await apiTool(a, "report_page_progress", {
     page_id: pageId,
     message: "Reviewing the introduction",
   });
@@ -275,7 +300,7 @@ try {
   }
   await update(first, { message: "Checking sources beside the passage" });
   await expect(popover(b)).toContainText("Checking sources beside the passage");
-  const denied = await rawMcp(a, "report_page_progress", {
+  const denied = await rawApiTool(a, "report_page_progress", {
     page_id: pageId,
     progress_id: first.progress_id,
     lease_token: second.lease_token,
