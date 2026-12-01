@@ -2,8 +2,9 @@
 //! (`requests/launch_kernel.rs`) and automatic launch (`notebook_sync_server/metadata.rs`).
 //!
 //! Centralizes environment preparation, `ipykernel` verification, trust-aware
-//! error publication, and kernel launch environment variable composition so
-//! both triggers share identical behavior and cannot drift.
+//! error publication, kernel launch environment variable composition, and
+//! terminal launch completion so both triggers share identical behavior and
+//! cannot drift.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -12,23 +13,27 @@ use std::sync::Arc;
 use tracing::{error, info, warn};
 
 use notebook_doc::metadata::NotebookMetadataSnapshot;
+use notebook_doc::presence;
 use notebook_protocol::connection::{EnvSource, PackageManager};
-use notebook_protocol::protocol::FeatureFlags;
-use runtime_doc::{KernelErrorReason, RuntimeLifecycle};
+use notebook_protocol::protocol::{FeatureFlags, LaunchedEnvConfig, LocalCondaEnvironment};
+use runtime_doc::{KernelActivity, KernelErrorReason, RuntimeLifecycle};
 
 use crate::daemon::Daemon;
 use crate::notebook_sync_server::{
-    acquire_prewarmed_env_with_capture, get_inline_conda_channels, get_inline_conda_deps,
-    get_inline_conda_python, get_inline_uv_deps, get_inline_uv_prerelease,
+    acquire_prewarmed_env_with_capture, check_and_broadcast_sync_state, get_inline_conda_channels,
+    get_inline_conda_deps, get_inline_conda_python, get_inline_uv_deps, get_inline_uv_prerelease,
     get_inline_uv_requires_python, missing_conda_env_yml_decision, prewarmed_acquire_error_details,
     publish_environment_launch_error, reset_and_publish_environment_launch_error,
-    reset_starting_state, trust_allows_auto_launch_error_publish, try_conda_pool_for_inline_deps,
-    try_uv_pool_for_inline_deps, NotebookRoom,
+    reset_starting_state, reset_starting_state_with_outcome,
+    trust_allows_auto_launch_error_publish, try_conda_pool_for_inline_deps,
+    try_uv_pool_for_inline_deps, update_kernel_presence_locked, KernelLaunchAttempt,
+    KernelLaunchCommitRejection, NotebookRoom, ResetOutcome,
 };
 use crate::project_file::ProjectFileKind;
 use crate::project_trust::TrustedProjectManifest;
 use crate::protocol::NotebookResponse;
 use crate::requests::guarded::{self, GuardRejection};
+use crate::requests::local_environment_selection::EnvironmentApply;
 use crate::shell_env_overlay::ShellEnvOverlay;
 
 /// Identifies which entry point drove a kernel launch attempt.
@@ -1137,6 +1142,195 @@ async fn verify_prepared_ipykernel(
     Err(PrepareEnvFailure::Error { message: details })
 }
 
+/// Inputs for [`complete_kernel_launch`].
+pub(crate) struct CompleteLaunchContext<'a> {
+    pub(crate) trigger: LaunchTrigger,
+    pub(crate) room: &'a NotebookRoom,
+    pub(crate) attempt: KernelLaunchAttempt,
+    pub(crate) runtime_agent_id: &'a str,
+    pub(crate) kernel_type: &'a str,
+    pub(crate) env_source: &'a EnvSource,
+    pub(crate) launched_config: &'a LaunchedEnvConfig,
+    /// Optional picker-apply lease and local Conda binding (manual Apply path only).
+    pub(crate) apply: Option<(&'a EnvironmentApply<'a>, Option<LocalCondaEnvironment>)>,
+}
+
+fn clear_preparing_kernel_env_path(room: &NotebookRoom) {
+    *room
+        .preparing_kernel_env_path
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Terminal bookkeeping for a kernel that launched (both manual `LaunchKernel`
+/// and background auto-launch).
+///
+/// Atomically linearizes the launch attempt through `succeed_with_agent`:
+/// records the launched config for env-sync drift detection, publishes `Idle`
+/// presence, writes `Running(Idle)`, kernel info, local environment identity,
+/// prewarmed packages, runtime agent ID, and a clean `env_sync` baseline into
+/// `RuntimeStateDoc`, clears `preparing_kernel_env_path`, commits any pending
+/// picker `EnvironmentApply` lease (or records the launch on
+/// `local_environment_selection` for manual launches and kernelspec-backed
+/// auto-launches), and marks the single-flight attempt succeeded so the gate
+/// reopens with no cooldown.
+///
+/// After the commit succeeds, runs `check_and_broadcast_sync_state` so any
+/// dependency edits made during launch preparation are detected immediately.
+///
+/// Returns `Some(NotebookResponse::Error { .. })` when a manual launch fails to
+/// finalize (cancellation, superseded runtime agent, or metadata persistence
+/// failure), and `None` on success or for auto-launch completions.
+pub(crate) async fn complete_kernel_launch(
+    ctx: CompleteLaunchContext<'_>,
+) -> Option<NotebookResponse> {
+    let CompleteLaunchContext {
+        trigger,
+        room,
+        attempt,
+        runtime_agent_id,
+        kernel_type,
+        env_source,
+        launched_config,
+        apply,
+    } = ctx;
+
+    let env_source_label = env_source.as_str();
+    let mut persistence = Ok(());
+    let commit_result = {
+        let (mut doc, mut config, mut presence_state) = tokio::join!(
+            async {
+                if apply.is_some() {
+                    Some(room.doc.write().await)
+                } else {
+                    None
+                }
+            },
+            room.runtime_agent_launched_config.write(),
+            room.broadcasts.presence.write()
+        );
+        attempt.succeed_with_agent(runtime_agent_id, || {
+            *config = Some(launched_config.clone());
+            update_kernel_presence_locked(
+                &mut presence_state,
+                &room.broadcasts.presence_tx,
+                presence::KernelStatus::Idle,
+                env_source_label,
+            );
+            if let Err(e) = room.state.with_doc(|sd| {
+                sd.set_lifecycle(&RuntimeLifecycle::Running(KernelActivity::Idle))?;
+                let name = launched_config
+                    .installed_kernelspec
+                    .as_ref()
+                    .map_or(kernel_type, |s| s.name.as_str());
+                sd.set_kernel_info(name, kernel_type, env_source_label)?;
+                let identity = launched_config.local_environment.as_ref();
+                sd.set_local_environment_identity(
+                    identity.map_or("", |e| e.id.as_str()),
+                    identity.map_or("", |e| e.name.as_str()),
+                    identity.and_then(|e| e.python_version.as_deref()),
+                )?;
+                sd.set_prewarmed_packages(&launched_config.prewarmed_packages)?;
+                sd.set_runtime_agent_id(runtime_agent_id)?;
+                sd.set_env_sync(true, &[], &[], false, false)?;
+                Ok(())
+            }) {
+                warn!("[runtime-state] {}", e);
+            }
+            room.set_active_kernel_launch(
+                runtime_agent_id.to_string(),
+                kernel_type.to_string(),
+                env_source.clone(),
+            );
+            clear_preparing_kernel_env_path(room);
+            if let Some((lease, binding)) = apply {
+                if let Some(doc) = doc.as_deref_mut() {
+                    persistence = match lease.observed_heads().map(|heads| {
+                        guarded::validate_dependencies_unchanged_since_observed(doc, &heads)
+                    }) {
+                        Some(Err(_)) => Err(anyhow::anyhow!(
+                            "Kernel started but notebook metadata changed; selection not saved"
+                        )),
+                        _ => crate::kernelspec::persist(
+                            room,
+                            doc,
+                            launched_config.installed_kernelspec.as_ref(),
+                            kernel_type,
+                        ),
+                    };
+                }
+                lease.commit(
+                    binding,
+                    persistence.is_err().then(|| kernel_type.to_string()),
+                );
+            } else if trigger == LaunchTrigger::Manual
+                || launched_config.installed_kernelspec.is_some()
+            {
+                room.local_environment_selection
+                    .record_launch(launched_config.installed_kernelspec.as_ref());
+            }
+        })
+    };
+
+    match commit_result {
+        Ok(()) => {
+            check_and_broadcast_sync_state(room).await;
+            if trigger == LaunchTrigger::Auto {
+                info!(
+                    "[notebook-sync] Auto-launch via runtime agent succeeded: {} kernel with {} environment",
+                    kernel_type, env_source_label
+                );
+            }
+            persistence.err().map(|e| NotebookResponse::Error {
+                error: format!("{e:#}"),
+            })
+        }
+        Err((cancelled_attempt, KernelLaunchCommitRejection::Cancelled)) => {
+            // Shutdown won the gate before success was linearized. Keep the
+            // token until cleanup finishes so no successor can launch beside
+            // the kernel or agent we are stopping.
+            let _ = crate::requests::shutdown_kernel::handle(room).await;
+            clear_preparing_kernel_env_path(room);
+            cancelled_attempt.finish_cancelled();
+            match trigger {
+                LaunchTrigger::Manual => Some(NotebookResponse::Error {
+                    error: "Kernel launch cancelled by ShutdownKernel".to_string(),
+                }),
+                LaunchTrigger::Auto => None,
+            }
+        }
+        Err((superseded_attempt, KernelLaunchCommitRejection::AgentUnavailable)) => {
+            clear_preparing_kernel_env_path(room);
+            match trigger {
+                LaunchTrigger::Manual => {
+                    drop(superseded_attempt);
+                    let details = "Kernel launch was superseded by a newer runtime agent";
+                    reset_starting_state_with_outcome(
+                        room,
+                        Some(runtime_agent_id),
+                        ResetOutcome::Error {
+                            reason: None,
+                            details,
+                        },
+                    )
+                    .await;
+                    Some(NotebookResponse::Error {
+                        error: details.to_string(),
+                    })
+                }
+                LaunchTrigger::Auto => {
+                    warn!(
+                        "[notebook-sync] Auto-launch succeeded for superseded runtime agent {}; discarding completion",
+                        runtime_agent_id
+                    );
+                    superseded_attempt.release_without_cooldown();
+                    None
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1463,5 +1657,489 @@ mod tests {
             .expect("unrecognized pixi:* source must receive fallback UV env");
         assert_eq!(env.env_type, crate::EnvType::Uv);
         assert_eq!(env.venv_path, planted_uv);
+    }
+
+    #[tokio::test]
+    async fn auto_launch_completion_writes_prewarmed_packages_clears_preparing_path_and_detects_dep_drift(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let room = Arc::new(NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(dir.path().join("blobs"))),
+            false,
+        ));
+        *room
+            .preparing_kernel_env_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(dir.path().join("preparing-uv-env"));
+
+        // Simulate inline deps added to the notebook while the prewarmed
+        // auto-launch was in flight.
+        {
+            let mut doc = room.doc.write().await;
+            let mut metadata = doc.get_metadata_snapshot().unwrap_or_default();
+            metadata.add_uv_dependency("polars");
+            doc.set_metadata_snapshot(&metadata).unwrap();
+        }
+
+        let attempt = match room.try_begin_auto_launch() {
+            crate::notebook_sync_server::AutoLaunchAdmission::Admitted(a) => a,
+            _ => panic!("auto-launch must be admitted"),
+        };
+        *room.current_runtime_agent_id.write().await = Some("agent-auto-1".to_string());
+        room.expect_runtime_agent("agent-auto-1");
+        assert!(room.mark_runtime_agent_connected("agent-auto-1"));
+
+        let launched_config = LaunchedEnvConfig {
+            prewarmed_packages: vec!["numpy".to_string(), "pandas".to_string()],
+            ..Default::default()
+        };
+        let response = complete_kernel_launch(CompleteLaunchContext {
+            trigger: LaunchTrigger::Auto,
+            room: &room,
+            attempt,
+            runtime_agent_id: "agent-auto-1",
+            kernel_type: "python",
+            env_source: &EnvSource::Prewarmed(PackageManager::Uv),
+            launched_config: &launched_config,
+            apply: None,
+        })
+        .await;
+        assert!(response.is_none());
+
+        assert!(
+            room.preparing_kernel_env_path
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none(),
+            "auto-launch completion must clear preparing_kernel_env_path"
+        );
+
+        let state = room.state.read(|sd| sd.read_state()).unwrap();
+        assert_eq!(
+            state.kernel.lifecycle,
+            RuntimeLifecycle::Running(KernelActivity::Idle)
+        );
+        assert_eq!(
+            state.env.prewarmed_packages,
+            vec!["numpy".to_string(), "pandas".to_string()],
+            "auto-launch completion must publish prewarmed_packages"
+        );
+        assert!(
+            !state.env.in_sync,
+            "auto-launch completion must detect inline deps edited during preparation"
+        );
+        assert_eq!(state.env.added, vec!["polars".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn manual_launch_completion_resets_stale_env_sync_when_switching_to_clean_prewarmed_env()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let room = Arc::new(NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(dir.path().join("blobs"))),
+            false,
+        ));
+        {
+            let mut doc = room.doc.write().await;
+            doc.set_metadata_snapshot(&NotebookMetadataSnapshot::default())
+                .unwrap();
+        }
+        // Seed stale drift from a prior drifted inline kernel.
+        room.state
+            .with_doc(|sd| {
+                sd.set_env_sync(
+                    false,
+                    &["scipy".to_string()],
+                    &["numpy".to_string()],
+                    true,
+                    true,
+                )
+            })
+            .unwrap();
+        *room
+            .preparing_kernel_env_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(dir.path().join("preparing-manual-env"));
+
+        let attempt = match room.try_begin_manual_launch() {
+            crate::notebook_sync_server::ManualLaunchAdmission::Admitted(a) => a,
+            _ => panic!("manual launch must be admitted"),
+        };
+        *room.current_runtime_agent_id.write().await = Some("agent-manual-1".to_string());
+        room.expect_runtime_agent("agent-manual-1");
+        assert!(room.mark_runtime_agent_connected("agent-manual-1"));
+
+        let launched_config = LaunchedEnvConfig {
+            prewarmed_packages: vec!["matplotlib".to_string()],
+            ..Default::default()
+        };
+        let response = complete_kernel_launch(CompleteLaunchContext {
+            trigger: LaunchTrigger::Manual,
+            room: &room,
+            attempt,
+            runtime_agent_id: "agent-manual-1",
+            kernel_type: "python",
+            env_source: &EnvSource::Prewarmed(PackageManager::Uv),
+            launched_config: &launched_config,
+            apply: None,
+        })
+        .await;
+        assert!(response.is_none());
+
+        assert!(room
+            .preparing_kernel_env_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none());
+
+        let state = room.state.read(|sd| sd.read_state()).unwrap();
+        assert_eq!(
+            state.kernel.lifecycle,
+            RuntimeLifecycle::Running(KernelActivity::Idle)
+        );
+        assert!(
+            state.env.in_sync,
+            "manual launch into a clean prewarmed env must reset stale env_sync drift"
+        );
+        assert!(state.env.added.is_empty());
+        assert!(state.env.removed.is_empty());
+        assert!(!state.env.channels_changed);
+        assert!(!state.env.deno_changed);
+        assert_eq!(state.env.prewarmed_packages, vec!["matplotlib".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn auto_launch_completion_records_kernelspec_and_local_environment_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let room = Arc::new(NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(dir.path().join("blobs"))),
+            false,
+        ));
+
+        let attempt = match room.try_begin_auto_launch() {
+            crate::notebook_sync_server::AutoLaunchAdmission::Admitted(a) => a,
+            _ => panic!("auto-launch must be admitted"),
+        };
+        *room.current_runtime_agent_id.write().await = Some("agent-auto-2".to_string());
+        room.expect_runtime_agent("agent-auto-2");
+        assert!(room.mark_runtime_agent_connected("agent-auto-2"));
+
+        let spec = notebook_protocol::protocol::InstalledKernelspec {
+            name: "my-custom-py".to_string(),
+            display_name: "My Custom Python".to_string(),
+            language: "python".to_string(),
+        };
+        let launched_config = LaunchedEnvConfig {
+            installed_kernelspec: Some(spec.clone()),
+            local_environment: Some(notebook_protocol::protocol::LocalEnvironmentIdentity {
+                id: "conda:env-1".to_string(),
+                name: "analysis".to_string(),
+                python_version: Some("3.12.4".to_string()),
+            }),
+            ..Default::default()
+        };
+
+        let response = complete_kernel_launch(CompleteLaunchContext {
+            trigger: LaunchTrigger::Auto,
+            room: &room,
+            attempt,
+            runtime_agent_id: "agent-auto-2",
+            kernel_type: "python",
+            env_source: &EnvSource::ExistingConda,
+            launched_config: &launched_config,
+            apply: None,
+        })
+        .await;
+        assert!(response.is_none());
+
+        let state = room.state.read(|sd| sd.read_state()).unwrap();
+        assert_eq!(state.kernel.name, "my-custom-py");
+        assert_eq!(state.kernel.environment_id, "conda:env-1");
+        assert_eq!(state.kernel.environment_name, "analysis");
+        assert_eq!(state.kernel.python_version, "3.12.4");
+        assert_eq!(
+            room.local_environment_selection
+                .snapshot()
+                .applied_kernelspec,
+            Some(spec)
+        );
+    }
+
+    #[tokio::test]
+    async fn auto_launch_completion_preserves_existing_applied_kernelspec() {
+        let dir = tempfile::tempdir().unwrap();
+        let room = Arc::new(NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(dir.path().join("blobs"))),
+            false,
+        ));
+
+        let existing_spec = notebook_protocol::protocol::InstalledKernelspec {
+            name: "my-custom-py".to_string(),
+            display_name: "My Custom Python".to_string(),
+            language: "python".to_string(),
+        };
+        room.local_environment_selection
+            .record_launch(Some(&existing_spec));
+        assert_eq!(
+            room.local_environment_selection
+                .snapshot()
+                .applied_kernelspec,
+            Some(existing_spec.clone())
+        );
+
+        let attempt = match room.try_begin_auto_launch() {
+            crate::notebook_sync_server::AutoLaunchAdmission::Admitted(a) => a,
+            _ => panic!("auto-launch must be admitted"),
+        };
+        *room.current_runtime_agent_id.write().await = Some("agent-auto-prewarmed".to_string());
+        room.expect_runtime_agent("agent-auto-prewarmed");
+        assert!(room.mark_runtime_agent_connected("agent-auto-prewarmed"));
+
+        let response = complete_kernel_launch(CompleteLaunchContext {
+            trigger: LaunchTrigger::Auto,
+            room: &room,
+            attempt,
+            runtime_agent_id: "agent-auto-prewarmed",
+            kernel_type: "python",
+            env_source: &EnvSource::Prewarmed(PackageManager::Uv),
+            launched_config: &LaunchedEnvConfig::default(),
+            apply: None,
+        })
+        .await;
+        assert!(response.is_none());
+        assert_eq!(
+            room.local_environment_selection
+                .snapshot()
+                .applied_kernelspec,
+            Some(existing_spec),
+            "auto prewarmed launch with installed_kernelspec: None must not wipe an existing applied_kernelspec"
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_cancelled_completion_shuts_down_agent_clears_preparing_path_and_returns_error()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let room = Arc::new(NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(dir.path().join("blobs"))),
+            false,
+        ));
+        *room
+            .preparing_kernel_env_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(dir.path().join("preparing-cancelled-env"));
+
+        let attempt = match room.try_begin_manual_launch() {
+            crate::notebook_sync_server::ManualLaunchAdmission::Admitted(a) => a,
+            _ => panic!("manual launch must be admitted"),
+        };
+        *room.current_runtime_agent_id.write().await = Some("agent-cancelled".to_string());
+        let (request_tx, mut request_rx) = tokio::sync::mpsc::channel(1);
+        *room.runtime_agent_request_tx.lock().await = Some(request_tx);
+        assert_eq!(room.cancel_in_flight_launch(), Some(1));
+
+        let agent_task = tokio::spawn(async move {
+            let msg = request_rx
+                .recv()
+                .await
+                .expect("shutdown_kernel must send ShutdownKernel to runtime agent");
+            match msg {
+                crate::notebook_sync_server::RuntimeAgentMessage::Query(envelope, reply) => {
+                    assert!(matches!(
+                        envelope.request,
+                        notebook_protocol::protocol::RuntimeAgentRequest::ShutdownKernel
+                    ));
+                    let _ = reply.send(notebook_protocol::protocol::RuntimeAgentResponse::Ok);
+                }
+                _ => panic!("expected Query(ShutdownKernel)"),
+            }
+        });
+
+        let response = complete_kernel_launch(CompleteLaunchContext {
+            trigger: LaunchTrigger::Manual,
+            room: &room,
+            attempt,
+            runtime_agent_id: "agent-cancelled",
+            kernel_type: "python",
+            env_source: &EnvSource::Prewarmed(PackageManager::Uv),
+            launched_config: &LaunchedEnvConfig::default(),
+            apply: None,
+        })
+        .await;
+
+        agent_task.await.unwrap();
+        assert!(matches!(
+            response,
+            Some(NotebookResponse::Error { error }) if error.contains("cancelled")
+        ));
+        assert!(
+            room.preparing_kernel_env_path
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none(),
+            "cancelled manual launch completion must clear preparing_kernel_env_path"
+        );
+        assert_eq!(
+            room.launch_completion(1),
+            Some(crate::notebook_sync_server::KernelLaunchCompletion::Cancelled)
+        );
+        assert_eq!(
+            room.state
+                .read(|sd| sd.read_state().kernel.lifecycle)
+                .unwrap(),
+            RuntimeLifecycle::Shutdown
+        );
+        match room.try_begin_manual_launch() {
+            crate::notebook_sync_server::ManualLaunchAdmission::Admitted(a) => {
+                a.release_without_cooldown()
+            }
+            _ => panic!("finish_cancelled must reopen the launch gate"),
+        }
+    }
+
+    #[tokio::test]
+    async fn superseded_agent_completion_preserves_manual_and_auto_policies() {
+        // Manual: drops attempt (Failed), resets starting state to Error, returns Error response.
+        let dir = tempfile::tempdir().unwrap();
+        let manual_room = Arc::new(NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(
+                dir.path().join("blobs-manual"),
+            )),
+            false,
+        ));
+        manual_room
+            .state
+            .with_doc(|sd| sd.set_lifecycle(&RuntimeLifecycle::Launching))
+            .unwrap();
+        *manual_room
+            .preparing_kernel_env_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) =
+            Some(dir.path().join("preparing-superseded-manual"));
+        let manual_attempt = match manual_room.try_begin_manual_launch() {
+            crate::notebook_sync_server::ManualLaunchAdmission::Admitted(a) => a,
+            _ => panic!("manual launch must be admitted"),
+        };
+        *manual_room.current_runtime_agent_id.write().await = Some("agent-old".to_string());
+        // Never mark agent-old connected so succeed_with_agent rejects with AgentUnavailable.
+        let manual_err = complete_kernel_launch(CompleteLaunchContext {
+            trigger: LaunchTrigger::Manual,
+            room: &manual_room,
+            attempt: manual_attempt,
+            runtime_agent_id: "agent-old",
+            kernel_type: "python",
+            env_source: &EnvSource::Prewarmed(PackageManager::Uv),
+            launched_config: &LaunchedEnvConfig::default(),
+            apply: None,
+        })
+        .await;
+        assert!(matches!(
+            manual_err,
+            Some(NotebookResponse::Error { error }) if error.contains("superseded")
+        ));
+        assert!(
+            manual_room
+                .preparing_kernel_env_path
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none(),
+            "superseded manual launch completion must clear preparing_kernel_env_path"
+        );
+        for _ in 0..20 {
+            if manual_room.launch_completion(1).is_some() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            manual_room.launch_completion(1),
+            Some(crate::notebook_sync_server::KernelLaunchCompletion::Failed)
+        );
+        assert_eq!(
+            manual_room
+                .state
+                .read(|sd| sd.read_state().kernel.lifecycle)
+                .unwrap(),
+            RuntimeLifecycle::Error
+        );
+
+        // Auto: logs, releases without cooldown (Released), returns None, does not set Error.
+        let auto_room = Arc::new(NotebookRoom::new_fresh(
+            uuid::Uuid::new_v4(),
+            None,
+            dir.path(),
+            Arc::new(crate::blob_store::BlobStore::new(
+                dir.path().join("blobs-auto"),
+            )),
+            false,
+        ));
+        auto_room
+            .state
+            .with_doc(|sd| sd.set_lifecycle(&RuntimeLifecycle::Running(KernelActivity::Idle)))
+            .unwrap();
+        *auto_room
+            .preparing_kernel_env_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) =
+            Some(dir.path().join("preparing-superseded-auto"));
+        let auto_attempt = match auto_room.try_begin_auto_launch() {
+            crate::notebook_sync_server::AutoLaunchAdmission::Admitted(a) => a,
+            _ => panic!("auto-launch must be admitted"),
+        };
+        let auto_res = complete_kernel_launch(CompleteLaunchContext {
+            trigger: LaunchTrigger::Auto,
+            room: &auto_room,
+            attempt: auto_attempt,
+            runtime_agent_id: "agent-superseded",
+            kernel_type: "python",
+            env_source: &EnvSource::Prewarmed(PackageManager::Uv),
+            launched_config: &LaunchedEnvConfig::default(),
+            apply: None,
+        })
+        .await;
+        assert!(auto_res.is_none());
+        assert!(
+            auto_room
+                .preparing_kernel_env_path
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none(),
+            "superseded auto launch completion must clear preparing_kernel_env_path"
+        );
+        assert_eq!(
+            auto_room.launch_completion(1),
+            Some(crate::notebook_sync_server::KernelLaunchCompletion::Released)
+        );
+        assert_eq!(
+            auto_room
+                .state
+                .read(|sd| sd.read_state().kernel.lifecycle)
+                .unwrap(),
+            RuntimeLifecycle::Running(KernelActivity::Idle)
+        );
+        match auto_room.try_begin_auto_launch() {
+            crate::notebook_sync_server::AutoLaunchAdmission::Admitted(a) => {
+                a.release_without_cooldown()
+            }
+            _ => panic!("superseded auto-launch must release without cooldown"),
+        }
     }
 }

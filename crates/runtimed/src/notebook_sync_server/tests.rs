@@ -15382,10 +15382,6 @@ async fn auto_launch_no_peers_abort_stands_when_no_peer_waiting() {
     }
 }
 
-/// Success disposition at the launch exit site: `finish_auto_launch_success`
-/// must write Running(Idle) and reopen the gate with no cooldown. Deleting
-/// `attempt.succeed()` inside it drops the token as a failure, arms the 5s
-/// cooldown after every successful launch, and fails the admission assertion.
 #[tokio::test]
 async fn local_environment_preparation_abort_preserves_kernel_for_surviving_owner() {
     let (_tmp, room) = gate_test_room();
@@ -16105,6 +16101,11 @@ async fn local_environment_apply_preflight_preserves_active_kernel_and_document(
     );
 }
 
+/// Success disposition at the launch exit site: `complete_kernel_launch`
+/// must write Running(Idle) and reopen the gate with no cooldown. Deleting
+/// `attempt.succeed_with_agent(...)` inside it drops the token as a failure,
+/// arms the 5s cooldown after every successful launch, and fails the admission
+/// assertion.
 #[tokio::test]
 async fn auto_launch_success_disposition_reopens_gate_immediately() {
     let (_tmp, room) = gate_test_room();
@@ -16120,13 +16121,19 @@ async fn auto_launch_success_disposition_reopens_gate_immediately() {
     room.expect_runtime_agent("runtime-agent:test");
     assert!(room.mark_runtime_agent_connected("runtime-agent:test"));
 
-    finish_auto_launch_success(
-        &room,
-        "python",
-        "uv",
-        "runtime-agent:test",
-        LaunchedEnvConfig::default(),
-        attempt,
+    crate::kernel_launch_pipeline::complete_kernel_launch(
+        crate::kernel_launch_pipeline::CompleteLaunchContext {
+            trigger: crate::kernel_launch_pipeline::LaunchTrigger::Auto,
+            room: &room,
+            attempt,
+            runtime_agent_id: "runtime-agent:test",
+            kernel_type: "python",
+            env_source: &notebook_protocol::connection::EnvSource::Prewarmed(
+                notebook_protocol::connection::PackageManager::Uv,
+            ),
+            launched_config: &LaunchedEnvConfig::default(),
+            apply: None,
+        },
     )
     .await;
 
@@ -16165,13 +16172,19 @@ async fn cancelled_auto_launch_success_is_stopped_before_gate_reopens() {
     *room.current_runtime_agent_id.write().await = Some("runtime-agent:test".to_string());
     assert_eq!(room.cancel_in_flight_launch(), Some(1));
 
-    finish_auto_launch_success(
-        &room,
-        "python",
-        "uv",
-        "runtime-agent:test",
-        LaunchedEnvConfig::default(),
-        attempt,
+    crate::kernel_launch_pipeline::complete_kernel_launch(
+        crate::kernel_launch_pipeline::CompleteLaunchContext {
+            trigger: crate::kernel_launch_pipeline::LaunchTrigger::Auto,
+            room: &room,
+            attempt,
+            runtime_agent_id: "runtime-agent:test",
+            kernel_type: "python",
+            env_source: &notebook_protocol::connection::EnvSource::Prewarmed(
+                notebook_protocol::connection::PackageManager::Uv,
+            ),
+            launched_config: &LaunchedEnvConfig::default(),
+            apply: None,
+        },
     )
     .await;
 

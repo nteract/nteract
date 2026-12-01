@@ -10,24 +10,23 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
 
-use notebook_doc::presence;
 use notebook_protocol::connection::{EnvSource, LaunchSpec, PackageManager};
-use runtime_doc::{KernelActivity, KernelErrorReason, RuntimeLifecycle};
+use runtime_doc::{KernelErrorReason, RuntimeLifecycle};
 
 use crate::async_outcome::{recv_oneshot_with_timeout, TimedOneShot};
 use crate::daemon::Daemon;
 use crate::kernel_launch_pipeline::{
-    merge_launch_env_vars, overlay_env_vars, prepare_environment, resolve_prewarmed_packages,
-    verify_pixi_toml_ipykernel, LaunchTrigger, PrepareEnvContext, PreparedEnvironment,
+    complete_kernel_launch, merge_launch_env_vars, overlay_env_vars, prepare_environment,
+    resolve_prewarmed_packages, verify_pixi_toml_ipykernel, CompleteLaunchContext, LaunchTrigger,
+    PrepareEnvContext, PreparedEnvironment,
 };
 use crate::notebook_sync_server::{
     build_launched_config, captured_env_disk_state, captured_env_for_runtime,
-    captured_env_source_override, check_and_broadcast_sync_state, check_inline_deps,
-    extract_pixi_toml_deps, promote_inline_deps_to_project, publish_environment_launch_error,
-    reset_starting_state, reset_starting_state_with_outcome, resolve_metadata_snapshot,
-    send_runtime_agent_request_with_captured_env_repair, update_kernel_presence_locked,
-    CapturedEnvRuntime, KernelLaunchAttempt, KernelLaunchCommitRejection, KernelLaunchCompletion,
-    ManualLaunchAdmission, NotebookRoom, ResetOutcome,
+    captured_env_source_override, check_inline_deps, extract_pixi_toml_deps,
+    promote_inline_deps_to_project, publish_environment_launch_error, reset_starting_state,
+    reset_starting_state_with_outcome, resolve_metadata_snapshot,
+    send_runtime_agent_request_with_captured_env_repair, CapturedEnvRuntime, KernelLaunchAttempt,
+    KernelLaunchCompletion, ManualLaunchAdmission, NotebookRoom, ResetOutcome,
 };
 use crate::protocol::NotebookResponse;
 use crate::requests::guarded;
@@ -482,116 +481,20 @@ async fn complete_manual_launch(
             error: "Kernel launch lost its manual launch ownership".to_string(),
         });
     };
-    let env_source_label = env_source.as_str().to_string();
-    let mut persistence = Ok(());
-    let commit_result = {
-        let (mut doc, mut config, mut presence_state) = tokio::join!(
-            async {
-                if apply.is_some() {
-                    Some(room.doc.write().await)
-                } else {
-                    None
-                }
-            },
-            room.runtime_agent_launched_config.write(),
-            room.broadcasts.presence.write()
-        );
-        attempt.succeed_with_agent(runtime_agent_id, || {
-            *config = Some(launched_config.clone());
-            update_kernel_presence_locked(
-                &mut presence_state,
-                &room.broadcasts.presence_tx,
-                presence::KernelStatus::Idle,
-                &env_source_label,
-            );
-            if let Err(e) = room.state.with_doc(|sd| {
-                sd.set_lifecycle(&RuntimeLifecycle::Running(KernelActivity::Idle))?;
-                let name = launched_config
-                    .installed_kernelspec
-                    .as_ref()
-                    .map_or(kernel_type, |s| s.name.as_str());
-                sd.set_kernel_info(name, kernel_type, &env_source_label)?;
-                let identity = launched_config.local_environment.as_ref();
-                sd.set_local_environment_identity(
-                    identity.map_or("", |e| e.id.as_str()),
-                    identity.map_or("", |e| e.name.as_str()),
-                    identity.and_then(|e| e.python_version.as_deref()),
-                )?;
-                sd.set_prewarmed_packages(&launched_config.prewarmed_packages)?;
-                sd.set_runtime_agent_id(runtime_agent_id)?;
-                Ok(())
-            }) {
-                warn!("[runtime-state] {}", e);
-            }
-            room.set_active_kernel_launch(
-                runtime_agent_id.to_string(),
-                kernel_type.to_string(),
-                env_source.clone(),
-            );
-            *room
-                .preparing_kernel_env_path
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = None;
-            if let Some((lease, binding)) = apply {
-                if let Some(doc) = doc.as_deref_mut() {
-                    persistence = match lease.observed_heads().map(|heads| {
-                        guarded::validate_dependencies_unchanged_since_observed(doc, &heads)
-                    }) {
-                        Some(Err(_)) => Err(anyhow::anyhow!(
-                            "Kernel started but notebook metadata changed; selection not saved"
-                        )),
-                        _ => crate::kernelspec::persist(
-                            room,
-                            doc,
-                            launched_config.installed_kernelspec.as_ref(),
-                            kernel_type,
-                        ),
-                    };
-                }
-                lease.commit(
-                    binding,
-                    persistence.is_err().then(|| kernel_type.to_string()),
-                );
-            } else {
-                room.local_environment_selection
-                    .record_launch(launched_config.installed_kernelspec.as_ref());
-            }
-        })
-    };
-
-    match commit_result {
-        Ok(()) => {
-            check_and_broadcast_sync_state(room).await;
-            persistence.map_err(|e| NotebookResponse::Error {
-                error: format!("{e:#}"),
-            })
-        }
-        Err((cancelled_attempt, KernelLaunchCommitRejection::Cancelled)) => {
-            // Shutdown won the gate before success was linearized. Keep the
-            // token until cleanup finishes so no successor can launch beside
-            // the kernel or agent we are stopping.
-            let _ = crate::requests::shutdown_kernel::handle(room).await;
-            cancelled_attempt.finish_cancelled();
-            Err(NotebookResponse::Error {
-                error: "Kernel launch cancelled by ShutdownKernel".to_string(),
-            })
-        }
-        Err((superseded_attempt, KernelLaunchCommitRejection::AgentUnavailable)) => {
-            drop(superseded_attempt);
-            let details = "Kernel launch was superseded by a newer runtime agent";
-            reset_starting_state_with_outcome(
-                room,
-                Some(runtime_agent_id),
-                ResetOutcome::Error {
-                    reason: None,
-                    details,
-                },
-            )
-            .await;
-            Err(NotebookResponse::Error {
-                error: details.to_string(),
-            })
-        }
+    match complete_kernel_launch(CompleteLaunchContext {
+        trigger: LaunchTrigger::Manual,
+        room,
+        attempt,
+        runtime_agent_id,
+        kernel_type,
+        env_source,
+        launched_config,
+        apply,
+    })
+    .await
+    {
+        None => Ok(()),
+        Some(err) => Err(err),
     }
 }
 
@@ -2027,6 +1930,7 @@ mod tests {
     use super::*;
     use crate::blob_store::BlobStore;
     use crate::notebook_sync_server::{AutoLaunchAdmission, ManualLaunchAdmission, NotebookRoom};
+    use runtime_doc::KernelActivity;
 
     pub(super) fn test_room() -> (tempfile::TempDir, Arc<NotebookRoom>) {
         let tmp = tempfile::TempDir::new().unwrap();
