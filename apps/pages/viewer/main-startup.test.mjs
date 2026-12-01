@@ -1023,6 +1023,43 @@ test("Back to an address with ?thread= opens that thread, as a direct load does"
   assert.equal(await until(() => panel()), "t1", "Back opens it again");
   assert.equal(location.search, "?thread=t1");
 });
+test("a thread asked for on a visit that never loaded its comments stays with that visit", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target }) =>
+      open ? createElement("div", { id: "page-comments" }, target?.id ?? "") : null,
+  };
+  history.replaceState(null, "", "/");
+  await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
+  await settle();
+  // Following a row: the Page's open never finishes before Back.
+  globalThis.__openPage = () => new Promise(() => {});
+  history.pushState(null, "", `/p/${ROADMAP}?thread=t1`);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  history.pushState(null, "", "/");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  // A later plain visit to the same Page asked for no thread.
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Thread fixture");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [{ id: "t1", state: "open" }] });
+    return session;
+  };
+  history.pushState(null, "", `/p/${ROADMAP}`);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await until(() => document.querySelector('[aria-label="Comments"]'));
+  await settle();
+  assert.equal(document.querySelector("#page-comments"), null, "no thread opened");
+  assert.equal(location.search, "");
+});
 const pageAction = (label) =>
   [...document.querySelectorAll(".fake-page-actions button")].find(
     (button) => button.textContent === label,

@@ -704,8 +704,12 @@ function App() {
   ) {
     // A thread to show once the Page's comments are in, as ?thread= does on
     // a direct load. The address names it too, so a reload, a copied
-    // address or Back shows it again.
-    if (thread && id) setLinkedThread({ pageId: id, id: thread });
+    // address or Back shows it again. Every new visit sets or clears it, so
+    // one that never reached its comments can't open a thread on a later
+    // visit; a reopen in place (historyMode "none") keeps it.
+    if (historyMode !== "none")
+      setLinkedThread(thread && id ? { pageId: id, id: thread } : { id: null });
+    else if (thread && id) setLinkedThread({ pageId: id, id: thread });
     if (historyMode !== "none")
       writePageRoute(projectId ?? id, {
         replace: historyMode === "replace",
