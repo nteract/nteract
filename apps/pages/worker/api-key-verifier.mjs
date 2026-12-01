@@ -3,12 +3,12 @@
  * Anaconda is the only provider (identity-provider.mjs), so this asks its
  * account service through the notebook cloud's verifier. A second provider
  * with keys of its own is chosen here; auth.mjs only sees `verifyApiKey`. */
-import { authenticateAnacondaApiKeyRequest } from "@cloud/identity.ts";
+import { authenticateAnacondaApiKeyRequest } from "@nteract/session";
 import { isolateSingleFlight } from "./isolate-setup.mjs";
 
 // One lookup per token at a time in this isolate (isolate-setup.mjs). The hold
 // outlasts the verifier's own cache of a lookup, which it keeps for 60 s
-// (ANACONDA_API_KEY_CACHE_TTL_MS in @cloud/identity.ts).
+// (ANACONDA_API_KEY_CACHE_TTL_MS in @nteract/session).
 const apiKeyLookup = isolateSingleFlight({ holdMs: 65_000 });
 
 // What the verifier throws for a valid key whose scopes stop short of the one

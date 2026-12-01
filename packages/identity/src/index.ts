@@ -1,4 +1,14 @@
 export {
+  BEARER_AUTH_TOKEN_PROTOCOL_PREFIX,
+  DEV_AUTH_TOKEN_HEADER,
+  DEV_AUTH_TOKEN_PROTOCOL_PREFIX,
+  NOTEBOOK_CLOUD_WEBSOCKET_PROTOCOL,
+  encodePrincipalComponent,
+  isLoopbackHostHeader,
+  isLoopbackHostname,
+  trustsLoopbackRequestHeaders,
+} from "./auth-protocol";
+export {
   CONNECTION_SCOPES,
   allowsAclMutation,
   allowsBlobUpload,

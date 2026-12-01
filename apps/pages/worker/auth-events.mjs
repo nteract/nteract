@@ -214,7 +214,7 @@ export function sessionRowPrincipal(row) {
 }
 
 // One line per API key per isolate cache window, matching the provider
-// lookup's 60 s cache in @cloud/identity.ts. Keys stay in this isolate's
+// lookup's 60 s cache in @nteract/session. Keys stay in this isolate's
 // memory only, as they already do in that cache.
 const API_KEY_WINDOW_MS = 60_000;
 const API_KEY_ENTRIES = 256;

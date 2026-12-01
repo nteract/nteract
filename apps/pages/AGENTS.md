@@ -82,11 +82,9 @@ TypeScript source directly.
 
 - Import a shared package by name: `@nteract/identity`, `@nteract/session`,
   `@nteract/local-oidc`, `@nteract/output-frame`. Don't add a relative import
-  that leaves `apps/pages`. A few older ones remain; move one to a package name
-  when you touch it.
-- `@cloud/*` reaches into `apps/notebook-cloud/src`. Don't add imports through
-  it. When Pages needs code from there, move the code into a package first and
-  import the package from both apps.
+  that leaves `apps/pages`, and don't reach into `apps/notebook-cloud/src`.
+  When Pages needs shared code, move it into a package under `packages/` first
+  and import the package from both apps.
 
 When adding a shared source directory, include all three items in one pull
 request:

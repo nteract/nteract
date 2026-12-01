@@ -7,7 +7,6 @@ on:
   pull_request:
     paths:
       - apps/pages/**
-      - apps/notebook-cloud/src/**
       - packages/local-oidc/src/**
       - packages/output-frame/**
       - packages/identity/**
@@ -22,7 +21,6 @@ on:
     branches: [main]
     paths:
       - apps/pages/**
-      - apps/notebook-cloud/src/**
       - packages/local-oidc/src/**
       - packages/output-frame/**
       - packages/identity/**
