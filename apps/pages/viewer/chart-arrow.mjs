@@ -1,8 +1,6 @@
-// A chart's view of an Arrow table: Arrow's shape, with each value converted,
-// as it is read, to a form Vega reads. The chart Worker
-// (chart-dataflow.mjs) reads a chart's Arrow IPC bytes through `chartTable`,
-// and `datasetRows` copies them into the row objects Vega reads in one pass,
-// so no column is copied first. Arrow only: no DOM, no WASM.
+// A chart's view of a decoded Arrow table: Arrow's shape, with each value
+// converted on read to a plain form Vega reads (`decimalNumber`, `chartReader`,
+// and `chartTable`). Arrow only: no DOM, no WASM.
 //
 // Values, by Arrow type:
 // - Decimal: numbers, scaled by the field's scale (12.34, not 1234; a

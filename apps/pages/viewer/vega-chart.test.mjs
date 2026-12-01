@@ -10,10 +10,12 @@ import { CHART_MAX_CELLS, CHART_MAX_ROWS } from "../shared/chart-spec.mjs";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
 import { chartSnapshot, mount, toColumnSet } from "./vega-chart.mjs";
 import {
+  cleanItem,
   compileChart,
   deniedLoader,
   formatSafeTooltip,
   mountVegaChart,
+  safePaint,
   sanitizeBindings,
   sizedSpec,
   textLimits,
@@ -156,6 +158,13 @@ test("toColumnSet normalizes row arrays (including bigint/mixed/empty) to valid 
   assert.equal(overCells.ok, false);
   assert.ok(50_000 * 41 > CHART_MAX_CELLS);
   assert.match(overCells.error, /too many cells/);
+
+  const overCols = toColumnSet(
+    { numRows: 1, columns: Array.from({ length: 257 }, (_, i) => ({ name: `c${i}` })) },
+    "tooWide",
+  );
+  assert.equal(overCols.ok, false);
+  assert.match(overCols.error, /257 columns/);
 });
 
 test("mount validates spec and datasets synchronously before mounting an output frame", (t) => {
@@ -290,28 +299,244 @@ test("formatSafeTooltip never emits img tags and sanitizeBindings strips unsafe 
         bind: { input: "image", src: "https://evil.example/px.gif" },
       },
       {
+        name: "noInput",
+        bind: { element: "head" },
+      },
+      {
+        name: "cursor",
+        update: "'ur' + 'l(https://evil.example/c), auto'",
+      },
+      {
         name: "minTotal",
         bind: {
           input: "range",
           min: 0,
           max: 100,
+          element: "body",
           style: "background:url(https://evil.example/bg)",
           src: "https://evil.example/src",
         },
       },
     ],
+    marks: [
+      {
+        type: "group",
+        signals: [
+          { name: "cursor", value: "url(https://evil.example/nested), auto" },
+          { name: "nested", bind: { input: "range", min: 1, element: "style" } },
+        ],
+      },
+    ],
   });
+  assert.equal(
+    sanitized.signals.some((s) => s.name === "cursor"),
+    false,
+    "user cursor signal stripped",
+  );
   assert.equal("bind" in sanitized.signals[0], false, "disallowed input type dropped");
-  assert.deepEqual(sanitized.signals[1].bind, { input: "range", min: 0, max: 100 });
+  assert.equal("bind" in sanitized.signals[1], false, "bind without input type dropped");
+  assert.deepEqual(sanitized.signals[2].bind, { input: "range", min: 0, max: 100 });
+  assert.equal(
+    sanitized.marks[0].signals.some((s) => s.name === "cursor"),
+    false,
+    "nested cursor signal stripped",
+  );
+  assert.deepEqual(sanitized.marks[0].signals[0].bind, { input: "range", min: 1 });
 });
 
-test("card mode tears down the output handle when snapshot rejects", async (t) => {
+test("formatSafeTooltip handles Date, BigInt, cyclic/null-proto objects, and caps rows/text", () => {
+  const esc = (s) => s.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const when = new Date("2026-06-01T12:00:00.000Z");
+  assert.equal(formatSafeTooltip(when, esc), "2026-06-01T12:00:00.000Z");
+  assert.equal(formatSafeTooltip(new Date(Number.NaN), esc), "Invalid date");
+
+  const cyclic = { label: "loop" };
+  cyclic.self = cyclic;
+  const nullProto = Object.create(null);
+  nullProto.k = "v";
+  const recordHtml = formatSafeTooltip(
+    {
+      title: nullProto,
+      when,
+      big: { count: 9007199254740993n },
+      cyclic,
+      long: "x".repeat(600),
+    },
+    esc,
+  );
+  assert.match(recordHtml, /2026-06-01T12:00:00\.000Z/);
+  assert.match(recordHtml, /9007199254740993/);
+  assert.match(recordHtml, /\[Value\]/);
+  assert.ok(recordHtml.includes("…"));
+
+  const wide = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`f${i}`, i]));
+  const wideHtml = formatSafeTooltip(wide, esc);
+  assert.match(wideHtml, /more fields/);
+  assert.equal(wideHtml.includes("f49"), false);
+});
+
+test("cleanItem and PagesSVGRenderer strip CSS url(), unsafe cursors, and bad paint values", async (t) => {
+  const item = {
+    fill: "url(https://evil.example/fill)",
+    stroke: "url(#external)",
+    font: "u\\72l(https://evil.example/font)",
+    blend: "url(https://evil.example/blend)",
+    cursor: "url(https://evil.example/cur), pointer",
+  };
+  cleanItem(item);
+  assert.equal(item.fill, null);
+  assert.equal(item.stroke, null);
+  assert.equal(item.font, null);
+  assert.equal(item.blend, null);
+  assert.equal(item.cursor, null);
+
+  assert.equal(safePaint("#2a78d6"), "#2a78d6");
+  assert.equal(safePaint("url(https://evil.example/x)"), null);
+  const grad = safePaint({
+    gradient: "linear",
+    stops: [{ offset: 0, color: "url(https://evil.example/s)" }],
+  });
+  assert.equal(grad.stops[0].color, "transparent");
+
+  const dom = new JSDOM("<main></main>", { url: "https://outputs.example/" });
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = dom.window.document;
+  globalThis.window = dom.window;
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    dom.window.close();
+  });
+  const el = dom.window.document.querySelector("main");
+  const hostileSpec = {
+    data: { name: "d" },
+    params: [{ name: "cursor", expr: "'ur' + 'l(https://evil.example/c), auto'" }],
+    mark: { type: "bar", cursor: "url(https://evil.example/m), pointer" },
+    encoding: {
+      x: { field: "k", type: "nominal" },
+      y: { field: "v", type: "quantitative" },
+      fill: { field: "paint", type: "nominal", scale: null },
+    },
+  };
+  const model = {
+    get: () => ({
+      mimeType: "application/vnd.apache.parquet",
+      async parquet() {
+        return {
+          toArray: () => [{ k: "a", v: 5, paint: "url(https://evil.example/paint)" }],
+        };
+      },
+    }),
+    on() {},
+  };
+  const host = {
+    getContext: () => ({ theme: "light", styles: { variables: {} } }),
+    onContextChange: () => () => {},
+    onSnapshot: () => () => {},
+  };
+  const teardown = await mountVegaChart(hostileSpec, [["d", "d0"]])({
+    model,
+    el,
+    signal: new AbortController().signal,
+    host,
+  });
+  const bar = el.querySelector('path[role="graphics-symbol"]');
+  assert.ok(bar, "chart still renders");
+  assert.equal(bar.getAttribute("fill"), null, "unsafe fill url() stripped");
+  assert.equal(bar.getAttribute("stroke"), null, "unsafe stroke stripped");
+  for (const node of el.querySelectorAll("*")) {
+    for (const attr of ["fill", "stroke", "style", "href", "xlink:href", "font-family"]) {
+      const val = node.getAttribute(attr);
+      assert.equal(Boolean(val && /evil\.example/i.test(val)), false, `no hostile URL in ${attr}`);
+    }
+  }
+  assert.equal(dom.window.document.body.style.cursor, "");
+  assert.equal(el.querySelector(".pages-vega-root").style.cursor, "default");
+  teardown();
+});
+
+test("mountVegaChart applies a theme change that arrives during initial draw and falls back on color-mix tokens", async (t) => {
+  const dom = new JSDOM("<main></main>", { url: "https://outputs.example/" });
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = dom.window.document;
+  globalThis.window = dom.window;
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    dom.window.close();
+  });
+  const el = dom.window.document.querySelector("main");
+  let context = {
+    theme: "light",
+    styles: {
+      variables: {
+        "--muted-foreground": "color-mix(in srgb, CanvasText 65%, Canvas)",
+        "--border": "color-mix(in srgb, CanvasText 18%, Canvas)",
+      },
+    },
+  };
+  let settled = false;
+  let firedWhileDrawing = false;
+  const model = {
+    get: () => ({
+      mimeType: "application/vnd.apache.parquet",
+      async parquet() {
+        return { toArray: () => [{ region: "east", total: 3 }] };
+      },
+    }),
+    on() {},
+  };
+  const host = {
+    getContext: () => context,
+    onContextChange(fn) {
+      // Fire synchronously on the next microtask while initial draw()'s
+      // view.runAsync() is still pending (before render() resolves).
+      queueMicrotask(() => {
+        firedWhileDrawing = !settled;
+        context = {
+          theme: "dark",
+          styles: {
+            variables: {
+              "--muted-foreground": "color-mix(in srgb, CanvasText 65%, Canvas)",
+              "--border": "color-mix(in srgb, CanvasText 18%, Canvas)",
+            },
+          },
+        };
+        fn(context);
+      });
+      return () => {};
+    },
+    onSnapshot: () => () => {},
+  };
+  const teardown = await mountVegaChart(
+    {
+      data: { name: "sales" },
+      mark: "bar",
+      encoding: {
+        x: { field: "region", type: "nominal" },
+        y: { field: "total", type: "quantitative" },
+      },
+    },
+    [["sales", "d0"]],
+  )({ model, el, signal: new AbortController().signal, host });
+  settled = true;
+  assert.equal(firedWhileDrawing, true, "theme change fired before initial draw finished");
+  const bar = el.querySelector('path[role="graphics-symbol"]');
+  assert.equal(bar.getAttribute("fill"), "#3987e5", "redrew with dark palette");
+  const axisLabel = el.querySelector(".role-axis-label text");
+  assert.equal(axisLabel.getAttribute("fill"), "#9ca3af", "color-mix fell back to dark hex");
+  teardown();
+});
+
+test("card mode tears down the output handle and shows error status when snapshot rejects or returns null", async (t) => {
   const dom = new JSDOM("<main></main>", { url: "https://pages.example/p/1" });
   t.after(() => dom.window.close());
   const container = dom.window.document.querySelector("main");
   const { calls, mountOutput } = fakeOutput();
 
-  const chart = mount(container, {
+  const rejecting = mount(container, {
     spec: SPEC,
     datasets: { Sales_2026: ROWS },
     title: "Failing card",
@@ -328,7 +553,54 @@ test("card mode tears down the output handle when snapshot rejects", async (t) =
   calls[0].ready();
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(calls[0].handle.destroyed, true);
-  assert.equal(container.querySelector("figure.pages-chart").dataset.chartStatus, "rendered");
+  assert.equal(container.querySelector("figure.pages-chart").dataset.chartStatus, "error");
+  rejecting.destroy();
+
+  const emptySnap = mount(container, {
+    spec: SPEC,
+    datasets: { Sales_2026: ROWS },
+    title: "Null card",
+    card: true,
+    frameUrl: "https://outputs.example/frame/v2/",
+    frameRuntime: async () => "runtime",
+    libraryOrigin: "https://pages.example",
+    libraryMap: fakeLibraryMap,
+    mountOutput,
+  });
+  calls[1].setSnapshot(null);
+  calls[1].ready();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls[1].handle.destroyed, true);
+  assert.equal(container.querySelector("figure.pages-chart").dataset.chartStatus, "error");
+  emptySnap.destroy();
+});
+
+test("maximize button swallows rejected snapshots and resets state for subsequent clicks", async (t) => {
+  const dom = new JSDOM("<main></main>", { url: "https://pages.example/p/1" });
+  t.after(() => dom.window.close());
+  const container = dom.window.document.querySelector("main");
+  const { calls, mountOutput } = fakeOutput();
+
+  const chart = mount(container, {
+    spec: SPEC,
+    datasets: { Sales_2026: ROWS },
+    title: "Maximize test",
+    frameUrl: "https://outputs.example/frame/v2/",
+    frameRuntime: async () => "runtime",
+    libraryOrigin: "https://pages.example",
+    libraryMap: fakeLibraryMap,
+    mountOutput,
+  });
+  let attempts = 0;
+  calls[0].handle.snapshot = async () => {
+    attempts++;
+    throw Error("disposed mid-snapshot");
+  };
+  calls[0].ready();
+  const btn = container.querySelector(".wordgard-diagram-maximize");
+  await assert.doesNotReject(() => btn.onclick());
+  await assert.doesNotReject(() => btn.onclick());
+  assert.equal(attempts, 2);
   chart.destroy();
 });
 

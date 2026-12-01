@@ -794,7 +794,7 @@
    Until the chart draws, the embed reserves the height this browser last
    drew it at (`--pages-view-reserve`, set by wordgard-views.mjs from
    view-heights.mjs), or the default, 401px: what a Vega-Lite bar chart with
-   a title and no height in its spec draws at here (vega-chart.mjs
+   a title and no height in its spec draws at here (vega-frame.mjs
    DEFAULT_HEIGHT for the plot, plus the x axis, the frame and the title
    row), measured in Chromium with a 1280px window (scripts/views-layout-smoke.mjs).
    The frame with its sentence stretches to fill the reserve, and the

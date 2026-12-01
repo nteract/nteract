@@ -28,19 +28,25 @@ const loadFrameRuntime = () =>
 
 function readMeta(doc, name) {
   const selector = `meta[name="${name}"]`;
-  return (
-    doc.querySelector(selector)?.content ??
-    doc.defaultView?.parent?.document?.querySelector?.(selector)?.content ??
-    null
-  );
+  const local = doc.querySelector(selector)?.content;
+  if (local != null) return local;
+  try {
+    return doc.defaultView?.parent?.document?.querySelector?.(selector)?.content ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function resolveLibraryOrigin(doc) {
   const configured = readMeta(doc, "pages-library-origin");
   if (configured) return configured;
   if (doc.location?.origin && doc.location.origin !== "null") return doc.location.origin;
-  const parentOrigin = doc.defaultView?.parent?.location?.origin;
-  if (parentOrigin && parentOrigin !== "null") return parentOrigin;
+  try {
+    const parentOrigin = doc.defaultView?.parent?.location?.origin;
+    if (parentOrigin && parentOrigin !== "null") return parentOrigin;
+  } catch {
+    // Cross-origin parent frames deny reading parent.location.
+  }
   return doc.location?.origin ?? "";
 }
 
@@ -97,6 +103,12 @@ export function toColumnSet(dataset, name = "data") {
         error: `The dataset "${name}" has ${rows.toLocaleString("en-US")} rows; a chart reads at most ${CHART_MAX_ROWS.toLocaleString("en-US")}.`,
       };
     }
+    if (dataset.columns.length > MAX_COLUMNS) {
+      return {
+        ok: false,
+        error: `The dataset "${name}" has ${dataset.columns.length} columns; a chart reads at most ${MAX_COLUMNS}.`,
+      };
+    }
     const cells = rows * dataset.columns.length;
     if (cells > CHART_MAX_CELLS) {
       return {
@@ -122,7 +134,7 @@ export function toColumnSet(dataset, name = "data") {
   for (const row of dataset) {
     if (!row || typeof row !== "object") continue;
     for (const key of Object.keys(row)) {
-      if (!key || key === "__proto__" || seen.has(key)) continue;
+      if (!key || key === "__proto__" || key.length > 256 || seen.has(key)) continue;
       seen.add(key);
       names.push(key);
     }
@@ -244,6 +256,7 @@ export function mount(
   let viewer = null;
   let outputHandle = null;
   let snapshotHost = null;
+  let mountSeq = 0;
   let maximizing = false;
   let destroyed = false;
 
@@ -283,6 +296,8 @@ export function mount(
       }
       if (destroyed) return;
       viewer = openImageViewer({ image: img, label: title || "Chart", opener: maximize });
+    } catch {
+      // Snapshot failed or frame disposed while maximizing; leave the chart mounted.
     } finally {
       maximizing = false;
     }
@@ -355,6 +370,8 @@ export function mount(
         return;
       }
       try {
+        const seq = ++mountSeq;
+        teardownOutput();
         // Card captures run inside an offscreen child iframe whose window is
         // not the caller's window. Mount the temporary snapshot frame in the
         // caller's own document at the card canvas's width so the bootstrap's
@@ -390,7 +407,7 @@ export function mount(
             files,
             libraryOrigin,
             onState(state, error) {
-              if (destroyed) return;
+              if (destroyed || seq !== mountSeq) return;
               if (state === "failed") {
                 teardownOutput();
                 show("error", error || "Could not draw this chart.");
@@ -404,27 +421,34 @@ export function mount(
                 show("rendered");
                 return;
               }
-              void outputHandle
-                .snapshot({ scale: 2 })
+              // Defer reading `outputHandle` by one microtask so a synchronous
+              // `onState("ready")` during `mountOutput()` sees the assigned handle.
+              void Promise.resolve()
+                .then(() => {
+                  if (destroyed || seq !== mountSeq || !outputHandle) return null;
+                  return outputHandle.snapshot({ scale: 2 });
+                })
                 .then((snap) => {
-                  if (destroyed) return;
+                  if (destroyed || seq !== mountSeq) return;
                   teardownOutput();
-                  if (snap) {
-                    const img = doc.createElement("img");
-                    img.className = "pages-chart-snapshot";
-                    img.src = pngDataUrl(snap.bytes);
-                    img.alt = title || "Chart";
-                    img.width = snap.width;
-                    img.height = snap.height;
-                    img.style.cssText = "display:block;width:100%;height:auto";
-                    canvas.replaceChildren(img);
+                  if (!snap) {
+                    show("error", "Could not draw this chart.");
+                    return;
                   }
+                  const img = doc.createElement("img");
+                  img.className = "pages-chart-snapshot";
+                  img.src = pngDataUrl(snap.bytes);
+                  img.alt = title || "Chart";
+                  img.width = snap.width;
+                  img.height = snap.height;
+                  img.style.cssText = "display:block;width:100%;height:auto";
+                  canvas.replaceChildren(img);
                   show("rendered");
                 })
                 .catch(() => {
-                  if (destroyed) return;
+                  if (destroyed || seq !== mountSeq) return;
                   teardownOutput();
-                  show("rendered");
+                  show("error", "Could not draw this chart.");
                 });
             },
           },
