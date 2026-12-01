@@ -86,8 +86,8 @@ default ([Body-text search](REFERENCE.md#body-text-search)). No profile sets
 | `PAGES_SEARCH_INDEX` | Search |
 | --- | --- |
 | Unset, or empty after trimming | On, under the label `1` |
-| `false` | Off |
-| An epoch label: 1 to 32 letters, digits, `.`, `_` or `-` | On, under that label |
+| `false`, `0`, `off` or `no`, in any letter case | Off |
+| Any other epoch label: 1 to 32 letters, digits, `.`, `_` or `-` | On, under that label |
 | Anything else | Off. A mistyped value never runs under the default label |
 
 - **Search on.** Each Page host pushes its Page to its readers' Catalogs when

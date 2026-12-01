@@ -5454,8 +5454,8 @@ On by default. The Worker's `PAGES_SEARCH_INDEX` sets it
 | Value | Search |
 | --- | --- |
 | Unset, or empty after trimming | On, under the label `1` |
-| `false` | Off |
-| An epoch label: 1 to 32 letters, digits, `.`, `_` or `-` | On, under that label |
+| `false`, `0`, `off` or `no`, in any letter case | Off |
+| Any other epoch label: 1 to 32 letters, digits, `.`, `_` or `-` | On, under that label |
 | Anything else | Off. A mistyped value never runs under the default label |
 
 With search off, no Page host or Catalog reads or writes anything described

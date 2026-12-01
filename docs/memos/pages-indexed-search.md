@@ -88,7 +88,7 @@ object. It is the first Durable Object SQL in Pages.
 
 | File | What it does |
 | --- | --- |
-| [search-gate.mjs](../../apps/pages/worker/search-gate.mjs) | `PAGES_SEARCH_INDEX`: unset is on under the label `1`, `false` is off, a valid label is on under that label, anything else is off. |
+| [search-gate.mjs](../../apps/pages/worker/search-gate.mjs) | `PAGES_SEARCH_INDEX`: unset is on under the label `1`; `false`, `0`, `off` and `no` are off; any other valid label is on under that label; anything else is off. |
 | [user-search-index.mjs](../../apps/pages/worker/user-search-index.mjs) | The index: tables, a fenced push, a fenced removal, activity, `searchIndex` and `mergeHits`. |
 | [search-push.mjs](../../apps/pages/worker/search-push.mjs) | The Page host's side, with no I/O: who receives a Page's rows, what one push carries, and the plan for one sync pass. |
 | [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs) | The Page host's sync passes as a state machine: when one runs, what it stores before it sends, how it retries. |
@@ -519,9 +519,9 @@ Made 2026-11-30.
    ([agent-search-guide.mjs](../../apps/pages/agent-search-guide.mjs)),
    which `/llms.txt` links only where search is on.
 8. **Body-text search is on by default.** A deployment that does not set
-   `PAGES_SEARCH_INDEX` runs search under the label `1`. Only an explicit
-   `false` turns it off. An invalid value is off too, so a typo never runs
-   under the default label.
+   `PAGES_SEARCH_INDEX` runs search under the label `1`. An explicit
+   `false` turns it off, as do `0`, `off` and `no`. An invalid value is off
+   too, so a typo never runs under the default label.
 
 ## Open questions
 

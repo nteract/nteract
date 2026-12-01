@@ -27,9 +27,24 @@ test("search is on by default, off with false, and on under any other valid labe
   }
   assert.equal(searchIndexEpoch({}), DEFAULT_SEARCH_INDEX_EPOCH);
   assert.equal(searchIndexEpoch(undefined), DEFAULT_SEARCH_INDEX_EPOCH);
-  // `false`, and every value that is not a valid label, is off: a typo never
-  // runs under the default label.
-  for (const value of ["false", " false ", false, "x".repeat(33), "a b", "on!", "FALSE!"]) {
+  // The off values in any case, and every value that is not a valid label,
+  // are off: `off` or `0` is never a label, and a typo never runs under the
+  // default label.
+  for (const value of [
+    "false",
+    " false ",
+    false,
+    "FALSE",
+    "0",
+    0,
+    "off",
+    "Off",
+    "no",
+    "x".repeat(33),
+    "a b",
+    "on!",
+    "FALSE!",
+  ]) {
     assert.equal(searchIndexEpoch({ PAGES_SEARCH_INDEX: value }), null, String(value));
     assert.equal(searchIndexEnabled({ PAGES_SEARCH_INDEX: value }), false, String(value));
   }

@@ -4,16 +4,21 @@ export const DEFAULT_SEARCH_INDEX_EPOCH = "1";
 /** An epoch label: 1 to 32 letters, digits, `.`, `_` or `-`. */
 const EPOCH_LABEL = /^[A-Za-z0-9._-]{1,32}$/;
 
+/** The values that turn search off, compared without case. They are never
+ * labels: a deployment that writes `off` or `0` means off. */
+const OFF_VALUES = new Set(["false", "0", "off", "no"]);
+
 /**
  * The setting for body-text search: `PAGES_SEARCH_INDEX`.
  *
  * Search is on by default. Unset, or empty after trimming, is on under the
- * label DEFAULT_SEARCH_INDEX_EPOCH. `false` is off. Any other valid label is
- * on under that label. Any value that is not a valid label is off: a
- * mistyped value never runs under the default label, where it would hide a
+ * label DEFAULT_SEARCH_INDEX_EPOCH. `false` is off, and so are `0`, `off`
+ * and `no`, in any letter case (OFF_VALUES). Any other valid label is on
+ * under that label. Any value that is not a valid label is off: a mistyped
+ * value never runs under the default label, where it would hide a
  * deployment's intent to change the label or to turn search off. A
  * non-string value (a wrangler `vars` boolean or number) reads as its
- * string form, so `false` is off and `2` is the label `2`.
+ * string form, so `false` and `0` are off and `2` is the label `2`.
  *
  * On, a Page host keeps a search push record (worker/search-push-writer.mjs)
  * and sends its content to its readers' Catalogs, each Catalog keeps index
@@ -45,7 +50,7 @@ export function searchIndexEpoch(env) {
   const raw = env?.PAGES_SEARCH_INDEX;
   const value = raw === undefined || raw === null ? "" : String(raw).trim();
   if (!value) return DEFAULT_SEARCH_INDEX_EPOCH;
-  if (value === "false" || !EPOCH_LABEL.test(value)) return null;
+  if (OFF_VALUES.has(value.toLowerCase()) || !EPOCH_LABEL.test(value)) return null;
   return value;
 }
 
