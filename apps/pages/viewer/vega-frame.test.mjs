@@ -1,0 +1,121 @@
+// Sizing of a Vega-Lite chart in its output frame (viewer/vega-frame.mjs):
+// a single or layered chart fills the frame's width exactly, axes included.
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as vega from "vega";
+import { expressionInterpreter } from "vega-interpreter";
+import {
+  compileChart,
+  FRAME_PADDING,
+  frameSize,
+  sizedSpec,
+  textLimits,
+  themeConfig,
+} from "./vega-frame.mjs";
+
+const theme = { dark: false, text: "#111", muted: "#666", line: "#ddd", font: "sans-serif" };
+const start = Date.parse("2026-11-29T09:00:00Z");
+const rows = Array.from({ length: 600 }, (_, i) => ({
+  at: new Date(start + i * 300_000).toISOString(),
+  n: (i * 7) % 13,
+}));
+const layered = (size = {}) => ({
+  data: { name: "disconnects" },
+  ...size,
+  layer: [
+    {
+      mark: "bar",
+      encoding: {
+        x: {
+          field: "at",
+          type: "temporal",
+          timeUnit: "utcyearmonthdatehoursminutes",
+          axis: { format: "%b %d %H:%M", title: null },
+        },
+        y: { field: "n", type: "quantitative", title: "Disconnects" },
+      },
+    },
+    {
+      mark: "rule",
+      transform: [{ filter: "datum.n >= 12" }],
+      encoding: { x: { field: "at", type: "temporal" } },
+    },
+  ],
+});
+
+/** Draw `spec` at `width` headlessly; the SVG's size and its text's extent. */
+async function draw(spec, width) {
+  const config = themeConfig(theme, textLimits(spec, width));
+  const view = new vega.View(vega.parse(compileChart(spec, width, config), null, { ast: true }), {
+    expr: expressionInterpreter,
+    renderer: "none",
+  });
+  view.data("disconnects", rows);
+  await view.runAsync();
+  const svg = await view.toSVG();
+  view.finalize();
+  const [, w, h] = svg.match(/<svg[^>]* width="([\d.]+)" height="([\d.]+)"/);
+  return { width: Number(w), height: Number(h) };
+}
+
+test("frameSize reads a container width or height as unset", () => {
+  assert.deepEqual(frameSize({ mark: "bar", width: "container" }), { mark: "bar" });
+  assert.deepEqual(frameSize({ mark: "bar", width: "container", height: 180 }), {
+    mark: "bar",
+    height: 180,
+  });
+  assert.deepEqual(frameSize({ mark: "bar", height: "container" }), { mark: "bar" });
+  const own = { mark: "bar", width: 400 };
+  assert.equal(frameSize(own), own);
+});
+
+test("a container width sizes like no width", () => {
+  for (const size of [{}, { width: "container" }]) {
+    const sized = sizedSpec(layered(size), 890);
+    assert.equal(sized.width, 890);
+    assert.equal(sized.height, 260);
+    assert.ok(textLimits(layered(size), 890).title.limit > 0);
+    const compiled = compileChart(layered(size), 890, themeConfig(theme));
+    assert.deepEqual(compiled.autosize, { type: "fit-x", contains: "padding" });
+    assert.deepEqual(compiled.padding, FRAME_PADDING);
+  }
+  const withHeight = compileChart(
+    layered({ width: "container", height: 180 }),
+    890,
+    themeConfig(theme),
+  );
+  assert.equal(withHeight.autosize.type, "fit-x");
+  assert.equal(sizedSpec(layered({ height: "container" }), 890).height, 260);
+});
+
+test("a layered chart draws exactly as wide as its frame, axes included", async () => {
+  for (const width of [890, 700, 342]) {
+    for (const size of [{}, { width: "container" }, { width: "container", height: 180 }]) {
+      const drawn = await draw(layered(size), width);
+      assert.equal(drawn.width, width, `${JSON.stringify(size)} at ${width}`);
+    }
+  }
+  const tall = await draw(layered({ width: "container", height: 180 }), 890);
+  assert.ok(tall.height > 180, "an explicit height is the plot's, axes added");
+});
+
+test("a spec's own numeric width, padding or autosize stays the spec's", async () => {
+  const wide = await draw(layered({ width: 1400 }), 890);
+  assert.equal(wide.width, 1400);
+  assert.deepEqual(compileChart(layered({ padding: 12 }), 890, themeConfig(theme)).padding, 12);
+  const own = compileChart(layered({ autosize: "pad" }), 890, themeConfig(theme));
+  assert.notDeepEqual(own.autosize, { type: "fit-x", contains: "padding" });
+  assert.notDeepEqual(own.padding, FRAME_PADDING);
+});
+
+test("a composite spec keeps its natural size", () => {
+  const concat = {
+    data: { name: "disconnects" },
+    hconcat: [layered(), layered()].map(({ data: _data, ...view }) => view),
+  };
+  assert.equal(sizedSpec(concat, 890), concat);
+  assert.deepEqual(textLimits(concat, 890), {});
+  const compiled = compileChart(concat, 890, themeConfig(theme));
+  assert.notDeepEqual(compiled.autosize, { type: "fit-x", contains: "padding" });
+  assert.notDeepEqual(compiled.padding, FRAME_PADDING);
+});

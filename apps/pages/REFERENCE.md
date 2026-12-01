@@ -2628,7 +2628,12 @@ history state. Each source version is fetched and decoded once
 cross-origin `@nteract/output-frame` sandbox as a `ColumnSet` file, where the
 `@nteract/vega-chart` catalog module ([viewer/vega-frame.mjs](viewer/vega-frame.mjs))
 renders the interactive Vega-Lite chart with `vega-interpreter` and per-item
-SVG sanitization. A data name whose source is missing, or whose pinned
+SVG sanitization. The chart sits in the text column with no card around it.
+A single or layered spec with no width, or `width: "container"`, fills the
+column's width with its axes and labels inside, and redraws when the column
+resizes; a `"container"` height takes the default plot height. A spec's own
+numeric width and a composite spec (concat, facet, repeat) keep their size
+and scroll sideways when wider than the column. A data name whose source is missing, or whose pinned
 revision the history no longer holds, draws as no rows with one sentence
 naming the source under the chart. A spec `checkChartSpec` refuses, or one
 the renderer refuses at draw, shows its sentence; a chart that throws
