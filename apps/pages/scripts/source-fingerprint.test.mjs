@@ -16,7 +16,7 @@ test("artifact fingerprints need source only; builds also reject missing or stal
   };
   for (const file of ["package.json", "upstream-provenance.json"])
     write(`apps/pages/${file}`, "{}");
-  for (const file of ["patch-upstream.mjs", "setup.mjs", "UPSTREAM.md"])
+  for (const file of ["patch-upstream.mjs", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
     write(`apps/pages/${file}`, "");
   write("apps/pages/view.mjs", 'import { mount } from "@nteract/output-frame";');
   const packageRoot = path.join(root, "packages/output-frame");

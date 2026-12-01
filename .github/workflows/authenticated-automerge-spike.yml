@@ -12,7 +12,6 @@ on:
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
-      - patches/wordgard@0.7.0.patch
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
       - src/components/markdown/mermaid-renderer.ts
@@ -28,7 +27,6 @@ on:
       - packages/output-frame/**
       - packages/identity/**
       - packages/session/**
-      - patches/wordgard@0.7.0.patch
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
       - src/components/markdown/mermaid-renderer.ts

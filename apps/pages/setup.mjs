@@ -3,12 +3,15 @@ import * as nodeFs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { patchUpstream } from "./patch-upstream.mjs";
+import { patchWordgard } from "./patch-wordgard.mjs";
 
 export const revision = "afec0444191a5a662e065f24193bef58ab07122a";
 const repoUrl = "https://github.com/automerge/automerge-repo.git";
 const cache = ".source-cache/automerge-repo";
 const target = "upstream/packages/automerge-repo";
 const linkedRepo = path.join("node_modules", "@automerge", "automerge-repo");
+const installedWordgard = path.join("node_modules", "wordgard");
+const stagingWordgard = path.join("node_modules", ".wordgard-patched");
 const usage = "Usage: setup.mjs";
 
 const defaultRun = (file, args, options = {}) =>
@@ -26,6 +29,7 @@ export function setup(
     out = defaultOut,
     fs = nodeFs,
     patch = patchUpstream,
+    patchEditor = patchWordgard,
   } = {},
 ) {
   if (args.length > 0) throw new Error(usage);
@@ -34,7 +38,18 @@ export function setup(
     exec === defaultRun ? out(file, argv, options) : String(exec(file, argv, options) ?? "").trim();
 
   chdir(root);
-  const { existsSync, mkdirSync, cpSync, readFileSync, writeFileSync, rmSync, symlinkSync } = fs;
+  const {
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    cpSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    writeFileSync,
+    rmSync,
+    symlinkSync,
+  } = fs;
 
   if (!existsSync(path.join("node_modules", "@automerge"))) {
     throw new Error(
@@ -107,6 +122,19 @@ export function setup(
       2,
     ) + "\n",
   );
+
+  // Materialize a local writable copy of wordgard before patching so pnpm's
+  // hardlinked content-addressed store is never mutated, and link its .pnpm
+  // sibling node_modules so wordgard's own transitive dependencies resolve.
+  if (existsSync(installedWordgard) && lstatSync(installedWordgard).isSymbolicLink()) {
+    const resolvedWordgard = realpathSync(installedWordgard);
+    rmSync(stagingWordgard, { recursive: true, force: true });
+    cpSync(resolvedWordgard, stagingWordgard, { recursive: true });
+    symlinkSync(path.dirname(resolvedWordgard), path.join(stagingWordgard, "node_modules"), "dir");
+    patchEditor(stagingWordgard);
+    rmSync(installedWordgard, { recursive: true, force: true });
+    renameSync(stagingWordgard, installedWordgard);
+  }
 
   // Build upstream/packages/automerge-repo and link it into node_modules so
   // plain Node, tsx, tsc, esbuild, and vitest all resolve it natively without

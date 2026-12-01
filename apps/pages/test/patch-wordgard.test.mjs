@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-test("installed wordgard@0.7.0 carries the three pnpm-patched editor fixes", () => {
+test("installed wordgard@0.7.0 carries the three staged editor fixes", () => {
   const pkg = JSON.parse(
     readFileSync(new URL("../node_modules/wordgard/package.json", import.meta.url), "utf8"),
   );

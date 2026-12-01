@@ -17,9 +17,10 @@ from the repository root. Setup fetches the exact public upstream commit into
 source-hash-checked patches in `patch-upstream.mjs`, compiles the TypeScript
 package, and links it at `node_modules/@automerge/automerge-repo`.
 `upstream-provenance.json` records the revision and before / after hashes of
-every patched file. Wordgard 0.7.0 editor fixes are applied via pnpm
-`patchedDependencies` (`patches/wordgard@0.7.0.patch`) and verified by
-`test/patch-wordgard.test.mjs`; `test/setup.test.mjs` covers `setup.mjs`.
+every patched file. Setup also materializes a writable local copy of Wordgard
+0.7.0 at `node_modules/wordgard` and applies the source-hash-checked fixes in
+`patch-wordgard.mjs` without mutating pnpm's store. `test/patch-wordgard.test.mjs`
+verifies the patched Wordgard install and `test/setup.test.mjs` covers `setup.mjs`.
 
 Pages syncs with plain Automerge sync messages through its own
 `SedimentreeBackend`, `AutomergeSyncBackend` (`sync/backend.mjs`).

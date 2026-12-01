@@ -150,16 +150,12 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
     "package.json",
     "upstream-provenance.json",
     "patch-upstream.mjs",
+    "patch-wordgard.mjs",
     "setup.mjs",
     "UPSTREAM.md",
   ])
     add(path.join(app, name));
-  for (const name of [
-    "package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "patches/wordgard@0.7.0.patch",
-  ])
+  for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"])
     if (existsSync(path.join(root, name))) add(path.join(root, name));
   const files = Object.fromEntries(
     [...inputs]

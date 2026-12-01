@@ -30,27 +30,10 @@
 
         craneLib = (crane.mkLib pkgs).overrideToolchain (_: rustToolchain);
 
-        pnpm_11 = (pkgs.callPackage (nixpkgs + "/pkgs/development/tools/pnpm/generic.nix") {
+        pnpm_11 = pkgs.callPackage (nixpkgs + "/pkgs/development/tools/pnpm/generic.nix") {
           nodejs = pkgs.nodejs_22;
           version = "11.9.0";
           hash = "sha256-K1Z6pmAmI4B4rC4KM77D/r1g6WKYeqxpdFbzGAgZsoc=";
-        }).overrideAttrs (old: {
-          postInstall = (old.postInstall or "") + ''
-            chmod +x "$out/bin/pnpm" "$out/bin/pnpx" 2>/dev/null || true
-            find "$out" -path '*/bin/*.cjs' -exec chmod +x {} + 2>/dev/null || true
-          '';
-        });
-
-        # nixpkgs fetchPnpmDeps runs `pnpm config set manage-package-manager-versions false`
-        # for pnpm 10; pnpm 11 rejects that key in global config.yaml, so pass it via env.
-        pnpm_11_fetch = (pkgs.writeShellScriptBin "pnpm" ''
-          if [ "$1" = "config" ] && [ "$2" = "set" ] && [ "$3" = "manage-package-manager-versions" ]; then
-            exit 0
-          fi
-          export npm_config_manage_package_manager_versions=false
-          exec "${pnpm_11}/bin/pnpm" "$@"
-        '') // {
-          inherit (pnpm_11) version;
         };
 
         # Shared dependency lists
@@ -118,16 +101,11 @@
           pname = "nteract-desktop-js";
           inherit version;
           src = filteredSrc;
-          pnpm = pnpm_11_fetch;
           fetcherVersion = 2;
-          # pnpm 11 records build-dir symlinks under v11/projects/ (nixpkgs strips v10/projects/ only).
-          preFixup = ''
-            rm -rf "$out/v11/projects"
-          '';
           # The Nix workflow updates this only after matching pnpmDeps.drvPath.
           # For a lockfile change, run `nix build .#pnpmDeps --no-link` and copy
           # that derivation's "got:" hash here; keep pnpm_11's hash unchanged.
-          hash = "sha256-UM3EkvgOCZROBhjP72gFmOHm8OnwQf4NxwXQ9U21lmw=";
+          hash = "sha256-QcaV6fEWmu2wkAOHYP+P2FPGJlBu/4XjpHc/q4hhiho=";
         };
 
         jsBuild = pkgs.stdenv.mkDerivation {

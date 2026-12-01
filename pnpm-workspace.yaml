@@ -4,9 +4,6 @@ packages:
   - packages/runtimed-node/npm/*
   - plugins/nteract/*
 
-patchedDependencies:
-  'wordgard@0.7.0': patches/wordgard@0.7.0.patch
-
 allowBuilds:
   '@fortawesome/fontawesome-free': true
   '@sentry/cli': false
