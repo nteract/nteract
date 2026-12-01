@@ -1,7 +1,7 @@
 // The Pages library (/ and /pages) and /projects mounted in jsdom under
 // StrictMode, with list_pages and list_projects answered by a fake tool.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -83,16 +83,29 @@ const projectId = "prj_2b160b47-6df1-4983-81eb-489ca5a26812";
 const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000 - 60 * 1000).toISOString();
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
+const mountedRoots = new Set();
+afterEach(async () => {
+  for (const unmount of Array.from(mountedRoots)) await unmount();
+});
+
 async function mount(element) {
   const host = document.createElement("div");
   document.body.replaceChildren(host);
   const root = createRoot(host);
+  let unmounted = false;
+  const unmount = async () => {
+    if (unmounted) return;
+    unmounted = true;
+    mountedRoots.delete(unmount);
+    await act(() => root.unmount());
+  };
+  mountedRoots.add(unmount);
   await act(() => root.render(createElement(StrictMode, null, element)));
   await settle();
   return {
     host,
     rerender: (next) => act(() => root.render(createElement(StrictMode, null, next))),
-    unmount: () => act(() => root.unmount()),
+    unmount,
   };
 }
 const click = (element, init = {}) =>
@@ -168,6 +181,9 @@ const libraryProps = (overrides) => ({
   view: {},
   // The account search_pages answers for in these tests (bodyAnswer).
   principal: "user:alice",
+  // Non-ticking clock by default so a mounted Library never leaves a ref'd
+  // 60s setInterval alive in Node if an assertion throws before unmount.
+  clock: stoppedClock(),
   // Each mount's own memory of search_pages, as a fresh tab has.
   searchMemory: new Map(),
   // The body-search chunk, already resolved: its import never waits on the
@@ -191,12 +207,14 @@ const libraryProps = (overrides) => ({
 const NOW = new Date(2026, 10, 3, 12, 0).getTime();
 const HOUR = 60 * 60 * 1000;
 const ago = (ms) => new Date(NOW - ms).toISOString();
-/** A fixed clock for date groups and Last activity labels. */
-const fixedClock = () => {
+/** A clock that reads `now` on connect without starting a ref'd timer. */
+const stoppedClock = (now = Date.now) => {
   const scheduler = new VirtualTimeScheduler();
   scheduler.maxFrames = 0;
-  return new Clock({ now: () => NOW, scheduler });
+  return new Clock({ now, scheduler });
 };
+/** A fixed clock for date groups and Last activity labels. */
+const fixedClock = () => stoppedClock(() => NOW);
 const CATALOG = [
   { page_id: id(1), title: "Roadmap", project_id: projectId, updated_at: ago(HOUR) },
   { page_id: id(2), title: "Their plan", shared: true, updated_at: ago(26 * HOUR) },
@@ -1775,6 +1793,19 @@ function searchingTool(calls, answer, pages = []) {
     return name === "search_pages" ? later(() => answer(args)) : listing(name, args);
   };
 }
+/** Like searchingTool, but records each deferred search_pages reply
+ * synchronously and returns its promise directly so tests settle it inside
+ * `await settle()` without a setTimeout(0)-vs-setTimeout(0) race under load. */
+function deferredSearchingTool(calls, replies, pages = []) {
+  const listing = catalogTool([], pages);
+  return (name, args) => {
+    calls.push([name, args]);
+    if (name !== "search_pages") return listing(name, args);
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+}
 const searchFor = async (host, value) => {
   await setInput(host.querySelector('input[type="search"]'), value);
   await submitSearch(host);
@@ -1950,16 +1981,7 @@ test("clearing the box takes the section away at once; a newer search dims it un
   const calls = [];
   const replies = [];
   const app = await mount(
-    createElement(
-      Library,
-      libraryProps({
-        tool: searchingTool(calls, () => {
-          const reply = deferred();
-          replies.push(reply);
-          return reply.promise;
-        }),
-      }),
-    ),
+    createElement(Library, libraryProps({ tool: deferredSearchingTool(calls, replies) })),
   );
   const { host } = app;
   await searchFor(host, "heron");
@@ -2145,11 +2167,7 @@ test("a library that doesn't know its account asks no body search until it does"
 test("fast typing sends one body search to a deployment without it", async () => {
   const calls = [];
   const replies = [];
-  const tool = searchingTool(calls, () => {
-    const reply = deferred();
-    replies.push(reply);
-    return reply.promise;
-  });
+  const tool = deferredSearchingTool(calls, replies);
   const app = await mount(createElement(Library, libraryProps({ tool })));
   await searchFor(app.host, "her");
   await searchFor(app.host, "heron");
@@ -2170,11 +2188,7 @@ test("fast typing sends one body search to a deployment without it", async () =>
 test("fast typing before search is known shows the newest query's matches", async () => {
   const calls = [];
   const replies = [];
-  const tool = searchingTool(calls, () => {
-    const reply = deferred();
-    replies.push(reply);
-    return reply.promise;
-  });
+  const tool = deferredSearchingTool(calls, replies);
   const app = await mount(createElement(Library, libraryProps({ tool })));
   await searchFor(app.host, "her");
   await searchFor(app.host, "heron");
