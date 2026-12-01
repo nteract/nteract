@@ -60,7 +60,7 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // so the catalog has a budget in characters of JSON. The budget is a round
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
-const TOOL_CATALOG_BUDGET = 25_000;
+const TOOL_CATALOG_BUDGET = 23_000;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
@@ -335,7 +335,6 @@ test("search_pages is listed and callable by default, and neither where search i
   ]);
   assert.deepEqual(listed.inputSchema.properties.access.enum, ["owned", "shared"]);
   assert.deepEqual(listed.inputSchema.required, []);
-  assert.equal(listed.inputSchema.additionalProperties, false);
   assert.equal(SEARCH_TOOL.name, "search_pages");
 
   const calls = [];
@@ -387,6 +386,17 @@ test("MCP tools omit regex patterns on Project IDs so clients pass prj_ and sp_ 
 });
 
 test("every Page tool takes project_id in place of page_id for Project content", async () => {
+  const init = await handleMcp(
+    request("initialize", {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "project-content-test", version: "1" },
+    }),
+    async () => assert.fail("initialize must not invoke a tool"),
+  );
+  const { instructions } = (await init.json()).result;
+  assert.match(instructions, /pass project_id prj_… instead of page_id, never both, to Page tools/);
+  assert.doesNotMatch(instructions, /document_id/);
   const addressed = [
     "read_page",
     "read_page_changes",
@@ -401,8 +411,9 @@ test("every Page tool takes project_id in place of page_id for Project content",
     const { inputSchema } = tools.find((tool) => tool.name === name);
     const { page_id, project_id } = inputSchema.properties;
     assert.equal(page_id.type, "string", name);
-    assert.match(project_id.description, /never both/i, name);
-    // Exactly one of the two: neither is in required; oneOf says which.
+    assert.equal(project_id.type, "string", name);
+    assert.doesNotMatch(project_id.description ?? "", /document_id/, name);
+    // Exactly one of the two: neither is in required; instructions state the rule.
     assert.ok(!inputSchema.required.includes("page_id"), name);
     assert.ok(!inputSchema.required.includes("project_id"), name);
     assert.equal(inputSchema.oneOf, undefined);
@@ -553,7 +564,6 @@ test("MCP advertises typed image insertion and echoes its exact receipt as struc
   const schema = descriptor.inputSchema.properties.operations.items;
   assert.ok(schema.properties.op.enum.includes("insert_image"));
   assert.deepEqual(schema.required, ["op"]);
-  assert.equal(schema.additionalProperties, false);
   const asset_id = "a".repeat(64);
   const receipt = {
     page_id: pageId,
@@ -1068,7 +1078,6 @@ test("create_page_asset_upload advertises a client's complete file descriptor an
     "mime_type",
   ]);
   assert.deepEqual(fileSchema.required, ["download_url", "file_id"]);
-  assert.equal(fileSchema.additionalProperties, false);
   // page_id or project_id; file is optional.
   assert.deepEqual(descriptor.inputSchema.required, []);
   assert.equal(descriptor.inputSchema.oneOf, undefined);
@@ -1446,6 +1455,7 @@ test("every write takes a nonce, a Page write a revision, and nothing takes head
 
 test("tool schemas omit wire-bloat validation constraints enforced by the host", () => {
   const bloated = [
+    "additionalProperties",
     "maxLength",
     "minLength",
     "minimum",
