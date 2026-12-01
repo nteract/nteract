@@ -1670,6 +1670,11 @@ mod tests {
         assert_prewarmed_auto_launch_detects_dep_drift(PackageManager::Pixi).await;
     }
 
+    #[tokio::test]
+    async fn prewarmed_conda_auto_launch_detects_inline_dep_added_during_preparation() {
+        assert_prewarmed_auto_launch_detects_dep_drift(PackageManager::Conda).await;
+    }
+
     async fn assert_prewarmed_auto_launch_detects_dep_drift(manager: PackageManager) {
         let dir = tempfile::tempdir().unwrap();
         let room = Arc::new(NotebookRoom::new_fresh(
@@ -1697,7 +1702,8 @@ mod tests {
             match manager {
                 PackageManager::Uv => metadata.add_uv_dependency("polars"),
                 PackageManager::Pixi => metadata.add_pixi_dependency("polars"),
-                _ => unreachable!("test covers UV and Pixi"),
+                PackageManager::Conda => metadata.add_conda_dependency("polars"),
+                PackageManager::Unknown(_) => unreachable!("test requires a known package manager"),
             }
             doc.set_metadata_snapshot(&metadata).unwrap();
         }
@@ -1752,7 +1758,8 @@ mod tests {
             let removed = match manager {
                 PackageManager::Uv => doc.remove_uv_dependency("polars"),
                 PackageManager::Pixi => doc.remove_pixi_dependency("polars"),
-                _ => unreachable!("test covers UV and Pixi"),
+                PackageManager::Conda => doc.remove_conda_dependency("polars"),
+                PackageManager::Unknown(_) => unreachable!("test requires a known package manager"),
             };
             assert!(removed.unwrap());
         }
