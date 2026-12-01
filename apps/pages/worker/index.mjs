@@ -49,8 +49,6 @@ import { checkViewBindings, readView, setView, validateViewOperation } from "../
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.mjs";
 import { inlineSourceArguments, storeInlineSources } from "./inline-sources.mjs";
 import { MAX_VIEWS, validViewId } from "../shared/views.mjs";
-import { CHART_WORKER_CSP, CHUNK_PATH } from "../shared/chart-worker-csp.mjs";
-import { setResponseHeaders } from "./response-headers.mjs";
 import { viewDocUuid } from "../shared/document-ids.mjs";
 import {
   commentsDocUuid,
@@ -2275,13 +2273,6 @@ const gateway = {
         );
       if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/internal/"))
         return json({ error: "Not found" }, 404);
-      // A chart Worker runs under the CSP delivered with its own script, so
-      // every viewer chunk carries one that allows nothing. Set here, not in
-      // public/_headers, so it holds wherever this Worker serves the assets.
-      if (CHUNK_PATH.test(url.pathname))
-        return setResponseHeaders(await env.ASSETS.fetch(request), [
-          ["Content-Security-Policy", CHART_WORKER_CSP],
-        ]);
       // A Page link with a slug: the shell titled with the slug's words, for
       // link previews (page-shell.mjs).
       const publicOrigin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;

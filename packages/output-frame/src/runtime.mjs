@@ -17,7 +17,15 @@ let context;
 let session;
 let frameData;
 const contextListeners = new Set();
-lifetime.signal.addEventListener("abort", () => contextListeners.clear(), { once: true });
+let snapshotHandler = null;
+lifetime.signal.addEventListener(
+  "abort",
+  () => {
+    contextListeners.clear();
+    snapshotHandler = null;
+  },
+  { once: true },
+);
 const stop = () => {
   state = outputTransition(state, "dispose");
   lifetime.abort();
@@ -97,6 +105,42 @@ function connect(event) {
       }
       return;
     }
+    if (data?.type === "snapshot") {
+      if (state !== "ready" || typeof data.id !== "number") return;
+      if (!snapshotHandler) {
+        send({ type: "snapshot", id: data.id, snapshot: null });
+        return;
+      }
+      try {
+        const scale = Number.isFinite(data.scale) && data.scale > 0 ? Math.min(data.scale, 4) : 2;
+        const result = await snapshotHandler({ scale });
+        if (lifetime.signal.aborted) return;
+        if (
+          result?.bytes instanceof Uint8Array &&
+          result.bytes.byteLength >= 8 &&
+          result.bytes.byteLength <= 5 * 1024 * 1024 &&
+          Number.isFinite(result.width) &&
+          result.width > 0 &&
+          Number.isFinite(result.height) &&
+          result.height > 0
+        ) {
+          const bytes = new Uint8Array(result.bytes);
+          port.postMessage(
+            {
+              type: "snapshot",
+              id: data.id,
+              snapshot: { bytes, width: result.width, height: result.height },
+            },
+            [bytes.buffer],
+          );
+          return;
+        }
+      } catch (error) {
+        console.error("Output snapshot failed", error);
+      }
+      if (!lifetime.signal.aborted) send({ type: "snapshot", id: data.id, snapshot: null });
+      return;
+    }
     if (state !== "loading" || data?.type !== "mount") return;
     // Transition before the first interruptible step: duplicate mount
     // messages cannot import another module or replay initialize.
@@ -163,6 +207,14 @@ function connect(event) {
               contextListeners.add(listener);
               return () => contextListeners.delete(listener);
             },
+            onSnapshot(handler) {
+              if (typeof handler !== "function")
+                throw Error("Snapshot handler must be a function.");
+              snapshotHandler = handler;
+              return () => {
+                if (snapshotHandler === handler) snapshotHandler = null;
+              };
+            },
           },
         },
       );
@@ -173,12 +225,15 @@ function connect(event) {
       await created.render(root);
       lifetime.signal.throwIfAborted();
       session = created;
+      // Report the rendered natural height before "rendered" reveals the frame
+      // so the host never flashes the placeholder height before shrinking.
+      const reportHeight = () =>
+        send({ type: "height", height: document.body.getBoundingClientRect().height });
+      reportHeight();
       phase("rendered");
       // The shell owns normal-flow layout. Measuring its flow-root body includes
       // child margins, floats and padding without a viewport-height feedback loop.
-      const observer = new ResizeObserver(() =>
-        send({ type: "height", height: document.body.getBoundingClientRect().height }),
-      );
+      const observer = new ResizeObserver(reportHeight);
       observer.observe(document.body);
       cleanup(() => observer.disconnect());
     } catch (error) {

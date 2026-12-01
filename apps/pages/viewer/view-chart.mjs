@@ -1,37 +1,27 @@
-// The chart chunk for view embeds (wordgard-views.mjs VIEW_RENDERER). Only a
-// Page that shows a view loads it, so the SVG renderer and the Parquet
-// decoder stay out of the editor chunk. Sift's WASM decodes each Parquet
-// source here into Arrow IPC bytes; the host only stores and serves the
-// Parquet. Vega and Vega-Lite run in the chart Worker (chart-worker.mjs), a
-// script of its own that `warm` or the first chart starts; `warm` also
-// loads Sift's WASM.
-import { setWasmUrl } from "@nteract/sift";
-import { SIFT_WASM_URL } from "pages-sift-assets";
+// The chart embed entry point: pairs view-embed.mjs with the ColumnSet
+// Parquet/CSV decoder (module-parquet.mjs configures Sift's WASM URL) and the
+// @nteract/output-frame Vega-Lite host adapter.
 import { checkChartSpec } from "../shared/chart-spec.mjs";
-import { mount as mountChart, warmCharts } from "./vega-chart.mjs";
-import { decodeArrow, warmDecoder } from "./view-arrow.mjs";
+import { parquetColumns } from "./module-parquet.mjs";
+import { mount as mountChart } from "./vega-chart.mjs";
 import { mountViewEmbed } from "./view-embed.mjs";
 
-setWasmUrl(SIFT_WASM_URL);
-
-/** Mount a view embed: `{ view$, sources, sourcesAnswer$ }` as
- * view-embed.mjs takes them. Returns `{ destroy }`. */
-export function mount(container, { view$, sources, sourcesAnswer$ = null, comments = null }) {
+/**
+ * Mount the view `view$` projects into `container` as an interactive
+ * Vega-Lite chart inside `@nteract/output-frame`. Returns `{ destroy }`.
+ */
+export function mount(
+  container,
+  { view$, sources, sourcesAnswer$, comments = null, card = false },
+) {
   return mountViewEmbed(container, {
     view$,
     sources,
     sourcesAnswer$,
-    comments,
-    decode: decodeArrow,
+    decode: parquetColumns,
     checkChartSpec,
     mount: mountChart,
+    comments,
+    card,
   });
-}
-
-/** Start `doc`'s chart Worker and Sift's Parquet decoder before a chart
- * needs them. Returns the function that lets the Worker go; the decoder,
- * once loaded, stays for the page. */
-export function warm(doc) {
-  void warmDecoder();
-  return warmCharts(doc);
 }

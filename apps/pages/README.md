@@ -68,45 +68,31 @@ fails on a release without them.
 ### Charts
 
 `viewer/vega-chart.mjs` renders Vega-Lite specs over caller-supplied datasets
-(rows, Arrow IPC bytes, or an Arrow table). Each `view` node references a
-`pages.view` entry containing the spec and source bindings
-([viewer/wordgard-views.mjs](viewer/wordgard-views.mjs)). The chart chunk
-(`viewer/view-chart.mjs`) lazy-loads near the viewport; cards and previews
-render a static figure without loading it.
+(decoded `ColumnSet` tables or plain row arrays) inside `@nteract/output-frame`.
+Each `view` node references a `pages.view` entry containing the spec and source
+bindings ([viewer/wordgard-views.mjs](viewer/wordgard-views.mjs)). The chart
+chunk (`viewer/view-chart.mjs`) lazy-loads near the viewport, and Vega /
+Vega-Lite (`viewer/vega-frame.mjs`) load lazily from the library catalog
+(`/catalog/<revision>/`) inside the cross-origin frame so no Vega code ships in
+the main viewer or Worker bundles.
 
-- **Worker isolation:** All charts on a Page share one Worker
-  (`viewer/chart-pool.mjs`) that runs draws serially (first draws ahead of
-  redraws) and posts the finished scenegraph back for SVG rendering. The page
-  never runs the Vega dataflow directly. Before Vega loads, the Worker strips
-  non-allowlisted globals and prototypes, including `navigator`
-  (`viewer/chart-lockdown.mjs`), and runs under
-  `Content-Security-Policy: default-src 'none'` (`shared/chart-worker-csp.mjs`).
-- **Static charts only:** Marks, axes, legends, and Vega's hover tooltip are
-  supported. Selections, bindings, `param` predicates, hover encodings, and
-  event streams are rejected.
-- **Comments on charts:** Readers with comment access can use **Comment on
-  chart** (beside Maximize) to open existing threads from the count or start a
-  new thread from the comment icon. Threads anchor to the chart node's
-  Automerge marker, survive source refreshes, and detach if the node is
-  deleted. Charts stay untinted, and comments target the whole chart rather
-  than a point or data revision.
-- **Untrusted specs and data:** `shared/chart-spec.mjs` allowlists named
-  datasets, marks (excluding `image`), encoding types, bounded transforms,
-  expression functions, keyword cursors, and rejects CSS `url()` in strings.
-  Numbers must be `0` or have magnitude in `[1e-150, 1e150]` to prevent Vega
-  bin-loop underflow; smaller data values clamp to `0`, and larger or
-  non-finite values become `null`. The Worker rejects compiled dataflows with
-  event streams, bindings, or unlisted operators, interprets expressions via
-  Vega's interpreter, and denies external loads. The page also rebuilds the
-  returned scenegraph from allowlisted mark types and sanitized styles
-  (`viewer/chart-scene.mjs`).
-- **Budgets and timeouts:** Datasets cap at 100,000 rows and 2,000,000 cells
-  (nested values included), with runtime range checks on bin, kde, and
-  regression transforms. A draw running past 8 seconds fails with
-  `This chart took too long to draw.`, replaces the Worker, and stays skipped
-  until its spec or data changes. Hidden tabs pause draws and terminate active
-  Workers. A maximum-size chart (100,000 points) draws in ~2 seconds in
-  Chromium, Firefox, and WebKit.
+- **Cross-origin iframe isolation:** Charts run inside the same
+  `sandbox="allow-scripts"` cross-origin `@nteract/output-frame` iframe as
+  module and anywidget views, using `vega-interpreter` under the frame's
+  no-`eval` CSP and denying external URL loads.
+- **Interactive charts:** Full Vega-Lite v6 interactivity is supported,
+  including `params` (point and interval selections, `bind: "scales"` pan/zoom,
+  bound sliders, dropdowns, radios, and checkboxes), hover tooltips, transforms,
+  and multi-view compositions.
+- **Comments, Maximize, cards, and previews:** Readers with comment access can
+  use **Comment on chart** (beside Maximize) to open existing threads from the
+  count or start a new thread. Maximize, grid card captures, and Published Link
+  Previews request a bounded PNG raster snapshot over the output frame's
+  MessagePort rather than injecting SVG into the authenticated main DOM.
+- **Admission and budgets:** `shared/chart-spec.mjs` enforces structural
+  admission (plain JSON, depth <= 32, <= 64 KiB, Vega-Lite `$schema`, and named
+  Page-source datasets with no `url`, inline `values`, or inline `datasets`).
+  Datasets cap at 100,000 rows and 2,000,000 cells.
 
 ### Sources inspector
 

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startLocalOutputFrame } from "./local-output-frame.mjs";
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PAGES_PORT || 9894);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid PAGES_PORT");
@@ -17,10 +18,17 @@ const origin = `http://${host}:${port}`;
 // A real local authsu can replace the loopback OIDC fixture. Use the Pages
 // origin registered with that issuer (upstream's default is localhost:9894).
 const authsuUrl = process.env.PAGES_AUTHSU_URL;
-// The build serves its view libraries from this origin. A frame host on
-// another origin admits them only over https, so module views that import a
-// library need a local frame host that admits this origin:
-// scripts/widget-catalog/serve.mjs, named with PAGES_OUTPUT_FRAME_URL.
+// The build serves its view libraries from this origin. When running on
+// localhost without an explicit PAGES_OUTPUT_FRAME_URL, start a local
+// loopback output-frame host on 127.0.0.1 so Vega-Lite and module views work
+// out of the box.
+const localOutputFrame =
+  !process.env.PAGES_OUTPUT_FRAME_URL && host === "localhost"
+    ? await startLocalOutputFrame(origin)
+    : null;
+const configuredFrameUrl = process.env.PAGES_OUTPUT_FRAME_URL
+  ? new URL(process.env.PAGES_OUTPUT_FRAME_URL).href
+  : localOutputFrame?.url;
 let secret;
 try {
   secret = (await readFile(path.join(app, "dist/.dev.vars"), "utf8")).match(
@@ -33,9 +41,7 @@ await writeFile(
   [
     `NOTEBOOK_CLOUD_APP_SESSION_SECRET=${secret}`,
     "NOTEBOOK_CLOUD_LOCAL_OIDC=true",
-    ...(process.env.PAGES_OUTPUT_FRAME_URL
-      ? [`PAGES_OUTPUT_FRAME_URL=${new URL(process.env.PAGES_OUTPUT_FRAME_URL).href}`]
-      : []),
+    ...(configuredFrameUrl ? [`PAGES_OUTPUT_FRAME_URL=${configuredFrameUrl}`] : []),
     ...(process.env.PAGES_E2E_ONLY === "true" ? ["PAGES_E2E_ONLY=true"] : []),
     `PAGES_CATALOG_INDEX=${process.env.PAGES_CATALOG_INDEX ?? "1"}`,
     // Body-text search (worker/search-gate.mjs) is on unless
@@ -71,4 +77,7 @@ const child = spawn(
   { cwd: app, stdio: "inherit" },
 );
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
-child.on("exit", (code) => process.exit(code ?? 1));
+child.on("exit", async (code) => {
+  await localOutputFrame?.close();
+  process.exit(code ?? 1);
+});

@@ -1,8 +1,8 @@
-// A view embed in a DOM with the real chart renderer, the chart Worker's
-// message loop in this process, and the real Arrow decoder: a Parquet source
-// decodes once into Arrow IPC bytes, draws, and a rewritten source redraws; a view that isn't on the Page and a removed
-// source each show their one sentence. Also measures what decoding and
-// drawing a 100,000-row source costs.
+// A view embed in a DOM with the real chart renderer, the real vega-frame
+// renderer in-process, and the real Parquet ColumnSet decoder: a Parquet
+// source decodes once, draws, and a rewritten source redraws; a view that
+// isn't on the Page and a removed source each show their one sentence. Also
+// measures what decoding and drawing a 100,000-row source costs.
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -13,14 +13,16 @@ import * as A from "@automerge/automerge";
 import { setWasmUrl } from "@nteract/sift";
 import { JSDOM } from "jsdom";
 import { tableFromIPC } from "apache-arrow";
-import { BehaviorSubject } from "rxjs";
+import { BehaviorSubject, of } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { checkChartSpec } from "../shared/chart-spec.mjs";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
+import { chartTable } from "./chart-arrow.mjs";
+import { parquetColumns } from "./parquet-columns.mjs";
 import { PageSourceStore } from "./page-source-store.mjs";
-import { InProcessWorker } from "../test/chart-worker-in-process.mjs";
-import { readDatasets } from "./chart-dataflow.mjs";
-import { setChartWorker } from "./vega-chart.mjs";
+import { mount as mountChart } from "./vega-chart.mjs";
+import { mountVegaChart } from "./vega-frame.mjs";
 import { decodeArrow } from "./view-arrow.mjs";
 import { DATAFRAME_LIMITS } from "./sift-dataset.mjs";
 import { VIEW_MEDIA_TYPE, projectView } from "./view-store.mjs";
@@ -32,10 +34,111 @@ setWasmUrl(
   `data:application/wasm;base64,${readFileSync(require.resolve("@nteract/sift/sift.wasm")).toString("base64")}`,
 );
 
-setChartWorker(() => new InProcessWorker());
+/** A decoded source's rows as the Arrow table reader produces them. */
+const arrowRows = (bytes) => {
+  const table = chartTable(tableFromIPC(bytes));
+  const fields = table.schema.fields
+    .map((f, index) => [f.name, table.getChildAt(index)])
+    .filter(([name]) => name !== "__proto__");
+  return Array.from({ length: table.numRows }, (_, rowIndex) => {
+    const row = Object.create(null);
+    for (const [name, vector] of fields) row[name] = vector.get(rowIndex);
+    return row;
+  });
+};
 
-/** A decoded source's rows as the chart Worker reads them. */
-const workerRows = (bytes) => readDatasets({ d: { ipc: bytes } }).d;
+const FAKE_VEGA_URL = `https://pages.example/catalog/${"a".repeat(64)}/nteract-vega-chart.js`;
+const fakeLibraryMap = () =>
+  of({ kind: "ready", libraries: { [VEGA_CHART_LIBRARY]: FAKE_VEGA_URL } });
+
+/** In-process output-frame adapter that runs the real vega-frame renderer in JSDOM. */
+function mountInProcess(container, input) {
+  return mountChart(container, {
+    ...input,
+    frameUrl: "https://outputs.example/frame/v2/",
+    frameRuntime: async () => "runtime",
+    libraryOrigin: "https://pages.example",
+    libraryMap: fakeLibraryMap,
+    mountOutput(canvas, payload, options) {
+      const entry = new TextDecoder().decode(payload.assets.entry.bytes);
+      const match = /mountVegaChart\(JSON\.parse\(("(?:[^"\\]|\\.)*")\),\s*(\[[\s\S]*\])\);/.exec(
+        entry,
+      );
+      const spec = JSON.parse(JSON.parse(match[1]));
+      const bindings = JSON.parse(match[2]);
+      const controller = new AbortController();
+      const target = canvas.ownerDocument.createElement("div");
+      canvas.append(target);
+      const model = {
+        get(key) {
+          const file = options.files?.[`data/${key}`];
+          if (!file) return undefined;
+          return {
+            mimeType: file.mimeType,
+            async parquet() {
+              const colSet = await file.columns();
+              return {
+                toArray() {
+                  const rows = [];
+                  for (let i = 0; i < colSet.numRows; i++) {
+                    const row = {};
+                    for (const col of colSet.columns) {
+                      if (col.nulls && !col.nulls[i]) {
+                        row[col.name] = null;
+                      } else if (col.type === "date") {
+                        row[col.name] = new Date(col.values[i]);
+                      } else {
+                        row[col.name] = col.values[i];
+                      }
+                    }
+                    rows.push(row);
+                  }
+                  return rows;
+                },
+              };
+            },
+          };
+        },
+        on() {},
+      };
+      const host = {
+        getContext: () => options.hostContext,
+        onContextChange: () => () => {},
+        onSnapshot: () => () => {},
+      };
+      let teardown;
+      void new Promise((resolve) => setTimeout(resolve, 15))
+        .then(() =>
+          controller.signal.aborted
+            ? null
+            : mountVegaChart(
+                spec,
+                bindings,
+              )({ model, el: target, signal: controller.signal, host }),
+        )
+        .then(
+          (cleanup) => {
+            teardown = cleanup;
+            if (!controller.signal.aborted) options.onState("ready");
+          },
+          (error) => {
+            if (!controller.signal.aborted) options.onState("failed", error?.message);
+          },
+        );
+      return {
+        frame: target,
+        setHostContext() {},
+        setData() {},
+        snapshot: async () => null,
+        destroy() {
+          controller.abort();
+          teardown?.();
+          target.remove();
+        },
+      };
+    },
+  });
+}
 
 const PAGE = "0b9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const asset = (char) => char.repeat(64);
@@ -193,7 +296,7 @@ test("a Parquet source decodes once into Arrow IPC bytes a chart reads", async (
 });
 
 test("each column reaches a chart in a form Vega reads", async () => {
-  const [row, empty] = workerRows(await decodeArrow(files.typed, DATAFRAME_LIMITS));
+  const [row, empty] = arrowRows(await decodeArrow(files.typed, DATAFRAME_LIMITS));
   assert.ok(!Object.hasOwn(row, "__proto__"));
   assert.equal(row.price, 12.34);
   assert.equal(row.big, 9007199254740992, "past the safe range: the nearest double");
@@ -212,7 +315,7 @@ test("each column reaches a chart in a form Vega reads", async () => {
 });
 
 test("timestamps read as epoch milliseconds in every unit, a zoned one as its instant", async () => {
-  const [row] = workerRows(await decodeArrow(files.stamps, DATAFRAME_LIMITS));
+  const [row] = arrowRows(await decodeArrow(files.stamps, DATAFRAME_LIMITS));
   const at = Date.UTC(2024, 0, 2, 3, 4, 5);
   assert.equal(row.s, at);
   assert.equal(row.ms, at + 123);
@@ -222,7 +325,7 @@ test("timestamps read as epoch milliseconds in every unit, a zoned one as its in
 });
 
 test("values inside lists, structs and maps read as numbers, and rows serialize", async () => {
-  const rows = workerRows(await decodeArrow(files.nested, DATAFRAME_LIMITS));
+  const rows = arrowRows(await decodeArrow(files.nested, DATAFRAME_LIMITS));
   const [row] = rows;
   assert.deepEqual({ ...row.record }, { count: 9007199254740992, price: 1.25 });
   assert.deepEqual(row.counts, [9007199254740992, null]);
@@ -232,7 +335,7 @@ test("values inside lists, structs and maps read as numbers, and rows serialize"
 });
 
 test("struct fields named like object members read their values, and map keys stay apart", async () => {
-  const [row] = workerRows(await decodeArrow(files.nested, DATAFRAME_LIMITS));
+  const [row] = arrowRows(await decodeArrow(files.nested, DATAFRAME_LIMITS));
   const members = row.members;
   for (const [name, value] of Object.entries({
     constructor: 1,
@@ -243,7 +346,7 @@ test("struct fields named like object members read their values, and map keys st
   }))
     assert.ok(Object.hasOwn(members, name) && members[name] === value, `${name} is ${value}`);
   assert.ok(!Object.hasOwn(members, "__proto__"), "a __proto__ field is dropped");
-  assert.equal(Object.getPrototypeOf(members), Object.prototype);
+  assert.equal(Object.getPrototypeOf(members), null);
   assert.deepEqual(
     Object.entries(row.wide).sort(),
     [
@@ -257,7 +360,6 @@ test("struct fields named like object members read their values, and map keys st
 test("an embed draws its view, redraws on a new source version, and shows its sentences", () =>
   withDom(async (window) => {
     const { mountViewEmbed } = await import("./view-embed.mjs");
-    const { mount } = await import("./vega-chart.mjs");
     const sources = sourcesOf({ sales: asset("a") });
     const { doc$, store } = storeOver(sources, {
       [asset("a")]: files.small,
@@ -268,9 +370,9 @@ test("an embed draws its view, redraws on a new source version, and shows its se
     const embed = mountViewEmbed(container, {
       view$,
       sources: store,
-      decode: decodeArrow,
+      decode: parquetColumns,
       checkChartSpec,
-      mount,
+      mount: mountInProcess,
     });
     const root = container.querySelector(".pages-view");
     assert.equal(root.dataset.viewState, "waiting");
@@ -338,7 +440,6 @@ const RESERVED = (() => {
 test("an embed holds its reserve while its sources are unknown, unreachable, and until the chart draws", () =>
   withDom(async (window) => {
     const { mountViewEmbed } = await import("./view-embed.mjs");
-    const { mount } = await import("./vega-chart.mjs");
     const sources = sourcesOf({ sales: asset("a") });
     const doc$ = new BehaviorSubject(undefined);
     const store = new PageSourceStore({
@@ -357,9 +458,9 @@ test("an embed holds its reserve while its sources are unknown, unreachable, and
       view$,
       sources: store,
       sourcesAnswer$: answer$,
-      decode: decodeArrow,
+      decode: parquetColumns,
       checkChartSpec,
-      mount,
+      mount: mountInProcess,
     });
     const root = canvas.querySelector(".pages-view");
     const message = () => root.querySelector(".pages-view-placeholder .pages-chart-message");
@@ -395,7 +496,6 @@ test("an embed holds its reserve while its sources are unknown, unreachable, and
 test("a padded stored title reaches the chart and its label trimmed, and an unbounded one is refused", () =>
   withDom(async (window) => {
     const { mountViewEmbed } = await import("./view-embed.mjs");
-    const { mount } = await import("./vega-chart.mjs");
     const { store } = storeOver(sourcesOf({ sales: asset("a") }), { [asset("a")]: files.small });
     const stored = (title) =>
       A.from({
@@ -411,9 +511,9 @@ test("a padded stored title reaches the chart and its label trimmed, and an unbo
     const embed = mountViewEmbed(container, {
       view$,
       sources: store,
-      decode: decodeArrow,
+      decode: parquetColumns,
       checkChartSpec,
-      mount,
+      mount: mountInProcess,
     });
     const root = container.querySelector(".pages-view");
     await until(() => root.dataset.viewState === "drawn", "the draw");
@@ -436,12 +536,11 @@ test("a padded stored title reaches the chart and its label trimmed, and an unbo
 test("a 100,000-row source decodes and draws, and the cost is reported", () =>
   withDom(async (window) => {
     const { mountViewEmbed } = await import("./view-embed.mjs");
-    const { mount } = await import("./vega-chart.mjs");
     const started = performance.now();
     const bytes = await decodeArrow(files.large, DATAFRAME_LIMITS);
     const decoded = performance.now();
     assert.equal(tableFromIPC(bytes).numRows, 100_000);
-    const rows = workerRows(bytes);
+    const rows = arrowRows(bytes);
     const converted = performance.now();
     assert.equal(rows.length, 100_000);
     assert.equal(typeof rows[0].total, "number", "a 64-bit integer column reads as numbers");
@@ -456,9 +555,9 @@ test("a 100,000-row source decodes and draws, and the cost is reported", () =>
     const embed = mountViewEmbed(container, {
       view$,
       sources: store,
-      decode: decodeArrow,
+      decode: parquetColumns,
       checkChartSpec,
-      mount,
+      mount: mountInProcess,
     });
     await until(() => container.querySelector(".pages-view-chart svg"), "the large chart");
     const drawn = performance.now();

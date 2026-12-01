@@ -9,7 +9,6 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { CHART_WORKER_CSP, CHUNK_PATH } from "../shared/chart-worker-csp.mjs";
 import { decodeFrame } from "../sync/wire.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
@@ -107,42 +106,6 @@ function watchFrames(page) {
   return frames;
 }
 
-/** Evaluate `expression` in the running Worker whose script is `url`, over
- * a browser DevTools session, and return its value. */
-async function evaluateInWorker(url, expression) {
-  const cdp = await browser.newBrowserCDPSession();
-  try {
-    const { targetInfos } = await cdp.send("Target.getTargets");
-    const target = targetInfos.find((info) => info.type === "worker" && info.url === url);
-    assert.ok(target, `no Worker target at ${url}`);
-    const { sessionId } = await cdp.send("Target.attachToTarget", {
-      targetId: target.targetId,
-      flatten: false,
-    });
-    const reply = new Promise((resolve) =>
-      cdp.on("Target.receivedMessageFromTarget", (event) => {
-        const message = JSON.parse(event.message);
-        if (event.sessionId === sessionId && message.id === 1) resolve(message);
-      }),
-    );
-    await cdp.send("Target.sendMessageToTarget", {
-      sessionId,
-      message: JSON.stringify({
-        id: 1,
-        method: "Runtime.evaluate",
-        // DevTools lets its own evaluations eval past a CSP unless told not to.
-        params: { expression, returnByValue: true, allowUnsafeEvalBlockedByCSP: false },
-      }),
-    });
-    const { result, error } = await reply;
-    assert.equal(error, undefined, JSON.stringify(error));
-    assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
-    return result.result.value;
-  } finally {
-    await cdp.detach();
-  }
-}
-
 async function signIn(email) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
@@ -232,16 +195,16 @@ const embeds = (page) => page.locator("wg-content section.wordgard-view-embed");
 const embed = (page, viewId) =>
   page.locator(`section.wordgard-view-embed[data-view-id="${viewId}"]`);
 const chartOf = (locator) => locator.locator("figure.pages-chart:not(.pages-view-placeholder)");
-const marks = (locator) =>
-  chartOf(locator).locator(".pages-chart-canvas path[role='graphics-symbol']");
+const chartFrame = (locator) => chartOf(locator).frameLocator(".pages-chart-canvas iframe");
+const marks = (locator) => chartFrame(locator).locator("path[role='graphics-symbol']");
 async function expectDrawn(locator, labels) {
   await locator.scrollIntoViewIfNeeded();
   await expect(chartOf(locator)).toHaveAttribute("data-chart-status", "rendered", {
     timeout: 30000,
   });
-  await expect(marks(locator)).toHaveCount(labels.length);
-  const axis = chartOf(locator).locator(".pages-chart-canvas svg");
-  for (const label of labels) await expect(axis).toContainText(label);
+  await expect(marks(locator)).toHaveCount(labels.length, { timeout: 30000 });
+  const axis = chartFrame(locator).locator("svg");
+  for (const label of labels) await expect(axis).toContainText(label, { timeout: 30000 });
 }
 const sentence = (locator) => locator.locator(".pages-view-placeholder .pages-chart-message");
 
@@ -281,7 +244,9 @@ try {
     const before = (await tool(owner, "read_page", { page_id: id })).body;
     const tab = await signIn("dev@localhost");
     await tab.goto(`${origin}/p/${id}`);
-    await expect(tab.locator(".document-title")).toHaveText("Usage report");
+    await expect
+      .poll(() => tab.locator(".document-title").evaluate((el) => el.value ?? el.textContent))
+      .toBe("Usage report");
     const line = tab.getByRole("group", { name: "Sources", exact: true });
     await expect(line).toHaveCount(0);
     const margin = await tab
@@ -412,7 +377,9 @@ try {
     await tab.context().setOffline(false);
     const empty = await createPage("No sources", "A plain document.");
     await tab.goto(`${origin}/p/${empty}`);
-    await expect(tab.locator(".document-title")).toHaveText("No sources");
+    await expect
+      .poll(() => tab.locator(".document-title").evaluate((el) => el.value ?? el.textContent))
+      .toBe("No sources");
     await expect(line).toHaveCount(0);
     assert.equal(
       await tab.locator(".document-title").evaluate((el) => getComputedStyle(el).marginBottom),
@@ -589,64 +556,24 @@ try {
     );
   }
 
-  // The chart Worker this Page runs is the built chunk, served through the
-  // Pages Worker (worker/index.mjs) with the chart Worker's own CSP. Inside
-  // it, the lockdown (viewer/chart-lockdown.mjs) has removed fetch and
-  // EventSource; code from a string is refused only by that CSP, since the
-  // lockdown alone leaves a function's constructor (scripts/chart-smoke.mjs).
+  // Charts render inside a cross-origin sandboxed @nteract/output-frame
+  // iframe rather than a same-origin chart Worker or main-DOM SVG.
   {
-    const workers = reader.workers().filter((worker) => {
-      const url = new URL(worker.url());
-      return url.origin === origin && CHUNK_PATH.test(url.pathname);
-    });
+    const frame = chartOf(embed(reader, "follows")).locator(".pages-chart-canvas iframe");
+    const attrs = await frame.evaluate((el) => ({
+      src: el.src,
+      sandbox: el.getAttribute("sandbox"),
+    }));
+    assert.equal(attrs.sandbox, "allow-scripts");
+    assert.notEqual(new URL(attrs.src).origin, new URL(origin).origin);
     assert.equal(
-      workers.length,
-      1,
-      reader
-        .workers()
-        .map((worker) => worker.url())
-        .join(" "),
+      reader.workers().filter((w) => new URL(w.url()).pathname.startsWith("/chunks/")).length,
+      0,
+      "no same-origin chart Worker runs",
     );
-    const [chartWorker] = workers;
-    const response = await reader.request.get(chartWorker.url());
-    assert.equal(response.status(), 200);
-    assert.equal(response.headers()["content-security-policy"], CHART_WORKER_CSP);
-    const csp = report.csp.length;
-    // Evaluated through the DevTools protocol, attached to the Worker's
-    // target: Playwright's own worker.evaluate calls the global eval, which
-    // the lockdown has replaced.
-    const probed = await evaluateInWorker(
-      chartWorker.url(),
-      `(() => {
-        const attempt = (run) => {
-          try {
-            run();
-            return "open";
-          } catch (error) {
-            return error.name;
-          }
-        };
-        return {
-          fetch: typeof self.fetch,
-          EventSource: typeof self.EventSource,
-          "fetch()": attempt(() => self.fetch("/escape/fetch")),
-          "new EventSource()": attempt(() => new self.EventSource("/escape/events")),
-          "Function from a string": attempt(() => (() => {}).constructor("return 1")()),
-        };
-      })()`,
-    );
-    assert.deepEqual(probed, {
-      fetch: "undefined",
-      EventSource: "undefined",
-      "fetch()": "TypeError",
-      "new EventSource()": "TypeError",
-      "Function from a string": "EvalError",
-    });
-    // The refused string may report itself as a CSP violation; it's this probe's.
-    report.csp.splice(csp);
   }
   complete(
-    "the Page's chart Worker is the built chunk with its own CSP: no fetch or EventSource, no code from strings",
+    "the Page's charts run inside a cross-origin sandboxed @nteract/output-frame iframe with no same-origin chart Worker",
   );
 
   // The Page's grid card draws each view as the node's figure and loads no
@@ -684,12 +611,16 @@ try {
   await expectDrawn(embed(reader, "pinned"), ["east", "west", "north"]);
   complete("a new source revision redraws a following view; a pinned one stays");
 
-  // (g) Maximize opens the chart in the diagram viewer, and Escape closes it.
+  // (g) Maximize opens the chart snapshot in the expanded image viewer, and Escape closes it.
   await embed(reader, "follows").hover();
   await chartOf(embed(reader, "follows")).locator(".wordgard-diagram-maximize").click();
   const dialog = reader.locator("dialog.diagram-viewer");
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("path[role='graphics-symbol']")).toHaveCount(3);
+  await expect(dialog.locator("img")).toBeVisible();
+  assert.ok(
+    await dialog.locator("img").evaluate((img) => img.naturalWidth > 0 && img.naturalHeight > 0),
+    "Maximize renders a non-empty raster snapshot",
+  );
   await reader.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   complete("Maximize opens and closes");
@@ -734,7 +665,7 @@ try {
       }),
     ]);
   });
-  await reader.locator("wg-content").first().click();
+  await reader.locator("wg-content p").first().click();
   await reader.keyboard.press("ControlOrMeta+End");
   await reader.keyboard.press("ControlOrMeta+v");
   const ghost = embed(reader, "ghost");
@@ -754,7 +685,7 @@ try {
   await expect(chartOf(refused)).toHaveAttribute("data-chart-status", "error", { timeout: 30000 });
   await expect(chartOf(refused).locator(".pages-chart-message")).toContainText("100,000");
   const first0 = reader.locator("wg-content").first();
-  await first0.click();
+  await first0.locator("p").first().click();
   await reader.keyboard.press("End");
   await reader.keyboard.type(" Still editing.");
   await expect(first0).toContainText("Still editing.");

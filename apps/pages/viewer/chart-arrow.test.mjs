@@ -6,7 +6,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Decimal, Dictionary, Int32, Int64, Table, makeData, makeVector } from "apache-arrow";
 import { chartTable, decimalNumber } from "./chart-arrow.mjs";
-import { datasetRows } from "./chart-data.mjs";
 
 /** 128-bit two's-complement words, low first, for each BigInt. */
 function decimalWords(values) {
@@ -40,7 +39,15 @@ const dictionaryOf = (dictionary, indices) =>
     }),
   );
 
-const rowsOf = (columns) => datasetRows(chartTable(new Table(columns)));
+const rowsOf = (columns) => {
+  const table = chartTable(new Table(columns));
+  const fields = table.schema.fields.map((f, index) => [f.name, table.getChildAt(index)]);
+  return Array.from({ length: table.numRows }, (_, rowIndex) => {
+    const row = Object.create(null);
+    for (const [name, vector] of fields) row[name] = vector.get(rowIndex);
+    return row;
+  });
+};
 
 test("a decimal reads as its number at any scale", () => {
   assert.equal(decimalNumber(1234n, 2), 12.34);

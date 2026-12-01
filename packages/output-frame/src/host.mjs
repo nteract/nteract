@@ -19,6 +19,49 @@ import { normalizeHostContext } from "./context.mjs";
 export { readHostContext, OUTPUT_STYLE_VARIABLES } from "./context.mjs";
 
 const MAX_DATA_BYTES = 5 * 1024 * 1024;
+const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
+const MAX_SNAPSHOT_DIM = 10_000;
+const MAX_SNAPSHOT_PIXELS = 25_000_000;
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const IHDR_HEADER = [0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52];
+
+function validSnapshot(value) {
+  if (!value || typeof value !== "object") return null;
+  const { bytes, width, height } = value;
+  if (
+    !(bytes instanceof Uint8Array) ||
+    bytes.byteLength < 24 ||
+    bytes.byteLength > MAX_SNAPSHOT_BYTES
+  )
+    return null;
+  for (let i = 0; i < PNG_MAGIC.length; i++) if (bytes[i] !== PNG_MAGIC[i]) return null;
+  for (let i = 0; i < IHDR_HEADER.length; i++) if (bytes[8 + i] !== IHDR_HEADER[i]) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ihdrWidth = view.getUint32(16, false);
+  const ihdrHeight = view.getUint32(20, false);
+  if (
+    ihdrWidth < 1 ||
+    ihdrWidth > MAX_SNAPSHOT_DIM ||
+    ihdrHeight < 1 ||
+    ihdrHeight > MAX_SNAPSHOT_DIM ||
+    ihdrWidth * ihdrHeight > MAX_SNAPSHOT_PIXELS
+  )
+    return null;
+  if (
+    !Number.isFinite(width) ||
+    width <= 0 ||
+    width > MAX_SNAPSHOT_DIM ||
+    !Number.isFinite(height) ||
+    height <= 0 ||
+    height > MAX_SNAPSHOT_DIM
+  )
+    return null;
+  const owned =
+    bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes
+      : new Uint8Array(bytes);
+  return { bytes: owned, width, height };
+}
 // The most bytes a module view's live files may hold read whole: each file
 // is delivered whole at most once (whole-file-total.mjs).
 export const MAX_WHOLE_FILE_TOTAL = 32 * 1024 * 1024;
@@ -86,7 +129,13 @@ export function mountModuleOutput(
   if (typeof runtime !== "string" && typeof runtime !== "function")
     throw Error("An output frame runtime is required.");
   const doc = container.ownerDocument;
-  payload = preparePayload(payload, { origin: libraryOrigin ?? doc.location.origin });
+  const pageOrigin =
+    doc.location.origin && doc.location.origin !== "null"
+      ? doc.location.origin
+      : doc.defaultView?.origin && doc.defaultView.origin !== "null"
+        ? doc.defaultView.origin
+        : doc.location.origin;
+  payload = preparePayload(payload, { origin: libraryOrigin ?? pageOrigin });
   const module = payload.kind === "module";
   const names = Object.keys(files);
   if (
@@ -94,14 +143,14 @@ export function mountModuleOutput(
     names.some((name) => !DATA_NAME.test(name)) ||
     (names.length && !module)
   )
-    throw Error("A module view may bind up to 16 data/ file imports.");
+    throw Error(`A module view may bind up to ${MAX_DATA_NAMES} data/ file imports.`);
   for (const value of Object.values(files)) checkDataInput(value, true);
   // The names setData accepts: what the frame can also check from its mount.
   const dataNames = new Set(module ? names : bufferNames(payload.spec));
   let context = normalizeHostContext(hostContext);
   const url = new URL(frameUrl, doc.location.href);
   if (
-    url.origin === doc.location.origin ||
+    url.origin === pageOrigin ||
     (url.protocol !== "https:" &&
       !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)))
   )
@@ -130,6 +179,15 @@ export function mountModuleOutput(
   const exposed = new Map();
   const wholeFiles = createWholeFiles(MAX_WHOLE_FILE_TOTAL);
   let fileIds = 0;
+  const pendingSnapshots = new Map();
+  let snapshotIds = 0;
+  const settleSnapshots = () => {
+    for (const pending of pendingSnapshots.values()) {
+      pending.timeout.unsubscribe();
+      pending.resolve(null);
+    }
+    pendingSnapshots.clear();
+  };
   // Ends `name`'s previous input and describes `value` for the frame: a
   // dedicated copy of whole bytes, or a new port that serves the file.
   const describe = (name, value) => {
@@ -176,6 +234,7 @@ export function mountModuleOutput(
         }),
       );
     if (state === "failed" || state === "disposed") {
+      settleSnapshots();
       lifetime.abort();
       subscriptions.unsubscribe();
       channel.port1.close();
@@ -282,10 +341,20 @@ export function mountModuleOutput(
         const answer = answerTransition(awaiting, { type: "unhandled", name: data.name });
         awaiting = answer.awaiting;
         if (answer.accept) onUnhandledData(data.name);
-      } else if (data.type === "height" && state === "ready" && Number.isFinite(data.height)) {
+      } else if (
+        data.type === "height" &&
+        (state === "rendering" || state === "ready") &&
+        Number.isFinite(data.height)
+      ) {
         // A document output grows with its content. Retain an abuse bound, not
         // a normal widget-sized viewport that makes every tall view scroll twice.
         frame.style.height = `${Math.max(1, Math.min(100000, Math.ceil(data.height)))}px`;
+      } else if (data.type === "snapshot" && typeof data.id === "number") {
+        const pending = pendingSnapshots.get(data.id);
+        if (!pending) return;
+        pendingSnapshots.delete(data.id);
+        pending.timeout.unsubscribe();
+        pending.resolve(state === "ready" ? validSnapshot(data.snapshot) : null);
       }
     }),
   );
@@ -319,6 +388,25 @@ export function mountModuleOutput(
         throw Error(`Unknown data name: ${String(name).slice(0, 80)}`);
       checkDataInput(value, module);
       deliver([name, value]);
+    },
+    snapshot({ scale = 2, timeoutMs: snapshotTimeoutMs = 5000 } = {}) {
+      if (state !== "ready") return Promise.resolve(null);
+      const id = ++snapshotIds;
+      return new Promise((resolve) => {
+        const timeout = timer(snapshotTimeoutMs, scheduler).subscribe(() => {
+          if (!pendingSnapshots.delete(id)) return;
+          resolve(null);
+        });
+        subscriptions.add(timeout);
+        pendingSnapshots.set(id, { resolve, timeout });
+        try {
+          channel.port1.postMessage({ type: "snapshot", id, scale });
+        } catch {
+          pendingSnapshots.delete(id);
+          timeout.unsubscribe();
+          resolve(null);
+        }
+      });
     },
     destroy() {
       step("dispose");
