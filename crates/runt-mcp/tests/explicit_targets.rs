@@ -50,6 +50,16 @@ async fn ordinary_legacy_missing_targets_reject_without_notebook_runtime_or_owne
             entries[&b].session.handle.clone(),
         ]
     };
+    // The kernel comparison below holds only while nothing can auto-launch,
+    // so the fixture's unapproved dependency must still gate each notebook
+    // once its load has finished.
+    for (index, doc) in docs.iter().enumerate() {
+        assert_eq!(
+            doc.get_runtime_state().unwrap().trust.status,
+            "untrusted",
+            "fixture notebook {index} must stay untrusted after its load"
+        );
+    }
     let notebook_heads = || {
         docs.each_ref()
             .map(|doc| doc.save_snapshot_pair().unwrap().notebook_heads)
