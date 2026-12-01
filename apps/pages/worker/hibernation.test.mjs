@@ -21,11 +21,16 @@ import { hostTreeOf } from "../sync/host-handle.mjs";
 import { decodeFrame, encodeFrame } from "../sync/wire.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import {
+  ATTACHMENT_JOINED_STORED_VERSION,
   ATTACHMENT_MAX_BYTES,
+  ATTACHMENT_VERSION,
+  MAX_STORED_JOINED,
   OIDC_REAUTH_MS,
   encodeSocketAttachment,
   nextAlarmAt,
   parseSocketAttachment,
+  parseStoredJoined,
+  socketJoinedKey,
 } from "./hibernation.mjs";
 import { Page, alarmRetryDelay } from "./index.mjs";
 import {
@@ -275,6 +280,47 @@ test("encodeSocketAttachment strips proofs, keeps domain/org namespaces, enforce
   assert.equal(huge, null);
   assert.equal(parseSocketAttachment({ v: 999 }), null);
   assert.equal(parseSocketAttachment(null), null);
+});
+
+test("a version 2 attachment names no joined documents and parses as stored", () => {
+  const fields = {
+    senderId: "b-2",
+    started: 1000,
+    joined: ["doc-a", "doc-b"],
+    features: [],
+    access: { generation: 1, role: "viewer", canWrite: false, canComment: false, trashed: false },
+    identity: {
+      principal: "user:kilo:alice",
+      displayName: "Alice",
+      namespace: "user:kilo",
+      credentialKind: "oidc",
+      driver: "Browser",
+      canWrite: false,
+      expiresAt: 61_000,
+    },
+    sessionCheck: { entries: [{ kid: "k1", id: "hmac-id-1" }], origin: "https://pages.invalid" },
+  };
+  const inline = encodeSocketAttachment(fields);
+  assert.equal(inline.v, ATTACHMENT_VERSION);
+  assert.equal(parseSocketAttachment(inline).joinedStored, false);
+
+  const stored = encodeSocketAttachment({ ...fields, joinedStored: true });
+  assert.equal(stored.v, ATTACHMENT_JOINED_STORED_VERSION);
+  assert.deepEqual(stored.joined, []);
+  const parsed = parseSocketAttachment(stored);
+  assert.equal(parsed.joinedStored, true);
+  assert.deepEqual(parsed.joined, []);
+  // A build that knows only version 1 refuses it, and so closes the socket on wake.
+  assert.equal(parseSocketAttachment({ ...stored, v: 3 }), null);
+
+  assert.equal(socketJoinedKey("b-2"), "host/socket-joined/b-2");
+  assert.deepEqual(parseStoredJoined(["doc-a", "doc-a", "doc-b"]), ["doc-a", "doc-b"]);
+  assert.equal(parseStoredJoined("doc-a"), null);
+  assert.equal(parseStoredJoined(["doc-a", ""]), null);
+  assert.equal(
+    parseStoredJoined(Array.from({ length: MAX_STORED_JOINED + 1 }, (_, i) => `d${i}`)),
+    null,
+  );
 });
 
 test("nextAlarmAt picks the earliest wake across dwell, reauth, expiry, and Project renewal", () => {
@@ -1006,4 +1052,197 @@ test("alarmRetryDelay doubles from 2 s and stops at 60 s", () => {
     [1, 2, 3, 4, 5, 6, 7, 20].map(alarmRetryDelay),
     [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000],
   );
+});
+
+test("a socket whose joined documents outgrow its attachment keeps them in storage across eviction", async (t) => {
+  installHibernatingPair(t);
+  const startMs = Date.UTC(2026, 11, 1, 12, 0, 0);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: startMs });
+  t.mock.method(console, "info", () => {});
+
+  const auth = await createAuthFixture();
+  t.mock.method(globalThis, "fetch", auth.fetch);
+  const oidcDb = new SqliteD1();
+  const owner = "user:anaconda-fixture:owner";
+  const reader = "user:kilo-oidc:reader";
+  const pageId = "88888888-8888-4888-8888-888888888888";
+  const projectId = "prj_00000000-0000-4000-8000-000000000008";
+  const project = {
+    space_id: projectId,
+    owner,
+    acl: { revision: 1, members: { [reader]: { role: "viewer", generation: 1 } } },
+  };
+  const env = {
+    ...auth.env,
+    DB: oidcDb,
+    NOTEBOOK_CLOUD_OIDC_ISSUER: "https://oidc.invalid",
+    NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "pages-test",
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: "test-session-secret-0123456789abcdef0123456789",
+    CATALOGS: {
+      getByName: () => ({
+        fetch: async () => Response.json({ complete: true, space_id: projectId }),
+      }),
+    },
+    PROJECTS: { getByName: () => ({ fetch: async () => Response.json(project) }) },
+  };
+
+  const nowSeconds = Math.floor(startMs / 1000);
+  const rawCookieToken = randomSecret();
+  const sessionId = await serverSessionId(env, rawCookieToken);
+  const sessionCtx = serverSessionContext(env, "https://pages.invalid");
+  const appSession = await createServerAppSession(
+    env,
+    {
+      principal: reader,
+      scope: "editor",
+      metadata: { principalNamespace: "kilo-oidc", displayName: "Reader", emailVerified: false },
+    },
+    `cache-${sessionId}`,
+    nowSeconds + 3600,
+    nowSeconds,
+  );
+  const sealed = await sealServerSecret(
+    env,
+    { refreshToken: "refresh-token-value" },
+    `session:${sessionId}:${sessionCtx}`,
+  );
+  oidcDb.sqlite
+    .prepare(
+      `INSERT INTO oidc_server_sessions
+      (id, context, session_json, sealed, access_expires_at, idle_expires_at, absolute_expires_at, generation, lease, lease_until, retry_after)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, 0, 0)`,
+    )
+    .run(
+      sessionId,
+      sessionCtx,
+      JSON.stringify(appSession),
+      sealed,
+      nowSeconds + 3600,
+      nowSeconds + 3600,
+      nowSeconds + 3600,
+    );
+  const cookieHeader = `${SERVER_SESSION_COOKIE}=${rawCookieToken}`;
+
+  const storage = new HibernatingStorage();
+  const acceptedSockets = new Set();
+  const makeCtx = () => ({
+    id: { name: pageId },
+    storage,
+    blockConcurrencyWhile: (fn) => fn(),
+    waitUntil() {},
+    acceptWebSocket(ws) {
+      acceptedSockets.add(ws);
+      ws.onClosed = (closedWs) => acceptedSockets.delete(closedWs);
+    },
+    getWebSockets() {
+      return [...acceptedSockets].filter((ws) => !ws.closed);
+    },
+  });
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+  };
+
+  let page = new Page(makeCtx(), env);
+  const doc = A.change(A.from(createPageData({ pageId, title: "Many views" })), (draft) =>
+    initializePage(draft, "Hello"),
+  );
+  const registered = await page.fetch(
+    new Request("https://pages.invalid/internal/register", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${auth.apiKey({ userId: "owner" })}`,
+        "x-pages-driver": "Browser",
+      },
+      body: JSON.stringify({
+        page_id: pageId,
+        expected_principal: owner,
+        document_id: interpretAsDocumentId(generateAutomergeUrl()),
+        initial_snapshot_base64: Buffer.from(A.save(doc)).toString("base64"),
+        title: "Many views",
+        nonce: "register-many-views",
+        record_storage: "automerge",
+      }),
+    }),
+  );
+  assert.equal(registered.status, 201);
+
+  const open = async (presenceId) => {
+    const res = await page.fetch(
+      new Request(
+        `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=${presenceId}&page_id=${pageId}`,
+        {
+          headers: {
+            upgrade: "websocket",
+            origin: "https://pages.invalid",
+            cookie: cookieHeader,
+            "x-pages-driver": "Browser",
+          },
+        },
+      ),
+    );
+    assert.equal(res.status, 101);
+    const serverSocket = [...acceptedSockets].at(-1);
+    return { clientSocket: res.webSocket, serverSocket };
+  };
+
+  const { clientSocket, serverSocket } = await open("22222222-2222-4222-8222-222222222222");
+  const docHex = hostTreeOf(page.metadata.documentId);
+  await page.webSocketMessage(serverSocket, encodeFrame({ t: "sync", doc: docHex, m: null, r: 1 }));
+  await settle();
+  assert.equal(serverSocket.attachment.v, ATTACHMENT_VERSION);
+  assert.ok(serverSocket.attachment.joined.includes(docHex));
+
+  // Join documents until they no longer fit in the attachment.
+  const entry = page.hibernated.get(serverSocket);
+  const views = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(32, "0"));
+  for (const id of views) page.recordSocketJoined(entry.conn, { id });
+  await settle();
+  const key = socketJoinedKey(entry.conn.senderId);
+  assert.equal(clientSocket.closed, null, "the socket stays open instead of looping on 4503");
+  assert.equal(serverSocket.attachment.v, ATTACHMENT_JOINED_STORED_VERSION);
+  assert.deepEqual(serverSocket.attachment.joined, []);
+  assert.deepEqual(new Set(storage.values.get(key)), new Set([docHex, ...views]));
+
+  // A later join updates the stored list, not the attachment.
+  const late = "f".repeat(32);
+  page.recordSocketJoined(entry.conn, { id: late });
+  await settle();
+  assert.ok(storage.values.get(key).includes(late));
+
+  // Evict. A list no open socket names is swept on wake; this socket's is restored.
+  storage.values.set(socketJoinedKey("gone-sender"), ["0".repeat(32)]);
+  page = new Page(makeCtx(), env);
+  const before = clientSocket.sent.length;
+  await page.webSocketMessage(serverSocket, encodeFrame({ t: "sync", doc: docHex, m: null, r: 2 }));
+  await settle();
+  assert.equal(clientSocket.closed, null);
+  assert.ok(clientSocket.sent.length > before, "the rehydrated socket replies to sync");
+  const restored = page.hibernated.get(serverSocket);
+  assert.equal(restored.joinedStored, true);
+  assert.deepEqual(restored.joined, new Set([docHex, ...views, late]));
+  assert.equal(storage.values.has(socketJoinedKey("gone-sender")), false);
+  assert.ok(storage.values.has(key));
+
+  // Closing the socket deletes its list.
+  await page.webSocketClose(serverSocket, 1000, "done");
+  await settle();
+  assert.equal(storage.values.has(key), false);
+
+  // A socket whose stored list is missing can't restore its subscriptions:
+  // it closes with a retryable code on wake, and the list key is swept.
+  const second = await open("33333333-3333-4333-8333-333333333333");
+  const secondEntry = page.hibernated.get(second.serverSocket);
+  for (const id of views) page.recordSocketJoined(secondEntry.conn, { id });
+  await settle();
+  const secondKey = socketJoinedKey(secondEntry.conn.senderId);
+  storage.values.set(secondKey, "not a list");
+  page = new Page(makeCtx(), env);
+  await page.webSocketMessage(
+    second.serverSocket,
+    encodeFrame({ t: "sync", doc: docHex, m: null, r: 1 }),
+  );
+  await settle();
+  assert.deepEqual(second.clientSocket.closed, { code: 4503, reason: "temporarily_unavailable" });
+  assert.equal(storage.values.has(secondKey), false);
 });
