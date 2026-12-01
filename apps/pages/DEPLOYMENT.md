@@ -1594,7 +1594,8 @@ Configure the issuer and its passkey UI as well:
    `resource` Pages sends. Update the table for your deployment and deploy
    that issuer. Pages requests `openid email profile offline_access`. The app
    resource defines `pages:*` and `mcp:*` scopes of its own, and authsu's own
-   scopes (such as `directory:read`) are `invalid_scope` there.
+   scopes (such as `directory:read`) are `invalid_scope` there. Pages reaches
+   them only by the [token exchange](#authsu-passkey-sign-in) below.
 3. Check the issuer's `/.well-known/openid-configuration` returns its exact
    issuer origin. The issuer must be able to fetch the public Pages client
    document. Check that the document lists `https://pages.example.org/oidc`
@@ -1621,11 +1622,45 @@ claiming email invitations. Its native bearer tokens cannot authorize the
 Pages MCP endpoint. Use the OAuth credentials issued by Pages.
 
 Searching an authsu organization for people to share with needs a credential
-for authsu's own API, and the sign-in token is for the Pages app resource, so
-sign-in no longer obtains one. **Link access** by organization stays available,
-and the member search in the **Share** menu is unavailable until Pages obtains
-that credential by token exchange. A session signed in by an earlier build
-keeps its search until its next renewal, which drops it.
+for authsu's own API, and the sign-in token is for the Pages app resource. Pages
+trades that token for one by [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)
+token exchange, as authsu's one confidential client. Set the Worker secret
+`PAGES_AUTHSU_CLIENT_SECRET` to the value of authsu's `APP_CLIENT_SECRET`
+(32 to 256 visible ASCII characters, no spaces; authsu's `make
+config-set-app-client-secret` generates one and prints it once):
+
+```bash
+wrangler secret put PAGES_AUTHSU_CLIENT_SECRET
+```
+
+At each sign-in and each session renewal Pages posts to `<issuer>/oauth/token`
+with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the access
+token that code or refresh response just returned as the `subject_token`, the
+issuer origin as the `audience`, and `scope=org:read directory:read`. It
+authenticates with HTTP Basic only: the client id `app.susu.dev` (authsu's name
+for the app, not the Pages client document URL) and the secret, each
+form-urlencoded and then base64 encoded. It sends no `client_secret` or
+`client_assertion` parameter. The token authsu issues lasts five minutes and has
+no refresh token. Pages seals it for the account and organization, the same
+way as before, and keeps neither the user's access token nor the exchanged one
+in the clear.
+
+Without the secret, or with one that is not 32 to 256 visible ASCII characters,
+Pages sends no exchange and the directory is off. A wrong or rotated secret is
+answered `invalid_client`, and an issuer without the secret configured answers
+503. In every case people still sign in, sessions still renew and **Link
+access** by organization stays available; only the member search in the **Share**
+menu is unavailable, until the next renewal after the secret is right. After
+rotating `APP_CLIENT_SECRET` in authsu, set the same value here before or just
+after; searches fail with a sign-in-again message in between.
+
+The exchanged token is the only directory credential, it lasts five minutes,
+and Pages does not keep the user's access token to exchange it again. A session
+renews about every 15 minutes (its proof is bounded by authsu's access token),
+and each renewal exchanges the fresh access token and replaces the credential.
+Between a credential expiring and the next renewal, member search answers that
+the person should sign in again. The session's renewal is the only point where
+a new access token exists, so that is where Pages re-exchanges.
 
 ### Kilo sign-in
 

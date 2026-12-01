@@ -16,9 +16,11 @@
  * Pages names its own origin as the RFC 8707 `resource` on the authorize
  * request and on the code and refresh exchanges, and asks only for scopes the
  * app resource defines (authsu-config.mjs). authsu binds the grant to that
- * resource, so a token for it is of no use at authsu's own API. Pages therefore
- * holds no credential for the organization directory from sign-in; the
- * directory code remains and is unused until it has one.
+ * resource, so a token for it is of no use at authsu's own API. For the
+ * organization directory, Pages trades the access token each code or refresh
+ * response brings for a five-minute token for authsu's API (RFC 8693, as the
+ * app client with `PAGES_AUTHSU_CLIENT_SECRET`; authsu-directory.mjs) and seals
+ * that. The user's access token is used once and not kept.
  *
  * Pages seals the refresh token in the session row. The session renews by
  * exchanging the refresh token; authsu rotates it on every exchange, so a
@@ -63,8 +65,7 @@ import { safeReturnTo } from "./http-safety.mjs";
 import {
   AUTHSU_ORGANIZATION_CLAIM,
   authsuOrganizationId,
-  hasDirectoryScope,
-  sealDirectoryAccess,
+  exchangeDirectoryCredential,
 } from "./authsu-directory.mjs";
 import {
   organizationDirectory,
@@ -397,21 +398,25 @@ async function grantFrom(config, tokens, { nonce, expiresInCap }) {
 /** Records the organization authsu named for `identity`'s account as
  * membership evidence, so the person and any Pages agent they connect hold a
  * lease for it (organization-memberships.mjs). An account authsu named no
- * organization for records none. A failed write is the caller's to handle:
- * a session over a missing record would read an older listing. */
-async function recordOrganization(env, identity, organizationId, sentAt, tokens, config) {
+ * organization for records none. Resolves to whether the directory credential
+ * Pages exchanged for carries `directory:read`. A failed write is the caller's
+ * to handle: a session over a missing record would read an older listing. */
+async function recordOrganization(env, identity, organizationId, sentAt, tokens, config, fetcher) {
   const directory = organizationDirectory(env);
-  if (!directory) return;
+  if (!directory) return false;
+  // The exchange never fails the sign-in or renewal: without a credential
+  // the organization is still recorded, and only member search is off.
+  const exchanged = await exchangeDirectoryCredential(
+    env,
+    config,
+    identity.principal,
+    organizationId,
+    tokens.access_token,
+    fetcher,
+  );
   const { organizations, credential, capabilities } = directory.memberships({
     organizationId,
-    directoryCredential: await sealDirectoryAccess(
-      env,
-      config,
-      identity.principal,
-      organizationId,
-      tokens,
-      sentAt,
-    ),
+    directoryCredential: exchanged.credential,
   });
   await recordOrganizationMemberships(
     env,
@@ -421,6 +426,7 @@ async function recordOrganization(env, identity, organizationId, sentAt, tokens,
     credential,
     capabilities,
   );
+  return exchanged.directoryScope;
 }
 
 // A session's proof is renewed this often. authsu's access token lives 15
@@ -530,10 +536,18 @@ async function completeLogin(request, env, config, fetcher) {
         return finish(signInFailed(403, "id_token_invalid", returnTo));
       throw error;
     }
-    const directoryScope = hasDirectoryScope(tokens);
     // A session is created only over a stored answer, as for Kilo.
+    let directoryScope;
     try {
-      await recordOrganization(env, grant.identity, grant.organizationId, sentAt, tokens, config);
+      directoryScope = await recordOrganization(
+        env,
+        grant.identity,
+        grant.organizationId,
+        sentAt,
+        tokens,
+        config,
+        fetcher,
+      );
     } catch {
       return finish(signInFailed(503, "membership_unrecorded", returnTo));
     }
@@ -630,9 +644,17 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
       // the next renewal can write fresh evidence. If a new ID token changed
       // or removed the organization, the old lease cannot authorize this session.
       const organizationId = authsuOrganizationId(claims);
-      const directoryScope = hasDirectoryScope(tokens);
+      let directoryScope = false;
       try {
-        await recordOrganization(env, identity, organizationId, sentAt, tokens, config);
+        directoryScope = await recordOrganization(
+          env,
+          identity,
+          organizationId,
+          sentAt,
+          tokens,
+          config,
+          fetcher,
+        );
       } catch {
         if (organizationId !== authsuOrganizationId(bundle.profile))
           throw new ServerSessionGrantRejected();

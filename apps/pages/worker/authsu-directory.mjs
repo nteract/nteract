@@ -11,9 +11,14 @@
  *
  * authsu gives the organization no name in the token, so Pages names it
  * `AUTHSU_ORGANIZATION_NAME`. Searching and re-resolving colleagues needs a
- * directory credential, which sign-in no longer obtains (the app resource
- * doesn't define `directory:read`). This code stays for the token exchange
- * that will supply one, and offers no search without it. */
+ * directory credential for authsu's own API. The access token Pages holds is
+ * for the Pages app resource and is no good there, so Pages trades it for one
+ * by RFC 8693 token exchange (`exchangeForDirectoryToken`), as the app client
+ * with `PAGES_AUTHSU_CLIENT_SECRET`. The exchanged token lives five minutes and
+ * is never refreshed: it is exchanged again at each sign-in and renewal, from
+ * the access token that code or refresh response brought, and sealed here.
+ * Without the secret, or when authsu refuses or can't be reached, Pages holds
+ * no credential and offers no search; signing in is unaffected. */
 import { openServerSecret, sealServerSecret } from "@nteract/session";
 import {
   DirectoryUnavailable,
@@ -23,7 +28,15 @@ import {
   retryAfterMs,
 } from "./organization-directory.mjs";
 import { authsuIssuer, authsuPrincipal, authsuPrincipalNamespace } from "./authsu-config.mjs";
-import { authsuFetch, discardBody, readLimited } from "./authsu-http.mjs";
+import {
+  authsuClientSecret,
+  authsuFetch,
+  discardBody,
+  exchangeForDirectoryToken,
+  readLimited,
+  AuthsuProtocolError,
+  AuthsuUnavailable,
+} from "./authsu-http.mjs";
 
 export const DIRECTORY_SCOPE = "directory:read";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -55,17 +68,17 @@ export function authsuOrganizationId(claims) {
 const credentialBinding = (issuer, principal, organizationId) =>
   JSON.stringify(["authsu-directory", issuer, principal, organizationId]);
 
-/** Whether a token response grants `directory:read`. Only an explicit `scope`
- * naming it counts. Sign-in no longer asks for it (the app resource doesn't
- * define it), so an omitted `scope` is not evidence of it, and a session sealed
- * before that change loses it at its next renewal. A later change will obtain
- * a directory credential by token exchange and supply it here. */
+/** Whether a token answer grants `directory:read`: the `scope` of an exchange
+ * response (`exchangeForDirectoryToken`). Only an explicit `scope` naming it
+ * counts. A sign-in or refresh answer is for the app resource, which doesn't
+ * define it, so its `scope` never does. */
 export function hasDirectoryScope(tokens) {
   return typeof tokens?.scope === "string" && tokens.scope.split(" ").includes(DIRECTORY_SCOPE);
 }
 
-// Only the short-lived access token is needed by the directory. The refresh
-// token stays with the browser session that owns its rotation.
+// Only the short-lived exchanged token is needed by the directory. Neither the
+// user's access token nor the refresh token is kept: the refresh token stays
+// with the browser session that owns its rotation.
 export async function sealDirectoryAccess(env, config, principal, organizationId, tokens, sentAt) {
   if (!organizationId || !tokens?.access_token || !hasDirectoryScope(tokens)) return null;
   return sealServerSecret(
@@ -73,6 +86,86 @@ export async function sealDirectoryAccess(env, config, principal, organizationId
     { token: tokens.access_token, expiresAt: sentAt + tokens.expires_in * 1000 },
     credentialBinding(config.issuer, principal, organizationId),
   );
+}
+
+/** What a directory credential is at one sign-in or renewal. The state
+ * decides whether anything is sent, and the event says what came back:
+ *
+ *   disabled    no secret, no issuer, or no organization: nothing is sent
+ *   exchanging  the exchange is in flight
+ *   sealed      authsu issued a credential with `directory:read`
+ *   unavailable authsu could not be reached: retried at the next renewal
+ *   refused     authsu answered with a refusal or a response that did not
+ *               validate: also retried at the next renewal, and a fault to fix
+ *
+ * `disabled`, `sealed`, `unavailable` and `refused` are all final for one
+ * sign-in or renewal, and none stops it: the directory is optional, so every
+ * outcome but `sealed` leaves the session without a credential. A credential
+ * is not carried over, because the exchanged token's five minutes end before
+ * the next renewal. */
+export const DIRECTORY_CREDENTIAL = Object.freeze({
+  disabled: "disabled",
+  exchanging: "exchanging",
+  sealed: "sealed",
+  unavailable: "unavailable",
+  refused: "refused",
+});
+
+/** The pure transition of a credential's state: `start` says whether an
+ * exchange can be tried, and `issued`, `unreachable` and `rejected` are what
+ * the exchange answered. An event that doesn't apply to the state is ignored. */
+export function directoryCredentialStep(state, event) {
+  if (state === undefined) {
+    if (event.type !== "start") return state;
+    return event.enabled ? DIRECTORY_CREDENTIAL.exchanging : DIRECTORY_CREDENTIAL.disabled;
+  }
+  if (state !== DIRECTORY_CREDENTIAL.exchanging) return state;
+  if (event.type === "issued") return DIRECTORY_CREDENTIAL.sealed;
+  if (event.type === "unreachable") return DIRECTORY_CREDENTIAL.unavailable;
+  if (event.type === "rejected") return DIRECTORY_CREDENTIAL.refused;
+  return state;
+}
+
+/** Trades the user's access token (`subjectToken`, from the code or refresh
+ * response just received) for a directory credential and seals it for
+ * `principal` and `organizationId`. Resolves to `{ credential, directoryScope
+ * }`: the sealed credential (null when there is none to hold, see
+ * `DIRECTORY_CREDENTIAL`) and whether the exchange response's `scope` named
+ * `directory:read`. It never throws for what authsu does, so a directory
+ * outage cannot end a sign-in or a renewal; a sealing failure still throws,
+ * as any use of the session key would. */
+export async function exchangeDirectoryCredential(
+  env,
+  config,
+  principal,
+  organizationId,
+  subjectToken,
+  fetcher = fetch,
+) {
+  const secret = authsuClientSecret(env);
+  let state = directoryCredentialStep(undefined, {
+    type: "start",
+    enabled: Boolean(secret && organizationId && subjectToken),
+  });
+  const none = { credential: null, directoryScope: false };
+  if (state !== DIRECTORY_CREDENTIAL.exchanging) return none;
+  const sentAt = Date.now();
+  let issued = null;
+  try {
+    issued = await exchangeForDirectoryToken(fetcher, config.issuer, secret, subjectToken);
+    state = directoryCredentialStep(state, { type: "issued" });
+  } catch (error) {
+    if (error instanceof AuthsuUnavailable)
+      state = directoryCredentialStep(state, { type: "unreachable" });
+    else if (error instanceof AuthsuProtocolError)
+      state = directoryCredentialStep(state, { type: "rejected" });
+    else throw error;
+  }
+  if (state !== DIRECTORY_CREDENTIAL.sealed) return none;
+  return {
+    credential: await sealDirectoryAccess(env, config, principal, organizationId, issued, sentAt),
+    directoryScope: hasDirectoryScope(issued),
+  };
 }
 
 function configuredIssuer(env) {

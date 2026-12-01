@@ -920,8 +920,7 @@ async function renew(f, cookie) {
 }
 
 test("sign-in never asks for an authsu scope, whatever the issuer advertises", async (t) => {
-  const colleague = { id: "0190a0b0-0000-7000-8000-00000000a00a", name: "Dana Cruz", orgId };
-  const f = await fixture(t, {}, { directoryMembers: [colleague] });
+  const f = await fixture(t, {}, { directoryMembers: [{ id: "m", name: "Dana Cruz", orgId }] });
   // Discovery offers directory:read, as an issuer that serves the directory does.
   const discovery = await (
     await fetch(`${f.authsu.origin}/.well-known/openid-configuration`)
@@ -1101,7 +1100,7 @@ test("authsu reports organizations, through its own directory", async (t) => {
   // An account authsu named no usable organization for holds none.
   for (const organizationId of [undefined, "", "  ", 7, "x".repeat(200)])
     assert.deepEqual(directory.memberships({ organizationId }).organizations, []);
-  // A sign-in without directory consent offers no picker.
+  // A sign-in without a directory credential offers no picker.
   assert.deepEqual(authsuDirectory(f.env).memberships({}).capabilities, []);
   await assert.rejects(directory.search({}), { name: "DirectoryUnavailable" });
   await assert.rejects(directory.resolve({}), { name: "DirectoryUnavailable" });
@@ -1421,63 +1420,278 @@ test("failed authsu callbacks clear their per-state login cookie once observed o
   clearsCookie(sessionFailRes, sessionFail.cookie);
 });
 
-test("sign-in leaves no directory credential, even when authsu offers the directory", async (t) => {
-  const colleague = { id: "0190a0b0-0000-7000-8000-00000000a00a", name: "Dana Cruz", orgId };
-  const f = await fixture(t, {}, { directoryMembers: [colleague] });
-  const cookie = await signInWithOrg(f);
-  // The organization is still recorded as membership evidence ...
-  const stored = f.env.DB.sqlite
+const CLIENT_SECRET = "pages-authsu-client-secret-fixture-0123456789";
+const colleague = { id: "0190a0b0-0000-7000-8000-00000000a00a", name: "Dana Cruz", orgId };
+const directoryFixture = (t, extra = {}, issuer = {}) =>
+  fixture(
+    t,
+    { PAGES_AUTHSU_CLIENT_SECRET: CLIENT_SECRET, ...extra },
+    { directoryMembers: [colleague], appClientSecret: CLIENT_SECRET, ...issuer },
+  );
+const storedMembership = (f) =>
+  f.env.DB.sqlite
     .prepare(
       "SELECT organizations, directory_credential, capabilities FROM pages_organization_memberships",
     )
     .get();
+async function sessionBundle(f) {
+  const row = f.env.DB.sqlite.prepare("SELECT * FROM oidc_server_sessions").get();
+  return openServerSecret(f.env, row.sealed, `session:${row.id}:${row.context}`);
+}
+const exchangesOf = (f) =>
+  f.authsu
+    .exchanges()
+    .filter((e) => e.grant_type === "urn:ietf:params:oauth:grant-type:token-exchange");
+const searchAs = (f, cookie, query = "Dana") =>
+  worker.fetch(
+    new Request(new URL("/api/organization-members", f.origin), {
+      method: "POST",
+      headers: { cookie, origin: f.origin, "content-type": "application/json" },
+      body: JSON.stringify({ organization_id: orgId, query }),
+    }),
+    f.env,
+  );
+
+test("sign-in trades its access token for a directory credential and member search works", async (t) => {
+  const f = await directoryFixture(t);
+  const cookie = await signInWithOrg(f);
+  // One exchange, as the app client, for authsu's own API, from the access
+  // token the code exchange just returned.
+  const [asked] = exchangesOf(f);
+  assert.equal(exchangesOf(f).length, 1);
+  assert.equal(asked.subject_token_type, "urn:ietf:params:oauth:token-type:access_token");
+  assert.equal(asked.audience, f.authsu.origin);
+  assert.equal(asked.scope, "org:read directory:read");
+  assert.ok(asked.subject_token.startsWith("susu_at_"));
+  // HTTP Basic alone: no secret, client id or assertion in the body.
+  for (const name of ["client_secret", "client_id", "client_assertion", "client_assertion_type"])
+    assert.equal(name in asked, false, name);
+  assert.equal(
+    asked.authorization,
+    `Basic ${Buffer.from(`app.susu.dev:${CLIENT_SECRET}`).toString("base64")}`,
+  );
+  const stored = storedMembership(f);
+  assert.deepEqual(JSON.parse(stored.capabilities), ["member_search"]);
+  assert.ok(stored.directory_credential);
+  // Neither access token is persisted: the credential is sealed and opaque.
+  assert.ok(!stored.directory_credential.includes(asked.subject_token));
+  const bundle = await sessionBundle(f);
+  assert.equal(bundle.directoryScope, true);
+  assert.ok(!JSON.stringify(bundle).includes(asked.subject_token));
+  assert.ok(!JSON.stringify(bundle).includes("access"));
+  const answer = await searchAs(f, cookie);
+  assert.equal(answer.status, 200);
+  assert.deepEqual(
+    (await answer.json()).members.map((m) => m.name),
+    ["Dana Cruz"],
+  );
+});
+
+test("the exchange needs the client secret: a wrong one leaves the directory off and sign-in intact", async (t) => {
+  const f = await directoryFixture(t, { PAGES_AUTHSU_CLIENT_SECRET: "x".repeat(40) });
+  const cookie = await signInWithOrg(f);
+  assert.equal(exchangesOf(f).length, 1);
+  const stored = storedMembership(f);
+  // The organization is recorded; there is no credential and so no search.
   assert.deepEqual(
     JSON.parse(stored.organizations).map((o) => o.id),
     [orgId],
   );
-  // ... but with no credential and no member search.
   assert.equal(stored.directory_credential, null);
   assert.deepEqual(JSON.parse(stored.capabilities), []);
-  const sessionRow = f.env.DB.sqlite.prepare("SELECT * FROM oidc_server_sessions").get();
-  const bundle = await openServerSecret(
-    f.env,
-    sessionRow.sealed,
-    `session:${sessionRow.id}:${sessionRow.context}`,
-  );
-  assert.equal("directoryScope" in bundle, false);
-  const search = await worker.fetch(
-    new Request(new URL("/api/organization-members", f.origin), {
-      method: "POST",
-      headers: { cookie, origin: f.origin, "content-type": "application/json" },
-      body: JSON.stringify({ organization_id: orgId, query: "Dana" }),
-    }),
-    f.env,
-  );
-  assert.notEqual(search.status, 200);
-  // A renewal that echoes a directory scope can't conjure the credential back
-  // from a session sealed without it: the token is for the app resource.
-  assert.ok((await renew(f, cookie)).identity);
-  const renewed = f.env.DB.sqlite
-    .prepare("SELECT directory_credential, capabilities FROM pages_organization_memberships")
-    .get();
-  assert.equal(renewed.directory_credential, null);
-  assert.deepEqual(JSON.parse(renewed.capabilities), []);
+  assert.equal("directoryScope" in (await sessionBundle(f)), false);
+  assert.notEqual((await searchAs(f, cookie)).status, 200);
+  assert.ok((await renew(f, cookie)).identity, "the session still renews");
 });
 
-test("a session sealed with the old directory scope loses it at its next renewal", async (t) => {
-  const f = await fixture(t, {}, { directoryMembers: [] });
+test("without PAGES_AUTHSU_CLIENT_SECRET the directory is off and nothing is exchanged", async (t) => {
+  for (const secret of [
+    undefined,
+    "",
+    "short",
+    `${"a".repeat(31)}`,
+    "a".repeat(257),
+    `${"a".repeat(31)} `,
+    `${"a".repeat(31)}\u00e9`,
+  ]) {
+    const f = await directoryFixture(t, { PAGES_AUTHSU_CLIENT_SECRET: secret });
+    const cookie = await signInWithOrg(f);
+    assert.equal(exchangesOf(f).length, 0, JSON.stringify(secret));
+    const stored = storedMembership(f);
+    assert.equal(stored.directory_credential, null);
+    assert.deepEqual(JSON.parse(stored.capabilities), []);
+    assert.equal("directoryScope" in (await sessionBundle(f)), false);
+    assert.ok((await renew(f, cookie)).identity);
+    assert.equal(exchangesOf(f).length, 0);
+  }
+});
+
+test("a renewal exchanges the fresh access token again, and the old credential is replaced", async (t) => {
+  const f = await directoryFixture(t);
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
   const cookie = await signInWithOrg(f);
-  const row = f.env.DB.sqlite.prepare("SELECT * FROM oidc_server_sessions").get();
-  const aad = `session:${row.id}:${row.context}`;
-  const bundle = await openServerSecret(f.env, row.sealed, aad);
-  // What an earlier build sealed: a directory-scoped sign-in.
-  const { sealServerSecret } = await import("@nteract/session");
-  f.env.DB.sqlite
-    .prepare("UPDATE oidc_server_sessions SET sealed = ? WHERE id = ?")
-    .run(await sealServerSecret(f.env, { ...bundle, directoryScope: true }, aad), row.id);
-  // The refresh answer omits `scope`, which no longer carries a directory grant forward.
+  const first = storedMembership(f).directory_credential;
+  clock += 20 * 60 * 1000;
+  resetMembershipCache();
   assert.ok((await renew(f, cookie)).identity);
-  const after = f.env.DB.sqlite.prepare("SELECT * FROM oidc_server_sessions").get();
-  const next = await openServerSecret(f.env, after.sealed, `session:${after.id}:${after.context}`);
-  assert.equal("directoryScope" in next, false);
+  const [signIn, renewal] = exchangesOf(f);
+  assert.equal(exchangesOf(f).length, 2);
+  // The subject is the access token the refresh response brought.
+  assert.notEqual(renewal.subject_token, signIn.subject_token);
+  assert.ok(renewal.subject_token.startsWith("susu_at_"));
+  const second = storedMembership(f).directory_credential;
+  assert.ok(second);
+  assert.notEqual(second, first);
+  assert.equal((await sessionBundle(f)).directoryScope, true);
+  assert.equal((await searchAs(f, cookie)).status, 200);
+});
+
+test("a renewal whose exchange fails keeps the session and leaves no credential until the next", async (t) => {
+  const f = await directoryFixture(t);
+  const cookie = await signInWithOrg(f);
+  assert.ok(storedMembership(f).directory_credential);
+  // authsu is briefly down for the exchange only: the refresh itself works.
+  const real = f.env.DB;
+  let down = true;
+  const authsuFetchMock = (url, init) =>
+    down && String(init?.body).includes("token-exchange")
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : fetch(url, init);
+  const provider = authsuSessionProvider(f.env, f.request("/"), authsuFetchMock);
+  const bundle = await sessionBundle(f);
+  const first = await provider.refresh(bundle);
+  assert.ok(first.identity);
+  assert.equal(storedMembership(f).directory_credential, null);
+  assert.equal("directoryScope" in first.bundle, false);
+  assert.ok(first.bundle.refreshToken !== bundle.refreshToken, "the rotated token is kept");
+  down = false;
+  const second = await provider.refresh(first.bundle);
+  assert.equal(second.bundle.directoryScope, true);
+  assert.ok(storedMembership(f).directory_credential);
+  assert.ok(real);
+  assert.ok(cookie);
+});
+
+test("an exchange the issuer refuses or answers wrongly leaves no credential", async (t) => {
+  const body =
+    (value, status = 200) =>
+    (_req, res) =>
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+  const good = {
+    access_token: "susu_at_x",
+    issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+    token_type: "Bearer",
+    expires_in: 300,
+    scope: "org:read directory:read",
+  };
+  const cases = {
+    invalid_client: body({ error: "invalid_client" }, 401),
+    invalid_target: body({ error: "invalid_target" }, 400),
+    invalid_scope: body({ error: "invalid_scope" }, 400),
+    invalid_grant: body({ error: "invalid_grant" }, 400),
+    "a 5xx": body({}, 503),
+    "no access_token": body({ ...good, access_token: undefined }),
+    "an empty access_token": body({ ...good, access_token: "" }),
+    "the wrong issued_token_type": body({
+      ...good,
+      issued_token_type: "urn:ietf:params:oauth:token-type:jwt",
+    }),
+    "a missing issued_token_type": body({ ...good, issued_token_type: undefined }),
+    "a non-bearer token_type": body({ ...good, token_type: "mac" }),
+    "a zero lifetime": body({ ...good, expires_in: 0 }),
+    "a fractional lifetime": body({ ...good, expires_in: 1.5 }),
+    "a string lifetime": body({ ...good, expires_in: "300" }),
+    "a scope outside the allow-list": body({ ...good, scope: "org:read directory:read admin" }),
+    "a repeated scope": body({ ...good, scope: "org:read org:read" }),
+    "an empty scope": body({ ...good, scope: "" }),
+    "no scope": body({ ...good, scope: undefined }),
+    "a refresh token": body({ ...good, refresh_token: "susu_rt_x" }),
+    "an ID token": body({ ...good, id_token: "a.b.c" }),
+    "not JSON": (_req, res) => res.writeHead(200).end("nope"),
+  };
+  for (const [name, answer] of Object.entries(cases)) {
+    const f = await directoryFixture(t);
+    f.authsu.signIn(withOrg);
+    const started = await begin(f);
+    const address = await throughAuthsu(started.authorize);
+    // The code exchange reaches the fixture; the token exchange is answered as
+    // the case describes, by the next token request's override.
+    const fetcher = (url, init) => {
+      if (String(init?.body).includes("token-exchange")) f.authsu.respond(answer);
+      return fetch(url, init);
+    };
+    const done = await handleAuthsuSignIn(
+      f.request(address, { cookie: started.cookie }),
+      f.env,
+      fetcher,
+    );
+    assert.equal(done.status, 303, name);
+    const stored = storedMembership(f);
+    assert.equal(stored.directory_credential, null, name);
+    assert.deepEqual(JSON.parse(stored.capabilities), [], name);
+    assert.equal("directoryScope" in (await sessionBundle(f)), false, name);
+  }
+});
+
+test("the fixture issues exchanged tokens only to the app client, for a live app token", async (t) => {
+  const f = await directoryFixture(t);
+  await signInWithOrg(f);
+  const subject = exchangesOf(f)[0].subject_token;
+  const basic = (id, secret) =>
+    `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString("base64")}`;
+  const post = (params, authorization = basic("app.susu.dev", CLIENT_SECRET)) =>
+    fetch(`${f.authsu.origin}/oauth/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        ...(authorization ? { authorization } : {}),
+      },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+        subject_token: subject,
+        subject_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        audience: f.authsu.origin,
+        scope: "org:read directory:read",
+        ...params,
+      }),
+    });
+  const refused = async (response, status, error) => {
+    assert.equal(response.status, status);
+    assert.equal((await response.json()).error, error);
+  };
+  assert.equal((await post({})).status, 200);
+  for (const authorization of [
+    null,
+    basic("app.susu.dev", "wrong".repeat(10)),
+    basic("other-client", CLIENT_SECRET),
+  ]) {
+    const response = await post({}, authorization);
+    assert.equal(response.headers.get("www-authenticate"), 'Basic realm="authsu"');
+    await refused(response, 401, "invalid_client");
+  }
+  await refused(await post({ client_secret: CLIENT_SECRET }, null), 401, "invalid_client");
+  await refused(await post({ client_assertion: "x" }), 400, "invalid_request");
+  await refused(await post({ audience: "https://other.example" }), 400, "invalid_target");
+  await refused(await post({ audience: `${f.origin}` }), 400, "invalid_target");
+  for (const scope of ["admin", "org:read pages:read", "org:read org:read", ""])
+    await refused(await post({ scope }), 400, "invalid_scope");
+  await refused(await post({ subject_token: "susu_at_unknown" }), 400, "invalid_grant");
+  await refused(await post({ subject_token: "susu_rt_not_an_access_token" }), 400, "invalid_grant");
+  f.authsu.revoke(withOrg.id);
+  await refused(await post({}), 400, "invalid_grant");
+});
+
+test("the directory route takes exchanged tokens only, never the app token", async (t) => {
+  const f = await directoryFixture(t);
+  await signInWithOrg(f);
+  const subject = exchangesOf(f)[0].subject_token;
+  const ask = (token) =>
+    fetch(`${f.authsu.origin}/api/org/${orgId}/directory`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ query: "Dana" }),
+    });
+  assert.equal((await ask(subject)).status, 401);
+  assert.equal((await ask("susu_at_unknown")).status, 401);
 });
