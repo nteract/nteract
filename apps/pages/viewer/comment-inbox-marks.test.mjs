@@ -1,0 +1,345 @@
+// The read-mark sender: its machine over every state and event, its driver
+// in virtual time, and the message a mark names.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as A from "@automerge/automerge";
+import { VirtualTimeScheduler } from "rxjs";
+import { runTable } from "../shared/machine-test.mjs";
+import { MARKS_INITIAL, REJECT, markId, marksMachine } from "./comment-inbox-marks-machine.mjs";
+import {
+  InboxMarks,
+  MARK_BATCH_MS,
+  MARK_HOLD_MS,
+  newestMessage,
+  stopsMarks,
+  threadMark,
+} from "./comment-inbox-marks.mjs";
+
+const PAGE = "1a160b47-6df1-4983-81eb-000000000001";
+const target = (thread = "t1", message = "m1", page = PAGE) => ({
+  page_id: page,
+  thread_id: thread,
+  message_id: message,
+});
+const mark = (status, request = null, at = target()) => ({
+  [markId(at)]: { ...at, status, request },
+});
+const running = (marks = {}, next = 1) => ({ name: "running", next, marks });
+const stopped = { name: "stopped", next: 3, marks: {} };
+const S = {
+  empty: running(),
+  pending: running(mark("pending")),
+  sending: running(mark("sending", 1), 2),
+  held: running(mark("retryHeld", 1), 2),
+  resending: running(mark("resending", 2), 3),
+};
+const rejected = (state, reason) => ({ state, effects: [], rejected: reason });
+const send = (request) => ({
+  type: "send",
+  request,
+  page_id: PAGE,
+  marks: [{ thread_id: "t1", message_id: "m1" }],
+});
+
+const ROWS = [
+  {
+    case: "new",
+    state: S.empty,
+    event: { type: "mark", ...target() },
+    expect: { state: S.pending, effects: [{ type: "batch", page_id: PAGE }] },
+  },
+  {
+    case: "repeat",
+    state: S.sending,
+    event: { type: "mark", ...target() },
+    expect: rejected(S.sending, REJECT.repeat),
+  },
+  {
+    case: "newer",
+    state: S.pending,
+    event: { type: "mark", ...target("t1", "m2") },
+    // The older pending mark goes; the Page's batch is already open.
+    expect: { state: running(mark("pending", null, target("t1", "m2"))), effects: [] },
+  },
+  {
+    case: "pending",
+    state: S.pending,
+    event: { type: "flush", page_id: PAGE },
+    expect: { state: S.sending, effects: [send(1)] },
+  },
+  {
+    case: "none",
+    state: S.sending,
+    event: { type: "flush", page_id: PAGE },
+    expect: rejected(S.sending, REJECT.empty),
+  },
+  {
+    case: "held",
+    state: S.sending,
+    event: { type: "answered", request: 1, held: true },
+    expect: { state: running(mark("sent"), 2), effects: [] },
+  },
+  {
+    case: "notHeld",
+    state: S.sending,
+    event: { type: "answered", request: 1, held: false },
+    expect: { state: S.held, effects: [{ type: "hold", request: 1 }] },
+  },
+  {
+    case: "repeated",
+    state: S.resending,
+    event: { type: "answered", request: 2, held: false },
+    expect: { state: running(mark("sent"), 3), effects: [] },
+  },
+  {
+    case: "unknown",
+    state: S.held,
+    event: { type: "answered", request: 1, held: true },
+    expect: rejected(S.held, REJECT.unknown),
+  },
+  {
+    case: "quiet",
+    state: S.sending,
+    event: { type: "failed", request: 1, stop: false },
+    expect: { state: running(mark("sent"), 2), effects: [] },
+  },
+  {
+    case: "stop",
+    state: S.sending,
+    event: { type: "failed", request: 1, stop: true },
+    expect: { state: { ...stopped, next: 2 }, effects: [{ type: "cancel" }] },
+  },
+  {
+    case: "unknown",
+    state: S.empty,
+    event: { type: "failed", request: 1, stop: true },
+    expect: rejected(S.empty, REJECT.unknown),
+  },
+  {
+    case: "held",
+    state: S.held,
+    event: { type: "retry", request: 1 },
+    expect: { state: S.resending, effects: [send(2)] },
+  },
+  {
+    case: "superseded",
+    state: S.pending,
+    event: { type: "retry", request: 1 },
+    expect: rejected(S.pending, REJECT.superseded),
+  },
+  {
+    state: S.sending,
+    event: { type: "stop" },
+    expect: { state: { ...stopped, next: 2 }, effects: [{ type: "cancel" }] },
+  },
+  {
+    case: "marks",
+    state: S.held,
+    event: { type: "reset" },
+    expect: { state: { ...MARKS_INITIAL, next: 2 }, effects: [{ type: "cancel" }] },
+  },
+  {
+    case: "empty",
+    state: S.empty,
+    event: { type: "reset" },
+    expect: rejected(S.empty, REJECT.running),
+  },
+  ...[
+    { type: "mark", ...target() },
+    { type: "flush", page_id: PAGE },
+    { type: "answered", request: 1, held: true },
+    { type: "failed", request: 1, stop: false },
+    { type: "retry", request: 1 },
+    { type: "stop" },
+  ].map((event) => ({ state: stopped, event, expect: rejected(stopped, REJECT.stopped) })),
+  {
+    state: stopped,
+    event: { type: "reset" },
+    expect: { state: { ...MARKS_INITIAL, next: 3 }, effects: [{ type: "cancel" }] },
+  },
+];
+
+test("the mark sender answers every state and event", async () => {
+  assert.deepEqual(await runTable(marksMachine, ROWS), {
+    rows: ROWS.length,
+    pairs: 14,
+    unreachable: 0,
+    cases: 16,
+  });
+});
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => ((resolve = yes), (reject = no)));
+  return { promise, resolve, reject };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function harness() {
+  const calls = [];
+  const unread = [];
+  const scheduler = new VirtualTimeScheduler();
+  const marks = new InboxMarks(
+    {
+      call: (operation, args, { signal }) => {
+        const reply = deferred();
+        calls.push({ operation, args, signal, ...reply });
+        return reply.promise;
+      },
+      onUnread: (total) => unread.push(total),
+    },
+    { scheduler },
+  );
+  /** Move virtual time on by `ms`, running the timers due by then. */
+  let now = 0;
+  const advance = (ms) => {
+    now += ms;
+    scheduler.maxFrames = now;
+    scheduler.flush();
+    scheduler.frame = now;
+  };
+  return { marks, calls, unread, advance };
+}
+const OTHER = "1a160b47-6df1-4983-81eb-000000000002";
+
+test("marks for one Page close together share one request; each mark goes once", async () => {
+  const { marks, calls, advance, unread } = harness();
+  marks.mark(target("t1", "m1"));
+  marks.mark(target("t2", "m5"));
+  marks.mark(target("t9", "m1", OTHER));
+  marks.mark(target("t1", "m1"));
+  advance(MARK_BATCH_MS - 1);
+  assert.equal(calls.length, 0, "the batch is still open");
+  advance(1);
+  assert.deepEqual(
+    calls.map((call) => [call.operation, call.args]),
+    [
+      [
+        "mark_comment_inbox_read",
+        {
+          page_id: PAGE,
+          marks: [
+            { thread_id: "t1", message_id: "m1" },
+            { thread_id: "t2", message_id: "m5" },
+          ],
+        },
+      ],
+      [
+        "mark_comment_inbox_read",
+        { page_id: OTHER, marks: [{ thread_id: "t9", message_id: "m1" }] },
+      ],
+    ],
+  );
+  calls[0].resolve({ held: true, unread: { total: 4, shared: 0, pages: {} } });
+  await settle();
+  assert.deepEqual(unread, [4]);
+  marks.mark(target("t1", "m1"));
+  advance(MARK_BATCH_MS * 4);
+  assert.equal(calls.length, 2, "a mark already sent is never sent again");
+});
+
+test("a mark the inbox doesn't hold yet goes once more after the hold, then stops", async () => {
+  const { marks, calls, advance } = harness();
+  marks.mark(target());
+  advance(MARK_BATCH_MS);
+  calls[0].resolve({ held: false, unread: { total: 0, shared: 0, pages: {} } });
+  await settle();
+  advance(MARK_HOLD_MS - 1);
+  assert.equal(calls.length, 1);
+  advance(1);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].args, calls[0].args);
+  calls[1].resolve({ held: false, unread: { total: 0, shared: 0, pages: {} } });
+  await settle();
+  advance(MARK_HOLD_MS * 3);
+  assert.equal(calls.length, 2, "one repeat, then nothing");
+  assert.equal(Object.values(marks.snapshot().marks)[0].status, "sent");
+});
+
+test("a failure is silent; sign-out, a read-only credential or no inbox stops the sender", async () => {
+  const { marks, calls, advance } = harness();
+  marks.mark(target("t1"));
+  advance(MARK_BATCH_MS);
+  calls[0].reject(new Error("Offline"));
+  await settle();
+  assert.equal(marks.snapshot().name, "running");
+  marks.mark(target("t2"));
+  advance(MARK_BATCH_MS);
+  calls[1].reject(Object.assign(Error("read-only"), { status: 403 }));
+  await settle();
+  assert.equal(marks.snapshot().name, "stopped");
+  marks.mark(target("t3"));
+  advance(MARK_BATCH_MS);
+  assert.equal(calls.length, 2, "nothing is sent once stopped");
+  marks.reset();
+  marks.mark(target("t3"));
+  advance(MARK_BATCH_MS);
+  assert.equal(calls.length, 3, "another account starts over");
+  for (const error of [
+    { status: 401 },
+    { status: 404, code: "comment_inbox_unavailable" },
+    { status: 403 },
+  ])
+    assert.equal(stopsMarks(error), true);
+  for (const error of [{ status: 500 }, { code: "NETWORK_ERROR" }, { status: 400 }, null])
+    assert.equal(stopsMarks(error), false);
+});
+
+test("a reset drops pending marks, timers and requests in flight", async () => {
+  const { marks, calls, advance } = harness();
+  marks.mark(target("t1"));
+  advance(MARK_BATCH_MS);
+  marks.mark(target("t2"));
+  marks.reset();
+  assert.equal(calls[0].signal.aborted, true);
+  advance(MARK_BATCH_MS * 2);
+  assert.equal(calls.length, 1);
+  calls[0].resolve({ held: false });
+  await settle();
+  advance(MARK_HOLD_MS * 2);
+  assert.equal(calls.length, 1);
+});
+
+test("the newest message is the one written last in the document, whatever its clock", () => {
+  let doc = A.from({ threads: { t1: { messages: {} } } });
+  doc = A.change(doc, (draft) => {
+    draft.threads.t1.messages.first = { createdAt: "2026-11-30T12:05:00.000Z" };
+  });
+  doc = A.change(doc, (draft) => {
+    // A reply from a clock that runs behind.
+    draft.threads.t1.messages.reply = { createdAt: "2026-11-30T12:00:00.000Z" };
+  });
+  doc = A.change(doc, (draft) => {
+    draft.threads.t1.messages.removed = { createdAt: "2026-11-30T12:10:00.000Z" };
+  });
+  const stored = doc.threads.t1.messages;
+  const thread = {
+    id: "t1",
+    // The panel's projection, sorted by createdAt.
+    messages: [
+      { id: "reply", author: { principal: "user:ada", driver: "browser" } },
+      { id: "first", author: { principal: "user:me", driver: "browser" } },
+      { id: "removed", deletedAt: "2026-11-30T12:11:00.000Z" },
+    ],
+  };
+  const sourceOf = (id) => stored[id];
+  assert.equal(newestMessage(thread, sourceOf).id, "reply");
+  assert.deepEqual(threadMark(thread, sourceOf, "user:me"), {
+    thread_id: "t1",
+    message_id: "reply",
+  });
+  assert.equal(
+    threadMark(thread, sourceOf, "user:ada"),
+    null,
+    "a person's own browser message needs no mark",
+  );
+  const agent = {
+    ...thread,
+    messages: [{ id: "reply", author: { principal: "user:ada", driver: "kilo" } }],
+  };
+  assert.deepEqual(threadMark(agent, sourceOf, "user:ada"), {
+    thread_id: "t1",
+    message_id: "reply",
+  });
+  assert.equal(newestMessage({ id: "t", messages: [] }, sourceOf), null);
+});

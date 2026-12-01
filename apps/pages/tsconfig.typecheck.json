@@ -29,6 +29,7 @@
     "model/**/*.mjs",
     "sync/**/*.mjs",
     "output/**/*.mjs",
+    "viewer/comment-inbox*.mjs",
     "mcp.mjs"
   ],
   "exclude": [
