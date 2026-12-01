@@ -10,6 +10,7 @@ import {
   pageUrl,
   sameScrollAddress,
   readPageRoute,
+  shownThread,
   writePageRoute,
   writeRoute,
   rememberScroll,
@@ -21,6 +22,10 @@ import {
   normalizePagesQuery,
   PAGES_QUERY_MAX,
   PROJECTS_PATH,
+  INBOX_PATH,
+  INBOX_VIEWS,
+  inboxPath,
+  normalizeInboxView,
   isPlainNavigation,
   mergePageListings,
   LIBRARY_DEFAULTS,
@@ -274,6 +279,50 @@ test("a replace keeps the slug the address shows for the same Page; a push or an
     { method: "pushState", path: `/p/${id}` },
   ]);
 });
+test("a Page's address keeps the thread it shows, like its fragment; a copied link never carries it", () => {
+  const calls = [];
+  const location = {};
+  const at = (path) => {
+    const url = new URL(path, "https://pages.example");
+    Object.assign(location, {
+      href: url.href,
+      pathname: url.pathname,
+      search: url.search,
+      hash: url.hash,
+    });
+  };
+  const history = Object.fromEntries(
+    ["pushState", "replaceState"].map((method) => [
+      method,
+      (state, _, path) => {
+        calls.push({ method, path });
+        at(path);
+      },
+    ]),
+  );
+  const other = "2b160b47-6df1-4983-81eb-489ca5a26812";
+  // Following an inbox row pushes the thread with the Page.
+  at("/inbox");
+  writePageRoute(id, { history, location, slug: "Plan", thread: "t 1" });
+  assert.equal(shownThread(id, location.href), "t 1");
+  assert.equal(shownThread(other, location.href), null);
+  // Canonicalizing the same Page in place keeps it.
+  writePageRoute(id, { history, location, replace: true, slug: "Plan-B" });
+  // Another Page, or a push without one, drops it.
+  writePageRoute(other, { history, location, replace: true });
+  at(`/p/${id}/Plan?thread=t1`);
+  writePageRoute(id, { history, location });
+  assert.deepEqual(calls, [
+    { method: "pushState", path: `/p/${id}/Plan?thread=t%201` },
+    { method: "replaceState", path: `/p/${id}/Plan-B?thread=t%201` },
+    { method: "replaceState", path: `/p/${other}` },
+    { method: "pushState", path: `/p/${id}` },
+  ]);
+  at(`/p/${id}/Plan?thread=t1#goals`);
+  assert.equal(copyLinkPath(id, location, "Plan"), `/p/${id}/Plan`);
+  assert.equal(readPageRoute(location.href).path, `/p/${id}`);
+});
+
 test("a Page's JSON routes are the Worker's, never a Page the app opens", () => {
   // The gateway answers /p/<id>/meta.json and /card.json; if one ever
   // reaches the app shell, the router shows it as missing, not as the Page.
@@ -387,6 +436,24 @@ test("/projects and /pages are exact index routes with an optional trailing slas
   assert.equal(pagesPath("  "), "/pages");
   assert.equal(pagesPath("a&b"), "/pages?q=a%26b");
   assert.equal(readPageRoute(pagesPath("a&b=c")).library.query, "a&b=c");
+});
+test("/inbox is an index route whose view lives in the address, unread by default", () => {
+  for (const path of ["/inbox", "/inbox/", "/inbox?view=unread", "/inbox?view=nonsense"])
+    assert.deepEqual(readPageRoute(path), { kind: "inbox", inbox: "unread", path: INBOX_PATH });
+  for (const view of ["open", "resolved"])
+    assert.deepEqual(readPageRoute(`/inbox?view=${view}`), {
+      kind: "inbox",
+      inbox: view,
+      path: `/inbox?view=${view}`,
+    });
+  assert.equal(isIndexRoute(readPageRoute("/inbox?view=open")), true);
+  for (const path of ["/inbox/x", "/inboxes", "/Inbox"])
+    assert.equal(readPageRoute(path).kind, "missing", path);
+  assert.deepEqual(INBOX_VIEWS, ["unread", "open", "resolved"]);
+  assert.equal(inboxPath(), "/inbox");
+  assert.equal(inboxPath("resolved"), "/inbox?view=resolved");
+  assert.equal(inboxPath("agents"), "/inbox", "a view the screen doesn't show is the default");
+  assert.equal(normalizeInboxView(null), "unread");
 });
 test("a /pages query has one rule for the box, the request and the address", () => {
   assert.equal(PAGES_QUERY_MAX, 200);

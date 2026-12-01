@@ -1974,6 +1974,31 @@ span.unknown-node {
   align-items: center;
   gap: 0.5rem;
 }
+/* The Inbox control is a link drawn as the buttons beside it, with the
+   unread count as a pill. */
+.library-actions .library-inbox {
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.library-actions .library-inbox:hover {
+  background: var(--accent);
+}
+.library-inbox-count {
+  min-width: 1.25rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: var(--comment-anchor-line);
+  color: var(--background);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .trash-row {
   flex-wrap: wrap;
   gap: 0.25rem;
@@ -3710,27 +3735,6 @@ html:has(main.workspace.document) {
   max-height: inherit;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.comment-activity-results {
-  overflow: auto;
-  overscroll-behavior: contain;
-  max-height: 60dvh;
-}
-.comment-activity-results a {
-  display: grid;
-  gap: 0.25rem;
-  padding: 0.65rem 0.5rem;
-  text-decoration: none;
-  color: inherit;
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-.comment-activity-results time {
-  font-size: 0.85em;
-}
-.comment-activity footer {
-  display: flex;
-  gap: 0.5rem;
 }
 
 .container-form {

@@ -8,9 +8,9 @@ and the Catalog's inbox store
 ([user-comment-inbox.mjs](../../apps/pages/worker/user-comment-inbox.mjs))
 are wired and on by default; `PAGES_COMMENT_INBOX=false` turns the push off
 ([comment-inbox-gate.mjs](../../apps/pages/worker/comment-inbox-gate.mjs)).
-Page hosts push and Catalogs store. No route reads the inbox, and the
-library still shows the Recent comments dialog. Two choices are open (see
-[Decisions needed](#decisions-needed)).
+Page hosts push and Catalogs store. `/api/tools` reads the inbox and takes
+read marks, and the library's Inbox shows it; the Recent comments dialog is
+gone. Two choices are open (see [Decisions needed](#decisions-needed)).
 
 ## The need
 
@@ -229,8 +229,10 @@ The Comments panel and its review flow stay as they are. The inbox is that
 panel across Pages.
 
 - **Library:** an **Inbox** button with the unread count replaces Recent
-  comments. The count rides on the library's own listing, so it costs no
-  extra request.
+  comments. The count comes from one `list_comment_inbox` call with
+  `limit: 1`, made after the library paints. It does not ride on the
+  library's listing, because a listing can be answered without the
+  account's Catalog.
 - **Inbox:** the panel's rows, grouped by Page where the panel groups by
   heading. The same avatars, agent badges, quote chips, and the Move, Open
   and Reply keys. Filters: Unread, Open, Resolved.
@@ -340,20 +342,24 @@ argument for harnesses with background calls.
 2. The host writer and its routes: a `change` listener on the comments
    handle that only records, a pass run by the next live request, removal on
    purge. Done, and on by default: the Recent comments dialog it replaces is
-   being removed, so there is nothing to hold the push back for. The writer runs
+   gone, so there is nothing to hold the push back for. The writer runs
    [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs)'s
    state machine under its own name; the two should share a runner once the
    second one has run.
 3. The inbox read and the mark-read operation over `/api/tools`
    (`list_comment_inbox`, `mark_comment_inbox_read`). Done. A mark is kept
    only for a Page the inbox holds, since a Page's deletion reaches no other
-   inbox; a viewer whose mark is answered `held: false` sends it again once
-   a listing shows the Page. The agent's read
+   inbox; a viewer whose mark is answered `held: false` sends it once more
+   a few seconds later. The agent's read
    through tools that exist (see
    [The queue, without a new tool](#the-queue-without-a-new-tool)) waits on
    the second decision above.
 4. The library inbox and the unread marks, then the deletion of the Recent
-   comments dialog.
+   comments dialog. The library's Inbox, the `/inbox` screen, read marks from
+   the screen and the Comments panel, and the dialog's removal are done; the
+   count is a `limit: 1` inbox call, as above. Two parts are left: unread
+   dots on library rows and in the in-Page panel's list, and the deletion of
+   `list_comment_activity`, which waits on the second decision above.
 5. The host's set of writing accounts, and writers as recipients.
 6. MCP Events delivery from the Catalog.
 
