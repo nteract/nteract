@@ -129,7 +129,6 @@ override.
 Local routes:
 
 - `/` serves the sign-in shell; open notebooks through `/n/{id}/{vanityName}`.
-- Browser harness: `http://127.0.0.1:<worktree-port>/n/demo/debug`
 - Notebook viewer: `http://127.0.0.1:<worktree-port>/n/{generated-ulid}/demo`
 
 When a local test needs Worker secrets, copy
