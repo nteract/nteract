@@ -149,8 +149,8 @@ block nobody can write inside (a read-only editor, content this build draws
 lossily, or a block shown as a notice because drawing it threw) gets a new
 empty block after it.
 
-Agent Markdown writes (create, insert or replace Markdown, comments without
-`body_format: "plain"`) refuse math and HTML other than highlight tags with
+Agent Markdown writes (create, insert or replace Markdown, and comment bodies
+parsed as Markdown) refuse math and HTML other than highlight tags with
 `400 unsupported_markdown` and `unsupported: { construct, line, column, excerpt }`,
 before anything is written. Export escapes literal `$` and `<`, so every read is
 writable. A node from a newer build opens read-only through its feature stamp;

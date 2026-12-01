@@ -147,16 +147,23 @@ test("an edit switches between plain and Markdown in place", () => {
 
 test("a message written without body_format is Markdown, and its edits stay Markdown", () => {
   let { doc, ids, path } = add(fixture(), "**Bold** and `code`", { body_format: undefined });
-  doc = A.change(doc, (d) =>
-    applyComment(d, { action: "reply", thread_id: ids.thread_id, body: "_Reply_" }, identity),
-  );
-  const [first, reply] = projectReadComments(doc)[0].messages;
-  for (const [message, body] of [
-    [first, "**Bold** and `code`"],
-    [reply, "*Reply*"],
+  let replied;
+  doc = A.change(doc, (d) => {
+    replied = applyComment(
+      d,
+      { action: "reply", thread_id: ids.thread_id, body: "_Reply_" },
+      identity,
+    );
+  });
+  // Messages sort by createdAt and then id, so a reply written in the same
+  // millisecond can come first: find each by its id.
+  const read = (id) => projectReadComments(doc)[0].messages.find((message) => message.id === id);
+  for (const [id, body] of [
+    [ids.message_id, "**Bold** and `code`"],
+    [replied.message_id, "*Reply*"],
   ]) {
-    assert.equal(message.body_format, "markdown");
-    assert.equal(message.body, body);
+    assert.equal(read(id).body_format, "markdown");
+    assert.equal(read(id).body, body);
   }
   const spans = A.spans(messageAt(doc, path), ["richText"]);
   assert.ok(spans.some((s) => s.type === "text" && s.marks?.strong && s.value === "Bold"));
@@ -165,7 +172,7 @@ test("a message written without body_format is Markdown, and its edits stay Mark
     applyComment(d, { action: "edit", ...ids, body: "**Edited**" }, identity),
   );
   assert.equal(messageAt(doc, path).bodyFormat, undefined);
-  assert.equal(projectReadComments(doc)[0].messages[0].body, "**Edited**");
+  assert.equal(read(ids.message_id).body, "**Edited**");
 });
 
 test("Markdown comments refuse math and HTML and name both ways out", () => {
