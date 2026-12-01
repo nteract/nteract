@@ -266,7 +266,12 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     const code = returned.searchParams.get("code");
     assert.ok(code);
     assert.equal(
-      await auth(client, { serverUrl: endpoint, authorizationCode: code, fetchFn: localFetch }),
+      await auth(client, {
+        serverUrl: endpoint,
+        authorizationCode: code,
+        iss: returned.searchParams.get("iss"),
+        fetchFn: localFetch,
+      }),
       "AUTHORIZED",
     );
     assert.ok(client.data.tokens.access_token.startsWith("pages_at_"));

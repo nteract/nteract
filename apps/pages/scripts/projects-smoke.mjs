@@ -8,7 +8,7 @@
 // adds Pages the owner owns while a Project viewer can't, and trash and
 // restore Pages one at a time.
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { pageAddress, pageIdOf } from "./page-address.mjs";
 import {

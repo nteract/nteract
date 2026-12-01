@@ -203,6 +203,7 @@ async function grant(page, scope) {
     await auth(provider, {
       serverUrl: endpoint,
       authorizationCode: returned.searchParams.get("code"),
+      iss: returned.searchParams.get("iss"),
       fetchFn: localFetch,
     }),
     "AUTHORIZED",
