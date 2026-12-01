@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Check,
   ChevronDown,
@@ -57,8 +64,21 @@ const FILTERS = ["open", "mine", "resolved"];
  *
  * `onRead({ thread_id, message_id })`, when given, hears which thread the
  * open panel shows and its newest message (threadMark), once per thread and
- * message: the shell sends it to the comment inbox as a read mark.
+ * message while the tab is visible: the shell sends it to the comment inbox
+ * as a read mark. A message that arrives while the tab is hidden is heard
+ * when the tab shows again, if its thread still shows.
  */
+/** @param {() => void} changed */
+const subscribeVisibility = (changed) => {
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+};
+const tabVisible = () => document.visibilityState !== "hidden";
+/** Whether this tab can be seen (not `hidden`), following visibilitychange. */
+function useTabVisible() {
+  return useSyncExternalStore(subscribeVisibility, tabVisible, () => true);
+}
+
 export function CommentsPanel({
   open,
   session,
@@ -332,11 +352,12 @@ export function CommentsPanel({
       ? threadMark(current, (id) => session.commentMessage(current.id, id), principal)
       : null;
   const readKey = read ? `${read.thread_id}\n${read.message_id}` : null;
+  const tabShown = useTabVisible();
   useEffect(() => {
-    if (read) onRead?.(read);
-    // Only a thread or message newly shown is news.
+    if (read && tabShown) onRead?.(read);
+    // Only a thread or message newly shown to the person is news.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readKey]);
+  }, [readKey, tabShown]);
   // A comment kept from the inline composer lists at the top of the list;
   // return there so it isn't hidden behind an open thread.
   const keptKey = keptDraft ? keptDraft.composer : null;

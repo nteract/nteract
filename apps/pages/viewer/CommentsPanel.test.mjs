@@ -807,3 +807,48 @@ test("a thread on screen is read through its newest message, once per message", 
   await f.render();
   assert.equal(read.length, count + 1, "reopening the panel on a thread reads it again");
 });
+
+test("a hidden tab reads nothing; a message that arrived meanwhile is read when it shows", async (t) => {
+  let stored = A.from({ first: { messages: {} }, next: { messages: {} } });
+  const write = (thread, id) =>
+    (stored = A.change(stored, (draft) => {
+      draft[thread].messages[id] = { body: id };
+    }));
+  for (const id of ["first-0", "first-1", "first-2"]) write("first", id);
+  write("next", "next-0");
+  let visibility = "visible";
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibility,
+  });
+  t.after(() => delete document.visibilityState);
+  const show = async (state) => {
+    visibility = state;
+    await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
+  };
+  const read = [];
+  const f = await fixture(t, { onRead: (mark) => read.push(mark) });
+  f.props.session.commentMessage = (thread, id) => stored[thread]?.messages[id];
+  f.props.threads[0].messages.reverse();
+  await f.render();
+  await f.open("first");
+  assert.deepEqual(read, [{ thread_id: "first", message_id: "first-2" }]);
+  await show("hidden");
+  write("first", "first-3");
+  f.props.threads = f.props.threads.map((thread) =>
+    thread.id === "first"
+      ? {
+          ...thread,
+          messages: [
+            ...thread.messages,
+            { id: "first-3", body: "Later", author: { displayName: "Ada", driver: "Browser" } },
+          ],
+        }
+      : thread,
+  );
+  await f.render();
+  assert.equal(read.length, 1, "a reply that arrives while the tab is hidden isn't read");
+  await show("visible");
+  assert.deepEqual(read.at(-1), { thread_id: "first", message_id: "first-3" });
+  assert.equal(read.length, 2);
+});
