@@ -30,18 +30,27 @@ const staging = {
     "https://auth.stage.anaconda.com/api/auth/sessions/whoami",
 };
 
-test("the authsu resource is an absolute identifier and keeps its registered spelling", () => {
+test("the authsu resource is the Pages origin, and no other value is accepted", () => {
   const config = (resource) =>
     authsuSignIn(
       { ...origin, PAGES_AUTHSU_URL: "https://auth.example", PAGES_AUTHSU_RESOURCE: resource },
       new Request(origin.NOTEBOOK_CLOUD_PUBLIC_ORIGIN),
     );
-  for (const value of ["pages", "/pages", "https://pages.example/#section"])
-    assert.throws(() => config(value), /PAGES_AUTHSU_RESOURCE/);
-  assert.equal(
-    config("https://pages.example/workspace/").resource,
-    "https://pages.example/workspace/",
-  );
+  const pages = new URL(origin.NOTEBOOK_CLOUD_PUBLIC_ORIGIN).origin;
+  // authsu compares the identifier whole, so a path, a trailing slash, another
+  // host or a malformed value would only fail there as invalid_target.
+  for (const value of [
+    "pages",
+    "/pages",
+    `${pages}/`,
+    `${pages}/workspace`,
+    `${pages}/#section`,
+    "https://other.example",
+  ])
+    assert.throws(() => config(value), /PAGES_AUTHSU_RESOURCE/, value);
+  assert.equal(config(pages).resource, pages);
+  assert.equal(config(undefined).resource, pages);
+  assert.equal(config("  ").resource, pages);
 });
 
 test("the provider's fixed names don't depend on the deployment", () => {

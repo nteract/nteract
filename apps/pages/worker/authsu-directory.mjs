@@ -10,8 +10,10 @@
  * agent) read the same organization.
  *
  * authsu gives the organization no name in the token, so Pages names it
- * `AUTHSU_ORGANIZATION_NAME`. Issuers offering directory:read also let
- * members search and re-resolve colleagues using their own access grant. */
+ * `AUTHSU_ORGANIZATION_NAME`. Searching and re-resolving colleagues needs a
+ * directory credential, which sign-in no longer obtains (the app resource
+ * doesn't define `directory:read`). This code stays for the token exchange
+ * that will supply one, and offers no search without it. */
 import { openServerSecret, sealServerSecret } from "@nteract/session";
 import {
   DirectoryUnavailable,
@@ -53,27 +55,19 @@ export function authsuOrganizationId(claims) {
 const credentialBinding = (issuer, principal, organizationId) =>
   JSON.stringify(["authsu-directory", issuer, principal, organizationId]);
 
-/** Whether a token response grants `directory:read`. Per RFC 6749 §5.1, a
- * refresh response may omit `scope` when unchanged; `inheritedDirectoryScope`
- * carries forward an already-granted capability in that case, while an
- * explicit `scope` without `directory:read` drops it. */
-export function hasDirectoryScope(tokens, { inheritedDirectoryScope = false } = {}) {
-  if (tokens?.scope === undefined) return inheritedDirectoryScope === true;
-  return typeof tokens.scope === "string" && tokens.scope.split(" ").includes(DIRECTORY_SCOPE);
+/** Whether a token response grants `directory:read`. Only an explicit `scope`
+ * naming it counts. Sign-in no longer asks for it (the app resource doesn't
+ * define it), so an omitted `scope` is not evidence of it, and a session sealed
+ * before that change loses it at its next renewal. A later change will obtain
+ * a directory credential by token exchange and supply it here. */
+export function hasDirectoryScope(tokens) {
+  return typeof tokens?.scope === "string" && tokens.scope.split(" ").includes(DIRECTORY_SCOPE);
 }
 
 // Only the short-lived access token is needed by the directory. The refresh
 // token stays with the browser session that owns its rotation.
-export async function sealDirectoryAccess(
-  env,
-  config,
-  principal,
-  organizationId,
-  tokens,
-  sentAt,
-  options,
-) {
-  if (!organizationId || !tokens?.access_token || !hasDirectoryScope(tokens, options)) return null;
+export async function sealDirectoryAccess(env, config, principal, organizationId, tokens, sentAt) {
+  if (!organizationId || !tokens?.access_token || !hasDirectoryScope(tokens)) return null;
   return sealServerSecret(
     env,
     { token: tokens.access_token, expiresAt: sentAt + tokens.expires_in * 1000 },

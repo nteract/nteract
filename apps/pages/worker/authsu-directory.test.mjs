@@ -154,26 +154,30 @@ test("429 Retry-After is validated and capped at 3600 seconds and non-200 bodies
   }
 });
 
-test("sealDirectoryAccess honors inheritedDirectoryScope only when scope is omitted", async () => {
+test("sealDirectoryAccess seals only a token whose answer names directory:read", async () => {
   const env = { NOTEBOOK_CLOUD_APP_SESSION_SECRET: "directory-test-secret-".repeat(3) };
   const config = { issuer: "https://auth.example" };
   const principal = "user:authsu:owner";
   const organizationId = "0190a0b0-0000-7000-8000-00000000a001";
   const base = { access_token: "tok", expires_in: 900 };
   const now = Date.now();
+  // The app resource's token carries no directory scope, and an answer that
+  // omits `scope` is no evidence of one.
   assert.equal(await sealDirectoryAccess(env, config, principal, organizationId, base, now), null);
-  assert.ok(
-    await sealDirectoryAccess(env, config, principal, organizationId, base, now, {
-      inheritedDirectoryScope: true,
-    }),
-  );
-  for (const scope of ["openid profile", "", null, {}]) {
+  for (const scope of ["openid profile", "", null, {}])
     assert.equal(
-      await sealDirectoryAccess(env, config, principal, organizationId, { ...base, scope }, now, {
-        inheritedDirectoryScope: true,
-      }),
+      await sealDirectoryAccess(env, config, principal, organizationId, { ...base, scope }, now),
       null,
-      `explicit scope ${JSON.stringify(scope)} must drop directory access`,
+      `scope ${JSON.stringify(scope)} must not open the directory`,
     );
-  }
+  assert.ok(
+    await sealDirectoryAccess(
+      env,
+      config,
+      principal,
+      organizationId,
+      { ...base, scope: "openid profile directory:read" },
+      now,
+    ),
+  );
 });

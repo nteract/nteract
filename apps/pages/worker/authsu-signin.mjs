@@ -13,12 +13,17 @@
  * session is created only if the callback carries the cookie the sign-in
  * started with, so a callback opened in another browser signs nobody in.
  *
- * Pages seals the refresh token in the session row. A directory-scoped
- * access token is sealed separately in the organization's membership record.
- * The session renews by exchanging the
- * refresh token; authsu rotates it on every exchange, so a renewal whose
- * answer was lost can't be repeated, and authsu ending the grant (a revoked
- * Pages agent or account) ends the session here at its next renewal.
+ * Pages names its own origin as the RFC 8707 `resource` on the authorize
+ * request and on the code and refresh exchanges, and asks only for scopes the
+ * app resource defines (authsu-config.mjs). authsu binds the grant to that
+ * resource, so a token for it is of no use at authsu's own API. Pages therefore
+ * holds no credential for the organization directory from sign-in; the
+ * directory code remains and is unused until it has one.
+ *
+ * Pages seals the refresh token in the session row. The session renews by
+ * exchanging the refresh token; authsu rotates it on every exchange, so a
+ * renewal whose answer was lost can't be repeated, and authsu ending the grant
+ * (a revoked Pages agent or account) ends the session here at its next renewal.
  *
  * authsu reports an address but doesn't verify it, so the identity carries
  * the address without a verification proof (authsu-config.mjs). */
@@ -57,7 +62,6 @@ import { html } from "./oauth.mjs";
 import { safeReturnTo } from "./http-safety.mjs";
 import {
   AUTHSU_ORGANIZATION_CLAIM,
-  DIRECTORY_SCOPE,
   authsuOrganizationId,
   hasDirectoryScope,
   sealDirectoryAccess,
@@ -222,9 +226,6 @@ export async function authsuEndpoints(config, fetcher = fetch) {
   if (document?.issuer !== config.issuer) fail();
   return {
     authorization: endpoint("authorization_endpoint"),
-    directory:
-      Array.isArray(document.scopes_supported) &&
-      document.scopes_supported.includes(DIRECTORY_SCOPE),
     token: endpoint("token_endpoint"),
   };
 }
@@ -252,6 +253,8 @@ async function exchange(fetcher, endpoint, params) {
   }
   if (!response.ok) {
     if (value?.error === "invalid_grant") throw new AuthsuGrantRefused();
+    // invalid_target and invalid_scope mean Pages asked for the wrong audience
+    // or scope: a deployment fault that signing in again cannot clear.
     throw new AuthsuProtocolError();
   }
   if (
@@ -318,7 +321,7 @@ async function beginLogin(request, env, config, fetcher) {
     response_type: "code",
     client_id: config.clientId,
     redirect_uri: config.callback,
-    scope: endpoints.directory ? `${AUTHSU_SCOPE} ${DIRECTORY_SCOPE}` : AUTHSU_SCOPE,
+    scope: AUTHSU_SCOPE,
     resource: config.resource,
     state,
     nonce: transaction.nonce,
@@ -396,15 +399,7 @@ async function grantFrom(config, tokens, { nonce, expiresInCap }) {
  * lease for it (organization-memberships.mjs). An account authsu named no
  * organization for records none. A failed write is the caller's to handle:
  * a session over a missing record would read an older listing. */
-async function recordOrganization(
-  env,
-  identity,
-  organizationId,
-  sentAt,
-  tokens,
-  config,
-  directoryOptions,
-) {
+async function recordOrganization(env, identity, organizationId, sentAt, tokens, config) {
   const directory = organizationDirectory(env);
   if (!directory) return;
   const { organizations, credential, capabilities } = directory.memberships({
@@ -416,7 +411,6 @@ async function recordOrganization(
       organizationId,
       tokens,
       sentAt,
-      directoryOptions,
     ),
   });
   await recordOrganizationMemberships(
@@ -514,6 +508,7 @@ async function completeLogin(request, env, config, fetcher) {
           code,
           redirect_uri: config.callback,
           code_verifier: transaction.verifier,
+          resource: config.resource,
         }),
       );
       grant = await grantFrom(config, tokens, {
@@ -535,13 +530,10 @@ async function completeLogin(request, env, config, fetcher) {
         return finish(signInFailed(403, "id_token_invalid", returnTo));
       throw error;
     }
-    const inheritedDirectoryScope = Boolean(endpoints?.directory);
-    const directoryScope = hasDirectoryScope(tokens, { inheritedDirectoryScope });
+    const directoryScope = hasDirectoryScope(tokens);
     // A session is created only over a stored answer, as for Kilo.
     try {
-      await recordOrganization(env, grant.identity, grant.organizationId, sentAt, tokens, config, {
-        inheritedDirectoryScope,
-      });
+      await recordOrganization(env, grant.identity, grant.organizationId, sentAt, tokens, config);
     } catch {
       return finish(signInFailed(503, "membership_unrecorded", returnTo));
     }
@@ -607,6 +599,7 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
             grant_type: "refresh_token",
             client_id: config.clientId,
             refresh_token: bundle.refreshToken,
+            resource: config.resource,
           }),
         );
       } catch (error) {
@@ -637,12 +630,9 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
       // the next renewal can write fresh evidence. If a new ID token changed
       // or removed the organization, the old lease cannot authorize this session.
       const organizationId = authsuOrganizationId(claims);
-      const inheritedDirectoryScope = bundle.directoryScope === true;
-      const directoryScope = hasDirectoryScope(tokens, { inheritedDirectoryScope });
+      const directoryScope = hasDirectoryScope(tokens);
       try {
-        await recordOrganization(env, identity, organizationId, sentAt, tokens, config, {
-          inheritedDirectoryScope,
-        });
+        await recordOrganization(env, identity, organizationId, sentAt, tokens, config);
       } catch {
         if (organizationId !== authsuOrganizationId(bundle.profile))
           throw new ServerSessionGrantRejected();

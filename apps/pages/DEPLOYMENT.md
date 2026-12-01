@@ -1550,9 +1550,12 @@ For a Pages site at `https://pages.example.org`, configure these Pages variables
 }
 ```
 
-`PAGES_AUTHSU_URL` is the authsu API's bare HTTPS origin. The login resource
-defaults to `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`. Set `PAGES_AUTHSU_RESOURCE` only if
-the issuer has registered a different login resource. Keep the existing Pages
+`PAGES_AUTHSU_URL` is the authsu API's bare HTTPS origin. Pages names its own
+public origin (`NOTEBOOK_CLOUD_PUBLIC_ORIGIN`) as the RFC 8707 `resource` on
+the authorize request and on the code and refresh exchanges, because authsu
+issues Pages a grant only for that app resource. `PAGES_AUTHSU_RESOURCE` is no
+longer a separate setting: leave it unset. A value other than the Pages origin
+fails sign-in at startup. Keep the existing Pages
 D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
@@ -1563,7 +1566,7 @@ When upgrading from the initial authsu adapter, switch traffic to the new
 version in one cutover. Users sign in once after the cutover. During a
 split rollout the two versions can clear each other's session cookies. Rolling
 back to the old version also requires signing in again.
-New authsu sessions are bound to the issuer, Pages origin, login resource
+New authsu sessions are bound to the issuer, Pages origin, app resource
 and namespace. Changing one requires signing in again. Pages OAuth agent
 grants have their own lifetime. Before switching account directories, each
 account can revoke its grants and sessions on the old deployment through
@@ -1584,12 +1587,14 @@ Configure the issuer and its passkey UI as well:
    Changing that hostname requires people to register new passkeys. Follow the
    [authsu operator runbook](https://github.com/susu-dot-dev/authsu/blob/8829b3eb72423946c138a8aa9aa5de0550633af4/docs/runbook.md)
    to initialize the issuer and authorize registrations.
-2. Register the Pages origin as the first-party **login resource** and the
-   exact URL `https://pages.example.org/oauth/client.json` as its trusted
-   client. In the referenced authsu implementation these are reviewed entries
-   in the issuer's [resource table](https://github.com/susu-dot-dev/authsu/blob/8829b3eb72423946c138a8aa9aa5de0550633af4/internal/resource/resource.go).
-   Update the production table for your deployment and deploy that issuer.
-   The separate MCP resource at the issuer serves a different audience.
+2. Register the Pages origin as the **app resource** and the exact URL
+   `https://pages.example.org/oauth/client.json` as its trusted client. In
+   authsu these are reviewed entries in its audience table
+   (`internal/audience`), and the app resource is compared whole against the
+   `resource` Pages sends. Update the table for your deployment and deploy
+   that issuer. Pages requests `openid email profile offline_access`. The app
+   resource defines `pages:*` and `mcp:*` scopes of its own, and authsu's own
+   scopes (such as `directory:read`) are `invalid_scope` there.
 3. Check the issuer's `/.well-known/openid-configuration` returns its exact
    issuer origin. The issuer must be able to fetch the public Pages client
    document. Check that the document lists `https://pages.example.org/oidc`
@@ -1615,9 +1620,12 @@ access** on Pages and Projects. authsu supplies no verified email address for
 claiming email invitations. Its native bearer tokens cannot authorize the
 Pages MCP endpoint. Use the OAuth credentials issued by Pages.
 
-For individual access, an authsu issuer can advertise `directory:read` in OIDC discovery and allow it on the first-party login resource. After a fresh sign-in, open the Page’s **Share** menu, search the person’s registered display name, check their account ID when names coincide, and select **Can view** and add them. The person must have enrolled in the same authsu organization. They can open the Page on their first Pages sign-in. An organization invitation alone creates no Page access.
-
-Pages asks authsu to confirm the selected account at grant time. The grant applies to that Page and persists until its owner removes it. A short-lived access token is sealed in the owner’s membership record for directory requests and replaced on session renewal. An older issuer keeps the existing sign-in flow.
+Searching an authsu organization for people to share with needs a credential
+for authsu's own API, and the sign-in token is for the Pages app resource, so
+sign-in no longer obtains one. **Link access** by organization stays available,
+and the member search in the **Share** menu is unavailable until Pages obtains
+that credential by token exchange. A session signed in by an earlier build
+keeps its search until its next renewal, which drops it.
 
 ### Kilo sign-in
 

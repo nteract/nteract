@@ -8,6 +8,15 @@
 // and an ID token is issued at the code exchange, never at a refresh. The
 // fixture signs real RS256 ID tokens for Pages to verify against its key set.
 //
+// Resources are separate and so are their scopes. authorize requires an RFC
+// 8707 `resource` that is exactly the app's origin or authsu's own, and
+// answers anything else `invalid_target`. A scope outside the OpenID Connect
+// words and the named resource's own vocabulary is `invalid_scope`, so
+// `directory:read` at the app resource fails as it does at authsu. The token
+// endpoint takes `resource` as optional, but when present it must be the
+// grant's (`invalid_target`). A grant for the app resource has no directory
+// credential: the access token is never accepted by the directory route.
+//
 // An account is `{ id, name?, email?, orgId? }`; `orgId` is the `oid` claim, authsu's
 // extension claim for the account's one organization. `signIn(account)` sets who the browser
 // is at authsu, or nobody with `null`. `claims(fn)` rewrites the claims of the
@@ -16,6 +25,37 @@ import { createServer } from "node:http";
 import { createHash, generateKeyPairSync, randomBytes, createSign } from "node:crypto";
 
 const b64 = (value) => Buffer.from(value).toString("base64url");
+/** The scopes each resource defines, and the OpenID Connect words both accept
+ * (docs/oauth_design.md in authsu). They are disjoint. */
+export const OIDC_SCOPES = Object.freeze(["openid", "offline_access", "profile", "email"]);
+export const APP_SCOPES = Object.freeze([
+  "pages:read",
+  "pages:write",
+  "pages:share",
+  "mcp:read",
+  "mcp:write",
+]);
+export const AUTH_SCOPES = Object.freeze(["directory:read", "org:read"]);
+const APP_DEFAULT_SCOPES = ["pages:read", "pages:write"];
+
+/** Mirrors authsu's scope parser: single-space separated, none repeated, each
+ * an OpenID Connect word or one the resource defines. Absent is the defaults. */
+function parseScope(raw, own) {
+  if (raw === null) return { names: ["openid", ...own.defaults] };
+  const names = raw.split(" ");
+  if (
+    !raw ||
+    names.length > 16 ||
+    new Set(names).size !== names.length ||
+    names.some((name) => !OIDC_SCOPES.includes(name) && !own.scopes.includes(name))
+  )
+    return null;
+  // authsu keeps openid, drops offline_access, and needs something besides openid.
+  const kept = names.filter((name) => name !== "offline_access");
+  if (kept.every((name) => name === "openid")) return null;
+  return { names: kept };
+}
+
 const send = (res, status, value, headers = {}) =>
   res
     .writeHead(status, { "content-type": "application/json", ...headers })
@@ -48,6 +88,15 @@ export async function startLocalAuthsu({
   const revoked = new Set();
 
   const grantKey = (grant) => JSON.stringify([grant.account.id, grant.clientId, grant.resource]);
+  // The resources this issuer knows, by exact identifier. The app's is whatever
+  // Pages' client id is the origin of; it is learned from the client document.
+  const resourcesFor = (clientId) => {
+    const app = new URL(clientId).origin;
+    return new Map([
+      [app, { scopes: APP_SCOPES, defaults: APP_DEFAULT_SCOPES }],
+      [origin, { scopes: AUTH_SCOPES, defaults: [] }],
+    ]);
+  };
 
   const issue = (grant, { withIdToken }) => {
     const at = Math.floor(now() / 1000);
@@ -68,13 +117,15 @@ export async function startLocalAuthsu({
     const rewritten = rewriteClaims ? rewriteClaims(claims) : claims;
     rewriteClaims = null;
     const access = `susu_at_${randomBytes(32).toString("base64url")}`;
+    // Only an access token for authsu's own resource opens the directory; the
+    // app resource's token never does.
     if (grant.directory) accessTokens.set(access, grant);
     return {
       access_token: access,
       token_type: "Bearer",
       expires_in: accessSeconds,
       refresh_token: refresh,
-      scope: grant.directory ? "openid profile directory:read" : "openid profile",
+      scope: grant.scope.join(" "),
       ...(withIdToken ? { id_token: sign(rewritten) } : {}),
     };
   };
@@ -86,7 +137,7 @@ export async function startLocalAuthsu({
         issuer: origin,
         authorization_endpoint: `${origin}/oauth/authorize`,
         token_endpoint: `${origin}/oauth/token`,
-        ...(directoryMembers && { scopes_supported: ["openid", "profile", "directory:read"] }),
+        scopes_supported: [...OIDC_SCOPES, ...APP_SCOPES, ...(directoryMembers ? AUTH_SCOPES : [])],
         jwks_uri: `${origin}/.well-known/jwks.json`,
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
@@ -119,12 +170,29 @@ export async function startLocalAuthsu({
         !p.get("state")
       )
         return send(res, 400, { error: "invalid_request" });
+      // Once the redirect address is vouched for, a refusal goes back to it.
+      const refuse = (error) => {
+        const back = new URL(p.get("redirect_uri"));
+        back.searchParams.set("error", error);
+        if (p.get("state")) back.searchParams.set("state", p.get("state"));
+        back.searchParams.set("iss", origin);
+        return res.writeHead(302, { location: back.href }).end();
+      };
+      // RFC 8707: required, never guessed, compared whole.
+      const target = resourcesFor(p.get("client_id")).get(p.get("resource") ?? "");
+      if (!target) return refuse("invalid_target");
+      const parsed = parseScope(p.get("scope"), target);
+      if (!parsed) return refuse("invalid_scope");
       const code = `susu_code_${randomBytes(24).toString("base64url")}`;
       codes.set(code, {
         account,
         clientId: p.get("client_id"),
         resource: p.get("resource"),
-        directory: !!directoryMembers && p.get("scope")?.split(" ").includes("directory:read"),
+        scope: parsed.names,
+        directory:
+          !!directoryMembers &&
+          p.get("resource") === origin &&
+          parsed.names.includes("directory:read"),
         consentOrder: ++consentOrder,
         redirectUri: p.get("redirect_uri"),
         challenge: p.get("code_challenge"),
@@ -175,6 +243,9 @@ export async function startLocalAuthsu({
           grant.challenge !== challenge
         )
           return send(res, 400, { error: "invalid_grant" });
+        // The resource is optional here, and when sent it must be the grant's.
+        if (form.has("resource") && form.get("resource") !== grant.resource)
+          return send(res, 400, { error: "invalid_target" });
         // Match authsu consent order, not the order callbacks reach Pages.
         const key = grantKey(grant);
         if (grant.consentOrder < (newestExchanged.get(key) ?? 0))
@@ -185,6 +256,10 @@ export async function startLocalAuthsu({
       if (form.get("grant_type") === "refresh_token") {
         const token = form.get("refresh_token");
         const grant = refreshTokens.get(token);
+        // The resource is optional, and a wrong one is refused with nothing
+        // spent, so the token stays good.
+        if (grant && form.has("resource") && form.get("resource") !== grant.resource)
+          return send(res, 400, { error: "invalid_target" });
         // Once only, and no history: a token already spent is unknown.
         refreshTokens.delete(token);
         if (
