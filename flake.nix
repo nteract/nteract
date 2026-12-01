@@ -30,11 +30,16 @@
 
         craneLib = (crane.mkLib pkgs).overrideToolchain (_: rustToolchain);
 
-        pnpm_11 = pkgs.callPackage (nixpkgs + "/pkgs/development/tools/pnpm/generic.nix") {
+        pnpm_11 = (pkgs.callPackage (nixpkgs + "/pkgs/development/tools/pnpm/generic.nix") {
           nodejs = pkgs.nodejs_22;
           version = "11.9.0";
           hash = "sha256-K1Z6pmAmI4B4rC4KM77D/r1g6WKYeqxpdFbzGAgZsoc=";
-        };
+        }).overrideAttrs (old: {
+          postInstall = (old.postInstall or "") + ''
+            chmod +x "$out/bin/pnpm" "$out/bin/pnpx" 2>/dev/null || true
+            find "$out" -path '*/bin/*.cjs' -exec chmod +x {} + 2>/dev/null || true
+          '';
+        });
 
         # Shared dependency lists
 
