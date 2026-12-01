@@ -157,7 +157,8 @@ The comment inbox push is on by default
   its owner and its thread participants when it next loads, or when its
   comments next change. Each Catalog creates its inbox tables on the first
   delivery. A Page whose host does not load stays out of every inbox until
-  it does. Nothing reads the inbox yet.
+  it does. No viewer shows the inbox yet; `/api/tools` carries its read
+  and mark-read operations.
 - **Deleting a Page waits for its inboxes.** A permanent deletion repeats
   its last step until every Catalog the record names has removed the Page,
   as for search. This runs with the inbox off too, and a Catalog that has

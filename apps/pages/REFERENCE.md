@@ -5674,8 +5674,9 @@ On by default. The Worker's `PAGES_COMMENT_INBOX` turns it off with any value
 other than `true`, `1`, `on` or `yes`, such as `false`
 ([comment-inbox-gate.mjs](worker/comment-inbox-gate.mjs)). Off, no Page host
 pushes and a Catalog answers a push with 404; a purged Page's removal still
-applies. Nothing reads the inbox yet; the Recent comments dialog and
-`list_comment_activity` work as above. The design record is the
+applies. No viewer shows the inbox yet; the Recent comments dialog and
+`list_comment_activity` work as above. [Comment inbox read](#comment-inbox-read)
+has the operations a viewer will call. The design record is the
 [comment notifications memo](../../docs/memos/pages-comment-notifications.md).
 
 A Page host pushes its comment threads to the Catalogs of the people they
@@ -5740,8 +5741,9 @@ account takes part in needs a mark that names its newest message, so every
 reply counts. A thread the account only holds, as the Page's owner does,
 needs any mark, so it counts once. A Catalog keeps the mark that names a
 row's newest message and the last four others it received, so a mark that
-arrives ahead of its push, or late ones for older messages, do not make a
-read thread unread.
+arrives ahead of its thread's push, or late ones for older messages, do not
+make a read thread unread. It keeps marks only for a Page it holds rows
+for.
 
 A Catalog takes a push or a removal outside its serial queue, in the `inbox`
 lane ([catalog-lanes.mjs](worker/catalog-lanes.mjs)). A purge the Catalog
@@ -5754,3 +5756,72 @@ tombstones in `comment_inbox_pages`, and the read marks and arrival counter
 in `comment_inbox_reads` and `comment_inbox_state`
 ([user-comment-inbox.mjs](worker/user-comment-inbox.mjs)). The Catalog
 creates them on the first delivery it receives with the setting on.
+
+### Comment inbox read
+
+Two `/api/tools` operations read an account's inbox and write its read
+marks ([comment-inbox-read.mjs](worker/comment-inbox-read.mjs)). No MCP tool
+describes either, so they add nothing to an agent's tool list. Both answer
+404 `comment_inbox_unavailable` with the inbox off. They run in the
+account's own Catalog, in its `inbox` lane, outside the serial queue.
+
+`list_comment_inbox` takes `view` (`unread`, the default; `open`;
+`resolved`; `agents`, the open threads a person spoke last in), `limit`
+(1 to 100, default 50), and the cursors `before` and `after`. It answers:
+
+- `threads`: one row per thread, newest arrival first, with `page_id`,
+  `title`, `source`, `page_truncated`, `thread_id`, `status`, `quote`,
+  `opening`, `message_count`, `participating`, `actors`, `last`
+  (`message_id`, `created_at`, `author`, `preview`), `activity_seq` and
+  `unread`. `page_truncated` is true when the Page's last push held only
+  its newest threads, so the Page has more threads for this account than
+  the inbox holds.
+- `cursor`: the inbox's arrival counter now.
+- `next_before`: the `before` of the next page, or null on the last one.
+- `partial`: true when a Page host did not answer and its rows are left out.
+- `unread`: `{ total, shared, pages }`, where `shared` is the part of
+  `total` on Pages the account does not own and `pages` maps a Page id to
+  its count.
+
+A row whose newest message changes takes a new arrival number, so a row
+that moves up during a read is on none of its `next_before` pages. A
+complete read is those pages and then a catch-up: a call with `after` set
+to the first page's `cursor`, and that call's own `next_before` pages with
+the same `after`. A reader that keeps a cursor replaces it only when a
+catch-up ends, with the `cursor` of the catch-up's first call. A `partial`
+answer's `cursor` is already past the rows it left out, so a reader sends a
+`partial` call again later and keeps no cursor from a read that had one.
+
+An `owned` row is returned as stored. A `shared` row is returned only after
+the Page's host confirms, with the caller's credentials, that the account
+can open the active Page; up to 16 Pages are asked at once, three seconds
+each. A row the host denies is left out. So is one in Trash, and one whose
+documents this build does not open, as `search_pages` leaves out such a
+hit.
+
+The rows and the `unread` counts are one reading of the inbox, taken before
+any host is asked. `total` and `shared` make no access check: `shared` can
+count rows a listing leaves out, and `total - shared` counts only the
+account's own Pages. `pages` names Pages, so it has the account's own Pages
+and the `shared` Pages a host confirmed in the same call, and no other.
+
+`mark_comment_inbox_read` takes one of two forms. It needs a credential
+that can write, and it asks no Page host. Its `unread` is the counts as
+they stand afterwards, with only the account's own Pages in `pages`.
+
+- `{ page_id, marks: [{ thread_id, message_id }] }`: for up to 200 threads
+  of one Page, the newest message the person's view displayed. It answers
+  `{ held, unread }`. The inbox keeps marks only for a Page it holds rows
+  for, because a Page's permanent deletion reaches the inboxes the Page
+  pushed to and would leave any other mark behind. A view can be ahead of
+  a Page's first push to the account; the answer is then `held: false`,
+  nothing is kept, and the viewer sends the mark again once a listing shows
+  the Page. A Project id is 400 `project_id_as_page_id`.
+- `{ through }`: every row as it stood at a `cursor` a listing returned. It
+  answers `{ unread }`. A row that arrived later stays unread. A `through`
+  ahead of the inbox's counter is 400: sent again after a lost answer, it
+  would read rows that arrived in between.
+
+A mark names message ids, so sending one twice changes nothing. Marking
+read is a person's action; an agent's queue is the `agents` view, which
+keeps no marks.

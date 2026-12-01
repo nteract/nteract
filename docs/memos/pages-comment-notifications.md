@@ -318,7 +318,9 @@ argument for harnesses with background calls.
 
 1. **`shared` rows in the unread count.** The count is cheap only if it
    skips the access confirmation. A person whose organization membership
-   lapsed could then see a number for threads the inbox will not list.
+   lapsed could then see a number for threads the inbox will not list. The
+   read answers both numbers, `total` and the `shared` part of it, so the
+   badge can show either without another change to the store.
 
 2. **How an agent reads the queue.** The three ways above. The proposal is
    the line on tool results plus `list_page_comments` without a Page, and
@@ -342,9 +344,14 @@ argument for harnesses with background calls.
    [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs)'s
    state machine under its own name; the two should share a runner once the
    second one has run.
-3. The inbox read and the mark-read operation over `/api/tools`, and the
-   agent's read through tools that exist (see
-   [The queue, without a new tool](#the-queue-without-a-new-tool)).
+3. The inbox read and the mark-read operation over `/api/tools`
+   (`list_comment_inbox`, `mark_comment_inbox_read`). Done. A mark is kept
+   only for a Page the inbox holds, since a Page's deletion reaches no other
+   inbox; a viewer whose mark is answered `held: false` sends it again once
+   a listing shows the Page. The agent's read
+   through tools that exist (see
+   [The queue, without a new tool](#the-queue-without-a-new-tool)) waits on
+   the second decision above.
 4. The library inbox and the unread marks, then the deletion of the Recent
    comments dialog.
 5. The host's set of writing accounts, and writers as recipients.

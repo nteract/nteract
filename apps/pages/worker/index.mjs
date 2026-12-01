@@ -487,6 +487,8 @@ import {
   CARDS_LANE,
   CARDS_LANE_HEADER,
   CATALOG_LANE_HEADER,
+  INBOX_LANE,
+  INBOX_OPERATIONS,
   SEARCH_LANE,
   catalogLane,
 } from "./catalog-lanes.mjs";
@@ -496,6 +498,12 @@ import {
   readSearchOwner,
   rememberSearchOwner,
 } from "./user-search-index.mjs";
+import {
+  commentInboxUnavailable,
+  inboxRefusal,
+  markInbox,
+  readInbox,
+} from "./comment-inbox-read.mjs";
 import {
   CommentInboxError,
   applyInboxPush,
@@ -580,6 +588,9 @@ const operations = new Set([
   // Body-text search (search-catalog.mjs). Its MCP tool is listed only
   // where search is on (mcp.mjs listedTools).
   "search_pages",
+  // The account's comment inbox and its read marks
+  // (comment-inbox-read.mjs). /api/tools only: no MCP tool describes them.
+  ...INBOX_OPERATIONS,
   "create_page",
   "read_page",
   "read_page_changes",
@@ -1272,6 +1283,7 @@ const READ_OPERATIONS = [
   "list_pages",
   "page_cards",
   "search_pages",
+  "list_comment_inbox",
   "read_page",
   "read_page_changes",
   "list_page_comments",
@@ -1351,6 +1363,8 @@ async function invoke(request, env, operation, args = {}, seen, call) {
   }
   if (operation === "page_cards") return await pageCards(request, env, identity, args);
   if (operation === "search_pages") return await searchPages(request, env, identity, args);
+  if (INBOX_OPERATIONS.includes(operation))
+    return await commentInbox(request, env, identity, operation, args);
   if (
     [
       "list_pages",
@@ -1568,6 +1582,46 @@ async function searchPages(request, env, identity, args) {
   // `forwarded` drops every caller header outside its allowlist, so only
   // this line can set the lane.
   internal.headers.set(CATALOG_LANE_HEADER, SEARCH_LANE);
+  return timing.measure("catalog", () =>
+    withinToolDeadline(async (signal) =>
+      takeCatalogPhases(
+        await bufferedResponse(
+          await withRepeatSafety(
+            await untilAborted(
+              env.CATALOGS.getByName(identity.principal).fetch(internal, { signal }),
+              signal,
+            ),
+            true,
+            signal,
+          ),
+          signal,
+        ),
+        timing,
+      ),
+    ),
+  );
+}
+
+/**
+ * `list_comment_inbox` and `mark_comment_inbox_read`
+ * (comment-inbox-read.mjs), in the caller's own Catalog. They read and
+ * write only the account's inbox tables, so they run in the Catalog's
+ * `inbox` lane, outside its serial queue (catalog-lanes.mjs), under the
+ * tool deadline. Either operation is safe to send again: a mark names
+ * message ids and a mark-all a cursor the inbox has already reached, so a
+ * repeat reads nothing the first did not. A repeat can count as a thread's
+ * latest mark (user-comment-inbox.mjs pruneMarks); the mark naming a row's
+ * newest message is kept whatever its age, so a read row stays read.
+ */
+async function commentInbox(request, env, identity, operation, args) {
+  const timing = timingFor(request);
+  const internal = askCatalogPhases(
+    forwarded(request, "/internal/catalog", { operation, arguments: args }),
+    timing,
+  );
+  // `forwarded` drops every caller header outside its allowlist, so only
+  // this line can set the lane.
+  internal.headers.set(CATALOG_LANE_HEADER, INBOX_LANE);
   return timing.measure("catalog", () =>
     withinToolDeadline(async (signal) =>
       takeCatalogPhases(
@@ -2748,12 +2802,15 @@ export class Catalog {
       if (this.ctx.id.name && this.ctx.id.name !== identity.principal)
         throw new HttpError(403, "Account access denied");
       const body = await readJson(request);
-      // Only page_cards and search_pages write no Catalog key, so only they
-      // may run outside the queue, each in its own lane.
+      // Only page_cards, search_pages and the comment inbox's operations
+      // write no Catalog key, so only they may run outside the queue, each
+      // in its own lane.
       if (lane === "cards" && body.operation !== "page_cards")
         throw new HttpError(400, "Only page_cards runs in the cards lane");
       if (lane === "search" && body.operation !== "search_pages")
         throw new HttpError(400, "Only search_pages runs in the search lane");
+      if (lane === "inbox" && !INBOX_OPERATIONS.includes(body.operation))
+        throw new HttpError(400, "Only the comment inbox's operations run in the inbox lane");
       if (new URL(request.url).pathname === "/internal/title") {
         if (
           !validPageId(body.page_id) ||
@@ -2776,6 +2833,8 @@ export class Catalog {
       }
       if (body.operation === "page_cards") return await this.pageCards(request, identity, args);
       if (body.operation === "search_pages") return await this.searchPages(request, identity, args);
+      if (INBOX_OPERATIONS.includes(body.operation))
+        return await this.commentInboxCall(request, identity, body.operation, args);
       if (body.operation === "list_spaces") return await this.listSpaces(request, identity, args);
       if (body.operation === "get_project_access") {
         requireSpaceIdArgument(args.space_id);
@@ -4988,6 +5047,54 @@ export class Catalog {
     }
   }
 
+  /** `list_comment_inbox` and `mark_comment_inbox_read`
+   * (comment-inbox-read.mjs), in the `inbox` lane: they read and write the
+   * inbox tables and no Catalog key. Unknown while the gate is off. */
+  async commentInboxCall(request, identity, operation, args) {
+    try {
+      const storage = this.commentInboxStorage();
+      if (!storage) throw commentInboxUnavailable();
+      const principal = identity.principal;
+      if (operation === "mark_comment_inbox_read") {
+        requireWrite(identity);
+        if (args.page_id !== undefined) requirePageIdArgument(args.page_id);
+        return json(markInbox({ storage, principal, args }));
+      }
+      return json({
+        ...(await readInbox({
+          storage,
+          principal,
+          args,
+          confirm: (pageId) => this.confirmInboxPage(request, pageId),
+          map: boundedMap,
+          concurrency: sharedCheckBounds.concurrency,
+        })),
+        principal,
+      });
+    } catch (error) {
+      const refused = inboxRefusal(error);
+      if (refused) return refused;
+      throw error;
+    }
+  }
+
+  /** Whether the caller can open one Page, for the comment inbox
+   * (comment-inbox-read.mjs `confirm`): the Page host's check with the
+   * caller's credentials finds the Page active with its documents opened
+   * (`documents_unopened` absent), as a shared search hit needs
+   * (confirmSearchHit). A Page in Trash is denied, as its rows are removed
+   * from every inbox; so is one whose documents this build does not open,
+   * since read_page serves none of it. */
+  async confirmInboxPage(request, pageId) {
+    const check = await this.verifyShared(request, pageId);
+    if (check.status === "unavailable") return "unavailable";
+    return check.status === "ok" &&
+      (!check.page?.state || check.page.state === "active") &&
+      check.page?.documents_unopened !== true
+      ? "ok"
+      : "denied";
+  }
+
   /** search_pages (search-catalog.mjs), in the `search` lane: read-only for
    * Catalog keys. Each search notices the backfill (search-backfill.mjs). */
   async searchPages(request, identity, args) {
@@ -5696,15 +5803,22 @@ export class Catalog {
   }
 }
 
+/** Whether a shared-Page check reports `documents_unopened`: a reader of
+ * the search index or of the comment inbox is on (search-gate.mjs,
+ * comment-inbox-gate.mjs). Both return a shared Page's stored text only for
+ * a Page whose documents open. */
+const formatsReported = (env) => searchIndexEnabled(env) || commentInboxEnabled(env);
+
 /** A shared-Page check's answer. A check answered from the host record and
  * one answered by the loaded host both build it here. Fields after title let
  * the caller's Catalog index this grant; the listing returns only page_id,
  * title and content_updated_at from it. `observed` is the title's observation
- * (`{ at, keep }`). With `search` (the search gate is on, search-gate.mjs),
- * `documents_unopened: true` marks a record whose documents this build does
- * not open (formatRefusal): its body is served to no one, so search shows
- * none of its text (search-catalog.mjs). Listings ignore it. */
-function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt, search = false }) {
+ * (`{ at, keep }`). With `formats` (formatsReported), `documents_unopened:
+ * true` marks a record whose documents this build does not open
+ * (formatRefusal): its body is served to no one, so search shows none of
+ * its text (search-catalog.mjs) and the comment inbox none of its rows
+ * (comment-inbox-read.mjs). Listings ignore it. */
+function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt, formats = false }) {
   const access = pageAccess(metadata, identity);
   const audience = openedAudienceKey(metadata, identity, access);
   return {
@@ -5724,7 +5838,7 @@ function catalogAnswer(metadata, identity, { title, observed, contentUpdatedAt, 
     ...(observed?.keep && { title_keep_time: true }),
     // When this host last accepted a content change, or null.
     content_updated_at: contentUpdatedAt ?? null,
-    ...(search && !recordFormatsWritten(metadata) && { documents_unopened: true }),
+    ...(formats && !recordFormatsWritten(metadata) && { documents_unopened: true }),
   };
 }
 
@@ -6018,7 +6132,7 @@ export class Page {
         title: stored.title,
         observed: { at: stored.observed_at, keep: stored.keep !== false },
         contentUpdatedAt: acceptedTime(activity?.content_updated_at),
-        search: searchIndexEnabled(this.env),
+        formats: formatsReported(this.env),
       }),
     );
   }
@@ -8688,7 +8802,7 @@ export class Page {
                 keep: this.titleProjection?.record?.keep !== false,
               },
               contentUpdatedAt: this.contentActivity?.value ?? null,
-              search: searchIndexEnabled(this.env),
+              formats: formatsReported(this.env),
             },
           ),
         );
