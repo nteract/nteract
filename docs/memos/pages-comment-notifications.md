@@ -1,0 +1,270 @@
+# Comment notifications for Pages
+
+**Status:** Design, 2026-11-30, and a first slice of code. The host's push
+planner ([comment-inbox-push.mjs](../../apps/pages/worker/comment-inbox-push.mjs))
+and the Catalog's inbox store
+([user-comment-inbox.mjs](../../apps/pages/worker/user-comment-inbox.mjs))
+exist with tests. Nothing calls them yet: no Page host pushes, no route
+reads, and the library still shows the Recent comments dialog. Who is
+notified is a default that needs a decision (see
+[Decisions needed](#decisions-needed)).
+
+## The need
+
+The report that started this:
+
+> When an agent replies to a comment, the user has no way of knowing that
+> happened. They have to go to every page they care about, look through the
+> comments, see which ones are newly answered and then decide.
+
+Two readers have this problem. A person wants to know that someone, most
+often an agent, answered them. An agent wants to know that a person left it
+something to do. Both ask the same question of the same data: which threads
+are waiting on me?
+
+## Recent comments today
+
+The library's **Recent comments** dialog and the `list_comment_activity`
+tool answer a different question: what was said lately, anywhere.
+
+- **It crawls.** Each open walks the library eight Pages at a time and asks
+  every Page host for its comments, three at once, with an eight-second
+  budget per Page ([comment-activity.mjs](../../apps/pages/worker/comment-activity.mjs)).
+  A cold library takes as long as its slowest hosts.
+- **It lists every message.** A person's own comments fill the list.
+- **It cannot tell an agent from a person.** A preview carries the author's
+  display name and drops `driver` and `agent`. An agent signs in as the
+  person it works for, so its reply reads as that person's.
+- **"New" belongs to one browser.** The baseline is a comments revision per
+  Page in `localStorage`.
+
+None of that is a styling problem. A list built by asking every Page cannot
+become a notification.
+
+## Design
+
+A notification is a push. When a thread changes, the Page host tells the
+Catalog of each person the thread concerns. The Catalog keeps one row per
+thread: the **comment inbox**. Reading the inbox is one Catalog read and
+wakes no Page host.
+
+The body-text search index already works this way. A Page host pushes its
+section rows to its readers' Catalogs after an edit, records what each
+Catalog acknowledged, retries on its own, and sends removals when access
+ends ([search-push.mjs](../../apps/pages/worker/search-push.mjs)). The
+comment inbox follows that pattern and reuses its record.
+
+```mermaid
+flowchart LR
+  W[Comment write] --> H[Page host]
+  H -->|thread rows, fenced| C1[Owner's Catalog]
+  H -->|thread rows, fenced| C2[Participant's Catalog]
+  C1 --> L[Library inbox]
+  C1 --> T[Agent tool]
+  C1 -.-> E[MCP Events webhook]
+```
+
+### A row is a thread
+
+The unit is the thread, as in the Comments panel. Five replies make one row
+with a count, not five notifications. The host builds each row from the
+comments document:
+
+| Field | Holds |
+| --- | --- |
+| `thread_id`, `status` | The thread and whether it is open or resolved |
+| `quote` | The passage a selection thread points at, cut to 160 characters |
+| `opening` | The first message's text, cut to 160 characters |
+| `message_count` | Messages not deleted |
+| `actors` | Who wrote in it: principal, driver and agent name, at most eight |
+| `last` | The newest message: id, time, author (with `driver` and `agent`), text cut to 160 characters |
+
+A push is every row one recipient should hold for one Page. The Catalog
+replaces that Page's rows with it, so a push is idempotent and a deleted
+thread disappears without its own message. A Page with more than 200
+qualifying threads sends the 200 with the newest activity.
+
+### Who a thread concerns
+
+The host sends a thread to:
+
+- the Page's owner, for every thread on the Page, and
+- each person who wrote a message in the thread that is not deleted. This is
+  the rule behind the panel's **Mine** tab.
+
+A person whose member row is a removal gets nothing. A Page in Trash has no
+recipients, so every Catalog removes it; a restore pushes it back.
+
+The owner's rows are `owned`. A participant's are `shared`: they were
+admitted when they wrote, and the host cannot see a lapsed organization or
+Project membership. A reader of `shared` rows confirms access with the Page
+host before it shows a preview, as `search_pages` does for a shared hit.
+
+### Unread is decided by who spoke last
+
+The writer of a message is an **actor**: the account, the driver, and the
+agent name when the client gave one. A person writes from the browser; any
+other driver is an agent acting for the account
+([comment-actor.mjs](../../apps/pages/model/comment-actor.mjs)).
+
+A row is **unread for the person** when both hold:
+
+- the last message was not written by that person from the browser, and
+- the person has not marked that message read.
+
+So a reply from the person's own agent is unread, and the person's own
+comment never is. Replying clears a thread, because the person then spoke
+last. Opening a thread marks it read: the viewer sends the id of the last
+message it displayed, and the Catalog keeps that id as the read mark. The
+mark is a message id, not a time or a counter, so it is correct even when it
+arrives before the push that describes the message.
+
+A row is **waiting on an agent** when it is open and a person wrote its last
+message. This needs no cursor and no stored state for the agent. An agent
+that replies moves the thread out of its own queue.
+
+### Order comes from arrival
+
+Each Catalog keeps a counter. When a push changes a thread's last message,
+the row takes the next number as its `activity_seq`. The inbox sorts by it,
+and a reader that wants only what is new passes the last number it saw as a
+cursor. Message times are for display. An author's clock orders nothing.
+
+### Fences and removal
+
+Every push carries the host's ACL revision, its lifecycle revision and its
+comment push revision. The push revision rises whenever the rows or the
+Page's title change. A delivery with any one of the three below the stored
+value is stale and changes nothing.
+
+A removal leaves a tombstone holding the three revisions. A push applies
+over a tombstone only when one of the three is higher. The push revision is
+part of the tombstone because a person can stop being a recipient with no
+access change: they delete their only message. When they comment again the
+rows change, the push revision rises, and the push applies.
+
+Read marks outlive a removal. A Page that leaves Trash does not notify
+anyone again.
+
+### Where the state lives
+
+| State | Home | Kind |
+| --- | --- | --- |
+| Threads and messages | The Page's comments document | Normative |
+| What each Catalog acknowledged (`host/comment-inbox-push`) | Page host storage | Normative; nothing can regenerate a delivered removal |
+| Thread rows (`comment_inbox_threads`) | Catalog SQLite | Projection of the comments document; `activity_seq` is assigned on arrival, so a rebuild orders by the rebuild |
+| Page fences and tombstones (`comment_inbox_pages`) | Catalog SQLite | Normative |
+| Read marks and the arrival counter (`comment_inbox_reads`, `comment_inbox_state`) | Catalog SQLite | Normative; the only copy |
+
+## What a person sees
+
+The Comments panel and its review flow stay as they are. The inbox is that
+panel across Pages.
+
+- **Library:** an **Inbox** button with the unread count replaces Recent
+  comments. The count rides on the library's own listing, so it costs no
+  extra request.
+- **Inbox:** the panel's rows, grouped by Page where the panel groups by
+  heading. The same avatars, agent badges, quote chips, and the Move, Open
+  and Reply keys. Filters: Unread, Open, Resolved.
+- **Opening a row** goes to the Page with `?thread=`, which the viewer
+  already reads. The thread navigator can continue into the next unread
+  thread on another Page.
+- **Library rows and the in-Page panel** mark unread threads with a dot.
+
+The dialog, its styles and `comment-activity-seen.mjs` are deleted when the
+inbox ships. They are not restyled.
+
+## Agents
+
+An agent has the same two needs a harness inbox has: a queue to read, and
+something that tells it to look. They are separate problems. The queue is
+ours and works the same for every client. The wake-up depends on the
+harness.
+
+### Identity
+
+An agent signs in as the account it works for. The account is verified. The
+driver and the agent's name and model are what the client said about itself
+([client-provenance.mjs](../../apps/pages/shared/client-provenance.mjs)).
+
+That is enough here, because an agent label routes and never authorizes. An
+agent can already read every thread its account can. The label only decides
+which rows it is shown first. A client that lies about its name sees a
+different slice of threads it could read anyway.
+
+If agents get accounts of their own, nothing in the push changes: recipients
+are accounts, and an agent's account has a Catalog.
+
+### The queue
+
+One tool, `list_comment_inbox`, read from the caller's Catalog:
+
+- `waiting: "agents"` returns open threads where a person spoke last. This
+  is the stateless question for a new session.
+- `after: <cursor>` returns rows with activity since that number, for a
+  session that kept its place.
+- Each row carries `actors`, so an agent can skip a thread another agent
+  already answers in.
+
+`list_comment_activity`'s discovery mode goes when this tool ships. Its
+`watch` mode, which follows named Pages by comments revision, can stay until
+the inbox covers that use.
+
+### The wake-up
+
+| Harness | Mechanism | Reaches an idle agent | State |
+| --- | --- | --- | --- |
+| Any | Poll the queue at session start and before finishing | No | Works once the tool exists; the tool description says to do it |
+| Any that runs a tool in the background | A long-poll tool that returns when a row arrives | While the session runs | Claude Code moves an MCP call to the background after two minutes and aborts an HTTP call idle for five, so the tool sends progress or returns within that window |
+| ChatGPT | MCP Events: `events/subscribe` with a signed webhook | Yes; an event starts a task run | The wire code exists ([mcp-events-wire.mjs](../../apps/pages/worker/mcp-events-wire.mjs)). Missing: a subscription store, the verification challenge, and a transport that pins a public address |
+| Claude Code | A `UserPromptSubmit` or `SessionStart` hook that adds "N threads waiting" | No; only when a turn runs | Works with the tool; a plugin can ship the hook |
+| Claude Code | `/loop` or a scheduled task that polls | While the session runs, or on a schedule of an hour or more | Works with the tool |
+| Claude Code | Channels (`notifications/claude/channel`) | Delivers on the next turn | Research preview, stdio servers only; a remote server needs a local bridge |
+| MCP 2026-07-28 clients | `subscriptions/listen` with a resource subscription | Depends on the client | In the spec; the notification carries a URI only. Claude Code does not act on resource updates today |
+
+The Catalog is the event source for all of them. A row's `activity_seq` is
+the cursor MCP Events asks for, so replay after a missed delivery needs no
+second log.
+
+The order of work: the queue tool first, since every mechanism reads it.
+Then MCP Events for ChatGPT, where half the code exists and the client
+starts a run on its own. Then a long-poll tool for harnesses with background
+calls.
+
+## Decisions needed
+
+1. **Who is notified.** The default above is the owner and the thread's
+   participants. Not notified: an editor who never wrote in the thread, and
+   a Project member watching a Project. Following a Page or a Project, and
+   mentions, would widen it. Mentions do not exist in the comment format.
+2. **The gate.** Whether the push runs on every deployment as search does,
+   or starts off behind a setting until the inbox UI ships. Rows that nobody
+   reads cost storage and nothing else.
+3. **`shared` rows in the unread count.** The count is cheap only if it
+   skips the access confirmation. A person whose organization membership
+   lapsed could then see a number for threads the inbox will not list.
+
+## Order of work
+
+1. The host's planner and the Catalog's store, with tests. Done.
+2. The host writer and its routes: a `change` listener on the comments
+   handle that only records, a pass run by the next live request, removal on
+   purge. [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs)
+   is the precedent; the two writers share a state machine and should share
+   a runner once the second one has run.
+3. `list_comment_inbox` and the mark-read operation, over `/api/tools` and
+   MCP.
+4. The library inbox and the unread marks, then the deletion of the Recent
+   comments dialog.
+5. MCP Events delivery from the Catalog.
+
+A Page reaches a Catalog's inbox when its host next handles a comment
+change. Threads older than the first deploy stay out until then, or until a
+backfill like search's asks each host.
+
+## What this does not change
+
+Comments stay in one document per Page. If each thread becomes its own
+document, the host builds the same rows from a different source and the
+Catalog side is unchanged.
