@@ -23,6 +23,8 @@ let shared = null;
  * pressing it opens that row's Page with its thread through `open`, as an
  * Inbox row does. The press says whether an unsent comment draft is on the
  * Page (the reload gate's drafts), so leaving it for another Page asks first.
+ * Another account signing in starts over: nothing of the last account's shows,
+ * and the list is read again for the thread on screen.
  */
 export default function NextWaiting({ call, onOtherAccount, open, count, pageId, threadId }) {
   shared ??= new InboxNext({ call, onOtherAccount });
@@ -46,12 +48,19 @@ export default function NextWaiting({ call, onOtherAccount, open, count, pageId,
     timer.current = setTimeout(() => next.show(pageId, threadId));
   };
   const asked = useRef(0);
+  const account = useRef(counted.principal);
   useEffect(() => {
     if (asked.current > 0) ask();
     return () => clearTimeout(timer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageId, threadId]);
   useEffect(() => {
+    // Another account starts over: its count is new, however it compares
+    // with the last account's.
+    if (account.current !== counted.principal) {
+      account.current = counted.principal;
+      asked.current = 0;
+    }
     const rose = waiting > asked.current;
     asked.current = waiting;
     if (rose) ask();
@@ -60,9 +69,16 @@ export default function NextWaiting({ call, onOtherAccount, open, count, pageId,
       next.hide();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting]);
+  }, [waiting, counted.principal]);
   useEffect(() => () => next.hide(), [next]);
-  if (!waiting || !state.next || state.page_id !== pageId || state.thread_id !== threadId)
+  // The row on offer is this account's, for the thread on screen.
+  if (
+    !waiting ||
+    !state.next ||
+    state.principal !== counted.principal ||
+    state.page_id !== pageId ||
+    state.thread_id !== threadId
+  )
     return null;
   return (
     <button

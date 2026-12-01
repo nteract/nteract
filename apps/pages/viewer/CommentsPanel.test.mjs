@@ -996,6 +996,27 @@ test("Next waiting thread drops an answer for another account", async (t) => {
   assert.deepEqual(f.opened, []);
 });
 
+test("Next waiting thread starts over when another account signs in", async (t) => {
+  const f = await nextFixture(t, "user:next-first");
+  await f.answer([f.row("page-b", "t9")]);
+  assert.ok(f.button(), "the first account's next thread is offered");
+  // The second account has fewer threads waiting: its count did not rise.
+  await act(async () => {
+    f.count.store.update(() => ({
+      name: "counted",
+      principal: "user:next-second",
+      waiting: 1,
+      read: 0,
+    }));
+  });
+  await tick();
+  assert.equal(f.button(), null, "the first account's row is not offered to the second");
+  assert.equal(nextCalls.length, 2, "the list is read again for the second account");
+  await f.answer([f.row("page-c", "t3")], "user:next-second");
+  assert.equal(f.button()?.getAttribute("aria-label"), "Next waiting thread, 1 waiting");
+  assert.equal(f.otherAccount(), 0);
+});
+
 test("Next waiting thread doesn't loop for a read-only credential whose threads stay unread", async (t) => {
   const f = await nextFixture(t, "user:next-read-only");
   // No marks are sent: every read lists both threads.

@@ -211,8 +211,10 @@ const inboxCount = new InboxCount({
 // Reload.
 const Inbox = lazy(() => import("./Inbox.jsx").then((module) => ({ default: module.Inbox })));
 // So is the Comments panel's Next waiting thread control, loaded when the
-// panel shows a thread while threads wait.
-const NextWaiting = lazy(() => import("./NextWaiting.jsx"));
+// panel shows a thread while threads wait or the count is unknown. Its chunk
+// failing to load draws no control: the Page beside it stays up, where a
+// rejected import would reach ScreenBoundary and replace it.
+const NextWaiting = lazy(() => import("./NextWaiting.jsx").catch(() => ({ default: () => null })));
 const inboxMarks = new InboxMarks({
   call: tool,
   onUnread: (waiting) => inboxCount.observe(waiting),
