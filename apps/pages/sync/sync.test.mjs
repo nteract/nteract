@@ -380,7 +380,7 @@ test("a document snapshot is bounded by the snapshot limit, not the record limit
   await backend.close();
 });
 
-test("an oversized local change rolls back cleanly and never syncs", async () => {
+test("an oversized local change rolls back cleanly, notifies listeners, rejects asynchronously, and never syncs", async () => {
   const bytes = new MemoryByteStore();
   const sent = [];
   const client = await SyncClient.load({
@@ -389,16 +389,21 @@ test("an oversized local change rolls back cleanly and never syncs", async () =>
   });
   const handle = await client.create({ text: "init" });
   const initHeads = A.getHeads(handle.doc());
+  const rollbacks = [];
+  handle.on("change", (event) => {
+    if (event.patchInfo?.source === "rollback") rollbacks.push(event);
+  });
   const huge = crypto.getRandomValues(new Uint8Array(2500)).join(",");
-  assert.throws(
-    () =>
-      handle.change((d) => {
-        d.text = huge;
-      }),
+  await assert.rejects(
+    handle.change((d) => {
+      d.text = huge;
+    }),
     (e) => e.code === "invalid-record",
   );
   assert.equal(handle.doc().text, "init");
   assert.deepEqual(A.getHeads(handle.doc()), initHeads);
+  assert.equal(rollbacks.length, 1);
+  assert.ok(rollbacks[0].patches.length > 0);
   // Subsequent edits still succeed on the rolled-back handle.
   await handle.change((d) => {
     d.text = "small";

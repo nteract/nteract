@@ -716,11 +716,28 @@ export class SyncClient {
     if (change.byteLength > this.#opts.maxRecordBytes) {
       // A.change mutated the shared Automerge handle and marked `before` outdated;
       // clone a fresh handle at `beforeHeads` so later edits still work and the
-      // refused change is never advertised to the host.
+      // refused change is never advertised to the host. Emit revert patches on a
+      // microtask (after the caller's local-write guard exits) so editor views
+      // redraw from `rolledBack`, and reject asynchronously so session `#write`
+      // surfaces `localProblem`.
       const rolledBack = A.clone(A.view(next, beforeHeads), { actor: A.getActorId(next) });
+      const revertPatches = A.diff(next, A.getHeads(next), beforeHeads);
       tree.doc = rolledBack;
       for (const handle of Array.from(tree.handles)) handle._snapshotDoc(rolledBack);
-      throw new SyncClientError("store", "invalid-record", "Record exceeds its size limit");
+      queueMicrotask(() => {
+        if (this.#closed || tree.deleted || tree.doc !== rolledBack) return;
+        const info = { before: next, after: rolledBack, source: "rollback" };
+        for (const handle of Array.from(tree.handles))
+          handle._emit("change", {
+            handle,
+            doc: rolledBack,
+            patches: revertPatches,
+            patchInfo: info,
+          });
+      });
+      return Promise.reject(
+        new SyncClientError("store", "invalid-record", "Record exceeds its size limit"),
+      );
     }
     tree.doc = next;
     tree.refusedTerminal = false;
