@@ -164,9 +164,12 @@ import {
 } from "./auth.mjs";
 import {
   OIDC_REAUTH_MS,
+  SOCKET_JOINED_PREFIX,
   encodeSocketAttachment,
   nextAlarmAt,
   parseSocketAttachment,
+  parseStoredJoined,
+  socketJoinedKey,
 } from "./hibernation.mjs";
 import { hibernatingSocketTransport } from "../sync/wire.mjs";
 import {
@@ -6237,7 +6240,7 @@ export class Page {
 
   persistSocketAttachment(entry) {
     if (!entry || entry.conn.closed) return;
-    const attachment = encodeSocketAttachment({
+    const fields = {
       senderId: entry.conn.senderId,
       started: entry.started,
       expiresAt: entry.conn.expiresAt,
@@ -6251,11 +6254,21 @@ export class Page {
       sessionCheck: entry.sessionCheck,
       usageState: entry.usageSession.state,
       pageId: this.metadata?.pageId,
-    });
+    };
+    let attachment = entry.joinedStored ? null : encodeSocketAttachment(fields);
     if (!attachment) {
-      // Attachment outgrew the 2 KiB cap (e.g. many joined docs): close with a
-      // retryable code so the client reconnects cleanly instead of drifting
-      // with stale deadlines or missing subscriptions after eviction.
+      // The joined documents no longer fit: keep them in storage instead, so
+      // the socket keeps hibernating and its subscriptions survive eviction.
+      attachment = encodeSocketAttachment({ ...fields, joinedStored: true });
+      if (attachment && !entry.joinedStored) {
+        entry.joinedStored = true;
+        this.storeSocketJoined(entry);
+      }
+    }
+    if (!attachment) {
+      // Even without its documents the attachment outgrew the 2 KiB cap: close
+      // with a retryable code so the client reconnects cleanly instead of
+      // drifting with stale deadlines after eviction.
       void entry.wire.disconnect(4503, "temporarily_unavailable");
       return;
     }
@@ -6266,6 +6279,15 @@ export class Page {
     }
   }
 
+  /** Write a version 2 socket's joined documents under `socketJoinedKey`. A
+   * write that fails closes the socket with a retryable code: after eviction
+   * the host could not restore its subscriptions. */
+  storeSocketJoined(entry) {
+    const reconnect = () => void entry.wire.disconnect(4503, "temporarily_unavailable");
+    if (this.storageRefusal()) return reconnect();
+    this.ctx.storage.put(socketJoinedKey(entry.conn.senderId), [...entry.joined]).catch(reconnect);
+  }
+
   persistHibernatedAttachments() {
     for (const entry of Array.from(this.hibernated.values())) this.persistSocketAttachment(entry);
   }
@@ -6274,7 +6296,8 @@ export class Page {
     const entry = this.hibernatedByConn.get(conn);
     if (!entry || !doc?.id || entry.joined.has(doc.id)) return;
     entry.joined.add(doc.id);
-    this.persistSocketAttachment(entry);
+    if (entry.joinedStored) this.storeSocketJoined(entry);
+    else this.persistSocketAttachment(entry);
   }
 
   async scheduleNextAlarm({ throwOnError = false } = {}) {
@@ -6316,6 +6339,41 @@ export class Page {
         if (throwOnError) throw error;
       }
     }
+  }
+
+  /** Fill in `joined` for each version 2 attachment in `parsed` from its
+   * `socketJoinedKey`, in place. A socket whose list is missing or malformed
+   * is closed with a retryable code and dropped from `parsed`: its
+   * subscriptions can't be restored. Then delete stored lists that no open
+   * socket names, left by a close the host never saw. */
+  async restoreStoredJoined(parsed) {
+    if (this.storageRefusal()) return;
+    for (let i = parsed.length - 1; i >= 0; i--) {
+      const { ws, att } = parsed[i];
+      if (!att.joinedStored) continue;
+      const joined = parseStoredJoined(
+        await this.ctx.storage.get(socketJoinedKey(att.senderId)).catch(() => null),
+      );
+      if (joined) {
+        att.joined = joined;
+        continue;
+      }
+      parsed.splice(i, 1);
+      try {
+        ws.close(4503, "temporarily_unavailable");
+      } catch {
+        /* Already closed. */
+      }
+    }
+    const stored = await this.ctx.storage
+      .list({ prefix: SOCKET_JOINED_PREFIX })
+      .catch(() => new Map());
+    const named = new Set(parsed.map(({ att }) => att.senderId));
+    for (const entry of this.hibernated.values()) named.add(entry.conn.senderId);
+    const orphans = [...stored.keys()].filter(
+      (key) => !named.has(key.slice(SOCKET_JOINED_PREFIX.length)),
+    );
+    if (orphans.length) await this.ctx.storage.delete(orphans).catch(() => {});
   }
 
   /** Restore surviving hibernated WebSockets once per cold Durable Object wake. */
@@ -6366,6 +6424,7 @@ export class Page {
           needsProject = true;
         parsed.push({ ws, att });
       }
+      await this.restoreStoredJoined(parsed);
       let projectFailed = false;
       if (needsProject && this.projectAccess === null && this.metadata) {
         const observed = this.projectAccessState ?? PROJECT_ACCESS_EMPTY;
@@ -6473,6 +6532,7 @@ export class Page {
       started: att.started,
       reauthAt: att.reauthAt,
       joined: new Set(att.joined ?? []),
+      joinedStored: att.joinedStored === true,
       sessionCheck: att.sessionCheck,
       usageSession,
       syncUsage,
@@ -6486,6 +6546,8 @@ export class Page {
       flushUsage(this.env, this.ctx);
       this.hibernated.delete(ws);
       this.hibernatedByConn.delete(conn);
+      if (entry.joinedStored && !this.storageRefusal())
+        void this.ctx.storage.delete(socketJoinedKey(conn.senderId)).catch(() => {});
       this.wires.delete(wire);
       this.wirePrincipals.delete(wire);
       if (
@@ -6576,6 +6638,8 @@ export class Page {
           this.env,
         );
         flushUsage(this.env, this.ctx);
+        if (att.joinedStored && !this.storageRefusal())
+          await this.ctx.storage.delete(socketJoinedKey(att.senderId)).catch(() => {});
       }
       this.scheduledAlarmAt = undefined;
       await this.scheduleNextAlarm();
@@ -7118,6 +7182,7 @@ export class Page {
     await this.ctx.storage.delete(TITLE_PROJECTION_KEY);
     await this.ctx.storage.delete(PROJECTION_PENDING);
     await this.ctx.storage.delete(PAGE_CARD_KEY);
+    await clearPrefixes(this.ctx.storage, [SOCKET_JOINED_PREFIX]);
     await this.deleteCard();
   }
 

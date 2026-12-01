@@ -9,12 +9,45 @@ import { SESSION_KEYRING_MAX_KEYS } from "@nteract/session";
  * policy and bookkeeping state (never raw session cookies, bearer tokens, or
  * email proofs) and stay strictly under `ATTACHMENT_MAX_BYTES`. Only browser
  * OIDC sessions with derived `{ kid, id }` lookup entries hibernate; non-OIDC
- * sockets and oversized attachments stay on the resident fallback path.
+ * sockets and attachments that don't fit when accepted stay on the resident
+ * fallback path.
+ *
+ * A socket joins the Page's document, its comments, its sources and one
+ * document per view, up to `MAX_VIEWS`: 13 ids at most at a time, about 450
+ * bytes. A version 1 attachment carries them in `joined`. With a large
+ * identity they don't fit; reserving room for them at accept would send those
+ * identities to the resident path. Instead, once they no longer fit, the host
+ * keeps them in its storage under `socketJoinedKey(senderId)` and writes a
+ * version 2 attachment, which names none, so the socket keeps hibernating. A
+ * build that knows only version 1 closes such a socket on wake, which is the
+ * safe outcome: it can't restore the socket's subscriptions.
  */
 
 export const ATTACHMENT_VERSION = 1;
+export const ATTACHMENT_JOINED_STORED_VERSION = 2;
 export const ATTACHMENT_MAX_BYTES = 1_900;
 export const OIDC_REAUTH_MS = 60_000;
+/** A sanity bound on one socket's stored join list. A Page serves at most 13
+ * documents at a time, but `joined` never shrinks while the socket is open, so
+ * views deleted and created during a long session add ids. A longer list is
+ * read as malformed, and the socket reconnects on wake. */
+export const MAX_STORED_JOINED = 1_024;
+
+/** Page host key of the documents a version 2 socket joined. Normative in the
+ * Page Durable Object while the socket is open; deleted when it closes. A list
+ * whose close the host never saw is swept on the next cold wake that restores
+ * sockets, and otherwise stays until `forgetContent()`: a few hundred bytes of
+ * document ids, nothing else. */
+export const SOCKET_JOINED_PREFIX = "host/socket-joined/";
+export const socketJoinedKey = (senderId) => `${SOCKET_JOINED_PREFIX}${senderId}`;
+
+/** The document ids stored under `socketJoinedKey`, or `null` when the value is
+ * missing or not a list of at most `MAX_STORED_JOINED` non-empty strings. */
+export function parseStoredJoined(value) {
+  if (!Array.isArray(value) || value.length > MAX_STORED_JOINED) return null;
+  if (!value.every((id) => typeof id === "string" && id.length > 0)) return null;
+  return [...new Set(value)];
+}
 
 const encoder = new TextEncoder();
 
@@ -56,7 +89,9 @@ export function compactIdentity(identity) {
 }
 
 /** Build a size-checked JSON-safe attachment object for `ws.serializeAttachment`,
- * or `null` if `sessionCheck` is absent or the payload exceeds `ATTACHMENT_MAX_BYTES`. */
+ * or `null` if `sessionCheck` is absent or the payload exceeds `ATTACHMENT_MAX_BYTES`.
+ * With `joinedStored`, it is a version 2 attachment: `joined` is ignored and
+ * written empty, because the host keeps the list under `socketJoinedKey`. */
 export function encodeSocketAttachment({
   senderId,
   started,
@@ -64,6 +99,7 @@ export function encodeSocketAttachment({
   reauthAt,
   projectBound,
   joined,
+  joinedStored = false,
   features,
   formats,
   access,
@@ -75,13 +111,13 @@ export function encodeSocketAttachment({
   const compact = compactIdentity(identity);
   if (!compact || !senderId || !access || !sessionCheck) return null;
   const attachment = {
-    v: ATTACHMENT_VERSION,
+    v: joinedStored ? ATTACHMENT_JOINED_STORED_VERSION : ATTACHMENT_VERSION,
     senderId,
     started,
     ...(Number.isFinite(expiresAt) && { expiresAt }),
     ...(Number.isFinite(reauthAt) && { reauthAt }),
     ...(projectBound && { projectBound: true }),
-    joined: [...new Set(joined ?? [])],
+    joined: joinedStored ? [] : [...new Set(joined ?? [])],
     features: [...(features ?? [])],
     ...(Array.isArray(formats) && { formats }),
     access,
@@ -96,9 +132,13 @@ export function encodeSocketAttachment({
 }
 
 /** Validate a value returned by `ws.deserializeAttachment()`. Returns `null` if
- * missing, from an unknown version, or structurally invalid. */
+ * missing, from an unknown version, or structurally invalid. A version 2
+ * attachment parses with `joinedStored: true` and an empty `joined`; the host
+ * reads the list from its storage. */
 export function parseSocketAttachment(raw) {
-  if (!raw || typeof raw !== "object" || raw.v !== ATTACHMENT_VERSION) return null;
+  if (!raw || typeof raw !== "object") return null;
+  if (raw.v !== ATTACHMENT_VERSION && raw.v !== ATTACHMENT_JOINED_STORED_VERSION) return null;
+  const joinedStored = raw.v === ATTACHMENT_JOINED_STORED_VERSION;
   if (typeof raw.senderId !== "string" || !raw.senderId) return null;
   if (!raw.identity || typeof raw.identity.principal !== "string" || !raw.identity.principal)
     return null;
@@ -126,13 +166,14 @@ export function parseSocketAttachment(raw) {
       : null;
   if (!sessionCheck) return null;
   return {
-    v: ATTACHMENT_VERSION,
+    v: raw.v,
     senderId: raw.senderId,
     started: Number.isSafeInteger(raw.started) ? raw.started : Date.now(),
     expiresAt: Number.isFinite(raw.expiresAt) ? raw.expiresAt : undefined,
     reauthAt: Number.isFinite(raw.reauthAt) ? raw.reauthAt : undefined,
     projectBound: raw.projectBound === true,
-    joined: raw.joined.filter((id) => typeof id === "string"),
+    joined: joinedStored ? [] : raw.joined.filter((id) => typeof id === "string"),
+    joinedStored,
     features: raw.features.filter((f) => typeof f === "string"),
     formats: Array.isArray(raw.formats) ? raw.formats : undefined,
     access: raw.access,
