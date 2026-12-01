@@ -990,6 +990,39 @@ test("comment close returns focus only while the closing interaction still owns 
   editable.remove();
   other.remove();
 });
+test("Back to an address with ?thread= opens that thread, as a direct load does", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target }) =>
+      open ? createElement("div", { id: "page-comments" }, target?.id ?? "") : null,
+  };
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Thread fixture");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [{ id: "t1", state: "open" }] });
+    return session;
+  };
+  const address = `/p/${ROADMAP}?thread=t1`;
+  history.replaceState(null, "", address);
+  await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
+  const panel = () => document.querySelector("#page-comments")?.textContent;
+  assert.equal(await until(() => panel()), "t1", "a direct load opens the thread");
+  assert.equal(location.search, "?thread=t1", "and keeps it in the address");
+  history.pushState(null, "", "/");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  history.back();
+  await until(() => location.search === "?thread=t1" || null);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  assert.equal(await until(() => panel()), "t1", "Back opens it again");
+  assert.equal(location.search, "?thread=t1");
+});
 const pageAction = (label) =>
   [...document.querySelectorAll(".fake-page-actions button")].find(
     (button) => button.textContent === label,
@@ -1108,15 +1141,17 @@ test("the document menu's Copy link carries the title's slug, else the address's
   // The copy never waits for the address to catch up with the title. Each
   // case opens its own Page: an earlier boot's App stays mounted and keeps
   // its own Page's address on that Page's title.
-  for (const [n, path, title, expected] of [
+  for (const [n, path, title, expected, search = ""] of [
     [1, "", "Plan content", "/Plan-content"],
     [2, "/Some-Title", "Plan content", "/Plan-content"],
     // A title with no slug keeps the one the address shows, or none.
     [3, "/Some-Title/", "日本語", "/Some-Title"],
     [4, "", "", ""],
+    // The thread an address shows stays in it and stays out of the copy.
+    [5, "/Some-Title", "Plan content", "/Plan-content", "?thread=t1"],
   ]) {
     const id = `3c160b47-6df1-4983-81eb-00000000000${n}`;
-    const address = `/p/${id}${path}`;
+    const address = `/p/${id}${path}${search}`;
     globalThis.__openPage = async (opened) => fakeSession(opened, "one", title);
     history.replaceState(null, "", address);
     await boot(signedIn, {
@@ -1137,6 +1172,8 @@ test("the document menu's Copy link carries the title's slug, else the address's
       `${address} titled ${JSON.stringify(title)}`,
     );
     assert.equal(shownPagePath(), `/p/${id}`, address);
+    await until(() => location.pathname === `/p/${id}${expected}` || null);
+    assert.equal(location.search, search, address);
   }
 });
 

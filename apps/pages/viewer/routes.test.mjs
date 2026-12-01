@@ -10,6 +10,7 @@ import {
   pageUrl,
   sameScrollAddress,
   readPageRoute,
+  shownThread,
   writePageRoute,
   writeRoute,
   rememberScroll,
@@ -278,6 +279,50 @@ test("a replace keeps the slug the address shows for the same Page; a push or an
     { method: "pushState", path: `/p/${id}` },
   ]);
 });
+test("a Page's address keeps the thread it shows, like its fragment; a copied link never carries it", () => {
+  const calls = [];
+  const location = {};
+  const at = (path) => {
+    const url = new URL(path, "https://pages.example");
+    Object.assign(location, {
+      href: url.href,
+      pathname: url.pathname,
+      search: url.search,
+      hash: url.hash,
+    });
+  };
+  const history = Object.fromEntries(
+    ["pushState", "replaceState"].map((method) => [
+      method,
+      (state, _, path) => {
+        calls.push({ method, path });
+        at(path);
+      },
+    ]),
+  );
+  const other = "2b160b47-6df1-4983-81eb-489ca5a26812";
+  // Following an inbox row pushes the thread with the Page.
+  at("/inbox");
+  writePageRoute(id, { history, location, slug: "Plan", thread: "t 1" });
+  assert.equal(shownThread(id, location.href), "t 1");
+  assert.equal(shownThread(other, location.href), null);
+  // Canonicalizing the same Page in place keeps it.
+  writePageRoute(id, { history, location, replace: true, slug: "Plan-B" });
+  // Another Page, or a push without one, drops it.
+  writePageRoute(other, { history, location, replace: true });
+  at(`/p/${id}/Plan?thread=t1`);
+  writePageRoute(id, { history, location });
+  assert.deepEqual(calls, [
+    { method: "pushState", path: `/p/${id}/Plan?thread=t%201` },
+    { method: "replaceState", path: `/p/${id}/Plan-B?thread=t%201` },
+    { method: "replaceState", path: `/p/${other}` },
+    { method: "pushState", path: `/p/${id}` },
+  ]);
+  at(`/p/${id}/Plan?thread=t1#goals`);
+  assert.equal(copyLinkPath(id, location, "Plan"), `/p/${id}/Plan`);
+  assert.equal(readPageRoute(location.href).path, `/p/${id}`);
+});
+
 test("a Page's JSON routes are the Worker's, never a Page the app opens", () => {
   // The gateway answers /p/<id>/meta.json and /card.json; if one ever
   // reaches the app shell, the router shows it as missing, not as the Page.

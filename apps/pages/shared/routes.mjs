@@ -279,6 +279,17 @@ export function copyLinkPath(id, href = globalThis.location?.href, title = null)
   return pagePath(id, pageTitleSlug(title) ?? shownSlug(id, href));
 }
 
+/** The thread `href` opens on Page `id` (`?thread=`), or null when it names
+ * none or shows something else. Like a heading fragment, it names what the
+ * visit opened; a Page's canonical path and its copied link never carry it. */
+export function shownThread(id, href = globalThis.location?.href) {
+  if (!href) return null;
+  const url = new URL(href, "https://pages.invalid");
+  const route = readPageRoute(url.href);
+  const thread = url.searchParams.get("thread");
+  return route.kind === "page" && route.pageId === id && thread ? thread : null;
+}
+
 /** The slug address `href` shows for Page `id`, or null when it shows none
  * or shows something else. */
 function shownSlug(id, href) {
@@ -305,19 +316,36 @@ export const anchorFragment = (anchor) => (anchor ? `#${encodeURIComponent(ancho
  * Show Page or Project `id` in the address (`/` for none). `anchor` names a
  * heading to add as the fragment. Without one, a replace keeps the current
  * fragment: it rewrites the same visit's address into canonical form, and a
- * heading link that opened the Page still names its heading. `slug` is the
- * Page's slug when the caller knows its title (pageTitleSlug); without one, a
- * replace keeps the slug the address shows for the same Page, until the open
- * Page's title gives its own (viewer/address-slug.mjs). A push is a new
- * visit and starts with neither fragment nor shown slug.
+ * heading link that opened the Page still names its heading. `thread` names
+ * a comment thread to open, as `?thread=`; a replace without one keeps the
+ * thread the address shows for the same Page, as it keeps the fragment.
+ * `slug` is the Page's slug when the caller knows its title (pageTitleSlug);
+ * without one, a replace keeps the slug the address shows for the same Page,
+ * until the open Page's title gives its own (viewer/address-slug.mjs). A push
+ * is a new visit and starts with no fragment, thread or shown slug unless
+ * given.
  */
 export function writePageRoute(id, options = {}) {
-  const { anchor = null, slug: given = null, location = globalThis.location, ...rest } = options;
+  const {
+    anchor = null,
+    slug: given = null,
+    thread: givenThread = null,
+    location = globalThis.location,
+    ...rest
+  } = options;
   const slug =
     id && !isProjectId(id)
       ? (given ?? (rest.replace ? shownSlug(id, location?.href) : null))
       : null;
-  const path = id ? (isProjectId(id) ? projectPath(id) : pagePath(id, slug)) : "/";
+  const thread =
+    id && !isProjectId(id)
+      ? (givenThread ?? (rest.replace ? shownThread(id, location?.href) : null))
+      : null;
+  const path = id
+    ? isProjectId(id)
+      ? projectPath(id)
+      : `${pagePath(id, slug)}${thread ? `?thread=${encodeURIComponent(thread)}` : ""}`
+    : "/";
   const fragment = !id
     ? ""
     : anchor

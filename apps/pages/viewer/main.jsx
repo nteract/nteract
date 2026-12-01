@@ -47,6 +47,7 @@ import {
   libraryPath,
   copyLinkPath,
   readPageRoute,
+  shownThread,
   writePageRoute,
   writeRoute,
   isPlainNavigation,
@@ -699,13 +700,15 @@ function App() {
     } = {},
   ) {
     // A thread to show once the Page's comments are in, as ?thread= does on
-    // a direct load.
+    // a direct load. The address names it too, so a reload, a copied
+    // address or Back shows it again.
     if (thread && id) setLinkedThread({ pageId: id, id: thread });
     if (historyMode !== "none")
       writePageRoute(projectId ?? id, {
         replace: historyMode === "replace",
         anchor,
         slug: projectId ? null : slug,
+        thread: projectId ? null : thread,
       });
     headingScroll.navigated(projectId ?? id);
     bootPreview.dispatch({ type: "navigated", pageId: id });
@@ -956,7 +959,11 @@ function App() {
       writeRoute(route.path, { replace: true, state: { pageId: null } });
       return;
     }
-    if (route.kind === "page") void open(route.pageId, { historyMode: "replace" });
+    if (route.kind === "page")
+      void open(route.pageId, {
+        historyMode: "replace",
+        thread: shownThread(route.pageId, location.href),
+      });
     // Replace keeps the address canonical when an older /s/ link opened it.
     else if (route.kind === "project") openProject(route.projectId, { historyMode: "replace" });
     // Replace drops a trailing slash or an empty search from the address.
