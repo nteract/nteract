@@ -1,3 +1,5 @@
+import { BodyTooLargeError, readBoundedText } from "./http-safety.mjs";
+
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -18,34 +20,12 @@ export class AuthsuProtocolError extends Error {
   }
 }
 export async function readLimited(response) {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks = [];
-  let size = 0;
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        try {
-          await reader.cancel();
-        } catch {}
-        throw new AuthsuProtocolError();
-      }
-      chunks.push(value);
-    }
+    return await readBoundedText(response.body, MAX_BODY_BYTES);
   } catch (error) {
-    if (error instanceof AuthsuProtocolError) throw error;
+    if (error instanceof BodyTooLargeError) throw new AuthsuProtocolError();
     throw new AuthsuUnavailable();
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
 }
 
 /** Cancels an unread response body so its stream does not linger. */

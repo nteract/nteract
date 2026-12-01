@@ -34,6 +34,7 @@
  * so a code, a secret, an address or a response body can't reach a log
  * through them. */
 import { inviteEmail } from "./invite-email.mjs";
+import { BodyTooLargeError, readBoundedBytes } from "./http-safety.mjs";
 
 /** Where Pages sends a browser to sign in. Kilo checks its own session there. */
 export const KILO_ENTER_PATH = "/pages-auth";
@@ -82,37 +83,14 @@ export function kiloEnterUrl(appUrl, { audience, state }) {
  * Shared with kilo-directory.mjs, which reads Kilo's answers the same
  * way. */
 export async function readLimited(response) {
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
-  const chunks = [];
-  let size = 0;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        // Whether or not the stream lets go, the answer is over the limit.
-        try {
-          await reader.cancel();
-        } catch {}
-        throw new KiloProtocolError();
-      }
-      chunks.push(value);
-    }
+    return await readBoundedBytes(response.body, MAX_BODY_BYTES);
   } catch (error) {
     // A body over the limit is Kilo's answer and is refused as one. A body
     // that stalls or breaks off is the network's.
-    if (error instanceof KiloProtocolError) throw error;
+    if (error instanceof BodyTooLargeError) throw new KiloProtocolError();
     throw new KiloUnavailable();
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 const discard = async (response) => {

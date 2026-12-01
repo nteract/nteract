@@ -16,6 +16,8 @@
  * Tailscale's own access rules let the request through: sharing the machine
  * with someone shouldn't also hand them a Pages account. */
 
+import { isLoopbackHost } from "./http-safety.mjs";
+
 /** The principal namespace Tailscale logins sign in under on this deployment. */
 export const tailscalePrincipalNamespace = (env) =>
   env?.PAGES_TAILSCALE_PRINCIPAL_NAMESPACE?.trim() || "user:tailscale";
@@ -33,7 +35,6 @@ const LOGIN = /^[^\s,\p{Cc}]+$/u;
 // passkey accounts (`name@github`, `name@passkey`) have no dot after the @
 // and are not addresses.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 const BIDI_CONTROLS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 
 // The longest principal a session or OAuth grant can store
@@ -80,7 +81,7 @@ export function tailscaleSignIn(env, request) {
   } catch {
     throw new Error("Tailscale sign-in is misconfigured");
   }
-  const local = env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && LOOPBACK.includes(origin.hostname);
+  const local = env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && isLoopbackHost(origin.hostname);
   if (origin.protocol !== "https:" && !(local && origin.protocol === "http:"))
     throw new Error("Tailscale sign-in is misconfigured");
   return { origin: origin.origin, logins, namespace };

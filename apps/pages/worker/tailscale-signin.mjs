@@ -19,6 +19,7 @@ import { createServerSession, ServerSessionGrantRejected } from "@nteract/sessio
 import { browserSessionOptions } from "./browser-account.mjs";
 import { recordOidcEvent } from "./auth-events.mjs";
 import { html } from "./oauth.mjs";
+import { safeReturnTo } from "./http-safety.mjs";
 import { tailscaleIdentity, tailscaleRequester, tailscaleSignIn } from "./tailscale-config.mjs";
 
 const LOGIN_PATH = "/api/auth/login";
@@ -31,27 +32,6 @@ const noStore = (response) => {
   response.headers.set("Cache-Control", "no-store");
   return response;
 };
-
-/** A same-origin path to land on after sign-in, or `/`. The URL parser decides
- * what the browser would open, so a value it reads as another origin is
- * refused, and so is one whose normalized path starts with two slashes. */
-function safeReturnTo(value, origin) {
-  if (typeof value !== "string" || !value.startsWith("/") || /[\\\t\r\n]/.test(value)) return "/";
-  let url;
-  try {
-    url = new URL(value, origin);
-  } catch {
-    return "/";
-  }
-  if (
-    url.origin !== origin ||
-    url.pathname.startsWith("//") ||
-    url.pathname === CALLBACK_PATH ||
-    url.pathname.startsWith("/api/auth/")
-  )
-    return "/";
-  return url.pathname + url.search + url.hash;
-}
 
 const REFUSALS = {
   missing: {

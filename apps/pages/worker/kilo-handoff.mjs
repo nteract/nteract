@@ -62,6 +62,7 @@ import {
   KiloUnavailable,
 } from "./kilo-exchange.mjs";
 import { html } from "./oauth.mjs";
+import { safeReturnTo } from "./http-safety.mjs";
 
 const BINDING_COOKIE = "__Host-pages_kilo_handoff";
 const LOGIN_PATH = "/api/auth/login";
@@ -132,28 +133,6 @@ const noStore = (response) => {
   response.headers.set("Cache-Control", "no-store");
   return response;
 };
-
-/** A same-origin path to land on after sign-in, or `/`. The URL parser decides
- * what the browser would open, so a value it reads as another origin, such as
- * one hiding a second slash behind a tab, is refused. So is one whose
- * normalized path starts with two slashes, as `/a/..//host` does: handed back
- * to a browser, that path is another origin. */
-function safeReturnTo(value, origin) {
-  if (typeof value !== "string" || !value.startsWith("/") || /[\\\t\r\n]/.test(value)) return "/";
-  let url;
-  try {
-    url = new URL(value, origin);
-  } catch {
-    return "/";
-  }
-  if (
-    url.origin !== origin ||
-    url.pathname.startsWith("//") ||
-    url.pathname.startsWith("/api/auth/")
-  )
-    return "/";
-  return url.pathname + url.search + url.hash;
-}
 
 /** The secret this browser's binding cookie holds, or null. Two cookies of
  * the name, or a value that isn't a binding, hold nothing. */

@@ -17,6 +17,8 @@
  *
  * There is no dynamic registration and no client secret. */
 
+import { BodyTooLargeError, isLoopbackHost, readBoundedText } from "./http-safety.mjs";
+
 export const CHATGPT_CLIENT = "https://chatgpt.com/oauth/client.json";
 // Codex publishes a distinct client metadata document with its loopback callback.
 export const CODEX_CLIENT = "https://chatgpt.com/oauth/codex/client.json";
@@ -171,7 +173,7 @@ export function namedClient(clientId, origin, env) {
     clientId === LOCAL_TEST_CLIENT &&
     env.PAGES_E2E_ONLY === "true" &&
     env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname)
+    isLoopbackHost(new URL(origin).hostname)
   )
     return named(origin, origin + "/oauth/test/callback");
   return null;
@@ -298,41 +300,12 @@ export function clientFromMetadata(url, metadata) {
  * not the runtime ties the body to the signal that fetched it, and without
  * waiting for the body's cancellation to finish. */
 export async function boundedText(body, limit, signal) {
-  if (!body) return "";
-  const reader = body.getReader();
-  const aborted =
-    signal &&
-    new Promise((_, reject) => {
-      if (signal.aborted) reject(signal.reason);
-      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    });
-  // Unobserved once the body has been read.
-  aborted?.catch(() => {});
-  const chunks = [];
-  let length = 0;
   try {
-    for (;;) {
-      const { value, done } = await (aborted
-        ? Promise.race([reader.read(), aborted])
-        : reader.read());
-      if (done) break;
-      length += value.byteLength;
-      if (length > limit) throw new RangeError("Body too large");
-      chunks.push(value);
-    }
+    return await readBoundedText(body, limit, { signal, fatal: true });
   } catch (error) {
-    await (aborted ? Promise.race([reader.cancel(), aborted]) : reader.cancel()).catch(() => {});
+    if (error instanceof BodyTooLargeError) throw new RangeError("Body too large");
     throw error;
-  } finally {
-    reader.releaseLock();
   }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
 /** When a fetched document stops being fresh, in milliseconds: its max-age

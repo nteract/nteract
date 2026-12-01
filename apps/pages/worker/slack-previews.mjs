@@ -4,6 +4,7 @@ import { readPageRoute } from "../shared/routes.mjs";
 // account-linking flow exists, the flexpane shows that same public snapshot;
 // opening the Page uses Pages' normal access checks.
 import { HttpError } from "./auth.mjs";
+import { BodyTooLargeError, readBoundedText } from "./http-safety.mjs";
 import { readPublishedPreview, previewImageUrl, previewDescription } from "./published-preview.mjs";
 import { validPageId } from "./registration.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
@@ -81,27 +82,13 @@ export async function verifySlackSignature(raw, timestamp, signature, secret, no
 }
 
 async function bodyText(request) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new HttpError(400, "Request body required");
-  const chunks = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > 256 * 1024) {
-      await reader.cancel();
-      throw new HttpError(413, "Request too large");
-    }
-    chunks.push(value);
+  if (!request.body) throw new HttpError(400, "Request body required");
+  try {
+    return await readBoundedText(request.body, 256 * 1024);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) throw new HttpError(413, "Request too large");
+    throw error;
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return new TextDecoder().decode(bytes);
 }
 
 /** No fire-and-forget acknowledgement: Slack retries a failed/timed-out

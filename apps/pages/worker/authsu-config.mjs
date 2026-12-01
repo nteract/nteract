@@ -7,6 +7,7 @@
  * (`AUTHSU_CLIENT_PATH`), which authsu fetches to learn the callback. */
 
 import { identityProvider } from "../identity-provider.mjs";
+import { isLoopbackHost } from "./http-safety.mjs";
 
 /** The principal namespace authsu accounts sign in under on this deployment. */
 export const authsuPrincipalNamespace = (env) =>
@@ -22,8 +23,6 @@ export const AUTHSU_CALLBACK_PATH = "/oidc";
  * refresh token so a session can be renewed. Discovery can also offer directory:read. */
 export const AUTHSU_SCOPE = "openid email profile offline_access";
 
-const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
-
 /** This deployment's authsu issuer origin, or null when it doesn't use authsu.
  * `PAGES_AUTHSU_URL` turns it on and must be a bare `https:` origin; a
  * loopback `http:` origin is accepted only beside the local test issuer flag.
@@ -38,7 +37,7 @@ export function authsuIssuer(env) {
   } catch {
     throw new Error("authsu sign-in is misconfigured");
   }
-  const local = env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && LOOPBACK.includes(issuer.hostname);
+  const local = env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && isLoopbackHost(issuer.hostname);
   if (
     (issuer.protocol !== "https:" && !(local && issuer.protocol === "http:")) ||
     String(configured).replace(/\/$/, "") !== issuer.origin ||

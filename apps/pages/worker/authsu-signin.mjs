@@ -54,6 +54,7 @@ import {
   AuthsuProtocolError,
 } from "./authsu-http.mjs";
 import { html } from "./oauth.mjs";
+import { safeReturnTo } from "./http-safety.mjs";
 import {
   AUTHSU_ORGANIZATION_CLAIM,
   DIRECTORY_SCOPE,
@@ -140,25 +141,6 @@ function sameClient(binding, config) {
     binding.resource === config.resource &&
     binding.namespace === config.namespace
   );
-}
-
-/** A same-origin path to land on after sign-in, or `/`. */
-function safeReturnTo(value, origin) {
-  if (typeof value !== "string" || !value.startsWith("/") || /[\\\t\r\n]/.test(value)) return "/";
-  let url;
-  try {
-    url = new URL(value, origin);
-  } catch {
-    return "/";
-  }
-  if (
-    url.origin !== origin ||
-    url.pathname.startsWith("//") ||
-    url.pathname === CALLBACK_PATH ||
-    url.pathname.startsWith("/api/auth/")
-  )
-    return "/";
-  return url.pathname + url.search + url.hash;
 }
 
 function bindingOf(request, name) {
