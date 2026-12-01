@@ -167,6 +167,19 @@ export const plainCommentSpans = (text) =>
  * (pageSpans): math and HTML are refused with `unsupported_markdown`. */
 export const markdownCommentSpans = (source) => pageSpans(parseAgentMarkdown(source));
 
+/** A comment body's Markdown as spans. A refusal also names the comment's
+ * other way out: Markdown is the default, so the caller may not have chosen
+ * it. */
+const commentMarkdownSpans = (source) => {
+  try {
+    return markdownCommentSpans(source);
+  } catch (error) {
+    if (error?.code === "unsupported_markdown")
+      error.message += ' To keep the whole comment as literal text, pass body_format: "plain".';
+    throw error;
+  }
+};
+
 const LENGTH_MESSAGE = `Comment must contain 1–${COMMENT_MAX_LENGTH} characters`;
 
 /**
@@ -218,11 +231,9 @@ export function validateCommentSpans(spans) {
 }
 
 /** The format a write without `body_format` keeps: plain for a message
- * written as plain text or not written yet, Markdown otherwise. */
+ * written as plain text, Markdown otherwise, including a new message. */
 const currentFormat = (message) =>
-  message?.richText !== undefined && String(message.bodyFormat ?? "") !== PLAIN_FORMAT
-    ? "markdown"
-    : PLAIN_FORMAT;
+  String(message?.bodyFormat ?? "") === PLAIN_FORMAT ? PLAIN_FORMAT : "markdown";
 
 /**
  * Write a message's content at `path`, inside the caller's change. Every
@@ -234,7 +245,7 @@ const currentFormat = (message) =>
  * - Otherwise `input.body` is parsed per `input.body_format`: `markdown`
  *   through the Page body's Markdown path, `plain` as literal text. Without
  *   a format, an edit keeps the message's current one, and a new message is
- *   plain.
+ *   Markdown.
  *
  * A plain write records `bodyFormat: "plain"` so reads return the text
  * literally; a rich write removes it. No Markdown copy (`body`) is kept.
@@ -250,7 +261,7 @@ export function setCommentContent(doc, path, input, nativeSpans) {
     if (typeof body !== "string" || !body.trim()) throw Error(LENGTH_MESSAGE);
     if (new TextEncoder().encode(body).length > COMMENT_MAX_SOURCE)
       throw Error("Comment source exceeds 64 KiB (65,536 bytes of UTF-8)");
-    spans = format === "markdown" ? markdownCommentSpans(body) : plainCommentSpans(body);
+    spans = format === "markdown" ? commentMarkdownSpans(body) : plainCommentSpans(body);
   }
   // Check before writing, so a refused comment leaves nothing behind.
   validateCommentSpans(spans);

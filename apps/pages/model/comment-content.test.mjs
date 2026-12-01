@@ -145,6 +145,50 @@ test("an edit switches between plain and Markdown in place", () => {
   assert.equal(commentMarkdown(messageAt(doc, path)), "**literal**");
 });
 
+test("a message written without body_format is Markdown, and its edits stay Markdown", () => {
+  let { doc, ids, path } = add(fixture(), "**Bold** and `code`", { body_format: undefined });
+  doc = A.change(doc, (d) =>
+    applyComment(d, { action: "reply", thread_id: ids.thread_id, body: "_Reply_" }, identity),
+  );
+  const [first, reply] = projectReadComments(doc)[0].messages;
+  for (const [message, body] of [
+    [first, "**Bold** and `code`"],
+    [reply, "*Reply*"],
+  ]) {
+    assert.equal(message.body_format, "markdown");
+    assert.equal(message.body, body);
+  }
+  const spans = A.spans(messageAt(doc, path), ["richText"]);
+  assert.ok(spans.some((s) => s.type === "text" && s.marks?.strong && s.value === "Bold"));
+  assert.equal(messageAt(doc, path).bodyFormat, undefined);
+  doc = A.change(doc, (d) =>
+    applyComment(d, { action: "edit", ...ids, body: "**Edited**" }, identity),
+  );
+  assert.equal(messageAt(doc, path).bodyFormat, undefined);
+  assert.equal(projectReadComments(doc)[0].messages[0].body, "**Edited**");
+});
+
+test("Markdown comments refuse math and HTML and name both ways out", () => {
+  for (const [body, escape] of [
+    ["Costs $x$ each", /\\\$/],
+    ["Use <b>bold</b>", /\\</],
+  ]) {
+    assert.throws(
+      () => add(fixture(), body, { body_format: undefined }),
+      (error) =>
+        error.code === "unsupported_markdown" &&
+        escape.test(error.message) &&
+        error.message.includes('pass body_format: "plain"'),
+      body,
+    );
+    const { doc, path } = add(fixture(), body, { body_format: "plain" });
+    assert.equal(commentMarkdown(messageAt(doc, path)), body);
+  }
+  // Prose dollars and escaped markers are text, not math or HTML.
+  for (const body of ["$30 and $25", "Costs \\$x\\$ each", "Use \\<b>"])
+    assert.doesNotThrow(() => add(fixture(), body, { body_format: undefined }), body);
+});
+
 test("the length limit counts text characters, not block markers", () => {
   // 16000 characters across 100 list items: 200 markers on top, an item's
   // and its paragraph's.

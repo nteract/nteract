@@ -362,6 +362,18 @@ test("rich edits go through the host: set_node, all and replacement_markdown, wi
   ]);
   assert.equal(math.status, 400);
   assert.equal(math.body.code, "unsupported_markdown");
+  // A comment body is Markdown unless it says plain; its refusal names both ways out.
+  const comment = await f.tool("owner", "manage_page_comment", {
+    nonce: "comment-math",
+    action: "add",
+    node_id: f.block,
+    body: "Costs $x$",
+  });
+  assert.equal(comment.status, 400);
+  assert.equal(comment.body.code, "unsupported_markdown");
+  assert.equal(comment.body.unsupported.construct, "math");
+  assert.match(comment.body.error, /escape each \$ as \\\$/);
+  assert.match(comment.body.error, /pass body_format: "plain"/);
   const applied = await edit("rich-applied", [
     {
       op: "set_node",
