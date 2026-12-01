@@ -67,6 +67,9 @@ export function setup(
   mkdirSync("upstream/packages", { recursive: true });
   rmSync(target, { recursive: true, force: true });
   cpSync(path.join(cache, "packages/automerge-repo"), target, { recursive: true });
+  for (const name of ["tsconfig.base.json", "tsconfig.lib.json", "LICENSE"]) {
+    cpSync(path.join(cache, name), path.join("upstream", name));
+  }
 
   const automergePin = JSON.parse(readFileSync("package.json", "utf8")).dependencies?.[
     "@automerge/automerge"

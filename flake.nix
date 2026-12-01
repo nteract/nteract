@@ -101,6 +101,7 @@
           pname = "nteract-desktop-js";
           inherit version;
           src = filteredSrc;
+          pnpm = pnpm_11;
           fetcherVersion = 2;
           # The Nix workflow updates this only after matching pnpmDeps.drvPath.
           # For a lockfile change, run `nix build .#pnpmDeps --no-link` and copy
