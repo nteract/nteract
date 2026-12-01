@@ -43,13 +43,15 @@
 
         # nixpkgs fetchPnpmDeps runs `pnpm config set manage-package-manager-versions false`
         # for pnpm 10; pnpm 11 rejects that key in global config.yaml, so pass it via env.
-        pnpm_11_fetch = pkgs.writeShellScriptBin "pnpm" ''
+        pnpm_11_fetch = (pkgs.writeShellScriptBin "pnpm" ''
           if [ "$1" = "config" ] && [ "$2" = "set" ] && [ "$3" = "manage-package-manager-versions" ]; then
             exit 0
           fi
           export npm_config_manage_package_manager_versions=false
           exec "${pnpm_11}/bin/pnpm" "$@"
-        '';
+        '') // {
+          inherit (pnpm_11) version;
+        };
 
         # Shared dependency lists
 
