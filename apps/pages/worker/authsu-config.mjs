@@ -32,6 +32,10 @@ export const AUTHSU_CALLBACK_PATH = "/oidc";
  * resource, so sign-in never asks for them. */
 export const AUTHSU_SCOPE = "openid email profile offline_access";
 
+/** A set but unusable authsu setting. Its message names the setting and never
+ * carries a value from it. */
+export class AuthsuConfigError extends Error {}
+
 /** This deployment's authsu issuer origin, or null when it doesn't use authsu.
  * `PAGES_AUTHSU_URL` turns it on and must be a bare `https:` origin; a
  * loopback `http:` origin is accepted only beside the local test issuer flag.
@@ -44,7 +48,7 @@ export function authsuIssuer(env) {
   try {
     issuer = new URL(String(configured));
   } catch {
-    throw new Error("authsu sign-in is misconfigured");
+    throw new AuthsuConfigError("PAGES_AUTHSU_URL must be a bare https origin");
   }
   const local = env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && isLoopbackHost(issuer.hostname);
   if (
@@ -53,21 +57,22 @@ export function authsuIssuer(env) {
     issuer.username ||
     issuer.password
   )
-    throw new Error("authsu sign-in is misconfigured");
+    throw new AuthsuConfigError("PAGES_AUTHSU_URL must be a bare https origin");
   return issuer.origin;
 }
 
 /** The one resource Pages names to authsu: its own public origin, in the
  * spelling authsu compares (scheme and host, no path, no trailing slash). authsu
  * issues Pages a grant only for the app resource, compared whole, and answers
- * any other value `invalid_target`. `PAGES_AUTHSU_RESOURCE` may still be set,
- * but only to that same origin: any other value throws here, so a stale
- * override fails at startup and not at authsu. Session and OAuth-grant contexts
- * still read the variable, and an unset or equal value leaves them unchanged. */
+ * any other value `invalid_target`. `PAGES_AUTHSU_RESOURCE` is either unset or
+ * that same origin. Any other value throws here, and `authsuConfigFailure`
+ * turns that into a logged 500 at the Worker entry, so a stale override fails
+ * at Pages and not at authsu. Session and OAuth-grant contexts read the variable
+ * too, and an unset or equal value leaves them unchanged. */
 export function authsuResource(env, origin) {
   const configured = env?.PAGES_AUTHSU_RESOURCE?.trim();
   if (configured && configured !== origin)
-    throw new Error(
+    throw new AuthsuConfigError(
       "PAGES_AUTHSU_RESOURCE must be the Pages public origin (authsu accepts only that resource)",
     );
   return origin;
@@ -90,6 +95,39 @@ export function authsuSignIn(env, request) {
     resource,
     namespace: authsuPrincipalNamespace(env),
   };
+}
+
+/**
+ * A 500 for every request past the library route while `PAGES_AUTHSU_URL` is
+ * unusable, or while `PAGES_AUTHSU_RESOURCE` differs from
+ * `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`; null otherwise, including for a deployment
+ * without authsu. It reads `env` alone, as `sessionKeysFailure` does: a
+ * deployment that takes its origin from each request has no single origin to
+ * compare, so its resource is checked only by the sign-in that meets it.
+ * Checking here turns a bad setting into a failed health check, and the log
+ * names the setting. An error other than `AuthsuConfigError` (two sign-in
+ * providers, an unparseable public origin) is left to the request that meets
+ * it.
+ */
+export function authsuConfigFailure(env) {
+  try {
+    if (!authsuIssuer(env)) return null;
+    const publicOrigin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN?.trim();
+    if (publicOrigin) authsuResource(env, new URL(publicOrigin).origin);
+    return null;
+  } catch (error) {
+    if (!(error instanceof AuthsuConfigError)) return null;
+    console.error("[pages-native]", {
+      service: "nteract-pages-native",
+      event: "config.authsu_invalid",
+      reason: error.message,
+      timestamp: new Date().toISOString(),
+    });
+    return Response.json(
+      { error: "Pages is misconfigured", code: "server_misconfigured" },
+      { status: 500, headers: { "cache-control": "no-store" } },
+    );
+  }
 }
 
 /** The same account must receive the same principal at sign-in and when picked from the directory. */

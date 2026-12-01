@@ -14,6 +14,7 @@ import {
   serverOidcSessionStatus,
 } from "@nteract/session";
 import { sessionKeysFailure } from "./session-keys.mjs";
+import { authsuConfigFailure } from "./authsu-config.mjs";
 import { httpsRedirect, withTransportSecurity } from "./transport-security.mjs";
 import {
   browserAccountMenu,
@@ -1840,13 +1841,15 @@ export default {
       const insecure = httpsRedirect(request, env);
       if (insecure) return insecure;
       // View library files are public build output: they answer before the
-      // session configuration check and any account code, and never touch a
+      // configuration checks and any account code, and never touch a
       // cookie (library-catalog.mjs). `ctx` holds the archive of this
       // build's revision past the response.
       const library = await libraryCatalogResponse(request, env, ctx);
       if (library) return withTransportSecurity(request, library);
       const misconfigured = sessionKeysFailure(env);
       if (misconfigured) return withTransportSecurity(request, misconfigured);
+      const authsuMisconfigured = authsuConfigFailure(env);
+      if (authsuMisconfigured) return withTransportSecurity(request, authsuMisconfigured);
       return withTransportSecurity(
         request,
         advertiseBuild(request, await gateway.fetch(request, legibleEnv(env), ctx)),

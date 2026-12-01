@@ -1557,10 +1557,13 @@ For a Pages site at `https://pages.example.org`, configure these Pages variables
 `PAGES_AUTHSU_URL` is the authsu API's bare HTTPS origin. Pages names its own
 public origin (`NOTEBOOK_CLOUD_PUBLIC_ORIGIN`) as the RFC 8707 `resource` on
 the authorize request and on the code and refresh exchanges, because authsu
-issues Pages a grant only for that app resource. `PAGES_AUTHSU_RESOURCE` is no
-longer a separate setting: leave it unset. A value other than the Pages origin
-(including a trailing slash or a path) makes sign-in and session renewal fail
-on every request until it is removed. Keep the existing Pages
+issues Pages a grant only for that app resource. Leave `PAGES_AUTHSU_RESOURCE`
+unset. Any value other than the Pages origin (including a trailing slash or a
+path) makes every request answer 500 `server_misconfigured`, health checks
+included, and logs `config.authsu_invalid` naming the setting, until it is
+removed. A malformed `PAGES_AUTHSU_URL` fails the same way. A deployment that
+leaves `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` unset has no origin to compare at
+startup, so a wrong resource there fails only sign-in and renewal. Keep the existing Pages
 D1 binding, migrations and [session signing key](#session-key-rotation).
 Pages issues principals under `user:authsu` by default. An installation can
 set `PAGES_AUTHSU_PRINCIPAL_NAMESPACE` before onboarding. Keep that namespace
@@ -1656,9 +1659,8 @@ authenticates with HTTP Basic only: the client id `app.susu.dev` (authsu's name
 for the app, not the Pages client document URL) and the secret, each
 form-urlencoded and then base64 encoded. It sends no `client_secret` or
 `client_assertion` parameter. The token authsu issues lasts five minutes and has
-no refresh token. Pages seals it for the account and organization, the same
-way as before, and keeps neither the user's access token nor the exchanged one
-in the clear.
+no refresh token. Pages seals it for the account and organization and keeps
+neither the user's access token nor the exchanged one in the clear.
 
 Without the secret, or with one that is not 32 to 256 visible ASCII characters,
 Pages sends no exchange and the directory is off. A wrong or rotated secret is
@@ -1667,9 +1669,11 @@ answered `invalid_client`, and an issuer without the secret configured answers
 access** by organization stays available; only the member search in the **Share**
 menu is unavailable, until the next renewal after the secret is right. After
 rotating `APP_CLIENT_SECRET` in authsu, set the same value here; until then
-the exchange is refused and member search is simply unavailable. Pages logs a
-`pages.authsu.directory_credential` line naming `refused` or `unavailable`,
-and nothing else, each time it ends up with no credential.
+the exchange is refused and member search is unavailable. Each time Pages
+ends up with no credential it logs a `pages.authsu.directory_credential` line
+naming the state and nothing else: `refused`, `unavailable`, or `disabled`
+with `reason: "client_secret_unusable"` for a secret that is set but
+malformed. An unset or empty secret logs nothing.
 
 The exchanged token is the only directory credential, it lasts five minutes,
 and Pages does not keep the user's access token to exchange it again. The

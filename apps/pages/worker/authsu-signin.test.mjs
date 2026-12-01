@@ -11,8 +11,10 @@ import { startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
 import { identityProvider } from "../identity-provider.mjs";
 import {
   authsuClientDocument,
+  authsuConfigFailure,
   authsuIdentity,
   authsuSignIn,
+  AuthsuConfigError,
   AUTHSU_CLIENT_PATH,
 } from "./authsu-config.mjs";
 import {
@@ -693,7 +695,7 @@ test("a deployment's authsu address must be a bare https origin", async (t) => {
   ])
     assert.throws(
       () => authsuSignIn({ ...f.env, PAGES_AUTHSU_URL: bad }, f.request("/")),
-      /misconfigured/,
+      AuthsuConfigError,
       bad,
     );
   // Plain http is for the loopback test issuer only.
@@ -707,7 +709,7 @@ test("a deployment's authsu address must be a bare https origin", async (t) => {
         },
         f.request("/"),
       ),
-    /misconfigured/,
+    AuthsuConfigError,
   );
   assert.equal(
     authsuSignIn(
@@ -720,6 +722,42 @@ test("a deployment's authsu address must be a bare https origin", async (t) => {
     ).clientId,
     "https://pages.example.test/oauth/client.json",
   );
+});
+
+test("an unusable authsu setting fails every request with a log naming the setting", async (t) => {
+  const f = await fixture(t);
+  const logged = [];
+  t.mock.method(console, "error", (...args) => logged.push(args));
+  const pages = { ...f.env, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example.test" };
+  const elsewhere = { PAGES_AUTHSU_RESOURCE: "https://elsewhere.example" };
+  for (const fine of [
+    pages,
+    { ...pages, PAGES_AUTHSU_RESOURCE: "https://pages.example.test" },
+    { PAGES_AUTHSU_URL: undefined, ...elsewhere },
+    // Without a configured origin there is nothing to compare at the entry.
+    { ...f.env, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: undefined, ...elsewhere },
+    // Errors that are not an authsu setting are left to the request.
+    { ...pages, PAGES_KILO_APP_URL: "https://kilo.example" },
+    { ...pages, NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "not a url", ...elsewhere },
+  ])
+    assert.equal(authsuConfigFailure(fine), null);
+  assert.equal(logged.length, 0);
+  for (const [env, setting] of [
+    [{ ...pages, ...elsewhere }, "PAGES_AUTHSU_RESOURCE"],
+    [{ ...pages, PAGES_AUTHSU_URL: "https://auth.example/path" }, "PAGES_AUTHSU_URL"],
+  ]) {
+    const response = authsuConfigFailure(env);
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), {
+      error: "Pages is misconfigured",
+      code: "server_misconfigured",
+    });
+    const [, line] = logged.at(-1);
+    assert.equal(line.event, "config.authsu_invalid");
+    assert.match(line.reason, new RegExp(setting));
+    assert.ok(!line.reason.includes("elsewhere.example") && !line.reason.includes("/path"));
+  }
+  assert.equal(logged.length, 2);
 });
 
 test("an authsu deployment uses one provider for browser sign-in and account capabilities", () => {

@@ -429,3 +429,46 @@ test("exchangeDirectoryCredential seals the exchanged token and reports its scop
   answer = () => Response.json(response());
   await assert.rejects(run({ NOTEBOOK_CLOUD_APP_SESSION_SECRET: undefined }));
 });
+
+test("a set but malformed client secret logs disabled; an unset one stays quiet", async (t) => {
+  const warnings = [];
+  t.mock.method(console, "warn", (line) => warnings.push(String(line)));
+  let calls = 0;
+  const fetcher = async () => {
+    calls++;
+    return Response.json(response());
+  };
+  const run = (secret) =>
+    exchangeDirectoryCredential(
+      { PAGES_AUTHSU_URL: "https://auth.example", PAGES_AUTHSU_CLIENT_SECRET: secret },
+      { issuer: "https://auth.example" },
+      "user:authsu:owner",
+      "0190a0b0-0000-7000-8000-00000000a001",
+      "app-token",
+      fetcher,
+    );
+  const malformed = `${SECRET}\n`;
+  for (const secret of [undefined, "", malformed, "short"])
+    assert.deepEqual(await run(secret), {
+      credential: null,
+      directoryScope: false,
+      expiresIn: null,
+    });
+  assert.equal(calls, 0);
+  assert.deepEqual(
+    warnings.map((line) => JSON.parse(line)),
+    [
+      {
+        event: "pages.authsu.directory_credential",
+        state: "disabled",
+        reason: "client_secret_unusable",
+      },
+      {
+        event: "pages.authsu.directory_credential",
+        state: "disabled",
+        reason: "client_secret_unusable",
+      },
+    ],
+  );
+  assert.ok(warnings.every((line) => !line.includes(SECRET)));
+});

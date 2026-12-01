@@ -91,7 +91,8 @@ export async function sealDirectoryAccess(env, config, principal, organizationId
 /** What a directory credential is at one sign-in or renewal. The state
  * decides whether anything is sent, and the event says what came back:
  *
- *   disabled    no secret, no issuer, or no organization: nothing is sent
+ *   disabled    no usable secret, no organization, or no access token to
+ *               trade: nothing is sent
  *   exchanging  the exchange is in flight
  *   sealed      authsu issued a credential with `directory:read`
  *   unavailable authsu could not be reached: retried at the next renewal
@@ -149,7 +150,19 @@ export async function exchangeDirectoryCredential(
     enabled: Boolean(secret && organizationId && subjectToken),
   });
   const none = { credential: null, directoryScope: false, expiresIn: null };
-  if (state !== DIRECTORY_CREDENTIAL.exchanging) return none;
+  if (state !== DIRECTORY_CREDENTIAL.exchanging) {
+    // An unset secret is a deployment without member search and stays quiet.
+    // A set one that authsu would never accept is a mistake to surface.
+    if (secret === null && env?.PAGES_AUTHSU_CLIENT_SECRET)
+      console.warn(
+        JSON.stringify({
+          event: "pages.authsu.directory_credential",
+          state,
+          reason: "client_secret_unusable",
+        }),
+      );
+    return none;
+  }
   const sentAt = Date.now();
   let issued = null;
   try {
