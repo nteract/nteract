@@ -15,9 +15,11 @@
 // change observed outside a live request waits for one to run its effects"
 // (worker/content-activity.test.mjs) is what pins that hold.
 //
-// Then comments: another account starts a thread on the owner's Page, and the
-// owner's library shows it in the Inbox, which opens the thread on its Page
-// and marks it read. list_comment_activity is checked over MCP.
+// Then comments: another account starts a thread on the owner's Page, the
+// owner's agent replies, and the other account answers. The thread waits on
+// the owner, so the owner's library counts it in the Inbox, which opens the
+// thread on its Page and marks it read. list_comment_activity is checked
+// over MCP.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -205,9 +207,11 @@ async function inboxLink(label, timeout = 30_000) {
   }
 }
 
-/** Another account comments on the owner's Page. The owner's library counts
- * it, /inbox lists it under the Page's title, following it opens the thread
- * on the Page and marks it read, and the count is gone on the way back. */
+/** Another account comments on the owner's Page, and answers the owner's
+ * agent's reply. The owner's library counts the thread, which waits on the
+ * owner (a thread the owner never joined is not counted), /inbox lists it
+ * under the Page's title, following it opens the thread on the Page and
+ * marks it read, and the count is gone on the way back. */
 async function checkInbox(pageId, title) {
   await signedInTab();
   const alice = (await mcp("list_pages", { limit: 1 }, "editor")).principal;
@@ -221,7 +225,7 @@ async function checkInbox(pageId, title) {
     nonce: crypto.randomUUID(),
   });
   const { blocks } = await mcp("read_page", { page_id: pageId }, "editor");
-  await mcp(
+  const opened = await mcp(
     "manage_page_comment",
     {
       page_id: pageId,
@@ -232,8 +236,27 @@ async function checkInbox(pageId, title) {
     },
     "editor",
   );
-  const link = await inboxLink(/^Inbox, \d+ unread$/);
-  await expect(link).toHaveAttribute("aria-label", "Inbox, 1 unread");
+  const thread_id = opened.result.thread_id;
+  await mcp("manage_page_comment", {
+    page_id: pageId,
+    action: "reply",
+    thread_id,
+    body: "Which day?",
+    nonce: crypto.randomUUID(),
+  });
+  await mcp(
+    "manage_page_comment",
+    {
+      page_id: pageId,
+      action: "reply",
+      thread_id,
+      body: "Friday works.",
+      nonce: crypto.randomUUID(),
+    },
+    "editor",
+  );
+  const link = await inboxLink(/^Inbox, \d+ waiting on you$/);
+  await expect(link).toHaveAttribute("aria-label", "Inbox, 1 waiting on you");
   await tab.screenshot({ path: path.join(output, "library-inbox.png") });
   await link.click();
   await expect(tab).toHaveURL(`${origin}/inbox`);
@@ -252,6 +275,7 @@ async function checkInbox(pageId, title) {
   await expect(tab.locator(".thread-messages")).toContainText("Can we ship?");
   const answer = await (await marked).json();
   assert.equal(answer.held, true, "the owner's inbox holds the Page");
+  assert.equal(answer.unread.waiting, 0);
   assert.equal(answer.unread.total, 0);
   await tab.goBack();
   await expect(tab).toHaveURL(`${origin}/inbox`);
