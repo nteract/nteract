@@ -51,6 +51,12 @@ export const EDIT_REFUSAL_REASONS = Object.freeze([
   "batch_overlap",
   // An op name no operation has.
   "op_unknown",
+  // column did not match any header cell in the target table.
+  "column_not_found",
+  // column matched more than one header cell in the target table.
+  "column_ambiguous",
+  // A table row is wider than its header row; repair with replace_nodes on the table.
+  "ragged_table",
   "other",
 ]);
 

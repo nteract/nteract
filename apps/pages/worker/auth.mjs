@@ -577,6 +577,7 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "invalid_delete",
   "invalid_replace",
   "invalid_move",
+  "table_column_mismatch",
   "replace_match_too_large",
   "invalid_comment_selector",
   "stale_revision",

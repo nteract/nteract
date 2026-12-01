@@ -237,8 +237,11 @@ ${part.authErrorItems}
   list beside a list of the same kind: start the new content with another kind
   of node or insert after another node.
 - invalid_delete (400): delete_node can't delete this run as named: node_id and
-  through_node_id are in different blocks or out of order. Read the outline
-  again and name the run's first and last nodes in one block.
+  through_node_id are in different blocks or tables, mix row and top-level ids,
+  are out of order, or include a table's header row (delete the table's node_id
+  to remove the whole table).
+- table_column_mismatch (400): insert_markdown after a table row received a row
+  whose cell count doesn't match the table's header width.
 - invalid_replace (400): replace_nodes received empty Markdown (use delete_node
   to remove nodes), or node_id and through_node_id are in different blocks or
   out of order. Read the outline again and name the run's first and last nodes
@@ -1624,6 +1627,20 @@ the references.
 To restructure a run of nodes (headings, lists, tables), rewrite them with
 edit_page replace_nodes (keeping untouched neighbours and their comment
 anchors), or use insert_markdown, move_nodes and delete_node.
+
+Table nodes in read_page report rows: [{ node_id }] (header row first). Row ids
+edit a table without rewriting it:
+- replace_match or format_match with node_id set to a row id scopes matching to
+  that row; add column (header cell text) to target one cell (omitting
+  match_text on replace_match replaces the whole cell, including empty cells,
+  while keeping the row's node_id). Under conflict_scope target, concurrent
+  edits to other rows or cells land without conflicting.
+- insert_markdown with after_node_id set to a row id (including the header row)
+  inserts one or more GFM table rows right after it and returns the new row ids
+  in nodes. Passing the table's node_id inserts top-level content after the
+  table.
+- delete_node with a body row id (and optional through_node_id in the same
+  table) removes those rows in place. Deleting the header row is refused.
 On a stale-revision error (code stale_revision), the refusal names
 current_revision: reconsider the edit, then resend with that revision and a new
 nonce, or read again when you need the changed text. After a timeout or unknown

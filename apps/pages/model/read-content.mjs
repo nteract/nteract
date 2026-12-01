@@ -2,6 +2,7 @@ import { validAlignment } from "./node-registry.mjs";
 import { orderedBlockIds } from "./order.mjs";
 import { readableNodeIds } from "./node-ids.mjs";
 import { readableImageIds } from "./image-ids.mjs";
+import { tableRowsInBlock } from "./table-rows.mjs";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
 import { readViewNode } from "../shared/views.mjs";
 import { headingAnchorsByBlock } from "./heading-anchors.mjs";
@@ -93,6 +94,12 @@ function namedAddresses(doc, args) {
         "wrong_address_kind",
         `${id} names an image; read_page reports it in its node's summary.images. node_ids takes a block's or a node's id.`,
       );
+    if (resolved.kind === "table-row")
+      fail(
+        400,
+        "wrong_address_kind",
+        `${id} names a table row; read_page reports it in its table's rows field. node_ids takes a block's or a node's id.`,
+      );
     if (resolved.kind === "block") blocks.add(resolved.key);
     else if (args.section !== undefined || args.search !== undefined)
       invalid("With section or search, node_ids takes block ids only");
@@ -126,9 +133,18 @@ export function* readNodeEntries(doc, trees) {
       ids = readableNodeIds(doc, blockId, tree),
       imageIds = readableImageIds(doc, blockId, tree),
       anchors = blockAnchors(tree, anchorsByBlock.get(blockId) ?? []);
+    let tableRowsByIndex;
+    if (ids.some((entry) => entry.id !== null) && tree.nodes.some((n) => readKind(n) === "table")) {
+      try {
+        tableRowsByIndex = tableRowsInBlock(doc, blockId).byTable;
+      } catch {
+        tableRowsByIndex = undefined;
+      }
+    }
     trees?.set(blockId, tree);
     for (let nodeIndex = 0; nodeIndex < tree.nodes.length; nodeIndex++) {
       const node = tree.nodes[nodeIndex];
+      const tableRows = tableRowsByIndex?.get(nodeIndex);
       const entry = {
         blockId,
         block,
@@ -136,6 +152,7 @@ export function* readNodeEntries(doc, trees) {
         node,
         nodeId: ids[nodeIndex]?.id ?? null,
         imageIds,
+        ...(tableRows && { tableRowIds: tableRows.map((row) => row.id) }),
         metadata: tree.metadata,
       };
       if (readKind(node) === "heading") {
@@ -204,11 +221,11 @@ const bounded = (name, values, max) =>
  * arrays. */
 export function nodeFields(
   node,
-  { pageId, maxItems = Infinity, imageIds, metadata, viewSummary } = {},
+  { pageId, maxItems = Infinity, imageIds, tableRowIds, metadata, viewSummary } = {},
 ) {
   // Child-index paths are relative to this top-level node at the read revision,
   // not stable identities. Image occurrences stay bounded even in change feeds.
-  const fields = ownNodeFields(node, { pageId, maxItems, metadata, viewSummary });
+  const fields = ownNodeFields(node, { pageId, maxItems, tableRowIds, metadata, viewSummary });
   const images = [];
   let count = 0;
   const limit = Math.min(maxItems, OUTLINE_MAX_ITEMS);
@@ -251,7 +268,7 @@ export function nodeFields(
   return fields;
 }
 
-function ownNodeFields(node, { pageId, maxItems, metadata, viewSummary }) {
+function ownNodeFields(node, { pageId, maxItems, tableRowIds, metadata, viewSummary }) {
   switch (readKind(node)) {
     case "view": {
       const value = readViewNode(node.param);
@@ -289,6 +306,12 @@ function ownNodeFields(node, { pageId, maxItems, metadata, viewSummary }) {
       );
       return {
         summary: { rows: node.content.length, columns, ...bounded("align", align, maxItems) },
+        ...(tableRowIds &&
+          bounded(
+            "rows",
+            tableRowIds.map((node_id) => ({ node_id })),
+            maxItems,
+          )),
       };
     }
     case "dataframe": {
@@ -344,6 +367,7 @@ function outlineEntry(entry, pageId, viewSummary) {
       pageId,
       maxItems: OUTLINE_MAX_ITEMS,
       imageIds: entry.imageIds,
+      tableRowIds: entry.tableRowIds,
       metadata: entry.metadata,
       viewSummary,
     }),
@@ -446,6 +470,7 @@ const namedNode = (entry, pageId, viewSummary) => ({
   ...nodeFields(entry.node, {
     pageId,
     imageIds: entry.imageIds,
+    tableRowIds: entry.tableRowIds,
     metadata: entry.metadata,
     viewSummary,
   }),
