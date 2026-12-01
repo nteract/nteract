@@ -109,6 +109,8 @@ const bundle = await build({
             "export const SaveStatus = pick('SaveStatus', () => null);\n" +
             "export const PageControls = pick('PageControls', () => null);\n" +
             "export const CommentsPanel = pick('CommentsPanel', () => null);\n" +
+            "export const MarginThreads = pick('MarginThreads', () => null);\n" +
+            "export const SourcesLine = pick('SourcesLine', () => null);\n" +
             "export const CommentPopover = pick('CommentPopover', () => null);\n" +
             "export const WordgardEditor = pick('WordgardEditor', () => null);\n" +
             "export const orderedBlockIds = pick('orderedBlockIds', () => []);\n" +

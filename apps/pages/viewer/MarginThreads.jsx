@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Avatar, useNow } from "./CommentThreadParts.jsx";
+import { Avatar, useNow } from "./CommentAvatar.jsx";
 import { attribution, plainText, relativeTime, threadTitle } from "./comment-thread-display.mjs";
 import { layoutMargin, marginFits } from "./comment-margin-layout.mjs";
 

@@ -553,8 +553,21 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     "viewer/session.mjs",
     "viewer/local-pages.mjs",
     "viewer/WordgardEditor.jsx",
+    "viewer/MarginThreads.jsx",
+    "viewer/SourcesLine.jsx",
+    "viewer/comment-composer.mjs",
+    "viewer/CommentRichText.jsx",
+    "viewer/comment-thread-mark.mjs",
   ])
     assert.equal(shell.includes(editorOnly), false, editorOnly);
+  for (const input of shell) {
+    if (input.endsWith(".css")) continue;
+    assert.doesNotMatch(
+      input,
+      /wordgard|@automerge\/automerge|@codemirror/i,
+      `the home shell statically pulls in ${input}`,
+    );
+  }
   for (const shellInput of ["viewer/main.jsx", "viewer/local-catalog.mjs"])
     assert.ok(shell.includes(shellInput), shellInput);
   const [editor] = chunks.filter(

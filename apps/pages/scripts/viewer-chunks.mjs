@@ -185,16 +185,15 @@ const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.mjs";
  * The ceiling on the home route's critical path: app.js plus every chunk it
  * imports statically, in raw (uncompressed) bytes. The library at / can't
  * draw until all of it has downloaded and run. A deliberate number, not a
- * measurement: the home shell holds the library's device cache, the Wordgard
- * editor chunk that MarginThreads.jsx pulls in, the Inbox unread count and
- * tab read-mark sender (comment-inbox-count.mjs, comment-inbox-marks.mjs),
- * issuer-hosted profile pictures (ProfilePicture.jsx), and the shell wiring
- * for linked-thread reveal and lazy NextWaiting (comment-reveal.mjs), which
- * total 1,215,098 bytes raw (~1.6% below this ceiling). The Page editor,
- * body search, Inbox screen, and NextWaiting chunk each load dynamically.
- * Raise it in a change that says why.
+ * measurement: the home shell holds React, RxJS, routing, the library's
+ * device cache, Inbox count/read-mark sender (comment-inbox-count.mjs,
+ * comment-inbox-marks.mjs), profile pictures, and shell boot/preview logic,
+ * totaling 563,710 bytes raw (550.5 KiB / 178.1 KiB gzip, ~3.8% below this
+ * ceiling). Wordgard, CodeMirror, @automerge/automerge/slim, the Page editor,
+ * MarginThreads, SourcesLine, CommentComposer, body search, Inbox, and
+ * NextWaiting all load dynamically. Raise it in a change that says why.
  */
-export const CRITICAL_PATH_CEILING = 1_235_000;
+export const CRITICAL_PATH_CEILING = 585_000;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static

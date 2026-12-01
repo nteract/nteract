@@ -112,15 +112,16 @@ import { reloadGate } from "./build-freshness.mjs";
 import { EditorLoader } from "./editor-loader.mjs";
 import { editorBoot, preloadWasm } from "./wasm-preload.mjs";
 import { SessionHost } from "./session-host.mjs";
-import { useStore } from "./store.mjs";
-import { SourcesLine } from "./SourcesLine.jsx";
-import { CommentComposer, draftRecord, hasDraftText } from "./comment-composer.mjs";
+import { Store, useStore } from "./store.mjs";
 import { focusReturnTarget } from "./focus-return.mjs";
 import { timer } from "rxjs";
 import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.mjs";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.mjs";
-import { MarginThreads } from "./MarginThreads.jsx";
 import { writeDisplayMode } from "./display-mode.mjs";
+
+const IDLE_COMPOSER_STORE = new Store(
+  Object.freeze({ state: Object.freeze({ name: "idle" }), composer: null, body: "" }),
+);
 
 // Opening a Page rewrites the address to its canonical path, and the library
 // rewrites its own, both dropping the query, so read the opening settings
@@ -368,7 +369,9 @@ function App() {
     WordgardEditor,
     SelectionCommentButton,
     CommentsPanel,
+    MarginThreads,
     SourcesPanel,
+    SourcesLine,
     CommentPopover,
     SaveStatus,
     PageControls,
@@ -398,41 +401,43 @@ function App() {
     commentsButton = useRef(null),
     readingCommentButton = useRef(null),
     pressedPassage = useRef(null),
-    readingComment = useRef(false);
+    readingComment = useRef(false),
+    composerRef = useRef(null);
   screen.current = { index, projectOpen, trashOpen, opening, placement, unopened, noAccess };
-  // The inline comment composer. It outlives Pages; resetDocumentUI resets it,
-  // and a send that settles after the reset is ignored by its key.
-  const [composer] = useState(
-    () =>
-      new CommentComposer({
-        send: (current, body) => {
-          const session = host.current;
-          if (!session) throw Error("Page closed");
-          return editor.module.sendCommentDraft(session, current.draft, body);
-        },
-        focusComposer: () =>
-          requestAnimationFrame(() =>
-            document
-              .querySelector('#comment-popover [role="textbox"]')
-              ?.focus({ preventScroll: true }),
-          ),
-        // Keyboard closes only; pointer dismissals leave focus where the
-        // pointer put it. The draft's block may be gone by now.
-        returnFocus: (current) =>
-          requestAnimationFrame(() =>
-            (readingComment.current && readingCommentButton.current
-              ? readingCommentButton.current
-              : focusReturnTarget(article.current, {
-                  blockIds: [current?.draft.blockId, activeBlock.current],
-                  title: titleInput.current,
-                })
-            )?.focus({ preventScroll: true }),
-          ),
-        flash: (threadId) =>
-          setTarget({ id: threadId, state: "open", request: performance.now(), source: "created" }),
-      }),
-  );
-  const composerState = useStore(composer.store);
+  // The inline comment composer. Instantiated once the editor chunk loads and
+  // outlives Pages; resetDocumentUI resets it, and a send that settles after
+  // the reset is ignored by its key.
+  if (!composerRef.current && editor.module?.CommentComposer) {
+    composerRef.current = new editor.module.CommentComposer({
+      send: (current, body) => {
+        const session = host.current;
+        if (!session) throw Error("Page closed");
+        return editor.module.sendCommentDraft(session, current.draft, body);
+      },
+      focusComposer: () =>
+        requestAnimationFrame(() =>
+          document
+            .querySelector('#comment-popover [role="textbox"]')
+            ?.focus({ preventScroll: true }),
+        ),
+      // Keyboard closes only; pointer dismissals leave focus where the
+      // pointer put it. The draft's block may be gone by now.
+      returnFocus: (current) =>
+        requestAnimationFrame(() =>
+          (readingComment.current && readingCommentButton.current
+            ? readingCommentButton.current
+            : focusReturnTarget(article.current, {
+                blockIds: [current?.draft.blockId, activeBlock.current],
+                title: titleInput.current,
+              })
+          )?.focus({ preventScroll: true }),
+        ),
+      flash: (threadId) =>
+        setTarget({ id: threadId, state: "open", request: performance.now(), source: "created" }),
+    });
+  }
+  const composer = composerRef.current;
+  const composerState = useStore(composer ? composer.store : IDLE_COMPOSER_STORE);
   // The block whose editor holds the Page's selection, read by returnFocus.
   activeBlock.current = active;
   // True while `revision` is the latest navigation and `principal` still the
@@ -513,7 +518,7 @@ function App() {
     readingComment.current = false;
     setActive(null);
     setToolbarOpen(false);
-    composer.reset();
+    composerRef.current?.reset();
     setTarget(null);
     setSidePanel(null);
     setSourceSelection(null);
@@ -616,13 +621,13 @@ function App() {
     // The inline composer's draft lives only here. A refusal reads it into
     // the recovery archive before the UI resets.
     next.watchCommentDrafts(() => {
-      if (host.current !== next) return [];
-      const { composer: current, body } = composer.snapshot();
-      if (!current || !hasDraftText(body)) return [];
+      if (host.current !== next || !composerRef.current || !editor.module) return [];
+      const { composer: current, body } = composerRef.current.snapshot();
+      if (!current || !editor.module.hasDraftText(body)) return [];
       return [
         {
           kind: "comment",
-          ...draftRecord(body),
+          ...editor.module.draftRecord(body),
           quote: current.quote,
           anchor: current.draft,
         },
@@ -1615,15 +1620,19 @@ function App() {
   // Comment on a selection opens the inline composer beside it. Readers
   // without comment access get the thread list instead.
   function openReadingDraft(passage) {
+    const activeComposer = composerRef.current;
+    if (!activeComposer) return;
     let opened = false;
     // Mount the rich textbox and focus it during the tap that chose the
     // passage. Safari can decline to open the keyboard from a later frame.
     flushSync(() => {
-      opened = passage ? composer.start(passage.draft, passage.quote) : composer.reopen();
+      opened = passage
+        ? activeComposer.start(passage.draft, passage.quote)
+        : activeComposer.reopen();
       if (!opened) return;
       readingComment.current = true;
       setPickingParagraph(false);
-      const blockId = composer.snapshot().composer?.draft?.blockId;
+      const blockId = activeComposer.snapshot().composer?.draft?.blockId;
       if (blockId) activateBlock(blockId);
       setTarget(null);
     });
@@ -1634,7 +1643,7 @@ function App() {
     if (!session?.canComment) return;
     pressedPassage.current = null;
     setSidePanel(null);
-    if (composer.snapshot().state.name === "dismissed") openReadingDraft(null);
+    if (composerRef.current?.snapshot().state.name === "dismissed") openReadingDraft(null);
     else if (passage) openReadingDraft(passage);
     else {
       document.activeElement?.blur?.();
@@ -1648,14 +1657,16 @@ function App() {
       setCommentsOpen(true);
       return;
     }
+    const activeComposer = composerRef.current;
+    if (!activeComposer) return;
     try {
       const draft = editor.module.captureCommentDraft(session.doc, id, selected);
       const quote = selected.label ?? selected.text.replaceAll("\ufffc", "\n");
       if (reading) return openReadingDraft({ draft, quote });
       setPickingParagraph(false);
       readingComment.current = false;
-      if (composer.start(draft, quote)) {
-        activateBlock(composer.snapshot().composer.draft.blockId);
+      if (activeComposer.start(draft, quote)) {
+        activateBlock(activeComposer.snapshot().composer.draft.blockId);
         setTarget(null);
       }
     } catch (error) {
@@ -2369,12 +2380,14 @@ function App() {
                         ?.focus();
                   }}
                 />
-                <SourcesLine
-                  key={session.pageId}
-                  session={session}
-                  onOpen={openSources}
-                  open={sourcesOpen}
-                />
+                {SourcesLine && (
+                  <SourcesLine
+                    key={session.pageId}
+                    session={session}
+                    onOpen={openSources}
+                    open={sourcesOpen}
+                  />
+                )}
                 <PageBlocks
                   blocks={page.blocks}
                   renderBlock={(block) => (
@@ -2426,7 +2439,7 @@ function App() {
                   />
                 )}
               </article>
-              {marginRequested() && !sidePanel && (
+              {MarginThreads && marginRequested() && !sidePanel && (
                 <MarginThreads
                   key={`margin-${session.pageId}`}
                   article={article}
@@ -2536,12 +2549,14 @@ function App() {
                     : null
                 }
               />
-              <CommentPopover
-                key={`popover-${session.pageId}`}
-                composer={composer}
-                session={session}
-                containerRef={article}
-              />
+              {composer && CommentPopover && (
+                <CommentPopover
+                  key={`popover-${session.pageId}`}
+                  composer={composer}
+                  session={session}
+                  containerRef={article}
+                />
+              )}
             </main>
           ) : session?.hidden ? (
             <RetiredPage
