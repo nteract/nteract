@@ -675,7 +675,7 @@ const CACHE_HINTS = Object.freeze({
  */
 export const SEARCH_TOOL = tool(
   "search_pages",
-  "Search titles and body text of Pages you own or were shared directly; best matches first, each with up to 3 sections (heading is read_page's section; snippet marks are [start, end]). Project-member and link-only Pages aren't searched: use list_pages. indexing.pending or partial:true: a miss doesn't prove absence.",
+  "Search titles and body text of Pages you own or were shared directly; best matches first, each with up to 3 sections (heading is read_page's section; snippet marks are [start, end]). Project-member and link-only Pages aren't searched: use list_pages. indexing.pending or partial:true: a miss doesn't prove absence. See /llms/search.txt.",
   {
     query: {
       ...string,

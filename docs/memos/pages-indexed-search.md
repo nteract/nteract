@@ -498,27 +498,29 @@ Made 2026-11-30.
    `list_pages`' eleven arguments without meaning and put two result shapes
    under one name, and the portable schema subset cannot say "only in this
    mode". The cost is one more tool and about 1.2 KB on 24 KB of tool
-   definitions. The tool is listed only where the gate is set.
+   definitions. The tool is listed only where the gate is set. Its
+   description is short, like the other tools'; the detail an agent needs is
+   in a guide at `/llms/search.txt`
+   ([agent-search-guide.mjs](../../apps/pages/agent-search-guide.mjs)),
+   which `/llms.txt` links only where the gate is set.
 
 ## Open questions
 
-1. **The agent guide.** `llms.txt` does not describe `search_pages`. The
-   tool's own description is all an agent gets.
-2. **The viewer.** The library's search box lists by title through
+1. **The viewer.** The library's search box lists by title through
    `list_pages` and, for a non-empty query, asks `search_pages` for ten
    results in step with it. Pages with a section match show above the rows
    with their heading trail and marked snippet, and open at the heading.
    Title-only hits stay with the title listing. Still open: a search inside a
    Page, body hits in the Browse picker, and ranking body and title hits as
    one list.
-3. **A Project's Pages for members.** The design searches the Project owner's
+2. **A Project's Pages for members.** The design searches the Project owner's
    index at read time, with the Page ids from the owner's location scan. The
    member's Catalog has to learn which Projects to ask and who owns them, and
    the Project object has to confirm membership, as it does for a listing.
-4. **Recording activity.** Who tells a person's Catalog that they opened or
+3. **Recording activity.** Who tells a person's Catalog that they opened or
    edited a Page, and how often? An open already passes through the Page host
    with the person's identity. `page_activity` is a new stored fact about a
    person.
-5. **Link-audience readers.** They get rows from no path.
-6. **Turning the gate on for a deployment.** No profile sets
+4. **Link-audience readers.** They get rows from no path.
+5. **Turning the gate on for a deployment.** No profile sets
    `PAGES_SEARCH_INDEX`. Nothing here has run on Cloudflare.

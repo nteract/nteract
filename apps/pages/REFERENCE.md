@@ -5495,7 +5495,11 @@ removals the record still names before it answers.
 is listed after `list_pages` only where the gate is set
 (`listedTools` in [mcp.mjs](mcp.mjs)), and there `list_pages`' `query`
 description points to it. Elsewhere the tool list is unchanged and a call
-answers `unknown_tool`.
+answers `unknown_tool`. The tool's description points to an agent guide,
+`/llms/search.txt` ([agent-search-guide.mjs](agent-search-guide.mjs)): query
+syntax, what is searched, the answer's fields and when a miss does not prove
+absence. `/llms.txt` links the guide only where the gate is set; elsewhere
+`/llms.txt` is unchanged and the guide's path answers 404.
 
 | Argument | Meaning |
 | --- | --- |
