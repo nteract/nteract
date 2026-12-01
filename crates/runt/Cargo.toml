@@ -26,7 +26,7 @@ notebook-doc = { path = "../notebook-doc", features = ["persistence"] }
 notebook-sync = { path = "../notebook-sync" }
 runt-workspace = { path = "../runt-workspace" }
 runt-mcp = { path = "../runt-mcp" }
-kernel-env = { path = "../kernel-env" }
+kernel-env = { path = "../kernel-env", default-features = false }
 rmcp = { workspace = true, features = ["server", "transport-io"] }
 clap = { workspace = true, features = ["color"] }
 colored = "3"

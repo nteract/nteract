@@ -1375,7 +1375,7 @@ async fn maybe_insert_markdown_projection(
         // resolution; small inline markdown gets the zero-fetch plan sibling.
         ContentRef::Blob { .. } => return Ok(()),
     };
-    let plan_json = nteract_markdown_wasm::project_to_json(markdown);
+    let plan_json = nteract_markdown_engine::project_to_json(markdown, "rust-native");
     data.insert(
         MARKDOWN_PROJECTION_MIME.to_string(),
         ContentRef::from_data(&plan_json, MARKDOWN_PROJECTION_MIME, blob_store, threshold).await?,
@@ -2742,6 +2742,7 @@ mod tests {
         let plan = projected.resolve(&store).await.unwrap();
         let plan_json: Value = serde_json::from_str(&plan).unwrap();
         assert_eq!(plan_json["version"], 1);
+        assert_eq!(plan_json["engine"], "rust-native");
         let runs = plan_json["runs"].as_array().expect("projected runs");
         assert!(
             runs.iter()

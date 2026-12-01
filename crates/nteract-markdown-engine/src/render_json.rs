@@ -1,7 +1,14 @@
 use crate::{
-    MarkdownAnchor, MarkdownPlan, MeasurementConfidence, NodeKind, PlanMode, ProjectedNode,
-    TableAlign,
+    project_markdown, MarkdownAnchor, MarkdownPlan, MeasurementConfidence, NodeKind, PlanMode,
+    ProjectedNode, TableAlign,
 };
+
+pub fn project_to_json(source: &str, engine_label: &str) -> String {
+    match project_markdown(source) {
+        Ok(plan) => render_plan_json(&plan, source, engine_label),
+        Err(error) => error_to_json(&error.to_string(), engine_label),
+    }
+}
 
 pub fn error_to_json(message: &str, engine_label: &str) -> String {
     let mut output = String::from("{\"version\":1,\"engine\":");

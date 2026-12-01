@@ -1,4 +1,4 @@
-use nteract_markdown_engine::{error_to_json, project_markdown, render_plan_json};
+use nteract_markdown_engine::error_to_json;
 use std::sync::Mutex;
 
 static LAST_OUTPUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -58,10 +58,7 @@ pub extern "C" fn nteract_markdown_result_len() -> usize {
 }
 
 pub fn project_to_json(source: &str) -> String {
-    match project_markdown(source) {
-        Ok(plan) => render_plan_json(&plan, source, "rust-wasm"),
-        Err(error) => error_to_json(&error.to_string(), "rust-wasm"),
-    }
+    nteract_markdown_engine::project_to_json(source, "rust-wasm")
 }
 
 #[cfg(test)]

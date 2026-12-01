@@ -24,7 +24,7 @@ runtimed-settings-sync = { path = "../runtimed-settings-sync" }
 notebook-doc = { path = "../notebook-doc" }
 runtime-doc = { path = "../runtime-doc" }
 notebook-protocol = { path = "../notebook-protocol" }
-kernel-env = { path = "../kernel-env" }
+kernel-env = { path = "../kernel-env", default-features = false }
 notebook-sync = { path = "../notebook-sync" }
 tokio = { workspace = true, features = ["full"] }
 serde_json = { workspace = true }

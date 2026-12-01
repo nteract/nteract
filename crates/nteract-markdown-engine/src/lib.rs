@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 mod render_json;
 
-pub use render_json::{error_to_json, render_plan_json};
+pub use render_json::{error_to_json, project_to_json, render_plan_json};
 
 const DEFAULT_WIDTH: usize = 720;
 const AVG_CHAR_WIDTH: usize = 8;
