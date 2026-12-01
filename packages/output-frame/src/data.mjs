@@ -4,7 +4,7 @@ import { widgetDefinitions } from "./schema.mjs";
 // A module view's data names, as `import x from "data/<alias>"` spells them.
 // The alias after "data/" is the key on the view's model.
 export const DATA_NAME = /^data\/[a-z][a-z0-9_-]{0,63}$/;
-export const MAX_DATA_NAMES = 16;
+export const MAX_DATA_NAMES = 32;
 export const dataAlias = (name) => name.slice(5);
 
 // The buffer bindings of an anywidget spec that can change within a mount.
@@ -59,7 +59,7 @@ export function receiveDataChange({ name, input }, { session, frameData, send })
 export function createFrameData(descriptors, lifetime) {
   const names = Object.keys(descriptors);
   if (names.length > MAX_DATA_NAMES || names.some((name) => !DATA_NAME.test(name)))
-    throw Error("A module view may bind up to 16 data/ file imports.");
+    throw Error(`A module view may bind up to ${MAX_DATA_NAMES} data/ file imports.`);
   const lifetimes = new Map();
   const open = (name, descriptor) => {
     const own = new AbortController();

@@ -479,3 +479,25 @@ test("a ninth single-session account evicts the least recent agent: plain LRU", 
   assert.ok(!principals.includes("user:account-0"), "the oldest went");
   assert.ok(principals.includes("user:account-8"), "the newest appears");
 });
+
+test("read can exclude the caller's own agent entry while keeping other sessions and peers", (t) => {
+  const f = fixture(t);
+  const self = agentIdentity({ driver: "Kilo", session: "aaaaaaaaaaaaaaaa" });
+  const peer = agentIdentity({ driver: "Kilo", session: "bbbbbbbbbbbbbbbb" });
+  f.profiles({ browser: identity({ driver: "Browser" }) });
+  f.activity.agentEvent(self, "read", blockTarget(f));
+  f.activity.agentEvent(peer, "write", blockTarget(f));
+  const full = f.activity.read(f.doc);
+  assert.deepEqual(
+    full.agents.map((a) => a.session),
+    ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"],
+  );
+  const withoutSelf = f.activity.read(f.doc, { excludeAgent: self });
+  assert.deepEqual(
+    withoutSelf.agents.map((a) => a.session),
+    ["bbbbbbbbbbbbbbbb"],
+  );
+  assert.equal(withoutSelf.participants.length, 1);
+  // A browser session caller excludes no API agent.
+  assert.equal(f.activity.read(f.doc, { excludeAgent: identity() }).agents.length, 2);
+});

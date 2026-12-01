@@ -7,6 +7,7 @@ import { listSources, readSource } from "../model/sources-doc.mjs";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
 import { readView, viewSummary } from "../model/view-doc.mjs";
 import { validViewId, viewType } from "../shared/views.mjs";
+import { presenceFor } from "./read-presence.mjs";
 
 export const DEFAULT_READ_BYTES = 128 * 1024;
 /** The largest max_bytes a read takes (read_page, list_page_comments,
@@ -201,7 +202,11 @@ function viewsRead(views, { views: list, view_id }) {
  * viewReads). Alone, they read them without the Page's content; beside
  * other selectors, such as include_content false, they add them to that
  * read. An outline entry for a view node carries its view's title and media
- * type. */
+ * type.
+ *
+ * A read_page that returns content adds `presence`, the host's
+ * `getPresence(doc)`, while anyone is on the Page, with passage text only for
+ * the blocks it returns whole (read-presence.mjs). */
 export async function readTool(
   doc,
   operation,
@@ -245,13 +250,14 @@ export async function readTool(
     content ??= projectReadContent(doc, { include_content: false }, summaries);
     return outlinePage(content.outline, settings.offset, settings.limit);
   };
-  const activePresence = () => {
+  // Who is on the Page, for a read returning `blocks`; nothing when it is idle.
+  const activePresence = (blocks) => {
     if (!getPresence) return undefined;
     const presence = getPresence(doc);
     return presence?.participants?.length > 0 ||
       presence?.progress?.length > 0 ||
       presence?.agents?.length > 0
-      ? presence
+      ? presenceFor(presence, blocks)
       : undefined;
   };
   try {
@@ -278,18 +284,20 @@ export async function readTool(
       // A read with no selector: every block whole and every thread with its
       // messages, without an outline or a budget.
       legacy = true;
-      const presence = activePresence();
+      const blocks = orderedBlockIds(doc).map((key) => agentBlock(doc, key));
+      const presence = activePresence(blocks);
       payload = {
         page_id: doc.page_id,
         title: doc.title,
-        blocks: orderedBlockIds(doc).map((key) => agentBlock(doc, key)),
+        blocks,
         comments: projectReadComments(doc, { state: "all" }, commentsDoc),
         ...(presence && { presence }),
       };
     } else {
       content = projectReadContent(doc, contentArgs, summaries);
       const mode = args.comments ?? (args.include_content === false ? "none" : "summary");
-      const presence = args.include_content === false ? undefined : activePresence();
+      // A read without content has no presence.
+      const presence = args.include_content === false ? undefined : activePresence(content.blocks);
       payload = {
         page_id: doc.page_id,
         title: doc.title,

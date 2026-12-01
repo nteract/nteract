@@ -17,7 +17,7 @@ import { createViewDraw } from "./view-draw.mjs";
  */
 export function mountViewEmbed(
   container,
-  { view$, sources, sourcesAnswer$, decode, checkChartSpec, mount, comments = null },
+  { view$, sources, sourcesAnswer$, decode, checkChartSpec, mount, comments = null, card = false },
 ) {
   const doc = container.ownerDocument;
   const root = container.appendChild(doc.createElement("div"));
@@ -48,6 +48,7 @@ export function mountViewEmbed(
           datasets,
           title: view.title,
           ...(comments && { comments }),
+          ...(card && { card }),
         });
       },
       show(status) {

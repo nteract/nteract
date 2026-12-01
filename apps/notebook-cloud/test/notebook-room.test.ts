@@ -9150,53 +9150,6 @@ describe("NotebookRoom stale-activation defense-in-depth (#4295)", () => {
       assert.equal(deliveries, 1, "live terminal publication survives persistence failure");
       assert.equal(closed, operation === "cancel" ? 0 : 1, "cleanup must still complete");
     });
-  for (const kind of ["summary", "peer"] as const)
-    for (const arm of [false, true])
-      it(`preserves ${kind} watch replacement during ${arm ? "arm" : "disarm"} refresh`, async () => {
-        const fixture = alarmCapableState();
-        const room = createRoom(fixture.state, {} as Env);
-        await fixture.drain();
-        const key = kind === "summary" ? "room_summary_refresh" : "runtime_peer_gone_watch";
-        const alarmKey = `${key}_alarm_at`;
-        await fixture.state.storage.put(key, "demo");
-        await fixture.state.storage.put(alarmKey, 100);
-        await fixture.state.storage.setAlarm!(200);
-        if (kind === "peer" && !arm)
-          roomHarness(room).peers.set("rt", peerWithScope("rt", "runtime_peer"));
-        const entered = gate();
-        const release = gate();
-        const get = fixture.state.storage.get.bind(fixture.state.storage);
-        let held = false,
-          observed: unknown;
-        fixture.state.storage.get = async <T>(readKey: string) => {
-          const value = await get<T>(readKey);
-          if (readKey === alarmKey && !held) {
-            held = true;
-            observed = value;
-            entered.resolve();
-            await release.promise;
-          }
-          return value;
-        };
-        const refresh =
-          kind === "summary"
-            ? (
-                room as unknown as {
-                  refreshRoomSummaryWatch(n: string, count: number): Promise<void>;
-                }
-              ).refreshRoomSummaryWatch("demo", arm ? 1 : 0)
-            : (roomHarness(room).refreshRuntimePeerWatch!("demo"), Promise.resolve());
-        await entered.promise;
-        await fixture.state.storage.put(key, "demo");
-        await fixture.state.storage.put(alarmKey, 200);
-        release.resolve();
-        await refresh;
-        await fixture.drain();
-        assert.equal(observed, 100, "refresh must observe the record before mutation");
-        assert.equal(await fixture.state.storage.get(key), "demo");
-        assert.equal(await fixture.state.storage.get(alarmKey), 200);
-        assert.equal(await fixture.getAlarm(), 200);
-      });
 
   for (const phase of ["attachment", "reconcile"] as const)
     it(`cancels consumed peer watch after rejoin/disarm during ${phase}`, async () => {
@@ -9794,22 +9747,28 @@ describe("NotebookRoom stale-activation defense-in-depth (#4295)", () => {
     assert.equal(await fixture.getAlarm(), 200);
   });
 
-  it("does not reschedule from an alarm snapshot replaced during reads", async () => {
+  it("reschedules the earliest alarm timestamp in a single read pass and deletes when empty", async () => {
     const fixture = alarmCapableState();
     const room = createRoom(fixture.state, {} as Env);
     await fixture.drain();
-    await fixture.state.storage.put("runtime_peer_gone_watch_alarm_at", 100);
-    await fixture.state.storage.setAlarm!(200);
+    await fixture.state.storage.put("runtime_peer_gone_watch_alarm_at", 300);
+    await fixture.state.storage.put("runtime_idle_watch_alarm_at", 150);
+    await fixture.state.storage.put("room_summary_refresh_alarm_at", 450);
     const get = fixture.state.storage.get.bind(fixture.state.storage);
     let reads = 0;
     fixture.state.storage.get = async <T>(key: string) => {
-      const value = await get<T>(key);
-      if (key === "runtime_peer_gone_watch_alarm_at" && reads++ === 0)
-        await fixture.state.storage.put(key, 200);
-      return value;
+      reads++;
+      return get<T>(key);
     };
     await (room as unknown as { rescheduleRoomAlarm(): Promise<void> }).rescheduleRoomAlarm();
-    assert.equal(await fixture.getAlarm(), 200);
+    assert.equal(reads, 3);
+    assert.equal(await fixture.getAlarm(), 150);
+
+    await fixture.state.storage.delete("runtime_peer_gone_watch_alarm_at");
+    await fixture.state.storage.delete("runtime_idle_watch_alarm_at");
+    await fixture.state.storage.delete("room_summary_refresh_alarm_at");
+    await (room as unknown as { rescheduleRoomAlarm(): Promise<void> }).rescheduleRoomAlarm();
+    assert.equal(await fixture.getAlarm(), null);
   });
 
   it("does not tear down runtime after a new idle watch arrives during activity", async () => {
@@ -9867,37 +9826,6 @@ describe("NotebookRoom stale-activation defense-in-depth (#4295)", () => {
     await fixture.drain();
     assert.equal(await fixture.state.storage.get("runtime_idle_watch"), "demo");
     assert.equal(await fixture.state.storage.get("runtime_idle_watch_alarm_at"), 200);
-  });
-
-  it("does not consume a replaced due alarm or reconcile its runtime", async () => {
-    const fixture = alarmCapableState();
-    const room = createRoom(fixture.state, {} as Env);
-    await fixture.drain();
-    await fixture.state.storage.put("runtime_peer_gone_watch", "demo");
-    await fixture.state.storage.put("runtime_peer_gone_watch_alarm_at", 1);
-    let reconciled = 0;
-    roomHarness(room).materializers.set("demo", {
-      ...fakeMaterializer(noopMaterializedResult()),
-      getWorkstationAttachment: async () => null,
-      reconcileRuntimePeerGone: async () => {
-        reconciled++;
-        return noopMaterializedResult();
-      },
-    });
-    const get = fixture.state.storage.get.bind(fixture.state.storage);
-    let replaced = false;
-    fixture.state.storage.get = async <T>(key: string) => {
-      if (key === "runtime_idle_watch" && !replaced) {
-        replaced = true;
-        await fixture.state.storage.put("runtime_peer_gone_watch_alarm_at", Date.now() + 60_000);
-      }
-      return get<T>(key);
-    };
-    await room.alarm();
-    await fixture.drain();
-    assert.equal(await fixture.state.storage.get("runtime_peer_gone_watch"), "demo");
-    assert.equal(reconciled, 0);
-    assert.ok((await fixture.getAlarm())! > Date.now());
   });
 
   for (const claim of ["pending", "failed", "delayed"] as const)

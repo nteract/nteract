@@ -2,6 +2,7 @@
 // wrote each message, when, and where the thread points in the Page. Nothing
 // here writes to a document; stored Markdown stays exactly as written.
 import * as A from "@automerge/automerge/slim";
+import { isAgentAuthor } from "../model/comment-actor.mjs";
 import { orderedBlockIds } from "../model/order.mjs";
 import { markerParents } from "../model/richtext-format.mjs";
 import { presenceColor } from "./presence-color.mjs";
@@ -73,7 +74,7 @@ const label = (value) => (typeof value === "string" && value.trim() ? value.trim
 export function attribution(author) {
   const person = author?.displayName?.trim() || "Collaborator";
   const driver = author?.driver?.trim() || "";
-  const agent = Boolean(driver) && driver.toLowerCase() !== "browser";
+  const agent = isAgentAuthor(author);
   const agentName = agent ? label(author?.agent?.name) : null;
   const model = agent ? label(author?.agent?.model) : null;
   const name = agentName ?? (agent ? driver : person);

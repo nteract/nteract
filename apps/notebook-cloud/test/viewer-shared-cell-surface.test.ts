@@ -110,8 +110,9 @@ test("cloud projects live cells into the NotebookView stores", () => {
   );
   assert.match(
     sessionSourceText,
-    /const applyResolvedCells = useCallback\(\s*\(resolvedCells: ResolvedCell\[\]\) => \{[\s\S]*projectNotebookCellsIntoViewStores\(resolvedCells\);[\s\S]*setCells\(resolvedCells\);/,
+    /const applyResolvedCells = useCallback\(\s*\(resolvedCells: ResolvedCell\[\]\) => \{[\s\S]*projectNotebookCellsIntoViewStores\(resolvedCells\);/,
   );
+  assert.doesNotMatch(sessionSourceText, /\bsetCells\b/);
   assert.match(sessionSourceText, /applyResolvedCells\(syncCells\);/);
   assert.match(sessionSourceText, /applyResolvedCells\(progressiveCells\);/);
   assert.match(sessionSourceText, /applyResolvedCells\(resolvedCells\);/);

@@ -317,6 +317,13 @@ export function createWidgetSession(
           cleanup(lifetime.signal, unsubscribe, diagnostic);
           return unsubscribe;
         },
+        onSnapshot(handler) {
+          lifetime.signal.throwIfAborted();
+          if (typeof contextHost.onSnapshot !== "function") return () => {};
+          const remove = contextHost.onSnapshot(handler);
+          cleanup(lifetime.signal, remove, diagnostic);
+          return remove;
+        },
         async getModel(ref) {
           lifetime.signal.throwIfAborted();
           return modelFor(resolve(ref));

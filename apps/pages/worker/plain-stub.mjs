@@ -8,6 +8,7 @@ export function plainStub(repo, overrides = {}) {
     async flush(documentIds) {
       await repo?.flush?.(documentIds);
     },
+    async settled() {},
     refresh() {},
     extendLeases: () => ({ extended: 0, closed: 0 }),
     host: { connections: () => [] },

@@ -18,40 +18,8 @@ use notebook_protocol::connection::EnvSource;
 use notebook_protocol::protocol::{
     KernelPorts, RuntimeAgentRequest, RuntimeAgentRequestEnvelope, RuntimeAgentResponse,
 };
+use runtimed::notebook_sync_server::{route_runtime_agent_request, RuntimeAgentMessage};
 use tokio::sync::{mpsc, oneshot};
-
-/// Simulates the daemon's RuntimeAgentMessage routing.
-/// Mirrors the enum at notebook_sync_server.rs:102.
-enum RuntimeAgentMessage {
-    Command(RuntimeAgentRequestEnvelope),
-    Query(
-        RuntimeAgentRequestEnvelope,
-        oneshot::Sender<RuntimeAgentResponse>,
-    ),
-}
-
-/// Route a request through the same logic as `send_runtime_agent_request`.
-async fn route_request(
-    tx: &mpsc::Sender<RuntimeAgentMessage>,
-    request: RuntimeAgentRequest,
-) -> Result<RuntimeAgentResponse, &'static str> {
-    let envelope = RuntimeAgentRequestEnvelope {
-        id: uuid::Uuid::new_v4().to_string(),
-        request,
-    };
-    if envelope.request.is_command() {
-        tx.send(RuntimeAgentMessage::Command(envelope))
-            .await
-            .map_err(|_| "channel closed")?;
-        Ok(RuntimeAgentResponse::Ok)
-    } else {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        tx.send(RuntimeAgentMessage::Query(envelope, reply_tx))
-            .await
-            .map_err(|_| "channel closed")?;
-        reply_rx.await.map_err(|_| "reply dropped")
-    }
-}
 
 /// Simulates a runtime agent that processes messages from the channel.
 /// Returns responses for queries, ignores commands.
@@ -61,7 +29,8 @@ async fn mock_agent(mut rx: mpsc::Receiver<RuntimeAgentMessage>, response_delay:
             RuntimeAgentMessage::Command(_) => {
                 // Fire-and-forget: no response
             }
-            RuntimeAgentMessage::Query(envelope, reply_tx) => {
+            RuntimeAgentMessage::Query(envelope, reply_tx)
+            | RuntimeAgentMessage::EnvironmentSyncQuery(envelope, reply_tx, _) => {
                 let response = match &envelope.request {
                     RuntimeAgentRequest::ShutdownKernel => RuntimeAgentResponse::Ok,
                     RuntimeAgentRequest::LaunchKernel { env_source, .. } => {
@@ -110,21 +79,23 @@ async fn correlation_ids_route_concurrent_queries_correctly() {
     let tx3 = tx.clone();
 
     let (r1, r2, r3) = tokio::join!(
-        route_request(
+        route_runtime_agent_request(
             &tx1,
             RuntimeAgentRequest::Complete {
                 code: "first".into(),
                 cursor_pos: 5,
-            }
+            },
+            None,
         ),
-        route_request(
+        route_runtime_agent_request(
             &tx2,
             RuntimeAgentRequest::Complete {
                 code: "second".into(),
                 cursor_pos: 6,
-            }
+            },
+            None,
         ),
-        route_request(&tx3, RuntimeAgentRequest::ShutdownKernel),
+        route_runtime_agent_request(&tx3, RuntimeAgentRequest::ShutdownKernel, None),
     );
 
     // All three should get responses (no misrouting)
@@ -155,7 +126,8 @@ async fn correlation_ids_handle_interleaved_responses() {
         while let Some(msg) = rx.recv().await {
             match msg {
                 RuntimeAgentMessage::Command(_) => {}
-                RuntimeAgentMessage::Query(envelope, reply_tx) => {
+                RuntimeAgentMessage::Query(envelope, reply_tx)
+                | RuntimeAgentMessage::EnvironmentSyncQuery(envelope, reply_tx, _) => {
                     if matches!(envelope.request, RuntimeAgentRequest::ShutdownKernel) {
                         // Delay shutdown response
                         pending.push((envelope, reply_tx));
@@ -183,17 +155,19 @@ async fn correlation_ids_handle_interleaved_responses() {
     let tx1 = tx.clone();
     let tx2 = tx.clone();
 
-    let shutdown_handle =
-        tokio::spawn(async move { route_request(&tx1, RuntimeAgentRequest::ShutdownKernel).await });
+    let shutdown_handle = tokio::spawn(async move {
+        route_runtime_agent_request(&tx1, RuntimeAgentRequest::ShutdownKernel, None).await
+    });
     // Small delay to ensure ordering
     tokio::time::sleep(Duration::from_millis(1)).await;
     let complete_handle = tokio::spawn(async move {
-        route_request(
+        route_runtime_agent_request(
             &tx2,
             RuntimeAgentRequest::Complete {
                 code: "x".into(),
                 cursor_pos: 1,
             },
+            None,
         )
         .await
     });
@@ -221,7 +195,8 @@ async fn fire_and_forget_returns_immediately() {
     let _rx_holder = rx;
 
     let start = std::time::Instant::now();
-    let result = route_request(&tx, RuntimeAgentRequest::InterruptExecution).await;
+    let result =
+        route_runtime_agent_request(&tx, RuntimeAgentRequest::InterruptExecution, None).await;
     let elapsed = start.elapsed();
 
     // Fire-and-forget should return Ok immediately (no waiting for response)
@@ -243,16 +218,18 @@ async fn fire_and_forget_does_not_block_subsequent_queries() {
     });
 
     // Send a command (instant) then a query (waits for response)
-    let cmd_result = route_request(&tx, RuntimeAgentRequest::InterruptExecution).await;
+    let cmd_result =
+        route_runtime_agent_request(&tx, RuntimeAgentRequest::InterruptExecution, None).await;
     assert!(matches!(cmd_result.unwrap(), RuntimeAgentResponse::Ok));
 
     // Query should still work even after command
-    let query_result = route_request(
+    let query_result = route_runtime_agent_request(
         &tx,
         RuntimeAgentRequest::Complete {
             code: "x".into(),
             cursor_pos: 1,
         },
+        None,
     )
     .await;
     assert!(matches!(
@@ -267,7 +244,8 @@ async fn multiple_commands_dont_accumulate_pending_replies() {
 
     // Send 10 commands rapidly
     for _ in 0..10 {
-        let result = route_request(&tx, RuntimeAgentRequest::InterruptExecution).await;
+        let result =
+            route_runtime_agent_request(&tx, RuntimeAgentRequest::InterruptExecution, None).await;
         assert!(matches!(result.unwrap(), RuntimeAgentResponse::Ok));
     }
 
@@ -276,7 +254,8 @@ async fn multiple_commands_dont_accumulate_pending_replies() {
     while let Ok(msg) = rx.try_recv() {
         match msg {
             RuntimeAgentMessage::Command(_) => count += 1,
-            RuntimeAgentMessage::Query(_, _) => {
+            RuntimeAgentMessage::Query(_, _)
+            | RuntimeAgentMessage::EnvironmentSyncQuery(_, _, _) => {
                 panic!("fire-and-forget commands should not create Query messages")
             }
         }
@@ -296,7 +275,7 @@ async fn shutdown_waits_for_agent_confirmation() {
     });
 
     let start = std::time::Instant::now();
-    let result = route_request(&tx, RuntimeAgentRequest::ShutdownKernel).await;
+    let result = route_runtime_agent_request(&tx, RuntimeAgentRequest::ShutdownKernel, None).await;
     let elapsed = start.elapsed();
 
     assert!(matches!(result.unwrap(), RuntimeAgentResponse::Ok));
@@ -326,7 +305,8 @@ async fn shutdown_then_launch_serialized() {
                         .unwrap()
                         .push(format!("cmd:{:?}", std::mem::discriminant(&env.request)));
                 }
-                RuntimeAgentMessage::Query(env, reply_tx) => {
+                RuntimeAgentMessage::Query(env, reply_tx)
+                | RuntimeAgentMessage::EnvironmentSyncQuery(env, reply_tx, _) => {
                     let label = match &env.request {
                         RuntimeAgentRequest::ShutdownKernel => "shutdown",
                         RuntimeAgentRequest::LaunchKernel { .. } => "launch",
@@ -354,10 +334,10 @@ async fn shutdown_then_launch_serialized() {
     });
 
     // Sequence: Shutdown → Launch (sequential, as the daemon does)
-    let r1 = route_request(&tx, RuntimeAgentRequest::ShutdownKernel).await;
+    let r1 = route_runtime_agent_request(&tx, RuntimeAgentRequest::ShutdownKernel, None).await;
     assert!(matches!(r1.unwrap(), RuntimeAgentResponse::Ok));
 
-    let r2 = route_request(
+    let r2 = route_runtime_agent_request(
         &tx,
         RuntimeAgentRequest::LaunchKernel {
             kernel_type: "python".into(),
@@ -375,6 +355,7 @@ async fn shutdown_then_launch_serialized() {
             redact_env_values_in_outputs: true,
             kernelspec: None,
         },
+        None,
     )
     .await;
     assert!(matches!(
@@ -407,12 +388,13 @@ async fn interrupt_fires_while_query_in_flight() {
 
     // Launch a slow query in the background
     let query_handle = tokio::spawn(async move {
-        route_request(
+        route_runtime_agent_request(
             &tx1,
             RuntimeAgentRequest::Complete {
                 code: "slow".into(),
                 cursor_pos: 4,
             },
+            None,
         )
         .await
     });
@@ -422,7 +404,8 @@ async fn interrupt_fires_while_query_in_flight() {
 
     // Interrupt should fire instantly, not blocked by the in-flight query
     let start = std::time::Instant::now();
-    let interrupt_result = route_request(&tx2, RuntimeAgentRequest::InterruptExecution).await;
+    let interrupt_result =
+        route_runtime_agent_request(&tx2, RuntimeAgentRequest::InterruptExecution, None).await;
     let elapsed = start.elapsed();
 
     assert!(matches!(
@@ -449,7 +432,7 @@ async fn sendcomm_fires_independently() {
     let (tx, _rx) = mpsc::channel::<RuntimeAgentMessage>(16);
 
     let start = std::time::Instant::now();
-    let result = route_request(
+    let result = route_runtime_agent_request(
         &tx,
         RuntimeAgentRequest::SendComm {
             message: Box::new(notebook_protocol::protocol::CommRequestMessage {
@@ -462,12 +445,51 @@ async fn sendcomm_fires_independently() {
                 channel: "shell".to_string(),
             }),
         },
+        None,
     )
     .await;
     let elapsed = start.elapsed();
 
     assert!(matches!(result.unwrap(), RuntimeAgentResponse::Ok));
     assert!(elapsed < Duration::from_millis(50));
+}
+
+// ─── Environment sync lease routing ──────────────────────────────────────────
+
+#[tokio::test]
+async fn query_with_sync_lease_routes_as_environment_sync_query() {
+    let (tx, mut rx) = mpsc::channel::<RuntimeAgentMessage>(16);
+    let lease = Arc::new(());
+    let lease_weak = Arc::downgrade(&lease);
+
+    let agent = tokio::spawn(async move {
+        let msg = rx.recv().await.expect("expected environment sync query");
+        match msg {
+            RuntimeAgentMessage::EnvironmentSyncQuery(envelope, reply_tx, held_lease) => {
+                assert!(!envelope.id.is_empty());
+                assert_eq!(Arc::strong_count(&held_lease), 1);
+                let _ = reply_tx.send(RuntimeAgentResponse::Ok);
+                drop(held_lease);
+            }
+            other => panic!(
+                "expected EnvironmentSyncQuery, got {}",
+                match other {
+                    RuntimeAgentMessage::Command(_) => "Command",
+                    RuntimeAgentMessage::Query(_, _) => "Query",
+                    RuntimeAgentMessage::EnvironmentSyncQuery(_, _, _) => unreachable!(),
+                }
+            ),
+        }
+    });
+
+    let result =
+        route_runtime_agent_request(&tx, RuntimeAgentRequest::ShutdownKernel, Some(lease)).await;
+    assert!(matches!(result.unwrap(), RuntimeAgentResponse::Ok));
+    agent.await.unwrap();
+    assert!(
+        lease_weak.upgrade().is_none(),
+        "lease should drop once agent releases it"
+    );
 }
 
 // ─── Pending replies cleanup ──────────────────────────────────────────────────
@@ -482,12 +504,13 @@ async fn pending_replies_error_on_agent_disconnect() {
     drop(rx);
 
     // Query should fail with a channel error
-    let result = route_request(
+    let result = route_runtime_agent_request(
         &tx,
         RuntimeAgentRequest::Complete {
             code: "x".into(),
             cursor_pos: 1,
         },
+        None,
     )
     .await;
     assert!(result.is_err());
@@ -505,12 +528,13 @@ async fn pending_reply_dropped_when_agent_exits_mid_query() {
         }
     });
 
-    let result = route_request(
+    let result = route_runtime_agent_request(
         &tx,
         RuntimeAgentRequest::Complete {
             code: "x".into(),
             cursor_pos: 1,
         },
+        None,
     )
     .await;
     assert!(result.is_err(), "should error when reply is dropped");

@@ -308,10 +308,16 @@ test("a shared hit shows no text for a Page whose record names a format this bui
   assert.equal(shared.body.partial, false);
 });
 
-test("the shared-Page check marks unopened documents only with the gate on", async (t) => {
+test("the shared-Page check marks unopened documents while search or the comment inbox is on", async (t) => {
   const unopened = { "pages.page": 99, "pages.comments": 1 };
-  for (const gate of [false, true]) {
+  for (const [gate, inbox, marked] of [
+    [false, "false", false],
+    [true, "false", true],
+    // The comment inbox returns a shared Page's stored text too.
+    [false, "true", true],
+  ]) {
     const w = await searchWorld(t, { gate });
+    w.env.PAGES_COMMENT_INBOX = inbox;
     const page = w.served(id(200), "Shared plan", viewerAcl, unopened);
     const response = await page.fetch(
       new Request("https://pages.invalid/internal/catalog", {
@@ -320,7 +326,7 @@ test("the shared-Page check marks unopened documents only with the gate on", asy
     );
     assert.equal(response.status, 200);
     const answer = await response.json();
-    assert.equal(answer.documents_unopened, gate ? true : undefined, String(gate));
+    assert.equal(answer.documents_unopened, marked ? true : undefined, `${gate} ${inbox}`);
   }
 });
 

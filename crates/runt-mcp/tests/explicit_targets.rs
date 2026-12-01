@@ -50,16 +50,40 @@ async fn ordinary_legacy_missing_targets_reject_without_notebook_runtime_or_owne
             entries[&b].session.handle.clone(),
         ]
     };
-    let before = docs.each_ref().map(|doc| doc.save_snapshot_pair().unwrap());
+    // The kernel comparison below holds only while nothing can auto-launch,
+    // so the fixture's unapproved dependency must still gate each notebook
+    // once its load has finished.
+    for (index, doc) in docs.iter().enumerate() {
+        assert_eq!(
+            doc.get_runtime_state().unwrap().trust.status,
+            "untrusted",
+            "fixture notebook {index} must stay untrusted after its load"
+        );
+    }
+    let notebook_heads = || {
+        docs.each_ref()
+            .map(|doc| doc.save_snapshot_pair().unwrap().notebook_heads)
+    };
+    // An execution request moves the kernel, the queue, or an execution record.
+    // RuntimeStateDoc heads cannot stand in for those: with no request in
+    // flight, the daemon's project-file watcher restamps `project_context` and
+    // autosave advances `file_checkpoint` and `last_saved`.
+    let runtime_effects = || {
+        docs.each_ref().map(|doc| {
+            let runtime = doc.get_runtime_state().unwrap();
+            (runtime.kernel, runtime.queue, runtime.executions)
+        })
+    };
+    let (notebooks_before, runtime_before) = (notebook_heads(), runtime_effects());
     let responses = explicit::missing_targets(&mut wire, 100).await;
-    let after = docs.each_ref().map(|doc| doc.save_snapshot_pair().unwrap());
+    let (notebooks_after, runtime_after) = (notebook_heads(), runtime_effects());
     for index in 0..2 {
         assert_eq!(
-            before[index].notebook_heads, after[index].notebook_heads,
+            notebooks_before[index], notebooks_after[index],
             "missing targets must not write notebook {index}"
         );
         assert_eq!(
-            before[index].runtime_state_heads, after[index].runtime_state_heads,
+            runtime_before[index], runtime_after[index],
             "missing targets must not dispatch runtime effects in notebook {index}"
         );
     }

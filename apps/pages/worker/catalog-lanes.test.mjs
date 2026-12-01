@@ -5,6 +5,8 @@ import {
   CARDS_LANE,
   CARDS_LANE_HEADER,
   CATALOG_LANE_HEADER,
+  INBOX_LANE,
+  INBOX_OPERATIONS,
   SEARCH_LANE,
   catalogLane,
 } from "./catalog-lanes.mjs";
@@ -36,6 +38,56 @@ test("catalogLane: search routes and the search header on /internal/catalog take
   assert.equal(lane("/internal/catalog", { [CATALOG_LANE_HEADER]: SEARCH_LANE }), "search");
   assert.equal(lane("/internal/title", { [CATALOG_LANE_HEADER]: SEARCH_LANE }), "queued");
   assert.equal(lane("/internal/search-sync"), "queued");
+});
+
+test("catalogLane: the comment inbox's host routes take the inbox lane", () => {
+  assert.equal(lane("/internal/comment-inbox-push"), "inbox");
+  assert.equal(lane("/internal/comment-inbox-remove"), "inbox");
+  assert.equal(lane("/internal/comment-inbox"), "queued");
+});
+
+test("catalogLane: the inbox header on /internal/catalog takes the inbox lane", () => {
+  assert.equal(lane("/internal/catalog", { [CATALOG_LANE_HEADER]: INBOX_LANE }), "inbox");
+  assert.equal(lane("/internal/title", { [CATALOG_LANE_HEADER]: INBOX_LANE }), "queued");
+  assert.deepEqual([...INBOX_OPERATIONS], ["list_comment_inbox", "mark_comment_inbox_read"]);
+});
+
+test("the gateway sends the comment inbox's operations in the inbox lane", async (t) => {
+  const fixture = await gatewayFixture(t);
+  const seen = [];
+  fixture.env.CATALOGS = {
+    getByName: () => ({
+      async fetch(request) {
+        const body = await request.clone().json();
+        seen.push({ operation: body.operation, lane: request.headers.get(CATALOG_LANE_HEADER) });
+        return Response.json({ threads: [], unread: { total: 0, shared: 0, pages: {} } });
+      },
+    }),
+  };
+  for (const [operation, args] of [
+    ["list_comment_inbox", {}],
+    ["mark_comment_inbox_read", { through: 0 }],
+  ]) {
+    const response = await worker.fetch(
+      new Request("https://pages.invalid/api/tools", {
+        method: "POST",
+        headers: {
+          authorization: fixture.bearer,
+          "content-type": "application/json",
+          // A client's own lane header is dropped.
+          [CATALOG_LANE_HEADER]: "queued",
+        },
+        body: JSON.stringify({ operation, arguments: args }),
+      }),
+      fixture.env,
+    );
+    assert.equal(response.status, 200, operation);
+    await response.body?.cancel();
+  }
+  assert.deepEqual(seen, [
+    { operation: "list_comment_inbox", lane: INBOX_LANE },
+    { operation: "mark_comment_inbox_read", lane: INBOX_LANE },
+  ]);
 });
 
 async function cardsWorld(t) {

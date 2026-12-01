@@ -251,7 +251,7 @@ impl Fixture {
                                 let (mut client_read, mut client_write) = client.split();
                                 let (mut daemon_read, mut daemon_write) = daemon.split();
                                 let outbound = async {
-                                    while let Some(frame) = connection::recv_frame(&mut client_read).await? {
+                                    while let Some(frame) = connection::recv_raw_frame(&mut client_read).await? {
                                         if frame.first() == Some(&(connection::NotebookFrameType::AutomergeSync as u8)) {
                                             let gate = { sync_gates.lock().unwrap().get_mut(&path).and_then(VecDeque::pop_front) };
                                             if let Some(gate) = gate {
@@ -312,9 +312,12 @@ impl Fixture {
         let path = self.root.path().join(format!("{name}.ipynb"));
         // Unapproved dependency metadata blocks automatic kernel/environment
         // startup. All behavior here is notebook/sync behavior, not execution.
+        // `schema_version` is required: without it the `runt` block fails to
+        // parse, the loaded document carries no dependency, and trust reads
+        // `no_dependencies`.
         let doc = json!({"nbformat":4,"nbformat_minor":5,"metadata":{
             "kernelspec":{"name":"python3","language":"python","display_name":"Python"},
-            "runt":{"uv":{"dependencies":["nteract-attachment-test-unapproved"]}}
+            "runt":{"schema_version":"1","uv":{"dependencies":["nteract-attachment-test-unapproved"]}}
         },"cells":[{"id":"sentinel","cell_type":"markdown","source":source,"metadata":{}}]});
         std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
         path.canonicalize().unwrap()

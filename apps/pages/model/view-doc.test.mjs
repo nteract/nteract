@@ -193,12 +193,23 @@ test("checkViewSpec runs checkChartSpec and its refusal reaches the caller as it
   for (const spec of [
     { ...SPEC, data: { url: "https://example.com/x.json" } },
     { ...SPEC, data: { values: [{ a: 1 }] } },
-    { ...SPEC, transform: [{ calculate: "fetch('x')", as: "y" }] },
+    { ...SPEC, $schema: "https://vega.github.io/schema/vega/v5.json" },
   ]) {
     const chart = checkChartSpec(spec, { datasets: ["usage"] });
     assert.equal(chart.ok, false);
     assert.deepEqual(checkViewSpec(spec, data), chart);
   }
+  // Interactive params and bindings are admitted now that charts run in the output frame.
+  assert.deepEqual(
+    checkViewSpec(
+      {
+        ...SPEC,
+        params: [{ name: "picked", select: "point", bind: "legend" }],
+      },
+      data,
+    ),
+    { ok: true, names: ["usage"] },
+  );
   // A name the spec reads that data lacks.
   assert.deepEqual(checkViewSpec(SPEC, { other: { source_id: "usage" } }), {
     ok: false,
@@ -240,7 +251,10 @@ test("a set_view refusal names the field it is about and the rule it broke", () 
       message({ spec: { ...SPEC, data: { values: [] } }, data }),
       "A chart reads named data, not inline values (at data).",
     );
-    assert.match(message({ spec: { ...SPEC, mark: "bogus" }, data }), /^A chart's mark must be /);
+    assert.equal(
+      message({ spec: { ...SPEC, $schema: "https://vega.github.io/schema/vega/v5.json" }, data }),
+      "Only Vega-Lite specs are supported.",
+    );
   }
   // Empty data names what the spec reads.
   assert.equal(

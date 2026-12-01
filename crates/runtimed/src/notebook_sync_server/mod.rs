@@ -108,6 +108,7 @@ pub(crate) use persist::*;
 pub(crate) use projection::*;
 pub(crate) use registry::*;
 pub(crate) use room::*;
+pub use runtime_bridge::route_runtime_agent_request;
 pub(crate) use runtime_bridge::*;
 pub(crate) use workstation_attachment::*;
 

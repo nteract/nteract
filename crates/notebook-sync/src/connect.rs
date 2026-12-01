@@ -953,7 +953,7 @@ async fn recv_typed_capabilities<R: AsyncRead + Unpin>(
 }
 
 async fn recv_bootstrap_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8>, SyncError> {
-    connection::recv_frame(reader)
+    connection::recv_raw_frame(reader)
         .await?
         .ok_or_else(|| SyncError::Protocol("Connection closed during handshake".into()))
 }

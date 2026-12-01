@@ -1,5 +1,6 @@
 import { imageAssetUrl, IMAGE_MAX_BYTES } from "../shared/image-assets.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
+import { chartSnapshot } from "./chart-snapshots.mjs";
 
 /** Only visual nodes, never the editor chrome, comments, or full document. */
 export function previewVisuals(root = document) {
@@ -21,12 +22,13 @@ export function previewVisuals(root = document) {
     }));
 }
 
-/** Charts replace their SVG when their data, theme, or width changes. Keep
- * the content container as the selection and resolve its current artwork. */
+/** Charts draw inside an isolated output frame. Keep the content container as
+ * the selection and resolve its current visual node. */
 export function previewVisualNode(choice) {
   const node = choice?.node;
   if (!node?.isConnected) return null;
   if (node.tagName === "IMG") return node;
+  if (node.matches(".pages-chart-canvas")) return node.querySelector("iframe, img, svg, canvas");
   return node.querySelector(
     node.matches(".wordgard-diagram-canvas") ? ":scope > svg" : "svg, canvas",
   );
@@ -150,7 +152,12 @@ export async function renderPublishedPreview(draft, visuals, signal, pageId) {
       const node = previewVisualNode(choice);
       if (!node) throw Error("That visual changed. Reopen Link preview to choose it again.");
       let captured;
-      if (node.tagName === "IMG") {
+      if (node.tagName === "IFRAME" && choice.node?.matches?.(".pages-chart-canvas")) {
+        const snap = await chartSnapshot(choice.node, { scale: 2 });
+        signal.throwIfAborted();
+        if (!snap) throw Error("Could not capture this chart. Choose a different visual.");
+        captured = await createImageBitmap(new Blob([snap.bytes], { type: "image/png" }));
+      } else if (node.tagName === "IMG") {
         // Read image pixels directly: a wide image may display at a fraction
         // of a CSS pixel high, which cannot survive a DOM/SVG capture.
         const response = await fetch(node.currentSrc || node.src, {
