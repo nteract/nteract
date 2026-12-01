@@ -236,10 +236,21 @@ test("the guide and the connect page for a provider with no API key describe OAu
     // An entry left from an API-key setup would be refused: both surfaces say to
     // take its header out.
     assert.match(text, /remove its\s+(?:<code>)?Authorization(?:<\/code>)?\s+header/, name);
-    assert.ok(text.includes(claudeCodeOAuthCommand("https://pages.example")), name);
     assert.match(text, /no API keys/, name);
     assert.ok(text.includes("list_pages"), name);
   }
+  assert.ok(guide.includes(claudeCodeOAuthCommand("https://pages.example")), "guide");
+  assert.ok(!page.includes(claudeCodeOAuthCommand("https://pages.example")), "page without egress");
+  const pageWithMetadata = await (
+    await connectAgentResponse(new Request("https://pages.example/connect"), {
+      ...kilo,
+      PAGES_OAUTH_METADATA_EGRESS: "public-https",
+    })
+  ).text();
+  assert.ok(
+    pageWithMetadata.includes(claudeCodeOAuthCommand("https://pages.example")),
+    "page with egress",
+  );
   for (const heading of [
     "API-key connection",
     "Save the key privately",

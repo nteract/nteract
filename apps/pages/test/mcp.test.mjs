@@ -51,6 +51,9 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
       visit(schema.additionalProperties, `${path}.additionalProperties`);
   };
   for (const tool of tools) visit(tool.inputSchema, tool.name);
+  const watch = tools.find((tool) => tool.name === "list_comment_activity").inputSchema.properties
+    .watch;
+  assert.match(watch.description, /1 to 8/);
 });
 
 // Every client reads the whole catalog into its context before its first call,

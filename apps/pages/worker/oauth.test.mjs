@@ -316,6 +316,14 @@ test("metadata and challenge use configured public origin; unknown OAuth routes 
   assert.ok(as.scopes_supported.includes("offline_access"));
   assert.equal(as.registration_endpoint, undefined);
   assert.equal(as.authorization_response_iss_parameter_supported, true);
+  assert.equal(as.client_id_metadata_document_supported, true);
+  const asDisabled = await (
+    await handleOAuth(
+      get("/.well-known/oauth-authorization-server"),
+      fixture(t, { PAGES_OAUTH_METADATA_EGRESS: undefined }),
+    )
+  ).json();
+  assert.equal(asDisabled.client_id_metadata_document_supported, false);
   const challenged = mcpAuthChallenge(env, new Response("sign in", { status: 401 }));
   assert.match(
     challenged.headers.get("www-authenticate"),

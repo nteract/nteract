@@ -23,6 +23,7 @@ import {
   loopbackRedirect,
   metadataClient,
   metadataClientUrl,
+  metadataEgressConfigured,
   namedClient,
   loopbackNameClash,
   redirectAllowed,
@@ -138,7 +139,7 @@ export function oauthAuthorizationServerMetadata(env) {
     code_challenge_methods_supported: ["S256"],
     scopes_supported: [READ, WRITE, SHARE, OFFLINE],
     authorization_response_iss_parameter_supported: true,
-    client_id_metadata_document_supported: true,
+    client_id_metadata_document_supported: metadataEgressConfigured(env),
     service_documentation: origin + "/connect",
   };
 }

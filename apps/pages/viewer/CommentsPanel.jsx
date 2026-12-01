@@ -102,6 +102,9 @@ export function CommentsPanel({
     return () => media.removeEventListener("change", update);
   }, []);
   useLayoutEffect(() => {
+    if (!open) setEditing(null);
+  }, [open]);
+  useLayoutEffect(() => {
     const element = dialog.current;
     const focused = element.contains(document.activeElement) ? document.activeElement : null;
     const selection =
@@ -740,7 +743,14 @@ export function CommentsPanel({
           )}
         </>
       )}
-      {editing && <EditMessage session={session} {...editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <EditMessage
+          key={`${editing.threadId}:${editing.messageId}`}
+          session={session}
+          {...editing}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </dialog>
   );
 }
@@ -1241,17 +1251,21 @@ function ThreadView({
 function EditMessage({ session, threadId, messageId, initial, initialFormat, opener, onClose }) {
   const [value, setValue] = useState(() => ({ spans: initial, text: commentDraftText(initial) }));
   const form = useRef(null);
+  const closing = useRef(false);
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
+    closing.current = false;
     if (!form.current.open) form.current.showModal();
     form.current.querySelector('[role="textbox"]')?.focus();
   }, []);
   function close() {
-    const panel = form.current.parentElement;
-    form.current.close();
+    if (closing.current) return;
+    closing.current = true;
+    const panel = form.current?.parentElement;
+    if (form.current?.open) form.current.close();
     onClose();
     requestAnimationFrame(() => {
-      const target = opener.isConnected ? opener : panel.querySelector("button:not(:disabled)");
+      const target = opener?.isConnected ? opener : panel?.querySelector("button:not(:disabled)");
       target?.focus({ preventScroll: true });
     });
   }
@@ -1290,6 +1304,9 @@ function EditMessage({ session, threadId, messageId, initial, initialFormat, ope
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) cancel();
+      }}
+      onClose={() => {
+        if (!closing.current) close();
       }}
     >
       {removed && <p role="status">This comment was removed. You can copy your changes.</p>}
