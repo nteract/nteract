@@ -5,6 +5,7 @@ import type { NotebookHandle } from "../../wasm/runtimed-wasm/runtimed_wasm.js";
 import {
   setNotebookHandle,
   useCondaDeps,
+  useDenoFlexibleNpmImports,
   usePixiDeps,
   useUvDependencies,
 } from "../notebook-metadata";
@@ -18,7 +19,12 @@ function installSnapshot(snapshot: unknown) {
 }
 
 function Probe() {
-  const result = { uv: useUvDependencies(), conda: useCondaDeps(), pixi: usePixiDeps() };
+  const result = {
+    uv: useUvDependencies(),
+    conda: useCondaDeps(),
+    pixi: usePixiDeps(),
+    deno: useDenoFlexibleNpmImports(),
+  };
   return <pre data-testid="result">{JSON.stringify(result)}</pre>;
 }
 
@@ -38,7 +44,8 @@ describe("notebook metadata dependency hooks", () => {
       runt: {
         schema_version: "1",
         uv: { dependencies: ["pandas"], "requires-python": ">=3.10" },
-        conda: { dependencies: ["numpy"], channels: ["conda-forge"] },
+        conda: { dependencies: ["numpy"], channels: ["conda-forge"], python: null },
+        deno: { permissions: [], flexible_npm_imports: false },
       },
     });
 
@@ -46,19 +53,21 @@ describe("notebook metadata dependency hooks", () => {
       uv: { dependencies: ["pandas"], requiresPython: ">=3.10", prerelease: null },
       conda: { dependencies: ["numpy"], channels: ["conda-forge"], python: null },
       pixi: null,
+      deno: false,
     });
   });
 
-  it("read a raw section without string lists as absent", () => {
+  it("read a section with a known field of the wrong type as absent", () => {
     installSnapshot({
       runt: {
         schema_version: "1",
-        uv: { dependencies: "pandas" },
+        uv: { dependencies: ["evil"], "requires-python": 5 },
         conda: { dependencies: ["numpy"], channels: "conda-forge" },
-        pixi: { dependencies: [1], channels: [] },
+        pixi: { dependencies: null, channels: [] },
+        deno: { permissions: [], flexible_npm_imports: "yes" },
       },
     });
 
-    expect(readHooks()).toEqual({ uv: null, conda: null, pixi: null });
+    expect(readHooks()).toEqual({ uv: null, conda: null, pixi: null, deno: null });
   });
 });

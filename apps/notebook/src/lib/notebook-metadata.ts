@@ -46,13 +46,47 @@ export function setNotebookHandle(handle: NotebookHandle | null): void {
 
 /**
  * A `runt` section that fails typed parsing in Rust is kept raw so it saves
- * back unchanged, and can reach the snapshot with another shape. List fields
- * of another shape read as absent.
+ * back unchanged, and the daemon neither installs nor trusts it. The hooks
+ * apply the same rule: a section with a known field of the wrong type reads
+ * as absent. Lists must be string lists; optional scalars may be `null`.
  */
-function stringList(value: unknown): string[] | undefined {
-  return Array.isArray(value) && value.every((item) => typeof item === "string")
-    ? value
-    : undefined;
+type FieldShape = "strings" | "string" | "boolean";
+const UV_FIELDS: Record<string, FieldShape> = {
+  dependencies: "strings",
+  "requires-python": "string",
+  prerelease: "string",
+};
+const CONDA_FIELDS: Record<string, FieldShape> = {
+  dependencies: "strings",
+  channels: "strings",
+  python: "string",
+};
+const PIXI_FIELDS: Record<string, FieldShape> = {
+  dependencies: "strings",
+  pypi_dependencies: "strings",
+  channels: "strings",
+  python: "string",
+};
+const DENO_FIELDS: Record<string, FieldShape> = {
+  permissions: "strings",
+  import_map: "string",
+  config: "string",
+  flexible_npm_imports: "boolean",
+};
+
+function typedSection<T>(section: unknown, fields: Record<string, FieldShape>): T | undefined {
+  if (!section || typeof section !== "object" || Array.isArray(section)) return undefined;
+  const record = section as Record<string, unknown>;
+  for (const [key, shape] of Object.entries(fields)) {
+    const value = record[key];
+    if (value === undefined || (value === null && shape !== "strings")) continue;
+    const fits =
+      shape === "strings"
+        ? Array.isArray(value) && value.every((item) => typeof item === "string")
+        : typeof value === shape;
+    if (!fits) return undefined;
+  }
+  return section as T;
 }
 
 /**
@@ -88,10 +122,10 @@ export function useUvDependencies(): {
   requiresPython: string | null;
   prerelease: string | null;
 } | null {
-  const snapshot = useNotebookMetadata();
-  const deps = stringList(snapshot?.runt?.uv?.dependencies);
-  const requiresPython = snapshot?.runt?.uv?.["requires-python"] ?? null;
-  const prerelease = snapshot?.runt?.uv?.prerelease ?? null;
+  const uv = typedSection<UvInlineMetadata>(useNotebookMetadata()?.runt?.uv, UV_FIELDS);
+  const deps = uv?.dependencies;
+  const requiresPython = uv?.["requires-python"] ?? null;
+  const prerelease = uv?.prerelease ?? null;
   return useMemo(() => {
     if (!deps) return null;
     return { dependencies: deps, requiresPython, prerelease };
@@ -107,10 +141,10 @@ export function useCondaDeps(): {
   channels: string[];
   python: string | null;
 } | null {
-  const snapshot = useNotebookMetadata();
-  const deps = stringList(snapshot?.runt?.conda?.dependencies);
-  const channels = stringList(snapshot?.runt?.conda?.channels);
-  const python = snapshot?.runt?.conda?.python ?? null;
+  const conda = typedSection<CondaInlineMetadata>(useNotebookMetadata()?.runt?.conda, CONDA_FIELDS);
+  const deps = conda?.dependencies;
+  const channels = conda?.channels;
+  const python = conda?.python ?? null;
   return useMemo(() => {
     if (!deps || !channels) return null;
     return { dependencies: deps, channels, python };
@@ -127,11 +161,11 @@ export function usePixiDeps(): {
   channels: string[];
   python: string | null;
 } | null {
-  const snapshot = useNotebookMetadata();
-  const deps = stringList(snapshot?.runt?.pixi?.dependencies);
-  const pypiDeps = stringList(snapshot?.runt?.pixi?.pypi_dependencies);
-  const channels = stringList(snapshot?.runt?.pixi?.channels);
-  const python = snapshot?.runt?.pixi?.python ?? null;
+  const pixi = typedSection<PixiInlineMetadata>(useNotebookMetadata()?.runt?.pixi, PIXI_FIELDS);
+  const deps = pixi?.dependencies;
+  const pypiDeps = pixi?.pypi_dependencies;
+  const channels = pixi?.channels;
+  const python = pixi?.python ?? null;
   return useMemo(() => {
     if (!deps || !channels) return null;
     return {
@@ -147,9 +181,8 @@ export function usePixiDeps(): {
  * React hook: read the Deno flexible_npm_imports setting.
  */
 export function useDenoFlexibleNpmImports(): boolean | null {
-  const snapshot = useNotebookMetadata();
-  if (!snapshot?.runt?.deno) return null;
-  return snapshot.runt.deno.flexible_npm_imports ?? null;
+  const deno = typedSection<DenoMetadata>(useNotebookMetadata()?.runt?.deno, DENO_FIELDS);
+  return deno?.flexible_npm_imports ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -457,14 +490,10 @@ export async function setDenoFlexibleNpmImports(enabled: boolean): Promise<boole
   const snapshot = raw && typeof raw === "object" ? (raw as NotebookMetadataSnapshot) : null;
   if (!snapshot) return false;
   try {
-    if (!snapshot.runt.deno) {
-      snapshot.runt.deno = { permissions: [], flexible_npm_imports: enabled };
-    } else {
-      snapshot.runt.deno = {
-        ...snapshot.runt.deno,
-        flexible_npm_imports: enabled,
-      };
-    }
+    const deno = typedSection<DenoMetadata>(snapshot.runt.deno, DENO_FIELDS);
+    snapshot.runt.deno = deno
+      ? { ...deno, flexible_npm_imports: enabled }
+      : { permissions: [], flexible_npm_imports: enabled };
     return setMetadataSnapshot(snapshot);
   } catch {
     return false;

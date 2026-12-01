@@ -418,9 +418,9 @@ impl NotebookMetadataSnapshot {
         }
 
         // Deep-merge runt namespace to preserve unknown forward-compatible fields.
-        // Legacy `trust_signature` / `trust_timestamp` keys (from the now-removed
+        // Legacy `trust_signature` / `trust_timestamp` keys (from the removed
         // HMAC trust system) are dropped here so they get cleared from disk on
-        // the next save - read paths already strip them via `deserialize_runt_extra`.
+        // the next save. `RuntMetadata`'s `Deserialize` impl strips them on read.
         let mut new_runt = serde_json::to_value(&self.runt)?;
         if let Some(existing_runt) = obj.get("runt") {
             if let (Some(existing_obj), Some(new_obj)) =
