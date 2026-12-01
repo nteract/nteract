@@ -279,7 +279,7 @@ test("revoked or expired connections can't read and stop receiving fan-out", asy
   await until(() => writer.frames.some((f) => f.t === "refused"));
 });
 
-test("a failed write is reported at flush and repaired by the next write", async () => {
+test("a failed write is reported while storage still fails and repaired at flush or next write", async () => {
   const bytes = new MemoryByteStore();
   const backend = await SyncClient.load({
     store: new DocStore(bytes),
@@ -290,11 +290,19 @@ test("a failed write is reported at flush and repaired by the next write", async
   doc = A.change(doc, (d) => (d.n = 1));
   bytes.failNext();
   await assert.rejects(backend.store(id, A.getLastLocalChange(doc)));
+  bytes.failNext();
   await assert.rejects(backend.flush([id]), (e) => e.code === "io");
-  doc = A.change(doc, (d) => (d.n = 2));
-  await backend.store(id, A.getLastLocalChange(doc));
+  // Once storage recovers, flush repairs the failed write even with no further edits.
   await backend.flush([id]);
   await backend.close();
+  const reopenedAfterFlush = await SyncClient.load({
+    store: new DocStore(bytes),
+  });
+  assert.equal(reopenedAfterFlush.doc(id).n, 1);
+  doc = A.change(doc, (d) => (d.n = 2));
+  await reopenedAfterFlush.store(id, A.getLastLocalChange(doc));
+  await reopenedAfterFlush.flush([id]);
+  await reopenedAfterFlush.close();
   const reopened = await SyncClient.load({
     store: new DocStore(bytes),
   });

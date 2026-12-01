@@ -504,8 +504,8 @@ export class SyncClient {
 
   /**
    * Wait for queued local persistence for `ids` (or all loaded documents).
-   * Rejects with `code: "io"` if a prior persistence write failed and has not
-   * been repaired by a later write.
+   * If a prior write failed, attempts to repair it by compacting the live
+   * document; rejects with `code: "io"` only if repair still fails.
    * @param {Array<string | Uint8Array>} [ids]
    */
   async flush(ids) {
@@ -517,6 +517,9 @@ export class SyncClient {
       const tree = this.#trees.get(id);
       if (!tree) continue;
       await tree.queue.catch(() => {});
+      if (tree.failure && tree.doc && !tree.deleted) {
+        await this.#enqueue(tree, async () => {}).catch(() => {});
+      }
       if (tree.failure) errors.push(tree.failure);
     }
     if (errors.length)
@@ -1125,11 +1128,11 @@ export class SyncClient {
       .catch(() => {})
       .then(async () => {
         if (tree.deleted) throw new SyncClientError("store", "deleted", "Deleted", true);
-        if (tree.failure && tree.doc) {
-          await this.#store.compact(tree.id, A.save(tree.doc), A.getHeads(tree.doc));
-          tree.failure = null;
-        }
         try {
+          if (tree.failure && tree.doc) {
+            await this.#store.compact(tree.id, A.save(tree.doc), A.getHeads(tree.doc));
+            tree.failure = null;
+          }
           return await work();
         } catch (error) {
           tree.failure = error;

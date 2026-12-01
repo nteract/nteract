@@ -133,6 +133,7 @@ for (const { title, failure, retry, bloomMiss } of [
       release();
       if (failure) {
         await assert.rejects(storing, /injected compaction failure/);
+        bytes.failNext(new Error("injected flush failure"));
         await assert.rejects(backend.flush(), (error) => error.code === "io");
         if (retry) {
           await store();
