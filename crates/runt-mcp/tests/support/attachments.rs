@@ -312,9 +312,12 @@ impl Fixture {
         let path = self.root.path().join(format!("{name}.ipynb"));
         // Unapproved dependency metadata blocks automatic kernel/environment
         // startup. All behavior here is notebook/sync behavior, not execution.
+        // `schema_version` is required: without it the `runt` block fails to
+        // parse, the loaded document carries no dependency, and trust reads
+        // `no_dependencies`.
         let doc = json!({"nbformat":4,"nbformat_minor":5,"metadata":{
             "kernelspec":{"name":"python3","language":"python","display_name":"Python"},
-            "runt":{"uv":{"dependencies":["nteract-attachment-test-unapproved"]}}
+            "runt":{"schema_version":"1","uv":{"dependencies":["nteract-attachment-test-unapproved"]}}
         },"cells":[{"id":"sentinel","cell_type":"markdown","source":source,"metadata":{}}]});
         std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
         path.canonicalize().unwrap()
