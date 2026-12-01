@@ -289,7 +289,7 @@ export async function readTool(
     } else {
       content = projectReadContent(doc, contentArgs, summaries);
       const mode = args.comments ?? (args.include_content === false ? "none" : "summary");
-      const presence = activePresence();
+      const presence = args.include_content === false ? undefined : activePresence();
       payload = {
         page_id: doc.page_id,
         title: doc.title,

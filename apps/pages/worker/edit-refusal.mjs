@@ -10,6 +10,8 @@ export const OPERATION_REFUSAL_CODES = Object.freeze([
   "node_not_found",
   "wrong_address_kind",
   "nodes_would_join",
+  "invalid_delete",
+  "invalid_replace",
   "invalid_move",
 ]);
 
