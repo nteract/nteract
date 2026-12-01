@@ -68,10 +68,18 @@ const bundle = await build({
     },
   ],
 });
-const { IndexNav, Library, ProjectsIndex, SubPages, Inbox, INBOX_EMPTY, bodySearchChunk } =
-  await import(
-    `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
-  );
+const {
+  IndexNav,
+  Library,
+  ProjectsIndex,
+  SubPages,
+  Inbox,
+  INBOX_EMPTY,
+  unlistedMessage,
+  bodySearchChunk,
+} = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
+);
 const { createElement, act, StrictMode } = await import("react");
 const { ListingCache } = await import("./listing-cache.mjs");
 const { VirtualTimeScheduler } = await import("rxjs");
@@ -2784,6 +2792,36 @@ test("For you lists what the badge counts, marks only those, and points to the o
   } finally {
     await unmount();
   }
+});
+
+test("an empty view with a count above zero says its threads are on Pages the account can't open", async () => {
+  let view = "waiting";
+  // Shared access was revoked: the count still holds the rows, the list
+  // leaves them out.
+  const hidden = { total: 3, shared: 3, waiting: 2, pages: {} };
+  const tool = async () => later(() => inboxAnswer([], { unread: hidden }));
+  for (const [shown, count] of [
+    ["waiting", 2],
+    ["unread", 3],
+  ]) {
+    view = shown;
+    const { host, unmount } = await mount(createElement(Inbox, inboxProps({ tool, view })));
+    try {
+      await settle();
+      assert.equal(host.querySelector(".inbox-state").textContent, unlistedMessage(count));
+      assert.equal(markAllRead(host).disabled, false, "Mark all read clears them");
+    } finally {
+      await unmount();
+    }
+  }
+  assert.equal(
+    unlistedMessage(2),
+    "2 unread threads are on Pages you can't open now. Mark all read clears them.",
+  );
+  assert.equal(
+    unlistedMessage(1),
+    "1 unread thread is on a Page you can't open now. Mark all read clears it.",
+  );
 });
 
 test("For you says only that nothing waits when no other thread is unread", async () => {

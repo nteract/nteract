@@ -50,6 +50,12 @@ export const INBOX_EMPTY = Object.freeze({
 });
 export const INBOX_UNAVAILABLE_MESSAGE = "The comment inbox is not available here.";
 export const INBOX_PARTIAL_MESSAGE = "Some Pages did not answer.";
+/** What an empty view says when its own count is above zero: the server
+ * counts every row but lists only the rows on Pages the account can open. */
+export const unlistedMessage = (count) =>
+  count === 1
+    ? "1 unread thread is on a Page you can't open now. Mark all read clears it."
+    : `${count} unread threads are on Pages you can't open now. Mark all read clears them.`;
 /** What an empty For you says of the unread threads it leaves out. */
 export const otherUnreadMessage = (count) =>
   count === 1 ? "1 other thread is unread." : `${count} other threads are unread.`;
@@ -98,6 +104,9 @@ export function Inbox({
   const snapshot = useStore(listing.store);
   const view = inboxView(snapshot.state);
   const chosen = view.view ?? start;
+  // The view's own count. A complete reading with no rows and a count above
+  // zero left out rows whose Pages the account can't open now.
+  const unlisted = chosen === "waiting" ? view.waiting : chosen === "unread" ? view.unread : 0;
   const groups = useMemo(() => inboxGroups(snapshot.rows), [snapshot.rows]);
   const now = useNow();
   const prefix = useId();
@@ -196,7 +205,10 @@ export function Inbox({
             </p>
           )
         )}
-        {view.complete && groups.length === 0 && (
+        {view.complete && groups.length === 0 && unlisted > 0 && (
+          <p className="muted index-status inbox-state">{unlistedMessage(unlisted)}</p>
+        )}
+        {view.complete && groups.length === 0 && unlisted === 0 && (
           <p className="muted index-status inbox-state">
             {INBOX_EMPTY[chosen]}
             {chosen === "waiting" && view.unread > view.waiting && (
