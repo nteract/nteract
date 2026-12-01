@@ -20,6 +20,7 @@ import {
 import { rememberedServerAppSession } from "./session-memo.mjs";
 import { timingFor } from "./server-timing.mjs";
 import { editRefusalFields } from "./edit-refusal.mjs";
+import { BodyTooLargeError, readBoundedText } from "./http-safety.mjs";
 
 export class HttpError extends Error {
   constructor(status, message, code) {
@@ -836,28 +837,16 @@ export function json(value, status = 200) {
 }
 
 export async function readJson(request) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new HttpError(400, "JSON body required");
-  let size = 0;
-  const chunks = [];
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > 1024 * 1024) {
-      await reader.cancel();
-      throw new HttpError(413, "Request is too large");
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
+  if (!request.body) throw new HttpError(400, "JSON body required");
+  let text;
+  try {
+    text = await readBoundedText(request.body, 1024 * 1024);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) throw new HttpError(413, "Request is too large");
+    throw error;
   }
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    return JSON.parse(text);
   } catch {
     throw new HttpError(400, "Invalid JSON");
   }

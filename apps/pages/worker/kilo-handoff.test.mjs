@@ -232,6 +232,7 @@ test("only a path on this site is kept as the place to land", async (t) => {
     ["/\\evil.example", "/"],
     ["/api/auth/login", "/"],
     ["/api/auth/kilo/callback?code=x", "/"],
+    ["/oidc", "/"],
     ["p/abc", "/"],
   ]) {
     const started = await begin(env, { returnTo: asked });

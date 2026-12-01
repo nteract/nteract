@@ -9,6 +9,7 @@ import {
 } from "../shared/anywidget-view.mjs";
 import { inspectOutputAsset } from "../shared/output-assets.mjs";
 import { authenticate, HttpError, errorResponse } from "./auth.mjs";
+import { BodyTooLargeError, readBoundedBytes } from "./http-safety.mjs";
 import { validPageId } from "./registration.mjs";
 import { setResponseHeaders } from "./response-headers.mjs";
 import {
@@ -119,47 +120,24 @@ export async function readImageBody(
 ) {
   const length = source.headers.get("content-length");
   const invalidLength = length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes);
-  const reader = source.body?.getReader();
-  if (!reader)
+  if (!source.body)
     throw invalidLength ? new HttpError(413, tooLarge) : new HttpError(400, "Image bytes required");
-  let size = 0;
-  const chunks = [];
-  let onAbort;
-  const aborted = signal
-    ? new Promise((_, reject) => {
-        onAbort = () => reject(signal.reason ?? new HttpError(408, "Image transfer canceled"));
-        signal.addEventListener("abort", onAbort, { once: true });
-      })
-    : undefined;
-  try {
-    signal?.throwIfAborted();
-    if (invalidLength) throw new HttpError(413, tooLarge);
-    for (;;) {
-      const { done, value } = await (aborted
-        ? Promise.race([reader.read(), aborted])
-        : reader.read());
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBytes) {
-        throw new HttpError(413, tooLarge);
-      }
-      chunks.push(value);
-    }
-  } catch (error) {
+  if (signal?.aborted) {
     // Cancellation must not hold the request open if an upstream stream stalls.
-    void reader.cancel().catch(() => {});
+    void source.body.cancel().catch(() => {});
+    signal.throwIfAborted();
+  }
+  if (invalidLength) {
+    void source.body.cancel().catch(() => {});
+    throw new HttpError(413, tooLarge);
+  }
+  try {
+    return await readBoundedBytes(source.body, maxBytes, { signal, awaitCancel: false });
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) throw new HttpError(413, tooLarge);
+    if (signal?.aborted) throw signal.reason ?? new HttpError(408, "Image transfer canceled");
     throw error;
-  } finally {
-    if (onAbort) signal.removeEventListener("abort", onAbort);
-    reader.releaseLock();
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 const ASSET_HEADERS = [

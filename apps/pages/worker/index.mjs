@@ -227,6 +227,7 @@ import {
   untilAborted,
   withinToolDeadline,
 } from "./tool-deadline.mjs";
+import { BodyTooLargeError, isLoopbackHost, readBoundedText } from "./http-safety.mjs";
 
 import {
   COMMENTS_DOC,
@@ -1027,38 +1028,23 @@ async function anonymousToolList(request) {
   const declared = Number(request.headers.get("content-length"));
   if (!Number.isSafeInteger(declared) || declared <= 0 || declared > ANONYMOUS_MCP_BYTES)
     return false;
-  const reader = request.clone().body?.getReader();
-  if (!reader) return false;
-  const chunks = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > ANONYMOUS_MCP_BYTES) {
-      // A cloned body is a tee branch: its cancel settles only when the other
-      // branch is also cancelled, so don't wait on it.
-      reader.cancel().catch(() => {});
-      return false;
-    }
-    chunks.push(value);
+  const body = request.clone().body;
+  if (!body) return false;
+  let text;
+  try {
+    // A cloned body is a tee branch: its cancel settles only when the other
+    // branch is also cancelled, so don't wait on it.
+    text = await readBoundedText(body, ANONYMOUS_MCP_BYTES, { awaitCancel: false });
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) return false;
+    throw error;
   }
   try {
-    const message = JSON.parse(new TextDecoder().decode(concatBytes(chunks, size)));
+    const message = JSON.parse(text);
     return message?.jsonrpc === "2.0" && ANONYMOUS_MCP_METHODS.has(message.method);
   } catch {
     return false;
   }
-}
-
-function concatBytes(chunks, size) {
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 /**
@@ -1727,10 +1713,7 @@ const gateway = {
       const url = new URL(request.url);
       // The test issuer is never mounted on a public hostname, even if a local
       // environment flag is accidentally copied into deployment configuration.
-      if (
-        env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-      ) {
+      if (env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && isLoopbackHost(url.hostname)) {
         const local = await handleLocalOidcRequest(request, env, { store: localOidcStore(env.DB) });
         if (local) return local;
       }
@@ -2471,18 +2454,7 @@ export class Catalog {
         await response.body?.cancel().catch(() => {});
         throw Error(`Page lifecycle state unavailable: ${response.status}`);
       }
-      const reader = response.body.getReader();
-      const cancel = () => reader.cancel(controller.signal.reason).catch(() => {});
-      if (controller.signal.aborted) cancel();
-      controller.signal.addEventListener("abort", cancel, { once: true });
-      const chunks = [];
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-      }
-      if (controller.signal.aborted) throw controller.signal.reason;
-      return JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));
+      return await readResponseJson(response, controller.signal);
     } finally {
       clearTimeout(timer);
     }

@@ -3,6 +3,8 @@
  * (kilo-token.mjs) both read them here, so a person is the same principal
  * whichever way they arrive. */
 
+import { isLoopbackHost } from "./http-safety.mjs";
+
 const MIN_SECRET_LENGTH = 32;
 // A name Kilo can hold for a deployment, such as `pages-dev`.
 const AUDIENCE = /^\S{1,200}$/;
@@ -67,7 +69,7 @@ export function kiloClient(env) {
   }
   const loopback =
     app.protocol === "http:" &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(app.hostname) &&
+    isLoopbackHost(app.hostname) &&
     env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true";
   const audience = env.PAGES_KILO_AUDIENCE;
   const secret = env.PAGES_KILO_EXCHANGE_SECRET;
