@@ -137,6 +137,7 @@ import {
 import { markCopiedHTML } from "./copy-registry.mjs";
 import { caretGlideFor, createGlideRunner, mediaMatches$ } from "./caret-glide.mjs";
 import { glideSettings } from "./feature-flags.mjs";
+import { passageReveal } from "./comment-reveal.mjs";
 import "./wordgard.css";
 
 const styles = [
@@ -171,6 +172,9 @@ const commentControl = ["comment", "Comment on selection", MessageSquarePlus];
 // Link and Comment act on a selection; they aren't toggles.
 const actions = new Set(["link", "comment"]);
 const marks = { bold: Strong, italic: Emphasis, strike: Strikethrough, code: Code };
+// One rule for every block's editor, so a linked thread's passage comes
+// into view once per visit (comment-reveal.mjs).
+const revealPassage = passageReveal();
 const remoteAnnotations = () => [Transaction.remote.of(true), Transaction.addToHistory.of(false)];
 const editConfig = (editable) => [
   GardState.readOnly.of(!editable),
@@ -1213,11 +1217,13 @@ export function WordgardEditor(props) {
       // Inside Wordgard's own flush phase; the next frame writes the mark.
     }
   }, [commentDraft]);
-  useEffect(() => {
-    if (commentTarget?.source !== "quote") return;
-    const thread = threads?.find((thread) => thread.id === commentTarget.id);
-    if (thread) collaboration.current?.revealThread(thread);
-  }, [commentTarget, threads, generation]);
+  useEffect(
+    () =>
+      revealPassage(commentTarget, threads, (thread) =>
+        collaboration.current?.revealThread(thread),
+      ),
+    [commentTarget, threads, generation],
+  );
   useEffect(() => {
     const media = matchMedia(MOBILE_EDITOR_QUERY);
     const change = () => setMobile(media.matches);
