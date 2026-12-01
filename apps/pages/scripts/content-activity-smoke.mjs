@@ -232,31 +232,42 @@ async function finalReplyRow(opening, reply, timeout = 30_000) {
   }
 }
 
-/** Another account comments on the owner's Page, and answers the owner's
- * agent's reply. The owner's library counts the thread, which waits on the
- * owner (a thread the owner never joined is not counted), /inbox lists it
- * under the Page's title, following it opens the thread on the Page and
- * marks it read, and the count is gone on the way back. */
-async function checkInbox(pageId, title) {
-  await signedInTab();
-  const alice = (await mcp("list_pages", { limit: 1 }, "editor")).principal;
-  assert.ok(alice);
+/** Paragraphs enough to put the last one far below the first screen. */
+const FILLER = Array.from(
+  { length: 40 },
+  (_, index) => `Filler paragraph ${index + 1}, which pushes the passage down the Page.`,
+).join("\n\n");
+
+/** Another account comments on `passage`, a paragraph added at the end of
+ * the owner's Page, the owner's agent replies, and the other account answers
+ * with `reply`: the thread waits on the owner. Returns its thread id. */
+async function waitingThread(pageId, alice, { passage, body, reply }) {
+  const read = await mcp("read_page", { page_id: pageId, comments: "none" });
+  await mcp("edit_page", {
+    page_id: pageId,
+    revision: read.revision,
+    nonce: crypto.randomUUID(),
+    operations: [{ op: "insert_markdown", markdown: `${FILLER}\n\n${passage}` }],
+  });
   await mcp("manage_page_access", {
     page_id: pageId,
     action: "set_role",
     principal: alice,
     role: "commenter",
+    // The Page's first grant.
     expected_revision: 0,
     nonce: crypto.randomUUID(),
   });
-  const { blocks } = await mcp("read_page", { page_id: pageId }, "editor");
+  const { blocks, revision } = await mcp("read_page", { page_id: pageId }, "editor");
   const opened = await mcp(
     "manage_page_comment",
     {
       page_id: pageId,
       action: "add",
-      node_id: blocks[0].node_id,
-      body: "Can we ship?",
+      node_id: blocks.find((block) => JSON.stringify(block).includes(passage)).node_id,
+      selected_text: passage,
+      revision,
+      body,
       nonce: crypto.randomUUID(),
     },
     "editor",
@@ -271,15 +282,46 @@ async function checkInbox(pageId, title) {
   });
   await mcp(
     "manage_page_comment",
-    {
-      page_id: pageId,
-      action: "reply",
-      thread_id,
-      body: "Friday works.",
-      nonce: crypto.randomUUID(),
-    },
+    { page_id: pageId, action: "reply", thread_id, body: reply, nonce: crypto.randomUUID() },
     "editor",
   );
+  return thread_id;
+}
+
+/** The Page shows thread `threadId` in the Comments panel, and its passage
+ * is lit as the targeted thread's, near the middle of the viewport. */
+async function landsOnPassage(pageId, threadId, opening) {
+  await expect(tab).toHaveURL(new RegExp(`/p/${pageId}[^?]*\\?thread=`));
+  await expect(tab.locator(".thread-messages")).toContainText(opening);
+  const passage = tab.locator(`.comment-passage[data-comment-thread="${threadId}"]`).first();
+  await expect(passage).toHaveClass(/comment-passage-active/);
+  await expect(passage).toBeInViewport();
+  // Centred, not merely brought to an edge: the passage is far down the
+  // Page, so landing at the top or the bottom edge fails this.
+  await expect
+    .poll(async () => {
+      const box = await passage.boundingBox();
+      const { height } = tab.viewportSize();
+      return box ? Math.abs(box.y + box.height / 2 - height / 2) < height / 4 : false;
+    })
+    .toBe(true);
+}
+
+/** Another account comments on the owner's Page, and answers the owner's
+ * agent's reply. The owner's library counts the thread, which waits on the
+ * owner (a thread the owner never joined is not counted), /inbox lists it
+ * under the Page's title, following it opens the thread on the Page with its
+ * passage in view and marks it read, and the count is gone on the way back.
+ * A cold load of the same address lands on the passage too. */
+async function checkInbox(pageId, title) {
+  await signedInTab();
+  const alice = (await mcp("list_pages", { limit: 1 }, "editor")).principal;
+  assert.ok(alice);
+  const thread_id = await waitingThread(pageId, alice, {
+    passage: "The passage the thread is about sits here.",
+    body: "Can we ship?",
+    reply: "Friday works.",
+  });
   const link = await inboxLink(/^Inbox, \d+ waiting on you$/);
   await expect(link).toHaveAttribute("aria-label", "Inbox, 1 waiting on you");
   await tab.screenshot({ path: path.join(output, "library-inbox.png") });
@@ -295,8 +337,8 @@ async function checkInbox(pageId, title) {
       (response.request().postData() ?? "").includes('"mark_comment_inbox_read"'),
   );
   await row.click();
-  await expect(tab).toHaveURL(new RegExp(`/p/${pageId}`));
-  await expect(tab.locator(".thread-messages")).toContainText("Can we ship?");
+  await landsOnPassage(pageId, thread_id, "Can we ship?");
+  await tab.screenshot({ path: path.join(output, "inbox-landed.png") });
   const answer = await (await marked).json();
   assert.equal(answer.held, true, "the owner's inbox holds the Page");
   assert.equal(answer.unread.waiting, 0);
@@ -307,7 +349,10 @@ async function checkInbox(pageId, title) {
   await expect(tab).toHaveURL(`${origin}/pages`);
   await expect(tab.locator("a.library-inbox")).toHaveAttribute("aria-label", "Inbox");
   await expect(tab.locator(".library-inbox-count")).toHaveCount(0);
-  complete("another account's thread reaches the Inbox, opens on its Page and is marked read");
+  complete("another account's thread reaches the Inbox, opens on its passage and is marked read");
+  await tab.goto(`${origin}/p/${pageId}?thread=${thread_id}`);
+  await landsOnPassage(pageId, thread_id, "Can we ship?");
+  complete("a cold load of a thread's address lands on its passage");
 }
 
 async function checkCommentActivity(pageId) {

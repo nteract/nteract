@@ -46,6 +46,8 @@ for (const [key, value] of Object.entries({
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   requestAnimationFrame: (fn) => setTimeout(fn, 0),
   cancelAnimationFrame: (id) => clearTimeout(id),
+  // jsdom has no CSS namespace; block lookups escape ids with it.
+  CSS: { escape: (value) => String(value).replace(/["\\]/g, "\\$&") },
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
   saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -1021,6 +1023,13 @@ test("comment close returns focus only while the closing interaction still owns 
   editable.remove();
   other.remove();
 });
+/** A thread on a block of the Page, as ?thread= names it. */
+const LINKED_THREAD = Object.freeze({
+  id: "t1",
+  state: "open",
+  target: { kind: "block", blockId: "b1" },
+  messages: [],
+});
 test("Back to an address with ?thread= opens that thread, as a direct load does", async (t) => {
   t.after(() => {
     delete globalThis.__openPage;
@@ -1036,7 +1045,7 @@ test("Back to an address with ?thread= opens that thread, as a direct load does"
   globalThis.__openPage = async (id) => {
     const session = fakeSession(id, "one", "Thread fixture");
     const snapshot = session.snapshot;
-    session.snapshot = () => ({ ...snapshot(), comments: [{ id: "t1", state: "open" }] });
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
     return session;
   };
   const address = `/p/${ROADMAP}?thread=t1`;
@@ -1053,6 +1062,47 @@ test("Back to an address with ?thread= opens that thread, as a direct load does"
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   assert.equal(await until(() => panel()), "t1", "Back opens it again");
   assert.equal(location.search, "?thread=t1");
+});
+test("a linked thread reveals its passage on a load, and not on a Back that restores a position", async (t) => {
+  t.after(() => {
+    delete globalThis.__openPage;
+    delete globalThis.__editor;
+    history.replaceState(null, "", "/");
+  });
+  const targets = [];
+  globalThis.__editor = {
+    ...editorSurface,
+    PageControls: ({ children }) => children,
+    CommentsPanel: ({ open, target }) => {
+      if (open && target) targets.push(target);
+      return open
+        ? createElement("div", { id: "page-comments" }, `${target?.id}:${!!target?.reveal}`)
+        : null;
+    },
+  };
+  globalThis.__openPage = async (id) => {
+    const session = fakeSession(id, "one", "Thread fixture");
+    const snapshot = session.snapshot;
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
+    return session;
+  };
+  const address = `/p/${ROADMAP}?thread=t1`;
+  history.replaceState(null, "", address);
+  await boot(signedIn, { ...catalog, read_page: { breadcrumbs: [] } });
+  const panel = () => document.querySelector("#page-comments")?.textContent;
+  assert.equal(await until(() => panel()), "t1:true", "a direct load reveals the passage");
+  await settle();
+  // Re-renders keep the one request the editors reveal once.
+  assert.equal(new Set(targets.map((target) => target.request)).size, 1);
+  // The reader scrolled; the entry records it, as HeadingAnchors does.
+  history.replaceState({ scroll: { path: `${location.pathname}${location.search}`, y: 40 } }, "");
+  history.pushState(null, "", "/");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await settle();
+  history.back();
+  await until(() => location.search === "?thread=t1" || null);
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  assert.equal(await until(() => panel()), "t1:false", "Back restores, it doesn't reveal");
 });
 test("a thread asked for on a visit that never loaded its comments stays with that visit", async (t) => {
   t.after(() => {
@@ -1081,7 +1131,7 @@ test("a thread asked for on a visit that never loaded its comments stays with th
   globalThis.__openPage = async (id) => {
     const session = fakeSession(id, "one", "Thread fixture");
     const snapshot = session.snapshot;
-    session.snapshot = () => ({ ...snapshot(), comments: [{ id: "t1", state: "open" }] });
+    session.snapshot = () => ({ ...snapshot(), comments: [LINKED_THREAD] });
     return session;
   };
   history.pushState(null, "", `/p/${ROADMAP}`);

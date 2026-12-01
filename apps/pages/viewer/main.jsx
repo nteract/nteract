@@ -47,6 +47,7 @@ import {
   libraryPath,
   copyLinkPath,
   readPageRoute,
+  savedScroll,
   shownThread,
   writePageRoute,
   writeRoute,
@@ -712,10 +713,14 @@ function App() {
     // a direct load. The address names it too, so a reload, a copied
     // address or Back shows it again. Every new visit sets or clears it, so
     // one that never reached its comments can't open a thread on a later
-    // visit; a reopen in place (historyMode "none") keeps it.
-    if (historyMode !== "none")
-      setLinkedThread(thread && id ? { pageId: id, id: thread } : { id: null });
-    else if (thread && id) setLinkedThread({ pageId: id, id: thread });
+    // visit; a reopen in place (historyMode "none") keeps it. The thread's
+    // passage is brought into view unless this history entry has a scroll
+    // position of its own to restore (Back, Forward): a pushed entry has none.
+    const linked =
+      thread && id
+        ? { pageId: id, id: thread, reveal: historyMode === "push" || savedScroll() === null }
+        : { id: null };
+    if (historyMode !== "none" || linked.id) setLinkedThread(linked);
     if (historyMode !== "none")
       writePageRoute(projectId ?? id, {
         replace: historyMode === "replace",
@@ -1154,17 +1159,25 @@ function App() {
   const [linkedThread, setLinkedThread] = useState(() => ({
     pageId: readPageRoute(location.href).pageId,
     id: new URL(location.href).searchParams.get("thread"),
+    reveal: savedScroll() === null,
   }));
+  // The linked thread opens once its Page's comments are in. With `reveal`,
+  // its passage comes into view once: the block editor holding it scrolls to
+  // it when it draws (WordgardEditor), and a block thread or a detached one
+  // scrolls to its block here.
   useEffect(() => {
     if (!linkedThread.id || linkedThread.pageId !== session?.pageId) return;
     const thread = threads.find((item) => item.id === linkedThread.id);
     if (!thread) return;
+    const { reveal } = linkedThread;
     setTarget({
       id: thread.id,
       state: thread.state,
       request: performance.now(),
       source: "passage",
+      reveal,
     });
+    if (reveal) revealBlock(thread);
     setCommentsOpen(true);
     setLinkedThread({ id: null });
   }, [linkedThread, session?.pageId, threads]);
@@ -1747,6 +1760,11 @@ function App() {
   }
   function revealComment(thread) {
     setTarget({ id: thread.id, state: thread.state, request: performance.now(), source: "quote" });
+    revealBlock(thread);
+  }
+  /** Scroll to the block of a block thread or a detached one. An attached
+   * passage is scrolled to by its block's editor. */
+  function revealBlock(thread) {
     const id =
       thread.target.kind === "selection" ? thread.target.anchor.blockId : thread.target.blockId;
     if (thread.target.kind === "block" || thread.selectionContext?.status === "detached")
