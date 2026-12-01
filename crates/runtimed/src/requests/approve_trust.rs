@@ -120,11 +120,9 @@ fn apply_trust_approval_scoped(
         Ok(crate::notebook_sync_server::trust_info_from_doc(doc))
     } else {
         let snapshot = doc.get_metadata_snapshot().unwrap_or_default();
-        let mut metadata = std::collections::HashMap::new();
-        if let Ok(runt_value) = serde_json::to_value(&snapshot.runt) {
-            metadata.insert("runt".to_string(), runt_value);
-        }
-        Ok(crate::trust::extract_trust_info(&metadata))
+        Ok(crate::notebook_sync_server::trust_info_from_snapshot(
+            &snapshot,
+        ))
     }
 }
 
