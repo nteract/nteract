@@ -207,6 +207,31 @@ async function inboxLink(label, timeout = 30_000) {
   }
 }
 
+/** The /inbox row whose text holds `opening`, once its preview shows
+ * `reply`. The owner's agent's reply already counts the thread as waiting,
+ * so the badge can read 1 before the other account's last reply reaches the
+ * owner's Catalog; a row followed then would mark the earlier message. The
+ * screen lists once per visit, so /inbox is loaded again until the reply
+ * shows. */
+async function finalReplyRow(opening, reply, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const row = tab.locator(".inbox-row").filter({ hasText: opening });
+    try {
+      await expect(row).toContainText(reply, {
+        timeout: Math.max(1_000, Math.min(5_000, deadline - Date.now())),
+      });
+      return row;
+    } catch (error) {
+      if (Date.now() >= deadline)
+        throw Error(`The Inbox row never showed ${reply}: ${await row.allTextContents()}`, {
+          cause: error,
+        });
+      await tab.reload();
+    }
+  }
+}
+
 /** Another account comments on the owner's Page, and answers the owner's
  * agent's reply. The owner's library counts the thread, which waits on the
  * owner (a thread the owner never joined is not counted), /inbox lists it
@@ -262,8 +287,7 @@ async function checkInbox(pageId, title) {
   await expect(tab).toHaveURL(`${origin}/inbox`);
   await expect(tab.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
   await expect(tab.locator(".inbox-group-heading")).toHaveText(title);
-  const row = tab.locator(".inbox-row").filter({ hasText: "Can we ship?" });
-  await expect(row).toBeVisible();
+  const row = await finalReplyRow("Can we ship?", "Friday works.");
   await tab.screenshot({ path: path.join(output, "inbox.png") });
   const marked = tab.waitForResponse(
     (response) =>

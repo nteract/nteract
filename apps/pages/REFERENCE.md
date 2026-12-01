@@ -5784,8 +5784,10 @@ the cursors `before` and `after`. It answers:
   of `total` in threads the account takes part in (`participating`), the
   rows the `waiting` view lists, and `pages` maps a Page id to its count.
 
-A row whose newest message changes takes a new arrival number, so a row
-that moves up during a read is on none of its `next_before` pages. A
+A row whose newest message changes takes a new arrival number, and so does
+a row the account begins taking part in (`participating` turns true), so it
+joins the `waiting` view after any `cursor` returned before. A row that
+moves up during a read is on none of its `next_before` pages. A
 complete read is those pages and then a catch-up: a call with `after` set
 to the first page's `cursor`, and that call's own `next_before` pages with
 the same `after`. A reader that keeps a cursor replaces it only when a
@@ -5865,7 +5867,11 @@ keeps no marks.
   every unread thread, new threads on Pages the account owns and never
   joined included; then **Open** and **Resolved**. An unknown `view` is
   For you. An empty For you says "Nothing is waiting on you.", and when
-  other threads are unread it says how many and links to Unread. Choosing another view clears
+  other threads are unread it says how many and links to Unread. When For
+  you or Unread is read to its end with no rows and its own count above
+  zero, the counted threads are on Pages the account can't open now, and
+  the screen says so and that **Mark all read** clears them. Choosing
+  another view clears
   the rows until its first page lands. **Load more** follows
   `next_before`. A page with no rows and a `next_before` (the host left
   out rows it couldn't confirm access to) is followed without a click, up
