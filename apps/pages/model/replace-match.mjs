@@ -14,6 +14,7 @@ import {
 import { stampMarks } from "./schema-features.mjs";
 import { refuseUnreadableText } from "./richtext-spans.mjs";
 import { refused } from "./edit-refusals.mjs";
+import { padShortRow, resolveTableCell } from "./table-rows.mjs";
 
 /** The longest match_text, context or replacement, in UTF-16 units. */
 const MAX_TEXT_LENGTH = 262144;
@@ -51,6 +52,43 @@ export function replacementLiteral(value, name, optional = false) {
  * match still cannot cross a paragraph or embed marker inside a list or
  * table. A symbol, so no request body can carry one. */
 export const withinNode = Symbol("withinNode");
+
+/** Table-row target metadata `{ tableIndex, rowIndex, start, end }`, set when
+ * `node_id` names a `table-row` address. A symbol, so no request body can carry
+ * one. */
+export const withinRow = Symbol("withinRow");
+
+/**
+ * Resolve an optional `column` selector on `replace_match` / `format_match`.
+ * Returns `null` when `input.column === undefined`.
+ * - Without `match_text`: whole-cell mode (pads short rows when `pad: true`).
+ * - With `match_text`: narrows `withinNode` to the addressed cell's content.
+ */
+export function resolveColumnScope(doc, id, input, reads, { pad = false } = {}) {
+  if (input.column === undefined) return null;
+  const rowTarget = input[withinRow];
+  if (!rowTarget) throw refused("field_invalid", "column requires a table row's node_id", "column");
+  let resolved = resolveTableCell(doc, id, rowTarget, input.column, reads);
+  if (input.match_text === undefined) {
+    for (const field of ["context_before", "context_after", "occurrence", "all"]) {
+      if (input[field] !== undefined)
+        throw refused(
+          "field_invalid",
+          `${input.op ?? "replace_match"} with column and no match_text addresses the whole cell and does not take ${field}`,
+          field,
+        );
+    }
+    if (pad && resolved.cell === null) {
+      padShortRow(doc, id, resolved.row, resolved.header, reads);
+      resolved = resolveTableCell(doc, id, rowTarget, input.column, reads);
+    }
+    return { wholeCell: true, resolved };
+  }
+  const scope = resolved.cell
+    ? { start: resolved.cell.contentStart, end: resolved.cell.end }
+    : { start: resolved.row.end, end: resolved.row.end };
+  return { wholeCell: false, resolved, scope };
+}
 
 /** The top-level node holding the visible range `[start, end)`, its text
  * range, and the containers around its first and last characters, which a
@@ -202,10 +240,41 @@ function matchRange(id, input, { at: start, segment, local }) {
  * or the one-based `occurrence` among the matches context and node scope
  * allow. */
 export function findUniqueVisibleRange(doc, id, input, reads) {
-  const occurrence = occurrenceOf(input);
-  const op = input.op ?? "replace_match";
-  if (input.all !== undefined) throw refused("field_invalid", `${op} does not take all`, "all");
-  const matches = visibleMatches(doc, id, input, reads);
+  const columnScope = resolveColumnScope(doc, id, input, reads, { pad: false });
+  if (columnScope?.wholeCell) {
+    const { cell, row } = columnScope.resolved;
+    const path = textPath(id);
+    if (!cell)
+      return {
+        path,
+        start: row.end,
+        end: row.end,
+        code: false,
+        wholeCell: true,
+        padded: true,
+        resolved: columnScope.resolved,
+      };
+    if (doc.blocks[id].richText.slice(cell.contentStart, cell.end).includes("\ufffc"))
+      throw refused(
+        "node_type_mismatch",
+        "This cell holds an inline image or line break; edit its text with match_text or rewrite the table with replace_nodes.",
+        "column",
+      );
+    return {
+      path,
+      start: cell.contentStart,
+      end: cell.end,
+      code: false,
+      wholeCell: true,
+      padded: false,
+      resolved: columnScope.resolved,
+    };
+  }
+  const effective = columnScope ? { ...input, [withinNode]: columnScope.scope } : input;
+  const occurrence = occurrenceOf(effective);
+  const op = effective.op ?? "replace_match";
+  if (effective.all !== undefined) throw refused("field_invalid", `${op} does not take all`, "all");
+  const matches = visibleMatches(doc, id, effective, reads);
   if (occurrence !== undefined) {
     if (occurrence > matches.length)
       throw refused(
@@ -213,7 +282,7 @@ export function findUniqueVisibleRange(doc, id, input, reads) {
         `${op} found ${matches.length} matches; occurrence ${occurrence} doesn't exist. Read the block again.`,
         "occurrence",
       );
-    return matchRange(id, input, matches[occurrence - 1]);
+    return matchRange(id, effective, matches[occurrence - 1]);
   }
   if (matches.length !== 1)
     throw refused(
@@ -221,28 +290,30 @@ export function findUniqueVisibleRange(doc, id, input, reads) {
       `${op} found ${matches.length} matches; exactly one is required. Use occurrence, context_before/context_after or a longer match_text.`,
       "match_text",
     );
-  return matchRange(id, input, matches[0]);
+  return matchRange(id, effective, matches[0]);
 }
 
 /** Every non-overlapping match, in document order, for an operation with
  * `all: true`. A match that starts or ends inside a character is skipped. At
  * least one match is required. */
 export function findAllVisibleRanges(doc, id, input, reads) {
-  if (input.all !== true) throw refused("field_invalid", "all takes the value true", "all");
-  if (input.occurrence !== undefined)
+  const columnScope = resolveColumnScope(doc, id, input, reads, { pad: false });
+  const effective = columnScope ? { ...input, [withinNode]: columnScope.scope } : input;
+  if (effective.all !== true) throw refused("field_invalid", "all takes the value true", "all");
+  if (effective.occurrence !== undefined)
     throw refused("field_invalid", "Use occurrence or all, not both", "occurrence");
   const ranges = [];
-  const length = input.match_text.length;
-  for (const match of visibleMatches(doc, id, input, reads)) {
+  const length = effective.match_text.length;
+  for (const match of visibleMatches(doc, id, effective, reads)) {
     if (ranges.length && match.at < ranges.at(-1).end) continue;
     if (!graphemeBoundary(match.segment, match.local)) continue;
     if (!graphemeBoundary(match.segment, match.local + length)) continue;
-    ranges.push(matchRange(id, input, match));
+    ranges.push(matchRange(id, effective, match));
   }
   if (!ranges.length)
     throw refused(
       "match_zero",
-      `${input.op} found 0 matches; at least one is required`,
+      `${effective.op} found 0 matches; at least one is required`,
       "match_text",
     );
   return ranges;
@@ -480,8 +551,22 @@ function marksDroppedWarning(partial, start, end) {
  * reported. */
 export function replaceMatch(doc, id, input, trace, { anchor, budget, reads } = {}) {
   const { text: replacement, runs } = replacementOf(input);
-  const { path, start, end } = locateRange(doc, id, input, anchor, reads);
-  refuseUnreadableText(runsOf(doc, id, reads), start, "replace_match");
+  let path, start, end;
+  if (input.column !== undefined && input.match_text === undefined) {
+    const { resolved } = resolveColumnScope(doc, id, input, reads, { pad: true });
+    path = textPath(id);
+    start = resolved.cell.contentStart;
+    end = resolved.cell.end;
+    if (doc.blocks[id].richText.slice(start, end).includes("\ufffc"))
+      throw refused(
+        "node_type_mismatch",
+        "This cell holds an inline image or line break; edit its text with match_text or rewrite the table with replace_nodes.",
+        "column",
+      );
+  } else {
+    ({ path, start, end } = locateRange(doc, id, input, anchor, reads));
+  }
+  if (end > start) refuseUnreadableText(runsOf(doc, id, reads), start, "replace_match");
   if (runs && inCodeBlock(doc, path, start, reads?.runs(id)))
     throw refused(
       "code_block",
@@ -673,6 +758,8 @@ export function formatMatch(doc, id, input, trace, { anchor, budget, reads } = {
     skipped = 0;
   if (input.all === undefined) {
     const range = locateRange(doc, id, located, anchor, reads);
+    if (range.start === range.end)
+      throw refused("match_zero", "format_match found an empty cell", "column");
     if (inCodeBlock(doc, path, range.start, reads?.runs(id)))
       throw refused(
         "code_block",

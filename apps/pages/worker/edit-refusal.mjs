@@ -13,6 +13,7 @@ export const OPERATION_REFUSAL_CODES = Object.freeze([
   "invalid_delete",
   "invalid_replace",
   "invalid_move",
+  "table_column_mismatch",
 ]);
 
 const TOKEN = /^[a-z][a-z0-9_]{0,63}$/;

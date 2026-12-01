@@ -4167,7 +4167,8 @@ the point of refusal:
 | --- | --- |
 | `409 stale_revision` | Exact-revision guard failed (MCP adds `retryable: true`, meaning build a new request from a fresh read) |
 | `400 invalid_revision` | Malformed revision handle |
-| `400 invalid_edit_selector` | Missing `revision`, or unapplicable edit batch (zero/multiple matches, unknown block/op/mark); carries `error_reason` (below) |
+| `400 invalid_edit_selector` | Missing `revision`, or unapplicable edit batch (zero/multiple matches, unknown block/op/mark/column, ragged row); carries `error_reason` (below) |
+| `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (guarded `conflict_scope: "target"` edits refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |
 | `400 replace_match_too_large` | `replace_match` change exceeds diff budget with no unique-word split point |
 | `400 invalid_comment_selector` | Comment action on missing thread, message, or block (`thread_ids` batch adds `not_found_thread_ids`) |
 | `409 page_quota_exceeded` / `409 trash_capacity` | Account or Trash at capacity; both carry `limit` and `count` (see [Page quotas](#page-quotas)) |
@@ -4181,9 +4182,11 @@ An `invalid_edit_selector` refusal carries `error_reason`, one token from
 `field_invalid`, `set_node_needs_match`, `node_type_mismatch`,
 `target_scope_ops`, `revision_required`, `address_malformed`,
 `inline_markdown`, `in_place_budget`, `mark_budget`, `code_block`,
-`batch_invalid`, `batch_overlap`, `op_unknown`, or `other` for a refusal with
+`batch_invalid`, `batch_overlap`, `op_unknown`, `column_not_found`,
+`column_ambiguous`, `ragged_table`, or `other` for a refusal with
 no reason of its own. An `invalid_edit_selector`, `node_not_found`,
-`wrong_address_kind` or `nodes_would_join` refusal from one operation of an
+`wrong_address_kind`, `nodes_would_join`, `invalid_delete`, `invalid_replace`,
+`invalid_move`, or `table_column_mismatch` refusal from one operation of an
 `edit_page` batch also names it: `edit_index` (zero-based in `operations`),
 `op`, and where known `field` and the operation's `node_id` (only an
 address-shaped id). A refusal of the batch as a whole names no operation.

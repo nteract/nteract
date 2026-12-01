@@ -4,6 +4,7 @@ import { projectReadComments } from "./read-comments.mjs";
 import { nodeFields } from "./read-content.mjs";
 import { nodeIds } from "./node-ids.mjs";
 import { readableImageIds } from "./image-ids.mjs";
+import { tableRowsInBlock } from "./table-rows.mjs";
 import { commentMessageState, commentThreadState } from "./comment-content.mjs";
 import {
   nativeRead,
@@ -87,6 +88,14 @@ function nativeNodes(doc, blockId, headings) {
     return null;
   }
   const imageIds = readableImageIds(doc, blockId, tree);
+  let tableRowsByIndex;
+  if (tree.nodes.some((n) => readKind(n) === "table")) {
+    try {
+      tableRowsByIndex = tableRowsInBlock(doc, blockId).byTable;
+    } catch {
+      tableRowsByIndex = undefined;
+    }
+  }
   tree.nodes.forEach((node, nodeIndex) => {
     if (readKind(node) === "heading") {
       while (headings.length && headings.at(-1).level >= node.tag.param) headings.pop();
@@ -96,6 +105,7 @@ function nativeNodes(doc, blockId, headings) {
       });
     }
     const nodeId = ids[nodeIndex].id;
+    const tableRowIds = tableRowsByIndex?.get(nodeIndex)?.map((row) => row.id);
     entries.push({
       // A paragraph of unmarked text has no id; its index stands in.
       key: `${objectId}:${nodeId ?? `unmarked:${nodeIndex}`}`,
@@ -103,7 +113,12 @@ function nativeNodes(doc, blockId, headings) {
       type: readKind(node),
       heading_path: headings.map((heading) => heading.text),
       markdown: readMarkdown([node]),
-      fields: nodeFields(node, { pageId: doc.page_id, imageIds, metadata: tree.metadata }),
+      fields: nodeFields(node, {
+        pageId: doc.page_id,
+        imageIds,
+        tableRowIds,
+        metadata: tree.metadata,
+      }),
       fingerprint: canonical(readFingerprint(node, tree.metadata)),
     });
   });

@@ -3,6 +3,7 @@ import {
   findUniqueVisibleRange,
   locateRange,
   withinNode,
+  withinRow,
   formatChanges,
   formatMatch,
   replacementOf,
@@ -30,17 +31,30 @@ const applyPassage = (doc, key, input, context) =>
  * block's key, and the input scoped to the node its node_id names, if any.
  * Throws node_not_found or wrong_address_kind as page scope does. */
 function passageTarget(index, doc, input) {
+  const kinds = input.op === "set_node" ? ["block", "node"] : ["block", "node", "table-row"];
   const target = resolveAddressFor(index, doc, input.node_id, {
     op: input.op,
     field: "node_id",
-    kinds: ["block", "node"],
+    kinds,
   });
   return {
     key: target.key,
+    target,
     scoped:
-      target.kind === "node"
-        ? { ...input, [withinNode]: { start: target.start, end: target.end } }
-        : input,
+      target.kind === "table-row"
+        ? {
+            ...input,
+            [withinNode]: { start: target.start, end: target.end },
+            [withinRow]: {
+              tableIndex: target.tableIndex,
+              rowIndex: target.rowIndex,
+              start: target.start,
+              end: target.end,
+            },
+          }
+        : target.kind === "node"
+          ? { ...input, [withinNode]: { start: target.start, end: target.end } }
+          : input,
   };
 }
 // The same input checks each operation makes, raised before any guard work.
@@ -106,6 +120,7 @@ function remapTarget(target, patches, conflict) {
   let nodeStart = target.address.start;
   let nodeEnd = target.address.end;
   let markers = target.markers;
+  const childScoped = target.childTarget !== null && target.childTarget !== undefined;
   for (const patch of patches) {
     if (!samePath(patch.path.slice(0, 3), target.path)) continue;
     if (patch.action === "mark" && patch.path.length === 3) continue;
@@ -124,16 +139,20 @@ function remapTarget(target, patches, conflict) {
       inserted = patch.values.length;
       structural = true;
     } else conflict(target, "target_structure_changed");
-    if (removed && at < end && at + removed > start) conflict(target, "target_text_changed");
-    if (inserted && at > start && at < end) conflict(target, "target_text_changed");
     if (
       (structural && at > nodeStart && at < nodeEnd) ||
       (removed &&
         markers.some(
-          (index) => index >= at && index < at + removed && index >= nodeStart && index <= nodeEnd,
+          (index) =>
+            index >= at &&
+            index < at + removed &&
+            index >= nodeStart &&
+            (childScoped ? index < nodeEnd : index <= nodeEnd),
         ))
     )
       conflict(target, "target_structure_changed");
+    if (removed && at < end && at + removed > start) conflict(target, "target_text_changed");
+    if (inserted && at > start && at < end) conflict(target, "target_text_changed");
 
     if (at + removed <= start) {
       start += inserted - removed;
@@ -142,7 +161,7 @@ function remapTarget(target, patches, conflict) {
     if (at + removed <= nodeStart) {
       nodeStart += inserted - removed;
       nodeEnd += inserted - removed;
-    } else if (at < nodeEnd || (!structural && at === nodeEnd)) {
+    } else if (at < nodeEnd || (!structural && inserted > 0 && at === nodeEnd)) {
       nodeEnd += inserted - removed;
     }
     markers = markers
@@ -217,14 +236,33 @@ export function guardPassageEdits(current, baseHeads, operations) {
     const currentIndex = addressIndex(current, currentReads);
     const targets = operations.map((input, i) => {
       let id;
+      let resolvedTarget;
       let range;
       let address;
       try {
         validatePassage(input);
         const found = passageTarget(baseIndex, base, input);
         id = found.key;
+        resolvedTarget = found.target;
         range = findUniqueVisibleRange(base, id, found.scoped, baseReads);
-        address = visibleRangeAddress(base, id, range.start, range.end, baseReads);
+        if (range.start === range.end) {
+          if (input.op === "format_match")
+            throw refused("match_zero", "format_match found an empty cell", "column");
+          // Empty cell or short row: guard the addressed child container directly.
+          address = {
+            index: resolvedTarget.tableIndex,
+            start: resolvedTarget.start,
+            end: resolvedTarget.end,
+            ancestry: null,
+          };
+        } else {
+          address = visibleRangeAddress(base, id, range.start, range.end, baseReads);
+          if (resolvedTarget.kind === "table-row") {
+            // Narrow the conflict window to the addressed child so inserts/deletes
+            // on other rows merge without firing target_structure_changed.
+            address = { ...address, start: resolvedTarget.start, end: resolvedTarget.end };
+          }
+        }
       } catch (error) {
         // A refusal with its own code (unsupported_markdown from
         // replacement_markdown, wrong_address_kind) keeps it, as in page
@@ -234,14 +272,26 @@ export function guardPassageEdits(current, baseHeads, operations) {
           throw atOperation(Object.assign(error, { status: 400 }), i, input);
         throw atOperation(selectorRefusal(error), i, input);
       }
+      const emptyCell = range.start === range.end;
+      const expectedText = emptyCell ? "" : base.blocks[id].richText.slice(range.start, range.end);
+      const cellAnchor =
+        emptyCell && range.resolved?.cell
+          ? A.getCursor(base, range.path, range.resolved.cell.start)
+          : null;
+      const baseCellCount = emptyCell ? (range.resolved?.row?.cells.length ?? 0) : null;
       const target = {
         input,
         key: id,
         ...range,
+        emptyCell,
+        expectedText,
+        cellAnchor,
+        baseCellCount,
+        childTarget: resolvedTarget.kind === "table-row" ? resolvedTarget : null,
         address,
         markers: markerOffsets(baseReads.runs(id)),
-        first: A.getCursor(base, range.path, range.start),
-        last: A.getCursor(base, range.path, range.end - lastWidth(input.match_text)),
+        first: emptyCell ? null : A.getCursor(base, range.path, range.start),
+        last: emptyCell ? null : A.getCursor(base, range.path, range.end - lastWidth(expectedText)),
       };
       if (
         !current.blocks[id] ||
@@ -250,15 +300,41 @@ export function guardPassageEdits(current, baseHeads, operations) {
       )
         conflict(target, "text_object_changed");
       const mapped = remapTarget(target, patches, conflict);
+      let scope;
+      try {
+        scope = passageTarget(currentIndex, current, input);
+      } catch {
+        conflict(target, "target_structure_changed");
+      }
+      if (emptyCell) {
+        let found;
+        try {
+          found = findUniqueVisibleRange(current, id, scope.scoped, currentReads);
+        } catch {
+          conflict(target, "target_structure_changed");
+        }
+        if (cellAnchor !== null) {
+          if (
+            !found.resolved?.cell ||
+            A.getCursor(current, range.path, found.resolved.cell.start) !== cellAnchor
+          )
+            conflict(target, "target_structure_changed");
+          if (found.start !== found.end) conflict(target, "target_text_changed");
+        } else {
+          if (found.resolved?.row?.cells.length !== baseCellCount)
+            conflict(target, "target_structure_changed");
+        }
+        return { ...target, currentStart: found.start, currentEnd: found.end };
+      }
       const start = A.getCursorPosition(current, range.path, target.first);
       const last = A.getCursorPosition(current, range.path, target.last);
-      const end = last + lastWidth(input.match_text);
+      const end = last + lastWidth(expectedText);
       if (
         start !== mapped.start ||
         end !== mapped.end ||
         A.getCursor(current, range.path, start) !== target.first ||
         A.getCursor(current, range.path, last) !== target.last ||
-        current.blocks[id].richText.slice(start, end) !== input.match_text
+        current.blocks[id].richText.slice(start, end) !== expectedText
       )
         conflict(target, "target_text_changed");
       const now = visibleRangeAddress(current, id, start, end, currentReads);
@@ -270,14 +346,6 @@ export function guardPassageEdits(current, baseHeads, operations) {
         )
       )
         conflict(target, "target_formatting_changed");
-      // The node_id names the same node at both revisions, so the operation
-      // goes on unchanged; its node scope resolves again where it applies.
-      let scope;
-      try {
-        scope = passageTarget(currentIndex, current, input);
-      } catch {
-        conflict(target, "target_structure_changed");
-      }
       let found;
       try {
         found = findUniqueVisibleRange(current, id, scope.scoped, currentReads);
@@ -296,8 +364,11 @@ export function guardPassageEdits(current, baseHeads, operations) {
           targets[i].input.op !== "set_node" &&
           targets[j].input.op !== "set_node" &&
           targets[i].key === targets[j].key &&
-          targets[i].start < targets[j].end &&
-          targets[j].start < targets[i].end
+          ((targets[i].start < targets[j].end && targets[j].start < targets[i].end) ||
+            (targets[i].emptyCell &&
+              targets[j].emptyCell &&
+              targets[i].input.node_id === targets[j].input.node_id &&
+              targets[i].resolved?.colIndex === targets[j].resolved?.colIndex))
         )
           conflict(targets[j], "overlapping_batch_targets");
 
@@ -329,12 +400,21 @@ export function guardPassageEdits(current, baseHeads, operations) {
           } catch {
             conflict(target, "batch_changes_target_resolution");
           }
-          if (
-            A.getCursor(draft, target.path, range.start) !== target.first ||
-            A.getCursor(draft, target.path, range.end - lastWidth(target.input.match_text)) !==
-              target.last
-          )
+          if (!target.emptyCell) {
+            if (
+              A.getCursor(draft, target.path, range.start) !== target.first ||
+              A.getCursor(draft, target.path, range.end - lastWidth(target.expectedText)) !==
+                target.last
+            )
+              conflict(target, "batch_changes_target_resolution");
+          } else if (
+            target.cellAnchor !== null &&
+            (!range.resolved?.cell ||
+              A.getCursor(draft, target.path, range.resolved.cell.start) !== target.cellAnchor ||
+              range.start !== range.end)
+          ) {
             conflict(target, "batch_changes_target_resolution");
+          }
           try {
             applyPassage(draft, target.key, input, { anchor, budget, reads });
           } catch (error) {

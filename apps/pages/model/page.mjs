@@ -34,7 +34,14 @@ import {
 import { projectComments } from "./comments.mjs";
 import { COMMENTS_FEATURE } from "./comments-doc.mjs";
 import { orderedBlockIds, positionForInsertion } from "./order.mjs";
-import { anchorOccurrence, formatMatch, replaceMatch, withinNode } from "./replace-match.mjs";
+import {
+  anchorOccurrence,
+  formatMatch,
+  replaceMatch,
+  withinNode,
+  withinRow,
+} from "./replace-match.mjs";
+import { deleteTableRows, insertTableRows } from "./table-rows.mjs";
 import { REFUSED_FIELDS, setNode } from "./set-node.mjs";
 import { listStartWarning } from "./list-start-warning.mjs";
 import { insertOperation, insertedTypes, validAlignment } from "./node-registry.mjs";
@@ -284,8 +291,8 @@ const EDIT_FIELDS = new Map([
   ["delete_node", ["node_id", "through_node_id"]],
   ["replace_nodes", ["node_id", "through_node_id", "markdown"]],
   ["move_nodes", ["node_id", "through_node_id", "after_node_id"]],
-  ["replace_match", [...LOCATOR, "replacement", "replacement_markdown"]],
-  ["format_match", [...LOCATOR, "all", "add", "remove"]],
+  ["replace_match", [...LOCATOR, "column", "replacement", "replacement_markdown"]],
+  ["format_match", [...LOCATOR, "column", "all", "add", "remove"]],
   ["set_node", [...LOCATOR, "type", "attrs", "checked", "language", "heading_level", "align"]],
 ]);
 /** The fields a refusal names as the ones `name` takes: its EDIT_FIELDS
@@ -323,14 +330,14 @@ export function validateEditFields(op) {
 // (model/flow-placement.mjs).
 const PLACE = ["block", "node"];
 const ADDRESSES = new Map([
-  ["insert_markdown", [["after_node_id", PLACE]]],
+  ["insert_markdown", [["after_node_id", ["block", "node", "table-row"]]]],
   ["insert_image", [["after_node_id", PLACE]]],
   ["insert_node", [["after_node_id", PLACE]]],
   [
     "delete_node",
     [
-      ["node_id", ["node"]],
-      ["through_node_id", ["node"]],
+      ["node_id", ["node", "table-row"]],
+      ["through_node_id", ["node", "table-row"]],
     ],
   ],
   [
@@ -349,7 +356,9 @@ const ADDRESSES = new Map([
     ],
   ],
   ["set_image", [["node_id", ["image"]]]],
-  ...[...PASSAGE_OPS].map((name) => [name, [["node_id", ["block", "node"]]]]),
+  ["replace_match", [["node_id", ["block", "node", "table-row"]]]],
+  ["format_match", [["node_id", ["block", "node", "table-row"]]]],
+  ["set_node", [["node_id", ["block", "node"]]]],
 ]);
 const anchorField = (field, value) =>
   (field === "after_node_id" && (value ?? null) === null) ||
@@ -368,7 +377,20 @@ function resolveOperation(index, doc, op) {
 /** A passage operation's input for the matcher: scoped to its node when its
  * node_id names one, and to the whole block when it names a block. */
 const scoped = (op, target) =>
-  target.kind === "node" ? { ...op, [withinNode]: { start: target.start, end: target.end } } : op;
+  target.kind === "table-row"
+    ? {
+        ...op,
+        [withinNode]: { start: target.start, end: target.end },
+        [withinRow]: {
+          tableIndex: target.tableIndex,
+          rowIndex: target.rowIndex,
+          start: target.start,
+          end: target.end,
+        },
+      }
+    : target.kind === "node"
+      ? { ...op, [withinNode]: { start: target.start, end: target.end } }
+      : op;
 const afterKey = (anchor) => (anchor && typeof anchor === "object" ? anchor.key : anchor);
 /** Whether a resolved after_node_id names a top-level node, so the insert
  * writes into that node's block. */
@@ -442,6 +464,20 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
     return;
   }
   if (op.op === "insert_markdown") {
+    if (at.after_node_id?.kind === "table-row") {
+      const { nodes } = insertTableRows(doc, at.after_node_id, op.markdown, {
+        trace,
+        touched,
+        budget: context.budget,
+        reads: context.reads,
+      });
+      return {
+        op: "insert_markdown",
+        block: blockAddress(doc, at.after_node_id.key),
+        ...(at.after_node_id.tableId && { table: at.after_node_id.tableId }),
+        nodes,
+      };
+    }
     const spans = markdownSpans(op.markdown);
     const anchor = insertAnchor(doc, op, at, spans, context);
     if (anchor?.blank) {
@@ -649,14 +685,23 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
     const { op: name, ...rest } = edit;
     return { op: name, node_id: op.node_id, ...rest };
   }
-  if (op.op === "delete_node")
-    return deleteNode(
-      doc,
-      op,
-      { first: target, last: at.through_node_id ?? target },
-      trace,
-      context.reads,
-    );
+  if (op.op === "delete_node") {
+    const last = at.through_node_id ?? target;
+    if (target.kind === "table-row" || last.kind === "table-row") {
+      const { count } = deleteTableRows(doc, op, { first: target, last }, trace, context.reads);
+      return {
+        op: "delete_node",
+        node_id: op.node_id,
+        ...(op.through_node_id !== undefined && {
+          through_node_id: op.through_node_id,
+          deleted: count,
+        }),
+        block: blockAddress(doc, target.key),
+        type: "table-row",
+      };
+    }
+    return deleteNode(doc, op, { first: target, last }, trace, context.reads);
+  }
   if (op.op === "replace_nodes")
     return replaceNodes(
       doc,

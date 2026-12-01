@@ -184,6 +184,7 @@ const editOperation = {
       required: ["type", "attrs"],
     },
     ...locator,
+    column: { ...string, description: "Header text for replace/format_match on a row." },
     replacement: { ...string, description: "Literal text." },
     replacement_markdown: { ...string, description: "Inline Markdown." },
     add: {
