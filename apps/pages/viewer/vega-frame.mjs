@@ -263,6 +263,24 @@ class PagesSVGRenderer extends vega.SVGRenderer {
   }
 }
 
+/** Keep cursor updates scoped to `root` and clear any value outside
+ * `CHART_CURSORS` after Vega's own `setCursor` writer runs. Registering via
+ * `view.add(..., { cursor })` after `new vega.View(...)` guarantees a strictly
+ * higher dataflow rank than `initializeCursor`'s writer (unlike
+ * `addSignalListener`, which shares the signal's rank and runs before it). */
+export function installCursorGuard(view, root) {
+  view.globalCursor(false);
+  if (!view._signals?.cursor) return;
+  view.add(
+    null,
+    () => {
+      const cur = root.style.cursor;
+      if (cur && !CHART_CURSORS.has(cur)) root.style.removeProperty("cursor");
+    },
+    { cursor: view._signals.cursor },
+  );
+}
+
 const PAGES_SVG_RENDERER = "pages-svg";
 vega.renderModule(PAGES_SVG_RENDERER, {
   ...vega.renderModule("svg"),
@@ -610,16 +628,7 @@ export function mountVegaChart(spec, datasetBindings = []) {
         hover: true,
         tooltip: tooltip.call,
       });
-      view.globalCursor(false);
-      view.addSignalListener("cursor", (_name, value) => {
-        const cur =
-          typeof value === "string"
-            ? value
-            : value?.user && value.user !== "default"
-              ? value.user
-              : value?.item;
-        if (cur && !CHART_CURSORS.has(cur)) root.style.removeProperty("cursor");
-      });
+      installCursorGuard(view, root);
       // Track the mounted view immediately so supersede or abort finalizes it
       // even if `runAsync()` is still in flight.
       currentView = view;

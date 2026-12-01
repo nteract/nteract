@@ -14,6 +14,7 @@ import {
   compileChart,
   deniedLoader,
   formatSafeTooltip,
+  installCursorGuard,
   mountVegaChart,
   safePaint,
   sanitizeBindings,
@@ -472,6 +473,29 @@ test("cleanItem and PagesSVGRenderer strip CSS url(), unsafe cursors, and bad pa
   }
   assert.equal(dom.window.document.body.style.cursor, "");
   assert.equal(el.querySelector(".pages-vega-root").style.cursor, "default");
+  // Verify installCursorGuard's dataflow operator ranks *after* Vega's own
+  // setCursor writer by pulsing both an unsafe url() and an allowed cursor.
+  const vegaMod = await import("vega");
+  const { expressionInterpreter } = await import("vega-interpreter");
+  const pulseRoot = dom.window.document.createElement("div");
+  dom.window.document.body.append(pulseRoot);
+  const pulseView = new vegaMod.View(vegaMod.parse({}, null, { ast: true }), {
+    expr: expressionInterpreter,
+    loader: deniedLoader,
+    renderer: "svg",
+    container: pulseRoot,
+  });
+  installCursorGuard(pulseView, pulseRoot);
+  await pulseView.runAsync();
+  pulseView.signal("cursor", { user: "default", item: "pointer" });
+  await pulseView.runAsync();
+  assert.equal(pulseRoot.style.cursor, "pointer", "allowed cursor stays");
+  pulseView.signal("cursor", { user: "default", item: "url(https://evil.example/x), auto" });
+  await pulseView.runAsync();
+  assert.equal(pulseRoot.style.cursor, "", "unsafe cursor cleared after setCursor");
+  assert.equal(dom.window.document.body.style.cursor, "", "body cursor untouched");
+  pulseView.finalize();
+  pulseRoot.remove();
   teardown();
 });
 
