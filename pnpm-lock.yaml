@@ -70,9 +70,15 @@ importers:
       '@lezer/lr':
         specifier: ^1.4.8
         version: 1.4.8
+      '@nteract/mermaid-renderer':
+        specifier: workspace:*
+        version: link:packages/mermaid-renderer
       '@nteract/notebook-host':
         specifier: workspace:*
         version: link:packages/notebook-host
+      '@nteract/sharing-panel':
+        specifier: workspace:*
+        version: link:packages/sharing-panel
       '@nteract/sift':
         specifier: workspace:*
         version: link:packages/sift
@@ -599,6 +605,9 @@ importers:
       '@nteract/session':
         specifier: workspace:*
         version: link:../../packages/session
+      '@nteract/sharing-panel':
+        specifier: workspace:*
+        version: link:../../packages/sharing-panel
       lucide-react:
         specifier: ^0.513.0
         version: 0.513.0(react@19.2.7)
@@ -730,12 +739,18 @@ importers:
       '@nteract/local-oidc':
         specifier: workspace:*
         version: link:../../packages/local-oidc
+      '@nteract/mermaid-renderer':
+        specifier: workspace:*
+        version: link:../../packages/mermaid-renderer
       '@nteract/output-frame':
         specifier: workspace:*
         version: link:../../packages/output-frame
       '@nteract/session':
         specifier: workspace:*
         version: link:../../packages/session
+      '@nteract/sharing-panel':
+        specifier: workspace:*
+        version: link:../../packages/sharing-panel
       '@nteract/sift':
         specifier: 0.7.0-nightly.43424567443
         version: 0.7.0-nightly.43424567443(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -888,6 +903,9 @@ importers:
 
   apps/renderer-test:
     dependencies:
+      '@nteract/mermaid-renderer':
+        specifier: workspace:*
+        version: link:../../packages/mermaid-renderer
       react:
         specifier: 19.2.7
         version: 19.2.7
@@ -973,6 +991,15 @@ importers:
       jose:
         specifier: ^6.2.2
         version: 6.2.2
+
+  packages/mermaid-renderer:
+    dependencies:
+      dompurify:
+        specifier: '*'
+        version: 3.4.17
+      pele:
+        specifier: '*'
+        version: 1.8.0
 
   packages/notebook-host:
     dependencies:
@@ -1098,6 +1125,15 @@ importers:
       '@nteract/identity':
         specifier: workspace:*
         version: link:../identity
+
+  packages/sharing-panel:
+    dependencies:
+      lucide-react:
+        specifier: '*'
+        version: 0.513.0(react@19.2.7)
+      react:
+        specifier: 19.2.7
+        version: 19.2.7
 
   packages/sift:
     dependencies:
@@ -20372,7 +20408,7 @@ snapshots:
       saxes: 6.0.0
       symbol-tree: 3.2.4
       tough-cookie: 6.0.1
-      undici: 7.24.8
+      undici: 7.29.1
       w3c-xmlserializer: 5.0.0
       webidl-conversions: 8.0.1
       whatwg-mimetype: 5.0.0

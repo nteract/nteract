@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useId, useReducer, useRef, useState } from "react";
 import { defer } from "rxjs";
 import { Share2 } from "lucide-react";
-import { SharingPanel, nativePrimitives } from "../../../src/components/sharing/SharingPanel.tsx";
+import { SharingPanel, nativePrimitives } from "@nteract/sharing-panel";
 import { projectPath } from "../shared/routes.mjs";
 import { ROLE_LABELS } from "./sharing-roles.mjs";
 import {

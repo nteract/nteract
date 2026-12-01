@@ -13,7 +13,7 @@ import {
   SharingPanel,
   type SharingPrimitives,
   type SharingScopeSelectProps,
-} from "../../../src/components/sharing/SharingPanel";
+} from "@nteract/sharing-panel";
 import type {
   CloudShareAccessProjection,
   CloudShareAccessRow,
