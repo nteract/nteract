@@ -1,32 +1,46 @@
 /**
  * Token fence for module-singleton viewer stores.
  *
- * Each activation, sign-out reset, or teardown advances the fence so stale
- * async completions captured under a prior lifecycle cannot write into the
- * current mount.
+ * Tracks two distinct identities:
+ * - `activation`: the active mount identity returned by `enter()` and matched
+ *   by `invalidate(expected)` on teardown so a stale disposer cannot clobber a
+ *   newer mount.
+ * - `current`: the work token checked by `isCurrent(token)`, advanced by
+ *   `enter()`, mid-activation `invalidate()` (e.g. sign-out reset), and
+ *   matching teardown `invalidate(expected)`.
  */
 export class ActivationFence {
-  private current: symbol = Symbol("activation");
+  private activation: symbol = Symbol("activation");
+  private current: symbol = Symbol("fence");
 
   /** Current fence token; matches `isCurrent(token)` until invalidated. */
   get token(): symbol {
     return this.current;
   }
 
-  /** Advance the fence, invalidating prior tokens, and return the new token. */
+  /**
+   * Begin a new activation, invalidating prior work tokens, and return the
+   * activation handle to pass to `invalidate(handle)` on teardown.
+   */
   enter(): symbol {
-    this.current = Symbol("activation");
-    return this.current;
+    this.activation = Symbol("activation");
+    this.current = Symbol("fence");
+    return this.activation;
   }
 
   /**
-   * Invalidate prior tokens. When `expected` is provided, only invalidates if
-   * `expected` is still current (preventing a stale teardown from clobbering a
-   * newer activation).
+   * Invalidate prior work tokens. When `expected` is provided, only invalidates
+   * if `expected` still matches the active mount returned by `enter()` (even if
+   * a mid-activation `invalidate()` already rotated `token`).
    */
   invalidate(expected?: symbol): void {
-    if (expected === undefined || this.current === expected) {
-      this.current = Symbol("activation");
+    if (expected === undefined) {
+      this.current = Symbol("fence");
+      return;
+    }
+    if (this.activation === expected) {
+      this.activation = Symbol("activation");
+      this.current = Symbol("fence");
     }
   }
 

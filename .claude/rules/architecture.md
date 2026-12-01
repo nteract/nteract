@@ -12,9 +12,9 @@ paths:
   - crates/notebook-sync/**
   - packages/runtimed/**
   - apps/notebook/src/App.tsx
-  - apps/notebook/src/lib/runtime-state*
-  - apps/notebook/src/lib/project-runtime-stores*
-  - apps/notebook/src/lib/manifest-resolution*
+  - src/components/notebook/state/runtime-state*
+  - apps/notebook/src/lib/frame-pipeline*
+  - src/components/isolated/output-manifest*
   - src/components/widgets/**
 ---
 

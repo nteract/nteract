@@ -4,7 +4,7 @@ paths:
   - crates/runtimed-wasm/**
   - apps/notebook/src/hooks/useAutomergeNotebook*
   - apps/notebook/src/lib/materialize*
-  - apps/notebook/src/lib/notebook-cells*
+  - src/components/notebook/state/cell-store*
 ---
 
 @crates/notebook-doc/AGENTS.md
