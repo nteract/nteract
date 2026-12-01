@@ -177,7 +177,10 @@ test("read_page quotes only a short identifier for an unknown node, and replace_
           markdown: "x",
         },
       ]),
-    (error) => error.code === "markdownless_node",
+    (error) =>
+      error.code === "markdownless_node" &&
+      /a node this version of Pages doesn't know/.test(error.message) &&
+      !error.message.includes("<b>"),
   );
 });
 
