@@ -505,7 +505,7 @@ try {
   await expect(owner.getByRole("heading", { name: "Pages", exact: true })).toBeVisible({
     timeout: 60000,
   });
-  const desktopPages = owner.getByRole("list", { name: "Pages", exact: true });
+  const desktopPages = owner.getByRole("list", { name: "Today", exact: true });
   const desktopRow = (name) =>
     desktopPages
       .getByRole("listitem")
@@ -709,7 +709,7 @@ try {
   };
 
   await phone.goto(`${origin}/pages`);
-  const allPages = phone.getByRole("list", { name: "Pages", exact: true });
+  const allPages = phone.getByRole("list", { name: "Today", exact: true });
   await expect(phone.getByRole("heading", { name: "Pages", exact: true })).toBeVisible({
     timeout: 60000,
   });
@@ -1117,6 +1117,8 @@ try {
   await alice.keyboard.press("Escape");
   await expect(menu("Group")).toBeFocused();
   await choose("Sort", "Last activity");
+  await expect(alice).toHaveURL(at(""));
+  await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Date");
   await choose("Group", "Project");
   await expect(alice).toHaveURL(at("?group=project"));
   const heading = (name) => alice.getByRole("heading", { level: 2, name: new RegExp(`^${name}`) });
@@ -1225,24 +1227,28 @@ try {
   await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Project");
   await alice.goBack();
   await expect(alice).toHaveURL(at(""));
-  await expect(alice.locator(".library-group")).toHaveCount(0);
+  await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Date");
+  await expect(heading("Today")).toBeVisible();
   await alice.goForward();
   await expect(alice).toHaveURL(at("?group=project"));
   await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
   complete("Sort by title, then group by Project; the address survives reload, Back and Forward");
 
+  await choose("Group", "None");
+  await expect(alice).toHaveURL(at("?group=none"));
+  await expect(alice.locator(".library-group")).toHaveCount(0);
   await choose("Group", "Date");
-  await expect(alice).toHaveURL(at("?group=date"));
+  await expect(alice).toHaveURL(at(""));
   await expect(heading("Today")).toBeVisible();
   // Back and Forward over a grouping: the mounted library regroups the rows
   // it has, with nothing on the wire, and focus stays on the menu.
   const groupMark = toolCalls.length;
   await menu("Group").focus();
   await alice.goBack();
-  await expect(alice).toHaveURL(at("?group=project"));
-  await expect(heading("Shared with you")).toBeVisible();
+  await expect(alice).toHaveURL(at("?group=none"));
+  await expect(alice.locator(".library-group")).toHaveCount(0);
   await alice.goForward();
-  await expect(alice).toHaveURL(at("?group=date"));
+  await expect(alice).toHaveURL(at(""));
   await expect(heading("Today")).toBeVisible();
   await expect(menu("Group")).toBeFocused();
   assert.deepEqual(
@@ -1258,7 +1264,7 @@ try {
   });
   const backMark = toolCalls.length;
   await alice.goBack();
-  await expect(alice).toHaveURL(at("?group=date"));
+  await expect(alice).toHaveURL(at(""));
   await expect(heading("Today")).toBeVisible({ timeout: 30000 });
   assert.deepEqual(
     await listingsSince(backMark),

@@ -402,7 +402,7 @@ test("?grid=1 opens the library on the grid; a no-query reload keeps the stored 
     history.replaceState(null, "", "/pages?grid=1");
     await boot(signedIn, listing);
     await settle();
-    assert.ok(document.querySelector('ul.index-grid[aria-label="Pages"]'), "the grid shows");
+    assert.ok(document.querySelector('ul.index-grid[aria-label="No date"]'), "the grid shows");
     const toggle = document.querySelector('[role="group"][aria-label="Display"]');
     assert.equal(
       toggle.querySelector('[aria-label="Grid view"]').getAttribute("aria-pressed"),
@@ -589,25 +589,42 @@ test("Back and Forward over a grouping ask for nothing", async () => {
   const app = await boot(signedIn, gatedCatalog({}));
   await settle();
   const from = app.requests.length;
-  const group = document.querySelector('button[aria-label^="Group: "]');
-  await click(group);
-  await click(
-    [...document.querySelectorAll('[role="menuitemradio"]')].find(
-      (item) => item.querySelector(".library-menu-label").textContent === "Project",
-    ),
-  );
-  await settle();
+  const pickGroup = async (label) => {
+    await click(document.querySelector('button[aria-label^="Group: "]'));
+    await click(
+      [...document.querySelectorAll('[role="menuitemradio"]')].find(
+        (item) => item.querySelector(".library-menu-label").textContent === label,
+      ),
+    );
+    await settle();
+  };
+  await pickGroup("Project");
   assert.equal(location.pathname + location.search, "/?group=project");
   const control = document.querySelector('button[aria-label^="Group: "]');
   control.focus();
   history.back();
   await settle();
   assert.equal(location.pathname + location.search, "/");
-  assert.equal(markup(".library-group"), null);
+  assert.equal(
+    document.querySelector(".library-group-heading")?.dataset.accent,
+    "date",
+    "Back restores default date grouping",
+  );
   history.forward();
   await settle();
   assert.equal(location.pathname + location.search, "/?group=project");
-  assert.ok(document.querySelector(".library-group"), "the groups come back");
+  assert.equal(
+    document.querySelector(".library-group-heading")?.dataset.accent,
+    "items",
+    "the Project groups come back",
+  );
+  await pickGroup("None");
+  assert.equal(location.pathname + location.search, "/?group=none");
+  assert.equal(markup(".library-group"), null);
+  history.back();
+  await settle();
+  assert.equal(location.pathname + location.search, "/?group=project");
+  assert.ok(document.querySelector(".library-group"));
   assert.deepEqual(listings(app.requests, from), { list_pages: 0, list_projects: 0 });
   assert.equal(document.activeElement, control, "focus stays on the control");
   history.replaceState(null, "", "/");
