@@ -5,7 +5,7 @@
  *
  * One InboxNext lives as long as its chunk, so the threads it took the
  * person to (`visited`) last for the tab, across Pages; `bind` with another
- * account forgets them. Reads are latest only: each `fetch` effect replaces
+ * account forgets them, and a new message in one makes it next again. Reads are latest only: each `fetch` effect replaces
  * the read in flight (switchMap), which aborts it, and `cancel` drops it.
  * Nothing reads on a timer: the panel asks when it shows a thread, and the
  * control when it is pressed.
@@ -52,6 +52,7 @@ export function nextRows(answer) {
       page_id: row.page_id,
       thread_id: row.thread_id,
       title: typeof row.title === "string" ? row.title : "",
+      message_id: typeof row.last?.message_id === "string" ? row.last.message_id : "",
     }));
 }
 

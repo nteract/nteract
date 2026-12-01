@@ -2,14 +2,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runTable } from "../shared/machine-test.mjs";
-import { NEXT_INITIAL, REJECT, nextMachine, threadKey } from "./comment-inbox-next-machine.mjs";
+import { NEXT_INITIAL, REJECT, nextMachine, visitKey } from "./comment-inbox-next-machine.mjs";
 import { InboxNext, NEXT_PAGE_SIZE, nextRows } from "./comment-inbox-next.mjs";
 
 const ME = "user:me";
 const A = "1a160b47-6df1-4983-81eb-00000000000a";
 const B = "1a160b47-6df1-4983-81eb-00000000000b";
-/** @param {string} page @param {string} thread */
-const row = (page, thread) => ({ page_id: page, thread_id: thread, title: `Page ${page.at(-1)}` });
+/** @param {string} page @param {string} thread @param {string} [message] its newest message */
+const row = (page, thread, message = "m1") => ({
+  page_id: page,
+  thread_id: thread,
+  title: `Page ${page.at(-1)}`,
+  message_id: message,
+});
 const ROW_A1 = row(A, "t1");
 const ROW_A2 = row(A, "t2");
 const ROW_B1 = row(B, "t1");
@@ -54,7 +59,7 @@ const ROWS = [
   {
     case: "other",
     note: "a reset forgets the threads visited",
-    state: state({ visited: [threadKey(ROW_B1)] }),
+    state: state({ visited: [visitKey(ROW_B1)] }),
     event: { type: "bind", principal: "user:other" },
     expect: rebound(2),
   },
@@ -176,9 +181,19 @@ const ROWS = [
   {
     case: "offer",
     note: "a thread already visited is passed over",
-    state: { ...loading, visited: [threadKey(ROW_B1)] },
+    state: { ...loading, visited: [visitKey(ROW_B1)] },
     event: { type: "answered", read: 2, rows: [ROW_B1, ROW_A2] },
-    expect: { state: { ...offered, next: ROW_A2, visited: [threadKey(ROW_B1)] }, effects: [] },
+    expect: { state: { ...offered, next: ROW_A2, visited: [visitKey(ROW_B1)] }, effects: [] },
+  },
+  {
+    case: "offer",
+    note: "a visited thread with a message since the visit is offered again",
+    state: { ...loading, visited: [visitKey(ROW_B1)] },
+    event: { type: "answered", read: 2, rows: [row(B, "t1", "m2"), ROW_A2] },
+    expect: {
+      state: { ...offered, next: row(B, "t1", "m2"), visited: [visitKey(ROW_B1)] },
+      effects: [],
+    },
   },
   {
     case: "none",
@@ -192,7 +207,7 @@ const ROWS = [
     state: following,
     event: { type: "answered", read: 2, rows: [ROW_A1, ROW_B1] },
     expect: {
-      state: { ...none, visited: [threadKey(ROW_B1)] },
+      state: { ...none, visited: [visitKey(ROW_B1)] },
       effects: [{ type: "open", ...ROW_B1 }],
     },
   },
@@ -282,7 +297,7 @@ test("nextRows keeps the rows that name a Page and a thread", () => {
   assert.deepEqual(
     nextRows({
       threads: [
-        { page_id: A, thread_id: "t1", title: "Plan", status: "open" },
+        { page_id: A, thread_id: "t1", title: "Plan", status: "open", last: { message_id: "m7" } },
         { page_id: "", thread_id: "t2" },
         { page_id: B },
         null,
@@ -290,8 +305,8 @@ test("nextRows keeps the rows that name a Page and a thread", () => {
       ],
     }),
     [
-      { page_id: A, thread_id: "t1", title: "Plan" },
-      { page_id: B, thread_id: "t3", title: "" },
+      { page_id: A, thread_id: "t1", title: "Plan", message_id: "m7" },
+      { page_id: B, thread_id: "t3", title: "", message_id: "" },
     ],
   );
   assert.deepEqual(nextRows(null), []);
@@ -324,9 +339,10 @@ function harness() {
     onOtherAccount: () => otherAccount++,
   });
   next.opener((page_id, link) => opened.push({ page_id, link }));
-  /** Answer the latest read with `rows` for `principal`. */
-  const answer = async (/** @type {object[]} */ rows, principal = ME) => {
-    calls.at(-1)?.resolve({ principal, threads: rows, unread: { waiting: rows.length } });
+  /** Answer the latest read with `rows`, as the host lists them, for `principal`. */
+  const answer = async (/** @type {ReturnType<typeof row>[]} */ rows, principal = ME) => {
+    const threads = rows.map(({ message_id, ...listed }) => ({ ...listed, last: { message_id } }));
+    calls.at(-1)?.resolve({ principal, threads, unread: { waiting: rows.length } });
     await settle();
   };
   return {
@@ -412,6 +428,11 @@ test("a read-only credential, whose threads stay unread, never goes round in a l
   assert.equal(h.snapshot().name, "ready");
   assert.equal(h.snapshot().next, null);
   assert.equal(h.opened.length, 2);
+  // A message since the visit makes B's thread next again.
+  const replied = row(B, "t1", "m2");
+  h.next.show(A, "t1");
+  await h.answer([replied, ROW_A1]);
+  assert.deepEqual(h.snapshot().next, replied);
   // Another account starts with nothing visited.
   h.next.bind("user:other");
   h.next.show(A, "t1");

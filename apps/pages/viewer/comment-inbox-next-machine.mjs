@@ -9,7 +9,8 @@
  * (`visited`). The thread on screen is left out here, not by the server, so
  * a read mark that hasn't landed yet can't offer the same thread again; and
  * `visited` keeps a credential that sends no marks (read-only) from going
- * round in a loop.
+ * round in a loop. `visited` holds each thread with its newest message, so
+ * a thread that got a message since the visit is offered again.
  *
  * States, each for one account (`principal`):
  * - idle: no thread shows with something waiting, or the last read failed.
@@ -43,7 +44,7 @@
 import { defineMachine, reject } from "../shared/machine.mjs";
 
 /**
- * @typedef {{ page_id: string, thread_id: string, title: string }} NextRow
+ * @typedef {{ page_id: string, thread_id: string, title: string, message_id: string }} NextRow
  * @typedef {"idle" | "loading" | "ready" | "unavailable"} NextName
  * @typedef {{
  *   name: NextName,
@@ -68,9 +69,11 @@ import { defineMachine, reject } from "../shared/machine.mjs";
  * @typedef {{ state: NextState, effects: NextEffect[], rejected?: string }} NextStep
  */
 
-/** The key `visited` keeps for a thread. */
-export const threadKey = (/** @type {{ page_id: string, thread_id: string }} */ row) =>
+/** A thread, whatever it holds. */
+const threadKey = (/** @type {{ page_id: string, thread_id: string }} */ row) =>
   `${row.page_id}/${row.thread_id}`;
+/** The key `visited` keeps for a row: the thread as of its newest message. */
+export const visitKey = (/** @type {NextRow} */ row) => `${threadKey(row)}/${row.message_id}`;
 
 /** @param {boolean} condition @param {string} message */
 const check = (condition, message) => {
@@ -84,6 +87,7 @@ const isRead = (value) => Number.isSafeInteger(value) && /** @type {number} */ (
 const checkRow = (value) => {
   check(isText(value?.page_id) && isText(value?.thread_id), "a row names a Page and thread");
   check(typeof value.title === "string", "a row has a title");
+  check(typeof value.message_id === "string", "a row names its newest message");
 };
 /** @param {any} value */
 const checkState = (value) => {
@@ -264,10 +268,15 @@ function transition(current, input) {
   if (input.type === "failed") return { state: away(current, "idle"), effects: [] };
   const here = threadKey(shown(current));
   const found = input.rows.find(
-    (row) => threadKey(row) !== here && !current.visited.includes(threadKey(row)),
+    (row) => threadKey(row) !== here && !current.visited.includes(visitKey(row)),
   );
   const next = found
-    ? { page_id: found.page_id, thread_id: found.thread_id, title: found.title }
+    ? {
+        page_id: found.page_id,
+        thread_id: found.thread_id,
+        title: found.title,
+        message_id: found.message_id,
+      }
     : null;
   if (current.follow && next)
     return {
@@ -276,7 +285,7 @@ function transition(current, input) {
         name: "ready",
         follow: false,
         next: null,
-        visited: [...current.visited, threadKey(next)],
+        visited: [...current.visited, visitKey(next)],
       },
       effects: [{ type: "open", ...next }],
     };
