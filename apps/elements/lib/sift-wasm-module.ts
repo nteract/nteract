@@ -7,7 +7,9 @@ let loadedModule: SiftWasmModule | null = null;
 const siftWasmPublicModule: string = "/wasm/sift_wasm.js";
 
 async function loadModule(): Promise<SiftWasmModule> {
-  modulePromise ??= import(/* webpackIgnore: true */ siftWasmPublicModule) as Promise<SiftWasmModule>;
+  modulePromise ??= import(
+    /* webpackIgnore: true */ siftWasmPublicModule
+  ) as Promise<SiftWasmModule>;
   return modulePromise;
 }
 

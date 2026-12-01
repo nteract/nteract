@@ -1824,6 +1824,8 @@ pub async fn create_notebook(options: Option<CreateNotebookOptions>) -> Result<S
     let notebook_id = result.info.notebook_id.clone();
     let (blob_base_url, blob_store_path) = resolve_blob_paths(&socket_path).await;
 
+    notebook_sync::presence::announce(&result.handle, Some(&actor_label)).await;
+
     let state = SessionState {
         handle: Some(result.handle),
         _broadcast_rx: Some(result.broadcast_rx),
@@ -1834,12 +1836,6 @@ pub async fn create_notebook(options: Option<CreateNotebookOptions>) -> Result<S
         working_dir: working_dir.map(|p| p.to_string_lossy().to_string()),
         peer_label: actor_label.clone(),
     };
-
-    notebook_sync::presence::announce(
-        state.handle.as_ref().expect("handle set"),
-        Some(&actor_label),
-    )
-    .await;
 
     Ok(Session {
         notebook_id,
@@ -1913,6 +1909,8 @@ pub async fn open_notebook_path(
     let (blob_base_url, blob_store_path) = resolve_blob_paths(&socket_path).await;
     let runtime = runtime_from_handle(&result.handle);
 
+    notebook_sync::presence::announce(&result.handle, Some(&actor_label)).await;
+
     let state = SessionState {
         handle: Some(result.handle),
         _broadcast_rx: Some(result.broadcast_rx),
@@ -1923,12 +1921,6 @@ pub async fn open_notebook_path(
         working_dir: None,
         peer_label: actor_label.clone(),
     };
-
-    notebook_sync::presence::announce(
-        state.handle.as_ref().expect("handle set"),
-        Some(&actor_label),
-    )
-    .await;
 
     Ok(Session {
         notebook_id,
@@ -1964,6 +1956,8 @@ pub async fn open_notebook(
     // Try to hydrate kernel state from the RuntimeStateDoc.
     let runtime = runtime_from_handle(&result.handle);
 
+    notebook_sync::presence::announce(&result.handle, Some(&actor_label)).await;
+
     let state = SessionState {
         handle: Some(result.handle),
         _broadcast_rx: Some(result.broadcast_rx),
@@ -1974,12 +1968,6 @@ pub async fn open_notebook(
         working_dir: None,
         peer_label: actor_label.clone(),
     };
-
-    notebook_sync::presence::announce(
-        state.handle.as_ref().expect("handle set"),
-        Some(&actor_label),
-    )
-    .await;
 
     Ok(Session {
         notebook_id,

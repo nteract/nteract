@@ -58,11 +58,7 @@ describe("blob-port store", () => {
 
   it("deduplicates concurrent refresh calls", async () => {
     mockResolver.mockResolvedValueOnce(resolverFor(9999));
-    const [a, b, c] = await Promise.all([
-      refreshBlobPort(),
-      refreshBlobPort(),
-      refreshBlobPort(),
-    ]);
+    const [a, b, c] = await Promise.all([refreshBlobPort(), refreshBlobPort(), refreshBlobPort()]);
     expect(a).toBe(9999);
     expect(b).toBe(9999);
     expect(c).toBe(9999);

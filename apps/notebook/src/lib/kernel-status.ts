@@ -19,12 +19,7 @@ export {
   type RuntimeStatusKey,
 } from "runtimed";
 
-import {
-  KERNEL_STATUS,
-  RUNTIME_STATUS,
-  type KernelStatus,
-  type RuntimeStatusKey,
-} from "runtimed";
+import { KERNEL_STATUS, RUNTIME_STATUS, type KernelStatus, type RuntimeStatusKey } from "runtimed";
 
 export function getTrustApprovalHandoffDisplayStatus({
   pending,

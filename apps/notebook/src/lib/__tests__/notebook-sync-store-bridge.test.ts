@@ -1,18 +1,6 @@
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Subject } from "rxjs";
-import type {
-  ExecutionViewChangeset,
-  PoolState,
-  RuntimeState,
-  SessionStatus,
-} from "runtimed";
+import type { ExecutionViewChangeset, PoolState, RuntimeState, SessionStatus } from "runtimed";
 import type { CellChangeset } from "../cell-changeset";
 import {
   startNotebookSyncStoreBridge,
@@ -41,8 +29,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../frame-pipeline", () => ({
   materializeChangeset: mocks.materializeChangeset,
-  publishProgressiveInitialStructureSlice:
-    mocks.publishProgressiveInitialStructureSlice,
+  publishProgressiveInitialStructureSlice: mocks.publishProgressiveInitialStructureSlice,
 }));
 
 vi.mock("../logger", () => ({
@@ -116,9 +103,7 @@ function createHandle() {
   return {
     get_cell_ids: vi.fn(() => ["cell-1"]),
     get_cell_execution_id: vi.fn(() => "exec-1"),
-    get_cell_outputs: vi.fn(() => [
-      { output_id: "out-1", output_type: "stream" },
-    ]),
+    get_cell_outputs: vi.fn(() => [{ output_id: "out-1", output_type: "stream" }]),
   } as unknown as NotebookHandle;
 }
 
@@ -139,10 +124,7 @@ function createEngineSubjects() {
   };
 
   const engine = Object.fromEntries(
-    Object.entries(subjects).map(([key, subject]) => [
-      key,
-      subject.asObservable(),
-    ]),
+    Object.entries(subjects).map(([key, subject]) => [key, subject.asObservable()]),
   ) as NotebookSyncStoreBridgeOptions["engine"];
 
   return { engine, subjects };
@@ -233,9 +215,7 @@ describe("startNotebookSyncStoreBridge", () => {
 
     subjects.sessionStatus$.next(failedStatus("source_degraded: no baseline"));
 
-    expect(onInitialLoadFailed).toHaveBeenCalledWith(
-      "source_degraded: no baseline",
-    );
+    expect(onInitialLoadFailed).toHaveBeenCalledWith("source_degraded: no baseline");
     expect(onInitialLoadRecovered).not.toHaveBeenCalled();
 
     // A later live session reporting any non-failed phase clears the latch.
@@ -268,9 +248,7 @@ describe("startNotebookSyncStoreBridge", () => {
     expect(mocks.applyExecutionViewChangeset).toHaveBeenCalledWith(
       projectExecutionViewChangeset.mock.results[0].value,
     );
-    expect(mocks.seedOutputStoresFromHandle).toHaveBeenCalledWith(handle, [
-      "cell-1",
-    ]);
+    expect(mocks.seedOutputStoresFromHandle).toHaveBeenCalledWith(handle, ["cell-1"]);
     expect(setInitialLoadReadyForMutations).toHaveBeenLastCalledWith(true);
     expect(refreshCanAcceptCellMutations).toHaveBeenCalledTimes(1);
     expect(setIsLoading).toHaveBeenLastCalledWith(false);
@@ -280,11 +258,7 @@ describe("startNotebookSyncStoreBridge", () => {
   });
 
   it("keeps mutations disabled while a room source is streaming", async () => {
-    const {
-      bridge,
-      setInitialLoadReadyForMutations,
-      subjects,
-    } = startBridge();
+    const { bridge, setInitialLoadReadyForMutations, subjects } = startBridge();
 
     subjects.sessionStatus$.next(streamingStatus());
     subjects.initialSyncComplete$.next();
@@ -423,9 +397,7 @@ describe("startNotebookSyncStoreBridge", () => {
     expect(mocks.emitPresence).toHaveBeenCalledWith({ type: "presence" });
     expect(mocks.setRuntimeState).toHaveBeenCalledWith(runtimeState);
     expect(mocks.setPoolState).toHaveBeenCalledWith(poolState);
-    expect(mocks.applyExecutionViewChangeset).toHaveBeenCalledWith(
-      executionChanges,
-    );
+    expect(mocks.applyExecutionViewChangeset).toHaveBeenCalledWith(executionChanges);
     expect(mocks.applyOutputChangeset).toHaveBeenCalledWith(
       [["out-1", { output_type: "stream" }]],
       ["out-old"],
@@ -453,8 +425,7 @@ describe("startNotebookSyncStoreBridge", () => {
   });
 
   it("defers initial full materialization while file load is streaming", async () => {
-    const { bridge, handle, materializeCells, setIsLoading, subjects } =
-      startBridge();
+    const { bridge, handle, materializeCells, setIsLoading, subjects } = startBridge();
 
     subjects.sessionStatus$.next(streamingStatus());
     subjects.initialSyncComplete$.next();
@@ -466,13 +437,10 @@ describe("startNotebookSyncStoreBridge", () => {
     subjects.sessionStatus$.next(readyStatus());
     await flushMicrotasks();
 
-    expect(mocks.publishProgressiveInitialStructureSlice).toHaveBeenCalledWith(
-      handle,
-      {
-        outputCache: expect.any(Map),
-        progressiveStructuralBatchSize: 3,
-      },
-    );
+    expect(mocks.publishProgressiveInitialStructureSlice).toHaveBeenCalledWith(handle, {
+      outputCache: expect.any(Map),
+      progressiveStructuralBatchSize: 3,
+    });
     expect(materializeCells).toHaveBeenCalledTimes(1);
     expect(setIsLoading).toHaveBeenLastCalledWith(false);
 
@@ -712,12 +680,8 @@ describe("startNotebookSyncStoreBridge", () => {
   it("ignores in-flight materializeChangeset result if stopped before it resolves", async () => {
     const work = deferred();
     mocks.materializeChangeset.mockImplementationOnce(() => work.promise);
-    const {
-      bridge,
-      projectExecutionViewChangeset,
-      refreshCanAcceptCellMutations,
-      subjects,
-    } = startBridge();
+    const { bridge, projectExecutionViewChangeset, refreshCanAcceptCellMutations, subjects } =
+      startBridge();
 
     subjects.cellChanges$.next(null);
     expect(mocks.materializeChangeset).toHaveBeenCalledTimes(1);

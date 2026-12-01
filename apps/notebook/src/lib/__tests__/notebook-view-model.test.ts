@@ -148,33 +148,33 @@ function outlineTitles(): string[] {
   return createNotebookViewModelFromNotebookCells().outlineItems.map((item) => item.title);
 }
 
-function testMarkdownProjection(source: string): NonNullable<Extract<NotebookCell, { cell_type: "markdown" }>["markdownProjection"]> {
+function testMarkdownProjection(
+  source: string,
+): NonNullable<Extract<NotebookCell, { cell_type: "markdown" }>["markdownProjection"]> {
   return JSON.parse(testMarkdownProjector(source));
 }
 
 function testMarkdownProjector(source: string): string {
-  const anchors = source
-    .split(/\r?\n/)
-    .flatMap((line, index) => {
-      const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
-      if (!match) return [];
-      const title = match[2].trim();
-      const slug = title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "");
-      return [
-        {
-          anchorId: `anchor:${slug}`,
-          blockId: `block:${index}`,
-          level: match[1].length,
-          slug,
-          sourceSpanByte: [0, source.length],
-          sourceSpanUtf16: [0, source.length],
-          title,
-        },
-      ];
-    });
+  const anchors = source.split(/\r?\n/).flatMap((line, index) => {
+    const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
+    if (!match) return [];
+    const title = match[2].trim();
+    const slug = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return [
+      {
+        anchorId: `anchor:${slug}`,
+        blockId: `block:${index}`,
+        level: match[1].length,
+        slug,
+        sourceSpanByte: [0, source.length],
+        sourceSpanUtf16: [0, source.length],
+        title,
+      },
+    ];
+  });
   return JSON.stringify({
     version: 1,
     engine: "test",

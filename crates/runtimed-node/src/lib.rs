@@ -18,6 +18,7 @@
 //! Phase 2 (follow-on) will refactor the body of this crate to reuse a
 //! shared `runtimed-session` crate extracted from `runtimed-py`.
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 #![deny(clippy::all)]
 
 use napi_derive::napi;

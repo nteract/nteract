@@ -90,12 +90,7 @@ describe("createCrdtBridge capability gating", () => {
     const bridge = createCrdtBridge({
       getHandle: () =>
         ({
-          splice_source: (
-            _cellId: string,
-            index: number,
-            deleteCount: number,
-            text: string,
-          ) => {
+          splice_source: (_cellId: string, index: number, deleteCount: number, text: string) => {
             source = `${source.slice(0, index)}${text}${source.slice(index + deleteCount)}`;
             return true;
           },
@@ -130,12 +125,7 @@ describe("createCrdtBridge capability gating", () => {
     const bridge = createCrdtBridge({
       getHandle: () =>
         ({
-          splice_source: (
-            _cellId: string,
-            index: number,
-            deleteCount: number,
-            text: string,
-          ) => {
+          splice_source: (_cellId: string, index: number, deleteCount: number, text: string) => {
             source = `${source.slice(0, index)}${text}${source.slice(index + deleteCount)}`;
             return true;
           },
@@ -170,12 +160,7 @@ describe("createCrdtBridge capability gating", () => {
     const bridge = createCrdtBridge({
       getHandle: () =>
         ({
-          splice_source: (
-            _cellId: string,
-            index: number,
-            deleteCount: number,
-            text: string,
-          ) => {
+          splice_source: (_cellId: string, index: number, deleteCount: number, text: string) => {
             source = `${source.slice(0, index)}${text}${source.slice(index + deleteCount)}`;
             return true;
           },

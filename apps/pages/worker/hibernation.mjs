@@ -1,4 +1,13 @@
+// @ts-check
 import { SESSION_KEYRING_MAX_KEYS } from "@nteract/session";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesIdentity} PagesIdentity
+ * @typedef {import("../types/pages.d.ts").PagesCompactIdentity} PagesCompactIdentity
+ * @typedef {import("../types/pages.d.ts").PagesSessionCheck} PagesSessionCheck
+ * @typedef {import("../types/pages.d.ts").PagesUsageState} PagesUsageState
+ * @typedef {import("../types/pages.d.ts").PagesSocketAttachment} PagesSocketAttachment
+ */
 
 /**
  * Durable Object WebSocket hibernation attachment codec and unified alarm
@@ -39,10 +48,14 @@ export const MAX_STORED_JOINED = 1_024;
  * sockets, and otherwise stays until `forgetContent()`: a few hundred bytes of
  * document ids, nothing else. */
 export const SOCKET_JOINED_PREFIX = "host/socket-joined/";
+/** @param {string} senderId */
 export const socketJoinedKey = (senderId) => `${SOCKET_JOINED_PREFIX}${senderId}`;
 
 /** The document ids stored under `socketJoinedKey`, or `null` when the value is
- * missing or not a list of at most `MAX_STORED_JOINED` non-empty strings. */
+ * missing or not a list of at most `MAX_STORED_JOINED` non-empty strings.
+ * @param {unknown} value
+ * @returns {string[] | null}
+ */
 export function parseStoredJoined(value) {
   if (!Array.isArray(value) || value.length > MAX_STORED_JOINED) return null;
   if (!value.every((id) => typeof id === "string" && id.length > 0)) return null;
@@ -54,7 +67,10 @@ const encoder = new TextEncoder();
 /** Strip proof/cookie/provenance fields from an admitted identity, keeping only
  * the fields `DocumentPolicy`, `principalOf`, `organizationLeases`, and usage
  * logging need after hibernation wake (including `namespace` on domain and
- * organization leases). */
+ * organization leases).
+ * @param {PagesIdentity | null | undefined} identity
+ * @returns {PagesCompactIdentity | null}
+ */
 export function compactIdentity(identity) {
   if (!identity || typeof identity !== "object") return null;
   const domainAccess =
@@ -91,7 +107,25 @@ export function compactIdentity(identity) {
 /** Build a size-checked JSON-safe attachment object for `ws.serializeAttachment`,
  * or `null` if `sessionCheck` is absent or the payload exceeds `ATTACHMENT_MAX_BYTES`.
  * With `joinedStored`, it is a version 2 attachment: `joined` is ignored and
- * written empty, because the host keeps the list under `socketJoinedKey`. */
+ * written empty, because the host keeps the list under `socketJoinedKey`.
+ * @param {{
+ *   senderId?: string;
+ *   started: number;
+ *   expiresAt?: number;
+ *   reauthAt?: number;
+ *   projectBound?: boolean;
+ *   joined?: Iterable<string>;
+ *   joinedStored?: boolean;
+ *   features?: Iterable<string>;
+ *   formats?: unknown[];
+ *   access?: { role: string; [key: string]: unknown } | null;
+ *   identity?: PagesIdentity | null;
+ *   sessionCheck?: PagesSessionCheck | null;
+ *   usageState?: PagesUsageState;
+ *   pageId?: string | null;
+ * }} input
+ * @returns {PagesSocketAttachment | null}
+ */
 export function encodeSocketAttachment({
   senderId,
   started,
@@ -110,6 +144,7 @@ export function encodeSocketAttachment({
 }) {
   const compact = compactIdentity(identity);
   if (!compact || !senderId || !access || !sessionCheck) return null;
+  /** @type {PagesSocketAttachment} */
   const attachment = {
     v: joinedStored ? ATTACHMENT_JOINED_STORED_VERSION : ATTACHMENT_VERSION,
     senderId,
@@ -134,8 +169,13 @@ export function encodeSocketAttachment({
 /** Validate a value returned by `ws.deserializeAttachment()`. Returns `null` if
  * missing, from an unknown version, or structurally invalid. A version 2
  * attachment parses with `joinedStored: true` and an empty `joined`; the host
- * reads the list from its storage. */
-export function parseSocketAttachment(raw) {
+ * reads the list from its storage.
+ * @param {unknown} rawValue
+ * @returns {PagesSocketAttachment | null}
+ */
+export function parseSocketAttachment(rawValue) {
+  /** @type {any} */
+  const raw = rawValue;
   if (!raw || typeof raw !== "object") return null;
   if (raw.v !== ATTACHMENT_VERSION && raw.v !== ATTACHMENT_JOINED_STORED_VERSION) return null;
   const joinedStored = raw.v === ATTACHMENT_JOINED_STORED_VERSION;
@@ -150,7 +190,7 @@ export function parseSocketAttachment(raw) {
     raw.sessionCheck.entries.length >= 1 &&
     raw.sessionCheck.entries.length <= SESSION_KEYRING_MAX_KEYS &&
     raw.sessionCheck.entries.every(
-      (entry) =>
+      (/** @type {any} */ entry) =>
         entry &&
         typeof entry.kid === "string" &&
         entry.kid.length > 0 &&
@@ -160,7 +200,10 @@ export function parseSocketAttachment(raw) {
     typeof raw.sessionCheck.origin === "string" &&
     raw.sessionCheck.origin.length > 0
       ? {
-          entries: raw.sessionCheck.entries.map((entry) => ({ kid: entry.kid, id: entry.id })),
+          entries: raw.sessionCheck.entries.map((/** @type {any} */ entry) => ({
+            kid: entry.kid,
+            id: entry.id,
+          })),
           origin: raw.sessionCheck.origin,
         }
       : null;
@@ -172,9 +215,11 @@ export function parseSocketAttachment(raw) {
     expiresAt: Number.isFinite(raw.expiresAt) ? raw.expiresAt : undefined,
     reauthAt: Number.isFinite(raw.reauthAt) ? raw.reauthAt : undefined,
     projectBound: raw.projectBound === true,
-    joined: joinedStored ? [] : raw.joined.filter((id) => typeof id === "string"),
+    joined: joinedStored
+      ? []
+      : raw.joined.filter((/** @type {unknown} */ id) => typeof id === "string"),
     joinedStored,
-    features: raw.features.filter((f) => typeof f === "string"),
+    features: raw.features.filter((/** @type {unknown} */ f) => typeof f === "string"),
     formats: Array.isArray(raw.formats) ? raw.formats : undefined,
     access: raw.access,
     identity: Object.freeze({
@@ -185,7 +230,7 @@ export function parseSocketAttachment(raw) {
         }),
       ...(Array.isArray(raw.identity.organizations) && {
         organizations: Object.freeze(
-          raw.identity.organizations.map((org) => Object.freeze({ ...org })),
+          raw.identity.organizations.map((/** @type {any} */ org) => Object.freeze({ ...org })),
         ),
       }),
     }),
@@ -206,11 +251,24 @@ export function parseSocketAttachment(raw) {
  * - Fail-closed lease/credential deadlines (`expiresAt`)
  * - Armed Project safety-net lease renewals (`projectLeaseState.at`)
  * Returns `null` when nothing needs a future wake (the host deletes its alarm).
+ * @param {{
+ *   sockets?: Array<{
+ *     closed?: boolean;
+ *     driver?: string;
+ *     usageState?: PagesUsageState | null;
+ *     reauthAt?: number;
+ *     expiresAt?: number;
+ *   }>;
+ *   projectLeaseState?: { name?: string; at?: number } | null;
+ *   now: number;
+ * }} input
+ * @returns {number | null}
  */
 export function nextAlarmAt({ sockets = [], projectLeaseState = null, now }) {
   let earliest = Infinity;
+  /** @param {number | undefined} at */
   const consider = (at) => {
-    if (Number.isFinite(at) && at < earliest) earliest = at;
+    if (typeof at === "number" && Number.isFinite(at) && at < earliest) earliest = at;
   };
   for (const socket of sockets) {
     if (socket.closed) continue;

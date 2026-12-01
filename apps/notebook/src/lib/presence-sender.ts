@@ -69,11 +69,7 @@ export function presenceSenderExtension(
   });
 }
 
-function sendPresence(
-  view: EditorView,
-  cellId: string,
-  callbacks: PresenceSenderCallbacks,
-): void {
+function sendPresence(view: EditorView, cellId: string, callbacks: PresenceSenderCallbacks): void {
   const sel = view.state.selection.main;
   const doc = view.state.doc;
 

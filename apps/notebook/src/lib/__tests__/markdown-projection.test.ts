@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  MarkdownProjectionPlan,
-  MarkdownProjectionRun,
-} from "../markdown-projection";
+import type { MarkdownProjectionPlan, MarkdownProjectionRun } from "../markdown-projection";
 
 vi.mock("../../wasm/runtimed-wasm/runtimed_wasm.js", () => ({
   project_markdown_json: vi.fn(() => {
@@ -28,9 +25,7 @@ describe("markdown projection", () => {
 
     expect(module.projectMarkdownPlan("# Title")).toBeNull();
     expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(warnSpy.mock.calls[0]?.[0]).toContain(
-      "markdown projector is not initialized",
-    );
+    expect(warnSpy.mock.calls[0]?.[0]).toContain("markdown projector is not initialized");
 
     const restore = module.setMarkdownProjectionProjector((source) =>
       JSON.stringify({
@@ -119,9 +114,7 @@ describe("markdown projection", () => {
         }),
       ]);
 
-      expect(module.renderedTextForSourceRange(plan, 2, 31)).toBe(
-        "me markdown text it is good",
-      );
+      expect(module.renderedTextForSourceRange(plan, 2, 31)).toBe("me markdown text it is good");
     });
 
     it("uses the whole rendered text for opaque runs", () => {
@@ -161,10 +154,7 @@ describe("markdown projection", () => {
   });
 });
 
-function testPlan(
-  source: string,
-  runs: readonly MarkdownProjectionRun[],
-): MarkdownProjectionPlan {
+function testPlan(source: string, runs: readonly MarkdownProjectionRun[]): MarkdownProjectionPlan {
   return {
     version: 1,
     engine: "test",

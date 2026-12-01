@@ -26,7 +26,9 @@ export function registerNotebookRailCommands(
     if (document.activeElement?.closest('[data-slot="notebook-rail-panel"]')) {
       const label = getNotebookRailUiState().activePanelId === "packages" ? "Packages" : "Outline";
       document
-        .querySelector<HTMLButtonElement>(`[data-testid="notebook-rail"] button[aria-label="${label}"]`)
+        .querySelector<HTMLButtonElement>(
+          `[data-testid="notebook-rail"] button[aria-label="${label}"]`,
+        )
         ?.focus();
     }
     closeNotebookRail();

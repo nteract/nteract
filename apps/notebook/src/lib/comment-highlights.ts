@@ -1,7 +1,4 @@
-import {
-  type CommentHighlight,
-  setCommentHighlightsEffect,
-} from "./comment-highlight-extension";
+import { type CommentHighlight, setCommentHighlightsEffect } from "./comment-highlight-extension";
 import { resolveSourceRangeAnchor, type SourceRangeCommentAnchor } from "./comment-source-anchor";
 import { getCellEditor } from "./editor-registry";
 

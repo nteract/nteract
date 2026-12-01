@@ -1,8 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import initMarkdownWasm, {
-  project_markdown_json,
-} from "../../wasm/runtimed-wasm/runtimed_wasm.js";
+import initMarkdownWasm, { project_markdown_json } from "../../wasm/runtimed-wasm/runtimed_wasm.js";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 import { projectMarkdownPlan, setMarkdownProjectionProjector } from "../markdown-projection";
 import { toggleMarkdownTaskMarker } from "../markdown-task-source";
@@ -40,25 +38,25 @@ describe("toggleMarkdownTaskMarker", () => {
   it("checks an unchecked task marker within the projected source span", () => {
     const source = "- [ ] ship checkboxes\n- [x] keep outputs read-only";
 
-    expect(
-      toggleMarkdownTaskMarker(source, { sourceSpanUtf16: [0, 21] }, true),
-    ).toBe("- [x] ship checkboxes\n- [x] keep outputs read-only");
+    expect(toggleMarkdownTaskMarker(source, { sourceSpanUtf16: [0, 21] }, true)).toBe(
+      "- [x] ship checkboxes\n- [x] keep outputs read-only",
+    );
   });
 
   it("checks an unchecked task marker when the projected source span is only the task text", () => {
     const source = "- [ ] ship checkboxes\n- [x] keep outputs read-only";
 
-    expect(
-      toggleMarkdownTaskMarker(source, { sourceSpanUtf16: [6, 20] }, true),
-    ).toBe("- [x] ship checkboxes\n- [x] keep outputs read-only");
+    expect(toggleMarkdownTaskMarker(source, { sourceSpanUtf16: [6, 20] }, true)).toBe(
+      "- [x] ship checkboxes\n- [x] keep outputs read-only",
+    );
   });
 
   it("unchecks a checked task marker without touching neighboring list items", () => {
     const source = "- [ ] first\n- [X] second\n- [x] third";
 
-    expect(
-      toggleMarkdownTaskMarker(source, { sourceSpanUtf16: [12, 24] }, false),
-    ).toBe("- [ ] first\n- [ ] second\n- [x] third");
+    expect(toggleMarkdownTaskMarker(source, { sourceSpanUtf16: [12, 24] }, false)).toBe(
+      "- [ ] first\n- [ ] second\n- [x] third",
+    );
   });
 
   it("checks a nested task marker without touching parent or sibling tasks", () => {

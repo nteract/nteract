@@ -66,7 +66,9 @@ export function displacedEditsNotice(
   const times = entries.length === 1 ? "" : ` (${entries.length} times)`;
   const cellIds = [...new Set(entries.flatMap((entry) => entry.cell_ids))];
   const replaced = [
-    cellIds.length === 0 ? null : `${cellIds.length === 1 ? "cell" : "cells"} ${cellIds.join(", ")}`,
+    cellIds.length === 0
+      ? null
+      : `${cellIds.length === 1 ? "cell" : "cells"} ${cellIds.join(", ")}`,
     entries.some((entry) => entry.metadata) ? "notebook metadata" : null,
   ].filter((part) => part !== null);
   const what = replaced.length === 0 ? "" : ` Replaced: ${replaced.join("; ")}.`;
@@ -85,9 +87,7 @@ export function displacedEditsNotice(
 }
 
 /** Calm, durable-state-derived notice copy for source recovery problems. */
-export function fileSourceIssueNotice(
-  issue: FileSourceIssue | null,
-): FileSourceIssueNotice | null {
+export function fileSourceIssueNotice(issue: FileSourceIssue | null): FileSourceIssueNotice | null {
   if (issue === null) return null;
   switch (issue.kind) {
     case "conflict":

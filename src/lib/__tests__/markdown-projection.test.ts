@@ -15,10 +15,7 @@ import {
 } from "../markdown-projection";
 
 function readMarkdownFixture(name: string): string {
-  return readFileSync(
-    join(process.cwd(), "src/lib/__tests__/fixtures", name),
-    "utf8",
-  );
+  return readFileSync(join(process.cwd(), "src/lib/__tests__/fixtures", name), "utf8");
 }
 
 function testRun(
@@ -75,16 +72,7 @@ describe("markdown projection", () => {
 
   it("projects Rust markdown engine heading anchors for outline consumers", () => {
     const plan = projectMarkdownPlan(
-      [
-        "Intro",
-        "=====",
-        "",
-        "```md",
-        "# Not an outline heading",
-        "```",
-        "",
-        "## Intro",
-      ].join("\n"),
+      ["Intro", "=====", "", "```md", "# Not an outline heading", "```", "", "## Intro"].join("\n"),
     );
 
     expect(
@@ -200,9 +188,7 @@ describe("markdown projection", () => {
     const plan = projectMarkdownPlan("Inline $x^2$.\n\n$$\n\\int_0^1 x dx\n$$\n");
 
     expect(
-      plan?.runs
-        .filter((run) => run.semantic === "math-source")
-        .map((run) => run.renderedText),
+      plan?.runs.filter((run) => run.semantic === "math-source").map((run) => run.renderedText),
     ).toEqual(["x^2", "\\int_0^1 x dx"]);
     expect(plan?.blocks.map((block) => block.kind)).toContain("math");
   });
@@ -231,9 +217,7 @@ describe("markdown projection", () => {
       "\\begin{equation*}\nx = y\n\\end{equation*}",
     ]);
     expect(
-      plan?.runs
-        .filter((run) => run.semantic === "math-source")
-        .map((run) => run.renderedText),
+      plan?.runs.filter((run) => run.semantic === "math-source").map((run) => run.renderedText),
     ).toEqual(plan?.blocks.map((block) => block.text));
   });
 
@@ -241,10 +225,12 @@ describe("markdown projection", () => {
     const source = readMarkdownFixture("mixed-tex-proof.md");
     const plan = projectMarkdownPlan(source);
 
-    expect(plan?.blocks.map((block) => ({
-      kind: block.kind,
-      text: block.text,
-    }))).toEqual([
+    expect(
+      plan?.blocks.map((block) => ({
+        kind: block.kind,
+        text: block.text,
+      })),
+    ).toEqual([
       {
         kind: "heading",
         text: "A tidy little proof",
@@ -280,27 +266,17 @@ describe("markdown projection", () => {
       },
     ]);
     expect(
-      plan?.runs
-        .filter((run) => run.semantic === "math-source")
-        .map((run) => run.renderedText),
+      plan?.runs.filter((run) => run.semantic === "math-source").map((run) => run.renderedText),
     ).toEqual([
       "\\sqrt{2}=p/q",
-      [
-        "\\begin{align}",
-        "\\sqrt{2} &= \\frac{p}{q} \\\\",
-        "2q^2 &= p^2",
-        "\\end{align}",
-      ].join("\n"),
+      ["\\begin{align}", "\\sqrt{2} &= \\frac{p}{q} \\\\", "2q^2 &= p^2", "\\end{align}"].join(
+        "\n",
+      ),
       "\\begin{equation}\nq^2 = 2k^2\n\\end{equation}",
     ]);
     expect(
-      plan?.runs
-        .filter((run) => run.semantic === "list-item")
-        .map((run) => run.renderedText),
-    ).toEqual([
-      "Plain prose stays paragraph text.",
-      "Bare TeX environments become math blocks.",
-    ]);
+      plan?.runs.filter((run) => run.semantic === "list-item").map((run) => run.renderedText),
+    ).toEqual(["Plain prose stays paragraph text.", "Bare TeX environments become math blocks."]);
   });
 
   it("projects the Jupyter matrix and cases family as display math (#3834)", () => {
@@ -337,9 +313,7 @@ describe("markdown projection", () => {
       expect(plan?.blocks.map((block) => block.kind)).toEqual(["math"]);
       expect(plan?.blocks[0]?.text).toBe(source);
       expect(
-        plan?.runs
-          .filter((run) => run.semantic === "math-source")
-          .map((run) => run.renderedText),
+        plan?.runs.filter((run) => run.semantic === "math-source").map((run) => run.renderedText),
       ).toEqual([source]);
       // Sanity: the block text actually carries the environment name.
       expect(plan?.blocks[0]?.text).toContain(`\\begin{${name}}`);
@@ -354,9 +328,7 @@ describe("markdown projection", () => {
     expect(display?.blocks.map((block) => block.kind)).toEqual(["math"]);
     expect(display?.blocks[0]?.text).toBe("x = y\nz = w");
     expect(
-      display?.runs
-        .filter((run) => run.semantic === "math-source")
-        .map((run) => run.renderedText),
+      display?.runs.filter((run) => run.semantic === "math-source").map((run) => run.renderedText),
     ).toEqual(["x = y\nz = w"]);
 
     // The #3377 constraint holds for the new delimiter: mixed prose stays a
@@ -398,9 +370,7 @@ describe("markdown projection", () => {
       '<img src="https://example.com/plot.webp?1" alt="Plot alt" width="500px">',
     );
 
-    expect(plan?.blocks).toEqual([
-      expect.objectContaining({ element: "p", kind: "paragraph" }),
-    ]);
+    expect(plan?.blocks).toEqual([expect.objectContaining({ element: "p", kind: "paragraph" })]);
     expect(plan?.runs).toEqual([
       expect.objectContaining({
         imageAlt: "Plot alt",
@@ -419,9 +389,7 @@ describe("markdown projection", () => {
     const focusPosition = source.indexOf("focus") + 2;
     const checkboxPosition = source.indexOf("checkbox") + 2;
 
-    expect(
-      findMarkdownProjectionAtSourcePosition(plan, focusPosition),
-    ).toEqual(
+    expect(findMarkdownProjectionAtSourcePosition(plan, focusPosition)).toEqual(
       expect.objectContaining({
         block: expect.objectContaining({
           kind: "paragraph",
@@ -434,9 +402,7 @@ describe("markdown projection", () => {
         }),
       }),
     );
-    expect(
-      findMarkdownProjectionAtSourcePosition(plan, checkboxPosition),
-    ).toEqual(
+    expect(findMarkdownProjectionAtSourcePosition(plan, checkboxPosition)).toEqual(
       expect.objectContaining({
         block: expect.objectContaining({
           kind: "list",

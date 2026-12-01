@@ -1,10 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  hostLog,
-  isHostFacingLevel,
-  setHostLogSink,
-  type HostLogParams,
-} from "../host-log";
+import { hostLog, isHostFacingLevel, setHostLogSink, type HostLogParams } from "../host-log";
 
 describe("hostLog", () => {
   let logs: HostLogParams[];

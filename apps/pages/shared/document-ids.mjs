@@ -1,3 +1,4 @@
+// @ts-check
 import { interpretAsDocumentId } from "@automerge/automerge-repo";
 
 /**
@@ -21,11 +22,16 @@ import { interpretAsDocumentId } from "@automerge/automerge-repo";
  * (worker/index.mjs).
  */
 
+/** @param {Uint8Array} bytes */
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** The UUID of the document `label` derives for a Page: SHA-256 of the label
  * and the Page ID, shaped as a version 4 UUID. `pageId` may carry further
- * `\0`-separated parts, as a view's does. */
+ * `\0`-separated parts, as a view's does.
+ * @param {string} label
+ * @param {string} pageId
+ * @returns {Promise<string>}
+ */
 export async function derivedDocUuid(label, pageId) {
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${label}\0${pageId}`)),
@@ -39,11 +45,16 @@ export async function derivedDocUuid(label, pageId) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** The Automerge Repo document ID for a derived document's UUID. */
+/** The Automerge Repo document ID for a derived document's UUID.
+ * @param {string} uuid
+ */
 export function derivedDocumentId(uuid) {
-  if (!UUID.test(String(uuid))) throw Error("Invalid derived document id");
+  const text = String(uuid);
+  if (!UUID.test(text)) throw Error("Invalid derived document id");
+  const pairs = text.replaceAll("-", "").match(/../g);
+  if (!pairs) throw Error("Invalid derived document id");
   return interpretAsDocumentId(
-    Uint8Array.from(String(uuid).replaceAll("-", "").match(/../g), (pair) => parseInt(pair, 16)),
+    /** @type {any} */ (Uint8Array.from(pairs, (pair) => parseInt(pair, 16))),
   );
 }
 
@@ -54,13 +65,21 @@ export const SOURCES_LABEL = "pages-sources";
 /** The label a view document's UUID derives from, with its view id. */
 export const VIEW_LABEL = "pages-view";
 
-/** The sources document UUID for a Page. */
+/** The sources document UUID for a Page.
+ * @param {string} pageId
+ */
 export const sourcesDocUuid = (pageId) => derivedDocUuid(SOURCES_LABEL, pageId);
 
 /** The UUID of view `viewId`'s document on a Page: the hash of
- * `pages-view\0<pageId>\0<viewId>`. */
+ * `pages-view\0<pageId>\0<viewId>`.
+ * @param {string} pageId
+ * @param {string} viewId
+ */
 export const viewDocUuid = (pageId, viewId) => derivedDocUuid(VIEW_LABEL, `${pageId}\0${viewId}`);
 
-/** The Automerge Repo document ID of view `viewId` on a Page. */
+/** The Automerge Repo document ID of view `viewId` on a Page.
+ * @param {string} pageId
+ * @param {string} viewId
+ */
 export const viewDocumentId = async (pageId, viewId) =>
   derivedDocumentId(await viewDocUuid(pageId, viewId));

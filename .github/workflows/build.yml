@@ -893,6 +893,12 @@ jobs:
       - name: Type-check contract tests
         run: pnpm --dir packages/contract typecheck
 
+      - name: Type-check shared identity and session packages
+        run: |
+          pnpm --dir packages/identity typecheck
+          pnpm --dir packages/session typecheck
+          pnpm --dir packages/local-oidc typecheck
+
       # Same enforcement for the cloud viewer stores' equality manifests and
       # store typing: no other lane runs the notebook-cloud tsc pass. Its
       # wasm-ensure-runtime pretypecheck is satisfied by the artifact build

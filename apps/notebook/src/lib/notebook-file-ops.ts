@@ -37,7 +37,9 @@ export async function saveNotebook(
   try {
     const flushed = await flushSync();
     if (flushed === false) {
-      options.onError?.("Notebook changes could not be synchronized. Check the connection and retry.");
+      options.onError?.(
+        "Notebook changes could not be synchronized. Check the connection and retry.",
+      );
       return false;
     }
 

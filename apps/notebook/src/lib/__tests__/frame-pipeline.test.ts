@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { JupyterOutput } from "../../types";
-import {
-  type CellChangeset,
-  type ChangedFields,
-  mergeChangesets,
-} from "../cell-changeset";
+import { type CellChangeset, type ChangedFields, mergeChangesets } from "../cell-changeset";
 import {
   type MaterializeDeps,
   materializeChangeset,
@@ -16,8 +12,7 @@ import {
 // Mock notebook-cells: getCellById returns a stored cell, updateCellById
 // captures what the pipeline writes to the store.
 const cellStore = new Map<string, Record<string, unknown>>();
-const updateCalls: Array<{ cellId: string; cell: Record<string, unknown> }> =
-  [];
+const updateCalls: Array<{ cellId: string; cell: Record<string, unknown> }> = [];
 const structureProjectionCalls: Array<{
   orderedCellIds: string[];
   upsertedCells?: Array<Record<string, unknown>>;
@@ -26,10 +21,7 @@ const structureProjectionCalls: Array<{
 vi.mock("../notebook-cells", () => ({
   getCellById: (id: string) => cellStore.get(id) ?? null,
   getCellIdsSnapshot: () => [...cellStore.keys()],
-  updateCellById: (
-    id: string,
-    fn: (prev: Record<string, unknown>) => Record<string, unknown>,
-  ) => {
+  updateCellById: (id: string, fn: (prev: Record<string, unknown>) => Record<string, unknown>) => {
     const prev = cellStore.get(id) ?? {};
     const next = fn(prev);
     cellStore.set(id, next);
@@ -102,8 +94,7 @@ vi.mock("../materialize-cells", () => ({
     const outputs = rawOutputs
       .map((o: unknown) => cache.get(mockOutputCacheKey(o)) ?? null)
       .filter((o: JupyterOutput | null): o is JupyterOutput => o !== null);
-    const metadata =
-      (handle.get_cell_metadata(cellId) as Record<string, unknown>) ?? {};
+    const metadata = (handle.get_cell_metadata(cellId) as Record<string, unknown>) ?? {};
     return {
       id: cellId,
       cell_type: cellType,
@@ -113,11 +104,7 @@ vi.mock("../materialize-cells", () => ({
       metadata,
     };
   },
-  resolveOutput: async (
-    output: unknown,
-    _blobPort: number,
-    cache: Map<string, JupyterOutput>,
-  ) => {
+  resolveOutput: async (output: unknown, _blobPort: number, cache: Map<string, JupyterOutput>) => {
     // Simulate async resolution — check cache, test-level registry,
     // or handle objects/strings.
     const key = mockOutputCacheKey(output);
@@ -130,11 +117,7 @@ vi.mock("../materialize-cells", () => ({
       return registered;
     }
     // Object with output_type — treat as raw JupyterOutput
-    if (
-      typeof output === "object" &&
-      output !== null &&
-      "output_type" in output
-    ) {
+    if (typeof output === "object" && output !== null && "output_type" in output) {
       const jupyterOutput = output as JupyterOutput;
       cache.set(key, jupyterOutput);
       return jupyterOutput;
@@ -182,9 +165,7 @@ describe("mergeChangesets", () => {
       order_changed: false,
     };
     const result = mergeChangesets(empty, b);
-    expect(result.changed).toEqual([
-      { cell_id: "c1", fields: { source: true } },
-    ]);
+    expect(result.changed).toEqual([{ cell_id: "c1", fields: { source: true } }]);
     expect(result.added).toEqual(["c2"]);
   });
 
@@ -196,9 +177,7 @@ describe("mergeChangesets", () => {
       order_changed: true,
     };
     const result = mergeChangesets(a, empty);
-    expect(result.changed).toEqual([
-      { cell_id: "c1", fields: { outputs: true } },
-    ]);
+    expect(result.changed).toEqual([{ cell_id: "c1", fields: { outputs: true } }]);
     expect(result.removed).toEqual(["c3"]);
     expect(result.order_changed).toBe(true);
   });
@@ -211,9 +190,7 @@ describe("mergeChangesets", () => {
       order_changed: false,
     };
     const b: CellChangeset = {
-      changed: [
-        { cell_id: "c1", fields: { outputs: true, execution_count: true } },
-      ],
+      changed: [{ cell_id: "c1", fields: { outputs: true, execution_count: true } }],
       added: [],
       removed: [],
       order_changed: false,
@@ -422,15 +399,11 @@ describe("materializeChangeset", () => {
     return {
       get_cell_ids: vi.fn(() => orderedCellIds),
       get_cell_type: vi.fn((id: string) =>
-        Object.prototype.hasOwnProperty.call(cells, id)
-          ? (cells[id]?.type ?? "code")
-          : null,
+        Object.prototype.hasOwnProperty.call(cells, id) ? (cells[id]?.type ?? "code") : null,
       ),
       get_cell_source: vi.fn((id: string) => cells[id]?.source ?? ""),
       get_cell_outputs: vi.fn((id: string) => cells[id]?.outputs ?? []),
-      get_cell_execution_count: vi.fn(
-        (id: string) => cells[id]?.execution_count ?? "null",
-      ),
+      get_cell_execution_count: vi.fn((id: string) => cells[id]?.execution_count ?? "null"),
       get_cell_metadata: vi.fn((id: string) => cells[id]?.metadata ?? {}),
     } as unknown as import("../../wasm/runtimed-wasm/runtimed_wasm.js").NotebookHandle;
   }
@@ -461,9 +434,7 @@ describe("materializeChangeset", () => {
 
     await materializeChangeset(
       {
-        changed: [
-          { cell_id: "c1", fields: { outputs: true, execution_count: true } },
-        ],
+        changed: [{ cell_id: "c1", fields: { outputs: true, execution_count: true } }],
         added: [],
         removed: [],
         order_changed: false,
@@ -495,9 +466,7 @@ describe("materializeChangeset", () => {
 
     await materializeChangeset(
       {
-        changed: [
-          { cell_id: "c1", fields: { outputs: true, execution_count: true } },
-        ],
+        changed: [{ cell_id: "c1", fields: { outputs: true, execution_count: true } }],
         added: [],
         removed: [],
         order_changed: false,
@@ -570,9 +539,7 @@ describe("materializeChangeset", () => {
 
     await materializeChangeset(
       {
-        changed: [
-          { cell_id: "c1", fields: { outputs: true, execution_count: true } },
-        ],
+        changed: [{ cell_id: "c1", fields: { outputs: true, execution_count: true } }],
         added: [],
         removed: [],
         order_changed: false,
@@ -817,9 +784,7 @@ describe("materializeChangeset", () => {
     );
 
     expect(deps.materializeCells).not.toHaveBeenCalled();
-    expect(structureProjectionCalls).toEqual([
-      { orderedCellIds: ["a", "b"], upsertedCells: [] },
-    ]);
+    expect(structureProjectionCalls).toEqual([{ orderedCellIds: ["a", "b"], upsertedCells: [] }]);
     expect(handle.get_cell_type).not.toHaveBeenCalled();
     expect(updateCalls).toHaveLength(0);
     expect(cellStore.get("a")).toBe(existingA);
@@ -861,9 +826,7 @@ describe("materializeChangeset", () => {
     );
 
     expect(deps.materializeCells).not.toHaveBeenCalled();
-    expect(structureProjectionCalls).toEqual([
-      { orderedCellIds: ["b", "a"], upsertedCells: [] },
-    ]);
+    expect(structureProjectionCalls).toEqual([{ orderedCellIds: ["b", "a"], upsertedCells: [] }]);
     expect(handle.get_cell_type).not.toHaveBeenCalled();
     expect(updateCalls).toHaveLength(0);
     expect(cellStore.get("a")).toBe(existingA);
@@ -988,9 +951,7 @@ describe("materializeChangeset", () => {
     );
 
     expect(deps.materializeCells).not.toHaveBeenCalled();
-    expect(structureProjectionCalls).toEqual([
-      { orderedCellIds: ["a"], upsertedCells: [] },
-    ]);
+    expect(structureProjectionCalls).toEqual([{ orderedCellIds: ["a"], upsertedCells: [] }]);
     expect(handle.get_cell_type).not.toHaveBeenCalledWith("transient");
     expect(updateCalls).toHaveLength(0);
     expect(cellStore.get("a")).toBe(existing);

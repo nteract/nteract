@@ -20,7 +20,9 @@ const ignoreNonSource = [
   "**/wasm/**",
   "**/renderer-plugins/**",
   "**/dist/**",
-  "**/lib/**",
+  "packages/sift/lib/**",
+  "packages/sift-csv/lib/**",
+  "packages/runtimed-wasm/lib/**",
   "**/node_modules/**",
 ];
 

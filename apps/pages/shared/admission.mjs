@@ -1,3 +1,4 @@
+// @ts-check
 // Client-safe admission outcomes. The Worker maps every internal denial reason
 // to exactly one of these codes; browsers receive only the code, never the
 // internal reason, except the allowlisted scheduled Project lease boundary.
@@ -27,21 +28,29 @@ export const ADMISSION_OUTCOMES = Object.freeze({
   document_format_unsupported: Object.freeze({ status: 409, close: 4427, retry: "stop" }),
 });
 
+/** @typedef {keyof typeof ADMISSION_OUTCOMES} AdmissionOutcomeCode */
+
+/** @type {Map<number, AdmissionOutcomeCode>} */
 const byClose = new Map(
-  Object.entries(ADMISSION_OUTCOMES).map(([code, { close }]) => [close, code]),
+  /** @type {Array<[number, AdmissionOutcomeCode]>} */ (
+    Object.entries(ADMISSION_OUTCOMES).map(([code, { close }]) => [close, code])
+  ),
 );
 
 /** Interpret a native sync socket close. Returns undefined for ordinary closes
  * (1000/1001/1006, or anything this protocol did not send). The close code is
- * authoritative; the reason must agree or name the scheduled lease exception. */
+ * authoritative; the reason must agree or name the scheduled lease exception.
+ * @param {{ code?: number; reason?: string } | null | undefined} event
+ */
 export function admissionCloseOutcome(event) {
   if (event?.code === 4503 && event.reason === "project_lease_expired")
     return {
-      code: "temporarily_unavailable",
+      code: /** @type {const} */ ("temporarily_unavailable"),
       ...ADMISSION_OUTCOMES.temporarily_unavailable,
-      reason: "project_lease_expired",
+      reason: /** @type {const} */ ("project_lease_expired"),
     };
-  const code = byClose.get(event?.code);
+  if (typeof event?.code !== "number") return undefined;
+  const code = byClose.get(event.code);
   if (!code || (event.reason !== undefined && event.reason !== "" && event.reason !== code))
     return undefined;
   return { code, ...ADMISSION_OUTCOMES[code] };

@@ -1,10 +1,5 @@
 import { type Extension, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
-import {
-  Decoration,
-  type DecorationSet,
-  EditorView,
-  ViewPlugin,
-} from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin } from "@codemirror/view";
 
 export interface CommentHighlight {
   from: number;
@@ -86,9 +81,7 @@ function highlightAt(
   const contains = options.endExclusive
     ? (highlight: CommentHighlight) => pos >= highlight.from && pos < highlight.to
     : (highlight: CommentHighlight) => pos >= highlight.from && pos <= highlight.to;
-  return highlights
-    .filter(contains)
-    .sort((a, b) => a.to - a.from - (b.to - b.from))[0];
+  return highlights.filter(contains).sort((a, b) => a.to - a.from - (b.to - b.from))[0];
 }
 
 function activateThreadAt(

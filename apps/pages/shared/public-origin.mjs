@@ -1,5 +1,8 @@
+// @ts-check
 /** Public onboarding contains no account or document data. URLs come only from
- * deployment configuration, never a request Host or forwarded header. */
+ * deployment configuration, never a request Host or forwarded header.
+ * @param {{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string }} env
+ */
 export function pagesPublicOrigin(env) {
   const url = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN);
   if (

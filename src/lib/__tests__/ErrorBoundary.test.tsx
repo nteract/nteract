@@ -37,10 +37,7 @@ describe("ErrorBoundary", () => {
   it("calls onError when a child throws", () => {
     const onError = vi.fn();
     render(
-      <ErrorBoundary
-        onError={onError}
-        fallback={(error) => <div>{error.message}</div>}
-      >
+      <ErrorBoundary onError={onError} fallback={(error) => <div>{error.message}</div>}>
         <ThrowingChild shouldThrow />
       </ErrorBoundary>,
     );
@@ -132,9 +129,7 @@ describe("ErrorBoundary", () => {
         const [output, setOutput] = useState<{ data: string }>({ data: "bad" });
         return (
           <>
-            <button onClick={() => setOutput({ data: "good" })}>
-              new-output
-            </button>
+            <button onClick={() => setOutput({ data: "good" })}>new-output</button>
             <ErrorBoundary
               resetKeys={[output]}
               fallback={(error) => <div>error: {error.message}</div>}

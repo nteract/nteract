@@ -1,3 +1,4 @@
+// @ts-check
 import { ANYWIDGET_MEDIA_TYPE, MODULE_MEDIA_TYPE } from "./anywidget-view.mjs";
 // A Page's views: charts and anywidgets stored each in its own `pages.view` document
 // (model/view-doc.mjs), placed in the Page body by a `view` node. These are
@@ -18,11 +19,13 @@ export const VIEW_MEDIA_TYPES = Object.freeze([
   MODULE_MEDIA_TYPE,
 ]);
 // Authoring names are needed by the host and MCP. The grid only reads stored media types.
+/** @type {Record<string, string>} */
 export const VIEW_FORMATS = {
   "vega-lite": VEGA_LITE_MEDIA_TYPE,
   anywidget: ANYWIDGET_MEDIA_TYPE,
   module: MODULE_MEDIA_TYPE,
 };
+/** @param {string} mediaType */
 export function viewType(mediaType) {
   return Object.keys(VIEW_FORMATS).find((name) => VIEW_FORMATS[name] === mediaType);
 }
@@ -46,7 +49,10 @@ const RESERVED = new Set(["constructor", "prototype", "__proto__"]);
  * rest fail the pattern. */
 export const RESERVED_VIEW_IDS = [...RESERVED].filter((id) => VIEW_ID.test(id)).join(" or ");
 
-/** Whether `id` is a well-formed view id. */
+/** Whether `id` is a well-formed view id.
+ * @param {unknown} id
+ * @returns {id is string}
+ */
 export const validViewId = (id) => typeof id === "string" && VIEW_ID.test(id) && !RESERVED.has(id);
 
 const DATA_NAME = new RegExp(VIEW_DATA_NAME_PATTERN);
@@ -55,12 +61,17 @@ export const RESERVED_DATA_NAMES = [...RESERVED]
   .filter((name) => DATA_NAME.test(name))
   .join(" or ");
 
-/** Whether `name` is a data name a view may bind: a safe object key. */
+/** Whether `name` is a data name a view may bind: a safe object key.
+ * @param {unknown} name
+ * @returns {name is string}
+ */
 export const validDataName = (name) =>
   typeof name === "string" && DATA_NAME.test(name) && !RESERVED.has(name);
 
 /** A view node's Markdown line: `[View: <view_id>]`, bracketed text and no
- * link, as an unknown node's notice reads. A view has no address of its own. */
+ * link, as an unknown node's notice reads. A view has no address of its own.
+ * @param {string} viewId
+ */
 export const viewLine = (viewId) => `[View: ${viewId}]`;
 
 /**
@@ -68,8 +79,11 @@ export const viewLine = (viewId) => `[View: ${viewId}]`;
  * validation: `{ view_id }` when `view_id` is a well-formed view id, else
  * null. A later build may add attrs under the same feature; callers keep
  * the raw attrs to write them back unchanged.
+ * @param {unknown} value
+ * @returns {{ view_id: string } | null}
  */
 export function readViewNode(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return validViewId(value.view_id) ? { view_id: value.view_id } : null;
+  const viewId = /** @type {{ view_id?: unknown }} */ (value).view_id;
+  return validViewId(viewId) ? { view_id: viewId } : null;
 }

@@ -15,11 +15,7 @@ export interface OutputErrorFallbackProps {
  * Displays an error message with optional retry button.
  * Styled to match AnsiErrorOutput patterns.
  */
-export function OutputErrorFallback({
-  error,
-  outputIndex,
-  onRetry,
-}: OutputErrorFallbackProps) {
+export function OutputErrorFallback({ error, outputIndex, onRetry }: OutputErrorFallbackProps) {
   return (
     <div
       data-slot="output-error"

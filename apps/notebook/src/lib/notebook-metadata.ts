@@ -214,9 +214,7 @@ export interface NotebookMetadataSnapshot {
  * Prefer the typed mutation functions below for dependency writes. This is
  * still useful for bulk metadata writes (e.g. import flows).
  */
-export async function setMetadataSnapshot(
-  snapshot: NotebookMetadataSnapshot,
-): Promise<boolean> {
+export async function setMetadataSnapshot(snapshot: NotebookMetadataSnapshot): Promise<boolean> {
   if (!_handle) return false;
   try {
     // Use native WASM method that writes as native Automerge types
@@ -301,9 +299,7 @@ export async function clearUvSection(): Promise<void> {
 /**
  * Set UV requires-python constraint.
  */
-export async function setUvRequiresPython(
-  requiresPython: string | null,
-): Promise<void> {
+export async function setUvRequiresPython(requiresPython: string | null): Promise<void> {
   if (!_handle) return;
   _handle.set_uv_requires_python(requiresPython ?? undefined);
   await syncToRelay();
@@ -314,9 +310,7 @@ export async function setUvRequiresPython(
  * Set UV prerelease strategy.
  * Pass "allow", "disallow", "if-necessary", "explicit", "if-necessary-or-explicit", or null to clear.
  */
-export async function setUvPrerelease(
-  prerelease: string | null,
-): Promise<void> {
+export async function setUvPrerelease(prerelease: string | null): Promise<void> {
   if (!_handle) return;
   _handle.set_uv_prerelease(prerelease ?? undefined);
   await syncToRelay();
@@ -445,9 +439,7 @@ export async function setPixiPython(python: string | null): Promise<void> {
 /**
  * Set the flexible_npm_imports setting for Deno notebooks.
  */
-export async function setDenoFlexibleNpmImports(
-  enabled: boolean,
-): Promise<boolean> {
+export async function setDenoFlexibleNpmImports(enabled: boolean): Promise<boolean> {
   if (!_handle) return false;
   // Writes need their own mutable value, never the published read cache.
   const raw = _handle.get_metadata_snapshot();

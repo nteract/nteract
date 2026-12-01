@@ -15,8 +15,7 @@ import {
 // Mock fetch globally for blob-store resolution tests
 // ---------------------------------------------------------------------------
 
-const mockFetch =
-  vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+const mockFetch = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 
 beforeEach(() => {
   vi.stubGlobal("fetch", mockFetch);
@@ -138,9 +137,7 @@ describe("isOutputManifest", () => {
   });
 
   it("returns false for an object without output_type", () => {
-    expect(isOutputManifest({ data: { "text/plain": { inline: "x" } } })).toBe(
-      false,
-    );
+    expect(isOutputManifest({ data: { "text/plain": { inline: "x" } } })).toBe(false);
   });
 
   it("returns false for display_data with empty data", () => {
@@ -413,15 +410,11 @@ describe("resolveContentRef", () => {
     const blobHash = "abc123";
     const ref: ContentRef = { blob: blobHash, size: 42 };
 
-    mockFetch.mockResolvedValueOnce(
-      new Response("fetched content", { status: 200 }),
-    );
+    mockFetch.mockResolvedValueOnce(new Response("fetched content", { status: 200 }));
 
     const result = await resolveContentRef(ref, blobPort, "text/plain");
     expect(result).toBe("fetched content");
-    expect(mockFetch).toHaveBeenCalledWith(
-      `http://127.0.0.1:${blobPort}/blob/${blobHash}`,
-    );
+    expect(mockFetch).toHaveBeenCalledWith(`http://127.0.0.1:${blobPort}/blob/${blobHash}`);
   });
 
   it("fetches blob content when no mimeType is provided", async () => {
@@ -438,9 +431,9 @@ describe("resolveContentRef", () => {
 
     mockFetch.mockResolvedValueOnce(new Response("not found", { status: 404 }));
 
-    await expect(
-      resolveContentRef(ref, blobPort, "text/plain"),
-    ).rejects.toThrow("Failed to fetch blob deadbeef: 404");
+    await expect(resolveContentRef(ref, blobPort, "text/plain")).rejects.toThrow(
+      "Failed to fetch blob deadbeef: 404",
+    );
   });
 
   it("uses the correct port in blob fetch URL", async () => {
@@ -449,9 +442,7 @@ describe("resolveContentRef", () => {
 
     const result = await resolveContentRef(ref, 5555);
     expect(result).toBe("data");
-    expect(mockFetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:5555/blob/hash123",
-    );
+    expect(mockFetch).toHaveBeenCalledWith("http://127.0.0.1:5555/blob/hash123");
   });
 
   it("uses resolver URLs and fetch policy without a daemon port", async () => {
@@ -462,11 +453,7 @@ describe("resolveContentRef", () => {
       requestInit: { credentials: "include" },
     });
 
-    const result = await resolveContentRef(
-      { blob: "sha256:abc", size: 5 },
-      resolver,
-      "text/plain",
-    );
+    const result = await resolveContentRef({ blob: "sha256:abc", size: 5 }, resolver, "text/plain");
 
     expect(result).toBe("cloud");
     expect(fetchImpl).toHaveBeenCalledWith("/api/n/notebook-1/blobs/sha256%3Aabc", {
@@ -803,10 +790,7 @@ describe("resolveManifest", () => {
       };
 
       const output = await resolveManifest(manifest, blobPort);
-      if (
-        output.output_type === "execute_result" ||
-        output.output_type === "display_data"
-      ) {
+      if (output.output_type === "execute_result" || output.output_type === "display_data") {
         expect(output.display_id).toBe("exec-d1");
       }
     });
@@ -856,9 +840,7 @@ describe("resolveManifest", () => {
         text: { blob: "errhash", size: 100 },
       };
 
-      mockFetch.mockResolvedValueOnce(
-        new Response("error output text", { status: 200 }),
-      );
+      mockFetch.mockResolvedValueOnce(new Response("error output text", { status: 200 }));
 
       const output = await resolveManifest(manifest, blobPort);
       expect(output).toEqual({
@@ -901,9 +883,7 @@ describe("resolveManifest", () => {
         traceback: { blob: "tbhash", size: 200 },
       };
 
-      mockFetch.mockResolvedValueOnce(
-        new Response(JSON.stringify(traceback), { status: 200 }),
-      );
+      mockFetch.mockResolvedValueOnce(new Response(JSON.stringify(traceback), { status: 200 }));
 
       const output = await resolveManifest(manifest, blobPort);
       expect(output).toEqual({

@@ -1,3 +1,4 @@
+// @ts-check
 // The Content-Security-Policy a chart Worker script is served with. A
 // dedicated Worker runs under the policy delivered with its own script, not
 // the page's, so the chart Worker (viewer/chart-worker.mjs) gets one that

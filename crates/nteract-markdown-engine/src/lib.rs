@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
 use markdown::mdast;
 use markdown::unist::Position;
 use markdown::{Constructs, ParseOptions};

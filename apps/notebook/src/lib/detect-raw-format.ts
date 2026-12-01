@@ -10,10 +10,7 @@ export type RawFormat = "yaml" | "toml" | "json" | "plain";
  * 2. Content heuristics (frontmatter delimiters, section headers, etc.)
  * 3. Fallback to plain text
  */
-export function detectRawFormat(
-  source: string,
-  metadata?: CellMetadata,
-): RawFormat {
+export function detectRawFormat(source: string, metadata?: CellMetadata): RawFormat {
   // 1. Check metadata.format (explicit user/API setting)
   const metaFormat = metadata?.format;
   if (typeof metaFormat === "string") {
@@ -35,7 +32,7 @@ export function detectRawFormat(
   if (/^\[[\w.-]+\]\s*$/m.test(trimmed)) return "toml";
 
   // JSON: starts with { or [ followed by typical JSON content
-  if (/^{/.test(trimmed)) return "json";
+  if (trimmed.startsWith("{")) return "json";
   if (/^\[[\s\n]*["\d[{]/.test(trimmed)) return "json";
 
   // TOML: key = value patterns

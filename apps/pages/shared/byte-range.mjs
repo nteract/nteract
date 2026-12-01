@@ -1,4 +1,10 @@
+// @ts-check
 // RFC 9110 single byte ranges. An immutable Page asset has one representation.
+/**
+ * @param {string} header
+ * @param {number} size
+ * @returns {{ offset: number; length: number } | null}
+ */
 export function byteRange(header, size) {
   const parts = /^bytes=(\d*)-(\d*)$/i.exec(header);
   if (!parts || !size || (!parts[1] && !parts[2])) return null;

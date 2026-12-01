@@ -87,16 +87,9 @@ export function stringDetails(value: string): Record<string, unknown> {
   };
 }
 
-function logToConsole(
-  level: HostLogLevel,
-  event: string,
-  details: Record<string, unknown>,
-): void {
+function logToConsole(level: HostLogLevel, event: string, details: Record<string, unknown>): void {
   const consoleLevel =
-    level === "error" ||
-    level === "critical" ||
-    level === "alert" ||
-    level === "emergency"
+    level === "error" || level === "critical" || level === "alert" || level === "emergency"
       ? "error"
       : level === "warning"
         ? "warn"

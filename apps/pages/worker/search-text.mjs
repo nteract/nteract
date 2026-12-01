@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The text rules of Pages search: the query parser, the result and snippet
  * limits, the bm25 weights and the text cleaning a write applies.
@@ -30,6 +31,10 @@ export const SNIPPET_ELLIPSIS = "…";
 export const SNIPPET_TOKENS = 16;
 
 export class SearchError extends Error {
+  /**
+   * @param {string} message
+   * @param {string} [code]
+   */
   constructor(message, code = "invalid_search") {
     super(message);
     this.code = code;
@@ -37,7 +42,10 @@ export class SearchError extends Error {
 }
 
 /** `text` as stored for search: control characters, the snippet marks
- * among them, read as spaces; tabs and newlines stay. */
+ * among them, read as spaces; tabs and newlines stay.
+ * @param {unknown} text
+ * @returns {string}
+ */
 export const cleanText = (text) =>
   String(text ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, " ");
 
@@ -47,10 +55,14 @@ export const cleanText = (text) =>
  * `[start, end]` UTF-16 ranges of `text` each pair enclosed. An open mark
  * inside an open pair, a close mark with no open one, an empty pair and a
  * pair left open at the end add no range. A null snippet is empty text.
+ * @param {unknown} snippet
+ * @returns {{ text: string; marks: Array<[number, number]> }}
  */
 export function snippetMarks(snippet) {
   let text = "";
+  /** @type {Array<[number, number]>} */
   const marks = [];
+  /** @type {number | null} */
   let open = null;
   for (const char of String(snippet ?? "")) {
     if (char === SNIPPET_OPEN) open ??= text.length;
@@ -62,7 +74,9 @@ export function snippetMarks(snippet) {
   return { text, marks };
 }
 
+/** @param {string} text */
 const quote = (text) => `"${text.replaceAll('"', '""')}"`;
+/** @param {string} text */
 const searchable = (text) => /[\p{L}\p{N}]/u.test(text);
 
 /**
@@ -77,11 +91,14 @@ const searchable = (text) => /[\p{L}\p{N}]/u.test(text);
  *   digits, matches as a prefix.
  * - Terms with no letter or digit are dropped; at most
  *   SEARCH_QUERY_MAX_TERMS are kept. All terms must match.
+ * @param {unknown} query
+ * @returns {string | null}
  */
 export function ftsQuery(query) {
   if (typeof query !== "string") throw new SearchError("query must be a string");
   if (query.length > SEARCH_QUERY_MAX_LENGTH)
     throw new SearchError(`query must be at most ${SEARCH_QUERY_MAX_LENGTH} characters`);
+  /** @type {Array<{ value: string; word: boolean; end: number }>} */
   const terms = [];
   const text = cleanText(query).normalize("NFC");
   const pattern = /"([^"]*)"|([^\s"]+)/gu;
@@ -100,7 +117,7 @@ export function ftsQuery(query) {
   }
   const kept = terms.slice(0, SEARCH_QUERY_MAX_TERMS);
   if (!kept.length) return null;
-  const last = kept.at(-1);
+  const last = kept[kept.length - 1];
   const tail = text.slice(last.end);
   const prefix =
     last.word &&

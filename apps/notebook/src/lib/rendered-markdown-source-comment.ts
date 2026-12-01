@@ -92,10 +92,7 @@ function textOffsetWithin(root: HTMLElement, node: Node, nodeOffset: number): nu
   }
 }
 
-function sourceOffsetForRenderedPoint(
-  point: SelectionPoint,
-  edge: "start" | "end",
-): number | null {
+function sourceOffsetForRenderedPoint(point: SelectionPoint, edge: "start" | "end"): number | null {
   const sourceStart = numberDatasetValue(point.element.dataset.sourceStart);
   const sourceEnd = numberDatasetValue(point.element.dataset.sourceEnd);
   const renderedStart = numberDatasetValue(point.element.dataset.renderedStart);

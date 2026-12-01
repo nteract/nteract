@@ -7,11 +7,26 @@ describe("external notebook links", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["https://nteract.io/", "http://localhost:3000/", "mailto:hello@nteract.io", "tel:+15555555555"])("allows %s", (url) => {
+  it.each([
+    "https://nteract.io/",
+    "http://localhost:3000/",
+    "mailto:hello@nteract.io",
+    "tel:+15555555555",
+  ])("allows %s", (url) => {
     expect(isSafeExternalUrl(url)).toBe(true);
   });
 
-  it.each(["javascript:alert(1)", "data:text/html,hello", "file:///etc/passwd", "about:srcdoc#heading", "#heading", "not a URL", null, {}, 123])("rejects %s", (url) => {
+  it.each([
+    "javascript:alert(1)",
+    "data:text/html,hello",
+    "file:///etc/passwd",
+    "about:srcdoc#heading",
+    "#heading",
+    "not a URL",
+    null,
+    {},
+    123,
+  ])("rejects %s", (url) => {
     expect(isSafeExternalUrl(url)).toBe(false);
   });
 

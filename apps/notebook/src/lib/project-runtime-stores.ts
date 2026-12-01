@@ -36,8 +36,10 @@ export {
   useOutputProjectionFailures,
 };
 
-export interface ApplyOutputChangesetOptions
-  extends Omit<SharedApplyOutputChangesetOptions, "logger" | "onOutputApplied"> {}
+export interface ApplyOutputChangesetOptions extends Omit<
+  SharedApplyOutputChangesetOptions,
+  "logger" | "onOutputApplied"
+> {}
 
 export function applyExecutionViewChangeset(
   changeset: ExecutionViewChangeset | null | undefined,
@@ -61,10 +63,7 @@ export function applyExecutionViewChangeset(
  * already stored in the notebook doc visible immediately rather than waiting
  * for the runtime-state catch-up tick.
  */
-export function seedOutputStoresFromHandle(
-  handle: NotebookHandle,
-  cell_ids: string[],
-): void {
+export function seedOutputStoresFromHandle(handle: NotebookHandle, cell_ids: string[]): void {
   for (const cellId of cell_ids) {
     const executionId = handle.get_cell_execution_id(cellId) ?? null;
     if (!executionId) continue;
@@ -109,7 +108,7 @@ export async function applyOutputChangeset(
   options: ApplyOutputChangesetOptions = {},
 ): Promise<void> {
   const blobResolver =
-    "blobResolver" in options ? options.blobResolver ?? null : getBlobResolver();
+    "blobResolver" in options ? (options.blobResolver ?? null) : getBlobResolver();
 
   await applyOutputChangesetToStores(changed, removed_ids, {
     ...options,

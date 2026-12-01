@@ -1,3 +1,4 @@
+// @ts-check
 // Grid card image limits shared by the viewer that draws images
 // (viewer/card-raster.mjs) and the Worker that accepts them
 // (worker/card-images.mjs).

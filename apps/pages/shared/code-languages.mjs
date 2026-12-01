@@ -1,3 +1,4 @@
+// @ts-check
 // Code block languages, shared by the editor's language menu and the agent
 // guidance. A code block stores its language as the marker's `params` string.
 // The editor highlights each language through viewer/code-highlight.mjs,
@@ -7,6 +8,7 @@
  * params string, trimmed and case-insensitive, must equal it. */
 export const DIAGRAM_LANGUAGE = "mermaid";
 
+/** @param {unknown} params */
 export const isDiagramLanguage = (params) =>
   String(params ?? "")
     .trim()

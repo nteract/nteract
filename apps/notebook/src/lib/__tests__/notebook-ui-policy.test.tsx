@@ -23,7 +23,9 @@ describe("notebookUiPolicy", () => {
     expect(surface.commentsPanel).toBe(commentsEnabled ? "comments panel" : undefined);
     expect(surface.onCreateSourceComment).toBe(commentsEnabled ? onCreateSourceComment : undefined);
     expect(surface.onCreateOutputComment).toBe(commentsEnabled ? onCreateOutputComment : undefined);
-    expect(surface.onActivateCommentThread).toBe(commentsEnabled ? onActivateCommentThread : undefined);
+    expect(surface.onActivateCommentThread).toBe(
+      commentsEnabled ? onActivateCommentThread : undefined,
+    );
 
     render(
       <NotebookCommandToolbar
