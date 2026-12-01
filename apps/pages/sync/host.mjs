@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge";
-import { cbor } from "@automerge/automerge-repo";
+import { cbor } from "../shared/cbor.mjs";
 import { ADMISSION_OUTCOMES } from "../shared/admission.mjs";
 import { concat, DocStore } from "./doc-store.mjs";
 import { COMPACTION_READY, compactionStep } from "./compaction-machine.mjs";

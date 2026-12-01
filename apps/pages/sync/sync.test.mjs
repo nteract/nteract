@@ -1,23 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { documentIdToBinary } from "@automerge/automerge-repo";
-import { AutomergeSyncBackend } from "./backend.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.mjs";
+import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore, OBJECT_PART_BYTES } from "./doc-store.mjs";
 import { Refusal } from "./host.mjs";
 import { framePipe } from "./wire.mjs";
-import { browser, host, idle, newId, raw, reconnect, until, urlOf } from "./test-helpers.mjs";
+import { browser, host, idle, newId, raw, reconnect, until } from "./test-helpers.mjs";
 
 const hexOf = (handle) => Buffer.from(documentIdToBinary(handle.documentId)).toString("hex");
-const commitRecord = (bytes) => {
-  const c = A.decodeChange(bytes);
-  return {
-    kind: "commit",
-    id: c.hash,
-    parents: [...c.deps].sort(),
-    blob: bytes,
-  };
-};
 const syncHello = (changes) => {
   const m = A.decodeSyncMessage(A.generateSyncMessage(A.init(), A.initSyncState())[1]);
   m.changes = changes;
@@ -124,8 +115,7 @@ test("a browser reopens from its store and catches up with its saved sync state"
   await until(async () => (await h.document(id)).n === 20, {
     label: "host n=20",
   });
-  const session = alice.backend.open(id);
-  assert.equal((await session.synchronize()).outcome, "complete");
+  assert.equal((await alice.backend.synchronizeTree(id)).outcome, "complete");
   await alice.backend.flush();
   await alice.repo.shutdown();
 
@@ -289,54 +279,52 @@ test("revoked or expired connections can't read and stop receiving fan-out", asy
 
 test("a failed write is reported at flush and repaired by the next write", async () => {
   const bytes = new MemoryByteStore();
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(bytes),
   });
   const id = newId();
   let doc = A.from({ n: 0 }, { actor: "ef".repeat(16) });
-  await backend.store(id, [commitRecord(A.getLastLocalChange(doc))]);
+  await backend.store(id, A.getLastLocalChange(doc));
   doc = A.change(doc, (d) => (d.n = 1));
   bytes.failNext();
-  await assert.rejects(backend.store(id, [commitRecord(A.getLastLocalChange(doc))]));
+  await assert.rejects(backend.store(id, A.getLastLocalChange(doc)));
   await assert.rejects(backend.flush([id]), (e) => e.code === "io");
   doc = A.change(doc, (d) => (d.n = 2));
-  await backend.store(id, [commitRecord(A.getLastLocalChange(doc))]);
+  await backend.store(id, A.getLastLocalChange(doc));
   await backend.flush([id]);
   await backend.close();
-  const reopened = await AutomergeSyncBackend.load({
+  const reopened = await SyncClient.load({
     store: new DocStore(bytes),
   });
-  const it = reopened.open(id).events[Symbol.asyncIterator]();
-  const { value } = await it.next();
-  assert.equal(A.load(value.records[0].blob).n, 2);
+  assert.equal(reopened.doc(id).n, 2);
   await reopened.close();
 });
 
 test("open is refused while the document's deletion runs", async () => {
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
   });
   const id = newId();
-  await backend.store(id, [commitRecord(A.getLastLocalChange(A.from({ a: 1 })))]);
+  await backend.store(id, A.getLastLocalChange(A.from({ a: 1 })));
   const deleting = backend.deleteLocal(id);
   assert.throws(
-    () => backend.open(id),
+    () => backend.doc(id),
     (e) => e.code === "deleted",
   );
   await deleting;
-  backend.open(id);
+  assert.equal(backend.doc(id), null);
   await backend.close();
 });
 
 test("a round against a silent host ends failed", async () => {
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
     syncTimeoutMs: 50,
   });
   backend.addConnection(framePipe().client);
   const id = newId();
-  await backend.store(id, [commitRecord(A.getLastLocalChange(A.from({ a: 1 })))]);
-  assert.equal((await backend.open(id).synchronize()).outcome, "failed");
+  await backend.store(id, A.getLastLocalChange(A.from({ a: 1 })));
+  assert.equal((await backend.synchronizeTree(id)).outcome, "failed");
   await backend.close();
 });
 
@@ -346,17 +334,16 @@ test("the round a cold open starts completes without waiting for the timeout", a
   let d = A.from({ n: 0 });
   for (let i = 0; i < 20; i++) d = A.change(d, (x) => (x.n = i));
   await h.seed(id, "page", d);
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
     syncTimeoutMs: 5000,
   });
   const link = framePipe();
   h.accept(link.host, { principal: "v", role: "viewer", senderId: "v" });
   backend.addConnection(link.client);
-  const session = backend.open(id);
   const started = Date.now();
-  const first = await session.synchronize();
-  const second = await session.synchronize();
+  const first = await backend.synchronizeTree(id, { create: true });
+  const second = await backend.synchronizeTree(id);
   assert.deepEqual(
     [first.outcome, second.outcome, first.peers[0].outcome],
     ["complete", "complete", "complete"],
@@ -366,8 +353,8 @@ test("the round a cold open starts completes without waiting for the timeout", a
   await backend.close();
 });
 
-test("a document record is bounded by the snapshot limit, not the record limit", async () => {
-  const backend = await AutomergeSyncBackend.load({
+test("a document snapshot is bounded by the snapshot limit, not the record limit", async () => {
+  const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
     maxRecordBytes: 1024,
     maxSnapshotBytes: 1024 * 1024,
@@ -376,20 +363,16 @@ test("a document record is bounded by the snapshot limit, not the record limit",
   const doc = A.from({
     text: crypto.getRandomValues(new Uint8Array(4096)).join(","),
   });
-  const record = {
-    kind: "document",
-    heads: A.getHeads(doc),
-    blob: A.save(doc),
-  };
-  assert.ok(record.blob.byteLength > 1024);
-  await backend.store(id, [record]);
-  await backend.store(id, [record]); // a reopen restores the same checkpoint again
+  const saved = A.save(doc);
+  assert.ok(saved.byteLength > 1024);
+  await backend.store(id, saved);
+  await backend.store(id, saved); // a reopen restores the same checkpoint again
   const big = A.change(
     doc,
     (d) => (d.more = crypto.getRandomValues(new Uint8Array(4096)).join(",")),
   );
   await assert.rejects(
-    backend.store(id, [commitRecord(A.getLastLocalChange(big))]),
+    backend.store(id, A.getLastLocalChange(big)),
     (e) => e.code === "invalid-record",
   );
   await backend.close();

@@ -1,10 +1,9 @@
 // @ts-check
-import { extractRecords } from "@automerge/automerge-repo/sedimentree/automerge";
-import { recordBytes } from "@automerge/automerge-repo/sedimentree";
+import * as A from "@automerge/automerge";
 
-// Per-record and whole-history budgets, measured over the document's
-// sedimentree records. The browser's sync backend enforces them, and the host
-// checks them before it records an intent.
+// Per-change and whole-history budgets, measured over the document's Automerge
+// changes. The browser's sync client enforces them, and the host checks them
+// before it records an intent.
 export const BACKEND_LIMITS = Object.freeze({
   maxRecordBytes: 900 * 1024,
   maxSnapshotBytes: 16 * 1024 * 1024,
@@ -33,18 +32,18 @@ export function assertStoredSize(key, byteLength) {
     tooLarge("This prototype limits each stored value and key to 1,900,000 bytes");
 }
 
-// Check the document's records against BACKEND_LIMITS before creating a
+// Check the document's changes against BACKEND_LIMITS before creating a
 // replayable API intent. Otherwise an oversized change would fail on every
 // recovery attempt.
 /**
- * @param {import("@automerge/automerge/slim").Doc<unknown>} doc
+ * @param {A.Doc<unknown>} doc
  * @returns {void}
  */
 export function assertDocumentLimits(doc) {
-  const records = extractRecords(doc);
+  const changes = A.getAllChanges(doc);
   let total = 0;
-  for (const record of records) {
-    const size = recordBytes(record);
+  for (const change of changes) {
+    const size = change.byteLength;
     if (size + 512 > BACKEND_LIMITS.maxRecordBytes)
       tooLarge("This prototype limits each history record to 900 KiB");
     total += size;

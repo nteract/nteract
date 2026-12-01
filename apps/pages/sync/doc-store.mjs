@@ -1,4 +1,4 @@
-import { cbor } from "@automerge/automerge-repo";
+import { cbor } from "../shared/cbor.mjs";
 
 // Snapshot plus incremental chunks per document, over a byte store with
 // `load`, `saveMany` (ordered batches), `remove` and `list`. The browser

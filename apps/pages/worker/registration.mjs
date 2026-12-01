@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge";
-import { documentIdToBinary } from "@automerge/automerge-repo";
+import { documentIdToBinary } from "../shared/automerge-url.mjs";
 import { BLOCK_KEYS, validBlockFields } from "../model/block-shape.mjs";
 import { assertDocumentLimits } from "../model/limits.mjs";
 import { validateRich } from "../model/richtext-spans.mjs";

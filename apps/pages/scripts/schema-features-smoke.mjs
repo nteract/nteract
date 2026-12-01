@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "@automerge/automerge-repo";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
 import { textPath } from "../model/richtext.mjs";
 import { chromium, expect } from "@playwright/test";

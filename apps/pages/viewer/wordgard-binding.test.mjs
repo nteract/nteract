@@ -5,7 +5,7 @@ import { GardState, GardSelection, Transaction } from "wordgard/state";
 import { history, undo, redo } from "wordgard/history";
 import { Command, deleteUnit, enter, insertText, toggleMark } from "wordgard/command";
 import { codeBlock, codeBlockLanguage, orderedList } from "wordgard/schema";
-import { documentIdToBinary } from "@automerge/automerge-repo";
+import { documentIdToBinary } from "../shared/automerge-url.mjs";
 import { browser, host } from "../sync/test-helpers.mjs";
 
 /** Resolve once `check` stops throwing; rethrow its last error after 4 s. */
@@ -240,6 +240,7 @@ test("real Repo handles drive Wordgard changes while undo preserves a remote ins
   syncHost.register(Buffer.from(documentIdToBinary(first.documentId)).toString("hex"));
   await first.change((d) => initializePage(d, "Original"));
   await peers[0].repo.flush();
+  await peers[0].backend.synchronizeTree(documentIdToBinary(first.documentId));
   const second = await peers[1].repo.find(first.url),
     id = orderedBlockIds(first.doc())[0];
   let local = 0;

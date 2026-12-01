@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { AutomergeSyncBackend } from "./backend.mjs";
+import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore } from "./doc-store.mjs";
 import { newId } from "./test-helpers.mjs";
 
@@ -9,13 +9,13 @@ test("refusal evidence retains document and frame identity without trusting stal
   const evidence = [],
     sent = [];
   let receive;
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
     onRefusal: (value) => evidence.push(value),
   });
   const doc = A.from({ text: "local" });
   const id = newId();
-  await backend.store(id, [{ kind: "document", heads: A.getHeads(doc), blob: A.save(doc) }]);
+  await backend.store(id, A.save(doc));
   backend.addConnection({
     close() {},
     onClose() {},
@@ -77,16 +77,13 @@ test("refusal evidence retains document and frame identity without trusting stal
   });
   staleReceive({ t: "refused", doc: id, r: sent.at(-1).r, code: "invalid_page_content" });
   assert.equal(evidence.length, 3, "a replaced connection cannot expose evidence");
-  const session = backend.open(id);
-  const events = session.events[Symbol.asyncIterator]();
-  assert.deepEqual((await events.next()).value.records[0].heads, A.getHeads(doc));
-  await session.close();
+  assert.deepEqual(A.getHeads(backend.doc(id)), A.getHeads(doc));
   await backend.close();
 });
 
 test("a throwing refusal observer cannot interrupt round settlement", async () => {
   let receive, frame;
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
     onRefusal: () => {
       throw Error("observer failure");

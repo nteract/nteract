@@ -59,7 +59,8 @@ from branch `nteract/js-3.5.0` of nteract/automerge. It is 3.5.0 plus two
 `updateSpans` fixes. Without them, every write to a block re-marked any mark
 that spans several text runs, so writes to a block that was edited often got
 slower each time. `package.json` names the tarball's URL and the root `pnpm-lock.yaml` locks
-its sha512. `setup.mjs` writes the same URL into the automerge-repo copy, so
+its sha512, so Pages runs directly against this Automerge build without
+`automerge-repo`.
 both resolve one Automerge. Return to an npm release once one carries both
 fixes ([automerge/automerge#1664](https://github.com/automerge/automerge/pull/1664)
 and the run-merge commit on the branch); `model/span-write-cost.test.mjs`

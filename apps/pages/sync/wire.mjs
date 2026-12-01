@@ -1,4 +1,4 @@
-import { cbor } from "@automerge/automerge-repo";
+import { cbor } from "../shared/cbor.mjs";
 
 // Frames between a browser and the Page host, CBOR in binary WebSocket frames.
 //

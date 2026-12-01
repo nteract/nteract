@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
 import * as A from "@automerge/automerge";
-import { AutomergeSyncBackend, dependencyRecoveryStep } from "./backend.mjs";
+import { SyncClient, dependencyRecoveryStep } from "./client.mjs";
 import { concat, DocStore, MemoryByteStore } from "./doc-store.mjs";
 import { Refusal } from "./host.mjs";
 import { host } from "./test-helpers.mjs";
@@ -35,14 +35,14 @@ async function fixture(t, policy, onRefusal) {
   const clientBytes = new MemoryByteStore();
   const starts = new Map();
   let closed = false;
-  const backend = await AutomergeSyncBackend.load({
+  const backend = await SyncClient.load({
     store: new DocStore(clientBytes),
     onRefusal,
     scheduleLocalSync: (id, run) => {
       starts.set(id, run);
     },
   });
-  await backend.store(id, [{ kind: "document", heads: A.getHeads(local), blob: A.save(local) }]);
+  await backend.store(id, A.save(local));
   starts.get(id)();
   const queue = [];
   const trace = [];
@@ -294,8 +294,7 @@ test("recovery respects a newer edit's scheduled local hold", async (t) => {
     d.n = 3;
   });
   const blob = A.getLastLocalChange(newer);
-  const { hash, deps } = A.decodeChange(blob);
-  await f.backend.store(id, [{ kind: "commit", id: hash, parents: deps, blob }]);
+  await f.backend.store(id, blob);
   await f.deliver();
   assert.equal(f.queue.length, 0, "refusal does not bypass the pending local scheduler");
   f.start();
@@ -324,8 +323,7 @@ for (const rejected of [false, true])
       d.n = 3;
     });
     const blob = A.getLastLocalChange(newer);
-    const { hash, deps } = A.decodeChange(blob);
-    await f.backend.store(id, [{ kind: "commit", id: hash, parents: deps, blob }]);
+    await f.backend.store(id, blob);
     await f.deliver();
     assert.equal(f.queue.length, 0);
     for (let i = 0; i < 3; i++) {
@@ -375,8 +373,7 @@ test(
       const blob = A.getLastLocalChange(local);
       maxRecord = Math.max(maxRecord, blob.length);
       assert.ok(blob.length < 16 * 1024 * 1024, "each local record fits the configured limit");
-      const { hash, deps } = A.decodeChange(blob);
-      await f.backend.store(id, [{ kind: "commit", id: hash, parents: deps, blob }]);
+      await f.backend.store(id, blob);
     }
     await f.deliver();
     f.start();
@@ -428,13 +425,11 @@ test("a held recovery does not hold another document or borrow its retry budget"
   const newer = A.change(A.clone(f.local), { time: 0 }, (d) => {
     d.n = 3;
   });
-  await f.backend.store(id, [{ kind: "document", heads: A.getHeads(newer), blob: A.save(newer) }]);
+  await f.backend.store(id, A.save(newer));
   await f.deliver();
   const otherId = "03".repeat(32);
   await f.h.seed(otherId, "page", f.remote);
-  await f.backend.store(otherId, [
-    { kind: "document", heads: A.getHeads(f.local), blob: A.save(f.local) },
-  ]);
+  await f.backend.store(otherId, A.save(f.local));
   f.start(otherId);
   const other = f.backend.synchronizeTree(otherId);
   await f.drain();
@@ -458,7 +453,7 @@ test("reconnect during held recovery ignores old success and waits for local rel
   const newer = A.change(A.clone(f.local), { time: 0 }, (d) => {
     d.n = 3;
   });
-  await f.backend.store(id, [{ kind: "document", heads: A.getHeads(newer), blob: A.save(newer) }]);
+  await f.backend.store(id, A.save(newer));
   await f.deliver();
   f.connect();
   assert.equal((await round).outcome, "failed", "old connection's waiters settle on close");
@@ -486,7 +481,7 @@ test("bounded wire accounting with 256 divergent changes per side during recover
       d[`remote_${i}`] = `${i}:` + "y".repeat(256);
     });
   }
-  await f.backend.store(id, [{ kind: "document", heads: A.getHeads(local), blob: A.save(local) }]);
+  await f.backend.store(id, A.save(local));
   await f.deliver();
   await f.h.seed(id, "page", remote);
   await f.drain();
