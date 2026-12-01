@@ -9,6 +9,7 @@ import {
   INBOX_READ_MARKS_MAX,
   applyInboxPush,
   commentInboxExists,
+  inboxHolds,
   applyInboxRemoval,
   inboxUnread,
   listInbox,
@@ -91,6 +92,7 @@ test("a pushed thread lists with its Page, and is unread by who spoke last", (t)
     page_id: PAGE,
     title: "Plan",
     source: "owned",
+    page_truncated: false,
     thread_id: "by-another",
     status: "open",
     quote: "the 14th",
@@ -188,7 +190,7 @@ test("views filter by status, and agents see open threads a person spoke last in
 });
 
 test("a push replaces the Page's rows and drops the marks of threads it held and no longer names", (t) => {
-  const { storage, apply, ids } = inbox(t);
+  const { storage, apply, ids, list } = inbox(t);
   const marks = () =>
     storage.sql
       .exec("SELECT thread_id FROM comment_inbox_reads ORDER BY thread_id")
@@ -205,8 +207,10 @@ test("a push replaces the Page's rows and drops the marks of threads it held and
   });
   apply(push(PAGE, 2, rows.slice(0, 1), { truncated: true }));
   assert.deepEqual(ids({ view: "open" }), ["a"]);
+  assert.equal(list({ view: "open" }).threads[0].page_truncated, true);
   assert.deepEqual(marks(), ["a", "b"], "a truncated push says nothing about absent threads");
   apply(push(PAGE, 3, rows));
+  assert.equal(list({ view: "open" }).threads[0].page_truncated, false);
   apply(push(PAGE, 4, rows.slice(0, 1)));
   assert.deepEqual(marks(), ["a"]);
 });
@@ -358,7 +362,7 @@ test("a removal for a Page never held fences it", (t) => {
 });
 
 test("a purge is the last state a Page has", (t) => {
-  const { storage, apply, ids } = inbox(t);
+  const { storage, apply, ids, list } = inbox(t);
   const marks = () =>
     storage.sql.exec("SELECT message_id FROM comment_inbox_reads WHERE page_id = ?", PAGE).toArray()
       .length;
@@ -410,9 +414,13 @@ test("a purge is the last state a Page has", (t) => {
 test("the unread count is per Page, and mark-all reads only what the person saw", (t) => {
   const { storage, apply, list } = inbox(t);
   apply(push(PAGE, 1, [thread("a", "m1", person(OTHER)), thread("b", "m2", person(ME))]));
-  apply(push(SECOND, 1, [thread("c", "m3", agent(ME)), thread("d", "m4", person(OTHER))]));
+  apply(
+    push(SECOND, 1, [thread("c", "m3", agent(ME)), thread("d", "m4", person(OTHER))]),
+    "shared",
+  );
   assert.deepEqual(inboxUnread(storage, { principal: ME }), {
     total: 3,
+    shared: 2,
     pages: new Map([
       [PAGE, 1],
       [SECOND, 2],
@@ -423,8 +431,23 @@ test("the unread count is per Page, and mark-all reads only what the person saw"
   markInboxReadThrough(storage, { through: cursor });
   assert.deepEqual(inboxUnread(storage, { principal: ME }), {
     total: 1,
+    shared: 0,
     pages: new Map([[PAGE, 1]]),
   });
+});
+
+test("the inbox holds a Page a host pushed, until a removal", (t) => {
+  const { storage, apply } = inbox(t);
+  assert.equal(inboxHolds(storage, PAGE), false);
+  apply(push(PAGE, 1, [thread("a", "m1", person(OTHER))]));
+  assert.equal(inboxHolds(storage, PAGE), true);
+  applyInboxRemoval(storage, {
+    page_id: PAGE,
+    acl_revision: 1,
+    lifecycle_revision: 2,
+    revision: 1,
+  });
+  assert.equal(inboxHolds(storage, PAGE), false);
 });
 
 test("malformed pushes, removals, marks and listings are refused", (t) => {

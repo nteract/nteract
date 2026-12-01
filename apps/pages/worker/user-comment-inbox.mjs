@@ -566,6 +566,36 @@ function pruneMarks(sql, pageId = null) {
 }
 
 /**
+ * Refuse a markInboxRead request that does not hold its shape, before
+ * anything is asked of a Page host or written.
+ *
+ * @param {{ pageId: unknown, marks: unknown }} read As received.
+ */
+export function checkInboxMarks({ pageId, marks }) {
+  if (!isId(pageId)) throw invalid("page_id is required");
+  if (!Array.isArray(marks) || !marks.length || marks.length > INBOX_READ_MARKS_MAX)
+    throw invalid(`marks must list 1 to ${INBOX_READ_MARKS_MAX} threads`);
+  for (const mark of marks)
+    if (!isId(mark?.thread_id) || !isId(mark.message_id))
+      throw invalid("Each mark needs thread_id and message_id");
+}
+
+/**
+ * Whether the inbox holds rows for `pageId`: a host pushed the Page to this
+ * account and has not removed it since.
+ *
+ * @param {InboxStorage} storage
+ * @param {string} pageId
+ */
+export function inboxHolds(storage, pageId) {
+  return (
+    storage.sql
+      .exec("SELECT 1 FROM comment_inbox_pages WHERE page_id = ? AND removed = 0", pageId)
+      .toArray().length > 0
+  );
+}
+
+/**
  * Record that this account's person has seen `marks`, `[{ thread_id,
  * message_id }]`, on one Page: for each thread, the newest message their
  * view displayed (model/comment-order.mjs). A mark joins the thread's
@@ -586,12 +616,7 @@ function pruneMarks(sql, pageId = null) {
  * }} read As received; refused unless it holds this shape.
  */
 export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
-  if (!isId(pageId)) throw invalid("page_id is required");
-  if (!Array.isArray(marks) || !marks.length || marks.length > INBOX_READ_MARKS_MAX)
-    throw invalid(`marks must list 1 to ${INBOX_READ_MARKS_MAX} threads`);
-  for (const mark of marks)
-    if (!isId(mark?.thread_id) || !isId(mark.message_id))
-      throw invalid("Each mark needs thread_id and message_id");
+  checkInboxMarks({ pageId, marks });
   const { sql } = storage;
   storage.transactionSync(() => {
     if (fenceOf(sql, pageId)?.purged) return;
@@ -675,15 +700,17 @@ const VIEW_FILTER = Object.freeze({
  *
  * ```
  * {
- *   threads: [{ page_id, title, source, thread_id, status, quote, opening,
- *     message_count, participating, actors, last: { message_id, created_at,
- *     author, preview }, activity_seq, unread }],
+ *   threads: [{ page_id, title, source, page_truncated, thread_id, status,
+ *     quote, opening, message_count, participating, actors, last: {
+ *     message_id, created_at, author, preview }, activity_seq, unread }],
  *   cursor,  // the inbox's arrival counter now
  *   more,    // whether older rows match
  * }
  * ```
  *
- * `principal` is this account, for the unread test. `view` is one of
+ * `page_truncated` is true when the Page's last push held only its newest
+ * threads, so the Page has threads this account would hold that the inbox
+ * does not. `principal` is this account, for the unread test. `view` is one of
  * INBOX_VIEWS. `after` keeps rows that arrived after that cursor, for a
  * reader that kept the last `cursor` it was given; `before` keeps rows that
  * arrived before an `activity_seq`, for the next page. A row whose newest
@@ -714,7 +741,7 @@ export function listInbox(
   const { sql } = storage;
   const rows = sql
     .exec(
-      `SELECT t.*, p.title, p.source, (${UNREAD}) AS unread
+      `SELECT t.*, p.title, p.source, p.truncated AS page_truncated, (${UNREAD}) AS unread
       FROM comment_inbox_threads t JOIN comment_inbox_pages p ON p.page_id = t.page_id
       WHERE (${VIEW_FILTER[view]}) AND t.activity_seq > ? AND t.activity_seq < ?
       ORDER BY t.activity_seq DESC LIMIT ?`,
@@ -731,6 +758,7 @@ export function listInbox(
       page_id: row.page_id,
       title: row.title,
       source: row.source,
+      page_truncated: Boolean(row.page_truncated),
       thread_id: row.thread_id,
       status: row.status,
       quote: row.quote,
@@ -753,27 +781,31 @@ export function listInbox(
 }
 
 /**
- * How many rows are unread for this account's person: `{ total, pages }`,
- * where `pages` maps each Page with any to its count. It counts `shared`
- * rows unconfirmed.
+ * How many rows are unread for this account's person: `{ total, shared,
+ * pages }`. `pages` maps each Page with any to its count, and `shared` is
+ * the part of `total` on Pages the account does not own. Nothing here
+ * confirms access, so `shared` can count rows a listing would leave out;
+ * `total - shared` counts only the account's own Pages.
  *
  * @param {InboxStorage} storage
  * @param {{ principal: string }} query
- * @returns {{ total: number, pages: Map<string, number> }}
+ * @returns {{ total: number, shared: number, pages: Map<string, number> }}
  */
 export function inboxUnread(storage, { principal }) {
   if (!isText(principal, PRINCIPAL_MAX) || !principal) throw invalid("principal is required");
-  const pages = new Map(
-    storage.sql
-      .exec(
-        `SELECT t.page_id, count(*) AS unread FROM comment_inbox_threads t
-        WHERE ${UNREAD} GROUP BY t.page_id`,
-        principal,
-      )
-      .toArray()
-      .map((row) => [row.page_id, row.unread]),
-  );
+  const rows = storage.sql
+    .exec(
+      `SELECT t.page_id, p.source, count(*) AS unread
+      FROM comment_inbox_threads t JOIN comment_inbox_pages p ON p.page_id = t.page_id
+      WHERE ${UNREAD} GROUP BY t.page_id`,
+      principal,
+    )
+    .toArray();
   let total = 0;
-  for (const count of pages.values()) total += count;
-  return { total, pages };
+  let shared = 0;
+  for (const row of rows) {
+    total += row.unread;
+    if (row.source === "shared") shared += row.unread;
+  }
+  return { total, shared, pages: new Map(rows.map((row) => [row.page_id, row.unread])) };
 }

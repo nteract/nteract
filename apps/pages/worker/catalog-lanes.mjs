@@ -32,23 +32,35 @@
  *   `search_pages` and refuses anything else.
  * - `inbox`: the comment inbox (user-comment-inbox.mjs).
  *   `/internal/comment-inbox-push` and `/internal/comment-inbox-remove` from
- *   Page hosts. This lane writes only the inbox tables in the object's
- *   SQLite, each write one synchronous transaction, and never awaits another
- *   host. A Page host calls it while this Catalog's queue waits on that same
- *   host: a purge the Catalog started removes the Page from this inbox
- *   before it answers. In the queue that call would wait for the purge that
- *   is waiting for it.
+ *   Page hosts, and the account's own `list_comment_inbox` and
+ *   `mark_comment_inbox_read` on `/internal/catalog`
+ *   (comment-inbox-read.mjs), marked by the gateway with
+ *   CATALOG_LANE_HEADER `inbox`. This lane writes only the inbox tables in
+ *   the object's SQLite, each write one synchronous transaction, and reads
+ *   no Catalog key. A push or a removal never awaits another host. A Page
+ *   host calls it while this Catalog's queue waits on that same host: a
+ *   purge the Catalog started removes the Page from this inbox before it
+ *   answers. In the queue that call would wait for the purge that is
+ *   waiting for it. A listing or a mark awaits Page hosts (the shared-Page
+ *   check), and a Page host may push into this lane while either waits, so
+ *   nothing here may wait for the serial queue or for another request in
+ *   this lane. The Catalog checks that a `/internal/catalog` request in this
+ *   lane names one of INBOX_OPERATIONS and refuses anything else.
  *
  * The gateway builds every Catalog forward with `forwarded()`, which copies
  * only an allowlist of the caller's headers, so a client can't send
- * CATALOG_LANE_HEADER through it. Only the gateway's `allowedCards` and
- * `searchPages` set it.
+ * CATALOG_LANE_HEADER through it. Only the gateway's `allowedCards`,
+ * `searchPages` and `commentInbox` set it.
  */
 export const CATALOG_LANE_HEADER = "x-pages-catalog-lane";
 /** The `cards` lane's header name, CATALOG_LANE_HEADER. */
 export const CARDS_LANE_HEADER = CATALOG_LANE_HEADER;
 export const CARDS_LANE = "cards";
 export const SEARCH_LANE = "search";
+export const INBOX_LANE = "inbox";
+
+/** The `/internal/catalog` operations of the `inbox` lane. */
+export const INBOX_OPERATIONS = Object.freeze(["list_comment_inbox", "mark_comment_inbox_read"]);
 
 /** Host-only routes of the `search` lane. */
 const SEARCH_PATHS = new Set(["/internal/search-push", "/internal/search-remove"]);
@@ -69,6 +81,7 @@ export function catalogLane(request) {
     const lane = request.headers.get(CATALOG_LANE_HEADER);
     if (lane === CARDS_LANE) return "cards";
     if (lane === SEARCH_LANE) return "search";
+    if (lane === INBOX_LANE) return "inbox";
   }
   return "queued";
 }

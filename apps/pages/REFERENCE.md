@@ -5674,8 +5674,9 @@ On by default. The Worker's `PAGES_COMMENT_INBOX` turns it off with any value
 other than `true`, `1`, `on` or `yes`, such as `false`
 ([comment-inbox-gate.mjs](worker/comment-inbox-gate.mjs)). Off, no Page host
 pushes and a Catalog answers a push with 404; a purged Page's removal still
-applies. Nothing reads the inbox yet; the Recent comments dialog and
-`list_comment_activity` work as above. The design record is the
+applies. No viewer shows the inbox yet; the Recent comments dialog and
+`list_comment_activity` work as above. [Comment inbox read](#comment-inbox-read)
+has the operations a viewer will call. The design record is the
 [comment notifications memo](../../docs/memos/pages-comment-notifications.md).
 
 A Page host pushes its comment threads to the Catalogs of the people they
@@ -5754,3 +5755,56 @@ tombstones in `comment_inbox_pages`, and the read marks and arrival counter
 in `comment_inbox_reads` and `comment_inbox_state`
 ([user-comment-inbox.mjs](worker/user-comment-inbox.mjs)). The Catalog
 creates them on the first delivery it receives with the setting on.
+
+### Comment inbox read
+
+Two `/api/tools` operations read an account's inbox and write its read
+marks ([comment-inbox-read.mjs](worker/comment-inbox-read.mjs)). No MCP tool
+describes either, so they add nothing to an agent's tool list. Both answer
+404 `comment_inbox_unavailable` with the inbox off. They run in the
+account's own Catalog, in its `inbox` lane, outside the serial queue.
+
+`list_comment_inbox` takes `view` (`unread`, the default; `open`;
+`resolved`; `agents`, the open threads a person spoke last in), `limit`
+(1 to 100, default 50), and the cursors `before` and `after`. It answers:
+
+- `threads`: one row per thread, newest arrival first, with `page_id`,
+  `title`, `source`, `page_truncated`, `thread_id`, `status`, `quote`,
+  `opening`, `message_count`, `participating`, `actors`, `last`
+  (`message_id`, `created_at`, `author`, `preview`), `activity_seq` and
+  `unread`. `page_truncated` is true when the Page's last push held only
+  its newest threads, so the Page has more threads for this account than
+  the inbox holds.
+- `cursor`: the inbox's arrival counter now.
+- `next_before`: the `before` of the next page, or null on the last one. A
+  row whose newest message changes takes a new arrival number, so a
+  complete read is every `next_before` page and then one call with `after`
+  set to the first page's `cursor`.
+- `partial`: true when a Page host did not answer and its rows are left out.
+- `unread`: `{ total, shared, pages }`, where `pages` maps a Page id to its
+  count and `shared` is the part of `total` on Pages the account does not
+  own.
+
+An `owned` row is returned as stored. A `shared` row is returned only after
+the Page's host confirms, with the caller's credentials, that the account
+can open the active Page; up to 16 Pages are asked at once, three seconds
+each. A row the host denies is left out, and so is one in Trash. The
+`unread` counts make no such check: `shared` can count rows a listing
+leaves out, and `total - shared` counts only the account's own Pages.
+
+`mark_comment_inbox_read` takes one of two forms and answers `{ unread }`
+as it stands afterwards. It needs a credential that can write.
+
+- `{ page_id, marks: [{ thread_id, message_id }] }`: for up to 200 threads
+  of one Page, the newest message the person's view displayed. The inbox
+  takes marks for a Page it holds rows for. For any other Page it asks the
+  host first, because a view can be ahead of the host's push: a Page the
+  account cannot open is 404 `page_not_found`, and a host that does not
+  answer is 503 `page_unavailable`, after which the viewer sends the mark
+  again.
+- `{ through }`: every row as it stood at a `cursor` a listing returned. A
+  row that arrived later stays unread.
+
+A mark names message ids, so sending one twice changes nothing. Marking
+read is a person's action; an agent's queue is the `agents` view, which
+keeps no marks.

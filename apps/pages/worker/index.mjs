@@ -487,6 +487,8 @@ import {
   CARDS_LANE,
   CARDS_LANE_HEADER,
   CATALOG_LANE_HEADER,
+  INBOX_LANE,
+  INBOX_OPERATIONS,
   SEARCH_LANE,
   catalogLane,
 } from "./catalog-lanes.mjs";
@@ -496,6 +498,12 @@ import {
   readSearchOwner,
   rememberSearchOwner,
 } from "./user-search-index.mjs";
+import {
+  commentInboxUnavailable,
+  inboxRefusal,
+  markInbox,
+  readInbox,
+} from "./comment-inbox-read.mjs";
 import {
   CommentInboxError,
   applyInboxPush,
@@ -580,6 +588,9 @@ const operations = new Set([
   // Body-text search (search-catalog.mjs). Its MCP tool is listed only
   // where search is on (mcp.mjs listedTools).
   "search_pages",
+  // The account's comment inbox and its read marks
+  // (comment-inbox-read.mjs). /api/tools only: no MCP tool describes them.
+  ...INBOX_OPERATIONS,
   "create_page",
   "read_page",
   "read_page_changes",
@@ -1272,6 +1283,7 @@ const READ_OPERATIONS = [
   "list_pages",
   "page_cards",
   "search_pages",
+  "list_comment_inbox",
   "read_page",
   "read_page_changes",
   "list_page_comments",
@@ -1351,6 +1363,8 @@ async function invoke(request, env, operation, args = {}, seen, call) {
   }
   if (operation === "page_cards") return await pageCards(request, env, identity, args);
   if (operation === "search_pages") return await searchPages(request, env, identity, args);
+  if (INBOX_OPERATIONS.includes(operation))
+    return await commentInbox(request, env, identity, operation, args);
   if (
     [
       "list_pages",
@@ -1568,6 +1582,43 @@ async function searchPages(request, env, identity, args) {
   // `forwarded` drops every caller header outside its allowlist, so only
   // this line can set the lane.
   internal.headers.set(CATALOG_LANE_HEADER, SEARCH_LANE);
+  return timing.measure("catalog", () =>
+    withinToolDeadline(async (signal) =>
+      takeCatalogPhases(
+        await bufferedResponse(
+          await withRepeatSafety(
+            await untilAborted(
+              env.CATALOGS.getByName(identity.principal).fetch(internal, { signal }),
+              signal,
+            ),
+            true,
+            signal,
+          ),
+          signal,
+        ),
+        timing,
+      ),
+    ),
+  );
+}
+
+/**
+ * `list_comment_inbox` and `mark_comment_inbox_read`
+ * (comment-inbox-read.mjs), in the caller's own Catalog. They read and
+ * write only the account's inbox tables, so they run in the Catalog's
+ * `inbox` lane, outside its serial queue (catalog-lanes.mjs), under the
+ * tool deadline. A mark names message ids, so a repeat writes nothing new
+ * and either operation is safe to send again.
+ */
+async function commentInbox(request, env, identity, operation, args) {
+  const timing = timingFor(request);
+  const internal = askCatalogPhases(
+    forwarded(request, "/internal/catalog", { operation, arguments: args }),
+    timing,
+  );
+  // `forwarded` drops every caller header outside its allowlist, so only
+  // this line can set the lane.
+  internal.headers.set(CATALOG_LANE_HEADER, INBOX_LANE);
   return timing.measure("catalog", () =>
     withinToolDeadline(async (signal) =>
       takeCatalogPhases(
@@ -2748,12 +2799,15 @@ export class Catalog {
       if (this.ctx.id.name && this.ctx.id.name !== identity.principal)
         throw new HttpError(403, "Account access denied");
       const body = await readJson(request);
-      // Only page_cards and search_pages write no Catalog key, so only they
-      // may run outside the queue, each in its own lane.
+      // Only page_cards, search_pages and the comment inbox's operations
+      // write no Catalog key, so only they may run outside the queue, each
+      // in its own lane.
       if (lane === "cards" && body.operation !== "page_cards")
         throw new HttpError(400, "Only page_cards runs in the cards lane");
       if (lane === "search" && body.operation !== "search_pages")
         throw new HttpError(400, "Only search_pages runs in the search lane");
+      if (lane === "inbox" && !INBOX_OPERATIONS.includes(body.operation))
+        throw new HttpError(400, "Only the comment inbox's operations run in the inbox lane");
       if (new URL(request.url).pathname === "/internal/title") {
         if (
           !validPageId(body.page_id) ||
@@ -2776,6 +2830,8 @@ export class Catalog {
       }
       if (body.operation === "page_cards") return await this.pageCards(request, identity, args);
       if (body.operation === "search_pages") return await this.searchPages(request, identity, args);
+      if (INBOX_OPERATIONS.includes(body.operation))
+        return await this.commentInboxCall(request, identity, body.operation, args);
       if (body.operation === "list_spaces") return await this.listSpaces(request, identity, args);
       if (body.operation === "get_project_access") {
         requireSpaceIdArgument(args.space_id);
@@ -4986,6 +5042,49 @@ export class Catalog {
         return Response.json({ error: error.message, code: error.code }, { status: 400 });
       throw error;
     }
+  }
+
+  /** `list_comment_inbox` and `mark_comment_inbox_read`
+   * (comment-inbox-read.mjs), in the `inbox` lane: they read and write the
+   * inbox tables and no Catalog key. Unknown while the gate is off. */
+  async commentInboxCall(request, identity, operation, args) {
+    try {
+      const storage = this.commentInboxStorage();
+      if (!storage) throw commentInboxUnavailable();
+      const principal = identity.principal;
+      const confirm = (pageId) => this.confirmInboxPage(request, pageId);
+      if (operation === "mark_comment_inbox_read") {
+        requireWrite(identity);
+        return json(await markInbox({ storage, principal, args, confirm }));
+      }
+      return json({
+        ...(await readInbox({
+          storage,
+          principal,
+          args,
+          confirm,
+          map: boundedMap,
+          concurrency: sharedCheckBounds.concurrency,
+        })),
+        principal,
+      });
+    } catch (error) {
+      const refused = inboxRefusal(error);
+      if (refused) return refused;
+      throw error;
+    }
+  }
+
+  /** Whether the caller can open one Page, for the comment inbox
+   * (comment-inbox-read.mjs `confirm`): the Page host's check with the
+   * caller's credentials finds the Page active. A Page in Trash is denied,
+   * as its rows are removed from every inbox. */
+  async confirmInboxPage(request, pageId) {
+    const check = await this.verifyShared(request, pageId);
+    if (check.status === "unavailable") return "unavailable";
+    return check.status === "ok" && (!check.page?.state || check.page.state === "active")
+      ? "ok"
+      : "denied";
   }
 
   /** search_pages (search-catalog.mjs), in the `search` lane: read-only for
