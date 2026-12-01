@@ -12,14 +12,8 @@ import {
   markId,
   marksMachine,
 } from "./comment-inbox-marks-machine.mjs";
-import {
-  InboxMarks,
-  MARK_BATCH_MS,
-  MARK_HOLD_MS,
-  newestMessage,
-  stopsMarks,
-  threadMark,
-} from "./comment-inbox-marks.mjs";
+import { InboxMarks, MARK_BATCH_MS, MARK_HOLD_MS, stopsMarks } from "./comment-inbox-marks.mjs";
+import { newestMessage, threadMark } from "./comment-thread-mark.mjs";
 
 const PAGE = "1a160b47-6df1-4983-81eb-000000000001";
 const ME = "user:me";

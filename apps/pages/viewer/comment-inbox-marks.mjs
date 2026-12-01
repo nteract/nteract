@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Runs comment-inbox-marks-machine.mjs: the tab's read marks for the
- * account's comment inbox, and which message of a thread a mark names.
+ * account's comment inbox.
  *
  * One InboxMarks lives as long as the shell, so a mark asked for just before
  * an in-app navigation is still sent after it. Timers run on `scheduler`
@@ -10,8 +10,6 @@
  * a reply that lands after a stop or a reset never reaches the machine.
  */
 import { Observable, Subscription, asyncScheduler, timer } from "rxjs";
-import { isAgentAuthor } from "../model/comment-actor.mjs";
-import { byCreated, createdOrder } from "../model/comment-order.mjs";
 import { inboxUnavailable, markedForAnother, unreadWaiting } from "./comment-inbox-count.mjs";
 import { marksMachine } from "./comment-inbox-marks-machine.mjs";
 
@@ -21,9 +19,6 @@ import { marksMachine } from "./comment-inbox-marks-machine.mjs";
  * @typedef {import("./comment-inbox-marks-machine.mjs").MarksEffect} MarksEffect
  * @typedef {import("./comment-inbox-marks-machine.mjs").MarkTarget} MarkTarget
  * @typedef {import("./comment-inbox-count.mjs").ToolCall} ToolCall
- * @typedef {{ principal?: string, driver?: string }} Author
- * @typedef {{ id: string, deletedAt?: unknown, author?: Author }} ThreadMessage
- * @typedef {{ id: string, messages: ThreadMessage[] }} Thread
  */
 
 /** How long a Page's batch stays open after its first mark. */
@@ -42,50 +37,6 @@ export const stopsMarks = (error) =>
   error?.status === 401 ||
   (error?.status === 403 && !markedForAnother(error)) ||
   inboxUnavailable(error);
-
-/**
- * The newest message of `thread` that is not deleted, as the Page host
- * picks it: by the operation that created it in the comments document
- * (model/comment-order.mjs), never by its author's clock. `sourceOf(id)` is
- * the stored message (session.commentMessage); one it can't find sorts
- * first.
- *
- * @param {Thread} thread
- * @param {(messageId: string) => unknown} sourceOf
- * @returns {ThreadMessage | null}
- */
-export function newestMessage(thread, sourceOf) {
-  /** @type {ThreadMessage | null} */
-  let newest = null;
-  let order = { counter: 0, actor: "" };
-  for (const message of thread.messages) {
-    if (message.deletedAt) continue;
-    const at = createdOrder(sourceOf(message.id));
-    if (!newest || byCreated(at, order) > 0) {
-      newest = message;
-      order = at;
-    }
-  }
-  return newest;
-}
-
-/**
- * The mark for showing `thread` to `principal`'s person: its newest message,
- * or null when there is nothing to mark. A message the person wrote from the
- * browser never makes a row unread for them, so it needs no mark.
- *
- * @param {Thread} thread
- * @param {(messageId: string) => unknown} sourceOf
- * @param {string | null} principal
- * @returns {{ thread_id: string, message_id: string } | null}
- */
-export function threadMark(thread, sourceOf, principal) {
-  const newest = newestMessage(thread, sourceOf);
-  if (!newest) return null;
-  if (principal && newest.author?.principal === principal && !isAgentAuthor(newest.author))
-    return null;
-  return { thread_id: thread.id, message_id: newest.id };
-}
 
 export class InboxMarks {
   /** @type {MarksState} */

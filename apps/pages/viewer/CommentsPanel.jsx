@@ -49,7 +49,7 @@ import {
   reviewKey,
 } from "./comment-nav.mjs";
 import { PageExcerpt, PassageSnippet } from "./PageExcerpt.jsx";
-import { threadMark } from "./comment-inbox-marks.mjs";
+import { threadMark } from "./comment-thread-mark.mjs";
 import "./comments.css";
 
 const NO_COMPOSER = new Store({ state: { name: "idle" }, composer: null, body: "" });
