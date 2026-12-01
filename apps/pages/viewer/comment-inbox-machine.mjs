@@ -1,12 +1,12 @@
 // @ts-check
 /**
  * The comment inbox screen (Inbox.jsx) as a state machine: one paged reading
- * of list_comment_inbox for one view (unread, open or resolved), and the Mark
- * all read beside it.
+ * of list_comment_inbox for one view (waiting, unread, open or resolved), and
+ * the Mark all read beside it.
  *
  * The rows live beside this state in InboxListing (comment-inbox.mjs); the
  * machine owns which read is in flight, the first answer's `cursor`, the
- * `before` of the next page, the unread total, whether a Page host left its
+ * `before` of the next page, the unread counts, whether a Page host left its
  * rows out (`partial`), and which Mark all read is in flight (`mark`).
  *
  * States, for the reading:
@@ -27,11 +27,12 @@
  *   no inbox.
  *
  * Every state that lists rows carries `{ view, cursor, before, unread,
- * partial }`:
+ * waiting, partial }`:
  * - cursor: the first answer's `cursor`, which Mark all read marks through. A
  *   later page keeps it; a refresh takes its own first answer's.
- * - unread: the latest answer's `unread.total`. Mark all read needs it above
- *   zero.
+ * - unread, waiting: the latest answer's `unread.total` and `unread.waiting`.
+ *   `waiting` counts the rows the waiting view lists; `unread` counts every
+ *   unread row.
  * - partial: whether a page shown since the first left out a Page host's
  *   rows. It is data, not a failure: the rows that came back show.
  *
@@ -52,7 +53,8 @@
  * - more: the next page (Load more), or a retry of the one that stalled.
  * - refresh: the first page again with the rows still shown. From failed it
  *   is a retry, with nothing shown.
- * - markAll: mark every row read through `cursor`.
+ * - markAll: mark the view's unread rows read through `cursor`
+ *   (markScope). It needs that scope's count above zero.
  * - loaded / failed: the read under `key` settled. `rows` is how many rows
  *   the page holds. A key that no longer matches belongs to a superseded read
  *   and changes nothing.
@@ -62,14 +64,16 @@
  * for one page (`before` null for the first); `wait` starts the loading delay
  * for `key`; `show` puts the settled answer's rows on screen, replacing them
  * for a first page and appending otherwise; `mark` sends Mark all read
- * through `through`; `report` hands a failure that leaves rows on screen to
+ * through `through` for the rows of `view`, a ReadScope; `report` hands a failure that leaves rows on screen to
  * the screen's banner.
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
 /**
- * @typedef {"unread" | "open" | "resolved"} InboxView
- * @typedef {{ view: InboxView, cursor: number, before: number | null, unread: number, partial: boolean }} Listed
+ * @typedef {"waiting" | "unread" | "open" | "resolved"} InboxView
+ * @typedef {"waiting" | "unread"} ReadScope
+ *   mark_comment_inbox_read's `view`: the rows a Mark all read covers.
+ * @typedef {{ view: InboxView, cursor: number, before: number | null, unread: number, waiting: number, partial: boolean }} Listed
  * @typedef {{ mark: string | null }} Marking
  * @typedef {{ name: "idle" }} Idle
  * @typedef {Marking & { name: "loading", key: string, view: InboxView, slow: boolean }} Loading
@@ -79,7 +83,7 @@ import { defineMachine, reject } from "../shared/machine.mjs";
  * @typedef {Listed & Marking & { name: "stalled", message: string }} Stalled
  * @typedef {Marking & { name: "failed", view: InboxView, message: string, code: string | null }} Failed
  * @typedef {Idle | Loading | Ready | More | Refreshing | Stalled | Failed} InboxState
- * @typedef {{ cursor: number, before: number | null, unread: number, partial: boolean, rows: number }} Page
+ * @typedef {{ cursor: number, before: number | null, unread: number, waiting: number, partial: boolean, rows: number }} Page
  * @typedef {{ type: "load", key: string, view: InboxView }
  *   | { type: "slow", key: string }
  *   | { type: "more", key: string }
@@ -92,13 +96,23 @@ import { defineMachine, reject } from "../shared/machine.mjs";
  * @typedef {{ type: "fetch", key: string, view: InboxView, before: number | null }
  *   | { type: "wait", key: string }
  *   | { type: "show", key: string, append: boolean }
- *   | { type: "mark", key: string, through: number }
+ *   | { type: "mark", key: string, through: number, view: ReadScope }
  *   | { type: "report", message: string }} InboxEffect
  * @typedef {{ state: InboxState, effects: InboxEffect[], rejected?: string }} InboxStep
  */
 
 /** @type {readonly InboxView[]} */
-export const INBOX_SCREEN_VIEWS = Object.freeze(["unread", "open", "resolved"]);
+export const INBOX_SCREEN_VIEWS = Object.freeze(["waiting", "unread", "open", "resolved"]);
+
+/**
+ * The rows Mark all read covers from `view`: the waiting view clears only
+ * the rows it lists, so an unread thread the account never joined stays
+ * unread. Every other view marks every unread row.
+ *
+ * @param {InboxView} view
+ * @returns {ReadScope}
+ */
+export const markScope = (view) => (view === "waiting" ? "waiting" : "unread");
 
 /** How many pages in a row that hold no rows are followed without a click. */
 export const EMPTY_PAGES_FOLLOWED = 3;
@@ -125,6 +139,7 @@ const FIELDS = {
   cursor: (value) => check(isCount(value), "cursor must be a count"),
   before: (value) => check(value === null || isCount(value), "before must be a count or null"),
   unread: (value) => check(isCount(value), "unread must be a count"),
+  waiting: (value) => check(isCount(value), "waiting must be a count"),
   partial: (value) => check(typeof value === "boolean", "partial is a boolean"),
   rows: (value) => check(isCount(value), "rows must be a count"),
   skips: (value) => check(isCount(value), "skips must be a count"),
@@ -139,7 +154,7 @@ const fields = (head, keys) => (/** @type {Record<string, unknown>} */ value) =>
   only(value, [head, ...keys]);
   for (const key of keys) FIELDS[key](value[key]);
 };
-const LISTED = ["view", "cursor", "before", "unread", "partial", "mark"];
+const LISTED = ["view", "cursor", "before", "unread", "waiting", "partial", "mark"];
 /** @param {string[]} keys */
 const state = (...keys) => fields("name", keys);
 /** @param {string[]} keys */
@@ -176,7 +191,7 @@ export const inboxSpec = Object.freeze({
     "refreshing/loaded": ["current", "stale"],
     "refreshing/failed": ["current", "stale"],
     "ready/more": ["next", "end"],
-    "ready/markAll": ["unread", "none", "pending"],
+    "ready/markAll": ["unread", "waiting", "none", "pending"],
     "ready/marked": ["current", "stale"],
     "ready/markFailed": ["current", "stale"],
     "stalled/markAll": ["unread", "none"],
@@ -198,7 +213,7 @@ export const inboxSpec = Object.freeze({
       more: event("key"),
       refresh: event("key"),
       markAll: event("key"),
-      loaded: event("key", "cursor", "before", "unread", "partial", "rows"),
+      loaded: event("key", "cursor", "before", "unread", "waiting", "partial", "rows"),
       failed: event("key", "message", "code"),
       marked: event("key"),
       markFailed: event("key", "message"),
@@ -207,7 +222,10 @@ export const inboxSpec = Object.freeze({
       fetch: event("key", "view", "before"),
       wait: event("key"),
       show: event("key", "append"),
-      mark: event("key", "through"),
+      mark: (/** @type {Record<string, unknown>} */ value) => {
+        event("key", "through", "view")(value);
+        check(value.view === "waiting" || value.view === "unread", "view must be a read scope");
+      },
       report: event("message"),
     },
   },
@@ -236,11 +254,15 @@ const IN_FLIGHT = new Set(["loading", "more", "refreshing"]);
 
 /** @param {InboxState} current @returns {Listed} */
 const listed = (current) => {
-  const { view, cursor, before, unread, partial } = /** @type {Listed} */ (current);
-  return { view, cursor, before, unread, partial };
+  const { view, cursor, before, unread, waiting, partial } = /** @type {Listed} */ (current);
+  return { view, cursor, before, unread, waiting, partial };
 };
 /** @param {InboxState} current */
 const markOf = (current) => (current.name === "idle" ? null : current.mark);
+
+/** How many rows Mark all read from `listing` would cover. */
+const markable = (/** @type {Listed} */ listing) =>
+  markScope(listing.view) === "waiting" ? listing.waiting : listing.unread;
 
 /** The first page of `view` under `key`, with nothing shown. */
 const loading = (
@@ -324,11 +346,11 @@ function markAll(current, key) {
   if (current.name === "loading") return reject(current, REJECT.busy);
   if (current.name === "failed") return reject(current, REJECT.reload);
   if (current.mark !== null) return reject(current, REJECT.marking);
-  const { cursor, unread } = listed(current);
-  if (unread === 0) return reject(current, REJECT.nothingUnread);
+  const kept = listed(current);
+  if (markable(kept) === 0) return reject(current, REJECT.nothingUnread);
   return {
     state: { ...current, mark: key },
-    effects: [{ type: "mark", key, through: cursor }],
+    effects: [{ type: "mark", key, through: kept.cursor, view: markScope(kept.view) }],
   };
 }
 
@@ -387,6 +409,7 @@ function readSettled(current, input) {
         ...listed(flying),
         before: input.before,
         unread: input.unread,
+        waiting: input.waiting,
         partial: flying.partial || input.partial,
       }
     : {
@@ -394,6 +417,7 @@ function readSettled(current, input) {
         cursor: input.cursor,
         before: input.before,
         unread: input.unread,
+        waiting: input.waiting,
         partial: input.partial,
       };
   const skips = flying.name === "more" ? flying.skips : 0;
@@ -433,7 +457,8 @@ export function inboxView(/** @type {InboxState} */ current) {
     // Every row the view holds has been read: no page left, none left out.
     complete: current.name === "ready" && kept?.before === null && !kept.partial,
     unread: kept?.unread ?? 0,
+    waiting: kept?.waiting ?? 0,
     partial: kept?.partial ?? false,
-    canMarkAll: rows && mark === null && (kept?.unread ?? 0) > 0,
+    canMarkAll: rows && mark === null && kept !== null && markable(kept) > 0,
   };
 }

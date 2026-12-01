@@ -18,9 +18,10 @@
  *
  * The listing does nothing while disconnected: React connects it on mount
  * and disconnects it on unmount, which abandons the reads and the timer.
- * Every shown answer's unread total goes to `onUnread` from the same `show`
- * effect, and a Mark all read's from its answer, so the library's count
- * follows what this screen saw.
+ * Every shown answer's `waiting` count (unreadWaiting) goes to `onUnread`
+ * from the same `show` effect, and a Mark all read's from its answer, so the
+ * library's Inbox count follows what this screen saw. The count is the same
+ * for every view, so a listing of any view reports it.
  */
 import {
   Observable,
@@ -35,7 +36,7 @@ import {
 } from "rxjs";
 import { failureMessage } from "./alerts.mjs";
 import { INBOX_UNAVAILABLE, inboxMachine } from "./comment-inbox-machine.mjs";
-import { markedForAnother, unreadTotal } from "./comment-inbox-count.mjs";
+import { markedForAnother, unreadTotal, unreadWaiting } from "./comment-inbox-count.mjs";
 import { Store } from "./store.mjs";
 import { pageLinkPath, pageTitleSlug } from "../shared/routes.mjs";
 import { plainText, threadPreview, threadTitle } from "./comment-thread-display.mjs";
@@ -77,7 +78,7 @@ export const OTHER_ACCOUNT_MESSAGE = "Another account answered. Checking who is 
 export const NO_ACCOUNT_MESSAGE = "Sign in to mark the inbox read.";
 
 const NO_ROWS = Object.freeze(/** @type {InboxRow[]} */ ([]));
-const NO_ANSWER = Object.freeze({ rows: NO_ROWS, total: null });
+const NO_ANSWER = Object.freeze({ rows: NO_ROWS, waiting: null });
 
 /** Appended rows keep the first occurrence of each thread. A row that moved
  * up during a read is on no later page, so a repeat is rare. */
@@ -135,7 +136,7 @@ export class InboxListing {
   #scheduler;
   #delay;
   /** Answers the machine has not shown yet, by request key. */
-  /** @type {Map<string, { rows: readonly InboxRow[], total: number | null }>} */
+  /** @type {Map<string, { rows: readonly InboxRow[], waiting: number | null }>} */
   #answers = new Map();
   /** @type {Subject<InboxEffect & { type: "fetch" }>} */
   #reads = new Subject();
@@ -150,11 +151,12 @@ export class InboxListing {
    * - principal: the account this screen shows. An answer that names
    *   another shows nothing.
    * - report(message): a failure that leaves rows on screen, for the banner.
-   * - onUnread(total): the unread total an answer carried.
+   * - onUnread(waiting): the `waiting` count an answer carried, the Inbox
+   *   count's number.
    * - onUnavailable(): the deployment has no inbox.
    * - onOtherAccount(): an answer named another account.
    *
-   * @param {{ call: ToolCall, principal?: string | null, report?: (message: string) => void, onUnread?: (total: number) => void, onUnavailable?: () => void, onOtherAccount?: () => void }} options
+   * @param {{ call: ToolCall, principal?: string | null, report?: (message: string) => void, onUnread?: (waiting: number) => void, onUnavailable?: () => void, onOtherAccount?: () => void }} options
    * @param {{ newKey?: () => string, scheduler?: import("rxjs").SchedulerLike, delay?: number }} [timing]
    */
   constructor(
@@ -230,8 +232,8 @@ export class InboxListing {
   refresh() {
     return this.#dispatch({ type: "refresh", key: this.#newKey() });
   }
-  /** Mark every row read through the first answer's cursor; once it lands,
-   * the view selected then is read again. */
+  /** Mark the view's unread rows read through the first answer's cursor
+   * (markScope); once it lands, the view selected then is read again. */
   markAll() {
     return this.#dispatch({ type: "markAll", key: this.#newKey() });
   }
@@ -264,13 +266,13 @@ export class InboxListing {
         this.#waits.next(effect.key);
         return;
       case "show": {
-        const { rows, total } = this.#answers.get(effect.key) ?? NO_ANSWER;
+        const { rows, waiting } = this.#answers.get(effect.key) ?? NO_ANSWER;
         this.#answers.delete(effect.key);
         this.store.update((/** @type {InboxSnapshot} */ current) => ({
           ...current,
           rows: effect.append ? appendRows(current.rows, rows) : rows,
         }));
-        if (total !== null) this.#onUnread(total);
+        if (waiting !== null) this.#onUnread(waiting);
         return;
       }
       case "report":
@@ -301,7 +303,7 @@ export class InboxListing {
             return;
           }
           const page = answerPage(answer);
-          this.#answers.set(key, { rows: page.rows, total: unreadTotal(answer) });
+          this.#answers.set(key, { rows: page.rows, waiting: unreadWaiting(answer) });
           subscriber.next({ type: "loaded", key, ...page.event });
           // An answer the machine refused never shows.
           this.#answers.delete(key);
@@ -316,7 +318,8 @@ export class InboxListing {
   }
 
   /**
-   * Mark all read through `through`, as the event its answer sends. It names
+   * Mark all read through `through` for the rows of `view`, as the event its
+   * answer sends. It names
    * the account whose rows it marks (`expected_principal`), so the server
    * refuses it when another account signed in since; that refusal takes the
    * other-account path. With no account, nothing is sent. It is never
@@ -325,20 +328,20 @@ export class InboxListing {
    * @param {InboxEffect & { type: "mark" }} effect
    * @returns {Observable<InboxEvent>}
    */
-  #mark({ key, through }) {
+  #mark({ key, through, view }) {
     const principal = this.#principal;
     if (!principal)
       return of(
         /** @type {InboxEvent} */ ({ type: "markFailed", key, message: NO_ACCOUNT_MESSAGE }),
       );
-    const args = { through, expected_principal: principal };
+    const args = { through, view, expected_principal: principal };
     return new Observable((/** @type {import("rxjs").Subscriber<InboxEvent>} */ subscriber) =>
       reply((signal) => this.#call("mark_comment_inbox_read", args, { signal }), {
         abortable: false,
       }).subscribe({
         next: (answer) => {
-          const total = unreadTotal(answer);
-          if (total !== null) this.#onUnread(total);
+          const waiting = unreadWaiting(answer);
+          if (waiting !== null) this.#onUnread(waiting);
           subscriber.next({ type: "marked", key });
         },
         error: (error) => {
@@ -374,6 +377,7 @@ export function answerPage(answer) {
       cursor: count(answer?.cursor) ?? 0,
       before: count(answer?.next_before),
       unread: unreadTotal(answer) ?? 0,
+      waiting: unreadWaiting(answer) ?? 0,
       partial: answer?.partial === true,
       rows: rows.length,
     },

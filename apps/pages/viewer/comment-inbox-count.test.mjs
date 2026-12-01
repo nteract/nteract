@@ -2,10 +2,16 @@
 // InboxCount's requests.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COUNT_INITIAL, InboxCount, countTransition, unreadTotal } from "./comment-inbox-count.mjs";
+import {
+  COUNT_INITIAL,
+  InboxCount,
+  countTransition,
+  unreadTotal,
+  unreadWaiting,
+} from "./comment-inbox-count.mjs";
 
 const unknown = { name: "unknown", principal: "me", read: 2 };
-const counted = { name: "counted", principal: "me", total: 3, read: 2 };
+const counted = { name: "counted", principal: "me", waiting: 3, read: 2 };
 const unavailable = { name: "unavailable", principal: "me", read: 2 };
 const STATES = { initial: COUNT_INITIAL, unknown, counted, unavailable };
 
@@ -25,7 +31,7 @@ test("the count transition over every state and event", () => {
     });
     // An answer for another account changes nothing.
     for (const type of ["counted", "failed", "observed", "unavailable"])
-      same(state, { type, principal: "other", read: state.read, total: 1 });
+      same(state, { type, principal: "other", read: state.read, waiting: 1 });
   }
   // refresh starts the next read while an account is bound and the inbox
   // may exist.
@@ -38,20 +44,21 @@ test("the count transition over every state and event", () => {
     });
   // counted: only the latest read's answer counts.
   assert.deepEqual(
-    countTransition(unknown, { type: "counted", principal: "me", read: 2, total: 3 }),
+    countTransition(unknown, { type: "counted", principal: "me", read: 2, waiting: 3 }),
     {
       state: counted,
       effects: [],
     },
   );
-  same(unknown, { type: "counted", principal: "me", read: 1, total: 3 });
-  same(counted, { type: "counted", principal: "me", read: 2, total: 3 });
-  same(counted, { type: "counted", principal: "me", read: 1, total: 0 });
+  same(unknown, { type: "counted", principal: "me", read: 1, waiting: 3 });
+  same(counted, { type: "counted", principal: "me", read: 2, waiting: 3 });
+  same(counted, { type: "counted", principal: "me", read: 1, waiting: 0 });
   assert.equal(
-    countTransition(counted, { type: "counted", principal: "me", read: 2, total: 0 }).state.total,
+    countTransition(counted, { type: "counted", principal: "me", read: 2, waiting: 0 }).state
+      .waiting,
     0,
   );
-  same(unavailable, { type: "counted", principal: "me", read: 2, total: 3 });
+  same(unavailable, { type: "counted", principal: "me", read: 2, waiting: 3 });
   // failed hides the number, for the latest read only.
   same(unknown, { type: "failed", principal: "me", read: 2 });
   assert.deepEqual(countTransition(counted, { type: "failed", principal: "me", read: 2 }), {
@@ -60,13 +67,13 @@ test("the count transition over every state and event", () => {
   });
   same(counted, { type: "failed", principal: "me", read: 1 });
   same(unavailable, { type: "failed", principal: "me", read: 2 });
-  // observed: a total another answer carried, newer than any read in flight.
+  // observed: a waiting count another answer carried, newer than any read in flight.
   for (const state of [unknown, counted])
-    assert.deepEqual(countTransition(state, { type: "observed", principal: "me", total: 5 }), {
-      state: { name: "counted", principal: "me", total: 5, read: 3 },
+    assert.deepEqual(countTransition(state, { type: "observed", principal: "me", waiting: 5 }), {
+      state: { name: "counted", principal: "me", waiting: 5, read: 3 },
       effects: [{ type: "cancel" }],
     });
-  same(unavailable, { type: "observed", principal: "me", total: 5 });
+  same(unavailable, { type: "observed", principal: "me", waiting: 5 });
   // unavailable hides the control for good.
   for (const state of [unknown, counted])
     assert.deepEqual(countTransition(state, { type: "unavailable", principal: "me" }), {
@@ -96,9 +103,9 @@ function harness() {
   });
   return { count, calls, otherAccount: () => otherAccount };
 }
-const total = (count) => {
+const waiting = (count) => {
   const state = count.store.snapshot();
-  return state.name === "counted" ? state.total : null;
+  return state.name === "counted" ? state.waiting : null;
 };
 
 test("InboxCount asks with limit 1, keeps the latest answer, and stops when there is no inbox", async () => {
@@ -116,12 +123,12 @@ test("InboxCount asks with limit 1, keeps the latest answer, and stops when ther
     ],
   );
   assert.equal(calls[0].signal.aborted, true, "a refresh replaces the request in flight");
-  calls[0].resolve({ unread: { total: 9 }, principal: "me" });
-  calls[1].resolve({ unread: { total: 2 }, principal: "me" });
+  calls[0].resolve({ unread: { total: 14, waiting: 9 }, principal: "me" });
+  calls[1].resolve({ unread: { total: 7, waiting: 2 }, principal: "me" });
   await settle();
-  assert.equal(total(count), 2);
+  assert.equal(waiting(count), 2);
   count.observe(0);
-  assert.equal(total(count), 0, "a mark's answer moves the number");
+  assert.equal(waiting(count), 0, "a mark's answer moves the number");
   count.refresh();
   calls[2].reject(Object.assign(Error("no"), { status: 404, code: "comment_inbox_unavailable" }));
   await settle();
@@ -133,18 +140,18 @@ test("InboxCount asks with limit 1, keeps the latest answer, and stops when ther
   assert.equal(count.store.snapshot().name, "unknown");
 });
 
-test("a total observed during a read wins, whichever settles first", async () => {
-  // The read answers before the mark's total is observed.
+test("a waiting count observed during a read wins, whichever settles first", async () => {
+  // The read answers before the mark's count is observed.
   {
     const { count, calls } = harness();
     count.bind("me");
     count.refresh();
-    calls[0].resolve({ unread: { total: 4 }, principal: "me" });
+    calls[0].resolve({ unread: { total: 9, waiting: 4 }, principal: "me" });
     await settle();
     count.observe(1);
-    assert.equal(total(count), 1);
+    assert.equal(waiting(count), 1);
   }
-  // The mark's total is observed while the read is in flight: the read is
+  // The mark's count is observed while the read is in flight: the read is
   // cancelled, and its late answer changes nothing.
   {
     const { count, calls } = harness();
@@ -152,13 +159,13 @@ test("a total observed during a read wins, whichever settles first", async () =>
     count.refresh();
     count.observe(1);
     assert.equal(calls[0].signal.aborted, true);
-    calls[0].resolve({ unread: { total: 4 }, principal: "me" });
+    calls[0].resolve({ unread: { total: 9, waiting: 4 }, principal: "me" });
     await settle();
-    assert.equal(total(count), 1);
+    assert.equal(waiting(count), 1);
     count.refresh();
-    calls[1].resolve({ unread: { total: 0 }, principal: "me" });
+    calls[1].resolve({ unread: { total: 5, waiting: 0 }, principal: "me" });
     await settle();
-    assert.equal(total(count), 0, "the next refresh still counts");
+    assert.equal(waiting(count), 0, "the next refresh still counts");
   }
 });
 
@@ -166,14 +173,37 @@ test("a count answered for another account shows no number and asks who is signe
   const { count, calls, otherAccount } = harness();
   count.bind("me");
   count.refresh();
-  calls[0].resolve({ unread: { total: 7 }, principal: "someone-else" });
+  calls[0].resolve({ unread: { total: 12, waiting: 7 }, principal: "someone-else" });
   await settle();
   assert.equal(count.store.snapshot().name, "unknown");
   assert.equal(otherAccount(), 1);
 });
 
-test("unreadTotal reads a count or nothing", () => {
-  assert.equal(unreadTotal({ unread: { total: 4 } }), 4);
+test("unreadTotal and unreadWaiting read a count or nothing", () => {
+  assert.equal(unreadTotal({ unread: { total: 4, waiting: 1 } }), 4);
+  assert.equal(unreadWaiting({ unread: { total: 4, waiting: 1 } }), 1);
   for (const answer of [null, {}, { unread: { total: -1 } }, { unread: { total: "3" } }])
     assert.equal(unreadTotal(answer), null);
+  for (const answer of [
+    { unread: { total: 4 } },
+    { unread: { waiting: -1 } },
+    { unread: { waiting: "3" } },
+  ])
+    assert.equal(unreadWaiting(answer), null);
+});
+
+test("the count is the threads waiting on the person, never every unread thread", async () => {
+  const { count, calls } = harness();
+  count.bind("me");
+  count.refresh();
+  // Two of the three unread threads are on a Page the account owns and never
+  // joined.
+  calls[0].resolve({ unread: { total: 3, shared: 0, waiting: 1, pages: {} }, principal: "me" });
+  await settle();
+  assert.equal(waiting(count), 1);
+  // An answer that carries no waiting count reads as a failed read.
+  count.refresh();
+  calls[1].resolve({ unread: { total: 3 }, principal: "me" });
+  await settle();
+  assert.equal(count.store.snapshot().name, "unknown");
 });

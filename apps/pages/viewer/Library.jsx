@@ -14,8 +14,10 @@
 // In grid mode each card loads its Page's card preview as it scrolls into
 // view (page-cards.mjs); the loader lives as long as this mount.
 //
-// The Inbox control links to /inbox (Inbox.jsx) with the account's unread
-// count. The shell's InboxCount (comment-inbox-count.mjs) holds the number;
+// The Inbox control links to /inbox (Inbox.jsx) with the number of unread
+// threads waiting on the account's person: threads it takes part in, the
+// rows /inbox lists by default. The shell's InboxCount
+// (comment-inbox-count.mjs) holds the number;
 // this library asks it to refresh after it paints and when the tab comes
 // back into view, and hides the control on a deployment without an inbox.
 //
@@ -482,7 +484,9 @@ export function Library({
         <div className="library-actions">
           {inboxCount && inbox.name !== "unavailable" && (
             <InboxLink
-              unread={inbox.name === "counted" && inbox.principal === principal ? inbox.total : 0}
+              waiting={
+                inbox.name === "counted" && inbox.principal === principal ? inbox.waiting : 0
+              }
               onOpen={onOpenInbox}
             />
           )}
@@ -635,20 +639,21 @@ const NO_TEXT_SEARCH = new Store(null);
 /** The window whose localStorage holds the display mode, when there is one. */
 const browser = () => (typeof window === "undefined" ? undefined : window);
 
-/** The Inbox control: a link to /inbox with the unread count beside it. A
- * count of zero, or one not known yet, shows no number. */
-function InboxLink({ unread, onOpen }) {
+/** The Inbox control: a link to /inbox with the count of threads waiting on
+ * the person beside it. A count of zero, or one not known yet, shows no
+ * number. */
+function InboxLink({ waiting, onOpen }) {
   return (
     <a
       className="subtle-button library-inbox"
       href={INBOX_PATH}
-      aria-label={unread > 0 ? `Inbox, ${unread} unread` : "Inbox"}
+      aria-label={waiting > 0 ? `Inbox, ${waiting} waiting on you` : "Inbox"}
       onClick={follow(() => onOpen?.())}
     >
       <InboxIcon size={16} aria-hidden="true" /> Inbox
-      {unread > 0 && (
+      {waiting > 0 && (
         <span className="library-inbox-count" aria-hidden="true">
-          {unread > 99 ? "99+" : unread}
+          {waiting > 99 ? "99+" : waiting}
         </span>
       )}
     </a>

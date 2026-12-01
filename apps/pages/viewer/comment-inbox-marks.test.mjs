@@ -158,8 +158,8 @@ const ROWS = [
   {
     case: "held",
     state: S.sending,
-    event: { type: "answered", request: 1, held: true, total: 4 },
-    expect: { state: running(mark("sent"), 2), effects: [{ type: "observe", total: 4 }] },
+    event: { type: "answered", request: 1, held: true, waiting: 4 },
+    expect: { state: running(mark("sent"), 2), effects: [{ type: "observe", waiting: 4 }] },
   },
   {
     case: "held",
@@ -177,7 +177,7 @@ const ROWS = [
       2,
       { 1: false },
     ),
-    event: { type: "answered", request: 1, held: true, total: 0 },
+    event: { type: "answered", request: 1, held: true, waiting: 0 },
     expect: {
       state: running(
         {
@@ -191,18 +191,18 @@ const ROWS = [
         },
         2,
       ),
-      effects: [{ type: "observe", total: 0 }],
+      effects: [{ type: "observe", waiting: 0 }],
     },
   },
   {
     case: "notHeld",
     state: S.sending,
-    event: { type: "answered", request: 1, held: false, total: 4 },
+    event: { type: "answered", request: 1, held: false, waiting: 4 },
     expect: {
       state: S.held,
       effects: [
         { type: "hold", request: 1 },
-        { type: "observe", total: 4 },
+        { type: "observe", waiting: 4 },
       ],
     },
   },
@@ -210,20 +210,20 @@ const ROWS = [
     case: "repeated",
     note: "a repeat the inbox still doesn't hold leaves the table, unconfirmed",
     state: S.resending,
-    event: { type: "answered", request: 2, held: false, total: null },
+    event: { type: "answered", request: 2, held: false, waiting: null },
     expect: { state: running({}, 3), effects: [] },
   },
   {
     case: "unknown",
     state: S.held,
-    event: { type: "answered", request: 1, held: true, total: 0 },
+    event: { type: "answered", request: 1, held: true, waiting: 0 },
     expect: rejected(S.held, REJECT.unknown),
   },
   {
     case: "overlapped",
-    note: "its total may be older than the other request's: neither counts",
+    note: "its count may be older than the other request's: neither counts",
     state: both,
-    event: { type: "answered", request: 2, held: true, total: 0 },
+    event: { type: "answered", request: 2, held: true, waiting: 0 },
     expect: {
       state: running(
         { ...mark("sending", 1), ...mark("sent", null, target("t9", "m1", OTHER_PAGE)) },
@@ -242,7 +242,7 @@ const ROWS = [
       { 1: true },
       true,
     ),
-    event: { type: "answered", request: 1, held: true, total: 7 },
+    event: { type: "answered", request: 1, held: true, waiting: 7 },
     expect: {
       state: running({ ...mark("sent"), ...mark("sent", null, target("t9", "m1", OTHER_PAGE)) }, 3),
       effects: [{ type: "recount" }],
@@ -299,7 +299,7 @@ const ROWS = [
   ...[
     { type: "mark", ...target() },
     { type: "flush", page_id: PAGE, principal: ME },
-    { type: "answered", request: 1, held: true, total: null },
+    { type: "answered", request: 1, held: true, waiting: null },
     { type: "failed", request: 1, stop: false },
     { type: "retry", request: 1 },
     { type: "stop" },
@@ -340,7 +340,7 @@ function harness() {
         calls.push({ operation, args, signal, ...reply });
         return reply.promise;
       },
-      onUnread: (total) => unread.push(total),
+      onUnread: (waiting) => unread.push(waiting),
       onRecount: () => recounts++,
       onOtherAccount: () => otherAccount++,
     },
@@ -398,10 +398,10 @@ test("marks for one Page close together share one request; each mark goes once",
       ],
     ],
   );
-  calls[0].resolve({ held: true, unread: { total: 4, shared: 0, pages: {} } });
-  calls[1].resolve({ held: true, unread: { total: 3, shared: 0, pages: {} } });
+  calls[0].resolve({ held: true, unread: { total: 6, shared: 0, waiting: 4, pages: {} } });
+  calls[1].resolve({ held: true, unread: { total: 5, shared: 0, waiting: 3, pages: {} } });
   await settle();
-  assert.deepEqual(unread, [], "overlapping answers report no total");
+  assert.deepEqual(unread, [], "overlapping answers report no count");
   marks.mark(target("t1", "m1"));
   advance(MARK_BATCH_MS * 4);
   assert.equal(calls.length, 2, "a mark already sent is never sent again");
@@ -411,14 +411,14 @@ test("a mark the inbox doesn't hold yet goes once more after the hold, then stop
   const { marks, calls, advance } = harness();
   marks.mark(target());
   advance(MARK_BATCH_MS);
-  calls[0].resolve({ held: false, unread: { total: 0, shared: 0, pages: {} } });
+  calls[0].resolve({ held: false, unread: { total: 2, shared: 0, waiting: 0, pages: {} } });
   await settle();
   advance(MARK_HOLD_MS - 1);
   assert.equal(calls.length, 1);
   advance(1);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1].args, calls[0].args);
-  calls[1].resolve({ held: false, unread: { total: 0, shared: 0, pages: {} } });
+  calls[1].resolve({ held: false, unread: { total: 2, shared: 0, waiting: 0, pages: {} } });
   await settle();
   advance(MARK_HOLD_MS * 3);
   assert.equal(calls.length, 2, "one repeat, then nothing");
@@ -558,18 +558,18 @@ test("overlapping mark requests read the count again once the last settles, in e
     marks.mark(target("t9", "m1", OTHER));
     advance(MARK_BATCH_MS);
     assert.equal(calls.length, 2);
-    const totals = [5, 4];
-    calls[order[0]].resolve({ held: true, unread: { total: totals[order[0]] } });
+    const counts = [5, 4];
+    calls[order[0]].resolve({ held: true, unread: { total: 9, waiting: counts[order[0]] } });
     await settle();
     assert.equal(recounts(), 0, "one request still flies");
-    calls[order[1]].resolve({ held: true, unread: { total: totals[order[1]] } });
+    calls[order[1]].resolve({ held: true, unread: { total: 9, waiting: counts[order[1]] } });
     await settle();
-    assert.deepEqual(unread, [], `${order}: no answer's total is taken as current`);
+    assert.deepEqual(unread, [], `${order}: no answer's count is taken as current`);
     assert.equal(recounts(), 1, `${order}: the count is read once`);
-    // A lone request afterwards reports its total again.
+    // A lone request afterwards reports its count again.
     marks.mark(target("t2"));
     advance(MARK_BATCH_MS);
-    calls[2].resolve({ held: true, unread: { total: 3 } });
+    calls[2].resolve({ held: true, unread: { total: 5, waiting: 3 } });
     await settle();
     assert.deepEqual(unread, [3]);
     assert.equal(recounts(), 1);

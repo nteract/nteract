@@ -2413,9 +2413,9 @@ test("Try again and Enter resubmit both retry a failed body search for the same 
 
 const { InboxCount } = await import("./comment-inbox-count.mjs");
 
-test("the library's Inbox shows the unread count after it paints, refreshes on focus, and hides without an inbox", async () => {
+test("the library's Inbox shows the waiting count after it paints, refreshes on focus, and hides without an inbox", async () => {
   const calls = [];
-  let total = 3;
+  let waiting = 3;
   let unavailable = false;
   const tool = async (name, args) => {
     if (name === "search_pages") return noBodySearch();
@@ -2426,7 +2426,10 @@ test("the library's Inbox shows the unread count after it paints, refreshes on f
           status: 404,
           code: "comment_inbox_unavailable",
         });
-      return { threads: [], cursor: 1, next_before: null, partial: false, unread: { total } };
+      // Two more unread threads are on a Page the account never joined: the
+      // badge counts only the threads waiting on the person.
+      const unread = { total: waiting + 2, shared: 0, waiting, pages: {} };
+      return { threads: [], cursor: 1, next_before: null, partial: false, unread };
     }
     return { pages: [], next_cursor: null };
   };
@@ -2448,7 +2451,7 @@ test("the library's Inbox shows the unread count after it paints, refreshes on f
     const before = asked().length;
     const link = host.querySelector("a.library-inbox");
     assert.equal(link.getAttribute("href"), "/inbox");
-    assert.equal(link.getAttribute("aria-label"), "Inbox, 3 unread");
+    assert.equal(link.getAttribute("aria-label"), "Inbox, 3 waiting on you");
     assert.equal(link.textContent.trim(), "Inbox3");
     assert.equal(button(host, "Recent comments"), undefined, "the dialog is gone");
     await click(link);
@@ -2456,7 +2459,7 @@ test("the library's Inbox shows the unread count after it paints, refreshes on f
     await click(link, { metaKey: true });
     assert.deepEqual(opened, ["inbox"], "a modified click stays with the browser");
 
-    total = 0;
+    waiting = 0;
     await act(() => window.dispatchEvent(new window.Event("focus")));
     await settle();
     assert.equal(asked().length, before + 1);
@@ -2521,7 +2524,12 @@ const inboxAnswer = (threads, fields = {}) => ({
   cursor: 42,
   next_before: null,
   partial: false,
-  unread: { total: threads.filter((thread) => thread.unread).length, shared: 0, pages: {} },
+  unread: {
+    total: threads.filter((thread) => thread.unread).length,
+    shared: 0,
+    waiting: threads.filter((thread) => thread.unread && thread.participating).length,
+    pages: {},
+  },
   principal: "user:alice",
   ...fields,
 });
@@ -2648,6 +2656,7 @@ test("inbox filters, Load more, Mark all read, a partial answer and the empty st
     assert.deepEqual(
       tabs.map((tab) => [tab.textContent, tab.getAttribute("aria-selected")]),
       [
+        ["For you1", "false"],
         ["Unread1", "true"],
         ["Open", "false"],
         ["Resolved", "false"],
@@ -2677,9 +2686,9 @@ test("inbox filters, Load more, Mark all read, a partial answer and the empty st
     await click(markAllRead(host));
     assert.deepEqual(calls.at(-1), [
       "mark_comment_inbox_read",
-      { through: 80, expected_principal: "user:alice" },
+      { through: 80, view: "unread", expected_principal: "user:alice" },
     ]);
-    await answer({ unread: { total: 0, shared: 0, pages: {} } });
+    await answer({ unread: { total: 0, shared: 0, waiting: 0, pages: {} } });
     await settle();
     assert.deepEqual(calls.at(-1), ["list_comment_inbox", { view: "unread", limit: 50 }]);
     await answer(inboxAnswer([]));
@@ -2688,13 +2697,105 @@ test("inbox filters, Load more, Mark all read, a partial answer and the empty st
     assert.equal(INBOX_EMPTY.unread, "You're all caught up.");
     assert.equal(markAllRead(host).disabled, true);
 
-    await click(tabs[2]);
+    await click(tabs[3]);
     assert.deepEqual(views, ["resolved"]);
     assert.deepEqual(calls.at(-1), ["list_comment_inbox", { view: "resolved", limit: 50 }]);
-    assert.equal(tabs[2].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[3].getAttribute("aria-selected"), "true");
     await answer(inboxAnswer([]));
     await settle();
     assert.equal(host.querySelector(".inbox-state").textContent, "No resolved threads.");
+  } finally {
+    await unmount();
+  }
+});
+
+test("For you lists what the badge counts, marks only those, and points to the other unread threads", async () => {
+  const calls = [];
+  const replies = [];
+  const tool = (name, args) => {
+    calls.push([name, args]);
+    const reply = deferred();
+    replies.push(reply);
+    return reply.promise;
+  };
+  const counted = [];
+  const views = [];
+  const { host, unmount } = await mount(
+    createElement(
+      Inbox,
+      inboxProps({
+        tool,
+        view: undefined,
+        count: { observe: (waiting) => counted.push(waiting), unavailable() {} },
+        onViewChange: (view) => views.push(view),
+      }),
+    ),
+  );
+  const answer = async (value) => {
+    await act(async () => replies.at(-1).resolve(value));
+    await settle();
+  };
+  try {
+    assert.ok(calls.length > 0);
+    for (const call of calls)
+      assert.deepEqual(call, ["list_comment_inbox", { view: "waiting", limit: 50 }]);
+    // One thread waits on Alice. Two unread threads are on a Page she owns
+    // and never joined: Unread lists them, For you does not.
+    const counts = { total: 3, shared: 0, waiting: 1, pages: {} };
+    await answer(inboxAnswer([inboxThread(1, "t1")], { cursor: 60, unread: counts }));
+    const tabs = [...host.querySelectorAll('[role="tab"]')];
+    assert.deepEqual(
+      tabs.map((tab) => [tab.textContent, tab.getAttribute("aria-selected")]),
+      [
+        ["For you1", "true"],
+        ["Unread3", "false"],
+        ["Open", "false"],
+        ["Resolved", "false"],
+      ],
+    );
+    assert.deepEqual(counted, [1], "the badge takes waiting, not total");
+
+    await click(markAllRead(host));
+    assert.deepEqual(calls.at(-1), [
+      "mark_comment_inbox_read",
+      { through: 60, view: "waiting", expected_principal: "user:alice" },
+    ]);
+    const after = { total: 2, shared: 0, waiting: 0, pages: {} };
+    await answer({ unread: after });
+    assert.deepEqual(calls.at(-1), ["list_comment_inbox", { view: "waiting", limit: 50 }]);
+    await answer(inboxAnswer([], { unread: after }));
+    assert.deepEqual(counted, [1, 0, 0]);
+    assert.equal(
+      host.querySelector(".inbox-state").textContent,
+      `${INBOX_EMPTY.waiting} 2 other threads are unread.`,
+    );
+    assert.equal(INBOX_EMPTY.waiting, "Nothing is waiting on you.");
+    assert.equal(markAllRead(host).disabled, true, "nothing For you lists is left to mark");
+
+    const others = host.querySelector(".inbox-other-unread");
+    assert.equal(others.getAttribute("href"), "/inbox?view=unread");
+    await click(others);
+    assert.deepEqual(views, ["unread"]);
+    assert.deepEqual(calls.at(-1), ["list_comment_inbox", { view: "unread", limit: 50 }]);
+    const owned = (thread) => inboxThread(2, thread, { participating: false });
+    await answer(inboxAnswer([owned("o1"), owned("o2")], { unread: after }));
+    assert.equal(host.querySelectorAll(".inbox-row").length, 2);
+    assert.equal(markAllRead(host).disabled, false, "Unread marks every unread thread");
+  } finally {
+    await unmount();
+  }
+});
+
+test("For you says only that nothing waits when no other thread is unread", async () => {
+  const none = { total: 0, shared: 0, waiting: 0, pages: {} };
+  const tool = async () => later(() => inboxAnswer([], { unread: none }));
+  const { host, unmount } = await mount(
+    createElement(Inbox, inboxProps({ tool, view: "waiting" })),
+  );
+  try {
+    await settle();
+    assert.equal(host.querySelector(".inbox-state").textContent, INBOX_EMPTY.waiting);
+    assert.equal(host.querySelector(".inbox-other-unread"), null);
   } finally {
     await unmount();
   }
@@ -2784,7 +2885,7 @@ test("a new filter shows none of the old view's rows, and a failed one shows non
     await settle();
     assert.equal(host.querySelectorAll(".inbox-row").length, 1);
     const tabs = [...host.querySelectorAll('[role="tab"]')];
-    await click(tabs[1]);
+    await click(tabs[2]);
     assert.equal(host.querySelectorAll(".inbox-row").length, 0, "nothing while Open loads");
     await act(async () =>
       replies.at(-1).reject(Object.assign(Error("Pages couldn't be reached."), { status: 500 })),

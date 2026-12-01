@@ -213,11 +213,12 @@ export const pagesPath = (query = "") => libraryPath(PAGES_PATH, { query });
 
 // The comment inbox (viewer/Inbox.jsx): the account's comment threads across
 // Pages. Its view is list_comment_inbox's `view`, kept in the address as
-// `view`; the default, unread, is the bare path.
+// `view`; the default, waiting (the threads the library's Inbox badge
+// counts), is the bare path.
 export const INBOX_PATH = "/inbox";
 /** The inbox's views. The first is the default. */
-export const INBOX_VIEWS = Object.freeze(["unread", "open", "resolved"]);
-/** The one rule for the inbox's view: unknown values fall back to unread. */
+export const INBOX_VIEWS = Object.freeze(["waiting", "unread", "open", "resolved"]);
+/** The one rule for the inbox's view: unknown values fall back to waiting. */
 export const normalizeInboxView = (value) => (INBOX_VIEWS.includes(value) ? value : INBOX_VIEWS[0]);
 /** /inbox with `view` in its search, or bare for the default. */
 export const inboxPath = (view = INBOX_VIEWS[0]) => {

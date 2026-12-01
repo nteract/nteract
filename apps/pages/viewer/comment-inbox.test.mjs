@@ -16,7 +16,7 @@ import {
   inboxRow,
 } from "./comment-inbox.mjs";
 
-const LISTED = { view: "unread", cursor: 40, before: 31, unread: 3, partial: false };
+const LISTED = { view: "unread", cursor: 40, before: 31, unread: 3, waiting: 2, partial: false };
 const S = {
   idle: { name: "idle" },
   loading: { name: "loading", key: "k1", view: "unread", slow: false, mark: null },
@@ -33,8 +33,8 @@ const firstPage = (key, view = "unread") => [
   { type: "fetch", key, view, before: null },
   { type: "wait", key },
 ];
-const PAGE = { cursor: 50, before: null, unread: 1, partial: true, rows: 2 };
-const EMPTY = { cursor: 50, before: 20, unread: 1, partial: false, rows: 0 };
+const PAGE = { cursor: 50, before: null, unread: 1, waiting: 1, partial: true, rows: 2 };
+const EMPTY = { cursor: 50, before: 20, unread: 1, waiting: 1, partial: false, rows: 0 };
 
 /** One row per state for an event every state answers alike. */
 const everyState = (event, expect) =>
@@ -166,15 +166,32 @@ const ROWS = [
     event: { type: "markAll", key: "m2" },
     expect: {
       state: { ...S[name], mark: "m2" },
-      effects: [{ type: "mark", key: "m2", through: 40 }],
+      effects: [{ type: "mark", key: "m2", through: 40, view: "unread" }],
     },
   })),
+  {
+    case: "waiting",
+    note: "the waiting view marks only the rows it lists",
+    state: { ...S.ready, view: "waiting" },
+    event: { type: "markAll", key: "m2" },
+    expect: {
+      state: { ...S.ready, view: "waiting", mark: "m2" },
+      effects: [{ type: "mark", key: "m2", through: 40, view: "waiting" }],
+    },
+  },
   ...["ready", "stalled"].map((name) => ({
     case: "none",
     state: { ...S[name], unread: 0 },
     event: { type: "markAll", key: "m2" },
     expect: rejected({ ...S[name], unread: 0 }, REJECT.nothingUnread),
   })),
+  {
+    case: "none",
+    note: "nothing waits, though threads the account never joined are unread",
+    state: { ...S.ready, view: "waiting", waiting: 0 },
+    event: { type: "markAll", key: "m2" },
+    expect: rejected({ ...S.ready, view: "waiting", waiting: 0 }, REJECT.nothingUnread),
+  },
   ...["ready", "more"].map((name) => ({
     case: "pending",
     state: marking(S[name]),
@@ -193,6 +210,7 @@ const ROWS = [
         cursor: 50,
         before: null,
         unread: 1,
+        waiting: 1,
         partial: true,
         mark: "m1",
       },
@@ -210,6 +228,7 @@ const ROWS = [
         cursor: 50,
         before: null,
         unread: 1,
+        waiting: 1,
         partial: true,
         mark: null,
       },
@@ -235,6 +254,7 @@ const ROWS = [
         cursor: 50,
         before: 20,
         unread: 1,
+        waiting: 1,
         partial: false,
         mark: null,
         skips: 1,
@@ -252,7 +272,15 @@ const ROWS = [
     expect: {
       // The first answer's cursor stays; the next page's before, unread
       // total and partial flag join it.
-      state: { name: "ready", ...LISTED, before: null, unread: 1, partial: true, mark: null },
+      state: {
+        name: "ready",
+        ...LISTED,
+        before: null,
+        unread: 1,
+        waiting: 1,
+        partial: true,
+        mark: null,
+      },
       effects: [{ type: "show", key: "k1", append: true }],
     },
   },
@@ -261,7 +289,7 @@ const ROWS = [
     state: { ...S.more, skips: 1 },
     event: { type: "loaded", key: "k1", ...EMPTY, before: 12 },
     expect: {
-      state: { ...S.more, before: 12, unread: 1, skips: 2 },
+      state: { ...S.more, before: 12, unread: 1, waiting: 1, skips: 2 },
       effects: [
         { type: "show", key: "k1", append: true },
         { type: "fetch", key: "k1", view: "unread", before: 12 },
@@ -274,7 +302,7 @@ const ROWS = [
     state: { ...S.more, skips: EMPTY_PAGES_FOLLOWED },
     event: { type: "loaded", key: "k1", ...EMPTY, before: 12 },
     expect: {
-      state: { name: "ready", ...LISTED, before: 12, unread: 1, mark: null },
+      state: { name: "ready", ...LISTED, before: 12, unread: 1, waiting: 1, mark: null },
       effects: [{ type: "show", key: "k1", append: true }],
     },
   },
@@ -376,7 +404,7 @@ test("the inbox machine answers every state and event", async () => {
     rows: ROWS.length,
     pairs: 58,
     unreachable: 5,
-    cases: 33,
+    cases: 34,
   });
 });
 
@@ -493,12 +521,12 @@ test("appended rows keep the first copy of a thread", () => {
 test("an answer's malformed fields read as empty values", () => {
   assert.deepEqual(answerPage(null), {
     rows: [],
-    event: { cursor: 0, before: null, unread: 0, partial: false, rows: 0 },
+    event: { cursor: 0, before: null, unread: 0, waiting: 0, partial: false, rows: 0 },
   });
+  const counts = { total: 2, waiting: 1 };
   assert.deepEqual(
-    answerPage({ threads: [1], cursor: 7, next_before: 3, unread: { total: 2 }, partial: true })
-      .event,
-    { cursor: 7, before: 3, unread: 2, partial: true, rows: 1 },
+    answerPage({ threads: [1], cursor: 7, next_before: 3, unread: counts, partial: true }).event,
+    { cursor: 7, before: 3, unread: 2, waiting: 1, partial: true, rows: 1 },
   );
 });
 
@@ -526,7 +554,7 @@ function harness() {
       },
       principal: "user:me",
       report: (message) => reports.push(message),
-      onUnread: (total) => unread.push(total),
+      onUnread: (waiting) => unread.push(waiting),
       onUnavailable: () => unavailable++,
       onOtherAccount: () => otherAccount++,
     },
@@ -551,7 +579,12 @@ const answer = (threads, fields = {}) => ({
   cursor: 40,
   next_before: null,
   partial: false,
-  unread: { total: threads.filter((t) => t.unread).length, shared: 0, pages: {} },
+  unread: {
+    total: threads.filter((t) => t.unread).length,
+    shared: 0,
+    waiting: threads.filter((t) => t.unread && t.participating).length,
+    pages: {},
+  },
   principal: "user:me",
   ...fields,
 });
@@ -603,10 +636,10 @@ test("Mark all read marks through the first cursor, then lists again", async () 
   await settle();
   assert.equal(view().canMarkAll, true);
   listing.markAll();
-  assert.deepEqual(calls[1].args, { through: 77, expected_principal: "user:me" });
+  assert.deepEqual(calls[1].args, { through: 77, view: "unread", expected_principal: "user:me" });
   assert.equal(calls[1].operation, "mark_comment_inbox_read");
   assert.deepEqual(threads(), ["t1", "t2"], "rows stay while the mark is in flight");
-  calls[1].resolve({ unread: { total: 0, shared: 0, pages: {} } });
+  calls[1].resolve({ unread: { total: 0, shared: 0, waiting: 0, pages: {} } });
   await settle();
   assert.deepEqual(calls[2].args, { view: "unread", limit: INBOX_PAGE_SIZE });
   calls[2].resolve(answer([]));
@@ -614,6 +647,36 @@ test("Mark all read marks through the first cursor, then lists again", async () 
   assert.deepEqual(threads(), []);
   assert.deepEqual(unread, [2, 0, 0]);
   assert.equal(view().canMarkAll, false);
+});
+
+test("For you reports waiting, and its Mark all read covers only the rows it lists", async () => {
+  const { listing, calls, threads, unread, view } = harness();
+  listing.load("waiting");
+  assert.deepEqual(calls[0].args, { view: "waiting", limit: INBOX_PAGE_SIZE });
+  // One thread waits on the person; one unread thread is on a Page the
+  // account owns and never joined, so only the Unread view lists it.
+  const first = { total: 2, shared: 0, waiting: 1, pages: {} };
+  calls[0].resolve(answer([row(pageA, "joined")], { cursor: 77, unread: first }));
+  await settle();
+  assert.deepEqual(threads(), ["joined"]);
+  assert.deepEqual(unread, [1], "the library's count takes waiting, not total");
+  assert.deepEqual([view().unread, view().waiting, view().canMarkAll], [2, 1, true]);
+  listing.markAll();
+  assert.deepEqual(calls[1].args, { through: 77, view: "waiting", expected_principal: "user:me" });
+  const left = { total: 1, shared: 0, waiting: 0, pages: {} };
+  calls[1].resolve({ unread: left });
+  await settle();
+  assert.deepEqual(unread, [1, 0]);
+  assert.deepEqual(calls[2].args, { view: "waiting", limit: INBOX_PAGE_SIZE });
+  calls[2].resolve(answer([], { unread: left }));
+  await settle();
+  assert.deepEqual([view().complete, view().unread, view().canMarkAll], [true, 1, false]);
+  listing.load("unread");
+  calls[3].resolve(answer([row(pageB, "owned-only", { participating: false })], { unread: left }));
+  await settle();
+  assert.equal(view().canMarkAll, true, "the Unread view marks every unread row");
+  listing.markAll();
+  assert.equal(calls[4].args.view, "unread");
 });
 
 test("failures: the first page fails with its code; Load more stalls and reports", async () => {
@@ -675,7 +738,7 @@ test("Mark all read survives a filter change and refreshes the view chosen since
   calls[2].resolve(answer([row(pageB, "o1", { unread: true })]));
   await settle();
   assert.deepEqual(threads(), ["o1"]);
-  calls[1].resolve({ unread: { total: 0, shared: 0, pages: {} } });
+  calls[1].resolve({ unread: { total: 0, shared: 0, waiting: 0, pages: {} } });
   await settle();
   assert.equal(calls[3].operation, "list_comment_inbox");
   assert.deepEqual(calls[3].args, { view: "open", limit: INBOX_PAGE_SIZE });
