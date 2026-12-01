@@ -331,6 +331,9 @@ function layoutProblems(layout) {
     problems.push(`svg ${layout.svgWidth}px is wider than the frame ${layout.viewWidth}px`);
   if (layout.svgWidth < layout.viewWidth - 1)
     problems.push(`svg ${layout.svgWidth}px is narrower than the frame ${layout.viewWidth}px`);
+  // A view between redraws has an svg and no labels yet: not a drawing to judge.
+  if (!Number.isFinite(layout.labelLeft) || !Number.isFinite(layout.labelRight))
+    problems.push("the chart has no axis labels yet");
   // A text box is up to a pixel wider than the glyphs Vega measures.
   if (layout.labelRight > layout.viewWidth + 1)
     problems.push(`a label ends at ${layout.labelRight}px, past the frame's ${layout.viewWidth}px`);

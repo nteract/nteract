@@ -60,6 +60,13 @@ export function frameSize(spec) {
   };
 }
 
+/** Whether a frame now `width` px wide redraws a chart drawn at `drawn` px.
+ * Any narrower frame does: a chart even one pixel wider than its frame
+ * scrolls. A frame less than two pixels wider keeps the drawing, so a
+ * fractional column settling between two whole widths doesn't redraw twice. */
+export const redrawsAt = (width, drawn) =>
+  width >= MIN_WIDTH && (width < drawn || width - drawn >= 2);
+
 export function textLimits(spec, width) {
   const own = frameSize(spec);
   if (isComposite(own) || own.width !== undefined || !(width > 2 * SIDE_PADDING)) return {};
@@ -824,7 +831,7 @@ export function mountVegaChart(spec, datasetBindings = []) {
           const width = Math.floor(
             entries[0]?.contentRect?.width ?? el.getBoundingClientRect().width,
           );
-          if (width < MIN_WIDTH || Math.abs(width - currentWidth) < 2) return;
+          if (!redrawsAt(width, currentWidth)) return;
           currentWidth = width;
           if (resizeTimer) win.clearTimeout(resizeTimer);
           resizeTimer = win.setTimeout(() => {

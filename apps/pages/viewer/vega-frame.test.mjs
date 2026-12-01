@@ -6,11 +6,12 @@ import * as vega from "vega";
 import { expressionInterpreter } from "vega-interpreter";
 import {
   compileChart,
-  FRAME_PADDING,
   frameSize,
+  redrawsAt,
   sizedSpec,
   textLimits,
   themeConfig,
+  FRAME_PADDING,
 } from "./vega-frame.mjs";
 
 const theme = { dark: false, text: "#111", muted: "#666", line: "#ddd", font: "sans-serif" };
@@ -158,4 +159,16 @@ test("a container height on a discrete y axis steps a row per category", async (
     encoding: { ...spec.encoding, y: { field: "n", type: "quantitative" } },
   };
   assert.equal(sizedSpec(continuous, 800).height, 260);
+});
+
+test("a narrower frame always redraws, and a wider one from two pixels", () => {
+  // One pixel narrower: the drawing would be wider than its frame and scroll.
+  assert.equal(redrawsAt(699, 700), true);
+  assert.equal(redrawsAt(400, 700), true);
+  // The same width, or a pixel wider, keeps the drawing.
+  assert.equal(redrawsAt(700, 700), false);
+  assert.equal(redrawsAt(701, 700), false);
+  assert.equal(redrawsAt(702, 700), true);
+  // Below the least width a chart draws at, nothing redraws.
+  assert.equal(redrawsAt(100, 700), false);
 });
