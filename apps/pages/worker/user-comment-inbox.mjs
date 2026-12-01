@@ -572,9 +572,11 @@ function pruneMarks(sql, pageId = null) {
  * earlier ones and never replaces them, so a late request that names an
  * older message leaves the thread read. Nothing checks that the inbox holds
  * the thread, because the person's view of the Page can be ahead of the
- * host's push; the caller admits only Pages the account can open. A purged
- * Page takes no mark: the request was admitted before the deletion and
- * nothing would remove what it wrote.
+ * host's push; the caller admits only Pages the account can open. Marks for
+ * threads the inbox does not hold are kept for the INBOX_READ_MARKS_MAX
+ * threads of the Page marked last, so a caller that names made-up threads
+ * cannot grow the table. A purged Page takes no mark: the request was
+ * admitted before the deletion and nothing would remove what it wrote.
  *
  * @param {InboxStorage} storage
  * @param {{
@@ -605,6 +607,24 @@ export function markInboxRead(storage, { pageId, marks, now = Date.now() }) {
         now,
       );
     pruneMarks(sql, pageId);
+    sql.exec(
+      `DELETE FROM comment_inbox_reads WHERE page_id = ? AND thread_id IN (
+        SELECT thread_id FROM (
+          SELECT r.thread_id AS thread_id, row_number() OVER (
+            ORDER BY max(r.read_at) DESC, max(r.rowid) DESC
+          ) AS place
+          FROM comment_inbox_reads r
+          WHERE r.page_id = ? AND NOT EXISTS (
+            SELECT 1 FROM comment_inbox_threads t
+            WHERE t.page_id = r.page_id AND t.thread_id = r.thread_id
+          )
+          GROUP BY r.thread_id
+        ) WHERE place > ?
+      )`,
+      pageId,
+      pageId,
+      INBOX_READ_MARKS_MAX,
+    );
   });
 }
 
@@ -666,8 +686,11 @@ const VIEW_FILTER = Object.freeze({
  * `principal` is this account, for the unread test. `view` is one of
  * INBOX_VIEWS. `after` keeps rows that arrived after that cursor, for a
  * reader that kept the last `cursor` it was given; `before` keeps rows that
- * arrived before an `activity_seq`, for the next page. Rows are candidates:
- * see the module header for `shared` ones.
+ * arrived before an `activity_seq`, for the next page. A row whose newest
+ * message changes takes a new number, so a row that moves up between two
+ * `before` pages is in neither: a complete read is the `before` pages and
+ * then one listing with `after` set to the first page's `cursor`. Rows are
+ * candidates: see the module header for `shared` ones.
  *
  * @param {InboxStorage} storage
  * @param {{

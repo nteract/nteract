@@ -6,6 +6,7 @@ import {
   CommentInboxError,
   INBOX_MARKS_PER_THREAD,
   INBOX_MAX_LIMIT,
+  INBOX_READ_MARKS_MAX,
   applyInboxPush,
   commentInboxExists,
   applyInboxRemoval,
@@ -279,6 +280,37 @@ test("late marks for older messages never evict the mark that reads the row", (t
       .n,
     INBOX_MARKS_PER_THREAD + 1,
     "the row's mark and the latest few others",
+  );
+});
+
+test("marks for threads the inbox does not hold are bounded per Page", (t) => {
+  const { storage, apply } = inbox(t);
+  apply(push(PAGE, 1, [thread("held", "m1", person(OTHER))]));
+  markInboxRead(storage, {
+    pageId: PAGE,
+    marks: [{ thread_id: "held", message_id: "m1" }],
+    now: 1,
+  });
+  const batch = (prefix, now) =>
+    markInboxRead(storage, {
+      pageId: PAGE,
+      marks: Array.from({ length: INBOX_READ_MARKS_MAX }, (_, n) => ({
+        thread_id: `${prefix}${n}`,
+        message_id: "m1",
+      })),
+      now,
+    });
+  batch("early-", 2);
+  batch("late-", 3);
+  const threads = storage.sql
+    .exec("SELECT DISTINCT thread_id FROM comment_inbox_reads WHERE page_id = ?", PAGE)
+    .toArray()
+    .map((row) => row.thread_id);
+  assert.equal(threads.length, INBOX_READ_MARKS_MAX + 1);
+  assert.ok(threads.includes("held"), "a held thread's mark is not counted");
+  assert.ok(
+    threads.every((id) => id === "held" || id.startsWith("late-")),
+    "the threads marked last stay",
   );
 });
 

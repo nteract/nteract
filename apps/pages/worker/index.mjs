@@ -6669,6 +6669,9 @@ export class Page {
     const frame = entry.controller.deliverMessage(message);
     this.contentActivity?.pump();
     this.searchPush?.pump();
+    // Starts a pass that waits from before this frame: a retry that is due,
+    // or a request no live request has pumped. The pass this frame's own
+    // comment asks for starts in pumpCommentInboxAfter, below.
     this.commentInbox?.pump();
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();

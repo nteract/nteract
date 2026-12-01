@@ -163,7 +163,8 @@ The comment inbox push is on by default
   as for search. This runs with the inbox off too, and a Catalog that has
   inbox tables applies the removal.
 - **Inbox off.** No Page host pushes or writes `host/comment-inbox-push`,
-  and a Catalog answers a push with 404. Rows and records stay where they
+  except to reduce and delete it in a permanent deletion, and a Catalog
+  answers a push with 404. Rows and records stay where they
   are; comments, revocations and moves to Trash in that time reach no inbox
   until the inbox is on again and the Page's host loads.
 

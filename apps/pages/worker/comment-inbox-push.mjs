@@ -39,6 +39,13 @@ import { memberRow, pageState } from "./authz.mjs";
  * search-push.mjs describes for `SEARCH_PUSH_KEY`. Nothing can regenerate
  * it: a lower revision would be refused by every inbox, and a lost `held`
  * entry would leave a removed reader's rows in place.
+ *
+ * The comment inbox writer adds `reached`, every principal a push was ever
+ * sent to. It only grows until the Page is permanently deleted: a pass
+ * reaches at most BOUNDS.recipients, and nothing bounds the accounts that
+ * write on one Page over its life. The record is one storage value, so its
+ * ceiling is that value's size, some thousands of principals. A Page that
+ * could pass it needs `reached` in keys of its own.
  */
 export const COMMENT_INBOX_PUSH_KEY = "host/comment-inbox-push";
 

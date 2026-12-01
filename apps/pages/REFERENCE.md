@@ -5664,6 +5664,13 @@ concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.mjs)):
   a Project still admits the account: it reads the thread on the Page, not
   in its inbox. At most 64 accounts per Page. A Page that is not active (in
   Trash, or deleted) has no recipients.
+- **Access that lapses.** An account with no member row was admitted
+  through a Project, an organization or a domain grant when it wrote. The
+  host cannot see that grant lapse, so the account's Catalog keeps taking
+  the quote, opening and newest-message preview of the threads it wrote in,
+  replies written after the lapse included. So whatever lists an inbox
+  confirms the account's access with the Page host, on the server, before
+  it returns a `shared` row's text, as `search_pages` does for a shared hit.
 - **What a push holds.** One row per thread: status, quoted passage, opening
   message, message count, up to eight writers, the newest message with its
   author, driver and agent name, and whether the recipient's account wrote
