@@ -4411,6 +4411,101 @@ async fn test_multiple_notebooks_concurrent_isolation() {
     let _ = tokio::time::timeout(Duration::from_secs(2), daemon_handle).await;
 }
 
+/// Opening a notebook whose `metadata.runt` does not match the typed schema,
+/// without editing it, must not lose metadata on autosave. Trust reads only
+/// the typed dependency sections, before and after load.
+#[tokio::test]
+async fn test_open_preserves_metadata_with_untyped_runt() {
+    let cases = [
+        (
+            "missing_schema_version",
+            serde_json::json!({"uv": {"dependencies": ["metadata-loss-pkg"]}}),
+            "untrusted",
+        ),
+        (
+            "unknown_field_shape",
+            serde_json::json!({
+                "schema_version": "1",
+                "uv": {"dependencies": ["metadata-loss-pkg"]},
+                "deno": "a newer schema's shape",
+            }),
+            "untrusted",
+        ),
+        (
+            "non_string_schema_version",
+            serde_json::json!({
+                "schema_version": true,
+                "uv": {"dependencies": ["metadata-loss-pkg"]},
+            }),
+            "untrusted",
+        ),
+        (
+            "unreadable_uv_section",
+            serde_json::json!({
+                "schema_version": "1",
+                "uv": {"dependencies": ["metadata-loss-pkg"], "requires-python": 3},
+            }),
+            "no_dependencies",
+        ),
+    ];
+
+    for (case, runt, expected_trust) in cases {
+        let temp_dir = TempDir::new().unwrap();
+        let config = test_config(&temp_dir);
+        let socket_path = config.socket_path.clone();
+        let daemon = Daemon::new_for_test(config).unwrap();
+        let daemon_handle = tokio::spawn(async move {
+            daemon.run().await.ok();
+        });
+        let pool_client = PoolClient::new(socket_path.clone());
+        assert!(wait_for_daemon(&pool_client).await);
+
+        let kernelspec = serde_json::json!({
+            "name": "python3",
+            "language": "python",
+            "display_name": "Python 3",
+        });
+        let jupytext = serde_json::json!({"paired_paths": [["nb.py", "py:percent"]]});
+        let nb_path = temp_dir.path().join(format!("{case}.ipynb"));
+        let original = serde_json::json!({
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {"kernelspec": kernelspec, "jupytext": jupytext, "runt": runt},
+            "cells": [{
+                "id": "c1",
+                "cell_type": "code",
+                "source": "x = 1",
+                "metadata": {},
+                "execution_count": null,
+                "outputs": [],
+            }],
+        });
+        std::fs::write(&nb_path, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+
+        let opened = connect::connect_open(socket_path.clone(), nb_path.clone(), "test")
+            .await
+            .expect("should open notebook");
+        let handle = opened.handle;
+        assert_session_ready(&handle, case).await;
+
+        let state = wait_for_runtime_state(&handle, |state| state.last_saved.is_some()).await;
+        assert!(state.last_saved.is_some(), "{case}: autosave did not run");
+        assert_eq!(state.trust.status, expected_trust, "{case}: trust");
+
+        let disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&nb_path).unwrap()).unwrap();
+        let metadata = &disk["metadata"];
+        assert_eq!(metadata["kernelspec"], kernelspec, "{case}: {metadata}");
+        assert_eq!(metadata["jupytext"], jupytext, "{case}: {metadata}");
+        for (key, value) in runt.as_object().unwrap() {
+            assert_eq!(&metadata["runt"][key], value, "{case}: runt.{key}");
+        }
+
+        pool_client.shutdown().await.ok();
+        let _ = tokio::time::timeout(Duration::from_secs(2), daemon_handle).await;
+    }
+}
+
 /// Test that opening a .ipynb file via OpenNotebook streams cells to the client.
 ///
 /// This exercises the full streaming load path:

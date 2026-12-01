@@ -45,6 +45,17 @@ export function setNotebookHandle(handle: NotebookHandle | null): void {
 // ---------------------------------------------------------------------------
 
 /**
+ * A `runt` section that fails typed parsing in Rust is kept raw so it saves
+ * back unchanged, and can reach the snapshot with another shape. List fields
+ * of another shape read as absent.
+ */
+function stringList(value: unknown): string[] | undefined {
+  return Array.isArray(value) && value.every((item) => typeof item === "string")
+    ? value
+    : undefined;
+}
+
+/**
  * React hook: subscribe to the full metadata snapshot.
  * Re-renders when the Automerge doc changes (bootstrap, sync, writes).
  */
@@ -78,7 +89,7 @@ export function useUvDependencies(): {
   prerelease: string | null;
 } | null {
   const snapshot = useNotebookMetadata();
-  const deps = snapshot?.runt?.uv?.dependencies;
+  const deps = stringList(snapshot?.runt?.uv?.dependencies);
   const requiresPython = snapshot?.runt?.uv?.["requires-python"] ?? null;
   const prerelease = snapshot?.runt?.uv?.prerelease ?? null;
   return useMemo(() => {
@@ -97,8 +108,8 @@ export function useCondaDeps(): {
   python: string | null;
 } | null {
   const snapshot = useNotebookMetadata();
-  const deps = snapshot?.runt?.conda?.dependencies;
-  const channels = snapshot?.runt?.conda?.channels;
+  const deps = stringList(snapshot?.runt?.conda?.dependencies);
+  const channels = stringList(snapshot?.runt?.conda?.channels);
   const python = snapshot?.runt?.conda?.python ?? null;
   return useMemo(() => {
     if (!deps || !channels) return null;
@@ -117,9 +128,9 @@ export function usePixiDeps(): {
   python: string | null;
 } | null {
   const snapshot = useNotebookMetadata();
-  const deps = snapshot?.runt?.pixi?.dependencies;
-  const pypiDeps = snapshot?.runt?.pixi?.pypi_dependencies;
-  const channels = snapshot?.runt?.pixi?.channels;
+  const deps = stringList(snapshot?.runt?.pixi?.dependencies);
+  const pypiDeps = stringList(snapshot?.runt?.pixi?.pypi_dependencies);
+  const channels = stringList(snapshot?.runt?.pixi?.channels);
   const python = snapshot?.runt?.pixi?.python ?? null;
   return useMemo(() => {
     if (!deps || !channels) return null;
