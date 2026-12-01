@@ -256,18 +256,22 @@ try {
   await expect(hostileTooltip.locator("img")).toHaveCount(0);
   const hostileDom = await hostileFrame.locator("body").evaluate((body, origin) => {
     const leaked = [];
-    for (const node of body.querySelectorAll("*")) {
-      for (const attr of ["fill", "stroke", "style", "href", "xlink:href", "font-family", "src"]) {
-        const val = node.getAttribute(attr);
-        if (val && val.includes(origin)) leaked.push(`${node.tagName}@${attr}=${val}`);
+    for (const node of body.ownerDocument.documentElement.querySelectorAll("*")) {
+      for (const attr of node.attributes) {
+        // Vega's accessibility description echoes raw datum text in aria-label
+        // (inert text, never a URL or CSS sink).
+        if (attr.name === "aria-label") continue;
+        if (attr.value.includes(origin)) leaked.push(`${node.tagName}@${attr.name}=${attr.value}`);
       }
     }
+    const titleEl = body.querySelector(".role-title-text text");
     return {
       bodyCursor: body.style.cursor,
       rootCursor: body.querySelector(".pages-vega-root")?.style.cursor ?? "",
       pointFill: body.querySelector('path[aria-roledescription="point"]')?.getAttribute("fill"),
       pointStroke: body.querySelector('path[aria-roledescription="point"]')?.getAttribute("stroke"),
-      titleFont: body.querySelector(".role-title-text text")?.getAttribute("font-family"),
+      titleExists: Boolean(titleEl),
+      titleFont: titleEl?.getAttribute("font-family") ?? null,
       leaked,
     };
   }, attackerOrigin);
@@ -275,6 +279,7 @@ try {
   assert.equal(/url\(/i.test(hostileDom.rootCursor), false, "root cursor has no url()");
   assert.equal(hostileDom.pointFill, null, "unsafe fill url() stripped");
   assert.equal(hostileDom.pointStroke, null, "unsafe stroke url() stripped");
+  assert.equal(hostileDom.titleExists, true, "chart title rendered");
   assert.equal(
     Boolean(hostileDom.titleFont && /url\(/i.test(hostileDom.titleFont)),
     false,
@@ -285,6 +290,11 @@ try {
     [],
     `hostile origin leaked into rendered DOM attributes: ${hostileDom.leaked.join(", ")}`,
   );
+
+  await page.screenshot({ path: path.join(outDir, "chart-smoke-dark.png"), fullPage: true });
+
+  // Assert zero off-origin requests last (after hover and screenshot) so any
+  // asynchronous fetch triggered by hover has time to land before checking.
   assert.deepEqual(
     attackerHits,
     [],
@@ -295,9 +305,6 @@ try {
     [],
     `hostile chart made off-origin requests: ${offOriginRequests.join(", ")}`,
   );
-
-  await page.screenshot({ path: path.join(outDir, "chart-smoke-dark.png"), fullPage: true });
-
   assert.deepEqual(errors, [], `unexpected browser errors: ${errors.join("\n")}`);
   console.log(
     `chart-smoke passed (interactive Vega-Lite in @nteract/output-frame). Artifacts: ${outDir}`,
