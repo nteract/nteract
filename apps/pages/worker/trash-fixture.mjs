@@ -16,6 +16,7 @@ import { headsFor } from "./revisions.mjs";
 import { operationKey } from "./mutations.mjs";
 import { proposeAccessUpdate } from "./access.mjs";
 import { LOCATION_SHAPE_KEY, shapeRecord } from "./location-shape.mjs";
+import { SqlStorage } from "./catalog-fixture.mjs";
 
 /** Durable Object storage in memory. `sync()` records what a crash would keep
  * under the strictest reading: writes after the last successful sync may be
@@ -63,10 +64,12 @@ export const commentsUuid = "c0000000-0000-4000-8000-000000000001";
  * comment by that member in its comments document, its owner's and member's Catalogs, and helpers to call both.
  * `env` adds Worker bindings. `auth` shares an auth fixture whose fetch the
  * caller has mocked, and `docBytes` loads that document instead of building
- * a new one, with an empty comments document. */
+ * a new one, with an empty comments document. Body-text search is off unless
+ * `search` is true, since the tests built on this fixture measure the Page
+ * host's own writes; with `search` each Catalog's storage has SQLite. */
 export async function fixture(
   t,
-  { env: extraEnv = {}, auth: shared, docBytes, memberRole = "editor" } = {},
+  { env: extraEnv = {}, auth: shared, docBytes, memberRole = "editor", search = false } = {},
 ) {
   const auth = shared ?? (await createAuthFixture());
   if (!shared) t.mock.method(globalThis, "fetch", auth.fetch);
@@ -121,6 +124,7 @@ export async function fixture(
   const network = { lost: 0 };
   const env = {
     ...auth.env,
+    ...(!search && { PAGES_SEARCH_INDEX: "false" }),
     ...extraEnv,
     PAGES: {
       getByName: () => ({
@@ -137,7 +141,7 @@ export async function fixture(
     CATALOGS: {
       getByName(principal) {
         if (!catalogs.has(principal)) {
-          const catalogStorage = new Storage();
+          const catalogStorage = search ? new SqlStorage(t) : new Storage();
           catalogs.set(principal, {
             storage: catalogStorage,
             catalog: new Catalog({ id: { name: principal }, storage: catalogStorage }, env),

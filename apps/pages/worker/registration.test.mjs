@@ -65,6 +65,8 @@ async function fixture(t) {
     pages = new Map();
   const env = {
     ...auth.env,
+    // Registration and purge without search: these Catalogs have no SQLite.
+    PAGES_SEARCH_INDEX: "false",
     PAGES: {
       getByName(id) {
         if (!pages.has(id)) {

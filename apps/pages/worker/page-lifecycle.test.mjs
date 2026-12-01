@@ -221,20 +221,22 @@ function judge(run, reference, row, tally) {
 /** Inconsistencies the cuts find in the current host. */
 const CUT_INCONSISTENCIES = [];
 
-test("every mutation the lifecycle makes can reject before or after it applies, and restart then replay converges", async (t) => {
-  const s = await suite(t);
+/** Each of `rows`, uncut and then cut at every mutation it makes, judged
+ * against its uncut reference: the problems found, the allowances taken,
+ * and how many cuts and runs that was. */
+async function cutEveryMutation(s, rows, { setup } = {}) {
   const found = new Set();
   const tally = {};
   let cuts = 0;
   let runs = 0;
-  for (const row of s.table.rows) {
+  for (const row of rows) {
     if (row.event.type === "commitFailed") continue;
     // A tombstone means an earlier build deleted the trashed Page's document.
     const documentAbsent = row.event.type === "tombstone" && row.state.name === "trashed";
     const modes = row.event.type === "boot" ? ["crash"] : ["crash", "retry"];
     for (const view of ["written", "synced"])
       for (const mode of modes) {
-        const reference = await scenario(s, row, { view, mode, documentAbsent });
+        const reference = await scenario(s, row, { view, mode, documentAbsent, setup });
         for (const problem of judge(reference, reference, row, {}))
           found.add(`${rowLabel(row)} uncut: ${problem}`);
         if (view === "written" && mode === "crash") cuts += reference.mutations.length * 2;
@@ -246,13 +248,21 @@ test("every mutation the lifecycle makes can reject before or after it applies, 
               view,
               mode,
               documentAbsent,
+              setup,
             });
             for (const problem of judge(run, reference, row, tally))
               found.add(`${rowLabel(row)}: ${problem}`);
           }
       }
   }
-  assert.deepEqual([...found].sort(), CUT_INCONSISTENCIES);
+  return { found: [...found].sort(), tally, cuts, runs };
+}
+
+test("every mutation the lifecycle makes can reject before or after it applies, and restart then replay converges", async (t) => {
+  // Without search: the cut points and allowances are the lifecycle's own.
+  const s = await suite(t);
+  const { found, tally, cuts, runs } = await cutEveryMutation(s, s.table.rows);
+  assert.deepEqual(found, CUT_INCONSISTENCIES);
   assert.deepEqual(
     { cuts, runs, ...tally },
     {
