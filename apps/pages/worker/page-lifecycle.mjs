@@ -442,10 +442,10 @@ const SETTLING = { status: 503, error: "Page lifecycle is settling" };
  * @param {Omit<Extract<LifecycleEffect, { type: T }>, "type">} [fields]
  * @returns {Extract<LifecycleEffect, { type: T }>}
  */
-const effectOf = (
+const effectOf = (type, fields) => /** @type {Extract<LifecycleEffect, { type: T }>} */ ({
   type,
-  fields = /** @type {any} */ ({}),
-) => /** @type {Extract<LifecycleEffect, { type: T }>} */ ({ type, ...fields });
+  ...fields,
+});
 /**
  * @param {boolean} receipt
  * @param {boolean} record
@@ -845,23 +845,37 @@ function commitOk(state) {
  */
 const commitFailed = (state) => ({ state, effects: [], response: SETTLING });
 
-/** @type {Record<PageLifecycleEventType, (state: any, event: any) => LifecycleStep>} */
-const transitions = {
-  trash,
-  restore,
-  purgePreview,
-  purgeConfirm,
-  tombstone,
-  boot,
-  commitOk,
-  commitFailed,
-};
+/**
+ * Typed dispatch from lifecycle state + event to its transition handler.
+ * @param {PageLifecycleState} state
+ * @param {PageLifecycleEvent} event
+ * @returns {LifecycleStep}
+ */
+function transitionLifecycle(state, event) {
+  switch (event.type) {
+    case "trash":
+      return trash(state, event);
+    case "restore":
+      return restore(state, event);
+    case "purgePreview":
+      return purgePreview(state, event);
+    case "purgeConfirm":
+      return purgeConfirm(state, event);
+    case "tombstone":
+      return tombstone(state);
+    case "boot":
+      return boot(state, event);
+    case "commitOk":
+      return commitOk(/** @type {PendingLifecycleState} */ (state));
+    case "commitFailed":
+      return commitFailed(/** @type {PendingLifecycleState} */ (state));
+  }
+}
 
 export const pageLifecycle = defineMachine({
   ...pageLifecycleSpec,
   initial: { name: "missing" },
-  transition: (/** @type {PageLifecycleState} */ state, /** @type {PageLifecycleEvent} */ event) =>
-    transitions[event.type](state, event),
+  transition: transitionLifecycle,
 });
 
 // ---------------------------------------------------------------------------

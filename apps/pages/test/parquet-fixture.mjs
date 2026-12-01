@@ -41,7 +41,7 @@ export function parquetPairs(rows, [labelCol, valueCol] = ["region", "total"]) {
       rows.map(([label]) => label),
       new Utf8(),
     ),
-    [valueCol]: makeVector(BigInt64Array.from(rows, ([, value]) => BigInt(value))),
+    [valueCol]: makeVector(Int32Array.from(rows, ([, value]) => value)),
   });
 }
 

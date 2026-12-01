@@ -89,6 +89,10 @@ try {
       await signInLocal(browser, origin, email, {
         viewport: null,
         onError: (error) => report.errors.push(error.message),
+        onPage: (page) => {
+          page.sockets = [];
+          page.on("websocket", (socket) => page.sockets.push(socket.url()));
+        },
       }),
     );
   }

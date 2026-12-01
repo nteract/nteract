@@ -92,7 +92,11 @@ import {
 import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
 
 /**
- * @typedef {{ toArray(): any[], one(): any }} SqlCursor
+ * @template [T=Record<string, unknown>]
+ * @typedef {{ toArray(): T[], one(): T | undefined }} SqlCursor
+ */
+
+/**
  * @typedef {{ exec(query: string, ...bindings: unknown[]): SqlCursor }} Sql
  * @typedef {{ sql: Sql, transactionSync: <T>(work: () => T) => T }} SearchStorage
  *   The part of a Durable Object's `ctx.storage` the search index uses.
@@ -161,6 +165,25 @@ import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
  *   project_id?: string,
  * }} SearchHit
  * @typedef {SearchHit & { source: "project", owner: string, project_id: string }} ProjectSearchHit
+ *
+ * @typedef {{ label: string }} SearchEpochRow
+ * @typedef {{ principal: string }} SearchOwnerRow
+ * @typedef {{ bytes: number }} StoredBytesRow
+ * @typedef {{ id: number, heading: string }} TitleSectionRow
+ * @typedef {{ id: number, hash: string, ordinal: number }} StoredSectionRow
+ * @typedef {{ page_id: string, edited_ms: number, opened_ms: number }} PageActivityRow
+ * @typedef {{ page_id: string }} PageIdRow
+ * @typedef {{ page_id: string, acl_revision: number, lifecycle_revision: number }} PageFenceRow
+ * @typedef {{ page_id: string, attempts: number, retry_ms: number, eligible: number }} BackfillBackoffRow
+ * @typedef {{
+ *   page_id: string,
+ *   ordinal: number,
+ *   anchor: string | null,
+ *   node_id: string | null,
+ *   heading: string,
+ *   heading_path: string,
+ *   snippet: string | null,
+ * }} SearchSectionMatchRow
  *
  * @typedef {{
  *   page_id: string,
@@ -368,7 +391,9 @@ export function adoptSearchEpoch(storage, label) {
   if (typeof label !== "string" || !label) throw new TypeError("label is required");
   const { sql } = storage;
   return storage.transactionSync(() => {
-    const [stored] = sql.exec("SELECT label FROM search_epoch WHERE id = 1").toArray();
+    const [stored] = /** @type {SqlCursor<SearchEpochRow>} */ (
+      sql.exec("SELECT label FROM search_epoch WHERE id = 1")
+    ).toArray();
     if (stored?.label === label) return false;
     const live = sql.exec("SELECT 1 FROM search_pages WHERE removed = 0 LIMIT 1").toArray();
     const marked = Boolean(stored) || live.length > 0;
@@ -391,7 +416,9 @@ export function adoptSearchEpoch(storage, label) {
 export function rememberSearchOwner(storage, principal) {
   if (typeof principal !== "string" || !principal) return;
   const { sql } = storage;
-  const [stored] = sql.exec("SELECT principal FROM search_owner WHERE id = 1").toArray();
+  const [stored] = /** @type {SqlCursor<SearchOwnerRow>} */ (
+    sql.exec("SELECT principal FROM search_owner WHERE id = 1")
+  ).toArray();
   if (stored?.principal === principal) return;
   sql.exec(
     `INSERT INTO search_owner (id, principal) VALUES (1, ?)
@@ -405,7 +432,9 @@ export function rememberSearchOwner(storage, principal) {
  * @returns {string | null}
  */
 export function readSearchOwner(storage) {
-  const [stored] = storage.sql.exec("SELECT principal FROM search_owner WHERE id = 1").toArray();
+  const [stored] = /** @type {SqlCursor<SearchOwnerRow>} */ (
+    storage.sql.exec("SELECT principal FROM search_owner WHERE id = 1")
+  ).toArray();
   return typeof stored?.principal === "string" && stored.principal ? stored.principal : null;
 }
 
@@ -574,13 +603,13 @@ function validatePush(push, source, now) {
 
 /** @type {(sql: Sql, pageId: string) => SearchFence | undefined} */
 const fenceOf = (sql, pageId) =>
-  sql
-    .exec(
+  /** @type {SqlCursor<SearchFence>} */ (
+    sql.exec(
       `SELECT acl_revision, lifecycle_revision, revision, snapshot, removed, content_updated_at
       FROM search_pages WHERE page_id = ?`,
       pageId,
     )
-    .toArray()[0];
+  ).toArray()[0];
 
 /** True when `push` may replace the `stored` fence (see the module
  * header).
@@ -608,14 +637,16 @@ function pushPasses(stored, push) {
  * @type {(sql: Sql, pageId: string) => number}
  */
 const storedTextBytes = (sql, pageId) =>
-  sql
-    .exec(
-      `SELECT coalesce(sum(length(CAST(heading AS BLOB)) + length(CAST(heading_path AS BLOB))
-        + length(CAST(body AS BLOB))), 0) AS bytes
-      FROM search_sections WHERE page_id = ? AND kind = 'section'`,
-      pageId,
-    )
-    .one().bytes;
+  /** @type {StoredBytesRow} */ (
+    sql
+      .exec(
+        `SELECT coalesce(sum(length(CAST(heading AS BLOB)) + length(CAST(heading_path AS BLOB))
+          + length(CAST(body AS BLOB))), 0) AS bytes
+        FROM search_sections WHERE page_id = ? AND kind = 'section'`,
+        pageId,
+      )
+      .one()
+  ).bytes;
 
 /** Write the title row when it is absent or its text changed. Returns the
  * rows written.
@@ -626,9 +657,9 @@ const storedTextBytes = (sql, pageId) =>
  */
 function writeTitleRow(sql, pageId, title) {
   const heading = cleanText(title);
-  const [row] = sql
-    .exec("SELECT id, heading FROM search_sections WHERE page_id = ? AND kind = 'title'", pageId)
-    .toArray();
+  const [row] = /** @type {SqlCursor<TitleSectionRow>} */ (
+    sql.exec("SELECT id, heading FROM search_sections WHERE page_id = ? AND kind = 'title'", pageId)
+  ).toArray();
   if (row?.heading === heading) return 0;
   if (row) sql.exec("UPDATE search_sections SET heading = ? WHERE id = ?", heading, row.id);
   else
@@ -650,13 +681,12 @@ function writeTitleRow(sql, pageId, title) {
  * @returns {{ present: Set<string>, removed: number }}
  */
 function keepSections(sql, pageId, ordinals) {
-  /** @type {Array<{ id: number, hash: string, ordinal: number }>} */
-  const stored = sql
-    .exec(
+  const stored = /** @type {SqlCursor<StoredSectionRow>} */ (
+    sql.exec(
       "SELECT id, hash, ordinal FROM search_sections WHERE page_id = ? AND kind = 'section'",
       pageId,
     )
-    .toArray();
+  ).toArray();
   const gone = stored.filter((row) => !ordinals.has(row.hash)).map((row) => row.id);
   if (gone.length)
     sql.exec(
@@ -870,14 +900,13 @@ export function recordPageActivity(storage, { pageId, editedAt, openedAt, now = 
  * @returns {ActivityTriple[]}
  */
 export function recentPageActivity(storage, limit = SEARCH_ACTIVITY_MAX) {
-  /** @type {Array<{ page_id: string, edited_ms: number, opened_ms: number }>} */
-  const rows = storage.sql
-    .exec(
+  const rows = /** @type {SqlCursor<PageActivityRow>} */ (
+    storage.sql.exec(
       `SELECT page_id, edited_ms, opened_ms FROM page_activity WHERE purged = 0
       ORDER BY touched_ms DESC, page_id DESC LIMIT ?`,
       limit,
     )
-    .toArray();
+  ).toArray();
   return rows.map((row) => [row.page_id, row.edited_ms, row.opened_ms]);
 }
 
@@ -894,9 +923,8 @@ export function recentPageActivity(storage, limit = SEARCH_ACTIVITY_MAX) {
  * @returns {string[]}
  */
 export function pagesToIndex(storage, candidates, builderVersion) {
-  /** @type {Array<{ page_id: string }>} */
-  const rows = storage.sql
-    .exec(
+  const rows = /** @type {SqlCursor<PageIdRow>} */ (
+    storage.sql.exec(
       `SELECT j.value ->> '$.pageId' AS page_id FROM json_each(?) j
       WHERE NOT EXISTS (SELECT 1 FROM search_pages p
         WHERE p.page_id = j.value ->> '$.pageId' AND p.complete = 1 AND p.builder_version = ?
@@ -911,7 +939,7 @@ export function pagesToIndex(storage, candidates, builderVersion) {
       ),
       builderVersion,
     )
-    .toArray();
+  ).toArray();
   return rows.map((row) => row.page_id);
 }
 
@@ -923,15 +951,14 @@ export function pagesToIndex(storage, candidates, builderVersion) {
  * @returns {string[]}
  */
 export function unlistedPages(storage, listed) {
-  /** @type {Array<{ page_id: string }>} */
-  const rows = storage.sql
-    .exec(
+  const rows = /** @type {SqlCursor<PageIdRow>} */ (
+    storage.sql.exec(
       `SELECT page_id FROM search_pages
       WHERE removed = 0 AND page_id NOT IN (SELECT value FROM json_each(?))
       ORDER BY page_id`,
       JSON.stringify(listed),
     )
-    .toArray();
+  ).toArray();
   return rows.map((row) => row.page_id);
 }
 
@@ -942,14 +969,13 @@ export function unlistedPages(storage, listed) {
  * @returns {Map<string, IndexFence>}
  */
 export function indexFences(storage, pageIds) {
-  /** @type {Array<{ page_id: string, acl_revision: number, lifecycle_revision: number }>} */
-  const rows = storage.sql
-    .exec(
+  const rows = /** @type {SqlCursor<PageFenceRow>} */ (
+    storage.sql.exec(
       `SELECT page_id, acl_revision, lifecycle_revision FROM search_pages
       WHERE page_id IN (SELECT value FROM json_each(?))`,
       JSON.stringify(pageIds),
     )
-    .toArray();
+  ).toArray();
   return new Map(
     rows.map((row) => [
       row.page_id,
@@ -995,14 +1021,13 @@ export function dropIndexedPages(storage, pageIds) {
  * @returns {Map<string, BackfillBackoffEntry>}
  */
 export function backfillBackoff(storage, pageIds) {
-  /** @type {Array<{ page_id: string, attempts: number, retry_ms: number, eligible: number }>} */
-  const rows = storage.sql
-    .exec(
+  const rows = /** @type {SqlCursor<BackfillBackoffRow>} */ (
+    storage.sql.exec(
       `SELECT page_id, attempts, retry_ms, eligible FROM search_backfill
       WHERE page_id IN (SELECT value FROM json_each(?))`,
       JSON.stringify(pageIds),
     )
-    .toArray();
+  ).toArray();
   return new Map(
     rows.map((row) => [
       row.page_id,
@@ -1070,14 +1095,16 @@ export function clearBackfillBackoff(storage, pageIds) {
  * @returns {SearchIndexStats}
  */
 export function indexStats(storage) {
-  return storage.sql
-    .exec(
-      `SELECT
-        (SELECT count(*) FROM search_pages WHERE removed = 0) AS pages,
-        (SELECT count(*) FROM search_sections WHERE kind = 'section') AS sections,
-        (SELECT count(*) FROM search_pages WHERE removed = 0 AND complete = 0) AS incomplete`,
-    )
-    .one();
+  return /** @type {SearchIndexStats} */ (
+    storage.sql
+      .exec(
+        `SELECT
+          (SELECT count(*) FROM search_pages WHERE removed = 0) AS pages,
+          (SELECT count(*) FROM search_sections WHERE kind = 'section') AS sections,
+          (SELECT count(*) FROM search_pages WHERE removed = 0 AND complete = 0) AS incomplete`,
+      )
+      .one()
+  );
 }
 
 /** @param {unknown} activity */
@@ -1180,8 +1207,8 @@ function matchingPages(sql, expression, { pageIds, only, source, order, limit })
   if (only?.length === 0) return [];
   const filter = idFilter("s.page_id", pageIds, only);
   const bySource = sourceFilter(source);
-  return sql
-    .exec(
+  return /** @type {SqlCursor<MatchingPageRow>} */ (
+    sql.exec(
       `WITH hits AS MATERIALIZED (
         SELECT s.page_id, s.kind,
           bm25(search_fts, ?, ?) * CASE s.kind WHEN 'title' THEN ? ELSE 1.0 END AS score
@@ -1203,7 +1230,7 @@ function matchingPages(sql, expression, { pageIds, only, source, order, limit })
       ...bySource.bindings,
       limit,
     )
-    .toArray();
+  ).toArray();
 }
 
 /** Indexed Pages, newest content first, at most `limit` (-1 for all).
@@ -1220,8 +1247,8 @@ function listedPages(sql, { pageIds, only, source, limit }) {
   if (only?.length === 0) return [];
   const filter = idFilter("p.page_id", pageIds, only);
   const bySource = sourceFilter(source);
-  return sql
-    .exec(
+  return /** @type {SqlCursor<ListedPageRow>} */ (
+    sql.exec(
       `SELECT ${PAGE_COLUMNS}, NULL AS text_rank, 0 AS title_match
       FROM search_pages p
       WHERE p.removed = 0${filter.where}${bySource.where}
@@ -1231,7 +1258,7 @@ function listedPages(sql, { pageIds, only, source, limit }) {
       ...bySource.bindings,
       limit,
     )
-    .toArray();
+  ).toArray();
 }
 
 /** `parts`' rows, each Page once.
@@ -1280,9 +1307,8 @@ const byText = (a, b) =>
 function attachSections(sql, expression, hits) {
   if (!hits.length) return;
   const byPage = new Map(hits.map((hit) => [hit.page_id, hit]));
-  /** @type {Array<{ page_id: string, ordinal: number, anchor: string | null, node_id: string | null, heading: string, heading_path: string, snippet: string | null }>} */
-  const rows = sql
-    .exec(
+  const rows = /** @type {SqlCursor<SearchSectionMatchRow>} */ (
+    sql.exec(
       `WITH hits AS MATERIALIZED (
         SELECT s.id, s.page_id, s.ordinal, s.anchor, s.node_id, s.heading, s.heading_path,
           bm25(search_fts, ?, ?) AS score
@@ -1311,7 +1337,7 @@ function attachSections(sql, expression, hits) {
       expression,
       SEARCH_SECTIONS_PER_PAGE,
     )
-    .toArray();
+  ).toArray();
   for (const row of rows)
     /** @type {SearchHit} */ (byPage.get(row.page_id)).sections.push({
       ordinal: row.ordinal,

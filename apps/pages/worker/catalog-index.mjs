@@ -67,8 +67,8 @@ export { migrateSchema };
 /**
  * @typedef {{
  *   bind(...values: unknown[]): D1PreparedStatement;
- *   first(): Promise<any>;
- *   all(): Promise<{ results?: any[] }>;
+ *   first(): Promise<unknown>;
+ *   all(): Promise<{ results?: unknown[] }>;
  *   run(): Promise<unknown>;
  * }} D1PreparedStatement
  * @typedef {{
@@ -76,10 +76,10 @@ export { migrateSchema };
  *   batch(statements: D1PreparedStatement[]): Promise<unknown[]>;
  * }} D1Database
  * @typedef {{
- *   get(key: string): Promise<any>;
+ *   get(key: string): Promise<unknown>;
  *   put(keyOrEntries: string | Record<string, unknown>, value?: unknown): Promise<void>;
  *   delete(key: string): Promise<unknown>;
- *   list(options?: { prefix?: string; startAfter?: string; limit?: number }): Promise<Map<string, any>>;
+ *   list(options?: { prefix?: string; startAfter?: string; limit?: number }): Promise<Map<string, unknown>>;
  * }} CatalogStorage
  * @typedef {{
  *   waitUntil?(promise: Promise<unknown>): void;
@@ -87,8 +87,10 @@ export { migrateSchema };
  * @typedef {import("@nteract/session").SessionKeyringEnvironment & {
  *   PAGES_CATALOG_INDEX?: unknown;
  *   DB?: D1Database;
- *   [key: string]: any;
  * }} CatalogEnv
+ * @typedef {import("./authz.mjs").MemberRow} MemberRow
+ * @typedef {import("./authz.mjs").DomainViewRecord} DomainViewRecord
+ * @typedef {import("./authz.mjs").OrganizationAccessRecord} OrganizationAccessRecord
  * @typedef {{
  *   readonly version: number;
  *   readonly name: string;
@@ -116,18 +118,19 @@ export { migrateSchema };
  * @typedef {{
  *   pageId: string;
  *   owner: string;
+ *   deleted?: boolean;
+ *   purged?: unknown;
  *   lifecycleRevision?: number;
  *   acl?: {
  *     revision?: number;
- *     members?: Record<string, any>;
- *     domainView?: any;
- *     organizationAccess?: any;
- *   };
+ *     members?: Record<string, MemberRow>;
+ *     domainView?: DomainViewRecord | null;
+ *     organizationAccess?: OrganizationAccessRecord | null;
+ *   } | null;
  *   trash?: {
  *     trashed_at?: string | number | null;
  *     trashedAt?: string | number | null;
  *   } | null;
- *   [key: string]: any;
  * }} PageHostMetadata
  * @typedef {{
  *   page_id: string;
@@ -169,8 +172,12 @@ export { migrateSchema };
  * @typedef {"activity" | "created" | "title"} PublicListSort
  * @typedef {PublicListSort | "trashed"} ListSort
  * @typedef {"page" | "notebook" | "dashboard" | "result"} ListKind
+ * @typedef {| { type: "tag"; tag: string }
+ *   | { type: "not"; operand: TagExpressionNode }
+ *   | { type: "and" | "or"; operands: TagExpressionNode[] }
+ * } TagExpressionNode
  * @typedef {{
- *   ast: any;
+ *   ast: TagExpressionNode;
  *   canonical: string;
  *   tags: string[];
  * }} ParsedTagExpression
@@ -233,17 +240,29 @@ export { migrateSchema };
  *   updated_at?: string;
  *   content_updated_at?: string | null;
  *   activity_at?: string;
- *   trashed_at?: any;
+ *   trashed_at?: unknown;
  *   owned: boolean;
  *   revision?: number;
  *   unmatched?: boolean;
  * }} CandidateRow
  * @typedef {{
+ *   page_id: string;
+ *   source: string;
+ *   updated_at: string;
+ *   updated_revision: number;
+ *   title: string;
+ *   title_search: string;
+ *   created_at: string;
+ *   content_updated_at: string | null;
+ *   activity_at: string;
+ *   trashed_at: string | null;
+ * }} IndexedCandidateRow
+ * @typedef {{
  *   fields: readonly string[];
  *   position(row: ListingRow): ListingPosition;
- *   seek(position: any): unknown;
+ *   seek(position: ListingPosition): unknown;
  *   compare(a: ListingRow, b: ListingRow): number;
- *   follows(row: ListingRow, position: any): boolean;
+ *   follows(row: ListingRow, position: ListingPosition | null | undefined): boolean;
  * }} ListOrder
  * @typedef {{
  *   principal: string;
@@ -254,7 +273,7 @@ export { migrateSchema };
  *   count?: number;
  *   access?: ListAccess | null;
  *   sort?: ListSort;
- *   tags?: any;
+ *   tags?: TagExpressionNode | null;
  * }} ListingQueryParams
  * @typedef {{
  *   sql: string;
@@ -269,11 +288,10 @@ export { migrateSchema };
  *   created_at?: unknown;
  *   updated_at?: unknown;
  *   content_updated_at?: unknown;
- *   trashed_at?: any;
+ *   trashed_at?: unknown;
  *   lifecycle_revision?: number;
  *   pending?: boolean;
  *   reservation?: unknown;
- *   [key: string]: any;
  * }} CatalogPageEntry
  * @typedef {{
  *   inTrash?: boolean;
@@ -311,7 +329,7 @@ export { migrateSchema };
  *   phase: ReconcilePhase;
  *   after: string | null;
  *   incomplete: boolean;
- *   dirty: string | null;
+ *   dirty: unknown;
  * }} ReconcilePass
  * @typedef {{
  *   pageId: string;
@@ -344,7 +362,6 @@ export { migrateSchema };
  *   updated_at?: string;
  *   pending?: boolean;
  *   deletion?: unknown;
- *   [key: string]: any;
  * }} CatalogSpaceEntry
  * @typedef {{
  *   db: D1Database;
@@ -1644,7 +1661,7 @@ export const LIST_MAX_LIMIT = 100;
  * the options carry the internal "trashed" order for it: in Trash, being
  * trashed is a Page's latest activity, and an edit can't happen there. The
  * caller never names "trashed".
- * @param {Record<string, any>} [args]
+ * @param {Record<string, unknown>} [args]
  * @returns {ListOptions}
  */
 export function parseListArguments(args = {}) {
@@ -1701,7 +1718,7 @@ export function parseListArguments(args = {}) {
     options.access = args.access;
   }
   if (args.sort !== undefined && args.sort !== null) {
-    if (!LIST_SORTS.includes(args.sort)) throw fail("sort must be activity, created or title");
+    if (!isPublicListSort(args.sort)) throw fail("sort must be activity, created or title");
     options.sort = args.sort;
   }
   if (args.space_id !== undefined && args.space_id !== null)
@@ -1713,8 +1730,7 @@ export function parseListArguments(args = {}) {
   } else if (args.parent_id !== undefined)
     options.parentId = requirePageIdArgument(args.parent_id, "parent_id");
   if (args.kind !== undefined) {
-    if (!["page", "notebook", "dashboard", "result"].includes(args.kind))
-      throw fail("kind must be page, notebook, dashboard or result");
+    if (!isListKind(args.kind)) throw fail("kind must be page, notebook, dashboard or result");
     options.kind = args.kind;
   }
   if (args.query !== undefined) {
@@ -1723,7 +1739,12 @@ export function parseListArguments(args = {}) {
     options.needle = searchText(args.query.trim()) || null;
   }
   if (args.limit !== undefined) {
-    if (!Number.isSafeInteger(args.limit) || args.limit < 1 || args.limit > LIST_MAX_LIMIT)
+    if (
+      typeof args.limit !== "number" ||
+      !Number.isSafeInteger(args.limit) ||
+      args.limit < 1 ||
+      args.limit > LIST_MAX_LIMIT
+    )
       throw fail(`limit must be an integer from 1 to ${LIST_MAX_LIMIT}`);
     options.limit = args.limit;
   }
@@ -1753,6 +1774,14 @@ export function parseListArguments(args = {}) {
  * @type {readonly PublicListSort[]}
  */
 const LIST_SORTS = Object.freeze(["activity", "created", "title"]);
+/** @param {unknown} value @returns {value is PublicListSort} */
+const isPublicListSort = (value) =>
+  typeof value === "string" && /** @type {readonly string[]} */ (LIST_SORTS).includes(value);
+/** @type {readonly ListKind[]} */
+const LIST_KINDS = Object.freeze(["page", "notebook", "dashboard", "result"]);
+/** @param {unknown} value @returns {value is ListKind} */
+const isListKind = (value) =>
+  typeof value === "string" && /** @type {readonly string[]} */ (LIST_KINDS).includes(value);
 
 /** The name each sort seals into its cursor scope. A scope name stands for
  * one meaning of a position's key, so a cursor opens only where its key
@@ -1905,15 +1934,17 @@ const newestBy = (stored, read = timeKey) => {
     fields: ["key", "page_id"],
     /** @param {TRow} row @returns {TimePosition} */
     position: (row) => ({ key: key(row), page_id: row.page_id }),
-    /** @param {TimePosition} position */
-    seek: (position) => position.key,
+    /** @param {ListingPosition} position */
+    seek: (position) => ("key" in position ? position.key : undefined),
     /** @param {TRow} a @param {TRow} b */
     compare: (a, b) => (key(a) === key(b) ? -comparePageIds(a, b) : key(a) < key(b) ? 1 : -1),
-    /** @param {TRow} row @param {TimePosition | null | undefined} position */
-    follows: (row, position) =>
-      !position ||
-      key(row) < position.key ||
-      (key(row) === position.key && row.page_id < position.page_id),
+    /** @param {TRow} row @param {ListingPosition | null | undefined} position */
+    follows: (row, position) => {
+      if (!position || !("key" in position)) return !position;
+      return (
+        key(row) < position.key || (key(row) === position.key && row.page_id < position.page_id)
+      );
+    },
   };
 };
 /** @param {ListingRow} row */
@@ -1935,15 +1966,18 @@ const ORDERS = {
     fields: ["page_id", "title_search"],
     /** @param {ListingRow} row @returns {TitlePosition} */
     position: (row) => ({ title_search: titleOf(row), page_id: row.page_id }),
-    /** @param {TitlePosition} position */
-    seek: (position) => position.title_search,
+    /** @param {ListingPosition} position */
+    seek: (position) => ("title_search" in position ? position.title_search : undefined),
     /** @param {ListingRow} a @param {ListingRow} b */
     compare: (a, b) => compareText(titleOf(a), titleOf(b)) || comparePageIds(a, b),
-    /** @param {ListingRow} row @param {TitlePosition | null | undefined} position */
-    follows: (row, position) =>
-      !position ||
-      compareText(titleOf(row), position.title_search) > 0 ||
-      (titleOf(row) === position.title_search && row.page_id > position.page_id),
+    /** @param {ListingRow} row @param {ListingPosition | null | undefined} position */
+    follows: (row, position) => {
+      if (!position || !("title_search" in position)) return !position;
+      return (
+        compareText(titleOf(row), position.title_search) > 0 ||
+        (titleOf(row) === position.title_search && row.page_id > position.page_id)
+      );
+    },
   },
   trashed: newestBy(/** @param {ListingRow} row */ (row) => row.trashed_at),
 };
@@ -2092,7 +2126,7 @@ export function listingQuery({
  *   pattern: string | null;
  *   after?: ListingPosition | null;
  *   count?: number;
- *   tags?: any;
+ *   tags?: TagExpressionNode | null;
  * }} query
  * @returns {SqlQuery}
  */
@@ -2147,7 +2181,8 @@ export async function queryCatalogIndex(db, query) {
     .bind(...params)
     .all();
   const needle = query.needle;
-  return (result.results ?? []).map((row) => ({
+  const rows = /** @type {IndexedCandidateRow[]} */ (result.results ?? []);
+  return rows.map((row) => ({
     ...(needle && !keyText(row.title_search).includes(needle) && { unmatched: true }),
     page_id: row.page_id,
     title: row.title,
@@ -2417,6 +2452,24 @@ export async function indexOwnedEntries(env, ctx, principal, items) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {value is CatalogPageEntry}
+ */
+const isCatalogPageEntry = (value) =>
+  Boolean(
+    value &&
+    typeof value === "object" &&
+    validPageId(/** @type {{ page_id?: unknown }} */ (value).page_id),
+  );
+
+/**
+ * @param {unknown} value
+ * @returns {value is ReconcilePass}
+ */
+const isReconcilePass = (value) =>
+  Boolean(value && typeof value === "object" && "epoch" in value && "phase" in value);
+
+/**
  * Read whether this account's rows are usable, and advance its reconcile pass
  * when they need repair. A pass rewrites owner rows from the Catalog's `page/`
  * and `trash/` entries (title, timestamps, state), re-verifies every shared
@@ -2452,15 +2505,15 @@ export async function reconcileAccountIndex({
 }) {
   const deadline = Date.now() + catalogIndexTimeouts.reconcile;
   const open = () => Date.now() < deadline;
-  /** @type {{ epoch?: string; synced_at?: string } | null} */
-  const marker = await read(
-    db
-      .prepare("SELECT epoch, synced_at FROM pages_catalog_accounts WHERE principal = ?")
-      .bind(principal)
-      .first(),
+  const marker = /** @type {{ epoch?: string; synced_at?: string } | null} */ (
+    await read(
+      db
+        .prepare("SELECT epoch, synced_at FROM pages_catalog_accounts WHERE principal = ?")
+        .bind(principal)
+        .first(),
+    )
   );
   const current = marker?.epoch === epoch;
-  /** @type {string | undefined} */
   const dirty = await storage.get(DIRTY);
   const state = accountIndexState({ current, dirty });
   let verifications = 0;
@@ -2471,9 +2524,9 @@ export async function reconcileAccountIndex({
       ? withTimeout(db.batch(statements), catalogIndexTimeouts.write)
       : Promise.resolve();
   verifications += await settlePageMarks({ db, storage, principal, verify, open, write, now });
+  const rawPass = await storage.get(SYNC);
   /** @type {ReconcilePass | undefined} */
-  let storedPass = await storage.get(SYNC);
-  if (storedPass && storedPass.epoch !== epoch) storedPass = undefined;
+  let storedPass = isReconcilePass(rawPass) && rawPass.epoch === epoch ? rawPass : undefined;
   const due =
     state.name !== "ready" ||
     storedPass !== undefined ||
@@ -2526,22 +2579,21 @@ export async function reconcileAccountIndex({
    * @param {readonly string[]} pageIds
    * @returns {Promise<Map<string, number>>}
    */
-  const observedRevisions = async (pageIds) =>
-    new Map(
-      (
-        (
-          await read(
-            db
-              .prepare(
-                `SELECT page_id, updated_revision FROM pages_catalog_access
-                WHERE principal = ? AND page_id IN (SELECT value FROM json_each(?))`,
-              )
-              .bind(principal, JSON.stringify(pageIds))
-              .all(),
-          )
-        ).results ?? []
-      ).map((row) => [row.page_id, row.updated_revision]),
+  const observedRevisions = async (pageIds) => {
+    const result = await read(
+      db
+        .prepare(
+          `SELECT page_id, updated_revision FROM pages_catalog_access
+          WHERE principal = ? AND page_id IN (SELECT value FROM json_each(?))`,
+        )
+        .bind(principal, JSON.stringify(pageIds))
+        .all(),
     );
+    const rows = /** @type {{ page_id: string; updated_revision: number }[]} */ (
+      result.results ?? []
+    );
+    return new Map(rows.map((row) => [row.page_id, row.updated_revision]));
+  };
   // One owner write holds at most 24 entries (two statements each).
   const ownerUnit = 24;
   while (
@@ -2565,7 +2617,7 @@ export async function reconcileAccountIndex({
       /** @type {D1PreparedStatement[]} */
       const statements = [];
       for (const [, entry] of listed) {
-        if (entry?.pending || !validPageId(entry?.page_id)) continue;
+        if (!isCatalogPageEntry(entry) || entry.pending) continue;
         statements.push(
           ...ownedEntryStatements(
             db,
@@ -2598,7 +2650,7 @@ export async function reconcileAccountIndex({
           })
         ).entries(),
       ];
-      const valid = listed.map(([, entry]) => entry).filter((entry) => validPageId(entry?.page_id));
+      const valid = listed.map(([, entry]) => entry).filter(isCatalogPageEntry);
       /** @type {D1PreparedStatement[]} */
       let statements = [];
       if (valid.length) {
@@ -2630,20 +2682,22 @@ export async function reconcileAccountIndex({
             catalogIndexBounds.verifications - verifications,
           );
       const rows =
-        (
-          await read(
-            db
-              .prepare(
-                `SELECT a.page_id, a.updated_at, a.updated_revision, p.created_at
+        /** @type {{ page_id: string; updated_at: string; updated_revision: number; created_at: string }[]} */ (
+          (
+            await read(
+              db
+                .prepare(
+                  `SELECT a.page_id, a.updated_at, a.updated_revision, p.created_at
                 FROM pages_catalog_access a
                 JOIN pages_catalog_pages p ON p.page_id = a.page_id
                 WHERE a.principal = ? AND (a.source = 'owner') = ? AND (? IS NULL OR a.page_id > ?)
                 ORDER BY a.page_id LIMIT ?`,
-              )
-              .bind(principal, owner ? 1 : 0, pass.after, pass.after, room)
-              .all(),
-          )
-        ).results ?? [];
+                )
+                .bind(principal, owner ? 1 : 0, pass.after, pass.after, room)
+                .all(),
+            )
+          ).results ?? []
+        );
       /** @type {D1PreparedStatement[]} */
       let statements = [];
       /** @type {SharedCheckItem[]} */
@@ -2718,18 +2772,24 @@ async function settlePageMarks({ db, storage, principal, verify, open, write, no
   /** @type {PageIndexMark[]} */
   const marks = [
     ...(await storage.list({ prefix: PAGE_MARK, limit: catalogIndexBounds.pageMarks })).entries(),
-  ].map(([key, token]) => ({ key, pageId: key.slice(PAGE_MARK.length), token }));
+  ].map(([key, token]) => ({
+    key,
+    pageId: key.slice(PAGE_MARK.length),
+    token: /** @type {string} */ (token),
+  }));
   if (!marks.length) return 0;
-  /** @param {CatalogPageEntry | undefined} entry */
-  const live = (entry) =>
-    Boolean(entry && !entry.pending && !entry.reservation && validPageId(entry.page_id));
+  /**
+   * @param {unknown} entry
+   * @returns {entry is CatalogPageEntry}
+   */
+  const live = (entry) => isCatalogPageEntry(entry) && !entry.pending && !entry.reservation;
   /** @type {D1PreparedStatement[]} */
   const statements = [];
   /** @type {PageIndexMark[]} */
   const indexed = [];
   /** @type {PageIndexMark[]} */
   const refused = [];
-  /** @type {{ mark: PageIndexMark; entry: CatalogPageEntry }[]} */
+  /** @type {{ mark: PageIndexMark; entry: Partial<CatalogPageEntry> | undefined }[]} */
   const shared = [];
   for (const mark of marks) {
     const { pageId } = mark;
@@ -2737,18 +2797,18 @@ async function settlePageMarks({ db, storage, principal, verify, open, write, no
       indexed.push(mark);
       continue;
     }
-    /** @type {CatalogPageEntry | undefined} */
     const active = await storage.get(`page/${pageId}`);
-    /** @type {CatalogPageEntry | undefined} */
     const trashed = live(active) ? undefined : await storage.get(`trash/${pageId}`);
-    /** @type {CatalogPageEntry | undefined} */
     const entry = live(active) || live(trashed) ? undefined : await storage.get(`shared/${pageId}`);
-    if (active && live(active))
-      statements.push(...ownedEntryStatements(db, principal, active, "active"));
-    else if (trashed && live(trashed))
+    if (live(active)) statements.push(...ownedEntryStatements(db, principal, active, "active"));
+    else if (live(trashed))
       statements.push(...ownedEntryStatements(db, principal, trashed, "trashed"));
     else if (entry) {
-      shared.push({ mark, entry });
+      shared.push({
+        mark,
+        entry:
+          typeof entry === "object" ? /** @type {Partial<CatalogPageEntry>} */ (entry) : undefined,
+      });
       continue;
     } else if (await storage.get(`host/deleted/${pageId}`))
       statements.push(...tombstoneStatements(db, pageId, principal, 0));
@@ -2756,7 +2816,7 @@ async function settlePageMarks({ db, storage, principal, verify, open, write, no
   }
   let checks = 0;
   if (shared.length && open()) {
-    const rows =
+    const rows = /** @type {{ page_id: string }[]} */ (
       (
         await read(
           db
@@ -2769,7 +2829,8 @@ async function settlePageMarks({ db, storage, principal, verify, open, write, no
             .bind(principal, JSON.stringify(shared.map(({ mark }) => mark.pageId)))
             .all(),
         )
-      ).results ?? [];
+      ).results ?? []
+    );
     const found = new Set(rows.map((row) => row.page_id));
     /** @type {PageIndexMark[]} */
     const unchecked = [];
@@ -2820,10 +2881,14 @@ const SPACE_RECONCILE_LIMIT = 200;
 
 /**
  * A `space/` entry a listing shows: created and not being deleted.
- * @param {CatalogSpaceEntry | null | undefined} entry
- * @returns {boolean}
+ * @param {unknown} entry
+ * @returns {entry is CatalogSpaceEntry}
  */
-const listedSpace = (entry) => validSpaceId(entry?.space_id) && !entry?.pending && !entry?.deletion;
+const listedSpace = (entry) => {
+  if (!entry || typeof entry !== "object") return false;
+  const space = /** @type {Partial<CatalogSpaceEntry>} */ (entry);
+  return validSpaceId(space.space_id) && !space.pending && !space.deletion;
+};
 
 /**
  * The owner's Space entries changed; the next Space listing rewrites them.
@@ -2878,10 +2943,9 @@ function spaceUpsert(db, owner, entry) {
 export async function reconcileSpaceIndex({ db, storage, principal, epoch }) {
   const dirty = await storage.get(SPACES_DIRTY);
   if (dirty === undefined && (await storage.get(SPACES_SYNCED)) === epoch) return;
-  /** @type {CatalogSpaceEntry[]} */
   const entries = [
     ...(await storage.list({ prefix: "space/", limit: SPACE_RECONCILE_LIMIT })).values(),
-  ].filter((entry) => listedSpace(entry));
+  ].filter(listedSpace);
   await withTimeout(
     db.batch([
       ...entries.map((entry) => spaceUpsert(db, principal, entry)),
@@ -2928,7 +2992,10 @@ export function spaceIndexSource(db, { principal }) {
             )
             .all(),
         );
-        return (result.results ?? []).map((row) => ({
+        const rows = /** @type {{ space_id: string; updated_at: string }[]} */ (
+          result.results ?? []
+        );
+        return rows.map((row) => ({
           page_id: row.space_id,
           updated_at: row.updated_at,
         }));
@@ -2949,7 +3016,7 @@ export async function spaceCatalogSource(storage) {
   const rows = [
     ...(await storage.list({ prefix: "space/", limit: SPACE_RECONCILE_LIMIT })).values(),
   ]
-    .filter((entry) => listedSpace(entry))
+    .filter(listedSpace)
     .map((entry) => ({
       page_id: entry.space_id,
       updated_at: entry.updated_at ?? entry.created_at,
