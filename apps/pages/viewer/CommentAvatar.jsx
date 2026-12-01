@@ -1,8 +1,9 @@
 // The avatar and the ticking clock every comment byline shares, the panel's
 // and the inbox's. It imports no editor code, so the inbox chunk, which
 // /inbox loads from the shell, stays free of it.
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { AgentMark, agentMarkFor, markHasTile, modelMarkFor } from "./AgentMark.jsx";
+import { ProfilePicture, ViewerProfile } from "./ProfilePicture.jsx";
 import { attribution, modelNote } from "./comment-thread-display.mjs";
 
 /** The current time, refreshed each minute so relative times stay honest. */
@@ -31,6 +32,7 @@ function AvatarBadge({ who, mark }) {
 }
 
 export function Avatar({ author, size = 24 }) {
+  const viewer = useContext(ViewerProfile);
   const who = attribution(author);
   const mark = who.agent ? agentMarkFor(author?.driver) : null;
   const title = [who.label, modelNote(who)].filter(Boolean).join("\n");
@@ -60,7 +62,18 @@ export function Avatar({ author, size = 24 }) {
       title={title}
       aria-hidden="true"
     >
-      {who.initials}
+      {!who.agent &&
+      author?.principal &&
+      author.principal === viewer?.principal &&
+      viewer.picture ? (
+        <ProfilePicture
+          imageUrl={viewer.picture}
+          className="comment-avatar-picture"
+          fallback={who.initials}
+        />
+      ) : (
+        who.initials
+      )}
       {who.agent && <AvatarBadge who={who} mark={null} />}
     </span>
   );
