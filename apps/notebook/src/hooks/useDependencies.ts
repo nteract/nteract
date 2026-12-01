@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { derivePyproject } from "runtimed";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 import {
   addUvDependency,
   clearUvSection,
@@ -9,7 +9,7 @@ import {
   setUvRequiresPython,
   useUvDependencies,
 } from "../lib/notebook-metadata";
-import { useRuntimeState } from "../lib/runtime-state";
+import { useRuntimeState } from "@/components/notebook/state/runtime-state";
 export type { EnvSyncState } from "@/components/notebook";
 
 export interface NotebookDependencies {

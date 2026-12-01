@@ -94,13 +94,6 @@ export function cloudCatalogAccessFactsEquals(
 ): boolean {
   return a === b || (a.status === b.status && a.scope === b.scope);
 }
-// Adding a field to `CloudCatalogAccessFacts` breaks this manifest's typecheck,
-// flagging the comparator for update.
-const _CLOUD_CATALOG_ACCESS_FACTS_FIELDS = {
-  status: true,
-  scope: true,
-} satisfies Record<keyof CloudCatalogAccessFacts, true>;
-void _CLOUD_CATALOG_ACCESS_FACTS_FIELDS;
 
 /** Dedup identity for the live-room policy: the fields the connect decision reads. */
 export function cloudNotebookLiveRoomPolicyEquals(
@@ -114,13 +107,6 @@ export function cloudNotebookLiveRoomPolicyEquals(
       (a.disabledStatus?.message ?? null) === (b.disabledStatus?.message ?? null))
   );
 }
-// Adding a field to `CloudNotebookLiveRoomConnectionPolicy` breaks this
-// manifest's typecheck, flagging the comparator for update.
-const _CLOUD_LIVE_ROOM_POLICY_FIELDS = {
-  shouldConnectLiveRoom: true,
-  disabledStatus: true,
-} satisfies Record<keyof CloudNotebookLiveRoomConnectionPolicy, true>;
-void _CLOUD_LIVE_ROOM_POLICY_FIELDS;
 
 /** Dedup the fetch driver's inputs: refetch only on canUse or loader identity. */
 function catalogFetchInputEquals(

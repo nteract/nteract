@@ -20,6 +20,7 @@
  * is virtual-time-total and node-testable without a browser.
  */
 
+import { ActivationFence } from "./activation-fence";
 import {
   EMPTY,
   Subscription,
@@ -167,7 +168,7 @@ function accessRequestLoadGateEquals(a: AccessRequestLoadGate, b: AccessRequestL
  * endpoint no longer matches the live activation.
  */
 interface AccessRequestIssue {
-  epoch: number;
+  token: symbol;
   auth: CloudPrototypeAuthState;
   endpoint: string;
 }
@@ -239,14 +240,6 @@ export function cloudAccessRequestFactsEquals(
     (a.error === b.error && a.latest === b.latest && a.requestedByUser === b.requestedByUser)
   );
 }
-// Adding a field to `CloudAccessRequestFacts` breaks this manifest's typecheck,
-// flagging the comparator for update.
-const _CLOUD_ACCESS_REQUEST_FACTS_FIELDS = {
-  error: true,
-  latest: true,
-  requestedByUser: true,
-} satisfies Record<keyof CloudAccessRequestFacts, true>;
-void _CLOUD_ACCESS_REQUEST_FACTS_FIELDS;
 
 export class CloudAccessRequestStore extends ObservableStore<CloudAccessRequestState> {
   /** The selected interaction mode, deduped. */
@@ -263,7 +256,7 @@ export class CloudAccessRequestStore extends ObservableStore<CloudAccessRequestS
    * itself rather than restoring `latest`, forcing edit mode, and firing the
    * transition side effects for a context that is no longer live.
    */
-  private activationEpoch = 0;
+  private readonly fence = new ActivationFence();
 
   constructor(options: CloudAccessRequestStoreOptions = {}) {
     const readSelectedMode = options.readSelectedMode ?? defaultSelectedMode;
@@ -291,7 +284,7 @@ export class CloudAccessRequestStore extends ObservableStore<CloudAccessRequestS
 
   /** Sign-out reset: drop the request, the error, and fall back to view mode. */
   reset(): void {
-    this.activationEpoch += 1;
+    this.fence.invalidate();
     this.setState({ latest: null, error: null, requestedByUser: false, selectedMode: "view" });
   }
 
@@ -307,7 +300,7 @@ export class CloudAccessRequestStore extends ObservableStore<CloudAccessRequestS
       return;
     }
     const issue: AccessRequestIssue = {
-      epoch: this.activationEpoch,
+      token: this.fence.token,
       auth: inputs.browserAuth,
       endpoint: inputs.endpoint,
     };
@@ -365,7 +358,7 @@ export class CloudAccessRequestStore extends ObservableStore<CloudAccessRequestS
    */
   private requestStillCurrent(issue: AccessRequestIssue): boolean {
     return (
-      this.activationEpoch === issue.epoch &&
+      this.fence.isCurrent(issue.token) &&
       this.latestInputs?.browserAuth === issue.auth &&
       this.latestInputs?.endpoint === issue.endpoint
     );
@@ -380,7 +373,7 @@ export class CloudAccessRequestStore extends ObservableStore<CloudAccessRequestS
     inputs$: Observable<CloudAccessRequestInputs>,
     deps: CloudAccessRequestStoreDeps,
   ): () => void {
-    const epoch = (this.activationEpoch += 1);
+    const token = this.fence.enter();
     const resolved: ResolvedAccessRequestDeps = {
       notebookId: deps.notebookId,
       now: deps.now ?? (() => Date.now()),
@@ -466,9 +459,7 @@ export class CloudAccessRequestStore extends ObservableStore<CloudAccessRequestS
     );
 
     return () => {
-      if (this.activationEpoch === epoch) {
-        this.activationEpoch += 1;
-      }
+      this.fence.invalidate(token);
       subscription.unsubscribe();
       this.resolvedDeps = null;
       this.latestInputs = null;

@@ -1,6 +1,6 @@
 import { type NotebookHost, useNotebookHost } from "@nteract/notebook-host";
 import { useEffect, useState } from "react";
-import { logger } from "../lib/logger";
+import { logger } from "@/lib/logger";
 
 /** Local display label only; the notebook connection owns actor identity. */
 export function useHostUsername(): string {

@@ -139,12 +139,12 @@ vi.mock("@/components/notebook/state/cell-ui-state", () => ({
   useSearchQuery: () => "",
 }));
 
-vi.mock("../../lib/cursor-registry", () => ({
+vi.mock("@/components/notebook/cursor-registry", () => ({
   onEditorRegistered: vi.fn(),
   onEditorUnregistered: vi.fn(),
 }));
 
-vi.mock("../../lib/editor-registry", () => ({
+vi.mock("@/components/notebook/state/editor-registry", () => ({
   registerCellEditor: vi.fn(),
   unregisterCellEditor: vi.fn(),
   getCellEditor: vi.fn(() => null),
@@ -164,7 +164,7 @@ vi.mock("@/components/notebook/state/output-store", () => ({
   useCellOutputs: () => mockOutputs,
 }));
 
-vi.mock("../../lib/open-url", () => ({
+vi.mock("@/lib/open-url", () => ({
   openUrl: vi.fn(),
 }));
 

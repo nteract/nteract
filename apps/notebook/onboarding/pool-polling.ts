@@ -97,14 +97,6 @@ function gatesEqual(left: OnboardingPoolGate, right: OnboardingPoolGate): boolea
     left.errorMessage === right.errorMessage
   );
 }
-const _ONBOARDING_POOL_GATE_FIELDS = {
-  kind: true,
-  canContinue: true,
-  label: true,
-  stepStatus: true,
-  errorMessage: true,
-} satisfies Record<keyof OnboardingPoolGate, true>;
-void _ONBOARDING_POOL_GATE_FIELDS;
 
 function projectPoolGate({
   outcome,

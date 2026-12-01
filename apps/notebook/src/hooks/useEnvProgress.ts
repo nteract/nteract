@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EMPTY_ENV_PROGRESS, envProgressKey, projectEnvProgress } from "runtimed";
-import { useRuntimeState } from "../lib/runtime-state";
+import { useRuntimeState } from "@/components/notebook/state/runtime-state";
 
 export function useEnvProgress() {
   const runtimeState = useRuntimeState();

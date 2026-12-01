@@ -4,7 +4,7 @@ import {
   emitPresence,
   subscribeBroadcast,
   subscribePresence,
-} from "../notebook-frame-bus";
+} from "@/components/notebook/state/notebook-frame-bus";
 
 /**
  * The frame bus owns module-level Sets, so a leaking subscriber from one

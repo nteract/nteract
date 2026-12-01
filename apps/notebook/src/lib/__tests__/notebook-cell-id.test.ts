@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { createNotebookCellId } from "../notebook-cell-id";
+import { createNotebookCellId } from "@/components/notebook/state/notebook-cell-id";
 
 describe("createNotebookCellId", () => {
   it("uses randomUUID when available", () => {

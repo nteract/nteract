@@ -21,7 +21,7 @@
 
 import type { NotebookHost } from "@nteract/notebook-host";
 import { EditorView } from "@codemirror/view";
-import { logger } from "./logger";
+import { logger } from "@/lib/logger";
 
 // ── State ────────────────────────────────────────────────────────────
 

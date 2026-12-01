@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Subject } from "rxjs";
 import type { ExecutionViewChangeset, PoolState, RuntimeState, SessionStatus } from "runtimed";
-import type { CellChangeset } from "../cell-changeset";
+import type { CellChangeset } from "runtimed";
 import {
   startNotebookSyncStoreBridge,
   type NotebookSyncStoreBridgeOptions,
@@ -32,11 +32,11 @@ vi.mock("../frame-pipeline", () => ({
   publishProgressiveInitialStructureSlice: mocks.publishProgressiveInitialStructureSlice,
 }));
 
-vi.mock("../logger", () => ({
+vi.mock("@/lib/logger", () => ({
   logger: mocks.logger,
 }));
 
-vi.mock("../notebook-frame-bus", () => ({
+vi.mock("@/components/notebook/state/notebook-frame-bus", () => ({
   emitBroadcast: mocks.emitBroadcast,
   emitPresence: mocks.emitPresence,
 }));
@@ -45,7 +45,7 @@ vi.mock("../notebook-metadata", () => ({
   notifyMetadataChanged: mocks.notifyMetadataChanged,
 }));
 
-vi.mock("../pool-state", () => ({
+vi.mock("@/components/notebook/state/pool-state", () => ({
   setPoolState: mocks.setPoolState,
 }));
 
@@ -55,7 +55,7 @@ vi.mock("../project-runtime-stores", () => ({
   seedOutputStoresFromHandle: mocks.seedOutputStoresFromHandle,
 }));
 
-vi.mock("../runtime-state", () => ({
+vi.mock("@/components/notebook/state/runtime-state", () => ({
   setRuntimeState: mocks.setRuntimeState,
 }));
 

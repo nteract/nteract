@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { createBlobResolver } from "../manifest-resolution";
+import { createBlobResolver } from "@/components/isolated/output-manifest";
 import { rewriteMarkdownAssetRefs } from "../markdown-assets";
 
 describe("rewriteMarkdownAssetRefs", () => {

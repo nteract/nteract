@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   notebookReadyIdentity,
   shouldPreserveBootstrapProjection,
-} from "../bootstrap-preservation";
+} from "@/components/notebook/state/bootstrap-preservation";
 
 describe("bootstrap projection preservation", () => {
   it("uses notebook_id as the preferred ready identity", () => {

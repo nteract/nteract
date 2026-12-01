@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useNotebookMetadataStore } from "@/components/notebook/state/notebook-metadata";
 import { NotebookMetadataStore, sendAutomergeSyncFrame, type NotebookTransport } from "runtimed";
 import type { NotebookHandle } from "../wasm/runtimed-wasm/runtimed_wasm.js";
-import { logger } from "./logger";
+import { logger } from "@/lib/logger";
 
 // ---------------------------------------------------------------------------
 // Reactive metadata store backed by the WASM Automerge document.

@@ -134,7 +134,7 @@ import { useUpdater } from "./hooks/useUpdater";
 import { startAttributionDispatch } from "./lib/attribution-registry";
 import { registerInsertCellCommand } from "./lib/insert-cell-command";
 import { getBlobResolver, useBlobPort, useBlobResolver } from "./lib/blob-port";
-import { useRuntimeState } from "./lib/runtime-state";
+import { useRuntimeState } from "@/components/notebook/state/runtime-state";
 import {
   outputCommentAnchorMatchesLiveState,
   useDemoteDetachedOutputCommentThreads,
@@ -161,7 +161,7 @@ import { desktopNotebookShellCapabilities } from "./lib/desktop-shell-capabiliti
 import { getTrustApprovalHandoffDisplayStatus, KERNEL_STATUS } from "./lib/kernel-status";
 import { useNotebookActionPolicy } from "./lib/notebook-action-policy";
 import { useObservable } from "./lib/use-observable";
-import { logger } from "./lib/logger";
+import { logger } from "@/lib/logger";
 import { BokehSessionDocHandle } from "./lib/runtimed-wasm";
 import { hostedNotebookWindowTitle } from "./lib/hosted-notebook-url";
 import {

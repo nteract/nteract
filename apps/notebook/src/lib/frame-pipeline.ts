@@ -16,10 +16,14 @@ import {
 import type { JupyterOutput, NotebookCell } from "../types";
 import type { NotebookHandle } from "../wasm/runtimed-wasm/runtimed_wasm.js";
 import { getBlobResolver } from "./blob-port";
-import type { CellChangeset } from "./cell-changeset";
-import { logger } from "./logger";
+import type { CellChangeset } from "runtimed";
+import { logger } from "@/lib/logger";
 import { materializeCellFromWasm } from "./materialize-cells";
-import { getCellById, getCellIdsSnapshot, updateCellById } from "./notebook-cells";
+import {
+  getCellById,
+  getCellIdsSnapshot,
+  updateCellById,
+} from "@/components/notebook/state/cell-store";
 import { notifyMetadataChanged } from "./notebook-metadata";
 
 // Re-export CellChangeset types so existing consumers don't break.
@@ -28,8 +32,8 @@ export type {
   CellChangesetMaterialization,
   ChangedCell,
   ChangedFields,
-} from "./cell-changeset";
-export { classifyCellChangesetMaterialization, mergeChangesets } from "./cell-changeset";
+} from "runtimed";
+export { classifyCellChangesetMaterialization, mergeChangesets } from "runtimed";
 
 // ── Materialization dependencies ─────────────────────────────────────
 

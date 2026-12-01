@@ -1,6 +1,6 @@
 import { type CommentHighlight, setCommentHighlightsEffect } from "./comment-highlight-extension";
 import { resolveSourceRangeAnchor, type SourceRangeCommentAnchor } from "./comment-source-anchor";
-import { getCellEditor } from "./editor-registry";
+import { getCellEditor } from "@/components/notebook/state/editor-registry";
 
 export interface SourceCommentThread {
   threadId: string;

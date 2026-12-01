@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vite-plus/test";
 import { DirectTransport } from "../../../../../packages/runtimed/src/direct-transport";
 import { NotebookClient } from "runtimed";
-import { emitBroadcast } from "../../lib/notebook-frame-bus";
+import { emitBroadcast } from "@/components/notebook/state/notebook-frame-bus";
 import { useLocalEnvironmentSelection } from "../useLocalEnvironmentSelection";
 import { LocalEnvironmentSelector } from "@/components/environment";
 import { createWasmHarness } from "../../../../../packages/runtimed/tests/wasm-harness";

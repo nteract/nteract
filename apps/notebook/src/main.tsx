@@ -6,10 +6,10 @@ import "./index.css";
 import { IsolatedRendererProvider } from "@/components/isolated/isolated-renderer-context";
 import { setErrorBoundarySink } from "@/lib/error-boundary";
 import { setBlobPortHost } from "./lib/blob-port";
-import { logger, setLoggerHost } from "./lib/logger";
+import { logger, setLoggerHost } from "@/lib/logger";
 import { setMetadataTransport } from "./lib/notebook-metadata";
 import { initializeNotebookPresentation } from "./lib/notebook-presentation";
-import { setOpenUrlHost } from "./lib/open-url";
+import { setOpenUrlHost } from "@/lib/open-url";
 import { ensureNotebookWasmReady } from "./lib/runtimed-wasm";
 import { createNotebookHost, isTauriRuntime } from "./host/create-notebook-host";
 

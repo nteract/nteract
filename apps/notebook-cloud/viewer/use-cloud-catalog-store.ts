@@ -14,13 +14,13 @@
  * without a route-title flash.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { BehaviorSubject } from "rxjs";
+import { useEffect, useState } from "react";
 import { useObservableProjection } from "@/components/notebook/state/observable-binding";
 import { useCloudStores } from "./cloud-stores-context";
 import type { CloudCatalogInputs, CloudCatalogSeed } from "./cloud-catalog-store";
 import type { CloudCatalogAccessFacts } from "./cloud-access-facts";
 import type { CloudNotebookLiveRoomConnectionPolicy } from "./cloud-notebook-catalog-access";
+import { useLiveInputs } from "./use-live-inputs";
 
 /** Catalog access facts (status + scope) for the current identity. */
 export function useCloudCatalogAccessFacts(): CloudCatalogAccessFacts {
@@ -53,22 +53,6 @@ export interface UseCloudCatalogControllerParams {
   loadCatalogAccess: CloudCatalogInputs["loadCatalogAccess"];
   /** The SSR-hydrated catalog payload for the synchronous first-render seed. */
   initialCatalogAccess: CloudCatalogSeed | null | undefined;
-}
-
-/**
- * A `BehaviorSubject` re-pushed on every render. Seeded synchronously so the
- * store's driver reads the current inputs the moment `activate` subscribes.
- */
-function useLiveInputs<T>(value: T): BehaviorSubject<T> {
-  const subjectRef = useRef<BehaviorSubject<T> | null>(null);
-  if (subjectRef.current === null) {
-    subjectRef.current = new BehaviorSubject(value);
-  }
-  const subject = subjectRef.current;
-  useLayoutEffect(() => {
-    subject.next(value);
-  });
-  return subject;
 }
 
 /**

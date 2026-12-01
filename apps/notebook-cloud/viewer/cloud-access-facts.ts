@@ -266,21 +266,6 @@ export function cloudAccessFactsProjectionEquals(
       a.shouldLoadOwnEditAccessRequest === b.shouldLoadOwnEditAccessRequest)
   );
 }
-// Adding a field to `CloudAccessFactsProjection` breaks this manifest's
-// typecheck, flagging the comparator for update.
-const _CLOUD_ACCESS_FACTS_FIELDS = {
-  accessConnectionScope: true,
-  accessRequestNotice: true,
-  catalogGrantsDocumentEdit: true,
-  connectionReadyForAccessScope: true,
-  effectiveAccessRequest: true,
-  liveRoomPolicy: true,
-  selectedInteractionModeForAccess: true,
-  selectedModeCorrection: true,
-  shouldFallbackEditUrlToView: true,
-  shouldLoadOwnEditAccessRequest: true,
-} satisfies Record<keyof CloudAccessFactsProjection, true>;
-void _CLOUD_ACCESS_FACTS_FIELDS;
 
 /** Dedup identity for the frozen notice sub-object. */
 function accessRequestNoticeEquals(

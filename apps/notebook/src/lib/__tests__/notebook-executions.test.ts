@@ -14,7 +14,7 @@ import {
   useExecutionStructureVersion,
   useNotebookQueueProjection,
   type ExecutionSnapshot,
-} from "../notebook-executions";
+} from "@/components/notebook/state/execution-store";
 
 afterEach(() => {
   resetNotebookExecutions();

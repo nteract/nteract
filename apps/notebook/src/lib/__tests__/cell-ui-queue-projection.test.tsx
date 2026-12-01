@@ -1,12 +1,15 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetNotebookExecutions, setNotebookQueueProjection } from "../notebook-executions";
+import {
+  resetNotebookExecutions,
+  setNotebookQueueProjection,
+} from "@/components/notebook/state/execution-store";
 import {
   useCellQueuePriority,
   useIsCellExecuting,
   useIsCellQueued,
   useIsGroupExecuting,
-} from "../cell-ui-state";
+} from "@/components/notebook/state/cell-ui-state";
 
 afterEach(() => {
   resetNotebookExecutions();

@@ -3,9 +3,9 @@ import {
   type PoolErrorWithTimestamp,
   type PoolState,
   usePoolState as usePoolStateStore,
-} from "../lib/pool-state";
+} from "@/components/notebook/state/pool-state";
 
-export type { PoolErrorWithTimestamp } from "../lib/pool-state";
+export type { PoolErrorWithTimestamp } from "@/components/notebook/state/pool-state";
 
 type PoolManager = "uv" | "conda" | "pixi";
 

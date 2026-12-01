@@ -4,16 +4,16 @@ import { concatMap, from, Subscription } from "rxjs";
 import type { JupyterOutput } from "../types";
 import type { NotebookHandle } from "../wasm/runtimed-wasm/runtimed_wasm.js";
 import { materializeChangeset, publishProgressiveInitialStructureSlice } from "./frame-pipeline";
-import { logger } from "./logger";
-import { emitBroadcast, emitPresence } from "./notebook-frame-bus";
+import { logger } from "@/lib/logger";
+import { emitBroadcast, emitPresence } from "@/components/notebook/state/notebook-frame-bus";
 import { notifyMetadataChanged } from "./notebook-metadata";
 import {
   applyExecutionViewChangeset,
   applyOutputChangeset,
   seedOutputStoresFromHandle,
 } from "./project-runtime-stores";
-import { setPoolState } from "./pool-state";
-import { setRuntimeState } from "./runtime-state";
+import { setPoolState } from "@/components/notebook/state/pool-state";
+import { setRuntimeState } from "@/components/notebook/state/runtime-state";
 
 type SyncEngineStoreStreams = Pick<
   SyncEngine,

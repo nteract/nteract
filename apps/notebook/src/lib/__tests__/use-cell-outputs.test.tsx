@@ -5,8 +5,12 @@ import {
   resetNotebookExecutions,
   setCellExecutionPointer,
   setExecution,
-} from "../notebook-executions";
-import { resetNotebookOutputs, setOutput, useCellOutputs } from "../notebook-outputs";
+} from "@/components/notebook/state/execution-store";
+import {
+  resetNotebookOutputs,
+  setOutput,
+  useCellOutputs,
+} from "@/components/notebook/state/output-store";
 
 // ---------------------------------------------------------------------------
 // useCellOutputs — Phase C-lite acceptance tests.

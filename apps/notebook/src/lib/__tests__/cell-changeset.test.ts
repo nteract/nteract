@@ -4,7 +4,7 @@ import {
   type CellChangeset,
   type ChangedFields,
   mergeChangesets,
-} from "../cell-changeset";
+} from "runtimed";
 
 // ---------------------------------------------------------------------------
 // Helpers
