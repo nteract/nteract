@@ -2835,13 +2835,21 @@ mod trust_tests {
         let pep723 = format!("# /// script\n# dependencies = [\"{dependency}\"]\n# ///\n");
 
         for (source, dependencies, expected_status) in [
-            ("print(1)", vec![], runt_trust::TrustStatus::NoDependencies),
+            (
+                "print(1)",
+                vec![],
+                crate::trust::TrustStatus::NoDependencies,
+            ),
             (
                 pep723.as_str(),
                 vec![dependency.to_string()],
-                runt_trust::TrustStatus::Untrusted,
+                crate::trust::TrustStatus::Untrusted,
             ),
-            ("print(2)", vec![], runt_trust::TrustStatus::NoDependencies),
+            (
+                "print(2)",
+                vec![],
+                crate::trust::TrustStatus::NoDependencies,
+            ),
         ] {
             // Notebook metadata stays identical across all three revisions.
             let content = serde_json::json!({

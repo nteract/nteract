@@ -1,7 +1,5 @@
 //! Canonical display names for known MCP clients.
 
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-
 use std::borrow::Cow;
 
 /// Canonical display names for known MCP client implementation names.
@@ -9,7 +7,7 @@ use std::borrow::Cow;
 /// MCP clients often send a machine-oriented `Implementation.name` without a
 /// human-readable `Implementation.title`. Keep this table as the single
 /// fallback source for turning those raw names into user-facing labels.
-pub const CLIENT_DISPLAY_NAME_MAPPINGS: &[(&str, &str)] = &[
+pub(crate) const CLIENT_DISPLAY_NAME_MAPPINGS: &[(&str, &str)] = &[
     ("@librechat/api-client", "LibreChat"),
     ("@n8n/n8n-nodes-langchain.mcpClientTool", "N8N MCP Client"),
     ("Alpic", "Alpic"),
@@ -93,7 +91,7 @@ pub const CLIENT_DISPLAY_NAME_MAPPINGS: &[(&str, &str)] = &[
 ];
 
 /// Return the canonical display name for a known raw MCP client name or alias.
-pub fn canonical_display_name(client_name: &str) -> Option<&'static str> {
+pub(crate) fn canonical_display_name(client_name: &str) -> Option<&'static str> {
     let client_name = client_name.trim();
     if client_name.is_empty() {
         return None;
@@ -109,7 +107,7 @@ pub fn canonical_display_name(client_name: &str) -> Option<&'static str> {
 /// Client-provided titles are already the display-name path, so they win. When
 /// a title is missing, known raw implementation names and aliases map to their
 /// official names before falling back to the trimmed raw name.
-pub fn display_name<'a>(
+pub(crate) fn display_name<'a>(
     client_name: &'a str,
     client_title: Option<&'a str>,
 ) -> Option<Cow<'a, str>> {
