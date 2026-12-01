@@ -37,6 +37,9 @@ async function host(t, { catalog = () => Response.json({ ok: true }) } = {}) {
     ...auth.env,
     DB: db,
     PAGES_CATALOG_INDEX: "1",
+    // The recorded calls are content activity's and the title projection's.
+    // A search push runs on its own hold and can land after a test's count.
+    PAGES_SEARCH_INDEX: "false",
     CATALOGS: {
       getByName: (principal) => ({
         fetch: async (request) => {
