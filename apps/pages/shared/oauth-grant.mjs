@@ -1,3 +1,4 @@
+// @ts-check
 /** How long an OAuth grant lives with refresh. Grants keep a snapshot of the
  * session's email proof for this long, and quota and domain rules check those
  * proofs without an age limit, so a session key must keep verifying for this

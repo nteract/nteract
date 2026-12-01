@@ -1,3 +1,4 @@
+// @ts-check
 import {
   ESM_MEDIA_TYPE,
   CSS_MEDIA_TYPE,
@@ -10,6 +11,10 @@ import {
 
 // Validation is container validation, never execution. ESM is served only
 // as an attachment; the opaque output frame is its sole execution surface.
+/**
+ * @param {unknown} bytes
+ * @param {string} mediaType
+ */
 export function inspectOutputAsset(bytes, mediaType) {
   if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > OUTPUT_MAX_BYTES)
     throw Error("Output assets must be 1 byte to 5 MiB.");
@@ -33,6 +38,10 @@ export function inspectOutputAsset(bytes, mediaType) {
     }
     if (!text.trim() || text.includes("\0")) throw Error("Use a UTF-8 CSV file.");
   } else if (mediaType === WAV_MEDIA_TYPE) {
+    /**
+     * @param {number} at
+     * @param {number} n
+     */
     const ascii = (at, n) => String.fromCharCode(...bytes.subarray(at, at + n));
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (

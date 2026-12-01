@@ -2,18 +2,12 @@
 import type { NotebookHost } from "@nteract/notebook-host";
 import type { NotebookTransport } from "runtimed";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  cloneNotebookFile,
-  openNotebookFile,
-  saveNotebook,
-} from "../notebook-file-ops";
+import { cloneNotebookFile, openNotebookFile, saveNotebook } from "../notebook-file-ops";
 
-const mockOpenDialog = vi.fn<
-  (opts?: { filters?: unknown; defaultPath?: string }) => Promise<string | null>
->();
-const mockSaveDialog = vi.fn<
-  (opts?: { filters?: unknown; defaultPath?: string }) => Promise<string | null>
->();
+const mockOpenDialog =
+  vi.fn<(opts?: { filters?: unknown; defaultPath?: string }) => Promise<string | null>>();
+const mockSaveDialog =
+  vi.fn<(opts?: { filters?: unknown; defaultPath?: string }) => Promise<string | null>>();
 
 /**
  * Minimal NotebookTransport stub for the save-path test. `sendRequest` is
@@ -98,9 +92,7 @@ describe("saveNotebook", () => {
   });
 
   it("opens a save dialog for untitled notebooks", async () => {
-    mockSaveDialog.mockResolvedValueOnce(
-      "/home/user/notebooks/MyNotebook.ipynb",
-    );
+    mockSaveDialog.mockResolvedValueOnce("/home/user/notebooks/MyNotebook.ipynb");
 
     const result = await saveNotebook(stubHost, flushSync, false);
 
@@ -137,12 +129,16 @@ describe("saveNotebook", () => {
   it("reports initial save binding failure and allows an already-current retry", async () => {
     const onError = vi.fn();
     mockSaveDialog.mockResolvedValueOnce("/tmp/saved.ipynb");
-    mockSaveAs.mockRejectedValueOnce(new Error("could not persist saved notebook discussion binding"));
+    mockSaveAs.mockRejectedValueOnce(
+      new Error("could not persist saved notebook discussion binding"),
+    );
     await expect(saveNotebook(stubHost, flushSync, false, { onError })).resolves.toBe(false);
     expect(onError).toHaveBeenCalledWith("could not persist saved notebook discussion binding");
     mockSendRequest.mockResolvedValueOnce({
-      result: "notebook_already_current", path: "/tmp/saved.ipynb",
-      exported_heads: ["abc123"], save_sequence: 2,
+      result: "notebook_already_current",
+      path: "/tmp/saved.ipynb",
+      exported_heads: ["abc123"],
+      save_sequence: 2,
     });
     await expect(saveNotebook(stubHost, flushSync, true, { onError })).resolves.toBe(true);
     expect(onError).toHaveBeenCalledTimes(1);
@@ -150,7 +146,9 @@ describe("saveNotebook", () => {
 
   it("reports a failed sync flush but stays quiet on dialog cancellation", async () => {
     const onError = vi.fn();
-    await expect(saveNotebook(stubHost, async () => false, false, { onError })).resolves.toBe(false);
+    await expect(saveNotebook(stubHost, async () => false, false, { onError })).resolves.toBe(
+      false,
+    );
     expect(onError).toHaveBeenCalledWith(expect.stringContaining("synchronized"));
     onError.mockClear();
     mockSaveDialog.mockResolvedValueOnce(null);

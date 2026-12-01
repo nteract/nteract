@@ -1,9 +1,6 @@
 import { bench, describe } from "vite-plus/test";
 import type { JupyterOutput } from "../../types";
-import {
-  type CellSnapshot,
-  cellSnapshotsToNotebookCellsSync,
-} from "../materialize-cells";
+import { type CellSnapshot, cellSnapshotsToNotebookCellsSync } from "../materialize-cells";
 
 // ── Test data generators ──────────────────────────────────────────────
 
@@ -29,11 +26,7 @@ function generateOutputManifest(index: number): Record<string, unknown> {
   };
 }
 
-function generateCellSnapshot(
-  index: number,
-  sourceLines = 50,
-  withOutputs = true,
-): CellSnapshot {
+function generateCellSnapshot(index: number, sourceLines = 50, withOutputs = true): CellSnapshot {
   const isCode = index % 10 < 7;
   return {
     id: `cell-${index}`,
@@ -41,18 +34,13 @@ function generateCellSnapshot(
     position: (0x80 + index).toString(16),
     source: generateSource(sourceLines),
     execution_count: isCode ? `${index + 1}` : "null",
-    outputs:
-      isCode && withOutputs && index % 3 === 0
-        ? [generateOutputManifest(index)]
-        : [],
+    outputs: isCode && withOutputs && index % 3 === 0 ? [generateOutputManifest(index)] : [],
     metadata: { collapsed: false },
   };
 }
 
 function generateSnapshots(count: number, sourceLines = 50): CellSnapshot[] {
-  return Array.from({ length: count }, (_, i) =>
-    generateCellSnapshot(i, sourceLines),
-  );
+  return Array.from({ length: count }, (_, i) => generateCellSnapshot(i, sourceLines));
 }
 
 // ── Benchmarks: cellSnapshotsToNotebookCellsSync ──────────────────────
@@ -84,12 +72,9 @@ describe("JSON.parse baseline", () => {
     const jsonString = JSON.stringify(snapshots);
     const jsonSize = new Blob([jsonString]).size;
 
-    bench(
-      `JSON.parse ${count} cells (${(jsonSize / 1024).toFixed(0)}KB)`,
-      () => {
-        JSON.parse(jsonString);
-      },
-    );
+    bench(`JSON.parse ${count} cells (${(jsonSize / 1024).toFixed(0)}KB)`, () => {
+      JSON.parse(jsonString);
+    });
   }
 
   // Also benchmark JSON.stringify (what WASM get_cells_json does internally)
@@ -105,9 +90,7 @@ describe("JSON.parse baseline", () => {
 // ── Benchmarks: output cache key computation + lookups ────────────────
 
 describe("per-output cache key + lookup", () => {
-  const outputManifests = Array.from({ length: 100 }, (_, i) =>
-    generateOutputManifest(i),
-  );
+  const outputManifests = Array.from({ length: 100 }, (_, i) => generateOutputManifest(i));
 
   bench("compute 100 output cache keys (JSON.stringify)", () => {
     for (const manifest of outputManifests) {

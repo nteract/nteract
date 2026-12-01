@@ -1,16 +1,9 @@
-import type {
-  ExecutionViewChangeset,
-  SessionStatus,
-  SyncEngine,
-} from "runtimed";
+import type { ExecutionViewChangeset, SessionStatus, SyncEngine } from "runtimed";
 import { isInitialLoadFailed, isInitialLoadStreaming } from "runtimed";
 import { concatMap, from, Subscription } from "rxjs";
 import type { JupyterOutput } from "../types";
 import type { NotebookHandle } from "../wasm/runtimed-wasm/runtimed_wasm.js";
-import {
-  materializeChangeset,
-  publishProgressiveInitialStructureSlice,
-} from "./frame-pipeline";
+import { materializeChangeset, publishProgressiveInitialStructureSlice } from "./frame-pipeline";
 import { logger } from "./logger";
 import { emitBroadcast, emitPresence } from "./notebook-frame-bus";
 import { notifyMetadataChanged } from "./notebook-metadata";
@@ -36,10 +29,7 @@ type SyncEngineStoreStreams = Pick<
 >;
 
 function initialLoadAllowsMutations(status: SessionStatus | null): boolean {
-  return (
-    status?.initial_load.phase === "ready" ||
-    status?.initial_load.phase === "not_needed"
-  );
+  return status?.initial_load.phase === "ready" || status?.initial_load.phase === "not_needed";
 }
 
 export interface NotebookSyncStoreBridgeOptions {
@@ -175,18 +165,12 @@ export function startNotebookSyncStoreBridge(
         // outputs/executions stores from the notebook handle here preserves
         // eager output visibility until the authoritative runtime-state
         // projection lands via `executionViewChanges$` / `outputIdChanges$`.
-        applyExecutionViewChangeset(
-          options.projectExecutionViewChangeset(handle),
-        );
+        applyExecutionViewChangeset(options.projectExecutionViewChangeset(handle));
         seedOutputStoresFromHandle(handle, cellIdList);
-        options.setInitialLoadReadyForMutations(
-          initialLoadAllowsMutations(latestSessionStatus),
-        );
+        options.setInitialLoadReadyForMutations(initialLoadAllowsMutations(latestSessionStatus));
         options.setLoadError(null);
         options.setIsLoading(
-          latestSessionStatus
-            ? isInitialLoadStreaming(latestSessionStatus.initial_load)
-            : false,
+          latestSessionStatus ? isInitialLoadStreaming(latestSessionStatus.initial_load) : false,
         );
         notifyMetadataChanged();
         logger.info("[automerge-notebook] Interactive materialization done");
@@ -207,10 +191,7 @@ export function startNotebookSyncStoreBridge(
 
       if (isInitialLoadFailed(status.initial_load)) {
         clearBootstrapTimeout(true);
-        logger.warn(
-          "[automerge-notebook] Initial load failed:",
-          status.initial_load.reason,
-        );
+        logger.warn("[automerge-notebook] Initial load failed:", status.initial_load.reason);
         initialMaterializeDeferred = false;
         initialLoadCurrentlyStreaming = false;
         initialLoadWasStreaming = false;
@@ -233,11 +214,7 @@ export function startNotebookSyncStoreBridge(
         initialLoadWasStreaming = true;
         options.setInitialLoadReadyForMutations(false);
         clearBootstrapTimeout(true);
-      } else if (
-        !interactiveReady &&
-        !initialMaterializeDeferred &&
-        !initialMaterializeInFlight
-      ) {
+      } else if (!interactiveReady && !initialMaterializeDeferred && !initialMaterializeInFlight) {
         initialLoadCurrentlyStreaming = false;
         ensureBootstrapTimeout();
       }
@@ -248,9 +225,7 @@ export function startNotebookSyncStoreBridge(
         return;
       }
       if (interactiveReady) {
-        options.setInitialLoadReadyForMutations(
-          initialLoadAllowsMutations(latestSessionStatus),
-        );
+        options.setInitialLoadReadyForMutations(initialLoadAllowsMutations(latestSessionStatus));
         options.setIsLoading(initialLoadStreaming);
       }
     }),
@@ -259,10 +234,7 @@ export function startNotebookSyncStoreBridge(
   subscription.add(
     options.engine.initialSyncComplete$.subscribe(() => {
       clearBootstrapTimeout(true);
-      if (
-        latestSessionStatus &&
-        isInitialLoadStreaming(latestSessionStatus.initial_load)
-      ) {
+      if (latestSessionStatus && isInitialLoadStreaming(latestSessionStatus.initial_load)) {
         logger.info(
           "[automerge-notebook] Notebook interactive during streaming load; deferring full materialization",
         );
@@ -293,16 +265,11 @@ export function startNotebookSyncStoreBridge(
                 const handle = options.getHandle();
                 if (!handle) return;
                 options.refreshCanAcceptCellMutations(handle);
-                applyExecutionViewChangeset(
-                  options.projectExecutionViewChangeset(handle),
-                );
+                applyExecutionViewChangeset(options.projectExecutionViewChangeset(handle));
               })
               .catch((err: unknown) => {
                 if (stopped) return;
-                logger.warn(
-                  "[automerge-notebook] materialize changeset failed:",
-                  err,
-                );
+                logger.warn("[automerge-notebook] materialize changeset failed:", err);
               }),
           ),
         ),
@@ -310,12 +277,8 @@ export function startNotebookSyncStoreBridge(
       .subscribe(),
   );
 
-  subscription.add(
-    options.engine.broadcasts$.subscribe((payload) => emitBroadcast(payload)),
-  );
-  subscription.add(
-    options.engine.presence$.subscribe((payload) => emitPresence(payload)),
-  );
+  subscription.add(options.engine.broadcasts$.subscribe((payload) => emitBroadcast(payload)));
+  subscription.add(options.engine.presence$.subscribe((payload) => emitPresence(payload)));
 
   subscription.add(
     options.engine.runtimeState$.subscribe((state) => {
@@ -332,17 +295,12 @@ export function startNotebookSyncStoreBridge(
   subscription.add(
     options.engine.outputIdChanges$.subscribe(({ changed, removed_ids }) => {
       void applyOutputChangeset(changed, removed_ids).catch((err) =>
-        logger.warn(
-          "[automerge-notebook] output store projection failed:",
-          err,
-        ),
+        logger.warn("[automerge-notebook] output store projection failed:", err),
       );
     }),
   );
 
-  subscription.add(
-    options.engine.poolState$.subscribe((state) => setPoolState(state)),
-  );
+  subscription.add(options.engine.poolState$.subscribe((state) => setPoolState(state)));
 
   armBootstrapTimeout();
 

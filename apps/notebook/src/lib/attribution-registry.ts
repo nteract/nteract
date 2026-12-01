@@ -21,10 +21,7 @@
  */
 
 import { peerColor } from "@/components/editor/remote-cursors";
-import {
-  type AttributionMark,
-  addTextAttributions,
-} from "@/components/editor/text-attribution";
+import { type AttributionMark, addTextAttributions } from "@/components/editor/text-attribution";
 import { isTextAttributionEvent, type TextAttribution } from "runtimed";
 import { findPeerColorByActorLabel } from "./cursor-registry";
 import { getCellEditor } from "./editor-registry";
@@ -94,8 +91,7 @@ function dispatchAttributionMarks(attributions: TextAttribution[]): void {
     // non-human edits. Daemon actors are either the bare "runtimed" or
     // scoped like "runtimed:ruff". Human and agent actors use different
     // prefixes (e.g., "agent:claude:...", "human").
-    if (attr.actors.every((a) => a === "runtimed" || a.startsWith("runtimed:")))
-      continue;
+    if (attr.actors.every((a) => a === "runtimed" || a.startsWith("runtimed:"))) continue;
 
     const docLen = view.state.doc.length;
     const from = Math.min(attr.index, docLen);

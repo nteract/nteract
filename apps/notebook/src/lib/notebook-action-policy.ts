@@ -63,10 +63,12 @@ interface PendingTrustActionDialogCopy {
   description?: string;
 }
 
-type TrustActionNotice = string | {
-  message: string;
-  blockedLaunchAction: PendingTrustAction | null;
-};
+type TrustActionNotice =
+  | string
+  | {
+      message: string;
+      blockedLaunchAction: PendingTrustAction | null;
+    };
 
 export function isTrustedForRuntimeAction(info: TrustGateInfo | null): boolean {
   return info?.status === "trusted" || info?.status === "no_dependencies";
@@ -782,8 +784,7 @@ export function useNotebookActionPolicy({
       const action = pendingTrustActionRef.current;
       const launchNotice = trustActionNotice;
       const isCurrent = () =>
-        projectTrustInFlightRef.current === attempt &&
-        pendingTrustActionRef.current === action;
+        projectTrustInFlightRef.current === attempt && pendingTrustActionRef.current === action;
       setProjectTrustBusy(true);
       setProjectTrustError(null);
       try {
@@ -799,8 +800,12 @@ export function useNotebookActionPolicy({
         if (started) {
           // Clear only the notice from this recovered launch. A newer notice,
           // even with identical text, or a failure from guarded replay must stay.
-          if (launchNotice && typeof launchNotice !== "string" && launchNotice.blockedLaunchAction === action) {
-            setTrustActionNotice((current) => current === launchNotice ? null : current);
+          if (
+            launchNotice &&
+            typeof launchNotice !== "string" &&
+            launchNotice.blockedLaunchAction === action
+          ) {
+            setTrustActionNotice((current) => (current === launchNotice ? null : current));
           }
           await runTrustApprovedAction(action);
           if (isCurrent()) setBlockedTrustAction(null);
@@ -829,10 +834,7 @@ export function useNotebookActionPolicy({
 
   const handleProjectTrustUseNotebookEnv = useCallback(
     (directory: string, remember: boolean) =>
-      resolveProjectTrust(
-        () => declineProjectTrust(directory, remember),
-        "declineProjectTrust",
-      ),
+      resolveProjectTrust(() => declineProjectTrust(directory, remember), "declineProjectTrust"),
     [declineProjectTrust, resolveProjectTrust],
   );
 
@@ -1090,7 +1092,10 @@ export function useNotebookActionPolicy({
     projectTrustBusy,
     projectTrustError,
     setTrustActionNotice,
-    trustActionNotice: typeof trustActionNotice === "string" ? trustActionNotice : trustActionNotice?.message ?? null,
+    trustActionNotice:
+      typeof trustActionNotice === "string"
+        ? trustActionNotice
+        : (trustActionNotice?.message ?? null),
     trustApprovalHandoffPending,
     trustApproveLabel: trustDialogCopy.approveLabel,
     trustApproveOnlyLabel: trustDialogCopy.approveOnlyLabel,

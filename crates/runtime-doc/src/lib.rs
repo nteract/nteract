@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
 mod bokeh_session_doc;
 mod bokeh_session_policy;
 mod comms;

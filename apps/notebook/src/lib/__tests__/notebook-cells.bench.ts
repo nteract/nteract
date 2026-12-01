@@ -17,12 +17,9 @@ function generateSource(lineCount: number): string {
     if (i === 0) lines.push("import pandas as pd");
     else if (i === 1) lines.push("import numpy as np");
     else if (i % 10 === 0) lines.push(`\n# Section ${i}`);
-    else if (i % 5 === 0)
-      lines.push(`df_${i} = pd.DataFrame({"col": np.random.randn(${i * 10})})`);
+    else if (i % 5 === 0) lines.push(`df_${i} = pd.DataFrame({"col": np.random.randn(${i * 10})})`);
     else
-      lines.push(
-        `x_${i} = np.array([${Array.from({ length: 20 }, (_, j) => j + i).join(", ")}])`,
-      );
+      lines.push(`x_${i} = np.array([${Array.from({ length: 20 }, (_, j) => j + i).join(", ")}])`);
   }
   return lines.join("\n");
 }
@@ -114,9 +111,7 @@ describe("updateNotebookCells — full-array update", () => {
       `updateNotebookCells single-cell edit in ${count}-cell notebook`,
       () => {
         updateNotebookCells((prev) =>
-          prev.map((c) =>
-            c.id === "cell-0" ? { ...c, source: `${c.source}x` } : c,
-          ),
+          prev.map((c) => (c.id === "cell-0" ? { ...c, source: `${c.source}x` } : c)),
         );
       },
       {
@@ -187,9 +182,7 @@ describe("targeted vs full-array update (100 cells)", () => {
     "updateNotebookCells (full array map + diff)",
     () => {
       updateNotebookCells((prev) =>
-        prev.map((c) =>
-          c.id === "cell-0" ? { ...c, source: `${c.source}x` } : c,
-        ),
+        prev.map((c) => (c.id === "cell-0" ? { ...c, source: `${c.source}x` } : c)),
       );
     },
     {

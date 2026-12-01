@@ -1,3 +1,4 @@
+// @ts-check
 /** The label body-text search runs under when `PAGES_SEARCH_INDEX` is unset. */
 export const DEFAULT_SEARCH_INDEX_EPOCH = "1";
 
@@ -46,6 +47,10 @@ const OFF_VALUES = new Set(["false", "0", "off", "no"]);
  * all on or all off. A host with search on that pushes to a Catalog still
  * off (a deploy in progress) gets a refusal and retries later.
  */
+/**
+ * @param {{ PAGES_SEARCH_INDEX?: unknown } | null | undefined} env
+ * @returns {string | null}
+ */
 export function searchIndexEpoch(env) {
   const raw = env?.PAGES_SEARCH_INDEX;
   const value = raw === undefined || raw === null ? "" : String(raw).trim();
@@ -54,7 +59,10 @@ export function searchIndexEpoch(env) {
   return value;
 }
 
-/** Whether body-text search is on: searchIndexEpoch names a label. */
+/** Whether body-text search is on: searchIndexEpoch names a label.
+ * @param {{ PAGES_SEARCH_INDEX?: unknown } | null | undefined} env
+ * @returns {boolean}
+ */
 export function searchIndexEnabled(env) {
   return searchIndexEpoch(env) !== null;
 }

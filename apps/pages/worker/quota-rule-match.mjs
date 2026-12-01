@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Quota rule values and limits, shared by the Worker's resolver
  * (page-quota.mjs) and the operator script (scripts/quota-rules.mjs), so a
@@ -19,14 +20,24 @@ export const MAX_PAGE_QUOTA = 10_000;
 export const QUOTA_RULE_LIMIT = 1000;
 export const RULE_KINDS = Object.freeze(["principal", "email", "domain"]);
 
+/** @param {unknown} value */
 export function validPageLimit(value) {
-  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_PAGE_QUOTA;
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= MAX_PAGE_QUOTA
+  );
 }
 
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+/** @param {string} domain */
 const validDomain = (domain) => domain.length <= 253 && DOMAIN.test(domain);
 
-/** The domain of a normalized email, or null when it isn't a valid domain. */
+/** The domain of a normalized email, or null when it isn't a valid domain.
+ * @param {string} email
+ * @returns {string | null}
+ */
 export function emailDomain(email) {
   const domain = email.slice(email.lastIndexOf("@") + 1);
   return validDomain(domain) ? domain : null;
@@ -34,7 +45,11 @@ export function emailDomain(email) {
 
 /** A rule's match value in the form the resolver compares, or null when it
  * can never match: principals verbatim, emails as invite emails normalize them, domains lowercased
- * ASCII. */
+ * ASCII.
+ * @param {string} kind
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 export function normalizeRuleMatch(kind, value) {
   if (typeof value !== "string") return null;
   if (kind === "principal") {

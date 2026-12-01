@@ -6,10 +6,7 @@
  * transforms coalesced CellChangesets into React store updates.
  */
 
-import {
-  needsPlugin,
-  preWarmForMimes,
-} from "@/components/isolated/iframe-libraries";
+import { needsPlugin, preWarmForMimes } from "@/components/isolated/iframe-libraries";
 import { applyNotebookCellStructureProjection } from "@/components/notebook/state/cell-store";
 import {
   isDisplayCapableJupyterOutputType,
@@ -22,11 +19,7 @@ import { getBlobResolver } from "./blob-port";
 import type { CellChangeset } from "./cell-changeset";
 import { logger } from "./logger";
 import { materializeCellFromWasm } from "./materialize-cells";
-import {
-  getCellById,
-  getCellIdsSnapshot,
-  updateCellById,
-} from "./notebook-cells";
+import { getCellById, getCellIdsSnapshot, updateCellById } from "./notebook-cells";
 import { notifyMetadataChanged } from "./notebook-metadata";
 
 // Re-export CellChangeset types so existing consumers don't break.
@@ -36,10 +29,7 @@ export type {
   ChangedCell,
   ChangedFields,
 } from "./cell-changeset";
-export {
-  classifyCellChangesetMaterialization,
-  mergeChangesets,
-} from "./cell-changeset";
+export { classifyCellChangesetMaterialization, mergeChangesets } from "./cell-changeset";
 
 // ── Materialization dependencies ─────────────────────────────────────
 
@@ -107,8 +97,7 @@ export async function publishProgressiveInitialStructureSlice(
   }
 
   const progressiveCellIds = orderedCellIds.slice(0, progressiveBatchSize);
-  const blobResolver =
-    "blobResolver" in deps ? (deps.blobResolver ?? null) : getBlobResolver();
+  const blobResolver = "blobResolver" in deps ? (deps.blobResolver ?? null) : getBlobResolver();
   const upsertedCells: NotebookCell[] = [];
 
   for (const cellId of progressiveCellIds) {
@@ -191,9 +180,7 @@ export async function materializeChangeset(
   const projectionPlan = planCellChangesetProjection(changeset);
   if (projectionPlan.kind === "full") {
     if (projectionPlan.reason === "missing_changeset") {
-      logger.debug(
-        "[frame-pipeline] full materialization: no changeset from WASM",
-      );
+      logger.debug("[frame-pipeline] full materialization: no changeset from WASM");
     } else {
       logger.debug(
         `[frame-pipeline] full materialization: +${changeset?.added.length ?? 0} -${changeset?.removed.length ?? 0} reorder=${changeset?.order_changed ?? false} reason=${projectionPlan.reason}`,
@@ -210,8 +197,7 @@ export async function materializeChangeset(
   if (!changeset) return;
 
   const cache = deps.outputCache;
-  const blobResolver =
-    "blobResolver" in deps ? (deps.blobResolver ?? null) : getBlobResolver();
+  const blobResolver = "blobResolver" in deps ? (deps.blobResolver ?? null) : getBlobResolver();
 
   // ── Structural incremental materialization ────────────────────────
 
@@ -301,13 +287,7 @@ export async function materializeChangeset(
     for (const cellId of orderedCellIds) {
       if (materializedCellIds.has(cellId) || getCellById(cellId)) continue;
 
-      const cell = materializeCellFromWasm(
-        handle,
-        cellId,
-        cache,
-        undefined,
-        blobResolver,
-      );
+      const cell = materializeCellFromWasm(handle, cellId, cache, undefined, blobResolver);
       if (!cell) {
         logger.debug(
           `[frame-pipeline] full materialization: structural ordered cell ${cellId.slice(0, 8)} unavailable`,
@@ -373,13 +353,7 @@ export async function materializeChangeset(
     // `reuseOutputsIfUnchanged` when all refs are cache hits) — the
     // outputs store is the source of truth for <OutputArea>.
     cellStoreTouched++;
-    const cell = materializeCellFromWasm(
-      handle,
-      cellId,
-      cache,
-      getCellById(cellId),
-      blobResolver,
-    );
+    const cell = materializeCellFromWasm(handle, cellId, cache, getCellById(cellId), blobResolver);
     if (!cell) continue;
 
     if (projection.preserve_source) {

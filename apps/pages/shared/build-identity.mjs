@@ -1,3 +1,4 @@
+// @ts-check
 // Build identity shared by the Worker and the viewer bundle.
 //
 // scripts/build.mjs defines __PAGES_BUILD__ as the first 12 hex characters of
@@ -36,26 +37,34 @@ export const buildAdvertisement = () => ({
   minViewerProtocol: MIN_VIEWER_PROTOCOL,
 });
 
+/** @param {unknown} value @returns {value is string} */
 const validBuild = (value) => typeof value === "string" && /^(?:[0-9a-f]{12}|dev)$/.test(value);
-const validProtocol = (value) => Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000;
+/** @param {unknown} value @returns {value is number} */
+const validProtocol = (value) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000;
 
 /** Normalize an advertisement from /health JSON or response headers.
  * Returns null when it carries no usable fact; one malformed field does not
- * discard the other. */
+ * discard the other.
+ * @param {unknown} value
+ * @returns {{ build: string | undefined; minViewerProtocol: number | undefined } | null}
+ */
 export function readAdvertisement(value) {
   if (!value || typeof value !== "object") return null;
-  const build = validBuild(value.build) ? value.build : undefined;
+  const record = /** @type {{ build?: unknown; minViewerProtocol?: unknown }} */ (value);
+  const build = validBuild(record.build) ? record.build : undefined;
   const minimum =
-    typeof value.minViewerProtocol === "string"
-      ? /^\d{1,7}$/.test(value.minViewerProtocol)
-        ? Number(value.minViewerProtocol)
+    typeof record.minViewerProtocol === "string"
+      ? /^\d{1,7}$/.test(record.minViewerProtocol)
+        ? Number(record.minViewerProtocol)
         : undefined
-      : value.minViewerProtocol;
+      : record.minViewerProtocol;
   const minViewerProtocol = validProtocol(minimum) ? minimum : undefined;
   if (build === undefined && minViewerProtocol === undefined) return null;
   return { build, minViewerProtocol };
 }
 
+/** @param {{ get?: (name: string) => string | null } | null | undefined} headers */
 export function advertisementFromHeaders(headers) {
   if (!headers || typeof headers.get !== "function") return null;
   return readAdvertisement({
@@ -64,13 +73,18 @@ export function advertisementFromHeaders(headers) {
   });
 }
 
-const severity = { current: 0, update: 1, required: 2 };
+/** @typedef {"current" | "update" | "required"} BuildState */
+const severity = /** @type {const} */ ({ current: 0, update: 1, required: 2 });
 
 /** Compare this viewer with what the Worker advertises.
  * - "required": the Worker no longer serves this viewer's protocol.
  * - "update": a different build is live; reloading is optional.
  * - "current": same build, or not enough information to say otherwise.
- * A "dev" build on either side never counts as different. */
+ * A "dev" build on either side never counts as different.
+ * @param {unknown} server
+ * @param {{ build?: string; protocol?: number }} [options]
+ * @returns {BuildState}
+ */
 export function compareBuild(server, { build = PAGES_BUILD, protocol = VIEWER_PROTOCOL } = {}) {
   const advertised = readAdvertisement(server);
   if (!advertised) return "current";
@@ -87,6 +101,10 @@ export function compareBuild(server, { build = PAGES_BUILD, protocol = VIEWER_PR
 }
 
 /** States only escalate during one tab's life. During a rolling deploy two
- * hosts can disagree; the banner must not flicker between them. */
+ * hosts can disagree; the banner must not flicker between them.
+ * @param {BuildState} left
+ * @param {BuildState} right
+ * @returns {BuildState}
+ */
 export const strongerBuildState = (left, right) =>
   severity[right] > severity[left] ? right : left;

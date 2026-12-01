@@ -1,3 +1,4 @@
+// @ts-check
 // The limits of a Page's named sources, shared by the sources document
 // (model/sources-doc.mjs) and the tool schemas (mcp.mjs).
 import { JSON_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./anywidget-view.mjs";
@@ -37,28 +38,31 @@ export const SOURCE_REVISION_PATTERN = "^[1-9][0-9]{0,15}$";
 
 const SOURCE_ID = new RegExp(SOURCE_ID_PATTERN);
 const REVISION = new RegExp(SOURCE_REVISION_PATTERN);
+/** @param {unknown} id @returns {id is string} */
 export const validSourceId = (id) =>
   typeof id === "string" &&
   SOURCE_ID.test(id) &&
   !["constructor", "prototype", "__proto__"].includes(id);
+/** @param {unknown} name @returns {name is string} */
 export const validSourceName = (name) =>
   typeof name === "string" && !!name.trim() && name.trim().length <= MAX_SOURCE_NAME;
+/** @param {string} name */
 // eslint-disable-next-line no-control-regex
 export const sourceNameHasControl = (name) => /[\u0000-\u001f\u007f]/.test(name);
-/** The same reference for tables and views; no resolved asset is stored. */
+/** The same reference for tables and views; no resolved asset is stored.
+ * @param {unknown} value
+ * @returns {import("../types/pages.d.ts").PagesSourceBinding | undefined}
+ */
 export function bindingOf(value) {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    !validSourceId(value.source_id)
-  )
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = /** @type {{ source_id?: unknown; revision?: unknown }} */ (value);
+  if (!validSourceId(record.source_id)) return undefined;
+  if (Object.keys(record).some((key) => key !== "source_id" && key !== "revision"))
     return undefined;
-  if (Object.keys(value).some((key) => key !== "source_id" && key !== "revision")) return undefined;
-  if (value.revision === undefined) return { source_id: value.source_id };
-  return typeof value.revision === "string" &&
-    REVISION.test(value.revision) &&
-    Number.isSafeInteger(Number(value.revision))
-    ? { source_id: value.source_id, revision: value.revision }
+  if (record.revision === undefined) return { source_id: record.source_id };
+  return typeof record.revision === "string" &&
+    REVISION.test(record.revision) &&
+    Number.isSafeInteger(Number(record.revision))
+    ? { source_id: record.source_id, revision: record.revision }
     : undefined;
 }

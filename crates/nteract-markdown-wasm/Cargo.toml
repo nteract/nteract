@@ -10,3 +10,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 nteract-markdown-engine = { path = "../nteract-markdown-engine" }
+
+[lints]
+workspace = true

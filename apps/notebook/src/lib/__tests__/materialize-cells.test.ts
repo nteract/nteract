@@ -16,8 +16,7 @@ import { DEFAULT_RUNTIME_STATE } from "runtimed";
 // Mock fetch globally for blob-store resolution tests
 // ---------------------------------------------------------------------------
 
-const mockFetch =
-  vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+const mockFetch = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 let restoreMarkdownProjectionProjector: (() => void) | undefined;
 
 beforeEach(() => {
@@ -61,8 +60,9 @@ function codeSnapshot(
   source: string,
   outputs: unknown[] = [],
   executionCount = "null",
-  executionId: string | null =
-    executionCount === "null" && outputs.length === 0 ? null : `exec-${id}`,
+  executionId: string | null = executionCount === "null" && outputs.length === 0
+    ? null
+    : `exec-${id}`,
 ): CellSnapshot {
   return {
     id,
@@ -290,9 +290,7 @@ describe("resolveOutput", () => {
     const cache = new Map<string, JupyterOutput>();
     const blobPort = 8765;
 
-    mockFetch.mockResolvedValueOnce(
-      new Response("big text output", { status: 200 }),
-    );
+    mockFetch.mockResolvedValueOnce(new Response("big text output", { status: 200 }));
 
     const result = await resolveOutput(manifest, blobPort, cache);
     expect(result).toEqual({
@@ -301,9 +299,7 @@ describe("resolveOutput", () => {
       name: "stdout",
       text: "big text output",
     });
-    expect(mockFetch).toHaveBeenCalledWith(
-      `http://127.0.0.1:${blobPort}/blob/abc123hash`,
-    );
+    expect(mockFetch).toHaveBeenCalledWith(`http://127.0.0.1:${blobPort}/blob/abc123hash`);
   });
 
   it("caches resolved manifest output", async () => {
@@ -493,12 +489,7 @@ describe("cellSnapshotsToNotebookCells", () => {
 
   it("converts a code cell with legacy JSON string outputs", async () => {
     const output = { output_type: "stream", name: "stdout", text: "hello\n" };
-    const snap = codeSnapshot(
-      "c1",
-      "print('hello')",
-      [JSON.stringify(output)],
-      "1",
-    );
+    const snap = codeSnapshot("c1", "print('hello')", [JSON.stringify(output)], "1");
 
     const cells = await cellSnapshotsToNotebookCells([snap], null, new Map());
     expect(cells).toHaveLength(1);
@@ -807,12 +798,7 @@ describe("cellSnapshotsToNotebookCells", () => {
       name: "stdout",
       text: { inline: "ok\n" },
     };
-    const snap = codeSnapshot(
-      "c1",
-      "",
-      [validManifest, "invalid json{{{"],
-      "1",
-    );
+    const snap = codeSnapshot("c1", "", [validManifest, "invalid json{{{"], "1");
 
     const cells = await cellSnapshotsToNotebookCells([snap], 8765, new Map());
     if (cells[0].cell_type === "code") {
@@ -900,19 +886,12 @@ describe("cellSnapshotsToNotebookCells", () => {
 
     const cells = await cellSnapshotsToNotebookCells(snaps, 8765, new Map());
     expect(cells).toHaveLength(5);
-    expect(cells.map((c) => c.cell_type)).toEqual([
-      "markdown",
-      "code",
-      "raw",
-      "code",
-      "markdown",
-    ]);
+    expect(cells.map((c) => c.cell_type)).toEqual(["markdown", "code", "raw", "code", "markdown"]);
     expect(cells.map((c) => c.id)).toEqual(["m1", "c1", "r1", "c2", "m2"]);
   });
 
   it("preserves cell source verbatim", async () => {
-    const source =
-      "  def foo():\n    return 'bar'\n\n# comment with special chars: <>&\"'";
+    const source = "  def foo():\n    return 'bar'\n\n# comment with special chars: <>&\"'";
     const snap = codeSnapshot("c1", source, [], "null");
 
     const cells = await cellSnapshotsToNotebookCells([snap], null, new Map());
@@ -981,9 +960,7 @@ describe("cellSnapshotsToNotebookCells", () => {
       name: "stdout",
       text: { blob: "blobhash123", size: 5000 },
     };
-    mockFetch.mockResolvedValueOnce(
-      new Response("from manifest\n", { status: 200 }),
-    );
+    mockFetch.mockResolvedValueOnce(new Response("from manifest\n", { status: 200 }));
 
     const snap = codeSnapshot("c1", "", [manifest], "1");
     const cells = await cellSnapshotsToNotebookCells([snap], 9999, new Map());
@@ -997,9 +974,7 @@ describe("cellSnapshotsToNotebookCells", () => {
         text: "from manifest\n",
       });
     }
-    expect(mockFetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:9999/blob/blobhash123",
-    );
+    expect(mockFetch).toHaveBeenCalledWith("http://127.0.0.1:9999/blob/blobhash123");
   });
 
   it("handles manifest object with no blobPort gracefully", async () => {
@@ -1049,9 +1024,7 @@ describe("cellSnapshotsToNotebookCells", () => {
   });
 
   it("handles error output manifest in code cells", async () => {
-    const traceback = [
-      "\u001b[0;31mZeroDivisionError\u001b[0m: division by zero",
-    ];
+    const traceback = ["\u001b[0;31mZeroDivisionError\u001b[0m: division by zero"];
     const errManifest = {
       output_id: "manifest-error-output",
       output_type: "error",
@@ -1102,9 +1075,7 @@ describe("cellSnapshotsToNotebookCells", () => {
       expect(cells[i].id).toBe(`c${i}`);
       if (cells[i].cell_type === "code") {
         expect(cells[i].cell_type).toBe("code");
-        expect((cells[i] as { execution_count: number }).execution_count).toBe(
-          i,
-        );
+        expect((cells[i] as { execution_count: number }).execution_count).toBe(i);
       }
     }
   });

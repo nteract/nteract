@@ -1,5 +1,4 @@
-export const MARKDOWN_PROJECTION_MIME_TYPE =
-  "application/vnd.nteract.markdown+json";
+export const MARKDOWN_PROJECTION_MIME_TYPE = "application/vnd.nteract.markdown+json";
 
 type MarkdownProjectionProjector = (source: string) => string;
 
@@ -95,9 +94,7 @@ export interface MarkdownProjectionSourceMatch {
   run: MarkdownProjectionRun | null;
 }
 
-export function setMarkdownProjectionProjector(
-  projector: MarkdownProjectionProjector,
-): () => void {
+export function setMarkdownProjectionProjector(projector: MarkdownProjectionProjector): () => void {
   const previousProjector = markdownProjectionProjector;
   markdownProjectionProjector = projector;
   markdownProjectionCache.clear();
@@ -172,8 +169,7 @@ export function resolveMarkdownProjection(
 function warnMissingMarkdownProjectionProjector(): void {
   if (warnedMissingMarkdownProjectionProjector) return;
   warnedMissingMarkdownProjectionProjector = true;
-  const isProduction =
-    typeof process !== "undefined" && process.env?.NODE_ENV === "production";
+  const isProduction = typeof process !== "undefined" && process.env?.NODE_ENV === "production";
   if (isProduction) return;
 
   console.warn(
@@ -221,10 +217,7 @@ function normalizeSourcePosition(plan: MarkdownProjectionPlan, position: number)
   return Math.min(plan.utf16Length, Math.max(0, position));
 }
 
-function spanContainsPosition(
-  span: readonly [number, number],
-  position: number,
-): boolean {
+function spanContainsPosition(span: readonly [number, number], position: number): boolean {
   const [start, end] = span;
   if (start === end) return position === start;
   return position >= start && position <= end;
@@ -250,8 +243,7 @@ export function findMarkdownProjectionAtSourcePosition(
   );
   const run =
     runCandidates.sort((left, right) => {
-      const lengthDelta =
-        spanLength(left.sourceSpanUtf16) - spanLength(right.sourceSpanUtf16);
+      const lengthDelta = spanLength(left.sourceSpanUtf16) - spanLength(right.sourceSpanUtf16);
       if (lengthDelta !== 0) return lengthDelta;
       return left.sourceSpanUtf16[0] - right.sourceSpanUtf16[0];
     })[0] ?? null;
@@ -313,9 +305,11 @@ export function renderedTextForSourceRange(
 
 export function canRenderMarkdownProjectionInHost(plan: MarkdownProjectionPlan | null): boolean {
   // Raw HTML placeholders need the sandboxed renderer; the host view omits them.
-  return plan != null &&
+  return (
+    plan != null &&
     !plan.blocks.some((block) => block.kind === "isolated") &&
-    !plan.runs.some((run) => run.semantic === "isolated-placeholder");
+    !plan.runs.some((run) => run.semantic === "isolated-placeholder")
+  );
 }
 
 export function markdownProjectionPlanFromMimeData(data: unknown): MarkdownProjectionPlan | null {

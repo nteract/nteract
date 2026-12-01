@@ -1,3 +1,4 @@
+// @ts-check
 // The JS build of the lexer: no WebAssembly and no async init, so it runs in
 // a Worker and in celld, which refuse to compile WebAssembly from bytes.
 import { parse } from "es-module-lexer/js";
@@ -6,7 +7,9 @@ import { parse } from "es-module-lexer/js";
 const STATIC = new Set([1, 4, 6]); // `import`/`export … from`, source phase, defer
 const DYNAMIC = new Set([2, 5, 7]); // `import(…)`, `import.source(…)`, `import.defer(…)`
 
-/** True for an absolute `https:` URL, which a view loads from the network. */
+/** True for an absolute `https:` URL, which a view loads from the network.
+ * @param {string} specifier
+ */
 function isHttps(specifier) {
   try {
     return new URL(specifier).protocol === "https:";
@@ -16,18 +19,26 @@ function isHttps(specifier) {
 }
 
 /**
+ * @typedef {{ specifier: string; kind: "static" | "dynamic" }} LexedImport
+ * @typedef {{ imports: LexedImport[]; unparsed?: undefined } | { unparsed: string; imports?: undefined }} LexedModuleImports
+ */
+
+/**
  * The imports of one module's text, in source order with repeats dropped:
  * `{ imports: [{ specifier, kind }] }`, `kind` "static" or "dynamic", or
  * `{ unparsed: message }` when the lexer can't read the text. A dynamic
  * import whose argument isn't a string literal names nothing and is left out.
+ * @param {unknown} text
+ * @returns {LexedModuleImports}
  */
 export function lexModuleImports(text) {
   let found;
   try {
     [found] = parse(String(text));
   } catch (error) {
-    return { unparsed: String(error?.message ?? error) };
+    return { unparsed: String(error instanceof Error ? error.message : error) };
   }
+  /** @type {LexedImport[]} */
   const imports = [];
   const seen = new Set();
   for (const { t: type, n: specifier } of found) {
@@ -59,18 +70,27 @@ export function lexModuleImports(text) {
  * in }], unparsed: [{ in, message }] }`. Each list follows the modules in
  * label order with `"entry"` first, then source order within a module, with
  * repeats dropped.
+ * @param {{
+ *   modules: Record<string, string | LexedModuleImports>;
+ *   libraries?: string[];
+ *   imports?: string[];
+ *   files?: string[];
+ * }} input
  */
 export function checkModuleImports({ modules, libraries = [], imports = [], files = [] }) {
   const known = new Set([...libraries, ...imports, ...files.map((alias) => `data/${alias}`)]);
   const labels = Object.keys(modules).sort((a, b) =>
     a === b ? 0 : a === "entry" ? -1 : b === "entry" ? 1 : a < b ? -1 : 1,
   );
-  const unresolved = [],
-    external = [],
-    unparsed = [];
+  /** @type {Array<{ specifier: string; in: string; kind: "static" | "dynamic" }>} */
+  const unresolved = [];
+  /** @type {Array<{ specifier: string; in: string }>} */
+  const external = [];
+  /** @type {Array<{ in: string; message: string }>} */
+  const unparsed = [];
   for (const label of labels) {
-    const lexed =
-      typeof modules[label] === "string" ? lexModuleImports(modules[label]) : modules[label];
+    const entry = modules[label];
+    const lexed = typeof entry === "string" ? lexModuleImports(entry) : entry;
     if (lexed.unparsed !== undefined) {
       unparsed.push({ in: label, message: lexed.unparsed });
       continue;

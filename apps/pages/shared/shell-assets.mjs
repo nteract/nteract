@@ -1,3 +1,4 @@
+// @ts-check
 // The theme script and stylesheet the Worker's own HTML pages load (/connect
 // and the OAuth screens). viewer/index.html gets the same files from the build.
 //

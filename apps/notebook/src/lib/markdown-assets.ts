@@ -18,11 +18,7 @@ export function rewriteMarkdownAssetRefs(
   resolvedAssets: Record<string, string> | undefined,
   blobResolver: BlobResolverInput | null,
 ): string {
-  if (
-    !resolvedAssets ||
-    blobResolver === null ||
-    Object.keys(resolvedAssets).length === 0
-  ) {
+  if (!resolvedAssets || blobResolver === null || Object.keys(resolvedAssets).length === 0) {
     return source;
   }
 
@@ -35,10 +31,7 @@ export function rewriteMarkdownAssetRefs(
 
     result = result
       .replace(
-        new RegExp(
-          `(!\\[[^\\]]*\\]\\([ \\t]*)<?${escapedRef}>?${markdownImageSuffix}`,
-          "g",
-        ),
+        new RegExp(`(!\\[[^\\]]*\\]\\([ \\t]*)<?${escapedRef}>?${markdownImageSuffix}`, "g"),
         `$1${url}$2`,
       )
       .replace(
@@ -48,18 +41,9 @@ export function rewriteMarkdownAssetRefs(
         ),
         `$1${url}$2`,
       )
-      .replace(
-        new RegExp(`(\\bsrc\\s*=\\s*")${escapedRef}(")`, "gi"),
-        `$1${url}$2`,
-      )
-      .replace(
-        new RegExp(`(\\bsrc\\s*=\\s*')${escapedRef}(')`, "gi"),
-        `$1${url}$2`,
-      )
-      .replace(
-        new RegExp(`(\\bsrc\\s*=\\s*)${escapedRef}(?=[\\s>])`, "gi"),
-        `$1${url}`,
-      );
+      .replace(new RegExp(`(\\bsrc\\s*=\\s*")${escapedRef}(")`, "gi"), `$1${url}$2`)
+      .replace(new RegExp(`(\\bsrc\\s*=\\s*')${escapedRef}(')`, "gi"), `$1${url}$2`)
+      .replace(new RegExp(`(\\bsrc\\s*=\\s*)${escapedRef}(?=[\\s>])`, "gi"), `$1${url}`);
   }
 
   return result;

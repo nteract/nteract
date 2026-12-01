@@ -105,7 +105,7 @@ Run setup and the Pages build from `apps/pages`
 issuer; `cargo xtask dev` doesn't start it.
 
 1. Run the narrow tests for the contract you changed.
-2. Run `npm test` and the build.
+2. Run `npm run typecheck`, `npm test`, and the build. New `.ts`/`.tsx` files and `.mjs` files marked `// @ts-check` are strictly checked by `tsconfig.typecheck.json`; add `// @ts-check` or migrate to `.ts` when touching boundary modules.
 3. Sync backend changes: also run `npm run test:contract`.
 4. Browser changes: run the relevant E2E suites and check wide and narrow
    widths ([Verify changes](README.md#verify-changes)).

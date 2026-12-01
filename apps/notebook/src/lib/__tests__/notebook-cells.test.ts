@@ -116,9 +116,7 @@ describe("updateNotebookCells", () => {
   it("can transform cell contents", () => {
     replaceNotebookCells([codeCell("a", "print('hello')")]);
     updateNotebookCells((cells) =>
-      cells.map((c) =>
-        c.cell_type === "code" ? { ...c, source: "print('world')" } : c,
-      ),
+      cells.map((c) => (c.cell_type === "code" ? { ...c, source: "print('world')" } : c)),
     );
     expect(getNotebookCellsSnapshot()[0].source).toBe("print('world')");
   });
@@ -574,9 +572,7 @@ describe("cell diffing in replaceNotebookCells", () => {
   });
 
   it("replaces reference when metadata changes", () => {
-    replaceNotebookCells([
-      { ...codeCell("a"), metadata: { collapsed: false } },
-    ]);
+    replaceNotebookCells([{ ...codeCell("a"), metadata: { collapsed: false } }]);
     const ref1 = getCellById("a");
 
     replaceNotebookCells([{ ...codeCell("a"), metadata: { collapsed: true } }]);
@@ -598,9 +594,7 @@ describe("cell diffing in replaceNotebookCells", () => {
     const ref1 = getCellById("m1");
 
     // New object with same key/values — shallow compare should match
-    replaceNotebookCells([
-      { ...cell, resolvedAssets: { "image.png": "sha256:abc" } },
-    ]);
+    replaceNotebookCells([{ ...cell, resolvedAssets: { "image.png": "sha256:abc" } }]);
     const ref2 = getCellById("m1");
 
     expect(ref2).toBe(ref1);

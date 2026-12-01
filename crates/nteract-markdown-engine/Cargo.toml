@@ -9,3 +9,6 @@ license = "BSD-3-Clause"
 markdown = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

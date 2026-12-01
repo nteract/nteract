@@ -41,9 +41,7 @@ function resolveExecutionCount(
   if (!executionId) return null;
   const runtimeCount = getExecutionCountFromRuntime(cellId, executionId);
   const fallbackCount =
-    legacyExecutionCount === "null"
-      ? null
-      : Number.parseInt(legacyExecutionCount, 10);
+    legacyExecutionCount === "null" ? null : Number.parseInt(legacyExecutionCount, 10);
   return runtimeCount ?? (Number.isNaN(fallbackCount) ? null : fallbackCount);
 }
 
@@ -79,8 +77,7 @@ function stripOutputCacheKey<T extends JupyterOutput>(output: T): T {
   ) {
     return output;
   }
-  const { [RUNT_OUTPUT_CACHE_KEY]: _cacheKey, ...stripped } = output as T &
-    Record<string, unknown>;
+  const { [RUNT_OUTPUT_CACHE_KEY]: _cacheKey, ...stripped } = output as T & Record<string, unknown>;
   return stripped as T;
 }
 
@@ -135,8 +132,7 @@ export async function resolveOutput(
       logger.warn("[materialize-cells] Failed to resolve manifest:", e);
       // Fallback: try resolving with just text/plain if available
       if (
-        (output.output_type === "display_data" ||
-          output.output_type === "execute_result") &&
+        (output.output_type === "display_data" || output.output_type === "execute_result") &&
         output.data["text/plain"]
       ) {
         try {
@@ -157,11 +153,7 @@ export async function resolveOutput(
   }
 
   // Object with output_type but no ContentRefs — already a raw JupyterOutput
-  if (
-    typeof output === "object" &&
-    output !== null &&
-    "output_type" in output
-  ) {
+  if (typeof output === "object" && output !== null && "output_type" in output) {
     const jupyterOutput = stripOutputCacheKey(output as JupyterOutput);
     cache.set(key, jupyterOutput);
     return jupyterOutput;
@@ -207,18 +199,12 @@ function resolveOutputSync(
       return resolved;
     }
     // Has text blob refs — needs async resolution
-    logger.debug(
-      "[materialize-cells] Manifest needs async resolution (has blob refs)",
-    );
+    logger.debug("[materialize-cells] Manifest needs async resolution (has blob refs)");
     return null;
   }
 
   // Object with output_type — already a raw JupyterOutput
-  if (
-    typeof output === "object" &&
-    output !== null &&
-    "output_type" in output
-  ) {
+  if (typeof output === "object" && output !== null && "output_type" in output) {
     const jupyterOutput = stripOutputCacheKey(output as JupyterOutput);
     cache.set(key, jupyterOutput);
     return jupyterOutput;
@@ -296,11 +282,7 @@ export function cellSnapshotsToNotebookCellsSync(
         .map((output) => resolveOutputSync(output, blobResolver ?? null, cache))
         .filter((o): o is JupyterOutput => o !== null);
 
-      const ec = resolveExecutionCount(
-        snap.id,
-        snap.execution_id,
-        snap.execution_count,
-      );
+      const ec = resolveExecutionCount(snap.id, snap.execution_id, snap.execution_count);
 
       return {
         id: snap.id,
@@ -345,16 +327,10 @@ export async function cellSnapshotsToNotebookCells(
       if (snap.cell_type === "code") {
         // Resolve all outputs (structured manifests or legacy JSON strings)
         const resolvedOutputs = (
-          await Promise.all(
-            snap.outputs.map((o) => resolveOutput(o, blobResolver, cache)),
-          )
+          await Promise.all(snap.outputs.map((o) => resolveOutput(o, blobResolver, cache)))
         ).filter((o): o is JupyterOutput => o !== null);
 
-        const ec = resolveExecutionCount(
-          snap.id,
-          snap.execution_id,
-          snap.execution_count,
-        );
+        const ec = resolveExecutionCount(snap.id, snap.execution_id, snap.execution_count);
 
         return {
           id: snap.id,
@@ -407,8 +383,7 @@ export function materializeCellFromWasm(
       .map((output) => resolveOutputSync(output, blobResolver ?? null, cache))
       .filter((o): o is JupyterOutput => o !== null);
 
-    const prevOutputs =
-      previousCell?.cell_type === "code" ? previousCell.outputs : undefined;
+    const prevOutputs = previousCell?.cell_type === "code" ? previousCell.outputs : undefined;
     const outputs = reuseOutputsIfUnchanged(resolvedOutputs, prevOutputs);
 
     const executionId = handle.get_cell_execution_id(cellId) ?? null;
@@ -428,9 +403,7 @@ export function materializeCellFromWasm(
     // Preserve resolvedAssets from the previous cell — these are resolved
     // during full materialization and don't change on source edits.
     const resolvedAssets =
-      previousCell?.cell_type === "markdown"
-        ? previousCell.resolvedAssets
-        : undefined;
+      previousCell?.cell_type === "markdown" ? previousCell.resolvedAssets : undefined;
     return {
       id: cellId,
       cell_type: "markdown",

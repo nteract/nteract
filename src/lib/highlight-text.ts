@@ -4,18 +4,11 @@
  * Walks text nodes using TreeWalker, wraps matches in <mark> elements.
  * Returns a cleanup function that removes all marks and restores text nodes.
  */
-export function highlightTextInDom(
-  container: HTMLElement,
-  query: string,
-): () => void {
+export function highlightTextInDom(container: HTMLElement, query: string): () => void {
   if (!query) return () => {};
 
   const marks: HTMLElement[] = [];
-  const walker = document.createTreeWalker(
-    container,
-    NodeFilter.SHOW_TEXT,
-    null,
-  );
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
   const lowerQuery = query.toLowerCase();
 
   // Collect matches first (to avoid mutating DOM while walking)
@@ -41,8 +34,7 @@ export function highlightTextInDom(
       range.setEnd(m.node, m.offset + m.length);
       const mark = document.createElement("mark");
       mark.className = "global-find-match";
-      mark.style.cssText =
-        "background: #fbbf24; color: #000; border-radius: 2px; padding: 0;";
+      mark.style.cssText = "background: #fbbf24; color: #000; border-radius: 2px; padding: 0;";
       range.surroundContents(mark);
       marks.unshift(mark);
     } catch {

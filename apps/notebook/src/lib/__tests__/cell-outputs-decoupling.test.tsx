@@ -170,9 +170,7 @@ describe("Phase C-lite: cell subscription / outputs decoupling", () => {
 
     expect(result.current.cell).toBe(initialCell);
     expect(result.current.outputs).not.toBe(initialOutputs);
-    expect((result.current.outputs[0] as { text: string }).text).toBe(
-      "a-appended",
-    );
+    expect((result.current.outputs[0] as { text: string }).text).toBe("a-appended");
 
     // Add another output — still no cell snapshot change.
     act(() => {

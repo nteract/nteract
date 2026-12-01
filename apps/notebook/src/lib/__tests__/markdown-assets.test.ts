@@ -40,9 +40,7 @@ describe("rewriteMarkdownAssetRefs", () => {
       4321,
     );
 
-    expect(result).toBe(
-      "![logo][img]\n\n[img]: http://127.0.0.1:4321/blob/abc123 'Brand'",
-    );
+    expect(result).toBe("![logo][img]\n\n[img]: http://127.0.0.1:4321/blob/abc123 'Brand'");
   });
 
   it("rewrites inline html image refs", () => {
@@ -52,9 +50,7 @@ describe("rewriteMarkdownAssetRefs", () => {
       4321,
     );
 
-    expect(result).toBe(
-      '<img src="http://127.0.0.1:4321/blob/abc123" alt="diagram" />',
-    );
+    expect(result).toBe('<img src="http://127.0.0.1:4321/blob/abc123" alt="diagram" />');
   });
 
   it("rewrites unquoted inline html image refs", () => {
@@ -64,9 +60,7 @@ describe("rewriteMarkdownAssetRefs", () => {
       4321,
     );
 
-    expect(result).toBe(
-      "<img src=http://127.0.0.1:4321/blob/abc123 alt=diagram />",
-    );
+    expect(result).toBe("<img src=http://127.0.0.1:4321/blob/abc123 alt=diagram />");
   });
 
   it("rewrites html image refs case-insensitively", () => {
@@ -76,9 +70,7 @@ describe("rewriteMarkdownAssetRefs", () => {
       4321,
     );
 
-    expect(result).toBe(
-      '<IMG SRC="http://127.0.0.1:4321/blob/abc123" ALT="diagram" />',
-    );
+    expect(result).toBe('<IMG SRC="http://127.0.0.1:4321/blob/abc123" ALT="diagram" />');
   });
 
   it("rewrites every matching occurrence", () => {
@@ -117,23 +109,17 @@ describe("rewriteMarkdownAssetRefs", () => {
 
   it("leaves incomplete markdown image syntax unchanged", () => {
     const source = "![plot](images/foo.png";
-    expect(
-      rewriteMarkdownAssetRefs(source, { "images/foo.png": "abc123" }, 4321),
-    ).toBe(source);
+    expect(rewriteMarkdownAssetRefs(source, { "images/foo.png": "abc123" }, 4321)).toBe(source);
   });
 
   it("leaves malformed html image syntax unchanged", () => {
     const source = '<img src="images/foo.png alt="diagram" />';
-    expect(
-      rewriteMarkdownAssetRefs(source, { "images/foo.png": "abc123" }, 4321),
-    ).toBe(source);
+    expect(rewriteMarkdownAssetRefs(source, { "images/foo.png": "abc123" }, 4321)).toBe(source);
   });
 
   it("returns source unchanged without a blob port", () => {
     const source = "![plot](images/foo.png)";
-    expect(
-      rewriteMarkdownAssetRefs(source, { "images/foo.png": "abc123" }, null),
-    ).toBe(source);
+    expect(rewriteMarkdownAssetRefs(source, { "images/foo.png": "abc123" }, null)).toBe(source);
   });
 
   it("returns source unchanged without resolved assets", () => {

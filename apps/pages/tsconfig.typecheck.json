@@ -1,0 +1,38 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "paths": {
+      "@cloud/*": ["../notebook-cloud/src/*"],
+      "@nteract/identity": ["../../packages/identity/src/index.ts"],
+      "@nteract/local-oidc": ["../../packages/local-oidc/src/index.ts"],
+      "@nteract/session": ["../../packages/session/src/index.ts"],
+      "jose": ["./node_modules/jose/dist/types/index.d.ts"],
+      "dompurify": ["./node_modules/dompurify/dist/purify.cjs.d.ts"],
+      "pele": ["./node_modules/pele/dist/index.d.ts"]
+    }
+  },
+  "include": [
+    "types/**/*.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.mjs",
+    "**/*.jsx"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "upstream",
+    ".source-cache",
+    ".output-dist",
+    ".celld",
+    ".wrangler"
+  ]
+}

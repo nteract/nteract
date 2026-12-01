@@ -1,3 +1,4 @@
+// @ts-check
 // The view library catalog this build carries (scripts/library-catalog.mjs).
 //
 // scripts/build.mjs builds the catalog into public/catalog/<revision>/ and
@@ -28,4 +29,8 @@ export const LIBRARY_CATALOG_REVISION =
 export const LIBRARY_ROUTE = "catalog/[a-f0-9]{64}/[A-Za-z0-9_-]+[.](js|css|wasm|json)";
 /** The path of one catalog file: /catalog/<revision>/<name>. */
 export const LIBRARY_PATH = new RegExp(`^/${LIBRARY_ROUTE}$`);
+/**
+ * @param {string} revision
+ * @param {string} name
+ */
 export const libraryPath = (revision, name) => `/catalog/${revision}/${name}`;

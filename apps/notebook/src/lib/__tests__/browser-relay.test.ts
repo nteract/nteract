@@ -31,7 +31,14 @@ describe("browser relay bootstrap ordering", () => {
     vi.stubEnv("RUNTIMED_SOCKET_PATH", socketPath);
     const terminal = Buffer.concat([
       Buffer.from([0x07]),
-      Buffer.from(JSON.stringify({ type: "sync_status", notebook_doc: "pending", runtime_state: "pending", initial_load: { phase: "failed", reason: "Permission denied" } })),
+      Buffer.from(
+        JSON.stringify({
+          type: "sync_status",
+          notebook_doc: "pending",
+          runtime_state: "pending",
+          initial_load: { phase: "failed", reason: "Permission denied" },
+        }),
+      ),
     ]);
     const sockets = new Set<net.Socket>();
     const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -57,8 +64,11 @@ describe("browser relay bootstrap ordering", () => {
             const oversizedHeader = Buffer.alloc(4);
             oversizedHeader.writeUInt32BE(100 * 1024 * 1024 + 1);
             const response = Buffer.concat([
-              framed({ notebook_id: "unreadable", ephemeral: false,
-                capabilities: { actor_label: "local:test/browser", connection_scope: "viewer" } }),
+              framed({
+                notebook_id: "unreadable",
+                ephemeral: false,
+                capabilities: { actor_label: "local:test/browser", connection_scope: "viewer" },
+              }),
               oversized ? oversizedHeader : framed(terminal),
             ]);
             if (closeAfterBootstrap) socket.end(response);
@@ -81,7 +91,9 @@ describe("browser relay bootstrap ordering", () => {
       await new Promise<void>((resolve) => daemon.close(() => resolve()));
     });
     const vite: ViteDevServer = await createServer({
-      configFile: false, root, logLevel: "silent",
+      configFile: false,
+      root,
+      logLevel: "silent",
       plugins: [browserDevRelayPlugin({ repoRoot: root })],
       server: { host: "127.0.0.1", port: 0 },
     });
@@ -94,9 +106,13 @@ describe("browser relay bootstrap ordering", () => {
     url.searchParams.set("token", config.token);
     url.searchParams.set("path", "/unreadable.ipynb");
     const ws = new WebSocket(url, { origin });
-    cleanup.push(async () => { ws.terminate(); });
+    cleanup.push(async () => {
+      ws.terminate();
+    });
     const messages: Array<object | Buffer> = [];
-    ws.on("message", (data, binary) => messages.push(binary ? Buffer.from(data as Buffer) : JSON.parse(data.toString())));
+    ws.on("message", (data, binary) =>
+      messages.push(binary ? Buffer.from(data as Buffer) : JSON.parse(data.toString())),
+    );
     await once(ws, "open");
     return { ws, messages, terminal };
   }
@@ -122,6 +138,12 @@ describe("browser relay bootstrap ordering", () => {
     await once(ws, "close");
     expect(messages).toHaveLength(2);
     expect(messages[0]).toMatchObject({ type: "ready" });
-    expect(messages[1]).toMatchObject({ type: "unavailable", payload: { reason: "daemon_frame_error", message: expect.stringContaining("daemon frame too large") } });
+    expect(messages[1]).toMatchObject({
+      type: "unavailable",
+      payload: {
+        reason: "daemon_frame_error",
+        message: expect.stringContaining("daemon frame too large"),
+      },
+    });
   });
 });

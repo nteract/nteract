@@ -1,3 +1,4 @@
+// @ts-check
 // Datasets are Page assets beside images: the same private, hash-addressed
 // store and the same /api/pages/:pageId/assets route. A Page shows one
 // through a `dataframe` node, a block with no text whose attrs name an asset
@@ -25,17 +26,25 @@ const PAGE_ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const ASSET_PATH = new RegExp(`^/api/pages/(${PAGE_ID})/assets/([a-f0-9]{64})$`);
 const PAGE_ID_ONLY = new RegExp(`^${PAGE_ID}$`);
 
-/** True for a Page id as an asset path names one. */
+/** True for a Page id as an asset path names one.
+ * @param {unknown} id
+ * @returns {id is string}
+ */
 export const assetPageId = (id) => typeof id === "string" && PAGE_ID_ONLY.test(id);
 
-/** `{ pageId, assetId }` for a same-origin Page asset path, otherwise null. */
+/** `{ pageId, assetId }` for a same-origin Page asset path, otherwise null.
+ * @param {unknown} src
+ * @returns {{ pageId: string; assetId: string } | null}
+ */
 export function parseAssetPath(src) {
   const match = typeof src === "string" ? ASSET_PATH.exec(src) : null;
   return match && validAssetId(match[2]) ? { pageId: match[1], assetId: match[2] } : null;
 }
 
 /** True for a File the person means as a Parquet dataset. Browsers rarely
- * know the media type, so the extension decides when the type is generic. */
+ * know the media type, so the extension decides when the type is generic.
+ * @param {{ type?: string; name?: string } | null | undefined} file
+ */
 export function isParquetFile(file) {
   if (!file) return false;
   const type = String(file.type ?? "").toLowerCase();
@@ -52,33 +61,40 @@ export function isParquetFile(file) {
  * `title` a trimmed string
  * or null. Throws on anything else, including unknown keys, so a node can't
  * carry state no reader understands.
+ * @param {unknown} value
  */
 export function dataframeAttrs(value) {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("Invalid dataframe node");
-  const extra = Object.keys(value).filter(
+  const record =
+    /** @type {{ src?: unknown; binding?: unknown; media_type?: unknown; title?: unknown }} */ (
+      value
+    );
+  const extra = Object.keys(record).filter(
     (key) => !["src", "binding", "media_type", "title"].includes(key),
   );
   if (extra.length) throw Error(`Unknown dataframe attributes: ${extra.join(", ")}`);
-  if (value.binding !== undefined) {
-    if (!bindingOf(value.binding) || value.src !== undefined)
+  const binding = bindingOf(record.binding);
+  if (record.binding !== undefined) {
+    if (!binding || record.src !== undefined)
       throw Error("A dataframe takes binding {source_id, revision?} or src, never both");
-  } else if (!parseAssetPath(value.src)) throw Error("A dataframe's src must be a Page asset path");
-  if (!DATAFRAME_MEDIA_TYPES.includes(value.media_type))
+  } else if (!parseAssetPath(record.src))
+    throw Error("A dataframe's src must be a Page asset path");
+  if (typeof record.media_type !== "string" || !DATAFRAME_MEDIA_TYPES.includes(record.media_type))
     throw Error(`A dataframe's media_type must be one of ${DATAFRAME_MEDIA_TYPES.join(", ")}`);
-  if (value.title != null && typeof value.title !== "string")
+  if (record.title != null && typeof record.title !== "string")
     throw Error("A dataframe's title must be a string");
   // A title is one line: runs of whitespace (newlines included) collapse to
   // a space, and other control characters are refused.
-  const title = value.title?.replace(/\s+/g, " ").trim() || null;
+  const title = record.title?.replace(/\s+/g, " ").trim() || null;
   // eslint-disable-next-line no-control-regex
   if (title && /[\u0000-\u001f\u007f]/.test(title))
     throw Error("A dataframe's title can't hold control characters");
   if (title && title.length > DATAFRAME_TITLE_MAX)
     throw Error(`A dataframe's title must be ${DATAFRAME_TITLE_MAX} characters or fewer`);
   return {
-    ...(value.binding ? { binding: bindingOf(value.binding) } : { src: value.src }),
-    media_type: value.media_type,
+    ...(binding ? { binding } : { src: /** @type {string} */ (record.src) }),
+    media_type: record.media_type,
     title,
   };
 }
@@ -89,20 +105,28 @@ export function dataframeAttrs(value) {
  * what this build relies on is checked: exactly one of an asset path or
  * source binding, `media_type` a string and `title` a string or absent. Callers keep the raw attrs to write
  * them back unchanged; renderers report a media type they can't draw.
+ * @param {unknown} value
  */
 export function readDataframe(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { src, media_type } = value;
-  const binding = bindingOf(value.binding);
-  if (value.binding !== undefined ? !binding || src !== undefined : !parseAssetPath(src))
+  const record =
+    /** @type {{ src?: unknown; binding?: unknown; media_type?: unknown; title?: unknown }} */ (
+      value
+    );
+  const { src, media_type } = record;
+  const binding = bindingOf(record.binding);
+  if (record.binding !== undefined ? !binding || src !== undefined : !parseAssetPath(src))
     return null;
   if (typeof media_type !== "string" || !media_type) return null;
-  if (value.title != null && typeof value.title !== "string") return null;
-  const title = value.title?.trim() || null;
-  return { ...(binding ? { binding } : { src }), media_type, title };
+  if (record.title != null && typeof record.title !== "string") return null;
+  const title = record.title?.trim() || null;
+  return { ...(binding ? { binding } : { src: /** @type {string} */ (src) }), media_type, title };
 }
 
-/** Node attrs for an asset on `pageId`. */
+/** Node attrs for an asset on `pageId`.
+ * @param {string} pageId
+ * @param {{ asset_id?: string; binding?: unknown; media_type?: string; title?: string | null }} options
+ */
 export function dataframeFor(
   pageId,
   { asset_id, binding, media_type = PARQUET_MEDIA_TYPE, title = null },
@@ -110,22 +134,28 @@ export function dataframeFor(
   if (binding !== undefined && asset_id !== undefined)
     throw Error("A dataframe takes asset_id or binding, never both");
   return dataframeAttrs({
-    ...(binding !== undefined ? { binding } : { src: imageAssetUrl(pageId, asset_id) }),
+    ...(binding !== undefined ? { binding } : { src: imageAssetUrl(pageId, asset_id ?? "") }),
     media_type,
     title,
   });
 }
-/** Scalar future attrs are preserved, alongside the one structured binding. */
+/** Scalar future attrs are preserved, alongside the one structured binding.
+ * @param {string} key
+ * @param {unknown} value
+ */
 export const dataframeValue = (key, value) =>
   key === "binding"
     ? !!bindingOf(value)
     : value === null || ["string", "number", "boolean"].includes(typeof value);
+/** @param {{ title?: string | null; binding?: import("../types/pages.d.ts").PagesSourceBinding }} attrs */
 export const dataframeLine = (attrs) =>
   attrs.binding
     ? `[Dataframe: ${attrs.title || "Table"}; source: ${attrs.binding.source_id}${attrs.binding.revision ? ` @ ${attrs.binding.revision}` : ""}]`
     : null;
 
-/** A file name without its extension, as a default title. */
+/** A file name without its extension, as a default title.
+ * @param {{ name?: string } | null | undefined} file
+ */
 export const titleFromFile = (file) =>
   String(file?.name ?? "")
     .replace(/\.[^.]+$/, "")

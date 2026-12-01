@@ -31,8 +31,7 @@ export function documentHasDarkMode(): boolean {
   }
 
   // Check color-scheme style
-  const colorScheme =
-    html.style.colorScheme || getComputedStyle(html).colorScheme;
+  const colorScheme = html.style.colorScheme || getComputedStyle(html).colorScheme;
   if (colorScheme === "dark") {
     return true;
   }
@@ -70,8 +69,7 @@ export function isDarkMode(): boolean {
     }
 
     // If color-scheme is explicitly light, respect it
-    const colorScheme =
-      html.style.colorScheme || getComputedStyle(html).colorScheme;
+    const colorScheme = html.style.colorScheme || getComputedStyle(html).colorScheme;
     if (colorScheme === "light") {
       return false;
     }
@@ -127,7 +125,7 @@ export function useDarkMode(): boolean {
 export function useColorTheme(): string | undefined {
   const [colorTheme, setColorTheme] = useState<string | undefined>(() =>
     typeof document !== "undefined"
-      ? document.documentElement.getAttribute("data-color-theme") ?? undefined
+      ? (document.documentElement.getAttribute("data-color-theme") ?? undefined)
       : undefined,
   );
 

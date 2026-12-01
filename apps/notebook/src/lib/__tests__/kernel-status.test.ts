@@ -19,9 +19,7 @@ import {
 } from "../kernel-status";
 
 describe("isKernelStatus", () => {
-  it.each(
-    Object.values(KERNEL_STATUS),
-  )("returns true for valid status '%s'", (status) => {
+  it.each(Object.values(KERNEL_STATUS))("returns true for valid status '%s'", (status) => {
     expect(isKernelStatus(status)).toBe(true);
   });
 
@@ -124,9 +122,9 @@ describe("getLifecycleLabel", () => {
   });
 
   it("ignores reason for non-Error lifecycles", () => {
-    expect(
-      getLifecycleLabel({ lifecycle: "Running", activity: "Idle" }, "missing_ipykernel"),
-    ).toBe(RUNTIME_STATUS_LABELS[RUNTIME_STATUS.RUNNING_IDLE]);
+    expect(getLifecycleLabel({ lifecycle: "Running", activity: "Idle" }, "missing_ipykernel")).toBe(
+      RUNTIME_STATUS_LABELS[RUNTIME_STATUS.RUNNING_IDLE],
+    );
   });
 
   it("treats empty-string reason as no reason", () => {

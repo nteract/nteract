@@ -1,3 +1,4 @@
+// @ts-check
 /** Every `recordStorage` a Page record may name that this build opens: plain
  * Automerge sync only. The Page host refuses any other mode with
  * "Unsupported Page record storage mode", unless the Page is deleted, and

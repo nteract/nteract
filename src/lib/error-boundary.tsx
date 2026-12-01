@@ -6,10 +6,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
  * component stack — the console.error in componentDidCatch is only visible
  * in dev-mode devtools.
  */
-type ErrorBoundarySink = (
-  error: Error,
-  componentStack: string | null | undefined,
-) => void;
+type ErrorBoundarySink = (error: Error, componentStack: string | null | undefined) => void;
 
 let _sink: ErrorBoundarySink | null = null;
 
@@ -62,10 +59,7 @@ interface ErrorBoundaryState {
  * </ErrorBoundary>
  * ```
  */
-export class ErrorBoundary extends Component<
-  ErrorBoundaryProps,
-  ErrorBoundaryState
-> {
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { error: null, prevResetKeys: props.resetKeys };
@@ -79,16 +73,10 @@ export class ErrorBoundary extends Component<
     props: ErrorBoundaryProps,
     state: ErrorBoundaryState,
   ): Partial<ErrorBoundaryState> | null {
-    if (
-      state.error &&
-      state.prevResetKeys !== undefined &&
-      props.resetKeys !== undefined
-    ) {
+    if (state.error && state.prevResetKeys !== undefined && props.resetKeys !== undefined) {
       const changed =
         props.resetKeys.length !== state.prevResetKeys.length ||
-        props.resetKeys.some(
-          (key, i) => !Object.is(key, state.prevResetKeys![i]),
-        );
+        props.resetKeys.some((key, i) => !Object.is(key, state.prevResetKeys![i]));
       if (changed) {
         return { error: null, prevResetKeys: props.resetKeys };
       }

@@ -36,7 +36,10 @@ export interface RendererHostContext {
 
 export interface RendererInstallContext {
   register: (mimeTypes: string[], component: ComponentType<RendererProps>) => void;
-  registerPattern: (test: (mime: string) => boolean, component: ComponentType<RendererProps>) => void;
+  registerPattern: (
+    test: (mime: string) => boolean,
+    component: ComponentType<RendererProps>,
+  ) => void;
   getHostContext: () => RendererHostContext | undefined;
   subscribeHostContext: (listener: (context: RendererHostContext) => void) => () => void;
   requestHost: (method: string, params?: unknown) => Promise<unknown>;
@@ -69,9 +72,7 @@ export function registerRendererPattern(
 }
 
 /** Look up a renderer by exact match first, then pattern matchers. */
-export function getRenderer(
-  mimeType: string,
-): ComponentType<RendererProps> | undefined {
+export function getRenderer(mimeType: string): ComponentType<RendererProps> | undefined {
   const exact = exactMatches.get(mimeType);
   if (exact) return exact;
   for (const entry of patternMatchers) {

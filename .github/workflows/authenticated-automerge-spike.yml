@@ -73,6 +73,8 @@ jobs:
       # Keep checkout paths and filters in sync with imported verifier and UI sources.
       - name: Prepare pinned upstream packages and locked dependencies
         run: npm run setup
+      - name: Typecheck Pages
+        run: npm run typecheck
       - name: Build native Pages Worker and browser
         run: npm run build
 

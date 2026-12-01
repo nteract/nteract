@@ -56,10 +56,7 @@ describe("notebookDocumentIsDirty", () => {
     expect(
       notebookDocumentIsDirty({ ephemeral: false, fileBacked: true, fileCheckpoint, handle }),
     ).toBe(false);
-    expect(handle.has_changes_not_contained_by_heads).toHaveBeenCalledWith([
-      "head-a",
-      "head-b",
-    ]);
+    expect(handle.has_changes_not_contained_by_heads).toHaveBeenCalledWith(["head-a", "head-b"]);
 
     const dirtyHandle = reader(true);
     expect(
@@ -160,9 +157,7 @@ describe("fileSourceIssueNotice", () => {
       message:
         "The live notebook and file on disk are both being preserved. Disk fingerprint changed.",
     });
-    expect(
-      fileSourceIssueNotice({ kind: "degraded", reason: "Journal flush failed." }),
-    ).toEqual({
+    expect(fileSourceIssueNotice({ kind: "degraded", reason: "Journal flush failed." })).toEqual({
       title: "Notebook recovery needs attention",
       message:
         "The notebook remains open, but durable recovery is not confirmed. Journal flush failed.",

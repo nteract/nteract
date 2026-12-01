@@ -15,3 +15,6 @@ automunge = { path = "../automunge" }
 tokio = { workspace = true, features = ["sync"] }
 tracing = { workspace = true }
 thiserror = { workspace = true }
+
+[lints]
+workspace = true

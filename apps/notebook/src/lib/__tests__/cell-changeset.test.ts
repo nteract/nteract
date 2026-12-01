@@ -28,9 +28,7 @@ function sourceOnly(cellId: string): CellChangeset {
 
 function outputsOnly(cellId: string): CellChangeset {
   return {
-    changed: [
-      { cell_id: cellId, fields: { outputs: true, execution_count: true } },
-    ],
+    changed: [{ cell_id: cellId, fields: { outputs: true, execution_count: true } }],
     added: [],
     removed: [],
     order_changed: false,
@@ -107,9 +105,7 @@ describe("CellChangeset helpers", () => {
         order_changed: true,
       };
       const result = mergeChangesets(a, b);
-      expect(result.added).toEqual(
-        expect.arrayContaining(["cell-new", "cell-other"]),
-      );
+      expect(result.added).toEqual(expect.arrayContaining(["cell-new", "cell-other"]));
       // No duplicate cell-new
       expect(result.added.filter((id) => id === "cell-new")).toHaveLength(1);
     });

@@ -107,10 +107,7 @@ export async function refreshBlobResolver(): Promise<HostBlobResolver | null> {
         if (attempt < 5) {
           await new Promise((r) => setTimeout(r, 500));
         } else {
-          logger.warn(
-            `[blob-port] Failed to get blob port after 5 attempts:`,
-            e,
-          );
+          logger.warn(`[blob-port] Failed to get blob port after 5 attempts:`, e);
         }
       }
     }

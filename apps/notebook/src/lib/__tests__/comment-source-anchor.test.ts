@@ -199,12 +199,7 @@ describe("comment-source-anchor", () => {
     window.getSelection()?.addRange(range);
 
     expect(
-      sourceRangeAnchorFromRenderedMarkdownSelection(
-        "cell-1",
-        source,
-        root,
-        window.getSelection(),
-      ),
+      sourceRangeAnchorFromRenderedMarkdownSelection("cell-1", source, root, window.getSelection()),
     ).toMatchObject({
       kind: "source_range",
       cell_id: "cell-1",

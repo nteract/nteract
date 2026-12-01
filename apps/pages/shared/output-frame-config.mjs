@@ -1,9 +1,12 @@
+// @ts-check
 import { OUTPUT_FRAME_URL } from "./anywidget-view.mjs";
 
 /** PAGES_LIBRARY_ORIGIN: the public origin that serves this deployment's view
  * libraries at /catalog/<revision>/. HTTPS, with no path, credentials, query
  * or fragment: the output frame's CSP admits `https:` scripts only. Returns
- * the origin. */
+ * the origin.
+ * @param {string} value
+ */
 export function libraryOrigin(value) {
   let url;
   try {
@@ -28,7 +31,11 @@ export function libraryOrigin(value) {
 
 // The shell and its CSP must agree. This is deployment configuration, never
 // Page content; a Page cannot choose which host receives its widget inputs.
-export function outputFrameUrl(value = OUTPUT_FRAME_URL, pageOrigin) {
+/**
+ * @param {string} [value]
+ * @param {string} [pageOrigin]
+ */
+export function outputFrameUrl(value = OUTPUT_FRAME_URL, pageOrigin = "") {
   let url;
   try {
     url = new URL(value);

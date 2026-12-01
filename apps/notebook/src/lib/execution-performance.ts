@@ -136,8 +136,7 @@ function appendMark(
 
   const traceId = resolveTraceId(detail);
   const cellId = typeof detail?.cellId === "string" ? detail.cellId : undefined;
-  const executionId =
-    typeof detail?.executionId === "string" ? detail.executionId : undefined;
+  const executionId = typeof detail?.executionId === "string" ? detail.executionId : undefined;
   const outputId = typeof detail?.outputId === "string" ? detail.outputId : undefined;
   const mark: ExecutionPerformanceMark = {
     name,
@@ -249,9 +248,6 @@ export function attachExecutionPerformanceId(cellId: string, executionId: string
   appendMark("client.execute.execution_id", { cellId, executionId, traceId });
 }
 
-export function markExecutionPerformance(
-  name: string,
-  detail?: Record<string, unknown>,
-): void {
+export function markExecutionPerformance(name: string, detail?: Record<string, unknown>): void {
   appendMark(name, detail);
 }
