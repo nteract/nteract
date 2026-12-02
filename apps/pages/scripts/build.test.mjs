@@ -492,6 +492,18 @@ test("the blocking theme asset applies preferences without loading the editor", 
   assert.ok(html.indexOf(script) < html.indexOf("</head>"));
 });
 
+test("Pages checks and executes the same workspace package sources", () => {
+  const workspacePaths = (name) => {
+    const config = JSON.parse(readFileSync(path.join(app, name), "utf8"));
+    return Object.fromEntries(
+      Object.entries(config.compilerOptions.paths).filter(([specifier]) =>
+        specifier.startsWith("@nteract/"),
+      ),
+    );
+  };
+  assert.deepEqual(workspacePaths("tsconfig.runtime.json"), workspacePaths("tsconfig.json"));
+});
+
 test("shared renderer resolves ESM imports through fixture paths without a root install", async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "pages-renderer-dependencies-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
