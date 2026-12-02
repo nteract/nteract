@@ -1526,6 +1526,12 @@ test("consolidated access and project tools route cleanly and retired names retu
     ["get_access", { page_id: pageId }, "get_page_access", { page_id: pageId }],
     ["get_access", { project_id: "prj_1" }, "get_project_access", { project_id: "prj_1" }],
     ["list_projects", { project_id: "prj_1" }, "get_project", { project_id: "prj_1" }],
+    [
+      "list_projects",
+      { project_id: "prj_1", space_id: "sp_x" },
+      "get_project",
+      { project_id: "prj_1", space_id: "sp_x" },
+    ],
     ["list_projects", { limit: 10 }, "list_projects", { limit: 10 }],
     [
       "manage_project",

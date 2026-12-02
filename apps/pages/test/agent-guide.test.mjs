@@ -338,7 +338,10 @@ test("guide teaches project_id content addressing and document_id with no home c
 
 test("guide distinguishes whole Project sharing from direct Page grants and editing consent", () => {
   const prose = agentGuide(env).replace(/\s+/g, " ");
-  assert.match(prose, /All four access tools require separately approved pages:share for OAuth/);
+  assert.match(
+    prose,
+    /Both access tools \(get_access, manage_access\) require separately approved pages:share for OAuth/,
+  );
   assert.match(prose, /Editing consent alone never authorizes sharing/);
   assert.match(
     prose,

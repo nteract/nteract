@@ -121,7 +121,8 @@ let owner;
 const phones = new Map();
 try {
   const title = "Projects fixture " + Date.now();
-  const project = await ok("owner", "create_project", {
+  const project = await ok("owner", "manage_project", {
+    action: "create",
     title,
     description: "Where the launch lives.",
     nonce: crypto.randomUUID(),
@@ -235,7 +236,7 @@ try {
     [[roadmap.page_id, null]],
     "the Project's top level holds its immediate Pages, parent_id null",
   );
-  const fetched = await ok("owner", "get_project", { project_id: project.project_id });
+  const fetched = await ok("owner", "list_projects", { project_id: project.project_id });
   assert.equal(fetched.document_id, project.document_id);
   assert.equal(fetched.revision, 0);
   // The content document is not in the tree: it can't move or go to Trash.
@@ -905,7 +906,8 @@ try {
   // The Pages library as alice, who owns Pages in and out of a Project and has
   // two of the owner's Pages shared with her: tabs, the Project filter, sort,
   // groups, the address through reload and Back, and the list on a phone.
-  const aliceProject = await ok("editor", "create_project", {
+  const aliceProject = await ok("editor", "manage_project", {
+    action: "create",
     title: "Field notes " + Date.now(),
     nonce: crypto.randomUUID(),
   });
@@ -1372,7 +1374,8 @@ try {
   // Project members: alice is the Project's editor and bob its viewer. Alice
   // adds Pages, which the owner owns; bob is refused and sees no New Page.
   const teamTitle = "Team notes " + Date.now();
-  const team = await ok("owner", "create_project", {
+  const team = await ok("owner", "manage_project", {
+    action: "create",
     title: teamTitle,
     description: "Where the team writes.",
     nonce: crypto.randomUUID(),
@@ -1382,7 +1385,7 @@ try {
     ["alice@localhost", "editor"],
     ["bob@localhost", "viewer"],
   ]) {
-    const invited = await ok("owner", "manage_project_access", {
+    const invited = await ok("owner", "manage_access", {
       project_id: team.project_id,
       action: "invite",
       email,
@@ -1392,8 +1395,14 @@ try {
     });
     teamRevision = invited.revision;
   }
-  assert.equal((await ok("editor", "get_project", { project_id: team.project_id })).role, "editor");
-  assert.equal((await ok("viewer", "get_project", { project_id: team.project_id })).role, "viewer");
+  assert.equal(
+    (await ok("editor", "list_projects", { project_id: team.project_id })).role,
+    "editor",
+  );
+  assert.equal(
+    (await ok("viewer", "list_projects", { project_id: team.project_id })).role,
+    "viewer",
+  );
   const aliceTop = await ok("editor", "create_page", {
     title: "Alice's agenda",
     markdown: "Added by a Project editor.",
@@ -1828,7 +1837,8 @@ try {
   // A real browser claims an email invitation, stays connected across one full
   // 60-second Project lease via alarm renewal, then closes immediately on
   // event-driven Project revocation push. Capture protocol facts only.
-  const leaseProject = await ok("owner", "create_project", {
+  const leaseProject = await ok("owner", "manage_project", {
+    action: "create",
     title: "Inherited lease fixture",
     nonce: crypto.randomUUID(),
   });
@@ -1838,8 +1848,8 @@ try {
     project_id: leaseProject.project_id,
     nonce: crypto.randomUUID(),
   });
-  const grant = await ok("owner", "get_project_access", { project_id: leaseProject.project_id });
-  await ok("owner", "manage_project_access", {
+  const grant = await ok("owner", "get_access", { project_id: leaseProject.project_id });
+  await ok("owner", "manage_access", {
     project_id: leaseProject.project_id,
     action: "invite",
     email: "alice@localhost",
@@ -1889,7 +1899,7 @@ try {
   await expect(
     member.getByRole("link", { name: "Inherited lease Page", exact: true }),
   ).toBeVisible();
-  const claimed = await ok("owner", "get_project_access", { project_id: leaseProject.project_id });
+  const claimed = await ok("owner", "get_access", { project_id: leaseProject.project_id });
   const memberPrincipal = (await browserApi(member, "/api/auth/session")).body.identity.principal;
   assert.equal(claimed.members[memberPrincipal]?.role, "editor");
   assert.equal(claimed.invites.length, 0, "verified login claims the Project email invitation");
@@ -1924,11 +1934,11 @@ try {
   await member.keyboard.press("End");
   await member.keyboard.insertText(" Unsynced lease recovery.");
   await expect(leaseContent).toContainText("Unsynced lease recovery.");
-  const latestAccess = await ok("owner", "get_project_access", {
+  const latestAccess = await ok("owner", "get_access", {
     project_id: leaseProject.project_id,
   });
   const revokedAt = Date.now();
-  await ok("owner", "manage_project_access", {
+  await ok("owner", "manage_access", {
     project_id: leaseProject.project_id,
     action: "set_role",
     principal: memberPrincipal,

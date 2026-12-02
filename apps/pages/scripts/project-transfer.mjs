@@ -720,7 +720,7 @@ export async function exportProject(
 ) {
   if (!isProjectId(projectId)) throw new TransferError(`Not a Project ID: ${projectId}`);
   const project = await withRetries(
-    () => client.call("get_project", { project_id: projectId }),
+    () => client.call("list_projects", { project_id: projectId }),
     options,
   );
   // A source without document_id predates this contract; its content can't be
@@ -1363,7 +1363,7 @@ async function projectsTitled(client, title, options) {
   for (const entry of entries)
     projects.push(
       await withRetries(
-        () => client.call("get_project", { project_id: entry.project_id }),
+        () => client.call("list_projects", { project_id: entry.project_id }),
         options,
       ),
     );
@@ -1435,7 +1435,7 @@ export async function adoptCreate(client, state, record, id, options) {
   if (record.step === "project") {
     if (!isProjectId(id)) refuse("the expired create was a Project; pass a Project ID");
     const project = await withRetries(
-      () => client.call("get_project", { project_id: id }),
+      () => client.call("list_projects", { project_id: id }),
       options,
     );
     if (project.title !== title) refuse(`its title is "${project.title}", not "${title}"`);
@@ -1692,11 +1692,12 @@ export async function importBundle(
         );
     }
     const args = {
+      action: "create",
       title: bundle.project.title,
       ...(bundle.project.description && { description: bundle.project.description }),
       nonce: await nonce(bundle.bundle_id, "project"),
     };
-    await send("project", "create_project", args, commitFor("project"));
+    await send("project", "manage_project", args, commitFor("project"));
     log(`created Project ${state.project.project_id}`);
   }
 
@@ -1960,7 +1961,7 @@ export async function verifyImport(client, bundle, state, options) {
   if (byId.has(state.project.document_id))
     problems.push(`The content document ${state.project.document_id} is listed as a Page`);
   const project = await withRetries(
-    () => client.call("get_project", { project_id: state.project.project_id }),
+    () => client.call("list_projects", { project_id: state.project.project_id }),
     options,
   );
   if (project.document_id !== state.project.document_id)

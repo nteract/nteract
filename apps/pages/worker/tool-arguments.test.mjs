@@ -227,11 +227,16 @@ test("every /api/tools operation declares the arguments it takes", () => {
     "report_page_progress",
   ]);
   for (const name of schemaless) assert.ok(allowedArguments(name, "http-tools").size > 0, name);
-  // Over MCP an operation takes exactly its schema.
-  for (const tool of tools)
+  // Over MCP an operation takes its schema (list_projects routes project_id to
+  // get_project at the MCP edge, so the underlying host operation takes only cursor/limit).
+  for (const tool of tools) {
+    const expected = Object.keys(tool.inputSchema.properties ?? {})
+      .filter((key) => !(tool.name === "list_projects" && key === "project_id"))
+      .sort();
     assert.deepEqual(
       [...allowedArguments(tool.name, "mcp", { credentialKind: "oidc" })].sort(),
-      Object.keys(tool.inputSchema.properties ?? {}).sort(),
+      expected,
       tool.name,
     );
+  }
 });

@@ -1310,11 +1310,12 @@ test("cached clients: old tool names and space_id are refused before anything ru
   const w = await world(t);
   const project = await w.createProject("Cached");
   const renamed = {
-    create_space: ["create_project", { title: "Old", nonce: w.key() }],
-    list_spaces: ["list_projects", {}],
-    get_space: ["get_project", { space_id: project.project_id }],
+    create_space: ["create_project", "manage_project", { title: "Old", nonce: w.key() }],
+    list_spaces: ["list_projects", "list_projects", {}],
+    get_space: ["get_project", "list_projects", { space_id: project.project_id }],
     update_space: [
       "update_project",
+      "manage_project",
       {
         space_id: project.project_id,
         title: "Old",
@@ -1323,16 +1324,19 @@ test("cached clients: old tool names and space_id are refused before anything ru
       },
     ],
   };
-  for (const [old, [replacement, args]] of Object.entries(renamed)) {
+  for (const [old, [apiReplacement, mcpReplacement, args]] of Object.entries(renamed)) {
     const viaApi = await w.call("owner", old, args);
     assert.equal(viaApi.status, 400, old);
     assert.deepEqual(viaApi.body, {
-      error: `\`${old}\` was renamed \`${replacement}\``,
+      error: `\`${old}\` was renamed \`${apiReplacement}\``,
       code: "tool_renamed",
     });
     const viaMcp = await w.mcp("owner", old, args);
     assert.equal(viaMcp.isError, true, old);
-    assert.deepEqual(viaMcp.body, viaApi.body);
+    assert.deepEqual(viaMcp.body, {
+      error: `\`${old}\` was renamed \`${mcpReplacement}\``,
+      code: "tool_renamed",
+    });
   }
   assert.equal((await w.call("owner", "list_projects")).body.projects.length, 1);
   assert.equal(
@@ -1371,15 +1375,19 @@ test("cached clients: old tool names and space_id are refused before anything ru
 
 test("Project tools are concise", () => {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
-  for (const name of ["create_project", "list_projects", "get_project", "update_project"]) {
+  for (const name of ["list_projects", "manage_project", "delete_project"]) {
     const tool = byName.get(name);
     assert.ok(tool, name);
     assert.ok(tool.description.length < 400, `${name} description stays short`);
   }
-  assert.match(byName.get("get_project").description, /document_id/);
-  assert.doesNotMatch(byName.get("get_project").description, /home/);
-  assert.deepEqual(byName.get("get_project").inputSchema.required, ["project_id"]);
+  assert.match(byName.get("list_projects").description, /document_id/);
+  assert.doesNotMatch(byName.get("list_projects").description, /home/);
+  assert.ok(byName.get("list_projects").inputSchema.properties.project_id);
   assert.equal(byName.get("list_projects").annotations.readOnlyHint, true);
+  assert.deepEqual(byName.get("manage_project").inputSchema.properties.action.enum, [
+    "create",
+    "update",
+  ]);
   for (const name of ["project_id", "parent_id"])
     assert.ok(byName.get("create_page").inputSchema.properties[name], name);
   for (const name of ["project_id", "parent_id", "kind", "access", "sort"])

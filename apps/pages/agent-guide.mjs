@@ -145,7 +145,7 @@ ${part.authErrorItems}
 - oauth_invalid_token (401), oauth_insufficient_scope (403): an OAuth client's
   grant is gone or lacks pages:read/pages:write/pages:share. Reconnect the client
   and obtain separate sharing consent when sharing tools need pages:share.
-- tool_renamed, argument_renamed: an old name (a space tool or space_id); the
+- tool_renamed, argument_renamed: a retired or consolidated tool/argument name; the
   error names the current one.
 - unknown_tool (MCP): the tools/call names a tool Pages doesn't have. Refresh
   the tool list with tools/list and call a listed tool.
@@ -271,9 +271,9 @@ ${part.authErrorItems}
   or its Trash has. Both carry limit and count. Retrying won't help; tell the
   person.
 - Projects: project_not_found (404, also for a Project you can't open),
-  project_pending (retry create_project with the same nonce and payload),
+  project_pending (retry manage_project action:'create' with the same nonce and payload),
   project_capacity (the account's Project limit), project_revision_conflict
-  (get_project again), project_not_empty (delete_project: move the Project's
+  (list_projects with project_id again), project_not_empty (delete_project: move the Project's
   Pages out, or trash and purge them, first), project_id_as_page_id and
   page_id_as_project_id (the error names the right argument).
 - create_page in a Project you don't own: project_create_forbidden (403, your
@@ -1933,7 +1933,7 @@ actual chat. kilo mcp list is a diagnostic, not proof of authenticated tool use.
 If authorization reports a callback mismatch, report the URL without tokens;
 do not substitute a guessed client ID or silently fall back to an old key.
 If the grant was revoked or expired, run kilo mcp auth pages again.`,
-    sharingScopeParagraph: `All four access tools require separately approved pages:share for OAuth;
+    sharingScopeParagraph: `Both access tools (get_access, manage_access) require separately approved pages:share for OAuth;
 mutations also require pages:write, and all require pages:read. Only the owner
 can manage access. Editing consent alone never authorizes sharing. An OAuth
 scope refusal requires fresh consent, not a different account or a guessed key.`,
@@ -2378,7 +2378,7 @@ actual chat. kilo mcp list is a diagnostic, not proof of authenticated tool use.
 If authorization reports a callback mismatch, report the URL without tokens; do
 not substitute a guessed client ID or silently fall back to another credential.
 If the grant was revoked or expired, run kilo mcp auth pages again.`,
-    sharingScopeParagraph: `All four access tools require separately approved pages:share for OAuth;
+    sharingScopeParagraph: `Both access tools (get_access, manage_access) require separately approved pages:share for OAuth;
 mutations also require pages:write, and all require pages:read. Only the owner
 can manage access. Editing consent alone never authorizes sharing. An OAuth
 scope refusal requires fresh consent, not a different account or a guessed

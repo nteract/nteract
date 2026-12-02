@@ -211,7 +211,7 @@ const WRITE = {
   openWorldHint: false,
 };
 const DESTRUCTIVE = { ...WRITE, destructiveHint: true };
-const accessRevision = { ...integer, description: "From get_*_access." };
+const accessRevision = { ...integer, description: "From get_access." };
 const accessPrincipal = { ...string, description: "From access read; never guess." };
 const accessRole = clearable(["viewer", "commenter", "editor"]);
 const tool = (name, description, properties, required, annotations, share = false) => {
@@ -658,7 +658,15 @@ export const MCP_RENAMED_TOOLS = Object.freeze({
 /** Translate a consolidated MCP tool call into the underlying host operation
  * and arguments, or throw a 400 invalid_arguments refusal. */
 function translateMcpToolCall(name, rawArgs) {
-  const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
+  if (
+    rawArgs !== undefined &&
+    (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs))
+  ) {
+    throw Object.assign(new Error("Tool arguments must be an object"), {
+      code: "invalid_arguments",
+    });
+  }
+  const args = rawArgs ?? {};
   if (name === "get_access" || name === "manage_access") {
     const hasPage = args.page_id !== undefined;
     const hasProject = args.project_id !== undefined;
@@ -684,7 +692,7 @@ function translateMcpToolCall(name, rawArgs) {
           { code: "invalid_arguments" },
         );
       }
-      return { operation: "get_project", args: { project_id: args.project_id } };
+      return { operation: "get_project", args };
     }
     return { operation: "list_projects", args };
   }
@@ -704,7 +712,7 @@ function translateMcpToolCall(name, rawArgs) {
       code: "invalid_arguments",
     });
   }
-  return { operation: name, args: rawArgs ?? {} };
+  return { operation: name, args };
 }
 
 export async function handleMcp(request, invoke, env, { onInitialize, canShare } = {}) {
@@ -844,10 +852,19 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
         return failed({ error: error.message, code: error.code });
       }
       let dispatched;
-      try {
-        dispatched = translateMcpToolCall(params.name, params.arguments);
-      } catch (error) {
-        return failed({ error: error.message, code: error.code ?? "invalid_arguments" });
+      if (canShare === false && isShareTool(descriptor)) {
+        // Scope checks always run before argument validation so a token lacking
+        // pages:share receives the WWW-Authenticate challenge even on malformed args.
+        dispatched = {
+          operation: params.name === "get_access" ? "get_page_access" : "manage_page_access",
+          args: params.arguments ?? {},
+        };
+      } else {
+        try {
+          dispatched = translateMcpToolCall(params.name, params.arguments);
+        } catch (error) {
+          return failed({ error: error.message, code: error.code ?? "invalid_arguments" });
+        }
       }
       try {
         const result = await invoke(
