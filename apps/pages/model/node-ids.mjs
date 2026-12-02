@@ -68,12 +68,15 @@ export function nodeIds(doc, blockId, tree, ids) {
     source &&
     tree?.nodes?.some((node, index) => {
       const at = source.get(node);
-      return at != null && resolved[index].at !== null && at !== resolved[index].at;
+      return at != null && at !== resolved[index].at;
     })
   )
     throw Error("The readable nodes do not correspond to the stored markers");
   return resolved;
 }
+
+const LIST_NODE_NAMES = new Set(["BulletList", "OrderedList", "TaskList"]);
+const LIST_ITEM_MARKERS = new Set(["unordered-list-item", "ordered-list-item", "task-list-item"]);
 
 /** nodeIds for the text at `path`, from `spans` the caller already read
  * from it, with no readable tree to check against.
@@ -83,13 +86,34 @@ export function nodeIds(doc, blockId, tree, ids) {
  * @returns {NodeIdEntry[]}
  */
 export function spanNodeIds(doc, path, spans) {
-  const { nodes, placed } = blockAddresses(spans);
+  const { nodes, placed, tree, opening } = blockAddresses(spans);
   if (!placed) throw Error("This block holds a node this build can't place");
-  return nodes.map((/** @type {{ at: number | null; end: number }} */ { at, end }) => ({
-    id: at === null ? null : A.getCursor(doc, path, at),
-    at,
-    end,
-  }));
+  /** @type {Map<number, any>} */
+  const childByWgStart = new Map();
+  let wg = 0;
+  for (const child of tree.content) {
+    childByWgStart.set(wg, child);
+    wg += child.length;
+  }
+  return nodes.map(
+    (/** @type {{ at: number | null; end: number; wgStart: number }} */ { at, end, wgStart }) => {
+      const child = childByWgStart.get(wgStart);
+      const isList = child && LIST_NODE_NAMES.has(child.name);
+      const marker = at === null ? null : opening.get(at);
+      const rawType = marker && typeof marker === "object" ? marker.type : null;
+      const markerName =
+        typeof rawType === "string" ? rawType : A.isImmutableString(rawType) ? String(rawType) : "";
+      // A list whose first item lost its outer item marker gets no top-level id
+      // (while preserving `at` for blockAddresses/marker repair) so item 0's
+      // inner block marker never aliases the whole list.
+      const listWithoutOuter = isList && !LIST_ITEM_MARKERS.has(markerName);
+      return {
+        id: at === null || listWithoutOuter ? null : A.getCursor(doc, path, at),
+        at,
+        end,
+      };
+    },
+  );
 }
 
 /** nodeIds, or no ids (all null) when the block holds a node this build

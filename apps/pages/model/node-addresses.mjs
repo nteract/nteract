@@ -88,18 +88,8 @@ export function blockAddresses(spans) {
       Object.assign(prior, { end, wgEnd: wg, text: from });
       continue;
     }
-    // Unmarked text (decode in wordgard-doc.mjs) opens with no marker. A list
-    // whose first item lost its outer item marker likewise gets no top-level
-    // id, so its first item's inner block marker never aliases the whole list.
-    const isList =
-      node.name === "BulletList" || node.name === "OrderedList" || node.name === "TaskList";
-    const hasOpening =
-      opening.has(start) &&
-      (!isList ||
-        ["unordered-list-item", "ordered-list-item", "task-list-item"].includes(
-          markerType(opening.get(start)),
-        ));
-    const entry = { start, end, at: hasOpening ? start : null, wgStart: from, wgEnd: wg };
+    // Unmarked text (decode in wordgard-doc.mjs) opens with no marker.
+    const entry = { start, end, at: opening.has(start) ? start : null, wgStart: from, wgEnd: wg };
     if (node.type === PagesUnknownBlock) unknown.add(entry);
     nodes.push(entry);
   }
