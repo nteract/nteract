@@ -749,13 +749,13 @@ export class Catalog {
     }));
   }
   async fetch(request: Request) {
-    // A Catalog seals listing cursors with the session keyring, so its
-    // secrets come from the same STS bundle as the gateway's.
-    this.env = await withPagesSecrets(this.env);
     // catalog-lanes.ts says which requests skip the serial queue and why.
     const lane = catalogLane(request);
-    if (lane === "location") return this.location(request);
-    if (lane === "discovery") return this.run(request);
+    if (lane === "location" || lane === "discovery") {
+      const answer = lane === "location" ? this.location(request) : this.run(request);
+      holdUntilSettled(this.ctx, answer);
+      return answer;
+    }
     // A gateway forward that asks for phase timings gets them back in an
     // internal header (server-timing.ts). `queue` is the wait for this
     // Catalog's serial queue; a `cards`, `search` or `inbox` request never
@@ -789,6 +789,7 @@ export class Catalog {
    * own account, like every other Catalog route.
    */
   async location(request: Request) {
+    this.env = await withPagesSecrets(this.env);
     try {
       if (request.headers.has("authorization") || request.headers.has("cookie")) {
         const identity = await authenticate(request, this.env);
@@ -1001,6 +1002,7 @@ export class Catalog {
    * `search_pages` or a search route, and an `inbox` one is always an inbox
    * route. */
   async run(request: Request, { lane = "queued" } = {}) {
+    this.env = await withPagesSecrets(this.env);
     try {
       const pathname = new URL(request.url).pathname;
       if (pathname === "/internal/space/access-changed") {
@@ -7414,9 +7416,6 @@ export class Page {
   }
 
   async fetch(request: Request) {
-    // Session checks and cursor seals read the keyring, so every Page request
-    // starts from the STS bundle when this deployment binds it.
-    this.env = await withPagesSecrets(this.env);
     // Permission changes/claims and HTTP mutations share one admission order.
     // Sync frames run directly through SyncHost's own queue. Both paths hold
     // the request until it settles (request-hold.ts): a save waits for heads
@@ -7484,6 +7483,7 @@ export class Page {
   }
 
   async run(request: Request, prepared?: PreparedAccess): Promise<Response | AfterQueue<Response>> {
+    this.env = await withPagesSecrets(this.env);
     const url = new URL(request.url);
     const admissionRoute = ADMISSION_ROUTES.includes(url.pathname);
     let admissionIdentity: PageIdentity | undefined;

@@ -6,6 +6,7 @@ import { Catalog, Page } from "./index.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { serialQueue } from "./serial-queue.ts";
 import { plainStub } from "./plain-stub.mjs";
+import { PagesSecretsError } from "./sts-secrets.ts";
 
 const turns = async (n = 20) => {
   for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -109,6 +110,21 @@ for (const [path, method] of [
     });
   });
 }
+
+test("a Page holds its request while the broker reads the session keyring", async () => {
+  const { ctx, held } = holding();
+  const bundle = deferred();
+  const host = new Page(
+    { ...ctx, storage: { get: async () => undefined }, blockConcurrencyWhile: (fn) => fn() },
+    { PAGES_SECRETS_SOURCE: "sts", STS: { getBundle: () => bundle.promise } },
+  );
+  const response = host.fetch(new Request("https://pages.test/internal/tool", { method: "POST" }));
+  assert.equal(held.length, 1, "the hold is registered before awaiting STS");
+  assert.equal(await state(held[0]), "pending");
+  bundle.resolve({ status: "unavailable" });
+  await assert.rejects(response, PagesSecretsError);
+  assert.equal(await state(held[0]), "settled");
+});
 
 test("a Catalog holds a shared lifecycle read after its caller stops waiting", async () => {
   const { held, ctx } = holding();
