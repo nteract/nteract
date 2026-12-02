@@ -176,7 +176,7 @@ test("GET llms.txt is readable without authentication and explains the supported
     "create_page_asset_upload's file argument",
     "openai/fileParams",
     "do not invent a download URL from its file ID",
-    "only HTTPS files.oaiusercontent.com downloads",
+    "direct HTTPS downloads from subdomains of oaiusercontent.com",
     "insert_image",
     "result.edits has an entry per insert_image",
     "wrong_address_kind",

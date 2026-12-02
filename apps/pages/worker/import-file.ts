@@ -23,13 +23,9 @@ export type AttachedFileParam = {
 
 export const FILE_IMPORT_TIMEOUT_MS = 20_000;
 const fileFields = new Set(["download_url", "file_id", "mime_type", "file_name"]);
-/**
- * The hosts a client's file argument may download from, by exact HTTPS
- * hostname on the default port. ChatGPT's file handoff (openai/fileParams)
- * serves from files.oaiusercontent.com. Another client's handoff adds its own
- * host here, after its URLs are checked to be short-lived and per-file.
- */
-const FILE_HOSTS = new Set(["files.oaiusercontent.com"]);
+// OpenAI's network guidance lists *.oaiusercontent.com for file transfers.
+// Match whole DNS labels so regional hosts work without admitting the apex or lookalikes.
+const fileDownloadHost = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+oaiusercontent\.com$/;
 
 const boundedText = (value: unknown, max: number): value is string =>
   typeof value === "string" &&
@@ -82,7 +78,7 @@ function fileDownloadUrl(file: unknown): URL {
       `The attachment needs a direct HTTPS file URL on the default port. ${fileTransferHelp}`,
       "invalid_file_download_url",
     );
-  if (!FILE_HOSTS.has(url.hostname)) {
+  if (!fileDownloadHost.test(url.hostname)) {
     const requestId = crypto.randomUUID();
     console.warn({
       event: "unsupported_file_download_host",

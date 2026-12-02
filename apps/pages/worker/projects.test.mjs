@@ -836,20 +836,16 @@ async function turns(count = 20) {
 }
 
 /** Await `promise` while advancing mocked time 5 ms per step, with real I/O
- * turns between steps. `drain` keeps advancing that many ms after it settles. */
-async function advance(t, promise, { drain = 0, limit = 10_000 } = {}) {
+ * turns between steps. */
+async function advance(t, promise) {
   let settled = false;
   promise.then(
     () => (settled = true),
     () => (settled = true),
   );
-  for (let elapsed = 0; !settled && elapsed <= limit; elapsed += 5) {
+  for (let elapsed = 0; !settled && elapsed <= 10_000; elapsed += 5) {
     await turns();
     if (!settled) t.mock.timers.tick(5);
-  }
-  for (let elapsed = 0; elapsed < drain; elapsed += 5) {
-    await turns();
-    t.mock.timers.tick(5);
   }
   await turns();
   return promise;
@@ -905,33 +901,42 @@ test("many slow children share one pass budget and at most four reads at a time"
   const { parent, trash } = await unsettledChildren(w, 12);
   const saved = { ...lifecycleBounds };
   t.after(() => Object.assign(lifecycleBounds, saved));
+  const firstWave = Promise.withResolvers();
+  const secondWave = Promise.withResolvers();
+  let started = 0;
   let active = 0;
   let peak = 0;
   w.hooks.lifecycle = async () => {
     peak = Math.max(peak, ++active);
+    started++;
+    if (started === 4) firstWave.resolve();
+    if (started === 8) secondWave.resolve();
     await new Promise((resolve) => setTimeout(resolve, 40));
     active--;
   };
-  // 12 reads of 40 ms at four at a time need about 120 ms.
   Object.assign(lifecycleBounds, { readMs: 200, passMs: 60 });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const started = Date.now();
-  const exhausted = await advance(t, trash(parent));
-  const elapsed = Date.now() - started;
+  const request = trash(parent);
+  // Let request setup and each wave's real I/O finish on a stationary clock.
+  await firstWave.promise;
+  t.mock.timers.tick(40);
+  await secondWave.promise;
+  t.mock.timers.tick(20);
+  const exhausted = await request;
   assert.equal(exhausted.status, 409);
   assert.equal(exhausted.body.code, "lifecycle_unsettled");
-  assert.ok(elapsed < 300, `the pass stopped near its budget (${elapsed} ms)`);
-  assert.equal(pageState(w.page(parent).metadata), "active");
-  assert.ok(peak <= 4, `at most four reads at once (${peak})`);
-
-  // Reads cut off at the deadline finish in the background; let them drain.
-  await advance(t, Promise.resolve(), { drain: 100 });
-  assert.equal(active, 0);
-  peak = 0;
-  Object.assign(lifecycleBounds, { passMs: 2000 });
-  const settled = await advance(t, trash(parent));
-  assert.equal(settled.status, 200, JSON.stringify(settled.body));
+  assert.equal(started, 8, "no third wave starts after the shared deadline");
   assert.equal(peak, 4);
+  assert.equal(pageState(w.page(parent).metadata), "active");
+
+  // The second wave still owns its read slots until its 40 ms delay ends.
+  const pendingReads = [...w.catalog().lifecycleReads.values()];
+  t.mock.timers.tick(20);
+  await Promise.all(pendingReads);
+  assert.equal(active, 0);
+  w.hooks.lifecycle = null;
+  const settled = await trash(parent);
+  assert.equal(settled.status, 200, JSON.stringify(settled.body));
 });
 
 test("back-to-back passes against stalled reads never run more than four reads", async (t) => {

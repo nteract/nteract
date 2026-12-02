@@ -109,11 +109,13 @@ test("imports original bytes privately without forwarding credentials or retaini
   }
 });
 
-test("same-content retries deduplicate even when ChatGPT renews the download URL", async (t) => {
+test("same-content retries deduplicate across the standard and Codex Cloud regional download hosts", async (t) => {
   const f = setup(t);
   const first = await (await f.run()).json();
   const repeated = await f.run({
-    file: descriptor({ download_url: "https://files.oaiusercontent.com/file-new?sig=renewed" }),
+    file: descriptor({
+      download_url: "https://sdmntpreastus3.oaiusercontent.com/file-new?sig=renewed",
+    }),
   });
   assert.equal(repeated.status, 200);
   assert.deepEqual(await repeated.json(), first);
@@ -166,7 +168,7 @@ test("revocation during transfer suppresses the resulting asset reference", asyn
   assert.equal(f.env.PAGES_ASSETS.objects.size, 1);
 });
 
-test("validates the file descriptor and exact HTTPS download host before network access", async (t) => {
+test("validates the file descriptor and HTTPS download domain before network access", async (t) => {
   const f = setup(t);
   const invalid = [
     null,
@@ -182,6 +184,12 @@ test("validates the file descriptor and exact HTTPS download host before network
       "http://files.oaiusercontent.com/file",
       "https://files.oaiusercontent.com:444/file",
       "https://files.oaiusercontent.com.attacker.example/file",
+      "https://sdmntpreastus3.oaiusercontent.com.attacker.example/file",
+      "https://sdmntpreastus3-oaiusercontent.com/file",
+      "https://notoaiusercontent.com/file",
+      "https://.oaiusercontent.com/file",
+      "https://bad..oaiusercontent.com/file",
+      "https://oaiusercontent.com/file",
       "https://attacker.example/file",
       "https://127.0.0.1/file",
       "https://files.oaiusercontent.com@127.0.0.1/file",
@@ -235,10 +243,13 @@ test("attachment refusals identify the recovery path without disclosing the URL"
   assert.equal(f.env.PAGES_ASSETS.objects.size, 0);
 });
 
-test("accepts explicit default HTTPS port and a minimal file descriptor", async (t) => {
+test("accepts a new nested regional host with an explicit default HTTPS port and a minimal descriptor", async (t) => {
   const f = setup(t);
   const response = await f.run({
-    file: { download_url: "https://files.oaiusercontent.com:443/file", file_id: "file-fixture" },
+    file: {
+      download_url: "https://new-region.download.oaiusercontent.com:443/file",
+      file_id: "file-fixture",
+    },
   });
   assert.equal(response.status, 201);
 });
