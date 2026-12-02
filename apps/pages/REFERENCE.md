@@ -4591,8 +4591,8 @@ Library navigation, grouping, drafts, and view modes:
   7 days, Previous 30 days, each month of the last year, then each year, in
   order of first appearance, using `activityAt` = `content_updated_at ??
   updated_at` from [listing.mjs](viewer/listing.mjs)). Each group heading is a
-  disclosure button showing row count, with a **Fold all** / **Unfold all**
-  toggle beside the `By date` / `By Project` switch. Folds persist per browser/account/grouping by group key in
+  disclosure button showing row count, with a `By date` / `By Project` switch in
+  the toolbar. Folds persist per browser/account/grouping by group key in
   `localStorage["nteract.pages.folds"]` (max 4 accounts, 100 folds each), so
   renamed Projects and newly loaded rows keep their fold state. `groupAccent`
   assigns headings a bar, tint, and label color (one of six hashed by Project

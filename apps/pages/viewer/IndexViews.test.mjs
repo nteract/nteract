@@ -159,7 +159,6 @@ const groupButton = (host, label) =>
   [...host.querySelectorAll('[role="group"][aria-label="Group by"] button')].find(
     (element) => element.textContent === label,
   );
-const foldButton = (host) => host.querySelector(".library-fold-button");
 const key = (target, init) =>
   act(() => {
     target.dispatchEvent(
@@ -216,7 +215,6 @@ const libraryProps = (overrides) => ({
   onOpenProject: () => {},
   onCreate: () => {},
   onTrash: () => {},
-  onCopyLink: () => {},
   onWarm: () => {},
   onError: () => {},
   onRetry: (retry) => retry(),
@@ -304,7 +302,6 @@ test("the library lists every Page with Project labels, opens rows and Projects 
         onViewChange: (view, how) => events.push(["view", view, how]),
         onOpen: (pageId, link) => events.push(["open", pageId, link?.slug]),
         onOpenProject: (id) => events.push(["project", id]),
-        onCopyLink: (pageId, path) => events.push(["copy", pageId, path]),
         onWarm: () => events.push(["warm"]),
         onError: (message) => events.push(["error", message]),
       }),
@@ -312,7 +309,7 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   );
   const { host } = app;
   assert.equal(host.querySelector("h1").textContent, "Pages");
-  assert.deepEqual(text(host, ".index-columns span"), ["Name", "Source", "Last activity", ""]);
+  assert.deepEqual(text(host, ".index-columns span"), ["Name", "Source", "Last activity"]);
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Untitled"]);
   assert.ok(
     host.querySelector('ul.index-page-list[aria-label="Previous 7 days"]'),
@@ -345,15 +342,10 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   await click(row);
   await click(label);
   await click(row, { metaKey: true });
-  await click(button(host, "Copy link to Roadmap"));
+  assert.equal(host.querySelector(".index-row-action"), null, "no row copy-link button");
   assert.deepEqual(
     events.filter(([kind]) => kind !== "view"),
-    [
-      ["warm"],
-      ["open", id(1), "Roadmap"],
-      ["project", projectId],
-      ["copy", id(1), `/p/${id(1)}/Roadmap`],
-    ],
+    [["warm"], ["open", id(1), "Roadmap"], ["project", projectId]],
     "a Project label opens the Project, and a modified click stays with the browser",
   );
 
@@ -642,7 +634,7 @@ test("sort by title, and group by Project or date with headings and counts", asy
   await settle();
   assert.deepEqual(
     text(host, ".index-columns span"),
-    ["Name", "Last activity", ""],
+    ["Name", "Last activity"],
     "the group heading names the source, so the column goes",
   );
   assert.equal(host.querySelector(".index-cell-source"), null);
@@ -786,20 +778,12 @@ test("group headings fold their rows, keep their counts, and remember folds per 
   await click(button(host, "Load more Pages"));
   await settle();
   assert.deepEqual(state()[0], ["Launch", "3", "false", true, 0]);
+  assert.equal(host.querySelector(".library-fold-button"), null, "no collapse-all toolbar button");
 
-  // Fold all and Unfold all, from the toolbar fold toggle button.
-  assert.equal(foldButton(host).getAttribute("aria-label"), "Fold all");
-  await click(foldButton(host));
-  assert.ok(
-    state().every(([, , expanded, hidden]) => expanded === "false" && hidden),
-    "every group folds",
-  );
-  assert.equal(foldButton(host).getAttribute("aria-label"), "Unfold all");
-  await click(foldButton(host));
-  assert.ok(state().every(([, , expanded]) => expanded === "true"));
+  // Unfolding every group returns localStorage to clean state; folding again survives remount per account.
+  await click(toggle("Launch"));
+  await click(toggle("Shared with you"));
   assert.equal(window.localStorage.getItem("nteract.pages.folds"), null, "nothing left to keep");
-
-  // Folds survive a remount, under a renamed Project, but only for alice.
   await click(toggle("Launch"));
   await app.unmount();
   const renamed = [{ project_id: projectId, title: "Launch, renamed" }, PROJECTS[1]];
@@ -822,11 +806,9 @@ test("group headings fold their rows, keep their counts, and remember folds per 
       (element) => element.getAttribute("aria-expanded") === "true",
     ),
   );
-  assert.equal(foldButton(bob.host).getAttribute("aria-label"), "Fold all");
   await click(groupButton(bob.host, "By date"));
   await settle();
   assert.equal(bob.host.querySelector(".library-group-toggle"), null);
-  assert.equal(foldButton(bob.host), null, "no fold button without groups");
   await bob.unmount();
   window.localStorage.removeItem("nteract.pages.folds");
 });
@@ -1126,8 +1108,7 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
     mounted.push(again);
     assert.ok(again.host.querySelector(".index-grid"), "a remount reads the stored mode");
     await click(again.host.querySelector('button[aria-label="List view"]'));
-    await click(again.host.querySelector('button[aria-label="Copy link to Launch"]'));
-    assert.deepEqual(events.at(-1), ["copy", id(2), `/p/${id(2)}/Launch`]);
+    assert.ok(again.host.querySelector(".index-page-list"), "switches back to list view");
     assert.equal(window.localStorage.getItem("nteract.pages.view"), "list");
     await mounted.pop().unmount();
 

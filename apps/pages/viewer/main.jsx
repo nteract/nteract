@@ -2938,7 +2938,6 @@ function App() {
               inboxCount={inboxCount}
               searchBridge={librarySearchBridge}
               onQuerySync={setDashboardQuery}
-              onCopyLink={copyLink}
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}
               onRetry={retryListing}

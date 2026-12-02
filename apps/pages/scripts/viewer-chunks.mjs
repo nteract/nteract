@@ -189,8 +189,8 @@ const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.mjs";
  * header omni search, the Project filter bar and popover
  * (ProjectFilterBar.jsx), the library's device cache, Inbox count/read-mark
  * sender (comment-inbox-count.mjs, comment-inbox-marks.mjs), profile
- * pictures, and shell boot/preview logic, totaling 596,619 bytes raw
- * (582.6 KiB / 187.7 KiB gzip). The viewer's modules narrow untyped values
+ * pictures, and shell boot/preview logic (~581.3 KiB raw / 187.3 KiB gzip).
+ * The viewer's modules narrow untyped values
  * (errors, stored JSON, server answers) at run time under `@ts-check`; those
  * guards are part of the total and grow with typed coverage. Wordgard,
  * CodeMirror, @automerge/automerge/slim, the Page editor, MarginThreads,
