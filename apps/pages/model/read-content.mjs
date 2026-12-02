@@ -2,7 +2,7 @@ import { validAlignment } from "./node-registry.mjs";
 import { orderedBlockIds } from "./order.mjs";
 import { readableNodeIds } from "./node-ids.mjs";
 import { readableImageIds } from "./image-ids.mjs";
-import { tableRowsInBlock } from "./table-rows.mjs";
+import { splitGfmRow, tableRowsInBlock } from "./table-rows.mjs";
 import { listItemsInBlock } from "./list-items.mjs";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
 import { readViewNode } from "../shared/views.mjs";
@@ -72,15 +72,18 @@ function validateSelectors(doc, args) {
     invalid("context_nodes requires search and an integer from 0 to 2");
 }
 
-/** What `node_ids` names: the keys of the blocks it names, and the
- * addresses of the nodes it names. A block's id selects the block, a node's
- * id the node. With section or search it names blocks only, which scope
- * them. */
+/** What `node_ids` names: the keys of the blocks it names, the addresses
+ * of the top-level nodes it names, and the table rows and list items it
+ * names, as `children`: by `parentKey` of the table or list that holds them,
+ * each `{ id, kind, index }` with the row's or item's index in it. A block's
+ * id selects the block, a node's, row's or item's id that one thing. With
+ * section or search it names blocks only, which scope them. */
 function namedAddresses(doc, args) {
   if (args.node_ids === undefined) return null;
   const index = addressIndex(doc);
   const blocks = new Set(),
-    nodes = new Set();
+    nodes = new Set(),
+    children = new Map();
   for (const id of args.node_ids) {
     let resolved;
     try {
@@ -93,27 +96,29 @@ function namedAddresses(doc, args) {
       fail(
         400,
         "wrong_address_kind",
-        `${id} names an image; read_page reports it in its node's summary.images. node_ids takes a block's or a node's id.`,
-      );
-    if (resolved.kind === "table-row")
-      fail(
-        400,
-        "wrong_address_kind",
-        `${id} names a table row; read_page reports it in its table's rows field. node_ids takes a block's or a node's id.`,
-      );
-    if (resolved.kind === "list-item")
-      fail(
-        400,
-        "wrong_address_kind",
-        `${id} names a list item; read_page reports it in its list's items field. node_ids takes a block's or a node's id.`,
+        `${id} names an image; read_page reports it in its node's summary.images. node_ids takes a block's, a node's, a table row's or a list item's id.`,
       );
     if (resolved.kind === "block") blocks.add(resolved.key);
     else if (args.section !== undefined || args.search !== undefined)
       invalid("With section or search, node_ids takes block ids only");
-    else nodes.add(id);
+    else if (resolved.kind === "table-row" || resolved.kind === "list-item") {
+      const { entry } = resolved.found;
+      const row = resolved.kind === "table-row";
+      const parent = parentKey(resolved.key, row ? entry.tableIndex : entry.listIndex);
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push({
+        id,
+        kind: resolved.kind,
+        index: row ? entry.rowIndex : entry.itemIndex,
+      });
+    } else nodes.add(id);
   }
-  return { blocks, nodes };
+  return { blocks, nodes, children };
 }
+
+/** The key `namedAddresses` files a table's or list's named rows or items
+ * under: its block and its index among the block's top-level nodes. */
+const parentKey = (blockId, nodeIndex) => `${nodeIndex}:${blockId}`;
 
 const visibleText = readVisibleText;
 
@@ -526,22 +531,100 @@ const namedNode = (entry, pageId, viewSummary) => ({
   }),
 });
 
+/** A table row node_ids names, read alone: its line of the table's
+ * Markdown, which insert_markdown after a row takes, and each cell's inline
+ * Markdown in header order, which replace_match with `column` and no
+ * match_text takes as replacement_markdown for the whole cell. Both are null
+ * when the table's Markdown doesn't hold one line per row. */
+function namedTableRow(entry, id, rowIndex) {
+  const lines = markdownFor([entry.node]).split("\n");
+  const line =
+    lines.length === entry.node.content.length + 1
+      ? lines[rowIndex === 0 ? 0 : rowIndex + 1]
+      : undefined;
+  return {
+    node_id: id,
+    block: entry.block,
+    type: "table-row",
+    heading_path: entry.headingPath,
+    table: entry.nodeId,
+    row: rowIndex,
+    markdown: line ?? null,
+    cells: (line !== undefined && splitGfmRow(line)) || null,
+  };
+}
+
+/** A list item node_ids names, read alone: the item with its nested
+ * content, as a one-item list of its list's kind, which insert_markdown after
+ * an item takes. An ordered item reads as item 1. */
+function namedListItem(entry, id, itemIndex) {
+  const item = entry.node.content[itemIndex];
+  return {
+    node_id: id,
+    block: entry.block,
+    type: "list-item",
+    heading_path: entry.headingPath,
+    list: entry.nodeId,
+    index: itemIndex,
+    markdown: markdownFor([entry.node.tag.create([item])]),
+    ...(readKind(entry.node) === "task-list" && { checked: item.mark(TaskChecked) === true }),
+  };
+}
+
+/** Every node node_ids names, in document order: a named top-level node,
+ * then the rows or items it holds that node_ids names, in their order. A row
+ * or item resolves only when this build's reading of its block gives it the
+ * same id (readNodeEntries tableRowIds, listItemIds). */
+function namedEntries(nodes, named, pageId, viewSummary, content) {
+  const out = [];
+  let found = 0;
+  for (const entry of nodes) {
+    if (named.nodes.has(entry.nodeId)) {
+      found++;
+      if (content) out.push(namedNode(entry, pageId, viewSummary));
+    }
+    const children = named.children.get(parentKey(entry.blockId, entry.nodeIndex));
+    if (!children) continue;
+    for (const child of [...children].sort((a, b) => a.index - b.index)) {
+      const ids = child.kind === "table-row" ? entry.tableRowIds : entry.listItemIds;
+      if (ids?.[child.index] !== child.id) continue;
+      found++;
+      if (content)
+        out.push(
+          child.kind === "table-row"
+            ? namedTableRow(entry, child.id, child.index)
+            : namedListItem(entry, child.id, child.index),
+        );
+    }
+  }
+  return { entries: out, found };
+}
+
 /** Pure projection of one captured Automerge document. The caller binds the
  * response to its heads and enforces response/outline budgets. No bytes are
  * silently omitted here. Wrapper-only options are deliberately ignored.
- * `nodes` is present when node_ids names a node. `viewSummary(view_id)` is
+ * `nodes` is present when node_ids names a node, a table row or a list item. `viewSummary(view_id)` is
  * the `{ title, media_type }` of one of the Page's views, or undefined.
  */
 export function projectReadContent(doc, args = {}, { viewSummary } = {}) {
   validateSelectors(doc, args);
   const named = namedAddresses(doc, args),
     { nodes, trees } = indexNodes(doc),
-    inScope = (entry) => !named || named.blocks.has(entry.blockId) || named.nodes.has(entry.nodeId),
+    inScope = (entry) =>
+      !named ||
+      named.blocks.has(entry.blockId) ||
+      named.nodes.has(entry.nodeId) ||
+      named.children.has(parentKey(entry.blockId, entry.nodeIndex)),
     chosen = selectedNodes(nodes, args, inScope),
     outline = nodes.filter(inScope).map((entry) => outlineEntry(entry, doc.page_id, viewSummary)),
     content = args.include_content !== false,
-    selectedNodeEntries = named ? nodes.filter((entry) => named.nodes.has(entry.nodeId)) : [];
-  if (named && selectedNodeEntries.length !== named.nodes.size)
+    namedCount = named
+      ? named.nodes.size + [...named.children.values()].reduce((n, ids) => n + ids.length, 0)
+      : 0,
+    selected = named
+      ? namedEntries(nodes, named, doc.page_id, viewSummary, content)
+      : { entries: [], found: 0 };
+  if (selected.found !== namedCount)
     missing("A node in node_ids has no id in this build's reading of its block");
   const blocks = !content
     ? []
@@ -552,11 +635,7 @@ export function projectReadContent(doc, args = {}, { viewSummary } = {}) {
           .map((key) => agentBlock(doc, key));
   return {
     blocks,
-    ...(named?.nodes.size && {
-      nodes: content
-        ? selectedNodeEntries.map((entry) => namedNode(entry, doc.page_id, viewSummary))
-        : [],
-    }),
+    ...(namedCount && { nodes: selected.entries }),
     outline,
     ...(chosen.selection
       ? { selection: chosen.selection }

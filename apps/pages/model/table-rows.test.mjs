@@ -66,11 +66,26 @@ test("read_page and read_page_changes expose stable row node_ids (header first) 
     rowIds,
   );
 
-  // Reading directly by a row_id is refused with wrong_address_kind.
-  assert.throws(() => projectReadContent(doc, { node_ids: [rowIds[1]] }), {
-    status: 400,
-    code: "wrong_address_kind",
-  });
+  // A row id reads that row alone; the outline carries its table.
+  const byRow = projectReadContent(doc, { node_ids: [rowIds[1]] });
+  assert.deepEqual(byRow.nodes, [
+    {
+      node_id: rowIds[1],
+      block: byNode.nodes[0].block,
+      type: "table-row",
+      heading_path: [],
+      table: tableId,
+      row: 1,
+      markdown: "| #5316 | Open | alice |",
+      cells: ["#5316", "Open", "alice"],
+    },
+  ]);
+  assert.deepEqual(byRow.blocks, []);
+  assert.deepEqual(
+    byRow.outline.map((e) => e.node_id),
+    [tableId],
+  );
+  assert.deepEqual(byRow.selection, { type: "nodes", node_ids: [rowIds[1]] });
 
   // read_page_changes includes rows on changed table nodes.
   const baseHeads = A.getHeads(doc);
@@ -559,4 +574,126 @@ test("conflict_scope target: deleting adjacent rows or post-table paragraphs doe
   ]).doc;
   assert.match(tableInfo(landR4AfterInsPara).markdown, /\| R4 \| Merged \|/);
   assert.match(tableInfo(landR4AfterInsPara).markdown, /Inserted below/);
+});
+
+test("a row read alone writes back unchanged: insert_markdown after it, and each cell by column", () => {
+  const doc = makePage(
+    [
+      "## Tracker",
+      "",
+      "| Item | Status \\| note | Owner |",
+      "| :--- | :---: | ---: |",
+      "| **#5316** `a\\|b` | Open | [alice](https://example.com) |",
+      "| #5317 | Open |  |",
+    ].join("\n"),
+  );
+  const { tableId, rowIds } = tableInfo(doc);
+  const read = (id, at = doc) => projectReadContent(at, { node_ids: [id] }).nodes[0];
+  const header = read(rowIds[0]);
+  assert.deepEqual(header, {
+    node_id: rowIds[0],
+    block: header.block,
+    type: "table-row",
+    heading_path: ["Tracker"],
+    table: tableId,
+    row: 0,
+    markdown: "| Item | Status \\| note | Owner |",
+    cells: ["Item", "Status | note", "Owner"],
+  });
+  for (const [row, id] of rowIds.entries()) {
+    const before = read(id);
+    assert.equal(before.row, row);
+    // insert_markdown after the row takes its markdown as a new row.
+    const { doc: next, result } = edit(doc, [
+      { op: "insert_markdown", after_node_id: id, markdown: before.markdown },
+    ]);
+    const [fresh] = result.edits[0].nodes;
+    assert.deepEqual({ ...read(fresh, next), node_id: id, row }, before);
+    // Each cell, written whole by its column, leaves the row as it was.
+    if (row === 0) continue;
+    let rewritten = doc;
+    for (const [index, column] of header.cells.entries())
+      rewritten = edit(rewritten, [
+        { op: "replace_match", node_id: id, column, replacement_markdown: before.cells[index] },
+      ]).doc;
+    assert.deepEqual(read(id, rewritten), before);
+    assert.equal(tableInfo(rewritten).markdown, tableInfo(doc).markdown);
+  }
+});
+
+test("row ids read with their table's other named nodes in document order", () => {
+  const doc = makePage(`Intro\n\n${SAMPLE_TABLE}\n\n- one\n- two`);
+  const { tableId, rowIds } = tableInfo(doc);
+  const list = projectReadContent(doc).outline.find((e) => e.type === "bullet-list");
+  const read = projectReadContent(doc, {
+    node_ids: [list.items[1].node_id, rowIds[3], tableId, rowIds[1]],
+  });
+  assert.deepEqual(
+    read.nodes.map((n) => [n.type, n.node_id]),
+    [
+      ["table", tableId],
+      ["table-row", rowIds[1]],
+      ["table-row", rowIds[3]],
+      ["list-item", list.items[1].node_id],
+    ],
+  );
+  assert.deepEqual(
+    read.outline.map((e) => e.node_id),
+    [tableId, list.node_id],
+  );
+  // Without content, named rows still resolve and nodes stays empty.
+  const outlineOnly = projectReadContent(doc, { node_ids: [rowIds[2]], include_content: false });
+  assert.deepEqual(outlineOnly.nodes, []);
+  assert.deepEqual(
+    outlineOnly.outline.map((e) => e.node_id),
+    [tableId],
+  );
+  // With section or search, node_ids takes block ids only.
+  assert.throws(() => projectReadContent(doc, { node_ids: [rowIds[1]], search: ["Open"] }), {
+    status: 400,
+    code: "invalid_read_selector",
+  });
+});
+
+test("a row id in a block this build can't place reads as not found, not a crash", () => {
+  const doc = makePage("| a | b |\n| --- | --- |\n| After | 2 |\n| Next | 3 |");
+  const { rowIds } = tableInfo(doc);
+  const key = Object.keys(doc.blocks)[0];
+  const damaged = A.change(A.clone(doc), (draft) =>
+    A.splitBlock(draft, textPath(key), draft.blocks[key].richText.indexOf("After") + 2, {
+      type: new A.ImmutableString("future-chart"),
+      parents: ["table", "table-row", "table-cell"].map((p) => new A.ImmutableString(p)),
+      attrs: {},
+      isEmbed: false,
+    }),
+  );
+  for (const id of rowIds)
+    assert.throws(() => projectReadContent(damaged, { node_ids: [id] }), {
+      status: 404,
+      code: "read_target_not_found",
+    });
+});
+
+test("a row holding an image reads alone, and the write side refuses its markdown", () => {
+  const doc = makePage("| a | b |\n| - | - |\n| ![alt](https://example.com/x.png) y | z |");
+  const { rowIds } = tableInfo(doc);
+  const [row] = projectReadContent(doc, { node_ids: [rowIds[1]] }).nodes;
+  assert.equal(row.markdown, "| ![alt](https://example.com/x.png) y | z |");
+  assert.deepEqual(row.cells, ["![alt](https://example.com/x.png) y", "z"]);
+  assert.throws(
+    () => edit(doc, [{ op: "insert_markdown", after_node_id: rowIds[1], markdown: row.markdown }]),
+    { code: "invalid_edit_selector" },
+  );
+  assert.throws(
+    () =>
+      edit(doc, [
+        {
+          op: "replace_match",
+          node_id: rowIds[1],
+          column: "a",
+          replacement_markdown: row.cells[0],
+        },
+      ]),
+    { code: "invalid_edit_selector" },
+  );
 });
