@@ -1,3 +1,4 @@
+// @ts-check
 // The library's "In the text" section: search_pages results for the query
 // the library lists, above its rows (Library.jsx). Presentational: the
 // section's content comes from bodySearchView (body-search.mjs).
@@ -13,6 +14,28 @@ import { anchorFragment, pageLinkPath, pageTitleSlug } from "../shared/routes.mj
 import { ActivityTime, follow } from "./IndexViews.jsx";
 import { snippetSegments } from "./search-snippet.mjs";
 
+/**
+ * @typedef {{
+ *   anchor?: string | null;
+ *   trail: string[];
+ *   snippet: import("./search-snippet.mjs").SearchSnippetInput;
+ * }} BodySearchMatch
+ * @typedef {{
+ *   page_id: string;
+ *   title?: string;
+ *   source?: string;
+ *   content_updated_at?: string | number | null;
+ *   sections: BodySearchMatch[];
+ * }} BodySearchHit
+ * @typedef {{
+ *   results: BodySearchHit[];
+ *   pending: number;
+ *   partial: boolean;
+ *   stale: boolean;
+ * }} BodySearchView
+ * @typedef {(pageId: string, options: { slug: string | null; anchor: string | null | undefined }) => void} BodySearchOpenHandler
+ */
+
 export const BODY_SEARCH_HEADING = "In the text";
 export const SHARED_CHIP = "Shared with you";
 export const PARTIAL_NOTE = "Some shared Pages could not be checked.";
@@ -21,18 +44,28 @@ export const PARTIAL_NOTE = "Some shared Pages could not be checked.";
 export const SEARCH_COVERAGE =
   "Search covers titles, and text in Pages you own or that are shared with you directly.";
 
-/** The status line for Pages the index is still filling. */
+/** The status line for Pages the index is still filling.
+ * @param {number} pending
+ * @returns {string} */
 export const indexingNote = (pending) =>
   `Indexing ${pending} more ${pending === 1 ? "Page" : "Pages"}. Some matches may be missing.`;
 
 /** A match's headings, outermost first, as one line; "" for text before
- * the first heading. */
+ * the first heading.
+ * @param {string[]} trail
+ * @returns {string} */
 export const headingTrail = (trail) => trail.join(" › ");
 
 /**
  * `section` is bodySearchView's: `{ results, pending, partial, stale }`.
  * `onOpen(pageId, { slug, anchor })` opens a Page in place, as a library row
  * does; `onWarm` starts the editor's chunk on pointer down.
+ * @param {{
+ *   section: BodySearchView;
+ *   now: number;
+ *   onOpen: BodySearchOpenHandler;
+ *   onWarm?: () => void;
+ * }} props
  */
 export function BodySearchSection({ section, now, onOpen, onWarm }) {
   const headingId = useId();
@@ -74,10 +107,19 @@ export function BodySearchSection({ section, now, onOpen, onWarm }) {
   );
 }
 
+/**
+ * @param {{
+ *   result: BodySearchHit;
+ *   now: number;
+ *   onOpen: BodySearchOpenHandler;
+ *   onWarm?: () => void;
+ * }} props
+ */
 function BodySearchResult({ result, now, onOpen, onWarm }) {
   const title = result.title || "Untitled";
   const href = pageLinkPath(result);
   const slug = pageTitleSlug(result.title);
+  /** @param {string | null | undefined} anchor */
   const open = (anchor) => follow(() => onOpen(result.page_id, { slug, anchor }));
   const shared = result.source === "shared";
   const updated = result.content_updated_at;

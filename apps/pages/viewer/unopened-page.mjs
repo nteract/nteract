@@ -1,3 +1,4 @@
+// @ts-check
 // A Page whose host refuses its document format (format-gate.mjs) opens no
 // document here, so its screen is the refusal and, for the Page's owner, a
 // way to move it to Trash. The host decides who that is: the screen asks it
@@ -51,6 +52,33 @@
 import { failureMessage } from "./alerts.mjs";
 import { FORMAT_UNSUPPORTED_CODE } from "./format-gate.mjs";
 
+/**
+ * @typedef {{ trashed?: boolean; canRestore?: boolean; canDelete?: boolean }} UnopenedAccessInfo
+ * @typedef {(
+ *   | { name: "checking"; message?: string }
+ *   | { name: "reader"; message?: string }
+ *   | { name: "owner"; message?: string }
+ *   | { name: "inTrash"; message?: string }
+ *   | { name: "trashing"; nonce: string }
+ *   | { name: "failed"; nonce: string; message: string }
+ *   | { name: "trashed" }
+ * )} UnopenedPageState
+ * @typedef {(
+ *   | { type: "answered"; access?: UnopenedAccessInfo | null }
+ *   | { type: "unanswered" }
+ *   | { type: "trash"; nonce: string }
+ *   | { type: "succeeded" }
+ *   | { type: "failed"; message: string }
+ *   | { type: "refused"; message: string }
+ * )} UnopenedPageEvent
+ * @typedef {(
+ *   | { type: "check" }
+ *   | { type: "trash"; nonce: string }
+ *   | { type: "leave" }
+ * )} UnopenedPageEffect
+ */
+
+/** @type {readonly string[]} */
 export const STATES = Object.freeze([
   "checking",
   "reader",
@@ -60,6 +88,7 @@ export const STATES = Object.freeze([
   "failed",
   "trashed",
 ]);
+/** @type {readonly string[]} */
 export const EVENTS = Object.freeze([
   "answered",
   "unanswered",
@@ -68,17 +97,28 @@ export const EVENTS = Object.freeze([
   "failed",
   "refused",
 ]);
+/** @type {Readonly<UnopenedPageState>} */
 export const UNOPENED_INITIAL = Object.freeze({ name: "checking" });
 
+/**
+ * @param {UnopenedPageState} state
+ * @returns {{ state: UnopenedPageState; effects: UnopenedPageEffect[] }}
+ */
 const stay = (state) => ({ state, effects: [] });
-/** `{ name }`, with the refused move's `message` a re-check carries. */
+/** `{ name }`, with the refused move's `message` a re-check carries.
+ * @param {Extract<UnopenedPageState, { name: "checking" }>} state
+ * @param {"reader" | "owner" | "inTrash"} name
+ * @returns {Extract<UnopenedPageState, { name: "reader" | "owner" | "inTrash" }>} */
 const carried = (state, name) => ({
   name,
   ...(state.message !== undefined && { message: state.message }),
 });
 
 /** The next state and its effects. Pure: an event that changes nothing
- * returns the same state object and no effects. */
+ * returns the same state object and no effects.
+ * @param {UnopenedPageState} state
+ * @param {UnopenedPageEvent} event
+ * @returns {{ state: UnopenedPageState; effects: UnopenedPageEffect[] }} */
 export function unopenedPageStep(state, event) {
   if (!STATES.includes(state?.name)) throw Error(`Unknown unopened Page state ${state?.name}`);
   switch (event?.type) {
@@ -99,7 +139,7 @@ export function unopenedPageStep(state, event) {
         : stay(state);
     case "trash": {
       if (state.name !== "owner" && state.name !== "failed") return stay(state);
-      const nonce = state.nonce ?? event.nonce;
+      const nonce = state.name === "failed" ? (state.nonce ?? event.nonce) : event.nonce;
       return { state: { name: "trashing", nonce }, effects: [{ type: "trash", nonce }] };
     }
     case "succeeded":
@@ -118,12 +158,15 @@ export function unopenedPageStep(state, event) {
         effects: [{ type: "check" }],
       };
   }
-  throw Error(`Unknown unopened Page event ${event?.type}`);
+  const unknownEvent = /** @type {{ type?: unknown }} */ (event);
+  throw Error(`Unknown unopened Page event ${unknownEvent?.type}`);
 }
 
 /** The action a state offers: "trash" (Move to Trash), "trashView" (open
  * Trash), or null. Only a host answer that this account owns the Page
- * reaches a state that offers one. */
+ * reaches a state that offers one.
+ * @param {UnopenedPageState} state
+ * @returns {"trash" | "trashView" | null} */
 export function unopenedAction(state) {
   if (state.name === "owner" || state.name === "failed" || state.name === "trashing")
     return "trash";
@@ -144,39 +187,60 @@ const NOT_APPLIED = "This Page changed before it could move to Trash.";
  *   or a `retryable` error. The move may have landed: `failed`.
  * - with the host's own JSON 4xx, a definite refusal that changed nothing,
  *   except lifecycle_unsettled, which may still apply: `refused`.
- * A 2xx marked superseded or not applied is settled too: `refused`. */
+ * A 2xx marked superseded or not applied is settled too: `refused`.
+ * @param {unknown} error
+ * @param {unknown} [result]
+ * @returns {{ type: "succeeded" } | { type: "failed"; message: string } | { type: "refused"; message: string }} */
 export function trashOutcome(error, result) {
-  if (error === undefined)
-    return result?.superseded || result?.applied === false
+  if (error === undefined) {
+    const receipt =
+      result !== null && typeof result === "object"
+        ? /** @type {{ superseded?: unknown; applied?: unknown }} */ (result)
+        : null;
+    return receipt?.superseded || receipt?.applied === false
       ? { type: "refused", message: NOT_APPLIED }
       : { type: "succeeded" };
+  }
   const message = failureMessage(error);
+  const err =
+    error !== null && typeof error === "object"
+      ? /** @type {{ status?: unknown; code?: unknown; retryable?: unknown }} */ (error)
+      : null;
   const settled =
-    Number.isInteger(error?.status) &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.code !== STILL_SETTLING &&
-    error.code !== "INVALID_RESPONSE" &&
-    !error.retryable;
+    typeof err?.status === "number" &&
+    Number.isInteger(err.status) &&
+    err.status >= 400 &&
+    err.status < 500 &&
+    err.code !== STILL_SETTLING &&
+    err.code !== "INVALID_RESPONSE" &&
+    !err.retryable;
   return { type: settled ? "refused" : "failed", message };
 }
 
 /** Whether `error` is the host refusing a Page's document format: discovery's
- * 409, or the socket's admission stop (signingKeyRefused). */
+ * 409, or the socket's admission stop (signingKeyRefused).
+ * @param {unknown} error
+ * @returns {boolean} */
 export function formatRefused(error) {
-  return (
-    error?.code === FORMAT_UNSUPPORTED_CODE || error?.admission?.code === FORMAT_UNSUPPORTED_CODE
-  );
+  const err =
+    error !== null && typeof error === "object"
+      ? /** @type {{ code?: unknown; admission?: { code?: unknown } }} */ (error)
+      : null;
+  return err?.code === FORMAT_UNSUPPORTED_CODE || err?.admission?.code === FORMAT_UNSUPPORTED_CODE;
 }
 
-/** Whether a session's host stopped it for the Page's document format. */
+/** Whether a session's host stopped it for the Page's document format.
+ * @param {{ formatGate?: { name?: string } | null } | null | undefined} session
+ * @returns {boolean} */
 export const sessionFormatStopped = (session) => session?.formatGate?.name === "stopped";
 
 /** delete_page's arguments from the browser. `heads` are the Page heads this
  * tab shows; the host refuses the move if a peer's edit landed first
  * (BROWSER_TRASH_GUARD). A Page whose documents the host doesn't open has
  * none to match, and the host refuses a move that sends them, so `heads` is
- * undefined there and the argument is left out. */
+ * undefined there and the argument is left out.
+ * @param {{ pageId: string; principal: string; nonce: string; heads?: readonly string[] }} options
+ * @returns {{ page_id: string; expected_principal: string; base_heads?: readonly string[]; nonce: string }} */
 export function trashArguments({ pageId, principal, nonce, heads }) {
   return {
     page_id: pageId,

@@ -1,3 +1,4 @@
+// @ts-check
 // The open Page's title in the address bar: `/p/<id>/<slug>`, with the slug
 // pageTitleSlug derives from the title (shared/routes.mjs).
 //
@@ -16,6 +17,20 @@
 import { EMPTY, Subject, distinctUntilChanged, map, switchMap, timer } from "rxjs";
 import { pagePath, pageTitleSlug, readPageRoute } from "../shared/routes.mjs";
 
+/**
+ * @typedef {{
+ *   pageId: string;
+ *   hidden?: boolean;
+ *   doc?: { title?: unknown } | null;
+ *   subscribe: (listener: () => void) => () => void;
+ * }} TitleSessionLike
+ * @typedef {{
+ *   history?: import("../shared/routes.mjs").HistoryLike;
+ *   location?: { readonly href: string };
+ *   scheduler?: import("rxjs").SchedulerLike;
+ * }} FollowTitleOptions
+ */
+
 /** Quiet time after the last title change before the address follows it. */
 export const ADDRESS_SLUG_DEBOUNCE_MS = 1_000;
 
@@ -25,6 +40,10 @@ export const ADDRESS_SLUG_DEBOUNCE_MS = 1_000;
  * for that same Page changes, and only its path: the title's slug replaces
  * whatever slug it shows, and its search and fragment stay. Null when the
  * title gives no slug, or the path already carries it.
+ * @param {unknown} href
+ * @param {string | null | undefined} pageId
+ * @param {unknown} title
+ * @returns {string | null}
  */
 export function addressSlugPath(href, pageId, title) {
   if (typeof href !== "string" || !pageId) return null;
@@ -39,7 +58,9 @@ export function addressSlugPath(href, pageId, title) {
 }
 
 /** The title `session` shows now, or null while it has no document or hides
- * its Page. */
+ * its Page.
+ * @param {TitleSessionLike | null | undefined} session
+ * @returns {string | null} */
 export const sessionTitle = (session) =>
   session && !session.hidden && typeof session.doc?.title === "string" ? session.doc.title : null;
 
@@ -47,12 +68,16 @@ export const sessionTitle = (session) =>
  * Keep the address on `session`'s title while the session is open. `session`
  * is a PageSession: its `pageId`, `doc`, `hidden` and `subscribe`. Returns the
  * stop function; nothing is written after it runs.
+ * @param {TitleSessionLike} session
+ * @param {FollowTitleOptions} [options]
+ * @returns {() => void}
  */
 export function followTitleInAddress(
   session,
   { history = globalThis.history, location = globalThis.location, scheduler } = {},
 ) {
   if (!history || !location) return () => {};
+  /** @type {Subject<string | null>} */
   const titles = new Subject();
   const subscription = titles
     .pipe(

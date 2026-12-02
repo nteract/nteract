@@ -1,12 +1,22 @@
+// @ts-check
 // Geometry for the inline comment composer. Pure functions over client
 // rectangles so the placement rules can be tested without a browser.
 
+/**
+ * @typedef {{ left: number; top: number; right: number; bottom: number }} ClientRectBox
+ * @typedef {{ left: number; top: number; placement: "below" | "above" }} CommentPopoverPlacement
+ * @typedef {{ offsetTop: number; height: number }} VisualViewportSlice
+ */
+
+/** @param {...unknown} values */
 const finite = (...values) => values.every(Number.isFinite);
 
 /**
  * The box a passage occupies, from the client rects of its highlighted
  * segments. Horizontal placement starts at the passage's first character;
  * vertical placement spans every line. Returns null when nothing is visible.
+ * @param {Iterable<ClientRectBox>} rects
+ * @returns {ClientRectBox | null}
  */
 export function passageRect(rects) {
   const visible = [...rects].filter(
@@ -28,6 +38,16 @@ export function passageRect(rects) {
  * bottom it flips above; when neither side fits, it takes the side with more
  * room. Either way it is clamped inside the viewport, so a passage scrolled
  * out of view leaves the popover pinned to the nearest edge.
+ * @param {{
+ *   anchor: ClientRectBox | null | undefined;
+ *   width: number;
+ *   height: number;
+ *   viewport: ClientRectBox | null | undefined;
+ *   margin?: number;
+ *   gap?: number;
+ *   align?: "start" | "end";
+ * }} options
+ * @returns {CommentPopoverPlacement | null}
  */
 export function commentPopoverPosition({
   anchor,
@@ -38,9 +58,9 @@ export function commentPopoverPosition({
   gap = 8,
   align = "start",
 }) {
-  const { left, top, right, bottom } = viewport ?? {};
+  if (!anchor || !viewport) return null;
+  const { left, top, right, bottom } = viewport;
   if (
-    !anchor ||
     !finite(anchor.left, anchor.top, anchor.bottom, width, height, left, top, right, bottom) ||
     width <= 0 ||
     height <= 0
@@ -52,6 +72,11 @@ export function commentPopoverPosition({
   const fitsAbove = above >= top + margin;
   const placement =
     fitsBelow || (!fitsAbove && bottom - anchor.bottom >= anchor.top - top) ? "below" : "above";
+  /**
+   * @param {number} value
+   * @param {number} low
+   * @param {number} high
+   */
   const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
   return {
     left: Math.round(
@@ -78,9 +103,16 @@ export function commentPopoverPosition({
  * `layoutHeight` is the layout viewport's height (the fixed-position
  * containing block). Returns the sheet's `bottom` offset and `maxHeight` in
  * CSS pixels, or null to keep the stylesheet's placement.
+ * @param {{
+ *   visualViewport: VisualViewportSlice | null | undefined;
+ *   layoutHeight: number;
+ *   maxHeight?: number;
+ * }} options
+ * @returns {{ bottom: number; maxHeight: number } | null}
  */
 export function commentSheetPosition({ visualViewport, layoutHeight, maxHeight = 560 }) {
-  const { offsetTop, height } = visualViewport ?? {};
+  if (!visualViewport) return null;
+  const { offsetTop, height } = visualViewport;
   if (!finite(offsetTop, height, layoutHeight) || height <= 0 || layoutHeight <= 0) return null;
   return {
     bottom: Math.max(0, Math.round(layoutHeight - (offsetTop + height))),

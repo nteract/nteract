@@ -1,3 +1,4 @@
+// @ts-check
 import { startEarlyConnect, startEarlySession } from "./early-session.mjs";
 import { applyTheme, readThemePreferences } from "./theme.mjs";
 import { readPageRoute } from "../shared/routes.mjs";

@@ -1,3 +1,4 @@
+// @ts-check
 // Page block writers and readers: a block's Markdown projection, and the
 // writes that replace a block's rich text from Markdown, an image or a node.
 import { markerType } from "./node-registry.mjs";
@@ -28,30 +29,84 @@ import { pageSpans, richDoc } from "./richtext-spans.mjs";
 import { nativeRead, readMarkdown, readKind } from "./native-read.mjs";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {import("../types/pages.d.ts").PageBlock} PageBlock
+ * @typedef {import("../types/pages.d.ts").PagesSourceBinding} PagesSourceBinding
+ * @typedef {import("./block-reads.mjs").BlockReads} BlockReads
+ * @typedef {import("wordgard/doc").Node} WordgardNode
+ * @typedef {import("wordgard/doc").Leaf} WordgardLeaf
+ * @typedef {{ text: string; href: string | null }} KeptNodeLine
+ * @typedef {{
+ *   type: unknown;
+ *   name: string;
+ *   one: string;
+ *   line(param: unknown): KeptNodeLine | null;
+ *   looksLike(line: KeptNodeLine): boolean;
+ *   insert: string;
+ * }} KeptNodeKind
+ * @typedef {{
+ *   node: WordgardLeaf;
+ *   path: string;
+ *   instance: string;
+ *   kind: KeptNodeKind;
+ *   occurrence: number | null;
+ * }} KeptNodeEntry
+ * @typedef {{
+ *   src: string;
+ *   dark_src?: string | null;
+ *   alt: string;
+ *   title?: string | null;
+ *   align?: string;
+ * }} ImageSpansInput
+ */
+
+/** @param {A.Doc<PageDoc>} doc */
+const stampable = (doc) =>
+  /** @type {import("./schema-features.mjs").StampableDoc} */ (/** @type {unknown} */ (doc));
+
 /** A block's Markdown projection. `pageId` is the Page holding the block; a
  * dataframe naming another Page's asset then reads as an unknown-node
- * notice. The read projection does not change or validate stored content. */
+ * notice. The read projection does not change or validate stored content.
+ * @param {A.Doc<{ richText: string }>} block
+ * @param {string} [pageId]
+ * @returns {string}
+ */
 export function blockMarkdown(block, pageId) {
   return readMarkdown(nativeRead(block, pageId).nodes);
 }
 
 // Rich writers stamp the schema features their spans need in the same change.
+/**
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} id
+ * @param {A.Span[]} spans
+ * @returns {void}
+ */
 function writeMarkdownSpans(doc, id, spans) {
   // Compare stored values, not their Markdown or tolerant read projection.
   // Keep marker/attribute representation and every hidden field significant.
+  /**
+   * @param {unknown} value
+   * @returns {unknown}
+   */
   const key = (value) => {
     if (A.isImmutableString(value)) return ["immutable", String(value)];
     if (Array.isArray(value)) return ["array", value.map(key)];
-    if (value && typeof value === "object")
+    if (value && typeof value === "object") {
+      const record = /** @type {Record<string, unknown>} */ (value);
       return [
         "object",
-        Object.keys(value)
+        Object.keys(record)
           .sort()
-          .map((name) => [name, key(value[name])]),
+          .map((name) => [name, key(record[name])]),
       ];
+    }
     return [typeof value, value];
   };
+  /** @param {readonly A.Span[]} input */
   const runs = (input) => {
+    /** @type {A.Span[]} */
     const out = [];
     for (const span of input) {
       if (span.type !== "text") {
@@ -72,20 +127,33 @@ function writeMarkdownSpans(doc, id, spans) {
   // compare as stored.
   if (runs(A.spans(doc, path)) === runs(spans)) return;
   updateSpansExactly(doc, path, spans, updateSpansConfig);
-  stampSpans(doc, spans);
+  stampSpans(stampable(doc), spans);
 }
 
 // Agent-written Markdown refuses math and HTML (`parseAgentMarkdown`); pass
 // `literal: true` for stored source, which keeps them as text instead.
+/**
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} id
+ * @param {string} source
+ * @param {{ literal?: boolean }} [options]
+ * @returns {void}
+ */
 export function setRichMarkdown(doc, id, source, { literal = false } = {}) {
   const spans = literal ? pageSpans(parseMarkdown(source)) : markdownSpans(source);
   updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
-  stampSpans(doc, spans);
+  stampSpans(stampable(doc), spans);
 }
-/** The encoded spans of agent-written Markdown. */
+/** The encoded spans of agent-written Markdown.
+ * @param {string} source
+ * @returns {A.Span[]}
+ */
 export const markdownSpans = (source) => pageSpans(parseAgentMarkdown(source));
 /** The encoded spans of one paragraph holding one image. Alt text is
- * content, never Markdown syntax, so the embed is built directly. */
+ * content, never Markdown syntax, so the embed is built directly.
+ * @param {ImageSpansInput} input
+ * @returns {A.Span[]}
+ */
 export function imageSpans({ src, dark_src = null, alt, title = null, align = "inline" }) {
   const attrs = {
     src,
@@ -97,13 +165,17 @@ export function imageSpans({ src, dark_src = null, alt, title = null, align = "i
   return pageSpans(schema.doc([Paragraph.create([PagesImage.of(attrs)])]));
 }
 /** The encoded spans of one node with no Markdown form: a dataframe or a
- * view. */
+ * view.
+ * @param {{ type: string; attrs: unknown }} input
+ * @returns {A.Span[]}
+ */
 export function nodeSpans({ type, attrs }) {
+  const view = type === VIEW_BLOCK ? readViewNode(attrs) : null;
   const node =
     type === DATAFRAME_BLOCK
       ? PagesDataframe.of(dataframeAttrs(attrs))
-      : type === VIEW_BLOCK && readViewNode(attrs)
-        ? PagesView.of(readViewNode(attrs))
+      : view
+        ? PagesView.of(view)
         : null;
   if (!node) throw Error(`Unsupported node type: ${type}`);
   return pageSpans(schema.doc([node]));
@@ -127,7 +199,12 @@ export function nodeSpans({ type, attrs }) {
  * draws it from its surviving child's parents and names it by that child's
  * marker, so restoring its marker would only move its node id. Returns
  * whether it wrote. `reads`, a batch's reads (model/block-reads.mjs),
- * supplies the block's spans; the caller drops them when this writes. */
+ * supplies the block's spans; the caller drops them when this writes.
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} id
+ * @param {BlockReads} [reads]
+ * @returns {boolean}
+ */
 export function repairBlockMarkers(doc, id, reads) {
   const path = textPath(id);
   let spans = reads ? reads.spans(id) : A.spans(doc, path);
@@ -135,51 +212,79 @@ export function repairBlockMarkers(doc, id, reads) {
   if (decoded.lossy && decoded.newer) return false;
   let wrote = false;
   if (decoded.moved.length) {
-    const drawn = new Map(decoded.moved.map(({ at, parents }) => [at, parents]));
+    /** @type {Map<number, readonly string[]>} */
+    const drawn = new Map(
+      decoded.moved.map((/** @type {{ at: number; parents: readonly string[] }} */ entry) => [
+        entry.at,
+        entry.parents,
+      ]),
+    );
     let at = 0;
+    /** @type {A.Span[]} */
     const repaired = spans.map((span) => {
       const parents = span.type === "block" ? drawn.get(at) : undefined;
       at += span.type === "text" ? span.value.length : 1;
-      return parents
-        ? {
-            ...span,
-            value: { ...span.value, parents: parents.map((name) => new A.ImmutableString(name)) },
-          }
-        : span;
+      if (!parents || span.type !== "block") return span;
+      return {
+        ...span,
+        value: {
+          ...span.value,
+          parents: parents.map((name) => new A.ImmutableString(name)),
+        },
+      };
     });
     updateSpansExactly(doc, path, repaired, updateSpansConfig);
-    stampSpans(doc, repaired);
+    stampSpans(stampable(doc), repaired);
     wrote = true;
     spans = A.spans(doc, path);
     decoded = decode(spans);
     if (decoded.lossy) return wrote;
   }
   for (const { at, markers } of [...decoded.unmarked].reverse())
-    markers.forEach(({ type, parents }, i) =>
-      A.splitBlock(doc, path, at + i, {
-        type: new A.ImmutableString(type),
-        parents: parents.map((parent) => new A.ImmutableString(parent)),
-        attrs: {},
-        isEmbed: false,
-      }),
+    markers.forEach(
+      (
+        /** @type {{ type: string; parents: readonly string[] }} */ marker,
+        /** @type {number} */ i,
+      ) =>
+        A.splitBlock(doc, path, at + i, {
+          type: new A.ImmutableString(marker.type),
+          parents: marker.parents.map((parent) => new A.ImmutableString(parent)),
+          attrs: {},
+          isEmbed: false,
+        }),
     );
   return wrote || decoded.unmarked.length > 0;
 }
-/** Write one empty paragraph, with its marker, as a block's whole content. */
+/** Write one empty paragraph, with its marker, as a block's whole content.
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} id
+ * @returns {void}
+ */
 export function setRichEmpty(doc, id) {
   const spans = pageSpans(schema.doc([Paragraph.create([])]));
   updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
 }
+/**
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} id
+ * @param {ImageSpansInput} image
+ * @returns {void}
+ */
 export function setRichImage(doc, id, image) {
   const spans = imageSpans(image);
   updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
-  stampSpans(doc, spans);
+  stampSpans(stampable(doc), spans);
 }
-/** Write one node with no Markdown form as a block's whole content. */
+/** Write one node with no Markdown form as a block's whole content.
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} id
+ * @param {{ type: string; attrs: unknown }} node
+ * @returns {void}
+ */
 export function setRichNode(doc, id, node) {
   const spans = nodeSpans(node);
   updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
-  stampSpans(doc, spans);
+  stampSpans(stampable(doc), spans);
 }
 
 // The nodes with no Markdown form that a rewrite keeps, each read back as a
@@ -187,17 +292,24 @@ export function setRichNode(doc, id, node) {
 // (a dataframe's) or plain text with `href` null (a view's), or null for
 // attrs this build can't read; `looksLike(line)` is true for a line
 // that reads as one of them; the rest name it in a refusal.
+/** @type {readonly KeptNodeKind[]} */
 const KEPT_NODES = Object.freeze([
   {
     type: PagesDataframe,
     name: DATAFRAME_BLOCK,
     one: "a dataframe",
-    line: (param) =>
-      readDataframe(param)
-        ? param.binding
-          ? { text: dataframeLine(param), href: null }
-          : { text: dataframeLabel(param.title), href: param.src }
-        : null,
+    line: (param) => {
+      if (!readDataframe(param)) return null;
+      const attrs =
+        /** @type {{ title?: string | null; binding?: PagesSourceBinding; src?: string }} */ (
+          param
+        );
+      if (attrs.binding) {
+        const text = dataframeLine(attrs);
+        return text === null ? null : { text, href: null };
+      }
+      return { text: dataframeLabel(attrs.title), href: attrs.src ?? null };
+    },
     looksLike: (line) => /^Dataframe(: .*)?$/.test(line.text) && parseAssetPath(line.href) !== null,
     insert: "insert_node with its asset_id or binding",
   },
@@ -215,7 +327,9 @@ const KEPT_NODES = Object.freeze([
     insert: "insert_node with its view_id",
   },
 ]);
+/** @param {WordgardNode} node */
 const keptKind = (node) => KEPT_NODES.find((kind) => kind.type === node.type);
+/** @param {string} text */
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
 
 /**
@@ -244,12 +358,18 @@ const capital = (text) => text[0].toUpperCase() + text.slice(1);
  * - reads like a dataframe the block doesn't hold;
  * - for a view, has an identical line added or removed anywhere in the
  *   block, which makes the rewrite ambiguous.
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} id
+ * @param {string} source
+ * @returns {void}
  */
 export function setRichMarkdownKeepingNodes(doc, id, source) {
   const block = doc.blocks[id];
   const images = A.spans(block, ["richText"]).filter(
+    /** @returns {s is Extract<A.Span, { type: "block" }>} */
     (s) => s.type === "block" && String(s.value.type) === "image",
   );
+  /** @returns {never} */
   const refuseImage = () => {
     throw Object.assign(
       Error(
@@ -259,18 +379,27 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
     );
   };
   if (images.some((s) => !imageAttrs(s.value.attrs))) refuseImage();
-  const opaqueImages = images.filter((s) =>
-    Object.keys(s.value.attrs).some((k) => !["src", "alt", "title"].includes(k)),
-  );
+  const opaqueImages = images.filter((s) => {
+    const attrs = /** @type {Record<string, unknown>} */ (s.value.attrs ?? {});
+    return Object.keys(attrs).some((k) => !["src", "alt", "title"].includes(k));
+  });
+  /**
+   * @param {A.Span[]} spans
+   * @returns {A.Span[]}
+   */
   const keepImages = (spans) => {
-    const key = (s) =>
-      JSON.stringify([
+    /** @param {Extract<A.Span, { type: "block" }>} s */
+    const key = (s) => {
+      const attrs = /** @type {Record<string, unknown>} */ (s.value.attrs ?? {});
+      return JSON.stringify([
         markerParents(s.value),
-        ...["src", "alt", "title"].map((k) => String(s.value.attrs[k] ?? "")),
+        ...["src", "alt", "title"].map((k) => String(attrs[k] ?? "")),
       ]);
+    };
     for (const original of opaqueImages) {
       const identity = key(original);
       const candidates = spans.filter(
+        /** @returns {s is Extract<A.Span, { type: "block" }>} */
         (s) => s.type === "block" && String(s.value.type) === "image" && key(s) === identity,
       );
       // Even identical duplicates have no stable correspondence in Markdown.
@@ -284,19 +413,34 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
   // The line a textblock holds when its whole text is one link, or one run
   // of unformatted text (href null): the shapes of a kept node's read-back
   // line. Table cells hold their text directly.
+  /**
+   * @param {WordgardNode} node
+   * @returns {KeptNodeLine | null}
+   */
   const lineLink = (node) => {
-    const only = node.type.spec.inlineContent && node.content.length === 1 ? node.content[0] : null;
+    const only =
+      node.isPlot && node.type.spec.inlineContent && node.content.length === 1
+        ? node.content[0]
+        : null;
     if (!only?.isText) return null;
-    const link = only.mark(PagesLink);
-    if (link) return { href: link.href, text: only.param };
-    return only.marks.length ? null : { href: null, text: only.param };
+    const link = /** @type {{ href: string } | undefined} */ (only.mark(PagesLink));
+    const text = String(only.param);
+    if (link) return { href: link.href, text };
+    return only.marks.length ? null : { href: null, text };
   };
   // A container's place: its kind and its ordinal among same-kind siblings,
   // under its parent's place. Two quotes, or two list items, never share
   // one; a paragraph added beside a container leaves its place unchanged.
+  /**
+   * @param {WordgardNode} node
+   * @param {string} parent
+   * @returns {(string | null)[]}
+   */
   const containers = (node, parent) => {
+    /** @type {Map<string | undefined, number>} */
     const ordinals = new Map();
-    return (node.content ?? []).map((child) => {
+    const content = node.isPlot ? node.content : [];
+    return content.map((child) => {
       if (!child.isPlot || child.type.spec.inlineContent) return null;
       const kind = readKind(child);
       const n = ordinals.get(kind) ?? 0;
@@ -308,7 +452,12 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
   // many textblocks and kept nodes reading that same text come before the
   // view in the whole block, in reading order, and `instance` is its
   // container's place.
+  /** @type {Map<string, number>} */
   const storedTexts = new Map();
+  /**
+   * @param {Map<string, number>} counts
+   * @param {string} text
+   */
   const countText = (counts, text) => {
     const n = counts.get(text) ?? 0;
     counts.set(text, n + 1);
@@ -316,22 +465,34 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
   };
   // Each kept node with its container path: the node types from the block's
   // root down to it, "" at the top level.
+  /** @type {KeptNodeEntry[]} */
   const existing = [];
-  (function collect(node, path, instance) {
+  /**
+   * @param {WordgardNode} node
+   * @param {string} path
+   * @param {string} instance
+   */
+  function collect(node, path, instance) {
     const places = containers(node, instance);
-    (node.content ?? []).forEach((child, index) => {
+    const content = node.isPlot ? node.content : [];
+    content.forEach((child, index) => {
       const kind = keptKind(child);
-      if (kind) {
+      if (kind && child.isLeaf) {
         const own = kind.line(child.param);
         const occurrence = own?.href === null ? countText(storedTexts, own.text) : null;
         existing.push({ node: child, path, instance, kind, occurrence });
-      } else if (child.type.spec.inlineContent) {
+      } else if (child.isPlot && child.type.spec.inlineContent) {
         const line = lineLink(child);
         if (line?.href === null) countText(storedTexts, line.text);
       } else if (places[index])
-        collect(child, path ? `${path}/${readKind(child)}` : readKind(child), places[index]);
+        collect(
+          child,
+          path ? `${path}/${readKind(child)}` : String(readKind(child)),
+          places[index],
+        );
     });
-  })(richDoc(block), "", "");
+  }
+  collect(richDoc(block), "", "");
   // Every stored one counts, readable or not: one whose attrs this build
   // can't read never matches a line, so the rewrite is refused rather than
   // dropping it.
@@ -349,9 +510,13 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
   // occurrence, a dataframe by its container path and line, first stored
   // first: one lookup per line, so a rewrite is linear in its lines.
   const pending = new Set(existing);
+  /** @param {KeptNodeLine} line */
   const lineKey = (line) => `${line.href ?? ""}\n${line.text}`;
+  /** @type {Map<string, KeptNodeEntry>} */
   const nodesByText = new Map();
+  /** @type {Map<string, KeptNodeEntry[]>} */
   const framesByLine = new Map();
+  /** @type {Map<string, KeptNodeEntry[]>} */
   const entriesByLine = new Map();
   for (const entry of existing) {
     const own = entry.kind.line(entry.node.param);
@@ -364,27 +529,45 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
       framesByLine.set(frameKey, [...(framesByLine.get(frameKey) ?? []), entry]);
     }
   }
+  /**
+   * @param {string} path
+   * @param {KeptNodeLine} line
+   */
   const takeFrame = (path, line) => {
     const queue = framesByLine.get(`${path}\n${lineKey(line)}`) ?? [];
     const entry = queue.find((candidate) => pending.has(candidate));
     if (entry) pending.delete(entry);
     return entry;
   };
+  /**
+   * @param {string} message
+   * @returns {never}
+   */
   const refuse = (message) => {
     throw Object.assign(Error(message), { code: "markdownless_node" });
   };
   // Look-alike lines the walk found, `problem → kind`; the most specific
   // problem is reported.
+  /** @type {Map<"duplicate" | "moved" | "foreign", KeptNodeKind>} */
   const problems = new Map();
   // Text lines the walk has read, by text, and the kept nodes whose line
   // stood at their count but not in their own container.
+  /** @type {Map<string, number>} */
   const sourceTexts = new Map();
+  /** @type {Set<KeptNodeEntry>} */
   const textElsewhere = new Set();
   // Views whose line stood at their count and container kinds, but in
   // another quote or list item than the one they're stored in.
+  /** @type {Set<KeptNodeEntry>} */
   const shifted = new Set();
+  /**
+   * @param {WordgardNode} node
+   * @param {string} path
+   * @param {string} instance
+   * @returns {WordgardNode}
+   */
   const restore = (node, path, instance) => {
-    const line = node.type.spec.inlineContent ? lineLink(node) : null;
+    const line = node.isPlot && node.type.spec.inlineContent ? lineLink(node) : null;
     // A text line brings a view back only as the same count of that text in
     // the block and in the view's own container instance, as a paragraph.
     // A line reading as no stored view's is prose.
@@ -425,7 +608,7 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
       return node;
     }
     if (!node.isPlot || node.type.spec.inlineContent) return node;
-    const inner = node === tree ? "" : path ? `${path}/${readKind(node)}` : readKind(node);
+    const inner = node === tree ? "" : path ? `${path}/${readKind(node)}` : String(readKind(node));
     const places = containers(node, instance);
     // A container passes down its own place; any other child sits in this one.
     const children = node.content.map((child, index) =>
@@ -438,7 +621,8 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
   // A view's text added or removed anywhere in the block leaves no way to
   // tell which line is the view's: refused, never guessed. A view left with
   // no line at all is refused below with what it needs.
-  const textOf = (entry) => entry.kind.line(entry.node.param).text;
+  /** @param {KeptNodeEntry} entry */
+  const textOf = (entry) => entry.kind.line(entry.node.param)?.text ?? "";
   const ambiguous = existing.find(
     (entry) =>
       entry.occurrence !== null &&
@@ -450,19 +634,27 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
       `This block's Markdown has ${sourceTexts.get(textOf(ambiguous)) ?? 0} lines reading ${textOf(ambiguous)}, where the block stores ${storedTexts.get(textOf(ambiguous))}, its ${ambiguous.kind.name}'s line included, so the ${ambiguous.kind.name}'s line is unclear. Keep those lines as read_page shows them; change the text around them, or use replace_match for that text.`,
     );
   const unmatched = existing.filter((entry) => pending.has(entry));
-  const container = (entry) => (/quote/.test(entry.path.split("/").at(-1)) ? "quote" : "list item");
+  /** @param {KeptNodeEntry} entry */
+  const container = (entry) =>
+    /quote/.test(entry.path.split("/").at(-1) ?? "") ? "quote" : "list item";
   const moved = unmatched.find((entry) => shifted.has(entry));
-  if (moved && !unmatched.some((entry) => textElsewhere.has(entry)))
+  if (moved && !unmatched.some((entry) => textElsewhere.has(entry))) {
+    const movedView = moved.kind.name === VIEW_BLOCK ? readViewNode(moved.node.param) : null;
+    const movedParams = /** @type {{ binding?: PagesSourceBinding }} */ (moved.node.param);
+    const movedId = movedView ? movedView.view_id : movedParams.binding?.source_id;
     refuse(
-      `The ${container(moved)} holding ${moved.kind.name} ${moved.kind.name === VIEW_BLOCK ? readViewNode(moved.node.param).view_id : moved.node.param.binding.source_id} changed position: a ${container(moved)} was added, removed or moved before it, or the ${moved.kind.name}'s line went into another ${container(moved)}. A Markdown rewrite can't follow a ${moved.kind.name} through that. Make the structural change with insert_node, move_nodes and delete_node by node_id, or change only text outside the ${moved.kind.name}'s ${container(moved)} with replace_match or insert_markdown.`,
+      `The ${container(moved)} holding ${moved.kind.name} ${movedId} changed position: a ${container(moved)} was added, removed or moved before it, or the ${moved.kind.name}'s line went into another ${container(moved)}. A Markdown rewrite can't follow a ${moved.kind.name} through that. Make the structural change with insert_node, move_nodes and delete_node by node_id, or change only text outside the ${moved.kind.name}'s ${container(moved)} with replace_match or insert_markdown.`,
     );
+  }
   const movedText = unmatched.find((entry) => textElsewhere.has(entry));
   if (movedText) problems.set("moved", movedText.kind);
-  if (problems.has("moved"))
+  const movedProblem = problems.get("moved");
+  if (movedProblem)
     refuse(
-      `${capital(problems.get("moved").one)}'s line can't go inside a quote, list or table, into a heading, or out of the quote or list item it's stored in. Keep it where read_page shows it; it may move among its neighbours.`,
+      `${capital(movedProblem.one)}'s line can't go inside a quote, list or table, into a heading, or out of the quote or list item it's stored in. Keep it where read_page shows it; it may move among its neighbours.`,
     );
   if (unmatched.length) {
+    /** @param {KeptNodeEntry} entry */
     const line = (entry) => {
       const own = entry.kind.line(entry.node.param);
       if (!own) return unknownNodeNotice(entry.kind.name);
@@ -482,22 +674,24 @@ export function setRichMarkdownKeepingNodes(doc, id, source) {
       { code: "markdownless_node" },
     );
   }
-  if (problems.has("duplicate")) {
-    const kind = problems.get("duplicate");
+  const duplicateProblem = problems.get("duplicate");
+  if (duplicateProblem)
     refuse(
-      `${capital(kind.one)}'s line appears more times than the block has ${kind.name}s with that line. Each ${kind.name} keeps exactly one line; to copy one, use ${kind.insert}.`,
+      `${capital(duplicateProblem.one)}'s line appears more times than the block has ${duplicateProblem.name}s with that line. Each ${duplicateProblem.name} keeps exactly one line; to copy one, use ${duplicateProblem.insert}.`,
     );
-  }
-  if (problems.has("foreign")) {
-    const kind = problems.get("foreign");
+  const foreignProblem = problems.get("foreign");
+  if (foreignProblem)
     refuse(
-      `This line reads as ${kind.one} this block doesn't hold. Markdown can't create or move ${kind.one}; use ${kind.insert}.`,
+      `This line reads as ${foreignProblem.one} this block doesn't hold. Markdown can't create or move ${foreignProblem.one}; use ${foreignProblem.insert}.`,
     );
-  }
   const spans = keepImages(pageSpans(kept));
   writeMarkdownSpans(doc, id, spans);
 }
-/** A block as a response carries it. The map key is the block's id. */
+/** A block as a response carries it. The map key is the block's id.
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} id
+ * @returns {{ id: string; position: unknown; markdown: string }}
+ */
 export function projectedBlock(doc, id) {
   const block = doc.blocks[id];
   return { id, position: block.position, markdown: blockMarkdown(block, doc.page_id) };

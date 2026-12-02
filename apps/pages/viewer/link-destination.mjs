@@ -1,10 +1,34 @@
+// @ts-check
 // No Automerge here: the shell's boot preview (PagePreview.jsx) draws links
 // with linkAttributes' class before the editor chunk loads.
 import { safeUrl } from "../model/marks.mjs";
 import { linkedTarget } from "../shared/page-links.mjs";
 
+/**
+ * @typedef {{ kind: "page"; pageId: string } | { kind: "project"; projectId: string }} LinkTargetLike
+ * @typedef {{
+ *   class?: string;
+ *   "data-page-id"?: string;
+ *   "data-project-id"?: string;
+ * }} TargetAttrs
+ * @typedef {{
+ *   href?: string;
+ *   title?: string;
+ *   target?: string;
+ *   rel?: string;
+ *   class?: string;
+ *   "data-page-id"?: string;
+ *   "data-project-id"?: string;
+ * }} LinkAttrs
+ */
+
 // Opening is stricter than markup parsing: resolve relative links first and
 // never let a generic document writer navigate to an executable scheme.
+/**
+ * @param {unknown} href
+ * @param {string | URL} [base]
+ * @returns {string | null}
+ */
 export function linkDestination(href, base) {
   if (!href || !safeUrl(href)) return null;
   try {
@@ -25,7 +49,9 @@ export const PAGE_LINK_CLASS = "page-link";
 export const PROJECT_LINK_CLASS = "project-link";
 
 /** The class and data attribute a target (shared/page-links.mjs
- * linkTarget) draws with. */
+ * linkTarget) draws with.
+ * @param {LinkTargetLike | null | undefined} target
+ * @returns {TargetAttrs} */
 export function targetAttributes(target) {
   if (target?.kind === "page") return { class: PAGE_LINK_CLASS, "data-page-id": target.pageId };
   if (target?.kind === "project")
@@ -42,6 +68,13 @@ export function targetAttributes(target) {
  * `currentPageId` is the Page open now, whose links are section links, and
  * `currentProjectId` the Project whose content is open now; without them,
  * what `base` shows.
+ * @param {{ href?: unknown; title?: string | null } | null | undefined} value
+ * @param {{
+ *   base?: string | URL;
+ *   currentPageId?: string | null;
+ *   currentProjectId?: string | null;
+ * }} [options]
+ * @returns {LinkAttrs}
  */
 export function linkAttributes(
   value,
@@ -49,10 +82,10 @@ export function linkAttributes(
 ) {
   const href = linkDestination(value?.href, base);
   if (!href) return {};
-  const target = linkedTarget(href, base, { currentPageId, currentProjectId });
+  const target = base ? linkedTarget(href, base, { currentPageId, currentProjectId }) : null;
   return {
     href,
-    title: value.title ?? "",
+    title: value?.title ?? "",
     target: "_blank",
     rel: "noopener noreferrer",
     ...targetAttributes(target),
@@ -61,13 +94,18 @@ export function linkAttributes(
 
 /** True for a click that asks for a new tab: Command-click on macOS,
  * Ctrl-click elsewhere, or a middle click. Browsers don't follow links
- * inside an editable document, so the editor opens these itself. */
+ * inside an editable document, so the editor opens these itself.
+ * @param {{ button: number; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }} event
+ * @returns {boolean} */
 export function wantsNewTab(event) {
   if (event.button === 1) return true;
-  return event.button === 0 && (event.metaKey || event.ctrlKey) && !event.altKey;
+  return event.button === 0 && Boolean(event.metaKey || event.ctrlKey) && !event.altKey;
 }
 
-/** Open a resolved link in a new tab without giving it a handle on this one. */
+/** Open a resolved link in a new tab without giving it a handle on this one.
+ * @param {string | null | undefined} href
+ * @param {((url?: string | URL, target?: string, features?: string) => unknown) | null | undefined} [open]
+ * @returns {boolean} */
 export function openInNewTab(href, open = globalThis.open) {
   if (!href) return false;
   open?.(href, "_blank", "noopener,noreferrer");

@@ -1,3 +1,4 @@
+// @ts-check
 /** The page a browser gets when Pages is starting.
  *
  * A request that waits too long for a fresh isolate's one-time setup is
@@ -48,16 +49,21 @@ const FINAL_RETRY_SECONDS = 30;
  * the next reload, or null when the page should stop reloading, and the count
  * the page's cookie carries. The page that stops resets the count, so its
  * "Try again" link starts a new sequence.
+ * @param {unknown} count
+ * @returns {{ refreshSeconds: number | null; nextCount: number }}
  */
 export function startingRetry(count) {
-  const done = Number.isSafeInteger(count) && count >= 0 ? count : 0;
+  const done = typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : 0;
   if (done < STARTING_REFRESH_SECONDS.length)
     return { refreshSeconds: STARTING_REFRESH_SECONDS[done], nextCount: done + 1 };
   return { refreshSeconds: null, nextCount: 0 };
 }
 
 /** The count this browser's cookie holds, or 0. A repeated or malformed
- * cookie holds nothing. */
+ * cookie holds nothing.
+ * @param {Request} request
+ * @returns {number}
+ */
 export function startingCount(request) {
   const values = (request.headers.get("cookie") ?? "")
     .split(";")
@@ -70,7 +76,10 @@ export function startingCount(request) {
 
 /** Paths a person opens in a browser tab. Everything under /api/ except the
  * sign-in routes is for programs, as are /mcp, /internal/, the OAuth endpoints
- * other than authorize, and OAuth metadata. */
+ * other than authorize, and OAuth metadata.
+ * @param {string} pathname
+ * @returns {boolean}
+ */
 function browserPath(pathname) {
   if (pathname === "/mcp" || pathname.startsWith("/internal/")) return false;
   if (pathname.startsWith("/.well-known/")) return false;
@@ -79,7 +88,10 @@ function browserPath(pathname) {
   return true;
 }
 
-/** Whether `accept` ranks text/html at least as high as any other type. */
+/** Whether `accept` ranks text/html at least as high as any other type.
+ * @param {string} accept
+ * @returns {boolean}
+ */
 function prefersHtml(accept) {
   let html = 0;
   let other = 0;
@@ -96,7 +108,10 @@ function prefersHtml(accept) {
 
 /** Whether `request` is a person's browser opening a page: a GET or HEAD
  * navigation with no Authorization header, to a path people open. Without
- * `Sec-Fetch-Mode`, an Accept that prefers HTML stands in for it. */
+ * `Sec-Fetch-Mode`, an Accept that prefers HTML stands in for it.
+ * @param {Request} request
+ * @returns {boolean}
+ */
 export function isBrowserNavigation(request) {
   if (!["GET", "HEAD"].includes(request.method)) return false;
   if (request.headers.has("authorization")) return false;
@@ -119,7 +134,10 @@ const CONTENT = {
 
 /** The page for the retry `startingRetry` chose. `href=""` and a bare
  * `Refresh` both resolve to the document's own address; `base-uri 'none'`
- * keeps it that way. */
+ * keeps it that way.
+ * @param {number | null} refreshSeconds
+ * @returns {string}
+ */
 function startingDocument(refreshSeconds) {
   const { title, body } = CONTENT[refreshSeconds === null ? "stopped" : "reloading"];
   const refresh =
@@ -131,6 +149,9 @@ function startingDocument(refreshSeconds) {
  * The starting page for `request`, or null when `error` isn't the starting
  * refusal or `request` isn't a browser navigation. The caller answers null
  * with its usual JSON error.
+ * @param {Request} request
+ * @param {unknown} error
+ * @returns {Response | null}
  */
 export function startingPage(request, error) {
   if (!isStartingRefusal(error) || !isBrowserNavigation(request)) return null;

@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useState } from "react";
 import { ListingFooter, useConnected } from "./IndexViews.jsx";
 import { Listing, listingView, PAGES_PER_REQUEST } from "./listing.mjs";
@@ -6,6 +7,18 @@ import { Boxes, FileText, Plus } from "lucide-react";
 import { pageLinkPath, pageTitleSlug, projectPath, isPlainNavigation } from "../shared/routes.mjs";
 import { projectTree } from "./projects.mjs";
 
+/**
+ * @typedef {{ page_id: string; title?: string; [key: string]: unknown }} ProjectPageRow
+ * @typedef {{ page: ProjectPageRow; depth: number }} ProjectTreeRow
+ * @typedef {(pageId: string, options?: { slug?: string | null }) => unknown} PageOpenHandler
+ * @typedef {
+ *   | { kind: "project"; project_id: string; title?: string }
+ *   | { kind?: "page"; page_id: string; title?: string }
+ * } BreadcrumbItem
+ * @typedef {(name: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>} ProjectToolCaller
+ */
+
+/** @param {{ rows: ProjectTreeRow[]; onOpen: PageOpenHandler }} props */
 function PageRows({ rows, onOpen }) {
   return rows.map(({ page, depth }) => (
     <li
@@ -31,8 +44,16 @@ function PageRows({ rows, onOpen }) {
 
 /** Under a Project's content: its Pages and an
  * inline "+ New Page" row that adds one at the top level. For the Project's
- * owner and editors; the caller decides. `pages` are the Project's listed Pages. */
+ * owner and editors; the caller decides. `pages` are the Project's listed Pages.
+ * @param {{
+ *   title?: string;
+ *   pages: ProjectPageRow[];
+ *   onOpen: PageOpenHandler;
+ *   onCreate?: () => void;
+ *   creating?: boolean;
+ * }} props */
 export function ProjectPages({ title, pages, onOpen, onCreate, creating = false }) {
+  /** @type {ProjectTreeRow[]} */
   const rows = projectTree(pages);
   return (
     <section className="project-pages" aria-label={`Pages in ${title || "Project"}`}>
@@ -59,7 +80,12 @@ export function ProjectPages({ title, pages, onOpen, onCreate, creating = false 
 
 /** Above a Project's content, in place of the breadcrumb that repeats the
  * title: "Project · N Pages", opening the Project view. A null `count`
- * (still loading) shows "Project". */
+ * (still loading) shows "Project".
+ * @param {{
+ *   projectId: string;
+ *   count?: number | null;
+ *   onOpenProject: (projectId: string) => void;
+ * }} props */
 export function ProjectChip({ projectId, count, onOpenProject }) {
   return (
     <nav className="breadcrumbs project-chip-nav" aria-label="Project">
@@ -81,14 +107,19 @@ export function ProjectChip({ projectId, count, onOpenProject }) {
   );
 }
 
-/** Project › parent Pages above an open Page's title. */
+/** Project › parent Pages above an open Page's title.
+ * @param {{
+ *   crumbs?: BreadcrumbItem[] | null;
+ *   onOpenProject: (projectId: string) => void;
+ *   onOpenPage: PageOpenHandler;
+ * }} props */
 export function Breadcrumbs({ crumbs, onOpenProject, onOpenPage }) {
   if (!crumbs?.length) return null;
   return (
     <nav className="breadcrumbs" aria-label="Breadcrumbs">
       <ol>
         {crumbs.map((crumb) => (
-          <li key={crumb.project_id ?? crumb.page_id}>
+          <li key={crumb.kind === "project" ? crumb.project_id : crumb.page_id}>
             <a
               href={crumb.kind === "project" ? projectPath(crumb.project_id) : pageLinkPath(crumb)}
               onClick={(event) => {
@@ -107,7 +138,14 @@ export function Breadcrumbs({ crumbs, onOpenProject, onOpenPage }) {
   );
 }
 
-/** Fetch the current host-authorized children only while navigation is expanded. */
+/** Fetch the current host-authorized children only while navigation is expanded.
+ * @param {{
+ *   pageId: string;
+ *   principal: string;
+ *   call: ProjectToolCaller;
+ *   onOpen: PageOpenHandler;
+ *   onOtherAccount: () => void;
+ * }} props */
 export function SubPages({ pageId, principal, call, onOpen, onOtherAccount }) {
   const [expanded, setExpanded] = useState(false);
   return (
@@ -128,11 +166,20 @@ export function SubPages({ pageId, principal, call, onOpen, onOtherAccount }) {
 
 const accountChanged = "Your account changed. Checking your sign-in…";
 
+/**
+ * @param {{
+ *   pageId: string;
+ *   principal: string;
+ *   call: ProjectToolCaller;
+ *   onOpen: PageOpenHandler;
+ *   onOtherAccount: () => void;
+ * }} props
+ */
 function SubPageLinks({ pageId, principal, call, onOpen, onOtherAccount }) {
   const listing = useConnected(
     () =>
       new Listing({
-        fetch: async ({ cursor }) => {
+        fetch: async (/** @type {{ cursor?: string | null }} */ { cursor }) => {
           const result = await call("list_pages", {
             parent_id: pageId,
             limit: PAGES_PER_REQUEST,
@@ -141,10 +188,10 @@ function SubPageLinks({ pageId, principal, call, onOpen, onOtherAccount }) {
           if (result.principal !== principal) throw new Error(accountChanged);
           return { items: result.pages, cursor: result.next_cursor ?? null };
         },
-        report: (message) => {
+        report: (/** @type {string} */ message = "") => {
           if (message === accountChanged) onOtherAccount();
         },
-        idOf: (page) => page.page_id,
+        idOf: (/** @type {ProjectPageRow} */ page) => page.page_id,
       }),
   );
   useEffect(() => {
@@ -152,6 +199,9 @@ function SubPageLinks({ pageId, principal, call, onOpen, onOtherAccount }) {
   }, [listing]);
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
+  const items = /** @type {readonly ProjectPageRow[]} */ (
+    /** @type {readonly unknown[]} */ (snapshot.items)
+  );
   return (
     <nav aria-label="Sub-pages">
       {view.loading && <p role="status">Loading sub-pages…</p>}
@@ -160,9 +210,9 @@ function SubPageLinks({ pageId, principal, call, onOpen, onOtherAccount }) {
       {view.failed && <button onClick={() => listing.load()}>Retry loading sub-pages</button>}
       {!view.failed &&
         (!view.stalled || snapshot.state.message !== accountChanged) &&
-        snapshot.items.length > 0 && (
+        items.length > 0 && (
           <ul className="page-list page-cards">
-            <PageRows rows={snapshot.items.map((page) => ({ page, depth: 0 }))} onOpen={onOpen} />
+            <PageRows rows={items.map((page) => ({ page, depth: 0 }))} onOpen={onOpen} />
           </ul>
         )}
       <ListingFooter view={view} listing={listing} label="sub-pages" onRetry={(retry) => retry()} />

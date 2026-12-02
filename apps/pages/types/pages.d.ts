@@ -3,6 +3,7 @@ declare global {
   const __PAGES_LIBRARY_CATALOG__: string | undefined;
   const __PAGES_THEME_SCRIPT__: string | undefined;
   const __PAGES_STYLESHEET__: string | undefined;
+  const __PAGES_AUTOMERGE_WASM_URL__: string | undefined;
 }
 
 export interface PagesDomainAccess {

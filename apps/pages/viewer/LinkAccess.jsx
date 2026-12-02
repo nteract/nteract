@@ -1,7 +1,43 @@
+// @ts-check
 import { useId } from "react";
 import { ROLE_LABELS } from "./sharing-roles.mjs";
 
-const roleLabel = (role) => ROLE_LABELS[role] ?? ROLE_LABELS.viewer;
+/**
+ * @typedef {{
+ *   value: string;
+ *   label: string;
+ *   kind?: "domain" | "organization";
+ *   id?: string;
+ *   disabled?: boolean;
+ * }} LinkAccessOption
+ * @typedef {{
+ *   selected: string;
+ *   options: LinkAccessOption[];
+ *   role: string | null;
+ *   organization?: { id?: string; name: string; role: string } | null;
+ *   domain?: string | null;
+ *   unverified?: boolean;
+ *   narrowOnly?: boolean;
+ *   expired?: { kind: "domain" | "organization"; name?: string } | null;
+ * }} LinkAccessProjection
+ * @typedef {
+ *   | { action: "set_domain_view"; domain: string | null; role?: string }
+ *   | { action: "set_organization_access"; organization_id: string | null; role?: string }
+ * } LinkAccessChange
+ * @typedef {{
+ *   linkAccess: LinkAccessProjection;
+ *   resource: string;
+ *   busy?: boolean;
+ *   refreshing?: boolean;
+ *   onChange: (change: LinkAccessChange) => void;
+ *   onRefresh: () => void;
+ * }} LinkAccessProps
+ */
+
+/** @type {Record<string, string>} */
+const ROLE_MAP = ROLE_LABELS;
+/** @param {string | null | undefined} role */
+const roleLabel = (role) => (role && ROLE_MAP[role]) ?? ROLE_LABELS.viewer;
 /** Grantable roles, weakest first. */
 const ROLES = Object.keys(ROLE_LABELS);
 
@@ -17,13 +53,20 @@ const ROLES = Object.keys(ROLE_LABELS);
  * lower roles are offered, as the host allows.
  * `onRefresh` reads sharing again after the owner signs in again in another
  * tab.
+ * @param {LinkAccessProps} props
  */
 export function LinkAccess({ linkAccess, resource, busy, refreshing, onChange, onRefresh }) {
   const id = useId();
+  /**
+   * @param {LinkAccessOption} option
+   * @param {string} role
+   * @returns {LinkAccessChange}
+   */
   const grant = (option, role) =>
     option.kind === "domain"
       ? { action: "set_domain_view", domain: option.value, role }
-      : { action: "set_organization_access", organization_id: option.id, role };
+      : { action: "set_organization_access", organization_id: option.id ?? null, role };
+  /** @param {string} selected */
   function choose(selected) {
     const option = linkAccess.options.find((candidate) => candidate.value === selected);
     if (!option?.kind)
@@ -34,10 +77,12 @@ export function LinkAccess({ linkAccess, resource, busy, refreshing, onChange, o
       );
     onChange(grant(option, linkAccess.role ?? "viewer"));
   }
+  /** @param {string} role */
   function chooseRole(role) {
     const option = linkAccess.options.find((candidate) => candidate.value === linkAccess.selected);
     if (option?.kind) onChange(grant(option, role));
   }
+  const currentRole = linkAccess.role;
   return (
     <section className="page-domain-sharing" aria-labelledby={id}>
       <label id={id} htmlFor={`${id}-select`}>
@@ -55,7 +100,7 @@ export function LinkAccess({ linkAccess, resource, busy, refreshing, onChange, o
           </option>
         ))}
       </select>
-      {linkAccess.role && (
+      {currentRole && (
         <>
           <label htmlFor={`${id}-role`}>
             {linkAccess.organization ? "Members can" : "People can"}
@@ -63,7 +108,7 @@ export function LinkAccess({ linkAccess, resource, busy, refreshing, onChange, o
           <select
             id={`${id}-role`}
             className="page-organization-role"
-            value={linkAccess.role}
+            value={currentRole}
             disabled={busy || (linkAccess.unverified && !linkAccess.narrowOnly)}
             onChange={(event) => chooseRole(event.target.value)}
           >
@@ -71,7 +116,7 @@ export function LinkAccess({ linkAccess, resource, busy, refreshing, onChange, o
               <option
                 key={role}
                 value={role}
-                disabled={linkAccess.narrowOnly && rank > ROLES.indexOf(linkAccess.role)}
+                disabled={linkAccess.narrowOnly && rank > ROLES.indexOf(currentRole)}
               >
                 {label}
               </option>

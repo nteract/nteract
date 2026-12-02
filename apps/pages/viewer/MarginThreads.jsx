@@ -1,7 +1,24 @@
+// @ts-check
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Avatar, useNow } from "./CommentAvatar.jsx";
 import { attribution, plainText, relativeTime, threadTitle } from "./comment-thread-display.mjs";
 import { layoutMargin, marginFits } from "./comment-margin-layout.mjs";
+
+/**
+ * @typedef {{
+ *   id: string;
+ *   state?: string;
+ *   target?: { kind?: string; blockId?: string; anchor?: { blockId?: string } | null } | null;
+ *   messages: Array<{
+ *     id?: string;
+ *     author?: import("./CommentAvatar.jsx").CommentAuthor | null;
+ *     body?: string;
+ *     createdAt?: string | null;
+ *     deletedAt?: string | null;
+ *   }>;
+ * }} MarginThread
+ * @typedef {{ fits: boolean; left: number; anchors: Record<string, number> }} MarginGeometry
+ */
 
 const CARD_WIDTH = 248;
 const GAP = 8;
@@ -12,11 +29,18 @@ const GUTTER = 24;
  * are a way in, not a second thread view: clicking one opens the comments
  * panel at that thread. When the window is too narrow the margin renders
  * nothing and the panel is the only surface.
+ * @param {{
+ *   article: import("react").RefObject<HTMLElement | null>;
+ *   threads: MarginThread[];
+ *   activeId?: string | null;
+ *   onOpen: (threadId: string) => void;
+ * }} props
  */
 export function MarginThreads({ article, threads, activeId, onOpen }) {
+  /** @type {import("react").RefObject<HTMLElement | null>} */
   const root = useRef(null);
-  const [geometry, setGeometry] = useState(null);
-  const [heights, setHeights] = useState({});
+  const [geometry, setGeometry] = useState(/** @type {MarginGeometry | null} */ (null));
+  const [heights, setHeights] = useState(/** @type {Record<string, number>} */ ({}));
   const now = useNow();
   const open = threads.filter((thread) => thread.state === "open");
   const idsKey = open.map((thread) => thread.id).join(" ");
@@ -39,6 +63,7 @@ export function MarginThreads({ article, threads, activeId, onOpen }) {
           cardWidth: CARD_WIDTH,
           gutter: GUTTER,
         });
+        /** @type {Record<string, number>} */
         const anchors = {};
         for (const thread of open) {
           const element = anchorElement(content, thread);
@@ -65,31 +90,37 @@ export function MarginThreads({ article, threads, activeId, onOpen }) {
 
   useLayoutEffect(() => {
     if (!root.current) return;
+    /** @type {Record<string, number>} */
     const next = {};
-    for (const card of root.current.querySelectorAll("[data-margin-thread]"))
-      next[card.dataset.marginThread] = card.offsetHeight;
+    for (const card of root.current.querySelectorAll("[data-margin-thread]")) {
+      const el = /** @type {HTMLElement} */ (card);
+      if (el.dataset.marginThread) next[el.dataset.marginThread] = el.offsetHeight;
+    }
     const changed =
       Object.keys(next).length !== Object.keys(heights).length ||
       Object.entries(next).some(([id, height]) => heights[id] !== height);
     if (changed) setHeights(next);
   });
 
-  const placed =
-    geometry?.fits &&
-    layoutMargin(
-      open
-        .filter((thread) => geometry.anchors[thread.id] !== undefined)
-        .map((thread) => ({
-          id: thread.id,
-          anchorTop: geometry.anchors[thread.id],
-          height: heights[thread.id] ?? 72,
-        })),
-      { gap: GAP, activeId },
-    );
+  /** @type {Array<{ id: string; top: number }> | null} */
+  const placed = geometry?.fits
+    ? layoutMargin(
+        open
+          .filter((thread) => geometry.anchors[thread.id] !== undefined)
+          .map((thread) => ({
+            id: thread.id,
+            anchorTop: geometry.anchors[thread.id],
+            height: heights[thread.id] ?? 72,
+          })),
+        { gap: GAP, activeId },
+      )
+    : null;
+  /** @type {Record<string, number>} */
   const top = Object.fromEntries((placed || []).map((item) => [item.id, item.top]));
   return (
     <aside ref={root} className="comment-margin" aria-label="Comments beside the Page">
-      {placed &&
+      {geometry &&
+        placed &&
         open
           .filter((thread) => top[thread.id] !== undefined)
           .map((thread) => {
@@ -131,6 +162,11 @@ export function MarginThreads({ article, threads, activeId, onOpen }) {
   );
 }
 
+/**
+ * @param {HTMLElement} content
+ * @param {MarginThread} thread
+ * @returns {Element | null}
+ */
 function anchorElement(content, thread) {
   const passage = content.querySelector(`[data-comment-thread="${CSS.escape(thread.id)}"]`);
   if (passage) return passage;

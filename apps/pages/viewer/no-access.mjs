@@ -1,3 +1,4 @@
+// @ts-check
 // A Page or Project open that the host refuses because this account can't
 // read the target gets its own screen, in place of an error banner over the
 // library. The host answers a missing Page and a Page the caller can't read
@@ -23,12 +24,31 @@
 // No effects: the screen's one action, going to the library, is a
 // navigation the driver owns.
 
+/**
+ * @typedef {"page" | "project"} NoAccessKind
+ * @typedef {{ kind: NoAccessKind; targetId: string; principal: string }} NoAccessRefusal
+ * @typedef {
+ *   | { name: "none" }
+ *   | { name: "shown"; kind: NoAccessKind; targetId: string; principal: string }
+ * } NoAccessState
+ * @typedef {
+ *   | { type: "refused"; refusal?: Partial<NoAccessRefusal> | null }
+ *   | { type: "cleared" }
+ * } NoAccessEvent
+ */
+
+/** @type {readonly ("none" | "shown")[]} */
 export const STATES = Object.freeze(["none", "shown"]);
+/** @type {readonly ("refused" | "cleared")[]} */
 export const EVENTS = Object.freeze(["refused", "cleared"]);
+/** @type {Readonly<NoAccessState>} */
 export const NO_ACCESS_INITIAL = Object.freeze({ name: "none" });
 
 /** The next state. Pure: an event that changes nothing returns the same
- * state object. */
+ * state object.
+ * @param {NoAccessState} state
+ * @param {NoAccessEvent} event
+ * @returns {NoAccessState} */
 export function noAccessStep(state, event) {
   if (!STATES.includes(state?.name)) throw Error(`Unknown no-access state ${state?.name}`);
   switch (event?.type) {
@@ -40,11 +60,20 @@ export function noAccessStep(state, event) {
     case "cleared":
       return state.name === "none" ? state : NO_ACCESS_INITIAL;
   }
-  throw Error(`Unknown no-access event ${event?.type}`);
+  const unknownEvent = /** @type {{ type?: unknown } | null | undefined} */ (event);
+  throw Error(`Unknown no-access event ${unknownEvent?.type}`);
 }
 
-const pageDenied = (error) => error?.status === 403 && error.code === "page_access_denied";
-const projectMissing = (error) => error?.status === 404 && error.code === "project_not_found";
+/** @param {unknown} error */
+const pageDenied = (error) => {
+  const err = /** @type {{ status?: unknown; code?: unknown } | null | undefined} */ (error);
+  return err?.status === 403 && err.code === "page_access_denied";
+};
+/** @param {unknown} error */
+const projectMissing = (error) => {
+  const err = /** @type {{ status?: unknown; code?: unknown } | null | undefined} */ (error);
+  return err?.status === 404 && err.code === "project_not_found";
+};
 
 /** Whether a failed open is this account being unable to read its target,
  * as `{ kind, targetId, principal }` for the `refused` event, or null when
@@ -54,7 +83,15 @@ const projectMissing = (error) => error?.status === 404 && error.code === "proje
  * `projectId` is set for a Project address, where only get_project's
  * project_not_found counts. Once get_project has answered, the Project
  * exists and this account reads it, so a refusal from its content Page keeps
- * the banner and the Project's retry screen. */
+ * the banner and the Project's retry screen.
+ * @param {unknown} error
+ * @param {{
+ *   current?: boolean;
+ *   pageId?: string | null;
+ *   projectId?: string | null;
+ *   principal?: string | null;
+ * }} context
+ * @returns {NoAccessRefusal | null} */
 export function noAccessRefusal(error, { current, pageId, projectId, principal }) {
   if (!current || !principal) return null;
   if (projectId)
@@ -66,7 +103,10 @@ export const NO_ACCESS_HEADING = "No access";
 
 /** The screen's body: what the refusal means for `kind`, then the signed-in
  * account by the name its menu shows. `accountName` is null when the menu
- * has no name to show, and the sentence naming it is left out. */
+ * has no name to show, and the sentence naming it is left out.
+ * @param {NoAccessKind | string} kind
+ * @param {string | null | undefined} [accountName]
+ * @returns {string} */
 export function noAccessMessage(kind, accountName) {
   const noun = kind === "project" ? "Project" : "Page";
   const refusal = `This ${noun} doesn't exist, or it isn't shared with your account.`;

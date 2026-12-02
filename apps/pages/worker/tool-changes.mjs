@@ -11,7 +11,9 @@ import { MAX_READ_BYTES, budgetAdvice } from "./tool-reads.mjs";
  *   recovery?: unknown;
  *   historyIncomplete?: boolean;
  *   commentsDoc?: A.Doc<Record<string, unknown>> | null;
- *   writers?: (changes: unknown[]) => Promise<((change: unknown) => unknown) | null | undefined>;
+ *   writers?: (
+ *     changes: unknown[],
+ *   ) => Promise<((change: unknown) => Readonly<Record<string, unknown>> | null | undefined) | null | undefined>;
  * }} ReadChangesOptions
  */
 
@@ -102,6 +104,10 @@ export async function readChangesTool(doc, args, options) {
       invalid("comments must be none, summary or all");
     const history = writers ? changeHistory(doc, since) : undefined;
     const resolve = writers && history?.changes ? await writers(history.changes) : undefined;
+    const typedCommentsDoc =
+      /** @type {import("@automerge/automerge").Doc<import("../model/comments.mjs").CommentsDoc> | null | undefined} */ (
+        /** @type {unknown} */ (commentsDoc)
+      );
     const {
       since_heads: _since,
       heads: _heads,
@@ -115,7 +121,7 @@ export async function readChangesTool(doc, args, options) {
         comments: record.comments,
         max_bytes: maxBytes,
       },
-      commentsDoc,
+      typedCommentsDoc,
       history
         ? {
             history,

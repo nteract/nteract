@@ -1,10 +1,59 @@
+// @ts-check
 import { asyncScheduler, timer } from "rxjs";
 import { isolateSetup } from "./isolate-setup.mjs";
 import { validPageId } from "./registration.mjs";
 import { migrateSchema } from "./d1-schema.mjs";
 import { EDIT_REFUSAL_REASONS } from "../model/edit-refusals.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesD1Database} PagesD1Database
+ * @typedef {import("rxjs").SchedulerLike} SchedulerLike
+ * @typedef {PagesD1Database & { batch: NonNullable<PagesD1Database["batch"]> }} UsageD1Database
+ * @typedef {{ waitUntil?: (promise: Promise<unknown>) => void } | null | undefined} WaitUntilContext
+ * @typedef {{
+ *   operation: string;
+ *   status: number;
+ *   error_code: string | null;
+ *   error_reason: string | null;
+ *   latency_ms: number | null;
+ *   phases: string | null;
+ * }} StoredUsageFailure
+ * @typedef {{
+ *   day: string;
+ *   ts: string;
+ *   principal: string;
+ *   driver: string;
+ *   surface: string;
+ *   action: string;
+ *   page_id: string | null;
+ *   outcome: string;
+ *   failure?: StoredUsageFailure;
+ * }} StoredUsageRow
+ * @typedef {{ name: "idle"; queue: StoredUsageRow[] }
+ *   | { name: "scheduled"; queue: StoredUsageRow[]; permit: object }
+ *   | { name: "writing"; queue: StoredUsageRow[]; batch: StoredUsageRow[]; permit: object }
+ *   | { name: "stalled"; queue: StoredUsageRow[]; batch: StoredUsageRow[]; permit: object; recoverAt: number }} UsageQueueState
+ * @typedef {{ type: "enqueue"; row: StoredUsageRow }
+ *   | { type: "schedule"; permit: object }
+ *   | { type: "start" }
+ *   | { type: "settled"; permit: object; failed?: boolean }
+ *   | { type: "timeout"; permit: object; recoverAt: number }
+ *   | { type: "flush"; now: number }
+ *   | { type: "drop" }} UsageQueueEvent
+ * @typedef {{ state: UsageQueueState; dropped?: number; report?: boolean }} UsageQueueStepResult
+ * @typedef {{
+ *   readonly state: UsageQueueState;
+ *   enqueue: (record: unknown) => void;
+ *   flush: (ctx?: WaitUntilContext) => void;
+ * }} UsageSink
+ */
+
 const DAY = 86_400_000;
+/**
+ * @param {number} now
+ * @returns {string}
+ */
 const isoDay = (now) => new Date(now).toISOString().slice(0, 10);
 const actions = new Set([
   "mcp.initialize",
@@ -97,30 +146,50 @@ const GUARDRAIL_CODES = new Set(["read_budget_exceeded"]);
 const PHASES = /^[a-z][a-z0-9_]{0,39}=\d{1,7}(,[a-z][a-z0-9_]{0,39}=\d{1,7}){0,23}$/;
 
 /** A failed tool call's row for `pages_usage_failures`: what failed and how,
- * with no principal and no Page or Project id. Null for anything else. */
+ * with no principal and no Page or Project id. Null for anything else.
+ * @param {Record<string, unknown>} record
+ * @param {StoredUsageRow} row
+ * @returns {StoredUsageFailure | null}
+ */
 function storedFailure(record, row) {
   if (row.action !== "tool.call" || row.outcome === "ok") return null;
   const status = record.status;
-  if (!Number.isSafeInteger(status) || status < 400 || status > 599) return null;
-  if (GUARDRAIL_CODES.has(record.error_code)) return null;
+  if (typeof status !== "number" || !Number.isSafeInteger(status) || status < 400 || status > 599)
+    return null;
+  if (typeof record.error_code === "string" && GUARDRAIL_CODES.has(record.error_code)) return null;
+  /** @param {unknown} value */
   const token = (value) =>
     typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value) ? value : null;
   return {
     operation: token(record.operation) ?? "unknown",
     status,
     error_code: token(record.error_code),
-    error_reason: EDIT_REFUSAL_REASONS.includes(record.error_reason) ? record.error_reason : null,
+    error_reason:
+      typeof record.error_reason === "string" && EDIT_REFUSAL_REASONS.includes(record.error_reason)
+        ? record.error_reason
+        : null,
     latency_ms:
-      Number.isSafeInteger(record.latency_ms) && record.latency_ms >= 0 ? record.latency_ms : null,
+      typeof record.latency_ms === "number" &&
+      Number.isSafeInteger(record.latency_ms) &&
+      record.latency_ms >= 0
+        ? record.latency_ms
+        : null,
     phases: typeof record.phases === "string" && PHASES.test(record.phases) ? record.phases : null,
   };
 }
 
-/** Allowlist, not a serialized event. No free-form profile/client fields survive. */
-export function storedUsage(record) {
+/** Allowlist, not a serialized event. No free-form profile/client fields survive.
+ * @param {unknown} input
+ * @returns {StoredUsageRow | null}
+ */
+export function storedUsage(input) {
+  if (!input || typeof input !== "object") return null;
+  const record = /** @type {Record<string, unknown>} */ (input);
   if (
-    record?.event !== "pages.usage.v1" ||
+    record.event !== "pages.usage.v1" ||
+    typeof record.action !== "string" ||
     !actions.has(record.action) ||
+    typeof record.surface !== "string" ||
     !surfaces.has(record.surface)
   )
     return null;
@@ -144,18 +213,19 @@ export function storedUsage(record) {
     new Date(timestamp).toISOString() !== timestamp
   )
     return null;
-  if (page_id !== undefined && !validPageId(page_id)) return null;
+  if (page_id !== undefined && (typeof page_id !== "string" || !validPageId(page_id))) return null;
   if (record.action.startsWith("page.") || record.action === "comment.write") {
     if (!page_id) return null;
   }
+  /** @type {StoredUsageRow} */
   const row = {
     day: timestamp.slice(0, 10),
     ts: timestamp,
     principal,
-    driver: drivers.has(driver) ? driver : "other",
+    driver: typeof driver === "string" && drivers.has(driver) ? driver : "other",
     surface: record.surface,
     action: record.action,
-    page_id: page_id ?? null,
+    page_id: typeof page_id === "string" ? page_id : null,
     outcome:
       typeof record.outcome === "string" && /^[a-z0-9_]{1,64}$/.test(record.outcome)
         ? record.outcome
@@ -166,6 +236,10 @@ export function storedUsage(record) {
   return row;
 }
 
+/**
+ * @param {UsageD1Database} db
+ * @returns {Promise<void>}
+ */
 export async function migrateUsageStore(db) {
   await db.batch(USAGE_SCHEMA.map((sql) => db.prepare(sql)));
   await migrateSchema(db, { table: "pages_usage_schema", migrations: USAGE_MIGRATIONS });
@@ -178,11 +252,19 @@ export const USAGE_DAILY_DAYS = 90;
 
 // Once per binding per isolate. A failed setup leaves the key idle, so the
 // next batch runs the schema again.
-const usageSchema = isolateSetup((db) => migrateUsageStore(db));
+const usageSchema = isolateSetup(
+  /** @param {UsageD1Database} db */
+  (db) => migrateUsageStore(db),
+);
 
 /** Schema setup runs before the first batch of each binding in this isolate,
  * then one dispatch per batch. Ambiguous writes are not retried. The durable
- * purge floor also fences a delayed batch started before collection. */
+ * purge floor also fences a delayed batch started before collection.
+ * @param {UsageD1Database} db
+ * @param {readonly StoredUsageRow[]} records
+ * @param {number} [now]
+ * @returns {Promise<void>}
+ */
 export async function writeUsageBatch(db, records, now = Date.now()) {
   await usageSchema(db);
   const cutoff = isoDay(now - USAGE_RAW_DAYS * DAY);
@@ -238,13 +320,21 @@ export async function writeUsageBatch(db, records, now = Date.now()) {
 }
 
 /** Pure bounded queue lifecycle. A stalled permit is abandoned after a grace
- * period. Permit identity fences completions from abandoned request contexts. */
+ * period. Permit identity fences completions from abandoned request contexts.
+ * @param {UsageQueueState} state
+ * @param {UsageQueueEvent} event
+ * @param {{ capacity?: number; batchSize?: number }} [options]
+ * @returns {UsageQueueStepResult}
+ */
 export function usageQueueStep(state, event, { capacity = 512, batchSize = 64 } = {}) {
   switch (event.type) {
-    case "enqueue":
-      if (state.name === "stalled" || state.queue.length + (state.batch?.length ?? 0) >= capacity)
+    case "enqueue": {
+      const batchLen =
+        state.name === "writing" || state.name === "stalled" ? state.batch.length : 0;
+      if (state.name === "stalled" || state.queue.length + batchLen >= capacity)
         return { state, dropped: 1 };
       return { state: { ...state, queue: [...state.queue, event.row] } };
+    }
     case "schedule":
       return state.name === "idle" && state.queue.length
         ? { state: { ...state, name: "scheduled", permit: event.permit } }
@@ -261,14 +351,14 @@ export function usageQueueStep(state, event, { capacity = 512, batchSize = 64 } 
           }
         : { state };
     case "settled":
-      if (!["writing", "stalled"].includes(state.name) || event.permit !== state.permit)
+      if ((state.name !== "writing" && state.name !== "stalled") || event.permit !== state.permit)
         return { state };
       return {
         state: { name: "idle", queue: state.queue },
-        dropped: event.failed ? (state.batch?.length ?? 0) : 0,
+        dropped: event.failed ? state.batch.length : 0,
       };
     case "timeout":
-      if (event.permit !== state.permit) return { state };
+      if (state.name === "idle" || event.permit !== state.permit) return { state };
       if (state.name === "writing")
         return {
           state: {
@@ -298,7 +388,21 @@ export function usageQueueStep(state, event, { capacity = 512, batchSize = 64 } 
 }
 
 /** Enqueue never starts work. flush must be called in a live request's context.
- * Only a bounded hold waits for D1, never the response or a document save. */
+ * Only a bounded hold waits for D1, never the response or a document save.
+ * @param {UsageD1Database} db
+ * @param {{
+ *   now?: () => number;
+ *   scheduler?: SchedulerLike;
+ *   capacity?: number;
+ *   batchSize?: number;
+ *   delayMs?: number;
+ *   timeoutMs?: number;
+ *   graceMs?: number;
+ *   write?: (db: UsageD1Database, records: readonly StoredUsageRow[], now?: number) => Promise<void>;
+ *   warn?: (record: { event: string; count: number }) => void;
+ * }} [options]
+ * @returns {UsageSink}
+ */
 export function createUsageSink(
   db,
   {
@@ -313,8 +417,10 @@ export function createUsageSink(
     warn = (record) => console.warn(JSON.stringify(record)),
   } = {},
 ) {
+  /** @type {UsageQueueState} */
   let state = { name: "idle", queue: [] };
   let lost = 0;
+  /** @param {UsageQueueEvent} event */
   const step = (event) => {
     const result = usageQueueStep(state, event, { capacity, batchSize });
     state = result.state;
@@ -357,9 +463,10 @@ export function createUsageSink(
         }
         const permit = {};
         step({ type: "schedule", permit });
-        let finish;
+        /** @type {() => void} */
+        let finish = () => {};
         const held = new Promise((resolve) => {
-          finish = resolve;
+          finish = () => resolve(undefined);
         });
         // Register before even scheduling work: a failed hold starts no D1 I/O.
         ctx.waitUntil(held);
@@ -373,10 +480,11 @@ export function createUsageSink(
         timer(delayMs, scheduler).subscribe(() => {
           void (async () => {
             while (!expired && state.name === "scheduled" && state.permit === permit) {
-              step({ type: "start" });
+              const started = step({ type: "start" }).state;
               let failed = false;
               try {
-                await write(db, state.batch, now());
+                const batch = started.name === "writing" ? started.batch : [];
+                await write(db, batch, now());
               } catch {
                 failed = true;
               }
@@ -398,9 +506,14 @@ export function createUsageSink(
   };
 }
 
+/** @type {WeakMap<UsageD1Database, UsageSink>} */
 const sinks = new WeakMap();
+/**
+ * @param {PagesEnv | null | undefined} env
+ * @returns {UsageSink | undefined}
+ */
 function sink(env) {
-  const db = env?.PAGES_USAGE;
+  const db = /** @type {UsageD1Database | undefined} */ (env?.PAGES_USAGE);
   if (!db) return undefined;
   let value = sinks.get(db);
   if (!value) {
@@ -409,6 +522,10 @@ function sink(env) {
   }
   return value;
 }
+/**
+ * @param {unknown} record
+ * @param {PagesEnv | null | undefined} [env]
+ */
 export function enqueueUsage(record, env) {
   try {
     sink(env)?.enqueue(record);
@@ -416,6 +533,10 @@ export function enqueueUsage(record, env) {
     /* Missing telemetry must not affect requests. */
   }
 }
+/**
+ * @param {PagesEnv | null | undefined} env
+ * @param {WaitUntilContext} [ctx]
+ */
 export function flushUsage(env, ctx) {
   try {
     sink(env)?.flush(ctx);
@@ -437,13 +558,18 @@ const PURGE_BUDGET_MS = 60_000;
  * after the floor; days before it are frozen in `pages_usage_daily`, and a
  * weekly union freezes once its Monday is before the floor. Raw rows below the
  * floor are then deleted in bounded statements that read the durable floor,
- * so they are safe to run late, twice, or after a newer job. */
+ * so they are safe to run late, twice, or after a newer job.
+ * @param {PagesEnv | null | undefined} env
+ * @param {number} [now]
+ * @param {{ chunkRows?: number; budgetMs?: number; clock?: () => number }} [options]
+ * @returns {Promise<void>}
+ */
 export async function runUsageMaintenance(
   env,
   now = Date.now(),
   { chunkRows = PURGE_CHUNK_ROWS, budgetMs = PURGE_BUDGET_MS, clock = Date.now } = {},
 ) {
-  const db = env?.PAGES_USAGE;
+  const db = /** @type {UsageD1Database | undefined} */ (env?.PAGES_USAGE);
   if (!db) return;
   await migrateUsageStore(db);
   const today = isoDay(now);
@@ -506,7 +632,8 @@ export async function runUsageMaintenance(
       SELECT id FROM ${table} WHERE day < ${floor} LIMIT ?)`);
     for (;;) {
       const result = await purge.bind(chunkRows).run();
-      if ((result?.meta?.changes ?? 0) < chunkRows || clock() >= deadline) break;
+      const changes = typeof result?.meta?.changes === "number" ? result.meta.changes : 0;
+      if (changes < chunkRows || clock() >= deadline) break;
     }
   }
 }

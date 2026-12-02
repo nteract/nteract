@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -22,7 +23,41 @@ import {
 } from "lucide-react";
 import { MOBILE_COMMENT_HINT, MOBILE_COMMENT_LABELS } from "./mobile-comment.mjs";
 
+/**
+ * @typedef {[string, string, import("lucide-react").LucideIcon]} MobileActionEntry
+ * @typedef {{
+ *   atom?: boolean;
+ *   nodeSelected?: boolean;
+ *   codeBlock?: boolean;
+ *   undo?: boolean;
+ *   redo?: boolean;
+ *   link?: boolean;
+ *   table?: boolean;
+ *   image?: boolean;
+ *   bold?: boolean;
+ *   italic?: boolean;
+ *   bullet?: boolean;
+ *   style?: string;
+ *   commentScope?: import("./mobile-comment.mjs").MobileCommentScope;
+ *   [key: string]: unknown;
+ * }} MobileFormatState
+ * @typedef {{
+ *   format?: MobileFormatState | null;
+ *   editable: boolean;
+ *   styles: ReadonlyArray<[string, string]>;
+ *   onRun: (name: string) => void;
+ *   onStyle: (style: string) => void;
+ *   onImage: () => void;
+ *   imageAlignmentControl?: import("react").ReactNode;
+ *   onComment: () => boolean;
+ *   onFocusChange?: (focused: boolean) => void;
+ *   barRef: import("react").RefObject<HTMLDivElement | null>;
+ *   editorDom?: HTMLElement | null;
+ * }} MobileBarProps
+ */
+
 // Overflow actions, in the order the mockup shows them.
+/** @type {MobileActionEntry[]} */
 const MORE = [
   ["highlight", "Highlight", Highlighter],
   ["undo", "Undo", Undo2],
@@ -36,6 +71,7 @@ const MORE = [
 ];
 // Inside a table, Insert table gives way to row and column actions: a phone
 // keyboard has no Tab to append a row, and the desktop Table menu isn't shown.
+/** @type {MobileActionEntry[]} */
 export const TABLE_ACTIONS = [
   ["row-after", "Insert row below", Rows3],
   ["row-before", "Insert row above", Rows3],
@@ -43,6 +79,12 @@ export const TABLE_ACTIONS = [
   ["column-before", "Insert column left", Columns3],
   ["row-delete", "Delete row", Trash2],
   ["column-delete", "Delete column", Trash2],
+];
+/** @type {MobileActionEntry[]} */
+const PRIMARY_ACTIONS = [
+  ["bold", "Bold", Bold],
+  ["italic", "Italic", Italic],
+  ["bullet", "Bulleted list", List],
 ];
 // Off inside a code block: code text carries no marks.
 const MARKS = new Set(["bold", "italic", "strike", "code", "highlight", "link"]);
@@ -57,6 +99,7 @@ const HINT_MS = 3000;
  * Every button here acts on the editor. Comment opens the composer for the
  * selection or, with none, the caret's paragraph (see mobile-comment.mjs).
  * Showing the open comments is the header's Comments button.
+ * @param {MobileBarProps} props
  */
 export function MobileBar({
   format,
@@ -78,13 +121,16 @@ export function MobileBar({
     const timer = setTimeout(() => setHint(""), HINT_MS);
     return () => clearTimeout(timer);
   }, [hint]);
-  const moreButton = useRef(null),
-    menu = useRef(null);
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
+  const moreButton = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const menu = useRef(null);
   useEffect(() => {
     if (!more) return;
+    /** @param {PointerEvent} event */
     const outside = (event) => {
-      if (!menu.current?.contains(event.target) && !moreButton.current?.contains(event.target))
-        setMore(false);
+      const target = /** @type {Node | null} */ (event.target);
+      if (!menu.current?.contains(target) && !moreButton.current?.contains(target)) setMore(false);
     };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
@@ -94,8 +140,9 @@ export function MobileBar({
   // keyboard or code (into a Reply composer, the title), close the menu and
   // let the bar go, so no command can reach this editor from there.
   useEffect(() => {
+    /** @param {FocusEvent} event */
     const away = (event) => {
-      const target = event.target;
+      const target = /** @type {Node | null} */ (event.target);
       if (barRef.current?.contains(target) || editorDom?.contains(target)) return;
       setMore(false);
       onFocusChange?.(false);
@@ -103,6 +150,7 @@ export function MobileBar({
     document.addEventListener("focusin", away, true);
     return () => document.removeEventListener("focusin", away, true);
   }, [barRef, editorDom, onFocusChange]);
+  /** @param {import("react").PointerEvent} event */
   const keep = (event) => event.preventDefault();
   // With a node selected (an image, a dataframe, a rule, an unknown block),
   // the text style, marks, lists and every More entry but undo and redo are
@@ -110,13 +158,16 @@ export function MobileBar({
   // it, and the marks don't apply to it. That includes an image inside a
   // table cell, so row and column actions are off then too, as on desktop.
   const nodeSelected = !!format?.atom || !!format?.nodeSelected;
+  /** @param {string} name */
   const inCode = (name) => !!format?.codeBlock && MARKS.has(name);
+  /** @param {string} name */
   const enabled = (name) =>
     editable &&
     !inCode(name) &&
     (name === "undo" || name === "redo"
       ? !!format?.[name]
       : !nodeSelected && (name === "link" ? !!format?.link : name !== "table" || !format?.table));
+  /** @param {string} name */
   const pick = (name) => {
     setMore(false);
     onRun(name);
@@ -129,7 +180,7 @@ export function MobileBar({
       aria-label="Text formatting"
       onFocus={() => onFocusChange?.(true)}
       onBlur={(event) => {
-        const next = event.relatedTarget;
+        const next = /** @type {Node | null} */ (event.relatedTarget);
         if (event.currentTarget.contains(next)) return;
         // Back to the editor keeps the bar; the editor's own focus shows it.
         if (!editorDom?.contains(next)) setMore(false);
@@ -153,11 +204,7 @@ export function MobileBar({
           ))}
         </select>
       )}
-      {[
-        ["bold", "Bold", Bold],
-        ["italic", "Italic", Italic],
-        ["bullet", "Bulleted list", List],
-      ].map(([name, label, Icon]) => (
+      {PRIMARY_ACTIONS.map(([name, label, Icon]) => (
         <button
           key={name}
           type="button"

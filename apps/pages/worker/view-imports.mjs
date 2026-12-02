@@ -1,3 +1,4 @@
+// @ts-check
 import { checkModuleImports, lexModuleImports } from "../shared/module-imports.mjs";
 import { standardImports } from "../shared/widget-imports.mjs";
 import {
@@ -13,6 +14,42 @@ import { boundVersion } from "../model/view-doc.mjs";
 import { fail } from "../model/view-record.mjs";
 import { withTimeout } from "./catalog-index.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").SourcesDoc} SourcesDoc
+ * @typedef {import("../types/pages.d.ts").PagesSourceBinding} PagesSourceBinding
+ * @typedef {import("../shared/module-imports.mjs").LexedModuleImports} LexedModuleImports
+ * @typedef {"unbound" | "unread" | "too_large"} UncheckedModuleReason
+ * @typedef {LexedModuleImports | { unchecked: UncheckedModuleReason }} ModuleReadResult
+ * @typedef {{
+ *   size: number;
+ *   text: () => Promise<string>;
+ *   body?: { cancel?: () => Promise<unknown> } | null;
+ * }} ModuleAssetObject
+ * @typedef {(assetId: string) => Promise<ModuleReadResult>} ModuleImportReader
+ * @typedef {{
+ *   code: "unresolved_import" | "unresolved_dynamic_import" | "module_unparsed" | "module_unchecked";
+ *   view_id: string;
+ *   specifier?: string;
+ *   in: string;
+ *   suggested_action: string;
+ * }} ViewImportWarning
+ * @typedef {{
+ *   view_id: string;
+ *   media_type: string;
+ *   spec: {
+ *     imports?: Record<string, unknown>;
+ *     files?: Record<string, unknown>;
+ *     [key: string]: unknown;
+ *   };
+ * }} CheckableView
+ * @typedef {{
+ *   op?: string;
+ *   source_id?: string;
+ *   asset_id?: string;
+ *   [key: string]: unknown;
+ * }} BatchOperationLike
+ */
+
 /** How long one write's import check waits on module bytes in total. */
 export const MODULE_READ_BUDGET_MS = 5_000;
 /** How many module bytes one write's import check reads in total. Lexing is
@@ -26,11 +63,19 @@ const UNRESOLVED_DETAILS = 64;
 const MAX_WARNINGS = 16;
 const MAX_SPECIFIER = 200;
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 const quoted = (value) => JSON.stringify(String(value).slice(0, MAX_SPECIFIER));
 
 /** At most MAX_WARNINGS of `warnings`, the ones for a module that wasn't
- * checked first: a cut list must never read as a full check. */
+ * checked first: a cut list must never read as a full check.
+ * @param {readonly ViewImportWarning[]} warnings
+ * @returns {ViewImportWarning[]}
+ */
 function capped(warnings) {
+  /** @param {ViewImportWarning} warning */
   const rank = ({ code }) => (code === "module_unchecked" ? 0 : code === "module_unparsed" ? 1 : 2);
   return [...warnings].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_WARNINGS);
 }
@@ -45,6 +90,14 @@ function capped(warnings) {
  * spent, and "too_large" when the module is over OUTPUT_MAX_BYTES or would
  * take the write past MODULE_CHECK_MAX_BYTES. It reads each asset once and
  * keeps the import list, never the text.
+ * @param {{
+ *   get?: (assetId: string) => Promise<ModuleAssetObject | null | undefined>;
+ *   now?: () => number;
+ *   budgetMs?: number;
+ *   maxBytes?: number;
+ *   onError?: (error: unknown) => void;
+ * }} options
+ * @returns {ModuleImportReader}
  */
 export function createModuleReader({
   get,
@@ -53,9 +106,14 @@ export function createModuleReader({
   maxBytes = MODULE_CHECK_MAX_BYTES,
   onError = () => {},
 }) {
+  /** @type {Map<string, Promise<ModuleReadResult>>} */
   const read = new Map();
   const until = now() + budgetMs;
   let room = maxBytes;
+  /**
+   * @param {string} assetId
+   * @returns {Promise<ModuleReadResult>}
+   */
   const one = async (assetId) => {
     const ms = until - now();
     if (typeof get !== "function" || !(ms > 0)) return { unchecked: "unread" };
@@ -84,13 +142,21 @@ export function createModuleReader({
     }
   };
   return (assetId) => {
-    if (!read.has(assetId)) read.set(assetId, one(assetId));
-    return read.get(assetId);
+    let pending = read.get(assetId);
+    if (!pending) {
+      pending = one(assetId);
+      read.set(assetId, pending);
+    }
+    return pending;
   };
 }
 
 /** The asset id of the version `binding` names. Undefined when the sources
- * document can't answer; the write's binding check owns that refusal. */
+ * document can't answer; the write's binding check owns that refusal.
+ * @param {SourcesDoc | null | undefined} sourcesDoc
+ * @param {PagesSourceBinding} binding
+ * @returns {string | undefined}
+ */
 function assetOf(sourcesDoc, binding) {
   try {
     return boundVersion(readSource(sourcesDoc, binding.source_id), binding)?.asset_id;
@@ -99,14 +165,22 @@ function assetOf(sourcesDoc, binding) {
   }
 }
 
-/** How a message names the module an import is in. */
+/** How a message names the module an import is in.
+ * @param {{ media_type: string }} view
+ * @param {string} label
+ * @returns {string}
+ */
 function where(view, label) {
   if (view.media_type !== MODULE_MEDIA_TYPE) return label;
   return label === "entry" ? "the module" : `import ${quoted(label)}`;
 }
 
 /** What this view's modules can import: the host's libraries, a module
- * view's bound imports and data/ files, and https: URLs. */
+ * view's bound imports and data/ files, and https: URLs.
+ * @param {{ media_type: string }} view
+ * @param {{ libraries: string[]; imports: string[]; files: string[] }} allowed
+ * @returns {string}
+ */
 function importable(view, { libraries, imports, files }) {
   const options = [`one of the host's libraries (${libraries.join(", ")})`];
   if (view.media_type === MODULE_MEDIA_TYPE) {
@@ -120,6 +194,7 @@ function importable(view, { libraries, imports, files }) {
   return `A view can import ${list}. Relative paths and subpaths the view doesn't name don't load.`;
 }
 
+/** @type {Record<UncheckedModuleReason, string>} */
 const UNCHECKED = {
   unbound: "its binding names no stored version",
   unread: "its bytes couldn't be read in time",
@@ -145,6 +220,15 @@ const UNCHECKED = {
  * view with `refuse` false, so every finding is a warning, and `assetFor`,
  * which names the asset the write gives a binding (undefined for one it
  * leaves as stored). `saved` names what the write saved.
+ * @param {CheckableView} op
+ * @param {{
+ *   sourcesDoc: SourcesDoc | null | undefined;
+ *   readImports: ModuleImportReader;
+ *   assetFor?: (binding: PagesSourceBinding) => string | undefined;
+ *   refuse?: boolean;
+ *   saved?: string;
+ * }} options
+ * @returns {Promise<ViewImportWarning[]>}
  */
 export async function viewImportCheck(
   op,
@@ -161,8 +245,11 @@ export async function viewImportCheck(
   const moduleView = op.media_type === MODULE_MEDIA_TYPE;
   const imports = moduleView ? Object.keys(op.spec.imports ?? {}) : [];
   const files = moduleView ? Object.keys(op.spec.files ?? {}) : [];
+  /** @type {Record<string, LexedModuleImports>} */
   const modules = {};
+  /** @type {Array<{ in: string; reason: UncheckedModuleReason }>} */
   const unchecked = [];
+  /** @type {Set<string>} */
   const labelled = new Set();
   // One at a time, so the reader holds one module's text at once.
   for (const { source, role, location } of viewDependencies(op)) {
@@ -175,9 +262,11 @@ export async function viewImportCheck(
     if (labelled.has(label)) continue;
     labelled.add(label);
     const assetId = assetFor(source) ?? assetOf(sourcesDoc, source);
+    /** @type {ModuleReadResult} */
     const lexed = assetId === undefined ? { unchecked: "unbound" } : await readImports(assetId);
-    if (lexed.unchecked) unchecked.push({ in: label, reason: lexed.unchecked });
-    else modules[label] = lexed;
+    if ("unchecked" in lexed && lexed.unchecked)
+      unchecked.push({ in: label, reason: lexed.unchecked });
+    else modules[label] = /** @type {LexedModuleImports} */ (lexed);
   }
   const found = checkModuleImports({ modules, libraries, imports, files });
   const allowed = importable(op, { libraries, imports, files });
@@ -199,6 +288,7 @@ export async function viewImportCheck(
       },
     );
   }
+  /** @type {ViewImportWarning[]} */
   const warnings = [];
   let told = false;
   for (const item of found.unresolved) {
@@ -239,6 +329,14 @@ export async function viewImportCheck(
  * list per operation; a view's warnings go on the first operation that
  * changed a module it follows. `mediaTypes` maps each asset the batch names
  * to its stored media type. A view missing from `views` is not checked.
+ * @param {{
+ *   operations: readonly (BatchOperationLike | null | undefined)[];
+ *   mediaTypes: Map<string, string>;
+ *   views: Iterable<CheckableView | null | undefined>;
+ *   sourcesDoc: SourcesDoc | null | undefined;
+ *   readImports: ModuleImportReader;
+ * }} input
+ * @returns {Promise<ViewImportWarning[][]>}
  */
 export async function sourceImportWarnings({
   operations,
@@ -247,14 +345,26 @@ export async function sourceImportWarnings({
   sourcesDoc,
   readImports,
 }) {
+  /** @type {ViewImportWarning[][]} */
   const lists = operations.map(() => []);
+  /** @type {Map<string, { assetId: string; index: number }>} */
   const changed = new Map();
   operations.forEach((op, index) => {
-    if (op?.op === "set_source" && mediaTypes.get(op.asset_id) === ESM_MEDIA_TYPE)
+    if (
+      op?.op === "set_source" &&
+      typeof op.source_id === "string" &&
+      typeof op.asset_id === "string" &&
+      mediaTypes.get(op.asset_id) === ESM_MEDIA_TYPE
+    )
       changed.set(op.source_id, { assetId: op.asset_id, index });
   });
   if (!changed.size) return lists;
-  const follows = (binding) => binding.revision === undefined && changed.get(binding.source_id);
+  /**
+   * @param {PagesSourceBinding} binding
+   * @returns {{ assetId: string; index: number } | undefined}
+   */
+  const follows = (binding) =>
+    binding.revision === undefined ? changed.get(binding.source_id) : undefined;
   for (const view of views) {
     if (!view || !isExecutableView(view.media_type)) continue;
     let dependencies;
@@ -263,9 +373,13 @@ export async function sourceImportWarnings({
     } catch {
       continue;
     }
-    const hits = dependencies
-      .filter(({ role, source }) => (role === "module" || role === "import") && follows(source))
-      .map(({ source }) => follows(source).index);
+    /** @type {number[]} */
+    const hits = [];
+    for (const { role, source } of dependencies) {
+      if (role !== "module" && role !== "import") continue;
+      const followed = follows(source);
+      if (followed) hits.push(followed.index);
+    }
     if (!hits.length) continue;
     const warnings = await viewImportCheck(view, {
       sourcesDoc,

@@ -1,3 +1,4 @@
+// @ts-check
 /** authsu as an organization directory (organization-directory.mjs).
  *
  * An authsu account belongs to exactly one organization, chosen when the
@@ -38,6 +39,20 @@ import {
   AuthsuUnavailable,
 } from "./authsu-http.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/session").SessionKeyringEnvironment} SessionKeyringEnvironment
+ * @typedef {import("./authsu-config.mjs").AuthsuSignInConfig} AuthsuSignInConfig
+ * @typedef {import("./organization-directory.mjs").OrganizationDirectoryAdapter} OrganizationDirectoryAdapter
+ * @typedef {import("./organization-directory.mjs").DirectorySearchResult} DirectorySearchResult
+ * @typedef {"disabled" | "exchanging" | "sealed" | "unavailable" | "refused"} DirectoryCredentialState
+ * @typedef {{ type: "start"; enabled: boolean }
+ *   | { type: "issued" }
+ *   | { type: "unreachable" }
+ *   | { type: "rejected" }} DirectoryCredentialEvent
+ * @typedef {{ access_token?: string; expires_in: number; scope?: unknown }} DirectoryTokenAnswer
+ */
+
 export const DIRECTORY_SCOPE = "directory:read";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 /** What Pages calls an authsu organization: the token carries only its id,
@@ -56,7 +71,10 @@ export const AUTHSU_MEMBERSHIP_SECONDS = 8 * 60 * 60;
 const MAX_ORGANIZATION_ID_LENGTH = 128;
 
 /** The organization id in `claims` (an ID token's verified claims, or a stored
- * copy), or undefined when it holds none usable. */
+ * copy), or undefined when it holds none usable.
+ * @param {{ extensionClaims?: Record<string, unknown>; [key: string]: unknown } | null | undefined} claims
+ * @returns {string | undefined}
+ */
 export function authsuOrganizationId(claims) {
   const value =
     claims?.extensionClaims?.[AUTHSU_ORGANIZATION_CLAIM] ?? claims?.[AUTHSU_ORGANIZATION_CLAIM];
@@ -65,13 +83,22 @@ export function authsuOrganizationId(claims) {
   return id && id.length <= MAX_ORGANIZATION_ID_LENGTH ? id : undefined;
 }
 
+/**
+ * @param {string} issuer
+ * @param {string} principal
+ * @param {string} organizationId
+ * @returns {string}
+ */
 const credentialBinding = (issuer, principal, organizationId) =>
   JSON.stringify(["authsu-directory", issuer, principal, organizationId]);
 
 /** Whether a token answer grants `directory:read`: the `scope` of an exchange
  * response (`exchangeForDirectoryToken`). Only an explicit `scope` naming it
  * counts. A sign-in or refresh answer is for the app resource, which doesn't
- * define it, so its `scope` never does. */
+ * define it, so its `scope` never does.
+ * @param {{ scope?: unknown } | null | undefined} tokens
+ * @returns {boolean}
+ */
 export function hasDirectoryScope(tokens) {
   return typeof tokens?.scope === "string" && tokens.scope.split(" ").includes(DIRECTORY_SCOPE);
 }
@@ -79,10 +106,20 @@ export function hasDirectoryScope(tokens) {
 // Only the short-lived exchanged token is needed by the directory. Neither the
 // user's access token nor the refresh token is kept: the refresh token stays
 // with the browser session that owns its rotation.
+/**
+ * @param {PagesEnv} env
+ * @param {Pick<AuthsuSignInConfig, "issuer">} config
+ * @param {string} principal
+ * @param {string | undefined} organizationId
+ * @param {DirectoryTokenAnswer | null | undefined} tokens
+ * @param {number} sentAt
+ * @returns {Promise<string | null>}
+ */
 export async function sealDirectoryAccess(env, config, principal, organizationId, tokens, sentAt) {
   if (!organizationId || !tokens?.access_token || !hasDirectoryScope(tokens)) return null;
+  const keyringEnv = /** @type {SessionKeyringEnvironment} */ (/** @type {unknown} */ (env));
   return sealServerSecret(
-    env,
+    keyringEnv,
     { token: tokens.access_token, expiresAt: sentAt + tokens.expires_in * 1000 },
     credentialBinding(config.issuer, principal, organizationId),
   );
@@ -105,16 +142,20 @@ export async function sealDirectoryAccess(env, config, principal, organizationId
  * is not carried over, because the exchanged token's five minutes end before
  * the next renewal. */
 export const DIRECTORY_CREDENTIAL = Object.freeze({
-  disabled: "disabled",
-  exchanging: "exchanging",
-  sealed: "sealed",
-  unavailable: "unavailable",
-  refused: "refused",
+  disabled: /** @type {"disabled"} */ ("disabled"),
+  exchanging: /** @type {"exchanging"} */ ("exchanging"),
+  sealed: /** @type {"sealed"} */ ("sealed"),
+  unavailable: /** @type {"unavailable"} */ ("unavailable"),
+  refused: /** @type {"refused"} */ ("refused"),
 });
 
 /** The pure transition of a credential's state: `start` says whether an
  * exchange can be tried, and `issued`, `unreachable` and `rejected` are what
- * the exchange answered. An event that doesn't apply to the state is ignored. */
+ * the exchange answered. An event that doesn't apply to the state is ignored.
+ * @param {DirectoryCredentialState | undefined} state
+ * @param {DirectoryCredentialEvent} event
+ * @returns {DirectoryCredentialState | undefined}
+ */
 export function directoryCredentialStep(state, event) {
   if (state === undefined) {
     if (event.type !== "start") return state;
@@ -135,7 +176,15 @@ export function directoryCredentialStep(state, event) {
  * `directory:read`, and the credential's lifetime in seconds. It never throws
  * for what authsu does, so a directory outage cannot end a sign-in or a
  * renewal; a sealing failure still throws, as any use of the session key
- * would. */
+ * would.
+ * @param {PagesEnv} env
+ * @param {Pick<AuthsuSignInConfig, "issuer">} config
+ * @param {string} principal
+ * @param {string | undefined} organizationId
+ * @param {string | undefined} subjectToken
+ * @param {typeof fetch} [fetcher]
+ * @returns {Promise<{ credential: string | null; directoryScope: boolean; expiresIn: number | null }>}
+ */
 export async function exchangeDirectoryCredential(
   env,
   config,
@@ -150,7 +199,7 @@ export async function exchangeDirectoryCredential(
     enabled: Boolean(secret && organizationId && subjectToken),
   });
   const none = { credential: null, directoryScope: false, expiresIn: null };
-  if (state !== DIRECTORY_CREDENTIAL.exchanging) {
+  if (state !== DIRECTORY_CREDENTIAL.exchanging || !secret || !organizationId || !subjectToken) {
     // An unset secret is a deployment without member search and stays quiet.
     // A set one that authsu would never accept is a mistake to surface.
     if (secret === null && env?.PAGES_AUTHSU_CLIENT_SECRET)
@@ -164,6 +213,7 @@ export async function exchangeDirectoryCredential(
     return none;
   }
   const sentAt = Date.now();
+  /** @type {import("./authsu-http.mjs").AuthsuDirectoryToken | null} */
   let issued = null;
   try {
     issued = await exchangeForDirectoryToken(fetcher, config.issuer, secret, subjectToken);
@@ -179,7 +229,7 @@ export async function exchangeDirectoryCredential(
       state = directoryCredentialStep(state, { type: "rejected" });
     else throw error;
   }
-  if (state !== DIRECTORY_CREDENTIAL.sealed) {
+  if (state !== DIRECTORY_CREDENTIAL.sealed || !issued) {
     // Without this an operator can't tell a rotated secret from a quiet
     // issuer. The line names the state and nothing else: no token, secret,
     // principal or organization.
@@ -193,6 +243,10 @@ export async function exchangeDirectoryCredential(
   };
 }
 
+/**
+ * @param {PagesEnv} env
+ * @returns {string}
+ */
 function configuredIssuer(env) {
   let issuer;
   try {
@@ -204,17 +258,28 @@ function configuredIssuer(env) {
   return issuer;
 }
 
+/**
+ * @param {PagesEnv} env
+ * @param {typeof fetch} fetcher
+ * @param {{ principal: string; organizationId: string; credential: string }} input
+ * @param {Record<string, unknown>} selector
+ * @returns {Promise<DirectorySearchResult>}
+ */
 async function lookup(env, fetcher, { principal, organizationId, credential }, selector) {
   if (!credential) throw new DirectoryUnavailable();
   if (!UUID.test(organizationId)) return { refused: "request" };
   // A credential can only be opened for the issuer that signed the session.
   const issuer = configuredIssuer(env);
+  const keyringEnv = /** @type {SessionKeyringEnvironment} */ (/** @type {unknown} */ (env));
+  /** @type {{ token: string; expiresAt: number }} */
   let grant;
   try {
-    grant = await openServerSecret(
-      env,
-      credential,
-      credentialBinding(issuer, principal, organizationId),
+    grant = /** @type {{ token: string; expiresAt: number }} */ (
+      await openServerSecret(
+        keyringEnv,
+        credential,
+        credentialBinding(issuer, principal, organizationId),
+      )
     );
   } catch {
     return { refused: "credential" };
@@ -246,9 +311,11 @@ async function lookup(env, fetcher, { principal, organizationId, credential }, s
     await discardBody(response);
     throw new DirectoryUnavailable();
   }
+  /** @type {unknown} */
   let members;
   try {
-    ({ members } = JSON.parse(await readLimited(response)));
+    const parsed = /** @type {{ members?: unknown }} */ (JSON.parse(await readLimited(response)));
+    ({ members } = parsed);
   } catch {
     throw new DirectoryProtocolError();
   }
@@ -266,8 +333,11 @@ async function lookup(env, fetcher, { principal, organizationId, credential }, s
     )
   )
     throw new DirectoryProtocolError();
+  const validMembers = /** @type {Array<{ id: string; name: string; picture?: unknown }>} */ (
+    members
+  );
   return {
-    members: members.map(({ id, name, picture }) => ({
+    members: validMembers.map(({ id, name, picture }) => ({
       id,
       name,
       imageUrl: issuerProfilePicture(issuer, picture),
@@ -277,7 +347,11 @@ async function lookup(env, fetcher, { principal, organizationId, credential }, s
 }
 
 /** authsu's organization directory for `env`. `memberships(account)` reads
- * `account.organizationId`, which authsu-signin.mjs sets from the session. */
+ * `account.organizationId`, which authsu-signin.mjs sets from the session.
+ * @param {PagesEnv} env
+ * @param {typeof fetch} [fetcher]
+ * @returns {Readonly<OrganizationDirectoryAdapter>}
+ */
 export function authsuDirectory(env, fetcher = fetch) {
   const namespace = authsuPrincipalNamespace(env);
   return Object.freeze({
@@ -285,11 +359,17 @@ export function authsuDirectory(env, fetcher = fetch) {
     namespace,
     evidenceSeconds: AUTHSU_MEMBERSHIP_SECONDS,
     memberships(account) {
-      const id = authsuOrganizationId({ [AUTHSU_ORGANIZATION_CLAIM]: account?.organizationId });
+      const record =
+        account && typeof account === "object"
+          ? /** @type {{ organizationId?: unknown; directoryCredential?: unknown }} */ (account)
+          : null;
+      const id = authsuOrganizationId({ [AUTHSU_ORGANIZATION_CLAIM]: record?.organizationId });
+      const credential =
+        typeof record?.directoryCredential === "string" ? record.directoryCredential : null;
       return {
         organizations: id ? [{ id, name: AUTHSU_ORGANIZATION_NAME }] : [],
-        credential: id ? (account?.directoryCredential ?? null) : null,
-        capabilities: id && account?.directoryCredential ? [MEMBER_SEARCH] : [],
+        credential: id ? credential : null,
+        capabilities: id && credential ? [MEMBER_SEARCH] : [],
       };
     },
     memberPrincipal: (id) => authsuPrincipal(namespace, id),

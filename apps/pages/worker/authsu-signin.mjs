@@ -1,3 +1,4 @@
+// @ts-check
 /** Browser sign-in with an authsu account: OAuth 2.1 authorization code with
  * PKCE, Pages as a public client identified by a client metadata document.
  *
@@ -74,6 +75,40 @@ import {
   recordOrganizationMemberships,
 } from "./organization-memberships.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesD1Database} PagesD1Database
+ * @typedef {import("@nteract/identity").AuthenticatedConnection} AuthenticatedConnection
+ * @typedef {import("@nteract/session").ProviderSessionEnvironment} ProviderSessionEnvironment
+ * @typedef {import("@nteract/session").ServerSessionEnvironment} ServerSessionEnvironment
+ * @typedef {import("@nteract/session").SessionKeyringEnvironment} SessionKeyringEnvironment
+ * @typedef {import("@nteract/session").ServerSessionProvider} ServerSessionProvider
+ * @typedef {import("./authsu-config.mjs").AuthsuSignInConfig} AuthsuSignInConfig
+ * @typedef {import("./authsu-config.mjs").AuthsuClaims} AuthsuClaims
+ * @typedef {PagesD1Database & { batch: NonNullable<PagesD1Database["batch"]> }} BatchD1Database
+ * @typedef {{ clientId: string; resource: string; namespace: string }} ClientBinding
+ * @typedef {{
+ *   issuer: string;
+ *   client: ClientBinding;
+ *   verifier: string;
+ *   nonce: string;
+ *   returnTo: string;
+ * }} AuthsuLoginTransaction
+ * @typedef {{
+ *   access_token: string;
+ *   token_type: string;
+ *   expires_in: number;
+ *   refresh_token: string;
+ *   id_token?: string;
+ *   scope?: string;
+ * }} AuthsuTokenResponse
+ * @typedef {{
+ *   binding_hash: string;
+ *   sealed: string;
+ *   expires_at: number;
+ * }} LoginTransactionRow
+ */
+
 const LEGACY_BINDING_COOKIE = "__Host-pages_authsu_login";
 const STATE_BINDING_PREFIX = "state:";
 const LOGIN_PATH = "/api/auth/login";
@@ -108,29 +143,41 @@ const MIGRATIONS = Object.freeze([
     ]),
   }),
 ]);
-const ready = isolateSetup((db) =>
-  migrateSchema(db, { table: "authsu_login_schema", migrations: MIGRATIONS }),
+const ready = isolateSetup(
+  /** @param {PagesD1Database} db */
+  (db) => migrateSchema(db, { table: "authsu_login_schema", migrations: MIGRATIONS }),
 );
 
-/** Deletes at most `limit` expired login transactions. `now` is in seconds, like expires_at. */
+/** Deletes at most `limit` expired login transactions. `now` is in seconds, like expires_at.
+ * @param {PagesEnv} env
+ * @param {{ now: number; limit: number }} options
+ * @returns {Promise<number>}
+ */
 export async function deleteExpiredAuthsuLoginTransactions(env, { now, limit }) {
   if (!Number.isSafeInteger(now) || now < 0) throw new Error("Invalid sign-in cleanup time");
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
     throw new Error("Invalid sign-in cleanup limit");
-  if (!env.DB) throw new Error("Authsu sign-in cleanup requires database storage");
-  await ready(env.DB);
-  const result = await env.DB.prepare(
-    `DELETE FROM authsu_login_transactions WHERE state_hash IN
+  const db = /** @type {PagesD1Database | undefined} */ (env.DB);
+  if (!db) throw new Error("Authsu sign-in cleanup requires database storage");
+  await ready(db);
+  const result = await db
+    .prepare(
+      `DELETE FROM authsu_login_transactions WHERE state_hash IN
     (SELECT state_hash FROM authsu_login_transactions WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)`,
-  )
+    )
     .bind(now, limit)
     .run();
-  return result.meta?.changes ?? 0;
+  const changes = result.meta?.changes;
+  return typeof changes === "number" ? changes : 0;
 }
 
 /** authsu refused the code or the refresh token: the grant is over. */
 class AuthsuGrantRefused extends Error {}
 
+/**
+ * @param {Response} response
+ * @returns {Response}
+ */
 const noStore = (response) => {
   response.headers.set("Cache-Control", "no-store");
   return response;
@@ -138,23 +185,44 @@ const noStore = (response) => {
 
 // The public client, resource, and principal namespace together determine which
 // Pages account a grant may renew. Store them inside the sealed record.
+/**
+ * @param {AuthsuSignInConfig} config
+ * @returns {ClientBinding}
+ */
 function clientBinding(config) {
   return { clientId: config.clientId, resource: config.resource, namespace: config.namespace };
 }
 
+/**
+ * @param {unknown} binding
+ * @param {AuthsuSignInConfig} config
+ * @returns {boolean}
+ */
 function sameClient(binding, config) {
+  if (!binding || typeof binding !== "object") return false;
+  const candidate = /** @type {Partial<ClientBinding>} */ (binding);
   return (
-    binding?.clientId === config.clientId &&
-    binding.resource === config.resource &&
-    binding.namespace === config.namespace
+    candidate.clientId === config.clientId &&
+    candidate.resource === config.resource &&
+    candidate.namespace === config.namespace
   );
 }
 
+/**
+ * @param {Request} request
+ * @param {string} name
+ * @returns {string | null}
+ */
 function bindingOf(request, name) {
   const value = cookieValue(request, name);
   return value && SECRET.test(value) ? value : null;
 }
 
+/**
+ * @param {Request} request
+ * @param {string} name
+ * @returns {boolean}
+ */
 const hasCookie = (request, name) =>
   (request.headers.get("cookie") ?? "")
     .split(";")
@@ -162,23 +230,40 @@ const hasCookie = (request, name) =>
 
 // Keep the __Host- prefix: browsers require Secure, Path=/ and no Domain,
 // so a sibling subdomain cannot set a binding on behalf of Pages.
+/**
+ * @param {string} name
+ * @param {string} value
+ * @param {number} maxAge
+ * @returns {string}
+ */
 const bindingCookie = (name, value, maxAge) =>
   `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+/**
+ * @param {string} stateHash
+ * @returns {string}
+ */
 const transactionCookie = (stateHash) => `${LEGACY_BINDING_COOKIE}_${stateHash}`;
 
 /** authsu's authorize and token endpoints, from its discovery document. Both
  * must be on the issuer's own origin. Uses `@nteract/session`'s isolate-wide
- * settled discovery cache when fetching with the default `fetch`. */
+ * settled discovery cache when fetching with the default `fetch`.
+ * @param {Pick<AuthsuSignInConfig, "issuer">} config
+ * @param {typeof fetch} [fetcher]
+ * @returns {Promise<{ authorization: string; token: string }>}
+ */
 export async function authsuEndpoints(config, fetcher = fetch) {
+  /** @type {Record<string, unknown> | null} */
   let document;
   let cached = false;
   if (fetcher === fetch) {
     try {
-      document = await loadOidcMetadata(config.issuer);
+      document = /** @type {Record<string, unknown>} */ (
+        /** @type {unknown} */ (await loadOidcMetadata(config.issuer))
+      );
       cached = true;
     } catch (error) {
       // Matches the AuthError message contract thrown by `@nteract/session`'s loadOidcMetadata.
-      const message = error?.message ?? "";
+      const message = error instanceof Error ? error.message : "";
       const status = /^OIDC discovery fetch failed: (\d+)$/.exec(message)?.[1];
       if (status) {
         const code = Number(status);
@@ -206,24 +291,39 @@ export async function authsuEndpoints(config, fetcher = fetch) {
       throw new AuthsuProtocolError();
     }
     try {
-      document = JSON.parse(await readLimited(response));
+      const parsed = JSON.parse(await readLimited(response));
+      document =
+        parsed && typeof parsed === "object"
+          ? /** @type {Record<string, unknown>} */ (parsed)
+          : null;
     } catch (error) {
       if (error instanceof AuthsuUnavailable) throw error;
       throw new AuthsuProtocolError();
     }
   }
+  /** @returns {never} */
   const fail = () => {
-    if (cached) evictOidcMetadata(config.issuer, document);
+    if (cached)
+      evictOidcMetadata(
+        config.issuer,
+        /** @type {Parameters<typeof evictOidcMetadata>[1]} */ (/** @type {unknown} */ (document)),
+      );
     throw new AuthsuProtocolError();
   };
+  /**
+   * @param {string} name
+   * @returns {string}
+   */
   const endpoint = (name) => {
+    const raw = document?.[name];
+    if (typeof raw !== "string") return fail();
     let url;
     try {
-      url = new URL(document?.[name]);
+      url = new URL(raw);
     } catch {
-      fail();
+      return fail();
     }
-    if (url.origin !== config.issuer || url.username || url.password || url.hash) fail();
+    if (url.origin !== config.issuer || url.username || url.password || url.hash) return fail();
     return url.href;
   };
   if (document?.issuer !== config.issuer) fail();
@@ -236,7 +336,12 @@ export async function authsuEndpoints(config, fetcher = fetch) {
 /** Posts a grant to authsu's token endpoint and returns its answer, or throws
  * what the failure means: `AuthsuGrantRefused` for `invalid_grant` (the code
  * or refresh token is over), `AuthsuUnavailable` for a failure signing in
- * again may clear, and `AuthsuProtocolError` for anything else. */
+ * again may clear, and `AuthsuProtocolError` for anything else.
+ * @param {typeof fetch} fetcher
+ * @param {string} endpoint
+ * @param {URLSearchParams} params
+ * @returns {Promise<AuthsuTokenResponse>}
+ */
 async function exchange(fetcher, endpoint, params) {
   const response = await authsuFetch(fetcher, endpoint, {
     method: "POST",
@@ -247,9 +352,12 @@ async function exchange(fetcher, endpoint, params) {
     await discardBody(response);
     throw new AuthsuUnavailable(response.status);
   }
+  /** @type {Record<string, unknown> | null} */
   let value;
   try {
-    value = JSON.parse(await readLimited(response));
+    const parsed = JSON.parse(await readLimited(response));
+    value =
+      parsed && typeof parsed === "object" ? /** @type {Record<string, unknown>} */ (parsed) : null;
   } catch (error) {
     if (error instanceof AuthsuUnavailable) throw error;
     throw new AuthsuProtocolError();
@@ -264,6 +372,7 @@ async function exchange(fetcher, endpoint, params) {
     !value ||
     typeof value.access_token !== "string" ||
     String(value.token_type).toLowerCase() !== "bearer" ||
+    typeof value.expires_in !== "number" ||
     !Number.isSafeInteger(value.expires_in) ||
     value.expires_in <= 0 ||
     (value.id_token !== undefined && (typeof value.id_token !== "string" || !value.id_token.trim()))
@@ -275,12 +384,18 @@ async function exchange(fetcher, endpoint, params) {
     if (params.get("grant_type") === "refresh_token") throw new AuthsuGrantRefused();
     throw new AuthsuProtocolError();
   }
-  return value;
+  return /** @type {AuthsuTokenResponse} */ (value);
 }
 
 /** `GET /api/auth/login`: stores the transaction under a new `state` and sends
  * the browser to authsu. Each login gets its own binding cookie, including
- * overlapping starts before either response reaches the browser. */
+ * overlapping starts before either response reaches the browser.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {AuthsuSignInConfig} config
+ * @param {typeof fetch} fetcher
+ * @returns {Promise<Response>}
+ */
 async function beginLogin(request, env, config, fetcher) {
   const supplied = request.headers.get("origin");
   if (
@@ -296,6 +411,7 @@ async function beginLogin(request, env, config, fetcher) {
   }
   const state = randomSecret();
   const binding = randomSecret();
+  /** @type {AuthsuLoginTransaction} */
   const transaction = {
     issuer: config.issuer,
     client: clientBinding(config),
@@ -305,19 +421,25 @@ async function beginLogin(request, env, config, fetcher) {
   };
   const stateHash = await secretHash(state);
   const now = Math.floor(Date.now() / 1000);
-  await env.DB.batch([
-    env.DB.prepare(
-      `DELETE FROM authsu_login_transactions WHERE state_hash IN
+  const db = /** @type {BatchD1Database} */ (env.DB);
+  const keyringEnv = /** @type {SessionKeyringEnvironment} */ (/** @type {unknown} */ (env));
+  await db.batch([
+    db
+      .prepare(
+        `DELETE FROM authsu_login_transactions WHERE state_hash IN
       (SELECT state_hash FROM authsu_login_transactions WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)`,
-    ).bind(now, INLINE_CLEANUP_LIMIT),
-    env.DB.prepare(
-      "INSERT INTO authsu_login_transactions (state_hash, binding_hash, sealed, expires_at) VALUES (?, ?, ?, ?)",
-    ).bind(
-      stateHash,
-      STATE_BINDING_PREFIX + (await secretHash(binding)),
-      await sealServerSecret(env, transaction, `authsu-login:${stateHash}`),
-      now + LOGIN_SECONDS,
-    ),
+      )
+      .bind(now, INLINE_CLEANUP_LIMIT),
+    db
+      .prepare(
+        "INSERT INTO authsu_login_transactions (state_hash, binding_hash, sealed, expires_at) VALUES (?, ?, ?, ?)",
+      )
+      .bind(
+        stateHash,
+        STATE_BINDING_PREFIX + (await secretHash(binding)),
+        await sealServerSecret(keyringEnv, transaction, `authsu-login:${stateHash}`),
+        now + LOGIN_SECONDS,
+      ),
   ]);
   const url = new URL(endpoints.authorization);
   url.search = new URLSearchParams({
@@ -339,7 +461,12 @@ async function beginLogin(request, env, config, fetcher) {
 }
 
 /** Tells the person a sign-in didn't finish and offers another. The audit log
- * gets the coded reason; the page says nothing about the account. */
+ * gets the coded reason; the page says nothing about the account.
+ * @param {number} status
+ * @param {string} reason
+ * @param {string} [returnTo]
+ * @returns {Response}
+ */
 function signInFailed(status, reason, returnTo = "/") {
   recordOidcEvent({
     type: "sign_in_failed",
@@ -362,27 +489,37 @@ function signInFailed(status, reason, returnTo = "/") {
 /** The part of an ID token's claims a renewal keeps: what authsu said about the
  * person at sign-in, bounded so a sealed bundle stays small. */
 const MAX_PROFILE_LENGTH = 512;
+/**
+ * @param {Pick<AuthsuSignInConfig, "issuer">} config
+ * @param {Record<string, unknown>} claims
+ * @returns {Record<string, string>}
+ */
 function profileOf(config, claims) {
   const picture = issuerProfilePicture(config.issuer, claims.picture);
+  /** @param {unknown} value */
   const keep = (value) =>
     typeof value === "string" && value.trim()
       ? value.trim().slice(0, MAX_PROFILE_LENGTH)
       : undefined;
   const organizationId = authsuOrganizationId(claims);
+  const keptName = keep(claims.name);
+  const keptEmail = keep(claims.email);
   return {
     // authsu's organization id for the account. It is fixed for the account's
     // life, so the copy kept at sign-in stays right across renewals.
     ...(organizationId && { [AUTHSU_ORGANIZATION_CLAIM]: organizationId }),
     ...(picture && { picture }),
-    ...(keep(claims.name) && { name: keep(claims.name) }),
-    ...(keep(claims.email) && {
-      email: keep(claims.email),
-    }),
+    ...(keptName && { name: keptName }),
+    ...(keptEmail && { email: keptEmail }),
   };
 }
 
 /** What a verified ID token and a token answer prove: the identity, and the
- * grant to seal for renewal. */
+ * grant to seal for renewal.
+ * @param {AuthsuSignInConfig} config
+ * @param {AuthsuTokenResponse} tokens
+ * @param {{ nonce: string; expiresInCap: number }} options
+ */
 async function grantFrom(config, tokens, { nonce, expiresInCap }) {
   if (!tokens.id_token) throw new AuthsuProtocolError("missing ID token");
   const claims = await verifyOidcIdTokenClaims(config, tokens.id_token, {
@@ -390,18 +527,26 @@ async function grantFrom(config, tokens, { nonce, expiresInCap }) {
     nonce,
   });
   const now = Math.floor(Date.now() / 1000);
+  const claimRecord = /** @type {AuthsuClaims} */ (/** @type {unknown} */ (claims));
   return {
-    identity: authsuIdentity(config, claims),
+    identity: authsuIdentity(config, claimRecord),
     subject: claims.sub,
-    profile: profileOf(config, claims),
+    profile: profileOf(config, claimRecord),
     issuedAt: claims.iat,
-    organizationId: authsuOrganizationId(claims),
+    organizationId: authsuOrganizationId(claimRecord),
     expiresAt: now + Math.min(tokens.expires_in, expiresInCap),
   };
 }
 
 // Profile decoration is optional. A storage failure must not interrupt sign-in
 // or discard a rotated refresh token. Only verified ID-token observations enter D1.
+/**
+ * @param {import("./catalog-index.mjs").D1Database} db
+ * @param {string} issuer
+ * @param {AuthenticatedConnection} identity
+ * @param {number} issuedAt
+ * @param {number} sentAt
+ */
 async function rememberPicture(db, issuer, identity, issuedAt, sentAt) {
   try {
     await recordAuthsuProfilePicture(
@@ -424,7 +569,16 @@ async function rememberPicture(db, issuer, identity, issuedAt, sentAt) {
  * credentialSeconds }`: whether the directory credential Pages exchanged for
  * carries `directory:read`, and how long it lasts (null when there is none).
  * A failed write is the caller's to handle: a session over a missing record
- * would read an older listing. */
+ * would read an older listing.
+ * @param {PagesEnv} env
+ * @param {AuthenticatedConnection} identity
+ * @param {string | undefined} organizationId
+ * @param {number} sentAt
+ * @param {AuthsuTokenResponse} tokens
+ * @param {AuthsuSignInConfig} config
+ * @param {typeof fetch} fetcher
+ * @returns {Promise<{ directoryScope: boolean; credentialSeconds: number | null }>}
+ */
 async function recordOrganization(env, identity, organizationId, sentAt, tokens, config, fetcher) {
   const directory = organizationDirectory(env);
   if (!directory) return { directoryScope: false, credentialSeconds: null };
@@ -466,7 +620,11 @@ const PROOF_CAP_SECONDS = 15 * 60;
  * exchanged token, five minutes). Renewal starts a couple of minutes before
  * the proof ends, so a proof no longer than the credential keeps member
  * search working until the next renewal replaces it. A session without a
- * credential is bounded only by authsu's access token. */
+ * credential is bounded only by authsu's access token.
+ * @param {{ expires_in: number }} tokens
+ * @param {number | null} credentialSeconds
+ * @returns {number}
+ */
 function proofSeconds(tokens, credentialSeconds) {
   return Math.min(
     tokens.expires_in,
@@ -475,15 +633,26 @@ function proofSeconds(tokens, credentialSeconds) {
   );
 }
 
-/** `GET` on the callback: finishes the sign-in authsu sent back. */
+/** `GET` on the callback: finishes the sign-in authsu sent back.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {AuthsuSignInConfig} config
+ * @param {typeof fetch} fetcher
+ * @returns {Promise<Response>}
+ */
 async function completeLogin(request, env, config, fetcher) {
   const params = new URL(request.url).searchParams;
   const state = params.get("state");
   const code = params.get("code");
   const validState = Boolean(state && SECRET.test(state) && params.getAll("state").length === 1);
-  const stateHash = validState ? await secretHash(state) : null;
+  const stateHash = validState && state ? await secretHash(state) : null;
   const scopedName = stateHash ? transactionCookie(stateHash) : null;
   const hadScopedCookie = scopedName ? hasCookie(request, scopedName) : false;
+  /**
+   * @param {Response} response
+   * @param {boolean} [clear]
+   * @returns {Response}
+   */
   const clearScoped = (response, clear = true) => {
     if (clear && scopedName)
       response.headers.append("Set-Cookie", bindingCookie(scopedName, "", 0));
@@ -496,19 +665,26 @@ async function completeLogin(request, env, config, fetcher) {
   if (params.has("iss") && params.get("iss") !== config.issuer)
     return signInFailed(400, "issuer_mismatch");
   const now = Math.floor(Date.now() / 1000);
+  const db = /** @type {PagesD1Database} */ (env.DB);
+  const sessionEnv = /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env));
+  const keyringEnv = /** @type {SessionKeyringEnvironment} */ (/** @type {unknown} */ (env));
+  const providerEnv = /** @type {ProviderSessionEnvironment} */ (/** @type {unknown} */ (env));
   // One statement takes the row, whichever browser the callback reached, so a
   // state is good for one callback.
-  const row = await env.DB.prepare(
-    "DELETE FROM authsu_login_transactions WHERE state_hash = ? RETURNING binding_hash, sealed, expires_at",
-  )
-    .bind(stateHash)
-    .first();
+  const row = /** @type {LoginTransactionRow | null} */ (
+    await db
+      .prepare(
+        "DELETE FROM authsu_login_transactions WHERE state_hash = ? RETURNING binding_hash, sealed, expires_at",
+      )
+      .bind(stateHash)
+      .first()
+  );
   if (!row) {
     // A repeated redirect or a restored tab delivers a callback whose sign-in
     // already finished. If this browser has a session, that sign-in worked.
     let session = null;
     try {
-      session = await readServerAppSession(env, request, now);
+      session = await readServerAppSession(sessionEnv, request, now);
     } catch {}
     if (session)
       return clearScoped(
@@ -521,20 +697,24 @@ async function completeLogin(request, env, config, fetcher) {
   // A new transaction never accepts the shared cookie.
   const scoped = row.binding_hash.startsWith(STATE_BINDING_PREFIX);
   // Older transactions may still share their binding until its ten-minute expiry.
+  /** @param {Response} response */
   const finish = (response) => clearScoped(response, scoped || hadScopedCookie);
   let returnTo = "/";
   try {
     if (row.expires_at <= now) return finish(signInFailed(400, "transaction_expired"));
-    const name = scoped ? scopedName : LEGACY_BINDING_COOKIE;
+    const name = scoped && scopedName ? scopedName : LEGACY_BINDING_COOKIE;
     const expected = scoped
       ? row.binding_hash.slice(STATE_BINDING_PREFIX.length)
       : row.binding_hash;
     const binding = bindingOf(request, name);
     if (!binding || (await secretHash(binding)) !== expected)
       return finish(signInFailed(400, "binding_mismatch"));
+    /** @type {AuthsuLoginTransaction} */
     let transaction;
     try {
-      transaction = await openServerSecret(env, row.sealed, `authsu-login:${stateHash}`);
+      transaction = /** @type {AuthsuLoginTransaction} */ (
+        await openServerSecret(keyringEnv, row.sealed, `authsu-login:${stateHash}`)
+      );
     } catch {
       return finish(signInFailed(400, "transaction_unreadable"));
     }
@@ -572,9 +752,17 @@ async function completeLogin(request, env, config, fetcher) {
         return finish(signInFailed(502, "authsu_protocol_error", returnTo));
       // A bad ID token (signature, issuer, audience, nonce) is a refusal of the
       // sign-in, not an outage.
-      if (error?.name === "AuthError" && error.status >= 500)
+      const authErr =
+        error && typeof error === "object"
+          ? /** @type {{ name?: unknown; status?: unknown }} */ (error)
+          : null;
+      if (
+        authErr?.name === "AuthError" &&
+        typeof authErr.status === "number" &&
+        authErr.status >= 500
+      )
         return finish(signInFailed(503, "authsu_unavailable", returnTo));
-      if (error?.name === "AuthError")
+      if (authErr?.name === "AuthError")
         return finish(signInFailed(403, "id_token_invalid", returnTo));
       throw error;
     }
@@ -594,12 +782,15 @@ async function completeLogin(request, env, config, fetcher) {
       return finish(signInFailed(503, "membership_unrecorded", returnTo));
     }
     const { directoryScope, credentialSeconds } = recorded;
-    await rememberPicture(env.DB, config.issuer, grant.identity, grant.issuedAt, sentAt);
+    const pictureDb = /** @type {import("./catalog-index.mjs").D1Database} */ (
+      /** @type {unknown} */ (db)
+    );
+    await rememberPicture(pictureDb, config.issuer, grant.identity, grant.issuedAt, sentAt);
     let sessionCookie;
     try {
       sessionCookie = await createServerSession(
         request,
-        env,
+        providerEnv,
         {
           identity: grant.identity,
           expiresAt: Math.min(
@@ -634,7 +825,12 @@ async function completeLogin(request, env, config, fetcher) {
 /** The provider `serverOidcSessionStatus` needs for a deployment that signs in
  * with authsu, or undefined when this one doesn't. It exchanges the sealed
  * refresh token, checks the ID token still names the same person, and returns
- * the next grant. authsu answering `invalid_grant` ends the session. */
+ * the next grant. authsu answering `invalid_grant` ends the session.
+ * @param {PagesEnv} env
+ * @param {Request} request
+ * @param {typeof fetch} [fetcher]
+ * @returns {ServerSessionProvider | undefined}
+ */
 export function authsuSessionProvider(env, request, fetcher = fetch) {
   const config = authsuSignIn(env, request);
   if (!config) return undefined;
@@ -670,27 +866,46 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
       // authsu issues an ID token only at the code exchange, so a refresh
       // names the person by the one the session already holds. A new refresh
       // token replaces the old: authsu rotates it once only.
+      const bundleNonce = typeof bundle.nonce === "string" ? bundle.nonce : undefined;
+      const bundleProfile =
+        bundle.profile && typeof bundle.profile === "object"
+          ? /** @type {Record<string, unknown>} */ (bundle.profile)
+          : {};
+      /** @type {AuthsuClaims} */
       const claims = tokens.id_token
-        ? await verifyOidcIdTokenClaims(config, tokens.id_token, {
-            extensionClaims: [AUTHSU_ORGANIZATION_CLAIM],
-            subject: bundle.subject,
-            nonce: bundle.nonce,
-            allowMissingNonce: true,
-          }).catch((error) => {
-            // Only a token that fails a check names someone else. A key set
-            // that couldn't be fetched (a 5xx AuthError, a timeout) is an
-            // outage: the renewal is retried, and the session isn't ended.
-            if (error?.name === "AuthError" && error.status < 500)
-              throw new ServerSessionGrantRejected();
-            throw new AuthsuUnavailable();
-          })
-        : { ...profileOf(config, bundle.profile ?? {}), sub: bundle.subject };
+        ? /** @type {AuthsuClaims} */ (
+            /** @type {unknown} */ (
+              await verifyOidcIdTokenClaims(config, tokens.id_token, {
+                extensionClaims: [AUTHSU_ORGANIZATION_CLAIM],
+                subject: bundle.subject,
+                nonce: bundleNonce,
+                allowMissingNonce: true,
+              }).catch((error) => {
+                // Only a token that fails a check names someone else. A key set
+                // that couldn't be fetched (a 5xx AuthError, a timeout) is an
+                // outage: the renewal is retried, and the session isn't ended.
+                const authErr =
+                  error && typeof error === "object"
+                    ? /** @type {{ name?: unknown; status?: unknown }} */ (error)
+                    : null;
+                if (
+                  authErr?.name === "AuthError" &&
+                  typeof authErr.status === "number" &&
+                  authErr.status < 500
+                )
+                  throw new ServerSessionGrantRejected();
+                throw new AuthsuUnavailable();
+              })
+            )
+          )
+        : { ...profileOf(config, bundleProfile), sub: bundle.subject };
       const identity = authsuIdentity(config, claims);
       // A failed evidence write leaves the previous lease and its expiry in
       // place. When the organization is unchanged, save the rotated token so
       // the next renewal can write fresh evidence. If a new ID token changed
       // or removed the organization, the old lease cannot authorize this session.
       const organizationId = authsuOrganizationId(claims);
+      /** @type {{ directoryScope: boolean; credentialSeconds: number | null }} */
       let recorded = { directoryScope: false, credentialSeconds: null };
       try {
         recorded = await recordOrganization(
@@ -703,11 +918,16 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
           fetcher,
         );
       } catch {
-        if (organizationId !== authsuOrganizationId(bundle.profile))
+        if (organizationId !== authsuOrganizationId(bundleProfile))
           throw new ServerSessionGrantRejected();
       }
-      if (tokens.id_token)
-        await rememberPicture(env.DB, config.issuer, identity, claims.iat, sentAt);
+      if (tokens.id_token && typeof claims.iat === "number") {
+        const pictureDb = /** @type {import("./catalog-index.mjs").D1Database} */ (
+          /** @type {unknown} */ (env.DB)
+        );
+        await rememberPicture(pictureDb, config.issuer, identity, claims.iat, sentAt);
+      }
+      /** @type {Record<string, unknown>} */
       const nextBundle = {
         ...bundle,
         client: clientBinding(config),
@@ -728,14 +948,20 @@ export function authsuSessionProvider(env, request, fetcher = fetch) {
 
 /** authsu sign-in's routes. Returns null for any other path, and for every
  * path when this deployment doesn't use authsu, so the caller's own routes
- * answer. */
+ * answer.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {typeof fetch} [fetcher]
+ * @returns {Promise<Response | null>}
+ */
 export async function handleAuthsuSignIn(request, env, fetcher = fetch) {
   const { pathname } = new URL(request.url);
   if (pathname !== LOGIN_PATH && pathname !== CALLBACK_PATH) return null;
   const config = authsuSignIn(env, request);
   if (!config) return null;
   if (request.method !== "GET") return noStore(new Response(null, { status: 405 }));
-  await ready(env.DB);
+  const db = /** @type {PagesD1Database} */ (env.DB);
+  await ready(db);
   return pathname === LOGIN_PATH
     ? beginLogin(request, env, config, fetcher)
     : completeLogin(request, env, config, fetcher);
@@ -743,7 +969,11 @@ export async function handleAuthsuSignIn(request, env, fetcher = fetch) {
 
 /** `GET /oauth/client.json`: the client metadata document authsu fetches to
  * learn this deployment's callback. Returns null for any other request, and
- * for every request when this deployment doesn't use authsu. */
+ * for every request when this deployment doesn't use authsu.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Response | null}
+ */
 export function authsuClientDocumentResponse(request, env) {
   if (request.method !== "GET" || new URL(request.url).pathname !== AUTHSU_CLIENT_PATH) return null;
   const config = authsuSignIn(env, request);
