@@ -26,6 +26,7 @@ import type { NativeReadResult } from "./native-read.ts";
 import type { PageDoc } from "../types/pages.d.ts";
 type ReadArgs = {
   include_content?: boolean;
+  include_images?: boolean;
   section?: string;
   section_occurrence?: number;
   search?: string[];
@@ -89,6 +90,12 @@ function validateSelectors(input: unknown): asserts input is ReadArgs {
     invalid("Read arguments must be an object");
   if (args.include_content !== undefined && typeof args.include_content !== "boolean")
     invalid("include_content must be a boolean");
+  if (args.include_images !== undefined && typeof args.include_images !== "boolean")
+    invalid("include_images must be a boolean");
+  if (args.include_content === false && args.include_images === true)
+    invalid(
+      "An outline-only read contains image references. Omit include_content:false to request image content.",
+    );
   if (args.section !== undefined && args.search !== undefined)
     invalid("Use only one of section or search");
   if (
@@ -691,6 +698,37 @@ function namedEntries(
   return { entries: out, found };
 }
 
+/** Page-local rasters in the selected passage, in first occurrence order. */
+function selectedImageAssets(
+  entries: NodeEntry[],
+  named: NamedAddresses | null,
+  pageId: string | undefined,
+) {
+  const ids = new Set<string>();
+  const visit = (node: Node) => {
+    if (readKind(node) === "image") {
+      const asset = parseAssetPath((node.tag.param as Record<string, unknown>).src);
+      if (asset && asset.pageId === pageId) ids.add(asset.assetId);
+      if (ids.size > 4)
+        invalid(
+          "Select a smaller passage or use read_page_image for individual images (up to four per read).",
+        );
+    }
+  };
+  for (const entry of entries) {
+    const whole = !named || named.blocks.has(entry.blockId) || named.nodes.has(entry.nodeId);
+    const children = named?.children.get(parentKey(entry.blockId, entry.nodeIndex));
+    const roots = whole
+      ? [entry.node]
+      : readChildren(entry.node).filter((_, i) => children?.some((child) => child.index === i));
+    for (const root of roots) {
+      visit(root);
+      readDescendants(root, visit);
+    }
+  }
+  return [...ids];
+}
+
 /** Pure projection of one captured Automerge document. The caller binds the
  * response to its heads and enforces response/outline budgets. No bytes are
  * silently omitted here. Wrapper-only options are deliberately ignored.
@@ -730,6 +768,9 @@ export function projectReadContent(
           .map((key) => agentBlock(doc, key));
   return {
     blocks,
+    ...(args.include_images && {
+      image_asset_ids: selectedImageAssets(chosen.nodes, named, doc.page_id),
+    }),
     ...(namedCount && { nodes: selected.entries }),
     outline,
     ...(chosen.selection

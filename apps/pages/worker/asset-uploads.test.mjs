@@ -23,6 +23,7 @@ import {
   revokeOAuthToken,
 } from "./oauth-store.ts";
 import { imageAssetKey, requireStoredImageAsset, uploadReceipt } from "./image-assets.ts";
+import { SOCIAL_CARD_BASE64 } from "../shared/social-card.ts";
 import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
@@ -200,6 +201,56 @@ function curlRequest(command, files) {
     headers.set("content-type", "application/x-www-form-urlencoded");
   return new Request(url, { method: body === undefined ? "GET" : "POST", headers, body });
 }
+
+test("MCP reads the original raster only after Page access is granted", async (t) => {
+  const { w, pageId, bucket } = await setup(t);
+  const stored = await upload(w, await issued(w, { page_id: pageId }));
+  const args = { page_id: pageId, asset_id: stored.body.asset_id };
+  const result = await w.mcp("reader", "read_page_image", args);
+  assert.deepEqual(result.content, [
+    { type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") },
+  ]);
+  bucket.calls.length = 0;
+  assert.equal((await w.mcp("member", "read_page_image", args)).isError, true);
+  assert.deepEqual(bucket.calls, []);
+  assert.equal(
+    (await w.mcp("owner", "read_page_image", { ...args, asset_id: "a".repeat(64) })).body.code,
+    "image_not_found",
+  );
+  const grant = await issued(w, { page_id: pageId, content_type: PARQUET_MEDIA_TYPE });
+  const dataset = await upload(w, grant, { body: parquet });
+  assert.equal(
+    (await w.mcp("reader", "read_page_image", { ...args, asset_id: dataset.body.asset_id })).body
+      .code,
+    "unsupported_media_type",
+  );
+});
+
+test("mixed reads budget the text and original image bytes separately", async (t) => {
+  const { w, pageId } = await setup(t);
+  editable(w, pageId);
+  const grant = await issued(w, { page_id: pageId });
+  const stored = await upload(w, grant, { body: Buffer.from(SOCIAL_CARD_BASE64, "base64") });
+  assert.equal(stored.status, 201, JSON.stringify(stored.body));
+  const read = (await w.call("owner", "read_page", { page_id: pageId })).body;
+  const edit = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: read.revision,
+    nonce: crypto.randomUUID(),
+    operations: [{ op: "insert_image", asset_id: stored.body.asset_id, alt: "Social card" }],
+  });
+  assert.equal(edit.status, 200, JSON.stringify(edit.body));
+  const mixed = await w.mcp("reader", "read_page", {
+    page_id: pageId,
+    include_images: true,
+    comments: "none",
+    max_bytes: 4096,
+  });
+  assert.equal(mixed.isError, false, JSON.stringify(mixed.body));
+  assert.ok(Buffer.byteLength(mixed.content[0].text) <= 4096);
+  assert.ok(Buffer.byteLength(SOCIAL_CARD_BASE64, "base64") > 4096);
+  assert.equal(mixed.content[1].data, SOCIAL_CARD_BASE64);
+});
 
 const withToken = (grant, token) => ({
   ...grant,
@@ -903,6 +954,13 @@ test("the llms.txt image workflow: upload light and dark, interleave with text, 
   });
   assert.equal(edit.status, 200, JSON.stringify(edit.body));
   const after = (await w.call("owner", "read_page", { page_id: pageId, comments: "none" })).body;
+  const mixed = await w.mcp("reader", "read_page", { page_id: pageId, include_images: true });
+  assert.deepEqual(mixed.body.image_asset_ids, [light, dark]);
+  assert.deepEqual(mixed.content.slice(1), [
+    { type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") },
+    { type: "image", mimeType: "image/webp", data: Buffer.from(webp).toString("base64") },
+  ]);
+  assert.equal(mixed.structured.image_content, undefined);
   assert.ok(after.schema_features.includes("image-theme-variants"));
   assert.deepEqual(
     after.blocks.map((block) => block.node_id),

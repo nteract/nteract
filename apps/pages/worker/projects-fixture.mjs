@@ -319,7 +319,8 @@ export async function world(
     const { result } = await response.json();
     return {
       isError: result.isError === true,
-      body: JSON.parse(result.content[0].text),
+      content: result.content,
+      body: result.content[0].type === "text" ? JSON.parse(result.content[0].text) : undefined,
       structured: result.structuredContent,
     };
   };

@@ -38,6 +38,19 @@ const read = (doc, args = {}, op = "read_page") =>
     commentsDoc: commentsOf.get(doc),
   });
 
+test("opting out of image content preserves legacy and source-only reads", async (t) => {
+  const { doc } = fixture(t);
+  for (const args of [{}, { sources: true }]) {
+    assert.deepEqual(await read(doc, { ...args, include_images: false }), await read(doc, args));
+  }
+  const outline = await read(doc, {
+    include_content: false,
+    include_images: true,
+    outline_limit: 1,
+  });
+  assert.equal(outline.body.code, "invalid_read_selector");
+});
+
 test("presence is automatic when active, omitted when idle, captured before the revision is named, and counted in the read budget", async (t) => {
   const { doc, revisions } = fixture(t);
   const heads = A.getHeads(doc);
