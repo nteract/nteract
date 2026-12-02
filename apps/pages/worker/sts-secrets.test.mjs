@@ -114,6 +114,46 @@ test("a denied bundle fails the read and leaves the deployment's values unused",
   });
 });
 
+test("an unrecognized bundle status fails with a bounded message", async () => {
+  const env = legacyEnv({ STS: binding({ status: "leaky-secret-status", secrets: {} }) });
+  await assert.rejects(withPagesSecrets(env), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.equal(error.message, "Pages secrets are unavailable: bundle failed");
+    assert.equal(error.message.includes("leaky"), false);
+    return true;
+  });
+});
+
+test("a stale bundle is rejected for the keyring and not cached", async () => {
+  let calls = 0;
+  const env = legacyEnv({
+    STS: {
+      async getBundle() {
+        calls += 1;
+        return calls === 1 ? bundle(SECRETS, { stale: true }) : bundle();
+      },
+    },
+  });
+  await assert.rejects(withPagesSecrets(env), (error) => {
+    assert.ok(error instanceof PagesSecretsError);
+    assert.match(error.message, /bundle is stale/);
+    return true;
+  });
+  const secured = await withPagesSecrets(env);
+  assert.equal(calls, 2);
+  assert.equal(secured.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+});
+
+test("a successful RPC result is disposed", async () => {
+  let disposed = 0;
+  const result = bundle();
+  result[Symbol.dispose] = () => {
+    disposed += 1;
+  };
+  await withPagesSecrets(legacyEnv({ STS: binding(result) }));
+  assert.equal(disposed, 1);
+});
+
 test("a transport failure is not cached and the next read retries", async () => {
   let attempts = 0;
   const env = legacyEnv({

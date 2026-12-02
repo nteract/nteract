@@ -27,6 +27,7 @@ export type BundleBinding = {
   getBundle(request: { ifNoneMatch?: string }): Promise<unknown>;
 };
 
+const SESSION_KEYS_NAME = "NOTEBOOK_CLOUD_APP_SESSION_KEYS";
 const SOURCE_VAR = "PAGES_SECRETS_SOURCE";
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const ATTEMPT_TIMEOUT_MS = 5_000;
@@ -97,12 +98,20 @@ function release(result: unknown): void {
 
 /** Validates the bundle's shape and returns the granted names it carries. A
  * name the policy grants but the manager does not hold is simply absent. */
-function valuesOf(result: unknown): Map<PagesSecretName, string> {
+type Parsed = { values: Map<PagesSecretName, string>; stale: boolean };
+
+function valuesOf(result: unknown): Parsed {
   if (typeof result !== "object" || result === null || Array.isArray(result)) {
-    throw new PagesSecretsError(`bundle returned ${typeof result}`);
+    throw new PagesSecretsError("bundle failed");
   }
-  if (Reflect.get(result, "status") !== "ok") {
-    throw new PagesSecretsError(`bundle returned ${String(Reflect.get(result, "status"))}`);
+  const status: unknown = Reflect.get(result, "status");
+  if (status !== "ok") {
+    // Only the contract's two failure statuses are named; anything else stays
+    // a bounded generic failure so a peer value never reaches a log.
+    if (status === "denied" || status === "unavailable") {
+      throw new PagesSecretsError(`bundle returned ${status}`);
+    }
+    throw new PagesSecretsError("bundle failed");
   }
   const secrets: unknown = Reflect.get(result, "secrets");
   if (typeof secrets !== "object" || secrets === null || Array.isArray(secrets))
@@ -118,13 +127,16 @@ function valuesOf(result: unknown): Map<PagesSecretName, string> {
       throw new PagesSecretsError(`bundle entry ${name} is not a secret`);
     values.set(name, value);
   }
-  return values;
+  // A bundle the manager had to serve from its last-known copy is not safe
+  // for a keyring: a rotation may already have moved it past that copy.
+  return { values, stale: Reflect.get(result, "stale") !== false };
 }
 
-function readBundle(binding: BundleBinding): Promise<Map<PagesSecretName, string>> {
-  const cached = loaded.get(binding);
-  if (cached !== undefined && Date.now() < cached.expiresAt) return Promise.resolve(cached.values);
-  return withTimeout(Promise.resolve().then(() => binding.getBundle({})))
+/** Parses and disposes the RPC result in one promise, so a result that
+ * settles after the deadline is still released. */
+function parseAttempt(binding: BundleBinding): Promise<Parsed> {
+  return Promise.resolve()
+    .then(() => binding.getBundle({}))
     .then(
       (result) => {
         try {
@@ -139,11 +151,17 @@ function readBundle(binding: BundleBinding): Promise<Map<PagesSecretName, string
           ? error
           : new PagesSecretsError("bundle request failed");
       },
-    )
-    .then((values) => {
-      loaded.set(binding, { values, expiresAt: Date.now() + CACHE_TTL_MS });
-      return values;
-    });
+    );
+}
+
+function readBundle(binding: BundleBinding): Promise<Map<PagesSecretName, string>> {
+  const cached = loaded.get(binding);
+  if (cached !== undefined && Date.now() < cached.expiresAt) return Promise.resolve(cached.values);
+  return withTimeout(parseAttempt(binding)).then(({ values, stale }) => {
+    if (stale && values.has(SESSION_KEYS_NAME)) throw new PagesSecretsError("bundle is stale");
+    loaded.set(binding, { values, expiresAt: Date.now() + CACHE_TTL_MS });
+    return values;
+  });
 }
 
 /** `env` with the four names replaced by the STS bundle. A name the bundle
