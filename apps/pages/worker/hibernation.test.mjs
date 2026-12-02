@@ -663,32 +663,43 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   t.mock.method(console, "error", () => {});
   await page.alarm();
   assert.equal(clientSocket2.closed, null, "session check is not due before the retry");
-  const delay = alarmRetryDelay(1);
-  const retryAt = Date.now() + delay;
-  assert.equal(storage.alarmAt, retryAt, "broker failure arms a retry");
+  const firstDelay = alarmRetryDelay(1);
+  const firstRetryAt = Date.now() + firstDelay;
+  assert.equal(storage.alarmAt, firstRetryAt, "broker failure arms a retry");
   const serverSocket2 = clientSocket2.other;
   page = new Page(makeCtx(), stsEnv);
   await page.webSocketMessage(serverSocket2, encodeFrame({ t: "sync", doc: docHex, m: null, r: 3 }));
-  assert.equal(storage.alarmAt, retryAt, "a sync frame cannot replace the broker retry");
+  assert.equal(storage.alarmAt, firstRetryAt, "a sync frame cannot replace the broker retry");
+  t.mock.timers.tick(firstDelay);
+  await page.alarm();
+  const delay = alarmRetryDelay(2);
+  const retryAt = Date.now() + delay;
+  assert.equal(storage.alarmAt, retryAt, "another broker failure backs off further");
   brokerReady = true;
 
   // A fresh session admitted after STS recovers can expire before the retained retry.
-  const expiresAt = Date.now() + 1000;
-  const shortCookie = await seedReaderSession(expiresAt / 1000);
-  const shortRes = await page.fetch(
-    new Request(
-      `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=44444444-4444-4444-8444-444444444444&page_id=${pageId}`,
-      {
-        headers: {
-          upgrade: "websocket",
-          origin: "https://pages.invalid",
-          cookie: shortCookie,
-          "x-pages-driver": "Browser",
+  async function openShortSession(presenceId) {
+    const expiresAt = Date.now() + 1000;
+    const cookie = await seedReaderSession(expiresAt / 1000);
+    const res = await page.fetch(
+      new Request(
+        `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=${presenceId}&page_id=${pageId}`,
+        {
+          headers: {
+            upgrade: "websocket",
+            origin: "https://pages.invalid",
+            cookie,
+            "x-pages-driver": "Browser",
+          },
         },
-      },
-    ),
+      ),
+    );
+    assert.equal(res.status, 101);
+    return { client: res.webSocket, expiresAt };
+  }
+  const { client: shortClient, expiresAt } = await openShortSession(
+    "44444444-4444-4444-8444-444444444444",
   );
-  assert.equal(shortRes.status, 101);
   assert.equal(storage.alarmAt, expiresAt, "fresh socket expiry wakes before the retry");
   const readsAtAdmission = brokerReads;
   t.mock.timers.tick(1000);
@@ -698,14 +709,29 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
     throw new Error("could not rearm the broker retry");
   });
   await assert.rejects(page.alarm(), /could not rearm the broker retry/);
-  assert.equal(shortRes.webSocket.closed?.code, 4503, "warm alarm enforces the socket expiry");
+  assert.equal(shortClient.closed?.code, 4503, "warm alarm enforces the socket expiry");
   assert.equal(clientSocket2.closed, null, "the other live socket still needs its retry");
   rearm.mock.restore();
   page = new Page(makeCtx(), stsEnv);
   await page.alarm();
   assert.equal(brokerReads, readsAtAdmission, "expiry does not run the broker retry early");
   assert.equal(storage.alarmAt, retryAt, "expiry wake preserves the original retry");
-  t.mock.timers.tick(delay - 1000);
+
+  const coldShort = await openShortSession("55555555-5555-4555-8555-555555555555");
+  const coldShortServer = coldShort.client.other;
+  page = new Page(makeCtx(), stsEnv);
+  t.mock.timers.tick(1000);
+  assert.equal(coldShortServer.readyState, 1, "cold alarm starts with an open socket");
+  const usageBeforeRefusal = usageLines.length;
+  await page.alarm();
+  assert.deepEqual(coldShort.client.closed, { code: 4503, reason: "temporarily_unavailable" });
+  const [refusal] = usageLines.slice(usageBeforeRefusal);
+  assert.equal(refusal.action, "sync.close");
+  assert.equal(refusal.close_reason, "temporarily_unavailable");
+  assert.equal(refusal.close_code, 4503);
+  assert.equal(refusal.timestamp, new Date(coldShort.expiresAt).toISOString());
+  assert.equal(storage.alarmAt, retryAt, "cold expiry preserves the original retry");
+  t.mock.timers.tick(delay - 2000);
   await page.alarm();
   assert.equal(clientSocket2.closed, null, "the broker retry successfully resumes the alarm");
 
@@ -719,7 +745,7 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
       },
     },
   });
-  t.mock.timers.tick(OIDC_REAUTH_MS - leaseAlarmDelay - delay);
+  t.mock.timers.tick(OIDC_REAUTH_MS - leaseAlarmDelay - firstDelay - delay);
   await page.alarm();
   assert.deepEqual(clientSocket2.closed, { code: 4503, reason: "temporarily_unavailable" });
   assert.ok(page.ctx.getWebSockets().includes(serverSocket2), "closing socket is still listed");
@@ -731,6 +757,10 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
     "closing socket never restores its old permissions",
   );
   assert.equal(clientSocket2.sent.length, sentBeforeLateFrame, "late sync frame received no response");
+  t.mock.timers.tick(READER_MS);
+  const usageBeforeLateClose = usageLines.length;
+  await new Page(makeCtx(), stsEnv).webSocketClose(coldShortServer, 4503, "temporarily_unavailable");
+  assert.equal(usageLines.length, usageBeforeLateClose, "late handshake earns no extra dwell or close");
 
   // 5. Push to a cold DO with zero open sockets returns 204 without booting Automerge.
   const idlePage = new Page(makeCtx(), env);
@@ -1318,6 +1348,12 @@ test("a socket whose joined documents outgrow its attachment keeps them in stora
   page.recordSocketJoined(entry.conn, { id: late });
   await settle();
   assert.ok(storage.values.get(key).includes(late));
+
+  // An old socket's late close must not remove this sender's current subscriptions.
+  const oldSocket = new HibernatingSocket();
+  oldSocket.readyState = 2;
+  oldSocket.serializeAttachment(serverSocket.deserializeAttachment());
+  await new Page(makeCtx(), env).webSocketClose(oldSocket, 1000, "done");
 
   // Evict. A list no open socket names is swept on wake; this socket's is restored.
   storage.values.set(socketJoinedKey("gone-sender"), ["0".repeat(32)]);

@@ -5701,40 +5701,50 @@ export class Page {
     } catch {
       /* The socket is already detached. */
     }
-    if (att) {
-      this.markHibernatedCloseRecorded(ws);
-      const syncUsage = {
-        surface: "browser-sync",
-        identity: att.identity,
-        labels: {},
-        pageId: this.metadata?.pageId ?? att.pageId,
-      };
-      const usageSession = new UsageSession({
-        ...syncUsage,
-        owner: this.metadata?.owner,
-        env: this.env,
-        ctx: this.ctx,
-      });
-      usageSession.state = restoredUsage(att.usageState);
-      usageSession.event("close");
-      logUsage(
-        {
-          action: "sync.close",
-          ...syncUsage,
-          latencyMs: Date.now() - att.started,
-          closeReason: "client_close",
-          outcome: "client_close",
-        },
-        this.env,
-      );
-      flushUsage(this.env, this.ctx);
-      if (att.joinedStored && !this.storageRefusal())
-        await this.ctx.storage.delete(socketJoinedKey(att.senderId)).catch(() => {});
-    }
+    if (att) this.recordUnattachedSocketClose(ws, att, Date.now(), "client_close");
     if (!this.hasOpenSyncSockets()) {
       this.scheduledAlarmAt = undefined;
       await this.scheduleNextAlarm();
     }
+  }
+
+  recordUnattachedSocketClose(
+    ws: WorkerSocket,
+    att: Attachment,
+    at: number,
+    closeReason: string,
+    closeCode?: number,
+  ) {
+    if (this.recordedHibernatedCloses?.has(ws)) return;
+    this.markHibernatedCloseRecorded(ws);
+    const syncUsage = {
+      surface: "browser-sync",
+      identity: att.identity,
+      labels: {},
+      pageId: this.metadata?.pageId ?? att.pageId,
+    };
+    const usageSession = new UsageSession({
+      ...syncUsage,
+      owner: this.metadata?.owner,
+      env: this.env,
+      ctx: this.ctx,
+      now: () => at,
+    });
+    usageSession.state = restoredUsage(att.usageState);
+    usageSession.event("close");
+    logUsage(
+      {
+        action: "sync.close",
+        ...syncUsage,
+        latencyMs: at - att.started,
+        closeCode,
+        closeReason,
+        outcome: closeReason,
+        now: new Date(at),
+      },
+      this.env,
+    );
+    flushUsage(this.env, this.ctx);
   }
 
   async webSocketError(ws: WorkerSocket) {
@@ -5751,6 +5761,7 @@ export class Page {
 
   /** During backoff only authorization deadlines may wake the host before the retry. */
   nextAlarmDuringBackoff(retryAt: number, closeBy?: number) {
+    const now = Date.now();
     let nextAt = retryAt;
     const due = (reauthAt = Infinity, expiresAt = Infinity) => {
       const deadline = Math.min(reauthAt, expiresAt);
@@ -5779,13 +5790,15 @@ export class Page {
       }
       if (attachment ? !due(attachment.reauthAt, attachment.expiresAt) : closeBy === undefined)
         continue;
+      if (attachment)
+        this.recordUnattachedSocketClose(ws, attachment, now, "temporarily_unavailable", 4503);
       try {
         ws.close(4503, "temporarily_unavailable");
       } catch {
         /* Already closed. */
       }
     }
-    return Math.max(Date.now(), nextAt);
+    return Math.max(now, nextAt);
   }
 
   sweepAlarmDeadlines(retryAt: number, closeBy: number) {
