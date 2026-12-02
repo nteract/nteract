@@ -28,7 +28,7 @@ import {
   launchSmokeBrowser,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 import { pageIdOf } from "./page-address.mjs";
 
 const { origin, output, keys } = await smokeEnv({
