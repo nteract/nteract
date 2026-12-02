@@ -79,7 +79,8 @@ export const MEDIA_GUIDES = Object.freeze([
   {
     path: "/llms/views.txt",
     title: "Rendering and views",
-    description: "Choose a renderer, build a theme-aware Plotly chart, and place or update a view.",
+    description:
+      "Choose how to display data and build theme-aware JavaScript views with hosted libraries.",
     body: viewsGuide,
   },
   {
