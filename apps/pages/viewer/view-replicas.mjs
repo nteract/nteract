@@ -1,3 +1,4 @@
+// @ts-check
 // A Page's view documents on this replica, read-only: one HostDocReplica
 // (host-doc-replica.mjs) per view id, each driven by host-doc-open-machine.mjs.
 // The host lists no view in discovery, so each view is found by the id it
@@ -44,28 +45,96 @@ import { slotted, viewHoldMachine } from "./view-hold-machine.mjs";
 import { MAX_VIEWS, validViewId } from "../shared/views.mjs";
 import { VIEW_SENTENCES, viewStore } from "./view-store.mjs";
 
+/**
+ * @typedef {import("rxjs").Observable<import("./view-store.mjs").ViewProjection>} ViewProjectionStream
+ * @typedef {import("rxjs").SchedulerLike} SchedulerLike
+ * @typedef {import("rxjs").Subscription} Subscription
+ * @typedef {import("./host-doc-open-machine.mjs").HostDocOpenState} HostDocOpenState
+ * @typedef {import("./view-hold-machine.mjs").ViewHoldState} ViewHoldState
+ * @typedef {import("./view-hold-machine.mjs").ViewHoldEvent} ViewHoldEvent
+ * @typedef {import("./view-hold-machine.mjs").ViewHoldEffect} ViewHoldEffect
+ * @typedef {import("./view-store.mjs").ViewUnavailableReason} ViewUnavailableReason
+ * @typedef {import("./host-doc-replica.mjs").HostDocReplicaOptions} HostDocReplicaOptions
+ * @typedef {{
+ *   pageId: string;
+ *   viewDocumentId: (pageId: string, viewId: string) => string | Promise<string>;
+ *   find: HostDocReplicaOptions["find"];
+ *   forget?: HostDocReplicaOptions["forget"];
+ *   claims?: HostDocReplicaOptions["claims"];
+ *   link?: HostDocReplicaOptions["link"];
+ *   linked?: () => boolean;
+ *   stored?: () => boolean;
+ *   scheduler?: SchedulerLike;
+ *   lookupTimeout?: number;
+ *   closeDelay?: number;
+ *   limit?: number;
+ * }} ViewReplicasOptions
+ * @typedef {{
+ *   pageId: string;
+ *   viewDocumentId: (pageId: string, viewId: string) => string | Promise<string>;
+ *   find: HostDocReplicaOptions["find"];
+ *   forget: HostDocReplicaOptions["forget"];
+ *   claims: HostDocReplicaOptions["claims"];
+ *   link: HostDocReplicaOptions["link"];
+ *   linked: () => boolean;
+ *   stored: () => boolean;
+ *   scheduler: SchedulerLike;
+ *   lookupTimeout: number | undefined;
+ *   closeDelay: number;
+ *   limit: number;
+ * }} ResolvedViewReplicasOptions
+ * @typedef {{
+ *   viewId: string;
+ *   state: ViewHoldState;
+ *   replica: HostDocReplica | null;
+ *   view$: ViewProjectionStream | null;
+ *   timer: Subscription | null;
+ *   stopDemand: (() => void) | null;
+ *   arrival: number;
+ *   looked: boolean;
+ *   parked: ViewProjectionStream | null;
+ *   shown$: BehaviorSubject<ViewProjectionStream>;
+ *   watch: Subscription | null;
+ * }} ViewReplicaEntry
+ * @typedef {{ view$: ViewProjectionStream; release: () => void }} ViewHoldHandle
+ */
+
 export { MAX_VIEWS };
 /** How long a view replica stays open after its last holder lets go: longer
  * than an embed's park (wordgard-dataframes.mjs), so an embed the editor
  * moves keeps its view document. */
 export const VIEW_CLOSE_DELAY_MS = 2_000;
 
+/**
+ * @param {ViewUnavailableReason} reason
+ * @returns {ViewProjectionStream}
+ */
 const unavailable = (reason) =>
-  of(Object.freeze({ status: "unavailable", reason, sentence: VIEW_SENTENCES[reason] }));
+  of(
+    Object.freeze({
+      status: /** @type {const} */ ("unavailable"),
+      reason,
+      sentence: VIEW_SENTENCES[reason],
+    }),
+  );
 const LIMIT = unavailable("limit");
 const MISSING = unavailable("missing");
 const CLOSED = unavailable("closed");
 const FAILED = unavailable("failed");
 
 /** Whether a replica in `state` (host-doc-open-machine.mjs) runs a look-again
- * lookup: its document was missing and its window ended. */
+ * lookup: its document was missing and its window ended.
+ * @param {HostDocOpenState} state
+ * @returns {boolean} */
 export const lookingAgain = (state) =>
   (state.name === "opening" || state.name === "retrying") && state.misses !== undefined;
 
 /** Whether a replica in `state` has no document and nothing in hand: the
  * host answered it holds none, it is looking again for one it held none of,
  * or its lookups failed. A view that hasn't had a slot may take the slot of
- * one in this state. */
+ * one in this state.
+ * @param {HostDocOpenState} state
+ * @returns {boolean} */
 export const undrawn = (state) =>
   state.name === "absent" ||
   state.name === "unserved" ||
@@ -74,12 +143,16 @@ export const undrawn = (state) =>
   lookingAgain(state);
 
 /** Whether a replica in `state` is due another lookup of a missing
- * document: its window ended. */
+ * document: its window ended.
+ * @param {HostDocOpenState} state
+ * @returns {boolean} */
 const due = (state) => lookingAgain(state) || (state.name === "absent" && !state.cooling);
 
 export class ViewReplicas {
+  /** @type {Map<string, ViewReplicaEntry>} */
   #entries = new Map();
   #retired = false;
+  /** @type {ResolvedViewReplicasOptions} */
   #options;
   /** Orders waiting views: the first to wait is the first admitted. */
   #arrivals = 0;
@@ -95,6 +168,7 @@ export class ViewReplicas {
    * says the Page is open from it, and otherwise waits for connected(). A
    * stored read that finds nothing keeps its slot and counts as no look:
    * the replica is closed, not undrawn, until a connection answers.
+   * @param {ViewReplicasOptions} options
    */
   constructor({
     pageId,
@@ -140,7 +214,9 @@ export class ViewReplicas {
     return this.#queue().map((entry) => entry.viewId);
   }
 
-  /** The replica for `viewId`, while it has one. */
+  /** The replica for `viewId`, while it has one.
+   * @param {string} viewId
+   * @returns {HostDocReplica | undefined} */
   replica(viewId) {
     return this.#entries.get(viewId)?.replica ?? undefined;
   }
@@ -151,6 +227,8 @@ export class ViewReplicas {
    * the function that lets go. While held with a slot, the view asks for its
    * document. An id the contract doesn't allow reads as missing, and one
    * named after retirement as closed; neither opens anything.
+   * @param {string} viewId
+   * @returns {ViewHoldHandle}
    */
   hold(viewId) {
     if (!validViewId(viewId)) return detached(MISSING);
@@ -175,12 +253,13 @@ export class ViewReplicas {
     this.#step(entry, { type: "hold" });
     this.#admit();
     let held = true;
+    const heldEntry = entry;
     return {
-      view$: entry.shown$.pipe(switchMap((view$) => view$)),
+      view$: heldEntry.shown$.pipe(switchMap((view$) => view$)),
       release: () => {
         if (!held) return;
         held = false;
-        this.#step(entry, { type: "release" });
+        this.#step(heldEntry, { type: "release" });
         this.#admit();
       },
     };
@@ -210,11 +289,20 @@ export class ViewReplicas {
   }
 
   /** Waiting views, fresh ones first, each kind in the order it began to
-   * wait. */
+   * wait.
+   * @returns {ViewReplicaEntry[]} */
   #queue() {
     const waiting = [...this.#entries.values()].filter((entry) => entry.state.name === "waiting");
-    const fresh = waiting.filter((entry) => entry.state.rank === "fresh");
-    const missing = waiting.filter((entry) => entry.state.rank === "missing");
+    const fresh = waiting.filter(
+      (entry) => entry.state.name === "waiting" && entry.state.rank === "fresh",
+    );
+    const missing = waiting.filter(
+      (entry) => entry.state.name === "waiting" && entry.state.rank === "missing",
+    );
+    /**
+     * @param {ViewReplicaEntry} a
+     * @param {ViewReplicaEntry} b
+     */
     const byArrival = (a, b) => a.arrival - b.arrival;
     return [...fresh.sort(byArrival), ...missing.sort(byArrival)];
   }
@@ -234,14 +322,16 @@ export class ViewReplicas {
         continue;
       }
       const closing = slots.find((entry) => entry.state.name === "closing");
-      const fresh = queue[0].state.rank === "fresh";
+      const fresh = queue[0].state.name === "waiting" && queue[0].state.rank === "fresh";
       const next =
         closing || fresh ? queue[0] : queue.find((entry) => !entry.replica || entry.replica.due);
       if (!next) return;
+      /** @type {(entry: ViewReplicaEntry, replica: HostDocReplica) => boolean} */
       const yields = fresh
-        ? (entry) => undrawn(entry.replica.state$.snapshot())
-        : (entry) => entry.looked && due(entry.replica.state$.snapshot());
-      const victim = closing ?? slots.find((entry) => entry.replica && yields(entry));
+        ? (_entry, replica) => undrawn(replica.state$.snapshot())
+        : (entry, replica) => entry.looked && due(replica.state$.snapshot());
+      const victim =
+        closing ?? slots.find((entry) => entry.replica && yields(entry, entry.replica));
       if (!victim) return;
       this.#step(victim, { type: "evict" });
       this.#step(next, { type: "admit" });
@@ -259,6 +349,10 @@ export class ViewReplicas {
     });
   }
 
+  /**
+   * @param {ViewReplicaEntry} entry
+   * @param {ViewHoldEvent} event
+   */
   #step(entry, event) {
     const result = viewHoldMachine.step(entry.state, event);
     if (result.rejected) return result;
@@ -280,7 +374,8 @@ export class ViewReplicas {
     return result;
   }
 
-  /** What the view's holders read in its current state. */
+  /** What the view's holders read in its current state.
+   * @param {ViewReplicaEntry} entry */
   #show(entry) {
     const { state } = entry;
     const next =
@@ -292,12 +387,16 @@ export class ViewReplicas {
     if (entry.shown$.getValue() !== next) entry.shown$.next(next);
   }
 
+  /**
+   * @param {ViewReplicaEntry} entry
+   * @param {ViewHoldEffect} effect
+   */
   #run(entry, effect) {
     switch (effect.type) {
       case "open":
         return this.#open(entry);
       case "demand":
-        entry.stopDemand = entry.replica.demand();
+        entry.stopDemand = entry.replica?.demand() ?? null;
         return;
       case "undemand":
         entry.stopDemand?.();
@@ -323,11 +422,13 @@ export class ViewReplicas {
         entry.replica?.retire();
         return;
     }
-    throw new Error(`unknown effect ${effect.type}`);
+    const unknownEffect = /** @type {{ type?: unknown }} */ (effect);
+    throw new Error(`unknown effect ${unknownEffect.type}`);
   }
 
   /** Make the view's replica on its first slot; a view that gave its slot
-   * up keeps its closed replica, and with it the miss it last saw. */
+   * up keeps its closed replica, and with it the miss it last saw.
+   * @param {ViewReplicaEntry} entry */
   #open(entry) {
     const {
       pageId,
@@ -368,5 +469,7 @@ export class ViewReplicas {
   }
 }
 
-/** What a holder reads when no replica opens for it. */
+/** What a holder reads when no replica opens for it.
+ * @param {ViewProjectionStream} view$
+ * @returns {ViewHoldHandle} */
 const detached = (view$) => ({ view$, release: () => {} });

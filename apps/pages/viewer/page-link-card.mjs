@@ -1,3 +1,4 @@
+// @ts-check
 // The hover card for links to other Pages and to Projects (PageLinkCard.jsx
 // draws it). One controller per tab watches the document, as HeadingAnchors'
 // click handler does, so it covers such links in Page blocks (editable and
@@ -49,6 +50,53 @@ import { linkMenus } from "./link-menu.mjs";
 import { asking, refKey, settledOf } from "./page-refs.mjs";
 import { Store } from "./store.mjs";
 
+/**
+ * @typedef {import("./page-refs.mjs").PageRefs} PageRefs
+ * @typedef {import("./page-refs.mjs").PageRefState} PageRefState
+ * @typedef {import("./page-refs.mjs").RefTargetKind} RefTargetKind
+ * @typedef {"pointer" | "focus"} LinkCardVia
+ * @typedef {{
+ *   key: string;
+ *   kind: RefTargetKind;
+ *   id: string;
+ *   anchor: string | null;
+ *   href: string;
+ *   comment: boolean;
+ * }} LinkCardTarget
+ * @typedef {
+ *   | { name: "closed" }
+ *   | { name: "pending"; target: LinkCardTarget }
+ *   | { name: "open"; target: LinkCardTarget; via: LinkCardVia; held: boolean }
+ *   | { name: "closing"; target: LinkCardTarget; via: LinkCardVia; held: boolean }
+ * } LinkCardState
+ * @typedef {
+ *   | { type: "hovered"; target: LinkCardTarget }
+ *   | { type: "focused"; target: LinkCardTarget }
+ *   | { type: "left" }
+ *   | { type: "blurred" }
+ *   | { type: "entered" }
+ *   | { type: "cardFocused"; keyboard: boolean }
+ *   | { type: "acted" }
+ *   | { type: "elapsed" }
+ *   | { type: "dismissed"; restore?: boolean }
+ * } LinkCardEvent
+ * @typedef {
+ *   | { type: "arm"; ms: number }
+ *   | { type: "disarm" }
+ *   | { type: "load"; kind: RefTargetKind; id: string }
+ *   | { type: "restore" }
+ * } LinkCardEffect
+ * @typedef {{
+ *   element: HTMLAnchorElement;
+ *   elements: HTMLAnchorElement[];
+ *   kind: RefTargetKind;
+ *   id: string;
+ *   anchor: string | null;
+ *   href: string;
+ *   comment: boolean;
+ * }} FoundLink
+ */
+
 /** How long the pointer rests on a link before its card opens. */
 export const PAGE_LINK_OPEN_MS = 300;
 /** How long a card stays after the pointer leaves, to cross into it. */
@@ -62,9 +110,12 @@ export const COMMENT_LINK_SCOPE = ".comment-rich-editor, .comment-rich-content";
 /** The links the card covers, by their glyph's class and data attribute. */
 const LINKS = `a.${PAGE_LINK_CLASS}[data-page-id], a.${PROJECT_LINK_CLASS}[data-project-id]`;
 
+/** @param {Record<string, unknown>} value */
 const targetOf = (value) => {
-  const target = value?.target;
-  if (!target || !["page", "project"].includes(target.kind))
+  const raw = value?.target;
+  const target =
+    raw && typeof raw === "object" ? /** @type {Record<string, unknown>} */ (raw) : null;
+  if (!target || (target.kind !== "page" && target.kind !== "project"))
     throw Error("needs a target of kind page or project");
   if (typeof target.id !== "string" || typeof target.key !== "string")
     throw Error("needs a target with id and key");
@@ -73,12 +124,20 @@ const targetOf = (value) => {
   if (typeof target.href !== "string") throw Error("needs an href");
   if (typeof target.comment !== "boolean") throw Error("comment must be a boolean");
 };
+/** @param {Record<string, unknown>} state */
 const shown = (state) => {
   targetOf(state);
-  if (!["pointer", "focus"].includes(state.via)) throw Error("via must be pointer or focus");
+  if (state.via !== "pointer" && state.via !== "focus") throw Error("via must be pointer or focus");
   if (typeof state.held !== "boolean") throw Error("held must be a boolean");
 };
+/**
+ * @param {LinkCardTarget} a
+ * @param {LinkCardTarget} b
+ */
 const same = (a, b) => a.key === b.key;
+
+/** @type {LinkCardState} */
+const INITIAL_LINK_CARD_STATE = { name: "closed" };
 
 /**
  * One tab's link card, for Page and Project links alike.
@@ -131,7 +190,7 @@ export const pageLinkCardMachine = defineMachine({
     "elapsed",
     "dismissed",
   ],
-  initial: { name: "closed" },
+  initial: INITIAL_LINK_CARD_STATE,
   cases: {
     "pending/hovered": ["same", "other"],
     "pending/focused": ["same", "other"],
@@ -150,6 +209,7 @@ export const pageLinkCardMachine = defineMachine({
     states: {
       pending: targetOf,
       open: shown,
+      /** @param {Record<string, unknown>} state */
       closing: (state) => {
         shown(state);
         if (state.via !== "pointer" || state.held)
@@ -159,35 +219,61 @@ export const pageLinkCardMachine = defineMachine({
     events: {
       hovered: targetOf,
       focused: targetOf,
+      /** @param {Record<string, unknown>} event */
       cardFocused: (event) => {
         if (typeof event.keyboard !== "boolean") throw Error("keyboard must be a boolean");
       },
     },
     effects: {
+      /** @param {Record<string, unknown>} effect */
       arm: (effect) => {
-        if (!(effect.ms > 0)) throw Error("arm needs ms");
+        if (!(typeof effect.ms === "number" && effect.ms > 0)) throw Error("arm needs ms");
       },
       disarm: () => {},
+      /** @param {Record<string, unknown>} effect */
       load: (effect) => {
-        if (!["page", "project"].includes(effect.kind) || typeof effect.id !== "string")
+        if ((effect.kind !== "page" && effect.kind !== "project") || typeof effect.id !== "string")
           throw Error("load needs a kind and an id");
       },
       restore: () => {},
     },
   },
+  /**
+   * @param {LinkCardState} state
+   * @param {LinkCardEvent} event
+   * @returns {import("../shared/machine.mjs").TransitionResult<LinkCardState, LinkCardEffect>}
+   */
   transition(state, event) {
+    /**
+     * @param {LinkCardTarget} target
+     * @returns {import("../shared/machine.mjs").TransitionResult<LinkCardState, LinkCardEffect>}
+     */
     const pending = (target) => ({
       state: { name: "pending", target },
       effects: [{ type: "arm", ms: PAGE_LINK_OPEN_MS }],
     });
+    /**
+     * @param {LinkCardTarget} target
+     * @param {LinkCardVia} via
+     * @param {LinkCardEffect[]} [effects]
+     * @returns {import("../shared/machine.mjs").TransitionResult<LinkCardState, LinkCardEffect>}
+     */
     const open = (target, via, effects = []) => ({
       state: { name: "open", target, via, held: false },
       effects: [...effects, { type: "load", kind: target.kind, id: target.id }],
     });
-    const reopen = (changes, effects = []) => ({
-      state: { ...state, name: "open", ...changes },
-      effects,
-    });
+    /**
+     * @param {Partial<{ via: LinkCardVia; held: boolean }>} changes
+     * @param {LinkCardEffect[]} [effects]
+     * @returns {import("../shared/machine.mjs").TransitionResult<LinkCardState, LinkCardEffect>}
+     */
+    const reopen = (changes, effects = []) => {
+      const current = /** @type {Extract<LinkCardState, { name: "open" | "closing" }>} */ (state);
+      return {
+        state: { ...current, name: "open", ...changes },
+        effects,
+      };
+    };
     switch (event.type) {
       case "hovered":
         if (state.name === "closed") return pending(event.target);
@@ -259,11 +345,14 @@ export const pageLinkCardMachine = defineMachine({
         return reject(state, "no timer is running");
       case "dismissed": {
         if (state.name === "closed") return reject(state, "nothing to dismiss");
+        /** @type {LinkCardEffect[]} */
         const effects = state.name === "open" ? [] : [{ type: "disarm" }];
         if (event.restore && state.name !== "pending") effects.push({ type: "restore" });
         return { state: { name: "closed" }, effects };
       }
     }
+    const unknownEvent = /** @type {{ type?: unknown }} */ (event);
+    throw new Error(`unknown event ${unknownEvent.type}`);
   },
 });
 
@@ -272,14 +361,20 @@ const TEXTBLOCK = "p, li, h1, h2, h3, h4, h5, h6, td, th, pre, figcaption, wg-co
 
 /** The fragments `element` draws its link with, in order: the contiguous
  * Page or Project links in its textblock with the same href and no text
- * between. */
+ * between.
+ * @param {HTMLAnchorElement} element
+ * @returns {HTMLAnchorElement[]} */
 export function linkRun(element) {
   const block = element.closest(TEXTBLOCK) ?? element.parentElement;
   if (!block) return [element];
-  const links = [...block.querySelectorAll(LINKS)];
+  const links = /** @type {HTMLAnchorElement[]} */ ([...block.querySelectorAll(LINKS)]);
   const href = element.getAttribute("href");
   // Both fragments name this href: walking back, `after` is the fragment
   // already in the run, so `before` is the one to check.
+  /**
+   * @param {HTMLAnchorElement} before
+   * @param {HTMLAnchorElement} after
+   */
   const adjacent = (before, after) => {
     if (before.getAttribute("href") !== href || after.getAttribute("href") !== href) return false;
     const range = element.ownerDocument.createRange();
@@ -305,13 +400,23 @@ export function linkRun(element) {
  * the link no target. Links to what's open (`currentPageId`,
  * `currentProjectId`, or what `base` shows) don't count. None inside a card
  * or a card preview. `comment` says the link is in a comment.
+ * @param {EventTarget | Node | null | undefined} node
+ * @param {{
+ *   base?: string | URL;
+ *   currentPageId?: string | null;
+ *   currentProjectId?: string | null;
+ * }} [options]
+ * @returns {FoundLink | null}
  */
 export function linkAt(
   node,
   { base = globalThis.location?.href, currentPageId = null, currentProjectId = null } = {},
 ) {
-  const element = node?.closest?.(LINKS);
+  const targetNode =
+    /** @type {{ closest?: (selector: string) => Element | null } | null | undefined} */ (node);
+  const element = /** @type {HTMLAnchorElement | null} */ (targetNode?.closest?.(LINKS) ?? null);
   if (!element || element.closest(`.${PAGE_LINK_CARD_CLASS}, .page-card-preview`)) return null;
+  if (base == null) return null;
   const target = linkedTarget(element.getAttribute("href"), base, {
     currentPageId,
     currentProjectId,
@@ -347,9 +452,13 @@ const TABBABLE = [
   "[tabindex]",
 ].join(", ");
 
-/** The first element Tab would reach after `link`, outside `card`. */
+/** The first element Tab would reach after `link`, outside `card`.
+ * @param {HTMLElement} link
+ * @param {HTMLElement | null | undefined} card
+ * @returns {HTMLElement | null} */
 export function nextTabbable(link, card) {
-  for (const element of link.ownerDocument.querySelectorAll(TABBABLE)) {
+  for (const node of link.ownerDocument.querySelectorAll(TABBABLE)) {
+    const element = /** @type {HTMLElement} */ (node);
     if (element.tabIndex < 0 || card?.contains(element) || link.contains(element)) continue;
     if (element.closest("[hidden], [inert]") || element.checkVisibility?.() === false) continue;
     if (link.compareDocumentPosition(element) & element.DOCUMENT_POSITION_FOLLOWING) return element;
@@ -376,7 +485,10 @@ const QUIET_KEYS = new Set([
 
 /** What the live region says for a keyboard-opened card of `kind`: a
  * Page's title or "Page unavailable", "Project: <title>" or "Project
- * unavailable", or a failure; null while it loads. */
+ * unavailable", or a failure; null while it loads.
+ * @param {PageRefState} meta
+ * @param {RefTargetKind} [kind]
+ * @returns {string | null} */
 export function announcement(meta, kind = "page") {
   const settled = settledOf(meta);
   const project = kind === "project";
@@ -407,10 +519,14 @@ export function announcement(meta, kind = "page") {
  * `card` and reports action use with `acted()`.
  */
 export class PageLinkCards {
+  /** @type {Map<string, HTMLAnchorElement[]>} */
   #links = new Map();
+  /** @type {WeakMap<Element, string>} */
   #keys = new WeakMap();
   #nextKey = 0;
+  /** @type {Subject<number | null>} */
   #timer = new Subject();
+  /** @type {import("rxjs").Subscription[]} */
   #subscriptions = [];
   #buttonDown = false;
   /** Whether the last input was the keyboard (for focus entering the card). */
@@ -418,14 +534,29 @@ export class PageLinkCards {
   /** True while the card gives focus back to its link: that focus is not
    * a reader's ask to open it again. */
   #restoring = false;
+  /** @type {HTMLElement | null} */
   card = null;
+  /** @type {HTMLDivElement | null} */
   announcer = null;
+
+  /**
+   * @param {{
+   *   refs: PageRefs;
+   *   canHover?: () => boolean;
+   *   focusVisible?: (element: EventTarget | Element | null) => boolean;
+   *   currentPageId?: () => string | null;
+   *   currentProjectId?: () => string | null;
+   *   menus?: Store<number>;
+   *   scheduler?: import("rxjs").SchedulerLike;
+   * }} options
+   */
   constructor({
     refs,
     canHover = () => !globalThis.matchMedia?.("(hover: none)").matches,
     focusVisible = (element) => {
       try {
-        return element.matches(":focus-visible");
+        const el = /** @type {{ matches?: (selector: string) => boolean } | null} */ (element);
+        return Boolean(el?.matches?.(":focus-visible"));
       } catch {
         return false;
       }
@@ -442,16 +573,19 @@ export class PageLinkCards {
     this.currentProjectId = currentProjectId;
     this.menus = menus;
     this.scheduler = scheduler;
+    /** @type {Store<LinkCardState>} */
     this.store = new Store(pageLinkCardMachine.initial);
   }
 
-  /** The fragments of the link the card is for now, or none. */
+  /** The fragments of the link the card is for now, or none.
+   * @returns {HTMLAnchorElement[]} */
   get linkElements() {
     const state = this.store.snapshot();
-    return state.target ? (this.#links.get(state.target.key) ?? []) : [];
+    return state.name !== "closed" ? (this.#links.get(state.target.key) ?? []) : [];
   }
 
-  /** The link the card is for now (its first fragment), or null. */
+  /** The link the card is for now (its first fragment), or null.
+   * @returns {HTMLAnchorElement | null} */
   get link() {
     return this.linkElements[0] ?? null;
   }
@@ -461,7 +595,8 @@ export class PageLinkCards {
     return this.dispatch({ type: "acted" });
   }
 
-  /** Step the machine and run its effects. */
+  /** Step the machine and run its effects.
+   * @param {LinkCardEvent} event */
   dispatch(event) {
     const result = pageLinkCardMachine.step(this.store.snapshot(), event);
     if (result.rejected) return result;
@@ -479,11 +614,12 @@ export class PageLinkCards {
     // A card that closes with focus inside gives it back to its link.
     if (restore || (result.state.name === "closed" && focusInCard)) this.#returnFocus(link);
     // Only the current link's elements are kept.
-    const key = result.state.target?.key;
+    const key = result.state.name !== "closed" ? result.state.target.key : undefined;
     for (const known of this.#links.keys()) if (known !== key) this.#links.delete(known);
     return result;
   }
 
+  /** @param {HTMLElement | null} link */
   #returnFocus(link) {
     this.#restoring = true;
     try {
@@ -493,7 +629,9 @@ export class PageLinkCards {
     }
   }
 
-  /** The machine target for a link found by linkAt. */
+  /** The machine target for a link found by linkAt.
+   * @param {FoundLink} found
+   * @returns {LinkCardTarget} */
   #target(found) {
     let key = this.#keys.get(found.element);
     if (!key) {
@@ -523,6 +661,7 @@ export class PageLinkCards {
     );
   }
 
+  /** @param {EventTarget | Node | null | undefined} node */
   #find(node) {
     return linkAt(node, {
       currentPageId: this.currentPageId(),
@@ -530,20 +669,31 @@ export class PageLinkCards {
     });
   }
 
+  /** @param {EventTarget | Node | null | undefined} node */
   #inCard(node) {
-    return !!node && !!this.card?.contains(node);
+    const target = /** @type {Node | null} */ (node ?? null);
+    return !!target && !!this.card?.contains(target);
   }
 
+  /** @param {EventTarget | Node | null | undefined} node */
   #inLink(node) {
-    return !!node && this.linkElements.some((element) => element.contains(node));
+    const target = /** @type {Node | null} */ (node ?? null);
+    return !!target && this.linkElements.some((element) => element.contains(target));
   }
 
-  /** The card's actions, in order. */
+  /** The card's actions, in order.
+   * @returns {HTMLElement[]} */
   #actions() {
-    return this.card ? [...this.card.querySelectorAll("a[href], button:not(:disabled)")] : [];
+    return this.card
+      ? /** @type {HTMLElement[]} */ ([
+          ...this.card.querySelectorAll("a[href], button:not(:disabled)"),
+        ])
+      : [];
   }
 
-  /** Move focus as the card's Tab order says; true when it did. */
+  /** Move focus as the card's Tab order says; true when it did.
+   * @param {KeyboardEvent} event
+   * @returns {boolean} */
   #tab(event) {
     const state = this.store.snapshot();
     if (state.name !== "open" || event.altKey || event.ctrlKey || event.metaKey) return false;
@@ -555,7 +705,7 @@ export class PageLinkCards {
       return true;
     }
     if (!this.#inCard(event.target)) return false;
-    const index = actions.indexOf(event.target);
+    const index = actions.indexOf(/** @type {HTMLElement} */ (event.target));
     if (event.shiftKey && index === 0) {
       this.#returnFocus(this.link);
       // Focus is on the link again: the card no longer holds it.
@@ -573,7 +723,9 @@ export class PageLinkCards {
     return false;
   }
 
-  /** Watch `document` for Page and Project links. Returns the stop function. */
+  /** Watch `document` for Page and Project links. Returns the stop function.
+   * @param {Document} document
+   * @returns {() => void} */
   attach(document) {
     const announcer = document.createElement("div");
     announcer.className = "sr-only";
@@ -581,6 +733,8 @@ export class PageLinkCards {
     announcer.dataset.pageLinkAnnouncer = "";
     document.body.append(announcer);
     this.announcer = announcer;
+    /** @type {PageRefState} */
+    const idleRef = { name: "idle" };
     this.#subscriptions = [
       this.#timer
         .pipe(switchMap((ms) => (ms === null ? EMPTY : timer(ms, this.scheduler))))
@@ -603,7 +757,7 @@ export class PageLinkCards {
           map(([state, refs]) => {
             if (state.name !== "open" || state.via !== "focus") return null;
             const { kind, id } = state.target;
-            const meta = refs.get(refKey({ kind, id }, "meta")) ?? { name: "idle" };
+            const meta = refs.get(refKey({ kind, id }, "meta")) ?? idleRef;
             const text = announcement(meta, kind);
             return text === null ? null : `${state.target.key}\u0000${text}`;
           }),
@@ -613,17 +767,22 @@ export class PageLinkCards {
           announcer.textContent = said === null ? "" : said.split("\u0000")[1];
         }),
     ];
+    /** @param {PointerEvent} event */
     const hoverInput = (event) => event.pointerType === "mouse" || event.pointerType === undefined;
-    const over = (event) => {
+    /** @param {Event} rawEvent */
+    const over = (rawEvent) => {
+      const event = /** @type {PointerEvent} */ (rawEvent);
       if (!hoverInput(event)) return;
       if (this.#inCard(event.target)) return void this.dispatch({ type: "entered" });
       const found = this.#find(event.target);
       if (!found || event.buttons || !this.#allowed()) return;
       this.dispatch({ type: "hovered", target: this.#target(found) });
     };
-    const out = (event) => {
+    /** @param {Event} rawEvent */
+    const out = (rawEvent) => {
+      const event = /** @type {PointerEvent} */ (rawEvent);
       if (!hoverInput(event)) return;
-      const to = event.relatedTarget;
+      const to = /** @type {Node | null} */ (event.relatedTarget);
       if (this.#inCard(event.target)) {
         if (!this.#inCard(to)) this.dispatch({ type: "left" });
         return;
@@ -632,7 +791,9 @@ export class PageLinkCards {
       if (found && !found.elements.some((element) => element.contains(to)))
         this.dispatch({ type: "left" });
     };
-    const focusIn = (event) => {
+    /** @param {Event} rawEvent */
+    const focusIn = (rawEvent) => {
+      const event = /** @type {FocusEvent} */ (rawEvent);
       if (this.#restoring) return;
       if (this.#inCard(event.target))
         return void this.dispatch({ type: "cardFocused", keyboard: this.#keyboard });
@@ -643,13 +804,17 @@ export class PageLinkCards {
       if (!this.#allowed()) return;
       this.dispatch({ type: "focused", target: this.#target(found) });
     };
-    const focusOut = (event) => {
+    /** @param {Event} rawEvent */
+    const focusOut = (rawEvent) => {
+      const event = /** @type {FocusEvent} */ (rawEvent);
       const to = event.relatedTarget;
       if (this.#inCard(to) || this.#inLink(to)) return;
       if (this.#inCard(event.target) || this.#inLink(event.target))
         this.dispatch({ type: "blurred" });
     };
-    const keyDown = (event) => {
+    /** @param {Event} rawEvent */
+    const keyDown = (rawEvent) => {
+      const event = /** @type {KeyboardEvent} */ (rawEvent);
       this.#keyboard = true;
       const state = this.store.snapshot();
       if (state.name === "closed") return;
@@ -669,10 +834,13 @@ export class PageLinkCards {
       // Typing closes a card the pointer opened.
       const pointerCard =
         state.name === "pending" || state.name === "closing" || state.via === "pointer";
-      if (pointerCard && !state.held && !QUIET_KEYS.has(event.key))
+      const held = state.name === "open" || state.name === "closing" ? state.held : false;
+      if (pointerCard && !held && !QUIET_KEYS.has(event.key))
         this.dispatch({ type: "dismissed", restore: false });
     };
-    const down = (event) => {
+    /** @param {Event} rawEvent */
+    const down = (rawEvent) => {
+      const event = /** @type {PointerEvent} */ (rawEvent);
       this.#keyboard = false;
       if (this.#inCard(event.target)) return;
       if (event.pointerType === "mouse") this.#buttonDown = true;
@@ -681,6 +849,7 @@ export class PageLinkCards {
     const up = () => {
       this.#buttonDown = false;
     };
+    /** @type {readonly [string, EventListener, boolean?][]} */
     const listeners = [
       ["pointerover", over],
       ["pointerout", out],

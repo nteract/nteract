@@ -97,7 +97,7 @@ await writeAsset(
       platform: "browser",
       target: "es2022",
       minify: true,
-      tsconfig: path.join(app, "tsconfig.json"),
+      tsconfig: path.join(app, "tsconfig.runtime.json"),
       outfile: path.join(dist, "public/mermaid.js"),
       write: false,
       define: { "process.env.NODE_ENV": '"production"' },
@@ -192,7 +192,7 @@ await build({
   platform: "browser",
   target: "es2022",
   conditions: ["workerd"],
-  tsconfig: path.join(app, "tsconfig.json"),
+  tsconfig: path.join(app, "tsconfig.runtime.json"),
   external: ["node:*"],
   outfile: path.join(dist, "index.js"),
   // The Worker's own pages (/connect, OAuth) load the hashed theme and styles.

@@ -1,3 +1,4 @@
+// @ts-check
 // The library's last first page on this device, per account, so a reload
 // paints the rows (and their card previews) before the server answers.
 //
@@ -50,6 +51,48 @@
 // listing machine ignores a read that lands after the server's answer).
 import { LocalStore } from "./local-store.mjs";
 
+/**
+ * @typedef {{
+ *   page_id: string;
+ *   title: string;
+ *   updated_at: string | null;
+ *   content_updated_at: string | null;
+ *   project_id: string | null;
+ *   held?: undefined;
+ *   shared?: undefined;
+ * }} DeviceOwnedRow
+ * @typedef {{
+ *   page_id: string;
+ *   shared: true;
+ *   held: true;
+ *   updated_at: string | null;
+ *   content_updated_at: string | null;
+ * }} DeviceHeldRow
+ * @typedef {DeviceOwnedRow | DeviceHeldRow} DeviceRow
+ * @typedef {{
+ *   page_id?: unknown;
+ *   title?: unknown;
+ *   updated_at?: unknown;
+ *   content_updated_at?: unknown;
+ *   project_id?: unknown;
+ *   shared?: unknown;
+ *   held?: unknown;
+ *   [key: string]: unknown;
+ * }} DeviceRowInput
+ * @typedef {{ blocks: unknown[]; [key: string]: unknown }} DeviceCardData
+ * @typedef {{ at: string | null; card: DeviceCardData }} DeviceStoredCardEntry
+ * @typedef {{ id: string; at?: string | null; card: unknown }} DeviceCardUpdate
+ * @typedef {{ id: string; at: string | null; card: DeviceCardData }} DeviceCardReadEntry
+ * @typedef {{
+ *   v: number;
+ *   principal: string;
+ *   saved_at: number;
+ *   rows: DeviceRow[];
+ *   cards: Record<string, DeviceStoredCardEntry>;
+ * }} DeviceRecord
+ * @typedef {{ rows: DeviceRow[]; cards: DeviceCardReadEntry[] }} ReadDeviceRecord
+ */
+
 export const LIBRARY_DEVICE_DATABASE = "pages-library-cache";
 /** The record format. A new one reads nothing from the old. */
 export const LIBRARY_DEVICE_VERSION = 1;
@@ -74,20 +117,35 @@ export const DEVICE_CLEAR_DEADLINE_MS = 1_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** The record key for `principal`, in this version. */
+/** The record key for `principal`, in this version.
+ * @param {string} principal
+ * @returns {string} */
 export const deviceKey = (principal) =>
   `${LIBRARY_DEVICE_PREFIX}v${LIBRARY_DEVICE_VERSION}/${encodeURIComponent(principal)}`;
 
+/**
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 const text = (value) => (typeof value === "string" ? value : null);
+/**
+ * @param {unknown} value
+ * @param {number} max
+ * @returns {string}
+ */
 const clip = (value, max) => {
   if (typeof value !== "string") return "";
   const points = Array.from(value);
   return points.length > max ? points.slice(0, max).join("") : value;
 };
 
-/** The rows a record keeps for a first page of list_pages items. */
+/** The rows a record keeps for a first page of list_pages items.
+ * @param {readonly (DeviceRowInput | null | undefined)[] | null | undefined} items
+ * @returns {DeviceRow[]} */
 export function storedRows(items) {
+  /** @type {DeviceRow[]} */
   const rows = [];
+  /** @type {Set<string>} */
   const seen = new Set();
   for (const item of Array.isArray(items) ? items : []) {
     if (rows.length >= DEVICE_ROWS_MAX) break;
@@ -95,26 +153,30 @@ export function storedRows(items) {
     if (typeof id !== "string" || !id || seen.has(id)) continue;
     seen.add(id);
     const times = {
-      updated_at: text(item.updated_at),
-      content_updated_at: text(item.content_updated_at),
+      updated_at: text(item?.updated_at),
+      content_updated_at: text(item?.content_updated_at),
     };
     rows.push(
-      item.shared === true
+      item?.shared === true
         ? { page_id: id, shared: true, held: true, ...times }
         : {
             page_id: id,
-            title: clip(item.title, DEVICE_TITLE_MAX),
+            title: clip(item?.title, DEVICE_TITLE_MAX),
             ...times,
-            project_id: text(item.project_id),
+            project_id: text(item?.project_id),
           },
     );
   }
   return rows;
 }
 
-/** A card as a record keeps it, or null when it is too large or isn't one. */
+/** A card as a record keeps it, or null when it is too large or isn't one.
+ * @param {unknown} card
+ * @returns {DeviceCardData | null} */
 export function storedCard(card) {
-  if (!card || typeof card !== "object" || !Array.isArray(card.blocks)) return null;
+  if (!card || typeof card !== "object") return null;
+  const candidate = /** @type {{ blocks?: unknown }} */ (card);
+  if (!Array.isArray(candidate.blocks)) return null;
   let json;
   try {
     json = JSON.stringify(card);
@@ -122,41 +184,65 @@ export function storedCard(card) {
     return null;
   }
   if (encoder.encode(json).length > DEVICE_CARD_MAX_BYTES) return null;
-  return JSON.parse(json);
+  return /** @type {DeviceCardData} */ (JSON.parse(json));
 }
 
-/** Whether `record` is within its age limit at `now` (ms since the epoch). */
+/** Whether `record` is within its age limit at `now` (ms since the epoch).
+ * @param {unknown} record
+ * @param {number} [now]
+ * @returns {boolean} */
 export function recordFresh(record, now = Date.now()) {
-  const saved = record?.saved_at;
+  const obj = /** @type {{ saved_at?: unknown } | null | undefined} */ (record);
+  const saved = obj?.saved_at;
   if (typeof saved !== "number" || !Number.isFinite(saved)) return false;
   return saved <= now + DEVICE_CLOCK_SKEW_MS && now - saved <= DEVICE_RECORD_MAX_AGE_MS;
 }
 
 /** A record's rows and cards for `principal` at `now`, or null when it isn't
  * one this build reads for them, or it is past its age limit. Cards come
- * back as `[{ id, at, card }]`, for owned rows only. */
+ * back as `[{ id, at, card }]`, for owned rows only.
+ * @param {unknown} value
+ * @param {string} principal
+ * @param {number} [now]
+ * @returns {ReadDeviceRecord | null} */
 export function readRecord(value, principal, now = Date.now()) {
   if (!value || typeof value !== "object") return null;
-  if (value.v !== LIBRARY_DEVICE_VERSION || value.principal !== principal) return null;
-  if (!recordFresh(value, now)) return null;
-  if (!Array.isArray(value.rows)) return null;
+  const record = /** @type {Record<string, unknown>} */ (value);
+  if (record.v !== LIBRARY_DEVICE_VERSION || record.principal !== principal) return null;
+  if (!recordFresh(record, now)) return null;
+  if (!Array.isArray(record.rows)) return null;
   const rows = storedRows(
-    value.rows.map((row) => (row?.held ? { ...row, shared: true } : { ...row, shared: false })),
+    record.rows.map((row) => {
+      const entry = /** @type {DeviceRowInput | null | undefined} */ (row);
+      return entry?.held ? { ...entry, shared: true } : { ...entry, shared: false };
+    }),
   );
   const owned = new Set(rows.filter((row) => !row.held).map((row) => row.page_id));
+  /** @type {DeviceCardReadEntry[]} */
   const cards = [];
-  for (const [id, entry] of Object.entries(value.cards ?? {})) {
+  const rawCards =
+    record.cards && typeof record.cards === "object"
+      ? /** @type {Record<string, unknown>} */ (record.cards)
+      : {};
+  for (const [id, entry] of Object.entries(rawCards)) {
     if (!owned.has(id) || !entry || typeof entry !== "object") continue;
-    const card = storedCard(entry.card);
-    if (card) cards.push({ id, at: text(entry.at), card });
+    const cardEntry = /** @type {{ card?: unknown; at?: unknown }} */ (entry);
+    const card = storedCard(cardEntry.card);
+    if (card) cards.push({ id, at: text(cardEntry.at), card });
   }
   return { rows, cards };
 }
 
 /** The record for `items`, keeping `previous` cards for rows still listed
- * with the same content time. */
+ * with the same content time.
+ * @param {string} principal
+ * @param {readonly DeviceRowInput[] | null | undefined} items
+ * @param {DeviceRecord | null} [previous]
+ * @param {number} [savedAt]
+ * @returns {DeviceRecord} */
 export function nextRecord(principal, items, previous = null, savedAt = Date.now()) {
   const rows = storedRows(items);
+  /** @type {Record<string, DeviceStoredCardEntry>} */
   const cards = {};
   const old = previous?.principal === principal ? (previous.cards ?? {}) : {};
   for (const row of rows) {
@@ -167,12 +253,17 @@ export function nextRecord(principal, items, previous = null, savedAt = Date.now
 }
 
 /** `record` with `entries` (`[{ id, at, card }]`, a null card dropping its
- * entry) applied to its owned rows, or null when nothing changes. */
+ * entry) applied to its owned rows, or null when nothing changes.
+ * @param {DeviceRecord | null | undefined} record
+ * @param {readonly DeviceCardUpdate[] | null | undefined} entries
+ * @returns {DeviceRecord | null} */
 export function withCards(record, entries) {
+  if (!record) return null;
   const owned = new Map(
-    (record?.rows ?? []).filter((row) => !row.held).map((row) => [row.page_id, row]),
+    (record.rows ?? []).filter((row) => !row.held).map((row) => [row.page_id, row]),
   );
-  const cards = { ...record?.cards };
+  /** @type {Record<string, DeviceStoredCardEntry>} */
+  const cards = { ...record.cards };
   let changed = false;
   for (const { id, at = null, card } of entries ?? []) {
     const row = owned.get(id);
@@ -189,7 +280,10 @@ export function withCards(record, entries) {
   return changed ? { ...record, cards } : null;
 }
 
-/** `record` without `pageId`, or null when it doesn't list it. */
+/** `record` without `pageId`, or null when it doesn't list it.
+ * @param {DeviceRecord | null | undefined} record
+ * @param {string} pageId
+ * @returns {DeviceRecord | null} */
 export function withoutPage(record, pageId) {
   if (!record?.rows?.some((row) => row.page_id === pageId)) return null;
   const { [pageId]: _gone, ...cards } = record.cards ?? {};
@@ -197,7 +291,11 @@ export function withoutPage(record, pageId) {
 }
 
 /** `record` with `pageId`'s title, or null when nothing changes. Held rows
- * keep no title. */
+ * keep no title.
+ * @param {DeviceRecord | null | undefined} record
+ * @param {string} pageId
+ * @param {unknown} title
+ * @returns {DeviceRecord | null} */
 export function withTitle(record, pageId, title) {
   if (typeof title !== "string") return null;
   const next = clip(title, DEVICE_TITLE_MAX);
@@ -211,23 +309,40 @@ export function withTitle(record, pageId, title) {
   };
 }
 
+/**
+ * @param {unknown} bytes
+ * @returns {DeviceRecord | null}
+ */
 const decode = (bytes) => {
   if (!(bytes instanceof Uint8Array)) return null;
   try {
-    return JSON.parse(decoder.decode(bytes));
+    return /** @type {DeviceRecord | null} */ (JSON.parse(decoder.decode(bytes)));
   } catch {
     return null;
   }
 };
+/**
+ * @param {DeviceRecord} record
+ * @returns {Uint8Array}
+ */
 const encode = (record) => encoder.encode(JSON.stringify(record));
 
 /** The device cache over one LocalStore. */
 export class LibraryDeviceCache {
+  /** @type {LocalStore} */
   #store;
+  /** @type {number} */
   #clearDeadline;
+  /** @type {() => number} */
   #now;
+
   /** `now()` is the wall clock in ms since the epoch: `saved_at` has to mean
-   * the same thing across reloads. Tests pass their own. */
+   * the same thing across reloads. Tests pass their own.
+   * @param {{
+   *   store?: LocalStore;
+   *   clearDeadlineMs?: number;
+   *   now?: () => number;
+   * }} [options] */
   constructor({
     store = new LocalStore({ database: LIBRARY_DEVICE_DATABASE }),
     clearDeadlineMs = DEVICE_CLEAR_DEADLINE_MS,
@@ -239,7 +354,9 @@ export class LibraryDeviceCache {
   }
 
   /** `principal`'s rows and cards (readRecord), or null. A record past its
-   * age limit reads as nothing and is removed. Never rejects. */
+   * age limit reads as nothing and is removed. Never rejects.
+   * @param {string | null | undefined} principal
+   * @returns {Promise<ReadDeviceRecord | null>} */
   async read(principal) {
     if (!principal) return null;
     try {
@@ -254,25 +371,31 @@ export class LibraryDeviceCache {
 
   /** Read, change and write `principal`'s record in one transaction.
    * `change(record | null)` returns the record to store, or null to leave
-   * it as it is. Resolves whether it wrote. */
+   * it as it is. Resolves whether it wrote.
+   * @param {string} principal
+   * @param {(record: DeviceRecord | null) => DeviceRecord | null} change
+   * @returns {Promise<boolean>} */
   #update(principal, change) {
     const key = deviceKey(principal);
-    return this.#store
-      .run("readwrite", (records, done) => {
-        const request = records.get(key);
-        request.onsuccess = () => {
-          const current = decode(request.result);
-          const next = change(current?.principal === principal ? current : null);
-          if (next) records.put(encode(next), key);
-          done(!!next);
-        };
-        return request;
-      })
-      .catch(() => false);
+    /** @type {(records: IDBObjectStore, done: (value: boolean) => void) => IDBRequest} */
+    const operation = (records, done) => {
+      const request = records.get(key);
+      request.onsuccess = () => {
+        const current = decode(request.result);
+        const next = change(current?.principal === principal ? current : null);
+        if (next) records.put(encode(next), key);
+        done(!!next);
+      };
+      return request;
+    };
+    return this.#store.run("readwrite", operation).catch(() => false);
   }
 
   /** Store `items`, the first page of the default view the server just
-   * returned to `principal`. An empty page removes the record. */
+   * returned to `principal`. An empty page removes the record.
+   * @param {string | null | undefined} principal
+   * @param {readonly DeviceRowInput[] | null | undefined} items
+   * @returns {Promise<boolean>} */
   write(principal, items) {
     if (!principal) return Promise.resolve(false);
     if (!Array.isArray(items) || items.length === 0) return this.remove(principal);
@@ -284,15 +407,21 @@ export class LibraryDeviceCache {
   /** Keep `page_cards` answers (`[{ id, at, card }]`) for rows the record
    * holds; a null card drops what it kept. It leaves `saved_at`: a card
    * answer never extends the life of rows the server hasn't listed again,
-   * and a record past its limit takes no cards. */
+   * and a record past its limit takes no cards.
+   * @param {string | null | undefined} principal
+   * @param {unknown} entries
+   * @returns {Promise<boolean>} */
   writeCards(principal, entries) {
-    if (!principal || !entries?.length) return Promise.resolve(false);
+    if (!principal || !Array.isArray(entries) || !entries.length) return Promise.resolve(false);
+    const updates = /** @type {readonly DeviceCardUpdate[]} */ (entries);
     return this.#update(principal, (record) =>
-      record && recordFresh(record, this.#now()) ? withCards(record, entries) : null,
+      record && recordFresh(record, this.#now()) ? withCards(record, updates) : null,
     );
   }
 
-  /** Remove `principal`'s record. */
+  /** Remove `principal`'s record.
+   * @param {string | null | undefined} principal
+   * @returns {Promise<boolean>} */
   remove(principal) {
     if (!principal) return Promise.resolve(false);
     return this.#store.remove(deviceKey(principal)).then(
@@ -301,65 +430,74 @@ export class LibraryDeviceCache {
     );
   }
 
-  /** Apply `change` to every record this version holds. */
+  /** Apply `change` to every record this version holds.
+   * @param {(record: DeviceRecord | null) => DeviceRecord | null} change
+   * @returns {Promise<number>} */
   #each(change) {
     const prefix = `${LIBRARY_DEVICE_PREFIX}v${LIBRARY_DEVICE_VERSION}/`;
-    return this.#store
-      .run("readwrite", (records, done) => {
-        const request = records.openCursor(IDBKeyRange.lowerBound(prefix));
-        let count = 0;
-        request.onsuccess = () => {
-          const cursor = request.result;
-          if (!cursor || typeof cursor.key !== "string" || !cursor.key.startsWith(prefix)) {
-            done(count);
-            return;
-          }
-          const next = change(decode(cursor.value));
-          if (next) {
-            cursor.update(encode(next));
-            count++;
-          }
-          cursor.continue();
-        };
-        return request;
-      })
-      .catch(() => 0);
+    /** @type {(records: IDBObjectStore, done: (value: number) => void) => IDBRequest} */
+    const operation = (records, done) => {
+      const request = records.openCursor(IDBKeyRange.lowerBound(prefix));
+      let count = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor || typeof cursor.key !== "string" || !cursor.key.startsWith(prefix)) {
+          done(count);
+          return;
+        }
+        const next = change(decode(cursor.value));
+        if (next) {
+          cursor.update(encode(next));
+          count++;
+        }
+        cursor.continue();
+      };
+      return request;
+    };
+    return this.#store.run("readwrite", operation).catch(() => 0);
   }
 
   /** Drop `pageId` from every account's record (it moved to Trash or its
-   * host hid it). */
+   * host hid it).
+   * @param {string} pageId
+   * @returns {Promise<number>} */
   forget(pageId) {
     return this.#each((record) => withoutPage(record, pageId));
   }
 
-  /** Show `title` for `pageId` wherever an owned row holds it. */
+  /** Show `title` for `pageId` wherever an owned row holds it.
+   * @param {string} pageId
+   * @param {string} title
+   * @returns {Promise<number>} */
   retitle(pageId, title) {
     return this.#each((record) => withTitle(record, pageId, title));
   }
 
   /** Remove every record, every account and version. Resolves true once
    * IndexedDB committed the removal, false when it failed or took longer
-   * than the deadline (a sign-out doesn't wait on a stalled database). */
+   * than the deadline (a sign-out doesn't wait on a stalled database).
+   * @returns {Promise<boolean>} */
   clear() {
-    const removal = this.#store
-      .run("readwrite", (records, done) => {
-        const request = records.openCursor(IDBKeyRange.lowerBound(LIBRARY_DEVICE_PREFIX));
-        request.onsuccess = () => {
-          const cursor = request.result;
-          if (
-            !cursor ||
-            typeof cursor.key !== "string" ||
-            !cursor.key.startsWith(LIBRARY_DEVICE_PREFIX)
-          ) {
-            done(true);
-            return;
-          }
-          cursor.delete();
-          cursor.continue();
-        };
-        return request;
-      })
-      .catch(() => false);
+    /** @type {(records: IDBObjectStore, done: (value: boolean) => void) => IDBRequest} */
+    const operation = (records, done) => {
+      const request = records.openCursor(IDBKeyRange.lowerBound(LIBRARY_DEVICE_PREFIX));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (
+          !cursor ||
+          typeof cursor.key !== "string" ||
+          !cursor.key.startsWith(LIBRARY_DEVICE_PREFIX)
+        ) {
+          done(true);
+          return;
+        }
+        cursor.delete();
+        cursor.continue();
+      };
+      return request;
+    };
+    const removal = this.#store.run("readwrite", operation).catch(() => false);
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
     let timer;
     const deadline = new Promise((resolve) => {
       timer = setTimeout(() => resolve(false), this.#clearDeadline);
@@ -367,7 +505,8 @@ export class LibraryDeviceCache {
     return Promise.race([removal, deadline]).finally(() => clearTimeout(timer));
   }
 
-  /** Every key this module holds, for tests and the browser check. */
+  /** Every key this module holds, for tests and the browser check.
+   * @returns {Promise<string[]>} */
   keys() {
     return this.#store.list(LIBRARY_DEVICE_PREFIX).catch(() => []);
   }

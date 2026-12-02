@@ -1,8 +1,18 @@
+// @ts-check
 import { Leaf } from "wordgard/doc";
 import { KeyBinding } from "wordgard/editor";
 import { CodeBlockLanguage } from "./wordgard-model.mjs";
 import { languageData } from "./code-highlight.mjs";
 import { lineEnd, selectedCode, selectionAfter, touchedLines } from "./wordgard-code-indent.mjs";
+
+/**
+ * @typedef {import("wordgard/state").GardState} GardState
+ * @typedef {import("wordgard/state").Transaction.Spec} TransactionSpec
+ * @typedef {import("./wordgard-code-indent.mjs").SelectedCode} SelectedCode
+ * @typedef {import("./wordgard-code-indent.mjs").SourceEdit} SourceEdit
+ * @typedef {{ open: string; close: string }} BlockCommentTokens
+ * @typedef {{ line?: string; block?: BlockCommentTokens }} CommentTokens
+ */
 
 // Mod-/ comments or uncomments the lines a code block selection touches,
 // following CodeMirror's toggleComment (@codemirror/commands). Languages with
@@ -13,22 +23,33 @@ import { lineEnd, selectedCode, selectionAfter, touchedLines } from "./wordgard-
 // Outside a code block the command returns false.
 
 /** The comment syntax of a code block in `stored` language:
- * `{ line?, block?: { open, close } }`. */
+ * `{ line?, block?: { open, close } }`.
+ * @param {unknown} stored
+ * @returns {CommentTokens} */
 export function commentTokens(stored) {
-  return languageData(stored).commentTokens ?? {};
+  const tokens = /** @type {CommentTokens | undefined} */ (languageData(stored).commentTokens);
+  return tokens ?? {};
 }
 
+/**
+ * @param {TransactionSpec} spec
+ * @returns {TransactionSpec}
+ */
 const toggled = (spec) => ({ ...spec, scrollIntoView: true, userEvent: "input.comment" });
 
 /** Line comments. If any line with text lacks the token, add `token ` to every
  * line with text, at the smallest indentation among them. Otherwise remove the
  * token, and one space after it, from every line. A single blank line gets a
- * comment too. */
+ * comment too.
+ * @param {GardState} state
+ * @param {SelectedCode} code
+ * @param {string} token
+ * @returns {TransactionSpec} */
 function toggleLines(state, code, token) {
   const { start, source, from, to } = code;
   const lines = touchedLines(source, from, to).map((at) => {
     const text = source.slice(at, lineEnd(source, at));
-    const indent = /^\s*/.exec(text)[0].length;
+    const indent = /^\s*/.exec(text)?.[0].length ?? 0;
     const commented = text.startsWith(token, indent);
     return { at, text, indent, blank: indent === text.length, commented };
   });
@@ -63,7 +84,12 @@ function toggleLines(state, code, token) {
  * `first` to `last`, as `{ at, removed, inserted }` edits, or null. As in
  * CodeMirror's findBlockComment, the delimiters can sit just outside the
  * range, across whitespace and line breaks, or at the ends of its text. Each
- * delimiter goes with one whitespace character beside it. */
+ * delimiter goes with one whitespace character beside it.
+ * @param {string} source
+ * @param {number} first
+ * @param {number} last
+ * @param {BlockCommentTokens} tokens
+ * @returns {SourceEdit[] | null} */
 export function blockCommentRemoval(source, first, last, { open, close }) {
   const before = source.slice(0, first);
   const after = source.slice(last);
@@ -95,11 +121,15 @@ export function blockCommentRemoval(source, first, last, { open, close }) {
 }
 
 /** A block comment around the touched lines, from the first line's text to
- * the last line's end, or its removal when one already surrounds them. */
+ * the last line's end, or its removal when one already surrounds them.
+ * @param {GardState} state
+ * @param {SelectedCode} code
+ * @param {BlockCommentTokens} tokens
+ * @returns {TransactionSpec} */
 function toggleBlock(state, code, tokens) {
   const { start, source, from, to } = code;
   const lines = touchedLines(source, from, to);
-  const first = lines[0] + /^[ \t]*/.exec(source.slice(lines[0]))[0].length;
+  const first = lines[0] + (/^[ \t]*/.exec(source.slice(lines[0]))?.[0].length ?? 0);
   const last = Math.max(first, lineEnd(source, lines[lines.length - 1]));
   const removal = blockCommentRemoval(source, first, last, tokens);
   if (removal) {
@@ -122,7 +152,9 @@ function toggleBlock(state, code, tokens) {
   });
 }
 
-/** Mod-/. Toggle a comment on every line the selection touches. */
+/** Mod-/. Toggle a comment on every line the selection touches.
+ * @param {{ state: GardState }} target
+ * @returns {boolean | TransactionSpec} */
 export function toggleCodeComment({ state }) {
   const code = selectedCode(state);
   if (!code) return false;

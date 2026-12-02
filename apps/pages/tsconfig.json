@@ -4,29 +4,49 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
+    "noEmit": true,
+    "strict": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types"],
     "paths": {
-      "@nteract/identity": [
-        "../../packages/identity/src/index.ts"
-      ],
-      "@nteract/local-oidc": [
-        "../../packages/local-oidc/src/index.ts"
-      ],
-      "@nteract/session": [
-        "../../packages/session/src/index.ts"
-      ],
-      "@nteract/sharing-panel": [
-        "../../packages/sharing-panel/src/index.ts"
-      ],
-      "@nteract/mermaid-renderer": [
-        "../../packages/mermaid-renderer/src/index.ts"
-      ],
-      "dompurify": [
-        "./node_modules/dompurify/dist/purify.es.mjs"
-      ],
-      "pele": [
-        "./node_modules/pele/dist/pele.js"
-      ]
+      "@nteract/identity": ["../../packages/identity/src/index.ts"],
+      "@nteract/local-oidc": ["../../packages/local-oidc/src/index.ts"],
+      "@nteract/session": ["../../packages/session/src/index.ts"],
+      "@nteract/sharing-panel": ["../../packages/sharing-panel/src/index.ts"],
+      "@nteract/mermaid-renderer": ["../../packages/mermaid-renderer/src/index.ts"],
+      "dompurify": ["./node_modules/dompurify"],
+      "pele": ["./node_modules/pele"]
     }
-  }
+  },
+  "include": [
+    "types/**/*.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    "shared/**/*.mjs",
+    "worker/**/*.mjs",
+    "model/**/*.mjs",
+    "sync/**/*.mjs",
+    "output/**/*.mjs",
+    "viewer/**/*.mjs",
+    "viewer/**/*.jsx",
+    "scripts/smoke-harness.mjs",
+    "scripts/local-sharing-suites.mjs",
+    "mcp.mjs"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "upstream",
+    ".source-cache",
+    ".output-dist",
+    ".celld",
+    ".wrangler"
+  ]
 }

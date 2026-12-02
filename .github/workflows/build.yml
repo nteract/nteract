@@ -185,7 +185,7 @@ jobs:
               - "scripts/**/*.py"
               - "pyproject.toml"
             # What `apps/pages` typechecks and builds: its own tree, the
-            # workspace packages it resolves through `tsconfig.typecheck.json`
+            # workspace packages it resolves through `tsconfig.json`
             # `paths`, and the lockfile and workspace manifest that decide
             # those versions. Mirrors the `paths:` filter on
             # authenticated-automerge-spike.yml, plus this workflow so a change
