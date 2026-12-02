@@ -189,14 +189,15 @@ const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.mjs";
  * header omni search, the Project filter bar and popover
  * (ProjectFilterBar.jsx), the library's device cache, Inbox count/read-mark
  * sender (comment-inbox-count.mjs, comment-inbox-marks.mjs), profile
- * pictures, and shell boot/preview logic. The viewer's modules narrow untyped
- * values (errors, stored JSON, server answers) at run time under `@ts-check`;
- * those guards are part of the total and grow with typed coverage. Wordgard,
+ * pictures, and shell boot/preview logic (~581.3 KiB raw / 187.3 KiB gzip).
+ * The viewer's modules narrow untyped values
+ * (errors, stored JSON, server answers) at run time under `@ts-check`; those
+ * guards are part of the total and grow with typed coverage. Wordgard,
  * CodeMirror, @automerge/automerge/slim, the Page editor, MarginThreads,
  * SourcesLine, CommentComposer, body search, Inbox, and NextWaiting all load
  * dynamically. Raise it in a change that says why.
  */
-export const CRITICAL_PATH_CEILING = 620_000;
+export const CRITICAL_PATH_CEILING = 600_000;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static

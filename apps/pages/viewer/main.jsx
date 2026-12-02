@@ -893,8 +893,8 @@ function App() {
     if (historyMode !== "none") writeRoute(route.path, { replace: historyMode === "replace" });
     setIndex({ ...listingVisit(route.kind, route.library), inbox: route.inbox });
   }
-  /** The Pages · Projects nav, the switcher's index links and the library's
-   * Inbox. Pages opens the library at /. */
+  /** Header Inbox, Back to Pages links, and the switcher's index links.
+   * Pages opens the library at /. */
   function navigateIndex(kind) {
     if (kind === "projects") openIndex(readPageRoute(PROJECTS_PATH));
     else if (kind === "inbox") openIndex(readPageRoute(INBOX_PATH));
@@ -1187,9 +1187,11 @@ function App() {
     threads = page?.comments ?? [];
   const dashboardScreen =
     !!account && !page && !opening && !projectOpen && !unopened && noAccess.name === "none";
+  const isLibraryScreen =
+    dashboardScreen && !trashOpen && index?.kind !== "inbox" && index?.kind !== "projects";
   useEffect(() => {
-    if (!dashboardScreen) setDashboardQuery("");
-  }, [dashboardScreen, account?.principal]);
+    if (!isLibraryScreen) setDashboardQuery("");
+  }, [isLibraryScreen, account?.principal]);
   useEffect(() => {
     if (!dashboardScreen) return;
     const focusSearch = (event) => {
@@ -2936,7 +2938,6 @@ function App() {
               inboxCount={inboxCount}
               searchBridge={librarySearchBridge}
               onQuerySync={setDashboardQuery}
-              onCopyLink={copyLink}
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}
               onRetry={retryListing}

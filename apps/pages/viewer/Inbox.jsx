@@ -135,26 +135,24 @@ export function Inbox({
 
   return (
     <main className="page-library index-view inbox-view">
+      {onNavigate && (
+        <a href="/" className="index-back-link" onClick={follow(() => onNavigate("pages"))}>
+          <ArrowLeft size={15} aria-hidden="true" /> Pages
+        </a>
+      )}
       <div className="library-heading">
         <h1>Inbox</h1>
-        <div className="inbox-heading-actions">
-          {onNavigate && (
-            <button type="button" className="subtle-button" onClick={() => onNavigate("pages")}>
-              <ArrowLeft size={16} aria-hidden="true" /> Back to Pages
-            </button>
-          )}
-          {!view.unavailable && canWrite && (
-            <button
-              type="button"
-              className="subtle-button"
-              disabled={!view.canMarkAll}
-              aria-busy={view.marking || undefined}
-              onClick={() => onRetry(() => listing.markAll())}
-            >
-              <CheckCheck size={16} aria-hidden="true" /> Mark all read
-            </button>
-          )}
-        </div>
+        {!view.unavailable && canWrite && (
+          <button
+            type="button"
+            className="subtle-button"
+            disabled={!view.canMarkAll}
+            aria-busy={view.marking || undefined}
+            onClick={() => onRetry(() => listing.markAll())}
+          >
+            <CheckCheck size={16} aria-hidden="true" /> Mark all read
+          </button>
+        )}
       </div>
       {!view.unavailable && (
         <div className="comments-filters inbox-filters">

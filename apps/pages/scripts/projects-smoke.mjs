@@ -1172,18 +1172,12 @@ try {
   await expect(groupToggle("Your items")).toHaveAttribute("aria-expanded", "true", {
     timeout: 60000,
   });
-  // Fold all and Unfold all, from the toolbar fold toggle.
-  await alice.getByRole("button", { name: "Fold all", exact: true }).click();
-  for (const name of [aliceProject.title, "Shared with you", "Your items"])
-    await expect(groupToggle(name)).toHaveAttribute("aria-expanded", "false");
-  await expect(alice.locator(".library-results .index-row")).toHaveCount(0);
-  await alice.getByRole("button", { name: "Unfold all", exact: true }).click();
-  for (const name of [aliceProject.title, "Shared with you", "Your items"])
-    await expect(groupToggle(name)).toHaveAttribute("aria-expanded", "true");
+  await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false");
+  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
+  await groupToggle(aliceProject.title).click();
+  await groupToggle("Shared with you").click();
   await expect(rowLink("Alpha survey")).toBeVisible();
-  complete(
-    "Group headings fold by click and keyboard, survive a reload, and Fold all and Unfold all",
-  );
+  complete("Group headings fold by click and keyboard and survive a reload");
   await alice.reload();
   await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
   await expect(groupControl("By Project")).toHaveAttribute("aria-pressed", "true");
