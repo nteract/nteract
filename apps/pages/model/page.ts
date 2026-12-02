@@ -235,8 +235,11 @@ const NODE_INSERTIONS = Object.freeze({
 function nodeInsertionProblem(op: unknown) {
   if (!isPlainObject(op)) return NODE_INSERTION_USAGE;
   const extra = extraKey(op, ["op", "type", "attrs", "after_node_id"]);
-  if (extra !== undefined)
+  if (extra !== undefined) {
+    if (extra === "view_id")
+      return "insert_node does not take view_id at the top level; put it in attrs: { view_id } (insert_node takes type, attrs and after_node_id)";
     return `insert_node does not take ${String(extra).slice(0, 64)}; it takes type, attrs and after_node_id`;
+  }
   if (op.type === undefined) return NODE_INSERTION_USAGE;
   const types = insertedTypes("insert_node");
   if (typeof op.type !== "string" || !types.includes(op.type))

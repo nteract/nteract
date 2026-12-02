@@ -51,7 +51,7 @@ export type ViewDocument = {
 export type ValidatedViewOperation = {
   op: "set_view";
   view_id: string;
-  title: string;
+  title?: string;
   media_type: string;
   spec: Record<string, unknown>;
   data?: Record<string, PagesSourceBinding>;
@@ -215,13 +215,20 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
     } else op = { ...fields, media_type: VIEW_FORMATS[view_type] };
   }
   const unknown = Object.keys(op).find((field) => !FIELDS.includes(field));
-  if (unknown) fail("invalid_view", `set_view does not take ${String(unknown).slice(0, 64)}`);
+  if (unknown) {
+    if (unknown === "name") fail("invalid_view", "set_view uses title, not name");
+    if (unknown === "type")
+      fail("invalid_view", "set_view uses view_type (module, anywidget, or vega-lite), not type");
+    fail("invalid_view", `set_view does not take ${String(unknown).slice(0, 64)}`);
+  }
   if (!validViewId(op.view_id))
     fail("invalid_view", `view_id must match ${VIEW_ID_PATTERN}, not ${RESERVED_VIEW_IDS}`);
-  if (!validTitle(op.title))
-    fail("invalid_view", `title must be 1 to ${MAX_VIEW_TITLE} characters, not only spaces`);
-  if (CONTROL.test(op.title))
-    fail("invalid_view", "title can't hold control characters such as a newline or NUL");
+  if (op.title !== undefined) {
+    if (!validTitle(op.title))
+      fail("invalid_view", `title must be 1 to ${MAX_VIEW_TITLE} characters, not only spaces`);
+    if (CONTROL.test(op.title))
+      fail("invalid_view", "title can't hold control characters such as a newline or NUL");
+  }
   if (typeof op.media_type !== "string" || !VIEW_MEDIA_TYPES.includes(op.media_type))
     fail(
       "invalid_view",
@@ -229,20 +236,28 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
         ? "Unknown media_type. Choose view_type module, anywidget or vega-lite."
         : "Choose view_type module, anywidget or vega-lite.",
     );
-  if (!(op.view_revision === null || validRevision(op.view_revision)))
+  if (
+    !(
+      op.view_revision === undefined ||
+      op.view_revision === null ||
+      validRevision(op.view_revision)
+    )
+  )
     fail(
       "invalid_view",
-      "view_revision is the view's revision from read_page, or null to create the view",
+      "view_revision is the view's revision from read_page, or null (or omit) to create the view",
     );
+  const mediaType = op.media_type;
+  if (op.view_revision === undefined) op = { ...op, view_revision: null };
   // Widgets validate their references in spec and reject data. Charts validate
   // their spec before checking the dataset names that data must bind.
   const checked = checkViewSpec(
     op.spec,
-    isExecutableView(op.media_type) ? op.data : undefined,
-    op.media_type,
+    isExecutableView(mediaType) ? op.data : undefined,
+    mediaType,
   );
   if (!checked.ok) fail("invalid_view", checked.error);
-  if (isExecutableView(op.media_type)) return op as ValidatedViewOperation;
+  if (isExecutableView(mediaType)) return op as ValidatedViewOperation;
   const names = (checked as { names: string[] }).names;
   if (!isMap(op.data) || !Object.keys(op.data).length)
     fail(
@@ -390,7 +405,7 @@ export function setView(
   const previous = checkViewBindings(doc, op, sourcesDoc);
   if (!validTime(at) || !isMap(by)) throw Error("A view write needs its writer and time");
   const revision = String(previous ? Number(previous.revision) + 1 : 1);
-  const title = op.title.trim();
+  const title = (op.title ?? previous?.title ?? op.view_id).trim();
   if (doc.title !== title) doc.title = title;
   if (doc.media_type !== op.media_type) doc.media_type = op.media_type;
   // Every save of an executable view records the host's catalog: the catalog

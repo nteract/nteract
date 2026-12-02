@@ -597,6 +597,7 @@ test("a CSV source reads back with its media type and no column summary", async 
   );
   t.after(() => A.free(sourcesDoc));
   const summarized = [];
+  const csv = "city,pop\nAustin,979882\n";
   const { status, body } = await readTool(
     doc,
     "read_page",
@@ -605,14 +606,68 @@ test("a CSV source reads back with its media type and no column summary", async 
       revisions,
       sourcesDoc,
       datasetSummary: async (id) => (summarized.push(id), { columns: [] }),
+      sourceText: async (id) => (id === assetId ? { text: csv, truncated: false } : null),
     },
   );
   assert.equal(status, 200, JSON.stringify(body));
   assert.equal(body.source.media_type, "text/csv");
   assert.equal(body.source.asset_id, assetId);
   assert.equal(body.source.summary, null);
+  assert.equal(body.source.text, csv);
+  assert.equal(body.source.truncated, undefined);
   assert.deepEqual(summarized, [], "only a Parquet source is summarized");
   assert.equal(body.sources[0].media_type, "text/csv");
+
+  // Oversized text trims to fit max_bytes and flags truncated: true without splitting surrogate pairs.
+  const huge = "😀".repeat(4000);
+  const trimmed = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, source_id: "cities", max_bytes: 4096 },
+    {
+      revisions,
+      sourcesDoc,
+      sourceText: async () => ({ text: huge, truncated: false }),
+    },
+  );
+  assert.equal(trimmed.status, 200, JSON.stringify(trimmed.body));
+  assert.equal(trimmed.body.source.truncated, true);
+  assert.ok(trimmed.body.source.text.length > 0 && trimmed.body.source.text.length < huge.length);
+  assert.ok(
+    !/[\ud800-\udfff]/.test(
+      trimmed.body.source.text.replace(/[\ud800-\udbff][\udc00-\udfff]/g, ""),
+    ),
+  );
+
+  // A single-source read whose non-trimmable metadata exceeds max_bytes suggests a larger max_bytes.
+  let bigHistory = A.clone(sourcesDoc);
+  for (let i = 1; i <= 25; i++) {
+    bigHistory = A.change(bigHistory, (draft) => {
+      setSources(
+        draft,
+        [
+          {
+            op: "set_source",
+            source_id: "cities",
+            name: `${"x".repeat(180)}-${i}`,
+            asset_id: assetId,
+            source_revision: String(i),
+          },
+        ],
+        { mediaTypes: new Map([[assetId, "text/csv"]]), by },
+      );
+    });
+  }
+  t.after(() => A.free(bigHistory));
+  const overSingle = await readTool(
+    doc,
+    "read_page",
+    { page_id: doc.page_id, source_id: "cities", max_bytes: 4096 },
+    { revisions, sourcesDoc: bigHistory },
+  );
+  assert.equal(overSingle.status, 413);
+  assert.match(overSingle.body.error, /larger max_bytes/);
+  assert.doesNotMatch(overSingle.body.error, /sources:true/);
 });
 
 test("a malformed widget keeps Page reads and its repair revision available", async (t) => {

@@ -349,7 +349,7 @@ ${part.authErrorItems}
   the file instead.
   Fix the request.
 - source_not_found (404): no source has that source_id on this Page. To
-  create it, send set_source with source_revision null.
+  create it, send set_source with source_revision null (or omit source_revision).
 - stale_source (409): the source changed since you read it, or exists
   already. The refusal carries source_id and its current source_revision.
 - invalid_view, unknown_source, unknown_source_revision, view_limit (400),
@@ -903,8 +903,10 @@ file and name its asset_id instead:
 \`\`\`
 
 source_id is 1 to 64 lowercase letters, digits, - and _, starting with a
-letter; a few names are reserved, and their refusal lists them. name is 1 to
-200 characters with no control characters such as a newline. source_revision is null to create the source, or the source_revision
+letter; a few names are reserved, and their refusal lists them. name is optional
+(1 to 200 characters with no control characters such as a newline; defaults to
+source_id on create or keeps the existing name on update). source_revision is
+null or omitted to create the source, or the source_revision
 you last read to change it; anything else is stale_source with the current
 one. Pages counts revisions per source: "1", then one more per write. An
 asset_id names an asset uploaded to this Page, and Pages records its media type.
@@ -924,7 +926,9 @@ in UTC, and an infinite bound "Infinity" or "-Infinity". bounds_exact is
 false when the writer cut a text bound short. columns stops early, with
 columns_truncated true, after 200 columns, 32 KiB, or what max_bytes
 leaves; column_count counts them all. summary is null for other asset types or when the footer can't
-be read. It also has producer: kind, at (when it was set) and by (who set it: principal,
+be read. For text sources (text/csv, application/json, text/javascript,
+text/css), source_id also returns inline text bounded by max_bytes (with
+truncated: true if larger). It also has producer: kind, at (when it was set) and by (who set it: principal,
 displayName, driver, and agent {name, model} when the writing client asserted
 one). Its history lists the source's newest 50 revisions, oldest first, each
 {revision, name, media_type, asset_id, at, by}; history_truncated is true
@@ -981,7 +985,9 @@ view_id follows the source_id rules. The spec reads data only by name,
 {"name": "<data name>"}, and data maps exactly those names to sources:
 {source_id} follows the source's current revision, {source_id, revision} pins
 one its history still holds. A data name is 1 to 64 letters, digits, _ and -,
-starting with a letter or _; a view binds at most 32. view_revision is null to create, or the
+starting with a letter or _; a view binds at most 32. title is optional
+(defaults to view_id on create or keeps the existing title on update).
+view_revision is null or omitted to create, or the
 view_revision you read to rewrite the view; the receipt names the new
 view_revision. A Page holds up to 10 views.
 

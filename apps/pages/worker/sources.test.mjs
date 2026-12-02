@@ -1466,3 +1466,88 @@ test("inline text exactly at the JSON cap fits the host's request and is stored"
   assert.match(over.body.error, /at most 524288 bytes as JSON.*create_page_asset_upload/);
   assert.equal(h.assets.puts, 1);
 });
+
+test("read_page(source_id) returns inline text for text sources, bounded by max_bytes with truncated flag", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async () => null;
+  const csv = "region,latency_ms\nus-east,12\neu-west,28\n";
+  // Create omitting name and source_revision: name defaults to source_id, revision creates like null.
+  const created = await h.setSource(h.host, [
+    { source_id: "metrics-v1", media_type: "text/csv", text: csv },
+  ]);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const read = await h.tool(h.host, "read_page", { source_id: "metrics-v1" });
+  assert.equal(read.status, 200);
+  assert.equal(read.body.source.name, "metrics-v1");
+  assert.equal(read.body.source.text, csv);
+  assert.equal(read.body.source.truncated, undefined);
+
+  // Oversized CSV truncates cleanly to fit max_bytes without splitting UTF-8 characters.
+  const large = `k,v\n${"é,1\n".repeat(3000)}`;
+  const updated = await h.setSource(h.host, [
+    { source_id: "metrics-v1", media_type: "text/csv", text: large, source_revision: "1" },
+  ]);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  const bounded = await h.tool(h.host, "read_page", { source_id: "metrics-v1", max_bytes: 4096 });
+  assert.equal(bounded.status, 200, JSON.stringify(bounded.body));
+  assert.equal(bounded.body.source.truncated, true);
+  assert.ok(bounded.body.source.text.startsWith("k,v\n"));
+  assert.ok(bounded.body.source.text.length < large.length);
+  assert.equal(bounded.body.source.text.includes("\ufffd"), false);
+
+  // A bucket read failure leaves text out instead of failing read_page.
+  h.host.env.PAGES_ASSETS.get = async () => {
+    throw Error("storage temporarily down");
+  };
+  const degraded = await h.tool(h.host, "read_page", { source_id: "metrics-v1" });
+  assert.equal(degraded.status, 200);
+  assert.equal(degraded.body.source.text, undefined);
+});
+
+test("Page.sourceText uses bounded R2 range reads and trims mid-character UTF-8 cuts cleanly", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async () => null;
+  const ranges = [];
+  h.host.env.PAGES_ASSETS.get = async (key, options) => {
+    ranges.push(options?.range);
+    const stored = h.assets.objects.get(key);
+    if (!stored) return null;
+    const { offset = 0, length = stored.bytes.byteLength } = options?.range ?? {};
+    const slice = stored.bytes.subarray(offset, offset + length);
+    return {
+      size: stored.bytes.byteLength,
+      arrayBuffer: async () =>
+        slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength),
+    };
+  };
+
+  // Exact-fit: 10 bytes with limit 10 -> not truncated, range requested 11 bytes.
+  const exactText = "a,b\n1,2\n3\n";
+  const exactRes = await h.setSource(h.host, [
+    { source_id: "exact", media_type: "text/csv", text: exactText },
+  ]);
+  assert.equal(exactRes.status, 200);
+  const exactAsset = (await h.tool(h.host, "read_page", { source_id: "exact" })).body.source
+    .asset_id;
+  ranges.length = 0;
+  const exact = await h.host.sourceText(exactAsset, 10);
+  assert.deepEqual(ranges, [{ offset: 0, length: 11 }]);
+  assert.deepEqual(exact, { text: exactText, truncated: false });
+
+  // 3-byte '€' straddling limit (1 byte before limit, 2 bytes after) -> drops incomplete char, no U+FFFD.
+  const euroText = "ab€cd"; // bytes: [61, 62, e2, 82, ac, 63, 64]
+  await h.setSource(h.host, [{ source_id: "euro", media_type: "text/csv", text: euroText }]);
+  const euroAsset = (await h.tool(h.host, "read_page", { source_id: "euro" })).body.source.asset_id;
+  assert.deepEqual(await h.host.sourceText(euroAsset, 3), { text: "ab", truncated: true });
+  assert.deepEqual(await h.host.sourceText(euroAsset, 4), { text: "ab", truncated: true });
+  assert.deepEqual(await h.host.sourceText(euroAsset, 5), { text: "ab€", truncated: true });
+
+  // 4-byte emoji straddling limit at every cut offset.
+  const emojiText = "a😀b"; // bytes: [61, f0, 9f, 98, 80, 62]
+  await h.setSource(h.host, [{ source_id: "emoji", media_type: "text/csv", text: emojiText }]);
+  const emojiAsset = (await h.tool(h.host, "read_page", { source_id: "emoji" })).body.source
+    .asset_id;
+  for (const cut of [2, 3, 4])
+    assert.deepEqual(await h.host.sourceText(emojiAsset, cut), { text: "a", truncated: true });
+  assert.deepEqual(await h.host.sourceText(emojiAsset, 5), { text: "a😀", truncated: true });
+});
