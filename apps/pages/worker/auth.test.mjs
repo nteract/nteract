@@ -504,6 +504,14 @@ test("JSON tool refusals carry a code: rejected key, unknown operation, bad argu
       },
     },
   );
+  // A caller that polled for comments is sent to the comment queue.
+  assert.deepEqual(await call({ operation: "list_comment_activity", arguments: {} }), {
+    status: 400,
+    body: {
+      error: "`list_comment_activity` was renamed `list_page_comments`",
+      code: "tool_renamed",
+    },
+  });
 });
 
 test("JSON API bounds body memory and rejects malformed input", async () => {

@@ -5640,22 +5640,43 @@ An agent that needs the text of a passage it was not given reads that block by
 `node_ids`.
 
 
-### Recent comments across Pages
+### The agent's comment queue
 
-`list_comment_activity` lists recent comment messages, their authors and the
-Page each came from. No viewer screen shows it; the library's Inbox reads the
-[comment inbox](#comment-inbox-read) instead.
+`list_page_comments` with neither `page_id` nor `project_id` reads the
+caller's queue: open threads across Pages where a person wrote the newest
+message. It is the [comment inbox](#comment-inbox-read)'s `agents` view,
+read from the caller's own Catalog: the MCP edge runs it as
+`list_comment_inbox` with `view: "agents"` ([mcp.mjs](mcp.mjs)), and a
+refusal names `list_page_comments`. A person's message from the browser
+puts a thread in the queue, and an agent's reply in the same account takes
+it out. The read keeps no marks and changes nothing, so it needs only
+`pages:read`.
 
-Agents can call `list_comment_activity` with no arguments to discover up to eight
-library Pages, or pass `project_id` for Pages inherited through a Project. Pass
-`next_cursor` as `cursor` to continue discovery. To follow specific Pages, send
-`watch: [{page_id, comment_revision}, …]` with each Page's last successful
-baseline. The Page host checks current access on each read. Each Page returns up
-to eight new message previews. Edits, removals and resolution do not count as
-new replies. If `omitted_messages` is present, `read_page_changes` with the
-returned `revision`, the previous comments baseline and `comments: "all"` reads
-the delta with its own byte budget. On `unavailable` retain the prior baseline;
-on `resync_required` omit that Page's baseline once for a fresh snapshot.
+The queue form takes `after`, `before` and `limit` (1 to 100, default 50)
+and nothing else; the one-Page form takes none of the three. Either mix is
+400 `invalid_arguments` before anything runs. It answers:
+
+- `threads`: newest arrival first, each with `page_id`, `title`, `url`
+  (the Page with `?thread=`, which opens the thread), `thread_id`,
+  `status`, `quote`, `opening`, `message_count`, `actors`, `last`
+  (`message_id`, `created_at`, `author`, `preview`) and `activity_seq`.
+  `actors` names each writer with `driver` and `agent`, so an agent can
+  skip a thread another agent answers in.
+- `cursor`, `next_before` and `partial`. A session that keeps `cursor`
+  passes it as `after` to get only the threads that arrived since. A
+  `partial` read left out the threads of a Page whose host did not answer,
+  and the inbox's cursor already counts them, so the queue form answers
+  `cursor: null` with `partial: true`: the session keeps the cursor it has
+  and reads again. A row whose `page_id` is not a Page id has no `url`.
+
+The person's fields (each row's `unread` and `participating`, the `unread`
+counts, and the answer's own `principal`) and the storage fields (`source`,
+`page_truncated`) are left out. Each writer in `actors` and `last.author`
+keeps its `principal`, as a one-Page read gives it. With the inbox off the
+queue form is 404 `comment_inbox_unavailable`;
+the one-Page form is unaffected. A call to the retired
+`list_comment_activity`, over MCP or `/api/tools`, is 400 `tool_renamed`
+naming `list_page_comments`.
 
 ### Comment inbox push
 
@@ -5750,7 +5771,9 @@ creates them on the first delivery it receives with the setting on.
 
 Two `/api/tools` operations read an account's inbox and write its read
 marks ([comment-inbox-read.mjs](worker/comment-inbox-read.mjs)). No MCP tool
-describes either, so they add nothing to an agent's tool list. Both answer
+describes either, so they add nothing to an agent's tool list; MCP reads the
+`agents` view only through `list_page_comments` without a Page
+([the agent's comment queue](#the-agents-comment-queue)). Both answer
 404 `comment_inbox_unavailable` with the inbox off. They run in the
 account's own Catalog, in its `inbox` lane, outside the serial queue.
 

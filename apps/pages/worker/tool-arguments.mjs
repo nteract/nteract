@@ -12,7 +12,7 @@
  * scripts call there. The REST routes take the same schema, plus REST_ARGUMENTS
  * for the operations only they call. An operation with none takes no arguments.
  */
-import { CLEAR, SEARCH_TOOL, tools } from "../mcp.mjs";
+import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, SEARCH_TOOL, tools } from "../mcp.mjs";
 import { SETTABLE_ATTRS } from "../model/node-registry.mjs";
 import { HttpError } from "./auth.mjs";
 
@@ -22,13 +22,23 @@ import { HttpError } from "./auth.mjs";
  */
 
 // SEARCH_TOOL is listed only where search is on; its operation
-// takes the same arguments wherever it is called.
+// takes the same arguments wherever it is called. list_page_comments'
+// queue arguments belong to the inbox read its page-less form runs as.
 /** @type {Map<string, string[]>} */
 const SCHEMA_ARGUMENTS = new Map([
   ...[...tools, SEARCH_TOOL].map(
     /** @returns {[string, string[]]} */
-    (tool) => [tool.name, Object.keys(tool.inputSchema.properties ?? {})],
+    (tool) => [
+      tool.name,
+      Object.keys(tool.inputSchema.properties ?? {}).filter(
+        (name) => tool.name !== "list_page_comments" || !QUEUE_ARGUMENTS.includes(name),
+      ),
+    ],
   ),
+  // The comment inbox read (comment-inbox-read.mjs). list_page_comments
+  // without a Page runs it with view "agents" (mcp.mjs); the viewer calls
+  // it over /api/tools with any view.
+  [QUEUE_OPERATION, ["view", ...QUEUE_ARGUMENTS]],
   // Internal operations fronted by consolidated MCP tools (get_access,
   // manage_access, list_projects, manage_project) and still called directly
   // over /api/tools and REST routes.
@@ -90,10 +100,9 @@ const browserSession = (identity) => identity?.credentialKind === "oidc";
 export const API_ARGUMENTS = Object.freeze({
   // The library grid's cards. No MCP tool describes it.
   page_cards: ["page_ids"],
-  // The comment inbox (comment-inbox-read.mjs). No MCP tool describes
-  // either operation. A mark names the account whose rows it read; another
-  // signed-in account is refused before anything is written.
-  list_comment_inbox: ["view", "after", "before", "limit"],
+  // The comment inbox's read marks (comment-inbox-read.mjs). No MCP tool
+  // describes the operation. A mark names the account whose rows it read;
+  // another signed-in account is refused before anything is written.
   mark_comment_inbox_read: ["page_id", "marks", "through", "view", "expected_principal"],
   // A reply by thread_id; manage_page_comment's reply action takes the same.
   reply_page_comment: [

@@ -9,9 +9,10 @@ and the Catalog's inbox store
 are wired and on by default; `PAGES_COMMENT_INBOX=false` turns the push off
 ([comment-inbox-gate.mjs](../../apps/pages/worker/comment-inbox-gate.mjs)).
 Page hosts push and Catalogs store. `/api/tools` reads the inbox and takes
-read marks, and the library's Inbox shows it; the Recent comments dialog is
-gone. The badge counts the threads waiting on the person
-([Decided](#decided)); one choice is open
+read marks, and the library's Inbox shows it. An agent reads its queue with
+`list_page_comments` without a Page, and there is no Recent comments dialog
+or `list_comment_activity` tool. The badge counts the threads waiting on the
+person ([Decided](#decided)); one choice is open
 ([Decisions needed](#decisions-needed)).
 
 ## The need
@@ -27,24 +28,19 @@ often an agent, answered them. An agent wants to know that a person left it
 something to do. Both ask the same question of the same data: which threads
 are waiting on me?
 
-## Recent comments today
+## Why not a crawl
 
-The library's **Recent comments** dialog and the `list_comment_activity`
-tool answer a different question: what was said lately, anywhere.
+"What was said lately, anywhere" is a different question, and a list that
+answers it by asking every Page cannot become a notification.
 
-- **It crawls.** Each open walks the library eight Pages at a time and asks
-  every Page host for its comments, three at once, with an eight-second
-  budget per Page ([comment-activity.mjs](../../apps/pages/worker/comment-activity.mjs)).
-  A cold library takes as long as its slowest hosts.
+- **It crawls.** Each read walks the library and asks every Page host for
+  its comments. A cold library takes as long as its slowest hosts.
 - **It lists every message.** A person's own comments fill the list.
-- **It cannot tell an agent from a person.** A preview carries the author's
-  display name and drops `driver` and `agent`. An agent signs in as the
-  person it works for, so its reply reads as that person's.
-- **"New" belongs to one browser.** The baseline is a comments revision per
-  Page in `localStorage`.
-
-None of that is a styling problem. A list built by asking every Page cannot
-become a notification.
+- **It cannot tell an agent from a person** unless every preview carries
+  `driver` and `agent`. An agent signs in as the person it works for, so its
+  reply reads as that person's.
+- **"New" belongs to one reader.** A baseline kept per Page in one browser's
+  storage, or one agent's memory, is lost with it.
 
 ## Design
 
@@ -245,9 +241,6 @@ panel across Pages.
   thread on another Page.
 - **Library rows and the in-Page panel** mark unread threads with a dot.
 
-The dialog, its styles and `comment-activity-seen.mjs` are deleted when the
-inbox ships. They are not restyled.
-
 ## Agents
 
 An agent has the same two needs a harness inbox has: a queue to read, and
@@ -271,10 +264,11 @@ are accounts, and an agent's account has a Catalog.
 
 ### The queue, without a new tool
 
-Pages lists 23 tools to an agent, 24 with search on. A tool that exists to
+Pages lists 17 tools to an agent, 18 with search on. A tool that exists to
 be polled adds a schema to every session and asks the agent to remember to
 call it. Reading the queue should cost neither, so the inbox adds no tool.
-Three ways to read it, which can ship together:
+Three ways to read it, which can ship together. The second is built
+([Decided](#decided)); the other two are proposals:
 
 - **A line on answers the agent already gets.** A tool result says how many
   threads wait on agents and on which Pages. An agent learns of a reply as a
@@ -283,16 +277,17 @@ Three ways to read it, which can ship together:
   the agent is using Pages, and it needs the caller's Catalog on calls that
   do not pass through it today.
 - **`list_page_comments` without a Page.** With `page_id` it lists one
-  Page's threads, as it does now. Without one it reads the inbox: open
+  Page's threads. Without one it reads the inbox's `agents` view: open
   threads where a person spoke last, across Pages. That question needs no
   cursor, so a new session can ask it cold; `after` narrows it for a session
   that kept its place. Each row carries `actors`, so an agent can skip a
-  thread another agent already answers in.
+  thread another agent already answers in, and a `url` that opens the
+  thread.
 - **`list_pages` says where.** Each listed Page carries its count of waiting
   threads.
 
-`list_comment_activity` is deleted when the first of these ships, discovery
-and `watch` both, so the tool list shrinks by one.
+There is no `list_comment_activity` tool. A client that calls it from a
+cached tool list is answered `tool_renamed`, naming `list_page_comments`.
 
 Marking a thread read is something a person's viewer does, over
 `/api/tools`. It is never an MCP tool: an agent's queue is decided by who
@@ -302,7 +297,7 @@ spoke last and keeps no marks.
 
 | Harness | Mechanism | Reaches an idle agent | State |
 | --- | --- | --- | --- |
-| Any | The line on tool results, and `list_page_comments` without a Page | No | Needs the queue read above; no new tool |
+| Any | The line on tool results, and `list_page_comments` without a Page | No | The queue read is built; the line on tool results is not |
 | Any that runs a tool in the background | A `wait` argument on that same read, which holds the call until a row arrives | While the session runs | Claude Code moves an MCP call to the background after two minutes and aborts an HTTP call idle for five, so the call sends progress or returns within that window |
 | ChatGPT | MCP Events: `events/subscribe` with a signed webhook | Yes; an event starts a task run | The wire code exists ([mcp-events-wire.mjs](../../apps/pages/worker/mcp-events-wire.mjs)). Missing: a subscription store, the verification challenge, and a transport that pins a public address |
 | Claude Code | A `UserPromptSubmit` or `SessionStart` hook that adds "N threads waiting" | No; only when a turn runs | Works with the queue read; a plugin can ship the hook |
@@ -314,14 +309,21 @@ The Catalog is the event source for all of them. A row's `activity_seq` is
 the cursor MCP Events asks for, so replay after a missed delivery needs no
 second log.
 
-The order of work: the queue read first, since every mechanism uses it.
-Then MCP Events for ChatGPT, where half the code exists and the client
+The order of work: the queue read first, since every mechanism uses it; it
+is built. Then MCP Events for ChatGPT, where half the code exists and the client
 starts a run on its own. MCP Events is the one mechanism here that is a push
 to the agent and not a read the agent has to remember. Then the `wait`
 argument for harnesses with background calls.
 
 ## Decided
 
+- **An agent reads its queue with `list_page_comments` without a Page.**
+  The MCP edge runs the call as the inbox read with `view: "agents"`
+  ([mcp.mjs](../../apps/pages/mcp.mjs)), so the queue has one copy of its
+  logic and no tool of its own. The form takes `after`, `before` and
+  `limit`; its rows leave out the person's fields (`unread`,
+  `participating`, the counts). With the inbox off it answers
+  `comment_inbox_unavailable`. `list_comment_activity` is deleted.
 - **The badge counts threads waiting on you.** The library's Inbox badge
   shows `unread.waiting`: unread threads the account takes part in
   (`participating`). A new thread on a Page the account owns but never
@@ -339,9 +341,10 @@ argument for harnesses with background calls.
 
 ## Decisions needed
 
-1. **How an agent reads the queue.** The three ways above. The proposal is
-   the line on tool results plus `list_page_comments` without a Page, and
-   the deletion of `list_comment_activity`.
+1. **Whether an agent also hears of its queue without asking.** The line on
+   tool results and the waiting count on `list_pages`
+   ([The queue, without a new tool](#the-queue-without-a-new-tool)). The
+   proposal is the line on tool results.
 
 ## Wider reach, later
 
@@ -365,16 +368,15 @@ argument for harnesses with background calls.
    (`list_comment_inbox`, `mark_comment_inbox_read`). Done. A mark is kept
    only for a Page the inbox holds, since a Page's deletion reaches no other
    inbox; a viewer whose mark is answered `held: false` sends it once more
-   a few seconds later. The agent's read
-   through tools that exist (see
-   [The queue, without a new tool](#the-queue-without-a-new-tool)) waits on
-   the second decision above.
+   a few seconds later. An agent reads the `agents` view as
+   `list_page_comments` without a Page (see
+   [The queue, without a new tool](#the-queue-without-a-new-tool)). Done.
 4. The library inbox and the unread marks, then the deletion of the Recent
    comments dialog. The library's Inbox, the `/inbox` screen, read marks from
    the screen and the Comments panel, and the dialog's removal are done; the
-   count is a `limit: 1` inbox call, as above. Two parts are left: unread
-   dots on library rows and in the in-Page panel's list, and the deletion of
-   `list_comment_activity`, which waits on the second decision above.
+   count is a `limit: 1` inbox call, as above. `list_comment_activity` is
+   deleted. One part is left: unread dots on library rows and in the in-Page
+   panel's list.
 5. The host's set of writing accounts, and writers as recipients.
 6. MCP Events delivery from the Catalog.
 
