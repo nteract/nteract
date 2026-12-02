@@ -56,7 +56,6 @@ import { connectUrl, requestConnect } from "./early-session.mjs";
 import { SERVER_UNREACHABLE } from "./alerts.mjs";
 import { monotonicNow } from "./monotonic.mjs";
 import { activitySnapshot, presenceLabel } from "./activity.mjs";
-import { guardSocketSend } from "./socket-send.mjs";
 import { Store } from "./store.mjs";
 import { OutboundSync } from "./outbound-sync.mjs";
 import { REJECT, isLive, pauseOf, retirementOf, viewerSessionMachine } from "./session-machine.mjs";
@@ -2513,7 +2512,7 @@ export class PageSession {
       this.buildFeatures,
     );
     address.searchParams.set("sender", this.senderId);
-    const socket = guardSocketSend(new WebSocket(address));
+    const socket = new WebSocket(address);
     socket.binaryType = "arraybuffer";
     socket.addEventListener("close", (event) => {
       const outcome = admissionCloseOutcome(event);
@@ -3720,9 +3719,11 @@ export class PageSession {
     try {
       await this.repo?.shutdown();
     } catch {}
-    try {
-      await this.backend?.close();
-    } catch {}
+    if (this.backend && this.backend !== this.repo) {
+      try {
+        await this.backend.close();
+      } catch {}
+    }
     try {
       await this.storage?.close();
     } finally {

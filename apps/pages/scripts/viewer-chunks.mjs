@@ -13,7 +13,7 @@ import path from "node:path";
 import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import { SIFT_CSV_WASM_URL, SIFT_WASM_URL, browserSiftPlugin } from "./browser-sift.mjs";
 import { BROWSER_WASM_URLS, browserWasmPlugin, wasmUrlDefine } from "./browser-wasm.mjs";
-import { FAVICON_HREF } from "../shared/favicon.mjs";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 
 export const VIEWER_ENTRY = "public/app.js";
@@ -309,25 +309,26 @@ export function withHashedAssets(html, assets) {
   return html;
 }
 
-const FAVICON_REFERENCE = 'href="/favicon.png"';
+const FAVICON_PLACEHOLDER = '<link rel="icon" href="/favicon.png" />';
 
-/** index.html with its tab icon link pointing at the inlined app icon. The
- * source must reference /favicon.png exactly once. No public route serves
- * that name; this swap is what makes the link resolve. */
-export function withInlineFavicon(html, href = FAVICON_HREF) {
-  if (!href.startsWith("data:image/png;base64,")) throw new Error("Expected a PNG data URL");
-  const parts = html.split(FAVICON_REFERENCE);
+/** index.html with its tab icon placeholder replaced by the inlined Pages mark
+ * (shared/brand-mark.mjs). The source must hold the placeholder exactly once.
+ * No public route serves /favicon.png; this swap is what gives the page an icon. */
+export function withInlineFavicon(html, links = FAVICON_LINK) {
+  if (!links.startsWith('<link rel="icon"')) throw new Error("Expected tab icon links");
+  const parts = html.split(FAVICON_PLACEHOLDER);
   if (parts.length !== 2) throw new Error("index.html must reference /favicon.png exactly once");
-  return parts.join(`href="${href}"`);
+  return parts.join(links);
 }
 
-/** index.html with PRODUCT_NAME as its tab title and header brand, so the
- * static shell names the product the way the app does. */
+/** index.html with PRODUCT_NAME as its tab title, and the Pages mark and
+ * PRODUCT_NAME as its header brand, so the static shell matches the app. */
 export function withProductName(html, name = PRODUCT_NAME) {
+  const brand = `class="brand">${BRAND_MARK_HTML}${name}</a>`;
   const named = html
-    .replace(/<title>[^<]*<\/title>/, `<title>${name}</title>`)
-    .replace(/(class="brand">)[^<]*(<\/a>)/, `$1${name}$2`);
-  if (!named.includes(`<title>${name}</title>`) || !named.includes(`class="brand">${name}</a>`))
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${name}</title>`)
+    .replace(/class="brand">[^<]*<\/a>/, () => brand);
+  if (!named.includes(`<title>${name}</title>`) || !named.includes(brand))
     throw new Error("index.html must have one <title> and one brand link");
   return named;
 }

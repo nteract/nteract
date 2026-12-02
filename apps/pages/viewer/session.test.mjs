@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.mjs";
+import { socketTransport } from "../sync/wire.mjs";
 import { PageSession, pageSyncAddress } from "./session.mjs";
 
 const activityMessage = (revision = 1, epoch = "epoch-one") => ({
@@ -108,6 +109,7 @@ test("the sync socket sends nothing once it starts closing", async (t) => {
     }),
   );
   const wire = [];
+  let sendCalls = 0;
   t.mock.method(globalThis, "WebSocket", function () {
     Object.defineProperty(this, "binaryType", { value: "blob", writable: true });
     Object.defineProperty(this, "readyState", { value: 0, writable: true });
@@ -116,25 +118,28 @@ test("the sync socket sends nothing once it starts closing", async (t) => {
     this.close = () => {
       this.readyState = 2;
     };
+    // Browsers do not throw on send() in CLOSING/CLOSED; they log and drop.
     this.send = (bytes) => {
-      if (this.readyState !== 1)
-        throw new Error("WebSocket is already in CLOSING or CLOSED state.");
-      wire.push(bytes);
+      sendCalls++;
+      if (this.readyState === 1) wire.push(bytes);
     };
   });
   t.mock.method(session, "handshakeWithDeadline", async (socket) => {
+    const transport = socketTransport(socket);
+    const frame = { t: "sync", doc: "0".repeat(32), m: Uint8Array.of(1), r: 1 };
     socket.readyState = 1;
-    socket.send(Uint8Array.of(1));
+    transport.send(frame);
     // The viewer gives up on this socket while the transport still has a
     // frame in flight, as a reconnect or an access change does.
     socket.close();
-    socket.send(Uint8Array.of(2));
+    transport.send({ ...frame, m: Uint8Array.of(2), r: 2 });
     socket.readyState = 3;
-    socket.send(Uint8Array.of(3));
+    transport.send({ ...frame, m: Uint8Array.of(3), r: 3 });
     throw Object.assign(Error("The sync connection closed."), { status: 503 });
   });
   await assert.rejects(session.openConnection(false), { status: 503 });
-  assert.deepEqual(wire, [Uint8Array.of(1)]);
+  assert.equal(sendCalls, 1);
+  assert.equal(wire.length, 1);
 });
 
 test("activity trusts only the current host and ordered snapshots in its admitted epoch", (t) => {

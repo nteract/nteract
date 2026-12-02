@@ -39,7 +39,7 @@ import {
   unreadableMarker,
   readMark,
 } from "./wordgard-doc.mjs";
-import { treeMarkdown } from "./markdown-serializer.mjs";
+import { tableRowMarkdown, treeMarkdown } from "./markdown-serializer.mjs";
 import { codeTextUnmarked } from "./richtext-format.mjs";
 import { unknownNodeNotice } from "./richtext-notices.mjs";
 import { parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
@@ -223,6 +223,14 @@ function serialNodes(node) {
  * @returns {string}
  */
 export const readMarkdown = (nodes) => treeMarkdown({ content: nodes.flatMap(serialNodes) });
+/**
+ * Row `rowIndex` of table `node` read alone (markdown-serializer.mjs
+ * tableRowMarkdown).
+ * @param {WordgardNode} node
+ * @param {number} rowIndex
+ * @returns {{ markdown: string; cells: string[] }}
+ */
+export const readTableRow = (node, rowIndex) => tableRowMarkdown(serialNodes(node)[0], rowIndex);
 /**
  * @param {unknown} [attrs]
  * @returns {ReadAttrs}

@@ -172,8 +172,14 @@ calling the review clear.
 Run the review with an installed reviewer agent, not a general one:
 
 ```bash
-kilo run --agent kilo-review "<target, mutation boundary and lens>"
+kilo run --agent kilo-review --model kilo/thinkingmachines/inkling-2-small "<target, mutation boundary and lens>"
 ```
+
+The reviewer runs on Inkling Small 2. Pass `--model` on every run, so the model
+is on record and does not depend on the machine's Kilo default. A machine may
+also pin it with a `model:` line in the reviewer agent's own frontmatter. If
+Inkling Small 2 wrote the change under review, pick a different model for that
+review. A review comes from a different model than the one that wrote the change.
 
 `kilo-review` denies edits in its own configuration and may run the builds and
 tests its allowlist names. `kilo-review-source-only` reads files and never

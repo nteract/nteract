@@ -22,14 +22,36 @@ export class IdbByteStore {
 
   /** @returns {Promise<IDBDatabase>} */
   #open() {
-    this.#db ??= new Promise((resolve, reject) => {
+    if (this.#db) return this.#db;
+    let settled = false;
+    /** @type {Promise<IDBDatabase>} */
+    const opening = new Promise((resolve, reject) => {
       const request = indexedDB.open(this.#name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("IndexedDB open failed"));
-      request.onblocked = () => reject(new Error("IndexedDB open blocked"));
+      request.onsuccess = () => {
+        if (settled) {
+          request.result.close();
+          return;
+        }
+        settled = true;
+        resolve(request.result);
+      };
+      request.onerror = () => {
+        if (settled) return;
+        settled = true;
+        reject(request.error ?? new Error("IndexedDB open failed"));
+      };
+      request.onblocked = () => {
+        if (settled) return;
+        settled = true;
+        reject(new Error("IndexedDB open blocked"));
+      };
+    }).catch((error) => {
+      if (this.#db === opening) this.#db = undefined;
+      throw error;
     });
-    return this.#db;
+    this.#db = opening;
+    return opening;
   }
 
   /**
@@ -110,7 +132,10 @@ export class IdbByteStore {
   async close() {
     const opening = this.#db;
     this.#db = undefined;
-    if (opening) (await opening).close();
+    if (opening) {
+      const db = await opening.catch(() => null);
+      db?.close();
+    }
   }
 
   /** Delete the whole database (local recovery and retirement). @returns {Promise<void>} */

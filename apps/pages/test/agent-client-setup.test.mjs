@@ -13,7 +13,7 @@ import {
 } from "../agent-client-setup.mjs";
 import { connectAgentResponse } from "../connect-agent.mjs";
 import { identityProvider } from "../identity-provider.mjs";
-import { FAVICON_LINK } from "../shared/favicon.mjs";
+import { FAVICON_LINK } from "../shared/brand-mark.mjs";
 
 test("private key recipe keeps secrets out of output and rejects empty input without overwriting", () => {
   const code = saveKeyCommand.slice("python3 -c '\n".length, -2);
