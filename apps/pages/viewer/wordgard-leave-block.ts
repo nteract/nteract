@@ -1,5 +1,6 @@
 import { Plot } from "wordgard/doc";
 import { GardSelection } from "wordgard/state";
+import { DisplayMath } from "../model/math-nodes.ts";
 import {
   CodeBlock,
   PagesDataframe,
@@ -45,6 +46,7 @@ export function finalBlock(doc: WGDoc): FinalBlock | null {
   if (!node) return null;
   const blocked =
     node.type === CodeBlock.type ||
+    node.type === DisplayMath.type ||
     node.type === Table.type ||
     node.type === PagesUnknownBlock ||
     node.type === PagesDataframe ||
@@ -147,7 +149,10 @@ export function exitBlock(target: { state: GardState }): false | TransactionSpec
   const { state } = target;
   if (state.readOnly) return false;
   const block = state.selection.empty ? state.sel.head.textblockParent : null;
-  if (block?.node.type === CodeBlock.type && block.parent) {
+  if (
+    (block?.node.type === CodeBlock.type || block?.node.type === DisplayMath.type) &&
+    block.parent
+  ) {
     const next = block.nextSibling;
     if (next?.type === Paragraph.type && next.isPlot && !next.content.length)
       return {

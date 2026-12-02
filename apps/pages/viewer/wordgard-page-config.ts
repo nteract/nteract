@@ -1,7 +1,7 @@
 // The Page document's editor vocabulary, shared by the editor
 // (WordgardEditor.tsx) and the read-only card shell (card-shell.ts), so a
 // card draws every node the way the Page does.
-import { mathShapes } from "./wordgard-math.ts";
+import { mathShapes, wordgardMathEditing } from "./wordgard-math.ts";
 import { Wordgard, Decoration } from "wordgard/editor";
 import { GardState } from "wordgard/state";
 import { tables } from "wordgard/table";
@@ -83,6 +83,7 @@ export function readOnlyPageConfig({
     GardState.schemaElement.of(elements),
     Decoration.Mark.shape(PagesLink, { element: "a", attributes: () => ({}) }),
     wordgardWidgets(),
+    ...wordgardMathEditing(),
     wordgardDataframes({ pageId, eager: eagerDataframes, sources }),
     ...(views && sources ? [wordgardViews({ views, sources, card: true })] : []),
     wordgardImages(),

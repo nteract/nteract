@@ -1,5 +1,6 @@
 import katex from "katex";
 import type { MermaidEquation } from "@nteract/mermaid-renderer";
+import { KATEX_STRICT, prepareDisplayTex } from "../model/math-display.ts";
 
 // Pele measures in CSS pixels. Measure the same native MathML node we display.
 export function diagramMath(tex: string, size: number, document: Document): MermaidEquation | null {
@@ -8,7 +9,13 @@ export function diagramMath(tex: string, size: number, document: Document): Merm
     "position:absolute;visibility:hidden;white-space:nowrap;display:inline-block";
   probe.style.fontSize = size + "px";
   try {
-    katex.render(tex, probe, { displayMode: true, output: "mathml", trust: false, maxSize: 20 });
+    katex.render(prepareDisplayTex(tex), probe, {
+      displayMode: true,
+      output: "mathml",
+      strict: KATEX_STRICT,
+      trust: false,
+      maxSize: 20,
+    });
     const math = probe.querySelector("math");
     if (!math) return null;
     math.style.fontSize = size + "px";

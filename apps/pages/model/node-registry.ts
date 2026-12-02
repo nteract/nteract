@@ -178,10 +178,9 @@ export const NODE_TYPES = Object.freeze([
     attrs: { tex: { type: "string", required: true } },
   }),
   entry("display-math", {
-    kind: "leaf",
+    kind: "text-container",
     feature: "latex-math",
     label: "a display equation",
-    attrs: { tex: { type: "string", required: true } },
   }),
   entry("image", {
     kind: "embed",

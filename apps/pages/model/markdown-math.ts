@@ -72,6 +72,68 @@ export function inlineEquationMarkdown(tex: string, beforeDigit: boolean): strin
   return "$" + fence + " " + tex + " " + fence + "$";
 }
 
+type MathBlockEnv = {
+  commentBody?: boolean;
+  scanEquations?: boolean;
+  mathCloseFences?: number[];
+};
+
+const BARE_TEX_OPEN = /^\\begin\{([A-Za-z][A-Za-z0-9*]*)\}/;
+const CODE_FENCE_OPEN = /^(`{3,})[^`]*$|^(~{3,})/;
+
+function matchCodeFenceOpen(trimmed: string): { char: "`" | "~"; len: number } | null {
+  const m = CODE_FENCE_OPEN.exec(trimmed);
+  if (!m) return null;
+  const run = m[1] ?? m[2];
+  return { char: run[0] as "`" | "~", len: run.length };
+}
+
+function isCodeFenceClose(trimmed: string, char: "`" | "~", len: number): boolean {
+  if (trimmed.length < len || trimmed[0] !== char) return false;
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] !== char) return false;
+  }
+  return true;
+}
+
+function nextCloseFence(state: BlockState, fromLine: number, endLine: number): number {
+  const env = (state.env ?? {}) as MathBlockEnv;
+  let fences = env.mathCloseFences;
+  if (!fences) {
+    fences = [];
+    let codeChar: "`" | "~" | null = null;
+    let codeLen = 0;
+    for (let i = 0; i < state.bMarks.length; i++) {
+      const start = state.bMarks[i] + state.tShift[i];
+      const trimmed = state.src.slice(start, state.eMarks[i]).trimEnd();
+      if (codeChar) {
+        if (isCodeFenceClose(trimmed, codeChar, codeLen)) {
+          codeChar = null;
+          codeLen = 0;
+        }
+        continue;
+      }
+      const opened = matchCodeFenceOpen(trimmed);
+      if (opened) {
+        codeChar = opened.char;
+        codeLen = opened.len;
+        continue;
+      }
+      if (trimmed === "$$") fences.push(i);
+    }
+    if (state.env) env.mathCloseFences = fences;
+  }
+  let low = 0;
+  let high = fences.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (fences[mid] < fromLine) low = mid + 1;
+    else high = mid;
+  }
+  const candidate = low < fences.length ? fences[low] : -1;
+  return candidate !== -1 && candidate < endLine ? candidate : -1;
+}
+
 export function installMathRules(md: MarkdownIt) {
   md.inline.ruler.before("escape", "pages_inline_math", (state: InlineState, silent: boolean) => {
     if (state.env.commentBody) return false;
@@ -104,11 +166,13 @@ export function installMathRules(md: MarkdownIt) {
         if (
           token.type === "fence" &&
           token.markup.startsWith("`") &&
-          token.info.trim() === "math" &&
-          token.content.trim()
+          token.info.trim().toLowerCase() === "math"
         ) {
-          token.type = "pages_display_math";
-          token.content = token.content.replace(/\n$/, "");
+          const tex = token.content.replace(/\n$/, "");
+          if (tex === "" || !/[\u0000\r]/.test(tex)) {
+            token.type = "pages_display_math";
+            token.content = tex;
+          }
         }
       }
     },
@@ -129,13 +193,16 @@ export function installMathRules(md: MarkdownIt) {
         if (tex.includes("$$") || first.startsWith("$$$")) return false;
       } else {
         if (tex) return false;
-        for (
-          last++;
-          last < end && line(last) && line(last) !== "$$" && state.sCount[last] >= state.blkIndent;
-          last++
-        ) {}
-        if (last >= end || line(last) !== "$$" || state.sCount[last] < state.blkIndent)
-          return false;
+        // Blank lines are allowed inside `$$ ... $$` (GFM/Jupyter parity), but
+        // an unclosed opener never swallows the rest of the document.
+        const close = nextCloseFence(state, start + 1, end);
+        if (close === -1 || state.sCount[close] < state.blkIndent) return false;
+        for (let i = start + 1; i < close; i++) {
+          const inner = line(i);
+          if (inner && (state.sCount[i] < state.blkIndent || matchCodeFenceOpen(inner.trimEnd())))
+            return false;
+        }
+        last = close;
         tex = state.getLines(start + 1, last, state.blkIndent, false);
       }
       if (!tex.trim()) return false;
@@ -144,6 +211,47 @@ export function installMathRules(md: MarkdownIt) {
       token.map = [start, last + 1];
       token.content = tex;
       state.line = last + 1;
+      return true;
+    },
+    { alt: ["paragraph", "reference", "blockquote", "list"] },
+  );
+
+  // Jupyter / nteract parity: standalone `\begin{Env}...\end{Env}` paragraphs
+  // and fenced `\[\n...\n\]` blocks import as display math blocks. Single-line
+  // `\[...\]` stays CommonMark escaped brackets (e.g. `\[view: daily\]`).
+  md.block.ruler.before(
+    "paragraph",
+    "pages_jupyter_display_math",
+    (state: BlockState, start: number, end: number, silent: boolean) => {
+      if (state.env.commentBody || state.sCount[start] - state.blkIndent >= 4) return false;
+      const line = (n: number) =>
+        state.src.slice(state.bMarks[n] + state.tShift[n], state.eMarks[n]);
+      const firstTrimmed = line(start).trim();
+      const envMatch = BARE_TEX_OPEN.exec(firstTrimmed);
+      const isBracket = !envMatch && firstTrimmed === "\\[";
+      if (!envMatch && !isBracket) return false;
+
+      let last = start + 1;
+      while (last < end && line(last).trim() && state.sCount[last] >= state.blkIndent) last++;
+
+      const raw = state.getLines(start, last, state.blkIndent, false);
+      const trimmed = raw.trim();
+      let tex: string | null = null;
+      if (envMatch) {
+        const closing = `\\end{${envMatch[1]}}`;
+        if (trimmed.endsWith(closing) && trimmed.length > envMatch[0].length + closing.length) {
+          tex = trimmed;
+        }
+      } else if (last > start + 2 && line(last - 1).trim() === "\\]") {
+        const inner = state.getLines(start + 1, last - 1, state.blkIndent, false);
+        if (inner.trim()) tex = inner;
+      }
+      if (!tex) return false;
+      if (silent) return true;
+      const token = state.push("pages_display_math", "", 0);
+      token.map = [start, last];
+      token.content = tex;
+      state.line = last;
       return true;
     },
     { alt: ["paragraph", "reference", "blockquote", "list"] },

@@ -131,8 +131,9 @@ export function renderNode(
     case "heading":
       return [[`h${node.tag.param}`, {}, ...children()]];
     case "inline-math":
+      return [["span", {}, String(node.tag.param)]];
     case "display-math":
-      return [[kind === "inline-math" ? "span" : "p", {}, String(node.tag.param)]];
+      return [["p", {}, ...(node.isLeaf ? [String(node.tag.param)] : children())]];
     case "code-block":
       return [["pre", {}, ["code", {}, ...children()]]];
     case "ordered-list":

@@ -5,6 +5,7 @@ import { ChangeSet, Leaf, Mark, Token } from "wordgard/doc";
 import { Correction, GardSelection, GardState, Transaction } from "wordgard/state";
 import { insertLineBreak } from "wordgard/command";
 import { history } from "wordgard/history";
+import { DisplayMath } from "../model/math-nodes.ts";
 import {
   decode,
   encode,
@@ -113,11 +114,13 @@ const normalizeCode = (position: PosPlot): ChangeSpec[] | null => {
 
 export const wordgardCodeNewlines = [
   Correction.onContent(CodeBlock, normalizeCode),
+  Correction.onContent(DisplayMath, normalizeCode),
   // onContent sees inserted text; onMarks sees marks added to existing text.
   Correction.onMarks(Leaf.Text, (position) =>
     position.node.isText &&
     position.node.marks.length &&
-    position.parent?.node.type === CodeBlock.type
+    (position.parent?.node.type === CodeBlock.type ||
+      position.parent?.node.type === DisplayMath.type)
       ? unmark(position.before, String(position.node.param), position.node.marks)
       : null,
   ),
@@ -464,9 +467,10 @@ export function applyTextPatches(
         if (typeof text !== "string" || !text || SPECIAL_TEXT.test(text)) return null;
         const from = insertionPoint(doc, map, index);
         if (from === null) return null;
-        // Code text carries no marks in the editor (see decode).
+        // Code and display-math text carries no marks in the editor (see decode).
+        const parentType = doc.resolve(from).parent.node.type;
         const marks =
-          doc.resolve(from).parent.node.type === CodeBlock.type
+          parentType === CodeBlock.type || parentType === DisplayMath.type
             ? Mark.none
             : fromMarks(
                 Object.fromEntries(
@@ -745,8 +749,10 @@ export function createWordgardBinding(
               if (!text.isWellFormed() || SPECIAL_TEXT.test(text)) return false;
               if (!token.marks.length) return true;
               try {
+                const parentType = tr.newDoc.resolve(range.fromB).parent.node.type;
                 return (
-                  tr.newDoc.resolve(range.fromB).parent.node.type !== CodeBlock.type &&
+                  parentType !== CodeBlock.type &&
+                  parentType !== DisplayMath.type &&
                   Mark.sameSet(fromMarks(toMarks(token.marks)), token.marks)
                 );
               } catch {

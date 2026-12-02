@@ -12,6 +12,7 @@ import {
 } from "wordgard/command";
 import { blockquote, bulletList, heading, horizontalRule, orderedList } from "wordgard/schema";
 import { history } from "wordgard/history";
+import { DisplayMath } from "../model/math-nodes.ts";
 import {
   BulletList,
   Code,
@@ -643,10 +644,54 @@ export const strikethroughKey = KeyBinding.of({
   run: (editor) => !editor.state.readOnly && Command.dispatch(editor, toggleMark, Strikethrough),
 });
 
+// Typing `$$` alone on a paragraph or after a hard break and pressing Enter
+// opens an empty realtime DisplayMath textblock with the caret inside it.
+export const lineDisplayMathFence = Command.handler(enter, (editor) => {
+  const { state } = editor;
+  const { sel } = state;
+  if (state.readOnly || !sel.selection.isCursor) return false;
+  const block = sel.head.textblockParent;
+  if (!splittable(block)) return false;
+  const runs = breakRuns(block),
+    head = sel.head.pos;
+  const previous = runs.filter((run) => run.to <= head).at(-1);
+  const next = runs.find((run) => run.from >= head);
+  if (next ? next.from !== head : head !== block.end) return false;
+  const map = state.textblockMap(block);
+  const lineStartPos = previous ? previous.to : block.start;
+  const line = map.text.slice(map.toIndex(lineStartPos), map.toIndex(head));
+  if (line.trim() !== "$$") return false;
+  if (!previous && !next) {
+    if (!block.parent || !state.schema.canContain(block.parent.node.type, DisplayMath.type))
+      return false;
+    return {
+      changes: { from: block.before, to: block.after, insert: [DisplayMath.create([])] },
+      selection: { anchor: block.before + 1 },
+      userEvent: "input.math",
+    };
+  }
+  const split = splitLines(state, head, head);
+  if (!split) return false;
+  const fence = split.state.sel.head.textblockParent;
+  if (
+    !fence?.parent ||
+    !split.state.doc.schema.canContain(fence.parent.node.type, DisplayMath.type)
+  )
+    return false;
+  return (
+    afterSplit(split, {
+      changes: { from: fence.before, to: fence.after, insert: [DisplayMath.create([])] },
+      selection: { anchor: fence.before + 1 },
+      userEvent: "input.math",
+    }) ?? false
+  );
+});
+
 export const markdownShortcuts = () => [
   lineStartInputRule(),
   orderedParagraphPrefix,
   lineCodeFence,
+  lineDisplayMathFence,
   lineBlockCommands,
   inlineCodeInputRule,
   markInputRules,
