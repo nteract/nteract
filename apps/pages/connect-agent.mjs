@@ -16,7 +16,7 @@ import {
   saveKeyCommand,
   setupPrompt,
 } from "./agent-client-setup.mjs";
-import { FAVICON_LINK } from "./shared/favicon.mjs";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.mjs";
 import { DESCRIBED_BY } from "./worker/agent-shell.mjs";
 import { siteTags, socialCard } from "./worker/site-tags.mjs";
 import { PRODUCT_NAME, tabTitle } from "./shared/product.mjs";
@@ -263,7 +263,7 @@ function connectPage(setup, provider, env) {
 <title>${escapeHtml(tabTitle("Connect an agent"))}</title>
 ${siteTags(setup.origin, socialCard(env), { title: CONNECT_TITLE, description: CONNECT_DESCRIPTION, url: `${setup.origin}/connect` })}
 ${FAVICON_LINK}<script src="${THEME_SCRIPT}"></script><link rel="stylesheet" href="${STYLESHEET}"><link rel="describedby" type="text/plain" href="/llms.txt"></head>
-<body><header class="app-header"><a class="brand" href="/">${escapeHtml(PRODUCT_NAME)}</a><a class="setup-guide-link" href="/llms.txt">Agent guide</a></header>
+<body><header class="app-header"><a class="brand" href="/">${BRAND_MARK_HTML}${escapeHtml(PRODUCT_NAME)}</a><a class="setup-guide-link" href="/llms.txt">Agent guide</a></header>
 <main class="agent-setup">
   <h1>${CONNECT_TITLE}</h1>
   <p class="setup-intro">${CONNECT_DESCRIPTION}</p>
