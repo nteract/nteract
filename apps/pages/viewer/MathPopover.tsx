@@ -31,7 +31,7 @@ export function MathPopover({
   onCancel,
 }: MathPopoverProps) {
   const element = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [syntaxHint, setSyntaxHint] = useState<string | null>(null);
   const [position, setPosition] = useState<MathPopoverPosition>({
     left: 12,
@@ -41,7 +41,6 @@ export function MathPopover({
 
   const positioned = position.visibility !== "hidden";
   const isConflict = state.name === "conflict";
-  const isMultiline = state.display;
 
   useEffect(() => {
     setSyntaxHint(null);
@@ -143,7 +142,7 @@ export function MathPopover({
       onCancel(true);
       return;
     }
-    if (event.key === "Enter" && (!isMultiline || event.metaKey || event.ctrlKey)) {
+    if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
       onCommit({
@@ -164,7 +163,7 @@ export function MathPopover({
     ? state.pos === null
       ? "Equation removed by another edit. Copy your LaTeX before closing."
       : "Equation changed while you were editing. Overwrite it or discard."
-    : (state.error ?? syntaxHint ?? (isMultiline ? "⌘↵ Done · Esc Cancel" : "↵ Done · Esc Cancel"));
+    : (state.error ?? syntaxHint ?? "↵ Done · Esc Cancel");
 
   const statusClass =
     isConflict || state.error
@@ -194,38 +193,19 @@ export function MathPopover({
           event.preventDefault();
         }}
       >
-        {isMultiline ? (
-          <textarea
-            ref={(el) => {
-              inputRef.current = el;
-            }}
-            className="math-popover-input"
-            aria-label="LaTeX equation"
-            rows={Math.max(2, Math.min(state.draft.split("\n").length, 8))}
-            value={state.draft}
-            onChange={(event) => handleChange(event.target.value)}
-            onKeyDown={handleKeyDown}
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-          />
-        ) : (
-          <input
-            ref={(el) => {
-              inputRef.current = el;
-            }}
-            type="text"
-            className="math-popover-input"
-            aria-label="LaTeX equation"
-            placeholder="e^{i\pi} + 1 = 0"
-            value={state.draft}
-            onChange={(event) => handleChange(event.target.value)}
-            onKeyDown={handleKeyDown}
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-          />
-        )}
+        <input
+          ref={inputRef}
+          type="text"
+          className="math-popover-input"
+          aria-label="LaTeX equation"
+          placeholder="e^{i\pi} + 1 = 0"
+          value={state.draft}
+          onChange={(event) => handleChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+        />
         <div className="math-popover-footer">
           <span className={statusClass} aria-live="polite">
             {statusText}

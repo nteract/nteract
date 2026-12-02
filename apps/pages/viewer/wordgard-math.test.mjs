@@ -71,8 +71,7 @@ const { GardSelection, GardState, Transaction } = await import("wordgard/state")
 const { Command, deleteUnit, enter, insertText } = await import("wordgard/command");
 const { Leaf } = await import("wordgard/doc");
 const { schema, decode, Paragraph } = await import("./wordgard-model.ts");
-const { DisplayMath, DisplayMathLegacy, InlineMath, displayMathSource } =
-  await import("../model/math-nodes.ts");
+const { DisplayMath, InlineMath, displayMathSource } = await import("../model/math-nodes.ts");
 const {
   activeInlineMathTarget,
   closeMathEditor,
@@ -98,7 +97,7 @@ const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const { MathPopover } = await import("./MathPopover.tsx");
 
-function createMathEditor({ readOnly = false, legacyDisplay = false, spans: customSpans } = {}) {
+function createMathEditor({ readOnly = false, spans: customSpans } = {}) {
   const spans = customSpans ?? [
     { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
     { type: "text", value: "Area " },
@@ -107,25 +106,11 @@ function createMathEditor({ readOnly = false, legacyDisplay = false, spans: cust
       value: { type: "inline-math", parents: [], attrs: { tex: "x^2" }, isEmbed: true },
     },
     { type: "text", value: "." },
-    ...(legacyDisplay
-      ? [
-          {
-            type: "block",
-            value: {
-              type: "display-math",
-              parents: [],
-              attrs: { tex: "\\frac{1}{2}" },
-              isEmbed: false,
-            },
-          },
-        ]
-      : [
-          {
-            type: "block",
-            value: { type: "display-math", parents: [], attrs: {}, isEmbed: false },
-          },
-          { type: "text", value: "\\frac{1}{2}" },
-        ]),
+    {
+      type: "block",
+      value: { type: "display-math", parents: [], attrs: {}, isEmbed: false },
+    },
+    { type: "text", value: "\\frac{1}{2}" },
     { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
     { type: "text", value: "After" },
   ];
@@ -277,47 +262,6 @@ test("remote selection inside a collapsed DisplayMath block clamps to block edge
         editor.state.selection.head === info.pos + info.node.length,
       "remote selection clamps to visible block boundary",
     );
-  } finally {
-    editor.dom.remove();
-  }
-});
-
-test("opening a legacy display-math leaf does not mutate the doc; committing an edit upgrades it to a textblock", () => {
-  const editor = createMathEditor({ legacyDisplay: true });
-  try {
-    const docBefore = editor.state.doc;
-    const trigger = editor.dom.querySelector('.pages-equation-display [role="button"]');
-    assert.ok(trigger);
-    trigger.click();
-    editor.flush();
-
-    // Opening leaves the document unchanged so two peers inspecting it never duplicate it.
-    assert.equal(editor.state.doc, docBefore, "opening a legacy leaf writes nothing");
-    const active = editor.state.field(mathEditorField);
-    assert.equal(active.name, "editing");
-    assert.equal(active.display, true);
-    assert.equal(active.draft, "\\frac{1}{2}");
-
-    // Closing without changes leaves the legacy leaf intact.
-    closeMathEditor(editor);
-    editor.flush();
-    assert.equal(editor.state.doc, docBefore);
-
-    // Committing an actual edit promotes it atomically to a realtime DisplayMath textblock.
-    trigger.click();
-    editor.flush();
-    updateMathDraft(editor, "\\frac{3}{4}");
-    assert.equal(commitMathEditor(editor), true);
-    editor.flush();
-
-    const upgraded = findDisplayBlock(editor.state.doc);
-    assert.ok(upgraded, "edited legacy leaf promoted to DisplayMath textblock");
-    assert.equal(upgraded.tex, "\\frac{3}{4}");
-    let legacyCount = 0;
-    editor.state.doc.iterate((node) => {
-      if (node.type === DisplayMathLegacy) legacyCount++;
-    });
-    assert.equal(legacyCount, 0);
   } finally {
     editor.dom.remove();
   }

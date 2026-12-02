@@ -12,7 +12,7 @@ import { MARK_REGISTRY } from "./marks.ts";
 import { readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode, viewLine } from "../shared/views.ts";
 import { inlineEquation, inlineEquationMarkdown, needsMathCodeFence } from "./markdown-math.ts";
-import { DisplayMath, DisplayMathLegacy, InlineMath } from "./math-nodes.ts";
+import { DisplayMath, InlineMath } from "./math-nodes.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.ts";
 import {
@@ -215,7 +215,6 @@ for (const { name } of MARK_REGISTRY.marks)
 function kind(node: WordgardNode): string {
   switch (node.type) {
     case DisplayMath.type:
-    case DisplayMathLegacy:
       return "display_math";
     case Paragraph.type:
       return "paragraph";
@@ -823,7 +822,8 @@ const BLOCK_NODES: Record<string, BlockRenderer> = {
     state.wrapBlock("> ", null, node, () => state.renderContent(node));
   },
   display_math(state, node) {
-    const tex = node.isLeaf ? String(node.param) : textContent(node);
+    if (!node.isPlot) return;
+    const tex = textContent(node);
     if (needsMathCodeFence(tex)) {
       let width = 3;
       for (const run of tex.matchAll(/`+/g)) width = Math.max(width, run[0].length + 1);

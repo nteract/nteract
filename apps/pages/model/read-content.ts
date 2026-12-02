@@ -412,9 +412,7 @@ function ownNodeFields(
     case "heading":
       return { attrs: { level: node.tag.param } };
     case "display-math":
-      return {
-        attrs: { tex: node.isLeaf ? String(node.tag.param) : readVisibleText(node) },
-      };
+      return { attrs: { tex: readVisibleText(node) } };
     case "code-block":
       return { attrs: { language: String(node.mark(CodeBlockLanguage) ?? "") } };
     case "task-list": {

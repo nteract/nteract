@@ -7,8 +7,6 @@
 //   remote cursors, a live KaTeX MathML preview header + footer bar while
 //   focused, and a quiet collapsed rendered equation when unfocused (mirroring
 //   Mermaid in `wordgard-widgets.ts`).
-// - Legacy `DisplayMathLegacy` leaves from older documents decode losslessly
-//   and promote to a `DisplayMath` textblock on edit.
 import { Elt, ChangeSet, Plot } from "wordgard/doc";
 import type { Node as WGNode } from "wordgard/doc";
 import { Decoration, InputRule, KeyBinding, Widget, Wordgard } from "wordgard/editor";
@@ -18,7 +16,6 @@ import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { Code, Paragraph } from "wordgard/types";
 import {
   DisplayMath,
-  DisplayMathLegacy,
   InlineMath,
   displayMathSource,
   mathTextChildren,
@@ -181,41 +178,32 @@ export function renderMathPreview(
 
 const mathEditorEffect = Transaction.Effect.define<MathEditorEvent>();
 
-function exactLeafMathAt(
+function exactInlineMathAt(
   doc: GardState["doc"],
   pos: number,
-  display?: boolean,
-): { pos: number; tex: string; display: boolean } | null {
+): { pos: number; tex: string; display: false } | null {
   if (pos < 0 || pos >= doc.length) return null;
   const node = doc.resolve(pos).nodeAfter;
-  if (!node?.isLeaf) return null;
-  if (node.type === InlineMath && (display === undefined || display === false)) {
-    return { pos, tex: String(node.param), display: false };
-  }
-  if (node.type === DisplayMathLegacy && (display === undefined || display === true)) {
-    return { pos, tex: String(node.param), display: true };
-  }
-  return null;
+  if (!node?.isLeaf || node.type !== InlineMath) return null;
+  return { pos, tex: String(node.param), display: false };
 }
 
-function leafMathNear(
+function inlineMathNear(
   doc: GardState["doc"],
   pos: number,
-  display?: boolean,
-): { pos: number; tex: string; display: boolean } | null {
-  return exactLeafMathAt(doc, pos, display) ?? exactLeafMathAt(doc, pos - 1, display);
+): { pos: number; tex: string; display: false } | null {
+  return exactInlineMathAt(doc, pos) ?? exactInlineMathAt(doc, pos - 1);
 }
 
-function findInPlaceLeafReplacement(
+function findInPlaceInlineReplacement(
   changes: ChangeSet,
   oldPos: number,
   doc: GardState["doc"],
-  display: boolean,
-): { pos: number; tex: string; display: boolean } | null {
-  let replacement: { pos: number; tex: string; display: boolean } | null = null;
+): { pos: number; tex: string; display: false } | null {
+  let replacement: { pos: number; tex: string; display: false } | null = null;
   changes.iterChanges((fromA, toA, fromB, toB) => {
     if (fromA === oldPos && toA === oldPos + 1 && toB - fromB === 1) {
-      replacement = exactLeafMathAt(doc, fromB, display);
+      replacement = exactInlineMathAt(doc, fromB);
     }
   });
   return replacement;
@@ -230,19 +218,14 @@ export const mathEditorField = GardState.Field.define<MathEditorState>({
       if (next.pos !== null) {
         const preservedPos = tr.changes.mapPos(next.pos, 1, "after");
         if (preservedPos !== null) {
-          const found = exactLeafMathAt(tr.state.doc, preservedPos, next.display);
+          const found = exactInlineMathAt(tr.state.doc, preservedPos);
           next = transitionMathEditor(next, {
             type: "docChanged",
             nextPos: found ? found.pos : null,
             currentTex: found ? found.tex : null,
           });
         } else {
-          const found = findInPlaceLeafReplacement(
-            tr.changes,
-            next.pos,
-            tr.state.doc,
-            next.display,
-          );
+          const found = findInPlaceInlineReplacement(tr.changes, next.pos, tr.state.doc);
           next = transitionMathEditor(next, {
             type: "docChanged",
             nextPos: found ? found.pos : null,
@@ -284,18 +267,13 @@ export function activeInlineMathTarget(wg: Wordgard): MountedInlineTarget | null
   return target;
 }
 
-function restoreSelectionAfterLeaf(
-  wg: Wordgard,
-  pos: number | null,
-  display: boolean,
-  selectNode: boolean,
-) {
+function restoreSelectionAfterInline(wg: Wordgard, pos: number | null, selectNode: boolean) {
   if (pos === null) {
     wg.focus();
     return;
   }
   const doc = wg.state.doc;
-  const found = exactLeafMathAt(doc, pos, display);
+  const found = exactInlineMathAt(doc, pos);
   if (selectNode && found) {
     const node = doc.resolve(found.pos).nodeAfter;
     if (node) {
@@ -309,10 +287,9 @@ function restoreSelectionAfterLeaf(
   }
   const targetPos = Math.min((found ? found.pos : pos) + 1, doc.length);
   const resolved = doc.resolve(targetPos);
-  const selection =
-    !display && resolved.textblockParent
-      ? GardSelection.cursor(targetPos)
-      : GardSelection.near(wg.state, targetPos, 1);
+  const selection = resolved.textblockParent
+    ? GardSelection.cursor(targetPos)
+    : GardSelection.near(wg.state, targetPos, 1);
   wg.dispatch({
     selection,
     annotations: Transaction.addToHistory.of(false),
@@ -323,7 +300,7 @@ function restoreSelectionAfterLeaf(
 export function openMathEditor(
   wg: Wordgard,
   pos: number,
-  options: { display?: boolean; entrySide?: MathEntrySide } = {},
+  options: { entrySide?: MathEntrySide } = {},
 ): boolean {
   if (wg.state.readOnly) return false;
   const current = wg.state.field(mathEditorField, false);
@@ -332,21 +309,18 @@ export function openMathEditor(
   let targetPos = pos;
   if (isActiveMathEditor(current) && current.pos !== pos) {
     if (current.name === "conflict") return false;
-    const syntaxError = validateMathSyntax(current.draft, current.display);
+    const syntaxError = validateMathSyntax(current.draft, false);
     const prevDecision = decideMathCommit(current, {
       allowEmptyRevert: true,
       syntaxError,
       rejectSyntaxError: true,
     });
     if (prevDecision.action === "commit") {
-      const replacement = prevDecision.display
-        ? DisplayMath.create(mathTextChildren(prevDecision.tex))
-        : InlineMath.of(prevDecision.tex);
       const tr = wg.state.update({
         changes: {
           from: prevDecision.pos,
           to: prevDecision.pos + 1,
-          insert: [replacement],
+          insert: [InlineMath.of(prevDecision.tex)],
         },
         effects: mathEditorEffect.of({ type: "close" }),
         userEvent: "input.math",
@@ -369,7 +343,7 @@ export function openMathEditor(
     }
   }
 
-  const found = leafMathNear(wg.state.doc, targetPos, options.display);
+  const found = inlineMathNear(wg.state.doc, targetPos);
   if (!found) return false;
 
   wg.dispatch({
@@ -378,7 +352,7 @@ export function openMathEditor(
       session: nextMathSession++,
       pos: found.pos,
       tex: found.tex,
-      display: found.display,
+      display: false,
       entrySide: options.entrySide ?? "end",
     }),
     annotations: Transaction.addToHistory.of(false),
@@ -397,28 +371,26 @@ export function updateMathDraft(
     effects: mathEditorEffect.of({ type: "input", draft }),
     annotations: Transaction.addToHistory.of(false),
   });
-  if (!current.display) {
-    const target = activeInlineMathTarget(wg);
-    if (target) {
-      return renderMathPreview(target.previewEl, draft, false, {
-        keepLastValid: true,
-        onAsyncError,
-      });
-    }
+  const target = activeInlineMathTarget(wg);
+  if (target) {
+    return renderMathPreview(target.previewEl, draft, false, {
+      keepLastValid: true,
+      onAsyncError,
+    });
   }
-  return validateMathSyntax(draft, current.display);
+  return validateMathSyntax(draft, false);
 }
 
 export function closeMathEditor(wg: Wordgard, options: { returnFocus?: boolean } = {}): void {
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current)) return;
-  const { pos, display } = current;
+  const { pos } = current;
   wg.dispatch({
     effects: mathEditorEffect.of({ type: "close" }),
     annotations: Transaction.addToHistory.of(false),
   });
   if (options.returnFocus) {
-    restoreSelectionAfterLeaf(wg, pos, display, true);
+    restoreSelectionAfterInline(wg, pos, true);
   }
 }
 
@@ -440,7 +412,7 @@ export function commitMathEditor(
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current)) return false;
 
-  const syntaxError = rejectSyntaxError ? validateMathSyntax(current.draft, current.display) : null;
+  const syntaxError = rejectSyntaxError ? validateMathSyntax(current.draft, false) : null;
   const decision = decideMathCommit(current, {
     allowEmptyRevert,
     forceOverwrite,
@@ -460,7 +432,7 @@ export function commitMathEditor(
     return true;
   }
 
-  const found = exactLeafMathAt(wg.state.doc, decision.pos, decision.display);
+  const found = exactInlineMathAt(wg.state.doc, decision.pos);
   if (!found) {
     wg.dispatch({
       effects: mathEditorEffect.of({ type: "docChanged", nextPos: null, currentTex: null }),
@@ -469,18 +441,13 @@ export function commitMathEditor(
     return false;
   }
 
-  // Legacy display-math leaves promote to a realtime `DisplayMath` textblock
-  // only when the writer commits a real edit (never on mere open/inspect).
-  const replacement = decision.display
-    ? DisplayMath.create(mathTextChildren(decision.tex))
-    : InlineMath.of(decision.tex);
   wg.dispatch({
-    changes: { from: found.pos, to: found.pos + 1, insert: [replacement] },
+    changes: { from: found.pos, to: found.pos + 1, insert: [InlineMath.of(decision.tex)] },
     effects: mathEditorEffect.of({ type: "close" }),
     userEvent: "input.math",
   });
   if (returnFocus) {
-    restoreSelectionAfterLeaf(wg, found.pos, decision.display, false);
+    restoreSelectionAfterInline(wg, found.pos, false);
   }
   return true;
 }
@@ -489,7 +456,7 @@ export function deleteMathEditorNode(wg: Wordgard): boolean {
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current) || current.pos === null) return false;
   if (current.name === "conflict") return false;
-  const found = exactLeafMathAt(wg.state.doc, current.pos, current.display);
+  const found = exactInlineMathAt(wg.state.doc, current.pos);
   if (!found) {
     closeMathEditor(wg, { returnFocus: true });
     return false;
@@ -898,12 +865,11 @@ function openInlineFromDom(wg: Wordgard, dom: Element) {
   openMathEditor(wg, pos, { entrySide: "end" });
 }
 
-function openDisplayFromDom(wg: Wordgard, dom: Element, legacy: boolean) {
+function openDisplayFromDom(wg: Wordgard, dom: Element) {
   if (wg.state.readOnly) return;
   const pos = wg.posAtDOM(dom);
   if (pos === null || pos === undefined) return;
-  if (legacy) openMathEditor(wg, pos, { display: true, entrySide: "end" });
-  else openDisplayMath(wg, pos);
+  openDisplayMath(wg, pos);
 }
 
 const inlineEquationWidget = Widget.define<{ tex: string; readOnly: boolean }>({
@@ -933,10 +899,10 @@ const inlineEquationWidget = Widget.define<{ tex: string; readOnly: boolean }>({
   },
 });
 
-const displayEquationWidget = Widget.define<{ tex: string; readOnly: boolean; legacy: boolean }>({
-  eq: (a, b) => a.tex === b.tex && a.readOnly === b.readOnly && a.legacy === b.legacy,
+const displayEquationWidget = Widget.define<{ tex: string; readOnly: boolean }>({
+  eq: (a, b) => a.tex === b.tex && a.readOnly === b.readOnly,
   propagateEvent: false,
-  render({ tex, readOnly, legacy }, wg) {
+  render({ tex, readOnly }, wg) {
     const doc = wg.dom.ownerDocument ?? document;
     const wrap = doc.createElement("div");
     wrap.className = "pages-equation-display-inner";
@@ -952,12 +918,12 @@ const displayEquationWidget = Widget.define<{ tex: string; readOnly: boolean; le
       rendered.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openDisplayFromDom(wg, wrap, legacy);
+        openDisplayFromDom(wg, wrap);
       });
       rendered.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          openDisplayFromDom(wg, wrap, legacy);
+          openDisplayFromDom(wg, wrap);
         }
       });
     }
@@ -969,7 +935,7 @@ const displayEquationWidget = Widget.define<{ tex: string; readOnly: boolean; le
       editBtn.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openDisplayFromDom(wg, wrap, legacy);
+        openDisplayFromDom(wg, wrap);
       });
       actions.append(editBtn);
     }
@@ -1022,17 +988,6 @@ export const mathShapes = [
       return (tag) =>
         Elt.mk("span", { class: "pages-equation pages-equation-inline" }, [
           inlineEquationWidget.of({ tex: String(tag.param), readOnly }),
-        ]);
-    },
-    { atom: true },
-  ),
-  Decoration.Tag.shape.derived(
-    DisplayMathLegacy,
-    (state) => {
-      const readOnly = state.readOnly;
-      return (tag) =>
-        Elt.mk("div", { class: "pages-equation pages-equation-display" }, [
-          displayEquationWidget.of({ tex: String(tag.param), readOnly, legacy: true }),
         ]);
     },
     { atom: true },
@@ -1114,7 +1069,7 @@ export function wordgardMathEditing(): GardState.Extension[] {
           entries.push([
             Decoration.Point.shape(
               Elt.mk("div", { class: "pages-equation pages-equation-display" }, [
-                displayEquationWidget.of({ tex: source, readOnly: state.readOnly, legacy: false }),
+                displayEquationWidget.of({ tex: source, readOnly: state.readOnly }),
                 Elt.mk("pre", { hidden: "", "aria-hidden": "true" }, [0]),
               ]),
             ),
@@ -1152,9 +1107,6 @@ export function wordgardMathEditing(): GardState.Extension[] {
         if (sel.node.type === InlineMath) {
           return openMathEditor(wg, sel.from, { entrySide: "end" });
         }
-        if (sel.node.type === DisplayMathLegacy) {
-          return openMathEditor(wg, sel.from, { display: true, entrySide: "end" });
-        }
         if (isDisplayMathBlock(sel.node)) {
           return openDisplayMath(wg, sel.from);
         }
@@ -1170,9 +1122,6 @@ export function wordgardMathEditing(): GardState.Extension[] {
         if (!(sel instanceof GardSelection.Node)) return false;
         if (sel.node.type === InlineMath) {
           return openMathEditor(wg, sel.from, { entrySide: "end" });
-        }
-        if (sel.node.type === DisplayMathLegacy) {
-          return openMathEditor(wg, sel.from, { display: true, entrySide: "end" });
         }
         if (isDisplayMathBlock(sel.node)) {
           return openDisplayMath(wg, sel.from);
