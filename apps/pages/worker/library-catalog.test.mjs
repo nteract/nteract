@@ -17,6 +17,7 @@ const origin = "https://pages.example";
 const revision = "a".repeat(64);
 const files = new Map([
   [`/catalog/${revision}/react.js`, ["export default {};", "text/javascript"]],
+  [`/catalog/${revision}/math.woff2`, [new Uint8Array([1]), "font/woff2"]],
   [`/catalog/${revision}/style.css`, ["main{}", "text/css"]],
   [`/catalog/${revision}/sift.wasm`, [new Uint8Array([0, 97, 115, 109]), "application/wasm"]],
   [`/catalog/${revision}/manifest.json`, ['{"imports":{}}\n', "application/json"]],
@@ -64,6 +65,7 @@ const LONG_CACHE = "public, max-age=31536000, immutable";
 
 for (const [name, type] of [
   ["react.js", "text/javascript; charset=utf-8"],
+  ["math.woff2", "font/woff2"],
   ["style.css", "text/css; charset=utf-8"],
   ["sift.wasm", "application/wasm"],
   ["manifest.json", "application/json; charset=utf-8"],

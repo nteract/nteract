@@ -1,4 +1,8 @@
-import { LIBRARY_CATALOG_REVISION, LIBRARY_PATH } from "../shared/library-catalog.ts";
+import {
+  LIBRARY_CONTENT_TYPES,
+  LIBRARY_CATALOG_REVISION,
+  LIBRARY_PATH,
+} from "../shared/library-catalog.ts";
 import { LIBRARY_MANIFEST, archiveKey, catalogArchive } from "./library-archive.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -11,13 +15,6 @@ export type CatalogFileResult = {
   etag: string | null;
   length: string | null;
 };
-
-const CONTENT_TYPES: Readonly<Record<string, string>> = Object.freeze({
-  js: "text/javascript; charset=utf-8",
-  css: "text/css; charset=utf-8",
-  wasm: "application/wasm",
-  json: "application/json; charset=utf-8",
-});
 
 const notFound = (method: string): Response =>
   new Response(method === "HEAD" ? null : "No such library file\n", {
@@ -136,7 +133,7 @@ export async function libraryCatalogResponse(
   }
   if (!found) return notFound(request.method);
   const headers = new Headers({
-    "Content-Type": CONTENT_TYPES[match[1]],
+    "Content-Type": LIBRARY_CONTENT_TYPES[match[1]],
     "Access-Control-Allow-Origin": "*",
     "Cross-Origin-Resource-Policy": "cross-origin",
     "X-Content-Type-Options": "nosniff",

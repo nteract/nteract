@@ -268,11 +268,11 @@ their exact libraries ([worker/library-archive.ts](worker/library-archive.ts)):
   Work still running after 2 minutes fails with reason `deadline` so dropped
   runtime tasks never wedge the revision.
 - **Subrequests and fallback.** Archiving makes one bucket `head`, reads each
-  catalog file from assets once, and puts it once (34 subrequests for the
-  16-file catalog). A host without the bucket binding serves its build's
+  catalog file from assets once, and puts it once. Size the
+  Worker subrequest limit for the number of files in the revision. A host without the bucket binding serves its build's
   catalog alone.
 
-A revision costs about 11 MB of bucket storage, most of it Sift's WASM.
+The build reports the byte size and file count of each revision.
 Nothing deletes archived revisions; the retention rule is undecided. Page
 deletion removes only `pages/<pageId>/` keys and never touches `catalog/`.
 
@@ -2114,6 +2114,15 @@ node scripts/publish-library-catalog.mjs <bucket>
 It uploads each file with its content type and
 `Cache-Control: public, max-age=31536000, immutable`, using wrangler's current
 login.
+
+The R2 publisher also writes KaTeX fonts and then their stylesheet under
+`assets/katex/<sha256-of-katex.css>/`. Any deployment can link to that
+stylesheet on the shared origin. Its URL stays valid when unrelated libraries
+change. The KaTeX module selects this path on the managed origin and the
+stylesheet beside the module on self-hosted origins. Font URLs are relative. Serve CSS as `text/css` and fonts as `font/woff2`, `font/woff`
+and `font/ttf` with the same CORS and cache headers as the modules.
+Set `PAGES_LIBRARY_ORIGIN=https://libraries.kilousercontent.com` to use the
+shared copy from any deployment carrying a published revision.
 
 Kilo's library origin is `https://libraries.kilousercontent.com`: the R2 bucket
 `nteract-pages-libraries` on the Kilo Code account, published by hand like the

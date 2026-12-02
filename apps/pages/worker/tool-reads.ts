@@ -521,6 +521,7 @@ export async function readTool(
   const summary = bodySource?.summary ?? null;
   if (!fits(body) && summary?.columns.length) {
     const columns = summary.columns;
+    summary.columns_truncated = true;
     let [low, high] = [0, columns.length];
     while (low < high) {
       const keep = Math.ceil((low + high) / 2);
@@ -529,7 +530,6 @@ export async function readTool(
       else high = keep - 1;
     }
     summary.columns = columns.slice(0, low);
-    summary.columns_truncated = true;
   }
   if (!fits(body) && typeof bodySource?.text === "string" && bodySource.text.length) {
     const full = bodySource.text;

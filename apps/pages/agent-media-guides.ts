@@ -227,6 +227,43 @@ ${edit("save-shared-control", [{ ...example, view_revision: "1", imports: { "act
 
 A view's modules can import the names in read_page.libraries, a name bound in imports, data/<alias> for a file bound in data, or an https: URL. Names match exactly, so a subpath such as d3/array and any relative path fail. set_view reads the entry and each import and refuses the view with invalid_view when a static import can't load, naming each one. An import("…") that can't load, a module it can't parse, or a module it couldn't read is saved with a warning in the receipt. A set_source that gives a followed module new code warns for each view it breaks among the views the host has open; save a view again with set_view to check it.
 
+Import \`katex\` to render math, for example \`import {render} from "katex"\` followed by \`render("x^2", el)\`. The module installs its matching stylesheet in the frame. Import \`pele\` for Mermaid diagrams.
+
+## Semiotic charts
+
+Import the family you use: \`semiotic/network\` for flows and hierarchies, \`semiotic/xy\` for lines and scatterplots, or \`semiotic/ordinal\` for categorical charts. These are separate catalog entries. For an optional chart shown by a control, load its family inside the event handler with, for example, \`await import("semiotic/xy")\`.
+
+For a Sankey diagram, bind a JSON source under the data alias \`flows\` with content such as \`{"nodes":[{"id":"Draft"},{"id":"Published"}],"edges":[{"source":"Draft","target":"Published","value":8}]}\`. Use this module entry:
+
+\`\`\`js
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { SankeyDiagram } from "semiotic/network";
+
+export function render({ el, model, signal }) {
+  const root = createRoot(el);
+  let latest;
+  async function draw() {
+    const reading = model.get("flows").json();
+    latest = reading;
+    try {
+      const { nodes, edges } = await reading;
+      if (signal.aborted || reading !== latest) return;
+      root.render(createElement(SankeyDiagram, { nodes, edges, responsiveWidth: true, height: 260 }));
+    } catch (error) {
+      if (!signal.aborted && reading === latest) root.render(String(error));
+    }
+  }
+  model.on("change:flows", draw);
+  draw();
+  return () => {
+    latest = null;
+    model.off("change:flows", draw);
+    root.unmount();
+  };
+}
+\`\`\`
+
 For an interactive Plotly chart, import the catalog's default export from \`plotly.js\`. The complete module below uses the Page theme for axes, labels and hover text.
 
 ## Match the Page appearance

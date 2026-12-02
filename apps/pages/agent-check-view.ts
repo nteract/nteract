@@ -340,7 +340,7 @@ function stubModule(specifier) {
   } else {
     lines.push("const p = baseProxy;");
   }
-  lines.push("export default p;");
+  if (specifier !== "pele" && !specifier.startsWith("semiotic/")) lines.push("export default p;");
   const namedByLib = {
     react: ["createElement", "Fragment", "useState", "useEffect", "useLayoutEffect", "useMemo", "useRef", "useCallback", "useReducer", "useId", "useImperativeHandle", "useSyncExternalStore", "createContext", "useContext", "StrictMode", "Suspense", "Component", "createRef", "cloneElement", "isValidElement", "Children", "memo", "forwardRef"],
     "react-dom": ["createPortal", "flushSync"],
@@ -348,6 +348,11 @@ function stubModule(specifier) {
     "react/jsx-runtime": ["jsx", "jsxs", "Fragment"],
     "@observablehq/plot": PLOT_EXPORTS,
     d3: D3_EXPORTS,
+    pele: "PeleError detectType enableZoom forgetTextWidths mount parse register registered render supports".split(" "),
+    katex: "ParseError SETTINGS_SCHEMA __defineFunction __defineMacro __defineSymbol __domTree __parse __renderToDomTree __renderToHTMLTree __setFontMetrics render renderToString version".split(" "),
+    "semiotic/network": "ChordDiagram CirclePack DEFAULT_HIT_RADIUS ForceDirectedGraph MultiLineTooltip NetworkCustomChart NetworkPerspectiveBillboard NetworkPerspectiveGround OrbitDiagram ProcessSankey SankeyDiagram StreamNetworkFrame Tooltip TooltipRoot TreeDiagram Treemap composeStyleRules createNetworkPerspectiveFrame dataStateLegend diagnoseProcessSankeyLayout diagnoseProcessSankeyProps explainProcessSankeyLayout formatProcessSankeyIssue glyphExtent glyphPlacement hasOwnTooltipChrome hasTooltipContent hatchFillId hatchPatternDef inventoryAtTime isHatchFill makeNodeRuleContext makeRuleValueResolver markTooltipChrome matchesThreshold networkEdgeHitTarget networkHitTarget preloadFillPatterns preloadNetworkPerspectiveExtras projectNetworkScene registerBuiltInNetworkLayouts resolveNetworkPerspective resolveResponsiveRules resolveStyleRules resolveSvgFill responsiveRuleMatches ruleMatches toProcessSankeyTime useCustomLayoutSelection useForceLayout useNetworkPerspective useSelectionActions validateProcessSankey".split(" "),
+    "semiotic/xy": "ANOMALY_FIELD AreaChart BubbleChart BumpChart CandlestickChart ConnectedScatterplot DEFAULT_HIT_RADIUS DifferenceChart FORECAST_SEGMENT_FIELD Heatmap LineChart MinimapChart MultiAxisLineChart MultiLineTooltip MultiPointTooltip QuadrantChart RESOLVED_X_FIELD RESOLVED_Y_FIELD Scatterplot ScatterplotMatrix StackedAreaChart StreamXYFrame Tooltip TooltipRoot WaterfallChart XYCustomChart composeStyleRules dataStateLegend forecastExtents glyphExtent glyphPlacement hasOwnTooltipChrome hasTooltipContent hatchFillId hatchPatternDef hitTargetPoint hitTargetRect isHatchFill makeRuleValueResolver makeXYRuleContext markTooltipChrome matchesThreshold preloadFillPatterns rankBumpData registerBuiltInXYPlugins resolveResponsiveRules resolveStyleRules resolveSvgFill responsiveRuleMatches ruleMatches useCrosshairPosition useCustomLayoutSelection useLinkedCrosshair".split(" "),
+    "semiotic/ordinal": "AnnotationLabel BarChart BoxPlot DEFAULT_HIT_RADIUS DonutChart DotPlot FunnelChart GaugeChart GroupedBarChart Histogram LikertChart MultiLineTooltip OrdinalCustomChart PieChart RadarChart RidgelinePlot StackedBarChart StreamOrdinalFrame SwarmPlot SwimlaneChart Tooltip TooltipRoot ViolinPlot composeStyleRules createHatchPattern dataStateLegend estimateLabelWidth glyphExtent glyphPlacement hasOwnTooltipChrome hasTooltipContent hatchFillId hatchPatternDef hitTargetPoint hitTargetRect isHatchFill makeNodeRuleContext makeRuleValueResolver makeStyleRuleStyleFn makeXYRuleContext markTooltipChrome matchesThreshold preloadFillPatterns resolveResponsiveRules resolveStyleRules resolveSvgFill responsiveRuleMatches ruleMatches useCustomLayoutSelection".split(" "),
     "@nteract/sift/parquet": ["loadTableFile", "readParquetMetadata"],
   };
   for (const name of namedByLib[specifier] || [])

@@ -39,6 +39,10 @@ catalog:
   vitest: npm:@voidzero-dev/vite-plus-test@0.1.16
   vite-plus: 0.1.16
 overrides:
+  # Pages uses Semiotic in the browser. Omit its optional Node export tools.
+  'semiotic@3.15.1>jsdom': '-'
+  'semiotic@3.15.1>sharp': '-'
+  'semiotic@3.15.1>gifenc': '-'
   vite: 'catalog:'
   vitest: 'catalog:'
   '@codemirror/language': 6.12.2

@@ -123,7 +123,7 @@ export function releaseFilesOf(viewerChunks, viewerAssets, libraryFiles = []) {
 }
 
 const LIBRARY_ROOT = "public/catalog";
-const LIBRARY_FILE = /^public\/catalog\/([a-f0-9]{64})\/([\w-]+\.(?:js|css|wasm|json))$/;
+const LIBRARY_FILE = /^public\/catalog\/([a-f0-9]{64})\/([\w-]+\.(?:js|css|wasm|json|woff2?|ttf))$/;
 
 /** The view library catalog this build's receipt certifies: catalog path →
  * sha256 of its bytes at build time (scripts/library-catalog.mjs). Every file

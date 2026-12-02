@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { lexModuleImports } from "../shared/module-imports.ts";
 import { buildLibraryCatalog } from "./library-catalog.mjs";
 
 const app = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -16,4 +18,76 @@ test("the Parquet entry carries the integrity of the catalog's sift.wasm", async
   const entry = new TextDecoder().decode(files.get("nteract-sift-parquet.js"));
   assert.ok(entry.includes(JSON.stringify(integrity)));
   assert.ok(!entry.includes(app), "the entry names no build path");
+});
+
+test("each Semiotic family has browser code that stays unloaded by the other families and Plot", async () => {
+  const { files, manifest } = await buildLibraryCatalog(app);
+  const { imports } = JSON.parse(manifest);
+  // Adding optional libraries must leave every existing artifact byte-identical,
+  // including split chunks and assets reached by dynamic imports.
+  const established = Object.keys(imports).filter(
+    (id) => !id.startsWith("semiotic/") && id !== "pele" && id !== "katex",
+  );
+  const baseline = await buildLibraryCatalog(app, { entries: established });
+  for (const [name, bytes] of baseline.files) {
+    if (name !== "manifest.json") assert.deepEqual(files.get(name), bytes, name);
+  }
+  const css = new TextDecoder().decode(files.get("katex.css"));
+  const fonts = [...css.matchAll(/url\((?:["']?)([^)'"]+)["']?\)/g)].map((match) =>
+    match[1].replace(/^\.\//, ""),
+  );
+  assert.ok(fonts.some((name) => name.endsWith(".woff2")));
+  for (const name of fonts) assert.ok(files.has(name), name);
+  const integrity =
+    "sha256-" + createHash("sha256").update(files.get("katex.css")).digest("base64");
+  assert.ok(new TextDecoder().decode(files.get(imports.katex)).includes(integrity));
+  for (const id of ["katex", "pele", "semiotic/network", "semiotic/xy", "semiotic/ordinal"]) {
+    const license = await readFile(
+      path.join(app, "node_modules", id.split("/")[0], "LICENSE"),
+      "utf8",
+    );
+    assert.ok(new TextDecoder().decode(files.get(imports[id])).includes(license.trim()), id);
+  }
+  function staticFiles(entry) {
+    const loaded = new Set([imports[entry]]);
+    for (const name of loaded) {
+      assert.ok(files.has(name), name);
+      const source = new TextDecoder().decode(files.get(name));
+      const parsed = lexModuleImports(source);
+      assert.ok(parsed.imports, parsed.unparsed);
+      for (const dependency of parsed.imports) {
+        if (dependency.kind === "static") {
+          assert.ok(dependency.specifier.startsWith("./"));
+          loaded.add(dependency.specifier.slice(2));
+        }
+      }
+    }
+    // Compare implementation chunks as well as the catalog entry wrappers.
+    loaded.delete(imports[entry]);
+    return loaded;
+  }
+  const plot = staticFiles("@observablehq/plot");
+  const families = ["semiotic/network", "semiotic/xy", "semiotic/ordinal"].map(staticFiles);
+  for (const family of families) {
+    const others = families.filter((files) => files !== family);
+    assert.ok(
+      [...family].some((file) => !plot.has(file) && others.every((other) => !other.has(file))),
+    );
+  }
+});
+
+test("a focused Semiotic catalog carries its React peers and exposes only the requested entry", async () => {
+  const { files, manifest } = await buildLibraryCatalog(app, { entries: ["semiotic/network"] });
+  assert.deepEqual(Object.keys(JSON.parse(manifest).imports), ["semiotic/network"]);
+  for (const [name, bytes] of files) {
+    if (!name.endsWith(".js")) continue;
+    const parsed = lexModuleImports(new TextDecoder().decode(bytes));
+    assert.ok(parsed.imports, parsed.unparsed);
+    for (const { specifier } of parsed.imports) {
+      assert.ok(
+        specifier.startsWith("./") && files.has(specifier.slice(2)),
+        name + " imports " + specifier,
+      );
+    }
+  }
 });

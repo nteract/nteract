@@ -24,8 +24,18 @@ export const LIBRARY_CATALOG_REVISION =
 /** One catalog file's path without its leading slash, as a regular
  * expression source: catalog/<revision>/<name>. Its one group is the
  * extension. */
-export const LIBRARY_ROUTE = "catalog/[a-f0-9]{64}/[A-Za-z0-9_-]+[.](js|css|wasm|json)";
+export const LIBRARY_ROUTE = "catalog/[a-f0-9]{64}/[A-Za-z0-9_-]+[.](js|css|wasm|json|woff2?|ttf)";
 /** The path of one catalog file: /catalog/<revision>/<name>. */
 export const LIBRARY_PATH = new RegExp(`^/${LIBRARY_ROUTE}$`);
 
 export const libraryPath = (revision: string, name: string) => `/catalog/${revision}/${name}`;
+
+export const LIBRARY_CONTENT_TYPES: Readonly<Record<string, string>> = Object.freeze({
+  js: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  woff2: "font/woff2",
+  woff: "font/woff",
+  ttf: "font/ttf",
+  wasm: "application/wasm",
+  json: "application/json; charset=utf-8",
+});

@@ -9,6 +9,11 @@ export const standardImports = Object.freeze([
   "plotly.js",
   "@observablehq/plot",
   "@nteract/sift/parquet",
+  "pele",
+  "katex",
+  "semiotic/network",
+  "semiotic/xy",
+  "semiotic/ordinal",
 ]);
 /** Built-in Vega-Lite renderer entry carried in the library catalog for
  * vega-lite views inside @nteract/output-frame. */

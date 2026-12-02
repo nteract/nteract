@@ -86,6 +86,8 @@ test("served check-view.mjs runs a complete module view with data, imports, canv
     path.join(dir, "entry.js"),
     `import { readTitle } from "my-helper";
      import * as Plot from "@observablehq/plot";
+     import { SankeyDiagram } from "semiotic/network";
+     import { BoxPlot } from "semiotic/ordinal";
      export async function render({ model, el, signal, host }) {
        const title = await readTitle();
        const rows = await model.get("rows").csv({ typed: true });
@@ -104,6 +106,8 @@ test("served check-view.mjs runs a complete module view with data, imports, canv
        const img = ctx.createImageData(2, 1);
        ctx.putImageData(img, 0, 0);
        Plot.plot({ marks: [] });
+       const { LineChart } = await import("semiotic/xy");
+       if (!SankeyDiagram || !BoxPlot || !LineChart) throw new Error("Missing chart export");
        el.replaceChildren(root);
        let themes = [host.getContext().theme];
        const unsub = host.onContextChange((next) => themes.push(next.theme));
@@ -374,4 +378,24 @@ test("check-view.mjs offline stubs cover Plot and d3 named exports and DOM-backe
   const d3Report = JSON.parse(rD3.stdout);
   assert.equal(d3Report.ok, true, JSON.stringify(d3Report));
   assert.deepEqual(d3Report.warnings, []);
+});
+
+test("the offline checker exposes the pinned optional libraries' ESM exports", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-exports-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const entry = path.join(dir, "entry.mjs");
+  for (const id of ["katex", "pele", "semiotic/network", "semiotic/xy", "semiotic/ordinal"]) {
+    const names = Object.keys(await import(id)).sort();
+    writeFileSync(
+      entry,
+      `import * as lib from "${id}";
+      export function render() {
+        if (JSON.stringify(Object.keys(lib).sort()) !== ${JSON.stringify(JSON.stringify(names))}) throw Error("Export mismatch for ${id}");
+      }`,
+    );
+    const result = await runChecker(checker, [entry, "--json"]);
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+  }
 });
