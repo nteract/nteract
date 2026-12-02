@@ -430,47 +430,43 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
     },
   };
 
-  // Seed a real server OIDC session row in SQLite for `reader`.
-  const nowSeconds = Math.floor(startMs / 1000);
-  const rawCookieToken = randomSecret();
-  const sessionId = await serverSessionId(env, rawCookieToken);
+  // Seed the same server OIDC session records as sign-in, in SQLite.
   const sessionCtx = serverSessionContext(env, "https://pages.invalid");
-  const appSession = await createServerAppSession(
-    env,
-    {
-      principal: reader,
-      scope: "editor",
-      metadata: {
-        principalNamespace: "kilo-oidc",
-        displayName: "Reader",
-        emailVerified: false,
+  async function seedReaderSession(expiry) {
+    const now = Math.floor(Date.now() / 1000);
+    const rawToken = randomSecret();
+    const id = await serverSessionId(env, rawToken);
+    const session = await createServerAppSession(
+      env,
+      {
+        principal: reader,
+        scope: "editor",
+        metadata: {
+          principalNamespace: "kilo-oidc",
+          displayName: "Reader",
+          emailVerified: false,
+        },
       },
-    },
-    `cache-${sessionId}`,
-    nowSeconds + 3600,
-    nowSeconds,
-  );
-  const sealed = await sealServerSecret(
-    env,
-    { refreshToken: "refresh-token-value" },
-    `session:${sessionId}:${sessionCtx}`,
-  );
-  oidcDb.sqlite
-    .prepare(
-      `INSERT INTO oidc_server_sessions
-      (id, context, session_json, sealed, access_expires_at, idle_expires_at, absolute_expires_at, generation, lease, lease_until, retry_after)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, 0, 0)`,
-    )
-    .run(
-      sessionId,
-      sessionCtx,
-      JSON.stringify(appSession),
-      sealed,
-      nowSeconds + 3600,
-      nowSeconds + 3600,
-      nowSeconds + 3600,
+      `cache-${id}`,
+      expiry,
+      now,
     );
-  const cookieHeader = `${SERVER_SESSION_COOKIE}=${rawCookieToken}`;
+    const sealed = await sealServerSecret(
+      env,
+      { refreshToken: "refresh-token-value" },
+      `session:${id}:${sessionCtx}`,
+    );
+    oidcDb.sqlite
+      .prepare(
+        `INSERT INTO oidc_server_sessions
+        (id, context, session_json, sealed, access_expires_at, idle_expires_at, absolute_expires_at, generation, lease, lease_until, retry_after)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, 0, 0)`,
+      )
+      .run(id, sessionCtx, JSON.stringify(session), sealed, expiry, expiry, expiry);
+    return `${SERVER_SESSION_COOKIE}=${rawToken}`;
+  }
+  const cookieHeader = await seedReaderSession(Math.floor(startMs / 1000) + 3600);
+  const rawCookieToken = cookieHeader.slice(SERVER_SESSION_COOKIE.length + 1);
 
   const storage = new HibernatingStorage();
   const acceptedSockets = new Set();
@@ -481,10 +477,13 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
     waitUntil() {},
     acceptWebSocket(ws) {
       acceptedSockets.add(ws);
-      ws.onClosed = (closedWs) => acceptedSockets.delete(closedWs);
+      // Cloudflare can retain closing sockets in getWebSockets until the handshake ends.
+      ws.onClosed = (closedWs) => {
+        closedWs.readyState = 2;
+      };
     },
     getWebSockets() {
-      return [...acceptedSockets].filter((ws) => !ws.closed);
+      return [...acceptedSockets];
     },
   });
 
@@ -610,8 +609,7 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   );
   assert.equal(storage.alarmAt, null, "alarm deleted once the last socket closes");
 
-  // 4. Re-add reader, open a second hibernated socket, then revoke the OIDC session in D1:
-  // the 60 s alarm closes the socket with 4401 sign_in_required.
+  // 4. Re-add the reader, open another hibernated socket, then revoke its OIDC session.
   project = {
     space_id: projectId,
     owner,
@@ -639,11 +637,13 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   // A broker outage at the Project lease alarm is before the next OIDC check.
   // A sync frame may still arrive, but must not reset the broker retry deadline.
   let brokerReady = false;
+  let brokerReads = 0;
   const stsEnv = {
     ...env,
     PAGES_SECRETS_SOURCE: "sts",
     STS: {
       async getBundle() {
+        brokerReads++;
         if (!brokerReady) return { status: "unavailable" };
         return {
           status: "ok",
@@ -671,7 +671,33 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   await page.webSocketMessage(serverSocket2, encodeFrame({ t: "sync", doc: docHex, m: null, r: 3 }));
   assert.equal(storage.alarmAt, retryAt, "a sync frame cannot replace the broker retry");
   brokerReady = true;
-  t.mock.timers.tick(delay);
+
+  // A fresh session admitted after STS recovers can expire before the retained retry.
+  const expiresAt = Date.now() + 1000;
+  const shortCookie = await seedReaderSession(expiresAt / 1000);
+  const shortRes = await page.fetch(
+    new Request(
+      `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=44444444-4444-4444-8444-444444444444&page_id=${pageId}`,
+      {
+        headers: {
+          upgrade: "websocket",
+          origin: "https://pages.invalid",
+          cookie: shortCookie,
+          "x-pages-driver": "Browser",
+        },
+      },
+    ),
+  );
+  assert.equal(shortRes.status, 101);
+  assert.equal(storage.alarmAt, expiresAt, "fresh socket expiry wakes before the retry");
+  const readsAtAdmission = brokerReads;
+  page = new Page(makeCtx(), stsEnv);
+  t.mock.timers.tick(1000);
+  await page.alarm();
+  assert.equal(shortRes.webSocket.closed?.code, 4503, "cold alarm enforces the socket expiry");
+  assert.equal(brokerReads, readsAtAdmission, "expiry does not run the broker retry early");
+  assert.equal(storage.alarmAt, retryAt, "expiry wake preserves the original retry");
+  t.mock.timers.tick(delay - 1000);
   await page.alarm();
   assert.equal(clientSocket2.closed, null, "the broker retry successfully resumes the alarm");
 
@@ -688,6 +714,15 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   t.mock.timers.tick(OIDC_REAUTH_MS - leaseAlarmDelay - delay);
   await page.alarm();
   assert.deepEqual(clientSocket2.closed, { code: 4503, reason: "temporarily_unavailable" });
+  assert.ok(page.ctx.getWebSockets().includes(serverSocket2), "closing socket is still listed");
+  const sentBeforeLateFrame = clientSocket2.sent.length;
+  await page.webSocketMessage(serverSocket2, encodeFrame({ t: "sync", doc: docHex, m: null, r: 4 }));
+  assert.equal(
+    page.hibernated.has(serverSocket2),
+    false,
+    "closing socket never restores its old permissions",
+  );
+  assert.equal(clientSocket2.sent.length, sentBeforeLateFrame, "late sync frame received no response");
 
   // 5. Push to a cold DO with zero open sockets returns 204 without booting Automerge.
   const idlePage = new Page(makeCtx(), env);
@@ -1072,17 +1107,22 @@ test("a failed alarm arms the next try, backing off, while sockets stay open", a
       if (failing) throw new Error("storage unavailable");
     },
   };
-  const alarm = () => Page.prototype.alarm.call(page);
+  const alarm = async () => {
+    if (storage.alarmAt !== null) {
+      t.mock.timers.tick(storage.alarmAt - Date.now());
+      storage.alarmAt = null;
+    }
+    await Page.prototype.alarm.call(page);
+  };
 
   await alarm();
   assert.equal(storage.alarmAt, now + 2_000);
   await alarm();
-  assert.equal(storage.alarmAt, now + 4_000);
+  assert.equal(storage.alarmAt, Date.now() + 4_000);
   for (let i = 0; i < 10; i++) await alarm();
-  assert.equal(storage.alarmAt, now + 60_000, "the wait stops growing at a minute");
+  assert.equal(storage.alarmAt, Date.now() + 60_000, "the wait stops growing at a minute");
 
   failing = false;
-  storage.alarmAt = null;
   await alarm();
   assert.equal(page.alarmFailures, 0, "a pass that succeeds resets the wait");
   assert.equal(storage.alarmAt, null, "a pass that succeeds arms no retry");

@@ -5258,7 +5258,8 @@ export class Page {
   hasOpenSyncSockets() {
     return (
       (this.wires?.size ?? 0) > 0 ||
-      (typeof this.ctx?.getWebSockets === "function" && this.ctx.getWebSockets().length > 0)
+      (typeof this.ctx?.getWebSockets === "function" &&
+        this.ctx.getWebSockets().some((ws) => ws.readyState === WebSocket.OPEN))
     );
   }
 
@@ -5336,8 +5337,11 @@ export class Page {
   }
 
   async scheduleNextAlarm({ throwOnError = false } = {}) {
-    if (this.alarmRetryAt !== undefined) return;
     if (!this.supportsHibernation() || this.storageRefusal()) return;
+    if (this.alarmRetryAt !== undefined) {
+      await this.scheduleAlarmAt(this.nextAlarmDuringBackoff(this.alarmRetryAt), throwOnError);
+      return;
+    }
     const sockets = [];
     for (const entry of this.hibernated.values()) {
       if (entry.conn.closed) continue;
@@ -5354,6 +5358,10 @@ export class Page {
       projectLeaseState: this.projectLease?.state ?? null,
       now: Date.now(),
     });
+    await this.scheduleAlarmAt(target, throwOnError);
+  }
+
+  async scheduleAlarmAt(target: number | null, throwOnError: boolean) {
     if (target === null) {
       if (this.scheduledAlarmAt !== null) {
         this.scheduledAlarmAt = null;
@@ -5442,7 +5450,7 @@ export class Page {
       const parsed = [];
       let needsProject = false;
       for (const ws of sockets) {
-        if (this.hibernated.has(ws)) continue;
+        if (ws.readyState !== WebSocket.OPEN || this.hibernated.has(ws)) continue;
         let raw = null;
         try {
           raw = ws.deserializeAttachment?.();
@@ -5479,6 +5487,7 @@ export class Page {
       }
       let restored = 0;
       for (const { ws, att } of parsed) {
+        if (ws.readyState !== WebSocket.OPEN) continue;
         if (projectFailed && att.projectBound) {
           try {
             ws.close(4503, "project_lease_expired");
@@ -5635,6 +5644,7 @@ export class Page {
       }
       return;
     }
+    if (ws.readyState !== WebSocket.OPEN) return;
     const frame = entry.controller.deliverMessage(message);
     this.contentActivity?.pump();
     this.searchPush?.pump();
@@ -5725,32 +5735,43 @@ export class Page {
     this.hibernated.get(ws)?.controller.deliverError();
   }
 
-  /** Do not leave a socket authorized past its next check while the broker is down. */
-  refuseSocketsDueBeforeAlarmRetry(retryAt: number) {
-    const due = (reauthAt = Infinity, expiresAt = Infinity) =>
-      reauthAt <= retryAt || expiresAt <= retryAt;
+  /** During backoff only authorization deadlines may wake the host before the retry. */
+  nextAlarmDuringBackoff(retryAt: number, closeBy?: number) {
+    let nextAt = retryAt;
+    const due = (reauthAt = Infinity, expiresAt = Infinity) => {
+      const deadline = Math.min(reauthAt, expiresAt);
+      if (closeBy !== undefined && deadline <= closeBy) return true;
+      nextAt = Math.min(nextAt, deadline);
+      return false;
+    };
     for (const entry of this.hibernated.values()) {
-      if (!entry.conn.closed && due(entry.reauthAt, entry.conn.expiresAt)) {
+      if (
+        !entry.conn.closed &&
+        entry.ws.readyState === WebSocket.OPEN &&
+        due(entry.reauthAt, entry.conn.expiresAt)
+      ) {
         void entry.wire.disconnect(4503, "temporarily_unavailable");
       }
     }
     // A cold object has not restored its sockets. Use the persisted deadlines
     // without rehydrating (which would resume sync without a valid keyring).
     for (const ws of this.ctx.getWebSockets?.() ?? []) {
-      if (this.hibernated.has(ws)) continue;
+      if (ws.readyState !== WebSocket.OPEN || this.hibernated.has(ws)) continue;
       let attachment = null;
       try {
         attachment = parseSocketAttachment(ws.deserializeAttachment?.());
       } catch {
         // An unreadable attachment cannot establish an authorization deadline.
       }
-      if (attachment && !due(attachment.reauthAt, attachment.expiresAt)) continue;
+      if (attachment ? !due(attachment.reauthAt, attachment.expiresAt) : closeBy === undefined)
+        continue;
       try {
         ws.close(4503, "temporarily_unavailable");
       } catch {
         /* Already closed. */
       }
     }
+    return Math.max(Date.now(), nextAt);
   }
 
   /** Unified Durable Object alarm driving dwell ticks (`page.read`/`page.visit`),
@@ -5760,6 +5781,11 @@ export class Page {
     this.scheduledAlarmAt = undefined;
     await this.ready;
     if (this.alarmRetryAt !== undefined) {
+      const now = Date.now();
+      if (now < this.alarmRetryAt) {
+        await this.scheduleAlarmAt(this.nextAlarmDuringBackoff(this.alarmRetryAt, now), true);
+        return;
+      }
       await this.ctx.storage.delete(PAGE_ALARM_BACKOFF_KEY);
       this.alarmRetryAt = undefined;
     }
@@ -5781,7 +5807,7 @@ export class Page {
       this.alarmFailures = failures;
       const retryAt = Date.now() + alarmRetryDelay(failures);
       this.alarmRetryAt = retryAt;
-      if (error instanceof PagesSecretsError) this.refuseSocketsDueBeforeAlarmRetry(retryAt);
+      if (error instanceof PagesSecretsError) this.nextAlarmDuringBackoff(retryAt, retryAt);
       this.scheduledAlarmAt = retryAt;
       try {
         await this.ctx.storage.transaction(async (txn) => {
