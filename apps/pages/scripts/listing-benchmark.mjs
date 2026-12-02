@@ -67,7 +67,7 @@ async function signIn(email) {
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", email);
   await page.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
   const cookies = await context.cookies(origin);

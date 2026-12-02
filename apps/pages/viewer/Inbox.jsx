@@ -22,13 +22,13 @@
 // its failure, shows none of the last filter's. The empty message shows only
 // for a complete reading (comment-inbox-machine.mjs).
 import { useEffect, useId, useMemo, useRef } from "react";
-import { CheckCheck, ChevronRight, MessageSquare } from "lucide-react";
+import { ArrowLeft, CheckCheck, ChevronRight, MessageSquare } from "lucide-react";
 import { inboxPath, normalizeInboxView } from "../shared/routes.mjs";
 import { INBOX_SCREEN_VIEWS, inboxView } from "./comment-inbox-machine.mjs";
 import { InboxListing, inboxGroups, inboxRow } from "./comment-inbox.mjs";
 import { attribution, bylineParts, relativeTime } from "./comment-thread-display.mjs";
 import { Avatar, useNow } from "./CommentAvatar.jsx";
-import { IndexNav, follow, useConnected } from "./IndexViews.jsx";
+import { follow, useConnected } from "./IndexViews.jsx";
 import { useStore } from "./store.mjs";
 import "./comments.css";
 
@@ -135,20 +135,26 @@ export function Inbox({
 
   return (
     <main className="page-library index-view inbox-view">
-      <IndexNav current={null} onNavigate={onNavigate} />
       <div className="library-heading">
         <h1>Inbox</h1>
-        {!view.unavailable && canWrite && (
-          <button
-            type="button"
-            className="subtle-button"
-            disabled={!view.canMarkAll}
-            aria-busy={view.marking || undefined}
-            onClick={() => onRetry(() => listing.markAll())}
-          >
-            <CheckCheck size={16} aria-hidden="true" /> Mark all read
-          </button>
-        )}
+        <div className="inbox-heading-actions">
+          {onNavigate && (
+            <button type="button" className="subtle-button" onClick={() => onNavigate("pages")}>
+              <ArrowLeft size={16} aria-hidden="true" /> Back to Pages
+            </button>
+          )}
+          {!view.unavailable && canWrite && (
+            <button
+              type="button"
+              className="subtle-button"
+              disabled={!view.canMarkAll}
+              aria-busy={view.marking || undefined}
+              onClick={() => onRetry(() => listing.markAll())}
+            >
+              <CheckCheck size={16} aria-hidden="true" /> Mark all read
+            </button>
+          )}
+        </div>
       </div>
       {!view.unavailable && (
         <div className="comments-filters inbox-filters">

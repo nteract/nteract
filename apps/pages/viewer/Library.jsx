@@ -14,12 +14,9 @@
 // In grid mode each card loads its Page's card preview as it scrolls into
 // view (page-cards.mjs); the loader lives as long as this mount.
 //
-// The Inbox control links to /inbox (Inbox.jsx) with the number of unread
-// threads waiting on the account's person: threads it takes part in, the
-// rows /inbox lists by default. The shell's InboxCount
-// (comment-inbox-count.mjs) holds the number;
-// this library asks it to refresh after it paints and when the tab comes
-// back into view, and hides the control on a deployment without an inbox.
+// The Inbox control lives in the dashboard header (main.jsx). The shell's
+// InboxCount (comment-inbox-count.mjs) holds the waiting count; this library
+// asks it to refresh after it paints and when the tab comes back into view.
 //
 // Group headings fold their rows. Which groups are folded is local UI state,
 // kept per account and grouping in this browser (library-folds.mjs), so a
@@ -67,11 +64,11 @@ import {
   LayoutGrid,
   List,
   Plus,
-  Rows3,
   Search,
   Trash2,
   UserRound,
   Users,
+  X,
 } from "lucide-react";
 import {
   INBOX_PATH,
@@ -83,6 +80,7 @@ import {
   libraryPath,
   normalizeLibraryView,
   normalizePagesQuery,
+  projectPath,
   sameLibraryRequest,
   sameLibraryView,
 } from "../shared/routes.mjs";
@@ -110,9 +108,10 @@ import { PageCardPreview } from "./PageCardPreview.jsx";
 import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.mjs";
 import { CardShrinkOffers } from "./card-shrink-offers.mjs";
 import { ChoiceMenu } from "./ChoiceMenu.jsx";
+import { ProjectFilterBar } from "./ProjectFilterBar.jsx";
 import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.mjs";
 import { Store, useStore } from "./store.mjs";
-import { ActivityTime, IndexNav, ListingFooter, follow, useConnected } from "./IndexViews.jsx";
+import { ActivityTime, ListingFooter, follow, useConnected } from "./IndexViews.jsx";
 
 /** The tabs, list_pages' `access`. */
 export const LIBRARY_TABS = Object.freeze([
@@ -158,11 +157,12 @@ export function Library({
   drafts = [],
   notice = "",
   creating = false,
-  onNavigate,
   onViewChange,
   onOpen,
   onOpenProject,
   onCreate,
+  onCreateInProject,
+  onCreateProject,
   onTrash,
   onCopyLink,
   onWarm,
@@ -174,7 +174,8 @@ export function Library({
   loadBodySearch,
   clock: givenClock,
   inboxCount = null,
-  onOpenInbox,
+  searchBridge = null,
+  onQuerySync = null,
 }) {
   const start = useMemo(() => normalizeLibraryView(shown), []);
   const [text, setText] = useState(start.query);
@@ -183,7 +184,7 @@ export function Library({
   const now = useStore(clock.store);
   // The owner's latest callbacks, for the listing's subscription and replies.
   const latest = useRef(null);
-  latest.current = { onViewChange, onAnswer, onError };
+  latest.current = { onViewChange, onAnswer, onError, onQuerySync };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
   // The grid's card loader, set once it exists, for cards the device kept.
@@ -247,15 +248,41 @@ export function Library({
   const shownKey = libraryPath("/", normalizeLibraryView(shown));
   const applied = useRef(shownKey);
   useEffect(() => {
+    latest.current.onQuerySync?.(start.query);
+  }, [start.query]);
+  useEffect(() => {
     if (applied.current === shownKey) return;
     applied.current = shownKey;
     const next = normalizeLibraryView(shown);
     setGroup(next.group);
     if (sameLibraryRequest(next, listing.params())) return;
     setText(next.query);
+    latest.current.onQuerySync?.(next.query);
     reported.current = libraryRequest(next);
     listing.load(next);
   }, [shownKey, listing]);
+  // Wire the header's omni search box to this mounted library's Listing and
+  // BodySearchLoader, so typing in the header shares the same debounce.
+  useEffect(() => {
+    if (!searchBridge) return;
+    searchBridge.current = {
+      change(raw) {
+        const value = clampPagesQuery(raw);
+        setText(value);
+        listing.search(value);
+      },
+      submit(raw) {
+        const value = clampPagesQuery(raw);
+        setText(value);
+        const next = { ...listing.params(), query: value };
+        listing.load(next);
+        bodySearch.show(next);
+      },
+    };
+    return () => {
+      searchBridge.current = null;
+    };
+  }, [searchBridge, listing, bodySearch]);
   // Body search follows the account the library shows.
   useEffect(() => {
     bodySearch.bind(principal);
@@ -276,7 +303,6 @@ export function Library({
       document.removeEventListener("visibilitychange", again);
     };
   }, [inboxCount, principal]);
-  const inbox = useStore(inboxCount?.store ?? NO_INBOX_COUNT);
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
   // The loaded body search, once its chunk is in.
@@ -334,6 +360,7 @@ export function Library({
 
   const search = useRef(null);
   useEffect(() => {
+    if (searchBridge) return;
     const focusSearch = (event) => {
       if (event.key !== "/" || event.defaultPrevented || event.metaKey || event.ctrlKey) return;
       if (event.altKey || typing(event.target) || document.querySelector("dialog[open]")) return;
@@ -342,7 +369,7 @@ export function Library({
     };
     document.addEventListener("keydown", focusSearch);
     return () => document.removeEventListener("keydown", focusSearch);
-  }, []);
+  }, [searchBridge]);
 
   const params = view.params;
   const titles = useMemo(() => projectTitles(projects), [projects]);
@@ -398,45 +425,23 @@ export function Library({
     !!chosen.projectId &&
     view.failureCode === PROJECT_NOT_FOUND &&
     params.projectId === chosen.projectId;
-  const projectChoices = useMemo(() => {
-    const known = (projects ?? []).map((project) => ({
-      value: project.project_id,
-      label: project.title || "Untitled",
-    }));
-    if (chosen.projectId && !known.some((choice) => choice.value === chosen.projectId))
-      known.unshift({
-        value: chosen.projectId,
-        label: unknownProject ? UNKNOWN_PROJECT : "Project",
-      });
-    return [{ value: null, label: "Any project" }, ...known];
-  }, [projects, chosen.projectId, unknownProject]);
-  const groupChoices = [
-    { value: null, label: "None", short: "No grouping" },
-    { value: "project", label: "Project", short: "By Project" },
-    {
-      value: "date",
-      label: "Date",
-      short: "By date",
-      disabled: !groupApplies("date", chosen.sort),
-      note: groupApplies("date", chosen.sort) ? null : DATE_GROUP_REASON,
-    },
-  ];
-  const foldActions = shownGroup
-    ? [
-        {
-          label: FOLD_ALL,
-          icon: ChevronsDownUp,
-          disabled: allFolded(folded, shownKeys),
-          onSelect: () => changeFolds(foldAll(folded, shownKeys)),
-        },
-        {
-          label: UNFOLD_ALL,
-          icon: ChevronsUpDown,
-          disabled: folded.length === 0,
-          onSelect: () => changeFolds(unfoldAll()),
-        },
-      ]
-    : EMPTY;
+  const activeProject = useMemo(
+    () =>
+      chosen.projectId && !unknownProject
+        ? ((projects ?? []).find((project) => project.project_id === chosen.projectId) ?? null)
+        : null,
+    [projects, chosen.projectId, unknownProject],
+  );
+  const dateGroupAvailable = groupApplies("date", chosen.sort);
+  const everythingFolded = shownGroup ? allFolded(folded, shownKeys) : false;
+  const normalizedQuery = normalizePagesQuery(text);
+  const matchingProjects = useMemo(() => {
+    if (!normalizedQuery || chosen.projectId || chosen.access === "shared") return EMPTY;
+    const needle = normalizedQuery.toLowerCase();
+    return (projects ?? [])
+      .filter((project) => (project.title || "Untitled").toLowerCase().includes(needle))
+      .slice(0, 5);
+  }, [projects, normalizedQuery, chosen.projectId, chosen.access]);
   const Rows = display === "grid" ? PageGrid : PageList;
   // The section shows only while the box holds a query, so clearing it
   // takes the section away before the listing lists the empty query, and
@@ -446,107 +451,193 @@ export function Library({
     textSearch?.principal === (principal || null)
       ? textModule.bodySearchView(bodyState, params.access)
       : NO_BODY_SEARCH;
-  const textSection = normalizePagesQuery(text) ? body.section : null;
+  const textSection = normalizedQuery ? body.section : null;
   const empty = view.empty && rows.length === 0 && !unknownProject && !textSection?.results.length;
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
+  const activeProjectTitle = activeProject ? activeProject.title || "Untitled" : null;
   return (
     <main className="page-library index-view library-view">
-      <IndexNav current="pages" onNavigate={onNavigate} />
-      <div className="library-header">
-        {/* Phones hide it from view: the nav above already says Pages. */}
-        <h1 className="library-title">Pages</h1>
-        <form
-          className="index-search library-search-form"
-          role="search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            // A search reports itself once it lists, like typing.
-            const next = { ...listing.params(), query: text };
-            listing.load(next);
-            bodySearch.show(next);
-          }}
-        >
-          <label className="picker-search library-search">
-            <Search size={18} aria-hidden="true" />
-            <input
-              ref={search}
-              aria-label="Search Pages"
-              aria-keyshortcuts="/"
-              placeholder="Search Pages"
-              type="search"
-              enterKeyHint="search"
-              value={text}
-              onChange={(event) => {
-                // Clamped here rather than by maxLength, which counts code
-                // units and can keep half of an emoji.
-                const value = clampPagesQuery(event.target.value);
-                setText(value);
-                listing.search(value);
-              }}
-            />
-            {!text && (
-              <kbd className="library-search-key" aria-hidden="true">
-                /
-              </kbd>
-            )}
-          </label>
-        </form>
+      <h1 className="sr-only">Pages</h1>
+      <div className="library-workspace-bar">
+        <ProjectFilterBar
+          projects={projects}
+          selectedProjectId={chosen.projectId}
+          unknownProject={unknownProject}
+          unavailable={chosen.access === "shared" ? SHARED_PROJECT_REASON : null}
+          onSelect={(projectId) => choose({ projectId })}
+          onOpenProject={onOpenProject}
+          onCreateProject={onCreateProject}
+        />
+        {!searchBridge && (
+          <form
+            className="index-search library-search-form"
+            role="search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              // A search reports itself once it lists, like typing.
+              const next = { ...listing.params(), query: text };
+              listing.load(next);
+              bodySearch.show(next);
+            }}
+          >
+            <label className="picker-search library-search">
+              <Search size={18} aria-hidden="true" />
+              <input
+                ref={search}
+                aria-label="Search Pages"
+                aria-keyshortcuts="/"
+                placeholder="Search Pages"
+                type="search"
+                enterKeyHint="search"
+                value={text}
+                onChange={(event) => {
+                  // Clamped here rather than by maxLength, which counts code
+                  // units and can keep half of an emoji.
+                  const value = clampPagesQuery(event.target.value);
+                  setText(value);
+                  listing.search(value);
+                }}
+              />
+              {!text && (
+                <kbd className="library-search-key" aria-hidden="true">
+                  /
+                </kbd>
+              )}
+            </label>
+          </form>
+        )}
         <div className="library-actions">
-          {inboxCount && inbox.name !== "unavailable" && (
-            <InboxLink
-              waiting={
-                inbox.name === "counted" && inbox.principal === principal ? inbox.waiting : 0
-              }
-              onOpen={onOpenInbox}
-            />
-          )}
-          <button className="subtle-button" onClick={onTrash}>
-            <Trash2 size={16} aria-hidden="true" /> Trash
-          </button>
-          <button className="primary" onClick={onCreate} disabled={creating}>
-            <Plus size={18} aria-hidden="true" /> New Page
+          <button
+            className="primary library-create-button"
+            onClick={() => {
+              if (activeProject && onCreateInProject) onCreateInProject(activeProject.project_id);
+              else onCreate?.();
+            }}
+            disabled={creating}
+          >
+            <Plus size={18} aria-hidden="true" />
+            <span className="library-create-label">
+              {activeProjectTitle && onCreateInProject
+                ? `New Page in ${activeProjectTitle}`
+                : "New Page"}
+            </span>
           </button>
         </div>
       </div>
-      <div className="library-controls">
-        <div className="library-tabs" role="group" aria-label="Show">
-          {LIBRARY_TABS.map(({ access, label }) => (
+      {activeProject && (
+        <div
+          className="library-project-banner"
+          data-accent={groupAccent({ key: `project:${activeProject.project_id}` }).accent}
+        >
+          <div className="library-project-banner-info">
+            <span className="project-chit-dot" aria-hidden="true" />
+            <strong className="library-project-banner-title">{activeProjectTitle}</strong>
+            {activeProject.description && (
+              <span className="library-project-banner-desc">{activeProject.description}</span>
+            )}
+          </div>
+          <div className="library-project-banner-actions">
+            {onOpenProject && (
+              <a
+                className="subtle-button library-project-open"
+                href={projectPath(activeProject.project_id)}
+                onClick={follow(() => onOpenProject(activeProject.project_id))}
+              >
+                Open Project <ArrowUpRight size={15} aria-hidden="true" />
+              </a>
+            )}
             <button
-              key={label}
               type="button"
-              className="library-tab"
-              aria-pressed={chosen.access === access}
-              onClick={() => choose(access === "owned" ? { access } : { access, projectId: null })}
+              className="subtle-button"
+              aria-label="Clear Project filter"
+              onClick={() => choose({ projectId: null })}
             >
-              {label}
+              <X size={14} aria-hidden="true" /> Clear
             </button>
-          ))}
+          </div>
+        </div>
+      )}
+      <div className="library-controls">
+        <div className="library-tabs">
+          <div className="library-tabs-primary" role="group" aria-label="Show">
+            {LIBRARY_TABS.map(({ access, label }) => (
+              <button
+                key={label}
+                type="button"
+                className="library-tab"
+                aria-pressed={chosen.access === access}
+                onClick={() =>
+                  choose(access === "owned" ? { access } : { access, projectId: null })
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {onTrash && (
+            <>
+              <span className="library-tabs-sep" aria-hidden="true" />
+              <button type="button" className="library-tab library-tab-trash" onClick={onTrash}>
+                <Trash2 size={15} aria-hidden="true" /> Trash
+              </button>
+            </>
+          )}
         </div>
         <div className="library-options">
-          <ChoiceMenu
-            label="Project"
-            icon={Boxes}
-            align="start"
-            choices={projectChoices}
-            value={chosen.projectId}
-            unavailable={chosen.access === "shared" ? SHARED_PROJECT_REASON : null}
-            onChoose={(projectId) => choose({ projectId })}
-          />
+          <div className="library-group-switch" role="group" aria-label="Group by">
+            <button
+              type="button"
+              className="library-group-switch-button"
+              aria-pressed={chosen.group === "date"}
+              aria-disabled={!dateGroupAvailable || undefined}
+              title={
+                dateGroupAvailable
+                  ? chosen.group === "date"
+                    ? "Turn off date grouping"
+                    : "Group by date"
+                  : DATE_GROUP_REASON
+              }
+              onClick={() => {
+                if (!dateGroupAvailable) return;
+                choose({ group: chosen.group === "date" ? null : "date" });
+              }}
+            >
+              By date
+            </button>
+            <button
+              type="button"
+              className="library-group-switch-button"
+              aria-pressed={chosen.group === "project"}
+              title={chosen.group === "project" ? "Turn off Project grouping" : "Group by Project"}
+              onClick={() => choose({ group: chosen.group === "project" ? null : "project" })}
+            >
+              By Project
+            </button>
+          </div>
+          {shownGroup && shownKeys.length > 0 && (
+            <button
+              type="button"
+              className="icon-button library-fold-button"
+              aria-label={everythingFolded ? UNFOLD_ALL : FOLD_ALL}
+              title={everythingFolded ? UNFOLD_ALL : FOLD_ALL}
+              onClick={() =>
+                changeFolds(everythingFolded ? unfoldAll() : foldAll(folded, shownKeys))
+              }
+            >
+              {everythingFolded ? (
+                <ChevronsUpDown size={16} aria-hidden="true" />
+              ) : (
+                <ChevronsDownUp size={16} aria-hidden="true" />
+              )}
+            </button>
+          )}
           <ChoiceMenu
             label="Sort"
             icon={ArrowDownUp}
             choices={LIBRARY_SORTS}
             value={chosen.sort}
             onChoose={(sort) => choose({ sort })}
-          />
-          <ChoiceMenu
-            label="Group"
-            icon={Rows3}
-            choices={groupChoices}
-            value={chosen.group}
-            onChoose={(next) => choose({ group: next })}
-            actions={foldActions}
           />
           <DisplayToggle mode={display} onChange={chooseDisplay} />
         </div>
@@ -574,6 +665,47 @@ export function Library({
               Clear Project filter
             </button>
           </p>
+        )}
+        {matchingProjects.length > 0 && (
+          <section className="library-matching-projects" aria-label="Matching Projects">
+            <h2 className="library-matching-projects-heading">
+              Projects
+              <span className="library-group-count">{matchingProjects.length}</span>
+            </h2>
+            <div className="library-matching-projects-list">
+              {matchingProjects.map((project) => {
+                const title = project.title || "Untitled";
+                const accent = groupAccent({ key: `project:${project.project_id}` }).accent;
+                return (
+                  <div
+                    key={project.project_id}
+                    className="library-matching-project"
+                    data-accent={accent}
+                  >
+                    <button
+                      type="button"
+                      className="library-matching-project-filter"
+                      onClick={() => choose({ projectId: project.project_id })}
+                    >
+                      <span className="project-chit-dot" aria-hidden="true" />
+                      <span>{title}</span>
+                    </button>
+                    {onOpenProject && (
+                      <a
+                        className="icon-button library-matching-project-open"
+                        href={projectPath(project.project_id)}
+                        aria-label={`Open Project ${title}`}
+                        title="Open Project"
+                        onClick={follow(() => onOpenProject(project.project_id))}
+                      >
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         )}
         {/* Matches in Page text, above the title matches. */}
         {textSection && (
@@ -641,8 +773,6 @@ export function Library({
 }
 
 const EMPTY = Object.freeze([]);
-/** The count the library reads without an InboxCount: no Inbox control. */
-const NO_INBOX_COUNT = new Store({ name: "unknown", principal: null });
 const NO_BODY_SEARCH = Object.freeze({ section: null, available: false });
 /** The store the library reads while body search hasn't loaded. */
 const NO_TEXT_SEARCH = new Store(null);
@@ -653,11 +783,12 @@ const browser = () => (typeof window === "undefined" ? undefined : window);
 /** The Inbox control: a link to /inbox with the count of threads waiting on
  * the person beside it. A count of zero, or one not known yet, shows no
  * number. */
-function InboxLink({ waiting, onOpen }) {
+export function InboxLink({ waiting, active = false, onOpen }) {
   return (
     <a
       className="subtle-button library-inbox"
       href={INBOX_PATH}
+      aria-current={active ? "page" : undefined}
       aria-label={waiting > 0 ? `Inbox, ${waiting} waiting on you` : "Inbox"}
       onClick={follow(() => onOpen?.())}
     >

@@ -554,7 +554,7 @@ try {
   for (const page of [a, b]) {
     page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
     await page.goto(origin + "/api/auth/login");
-    await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(page.locator(".account-actions")).toBeVisible();
     assert.equal(
       await page.evaluate(async () => (await (await fetch("/api/auth/session")).json()).canWrite),
       true,

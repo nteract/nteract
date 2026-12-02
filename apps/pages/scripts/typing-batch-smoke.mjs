@@ -87,7 +87,7 @@ async function signIn(label) {
   await page.goto(origin + "/api/auth/login", {
     waitUntil: "domcontentloaded",
   });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 20000,
   });
   const cdp = await context.newCDPSession(page);

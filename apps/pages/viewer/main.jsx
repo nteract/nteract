@@ -14,7 +14,6 @@ import {
   ChevronDown,
   FilePlus,
   FolderInput,
-  FolderOpen,
   LogOut,
   Link,
   MessageSquare,
@@ -22,10 +21,12 @@ import {
   Database,
   Plug,
   RotateCcw,
+  Search,
   Type,
   Trash2,
   UserRound,
   Unplug,
+  X,
 } from "lucide-react";
 import { useCommentAuthorPictures } from "./comment-author-pictures.mjs";
 import { sharingAvailable } from "./sharing-access.mjs";
@@ -43,6 +44,7 @@ import {
   INBOX_PATH,
   LIBRARY_DEFAULTS,
   PROJECTS_PATH,
+  clampPagesQuery,
   inboxPath,
   isIndexRoute,
   isLibraryRoute,
@@ -85,7 +87,7 @@ import { TrashView } from "./TrashView.jsx";
 import { Breadcrumbs, ProjectChip, ProjectPages, SubPages } from "./ProjectView.jsx";
 import { pageCreations } from "./page-create-machine.mjs";
 import { ProjectsIndex } from "./IndexViews.jsx";
-import { Library } from "./Library.jsx";
+import { InboxLink, Library } from "./Library.jsx";
 import { InboxCount } from "./comment-inbox-count.mjs";
 import { InboxMarks } from "./comment-inbox-marks.mjs";
 import { listProjectPages, pageLocation, watchPageLocation } from "./projects.mjs";
@@ -348,7 +350,8 @@ function App() {
     [opening, setOpening] = useState(false),
     [focusBlock, setFocusBlock] = useState(null),
     [titleFocusRequest, setTitleFocusRequest] = useState(null),
-    [localRecoveries, setLocalRecoveries] = useState([]);
+    [localRecoveries, setLocalRecoveries] = useState([]),
+    [dashboardQuery, setDashboardQuery] = useState("");
   const session = useStore(host.store, installedSession);
   const commentsOpen = sidePanel === "comments";
   const sourcesOpen = sidePanel === "sources";
@@ -412,7 +415,9 @@ function App() {
     readingCommentButton = useRef(null),
     pressedPassage = useRef(null),
     readingComment = useRef(false),
-    composerRef = useRef(null);
+    composerRef = useRef(null),
+    headerSearchInput = useRef(null),
+    librarySearchBridge = useRef(null);
   screen.current = { index, projectOpen, trashOpen, opening, placement, unopened, noAccess };
   // The inline comment composer. Instantiated once the editor chunk loads and
   // outlives Pages; resetDocumentUI resets it, and a send that settles after
@@ -1180,6 +1185,68 @@ function App() {
   }, []);
   const page = session?.snapshot(),
     threads = page?.comments ?? [];
+  const dashboardScreen =
+    !!account && !page && !opening && !projectOpen && !unopened && noAccess.name === "none";
+  useEffect(() => {
+    if (!dashboardScreen) setDashboardQuery("");
+  }, [dashboardScreen, account?.principal]);
+  useEffect(() => {
+    if (!dashboardScreen) return;
+    const focusSearch = (event) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      )
+        return;
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      headerSearchInput.current?.focus();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, [dashboardScreen]);
+  const refreshHeaderInbox = dashboardScreen && (trashOpen || index?.kind === "projects");
+  useEffect(() => {
+    if (!refreshHeaderInbox) return;
+    inboxCount.refresh();
+    const again = () => {
+      if (document.visibilityState === "visible") inboxCount.refresh();
+    };
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [refreshHeaderInbox, inboxCount, account?.principal]);
+  function onHeaderSearchChange(raw) {
+    const value = clampPagesQuery(raw);
+    setDashboardQuery(value);
+    if (librarySearchBridge.current) {
+      librarySearchBridge.current.change(value);
+    } else if (value) {
+      home(null, {
+        refreshCatalog: false,
+        library: { ...LIBRARY_DEFAULTS, query: value },
+      });
+    }
+  }
+  function onHeaderSearchSubmit(event) {
+    event.preventDefault();
+    if (librarySearchBridge.current) {
+      librarySearchBridge.current.submit(dashboardQuery);
+    } else if (dashboardQuery) {
+      home(null, {
+        refreshCatalog: false,
+        library: { ...LIBRARY_DEFAULTS, query: dashboardQuery },
+      });
+    }
+  }
   const authorPictures = useCommentAuthorPictures(
     session && sharingAvailable(session) && session.identity.principal === account?.principal
       ? session.pageId
@@ -2049,7 +2116,7 @@ function App() {
     : [];
   const body = (
     <div className={page ? "app has-document" : "app"} onKeyDownCapture={formattingShortcut}>
-      <header className="app-header">
+      <header className={dashboardScreen ? "app-header dashboard-header" : "app-header"}>
         <div className="header-navigation">
           <a href="/" className="brand" onClick={account ? home : undefined}>
             <img className="brand-mark" src={BRAND_MARK_HREF} alt="" width={24} height={24} />
@@ -2062,10 +2129,10 @@ function App() {
             />
             {PRODUCT_NAME}
           </a>
-          {account && (
+          {account && page && (
             <button
-              className={`subtle-button pages-trigger${page ? " document-switcher" : ""}`}
-              aria-label={`${page?.title || (page ? "Untitled" : "Browse")}, switch page`}
+              className="subtle-button pages-trigger document-switcher"
+              aria-label={`${page.title || "Untitled"}, switch page`}
               title="Switch page"
               onClick={() => {
                 setPickerError("");
@@ -2074,13 +2141,62 @@ function App() {
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
             >
-              {!page && <FolderOpen size={18} aria-hidden="true" />}
-              {!page && <span>Browse</span>}
               <ChevronDown size={14} aria-hidden="true" />
             </button>
           )}
         </div>
+        {dashboardScreen && (
+          <form
+            className="index-search header-search"
+            role="search"
+            onSubmit={onHeaderSearchSubmit}
+          >
+            <label className="picker-search library-search">
+              <Search size={17} aria-hidden="true" />
+              <input
+                ref={headerSearchInput}
+                aria-label="Search Pages"
+                aria-keyshortcuts="/"
+                placeholder="Search Pages & Projects"
+                type="search"
+                enterKeyHint="search"
+                value={dashboardQuery}
+                onChange={(event) => onHeaderSearchChange(event.target.value)}
+              />
+              {dashboardQuery ? (
+                <button
+                  type="button"
+                  className="icon-button header-search-clear"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    onHeaderSearchChange("");
+                    headerSearchInput.current?.focus();
+                  }}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              ) : (
+                <kbd className="library-search-key" aria-hidden="true">
+                  /
+                </kbd>
+              )}
+            </label>
+          </form>
+        )}
         <div className="header-actions">
+          {dashboardScreen && inbox.name !== "unavailable" && (
+            <InboxLink
+              waiting={
+                inbox.name === "counted" && inbox.principal === account.principal
+                  ? inbox.waiting
+                  : 0
+              }
+              active={index?.kind === "inbox"}
+              onOpen={() => {
+                if (index?.kind !== "inbox") navigateIndex("inbox");
+              }}
+            />
+          )}
           {page && (
             <div className="document-meta">
               <div className="document-status">
@@ -2769,7 +2885,21 @@ function App() {
               tool={tool}
               principal={account.principal}
               identity={authentication.current?.identity}
+              projects={projects}
+              creating={creating}
               onBack={() => home(null)}
+              onSelectTab={(access) =>
+                home(null, { refreshCatalog: false, library: { ...LIBRARY_DEFAULTS, access } })
+              }
+              onSelectProject={(projectId) =>
+                home(null, {
+                  refreshCatalog: false,
+                  library: { ...LIBRARY_DEFAULTS, projectId },
+                })
+              }
+              onOpenProject={(id) => openProject(id)}
+              onCreate={create}
+              onCreateProject={() => setContainerDialog({ kind: "create" })}
               onOpen={(id, link) => open(id, { slug: link?.slug ?? null })}
               onRestored={async () => {
                 listingCache.forgetOwnedViews();
@@ -2791,7 +2921,6 @@ function App() {
               drafts={localPages}
               notice={usage}
               creating={creating}
-              onNavigate={navigateIndex}
               onViewChange={index ? followLibrary(index.visit, index.principal) : followAddress}
               onOpen={(id, link) => {
                 // A match in the text opens its Page at the match's heading.
@@ -2801,9 +2930,12 @@ function App() {
               }}
               onOpenProject={(id) => openProject(id)}
               onCreate={create}
+              onCreateInProject={(projectId) => void createIn({ project_id: projectId })}
+              onCreateProject={() => setContainerDialog({ kind: "create" })}
               onTrash={showTrash}
               inboxCount={inboxCount}
-              onOpenInbox={() => navigateIndex("inbox")}
+              searchBridge={librarySearchBridge}
+              onQuerySync={setDashboardQuery}
               onCopyLink={copyLink}
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}

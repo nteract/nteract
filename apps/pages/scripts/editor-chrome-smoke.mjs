@@ -61,7 +61,7 @@ async function signIn(viewport = { width: 1280, height: 900 }) {
   const page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(error.message.slice(0, 1000)));
   await page.goto(origin + "/api/auth/login", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 20000,
   });
   return page;

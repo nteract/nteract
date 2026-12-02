@@ -188,7 +188,7 @@ export async function signIn(
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", email);
   await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({ timeout });
+  await expect(page.locator(".account-actions")).toBeVisible({ timeout });
   return page;
 }
 

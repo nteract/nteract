@@ -236,6 +236,36 @@ summary svg {
   padding: 0.65rem 1.5rem;
   background: var(--surface);
 }
+.app-header.dashboard-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 28rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+.app-header.dashboard-header .header-navigation {
+  justify-self: start;
+}
+.app-header.dashboard-header .header-actions {
+  justify-self: end;
+}
+.header-search {
+  width: 100%;
+  min-width: 0;
+}
+.header-search .picker-search.library-search {
+  margin: 0;
+  min-height: 40px;
+  padding: 0.35rem 0.75rem;
+}
+.header-search-clear {
+  width: 26px;
+  height: 26px;
+  color: var(--muted-foreground);
+}
+.header-search-clear svg {
+  width: 14px;
+  height: 14px;
+}
 .brand {
   display: inline-flex;
   align-items: center;
@@ -1990,16 +2020,23 @@ span.unknown-node {
 }
 /* The Inbox control is a link drawn as the buttons beside it, with the
    unread count as a pill. */
-.library-actions .library-inbox {
-  min-height: 44px;
-  padding: 0.55rem 0.75rem;
+.library-inbox {
+  min-height: 40px;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid transparent;
   border-radius: 0.5rem;
   color: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
-.library-actions .library-inbox:hover {
+.library-inbox:hover {
   background: var(--accent);
+}
+.library-inbox[aria-current="page"] {
+  background: var(--accent);
+  border-color: var(--border);
 }
 .library-inbox-count {
   min-width: 1.25rem;
@@ -2012,6 +2049,16 @@ span.unknown-node {
   line-height: 1.3;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+.inbox-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.trash-intro {
+  margin: 0.5rem 0 1rem;
+  font-size: 0.9rem;
 }
 .trash-row {
   flex-wrap: wrap;
@@ -2312,40 +2359,6 @@ details.account-actions > div a:hover {
    Each row is one link the full width of the list, at least 56px tall. On
    /pages a row's Project chip is its own 28px link above the row link, in
    the Source column; phones hide that column and keep Name and Updated. */
-.index-nav {
-  display: flex;
-  gap: 0.25rem;
-  margin: 0 0 1.5rem;
-  padding: 0.25rem;
-  border-radius: 0.75rem;
-  background: var(--accent);
-}
-.index-nav a {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 0 0.75rem;
-  border-radius: 0.55rem;
-  color: var(--muted-foreground);
-  font-size: 0.9rem;
-  font-weight: 500;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.index-nav a:hover {
-  color: var(--foreground);
-}
-.index-nav a[aria-current="page"] {
-  background: var(--surface);
-  color: var(--foreground);
-  box-shadow: 0 1px 2px #0000001f;
-}
-.index-nav a:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
 .index-view .library-heading {
   margin-bottom: 1rem;
 }
@@ -2882,22 +2895,15 @@ details.account-actions > div a:hover {
     padding: 20px 22px;
   }
 }
-/* The Pages library (Library.jsx), at / and /pages. Wider than the reading
-   column so the list has room for its columns and a grid for 4-6 cards; the
-   editor, /projects and the other screens keep their widths. Top to bottom:
-   the heading row (title, search, Trash, New Page), the control row (tabs,
-   then Project, Sort, Group), and the results with optional group sections.
-   Its width is definite, so the tab and menu rows scroll rather than widen
-   the screen to fit their content. */
-.page-library.library-view {
+/* Dashboard views (/, /pages, /projects, /inbox, Trash) share one 1200px
+   column and scrollbar gutter so moving between them never shifts sideways. */
+.page-library.index-view,
+.page-library.trash-view {
   box-sizing: border-box;
   width: 100%;
   max-width: 1200px;
 }
-/* The page keeps its scrollbar's room while the library shows, so a view
-   short enough to drop the scrollbar (an empty tab) doesn't slide the
-   centered column sideways. */
-html:has(.library-view) {
+html:has(:is(.index-view, .trash-view)) {
   scrollbar-gutter: stable;
 }
 /* A Page or a Project's content, and the preview shown while it opens, always
@@ -2934,24 +2940,381 @@ html:has(main.workspace.document) {
   --group-shared: #82c3f3;
   --group-device: #dec179;
 }
-.library-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(12rem, 22rem) auto;
+.library-workspace-bar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 0.75rem 1rem;
-  margin: 0 0 1.25rem;
+  margin: 0 0 1rem;
 }
-.library-header h1 {
+.library-create-button {
+  max-width: 18rem;
+}
+.library-create-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Sift-style Project filter bar: inline chits up to cap, overflow popover past it. */
+.project-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.project-chit {
+  --project-accent: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 36px;
+  max-width: 15rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.project-chit[data-accent="1"],
+.project-popover-row[data-accent="1"],
+.library-project-banner[data-accent="1"],
+.library-matching-project[data-accent="1"] {
+  --project-accent: var(--chart-1);
+}
+.project-chit[data-accent="2"],
+.project-popover-row[data-accent="2"],
+.library-project-banner[data-accent="2"],
+.library-matching-project[data-accent="2"] {
+  --project-accent: var(--chart-2);
+}
+.project-chit[data-accent="3"],
+.project-popover-row[data-accent="3"],
+.library-project-banner[data-accent="3"],
+.library-matching-project[data-accent="3"] {
+  --project-accent: var(--chart-3);
+}
+.project-chit[data-accent="4"],
+.project-popover-row[data-accent="4"],
+.library-project-banner[data-accent="4"],
+.library-matching-project[data-accent="4"] {
+  --project-accent: var(--chart-4);
+}
+.project-chit[data-accent="5"],
+.project-popover-row[data-accent="5"],
+.library-project-banner[data-accent="5"],
+.library-matching-project[data-accent="5"] {
+  --project-accent: var(--chart-5);
+}
+.project-chit[data-accent="6"],
+.project-popover-row[data-accent="6"],
+.library-project-banner[data-accent="6"],
+.library-matching-project[data-accent="6"] {
+  --project-accent: var(--chart-6);
+}
+.project-chit-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--project-accent, var(--muted-foreground));
+  flex-shrink: 0;
+}
+.project-chit-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-chit:hover:not([aria-disabled="true"]) {
+  background: var(--accent);
+  border-color: var(--line);
+}
+.project-chit[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--project-accent) 14%, var(--surface));
+  border-color: var(--project-accent);
+  color: var(--foreground);
+}
+.project-chit[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.project-chit-more {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.project-chit-more:hover:not([aria-disabled="true"]),
+.project-chit-more[aria-expanded="true"] {
+  color: var(--foreground);
+  background: var(--accent);
+}
+.project-chit-count {
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.project-chit-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.project-chit-new {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.project-chit-new svg {
+  width: 14px;
+  height: 14px;
+}
+.project-chit-new:hover {
+  color: var(--foreground);
+}
+.project-popover-anchor {
+  position: relative;
+}
+.project-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  width: min(20rem, calc(100vw - 2rem));
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--popover, var(--surface));
+  color: var(--popover-foreground, var(--foreground));
+  box-shadow: 0 12px 32px #00000030;
+  overflow: hidden;
+}
+.project-popover-search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.project-popover-search:focus-within {
+  box-shadow: inset 0 -2px 0 var(--focus);
+}
+.project-popover-search svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.project-popover-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.875rem;
+  outline: none;
+}
+.project-popover-clear {
+  width: 24px;
+  height: 24px;
+  color: var(--muted-foreground);
+}
+.project-popover-clear svg {
+  width: 14px;
+  height: 14px;
+}
+.project-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(17rem, calc(100dvh - 14rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.3rem;
+}
+.project-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.project-popover-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0.35rem 0.6rem;
+  border: 0;
+  border-radius: 0.45rem;
+  font-size: 0.875rem;
+  text-align: start;
+}
+.project-popover-pick[aria-pressed="true"] {
+  background: var(--accent);
+  font-weight: 600;
+}
+.project-popover-all {
+  justify-content: space-between;
+  color: var(--muted-foreground);
+}
+.project-popover-hint {
+  font-size: 0.75rem;
+}
+.project-popover-name {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-popover-check {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.project-popover-open {
+  width: 32px;
+  height: 32px;
+  border-radius: 0.45rem;
+  color: var(--muted-foreground);
+  text-decoration: none;
+}
+.project-popover-open:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.project-popover-open svg {
+  width: 14px;
+  height: 14px;
+}
+.project-popover-empty {
   margin: 0;
+  padding: 0.75rem;
+  font-size: 0.85rem;
+}
+.project-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-top: 1px solid var(--border);
+}
+.project-popover-create {
+  min-height: 34px;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.85rem;
+}
+.project-popover-summary {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.library-project-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0 0 0.9rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--project-accent) 38%, var(--border));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--project-accent) 7%, var(--surface));
+  font-size: 0.875rem;
+}
+.library-project-banner-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.library-project-banner-title {
+  font-weight: 600;
+}
+.library-project-banner-desc {
+  color: var(--muted-foreground);
   overflow-wrap: anywhere;
+}
+.library-project-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.library-project-open {
+  min-height: 34px;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+.library-project-open:hover {
+  background: var(--accent);
+}
+.library-matching-projects {
+  margin: 0 0 0.9rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--surface);
+}
+.library-matching-projects-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.45rem;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.library-matching-projects-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.library-matching-project {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.library-matching-project-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 34px;
+  padding: 0 0.65rem;
+  border: 0;
+  border-radius: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.library-matching-project-open {
+  width: 30px;
+  height: 34px;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--muted-foreground);
+  text-decoration: none;
+}
+.library-matching-project-open:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.library-matching-project-open svg {
+  width: 14px;
+  height: 14px;
 }
 .library-search-form {
   min-width: 0;
-}
-.library-header .picker-search.library-search {
-  margin: 0;
-  min-height: 44px;
-  padding-block: 0.55rem;
 }
 .library-search-key {
   flex-shrink: 0;
@@ -2983,11 +3346,80 @@ html:has(main.workspace.document) {
    fit (a narrow phone) scroll sideways rather than wrapping. */
 .library-tabs {
   display: flex;
+  align-items: center;
   gap: 0.25rem;
   min-width: 0;
   margin-bottom: -1px;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.library-tabs-primary {
+  display: flex;
+  gap: 0.25rem;
+}
+.library-tabs-sep {
+  flex: none;
+  width: 1px;
+  height: 1rem;
+  margin: 0 0.25rem 0.1rem;
+  background: var(--border);
+}
+.library-tabs .library-tab-trash {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.library-tabs .library-tab-trash[aria-current="page"] {
+  border-bottom-color: var(--foreground);
+  color: var(--foreground);
+}
+.library-tabs .library-tab-trash svg {
+  width: 15px;
+  height: 15px;
+}
+.library-group-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+.library-group-switch-button {
+  min-height: 30px;
+  padding: 0 0.65rem;
+  border: 0;
+  border-radius: 0.35rem;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.library-group-switch-button:hover:not([aria-disabled="true"]) {
+  color: var(--foreground);
+  background: transparent;
+}
+.library-group-switch-button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.library-group-switch-button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.library-fold-button {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  color: var(--muted-foreground);
+}
+.library-fold-button:hover {
+  color: var(--foreground);
+}
+.library-fold-button svg {
+  width: 16px;
+  height: 16px;
 }
 .library-tabs::-webkit-scrollbar {
   display: none;
@@ -3577,21 +4009,7 @@ html:has(main.workspace.document) {
     opacity: 1;
   }
 }
-/* Tablets: the search takes its own row under the title and actions. */
 @media (max-width: 900px) {
-  .library-header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "title actions" "search search";
-  }
-  .library-header h1 {
-    grid-area: title;
-  }
-  .library-header .library-actions {
-    grid-area: actions;
-  }
-  .library-search-form {
-    grid-area: search;
-  }
   .library-search-key {
     display: none;
   }
@@ -3619,24 +4037,40 @@ html:has(main.workspace.document) {
    tall, and a menu opens as a sheet along the bottom of the screen. The nav
    above already says Pages, so the heading is for screen readers only. */
 @media (max-width: 640px) {
-  .library-header {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "actions" "search";
+  .app-header.dashboard-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "nav actions" "search search";
+    padding: 0.55rem 0.9rem;
+    gap: 0.5rem 0.75rem;
   }
-  .library-header .library-title {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
+  .app-header.dashboard-header .header-navigation {
+    grid-area: nav;
   }
-  .library-header .library-actions {
-    justify-content: flex-end;
-    gap: 0.25rem;
+  .app-header.dashboard-header .header-actions {
+    grid-area: actions;
+  }
+  .app-header.dashboard-header .header-search {
+    grid-area: search;
+  }
+  .project-chit {
+    min-height: 40px;
+  }
+  .project-popover {
+    position: fixed;
+    top: auto;
+    right: 0.75rem;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    left: 0.75rem;
+    width: auto;
+    max-height: 65dvh;
+    border-radius: 0.9rem;
+  }
+  .library-group-switch-button {
+    min-height: 40px;
+  }
+  .library-fold-button {
+    width: 44px;
+    height: 44px;
   }
   .library-controls {
     flex-direction: column;
@@ -3732,13 +4166,6 @@ html:has(main.workspace.document) {
   background: var(--accent);
 }
 @media (min-width: 901px) {
-  .index-nav {
-    display: inline-flex;
-  }
-  .index-nav a {
-    flex: none;
-    min-height: 36px;
-  }
   .index-row {
     min-height: 64px;
   }
