@@ -281,9 +281,10 @@ The receipt's `files` maps every file the release carries, except
 `wrangler.json`, `public/index.html`, `public/connect.js`, `public/_headers`,
 the hashed chunks and shell assets above, and the library catalog's files. Staging refuses a receipt whose
 `files` lists anything else or leaves one out, and a file whose bytes changed
-since the build. The gate workflow's `release` job builds from a clean
-checkout, stages the bundle this way, and uploads it as the `pages-release`
-artifact.
+since the build. The gate workflow's `release` job builds the
+[release package](#deployment-neutral-release-package) from a clean checkout,
+which stages this way, and checks the archive as the release workflow does
+before it publishes. The job uploads nothing.
 
 ## HTTPS and HSTS
 
