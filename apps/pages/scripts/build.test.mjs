@@ -492,6 +492,18 @@ test("the blocking theme asset applies preferences without loading the editor", 
   assert.ok(html.indexOf(script) < html.indexOf("</head>"));
 });
 
+test("Pages checks and executes the same workspace package sources", () => {
+  const workspacePaths = (name) => {
+    const config = JSON.parse(readFileSync(path.join(app, name), "utf8"));
+    return Object.fromEntries(
+      Object.entries(config.compilerOptions.paths).filter(([specifier]) =>
+        specifier.startsWith("@nteract/"),
+      ),
+    );
+  };
+  assert.deepEqual(workspacePaths("tsconfig.runtime.json"), workspacePaths("tsconfig.json"));
+});
+
 test("shared renderer resolves ESM imports through fixture paths without a root install", async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "pages-renderer-dependencies-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -504,10 +516,10 @@ test("shared renderer resolves ESM imports through fixture paths without a root 
     'import purify from "dompurify"; import {mount} from "pele"; export const renderer = [purify,mount];',
   );
   const { paths } = JSON.parse(
-    readFileSync(path.join(app, "tsconfig.json"), "utf8"),
+    readFileSync(path.join(app, "tsconfig.runtime.json"), "utf8"),
   ).compilerOptions;
   writeFileSync(
-    path.join(fixture, "tsconfig.json"),
+    path.join(fixture, "tsconfig.runtime.json"),
     JSON.stringify({
       compilerOptions: { paths: { dompurify: paths.dompurify, pele: paths.pele } },
     }),
@@ -528,7 +540,7 @@ test("shared renderer resolves ESM imports through fixture paths without a root 
     platform: "browser",
     format: "esm",
     metafile: true,
-    tsconfig: path.join(fixture, "tsconfig.json"),
+    tsconfig: path.join(fixture, "tsconfig.runtime.json"),
   });
   assert.match(result.outputFiles[0].text, /browser purifier/);
   assert.match(result.outputFiles[0].text, /browser renderer/);
