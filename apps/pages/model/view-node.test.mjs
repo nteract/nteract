@@ -136,6 +136,10 @@ test("insert_node refuses a malformed view node, naming the attr and its rule", 
       /: insert_node does not take node; it takes type, attrs and after_node_id$/,
     ],
     [
+      { op: "insert_node", type: "view", view_id: "a" },
+      /: insert_node does not take view_id at the top level; put it in attrs: \{ view_id \}/,
+    ],
+    [
       { op: "insert_node", type: "chart", attrs: { view_id: "a" } },
       /: insert_node type must be .*view, not "chart"$/,
     ],

@@ -2028,10 +2028,11 @@ to recover the original receipt after an interrupted response. Read the source
 to check its current state after another editor changes or deletes it.
 
 Agents can also write sources with `edit_page` `set_source` operations (`source_id`,
-`name`, `asset_id`, `source_revision`) or `delete_source` (`source_id`,
+optional `name`, `asset_id` or `text` + `media_type`, optional `source_revision`) or `delete_source` (`source_id`,
 `source_revision`) in a batch containing only source operations;
-a mixed batch is `400 invalid_arguments`. `source_revision` is null to
-create, or the revision the caller read. A mismatch is `409 stale_source`
+a mixed batch is `400 invalid_arguments`. Omitted `name` defaults to `source_id`
+on create and preserves the existing `name` on update. `source_revision` is null
+or omitted to create, or the revision the caller read. A mismatch is `409 stale_source`
 and an unknown source with a non-null revision `404 source_not_found`, each
 carrying `source_id` and the current `source_revision`. The asset must be a
 dataset stored on this Page (`dataset_not_found` otherwise). The batch names
@@ -2043,8 +2044,9 @@ before the host creates the document, so a refused first write creates
 nothing, and a journaled source write whose apply didn't finish is replayed
 before a new one is built. `read_page` takes `sources: true`, which lists
 `source_id`, `name`, `source_revision`, `asset_id` and `media_type`, and
-`source_id`, which reads one source with `summary`, `producer`, `history`
-and `history_truncated`; both together return
+`source_id`, which reads one source with `summary` (for Parquet), inline `text`
+(and `truncated: true` when bounded by `max_bytes`, for `INLINE_SOURCE_MEDIA_TYPES`),
+`producer`, `history` and `history_truncated`; both together return
 both. Alone they read no Page content; beside other selectors they add to
 them. Reads name `sources_revision` once the document exists.
 
@@ -2398,8 +2400,10 @@ asks again.
   reject as aborted); views without a listener remount. Changes to the entry
   module, an import, the spec, or the library catalog always remount.
 - **Fencing & receipts:** `set_view` sends the observed Page `revision` (fenced
-  like any edit, though a newer Page revision does not refuse it) and
-  `view_revision` (`null` to create, or the view's current `revision`). The
+  like any edit, though a newer Page revision does not refuse it), optional
+  `title` (defaults to `view_id` on create or preserves the existing title on
+  update), and `view_revision` (`null` or omitted to create, or the view's
+  current `revision`). The
   receipt returns `view_revision` and `result.edits` (`{ op, view_id,
   view_revision }`) with no view revision handle. Nonces share `edit_page`'s
   lane, and the writer records both in [Edit writers](#edit-writers) and as
@@ -2439,7 +2443,7 @@ Refused, creating no document, no listed view and no writer record:
 | `data` names a source this Page doesn't hold | `400 unknown_source` |
 | a pinned `revision` the source's `history` doesn't hold | `400 unknown_source_revision` |
 | a module view's static import that isn't a library the view can use, one of its `imports`, `data/<alias>` for one of its files, or an `https:` URL | `400 invalid_view`, naming each import and its module |
-| `view_revision` not the stored one, or null for an existing view | `409 stale_view` |
+| `view_revision` not the stored one, or null/omitted for an existing view | `409 stale_view` |
 | a non-null `view_revision` for a view that doesn't exist | `404 view_not_found` |
 | an eleventh view | `400 view_limit`, naming the ten in `details.view_ids` |
 | the Page's own document id is this view's derived id | `409 document_conflict` |

@@ -301,14 +301,12 @@ test("every malformed field is invalid_source, before anything is written", () =
     { asset_id: "A".repeat(64) },
     { source_revision: "0" },
     { source_revision: "01" },
+    { source_revision: "" },
     { source_revision: 1 },
-    { source_revision: undefined },
     { expected_revision: null },
     { media_type: PARQUET },
   ]) {
     const operation = op(bad);
-    if (Object.hasOwn(bad, "source_revision") && bad.source_revision === undefined)
-      delete operation.source_revision;
     assert.throws(
       () => validateSourceBatch([operation]),
       (error) => error.code === "invalid_source" && error.status === 400,
@@ -465,6 +463,42 @@ test("a refusal names the rule the field broke", () => {
     refusal({ asset_id: "A".repeat(64) }),
     "asset_id is 64 lowercase hex characters: the asset_id an upload returned",
   );
+  assert.equal(
+    refusal({ type: "text/csv" }),
+    "set_source uses media_type (e.g. text/csv, text/javascript), not type",
+  );
+  assert.equal(refusal({ title: "Metrics" }), "set_source uses name, not title");
+  assert.match(refusal({ source_id: "latency.csv" }), /no dots or spaces/);
+});
+
+test("set_source defaults omitted name and treats omitted source_revision as create-only", () => {
+  const createMinimal = { op: "set_source", source_id: "metrics-v1", asset_id: first };
+  let doc = write(A.clone(sourcesGenesis(uuid)), [createMinimal]);
+  assert.equal(readSource(doc, "metrics-v1").name, "metrics-v1");
+  assert.equal(readSource(doc, "metrics-v1").source_revision, "1");
+  // Omitting source_revision on an existing source refuses with stale_source.
+  assert.throws(
+    () => write(A.clone(doc), [{ op: "set_source", source_id: "metrics-v1", asset_id: second }]),
+    (error) =>
+      error.code === "stale_source" &&
+      error.status === 409 &&
+      error.details.source_revision === "1",
+  );
+  // Updating with a custom name, then updating again omitting name keeps the custom name.
+  doc = write(doc, [
+    {
+      op: "set_source",
+      source_id: "metrics-v1",
+      name: "Q1 Metrics",
+      asset_id: first,
+      source_revision: "1",
+    },
+  ]);
+  doc = write(doc, [
+    { op: "set_source", source_id: "metrics-v1", asset_id: second, source_revision: "2" },
+  ]);
+  assert.equal(readSource(doc, "metrics-v1").name, "Q1 Metrics");
+  assert.equal(readSource(doc, "metrics-v1").source_revision, "3");
 });
 
 test("a Page holds at most 64 sources; changing one at the cap still works", () => {

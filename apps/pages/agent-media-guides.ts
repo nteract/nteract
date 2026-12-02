@@ -116,7 +116,7 @@ function assetsGuide(origin: string) {
 
 For JavaScript, CSS, JSON or a small CSV you hold as text, send the content in set_source as text, with its media_type: ${INLINE_SOURCE_MEDIA_TYPES.map((type) => `\`${type}\``).join(", ")}. No upload is needed:
 ${edit("create-counter-module", [textSource("counter-module", "Counter module", "text/javascript", counter)])}
-${INLINE_LIMITS}. Pages stores the text as it would store an upload of the same UTF-8 bytes, with the same checks: JavaScript, CSS and CSV must be non-empty UTF-8 without NUL bytes, and JSON must parse. The same bytes get the same asset_id, which read_page with source_id returns. One batch can write several sources, such as a module entry and its imports. Use an upload, below, for Parquet, images, audio, binary data and text over the limit.
+${INLINE_LIMITS}. Pages stores the text as it would store an upload of the same UTF-8 bytes, with the same checks: JavaScript, CSS and CSV must be non-empty UTF-8 without NUL bytes, and JSON must parse. The same bytes get the same asset_id, which read_page with source_id returns along with the inline text (bounded by max_bytes, with truncated: true if larger). On set_source, name defaults to source_id (or keeps the existing name on update) and omitting source_revision creates like null (refused with stale_source if the source already exists). One batch can write several sources, such as a module entry and its imports. Use an upload, below, for Parquet, images, audio, binary data and text over the limit.
 
 ## Upload a file
 
@@ -211,7 +211,7 @@ For plain rows, read (await model.get("activity").parquet()).toArray(), or await
 
 Every save of a view pins the host's current libraries. read_page.libraries lists the exact names available here. Import them directly, as this entry imports @observablehq/plot. The receipt and read_page.view.catalog_revision identify that library build. A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names read_page.libraries lists.
 
-Write the entry, and any data you hold as text, in one batch. ${INLINE_LIMITS}.
+Write the entry, and any data you hold as text, in one batch. ${INLINE_LIMITS}. On set_source, name defaults to source_id (or keeps the existing name on update) and omitting source_revision creates like null (refused with stale_source if the source exists). On set_view, title defaults to view_id (or keeps the existing title on update) and omitting view_revision creates like null (refused with stale_view if the view exists). Keep the Page revision (r…) for every edit_page call — never pass a receipt's sources_revision (s…).
 ${edit("write-activity-sources", [textSource("activity-module", "Activity chart", "text/javascript", 'import * as Plot from "@observablehq/plot";\nexport async function render({ model, el }) {\n  const rows = await model.get("activity").csv();\n  el.append(Plot.barY(rows, { x: "day", y: "people" }).plot());\n}\n'), textSource("project-activity", "Activity by day", "text/csv", "day,people\n2026-11-01,3\n2026-11-02,5\n")])}
 The receipt's result.edits gives each source's source_revision. Then save the view in its own request:
 ${edit("save-activity", [{ ...example, data: { activity: { source_id: "project-activity" } } }])}
@@ -236,7 +236,18 @@ Pages sends its selected light or dark theme into the frame and updates the CSS 
 }
 \`\`\`
 
-Observable Plot uses --plot-background behind its tips and currentColor for their text. If you give a plot a custom background, pass a CSS string in the plot options, such as \`style: "--plot-background: var(--card); color: var(--card-foreground)"\`. Use the Page's appearance control to try Light and Dark while the chart is open. Hover a point in each mode and read its values. Check axis labels, legend entries and the selected control too.
+Observable Plot uses --plot-background behind its tips and currentColor for their text. If you give a plot a custom background, pass a CSS string in the plot options, such as \`style: "--plot-background: var(--card); color: var(--card-foreground)"\`.
+
+\`\`\`js
+el.append(
+  Plot.plot({
+    marks: [Plot.barY(rows, { x: "day", y: "people", tip: true })],
+    style: "--plot-background: var(--card); color: var(--card-foreground)",
+  }),
+);
+\`\`\`
+
+Use the Page's appearance control to try Light and Dark while the chart is open. Hover a point in each mode and read its values. Check axis labels, legend entries and the selected control too.
 
 Before the view first runs, and again on every switch, the frame sets data-theme, a dark or light class and color-scheme on <html>, and sets each token there as a CSS variable. CSS that uses the variables follows the theme with no code. The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}. --radius is a length and the three --output-*-font tokens are font stacks; the rest are colors, and arrive as oklch() strings. There are no chart, success, warning or info colors: a view that needs categorical colors brings its own for both themes.
 

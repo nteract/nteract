@@ -47,11 +47,11 @@ export type DeletedSourceRecord = {
 export type SetSourceOperation = {
   op: "set_source";
   source_id: string;
-  name: string;
+  name?: string;
   asset_id?: string;
   text?: string;
   media_type?: string;
-  source_revision: string | null;
+  source_revision?: string | null;
 };
 export type DeleteSourceOperation = {
   op: "delete_source";
@@ -470,18 +470,32 @@ export function validateSourceOperation(op: unknown): SourceOperation {
     fail("invalid_source", "Not a source operation");
   const fields = op.op === "delete_source" ? DELETE_FIELDS : FIELDS;
   const unknown = Object.keys(op).find((field) => !fields.includes(field));
-  if (unknown) fail("invalid_source", `${op.op} does not take ${String(unknown).slice(0, 64)}`);
+  if (unknown) {
+    if (op.op === "set_source" && unknown === "type")
+      fail(
+        "invalid_source",
+        "set_source uses media_type (e.g. text/csv, text/javascript), not type",
+      );
+    if (op.op === "set_source" && unknown === "title")
+      fail("invalid_source", "set_source uses name, not title");
+    fail("invalid_source", `${op.op} does not take ${String(unknown).slice(0, 64)}`);
+  }
   if (!validSourceId(op.source_id))
-    fail("invalid_source", `source_id must match ${SOURCE_ID_PATTERN}, not ${RESERVED_NAMED}`);
+    fail(
+      "invalid_source",
+      `source_id must match ${SOURCE_ID_PATTERN} (lowercase letters, digits, _ or -; no dots or spaces), not ${RESERVED_NAMED}`,
+    );
   if (op.op === "delete_source") {
     if (!validRevision(op.source_revision))
       fail("invalid_source", "delete_source requires the source_revision you read");
     return op as DeleteSourceOperation;
   }
-  if (!validSourceName(op.name))
-    fail("invalid_source", `name must be 1 to ${MAX_SOURCE_NAME} characters, not only spaces`);
-  if (sourceNameHasControl(op.name))
-    fail("invalid_source", "name can't hold control characters such as a newline or NUL");
+  if (op.name !== undefined) {
+    if (!validSourceName(op.name))
+      fail("invalid_source", `name must be 1 to ${MAX_SOURCE_NAME} characters, not only spaces`);
+    if (sourceNameHasControl(op.name))
+      fail("invalid_source", "name can't hold control characters such as a newline or NUL");
+  }
   const inline = Object.hasOwn(op, "text");
   if (inline === Object.hasOwn(op, "asset_id"))
     fail(
@@ -498,10 +512,16 @@ export function validateSourceOperation(op: unknown): SourceOperation {
       "invalid_source",
       "asset_id is 64 lowercase hex characters: the asset_id an upload returned",
     );
-  if (!(op.source_revision === null || validRevision(op.source_revision)))
+  if (
+    !(
+      op.source_revision === undefined ||
+      op.source_revision === null ||
+      validRevision(op.source_revision)
+    )
+  )
     fail(
       "invalid_source",
-      "source_revision is the source's revision from read_page, or null to create the source",
+      "source_revision is the source's revision from read_page, or null (or omit) to create the source",
     );
   return op as SetSourceOperation;
 }
@@ -584,7 +604,7 @@ export function setSources(
     if (typeof mediaType !== "string" || typeof assetId !== "string")
       throw Error("A source's asset has no checked media type");
     const revision = String(previous ? Number(previous.source_revision) + 1 : 1);
-    const name = op.name.trim();
+    const name = (op.name ?? previous?.name ?? id).trim();
     const current = { media_type: mediaType, asset_id: assetId };
     const producer = { kind: "upload", at, by: writerCopy(by) };
     const state = { revision, name, ...current, at, by: writerCopy(by) };
@@ -646,7 +666,8 @@ export function checkValidatedSources(
         source_id: id,
       });
     const previous = Object.hasOwn(sources, id) ? project(id, sources[id]) : null;
-    if (!previous && op.source_revision !== null)
+    const expected = op.source_revision ?? null;
+    if (!previous && expected !== null)
       fail(
         "source_not_found",
         "No source with this ID on this Page; pass source_revision null to create it",
@@ -655,10 +676,10 @@ export function checkValidatedSources(
           source_revision: null,
         },
       );
-    if (previous && op.source_revision !== previous.source_revision)
+    if (previous && expected !== previous.source_revision)
       fail(
         "stale_source",
-        op.source_revision === null
+        expected === null
           ? "This source exists; pass its source_revision to change it"
           : "This source changed since it was read; read it again",
         { source_id: id, source_revision: previous.source_revision },

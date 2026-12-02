@@ -133,12 +133,23 @@ function isLatestRevisionRecord(value: unknown): value is LatestRevisionRecord {
  */
 export function parseRevision(value: unknown, doc: string, name: string = "revision"): number {
   const letter = letterOf(doc);
-  if (typeof value !== "string" || !REVISION_PATTERN.test(value) || value[0] !== letter)
+  const noun = PAGE_FAMILY.get(doc)?.revisionNoun ?? doc;
+  if (typeof value !== "string" || !REVISION_PATTERN.test(value) || value[0] !== letter) {
+    if (typeof value === "string" && REVISION_PATTERN.test(value) && value[0] !== letter) {
+      const wrong = [...PAGE_FAMILY.values()].find((module) => module.revisionLetter === value[0]);
+      if (wrong?.revisionField)
+        reject(
+          400,
+          "invalid_revision",
+          `${name} must be the ${noun} revision (${letter}…), not ${wrong.revisionField} (${wrong.revisionLetter}…); use a ${letter}… revision from a read or receipt of this ${noun}`,
+        );
+    }
     reject(
       400,
       "invalid_revision",
-      `${name} must be a ${letter}… revision from a read or receipt of this ${PAGE_FAMILY.get(doc)?.revisionNoun ?? doc}`,
+      `${name} must be a ${letter}… revision from a read or receipt of this ${noun}`,
     );
+  }
   const n = Number(value.slice(1));
   if (!Number.isSafeInteger(n)) reject(400, "invalid_revision", `${name} is out of range`);
   return n;

@@ -466,6 +466,7 @@ import {
   PAGE_CARD_DELETE_TIMEOUT_MS,
   ASSET_DELETE_TIMEOUT_MS,
   DATASET_SUMMARY_TIMEOUT_MS,
+  utf8Prefix,
   lifecycleBounds,
   lifecycleUnsettled,
   hasChildren,
@@ -6306,6 +6307,49 @@ export class Page {
     }
   }
 
+  /** The UTF-8 text of one of this Page's text sources, bounded to at most
+   * `maxBytes` bytes so a large file never buffers whole in memory. Advisory
+   * like datasetSummary: a missing bucket, missing object, failure or timeout
+   * leaves it out rather than failing the read. */
+  async sourceText(
+    assetId: string,
+    maxBytes: number,
+  ): Promise<{ text: string; truncated: boolean } | null> {
+    const bucket = this.env.PAGES_ASSETS;
+    if (typeof bucket?.get !== "function") return null;
+    const limit = Math.max(0, Math.trunc(maxBytes));
+    const key = imageAssetKey(loadedPageValue(this.metadata, "metadata").pageId, assetId);
+    try {
+      return await withTimeout(
+        (async () => {
+          const object = await bucket.get(key, { range: { offset: 0, length: limit + 1 } });
+          if (!object) return null;
+          const body = object as {
+            size?: number;
+            arrayBuffer?: () => Promise<ArrayBuffer>;
+            text?: () => Promise<string>;
+          };
+          const raw =
+            typeof body.arrayBuffer === "function"
+              ? new Uint8Array(await body.arrayBuffer())
+              : typeof body.text === "function"
+                ? new TextEncoder().encode(await body.text())
+                : null;
+          if (!raw) return null;
+          const totalSize = typeof body.size === "number" ? body.size : raw.byteLength;
+          const truncated = totalSize > limit || raw.byteLength > limit;
+          const slice = truncated ? utf8Prefix(raw, limit) : raw;
+          return { text: new TextDecoder("utf-8").decode(slice), truncated };
+        })(),
+        DATASET_SUMMARY_TIMEOUT_MS,
+        "Source text read timed out",
+      );
+    } catch (error) {
+      logFailure(error, "source-text");
+      return null;
+    }
+  }
+
   /** Remove this Page's uploaded images and datasets (image-assets.ts
    * `deleteUploadedAssets`) under a deadline, so bucket trouble never holds
    * a purge. Best-effort: a deleted Page authorizes no asset read, so a
@@ -7985,6 +8029,7 @@ export class Page {
             commentsDoc: this.commentsView(),
             sourcesDoc: this.sourcesView(),
             datasetSummary: (assetId) => this.datasetSummary(assetId),
+            sourceText: (assetId, maxBytes) => this.sourceText(assetId, maxBytes),
             views: this.viewReads(),
             revisions: this.revisionTable(),
             writers: (changes) =>
