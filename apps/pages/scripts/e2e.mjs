@@ -183,6 +183,7 @@ const SUITES = Object.freeze([
   },
   { name: "revocation", harness: sharing("--revocation"), timeout: 4 * minute },
   { name: "projects", harness: sharing("--projects"), timeout: 6 * minute },
+  { name: "dashboard", harness: sharing("--dashboard"), timeout: 4 * minute },
   {
     name: "content-activity",
     harness: sharing("--content-activity"),

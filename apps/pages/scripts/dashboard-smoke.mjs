@@ -1,0 +1,500 @@
+// @ts-check
+// Dashboard, Sift-style Project overflow, Search dedup, and Inbox E2E.
+// Covers the real browser interactions and layout invariants added across the
+// unified dashboard shell:
+//   1. > 5 Projects collapse into 4 inline chits + searchable "All Projects (N)"
+//      popover, active overflow selection promotes to slot 1, and "+ New Page"
+//      keeps constant width without reflowing the chits.
+//   2. Active Project banner keeps role-gated "Add Page", "Open Project", and
+//      clear button right-aligned beside multi-line descriptions at 1280px and
+//      stacks cleanly at 390px without sideways overflow.
+//   3. Header omni-search (`/` shortcut) deduplicates Pages already in "In the
+//      text" from "In titles", renders Matching Projects on the editorial list
+//      rhythm, clears stale queries on Trash, and navigates back from Trash.
+//   4. Active segmented controls (By date / By Project, Grid / List) keep their
+//      highlight fill on hover, no row Copy link or toolbar Collapse-all button
+//      renders, and Last activity aligns flush with the right edge.
+//   5. Redesigned /inbox renders underline tabs, transparent resolved rows in
+//      dark mode, aligned avatars, single check icon on Resolved pills, and no
+//      empty meta row when a thread has neither a quote nor Resolved state.
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect } from "@playwright/test";
+import {
+  createMcpClient,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+} from "./smoke-harness.mjs";
+import { pageIdOf } from "./page-address.mjs";
+
+const { origin, output, keys } = await smokeEnv({
+  defaultOutput: "/tmp/pages-dashboard-e2e",
+  requireKeys: true,
+  keyHint: "Run through local-sharing-e2e.mjs --dashboard for fixture API keys",
+});
+/** @type {{ completed: string[], errors: string[], cleaned: boolean, failure: string | null }} */
+const report = { completed: [], errors: [], cleaned: false, failure: null };
+const complete = createStepLogger("Dashboard E2E", report);
+
+const callMcp = createMcpClient({ origin, keys, driver: "Dashboard E2E agent" });
+/**
+ * @param {string} operation
+ * @param {Record<string, unknown>} [args]
+ * @param {string} [who]
+ */
+async function mcp(operation, args = {}, who = "owner") {
+  const { isError, body } = await callMcp(who, operation, args);
+  assert.notEqual(isError, true, `${who} ${operation}: ${JSON.stringify(body)}`);
+  return body;
+}
+
+const nonce = () => crypto.randomUUID();
+
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
+/** @type {import("@playwright/test").Page[]} */
+const openPages = [];
+
+try {
+  // Seed 7 Projects (crossing the 5-Project inline cap), including one with a
+  // long name and multi-line description and one whose name matches "Quartz".
+  const projectSpecs = [
+    { title: "Alpha Studio", description: "Design critiques and layout notes." },
+    { title: "Beta Systems", description: "Runtime diagnostics." },
+    { title: "Gamma Data", description: "Benchmarks and traces." },
+    { title: "Delta Ops", description: "Deployments and checklists." },
+    { title: "Epsilon Empty", description: "Empty Project with zero Pages." },
+    {
+      title: "Quartz Field Guide",
+      description: "Notes matching the Quartz search query across Projects and Pages.",
+    },
+    {
+      title: "Tinker and Inkling Experiments",
+      description:
+        "Personal Tinker training runs, Inkling local setup, evaluation sweeps, and the Klondike experiments tracked across weekly notes.",
+    },
+  ];
+  /** @type {Array<{ project_id: string, title: string, description: string }>} */
+  const projects = [];
+  for (const spec of projectSpecs) {
+    const created = await mcp("manage_project", {
+      action: "create",
+      title: spec.title,
+      description: spec.description,
+      nonce: nonce(),
+    });
+    projects.push({ ...spec, project_id: created.project_id });
+  }
+  const tinkerProject = projects.find((p) => p.title === "Tinker and Inkling Experiments");
+  const quartzProject = projects.find((p) => p.title === "Quartz Field Guide");
+  assert.ok(tinkerProject && quartzProject);
+
+  // Create Pages:
+  // - One inside Tinker and Inkling Experiments
+  // - One matching "Quartz" in BOTH title and body ("Quartz notes")
+  // - One matching "Quartz" in title ONLY ("Quartz index")
+  // - One trashed Page so Trash has content
+  const tinkerPage = await mcp("create_page", {
+    title: "Klondike sweep log",
+    project_id: tinkerProject.project_id,
+    markdown: "Training checkpoint summary and loss curve notes.",
+    nonce: nonce(),
+  });
+  const quartzBoth = await mcp("create_page", {
+    title: "Quartz notes",
+    project_id: quartzProject.project_id,
+    markdown:
+      "## Field observations\n\nQuartz samples collected along the ridge showed clean fractures.",
+    nonce: nonce(),
+  });
+  await mcp("create_page", {
+    title: "Quartz index",
+    markdown: "Catalog links and archive inventory.",
+    nonce: nonce(),
+  });
+  const trashedPage = await mcp("create_page", {
+    title: "Retired scratchpad",
+    markdown: "Temporary notes.",
+    nonce: nonce(),
+  });
+  await mcp("delete_page", { page_id: trashedPage.page_id, nonce: nonce() });
+
+  // Share Quartz notes directly with editor (user:alice@localhost) and create
+  // three Inbox threads: (1) open with a quoted passage, (2) resolved with a
+  // quoted passage (unread + resolved), and (3) open node-level without a quote.
+  const editorList = await mcp("list_pages", { limit: 1 }, "editor");
+  const alicePrincipal = editorList.principal;
+  assert.ok(alicePrincipal, "expected editor principal from list_pages");
+  await mcp("manage_access", {
+    page_id: quartzBoth.page_id,
+    action: "set_role",
+    principal: alicePrincipal,
+    role: "editor",
+    expected_revision: 0,
+    nonce: nonce(),
+  });
+  const readQuartz = await mcp("read_page", { page_id: quartzBoth.page_id }, "editor");
+  const paragraph = readQuartz.blocks.find((/** @type {unknown} */ block) =>
+    JSON.stringify(block).includes("Quartz samples"),
+  );
+  assert.ok(paragraph, "expected paragraph block in Quartz notes");
+  await mcp(
+    "manage_page_comment",
+    {
+      page_id: quartzBoth.page_id,
+      action: "add",
+      node_id: paragraph.node_id,
+      selected_text: "Quartz samples",
+      revision: readQuartz.revision,
+      body: "Can we verify the sample count before publishing?",
+      nonce: nonce(),
+    },
+    "editor",
+  );
+  const resolvedAdd = await mcp(
+    "manage_page_comment",
+    {
+      page_id: quartzBoth.page_id,
+      action: "add",
+      node_id: paragraph.node_id,
+      selected_text: "clean fractures",
+      revision: readQuartz.revision,
+      body: "Confirmed the ridge measurements and closed this thread.",
+      nonce: nonce(),
+    },
+    "editor",
+  );
+  await mcp(
+    "manage_page_comment",
+    {
+      page_id: quartzBoth.page_id,
+      action: "resolve",
+      thread_id: resolvedAdd.result.thread_id,
+      nonce: nonce(),
+    },
+    "editor",
+  );
+  await mcp(
+    "manage_page_comment",
+    {
+      page_id: quartzBoth.page_id,
+      action: "add",
+      node_id: paragraph.node_id,
+      body: "General follow-up note without a selected passage.",
+      nonce: nonce(),
+    },
+    "editor",
+  );
+
+  // Wait until full-text search indexes both "Quartz notes" and "Klondike sweep log"
+  // so both browser search assertions are deterministic.
+  await expect
+    .poll(
+      async () => {
+        const [quartzRes, klondikeRes] = await Promise.all([
+          mcp("search_pages", { query: "quartz" }),
+          mcp("search_pages", { query: "klondike" }),
+        ]);
+        return (
+          (quartzRes.results ?? []).some(
+            (/** @type {{ page_id: string }} */ hit) => hit.page_id === quartzBoth.page_id,
+          ) &&
+          (klondikeRes.results ?? []).some(
+            (/** @type {{ page_id: string }} */ hit) => hit.page_id === tinkerPage.page_id,
+          )
+        );
+      },
+      { timeout: 20_000, intervals: [250, 500, 1000] },
+    )
+    .toBe(true);
+  complete("Seeded 7 Projects, Pages, Trash item, and 3 Inbox threads");
+
+  // Sign in as owner in dark mode at 1280x800.
+  const page = await signInLocal(browser, origin, "dev@localhost", {
+    viewport: { width: 1280, height: 800 },
+    contextOptions: { colorScheme: "dark" },
+    onPage: (p) => openPages.push(p),
+    onError: (err) => report.errors.push(`owner: ${err.message}`),
+  });
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.locator(".pages-trigger")).toHaveCount(0);
+  await expect(page.locator(".index-nav")).toHaveCount(0);
+  await expect(page.locator(".index-row-action")).toHaveCount(0);
+  await expect(page.locator(".library-fold-button")).toHaveCount(0);
+
+  // 1. Sift-style overflow bar (> 5 Projects): 4 inline chits + All Projects 7.
+  const projectBar = page.getByRole("region", { name: "Projects" });
+  const inlineChits = projectBar.locator(".project-chit:not(.project-chit-more)");
+  await expect(inlineChits).toHaveCount(4);
+  const moreBtn = projectBar.locator(".project-chit-more");
+  await expect(moreBtn).toContainText("All Projects");
+  await expect(moreBtn).toContainText("7");
+
+  const createBtn = page.getByRole("button", { name: "New Page", exact: true });
+  await expect(createBtn).toBeVisible();
+  const initialCreateBox = await createBtn.boundingBox();
+  assert.ok(initialCreateBox, "New Page button should be visible");
+
+  // Right-edge alignment: Last activity header aligns with New Page & Display toggle.
+  const lastActivityCol = page.locator(".index-column-updated");
+  const displayToggle = page.locator(".index-display");
+  await expect(lastActivityCol).toBeVisible();
+  await expect(displayToggle).toBeVisible();
+  const lastActivityBox = await lastActivityCol.boundingBox();
+  const displayBox = await displayToggle.boundingBox();
+  assert.ok(lastActivityBox && displayBox);
+  assert.ok(
+    Math.abs(lastActivityBox.x + lastActivityBox.width - (displayBox.x + displayBox.width)) <= 12,
+    "Last activity column aligns flush with toolbar right edge",
+  );
+
+  // Active segmented-button hover guard: hovering active By date & List view keeps fill.
+  const byDateBtn = page
+    .getByRole("group", { name: "Group by" })
+    .getByRole("button", { name: "By date", exact: true });
+  await expect(byDateBtn).toHaveAttribute("aria-pressed", "true");
+  await byDateBtn.hover();
+  const byDateHoverBg = await byDateBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.notEqual(
+    byDateHoverBg,
+    "rgba(0, 0, 0, 0)",
+    "active By date pill must not disappear on hover",
+  );
+  const listViewBtn = page.getByRole("button", { name: "List view", exact: true });
+  await expect(listViewBtn).toHaveAttribute("aria-pressed", "true");
+  await listViewBtn.hover();
+  const listHoverBg = await listViewBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.notEqual(
+    listHoverBg,
+    "rgba(0, 0, 0, 0)",
+    "active List view pill must not disappear on hover",
+  );
+  complete("Overflow chits (4 + All Projects 7), right alignment, and active hover fills hold");
+
+  // 2. Open "All Projects 7" popover, filter to long Project, select it, verify
+  //    slot-1 promotion, constant New Page width, and 2-column banner layout.
+  await moreBtn.click();
+  const popover = page.getByRole("dialog", { name: "Filter by Project" });
+  await expect(popover).toBeVisible();
+  const popSearch = popover.getByRole("searchbox", { name: "Filter Projects" });
+  await popSearch.fill("Tinker");
+  await expect(popover.locator(".project-popover-pick")).toHaveCount(1);
+  await popover.locator(".project-popover-pick").first().click();
+  await expect(popover).toHaveCount(0);
+  await expect(page).toHaveURL(
+    `${origin}/?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`,
+  );
+
+  // Active overflow Project promoted to slot 1 of inline chits.
+  await expect(inlineChits.first()).toContainText("Tinker and Inkling Experiments");
+  await expect(inlineChits.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("link", { name: "Klondike sweep log", exact: true })).toBeVisible();
+
+  // New Page button stays constant width (never widens or truncates).
+  const filteredCreateBox = await createBtn.boundingBox();
+  assert.ok(filteredCreateBox);
+  assert.ok(
+    Math.abs(filteredCreateBox.width - initialCreateBox.width) <= 1,
+    `New Page width changed from ${initialCreateBox.width} to ${filteredCreateBox.width}`,
+  );
+
+  // Banner info and actions stay side-by-side at 1280px even with a multi-line description.
+  const banner = page.locator(".library-project-banner");
+  await expect(banner).toBeVisible();
+  const infoBox = await banner.locator(".library-project-banner-info").boundingBox();
+  const actionsBox = await banner.locator(".library-project-banner-actions").boundingBox();
+  assert.ok(infoBox && actionsBox);
+  assert.ok(
+    actionsBox.x >= infoBox.x + infoBox.width - 2,
+    `banner actions wrapped below description at 1280px (info right=${infoBox.x + infoBox.width}, actions x=${actionsBox.x})`,
+  );
+  await page.screenshot({ path: `${output}/dashboard-project-banner-1280-dark.png` });
+
+  // Owner sees banner "Add Page" and clicking it creates a Page in that Project.
+  const addPageBtn = banner.getByRole("button", { name: "Add Page", exact: true });
+  await expect(addPageBtn).toBeVisible();
+  await addPageBtn.click();
+  await expect(page.getByLabel("Page title")).toBeVisible({ timeout: 30_000 });
+  const createdInProjectId = pageIdOf(page.url());
+  const projectPages = await mcp("list_pages", {
+    access: "owned",
+    project_id: tinkerProject.project_id,
+  });
+  assert.ok(
+    (projectPages.pages ?? []).some(
+      (/** @type {{ page_id: string }} */ p) => p.page_id === createdInProjectId,
+    ),
+    "banner Add Page created the new Page inside the active Project",
+  );
+  await page.goto(`${origin}/?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`);
+  await expect(banner).toBeVisible({ timeout: 30_000 });
+  await banner.getByRole("button", { name: "Clear Project filter", exact: true }).click();
+  await expect(banner).toHaveCount(0);
+  await page
+    .getByRole("group", { name: "Show" })
+    .getByRole("button", { name: "All", exact: true })
+    .click();
+  complete(
+    "Popover selection promotes Project to slot 1, keeps New Page constant, and banner Add Page creates inside Project",
+  );
+
+  // 3. Header Omni Search (`/`), Matching Projects list, and In the text vs In titles dedup.
+  await page.keyboard.press("/");
+  const headerSearch = page.getByRole("searchbox", { name: "Search Pages" });
+  await expect(headerSearch).toBeFocused();
+  await headerSearch.fill("quartz");
+  await expect(page.locator(".library-matching-projects")).toBeVisible();
+  await expect(
+    page
+      .locator(".library-matching-projects")
+      .getByRole("link", { name: "Quartz Field Guide", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Filter Pages in Quartz Field Guide", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.locator(".library-text").getByRole("link", { name: "Quartz notes", exact: true }),
+  ).toBeVisible();
+  const titlesSection = page.locator("section", {
+    has: page.getByRole("heading", { name: "In titles", exact: true }),
+  });
+  await expect(titlesSection).toBeVisible();
+  await expect(
+    titlesSection.getByRole("link", { name: "Quartz index", exact: true }),
+  ).toBeVisible();
+  await expect(titlesSection.getByRole("link", { name: "Quartz notes", exact: true })).toHaveCount(
+    0,
+  );
+  await page.screenshot({ path: `${output}/dashboard-search-1280-dark.png` });
+
+  // Split-window layout (860px): New Page stays top-right and controls stack cleanly.
+  await page.setViewportSize({ width: 860, height: 800 });
+  const splitCreateBox = await createBtn.boundingBox();
+  const splitBarBox = await page.locator(".library-workspace-bar").boundingBox();
+  assert.ok(splitCreateBox && splitBarBox);
+  assert.ok(
+    Math.abs(splitCreateBox.y - splitBarBox.y) <= 4,
+    "New Page stays anchored top-right at 860px split width",
+  );
+  await page.screenshot({ path: `${output}/dashboard-search-860-dark.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  complete("Header search deduplicates hits, shows editorial Projects, and holds at 860px split");
+
+  // 4. Trash tab shares the exact 1200px column, clears stale search, and typing
+  //    in header search from Trash returns directly to the library with the query.
+  const libraryMainBox = await page.locator("main.page-library").boundingBox();
+  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  await expect(page.locator("main.trash-view")).toBeVisible();
+  await expect(headerSearch).toHaveValue("");
+  const trashMainBox = await page.locator("main.trash-view").boundingBox();
+  assert.ok(libraryMainBox && trashMainBox);
+  assert.ok(
+    Math.abs(libraryMainBox.x - trashMainBox.x) <= 1 &&
+      Math.abs(libraryMainBox.width - trashMainBox.width) <= 1,
+    `Trash shifted horizontally vs library (${libraryMainBox.x}/${libraryMainBox.width} vs ${trashMainBox.x}/${trashMainBox.width})`,
+  );
+  await headerSearch.fill("klondike");
+  await expect(page.locator("main.trash-view")).toHaveCount(0);
+  await expect(headerSearch).toHaveValue("klondike");
+  await expect(page.getByRole("link", { name: "Klondike sweep log", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  complete("Trash tab keeps zero horizontal shift, clears stale search, and search returns home");
+
+  // 5. Redesigned Inbox invariants (dark mode desktop + 390px phone).
+  const inboxLink = page.locator("header a.library-inbox");
+  await expect(inboxLink).toBeVisible();
+  await inboxLink.click();
+  await expect(page).toHaveURL(`${origin}/inbox`);
+  await expect(inboxLink).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".pages-trigger")).toHaveCount(0);
+  await expect(page.locator("main .index-back-link")).toHaveAttribute("href", "/");
+
+  // Switch to Unread (shows all 3 unread threads: open+quote, resolved+quote, open+no-quote).
+  await page.getByRole("tab", { name: /^Unread/ }).click();
+  await expect(page.locator(".inbox-row")).toHaveCount(3);
+  const inboxChecks = await page.evaluate(() => {
+    const resolvedRow = document.querySelector(".inbox-row.resolved");
+    const resolvedPill = document.querySelector(".inbox-row .thread-state-resolved");
+    const avatars = [...document.querySelectorAll(".inbox-row-avatar")].map((el) =>
+      Math.round(el.getBoundingClientRect().x),
+    );
+    const metaCounts = [...document.querySelectorAll(".inbox-row")].map(
+      (row) => row.querySelectorAll(".thread-row-meta").length,
+    );
+    return {
+      resolvedBg: resolvedRow ? getComputedStyle(resolvedRow).backgroundColor : null,
+      resolvedBeforeDisplay: resolvedPill
+        ? getComputedStyle(resolvedPill, "::before").display
+        : null,
+      avatars,
+      metaCounts,
+    };
+  });
+  assert.equal(
+    inboxChecks.resolvedBg,
+    "rgba(0, 0, 0, 0)",
+    `resolved Inbox row must stay transparent in dark mode, got ${inboxChecks.resolvedBg}`,
+  );
+  assert.equal(
+    inboxChecks.resolvedBeforeDisplay,
+    "none",
+    "Resolved pill must suppress inherited ::before dot",
+  );
+  assert.equal(
+    new Set(inboxChecks.avatars).size,
+    1,
+    `every Inbox avatar must share one vertical axis: ${JSON.stringify(inboxChecks.avatars)}`,
+  );
+  assert.ok(
+    inboxChecks.metaCounts.includes(0) && inboxChecks.metaCounts.includes(1),
+    `threads without quote/Resolved omit .thread-row-meta: ${JSON.stringify(inboxChecks.metaCounts)}`,
+  );
+  await page.screenshot({ path: `${output}/inbox-1280-dark.png` });
+  complete(
+    "Inbox dark mode keeps transparent resolved rows, aligned avatars, and single check pill",
+  );
+
+  // 6. Phone viewport (390x844): Inbox + active Project banner stack cleanly with no overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    "no sideways overflow on /inbox at 390px",
+  );
+  await page.screenshot({ path: `${output}/inbox-390-dark.png` });
+
+  await page.goto(`${origin}/?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`);
+  await expect(banner).toBeVisible({ timeout: 30_000 });
+  const phoneInfoBox = await banner.locator(".library-project-banner-info").boundingBox();
+  const phoneActionsBox = await banner.locator(".library-project-banner-actions").boundingBox();
+  assert.ok(phoneInfoBox && phoneActionsBox);
+  assert.ok(
+    phoneActionsBox.y >= phoneInfoBox.y + phoneInfoBox.height - 2,
+    "at 390px phone width, Project banner actions stack cleanly below info",
+  );
+  assert.ok(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    "no sideways overflow on filtered library at 390px",
+  );
+  await page.screenshot({ path: `${output}/dashboard-project-banner-390-dark.png` });
+  complete("390px phone Inbox and filtered Project banner stack cleanly with zero sideways scroll");
+
+  assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);
+  report.cleaned = true;
+  await writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2));
+} catch (error) {
+  const message = error instanceof Error ? error.stack || error.message : String(error);
+  report.failure = message;
+  report.errors.push(message);
+  for (const [index, p] of openPages.entries()) {
+    await p.screenshot({ path: `${output}/failure-${index}.png` }).catch(() => {});
+  }
+  await writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2)).catch(
+    () => {},
+  );
+  throw error;
+} finally {
+  await browser.close();
+}

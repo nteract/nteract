@@ -37,6 +37,7 @@
     "viewer/**/*.mjs",
     "viewer/connect-agent.js",
     "scripts/local-sharing-suites.mjs",
+    "scripts/dashboard-smoke.mjs",
     "mcp.mjs"
   ],
   "exclude": [
