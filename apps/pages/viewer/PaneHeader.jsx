@@ -1,11 +1,21 @@
+// @ts-check
 import { ChevronDown, ChevronLeft, ChevronUp, Maximize2, Minimize2, X } from "lucide-react";
 import "./pane-header.css";
 
-/** Shared chrome for document side panes; each pane owns its content and state. */
+/** Shared chrome for document side panes; each pane owns its content and state.
+ * @param {{ children: import("react").ReactNode; className?: string }} props */
 export function PaneHeader({ children, className = "" }) {
   return <div className={`pane-header ${className}`}>{children}</div>;
 }
 
+/**
+ * @param {{
+ *   children: import("react").ReactNode;
+ *   onClick: import("react").MouseEventHandler<HTMLButtonElement>;
+ *   buttonRef?: import("react").Ref<HTMLButtonElement>;
+ *   className?: string;
+ * }} props
+ */
 export function PaneBack({ children, onClick, buttonRef, className = "" }) {
   return (
     <button
@@ -20,6 +30,14 @@ export function PaneBack({ children, onClick, buttonRef, className = "" }) {
   );
 }
 
+/**
+ * @param {{
+ *   position: { index: number; total: number } | null | undefined;
+ *   item: string;
+ *   onStep: (delta: -1 | 1) => void;
+ *   className?: string;
+ * }} props
+ */
 export function PaneNavigation({ position, item, onStep, className = "" }) {
   return (
     <>
@@ -50,6 +68,14 @@ export function PaneNavigation({ position, item, onStep, className = "" }) {
   );
 }
 
+/**
+ * @param {{
+ *   expanded?: boolean;
+ *   onClick: import("react").MouseEventHandler<HTMLButtonElement>;
+ *   name: string;
+ *   className?: string;
+ * }} props
+ */
 export function PaneExpand({ expanded = false, onClick, name, className = "" }) {
   const label = `${expanded ? "Narrow" : "Expand"} ${name}`;
   return (
@@ -69,6 +95,12 @@ export function PaneExpand({ expanded = false, onClick, name, className = "" }) 
   );
 }
 
+/**
+ * @param {{
+ *   onClick: import("react").MouseEventHandler<HTMLButtonElement>;
+ *   label: string;
+ * }} props
+ */
 export function PaneClose({ onClick, label }) {
   return (
     <button type="button" className="icon-button" aria-label={label} onClick={onClick}>

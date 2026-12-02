@@ -1,3 +1,4 @@
+// @ts-check
 // D1-backed state for the loopback test issuer (`@nteract/local-oidc`).
 //
 // celld can run more than one gateway isolate, and the browser's authorize
@@ -13,6 +14,13 @@
 // state.
 import { isolateSetup } from "./isolate-setup.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesD1Database} PagesD1Database
+ * @typedef {import("@nteract/local-oidc").LocalOidcStore} LocalOidcStore
+ * @typedef {import("@nteract/local-oidc").LocalOidcAuthorizationCode} LocalOidcAuthorizationCode
+ * @typedef {PagesD1Database & { batch: NonNullable<PagesD1Database["batch"]> }} BatchD1Database
+ */
+
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS local_oidc_codes (
     code TEXT PRIMARY KEY, entry_json TEXT NOT NULL, expires_at INTEGER NOT NULL
@@ -23,27 +31,43 @@ const SCHEMA = [
 const KEY_ID = "signing";
 
 // Concurrent requests never await one another's schema setup; see isolate-setup.mjs.
-const schemaReady = isolateSetup((db) => db.batch(SCHEMA.map((sql) => db.prepare(sql))));
+const schemaReady = isolateSetup(
+  /** @param {BatchD1Database} db */
+  (db) => db.batch(SCHEMA.map((sql) => db.prepare(sql))),
+);
+/** @type {WeakMap<PagesD1Database, LocalOidcStore>} */
 const stores = new WeakMap();
 
-/** The local issuer store for one D1 binding, or undefined without one. */
+/** The local issuer store for one D1 binding, or undefined without one.
+ * @param {PagesD1Database | null | undefined} db
+ * @returns {LocalOidcStore | undefined}
+ */
 export function localOidcStore(db) {
   if (!db?.prepare || !db.batch) return undefined;
-  let store = stores.get(db);
+  const batchDb = /** @type {BatchD1Database} */ (db);
+  let store = stores.get(batchDb);
   if (!store) {
-    store = d1LocalOidcStore(db);
-    stores.set(db, store);
+    store = d1LocalOidcStore(batchDb);
+    stores.set(batchDb, store);
   }
   return store;
 }
 
+/**
+ * @param {BatchD1Database} db
+ * @returns {LocalOidcStore}
+ */
 function d1LocalOidcStore(db) {
   const readKey = async () => {
     const row = await db
       .prepare("SELECT private_jwk FROM local_oidc_keys WHERE id = ?")
       .bind(KEY_ID)
       .first();
-    return row ? JSON.parse(row.private_jwk) : undefined;
+    return row && typeof row.private_jwk === "string"
+      ? /** @type {Awaited<ReturnType<LocalOidcStore["signingKey"]>>} */ (
+          JSON.parse(row.private_jwk)
+        )
+      : undefined;
   };
   return {
     async putAuthorizationCode(code, entry) {
@@ -64,7 +88,12 @@ function d1LocalOidcStore(db) {
         .prepare("DELETE FROM local_oidc_codes WHERE code = ? RETURNING entry_json, expires_at")
         .bind(code)
         .first();
-      return row ? { ...JSON.parse(row.entry_json), expiresAt: row.expires_at } : undefined;
+      return row && typeof row.entry_json === "string" && typeof row.expires_at === "number"
+        ? /** @type {LocalOidcAuthorizationCode} */ ({
+            ...JSON.parse(row.entry_json),
+            expiresAt: row.expires_at,
+          })
+        : undefined;
     },
     // The first key inserted wins; an isolate that loses the race reads it back.
     async signingKey(generate) {

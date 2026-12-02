@@ -1,3 +1,4 @@
+// @ts-check
 import { ASSET_EXTENSIONS } from "./asset-uploads.mjs";
 import { byteRange } from "../shared/byte-range.mjs";
 import {
@@ -30,29 +31,102 @@ import {
   inspectImage as inspectImageContainer,
 } from "../shared/inspect-image.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesR2Bucket} PagesR2Bucket
+ * @typedef {import("../types/pages.d.ts").PagesR2Object} PagesR2Object
+ * @typedef {PagesR2Object & {
+ *   httpEtag?: string;
+ *   range?: { offset?: number; length?: number };
+ * }} AssetR2Object
+ * @typedef {Omit<PagesR2Bucket, "head" | "get" | "put"> & {
+ *   head(key: string): Promise<AssetR2Object | null>;
+ *   get(key: string, options?: Record<string, unknown>): Promise<AssetR2Object | null>;
+ *   put(
+ *     key: string,
+ *     value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob | null,
+ *     options?: Record<string, unknown>,
+ *   ): Promise<AssetR2Object | null>;
+ * }} AssetR2Bucket
+ * @typedef {{ mime_type: string; width?: number; height?: number }} InspectedAsset
+ * @typedef {{
+ *   asset_id: string;
+ *   asset_url: string;
+ *   mime_type: string;
+ *   width: number;
+ *   height: number;
+ *   size: number;
+ * }} StoredImageMetadata
+ * @typedef {{
+ *   asset_id: string;
+ *   asset_url: string;
+ *   mime_type: string;
+ *   size: number;
+ *   width?: undefined;
+ *   height?: undefined;
+ * }} StoredDatasetMetadata
+ * @typedef {{
+ *   asset_id: string;
+ *   url: string;
+ *   mime_type: string;
+ *   size: number;
+ *   width?: number;
+ *   height?: number;
+ * }} PersistedAsset
+ * @typedef {{
+ *   content_type?: string;
+ *   size?: number;
+ *   source?: unknown;
+ * }} UploadExpectation
+ */
+
+/**
+ * @param {string} pageId
+ * @param {string} assetId
+ * @returns {string}
+ */
 export const imageAssetKey = (pageId, assetId) => `pages/${pageId}/assets/${assetId}`;
 /** Listing pages one deletion reads. R2 lists up to 1,000 keys a page. */
 const ASSET_DELETE_PAGES = 16;
 
-/** Delete a Page's uploaded images and datasets: every key under its asset
+/**
+ * Delete a Page's uploaded images and datasets: every key under its asset
  * prefix that at most ASSET_DELETE_PAGES listing pages find. A bucket that
  * can't list deletes nothing. Bytes an upload stores after this runs stay
- * unreferenced; no deleted Page serves them. */
+ * unreferenced; no deleted Page serves them.
+ * @param {PagesR2Bucket | null | undefined} bucket
+ * @param {string} pageId
+ * @returns {Promise<void>}
+ */
 export async function deleteUploadedAssets(bucket, pageId) {
   if (typeof bucket?.list !== "function") return;
+  /** @type {string | undefined} */
   let cursor;
   for (let page = 0; page < ASSET_DELETE_PAGES; page++) {
     const listed = await bucket.list({ prefix: imageAssetKey(pageId, ""), cursor });
-    const keys = (listed.objects ?? []).map((object) => object.key);
+    const keys = (listed.objects ?? [])
+      .map((object) => object.key)
+      .filter((key) => typeof key === "string");
     if (keys.length) await bucket.delete(keys);
     if (!listed.truncated) return;
     cursor = listed.cursor;
   }
 }
+
+/**
+ * @param {Uint8Array} bytes
+ * @param {number} offset
+ * @param {number} length
+ * @returns {string}
+ */
 const ascii = (bytes, offset, length) =>
   String.fromCharCode(...bytes.subarray(offset, offset + length));
 
-/** Validate raster containers and dimensions without decoding pixels in the Worker. */
+/**
+ * Validate raster containers and dimensions without decoding pixels in the Worker.
+ * @param {Uint8Array} bytes
+ * @returns {{ mime_type: string; width: number; height: number }}
+ */
 export function inspectImage(bytes) {
   try {
     return inspectImageContainer(bytes);
@@ -63,6 +137,7 @@ export function inspectImage(bytes) {
 }
 
 const PARQUET_MAGIC = "PAR1";
+/** @returns {never} */
 const invalidParquet = () => {
   throw new HttpError(415, "Use a valid, unencrypted Parquet file");
 };
@@ -72,6 +147,8 @@ const invalidParquet = () => {
  * fits between them. Encrypted-footer files end in `PARE` and are refused.
  * The Worker never decodes the Thrift footer or any column data; readers
  * decode it in the browser.
+ * @param {unknown} bytes
+ * @returns {{ mime_type: string }}
  */
 export function inspectParquet(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length < 12) invalidParquet();
@@ -83,16 +160,24 @@ export function inspectParquet(bytes) {
   return { mime_type: PARQUET_MEDIA_TYPE };
 }
 
-/** The upload route's check: a raster image or a Parquet dataset, chosen by
+/**
+ * The upload route's check: a raster image or a Parquet dataset, chosen by
  * the leading bytes. `expected` is the content type an upload capability
  * bound, if any: bytes that are neither kind are refused with what that
- * upload takes. */
+ * upload takes.
+ * @param {Uint8Array} bytes
+ * @param {string} [expected]
+ * @returns {InspectedAsset}
+ */
 export function inspectAsset(bytes, expected) {
-  if (OUTPUT_ASSET_TYPES.includes(expected)) {
+  if (
+    expected !== undefined &&
+    /** @type {readonly string[]} */ (OUTPUT_ASSET_TYPES).includes(expected)
+  ) {
     try {
       return inspectOutputAsset(bytes, expected);
     } catch (error) {
-      throw new HttpError(415, error.message);
+      throw new HttpError(415, error instanceof Error ? error.message : String(error));
     }
   }
   if (bytes instanceof Uint8Array && bytes.length >= 4 && ascii(bytes, 0, 4) === PARQUET_MAGIC)
@@ -100,13 +185,17 @@ export function inspectAsset(bytes, expected) {
   try {
     return inspectImage(bytes);
   } catch (error) {
-    if (error?.status !== 415) throw error;
+    if (/** @type {{ status?: number } | null | undefined} */ (error)?.status !== 415) throw error;
     if (expected === PARQUET_MEDIA_TYPE)
       throw new HttpError(
         415,
         "This upload URL takes a Parquet file, and this file isn't one. Send a valid, unencrypted Parquet file.",
       );
-    if (IMAGE_MEDIA_TYPES.includes(expected)) throw error;
+    if (
+      expected !== undefined &&
+      /** @type {readonly string[]} */ (IMAGE_MEDIA_TYPES).includes(expected)
+    )
+      throw error;
     throw new HttpError(415, "Use a valid, static PNG, JPEG, or WebP image, or a Parquet file");
   }
 }
@@ -114,6 +203,11 @@ export function inspectAsset(bytes, expected) {
 const IMAGE_TOO_LARGE = "Images must be 5 MiB or smaller";
 const ASSET_MAX_BYTES = Math.max(IMAGE_MAX_BYTES, DATASET_MAX_BYTES);
 
+/**
+ * @param {{ headers: Headers; body: ReadableStream<Uint8Array> | null }} source
+ * @param {{ signal?: AbortSignal; tooLarge?: string; maxBytes?: number }} [options]
+ * @returns {Promise<Uint8Array>}
+ */
 export async function readImageBody(
   source,
   { signal, tooLarge = IMAGE_TOO_LARGE, maxBytes = IMAGE_MAX_BYTES } = {},
@@ -140,23 +234,32 @@ export async function readImageBody(
   }
 }
 
+/** @type {readonly [string, string][]} */
 const ASSET_HEADERS = [
   ["X-Content-Type-Options", "nosniff"],
   ["Cross-Origin-Resource-Policy", "same-origin"],
 ];
 
-/** Mark a response as private and uncacheable: refusals, errors and upload
+/**
+ * Mark a response as private and uncacheable: refusals, errors and upload
  * results. Refusals passed through from the Page host arrive with immutable
- * headers, so the result may be a copy. */
+ * headers, so the result may be a copy.
+ * @param {Response} response
+ * @returns {Response}
+ */
 export function privateImageResponse(response) {
   return setResponseHeaders(response, [["Cache-Control", "private, no-store"], ...ASSET_HEADERS]);
 }
 
-/** Mark asset bytes the caller was just allowed to read. An asset URL names
+/**
+ * Mark asset bytes the caller was just allowed to read. An asset URL names
  * the SHA-256 of its bytes, so a browser may keep them without revalidating.
  * Each request that reaches the Worker is still access-checked; bytes already
  * in a reader's cache stay there after their access is revoked. Shared caches
- * never store them. */
+ * never store them.
+ * @param {Response} response
+ * @returns {Response}
+ */
 export function servedAssetResponse(response) {
   return setResponseHeaders(response, [
     ["Cache-Control", "private, max-age=31536000, immutable"],
@@ -164,13 +267,21 @@ export function servedAssetResponse(response) {
   ]);
 }
 
+/**
+ * @param {AssetR2Object | null | undefined} object
+ * @param {string} pageId
+ * @param {string} assetId
+ * @returns {StoredImageMetadata}
+ */
 function storedImageMetadata(object, pageId, assetId) {
   const metadata = object?.customMetadata;
+  const contentType = object?.httpMetadata?.contentType;
   const width = Number(metadata?.width),
     height = Number(metadata?.height);
   if (
     !object ||
-    !IMAGE_MEDIA_TYPES.includes(object.httpMetadata?.contentType) ||
+    typeof contentType !== "string" ||
+    !(/** @type {readonly string[]} */ (IMAGE_MEDIA_TYPES).includes(contentType)) ||
     !Number.isInteger(object.size) ||
     object.size < 12 ||
     object.size > IMAGE_MAX_BYTES ||
@@ -188,18 +299,26 @@ function storedImageMetadata(object, pageId, assetId) {
   return {
     asset_id: assetId,
     asset_url: imageAssetUrl(pageId, assetId),
-    mime_type: object.httpMetadata.contentType,
+    mime_type: contentType,
     width,
     height,
     size: object.size,
   };
 }
 
+/**
+ * @param {AssetR2Object | null | undefined} object
+ * @param {string} pageId
+ * @param {string} assetId
+ * @returns {StoredDatasetMetadata}
+ */
 function storedDatasetMetadata(object, pageId, assetId) {
   const metadata = object?.customMetadata;
+  const contentType = object?.httpMetadata?.contentType;
   if (
     !object ||
-    ![PARQUET_MEDIA_TYPE, ...OUTPUT_ASSET_TYPES].includes(object.httpMetadata?.contentType) ||
+    typeof contentType !== "string" ||
+    ![PARQUET_MEDIA_TYPE, ...OUTPUT_ASSET_TYPES].includes(contentType) ||
     !Number.isInteger(object.size) ||
     object.size < 1 ||
     object.size > DATASET_MAX_BYTES ||
@@ -212,13 +331,28 @@ function storedDatasetMetadata(object, pageId, assetId) {
   return {
     asset_id: assetId,
     asset_url: imageAssetUrl(pageId, assetId),
-    mime_type: object.httpMetadata.contentType,
+    mime_type: contentType,
     size: object.size,
   };
 }
 
-const isDataset = (object) =>
-  [PARQUET_MEDIA_TYPE, ...OUTPUT_ASSET_TYPES].includes(object?.httpMetadata?.contentType);
+/**
+ * @param {AssetR2Object | null | undefined} object
+ * @returns {boolean}
+ */
+const isDataset = (object) => {
+  const contentType = object?.httpMetadata?.contentType;
+  return (
+    typeof contentType === "string" &&
+    [PARQUET_MEDIA_TYPE, ...OUTPUT_ASSET_TYPES].includes(contentType)
+  );
+};
+/**
+ * @param {AssetR2Object | null | undefined} object
+ * @param {string} pageId
+ * @param {string} assetId
+ * @returns {StoredImageMetadata | StoredDatasetMetadata}
+ */
 const storedAssetMetadata = (object, pageId, assetId) =>
   isDataset(object)
     ? storedDatasetMetadata(object, pageId, assetId)
@@ -229,6 +363,9 @@ const storedAssetMetadata = (object, pageId, assetId) =>
  * current Page access; this helper never grants access or reads another Page.
  * Images are retained for undo/offline peers, so HEAD is enough to preflight
  * insertion without downloading their bytes through the document queue.
+ * @param {AssetR2Bucket | null | undefined} bucket
+ * @param {{ pageId: string; assetId: string }} options
+ * @returns {Promise<StoredImageMetadata>}
  */
 export async function requireStoredImageAsset(bucket, { pageId, assetId }) {
   if (!validPageId(pageId) || !validAssetId(assetId))
@@ -244,10 +381,15 @@ export async function requireStoredImageAsset(bucket, { pageId, assetId }) {
   return storedImageMetadata(stored, pageId, assetId);
 }
 
-/** Resolve a validated dataset asset in this Page for insert_node and
+/**
+ * Resolve a validated dataset asset in this Page for insert_node and
  * set_source, with HEAD only. Like requireStoredImageAsset, the caller
  * enforces Page access. `mediaType`, when given, is the one the dataset must
- * be stored as; without it the stored record's `mime_type` is the answer. */
+ * be stored as; without it the stored record's `mime_type` is the answer.
+ * @param {AssetR2Bucket | null | undefined} bucket
+ * @param {{ pageId: string; assetId: string; mediaType?: string | null }} options
+ * @returns {Promise<StoredDatasetMetadata>}
+ */
 export async function requireStoredDatasetAsset(
   bucket,
   { pageId, assetId, mediaType = PARQUET_MEDIA_TYPE },
@@ -265,6 +407,10 @@ export async function requireStoredDatasetAsset(
   return dataset;
 }
 
+/**
+ * @param {string} what
+ * @returns {HttpError}
+ */
 const uploadMismatch = (what) =>
   new HttpError(
     400,
@@ -272,8 +418,13 @@ const uploadMismatch = (what) =>
     "upload_mismatch",
   );
 
-/** The content type and size an upload capability bound, checked before
- * anything is stored. */
+/**
+ * The content type and size an upload capability bound, checked before
+ * anything is stored.
+ * @param {UploadExpectation | undefined} expect
+ * @param {{ mime_type: string; size: number }} actual
+ * @returns {void}
+ */
 function checkExpected(expect, { mime_type, size }) {
   if (expect === undefined) return;
   if (!expect || typeof expect !== "object" || Array.isArray(expect))
@@ -283,10 +434,16 @@ function checkExpected(expect, { mime_type, size }) {
   if (expect.size !== undefined && expect.size !== size) throw uploadMismatch("size");
 }
 
-/** The asset id of `bytes`: the lowercase hex SHA-256 the asset is stored
- * under. */
+/**
+ * The asset id of `bytes`: the lowercase hex SHA-256 the asset is stored
+ * under.
+ * @param {Uint8Array} bytes
+ * @returns {Promise<string>}
+ */
 export async function assetIdOf(bytes) {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", /** @type {BufferSource} */ (bytes)),
+  );
   return Array.from(digest, (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
@@ -294,6 +451,14 @@ export async function assetIdOf(bytes) {
  * Store only validated original bytes, a raster or a Parquet dataset;
  * authorization belongs to the caller. `expect` is an upload capability's binding ({content_type, size}, each
  * optional); bytes that don't match it are refused before storage.
+ * @param {AssetR2Bucket} bucket
+ * @param {{
+ *   pageId: string;
+ *   bytes: Uint8Array;
+ *   contentTypes?: Array<string | null | undefined>;
+ *   expect?: UploadExpectation;
+ * }} options
+ * @returns {Promise<{ asset: PersistedAsset; duplicate: boolean }>}
  */
 export async function persistPageAsset(bucket, { pageId, bytes, contentTypes = [], expect }) {
   if (!validPageId(pageId)) throw new HttpError(400, "Invalid image reference");
@@ -304,7 +469,9 @@ export async function persistPageAsset(bucket, { pageId, bytes, contentTypes = [
     .map((type) => type?.split(";")[0].trim().toLowerCase())
     .find((type) => type === JSON_MEDIA_TYPE || type === CSV_MEDIA_TYPE);
   const inspected = inspectAsset(bytes, expect?.content_type ?? declaredText);
-  const dataset = !IMAGE_MEDIA_TYPES.includes(inspected.mime_type);
+  const dataset = !(
+    /** @type {readonly string[]} */ (IMAGE_MEDIA_TYPES).includes(inspected.mime_type)
+  );
   if (expect?.source && !dataset)
     throw new HttpError(
       415,
@@ -365,35 +532,60 @@ export async function persistPageAsset(bucket, { pageId, bytes, contentTypes = [
  * calls for: insert_image for a raster, an insert_node dataframe for a Parquet
  * dataset or CSV. A table follows its named source when the upload created one.
  * insert_image also needs alt text, which only the caller can write.
+ * @param {{ asset_id: string; mime_type: string }} asset
+ * @param {string} [sourceId]
  */
 function assetInsertOperation({ asset_id, mime_type }, sourceId) {
-  if (DATAFRAME_MEDIA_TYPES.includes(mime_type)) {
+  if (/** @type {readonly string[]} */ (DATAFRAME_MEDIA_TYPES).includes(mime_type)) {
+    /** @type {{ binding?: { source_id: string }; asset_id?: string; media_type?: string }} */
     const attrs = sourceId ? { binding: { source_id: sourceId } } : { asset_id };
     if (mime_type === CSV_MEDIA_TYPE) attrs.media_type = mime_type;
     return { op: "insert_node", type: "dataframe", attrs };
   }
-  return OUTPUT_ASSET_TYPES.includes(mime_type) ? null : { op: "insert_image", asset_id };
+  return /** @type {readonly string[]} */ (OUTPUT_ASSET_TYPES).includes(mime_type)
+    ? null
+    : { op: "insert_image", asset_id };
 }
 
 const FILE_TOO_LARGE = "Files must be 5 MiB or smaller";
-/** Read an image or dataset body under the shared asset ceiling. */
+/**
+ * Read an image or dataset body under the shared asset ceiling.
+ * @param {{ headers: Headers; body: ReadableStream<Uint8Array> | null }} source
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<Uint8Array>}
+ */
 export const readAssetBody = (source, { signal } = {}) =>
   readImageBody(source, { signal, maxBytes: ASSET_MAX_BYTES, tooLarge: FILE_TOO_LARGE });
+/** @type {readonly string[]} */
 const SERVED_MEDIA_TYPES = Object.freeze([
   ...IMAGE_MEDIA_TYPES,
   PARQUET_MEDIA_TYPE,
   ...OUTPUT_ASSET_TYPES,
 ]);
 
-/** An upload capability's binding from the Page host's authorization answer,
- * or undefined for an ordinary credential. */
+/**
+ * An upload capability's binding from the Page host's authorization answer,
+ * or undefined for an ordinary credential.
+ * @param {Response} access
+ * @returns {Promise<UploadExpectation | undefined>}
+ */
 async function grantedExpectation(access) {
-  const body = await access.json();
-  return body?.upload && typeof body.upload === "object" ? body.upload : undefined;
+  const body = /** @type {{ upload?: unknown } | null} */ (await access.json());
+  return body?.upload && typeof body.upload === "object"
+    ? /** @type {UploadExpectation} */ (body.upload)
+    : undefined;
 }
 
-/** After private storage, disclose the asset only if the host still admits
- * the caller. A create conflict leaves the uploaded bytes available to reuse. */
+/**
+ * After private storage, disclose the asset only if the host still admits
+ * the caller. A create conflict leaves the uploaded bytes available to reuse.
+ * @param {PersistedAsset} asset
+ * @param {boolean} duplicate
+ * @param {Response} access
+ * @param {boolean} named
+ * @param {Record<string, unknown>} [fields]
+ * @returns {Promise<Response>}
+ */
 export async function uploadReceipt(
   asset,
   duplicate,
@@ -405,18 +597,25 @@ export async function uploadReceipt(
     if (named && [400, 404, 409].includes(access.status)) {
       // Only source admission errors prove the host admitted this caller.
       // Preserve a proxy's non-JSON refusal and all authorization failures.
-      const refusal = await access
-        .clone()
-        .json()
-        .catch(() => null);
-      if (["invalid_source", "stale_source", "source_not_found"].includes(refusal?.code))
+      const refusal = /** @type {{ code?: string; [key: string]: unknown } | null} */ (
+        await access
+          .clone()
+          .json()
+          .catch(() => null)
+      );
+      if (
+        typeof refusal?.code === "string" &&
+        ["invalid_source", "stale_source", "source_not_found"].includes(refusal.code)
+      )
         return privateImageResponse(
           Response.json({ ...refusal, asset_id: asset.asset_id }, { status: access.status }),
         );
     }
     return privateImageResponse(access);
   }
-  const source = named ? await access.json() : {};
+  const source = /** @type {{ source_id?: string; [key: string]: unknown }} */ (
+    named ? await access.json() : {}
+  );
   return privateImageResponse(
     Response.json(
       { ...fields, ...source, insert: assetInsertOperation(asset, source.source_id) },
@@ -425,35 +624,46 @@ export async function uploadReceipt(
   );
 }
 
-/** authenticate() for the asset route. An upload with no credential at all
+/**
+ * authenticate() for the asset route. An upload with no credential at all
  * is most often an agent whose upload header was lost (curl drops an -H
  * value without a colon), so its refusal names the upload tool first. A
  * browser always sends Origin on a POST, so a person whose session cookie
  * lapsed keeps the sign-in message. Other routes keep authenticate()'s own
- * message. */
+ * message.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {boolean} upload
+ */
 export async function authenticateAssets(request, env, upload) {
   try {
     return await authenticate(request, env);
   } catch (error) {
+    const err = /** @type {{ code?: string; message?: string } | null | undefined} */ (error);
     if (
       upload &&
-      error?.code === "auth_required" &&
+      err?.code === "auth_required" &&
       !request.headers.has("authorization") &&
       !request.headers.has("cookie") &&
       !request.headers.has("origin")
     )
       throw new HttpError(
         401,
-        `Agents: call create_page_asset_upload for an upload URL and send the headers it returns. ${error.message}`,
+        `Agents: call create_page_asset_upload for an upload URL and send the headers it returns. ${err.message}`,
         "auth_required",
       );
     throw error;
   }
 }
 
-/** The request body of an upload. A capability bound to a size refuses a
+/**
+ * The request body of an upload. A capability bound to a size refuses a
  * different Content-Length before reading anything and reads no more than
- * that size; persistPageAsset checks the exact size after. */
+ * that size; persistPageAsset checks the exact size after.
+ * @param {Request} request
+ * @param {UploadExpectation | undefined} expect
+ * @returns {Promise<Uint8Array>}
+ */
 async function readUploadBody(request, expect) {
   const bound = expect?.size;
   if (bound === undefined)
@@ -466,18 +676,24 @@ async function readUploadBody(request, expect) {
       tooLarge: FILE_TOO_LARGE,
     });
   } catch (error) {
-    if (error?.status === 413) throw uploadMismatch("size");
+    if (/** @type {{ status?: number } | null | undefined} */ (error)?.status === 413)
+      throw uploadMismatch("size");
     throw error;
   }
 }
 
 const COPY_BODY_MAX_BYTES = 1024;
 
-/** The source Page a copy request names: `{"from_page_id": "<page id>"}`. */
+/**
+ * The source Page a copy request names: `{"from_page_id": "<page id>"}`.
+ * @param {Request} request
+ * @returns {Promise<string>}
+ */
 async function readCopySource(request) {
   const type = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
   if (type !== "application/json")
     throw new HttpError(415, "Send the source Page as JSON", "invalid_arguments");
+  /** @type {unknown} */
   let args;
   try {
     const bytes = await readImageBody(request, {
@@ -489,19 +705,20 @@ async function readCopySource(request) {
     if (error instanceof HttpError && error.status === 413) throw error;
     throw new HttpError(400, "The copy request must be JSON", "invalid_arguments");
   }
+  const record = /** @type {Record<string, unknown> | null} */ (
+    args && typeof args === "object" && !Array.isArray(args) ? args : null
+  );
   if (
-    !args ||
-    typeof args !== "object" ||
-    Array.isArray(args) ||
-    Object.keys(args).some((key) => key !== "from_page_id") ||
-    !validPageId(args.from_page_id)
+    !record ||
+    Object.keys(record).some((key) => key !== "from_page_id") ||
+    !validPageId(record.from_page_id)
   )
     throw new HttpError(
       400,
       "A copy takes from_page_id, the Page the dataset is on",
       "invalid_arguments",
     );
-  return args.from_page_id;
+  return /** @type {string} */ (record.from_page_id);
 }
 
 /**
@@ -515,6 +732,9 @@ async function readCopySource(request) {
  * Refusals carry the codes edit_page's `asset_from` reports
  * (dataset-copies.mjs): `dataset_not_found`, `not_a_dataset` and
  * `dataset_too_large`.
+ * @param {AssetR2Bucket} bucket
+ * @param {{ pageId: string; assetId: string; sourceId: string }} options
+ * @returns {Promise<{ asset: PersistedAsset; duplicate: boolean }>}
  */
 export async function copyDatasetAsset(bucket, { pageId, assetId, sourceId }) {
   const source = await bucket.head(imageAssetKey(sourceId, assetId));
@@ -564,6 +784,16 @@ export async function copyDatasetAsset(bucket, { pageId, assetId, sourceId }) {
  * check comes first and the source's second, and neither Page's storage is
  * touched until both pass: a caller who can't read the source learns only
  * what a read of the source's asset URL would tell them.
+ * @param {Request} request
+ * @param {PagesEnv & { PAGES_ASSETS?: AssetR2Bucket }} env
+ * @param {{
+ *   pageId: string;
+ *   assetId?: string;
+ *   authorize: (write: boolean, sourceAssetId?: string) => Promise<Response>;
+ *   authorizeSource?: (sourceId: string) => Promise<Response>;
+ *   identify?: () => Promise<unknown>;
+ * }} options
+ * @returns {Promise<Response>}
  */
 export async function handleImageAssets(
   request,
@@ -612,9 +842,11 @@ export async function handleImageAssets(
       const current = await authorize(true, expect?.source ? asset.asset_id : undefined);
       return await uploadReceipt(asset, duplicate, current, !!expect?.source);
     }
-    const key = imageAssetKey(pageId, assetId);
+    const key = imageAssetKey(pageId, /** @type {string} */ (assetId));
     const header = request.method === "GET" ? request.headers.get("Range") : null;
+    /** @type {{ offset: number; length: number } | null | undefined} */
     let range;
+    /** @type {AssetR2Object | null} */
     let object;
     if (header !== null) {
       const metadata = await bucket.head(key);
@@ -642,10 +874,13 @@ export async function handleImageAssets(
     }
     if (!object) throw new HttpError(404, "Asset not found");
     const contentType = object.httpMetadata?.contentType;
-    if (!SERVED_MEDIA_TYPES.includes(contentType)) throw new Error("Invalid stored asset type");
+    if (typeof contentType !== "string" || !SERVED_MEDIA_TYPES.includes(contentType))
+      throw new Error("Invalid stored asset type");
     // A dataset is data for the viewer to fetch, never a document to open:
     // navigating to it downloads the file.
-    const disposition = !IMAGE_MEDIA_TYPES.includes(contentType)
+    const disposition = !(
+      /** @type {readonly string[]} */ (IMAGE_MEDIA_TYPES).includes(contentType)
+    )
       ? `attachment; filename="${assetId}.${ASSET_EXTENSIONS[contentType]}"`
       : "inline";
     return servedAssetResponse(

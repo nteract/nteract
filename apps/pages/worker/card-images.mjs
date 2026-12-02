@@ -1,3 +1,4 @@
+// @ts-check
 // Grid card images: a raster of a Page's first screen, one per theme, drawn
 // by the owner's own browser (viewer/card-capture.mjs) and shown in the
 // library grid in place of the JSON card (model/page-card.mjs) when both
@@ -55,18 +56,54 @@ import { CARD_IMAGE_MAX_BYTES } from "../shared/card-images.mjs";
 import { timingFor } from "./server-timing.mjs";
 
 export { CARD_IMAGE_MAX_BYTES };
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesIdentity} PagesIdentity
+ * @typedef {import("../types/pages.d.ts").PagesR2Bucket} PagesR2Bucket
+ * @typedef {import("../types/pages.d.ts").PagesR2Object} PagesR2Object
+ * @typedef {"light" | "dark"} CardImageTheme
+ * @typedef {"webp" | "png" | "jpg"} CardImageExt
+ * @typedef {PagesR2Object & { httpEtag?: string }} CardR2Object
+ * @typedef {Omit<PagesR2Bucket, "head" | "get"> & {
+ *   head(key: string): Promise<CardR2Object | null>;
+ *   get(key: string, options?: Record<string, unknown>): Promise<CardR2Object | null>;
+ * }} CardR2Bucket
+ * @typedef {{
+ *   card_hash: string | null;
+ *   revision: number;
+ *   themes: Partial<Record<CardImageTheme, CardImageExt>>;
+ * }} CardImageRecord
+ * @typedef {{
+ *   card_hash: string;
+ *   light: string;
+ *   dark: string;
+ * }} CardImageView
+ * @typedef {<T>(read: () => Promise<T>) => Promise<T>} BucketMeasure
+ */
+
 /** The largest side an upload may have. Captures are 640×480
  * (viewer/card-raster.mjs); stored 1280×960 images stay readable until the
  * owner's library redraws them at 640×480 (viewer/card-shrink.mjs). */
 export const CARD_IMAGE_MAX_DIMENSION = 1600;
-export const CARD_IMAGE_THEMES = Object.freeze(["light", "dark"]);
+/** @type {readonly CardImageTheme[]} */
+export const CARD_IMAGE_THEMES = Object.freeze([
+  /** @type {const} */ ("light"),
+  /** @type {const} */ ("dark"),
+]);
 /** The shortest gap between two uploads of one theme of one Page. */
 export const CARD_IMAGE_UPLOAD_GAP_MS = 60_000;
 /** How long a reader's browser keeps an image. The URL names its hash, so a
  * kept copy is never stale; this only bounds how long a removed member's own
  * cache still holds one they already saw. */
 export const CARD_IMAGE_MAX_AGE_S = 86_400;
-const EXTENSIONS = Object.freeze({ "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" });
+/** @type {Readonly<Record<string, CardImageExt>>} */
+const EXTENSIONS = Object.freeze({
+  "image/webp": /** @type {const} */ ("webp"),
+  "image/png": /** @type {const} */ ("png"),
+  "image/jpeg": /** @type {const} */ ("jpg"),
+});
+/** @type {Readonly<Record<string, string>>} */
 const MEDIA_TYPES = Object.freeze(
   Object.fromEntries(Object.entries(EXTENSIONS).map(([type, ext]) => [ext, type])),
 );
@@ -80,18 +117,53 @@ export const CARD_IMAGE_REVISION_KEY = "host/card-image-revision";
 /** How many times a record swap re-reads after its put was refused. */
 const RECORD_ATTEMPTS = 3;
 
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 export const validCardHash = (value) => typeof value === "string" && HASH.test(value);
-export const validCardTheme = (value) => CARD_IMAGE_THEMES.includes(value);
+/**
+ * @param {unknown} value
+ * @returns {value is CardImageTheme}
+ */
+export const validCardTheme = (value) =>
+  typeof value === "string" && /** @type {readonly string[]} */ (CARD_IMAGE_THEMES).includes(value);
+/**
+ * @param {string} pageId
+ * @returns {string}
+ */
 export const cardImagePrefix = (pageId) => `pages/${pageId}/card/`;
+/**
+ * @param {string} pageId
+ * @returns {string}
+ */
 export const cardImagePointerKey = (pageId) => `${cardImagePrefix(pageId)}latest`;
+/**
+ * @param {string} pageId
+ * @param {string} hash
+ * @param {string} theme
+ * @param {string} ext
+ * @returns {string}
+ */
 export const cardImageKey = (pageId, hash, theme, ext) =>
   `${cardImagePrefix(pageId)}${hash}-${theme}.${ext}`;
+/**
+ * @param {string} pageId
+ * @param {string} hash
+ * @param {string} theme
+ * @param {string} ext
+ * @returns {string}
+ */
 export const cardImageUrl = (pageId, hash, theme, ext) =>
   `/api/pages/${pageId}/card-image/${hash}-${theme}.${ext}`;
 
-/** The upload's media type and extension. Refuses anything but a static
+/**
+ * The upload's media type and extension. Refuses anything but a static
  * WebP, PNG or JPEG (inspectImage reads the container, so SVG, HTML or a
- * renamed file never passes), and anything larger than a card. */
+ * renamed file never passes), and anything larger than a card.
+ * @param {Uint8Array} bytes
+ * @returns {{ mime_type: string; width: number; height: number; ext: CardImageExt }}
+ */
 export function inspectCardImage(bytes) {
   if (bytes.byteLength > CARD_IMAGE_MAX_BYTES)
     throw new HttpError(413, "Card images must be 300 KB or smaller", "card_image_too_large");
@@ -99,7 +171,7 @@ export function inspectCardImage(bytes) {
   try {
     inspected = inspectImage(bytes);
   } catch (error) {
-    if (error?.status === 415)
+    if (/** @type {{ status?: number } | null | undefined} */ (error)?.status === 415)
       throw new HttpError(415, "Use a WebP, PNG or JPEG card image", "invalid_card_image");
     throw error;
   }
@@ -108,7 +180,13 @@ export function inspectCardImage(bytes) {
   return { ...inspected, ext: EXTENSIONS[inspected.mime_type] };
 }
 
-/** `inspected`, when a claimed Content-Type agrees with the bytes. */
+/**
+ * `inspected`, when a claimed Content-Type agrees with the bytes.
+ * @template {{ mime_type: string }} T
+ * @param {T} inspected
+ * @param {string | null | undefined} contentType
+ * @returns {T}
+ */
 function matchesContentType(inspected, contentType) {
   const claimed = contentType?.split(";")[0].trim().toLowerCase();
   if (claimed && claimed !== "application/octet-stream" && claimed !== inspected.mime_type)
@@ -116,12 +194,21 @@ function matchesContentType(inspected, contentType) {
   return inspected;
 }
 
-/** A record `{ card_hash, revision, themes }` from its stored fields. A
- * theme whose extension isn't one this build writes counts as missing. */
+/**
+ * A record `{ card_hash, revision, themes }` from its stored fields. A
+ * theme whose extension isn't one this build writes counts as missing.
+ * @param {unknown} hash
+ * @param {unknown} revision
+ * @param {Record<string, string | undefined>} metadata
+ * @returns {CardImageRecord}
+ */
 function imageRecord(hash, revision, metadata) {
+  /** @type {Partial<Record<CardImageTheme, CardImageExt>>} */
   const themes = {};
-  for (const theme of CARD_IMAGE_THEMES)
-    if (MEDIA_TYPES[metadata[theme]]) themes[theme] = metadata[theme];
+  for (const theme of CARD_IMAGE_THEMES) {
+    const ext = metadata[theme];
+    if (ext && MEDIA_TYPES[ext]) themes[theme] = /** @type {CardImageExt} */ (ext);
+  }
   const number = Number(revision);
   return {
     card_hash: validCardHash(hash) ? hash : null,
@@ -130,7 +217,12 @@ function imageRecord(hash, revision, metadata) {
   };
 }
 
-/** The legacy pointer's record, or null. */
+/**
+ * The legacy pointer's record, or null.
+ * @param {CardR2Bucket} bucket
+ * @param {string} pageId
+ * @returns {Promise<CardImageRecord | null>}
+ */
 export async function readCardImagePointer(bucket, pageId) {
   const object = await bucket.head(cardImagePointerKey(pageId));
   if (!object) return null;
@@ -138,15 +230,23 @@ export async function readCardImagePointer(bucket, pageId) {
   return imageRecord(metadata.card_hash, metadata.revision, metadata);
 }
 
-/** The image record a card object's `customMetadata` holds, or undefined
+/**
+ * The image record a card object's `customMetadata` holds, or undefined
  * for the legacy shape (no object, or no `image_revision`), whose record is
- * the pointer's. */
+ * the pointer's.
+ * @param {Record<string, string | undefined> | null | undefined} metadata
+ * @returns {CardImageRecord | undefined}
+ */
 export function cardImageRecordOf(metadata) {
   if (typeof metadata?.image_revision !== "string") return undefined;
   return imageRecord(metadata.image_hash, metadata.image_revision, metadata);
 }
 
-/** The `customMetadata` fields that store `record` (null: none). */
+/**
+ * The `customMetadata` fields that store `record` (null: none).
+ * @param {CardImageRecord | null | undefined} record
+ * @returns {{ image_hash: string; image_revision: string; light: string; dark: string }}
+ */
 export function cardImageMetadata(record) {
   return {
     image_hash: record?.card_hash ?? "",
@@ -161,39 +261,62 @@ export function cardImageMetadata(record) {
  * (undefined: no object): its own, or the legacy pointer's when it holds
  * none. Only the legacy shape reads the bucket; `measure(read)` wraps that
  * read, for timing.
+ * @param {CardR2Bucket} bucket
+ * @param {string} pageId
+ * @param {Record<string, string | undefined> | null | undefined} metadata
+ * @param {BucketMeasure} [measure]
+ * @returns {Promise<CardImageRecord | null>}
  */
 export async function readCardImageRecord(bucket, pageId, metadata, measure = (read) => read()) {
   return cardImageRecordOf(metadata) ?? (await measure(() => readCardImagePointer(bucket, pageId)));
 }
 
-/** What a reader learns about a record: its hash only when every theme is
- * stored, and the image URLs. */
+/**
+ * What a reader learns about a record: its hash only when every theme is
+ * stored, and the image URLs.
+ * @param {string} pageId
+ * @param {CardImageRecord | null | undefined} pointer
+ * @returns {CardImageView | null}
+ */
 export function cardImageView(pageId, pointer) {
-  const complete =
-    !!pointer?.card_hash && CARD_IMAGE_THEMES.every((theme) => pointer.themes[theme]);
+  const hash = pointer?.card_hash;
+  const complete = !!hash && CARD_IMAGE_THEMES.every((theme) => pointer.themes[theme]);
   if (!complete) return null;
-  return {
-    card_hash: pointer.card_hash,
+  return /** @type {CardImageView} */ ({
+    card_hash: hash,
     ...Object.fromEntries(
       CARD_IMAGE_THEMES.map((theme) => [
         theme,
-        cardImageUrl(pageId, pointer.card_hash, theme, pointer.themes[theme]),
+        cardImageUrl(pageId, hash, theme, /** @type {CardImageExt} */ (pointer.themes[theme])),
       ]),
     ),
-  };
+  });
 }
 
-/** page_cards' bucket reads (page-cards.mjs readPageCards): the card
+/**
+ * page_cards' bucket reads (page-cards.mjs readPageCards): the card
  * object with its metadata, and the image view of its record. A current card
  * object is one read; a legacy one adds the pointer's. `measure(read)` wraps
- * each bucket read, for timing. */
+ * each bucket read, for timing.
+ * @param {CardR2Bucket} bucket
+ * @param {BucketMeasure} [measure]
+ */
 export function cardObjectReaders(bucket, measure = (read) => read()) {
   return {
+    /**
+     * @param {string} key
+     * @returns {Promise<{ text: string; metadata: Record<string, string> } | null>}
+     */
     readObject: (key) =>
       measure(async () => {
         const object = await bucket.get(key);
         return object ? { text: await object.text(), metadata: object.customMetadata ?? {} } : null;
       }),
+    /**
+     * @param {string} pageId
+     * @param {Record<string, string | undefined> | null | undefined} metadata
+     * @returns {Promise<CardImageView | null>}
+     */
     readImage: async (pageId, metadata) =>
       cardImageView(pageId, await readCardImageRecord(bucket, pageId, metadata, measure)),
   };
@@ -204,6 +327,8 @@ export function cardObjectReaders(bucket, measure = (read) => read()) {
  * its deadlines. `head()` answers the card fields and the image record (a
  * legacy object, or none, takes the legacy pointer's); `put()` writes the
  * card with the record it is given, fenced on `etag`.
+ * @param {CardR2Bucket} bucket
+ * @param {string} pageId
  */
 export function cardObjectStore(bucket, pageId) {
   return {
@@ -217,6 +342,10 @@ export function cardObjectStore(bucket, pageId) {
         image: await readCardImageRecord(bucket, pageId, metadata),
       };
     },
+    /**
+     * @param {{ card_hash: string; content_updated_at?: string | null; [key: string]: unknown }} bundle
+     * @param {{ etag?: string | null; image?: CardImageRecord | null }} options
+     */
     put: async (bundle, { etag, image }) => {
       const object = await bucket.put(cardKey(pageId), JSON.stringify(bundle), {
         httpMetadata: { contentType: "application/json" },
@@ -258,6 +387,21 @@ export function cardObjectStore(bucket, pageId) {
  * extension matches, and the new record keeps that key, so the cleanup never
  * deletes it. With another extension (a PNG redrawn as WebP), the record
  * names the new key and the cleanup deletes the old one.
+ * @param {CardR2Bucket} bucket
+ * @param {{
+ *   pageId: string;
+ *   hash: string;
+ *   theme: CardImageTheme;
+ *   bytes: Uint8Array;
+ *   contentType?: string | null;
+ *   revision?: number;
+ * }} options
+ * @returns {Promise<{
+ *   etag: string | undefined;
+ *   card_hash: string;
+ *   revision: number;
+ *   themes: Partial<Record<CardImageTheme, CardImageExt>>;
+ * }>}
  */
 export async function storeCardImage(
   bucket,
@@ -280,8 +424,10 @@ export async function storeCardImage(
       // reuse it. This stale record cannot authorize its deletion.
       throw new HttpError(409, "This card image is for an older first screen", "card_image_stale");
     }
-    const themes = { ...(same ? previous.themes : {}), [theme]: inspected.ext };
-    const kept = same ? Math.max(previous.revision, revision) : revision;
+    /** @type {Partial<Record<CardImageTheme, CardImageExt>>} */
+    const themes = { ...(same && previous ? previous.themes : {}), [theme]: inspected.ext };
+    const kept = same && previous ? Math.max(previous.revision, revision) : revision;
+    /** @type {CardImageRecord} */
     const record = { card_hash: hash, revision: kept, themes };
     const written = await bucket.put(cardKey(pageId), body, {
       httpMetadata: { contentType: "application/json" },
@@ -292,9 +438,10 @@ export async function storeCardImage(
     const keep = new Set(
       Object.entries(themes).map(([name, ext]) => cardImageKey(pageId, hash, name, ext)),
     );
-    const stale = previous?.card_hash
+    const prevHash = previous?.card_hash;
+    const stale = prevHash
       ? Object.entries(previous.themes)
-          .map(([name, ext]) => cardImageKey(pageId, previous.card_hash, name, ext))
+          .map(([name, ext]) => cardImageKey(pageId, prevHash, name, ext))
           .filter((key) => !keep.has(key))
       : [];
     await Promise.allSettled(stale.map((key) => bucket.delete(key)));
@@ -303,9 +450,14 @@ export async function storeCardImage(
   throw new HttpError(503, "Card image storage is busy; try again", "card_image_busy");
 }
 
-/** Delete `card.json`, the legacy pointer and the images either record
+/**
+ * Delete `card.json`, the legacy pointer and the images either record
  * names, plus orphans found in at most four prefix-listing pages when the
- * bucket lists. More may remain. */
+ * bucket lists. More may remain.
+ * @param {CardR2Bucket} bucket
+ * @param {string} pageId
+ * @returns {Promise<void>}
+ */
 export async function deleteCardObjects(bucket, pageId) {
   const keys = new Set([cardKey(pageId), cardImagePointerKey(pageId)]);
   const records = await Promise.all([
@@ -320,11 +472,12 @@ export async function deleteCardObjects(bucket, pageId) {
       for (const [theme, ext] of Object.entries(record.themes))
         keys.add(cardImageKey(pageId, record.card_hash, theme, ext));
   if (typeof bucket.list === "function") {
+    /** @type {string | undefined} */
     let cursor;
     // Bound purge work even when uploads have left many unreferenced objects.
     for (let page = 0; page < 4; page++) {
       const listed = await bucket.list({ prefix: cardImagePrefix(pageId), cursor });
-      for (const object of listed.objects ?? []) keys.add(object.key);
+      for (const object of listed.objects ?? []) if (object.key !== undefined) keys.add(object.key);
       if (!listed.truncated) break;
       cursor = listed.cursor;
     }
@@ -343,6 +496,17 @@ export async function deleteCardObjects(bucket, pageId) {
  * - `currentHash()` is the `card_hash` of the host's loaded document. An
  *   upload for any other hash is stale.
  * - `guard` admits one upload per theme per CARD_IMAGE_UPLOAD_GAP_MS.
+ * @param {{
+ *   args: { page_id?: unknown; hash?: unknown; theme?: unknown } | null | undefined;
+ *   pageId: string;
+ *   owner: string;
+ *   identity: PagesIdentity | null | undefined;
+ *   account: () => void;
+ *   currentHash: () => Promise<string | null> | string | null;
+ *   guard: CardImageGuard;
+ *   now?: number;
+ * }} options
+ * @returns {Promise<{ page_id: string; card_hash: string }>}
  */
 export async function authorizeCardImageUpload({
   args,
@@ -376,14 +540,28 @@ export async function authorizeCardImageUpload({
  * a restarted object admits one more upload, and the owner's scheduler
  * already waits two minutes between captures. */
 export class CardImageGuard {
+  /** @type {Map<string, number>} */
   #last = new Map();
+  /**
+   * @param {number} [gapMs]
+   */
   constructor(gapMs = CARD_IMAGE_UPLOAD_GAP_MS) {
     this.gapMs = gapMs;
   }
+  /**
+   * @param {string} theme
+   * @param {number} now
+   * @returns {number}
+   */
   wait(theme, now) {
     const last = this.#last.get(theme);
     return last === undefined ? 0 : Math.max(0, last + this.gapMs - now);
   }
+  /**
+   * @param {string} theme
+   * @param {number} now
+   * @returns {void}
+   */
   accept(theme, now) {
     this.#last.set(theme, now);
   }
@@ -399,18 +577,33 @@ const CARD_IMAGE_CODES = new Set([
   "card_image_busy",
 ]);
 
-/** A refusal as these routes answer it: a card image code and its
- * Retry-After stay; anything else is errorResponse's. */
+/**
+ * A refusal as these routes answer it: a card image code and its
+ * Retry-After stay; anything else is errorResponse's.
+ * @param {unknown} error
+ * @param {string} [stage]
+ * @returns {Response}
+ */
 export function cardImageRefusal(error, stage = "card-image") {
-  const response = CARD_IMAGE_CODES.has(error?.code)
-    ? Response.json({ error: error.message, code: error.code }, { status: error.status ?? 500 })
-    : errorResponse(error, stage);
-  if (error?.retryAfter) response.headers.set("Retry-After", String(error.retryAfter));
+  const err =
+    /** @type {{ code?: string; message?: string; status?: number; retryAfter?: number } | null | undefined} */ (
+      error
+    );
+  const response =
+    typeof err?.code === "string" && CARD_IMAGE_CODES.has(err.code)
+      ? Response.json({ error: err.message, code: err.code }, { status: err.status ?? 500 })
+      : errorResponse(error, stage);
+  if (err?.retryAfter) response.headers.set("Retry-After", String(err.retryAfter));
   return response;
 }
 
 // Refusals passed through from the Page host arrive with immutable headers,
 // so the result may be a copy.
+/**
+ * @param {Response} response
+ * @param {string} [cache]
+ * @returns {Response}
+ */
 function cardImageHeaders(response, cache = "private, no-store") {
   return setResponseHeaders(response, [
     ["Cache-Control", cache],
@@ -437,6 +630,16 @@ function cardImageHeaders(response, cache = "private, no-store") {
  * the Page host's record-only check (page-startup.mjs) for a shared one. A
  * grid of image cards boots no Page document, and a revoked grant fails the
  * host's check on the next fetch. A refusal reads as "not found".
+ * @param {Request} request
+ * @param {PagesEnv & { PAGES_ASSETS?: CardR2Bucket }} env
+ * @param {{
+ *   pageId: string;
+ *   file?: string;
+ *   authorizeUpload: (params: { hash: string; theme: CardImageTheme }) => Promise<Response>;
+ *   authorizeRead: (identity: PagesIdentity) => Promise<boolean> | boolean;
+ *   recheckUpload: () => Promise<Response>;
+ * }} options
+ * @returns {Promise<Response>}
  */
 export async function handleCardImage(
   request,
@@ -460,6 +663,7 @@ export async function handleCardImage(
     const identity = await authenticate(request, env);
     // An upload's bytes are read and checked before the host's check, so a
     // malformed body never spends the theme's one upload a minute.
+    /** @type {Uint8Array | undefined} */
     let bytes;
     let revision = 0;
     if (upload) {
@@ -468,9 +672,13 @@ export async function handleCardImage(
         tooLarge: "Card images must be 300 KB or smaller",
       });
       matchesContentType(inspectCardImage(bytes), request.headers.get("content-type"));
-      const access = await authorizeUpload({ hash, theme });
+      const access = await authorizeUpload({
+        hash: /** @type {string} */ (hash),
+        theme: /** @type {CardImageTheme} */ (theme),
+      });
       if (!access.ok) return cardImageHeaders(access);
-      revision = (await access.json()).revision;
+      const accessBody = /** @type {{ revision?: unknown }} */ (await access.json());
+      revision = /** @type {number} */ (accessBody.revision);
       if (!Number.isSafeInteger(revision) || revision < 1)
         throw new Error("The Page host answered no card image revision");
     } else if (!(await timingFor(request).measure("allowed", () => authorizeRead(identity)))) {
@@ -481,9 +689,9 @@ export async function handleCardImage(
     if (upload) {
       const stored = await storeCardImage(bucket, {
         pageId,
-        hash,
-        theme,
-        bytes,
+        hash: /** @type {string} */ (hash),
+        theme: /** @type {CardImageTheme} */ (theme),
+        bytes: /** @type {Uint8Array} */ (bytes),
         contentType: request.headers.get("content-type"),
         revision,
       });
@@ -500,6 +708,7 @@ export async function handleCardImage(
       );
     }
     if (pointer) {
+      /** @type {BucketMeasure} */
       const measure = (read) => timingFor(request).measure("r2", read);
       const card = await measure(() => bucket.head(cardKey(pageId)));
       const view = cardImageView(
@@ -508,7 +717,7 @@ export async function handleCardImage(
       );
       return cardImageHeaders(Response.json({ card_hash: view?.card_hash ?? null }));
     }
-    const [, imageHash, imageTheme, ext] = parsed;
+    const [, imageHash, imageTheme, ext] = /** @type {RegExpExecArray} */ (parsed);
     const key = cardImageKey(pageId, imageHash, imageTheme, ext);
     const object = await timingFor(request).measure("r2", () =>
       request.method === "HEAD" ? bucket.head(key) : bucket.get(key),

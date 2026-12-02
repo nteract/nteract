@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One paged listing (list_pages or list_projects) as a state machine.
  *
@@ -71,25 +72,78 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {{
+ *   query: string;
+ *   access: string | null;
+ *   sort: string;
+ *   projectId: string | null;
+ * }} ListingParams
+ * @typedef {
+ *   | { name: "idle" }
+ *   | { name: "loading"; key: string; params: ListingParams }
+ *   | { name: "refreshing"; key: string; params: ListingParams }
+ *   | { name: "revalidating"; key: string; params: ListingParams }
+ *   | { name: "ready"; params: ListingParams; cursor: string | null }
+ *   | { name: "more"; key: string; params: ListingParams; cursor: string }
+ *   | { name: "failed"; params: ListingParams; message: string; code: string | null }
+ *   | { name: "kept"; params: ListingParams; message: string; code: string | null }
+ *   | { name: "stalled"; params: ListingParams; cursor: string; message: string }
+ * } ListingState
+ * @typedef {
+ *   | { type: "load"; key: string; params: ListingParams }
+ *   | { type: "restore"; key: string; params: ListingParams }
+ *   | { type: "recall"; key: string; params: ListingParams }
+ *   | { type: "device"; key: string }
+ *   | { type: "more"; key: string }
+ *   | { type: "loaded"; key: string; cursor: string | null }
+ *   | { type: "failed"; key: string; message: string; code: string | null }
+ * } ListingEvent
+ * @typedef {
+ *   | { type: "fetch"; key: string; params: ListingParams; cursor: string | null }
+ *   | { type: "paint"; params: ListingParams }
+ *   | { type: "read"; key: string }
+ *   | { type: "recall"; key: string }
+ *   | { type: "show"; key: string; append: boolean }
+ *   | { type: "report"; message: string }
+ * } ListingEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {unknown} value */
 const isKey = (value) => typeof value === "string" && value !== "";
 const PARAMS = ["query", "access", "sort", "projectId"];
+/** @param {unknown} value */
 const nullableText = (value) => value === null || (typeof value === "string" && value !== "");
+/** @param {unknown} params */
 function checkParams(params) {
   check(params !== null && typeof params === "object", "params must be an object");
-  only(params, PARAMS);
-  for (const key of PARAMS) check(key in params, `params.${key} is required`);
-  check(typeof params.query === "string", "params.query must be a string");
-  check(nullableText(params.access), "params.access must be a string or null");
-  check(isKey(params.sort), "params.sort must be a string");
-  check(nullableText(params.projectId), "params.projectId must be a string or null");
+  const record = /** @type {Record<string, unknown>} */ (params);
+  only(record, PARAMS);
+  for (const key of PARAMS) check(key in record, `params.${key} is required`);
+  check(typeof record.query === "string", "params.query must be a string");
+  check(nullableText(record.access), "params.access must be a string or null");
+  check(isKey(record.sort), "params.sort must be a string");
+  check(nullableText(record.projectId), "params.projectId must be a string or null");
 }
-const fields = (head, keys) => (value) => {
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ */
+const fields = (head, keys) => /** @param {Record<string, unknown>} value */ (value) => {
   only(value, [head, ...keys]);
   if (keys.includes("key")) check(isKey(value.key), "key is required");
   if (keys.includes("params")) checkParams(value.params);
@@ -107,7 +161,9 @@ const fields = (head, keys) => (value) => {
       "code must be a string or null",
     );
 };
+/** @param {...string} keys */
 const state = (...keys) => fields("name", keys);
+/** @param {...string} keys */
 const event = (...keys) => fields("type", keys);
 
 export const listingSpec = Object.freeze({
@@ -191,6 +247,11 @@ export const REJECT = Object.freeze({
 /** States whose first page is in flight. */
 const FIRST_PAGE = new Set(["loading", "refreshing", "revalidating"]);
 
+/**
+ * @param {ListingState} current
+ * @param {ListingEvent} input
+ * @returns {import("../shared/machine.mjs").TransitionResult<ListingState, ListingEffect>}
+ */
 function transition(current, input) {
   if (input.type === "load")
     return {
@@ -231,6 +292,7 @@ function transition(current, input) {
     if (FIRST_PAGE.has(current.name)) return reject(current, REJECT.firstPage);
     if (current.name === "more") return reject(current, REJECT.loadingMore);
     if (current.name === "failed" || current.name === "kept") return reject(current, REJECT.reload);
+    if (current.name !== "ready" && current.name !== "stalled") return reject(current, REJECT.idle);
     if (current.cursor === null) return reject(current, REJECT.end);
     const { params, cursor } = current;
     return {
@@ -238,7 +300,13 @@ function transition(current, input) {
       effects: [{ type: "fetch", key: input.key, params, cursor }],
     };
   }
-  if (!FIRST_PAGE.has(current.name) && current.name !== "more") return reject(current, REJECT.idle);
+  if (
+    current.name !== "loading" &&
+    current.name !== "refreshing" &&
+    current.name !== "revalidating" &&
+    current.name !== "more"
+  )
+    return reject(current, REJECT.idle);
   if (input.key !== current.key) return reject(current, REJECT.stale);
   const append = current.name === "more";
   if (current.name === "revalidating" && input.type === "failed")
@@ -266,6 +334,6 @@ function transition(current, input) {
 
 export const listingMachine = defineMachine({
   ...listingSpec,
-  initial: { name: "idle" },
+  initial: /** @type {ListingState} */ ({ name: "idle" }),
   transition,
 });

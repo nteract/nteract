@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One host-written document a Page holds, on a replica, as a state machine:
  * the Page's sources document (model/sources-doc.mjs) and each view document
@@ -112,52 +113,129 @@ import { OPEN_ATTEMPTS, retryDelay } from "./comments-open-machine.mjs";
 
 export { OPEN_ATTEMPTS, retryDelay };
 
+/**
+ * @typedef {"named" | "derived" | "stored"} LookupVia
+ * @typedef {"named" | "derived"} ConnectedLookupVia
+ * @typedef {"named" | "derived" | "none" | "unaware" | "unreadable"} DiscoveryAnswer
+ * @typedef {
+ *   | { name: "closed"; id?: string; misses?: number; checked?: true }
+ *   | { name: "absent"; id?: string; misses?: number; cooling?: true; asked?: true }
+ *   | { name: "unserved"; id?: string }
+ *   | { name: "unreadable" }
+ *   | { name: "opening"; attempt: number; id: string; via: LookupVia; misses?: number }
+ *   | { name: "retrying"; attempt: number; id: string; via: ConnectedLookupVia; misses?: number }
+ *   | { name: "failed"; attempt: number; id: string; via: ConnectedLookupVia; misses?: number }
+ *   | { name: "ready"; id: string }
+ *   | { name: "retired" }
+ * } HostDocOpenState
+ * @typedef {
+ *   | { type: "discovered"; answer: "named"; id: string }
+ *   | { type: "discovered"; answer: "derived"; id: string; wait?: number }
+ *   | { type: "discovered"; answer: "none" | "unaware" | "unreadable" }
+ * } DiscoveredEvent
+ * @typedef {
+ *   | DiscoveredEvent
+ *   | { type: "wanted"; id: string }
+ *   | { type: "stored"; id: string }
+ *   | { type: "opened"; attempt: number }
+ *   | { type: "lookupFailed"; attempt: number }
+ *   | { type: "unknown"; attempt: number }
+ *   | { type: "timer"; attempt: number }
+ *   | { type: "cooled"; demanded?: true }
+ *   | { type: "retire" }
+ *   | { type: "close" }
+ * } HostDocOpenEvent
+ * @typedef {
+ *   | { type: "lookup"; attempt: number; id: string }
+ *   | { type: "cancel"; attempt: number }
+ *   | { type: "schedule"; attempt: number; delay: number }
+ *   | { type: "cool"; delay: number }
+ *   | { type: "clearTimer" }
+ *   | { type: "forget"; id: string }
+ *   | { type: "install"; attempt: number }
+ *   | { type: "uninstall" }
+ * } HostDocOpenEffect
+ */
+
 /** Derived lookups the host answers "none" before the replica rests: the
  * first and two retries, 1 s and 2 s apart. */
 export const MISSING_ATTEMPTS = 3;
 /** The look-again windows after each rest, widening; the last one holds. */
 export const LOOK_AGAIN_MS = Object.freeze([10_000, 30_000, 60_000]);
-/** The look-again window after the replica rested `misses` times. */
+/** The look-again window after the replica rested `misses` times.
+ * @param {number} misses
+ * @returns {number} */
 export const lookAgainDelay = (misses) => LOOK_AGAIN_MS[Math.min(misses, LOOK_AGAIN_MS.length) - 1];
 
 const ANSWERS = ["named", "derived", "none", "unaware", "unreadable"];
 const VIA = ["named", "derived", "stored"];
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const attempt = (value) =>
   check(
-    Number.isSafeInteger(value.attempt) && value.attempt > 0,
+    typeof value.attempt === "number" && Number.isSafeInteger(value.attempt) && value.attempt > 0,
     "attempt must be a positive integer",
   );
+/** @param {Record<string, unknown>} value */
 const id = (value) => check(typeof value.id === "string" && value.id !== "", "id is required");
+/** @param {Record<string, unknown>} value */
 const optionalId = (value) => value.id === undefined || id(value);
-const via = (value) => check(VIA.includes(value.via), `via is one of ${VIA.join(", ")}`);
-/** Only a lookup on a connection waits to retry or gives up. */
+/** @param {Record<string, unknown>} value */
+const via = (value) =>
+  check(
+    typeof value.via === "string" && VIA.includes(value.via),
+    `via is one of ${VIA.join(", ")}`,
+  );
+/** Only a lookup on a connection waits to retry or gives up.
+ * @param {Record<string, unknown>} value */
 const connectedVia = (value) =>
   check(value.via !== "stored", "a stored lookup neither retries nor fails");
+/** @param {Record<string, unknown>} value */
 const delay = (value) =>
-  check(Number.isSafeInteger(value.delay) && value.delay > 0, "delay must be positive");
+  check(
+    typeof value.delay === "number" && Number.isSafeInteger(value.delay) && value.delay > 0,
+    "delay must be positive",
+  );
+/** @param {Record<string, unknown>} value */
 const answer = (value) => {
-  check(ANSWERS.includes(value.answer), `answer is one of ${ANSWERS.join(", ")}`);
+  check(
+    typeof value.answer === "string" && ANSWERS.includes(value.answer),
+    `answer is one of ${ANSWERS.join(", ")}`,
+  );
   const carriesId = value.answer === "named" || value.answer === "derived";
   check(carriesId === (value.id !== undefined), "only a named or derived answer has an id");
   optionalId(value);
   check(
     value.wait === undefined ||
-      (value.answer === "derived" && Number.isSafeInteger(value.wait) && value.wait > 0),
+      (value.answer === "derived" &&
+        typeof value.wait === "number" &&
+        Number.isSafeInteger(value.wait) &&
+        value.wait > 0),
     "only a derived answer waits, a positive number of ms",
   );
 };
+/** @param {Record<string, unknown>} value */
 const optionalMisses = (value) =>
   check(
-    value.misses === undefined || (Number.isSafeInteger(value.misses) && value.misses > 0),
+    value.misses === undefined ||
+      (typeof value.misses === "number" && Number.isSafeInteger(value.misses) && value.misses > 0),
     "misses is a positive integer or absent",
   );
+/** @param {Record<string, unknown>} value */
 const closedShape = (value) => {
   optionalId(value);
   optionalMisses(value);
@@ -168,6 +246,7 @@ const closedShape = (value) => {
     "only a fresh closed replica reads this tab's copy",
   );
 };
+/** @param {Record<string, unknown>} value */
 const absentShape = (value) => {
   optionalId(value);
   optionalMisses(value);
@@ -177,12 +256,19 @@ const absentShape = (value) => {
   check(value.cooling === undefined || value.misses !== undefined, "only a rested lookup cools");
   check(value.asked === undefined || value.cooling === true, "only a cooling state is asked");
 };
+/** @param {Record<string, unknown>} value */
 const lookupMisses = (value) => {
   optionalMisses(value);
   check(value.misses === undefined || value.via === "derived", "only a derived lookup misses");
 };
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ * @param {...((value: Record<string, unknown>) => void)} checks
+ */
 const shape =
   (head, keys, ...checks) =>
+  /** @param {Record<string, unknown>} value */
   (value) => {
     only(value, [head, ...keys]);
     for (const fn of checks) fn(value);
@@ -313,9 +399,16 @@ export const REJECT = Object.freeze({
   checked: "This tab's copy was read; only a connection looks again",
 });
 
+/**
+ * @param {HostDocOpenState} state
+ * @param {HostDocOpenEffect[]} [effects]
+ * @returns {import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect>}
+ */
 const ok = (state, effects = []) => ({ state, effects });
 
-/** What leaving `state` needs: stop its lookup, its timer, or its handle. */
+/** What leaving `state` needs: stop its lookup, its timer, or its handle.
+ * @param {HostDocOpenState} state
+ * @returns {HostDocOpenEffect[]} */
 function leave(state) {
   if (state.name === "opening") return [{ type: "cancel", attempt: state.attempt }];
   if (state.name === "retrying") return [{ type: "clearTimer" }];
@@ -325,8 +418,14 @@ function leave(state) {
 }
 
 /** A lookup's state fields: `misses` stays with a derived lookup after the
- * replica rested, so its answer doesn't start another burst. */
-const lookup = (name, attempt, documentId, how, misses) => ({
+ * replica rested, so its answer doesn't start another burst.
+ * @param {"opening"} name
+ * @param {number} attempt
+ * @param {string} documentId
+ * @param {LookupVia} how
+ * @param {number} [misses]
+ * @returns {Extract<HostDocOpenState, { name: "opening" }>} */
+const openingLookup = (name, attempt, documentId, how, misses) => ({
   name,
   attempt,
   id: documentId,
@@ -334,13 +433,38 @@ const lookup = (name, attempt, documentId, how, misses) => ({
   ...(misses !== undefined && { misses }),
 });
 
+/**
+ * @param {"retrying" | "failed"} name
+ * @param {number} attempt
+ * @param {string} documentId
+ * @param {ConnectedLookupVia} how
+ * @param {number} [misses]
+ * @returns {Extract<HostDocOpenState, { name: "retrying" | "failed" }>}
+ */
+const connectedLookupState = (name, attempt, documentId, how, misses) => ({
+  name,
+  attempt,
+  id: documentId,
+  via: how,
+  ...(misses !== undefined && { misses }),
+});
+
+/**
+ * @param {HostDocOpenState} from
+ * @param {string} documentId
+ * @param {LookupVia} how
+ * @param {HostDocOpenEffect[]} [stop]
+ * @param {number} [misses]
+ */
 const start = (from, documentId, how, stop = leave(from), misses) =>
-  ok(lookup("opening", 1, documentId, how, misses), [
+  ok(openingLookup("opening", 1, documentId, how, misses), [
     ...stop,
     { type: "lookup", attempt: 1, id: documentId },
   ]);
 
-/** The state a discovery that names no readable document moves to. */
+/** The state a discovery that names no readable document moves to.
+ * @param {{ answer: "none" | "unaware" | "unreadable" }} event
+ * @returns {HostDocOpenState} */
 const quietState = (event) =>
   event.answer === "none"
     ? { name: "absent" }
@@ -348,22 +472,33 @@ const quietState = (event) =>
       ? { name: "unserved" }
       : { name: "unreadable" };
 
-/** The misses `state` carries for derived document `id`, if any. */
-const missesFor = (state, id) => (state.id === id ? state.misses : undefined);
+/** The misses `state` carries for derived document `id`, if any.
+ * @param {HostDocOpenState} state
+ * @param {string} id
+ * @returns {number | undefined} */
+const missesFor = (state, id) =>
+  "id" in state && "misses" in state && state.id === id ? state.misses : undefined;
 
 /** What leaving `state` for a connection's answer or a close needs: a
  * running stored lookup is cancelled and the repo's answer to it forgotten,
  * because an "unavailable" answer it left there would read as the host's on
- * a live link. */
+ * a live link.
+ * @param {HostDocOpenState} state
+ * @returns {HostDocOpenEffect[]} */
 const leaveLookup = (state) =>
   state.name === "opening" && state.via === "stored"
     ? [...leave(state), { type: "forget", id: state.id }]
     : leave(state);
 
+/**
+ * @param {HostDocOpenState} state
+ * @param {DiscoveredEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect>}
+ */
 function discovered(state, event) {
   if (state.name === "retired") return reject(state, REJECT.retired);
   const misses = event.answer === "derived" ? missesFor(state, event.id) : undefined;
-  if (misses !== undefined) {
+  if (event.answer === "derived" && misses !== undefined) {
     // A document that missed keeps its misses: what is left of its window
     // passes first, then one lookup runs.
     if (event.wait)
@@ -382,12 +517,16 @@ function discovered(state, event) {
     return start(state, event.id, event.answer, stop);
   }
   const next = quietState(event);
-  if (state.name === next.name && state.id === undefined) return reject(state, REJECT.same);
+  if (state.name === next.name && (!("id" in state) || state.id === undefined))
+    return reject(state, REJECT.same);
   return ok(next, stop);
 }
 
 /** Something asks for the document while no connection is admitted: a
- * fresh closed replica reads this tab's stored bytes, once. */
+ * fresh closed replica reads this tab's stored bytes, once.
+ * @param {HostDocOpenState} state
+ * @param {{ type: "stored"; id: string }} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect>} */
 function stored(state, event) {
   switch (state.name) {
     case "retired":
@@ -408,10 +547,16 @@ function stored(state, event) {
 
 /** A stored lookup opened nothing: this tab's copy was read, and the next
  * connection decides. The repo's "unavailable" answer is forgotten before
- * the next lookup of the id. */
+ * the next lookup of the id.
+ * @param {Extract<HostDocOpenState, { name: "opening" }>} state */
 const storedMiss = (state) =>
   ok({ name: "closed", checked: true }, [{ type: "forget", id: state.id }]);
 
+/**
+ * @param {HostDocOpenState} state
+ * @param {{ type: "wanted"; id: string }} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect>}
+ */
 function wanted(state, event) {
   switch (state.name) {
     case "retired":
@@ -435,12 +580,15 @@ function wanted(state, event) {
 
 /** The host answered lookup `state` that it holds no such document. A
  * first burst retries; after that, each miss rests the replica again behind
- * a wider window. */
+ * a wider window.
+ * @param {Extract<HostDocOpenState, { name: "opening" }> & { via: ConnectedLookupVia }} state
+ * @returns {import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect>} */
 function missing(state) {
   if (state.via === "named") return ok({ name: "unserved", id: state.id });
+  /** @type {HostDocOpenEffect} */
   const forget = { type: "forget", id: state.id };
   if (state.misses === undefined && state.attempt < MISSING_ATTEMPTS)
-    return ok(lookup("retrying", state.attempt, state.id, state.via), [
+    return ok(connectedLookupState("retrying", state.attempt, state.id, state.via), [
       forget,
       { type: "schedule", attempt: state.attempt, delay: retryDelay(state.attempt) },
     ]);
@@ -452,14 +600,20 @@ function missing(state) {
 }
 
 /** The closed state after `state`: a derived document that missed keeps its
- * id and misses. */
+ * id and misses.
+ * @param {HostDocOpenState} state
+ * @returns {HostDocOpenState} */
 const closedAfter = (state) =>
-  state.misses === undefined
-    ? { name: "closed" }
-    : { name: "closed", id: state.id, misses: state.misses };
+  "misses" in state && state.misses !== undefined && "id" in state && state.id !== undefined
+    ? { name: "closed", id: state.id, misses: state.misses }
+    : { name: "closed" };
 
+/**
+ * @param {HostDocOpenState} state
+ * @param {HostDocOpenEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect>}
+ */
 function transition(state, event) {
-  const current = (name) => state.name === name && state.attempt === event.attempt;
   switch (event.type) {
     case "discovered":
       return discovered(state, event);
@@ -468,27 +622,33 @@ function transition(state, event) {
     case "stored":
       return stored(state, event);
     case "opened":
-      if (!current("opening")) return reject(state, REJECT.stale);
+      if (state.name !== "opening" || state.attempt !== event.attempt)
+        return reject(state, REJECT.stale);
       return ok({ name: "ready", id: state.id }, [{ type: "install", attempt: event.attempt }]);
     case "lookupFailed":
-      if (!current("opening")) return reject(state, REJECT.stale);
+      if (state.name !== "opening" || state.attempt !== event.attempt)
+        return reject(state, REJECT.stale);
       if (state.via === "stored") return storedMiss(state);
       if (state.attempt >= OPEN_ATTEMPTS)
-        return ok(lookup("failed", state.attempt, state.id, state.via, state.misses));
-      return ok(lookup("retrying", state.attempt, state.id, state.via, state.misses), [
-        { type: "schedule", attempt: state.attempt, delay: retryDelay(state.attempt) },
-      ]);
+        return ok(connectedLookupState("failed", state.attempt, state.id, state.via, state.misses));
+      return ok(
+        connectedLookupState("retrying", state.attempt, state.id, state.via, state.misses),
+        [{ type: "schedule", attempt: state.attempt, delay: retryDelay(state.attempt) }],
+      );
     case "unknown":
-      if (!current("opening")) return reject(state, REJECT.stale);
+      if (state.name !== "opening" || state.attempt !== event.attempt)
+        return reject(state, REJECT.stale);
       if (state.via === "stored") return storedMiss(state);
-      return missing(state);
+      return missing({ ...state, via: state.via });
     case "timer":
-      if (!current("retrying")) return reject(state, REJECT.stale);
-      return ok(lookup("opening", state.attempt + 1, state.id, state.via, state.misses), [
+      if (state.name !== "retrying" || state.attempt !== event.attempt)
+        return reject(state, REJECT.stale);
+      return ok(openingLookup("opening", state.attempt + 1, state.id, state.via, state.misses), [
         { type: "lookup", attempt: state.attempt + 1, id: state.id },
       ]);
     case "cooled":
-      if (state.name !== "absent" || !state.cooling) return reject(state, REJECT.stale);
+      if (state.name !== "absent" || !state.cooling || state.id === undefined)
+        return reject(state, REJECT.stale);
       // The timer already fired: nothing is left to clear.
       if (state.asked || event.demanded) return start(state, state.id, "derived", [], state.misses);
       return ok({ name: "absent", id: state.id, misses: state.misses });
@@ -502,12 +662,12 @@ function transition(state, event) {
         return state.checked ? ok({ name: "closed" }) : reject(state, REJECT.closed);
       return ok(closedAfter(state), leaveLookup(state));
   }
-  throw new Error(`unknown event ${event.type}`);
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
 export const hostDocOpenMachine = defineMachine({
   ...hostDocOpenSpec,
-  initial: { name: "closed" },
+  initial: /** @type {HostDocOpenState} */ ({ name: "closed" }),
   transition,
 });
 
@@ -515,6 +675,9 @@ export const hostDocOpenMachine = defineMachine({
  * The `discovered` event for a discovery answer (/api/connect): what it says
  * about the sources document. `parse` reads a descriptor at a registered
  * format (model/document-types.mjs parseDocumentDescriptor).
+ * @param {{ documents?: Record<string, unknown> } | null | undefined} connection
+ * @param {(raw: unknown) => { type: string; id: string } | null | undefined} parse
+ * @returns {DiscoveredEvent}
  */
 export function discoveryEvent(connection, parse) {
   const documents = connection?.documents;

@@ -1,3 +1,4 @@
+// @ts-check
 // A view document (`pages.view`) as the viewer reads it, outside React. Its
 // input is one view replica (host-doc-replica.mjs): the replica's state says
 // whether there is a document at all, and the document's value says what it
@@ -21,6 +22,28 @@ import { combineLatest, distinctUntilChanged, map } from "rxjs";
 import { readView } from "../model/view-record.mjs";
 import { VIEW_MEDIA_TYPES } from "../shared/views.mjs";
 
+/**
+ * @typedef {"missing" | "unreadable" | "malformed" | "failed" | "closed" | "limit"} ViewUnavailableReason
+ * @typedef {Readonly<{
+ *   view_id: string;
+ *   title?: string;
+ *   media_type: string;
+ *   spec: unknown;
+ *   catalog_revision?: string;
+ *   data?: Readonly<Record<string, Readonly<import("../types/pages.d.ts").PagesSourceBinding>>>;
+ *   revision: string;
+ *   specText: string;
+ * }>} ProjectedView
+ * @typedef {Readonly<{ status: "pending" }>} PendingViewProjection
+ * @typedef {Readonly<{ status: "ready"; view: ProjectedView }>} ReadyViewProjection
+ * @typedef {Readonly<{ status: "unavailable"; reason: ViewUnavailableReason; sentence: string }>} UnavailableViewProjection
+ * @typedef {PendingViewProjection | ReadyViewProjection | UnavailableViewProjection} ViewProjection
+ * @typedef {{
+ *   state$: { state$: import("rxjs").Observable<{ name?: string } | null | undefined> };
+ *   doc$: import("rxjs").Observable<Record<string, unknown> | undefined>;
+ * }} ViewReplicaLike
+ */
+
 /** The media type a view holds in v1. */
 export const VIEW_MEDIA_TYPE = VIEW_MEDIA_TYPES[0];
 
@@ -33,7 +56,13 @@ export const VIEW_SENTENCES = Object.freeze({
   limit: "A Page shows at most 10 charts.",
 });
 
+/** @type {PendingViewProjection} */
 const PENDING = Object.freeze({ status: "pending" });
+/**
+ * @param {ViewUnavailableReason} reason
+ * @param {string} [sentence]
+ * @returns {UnavailableViewProjection}
+ */
 const unavailable = (reason, sentence = VIEW_SENTENCES[reason]) =>
   Object.freeze({ status: "unavailable", reason, sentence });
 
@@ -43,6 +72,9 @@ const unavailable = (reason, sentence = VIEW_SENTENCES[reason]) =>
  * record no host write produces is malformed, and a document that holds no
  * view yet (stored, with no revision) reads as not on this Page until its
  * first write lands.
+ * @param {string} viewId
+ * @param {Record<string, unknown> | undefined} doc
+ * @returns {ViewProjection}
  */
 export function projectView(viewId, doc) {
   if (doc === undefined) return PENDING;
@@ -77,7 +109,11 @@ export function projectView(viewId, doc) {
 }
 
 /** The projection for a replica in `state` (host-doc-open-machine.mjs) whose
- * document value is `doc`. */
+ * document value is `doc`.
+ * @param {string} viewId
+ * @param {{ name?: string } | null | undefined} state
+ * @param {Record<string, unknown> | undefined} doc
+ * @returns {ViewProjection} */
 export function viewProjection(viewId, state, doc) {
   switch (state?.name) {
     case "ready":
@@ -97,12 +133,16 @@ export function viewProjection(viewId, state, doc) {
 
 /** Two projections draw the same thing. A rewritten view always carries a
  * new revision; the title, data and spec text are compared as well, so a
- * document no host write produces still redraws when it changes. */
+ * document no host write produces still redraws when it changes.
+ * @param {ViewProjection} a
+ * @param {ViewProjection} b
+ * @returns {boolean} */
 export function sameProjection(a, b) {
   if (a === b) return true;
   if (a.status !== b.status) return false;
-  if (a.status === "unavailable") return a.reason === b.reason && a.sentence === b.sentence;
-  if (a.status !== "ready") return true;
+  if (a.status === "unavailable" && b.status === "unavailable")
+    return a.reason === b.reason && a.sentence === b.sentence;
+  if (a.status !== "ready" || b.status !== "ready") return true;
   const x = a.view;
   const y = b.view;
   return (
@@ -121,6 +161,9 @@ export function sameProjection(a, b) {
  * `doc$`): the current projection on subscribe, then each change that
  * draws differently. A change to the document that leaves the view the same
  * emits nothing.
+ * @param {string} viewId
+ * @param {ViewReplicaLike} replica
+ * @returns {import("rxjs").Observable<ViewProjection>}
  */
 export function viewStore(viewId, replica) {
   return combineLatest([replica.state$.state$, replica.doc$]).pipe(

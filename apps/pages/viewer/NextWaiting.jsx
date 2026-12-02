@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useRef } from "react";
 import { Inbox as InboxIcon } from "lucide-react";
 import { pageTitleSlug } from "../shared/routes.mjs";
@@ -5,8 +6,29 @@ import { reloadGate } from "./build-freshness.mjs";
 import { InboxNext } from "./comment-inbox-next.mjs";
 import { useStore } from "./store.mjs";
 
+/**
+ * @typedef {{
+ *   name: string;
+ *   principal: string | null;
+ *   waiting?: number;
+ * }} InboxCountSnapshot
+ * @typedef {{
+ *   store: import("./store.mjs").ReadableStore<InboxCountSnapshot>;
+ *   refresh: () => void;
+ * }} InboxCountLike
+ * @typedef {{
+ *   call: (operation: string, args: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<unknown>;
+ *   onOtherAccount?: () => void;
+ *   open: (pageId: string, options: { thread?: string; slug?: string | null }) => void;
+ *   count: InboxCountLike;
+ *   pageId: string;
+ *   threadId: string;
+ * }} NextWaitingProps
+ */
+
 /** The tab's one InboxNext, made on first use, so the threads it took the
- * person to last across Pages. */
+ * person to last across Pages.
+ * @type {InboxNext | null} */
 let shared = null;
 
 /**
@@ -25,15 +47,22 @@ let shared = null;
  * Page (the reload gate's drafts), so leaving it for another Page asks first.
  * Another account signing in starts over: nothing of the last account's shows,
  * and the list is read again for the thread on screen.
+ * @param {NextWaitingProps} props
  */
 export default function NextWaiting({ call, onOtherAccount, open, count, pageId, threadId }) {
   shared ??= new InboxNext({ call, onOtherAccount });
   const next = shared;
   const state = useStore(next.store);
   const counted = useStore(count.store);
-  const waiting = counted.name === "counted" ? counted.waiting : 0;
+  const waiting = counted.name === "counted" ? (counted.waiting ?? 0) : 0;
   useEffect(() => {
-    next.opener((id, { thread, title }) => open(id, { thread, slug: pageTitleSlug(title) }));
+    next.opener(
+      /**
+       * @param {string} id
+       * @param {{ thread?: string; title?: string }} target
+       */
+      (id, { thread, title }) => open(id, { thread, slug: pageTitleSlug(title) }),
+    );
   });
   useEffect(() => next.bind(counted.principal), [next, counted.principal]);
   useEffect(() => {
@@ -42,7 +71,8 @@ export default function NextWaiting({ call, onOtherAccount, open, count, pageId,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [count, counted.principal]);
   // The panel sends the read mark from its own effect, after this one.
-  const timer = useRef(null);
+  /** @type {import("react").MutableRefObject<ReturnType<typeof setTimeout> | undefined>} */
+  const timer = useRef(undefined);
   const ask = () => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => next.show(pageId, threadId));

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One dataframe table's renderer lifecycle (wordgard-dataframes.mjs runs it).
  *
@@ -35,23 +36,64 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"idle" | "waiting" | "scheduled" | "loading" | "mounted" | "parked" | "failed"} DataframeTableStateName
+ * @typedef {{ name: DataframeTableStateName; generation: number }} DataframeTableState
+ * @typedef {
+ *   | { type: "connect" }
+ *   | { type: "disconnect" }
+ *   | { type: "visible" }
+ *   | { type: "hidden" }
+ *   | { type: "timer"; generation: number }
+ *   | { type: "parkExpired"; generation: number }
+ *   | { type: "loaded"; generation: number }
+ *   | { type: "failed"; generation: number }
+ * } DataframeTableEvent
+ * @typedef {
+ *   | { type: "showStatus"; status: "waiting" | "loading" }
+ *   | { type: "observe" }
+ *   | { type: "unobserve" }
+ *   | { type: "startTimer"; timer: "delay" | "park"; generation: number }
+ *   | { type: "clearTimer" }
+ *   | { type: "load"; generation: number }
+ *   | { type: "mount"; generation: number }
+ *   | { type: "markMoved" }
+ *   | { type: "fail" }
+ *   | { type: "destroy" }
+ * } DataframeTableEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const generation = (value) => {
   check(
-    Number.isSafeInteger(value.generation) && value.generation >= 0,
+    typeof value.generation === "number" &&
+      Number.isSafeInteger(value.generation) &&
+      value.generation >= 0,
     "generation must be a non-negative integer",
   );
 };
+/** @param {Record<string, unknown>} value */
 const state = (value) => {
   only(value, ["name", "generation"]);
   generation(value);
 };
+/** @param {Record<string, unknown>} value */
 const plain = (value) => only(value, ["type"]);
+/** @param {Record<string, unknown>} value */
 const settled = (value) => {
   only(value, ["type", "generation"]);
   generation(value);
@@ -115,15 +157,23 @@ export const dataframeTableSpec = Object.freeze({
       failed: settled,
     },
     effects: {
+      /** @param {Record<string, unknown>} effect */
       showStatus(effect) {
         only(effect, ["type", "status"]);
-        check(["waiting", "loading"].includes(effect.status), "status is waiting or loading");
+        check(
+          typeof effect.status === "string" && ["waiting", "loading"].includes(effect.status),
+          "status is waiting or loading",
+        );
       },
       observe: plain,
       unobserve: plain,
+      /** @param {Record<string, unknown>} effect */
       startTimer(effect) {
         only(effect, ["type", "timer", "generation"]);
-        check(["delay", "park"].includes(effect.timer), "timer is delay or park");
+        check(
+          typeof effect.timer === "string" && ["delay", "park"].includes(effect.timer),
+          "timer is delay or park",
+        );
         generation(effect);
       },
       clearTimer: plain,
@@ -136,12 +186,32 @@ export const dataframeTableSpec = Object.freeze({
   },
 });
 
+/**
+ * @param {DataframeTableState} next
+ * @param {...DataframeTableEffect} effects
+ * @returns {import("../shared/machine.mjs").TransitionResult<DataframeTableState, DataframeTableEffect>}
+ */
 const ok = (next, ...effects) => ({ state: next, effects });
+/**
+ * @param {DataframeTableStateName} name
+ * @param {DataframeTableState} state
+ * @returns {DataframeTableState}
+ */
 const at = (name, { generation: current }) => ({ name, generation: current });
+/**
+ * @param {DataframeTableStateName} name
+ * @param {DataframeTableState} state
+ * @returns {DataframeTableState}
+ */
 const next = (name, { generation: current }) => ({ name, generation: current + 1 });
 
+/**
+ * @param {DataframeTableState} current
+ * @param {DataframeTableEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<DataframeTableState, DataframeTableEffect>}
+ */
 function transition(current, event) {
-  const fresh = event.generation === current.generation;
+  const fresh = "generation" in event && event.generation === current.generation;
   switch (event.type) {
     case "connect":
       if (current.name === "idle")
@@ -204,10 +274,11 @@ function transition(current, event) {
         ? ok(at("mounted", current), { type: "mount", generation: current.generation })
         : ok(at("failed", current), { type: "fail" });
   }
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
 export const dataframeTableMachine = defineMachine({
   ...dataframeTableSpec,
-  initial: { name: "idle", generation: 0 },
+  initial: /** @type {DataframeTableState} */ ({ name: "idle", generation: 0 }),
   transition,
 });

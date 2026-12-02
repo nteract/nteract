@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, Info, RefreshCw } from "lucide-react";
 import { observeResponses, request } from "./request.mjs";
@@ -5,15 +6,43 @@ import { BuildMonitor, reloadGate } from "./build-freshness.mjs";
 import { EDITOR_UNAVAILABLE } from "./editor-loader.mjs";
 import "./build-update.css";
 
+/**
+ * @typedef {{
+ *   key: string;
+ *   account: string;
+ *   pageId: string;
+ *   title: string;
+ *   markdown?: string;
+ * }} ReloadOutcomePage
+ * @typedef {{
+ *   ok?: boolean;
+ *   cancelled?: boolean;
+ *   message?: string;
+ *   reason?: "checkpointed" | "unsaved";
+ *   pages?: ReloadOutcomePage[];
+ * }} ReloadOutcome
+ * @typedef {{
+ *   session?: { pauseEdits?: (reason: string) => void } | null;
+ *   principal?: string | null;
+ *   onOpenPage: (pageId: string) => void;
+ *   editorUnavailable?: boolean;
+ * }} BuildUpdateProps
+ */
+
 // One monitor per tab. It outlives Page sessions: a deploy can land while the
 // library is showing, and a raised protocol floor applies to every Page.
-export const buildMonitor = new BuildMonitor({
+const BuildMonitorCtor =
+  /** @type {new (options: { fetchAdvertisement: () => Promise<unknown> }) => BuildMonitor} */ (
+    /** @type {unknown} */ (BuildMonitor)
+  );
+export const buildMonitor = new BuildMonitorCtor({
   fetchAdvertisement: () => request("/health", { cache: "no-store" }, { timeoutMs: 10_000 }),
 });
 observeResponses(buildMonitor.observeHeaders);
 
+/** @param {{ pageId: string; title: string; markdown?: string }} page */
 function downloadMarkdown({ pageId, title, markdown }) {
-  const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown" }));
+  const url = URL.createObjectURL(new Blob([markdown ?? ""], { type: "text/markdown" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = `${title.replace(/[^\w .-]+/g, "").trim() || pageId}.md`;
@@ -30,13 +59,16 @@ export const BUILD_UPDATE_MESSAGES = Object.freeze({
 
 /** principal: the signed-in account, so Open is offered only for its Pages.
  * onOpenPage(pageId) opens a Page in this tab. editorUnavailable: the editor
- * chunk failed to load, so this tab can't open Pages until it reloads. */
+ * chunk failed to load, so this tab can't open Pages until it reloads.
+ * @param {BuildUpdateProps} props */
 export function BuildUpdate({ session, principal, onOpenPage, editorUnavailable = false }) {
   const { state } = useSyncExternalStore(buildMonitor.subscribe, buildMonitor.getSnapshot);
-  const [reloading, setReloading] = useState(false),
-    [outcome, setOutcome] = useState(null),
-    [downloaded, setDownloaded] = useState(() => new Set()),
-    [acknowledged, setAcknowledged] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  /** @type {[ReloadOutcome | null, import("react").Dispatch<import("react").SetStateAction<ReloadOutcome | null>>]} */
+  const [outcome, setOutcome] = useState(/** @type {ReloadOutcome | null} */ (null));
+  /** @type {[Set<string>, import("react").Dispatch<import("react").SetStateAction<Set<string>>>]} */
+  const [downloaded, setDownloaded] = useState(() => new Set());
+  const [acknowledged, setAcknowledged] = useState(false);
   const required = state === "required";
   // A newer build usually explains a missing editor chunk; this tab can't edit
   // until it reloads either way.
@@ -47,15 +79,20 @@ export function BuildUpdate({ session, principal, onOpenPage, editorUnavailable 
   useEffect(() => {
     // This viewer's protocol is retired: keep what it already accepted saving,
     // but take no new edits, on this Page or any Page opened after it.
-    if (required) session?.pauseEdits("protocol");
+    if (required) session?.pauseEdits?.("protocol");
   }, [required, session]);
   // Opening another Page changes what Reload covers; ask again on the next click.
   useEffect(() => setOutcome(null), [session]);
   if (state === "current" && !editorUnavailable) return null;
+  /** @param {{ acceptCheckpoints?: boolean; discard?: string[] }} [options] */
   async function reload(options) {
     setReloading(true);
     setOutcome(null);
-    const result = await reloadGate.reload(options);
+    const gate =
+      /** @type {{ reload: (options?: { acceptCheckpoints?: boolean; discard?: string[] }) => Promise<ReloadOutcome> }} */ (
+        /** @type {unknown} */ (reloadGate)
+      );
+    const result = await gate.reload(options);
     if (!result.ok) {
       setOutcome(result.cancelled ? null : result);
       setDownloaded(new Set());
@@ -64,7 +101,7 @@ export function BuildUpdate({ session, principal, onOpenPage, editorUnavailable 
     }
   }
   function discardAndReload() {
-    void reload({ discard: outcome.pages.map((page) => page.key) });
+    void reload({ discard: (outcome?.pages ?? []).map((page) => page.key) });
   }
   const pages = outcome?.pages ?? [];
   const canDiscard =

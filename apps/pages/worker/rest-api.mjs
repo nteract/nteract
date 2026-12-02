@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The REST routes beside /mcp and /api/tools: `GET /api/pages` and
  * `PUT|DELETE /api/pages/<id>/tags/<tag>`. Each is a thin wrapper that turns
@@ -7,6 +8,10 @@
  */
 import { HttpError } from "./auth.mjs";
 
+/**
+ * @param {string} message
+ * @returns {HttpError}
+ */
 const invalid = (message) => new HttpError(400, message, "invalid_arguments");
 
 /**
@@ -23,8 +28,11 @@ const invalid = (message) => new HttpError(400, message, "invalid_arguments");
  * Every parameter becomes an own property, whatever its name: assigning
  * `__proto__` to a plain object sets nothing, and the argument check would
  * never see it.
+ * @param {URLSearchParams | Iterable<readonly [string, string]>} searchParams
+ * @returns {Record<string, unknown>}
  */
 export function listArguments(searchParams) {
+  /** @type {Map<string, string | number | boolean | null>} */
   const args = new Map();
   for (const [name, value] of searchParams) {
     if (args.has(name)) throw invalid(`\`${name.slice(0, 64)}\` was sent more than once`);
@@ -33,6 +41,11 @@ export function listArguments(searchParams) {
   return Object.fromEntries(args);
 }
 
+/**
+ * @param {string} name
+ * @param {string} value
+ * @returns {string | number | boolean | null}
+ */
 function coerce(name, value) {
   if (name === "limit" && /^[0-9]{1,15}$/.test(value)) return Number(value);
   if ((name === "in_trash" || name === "include_tags") && (value === "true" || value === "false"))
@@ -41,7 +54,10 @@ function coerce(name, value) {
   return value;
 }
 
-/** The tag a `/tags/<tag>` path segment names: percent-decoded once. */
+/** The tag a `/tags/<tag>` path segment names: percent-decoded once.
+ * @param {string} segment
+ * @returns {string}
+ */
 export function tagFromSegment(segment) {
   try {
     return decodeURIComponent(segment);

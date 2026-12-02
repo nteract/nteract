@@ -1,3 +1,4 @@
+// @ts-check
 /** What Pages asks of Kilo's web app to sign a person in: one page to send the
  * browser to, and one server-to-server call that trades the code Kilo sends
  * back, or a token Kilo minted for an agent, for the person it names.
@@ -36,6 +37,24 @@
 import { inviteEmail } from "./invite-email.mjs";
 import { BodyTooLargeError, readBoundedBytes } from "./http-safety.mjs";
 
+/**
+ * @typedef {(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>} KiloFetcher
+ * @typedef {{ id: string; name: string }} KiloOrganization
+ * @typedef {{
+ *   id: string;
+ *   name: string | null;
+ *   verifiedEmail?: string;
+ *   organizations: KiloOrganization[];
+ *   memberSearchProof?: string;
+ *   directoryCapabilities: string[];
+ *   refused?: undefined;
+ * }} KiloExchangeAccount
+ * @typedef {{ refused: "client" | "account" | "code" }} KiloCodeRefusal
+ * @typedef {{ refused: "client" | "account" | "token" }} KiloTokenRefusal
+ * @typedef {KiloExchangeAccount | KiloCodeRefusal} KiloCodeExchangeResult
+ * @typedef {KiloExchangeAccount | KiloTokenRefusal} KiloTokenExchangeResult
+ */
+
 /** Where Pages sends a browser to sign in. Kilo checks its own session there. */
 export const KILO_ENTER_PATH = "/pages-auth";
 /** Where Kilo sends the browser back, on the Pages site the audience names. */
@@ -71,7 +90,11 @@ export class KiloProtocolError extends Error {
 
 /** The URL that starts a sign-in at Kilo. `audience` is Kilo's name for this
  * Pages deployment, which it checks against its list; `state` comes back
- * unchanged on the callback. */
+ * unchanged on the callback.
+ * @param {string | URL} appUrl
+ * @param {{ audience: string; state: string }} params
+ * @returns {string}
+ */
 export function kiloEnterUrl(appUrl, { audience, state }) {
   const url = new URL(KILO_ENTER_PATH, appUrl);
   url.search = new URLSearchParams({ audience, state }).toString();
@@ -81,7 +104,10 @@ export function kiloEnterUrl(appUrl, { audience, state }) {
 /** The body of `response`, refused with `KiloProtocolError` past
  * `MAX_BODY_BYTES` and read as `KiloUnavailable` when the stream breaks off.
  * Shared with kilo-directory.mjs, which reads Kilo's answers the same
- * way. */
+ * way.
+ * @param {Response} response
+ * @returns {Promise<Uint8Array>}
+ */
 export async function readLimited(response) {
   try {
     return await readBoundedBytes(response.body, MAX_BODY_BYTES);
@@ -93,6 +119,7 @@ export async function readLimited(response) {
   }
 }
 
+/** @param {Response} response */
 const discard = async (response) => {
   try {
     await response.body?.cancel();
@@ -117,12 +144,25 @@ const discard = async (response) => {
  * a 403, which means the account is gone or blocked; and `"code"` for any
  * other 4xx, which means the code is forged, stale, or for another sign-in.
  * A refusal is its status, whatever its body holds. Throws `KiloUnavailable`
- * or `KiloProtocolError` otherwise. */
+ * or `KiloProtocolError` otherwise.
+ * @param {KiloFetcher} fetcher
+ * @param {{
+ *   appUrl: string | URL;
+ *   secret: string;
+ *   code: string;
+ *   audience: string;
+ *   state: string;
+ *   timeoutMs?: number;
+ * }} options
+ * @returns {Promise<KiloCodeExchangeResult>}
+ */
 export function exchangeKiloCode(
   fetcher,
   { appUrl, secret, code, audience, state, timeoutMs = DEFAULT_TIMEOUT_MS },
 ) {
-  return exchange(fetcher, { appUrl, secret, body: { code, audience, state }, timeoutMs }, "code");
+  return /** @type {Promise<KiloCodeExchangeResult>} */ (
+    exchange(fetcher, { appUrl, secret, body: { code, audience, state }, timeoutMs }, "code")
+  );
 }
 
 /** Trades a token Kilo minted for an agent for the person it names, at the
@@ -137,15 +177,30 @@ export function exchangeKiloCode(
  * 401. A refusal of the token is kept by the caller, so any other 4xx, such
  * as `invalid_request` or a 404 while Kilo deploys, throws
  * `KiloProtocolError` and is never read as one. Kilo's body is read, within
- * the size limit, only to pick among these. */
+ * the size limit, only to pick among these.
+ * @param {KiloFetcher} fetcher
+ * @param {{
+ *   appUrl: string | URL;
+ *   secret: string;
+ *   token: string;
+ *   audience: string;
+ *   timeoutMs?: number;
+ * }} options
+ * @returns {Promise<KiloTokenExchangeResult>}
+ */
 export function exchangeKiloToken(
   fetcher,
   { appUrl, secret, token, audience, timeoutMs = DEFAULT_TIMEOUT_MS },
 ) {
-  return exchange(fetcher, { appUrl, secret, body: { token, audience }, timeoutMs }, "token");
+  return /** @type {Promise<KiloTokenExchangeResult>} */ (
+    exchange(fetcher, { appUrl, secret, body: { token, audience }, timeoutMs }, "token")
+  );
 }
 
-/** The token exchange's 4xx: a refusal Kilo named, or `KiloProtocolError`. */
+/** The token exchange's 4xx: a refusal Kilo named, or `KiloProtocolError`.
+ * @param {Response} response
+ * @returns {Promise<KiloTokenRefusal>}
+ */
 async function tokenRefusal(response) {
   const { status } = response;
   if (status === 401) {
@@ -156,9 +211,13 @@ async function tokenRefusal(response) {
     await discard(response);
     throw new KiloProtocolError();
   }
+  /** @type {unknown} */
   let error;
   try {
-    error = JSON.parse(new TextDecoder().decode(await readLimited(response)))?.error;
+    const parsed = /** @type {Record<string, unknown> | null | undefined} */ (
+      JSON.parse(new TextDecoder().decode(await readLimited(response)))
+    );
+    error = parsed?.error;
   } catch (failure) {
     if (failure instanceof KiloUnavailable) throw failure;
     throw new KiloProtocolError();
@@ -174,13 +233,19 @@ async function tokenRefusal(response) {
  * trimmed to at most 200 and is the id when empty. An entry without a usable
  * id, and a repeat of an id, is dropped, and anything but an array is no
  * organizations: dropping can only remove access, so nothing here fails a
- * sign-in. Kilo's `role` is not read. */
+ * sign-in. Kilo's `role` is not read.
+ * @param {unknown} value
+ * @returns {KiloOrganization[]}
+ */
 export function kiloOrganizations(value) {
   if (!Array.isArray(value)) return [];
+  /** @type {Map<string, KiloOrganization>} */
   const organizations = new Map();
   for (const entry of value) {
     if (organizations.size === MAX_ORGANIZATIONS) break;
-    const id = entry?.id;
+    const record =
+      entry && typeof entry === "object" ? /** @type {Record<string, unknown>} */ (entry) : null;
+    const id = record?.id;
     if (
       typeof id !== "string" ||
       !id ||
@@ -189,7 +254,8 @@ export function kiloOrganizations(value) {
       organizations.has(id)
     )
       continue;
-    const name = typeof entry.name === "string" ? entry.name.trim().slice(0, MAX_NAME_LENGTH) : "";
+    const name =
+      typeof record?.name === "string" ? record.name.trim().slice(0, MAX_NAME_LENGTH) : "";
     organizations.set(id, { id, name: name || id });
   }
   return [...organizations.values()];
@@ -204,10 +270,17 @@ const MAX_CAPABILITY_LENGTH = 64;
  * characters, once, in Kilo's order. Kilo sends an empty list while member
  * search is off. Anything else, including no `directory` at all, offers
  * nothing; Pages ignores names it doesn't know later
- * (organization-directory.mjs). */
+ * (organization-directory.mjs).
+ * @param {unknown} directory
+ * @returns {string[]}
+ */
 export function kiloCapabilities(directory) {
-  const names = directory?.capabilities;
+  const names =
+    directory && typeof directory === "object"
+      ? /** @type {Record<string, unknown>} */ (directory).capabilities
+      : undefined;
   if (!Array.isArray(names)) return [];
+  /** @type {Set<string>} */
   const kept = new Set();
   for (const name of names) {
     if (kept.size === MAX_CAPABILITIES) break;
@@ -216,7 +289,19 @@ export function kiloCapabilities(directory) {
   return [...kept];
 }
 
+/**
+ * @param {KiloFetcher} fetcher
+ * @param {{
+ *   appUrl: string | URL;
+ *   secret: string;
+ *   body: Record<string, string>;
+ *   timeoutMs: number;
+ * }} options
+ * @param {"code" | "token"} credential
+ * @returns {Promise<KiloCodeExchangeResult | KiloTokenExchangeResult>}
+ */
 async function exchange(fetcher, { appUrl, secret, body, timeoutMs }, credential) {
+  /** @type {Response} */
   let response;
   try {
     response = await fetcher(new URL(KILO_EXCHANGE_PATH, appUrl), {
@@ -248,21 +333,27 @@ async function exchange(fetcher, { appUrl, secret, body, timeoutMs }, credential
     await discard(response);
     throw new KiloProtocolError();
   }
+  /** @type {Record<string, unknown> | null | undefined} */
   let answer;
   try {
-    answer = JSON.parse(new TextDecoder().decode(await readLimited(response)));
+    answer = /** @type {Record<string, unknown> | null | undefined} */ (
+      JSON.parse(new TextDecoder().decode(await readLimited(response)))
+    );
   } catch (error) {
     if (error instanceof KiloUnavailable) throw error;
     throw new KiloProtocolError();
   }
-  const user = answer?.user;
+  const user =
+    answer?.user && typeof answer.user === "object"
+      ? /** @type {Record<string, unknown>} */ (answer.user)
+      : null;
   const id = user?.id;
   if (typeof id !== "string" || !id || id.length > MAX_ID_LENGTH || id !== id.trim())
     throw new KiloProtocolError();
-  const name = typeof user.name === "string" ? user.name.trim().slice(0, MAX_NAME_LENGTH) : "";
+  const name = typeof user?.name === "string" ? user.name.trim().slice(0, MAX_NAME_LENGTH) : "";
   // Optional: a value that isn't a usable invitation address reads as no
   // address, never as a malformed answer.
-  const verifiedEmail = inviteEmail(user.verified_email);
+  const verifiedEmail = inviteEmail(user?.verified_email);
   const proof = answer?.member_search_proof;
   const memberSearchProof =
     typeof proof === "string" && proof && proof.length <= MAX_PROOF_LENGTH && !/\s/.test(proof)

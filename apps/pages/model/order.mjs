@@ -3,8 +3,9 @@ import * as A from "@automerge/automerge/slim";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 
 /**
- * @typedef {{ position?: unknown; [key: string]: unknown }} OrderedBlock
- * @typedef {{ blocks?: Record<string, OrderedBlock> }} BlocksDoc
+ * @typedef {import("../types/pages.d.ts").PageBlock} PageBlock
+ * @typedef {Partial<Pick<PageBlock, "position">>} OrderedBlock
+ * @typedef {{ readonly blocks?: Readonly<Record<string, OrderedBlock>> }} BlocksDoc
  */
 
 /**

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * A paste or drop that holds a table from another Page, as a state machine.
  *
@@ -43,18 +44,60 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {
+ *   | { name: "idle" }
+ *   | { name: "confirming"; token: number }
+ *   | { name: "copying"; token: number }
+ *   | { name: "failed"; message: string }
+ * } DataframeCopyState
+ * @typedef {
+ *   | { type: "start"; token: number }
+ *   | { type: "confirm"; token: number }
+ *   | { type: "decline"; token: number }
+ *   | { type: "copied"; token: number }
+ *   | { type: "failed"; token: number; message: string }
+ *   | { type: "problem"; message: string }
+ *   | { type: "cancel" }
+ * } DataframeCopyEvent
+ * @typedef {
+ *   | { type: "copy"; token: number }
+ *   | { type: "abort"; token: number }
+ *   | { type: "insert"; token: number }
+ * } DataframeCopyEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const token = (value) =>
-  check(Number.isSafeInteger(value.token) && value.token > 0, "token must be a positive integer");
+  check(
+    typeof value.token === "number" && Number.isSafeInteger(value.token) && value.token > 0,
+    "token must be a positive integer",
+  );
+/** @param {Record<string, unknown>} value */
 const message = (value) =>
   check(typeof value.message === "string" && value.message !== "", "message is required");
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ * @param {...((value: Record<string, unknown>) => void)} checks
+ */
 const shape =
   (head, keys, ...checks) =>
+  /** @param {Record<string, unknown>} value */
   (value) => {
     only(value, [head, ...keys]);
     for (const fn of checks) fn(value);
@@ -101,9 +144,23 @@ export const REJECT = Object.freeze({
   unasked: "Nothing is waiting for an answer",
 });
 
+/**
+ * @param {DataframeCopyState} state
+ * @param {DataframeCopyEffect[]} [effects]
+ * @returns {import("../shared/machine.mjs").TransitionResult<DataframeCopyState, DataframeCopyEffect>}
+ */
 const ok = (state, effects = []) => ({ state, effects });
+/**
+ * @param {DataframeCopyState} state
+ * @returns {state is Extract<DataframeCopyState, { name: "confirming" | "copying" }>}
+ */
 const held = (state) => state.name === "confirming" || state.name === "copying";
 
+/**
+ * @param {DataframeCopyState} state
+ * @param {DataframeCopyEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<DataframeCopyState, DataframeCopyEffect>}
+ */
 function transition(state, event) {
   switch (event.type) {
     case "start":
@@ -137,11 +194,11 @@ function transition(state, event) {
       if (state.name === "idle") return reject(state, REJECT.idle);
       return ok({ name: "idle" }, held(state) ? [{ type: "abort", token: state.token }] : []);
   }
-  throw new Error(`unknown event ${event.type}`);
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
 export const dataframeCopyMachine = defineMachine({
   ...dataframeCopySpec,
-  initial: { name: "idle" },
+  initial: /** @type {DataframeCopyState} */ ({ name: "idle" }),
   transition,
 });

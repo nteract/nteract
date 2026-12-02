@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * An image pasted or dropped into a comment composer, as a state machine.
  *
@@ -27,18 +28,57 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {
+ *   | { name: "idle" }
+ *   | { name: "uploading"; token: number }
+ *   | { name: "failed"; message: string }
+ * } CommentImageState
+ * @typedef {
+ *   | { type: "start"; token: number }
+ *   | { type: "uploaded"; token: number }
+ *   | { type: "failed"; token: number; message: string }
+ *   | { type: "problem"; message: string }
+ *   | { type: "cancel" }
+ * } CommentImageEvent
+ * @typedef {
+ *   | { type: "upload"; token: number }
+ *   | { type: "abort"; token: number }
+ *   | { type: "insert"; token: number }
+ * } CommentImageEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const token = (value) =>
-  check(Number.isSafeInteger(value.token) && value.token > 0, "token must be a positive integer");
+  check(
+    typeof value.token === "number" && Number.isSafeInteger(value.token) && value.token > 0,
+    "token must be a positive integer",
+  );
+/** @param {Record<string, unknown>} value */
 const message = (value) =>
   check(typeof value.message === "string" && value.message !== "", "message is required");
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ * @param {...((value: Record<string, unknown>) => void)} checks
+ */
 const shape =
   (head, keys, ...checks) =>
+  /** @param {Record<string, unknown>} value */
   (value) => {
     only(value, [head, ...keys]);
     for (const fn of checks) fn(value);
@@ -79,8 +119,18 @@ export const REJECT = Object.freeze({
   idle: "Nothing to cancel",
 });
 
+/**
+ * @param {CommentImageState} state
+ * @param {CommentImageEffect[]} [effects]
+ * @returns {import("../shared/machine.mjs").TransitionResult<CommentImageState, CommentImageEffect>}
+ */
 const ok = (state, effects = []) => ({ state, effects });
 
+/**
+ * @param {CommentImageState} state
+ * @param {CommentImageEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<CommentImageState, CommentImageEffect>}
+ */
 function transition(state, event) {
   switch (event.type) {
     case "start":
@@ -107,11 +157,11 @@ function transition(state, event) {
         state.name === "uploading" ? [{ type: "abort", token: state.token }] : [],
       );
   }
-  throw new Error(`unknown event ${event.type}`);
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
 export const commentImageMachine = defineMachine({
   ...commentImageSpec,
-  initial: { name: "idle" },
+  initial: /** @type {CommentImageState} */ ({ name: "idle" }),
   transition,
 });

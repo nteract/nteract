@@ -65,10 +65,76 @@ export function dependencyRecoveryStep(state, event) {
   return "blocked";
 }
 
+/** @typedef {import("./doc-store.mjs").DocStore} DocStore */
+/** @typedef {import("./wire.mjs").WireFrame} WireFrame */
+/** @typedef {import("./wire.mjs").WireTransport} WireTransport */
+
+/** @typedef {Record<string, unknown>} ClientDocContent */
+/** @typedef {A.Doc<ClientDocContent>} ClientDoc */
+
+/**
+ * @typedef {{
+ *   before: ClientDoc;
+ *   after: ClientDoc;
+ *   source: A.PatchSource | "rollback";
+ * }} ClientPatchInfo
+ */
+
+/** @typedef {{ kind: string; id: string; path: string[] }} SyncPeer */
+/** @typedef {"complete" | "failed" | "no-peers"} SyncOutcome */
+/** @typedef {"complete" | "failed" | "unavailable"} SyncPeerOutcome */
+/** @typedef {{ peer: SyncPeer; outcome: SyncPeerOutcome }} SyncPeerResult */
+
+/**
+ * @typedef {{
+ *   roundId?: string;
+ *   checkpoint: { heads: string[] };
+ *   outcome: SyncOutcome;
+ *   peers: SyncPeerResult[];
+ * }} SyncResult
+ */
+
+/**
+ * @typedef {{
+ *   resolve: (result: SyncResult) => void;
+ *   reject: (error: unknown) => void;
+ * }} SyncWaiter
+ */
+
+/**
+ * @typedef {Readonly<{
+ *   code: string;
+ *   message: string;
+ *   fatal: boolean;
+ *   doc: string;
+ *   r?: number;
+ *   correlated: boolean;
+ * }>} SyncRefusalEvent
+ */
+
+/**
+ * Method syntax keeps `clear` bivariant so custom timer handles (e.g. test turn
+ * timers) assign without widening to `any`.
+ * @typedef {{
+ *   set(fn: () => void, ms: number): unknown;
+ *   clear(timer: unknown): void;
+ * }} SyncTimer
+ */
+
+/**
+ * @typedef {{
+ *   change: { handle: ClientHandle; doc: ClientDoc; patches: A.Patch[]; patchInfo: ClientPatchInfo };
+ *   "ephemeral-message": { handle: ClientHandle; senderId: string; sender: SyncPeer; message: unknown };
+ *   delete: { handle: ClientHandle };
+ * }} ClientHandleEventMap
+ */
+
+/** @typedef {(payload: unknown) => void} ClientHandleListener */
+
 /**
  * @typedef {{
  *   id: string;
- *   doc: A.Doc<any> | null;
+ *   doc: ClientDoc | null;
  *   persisted: boolean;
  *   failure: unknown;
  *   refusedTerminal: boolean;
@@ -84,9 +150,9 @@ export function dependencyRecoveryStep(state, event) {
  *     recovery: "ready" | "retrying" | "suspended" | "blocked";
  *     inflight: number | null;
  *     again: boolean;
- *     waiters: Array<{ resolve: (result: any) => void; reject: (error: unknown) => void }>;
+ *     waiters: SyncWaiter[];
  *     has: boolean | undefined;
- *     timer: any;
+ *     timer: unknown;
  *   };
  * }} TreeState
  */
@@ -96,11 +162,11 @@ export class ClientHandle {
   #client;
   /** @type {string} */
   #treeId;
-  /** @type {Map<string, Set<Function>>} */
+  /** @type {Map<string, Set<ClientHandleListener>>} */
   #listeners = new Map();
   /** @type {boolean} */
   #deleted = false;
-  /** @type {any} */
+  /** @type {ClientDoc | undefined} */
   #lastDoc = undefined;
 
   /**
@@ -131,7 +197,7 @@ export class ClientHandle {
     await this.#client.find(this.documentId);
   }
 
-  /** @returns {any} */
+  /** @returns {ClientDoc | undefined} */
   doc() {
     if (this.#deleted) return undefined;
     const current = this.#client._docOf(this.#treeId);
@@ -149,8 +215,8 @@ export class ClientHandle {
    * Apply a local Automerge change synchronously, notify listeners, persist
    * asynchronously, and schedule outbound sync. Returns a promise that resolves
    * once persisted or rejects if local persistence fails.
-   * @param {(doc: any) => void} callback
-   * @param {A.ChangeOptions<any>} [options]
+   * @param {A.ChangeFn<ClientDocContent>} callback
+   * @param {A.ChangeOptions<ClientDocContent>} [options]
    * @returns {Promise<void>}
    */
   change(callback, options) {
@@ -161,7 +227,7 @@ export class ClientHandle {
   /**
    * Transform the document directly (e.g. `A.change`, `A.merge`,
    * `A.loadIncremental`), persist added changes, and schedule outbound sync.
-   * @param {(doc: any) => any} callback
+   * @param {(doc: ClientDoc) => ClientDoc | null | undefined | void} callback
    * @returns {Promise<void>}
    */
   async update(callback) {
@@ -180,8 +246,10 @@ export class ClientHandle {
   }
 
   /**
-   * @param {string} event
-   * @param {Function} listener
+   * @template {keyof ClientHandleEventMap} K
+   * @param {K} event
+   * @param {(payload: ClientHandleEventMap[K]) => void} listener
+   * @returns {this}
    */
   on(event, listener) {
     let set = this.#listeners.get(event);
@@ -189,16 +257,18 @@ export class ClientHandle {
       set = new Set();
       this.#listeners.set(event, set);
     }
-    set.add(listener);
+    set.add(/** @type {ClientHandleListener} */ (listener));
     return this;
   }
 
   /**
-   * @param {string} event
-   * @param {Function} listener
+   * @template {keyof ClientHandleEventMap} K
+   * @param {K} event
+   * @param {(payload: ClientHandleEventMap[K]) => void} listener
+   * @returns {this}
    */
   once(event, listener) {
-    /** @param {any} payload */
+    /** @param {ClientHandleEventMap[K]} payload */
     const wrapped = (payload) => {
       this.off(event, wrapped);
       listener(payload);
@@ -207,17 +277,20 @@ export class ClientHandle {
   }
 
   /**
-   * @param {string} event
-   * @param {Function} listener
+   * @template {keyof ClientHandleEventMap} K
+   * @param {K} event
+   * @param {(payload: ClientHandleEventMap[K]) => void} listener
+   * @returns {this}
    */
   off(event, listener) {
-    this.#listeners.get(event)?.delete(listener);
+    this.#listeners.get(event)?.delete(/** @type {ClientHandleListener} */ (listener));
     return this;
   }
 
   /**
-   * @param {string} event
-   * @param {any} payload
+   * @template {keyof ClientHandleEventMap} K
+   * @param {K} event
+   * @param {ClientHandleEventMap[K]} payload
    */
   _emit(event, payload) {
     const set = this.#listeners.get(event);
@@ -233,7 +306,7 @@ export class ClientHandle {
     this.#listeners.clear();
   }
 
-  /** @param {any} doc */
+  /** @param {ClientDoc | null | undefined} doc */
   _snapshotDoc(doc) {
     if (!this.#deleted && doc !== undefined && doc !== null) this.#lastDoc = doc;
   }
@@ -250,7 +323,7 @@ export class SyncClient {
   #deleting = new Map();
   #closed = false;
   #round = 0;
-  /** @type {{ transport: any; hostId: string } | null} */
+  /** @type {{ transport: WireTransport; hostId: string } | null} */
   #conn = null;
   #frame = 0;
   #peerId;
@@ -259,25 +332,28 @@ export class SyncClient {
   /**
    * Use `SyncClient.load`, which loads persisted trees from `store` first.
    * @param {{
-   *   store: import("./doc-store.mjs").DocStore;
+   *   store: DocStore;
    *   maxRecordBytes?: number;
    *   maxSnapshotBytes?: number;
    *   syncTimeoutMs?: number;
-   *   syncTimer?: { set: (fn: () => void, ms: number) => any; clear: (timer: any) => void };
+   *   syncTimer?: SyncTimer;
    *   scheduleLocalSync?: (id: string, start: () => void) => void;
-   *   onRefusal?: (refusal: Readonly<Record<string, unknown>>) => void;
+   *   onRefusal?: (refusal: SyncRefusalEvent) => void;
    *   peerId?: string;
    * }} options
    */
   constructor(options) {
+    /** @type {SyncTimer} */
+    const defaultTimer = {
+      set: (fire, ms) => setTimeout(fire, ms),
+      clear: (timer) =>
+        clearTimeout(/** @type {ReturnType<typeof setTimeout> | undefined} */ (timer)),
+    };
     this.#opts = {
       maxRecordBytes: options.maxRecordBytes ?? 16 * 1024 * 1024,
       maxSnapshotBytes: options.maxSnapshotBytes ?? 16 * 1024 * 1024,
       syncTimeoutMs: options.syncTimeoutMs ?? 10_000,
-      syncTimer: options.syncTimer ?? {
-        set: (fire, ms) => setTimeout(fire, ms),
-        clear: (timer) => clearTimeout(timer),
-      },
+      syncTimer: options.syncTimer ?? defaultTimer,
       scheduleLocalSync: options.scheduleLocalSync ?? ((_id, start) => queueMicrotask(start)),
       onRefusal: options.onRefusal ?? (() => {}),
     };
@@ -304,7 +380,11 @@ export class SyncClient {
       const tree = this.#tree(id);
       tree.persisted = true;
       tree.sync.state = decodeSyncState(await this.#store.syncState(id));
-      const joined = concat([stored.snapshot, ...stored.chunks].filter(Boolean));
+      const joined = concat(
+        [stored.snapshot, ...stored.chunks].filter(
+          /** @returns {part is Uint8Array} */ (part) => part !== null,
+        ),
+      );
       if (joined.byteLength) tree.doc = A.load(joined);
     }
   }
@@ -313,7 +393,7 @@ export class SyncClient {
 
   /**
    * Create a new document locally, persist it, and return its handle.
-   * @param {any} [initialValue]
+   * @param {ClientDocContent} [initialValue]
    * @param {{ docId?: string | Uint8Array }} [options]
    * @returns {Promise<ClientHandle>}
    */
@@ -407,7 +487,7 @@ export class SyncClient {
    * schedule outbound sync. Snapshots (chunk type 0) are bounded by
    * `maxSnapshotBytes`; loose changes (chunk type 1) by `maxRecordBytes`.
    * @param {string | Uint8Array} rawId
-   * @param {Uint8Array | A.Doc<any>} input
+   * @param {Uint8Array | ClientDoc} input
    * @returns {Promise<void>}
    */
   async store(rawId, input) {
@@ -438,7 +518,7 @@ export class SyncClient {
     const beforeHeads = A.getHeads(base);
     /** @type {A.Patch[]} */
     let patches = [];
-    /** @type {A.PatchInfo<any> | null} */
+    /** @type {A.PatchInfo<ClientDocContent> | null} */
     let patchInfo = null;
     let next;
     try {
@@ -462,6 +542,7 @@ export class SyncClient {
     if (added.length) {
       tree.held += 1;
       if (tree.handles.size) {
+        /** @type {ClientPatchInfo} */
         const info = patchInfo ?? { before: base, after: next, source: "loadIncremental" };
         for (const handle of Array.from(tree.handles))
           handle._emit("change", { handle, doc: next, patches, patchInfo: info });
@@ -600,7 +681,7 @@ export class SyncClient {
 
   /**
    * Attach the authenticated host socket (wire.mjs transport). One at a time.
-   * @param {any} transport
+   * @param {WireTransport} transport
    * @param {{ hostId?: string }} [options]
    */
   addConnection(transport, { hostId = "pages-host" } = {}) {
@@ -615,7 +696,7 @@ export class SyncClient {
       tree.sync.inflight = null;
       this.#opts.syncTimer.clear(tree.sync.timer);
     }
-    transport.onMessage((/** @type {any} */ frame) => {
+    transport.onMessage((frame) => {
       if (this.#conn === conn) this.#onFrame(frame);
     });
     transport.onClose(() => {
@@ -638,7 +719,7 @@ export class SyncClient {
   /**
    * Current loaded Automerge document for `rawId`, or `null` when absent.
    * @param {string | Uint8Array} rawId
-   * @returns {any}
+   * @returns {ClientDoc | null}
    */
   doc(rawId) {
     this.#assertOpen("doc");
@@ -652,6 +733,7 @@ export class SyncClient {
    * Run one sync round for `rawId` and return its outcome.
    * @param {string | Uint8Array} rawId
    * @param {{ create?: boolean; signal?: AbortSignal }} [options]
+   * @returns {Promise<SyncResult>}
    */
   async synchronizeTree(rawId, { create = false, signal } = {}) {
     this.#assertOpen("synchronize");
@@ -675,7 +757,7 @@ export class SyncClient {
     return !!tree && hasData(tree);
   }
 
-  /** @param {string} treeId */
+  /** @param {string} treeId @returns {ClientDoc | undefined} */
   _docOf(treeId) {
     return this.#trees.get(treeId)?.doc ?? undefined;
   }
@@ -683,8 +765,8 @@ export class SyncClient {
   /**
    * @param {string} treeId
    * @param {ClientHandle} sourceHandle
-   * @param {(doc: any) => void} callback
-   * @param {A.ChangeOptions<any>} [options]
+   * @param {A.ChangeFn<ClientDocContent>} callback
+   * @param {A.ChangeOptions<ClientDocContent>} [options]
    * @returns {Promise<void>}
    */
   _change(treeId, sourceHandle, callback, options) {
@@ -696,11 +778,11 @@ export class SyncClient {
     const beforeHeads = A.getHeads(before);
     /** @type {A.Patch[]} */
     let patches = [];
-    /** @type {A.PatchInfo<any> | null} */
+    /** @type {A.PatchInfo<ClientDocContent> | null} */
     let patchInfo = null;
+    /** @type {A.ChangeOptions<ClientDocContent>} */
     const changeOpts = {
       ...options,
-      /** @param {A.Patch[]} p @param {A.PatchInfo<any>} info */
       patchCallback(p, info) {
         patches = p;
         patchInfo = info;
@@ -729,6 +811,7 @@ export class SyncClient {
       for (const handle of Array.from(tree.handles)) handle._snapshotDoc(rolledBack);
       queueMicrotask(() => {
         if (this.#closed || tree.deleted || tree.doc !== rolledBack) return;
+        /** @type {ClientPatchInfo} */
         const info = { before: next, after: rolledBack, source: "rollback" };
         for (const handle of Array.from(tree.handles))
           handle._emit("change", {
@@ -745,6 +828,7 @@ export class SyncClient {
     tree.doc = next;
     tree.refusedTerminal = false;
     tree.held += 1;
+    /** @type {ClientPatchInfo} */
     const info = patchInfo ?? { before, after: next, source: "change" };
     for (const handle of Array.from(tree.handles))
       handle._emit("change", { handle, doc: next, patches, patchInfo: info });
@@ -781,7 +865,7 @@ export class SyncClient {
 
   /**
    * @param {string} treeId
-   * @param {(doc: any) => any} callback
+   * @param {(doc: ClientDoc) => ClientDoc | null | undefined | void} callback
    */
   async _update(treeId, callback) {
     this.#assertOpen("update");
@@ -812,6 +896,7 @@ export class SyncClient {
     tree.doc = next;
     tree.refusedTerminal = false;
     tree.held += 1;
+    /** @type {ClientPatchInfo} */
     const info = { before, after: next, source: "change" };
     for (const handle of Array.from(tree.handles))
       handle._emit("change", { handle, doc: next, patches: [], patchInfo: info });
@@ -859,6 +944,7 @@ export class SyncClient {
 
   // ---- Sync protocol --------------------------------------------------------
 
+  /** @returns {SyncPeer} */
   #peer() {
     return {
       kind: "pages-host",
@@ -886,9 +972,9 @@ export class SyncClient {
     }
     /** @type {Uint8Array | null} */
     let m = null;
-    /** @type {A.Doc<any> | null} */
+    /** @type {ClientDoc | null} */
     let tempInit = null;
-    /** @type {A.Doc<any> | null} */
+    /** @type {ClientDoc | null} */
     let tempClone = null;
     try {
       const base = tree.doc ?? (tempInit = A.init());
@@ -923,16 +1009,24 @@ export class SyncClient {
       tree.sync.state = A.decodeSyncState(A.encodeSyncState(tree.sync.state));
       this.#finishRound(tree, "failed");
     }, this.#opts.syncTimeoutMs);
-    tree.sync.timer?.unref?.();
+    if (
+      tree.sync.timer &&
+      typeof tree.sync.timer === "object" &&
+      "unref" in tree.sync.timer &&
+      typeof tree.sync.timer.unref === "function"
+    ) {
+      tree.sync.timer.unref();
+    }
     this.#conn.transport.send({ t: "sync", doc: tree.id, m: m ?? null, r });
   }
 
-  /** @param {any} frame */
+  /** @param {WireFrame} frame */
   #onFrame(frame) {
     const tree = this.#trees.get(frame.doc);
     if (!tree || tree.deleted) return;
     if (frame.t === "eph") {
       if (!frame.sender || !tree.handles.size) return;
+      /** @type {unknown} */
       let message;
       try {
         message = cbor.decode(frame.e.payload);
@@ -958,6 +1052,7 @@ export class SyncClient {
       }
       if (!superseded) tree.sync.state = A.decodeSyncState(A.encodeSyncState(tree.sync.state));
       if (!superseded) tree.refusedTerminal = TERMINAL_REFUSALS.has(frame.code);
+      /** @type {SyncRefusalEvent} */
       const refusal = Object.freeze({
         code: frame.code,
         message: frame.message,
@@ -998,6 +1093,7 @@ export class SyncClient {
    */
   #receive(tree, message) {
     const cold = !hasData(tree);
+    /** @type {Uint8Array | null} */
     let coldSnapshot = null;
     if (cold) {
       const decoded = A.decodeSyncMessage(message);
@@ -1016,7 +1112,7 @@ export class SyncClient {
     const beforeHeads = A.getHeads(base);
     /** @type {A.Patch[]} */
     let patches = [];
-    /** @type {A.PatchInfo<any> | null} */
+    /** @type {A.PatchInfo<ClientDocContent> | null} */
     let patchInfo = null;
     const [next, nextState] = A.receiveSyncMessage(base, tree.sync.state, message, {
       patchCallback(p, info) {
@@ -1030,16 +1126,16 @@ export class SyncClient {
     if (!added.length) return;
 
     if (tree.handles.size) {
+      /** @type {ClientPatchInfo} */
       const info = patchInfo ?? { before: base, after: next, source: "receiveSyncMessage" };
       for (const handle of Array.from(tree.handles))
         handle._emit("change", { handle, doc: next, patches, patchInfo: info });
     }
     if (coldSnapshot) {
+      const snapshot = coldSnapshot;
       const heads = [...A.getHeads(next)].sort();
       tree.persisted = true;
-      void this.#enqueue(tree, () => this.#store.compact(tree.id, coldSnapshot, heads)).catch(
-        () => {},
-      );
+      void this.#enqueue(tree, () => this.#store.compact(tree.id, snapshot, heads)).catch(() => {});
     } else {
       void this.#enqueue(tree, () => this.#persist(tree, concat(added))).catch(() => {});
     }
@@ -1047,7 +1143,7 @@ export class SyncClient {
 
   /**
    * @param {TreeState} tree
-   * @param {"complete" | "failed" | "no-peers"} outcome
+   * @param {SyncOutcome} outcome
    */
   #finishRound(tree, outcome) {
     if (outcome === "complete" && tree.refusedTerminal) outcome = "failed";
@@ -1059,9 +1155,12 @@ export class SyncClient {
     if (!tree.sync.waiters.length) return;
     const roundId = String(++this.#round);
     const heads = headsOf(tree);
+    /** @type {SyncPeerOutcome} */
     const peerOutcome =
       outcome === "failed" ? "failed" : tree.sync.has === false ? "unavailable" : "complete";
+    /** @type {SyncPeerResult[]} */
     const peers = outcome === "no-peers" ? [] : [{ peer: this.#peer(), outcome: peerOutcome }];
+    /** @type {SyncResult} */
     const result = { roundId, checkpoint: { heads }, outcome, peers };
     for (const waiter of tree.sync.waiters.splice(0)) waiter.resolve(copySyncResult(result));
   }
@@ -1076,6 +1175,7 @@ export class SyncClient {
   /**
    * @param {TreeState} tree
    * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<SyncResult>}
    */
   #synchronize(tree, options) {
     this.#assertOpen("synchronize");
@@ -1262,12 +1362,15 @@ function decodeSyncState(bytes) {
   }
 }
 
-/** @param {any} result */
+/**
+ * @param {SyncResult} result
+ * @returns {SyncResult}
+ */
 function copySyncResult(result) {
   return {
     ...result,
     checkpoint: { heads: [...result.checkpoint.heads] },
-    peers: result.peers.map((/** @type {any} */ p) => ({
+    peers: result.peers.map((p) => ({
       ...p,
       peer: { ...p.peer, path: [...p.peer.path] },
     })),

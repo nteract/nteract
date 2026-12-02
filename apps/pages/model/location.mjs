@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Where a Page lives, as pure functions over one owner's Catalog entries.
  *
@@ -37,6 +38,67 @@
  */
 import { BASE_62_DIGITS, generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 
+/**
+ * @typedef {"active" | "pending" | "trashed"} EntryState
+ * @typedef {(
+ *   | "page_not_found"
+ *   | "project_content_protected"
+ *   | "placement_cycle"
+ *   | "placement_mismatch"
+ *   | "page_trashed"
+ *   | "parent_unavailable"
+ *   | "nesting_depth_exceeded"
+ *   | "project_not_found"
+ *   | "move_destination_required"
+ *   | "invalid_position"
+ *   | "position_sibling_unknown"
+ * )} MoveRefusalCode
+ * @typedef {{
+ *   page_id: string;
+ *   state: EntryState;
+ *   parent_id: string | null;
+ *   position: string;
+ *   space_id?: string;
+ *   restore_parent_id?: string | null;
+ *   restore_space_id?: string | null;
+ *   [key: string]: unknown;
+ * }} LocationEntry
+ * @typedef {ReadonlyMap<string, LocationEntry> | Record<string, LocationEntry> | null | undefined} LocationEntriesInput
+ * @typedef {"first" | "last" | { before: string; after?: undefined } | { after: string; before?: undefined }} LocationPosition
+ * @typedef {{ project_id?: string | null; parent_id?: string | null }} LocationDestination
+ * @typedef {{
+ *   revision?: number;
+ *   entries?: LocationEntriesInput;
+ *   projects?: Iterable<string> | Map<string, unknown>;
+ *   contents?: Map<string, unknown> | Record<string, unknown>;
+ *   [key: string]: unknown;
+ * }} LocationState
+ * @typedef {(
+ *   | { ok: true; root: string; space_id: string | null; depth: number; ancestors: string[] }
+ *   | { ok: false; problem: "missing_page" | "missing_parent" | "cycle" | "too_deep"; page_id: string }
+ * )} DeriveLocationResult
+ * @typedef {(
+ *   | { ok: true; position: string; rekeyed: Record<string, string> }
+ *   | { ok: false; code: "invalid_position" | "position_sibling_unknown" }
+ * )} PositionAmongResult
+ * @typedef {{
+ *   ok: true;
+ *   revision: number;
+ *   entries: Record<string, LocationEntry>;
+ *   moved: {
+ *     page_id: string;
+ *     parent_id: string | null;
+ *     space_id: string | null;
+ *     position: string;
+ *     descendants: number;
+ *   };
+ *   projection: { page_id: string; space_id: string | null }[];
+ * }} PlannedMoveWrite
+ * @typedef {{ ok: false; code: MoveRefusalCode; message: string }} MoveRefusal
+ * @typedef {PlannedMoveWrite | MoveRefusal} PlanMoveResult
+ * @typedef {{ code: string; page_id: string; detail?: string }} InvariantViolation
+ */
+
 /** Deepest nesting a create or move may produce; a root (a Project's
  * top-level Page, or a Your items root) is at depth 1. */
 export const MAX_DEPTH = 9;
@@ -47,9 +109,12 @@ export const MAX_DEPTH = 9;
  * bounds new placements). */
 export const MAX_TREE_DEPTH = MAX_DEPTH + 1;
 
+/** @type {readonly EntryState[]} */
 export const ENTRY_STATES = Object.freeze(["active", "pending", "trashed"]);
 
-/** Codes a move can be refused with. The API maps each to its HTTP status. */
+/** Codes a move can be refused with. The API maps each to its HTTP status.
+ * @type {readonly MoveRefusalCode[]}
+ */
 export const MOVE_REFUSALS = Object.freeze([
   "page_not_found",
   "project_content_protected",
@@ -71,7 +136,16 @@ export const MAX_KEY_LENGTH = 512;
  * inserts, so this leaves room well short of MAX_KEY_LENGTH. */
 export const REBALANCE_KEY_LENGTH = 256;
 const DIGITS = new Set(BASE_62_DIGITS);
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 const isId = (value) => typeof value === "string" && value.length > 0;
+/**
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Whether `key` is a fractional-indexing key. Every character must be a
@@ -79,7 +153,10 @@ const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  * would sort where new keys can't land between it and its neighbours. The
  * generator then applies the library's structural rules (head, integer
  * length, no trailing zero), so a key accepted here can't make a later
- * insertion throw. */
+ * insertion throw.
+ * @param {unknown} key
+ * @returns {key is string}
+ */
 export function validPositionKey(key) {
   if (typeof key !== "string" || key.length === 0 || key.length > MAX_KEY_LENGTH) return false;
   for (const char of key) if (!DIGITS.has(char)) return false;
@@ -93,42 +170,63 @@ export function validPositionKey(key) {
 
 /** Problems with one entry's shape, as strings; empty when it is valid.
  * Unknown fields are allowed so the Catalog can keep title and timestamps on
- * the same record. */
+ * the same record.
+ * @param {unknown} entry
+ * @param {string} [key]
+ * @returns {string[]}
+ */
 export function entryProblems(entry, key) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry))
     return ["entry is not an object"];
+  const record = /** @type {Record<string, unknown>} */ (entry);
+  /** @type {string[]} */
   const problems = [];
-  if (!isId(entry.page_id)) problems.push("page_id must be a non-empty string");
-  else if (key !== undefined && key !== entry.page_id)
+  if (!isId(record.page_id)) problems.push("page_id must be a non-empty string");
+  else if (key !== undefined && key !== record.page_id)
     problems.push("page_id differs from its key");
-  if (!ENTRY_STATES.includes(entry.state)) problems.push(`state must be one of ${ENTRY_STATES}`);
-  if (entry.parent_id !== null && !isId(entry.parent_id))
+  if (
+    typeof record.state !== "string" ||
+    !(/** @type {readonly string[]} */ (ENTRY_STATES).includes(record.state))
+  )
+    problems.push(`state must be one of ${ENTRY_STATES}`);
+  if (record.parent_id !== null && !isId(record.parent_id))
     problems.push("parent_id must be a page ID or null");
-  if (entry.parent_id === entry.page_id) problems.push("parent_id names the entry itself");
-  if (!validPositionKey(entry.position)) problems.push("position must be a fractional key");
-  if ("space_id" in entry) {
-    if (!isId(entry.space_id)) problems.push("space_id must be a Project ID");
-    if (entry.parent_id !== null) problems.push("space_id belongs only on a root");
+  if (record.parent_id === record.page_id) problems.push("parent_id names the entry itself");
+  if (!validPositionKey(record.position)) problems.push("position must be a fractional key");
+  if ("space_id" in record) {
+    if (!isId(record.space_id)) problems.push("space_id must be a Project ID");
+    if (record.parent_id !== null) problems.push("space_id belongs only on a root");
   }
-  const trashed = entry.state === "trashed";
+  const trashed = record.state === "trashed";
   for (const field of ["restore_parent_id", "restore_space_id"])
-    if (field in entry) {
+    if (field in record) {
       if (!trashed) problems.push(`${field} belongs only on a trashed entry`);
-      if (entry[field] !== null && !isId(entry[field]))
+      if (record[field] !== null && !isId(record[field]))
         problems.push(`${field} must be an ID or null`);
     }
   return problems;
 }
 
-/** Throw when an entry's shape is invalid. */
+/** Throw when an entry's shape is invalid.
+ * @param {unknown} entry
+ * @param {string} [key]
+ * @returns {LocationEntry}
+ */
 export function validateEntry(entry, key) {
   const problems = entryProblems(entry, key);
   if (problems.length) throw new TypeError(`Invalid location entry: ${problems.join("; ")}`);
-  return entry;
+  return /** @type {LocationEntry} */ (entry);
 }
 
+/**
+ * @template T
+ * @param {ReadonlyMap<string, T> | Record<string, T> | null | undefined} entries
+ * @returns {Map<string, T>}
+ */
 const asMap = (entries) =>
-  entries instanceof Map ? entries : new Map(Object.entries(entries ?? {}));
+  entries instanceof Map
+    ? /** @type {Map<string, T>} */ (entries)
+    : new Map(Object.entries(entries ?? {}));
 
 /**
  * Walk from `pageId` to its root. Bounded: it stops after MAX_TREE_DEPTH
@@ -138,13 +236,18 @@ const asMap = (entries) =>
  * nearest first, or `{ ok: false, problem, page_id }` where `problem` is
  * "missing_page", "missing_parent", "cycle" or "too_deep" and `page_id` names
  * the entry where the walk stopped.
+ * @param {LocationEntriesInput} entries
+ * @param {string} pageId
+ * @returns {DeriveLocationResult}
  */
 export function deriveLocation(entries, pageId) {
   const map = asMap(entries);
-  if (!map.has(pageId)) return { ok: false, problem: "missing_page", page_id: pageId };
+  const start = map.get(pageId);
+  if (!start) return { ok: false, problem: "missing_page", page_id: pageId };
+  /** @type {string[]} */
   const ancestors = [];
   const seen = new Set([pageId]);
-  let current = map.get(pageId);
+  let current = start;
   for (let depth = 1; ; depth++) {
     if (depth > MAX_TREE_DEPTH) return { ok: false, problem: "too_deep", page_id: current.page_id };
     if (current.parent_id === null)
@@ -167,32 +270,50 @@ export function deriveLocation(entries, pageId) {
 /** Child entries by parent ID, in sibling order, for every entry with a
  * parent. Trashed entries are included under whatever parent they record.
  * One pass over the Catalog; a caller that walks many subtrees builds it once
- * and hands it to `subtreeOf`. */
+ * and hands it to `subtreeOf`.
+ * @param {LocationEntriesInput} entries
+ * @returns {Map<string, LocationEntry[]>}
+ */
 export function childIndex(entries) {
+  /** @type {Map<string, LocationEntry[]>} */
   const children = new Map();
   for (const entry of asMap(entries).values()) {
     if (entry.parent_id === null) continue;
-    if (!children.has(entry.parent_id)) children.set(entry.parent_id, []);
-    children.get(entry.parent_id).push(entry);
+    let list = children.get(entry.parent_id);
+    if (!list) children.set(entry.parent_id, (list = []));
+    list.push(entry);
   }
   for (const list of children.values()) list.sort(siblingOrder);
   return children;
 }
 
+/**
+ * @param {LocationEntry} a
+ * @param {LocationEntry} b
+ * @returns {number}
+ */
 const siblingOrder = (a, b) => compare(a.position, b.position) || compare(a.page_id, b.page_id);
 
 /** The Page and every descendant, top-down, each with its depth below the
  * Page (the Page is 0). It follows every child link, however deep, and visits
  * each entry once, so it ends on corrupt input too: an over-deep chain comes
  * back whole and the caller's depth check sees it. `children` is a
- * `childIndex` of `entries`, built here when the caller has none. */
+ * `childIndex` of `entries`, built here when the caller has none.
+ * @param {LocationEntriesInput} entries
+ * @param {string} pageId
+ * @param {Map<string, LocationEntry[]>} [children]
+ * @returns {{ page_id: string; depth: number }[]}
+ */
 export function subtreeOf(entries, pageId, children = childIndex(entries)) {
   const map = asMap(entries);
   if (!map.has(pageId)) return [];
+  /** @type {{ page_id: string; depth: number }[]} */
   const members = [];
+  /** @type {Set<string>} */
   const seen = new Set();
   let level = [pageId];
   for (let depth = 0; level.length; depth++) {
+    /** @type {string[]} */
     const next = [];
     for (const id of level) {
       if (seen.has(id)) continue;
@@ -207,7 +328,11 @@ export function subtreeOf(entries, pageId, children = childIndex(entries)) {
 
 /** The derived `space_id` (or null) for every Page in a subtree, top-down.
  * These are the rows the D1 projection rewrites when the subtree's Project
- * changes. */
+ * changes.
+ * @param {LocationEntriesInput} entries
+ * @param {string} pageId
+ * @returns {{ page_id: string; space_id: string | null }[]}
+ */
 export function subtreeSpaceIds(entries, pageId) {
   const map = asMap(entries);
   const location = deriveLocation(map, pageId);
@@ -217,7 +342,13 @@ export function subtreeSpaceIds(entries, pageId) {
 
 /** Siblings under `parentId` in order, without trashed entries and without
  * `excludeId`. `parentId` null means roots: those of Project `spaceId`, or
- * of Your items when `spaceId` is null. */
+ * of Your items when `spaceId` is null.
+ * @param {LocationEntriesInput} entries
+ * @param {string | null} parentId
+ * @param {string | undefined} [excludeId]
+ * @param {string | null} [spaceId]
+ * @returns {LocationEntry[]}
+ */
 export function siblingsOf(entries, parentId, excludeId, spaceId = null) {
   return [...asMap(entries).values()]
     .filter(
@@ -231,12 +362,16 @@ export function siblingsOf(entries, parentId, excludeId, spaceId = null) {
 }
 
 /** Whether `position` has a valid shape: "first", "last", {before: id} or
- * {after: id}. */
+ * {after: id}.
+ * @param {unknown} position
+ * @returns {position is LocationPosition}
+ */
 export function validPosition(position) {
   if (position === "first" || position === "last") return true;
   if (!position || typeof position !== "object" || Array.isArray(position)) return false;
-  const keys = Object.keys(position);
-  return keys.length === 1 && ["before", "after"].includes(keys[0]) && isId(position[keys[0]]);
+  const record = /** @type {Record<string, unknown>} */ (position);
+  const keys = Object.keys(record);
+  return keys.length === 1 && ["before", "after"].includes(keys[0]) && isId(record[keys[0]]);
 }
 
 /**
@@ -253,6 +388,9 @@ export function validPosition(position) {
  * If any new key would be longer than REBALANCE_KEY_LENGTH, every sibling
  * and the placed Page get evenly spaced fresh keys instead, in the same
  * order. Keys then stay short however often Pages land in one spot.
+ * @param {readonly LocationEntry[]} siblings
+ * @param {unknown} [position]
+ * @returns {PositionAmongResult}
  */
 export function positionAmong(siblings, position = "last") {
   if (!validPosition(position)) return { ok: false, code: "invalid_position" };
@@ -269,10 +407,12 @@ export function positionAmong(siblings, position = "last") {
   // key when it is the first of its run of equal keys. Kept keys are then
   // distinct and increasing, and every other slot gets a fresh key between
   // the kept keys around it.
+  /** @type {(LocationEntry | null)[]} */
   const slots = [...siblings.slice(0, index), null, ...siblings.slice(index)];
   const kept = slots.map((slot, i) => slot !== null && !tiedBefore(slots, i));
+  /** @type {Record<string, string>} */
   const rekeyed = {};
-  let placed;
+  let placed = "";
   for (let i = 0; i < slots.length; ) {
     if (kept[i]) {
       i++;
@@ -280,18 +420,20 @@ export function positionAmong(siblings, position = "last") {
     }
     let end = i;
     while (end < slots.length && !kept[end]) end++;
-    const lower = i > 0 ? slots[i - 1].position : null;
-    const upper = end < slots.length ? slots[end].position : null;
+    const lower = i > 0 ? /** @type {LocationEntry} */ (slots[i - 1]).position : null;
+    const upper = end < slots.length ? /** @type {LocationEntry} */ (slots[end]).position : null;
     const keys = generateNKeysBetween(lower, upper, end - i);
     for (let j = i; j < end; j++) {
-      if (slots[j] === null) placed = keys[j - i];
-      else rekeyed[slots[j].page_id] = keys[j - i];
+      const slot = slots[j];
+      if (slot === null) placed = keys[j - i];
+      else rekeyed[slot.page_id] = keys[j - i];
     }
     i = end;
   }
   const lengths = [placed, ...Object.values(rekeyed)].map((key) => key.length);
   if (Math.max(...lengths) <= REBALANCE_KEY_LENGTH) return { ok: true, position: placed, rekeyed };
   const fresh = generateNKeysBetween(null, null, slots.length);
+  /** @type {Record<string, string>} */
   const rebalanced = {};
   slots.forEach((slot, i) => {
     if (slot === null) placed = fresh[i];
@@ -301,15 +443,27 @@ export function positionAmong(siblings, position = "last") {
 }
 
 /** Whether an earlier sibling, skipping the placed Page, has the same key as
- * slot `i`. */
+ * slot `i`.
+ * @param {readonly (LocationEntry | null)[]} slots
+ * @param {number} i
+ * @returns {boolean}
+ */
 function tiedBefore(slots, i) {
+  const current = slots[i];
+  if (current === null) return false;
   for (let j = i - 1; j >= 0; j--) {
-    if (slots[j] === null) continue;
-    return slots[j].position === slots[i].position;
+    const prev = slots[j];
+    if (prev === null) continue;
+    return prev.position === current.position;
   }
   return false;
 }
 
+/**
+ * @param {MoveRefusalCode} code
+ * @param {string} message
+ * @returns {MoveRefusal}
+ */
 const refuse = (code, message) => ({ ok: false, code, message });
 
 /**
@@ -336,6 +490,11 @@ const refuse = (code, message) => ({ ok: false, code, message });
  *   Descendants never change: their Project follows their ancestors.
  * - `moved`: `{ page_id, parent_id, space_id, position, descendants }`.
  * - `projection`: derived `space_id` rows for the moved subtree, for D1.
+ * @param {LocationState | null | undefined} state
+ * @param {string} pageId
+ * @param {LocationDestination} [destination]
+ * @param {unknown} [position]
+ * @returns {PlanMoveResult}
  */
 export function planMove(state, pageId, destination = {}, position = "last") {
   const map = asMap(state?.entries);
@@ -376,6 +535,7 @@ export function planMove(state, pageId, destination = {}, position = "last") {
   if (typeof position === "object" && (position.before ?? position.after) === pageId)
     return refuse("invalid_position", "position names the Page being moved");
 
+  /** @type {string | null} */
   let parentId = null;
   if (typeof projectId === "string" && !projects.has(projectId))
     return refuse("project_not_found", "Project not found");
@@ -403,6 +563,7 @@ export function planMove(state, pageId, destination = {}, position = "last") {
   if (parentId !== null && subtree.some((member) => member.page_id === parentId))
     return refuse("placement_cycle", "A Page can't move under itself or one of its sub-pages");
   let rootDepth = 1;
+  /** @type {string | null} */
   let spaceId = parentId === null && typeof projectId === "string" ? projectId : null;
   if (parentId !== null) {
     const parentLocation = deriveLocation(map, parentId);
@@ -430,19 +591,20 @@ export function planMove(state, pageId, destination = {}, position = "last") {
   // Only a root carries space_id: a Project top-level Page gains it, any
   // other placement drops it.
   const { space_id: _space, ...rest } = entry;
+  /** @type {Record<string, LocationEntry>} */
   const entries = {
     [pageId]: {
       ...rest,
       parent_id: parentId,
       position: placed.position,
-      ...(parentId === null && spaceId && { space_id: spaceId }),
+      ...(parentId === null && spaceId ? { space_id: spaceId } : {}),
     },
   };
   // Rekeyed siblings (tie repair or a rebalance) change only their position.
   // Their parent and Project stay the same, so they add no D1 space_id rows:
   // `projection` covers the moved subtree alone.
   for (const [id, key] of Object.entries(placed.rekeyed))
-    entries[id] = { ...map.get(id), position: key };
+    entries[id] = { .../** @type {LocationEntry} */ (map.get(id)), position: key };
   return {
     ok: true,
     revision: revision + 1,
@@ -459,7 +621,12 @@ export function planMove(state, pageId, destination = {}, position = "last") {
 }
 
 /** `state` with a planned write applied. The Catalog does the same with one
- * multi-key put. */
+ * multi-key put.
+ * @template {LocationState} S
+ * @param {S} state
+ * @param {Pick<PlannedMoveWrite, "revision" | "entries">} write
+ * @returns {S & { revision: number; entries: Map<string, LocationEntry> }}
+ */
 export function applyWrite(state, write) {
   const entries = new Map(asMap(state.entries));
   for (const [id, entry] of Object.entries(write.entries)) entries.set(id, entry);
@@ -480,10 +647,19 @@ export function applyWrite(state, write) {
  *   are compared within their container: one Project, or Your items;
  * - when `projects` (live Project IDs) is given, every active or pending root
  *   with `space_id` names one of them (`unknown_project`).
+ * @param {LocationState | null | undefined} state
+ * @param {{ projects?: Iterable<string> | Map<string, unknown> }} [options]
+ * @returns {InvariantViolation[]}
  */
 export function checkInvariants(state, { projects } = {}) {
   const map = asMap(state?.entries);
+  /** @type {InvariantViolation[]} */
   const violations = [];
+  /**
+   * @param {string} code
+   * @param {string} page_id
+   * @param {string} [detail]
+   */
   const add = (code, page_id, detail) =>
     violations.push(detail === undefined ? { code, page_id } : { code, page_id, detail });
   for (const [key, entry] of map) {
@@ -504,6 +680,7 @@ export function checkInvariants(state, { projects } = {}) {
       add("nesting_depth_exceeded", entry.page_id);
   }
 
+  /** @type {Map<string, Set<string>>} */
   const keysByParent = new Map();
   for (const entry of [...map.values()].sort(siblingOrder)) {
     if (entry.state === "trashed") continue;

@@ -1,3 +1,4 @@
+// @ts-check
 /** The organization directory behind a deployment's sign-in: the service that
  * says which organizations an account belongs to and who else is in them.
  *
@@ -37,16 +38,54 @@
  * member of the organization now, or `"request"` when it doesn't accept the
  * request. Anything else is one of the errors below. */
 
-/** Search and resolve organization members by name (organization-members.mjs). */
+/**
+ * @typedef {"member_search"} DirectoryCapability
+ * @typedef {"credential" | "membership" | "request"} DirectoryRefusal
+ * @typedef {{ id: string; name: string; imageUrl?: string | null; accountId?: string | null }} DirectoryMember
+ * @typedef {{ members: DirectoryMember[]; refused?: undefined } | { refused: DirectoryRefusal }} DirectorySearchResult
+ * @typedef {{ member: DirectoryMember | null; refused?: undefined } | { refused: DirectoryRefusal }} DirectoryResolveResult
+ * @typedef {{
+ *   provider: string;
+ *   namespace: string;
+ *   evidenceSeconds: number;
+ *   memberships: (account: unknown) => {
+ *     organizations: Array<{ id: string; name: string }>;
+ *     credential: string | null;
+ *     capabilities: DirectoryCapability[];
+ *   };
+ *   search: (input: {
+ *     principal: string;
+ *     organizationId: string;
+ *     credential: string;
+ *     query: string;
+ *   }) => Promise<DirectorySearchResult>;
+ *   resolve: (input: {
+ *     principal: string;
+ *     organizationId: string;
+ *     credential: string;
+ *     memberId: string;
+ *   }) => Promise<DirectoryResolveResult>;
+ *   memberPrincipal: (memberId: string) => string;
+ * }} OrganizationDirectoryAdapter
+ */
+
+/** Search and resolve organization members by name (organization-members.mjs).
+ * @type {DirectoryCapability}
+ */
 export const MEMBER_SEARCH = "member_search";
 
 /** Every capability name Pages knows. A directory may advertise others;
- * Pages drops them. */
+ * Pages drops them.
+ * @type {readonly DirectoryCapability[]}
+ */
 export const DIRECTORY_CAPABILITIES = Object.freeze([MEMBER_SEARCH]);
 
 /** `names` without repeats, unknown names or anything that isn't one, in
  * `DIRECTORY_CAPABILITIES` order, so one set of capabilities is always one
- * stored text. */
+ * stored text.
+ * @param {unknown} names
+ * @returns {DirectoryCapability[]}
+ */
 export const knownCapabilities = (names) =>
   DIRECTORY_CAPABILITIES.filter((name) => Array.isArray(names) && names.includes(name));
 
@@ -62,17 +101,23 @@ export class DirectoryUnavailable extends Error {
 /** The directory is limiting this deployment's or this person's requests.
  * `retryAfterMs` is how long it asked to wait, when it said. */
 export class DirectoryRateLimited extends Error {
+  /** @param {number | undefined} [retryAfterMs] */
   constructor(retryAfterMs) {
     super("The organization directory is limiting requests");
     this.name = "DirectoryRateLimited";
-    if (Number.isSafeInteger(retryAfterMs) && retryAfterMs > 0) this.retryAfterMs = retryAfterMs;
+    if (typeof retryAfterMs === "number" && Number.isSafeInteger(retryAfterMs) && retryAfterMs > 0)
+      /** @type {number | undefined} */
+      this.retryAfterMs = retryAfterMs;
   }
 }
 
 /** A directory's `Retry-After`, as whole seconds, in milliseconds, at most an
- * hour; undefined for anything else. */
+ * hour; undefined for anything else.
+ * @param {string | null | undefined} header
+ * @returns {number | undefined}
+ */
 export function retryAfterMs(header) {
-  if (!/^\d{1,4}$/.test(header?.trim() ?? "")) return undefined;
+  if (typeof header !== "string" || !/^\d{1,4}$/.test(header.trim())) return undefined;
   const seconds = Number(header.trim());
   return seconds > 0 ? Math.min(seconds, 3600) * 1000 : undefined;
 }

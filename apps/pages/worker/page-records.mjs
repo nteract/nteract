@@ -1,3 +1,4 @@
+// @ts-check
 // PageRecords: a Durable Object class that is declared and bound, and that
 // nothing calls. Its `v2` `new_sqlite_classes` migration tag registered it,
 // and a deployed target that still binds it needs the class to exist. Removing

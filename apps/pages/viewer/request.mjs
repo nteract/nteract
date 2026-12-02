@@ -1,10 +1,31 @@
+// @ts-check
 // Include authentication and the response body in one deadline. The server's
 // authentication lookup can take 10 seconds; a normal rollout takes longer.
 export const REQUEST_TIMEOUT_MS = 30_000;
 
+/**
+ * @typedef {Error & {
+ *   code?: unknown;
+ *   status?: number;
+ *   httpStatus?: number;
+ *   retryable?: boolean;
+ *   retryAfterMs?: number;
+ * }} RequestError
+ * @typedef {{ get?: (name: string) => string | null | undefined }} HeaderReader
+ * @typedef {{
+ *   timeoutMs?: number;
+ *   fetch?: typeof globalThis.fetch;
+ *   setTimeout?: typeof globalThis.setTimeout;
+ *   clearTimeout?: typeof globalThis.clearTimeout;
+ * }} RequestRuntimeOptions
+ */
+
+/** @type {Set<(headers: Headers) => void>} */
 const responseObservers = new Set();
 /** Observe the headers of every response this module receives, before its
- * body is read. An observer's exception never reaches the request. */
+ * body is read. An observer's exception never reaches the request.
+ * @param {(headers: Headers) => void} fn
+ * @returns {() => boolean} */
 export function observeResponses(fn) {
   responseObservers.add(fn);
   return () => responseObservers.delete(fn);
@@ -25,11 +46,18 @@ const FETCH_FAILURE =
  * `retryable`, or a transport failure. The person can't act on one, so the
  * viewer shows Offline and retries instead of a banner. A 4xx, a 500 and a
  * timeout are not transient.
+ * @param {unknown} error
+ * @returns {boolean}
  */
 export function isTransientFailure(error) {
   if (error === null || typeof error !== "object") return false;
-  if (error.retryable === true || error.code === "NETWORK_ERROR") return true;
-  if (GATEWAY_STATUSES.has(error.status) || GATEWAY_STATUSES.has(error.httpStatus)) return true;
+  const record = /** @type {Record<string, unknown>} */ (error);
+  if (record.retryable === true || record.code === "NETWORK_ERROR") return true;
+  if (
+    (typeof record.status === "number" && GATEWAY_STATUSES.has(record.status)) ||
+    (typeof record.httpStatus === "number" && GATEWAY_STATUSES.has(record.httpStatus))
+  )
+    return true;
   return error instanceof TypeError && FETCH_FAILURE.test(error.message);
 }
 
@@ -38,9 +66,15 @@ export function isTransientFailure(error) {
  * or this module's own deadline (REQUEST_TIMEOUT). Neither says anything
  * about the session or the Page, so a check that runs on its own schedule
  * asks again instead of reporting it. A caller's own abort is not one.
+ * @param {unknown} error
+ * @returns {boolean}
  */
 export function isUnansweredFailure(error) {
-  return isTransientFailure(error) || error?.code === "REQUEST_TIMEOUT";
+  const code =
+    error !== null && typeof error === "object"
+      ? /** @type {Record<string, unknown>} */ (error).code
+      : undefined;
+  return isTransientFailure(error) || code === "REQUEST_TIMEOUT";
 }
 
 /**
@@ -48,10 +82,18 @@ export function isUnansweredFailure(error) {
  * the body's `retry_after_ms` when it is a positive integer, else the
  * Retry-After header as whole seconds or an HTTP date still in the future.
  * `now` is the wall clock in ms, for an HTTP date.
+ * @param {HeaderReader | null | undefined} headers
+ * @param {unknown} [body]
+ * @param {number} [now]
+ * @returns {number | undefined}
  */
 export function retryAfterOf(headers, body, now = Date.now()) {
-  const fromBody = body && typeof body === "object" ? body.retry_after_ms : undefined;
-  if (Number.isSafeInteger(fromBody) && fromBody > 0) return fromBody;
+  const fromBody =
+    body && typeof body === "object"
+      ? /** @type {Record<string, unknown>} */ (body).retry_after_ms
+      : undefined;
+  if (typeof fromBody === "number" && Number.isSafeInteger(fromBody) && fromBody > 0)
+    return fromBody;
   const header = headers?.get?.("retry-after")?.trim();
   if (!header) return undefined;
   if (/^\d+$/.test(header)) {
@@ -62,6 +104,10 @@ export function retryAfterOf(headers, body, now = Date.now()) {
   return Number.isFinite(at) && at > now ? Math.ceil(at - now) : undefined;
 }
 
+/**
+ * @param {Response} response
+ * @returns {RequestError}
+ */
 function invalidResponse(response) {
   const retryAfterMs = retryAfterOf(response.headers);
   return Object.assign(Error(`The server returned an unexpected response (${response.status})`), {
@@ -74,6 +120,12 @@ function invalidResponse(response) {
   });
 }
 
+/**
+ * @param {string | URL | Request} url
+ * @param {RequestInit} [options]
+ * @param {RequestRuntimeOptions} [runtime]
+ * @returns {Promise<any>}
+ */
 export async function request(
   url,
   options = {},
@@ -89,15 +141,17 @@ export async function request(
   const callerSignal = options.signal;
   callerSignal?.throwIfAborted();
   const controller = new AbortController();
+  /** @type {(reason?: unknown) => void} */
   let rejectInterrupted;
   const interrupted = new Promise((_, reject) => {
     rejectInterrupted = reject;
   });
+  /** @param {unknown} reason */
   const interrupt = (reason) => {
     controller.abort(reason);
     rejectInterrupted(reason);
   };
-  const onAbort = () => interrupt(callerSignal.reason);
+  const onAbort = () => interrupt(callerSignal?.reason);
   callerSignal?.addEventListener("abort", onAbort, { once: true });
   const timer = schedule(
     () =>
@@ -115,6 +169,7 @@ export async function request(
     // AbortSignal. Checks after each await prevent late responses being used.
     const work = (async () => {
       controller.signal.throwIfAborted();
+      /** @type {Response} */
       let response;
       try {
         response = await fetchRequest(url, { ...options, signal: controller.signal });
@@ -122,7 +177,7 @@ export async function request(
         controller.signal.throwIfAborted();
         // Fetch uses TypeError for transport failures. Mark only this boundary,
         // so callers need not retry arbitrary TypeErrors from their own code.
-        if (error instanceof TypeError) error.code = "NETWORK_ERROR";
+        if (error instanceof TypeError) /** @type {RequestError} */ (error).code = "NETWORK_ERROR";
         throw error;
       }
       controller.signal.throwIfAborted();
@@ -136,6 +191,7 @@ export async function request(
         void response.body?.cancel().catch(() => {});
         throw invalidResponse(response);
       }
+      /** @type {unknown} */
       let body;
       try {
         body = await response.json();
@@ -145,18 +201,23 @@ export async function request(
       }
       controller.signal.throwIfAborted();
       if (!response.ok) {
-        const message =
+        const record =
           body && !Array.isArray(body) && typeof body === "object"
-            ? typeof body.error === "string"
-              ? body.error
-              : body.error?.message
+            ? /** @type {Record<string, unknown>} */ (body)
             : undefined;
+        const message = record
+          ? typeof record.error === "string"
+            ? record.error
+            : record.error && typeof record.error === "object"
+              ? /** @type {Record<string, unknown>} */ (record.error).message
+              : undefined
+          : undefined;
         if (typeof message !== "string") throw invalidResponse(response);
         const retryAfterMs = retryAfterOf(response.headers, body);
         throw Object.assign(Error(message), {
           status: response.status,
-          code: body.code,
-          ...(body.retryable === true && { retryable: true }),
+          code: record?.code,
+          ...(record?.retryable === true && { retryable: true }),
           ...(retryAfterMs !== undefined && { retryAfterMs }),
         });
       }
@@ -169,20 +230,29 @@ export async function request(
   }
 }
 
+/** @type {Set<(error: unknown) => void>} */
 const signedOutObservers = new Set();
 /** Observe every tool call the server refused as signed out: a structured
  * JSON 401. A proxy's HTML 401 is not evidence (see invalidResponse). The
  * shell forgets what it remembers for the account and asks for the session
- * again. An observer's exception never reaches the call. */
+ * again. An observer's exception never reaches the call.
+ * @param {(error: unknown) => void} fn
+ * @returns {() => boolean} */
 export function observeSignedOut(fn) {
   signedOutObservers.add(fn);
   return () => signedOutObservers.delete(fn);
 }
 
 /** Tell the signed-out observers about a structured 401, unless its caller
- * had already cancelled the request. */
+ * had already cancelled the request.
+ * @param {unknown} error
+ * @param {AbortSignal | null | undefined} signal */
 function reportSignedOut(error, signal) {
-  if (error?.status !== 401 || signal?.aborted) return;
+  const status =
+    error !== null && typeof error === "object"
+      ? /** @type {Record<string, unknown>} */ (error).status
+      : undefined;
+  if (status !== 401 || signal?.aborted) return;
   for (const observe of signedOutObservers) {
     try {
       observe(error);
@@ -192,7 +262,11 @@ function reportSignedOut(error, signal) {
 
 /** Call one Pages tool through /api/tools. Once `signal` aborts, the call
  * rejects with its reason and its answer is never read; a call its caller
- * cancelled never counts as signed out, whatever the server answered. */
+ * cancelled never counts as signed out, whatever the server answered.
+ * @param {string} operation
+ * @param {Record<string, unknown>} [args]
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<any>} */
 export async function tool(operation, args = {}, { signal } = {}) {
   try {
     return await request("/api/tools", {
@@ -212,7 +286,10 @@ export const READ_TIMEOUT_MS = 10_000;
 
 /** GET one of this origin's JSON routes with this tab's session, as `tool`
  * calls do: a structured 401 counts as signed out. The link-preview routes
- * answer `private, no-store`, so nothing is kept in the browser's cache. */
+ * answer `private, no-store`, so nothing is kept in the browser's cache.
+ * @param {string} path
+ * @param {{ signal?: AbortSignal; timeoutMs?: number }} [options]
+ * @returns {Promise<any>} */
 export async function getJson(path, { signal, timeoutMs = READ_TIMEOUT_MS } = {}) {
   try {
     return await request(

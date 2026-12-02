@@ -2233,7 +2233,9 @@ export async function catalogSource(
    * @param {string} prefix
    * @returns {Promise<CatalogPageEntry[]>}
    */
-  const list = async (prefix) => [...(await listAll(storage, prefix)).values()];
+  const list = async (prefix) => /** @type {CatalogPageEntry[]} */ ([
+    ...(await listAll(storage, prefix)).values(),
+  ]);
   const entries = inTrash
     ? (await list("trash/")).map((entry) => ({ entry, owned: true }))
     : [

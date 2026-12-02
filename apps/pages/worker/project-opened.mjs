@@ -1,3 +1,4 @@
+// @ts-check
 /** Opened-Project hints: the Projects a person opened through an
  * organization grant, kept in their own Catalog so the Project list can offer
  * them. An organization has no member list to send discovery hints to, so a
@@ -15,6 +16,11 @@
  * a fetch here would hold the person's open for as long as that host takes,
  * and a list it read could be stale by the time it acts on it. */
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {{ space_id: string; owner: string; at: number }} OpenedProjectHint
+ */
+
 /** The most opened hints one Catalog keeps. A person can open any number of
  * organization Projects, so the hints need a bound, and 200 is more than a
  * list a person reads while keeping the list's re-check of each one cheap. */
@@ -24,17 +30,25 @@ export const OPENED_PROJECT_REFRESH_MS = 24 * 60 * 60 * 1000;
 
 const PREFIX = "project-opened/";
 
-/** Record that the person whose Catalog `storage` is opened `space_id`, owned
+/**
+ * Record that the person whose Catalog `storage` is opened `space_id`, owned
  * by `owner`, at `now`, then trim to the newest `OPENED_PROJECT_HINTS` by
  * `at`. Trimming to the bound, not counting down from a size read earlier,
  * means two writes that race can at worst both trim, and the next write
- * corrects any overshoot. */
+ * corrects any overshoot.
+ * @param {PagesDurableObjectStorage} storage
+ * @param {{ space_id: string; owner: string }} project
+ * @param {number} [now]
+ * @returns {Promise<void>}
+ */
 export async function recordOpenedProject(storage, { space_id, owner }, now = Date.now()) {
   const key = `${PREFIX}${space_id}`;
-  const known = await storage.get(key);
+  const known = /** @type {OpenedProjectHint | undefined} */ (await storage.get(key));
   if (known?.owner === owner && known.at > now - OPENED_PROJECT_REFRESH_MS) return;
   await storage.put(key, { space_id, owner, at: now });
-  const hints = await storage.list({ prefix: PREFIX });
+  const hints = /** @type {Map<string, OpenedProjectHint | undefined>} */ (
+    await storage.list({ prefix: PREFIX })
+  );
   if (hints.size <= OPENED_PROJECT_HINTS) return;
   const oldest = [...hints]
     .sort(([, a], [, b]) => (a?.at ?? 0) - (b?.at ?? 0))
@@ -44,10 +58,19 @@ export async function recordOpenedProject(storage, { space_id, owner }, now = Da
   // that read and the delete still loses the list entry until the person's
   // next open writes it again.
   for (const [name, hint] of oldest)
-    if ((await storage.get(name))?.at === hint?.at) await storage.delete(name);
+    if (/** @type {OpenedProjectHint | undefined} */ (await storage.get(name))?.at === hint?.at)
+      await storage.delete(name);
 }
 
-/** Every opened hint in `storage`, as `{ space_id, owner }` candidates. */
+/**
+ * Every opened hint in `storage`, as `{ space_id, owner }` candidates.
+ * @param {PagesDurableObjectStorage} storage
+ * @returns {Promise<OpenedProjectHint[]>}
+ */
 export async function openedProjects(storage) {
-  return [...(await storage.list({ prefix: PREFIX })).values()];
+  return [
+    .../** @type {Map<string, OpenedProjectHint>} */ (
+      await storage.list({ prefix: PREFIX })
+    ).values(),
+  ];
 }

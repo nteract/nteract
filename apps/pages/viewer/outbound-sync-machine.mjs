@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * When a Page session's local edits and caret go out, as a state machine.
  *
@@ -36,6 +37,28 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {
+ *   | { name: "idle"; sent: number | null }
+ *   | { name: "waiting"; deadline: number; last: number }
+ *   | { name: "background" }
+ *   | { name: "closed" }
+ * } OutboundSyncState
+ * @typedef {
+ *   | { type: "request"; at: number }
+ *   | { type: "timer"; at: number }
+ *   | { type: "flush"; at: number }
+ *   | { type: "hide" }
+ *   | { type: "show" }
+ *   | { type: "close" }
+ * } OutboundSyncEvent
+ * @typedef {
+ *   | { type: "arm"; ms: number }
+ *   | { type: "cancel" }
+ *   | { type: "send" }
+ * } OutboundSyncEffect
+ */
+
 /** A pause in typing longer than this sends what was typed. Longer than the
  * gaps in fast or paste-like input, short enough to add little to the time a
  * collaborator waits for a single keystroke. */
@@ -43,19 +66,36 @@ export const OUTBOUND_DEBOUNCE_MS = 30;
 /** Continuous typing sends this often. */
 export const OUTBOUND_MAX_WAIT_MS = 100;
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
-const isTime = (value) => Number.isFinite(value) && value >= 0;
+/** @param {unknown} value */
+const isTime = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+/**
+ * @param {Record<string, unknown>} value
+ * @param {string} key
+ */
 const time = (value, key) => check(isTime(value[key]), `${key} must be a time`);
-const typed = (keys) => (value) => only(value, ["type", ...keys]);
+/** @param {readonly string[]} keys */
+const typed = (keys) => /** @param {Record<string, unknown>} value */ (value) =>
+  only(value, ["type", ...keys]);
+/** @param {Record<string, unknown>} value */
 const timed = (value) => {
   only(value, ["type", "at"]);
   time(value, "at");
 };
+/** @param {Record<string, unknown>} state */
 const bare = (state) => only(state, ["name"]);
 
 export const outboundSyncSpec = Object.freeze({
@@ -68,16 +108,21 @@ export const outboundSyncSpec = Object.freeze({
   },
   validate: {
     states: {
+      /** @param {Record<string, unknown>} state */
       idle(state) {
         only(state, ["name", "sent"]);
         check(state.sent === null || isTime(state.sent), "sent must be a time or null");
       },
+      /** @param {Record<string, unknown>} state */
       waiting(state) {
         only(state, ["name", "deadline", "last"]);
         time(state, "deadline");
         time(state, "last");
         check(
-          state.deadline > state.last && state.deadline - state.last <= OUTBOUND_MAX_WAIT_MS,
+          typeof state.deadline === "number" &&
+            typeof state.last === "number" &&
+            state.deadline > state.last &&
+            state.deadline - state.last <= OUTBOUND_MAX_WAIT_MS,
           "a waiting run is due within the maximum wait",
         );
       },
@@ -93,10 +138,14 @@ export const outboundSyncSpec = Object.freeze({
       close: typed([]),
     },
     effects: {
+      /** @param {Record<string, unknown>} effect */
       arm(effect) {
         only(effect, ["type", "ms"]);
         check(
-          Number.isFinite(effect.ms) && effect.ms > 0 && effect.ms <= OUTBOUND_DEBOUNCE_MS,
+          typeof effect.ms === "number" &&
+            Number.isFinite(effect.ms) &&
+            effect.ms > 0 &&
+            effect.ms <= OUTBOUND_DEBOUNCE_MS,
           "an armed timer waits no longer than the debounce",
         );
       },
@@ -114,15 +163,39 @@ export const REJECT = Object.freeze({
   closed: "Outbound sync is closed",
 });
 
+/**
+ * @param {OutboundSyncState} state
+ * @param {...OutboundSyncEffect} effects
+ * @returns {import("../shared/machine.mjs").TransitionResult<OutboundSyncState, OutboundSyncEffect>}
+ */
 const ok = (state, ...effects) => ({ state, effects });
+/** @type {Readonly<OutboundSyncState>} */
 const VISIBLE = Object.freeze({ name: "idle", sent: null });
+/** @type {Readonly<OutboundSyncState>} */
 const BACKGROUND = Object.freeze({ name: "background" });
+/** @type {Readonly<OutboundSyncState>} */
 const CLOSED = Object.freeze({ name: "closed" });
+/** @type {Readonly<OutboundSyncEffect>} */
 const SEND = Object.freeze({ type: "send" });
+/** @type {Readonly<OutboundSyncEffect>} */
 const CANCEL = Object.freeze({ type: "cancel" });
+/**
+ * @param {number} at
+ * @returns {OutboundSyncState}
+ */
 const sentAt = (at) => ({ name: "idle", sent: at });
+/**
+ * @param {number} deadline
+ * @param {number} at
+ * @returns {OutboundSyncEffect}
+ */
 const arm = (deadline, at) => ({ type: "arm", ms: Math.min(OUTBOUND_DEBOUNCE_MS, deadline - at) });
 
+/**
+ * @param {OutboundSyncState} state
+ * @param {OutboundSyncEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<OutboundSyncState, OutboundSyncEffect>}
+ */
 function transition(state, event) {
   switch (state.name) {
     case "idle":
@@ -190,11 +263,11 @@ function transition(state, event) {
       if (event.type === "request") return ok(CLOSED, SEND);
       return reject(state, REJECT.closed);
   }
-  throw new Error(`unknown state ${state.name}`);
+  throw new Error(`unknown state ${/** @type {{ name?: unknown }} */ (state).name}`);
 }
 
 export const outboundSyncMachine = defineMachine({
   ...outboundSyncSpec,
-  initial: VISIBLE,
+  initial: /** @type {OutboundSyncState} */ (VISIBLE),
   transition,
 });

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The inline comment composer as a state machine.
  *
@@ -34,31 +35,73 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {
+ *   | { name: "idle" }
+ *   | { name: "open"; key: string; error?: string; resumed?: true }
+ *   | { name: "dismissed"; key: string }
+ *   | { name: "sending"; key: string }
+ * } CommentComposerState
+ * @typedef {
+ *   | { type: "start"; key: string }
+ *   | { type: "dismiss"; empty: boolean; returnFocus: boolean }
+ *   | { type: "cancel" }
+ *   | { type: "submit" }
+ *   | { type: "sent"; key: string; threadId: string | null }
+ *   | { type: "failed"; key: string; message: string }
+ *   | { type: "reset" }
+ * } CommentComposerEvent
+ * @typedef {
+ *   | { type: "focusComposer" }
+ *   | { type: "returnFocus" }
+ *   | { type: "send"; key: string }
+ *   | { type: "discardDraft" }
+ *   | { type: "flash"; threadId: string }
+ * } CommentComposerEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {unknown} value */
 const isKey = (value) => typeof value === "string" && value !== "";
+/** @param {readonly string[]} [keys] */
 const named =
   (keys = []) =>
+  /** @param {Record<string, unknown>} value */
   (value) =>
     only(value, ["name", ...keys]);
+/** @param {string} head */
 const keyed =
   (head) =>
+  /** @param {readonly string[]} [extra] */
   (extra = []) =>
+  /** @param {Record<string, unknown>} value */
   (value) => {
     only(value, [head, "key", ...extra]);
     check(isKey(value.key), "key is required");
   };
 const keyedState = keyed("name");
 const keyedEvent = keyed("type");
+/** @param {readonly string[]} [keys] */
 const typed =
   (keys = []) =>
+  /** @param {Record<string, unknown>} value */
   (value) =>
     only(value, ["type", ...keys]);
-const booleans = (keys) => (value) => {
+/** @param {readonly string[]} keys */
+const booleans = (keys) => /** @param {Record<string, unknown>} value */ (value) => {
   only(value, ["type", ...keys]);
   for (const key of keys) check(typeof value[key] === "boolean", `${key} must be a boolean`);
 };
@@ -77,6 +120,7 @@ export const commentComposerSpec = Object.freeze({
   validate: {
     states: {
       idle: named(),
+      /** @param {Record<string, unknown>} value */
       open: (value) => {
         keyedState(["error", "resumed"])(value);
         check(value.resumed === undefined || value.resumed === true, "resumed must be true");
@@ -93,10 +137,12 @@ export const commentComposerSpec = Object.freeze({
       dismiss: booleans(["empty", "returnFocus"]),
       cancel: typed(),
       submit: typed(),
+      /** @param {Record<string, unknown>} value */
       sent: (value) => {
         keyedEvent(["threadId"])(value);
         check(value.threadId === null || isKey(value.threadId), "threadId is a string or null");
       },
+      /** @param {Record<string, unknown>} value */
       failed: (value) => {
         keyedEvent(["message"])(value);
         check(typeof value.message === "string" && value.message !== "", "message is required");
@@ -106,11 +152,13 @@ export const commentComposerSpec = Object.freeze({
     effects: {
       focusComposer: typed(),
       returnFocus: typed(),
+      /** @param {Record<string, unknown>} value */
       send: (value) => {
         only(value, ["type", "key"]);
         check(isKey(value.key), "key is required");
       },
       discardDraft: typed(),
+      /** @param {Record<string, unknown>} value */
       flash: (value) => {
         only(value, ["type", "threadId"]);
         check(isKey(value.threadId), "threadId is required");
@@ -128,11 +176,20 @@ export const REJECT = Object.freeze({
   stale: "The result belongs to an earlier composer",
 });
 
+/** @type {CommentComposerEffect} */
 const focus = { type: "focusComposer" };
+/** @type {CommentComposerEffect} */
 const back = { type: "returnFocus" };
+/** @type {CommentComposerEffect} */
 const discard = { type: "discardDraft" };
+/** @type {CommentComposerState} */
 const idle = { name: "idle" };
 
+/**
+ * @param {CommentComposerState} state
+ * @param {CommentComposerEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<CommentComposerState, CommentComposerEffect>}
+ */
 function transition(state, event) {
   switch (event.type) {
     case "start":
@@ -169,7 +226,9 @@ function transition(state, event) {
         state: idle,
         effects: [
           discard,
-          ...(event.threadId ? [{ type: "flash", threadId: event.threadId }] : []),
+          ...(event.threadId
+            ? [/** @type {CommentComposerEffect} */ ({ type: "flash", threadId: event.threadId })]
+            : []),
           back,
         ],
       };
@@ -177,7 +236,7 @@ function transition(state, event) {
       if (state.name === "idle") return reject(state, REJECT.noComposer);
       return { state: idle, effects: [discard] };
   }
-  throw new Error(`unknown event ${event.type}`);
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
 export const commentComposerMachine = defineMachine({

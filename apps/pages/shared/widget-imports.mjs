@@ -1,3 +1,4 @@
+// @ts-check
 // The host's view libraries: the bare names a view's modules import from the
 // library catalog every build carries (scripts/library-catalog.mjs).
 export const standardImports = Object.freeze([

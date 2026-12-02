@@ -1,3 +1,4 @@
+// @ts-check
 // The nteract app icon, inlined as a data URL. Every HTML page links it as the
 // tab icon, so the browser never asks for /favicon.ico. An inlined icon needs
 // no route or request.

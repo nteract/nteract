@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Catalog operation intents as a state machine.
  *
@@ -68,27 +69,149 @@
  */
 import { defineAlphabet, defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"delete_page" | "restore_page" | "purge_page"} LifecycleOperation
+ * @typedef {"none" | "live" | "lapsed" | "entry" | "reconciling"} IntentSlot
+ * @typedef {"room" | "entry" | "taken" | "full" | "none"} IntentDestination
+ * @typedef {{ status: number; body: Record<string, unknown> }} IntentRefusal
+ * @typedef {{ state: string; revision?: number; [key: string]: unknown }} PageLifecycleSnapshot
+ * @typedef {{ superseded?: boolean; deleted?: boolean; [key: string]: unknown }} OperationReceipt
+ * @typedef {{ name: "absent" }} AbsentIntentState
+ * @typedef {{
+ *   name: "reserved";
+ *   operation: LifecycleOperation;
+ *   pageId: string;
+ *   expectedRevision?: number;
+ *   slot: IntentSlot;
+ *   check?: "settle";
+ * }} ReservedIntentState
+ * @typedef {{
+ *   name: "forwarded";
+ *   operation: LifecycleOperation;
+ *   pageId: string;
+ *   expectedRevision?: number;
+ *   slot: IntentSlot;
+ *   check?: "count" | "settle";
+ *   retarget: boolean;
+ *   replayOnly: boolean;
+ *   target?: number;
+ * }} ForwardedIntentState
+ * @typedef {{
+ *   name: "completed" | "superseded";
+ *   operation: LifecycleOperation;
+ *   receipt: OperationReceipt;
+ * }} TerminalIntentState
+ * @typedef {{ name: "released"; operation: LifecycleOperation }} ReleasedIntentState
+ * @typedef {AbsentIntentState | ReservedIntentState | ForwardedIntentState | TerminalIntentState | ReleasedIntentState} OperationIntentState
+ * @typedef {ReservedIntentState | ForwardedIntentState} PendingIntentState
+ * @typedef {{
+ *   type: "request";
+ *   operation: LifecycleOperation;
+ *   pageId: string;
+ *   destination: IntentDestination;
+ *   revision: number;
+ * }} NewRequestEvent
+ * @typedef {{
+ *   type: "request";
+ *   expired?: boolean;
+ *   capacity?: boolean;
+ *   leaf?: "ok" | "refused";
+ *   refusal?: IntentRefusal;
+ * }} ResumeRequestEvent
+ * @typedef {{ type: "tombstone" }} TombstoneEvent
+ * @typedef {{ type: "page_reply"; unavailable: true }
+ *   | {
+ *       type: "page_reply";
+ *       unavailable?: undefined;
+ *       status: number;
+ *       receipt?: OperationReceipt;
+ *       current?: PageLifecycleSnapshot;
+ *       known?: number;
+ *       rejected?: "before-change";
+ *     }
+ * } PageReplyEvent
+ * @typedef {{ type: "count"; expired: boolean }} CountEvent
+ * @typedef {{ type: "settle" }} SettleEvent
+ * @typedef {{ type: "lifecycle"; unavailable: true }
+ *   | { type: "lifecycle"; unavailable?: undefined; current: PageLifecycleSnapshot; known?: number }
+ * } LifecycleEvent
+ * @typedef {{ type: "leaf"; refusal?: IntentRefusal; unavailable?: true }} LeafEvent
+ * @typedef {NewRequestEvent | ResumeRequestEvent | TombstoneEvent | PageReplyEvent | CountEvent | SettleEvent | LifecycleEvent | LeafEvent} OperationIntentEvent
+ * @typedef {{
+ *   type: "persist";
+ *   state: "reserved" | "forwarded" | "completed" | "superseded";
+ *   expectedRevision?: number;
+ *   slot?: true;
+ *   receipt?: OperationReceipt;
+ * }
+ *   | { type: "reserve_slot" }
+ *   | { type: "release_slot" }
+ *   | { type: "delete_intent" }
+ *   | { type: "sync" }
+ *   | { type: "forward"; expectedRevision?: number; replayOnly?: true }
+ *   | { type: "project"; current: PageLifecycleSnapshot }
+ *   | { type: "forget_trash" }
+ *   | { type: "notify_tombstone" }
+ *   | { type: "read_lifecycle" }
+ *   | { type: "check_leaf" }
+ * } OperationIntentEffect
+ * @typedef {IntentRefusal | { source: "page"; status: number } | { counted: boolean }} OperationIntentResponse
+ */
+
+/** @type {readonly LifecycleOperation[]} */
 export const OPERATIONS = Object.freeze(["delete_page", "restore_page", "purge_page"]);
 const SLOTS = new Set(["none", "live", "lapsed", "entry", "reconciling"]);
 const DESTINATIONS = new Set(["room", "entry", "taken", "full", "none"]);
 
+/**
+ * @param {unknown} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const isRevision = (value) => Number.isSafeInteger(value) && value >= 0;
+/**
+ * @param {unknown} value
+ * @returns {value is number}
+ */
+const isRevision = (value) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+/**
+ * @param {unknown} value
+ * @param {string} field
+ */
 const optionalRevision = (value, field) =>
   check(value === undefined || isRevision(value), `${field} must be a lifecycle revision`);
 
+/**
+ * @param {Record<string, unknown>} state
+ * @param {readonly string[]} extra
+ */
 function pending(state, extra) {
   only(state, ["name", "operation", "pageId", "expectedRevision", "slot", "check", ...extra]);
-  check(OPERATIONS.includes(state.operation), "operation must be a lifecycle operation");
+  check(
+    typeof state.operation === "string" &&
+      OPERATIONS.includes(/** @type {LifecycleOperation} */ (state.operation)),
+    "operation must be a lifecycle operation",
+  );
   check(typeof state.pageId === "string" && state.pageId !== "", "pageId is required");
   optionalRevision(state.expectedRevision, "expectedRevision");
-  check(SLOTS.has(state.slot), "slot must be none, live, lapsed, entry or reconciling");
+  check(
+    typeof state.slot === "string" && SLOTS.has(state.slot),
+    "slot must be none, live, lapsed, entry or reconciling",
+  );
   check(
     (state.slot === "none") === (state.operation === "purge_page"),
     "only purge_page holds no slot",
@@ -99,16 +222,23 @@ function pending(state, extra) {
   );
 }
 
+/** @param {Record<string, unknown>} state */
 function terminal(state) {
   only(state, ["name", "operation", "receipt"]);
-  check(OPERATIONS.includes(state.operation), "operation must be a lifecycle operation");
-  check(isObject(state.receipt), "receipt is required");
   check(
-    (state.receipt.superseded === true) === (state.name === "superseded"),
+    typeof state.operation === "string" &&
+      OPERATIONS.includes(/** @type {LifecycleOperation} */ (state.operation)),
+    "operation must be a lifecycle operation",
+  );
+  check(isObject(state.receipt), "receipt is required");
+  const receipt = /** @type {Record<string, unknown>} */ (state.receipt);
+  check(
+    (receipt.superseded === true) === (state.name === "superseded"),
     "only a superseded intent holds a superseded receipt",
   );
 }
 
+/** @param {Record<string, unknown>} value */
 const noFields = (value) => only(value, ["type"]);
 
 export const operationIntentSpec = Object.freeze({
@@ -172,18 +302,22 @@ export const operationIntentSpec = Object.freeze({
   },
   validate: {
     states: {
+      /** @param {Record<string, unknown>} state */
       absent: (state) => only(state, ["name"]),
+      /** @param {Record<string, unknown>} state */
       reserved(state) {
         pending(state, []);
         check(state.check !== "count", "capacity counting never reads a reserved slot");
         check(state.check === undefined || state.check === "settle", "check must be settle");
       },
+      /** @param {Record<string, unknown>} state */
       forwarded(state) {
         pending(state, ["retarget", "replayOnly", "target"]);
         check(typeof state.retarget === "boolean", "retarget must be a boolean");
         check(typeof state.replayOnly === "boolean", "replayOnly must be a boolean");
         check(
-          state.check === undefined || ["count", "settle"].includes(state.check),
+          state.check === undefined ||
+            (typeof state.check === "string" && ["count", "settle"].includes(state.check)),
           "check must be count or settle",
         );
         if (state.target === undefined) {
@@ -202,20 +336,30 @@ export const operationIntentSpec = Object.freeze({
       },
       completed: terminal,
       superseded: terminal,
+      /** @param {Record<string, unknown>} state */
       released(state) {
         only(state, ["name", "operation"]);
-        check(OPERATIONS.includes(state.operation), "operation must be a lifecycle operation");
+        check(
+          typeof state.operation === "string" &&
+            OPERATIONS.includes(/** @type {LifecycleOperation} */ (state.operation)),
+          "operation must be a lifecycle operation",
+        );
       },
     },
     events: {
+      /** @param {Record<string, unknown>} event */
       request(event) {
         if ("operation" in event) {
           // A new request: what the Catalog found before reserving it.
           only(event, ["type", "operation", "pageId", "destination", "revision"]);
-          check(OPERATIONS.includes(event.operation), "operation must be a lifecycle operation");
+          check(
+            typeof event.operation === "string" &&
+              OPERATIONS.includes(/** @type {LifecycleOperation} */ (event.operation)),
+            "operation must be a lifecycle operation",
+          );
           check(typeof event.pageId === "string" && event.pageId !== "", "pageId is required");
           check(
-            DESTINATIONS.has(event.destination),
+            typeof event.destination === "string" && DESTINATIONS.has(event.destination),
             "destination is room, entry, taken, full or none",
           );
           check(
@@ -231,15 +375,22 @@ export const operationIntentSpec = Object.freeze({
         only(event, ["type", "expired", "capacity", "leaf", "refusal"]);
         check(event.expired === undefined || typeof event.expired === "boolean", "expired");
         check(event.capacity === undefined || typeof event.capacity === "boolean", "capacity");
-        check(event.leaf === undefined || ["ok", "refused"].includes(event.leaf), "leaf");
+        check(
+          event.leaf === undefined ||
+            (typeof event.leaf === "string" && ["ok", "refused"].includes(event.leaf)),
+          "leaf",
+        );
         check((event.leaf === "refused") === (event.refusal !== undefined), "refusal");
         if (event.refusal) {
-          only(event.refusal, ["status", "body"]);
-          check(Number.isSafeInteger(event.refusal.status), "refusal.status");
-          check(isObject(event.refusal.body), "refusal.body");
+          check(isObject(event.refusal), "refusal");
+          const ref = /** @type {Record<string, unknown>} */ (event.refusal);
+          only(ref, ["status", "body"]);
+          check(Number.isSafeInteger(ref.status), "refusal.status");
+          check(isObject(ref.body), "refusal.body");
         }
       },
       tombstone: noFields,
+      /** @param {Record<string, unknown>} event */
       page_reply(event) {
         if (event.unavailable !== undefined) {
           only(event, ["type", "unavailable"]);
@@ -247,21 +398,27 @@ export const operationIntentSpec = Object.freeze({
           return;
         }
         only(event, ["type", "status", "receipt", "current", "known", "rejected"]);
-        check(Number.isSafeInteger(event.status), "status must be an HTTP status");
-        const ok = event.status >= 200 && event.status < 300;
+        check(
+          typeof event.status === "number" && Number.isSafeInteger(event.status),
+          "status must be an HTTP status",
+        );
+        const status = /** @type {number} */ (event.status);
+        const ok = status >= 200 && status < 300;
         check(ok === isObject(event.receipt) && ok === isObject(event.current), "receipt/current");
         optionalRevision(event.known, "known");
         check(
           event.rejected === undefined ||
-            (event.rejected === "before-change" && event.status >= 400 && event.status < 500),
+            (event.rejected === "before-change" && status >= 400 && status < 500),
           "rejected marks a 4xx refused before change",
         );
       },
+      /** @param {Record<string, unknown>} event */
       count(event) {
         only(event, ["type", "expired"]);
         check(typeof event.expired === "boolean", "expired must be a boolean");
       },
       settle: noFields,
+      /** @param {Record<string, unknown>} event */
       lifecycle(event) {
         if (event.unavailable !== undefined) {
           only(event, ["type", "unavailable"]);
@@ -272,6 +429,7 @@ export const operationIntentSpec = Object.freeze({
         check(isObject(event.current) && typeof event.current.state === "string", "current");
         optionalRevision(event.known, "known");
       },
+      /** @param {Record<string, unknown>} event */
       leaf(event) {
         // A clear guard has no fields. A refusal is the reply the guard
         // gave; unavailable means a child's reservation could not settle.
@@ -279,24 +437,29 @@ export const operationIntentSpec = Object.freeze({
         check(event.unavailable === undefined || event.unavailable === true, "unavailable");
         check(!(event.unavailable && event.refusal), "a guard is refused or unavailable, not both");
         if (event.refusal) {
-          only(event.refusal, ["status", "body"]);
-          check(Number.isSafeInteger(event.refusal.status), "refusal.status");
-          check(isObject(event.refusal.body), "refusal.body");
+          check(isObject(event.refusal), "refusal");
+          const ref = /** @type {Record<string, unknown>} */ (event.refusal);
+          only(ref, ["status", "body"]);
+          check(Number.isSafeInteger(ref.status), "refusal.status");
+          check(isObject(ref.body), "refusal.body");
         }
       },
     },
     effects: {
+      /** @param {Record<string, unknown>} effect */
       persist(effect) {
         only(effect, ["type", "state", "expectedRevision", "slot", "receipt"]);
         check(
-          ["reserved", "forwarded", "completed", "superseded"].includes(effect.state),
+          typeof effect.state === "string" &&
+            ["reserved", "forwarded", "completed", "superseded"].includes(effect.state),
           "persist writes reserved, forwarded, completed or superseded",
         );
         optionalRevision(effect.expectedRevision, "expectedRevision");
         check(effect.slot === undefined || effect.slot === true, "slot is true when written");
         check(effect.slot === undefined || effect.state === "reserved", "only a reservation");
         check(
-          ["completed", "superseded"].includes(effect.state) === isObject(effect.receipt),
+          (typeof effect.state === "string" &&
+            ["completed", "superseded"].includes(effect.state)) === isObject(effect.receipt),
           "a receipt completes the intent",
         );
       },
@@ -304,11 +467,13 @@ export const operationIntentSpec = Object.freeze({
       release_slot: noFields,
       delete_intent: noFields,
       sync: noFields,
+      /** @param {Record<string, unknown>} effect */
       forward(effect) {
         only(effect, ["type", "expectedRevision", "replayOnly"]);
         optionalRevision(effect.expectedRevision, "expectedRevision");
         check(effect.replayOnly === undefined || effect.replayOnly === true, "replayOnly");
       },
+      /** @param {Record<string, unknown>} effect */
       project(effect) {
         only(effect, ["type", "current"]);
         check(isObject(effect.current) && typeof effect.current.state === "string", "current");
@@ -339,15 +504,31 @@ export const replies = Object.freeze({
   },
   unreachable: { status: 500, body: { error: "Pages request failed" } },
 });
-const fullReply = { delete_page: replies.trashFull, restore_page: replies.pageQuota };
-/** The lifecycle state a request moves its Page to, which its slot stands for. */
-const destinationState = { delete_page: "trashed", restore_page: "active" };
+/** @type {Record<LifecycleOperation, IntentRefusal | undefined>} */
+const fullReply = {
+  delete_page: replies.trashFull,
+  restore_page: replies.pageQuota,
+  purge_page: undefined,
+};
+/** The lifecycle state a request moves its Page to, which its slot stands for.
+ * @type {Record<LifecycleOperation, string | undefined>}
+ */
+const destinationState = { delete_page: "trashed", restore_page: "active", purge_page: undefined };
 const DELETED = Object.freeze({ state: "deleted" });
+/**
+ * @template {"reserve_slot" | "release_slot" | "delete_intent" | "sync" | "forget_trash" | "notify_tombstone" | "read_lifecycle" | "check_leaf"} T
+ * @param {T} type
+ * @returns {{ type: T }}
+ */
 const effect = (type) => ({ type });
 
 /** Whether this intent holds capacity at its destination. A forwarded
  * reservation never expires on its own: its request may already have
- * applied, so only the Page's state settles it. */
+ * applied, so only the Page's state settles it.
+ * @param {PendingIntentState} state
+ * @param {boolean | undefined} expired
+ * @returns {boolean}
+ */
 export function holdsSlot(state, expired) {
   if (state.slot === "none" || state.slot === "entry") return true;
   return state.slot === "live" && (state.name === "forwarded" || expired === false);
@@ -355,7 +536,12 @@ export function holdsSlot(state, expired) {
 
 /** Where projecting `current` leaves this intent's slot. A projection writes
  * the Page's entry under its state's prefix and removes the other, unless an
- * entry was already observed at a newer lifecycle revision. */
+ * entry was already observed at a newer lifecycle revision.
+ * @param {PendingIntentState} state
+ * @param {PageLifecycleSnapshot} current
+ * @param {number | undefined} known
+ * @returns {IntentSlot}
+ */
 function projectedSlot(state, current, known) {
   const stored = state.slot === "reconciling" ? "live" : state.slot;
   if (stored === "none") return "none";
@@ -364,6 +550,10 @@ function projectedSlot(state, current, known) {
   return current.state === destinationState[state.operation] ? "entry" : "lapsed";
 }
 
+/**
+ * @param {ForwardedIntentState} state
+ * @returns {OperationIntentEffect}
+ */
 function forward(state) {
   return {
     type: "forward",
@@ -372,6 +562,10 @@ function forward(state) {
   };
 }
 
+/**
+ * @param {PendingIntentState} state
+ * @returns {{ operation: LifecycleOperation; pageId: string; expectedRevision?: number }}
+ */
 function pendingFields(state) {
   return {
     operation: state.operation,
@@ -380,11 +574,20 @@ function pendingFields(state) {
   };
 }
 
-/** A new request: refuse it when its destination is full, or reserve it. */
+/** A new request: refuse it when its destination is full, or reserve it.
+ * @param {AbsentIntentState} state
+ * @param {NewRequestEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ */
 function reserve(state, event) {
   const { operation, pageId, destination, revision } = event;
-  if (destination === "full") return reject(state, "full", { response: fullReply[operation] });
-  const slot = { room: "live", entry: "entry", taken: "lapsed", none: "none" }[destination];
+  if (destination === "full")
+    return reject(state, "full", {
+      response: /** @type {IntentRefusal} */ (fullReply[operation]),
+    });
+  /** @type {Record<"room" | "entry" | "taken" | "none", IntentSlot>} */
+  const slotMap = { room: "live", entry: "entry", taken: "lapsed", none: "none" };
+  const slot = slotMap[destination];
   return {
     state: {
       name: "reserved",
@@ -405,9 +608,14 @@ function reserve(state, event) {
 }
 
 /** A pending request continues: hold a slot or replay only, mark it
- * forwarded, then forward it with its revision fence. */
+ * forwarded, then forward it with its revision fence.
+ * @param {PendingIntentState} state
+ * @param {ResumeRequestEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ */
 function proceed(state, event) {
   if (state.slot === "reconciling") return reject(state, "reconciling");
+  /** @type {OperationIntentEffect[]} */
   const effects = [];
   let slot = state.slot;
   let replayOnly = false;
@@ -426,6 +634,7 @@ function proceed(state, event) {
     } else replayOnly = true;
   }
   if (state.name === "reserved") effects.push({ type: "persist", state: "forwarded" });
+  /** @type {ForwardedIntentState} */
   const next = {
     name: "forwarded",
     ...pendingFields(state),
@@ -439,10 +648,15 @@ function proceed(state, event) {
   return { state: next, effects };
 }
 
-/** The Page answered a forwarded request. */
+/** The Page answered a forwarded request.
+ * @param {ForwardedIntentState} state
+ * @param {PageReplyEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ */
 function answer(state, event) {
   if (state.slot === "reconciling") return reject(state, "reconciling");
   if (event.unavailable) return { state, effects: [], response: replies.unreachable };
+  /** @type {OperationIntentResponse} */
   const passthrough = { source: "page", status: event.status };
   // Every 4xx with this mark was raised before the Page changed anything.
   if (event.rejected === "before-change")
@@ -458,9 +672,13 @@ function answer(state, event) {
   const ok = event.status >= 200 && event.status < 300;
   if (!ok && event.status !== 404) return { state, effects: [], response: passthrough };
   // A missing Page is already permanently absent: that is the outcome.
-  const { receipt, current } = ok
-    ? event
-    : { receipt: { page_id: state.pageId, deleted: true }, current: DELETED };
+  /** @type {OperationReceipt} */
+  const receipt = ok
+    ? /** @type {OperationReceipt} */ (event.receipt)
+    : { page_id: state.pageId, deleted: true };
+  /** @type {PageLifecycleSnapshot} */
+  const current = ok ? /** @type {PageLifecycleSnapshot} */ (event.current) : DELETED;
+  /** @type {OperationIntentEffect[]} */
   const effects = [{ type: "project", current }];
   const slot = projectedSlot(state, current, event.known);
   if (receipt.superseded && state.retarget && !state.replayOnly) {
@@ -470,6 +688,7 @@ function answer(state, event) {
     if (state.operation !== "delete_page") return retarget({ ...state, slot }, target, effects);
     return { state: { ...state, slot, target }, effects: [...effects, effect("check_leaf")] };
   }
+  /** @type {"superseded" | "completed"} */
   const name = receipt.superseded ? "superseded" : "completed";
   effects.push({ type: "persist", state: name, receipt }, effect("sync"));
   return {
@@ -483,7 +702,12 @@ function answer(state, event) {
  * that may retarget holds its slot until the Page's answer is projected, so a
  * lapsed slot here is one that projection removed. The retry may apply, so it
  * takes the slot back. Nothing in between adds to the destination's count: a
- * leaf guard only settles children's own reservations, which already count. */
+ * leaf guard only settles children's own reservations, which already count.
+ * @param {ForwardedIntentState} state
+ * @param {number} target
+ * @param {OperationIntentEffect[]} [effects]
+ * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ */
 function retarget(state, target, effects = []) {
   const { target: _target, ...rest } = state;
   let slot = rest.slot;
@@ -491,6 +715,7 @@ function retarget(state, target, effects = []) {
     effects.push(effect("reserve_slot"));
     slot = "live";
   }
+  /** @type {ForwardedIntentState} */
   const next = { ...rest, expectedRevision: target, slot, retarget: false };
   effects.push({ type: "persist", state: "forwarded", expectedRevision: target });
   effects.push(forward(next));
@@ -500,7 +725,11 @@ function retarget(state, target, effects = []) {
 /** The leaf guard answered for a Trash waiting to retarget. A clear guard
  * retargets. Otherwise the request is released: the Page superseded this key
  * without recording it, so nothing applied, and a retry starts over as a new
- * request, which meets the guard before it reserves. */
+ * request, which meets the guard before it reserves.
+ * @param {ForwardedIntentState} state
+ * @param {LeafEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ */
 function guarded(state, event) {
   if (state.target === undefined) return reject(state, "no retarget waits on the leaf guard");
   if (!event.refusal && !event.unavailable) return retarget(state, state.target);
@@ -515,7 +744,11 @@ function guarded(state, event) {
   };
 }
 
-/** Capacity counting visits this intent's slot. */
+/** Capacity counting visits this intent's slot.
+ * @param {PendingIntentState} state
+ * @param {CountEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ */
 function count(state, event) {
   if (state.slot !== "live") return reject(state, "no reservation");
   if (!event.expired) return { state, effects: [], response: { counted: true } };
@@ -533,19 +766,23 @@ function count(state, event) {
 
 /** The Page's lifecycle state settles a reservation being read. Capacity
  * counting releases a slot the Page never moved past; a placement check keeps
- * it, since the request may still apply. */
+ * it, since the request may still apply.
+ * @param {PendingIntentState} state
+ * @param {LifecycleEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ */
 function reconcile(state, event) {
   if (state.slot !== "reconciling") return reject(state, "not reading");
   const { check: reader, ...rest } = state;
   const counting = reader === "count";
-  const live = { ...rest, slot: "live" };
+  const live = /** @type {PendingIntentState} */ ({ ...rest, slot: "live" });
   if (event.unavailable)
     return { state: live, effects: [], response: counting ? { counted: true } : replies.unsettled };
   const missing = event.current.state === "missing";
   if (!missing && (event.current.revision ?? 0) === state.expectedRevision)
     return counting
       ? {
-          state: { ...rest, slot: "lapsed" },
+          state: /** @type {PendingIntentState} */ ({ ...rest, slot: "lapsed" }),
           effects: [effect("release_slot")],
           response: { counted: false },
         }
@@ -556,31 +793,41 @@ function reconcile(state, event) {
   // already observed: a late read, or a projection that failed partway. A
   // kept reservation still holds its place, so it keeps counting.
   return {
-    state: { ...rest, slot },
+    state: /** @type {PendingIntentState} */ ({ ...rest, slot }),
     effects: [{ type: "project", current }],
     ...(counting && { response: { counted: slot === "entry" || slot === "live" } }),
   };
 }
 
+/**
+ * @param {OperationIntentState} state
+ * @param {OperationIntentEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ */
 function transition(state, event) {
   // A Trash waiting to retarget moves on only with its guard's answer.
-  if (state.target !== undefined && event.type !== "leaf")
+  if (state.name === "forwarded" && state.target !== undefined && event.type !== "leaf")
     return reject(state, "the leaf guard runs before the retarget");
-  const terminal = state.name === "completed" || state.name === "superseded";
+  const isTerminal = state.name === "completed" || state.name === "superseded";
   // A slot whose intent row is gone or finished is stale.
-  if ((terminal || state.name === "absent") && ["count", "settle"].includes(event.type))
+  if (
+    (isTerminal || state.name === "absent") &&
+    (event.type === "count" || event.type === "settle")
+  )
     return {
       state,
       effects: [effect("release_slot")],
       ...(event.type === "count" && { response: { counted: false } }),
     };
-  if (terminal)
+  if (isTerminal)
     // Only terminal deletion is projected again: another outcome may have
     // been superseded since.
     return {
       state,
       effects: [
-        ...(state.receipt.deleted ? [{ type: "project", current: DELETED }] : []),
+        ...(state.receipt.deleted
+          ? [/** @type {OperationIntentEffect} */ ({ type: "project", current: DELETED })]
+          : []),
         effect("sync"),
       ],
       response: { status: 200, body: state.receipt },
@@ -588,31 +835,36 @@ function transition(state, event) {
   if (event.type === "tombstone") {
     // The Catalog drops the Page's Trash entry, which is where a Trash
     // request keeps its slot.
-    const loses = state.operation === "delete_page" && ["live", "entry"].includes(state.slot);
     const effects = [effect("forget_trash"), effect("notify_tombstone")];
     if (state.name === "absent") return { state, effects, response: replies.notFound };
-    return { state: loses ? { ...state, slot: "lapsed" } : state, effects };
+    const pendingState = /** @type {PendingIntentState} */ (state);
+    const loses =
+      pendingState.operation === "delete_page" &&
+      (pendingState.slot === "live" || pendingState.slot === "entry");
+    return { state: loses ? { ...pendingState, slot: "lapsed" } : pendingState, effects };
   }
-  if (state.name === "absent") return reserve(state, event);
+  if (state.name === "absent") return reserve(state, /** @type {NewRequestEvent} */ (event));
+  const pendingState = /** @type {PendingIntentState} */ (state);
   switch (event.type) {
     case "request":
-      return proceed(state, event);
+      return proceed(pendingState, /** @type {ResumeRequestEvent} */ (event));
     case "page_reply":
-      return answer(state, event);
+      return answer(/** @type {ForwardedIntentState} */ (pendingState), event);
     case "count":
-      return count(state, event);
+      return count(pendingState, event);
     case "settle":
-      return state.slot === "live"
+      return pendingState.slot === "live"
         ? {
-            state: { ...state, slot: "reconciling", check: "settle" },
+            state: { ...pendingState, slot: "reconciling", check: "settle" },
             effects: [effect("read_lifecycle")],
           }
-        : reject(state, "no reservation");
+        : reject(pendingState, "no reservation");
     case "leaf":
-      return guarded(state, event);
+      return guarded(/** @type {ForwardedIntentState} */ (pendingState), event);
     default:
-      return reconcile(state, event);
+      return reconcile(pendingState, event);
   }
 }
 
+/** @type {import("../shared/machine.mjs").Machine<OperationIntentState, OperationIntentEvent, OperationIntentEffect, OperationIntentResponse>} */
 export const operationIntent = defineMachine({ ...operationIntentSpec, transition });

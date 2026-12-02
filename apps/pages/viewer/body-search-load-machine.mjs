@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Loading the library's body search (body-search-chunk.mjs) as a state
  * machine.
@@ -35,21 +36,53 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {Record<string, unknown>} BodySearchLoadParams
+ * @typedef {
+ *   | { name: "idle"; params: BodySearchLoadParams | null }
+ *   | { name: "loading"; params: BodySearchLoadParams | null }
+ *   | { name: "ready" }
+ *   | { name: "failed" }
+ * } BodySearchLoadState
+ * @typedef {
+ *   | { type: "list"; asks: boolean; params: BodySearchLoadParams }
+ *   | { type: "bind"; asks: boolean }
+ *   | { type: "disconnect" }
+ *   | { type: "loaded" }
+ *   | { type: "failed" }
+ * } BodySearchLoadEvent
+ * @typedef {
+ *   | { type: "import" }
+ *   | { type: "begin"; params: BodySearchLoadParams | null }
+ * } BodySearchLoadEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
-const withParams = (head) => (value) => {
+/** @param {string} head */
+const withParams = (head) => /** @param {Record<string, unknown>} value */ (value) => {
   only(value, [head, "params"]);
   check(value.params === null || typeof value.params === "object", "params is an object or null");
 };
-const asking = (keys) => (value) => {
+/** @param {readonly string[]} keys */
+const asking = (keys) => /** @param {Record<string, unknown>} value */ (value) => {
   only(value, ["type", "asks", ...keys]);
   check(typeof value.asks === "boolean", "asks must be a boolean");
 };
-const bare = (head) => (value) => only(value, [head]);
+/** @param {string} head */
+const bare = (head) => /** @param {Record<string, unknown>} value */ (value) => only(value, [head]);
 
 export const bodySearchLoadSpec = Object.freeze({
   name: "body-search-load",
@@ -79,6 +112,7 @@ export const bodySearchLoadSpec = Object.freeze({
       failed: bare("name"),
     },
     events: {
+      /** @param {Record<string, unknown>} value */
       list(value) {
         asking(["params"])(value);
         check(value.params !== null && typeof value.params === "object", "params is an object");
@@ -98,11 +132,30 @@ export const BODY_SEARCH_LOAD_REJECT = Object.freeze({
   failed: "A failed load waits for the next listed query",
 });
 
+/**
+ * @param {BodySearchLoadState} state
+ * @param {...BodySearchLoadEffect} effects
+ * @returns {import("../shared/machine.mjs").TransitionResult<BodySearchLoadState, BodySearchLoadEffect>}
+ */
 const ok = (state, ...effects) => ({ state, effects });
+/**
+ * @param {BodySearchLoadParams | null} params
+ * @returns {BodySearchLoadState}
+ */
 const idle = (params) => ({ name: "idle", params });
+/**
+ * @param {BodySearchLoadParams | null} params
+ * @returns {BodySearchLoadState}
+ */
 const loading = (params) => ({ name: "loading", params });
+/** @type {Readonly<BodySearchLoadEffect>} */
 const IMPORT = Object.freeze({ type: "import" });
 
+/**
+ * @param {BodySearchLoadState} state
+ * @param {BodySearchLoadEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<BodySearchLoadState, BodySearchLoadEffect>}
+ */
 function transition(state, event) {
   switch (state.name) {
     case "idle":
@@ -110,7 +163,7 @@ function transition(state, event) {
       if (event.type === "list")
         return event.asks ? ok(loading(event.params), IMPORT) : ok(idle(event.params));
       // bind
-      return event.asks && state.params
+      return event.type === "bind" && event.asks && state.params
         ? ok(loading(state.params), IMPORT)
         : reject(state, BODY_SEARCH_LOAD_REJECT.quiet);
     case "loading":
@@ -127,6 +180,7 @@ function transition(state, event) {
         event.type === "list" ? BODY_SEARCH_LOAD_REJECT.quiet : BODY_SEARCH_LOAD_REJECT.failed,
       );
   }
+  throw new Error(`unknown state ${state.name}`);
 }
 
 export const bodySearchLoadMachine = defineMachine({

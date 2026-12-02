@@ -1,3 +1,4 @@
+// @ts-check
 // The app shell for a Page link that carries a slug, `/p/<id>/<slug>`
 // (shared/routes.mjs isPageSlug). A link unfurler has no session, so it can
 // read nothing about the Page; the slug's words are the only title it gets.
@@ -18,6 +19,10 @@ import { tabTitle } from "../shared/product.mjs";
 import { escapeHtml, siteTags } from "./site-tags.mjs";
 import { pageSlugWords, readPageRoute } from "../shared/routes.mjs";
 
+/**
+ * @typedef {{ fetch(request: Request): Promise<Response> }} ShellAssetsBinding
+ */
+
 const TITLE = /<title>[^<]*<\/title>/;
 const CONDITIONAL = [
   "if-none-match",
@@ -27,8 +32,13 @@ const CONDITIONAL = [
   "if-range",
 ];
 
-/** The slug `request` names a Page by, for a GET or HEAD of a Page route
- * that carries one; null otherwise. */
+/**
+ * The slug `request` names a Page by, for a GET or HEAD of a Page route
+ * that carries one; null otherwise.
+ * @param {Request} request
+ * @param {URL} [url]
+ * @returns {string | null}
+ */
 export function pageShellSlug(request, url = new URL(request.url)) {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   if (!url.pathname.startsWith("/p/")) return null;
@@ -36,9 +46,16 @@ export function pageShellSlug(request, url = new URL(request.url)) {
   return route.kind === "page" ? route.slug : null;
 }
 
-/** `html` with its title naming `slug`'s words, and the preview tags titled
+/**
+ * `html` with its title naming `slug`'s words, and the preview tags titled
  * with them. `origin` is the deployment's public origin and `card` its card
- * (site-tags.mjs socialCard), for the image URL. */
+ * (site-tags.mjs socialCard), for the image URL.
+ * @param {string} html
+ * @param {string} slug
+ * @param {string} origin
+ * @param {Parameters<typeof siteTags>[1]} card
+ * @returns {string}
+ */
 export function titledShell(html, slug, origin, card) {
   const words = pageSlugWords(slug);
   return html.replace(
@@ -49,8 +66,16 @@ export function titledShell(html, slug, origin, card) {
   );
 }
 
-/** The app shell for a slugged Page route, from `assets` (the ASSETS
- * binding). Any answer other than a 200 HTML shell passes through. */
+/**
+ * The app shell for a slugged Page route, from `assets` (the ASSETS
+ * binding). Any answer other than a 200 HTML shell passes through.
+ * @param {Request} request
+ * @param {ShellAssetsBinding} assets
+ * @param {string} slug
+ * @param {string} origin
+ * @param {Parameters<typeof siteTags>[1]} card
+ * @returns {Promise<Response>}
+ */
 export async function slugShellResponse(request, assets, slug, origin, card) {
   const headers = new Headers(request.headers);
   for (const name of CONDITIONAL) headers.delete(name);

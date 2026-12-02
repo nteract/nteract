@@ -1,3 +1,4 @@
+// @ts-check
 import { isExecutableView } from "../shared/anywidget-view.mjs";
 import { viewDependencies } from "../shared/view-dependencies.mjs";
 import * as A from "@automerge/automerge/slim";
@@ -31,6 +32,50 @@ import {
   validDataName,
   validViewId,
 } from "../shared/views.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").SourcesDoc} SourcesDoc
+ * @typedef {import("../types/pages.d.ts").PagesSourceBinding} PagesSourceBinding
+ * @typedef {import("./author.mjs").StoredAuthor} StoredAuthor
+ * @typedef {import("./sources-doc.mjs").SourceRecord} SourceRecord
+ * @typedef {import("./sources-doc.mjs").SourceHistoryState} SourceHistoryState
+ * @typedef {import("./view-record.mjs").ViewRecordDoc} ViewRecordDoc
+ * @typedef {import("./view-record.mjs").ViewRecord} ViewRecord
+ * @typedef {{
+ *   title?: string;
+ *   media_type?: string;
+ *   spec: string;
+ *   catalog_revision?: string;
+ *   data: Record<string, PagesSourceBinding>;
+ *   revision?: string;
+ *   producer?: { kind: string; at: string; by: StoredAuthor };
+ * }} ViewDocument
+ * @typedef {{
+ *   op: "set_view";
+ *   view_id: string;
+ *   title: string;
+ *   media_type: string;
+ *   spec: Record<string, unknown>;
+ *   data?: Record<string, PagesSourceBinding>;
+ *   view_revision: string | null;
+ * }} ValidatedViewOperation
+ * @typedef {{
+ *   view_id: string;
+ *   title: string;
+ *   media_type: string;
+ *   revision: string;
+ *   catalog_revision?: string;
+ *   data?: Record<string, PagesSourceBinding>;
+ *   dependencies?: { source: PagesSourceBinding; role: string; location: string }[];
+ *   dependencies_unavailable?: true;
+ * }} ViewSummary
+ * @typedef {{
+ *   op: "set_view";
+ *   view_id: string;
+ *   view_revision: string;
+ *   catalog_revision?: string;
+ * }} ViewEditReceipt
+ */
 
 /** A view is one configured renderer in its own Automerge document, the `pages.view`
  * type, which only the Page's host writes. One document per view; its id
@@ -67,7 +112,10 @@ import {
 
 const FIELDS = ["op", "view_id", "title", "media_type", "spec", "data", "view_revision"];
 
-/** Hex of 16 bytes: the genesis actor for a view document. */
+/** Hex of 16 bytes: the genesis actor for a view document.
+ * @param {string} uuid
+ * @returns {string}
+ */
 function genesisActor(uuid) {
   const hex = String(uuid).replaceAll("-", "").toLowerCase();
   if (!/^[0-9a-f]{32}$/.test(hex)) throw Error("Invalid view document id");
@@ -76,10 +124,13 @@ function genesisActor(uuid) {
 
 /** A view document's first change: a pure function of the document's id,
  * so a host that stored it and crashed before recording it stores the same
- * change again. Nothing else writes with this actor. */
+ * change again. Nothing else writes with this actor.
+ * @param {string} uuid
+ * @returns {A.Doc<ViewDocument>}
+ */
 export function viewGenesis(uuid) {
   return A.change(
-    A.init({ actor: genesisActor(uuid) }),
+    /** @type {A.Doc<ViewDocument>} */ (A.init({ actor: genesisActor(uuid) })),
     { time: 0, message: "view document" },
     (doc) => {
       doc.spec = "";
@@ -90,7 +141,11 @@ export function viewGenesis(uuid) {
 
 export { readView };
 
-/** One view as read_page `views: true` lists it: no spec, no producer. */
+/** One view as read_page `views: true` lists it: no spec, no producer.
+ * @param {ViewRecordDoc | null | undefined} doc
+ * @param {string} viewId
+ * @returns {ViewSummary | undefined}
+ */
 export function viewSummary(doc, viewId) {
   const view = readView(doc, viewId);
   if (!view) return undefined;
@@ -106,11 +161,19 @@ export function viewSummary(doc, viewId) {
   try {
     return {
       ...summary,
-      dependencies: viewDependencies(view).map(({ source, role, location }) => ({
-        source,
-        role,
-        location,
-      })),
+      dependencies: viewDependencies(view).map(
+        (
+          /** @type {{ source: PagesSourceBinding; role: string; location: string }} */ {
+            source,
+            role,
+            location,
+          },
+        ) => ({
+          source,
+          role,
+          location,
+        }),
+      ),
     };
   } catch {
     // Retain the identity/revision needed to inspect and repair this view.
@@ -126,9 +189,14 @@ export function viewSummary(doc, viewId) {
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /** Refuse a set_view operation with an unknown or malformed field. Returns
- * the data map, checked as bindings. */
-export function validateViewOperation(op) {
-  if (!isMap(op) || op.op !== "set_view") fail("invalid_view", "Not a set_view operation");
+ * the data map, checked as bindings.
+ * @param {unknown} rawOp
+ * @returns {ValidatedViewOperation}
+ */
+export function validateViewOperation(rawOp) {
+  if (!isMap(rawOp) || rawOp.op !== "set_view") fail("invalid_view", "Not a set_view operation");
+  /** @type {Record<string, unknown>} */
+  let op = rawOp;
   if (Object.hasOwn(op, "view_type")) {
     const { view_type, ...fields } = op;
     if (typeof view_type !== "string" || !Object.hasOwn(VIEW_FORMATS, view_type))
@@ -157,7 +225,7 @@ export function validateViewOperation(op) {
     fail("invalid_view", `title must be 1 to ${MAX_VIEW_TITLE} characters, not only spaces`);
   if (CONTROL.test(op.title))
     fail("invalid_view", "title can't hold control characters such as a newline or NUL");
-  if (!VIEW_MEDIA_TYPES.includes(op.media_type))
+  if (typeof op.media_type !== "string" || !VIEW_MEDIA_TYPES.includes(op.media_type))
     fail(
       "invalid_view",
       Object.hasOwn(op, "media_type")
@@ -177,11 +245,12 @@ export function validateViewOperation(op) {
     op.media_type,
   );
   if (!checked.ok) fail("invalid_view", checked.error);
-  if (isExecutableView(op.media_type)) return op;
+  if (isExecutableView(op.media_type)) return /** @type {ValidatedViewOperation} */ (op);
+  const names = /** @type {{ names: string[] }} */ (checked).names;
   if (!isMap(op.data) || !Object.keys(op.data).length)
     fail(
       "invalid_view",
-      `data must map each data name the spec reads (${quotedDataNames(checked.names)}) to a source: {${quotedDataName(checked.names[0])}: {"source_id": "<source_id>"}}`,
+      `data must map each data name the spec reads (${quotedDataNames(names)}) to a source: {${quotedDataName(names[0])}: {"source_id": "<source_id>"}}`,
     );
   if (Object.keys(op.data).length > MAX_VIEW_DATA)
     fail("invalid_view", `data can bind at most ${MAX_VIEW_DATA} data names`);
@@ -206,9 +275,9 @@ export function validateViewOperation(op) {
         `data.${name} must be {source_id} or {source_id, revision}, revision a source revision from read_page`,
       );
   }
-  const problem = viewDataProblem(checked.names, op.data);
+  const problem = viewDataProblem(names, op.data);
   if (problem) fail("invalid_view", problem);
-  return op;
+  return /** @type {ValidatedViewOperation} */ (op);
 }
 
 /**
@@ -217,6 +286,10 @@ export function validateViewOperation(op) {
  * Page's sources document `sourcesDoc` without writing: the operation's
  * shape and spec, each binding's source, and `view_revision` against the
  * stored view. Returns the stored view, or undefined for one it creates.
+ * @param {ViewRecordDoc | null | undefined} doc
+ * @param {unknown} op
+ * @param {{ sourcesDoc?: SourcesDoc | A.Doc<SourcesDoc> | null }} [options]
+ * @returns {ViewRecord | undefined}
  */
 export function checkView(doc, op, { sourcesDoc } = {}) {
   return checkViewBindings(doc, validateViewOperation(op), sourcesDoc);
@@ -224,21 +297,32 @@ export function checkView(doc, op, { sourcesDoc } = {}) {
 
 /** The state of `source` (a readSource record) that `binding` names: its
  * pinned revision, else the current one. Undefined when the source's history
- * no longer holds the pinned revision. */
+ * no longer holds the pinned revision.
+ * @param {SourceRecord} source
+ * @param {PagesSourceBinding} binding
+ * @returns {SourceRecord | SourceHistoryState | undefined}
+ */
 export function boundVersion(source, binding) {
   return binding.revision === undefined
     ? source
     : source.history.find((state) => state.revision === binding.revision);
 }
 
-/** checkView for an operation validateViewOperation already returned. */
+/** checkView for an operation validateViewOperation already returned.
+ * @param {ViewRecordDoc | null | undefined} doc
+ * @param {ValidatedViewOperation} op
+ * @param {SourcesDoc | A.Doc<SourcesDoc> | null | undefined} sourcesDoc
+ * @returns {ViewRecord | undefined}
+ */
 export function checkViewBindings(doc, op, sourcesDoc) {
   for (const { source: binding, location, mediaType } of viewDependencies(op)) {
+    /** @type {SourceRecord} */
     let source;
     try {
       source = readSource(sourcesDoc, binding.source_id);
     } catch (error) {
-      if (error.code !== "source_not_found") throw error;
+      if (/** @type {{ code?: unknown } | null | undefined} */ (error)?.code !== "source_not_found")
+        throw error;
       fail(
         "unknown_source",
         `${location} names source "${binding.source_id}", which isn't a source on this Page. Add it with set_source first.`,
@@ -288,13 +372,22 @@ export function checkViewBindings(doc, op, sourcesDoc) {
  * Apply a checked set_view inside one host change. `by` is the writer
  * (author.mjs authorOf), stored within WRITER_LIMITS; `at` the host's time.
  * Mints the next revision. Returns the receipt's edit.
+ * @param {ViewDocument} doc
+ * @param {unknown} rawOp
+ * @param {{
+ *   sourcesDoc?: SourcesDoc | A.Doc<SourcesDoc> | null;
+ *   by: StoredAuthor;
+ *   catalogRevision?: string;
+ *   at?: string;
+ * }} options
+ * @returns {ViewEditReceipt}
  */
 export function setView(
   doc,
-  op,
+  rawOp,
   { sourcesDoc, by, catalogRevision, at = new Date().toISOString() },
 ) {
-  op = validateViewOperation(op);
+  const op = validateViewOperation(rawOp);
   const previous = checkViewBindings(doc, op, sourcesDoc);
   if (!validTime(at) || !isMap(by)) throw Error("A view write needs its writer and time");
   const revision = String(previous ? Number(previous.revision) + 1 : 1);
@@ -316,7 +409,12 @@ export function setView(
   // Preserve the generic record shape; widget references live only in spec.
   doc.data = isExecutableView(op.media_type)
     ? {}
-    : Object.fromEntries(Object.entries(op.data).map(([name, b]) => [name, bindingOf(b)]));
+    : Object.fromEntries(
+        Object.entries(op.data ?? {}).map(([name, b]) => [
+          name,
+          /** @type {PagesSourceBinding} */ (bindingOf(b)),
+        ]),
+      );
   doc.revision = revision;
   doc.producer = { kind: "edit_page", at, by: boundedWriter(by) };
   return {

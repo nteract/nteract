@@ -41,16 +41,11 @@ import { PAGE_FAMILY } from "./document-modules.mjs";
  * mutation queue.
  */
 /**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
  * @typedef {{ heads: string[]; at: number }} RevisionRecord
  * @typedef {{ n: number; heads: string[]; at: number }} LatestRevisionRecord
  * @typedef {{ latest: LatestRevisionRecord | undefined; counter: number; minted: boolean }} RevisionDocState
- * @typedef {{
- *   get(key: string): Promise<any>;
- *   put(entries: Record<string, unknown>): Promise<void>;
- *   delete(key: string): Promise<boolean | void>;
- *   list(options?: { prefix?: string; limit?: number; startAfter?: string }): Promise<Map<string, any>>;
- *   sync(): Promise<void>;
- * }} RevisionStorage
+ * @typedef {PagesDurableObjectStorage} RevisionStorage
  * @typedef {{
  *   writes: Record<string, unknown>;
  *   handle(doc: string, heads: readonly string[]): Promise<string>;
@@ -125,6 +120,35 @@ export const formatRevision = (doc, n) => `${letterOf(doc)}${n}`;
 const sameHeads = (left, right) =>
   left.length === right.length && [...left].sort().join() === [...right].sort().join();
 
+/** @param {RevisionStorage} storage @returns {Promise<void>} */
+function syncStorage(storage) {
+  if (typeof storage.sync !== "function") throw new TypeError("Storage does not support sync()");
+  return storage.sync();
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is RevisionRecord}
+ */
+function isRevisionRecord(value) {
+  return Boolean(
+    value &&
+    typeof value === "object" &&
+    "heads" in value &&
+    Array.isArray(value.heads) &&
+    "at" in value &&
+    typeof value.at === "number",
+  );
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is LatestRevisionRecord}
+ */
+function isLatestRevisionRecord(value) {
+  return Boolean(isRevisionRecord(value) && "n" in value && typeof value.n === "number");
+}
+
 /** The number a handle names for document `doc`, or a 400
  * `invalid_revision` for anything else, a handle with the other document's
  * letter included.
@@ -139,7 +163,7 @@ export function parseRevision(value, doc, name = "revision") {
     reject(
       400,
       "invalid_revision",
-      `${name} must be a ${letter}… revision from a read or receipt of this ${PAGE_FAMILY.get(doc).revisionNoun}`,
+      `${name} must be a ${letter}… revision from a read or receipt of this ${PAGE_FAMILY.get(doc)?.revisionNoun ?? doc}`,
     );
   const n = Number(value.slice(1));
   if (!Number.isSafeInteger(n)) reject(400, "invalid_revision", `${name} is out of range`);
@@ -152,9 +176,10 @@ export function parseRevision(value, doc, name = "revision") {
  * @param {string} doc
  * @returns {Promise<LatestRevisionRecord | undefined>}
  */
-export function latestRevision(storage, doc) {
+export async function latestRevision(storage, doc) {
   letterOf(doc);
-  return storage.get(latestKey(doc));
+  const value = await storage.get(latestKey(doc));
+  return isLatestRevisionRecord(value) ? value : undefined;
 }
 
 /** The stored record of handle number `n`: `{ heads, at }`, or undefined
@@ -164,8 +189,9 @@ export function latestRevision(storage, doc) {
  * @param {number} n
  * @returns {Promise<RevisionRecord | undefined>}
  */
-export function revisionRecord(storage, doc, n) {
-  return storage.get(revisionKey(doc, n));
+export async function revisionRecord(storage, doc, n) {
+  const value = await storage.get(revisionKey(doc, n));
+  return isRevisionRecord(value) ? value : undefined;
 }
 
 /**
@@ -280,7 +306,7 @@ export async function revisionsFor(storage, requests, at = Date.now(), horizon =
   const handles = [];
   for (const [doc, heads] of requests) handles.push(await plan.handle(doc, heads));
   if (Object.keys(plan.writes).length) await storage.put(plan.writes);
-  if (plan.needsBarrier()) await storage.sync();
+  if (plan.needsBarrier()) await syncStorage(storage);
   await plan.settle();
   return handles;
 }

@@ -1,3 +1,4 @@
+// @ts-check
 // Structural admission and named-dataset extraction for Vega-Lite specs.
 // Charts run inside the cross-origin @nteract/output-frame sandbox, so this
 // module enforces Page admission rules (size, depth, Vega-Lite schema, and
@@ -17,14 +18,27 @@ export const CHART_MAX_ROWS = 100_000;
 export const CHART_MAX_CELLS = 2_000_000;
 
 const utf8 = new TextEncoder();
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const VIEW_ARRAYS = ["layer", "concat", "hconcat", "vconcat"];
+const VIEW_ARRAYS = /** @type {const} */ (["layer", "concat", "hconcat", "vconcat"]);
 
+/**
+ * @param {object} root
+ * @param {number} maxDepth
+ * @returns {string | null}
+ */
 function checkDepth(root, maxDepth) {
+  /** @type {[object, number][]} */
   const stack = [[root, 1]];
+  /** @type {Set<object>} */
   const visiting = new Set();
   while (stack.length) {
-    const [node, depth] = stack.pop();
+    const entry = stack.pop();
+    if (!entry) break;
+    const [node, depth] = entry;
     if (depth === -1) {
       visiting.delete(node);
       continue;
@@ -41,6 +55,13 @@ function checkDepth(root, maxDepth) {
   return null;
 }
 
+/**
+ * @param {unknown} data
+ * @param {string} location
+ * @param {string[]} names
+ * @param {Set<string>} seen
+ * @returns {string | null}
+ */
 function checkDataObject(data, location, names, seen) {
   if (!isRecord(data)) return `A chart's data must be an object (at ${location}).`;
   if ("url" in data) return `A chart can't load data from a URL (at ${location}).`;
@@ -58,6 +79,13 @@ function checkDataObject(data, location, names, seen) {
   return `A chart's data must name a dataset (at ${location}).`;
 }
 
+/**
+ * @param {unknown} view
+ * @param {string} location
+ * @param {string[]} names
+ * @param {Set<string>} seen
+ * @returns {string | null}
+ */
 function collectDatasets(view, location, names, seen) {
   if (!isRecord(view)) return `A chart view must be an object (at ${location}).`;
   if ("datasets" in view && view.datasets !== undefined) {
@@ -81,9 +109,10 @@ function collectDatasets(view, location, names, seen) {
   for (const key of VIEW_ARRAYS) {
     if (!(key in view) || view[key] === undefined) continue;
     const at = location ? `${location}.${key}` : key;
-    if (!Array.isArray(view[key])) return `A chart's ${key} must be an array (at ${at}).`;
-    for (let i = 0; i < view[key].length; i++) {
-      const problem = collectDatasets(view[key][i], `${at}[${i}]`, names, seen);
+    const list = view[key];
+    if (!Array.isArray(list)) return `A chart's ${key} must be an array (at ${at}).`;
+    for (let i = 0; i < list.length; i++) {
+      const problem = collectDatasets(list[i], `${at}[${i}]`, names, seen);
       if (problem) return problem;
     }
   }
@@ -96,15 +125,23 @@ function collectDatasets(view, location, names, seen) {
 }
 
 /**
+ * @typedef {{ ok: true; names: string[] } | { ok: false; error: string }} ChartSpecResult
+ */
+
+/**
  * Validate a Vega-Lite spec's structural admission rules and extract the named
  * datasets it reads. When `datasets` is provided, verifies the spec and data
  * binding map name the exact same datasets.
  * Returns `{ ok: true, names }` or `{ ok: false, error }`.
+ * @param {unknown} spec
+ * @param {{ datasets?: Iterable<string> }} [options]
+ * @returns {ChartSpecResult}
  */
 export function checkChartSpec(spec, { datasets } = {}) {
   if (!isRecord(spec)) return { ok: false, error: "A chart spec must be an object." };
   const depthProblem = checkDepth(spec, CHART_SPEC_LIMITS.maxDepth);
   if (depthProblem) return { ok: false, error: depthProblem };
+  /** @type {string | undefined} */
   let serialized;
   try {
     serialized = JSON.stringify(spec);
@@ -118,7 +155,9 @@ export function checkChartSpec(spec, { datasets } = {}) {
     if (typeof spec.$schema !== "string" || !spec.$schema.includes("/vega-lite/"))
       return { ok: false, error: "Only Vega-Lite specs are supported." };
   }
+  /** @type {string[]} */
   const names = [];
+  /** @type {Set<string>} */
   const seen = new Set();
   const dataProblem = collectDatasets(spec, "", names, seen);
   if (dataProblem) return { ok: false, error: dataProblem };

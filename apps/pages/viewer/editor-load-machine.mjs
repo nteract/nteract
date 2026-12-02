@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Loading the Page editor (page-editor.mjs) as a state machine.
  *
@@ -23,17 +24,47 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {
+ *   | { name: "idle" }
+ *   | { name: "loading" }
+ *   | { name: "ready" }
+ *   | { name: "failed"; message: string }
+ * } EditorLoadState
+ * @typedef {
+ *   | { type: "start" }
+ *   | { type: "loaded" }
+ *   | { type: "failed"; message: string }
+ * } EditorLoadEvent
+ * @typedef {
+ *   | { type: "import" }
+ *   | { type: "checkBuild" }
+ * } EditorLoadEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const message = (value) => {
   only(value, value.type ? ["type", "message"] : ["name", "message"]);
   check(typeof value.message === "string", "message must be a string");
 };
-const typed = (keys) => (value) => only(value, ["type", ...keys]);
+/** @param {readonly string[]} keys */
+const typed = (keys) => /** @param {Record<string, unknown>} value */ (value) =>
+  only(value, ["type", ...keys]);
+/** @param {Record<string, unknown>} value */
 const named = (value) => only(value, ["name"]);
 
 export const editorLoadSpec = Object.freeze({
@@ -56,6 +87,11 @@ export const REJECT = Object.freeze({
   settled: "The editor import already settled",
 });
 
+/**
+ * @param {EditorLoadState} state
+ * @param {EditorLoadEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<EditorLoadState, EditorLoadEffect>}
+ */
 function transition(state, event) {
   if (state.name === "idle") return { state: { name: "loading" }, effects: [{ type: "import" }] };
   if (event.type === "start")
@@ -70,6 +106,6 @@ function transition(state, event) {
 
 export const editorLoadMachine = defineMachine({
   ...editorLoadSpec,
-  initial: { name: "idle" },
+  initial: /** @type {EditorLoadState} */ ({ name: "idle" }),
   transition,
 });

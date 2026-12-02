@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Space creation, which the owner's Catalog drives across the Space and its
  * content document, as a pure transition function. Each state is persisted in the Catalog's journal
@@ -15,24 +16,51 @@
  */
 import { defineMachine } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"reserved" | "space_recorded" | "content_created" | "ready"} SpaceCreationState
+ * @typedef {"space_recorded" | "content_created" | "committed"} SpaceCreationEvent
+ * @typedef {"create_space_record" | "create_content_document" | "commit_catalog" | null} SpaceCreationEffect
+ * @typedef {"reserved" | "space_closed" | "reopening" | "content_trashed" | "content_deleted" | "catalog_forgotten"} SpaceDeletionResumablePhase
+ * @typedef {SpaceDeletionResumablePhase | "deleted" | "released"} SpaceDeletionPhase
+ * @typedef {{ name: SpaceDeletionPhase }} SpaceDeletionState
+ * @typedef {{ type: "resume" }
+ *   | { type: "closed"; ok: true }
+ *   | { type: "closed"; ok: false; refusal: "not_empty" | "space" }
+ *   | { type: "trashed"; outcome: "trashed" | "missing" | "changed" }
+ *   | { type: "reopened" }
+ *   | { type: "purged" }
+ *   | { type: "forgotten" }
+ *   | { type: "removed" }
+ * } SpaceDeletionEvent
+ * @typedef {"close_space" | "hide_project" | "trash_content" | "reopen_space" | "show_project" | "purge_content" | "forget_catalog" | "remove_space" | "release" | "sync"} SpaceDeletionSimpleEffectType
+ * @typedef {{ type: SpaceDeletionSimpleEffectType } | { type: "persist"; state: SpaceDeletionPhase }} SpaceDeletionEffect
+ * @typedef {{ status: number; body: { error: string; code: "project_not_empty" | "purge_preview_invalid" } }
+ *   | { reply: "refusal" | "receipt" }
+ * } SpaceDeletionResponse
+ */
+
+/** @type {readonly SpaceCreationState[]} */
 export const SPACE_CREATION_STATES = Object.freeze([
   "reserved",
   "space_recorded",
   "content_created",
   "ready",
 ]);
+/** @type {readonly SpaceCreationEvent[]} */
 export const SPACE_CREATION_EVENTS = Object.freeze([
   "space_recorded",
   "content_created",
   "committed",
 ]);
 
+/** @type {Readonly<Record<SpaceCreationState, Partial<Record<SpaceCreationEvent, SpaceCreationState>>>>} */
 const creation = Object.freeze({
   reserved: { space_recorded: "space_recorded" },
   space_recorded: { content_created: "content_created" },
   content_created: { committed: "ready" },
   ready: {},
 });
+/** @type {Readonly<Record<SpaceCreationState, SpaceCreationEffect>>} */
 const creationEffect = Object.freeze({
   reserved: "create_space_record",
   space_recorded: "create_content_document",
@@ -40,14 +68,21 @@ const creationEffect = Object.freeze({
   ready: null,
 });
 
-/** The effect a creation in `state` runs next, or null when it is done. */
+/** The effect a creation in `state` runs next, or null when it is done.
+ * @param {SpaceCreationState} state
+ * @returns {SpaceCreationEffect}
+ */
 export function spaceCreationEffect(state) {
   if (!Object.hasOwn(creationEffect, state)) throw new Error(`Unknown creation state ${state}`);
   return creationEffect[state];
 }
 
 /** `(state, event) -> { state, effect }`. An event that does not apply to
- * the state is a programming error, never a silent no-op. */
+ * the state is a programming error, never a silent no-op.
+ * @param {SpaceCreationState} state
+ * @param {SpaceCreationEvent} event
+ * @returns {{ state: SpaceCreationState; effect: SpaceCreationEffect }}
+ */
 export function spaceCreationTransition(state, event) {
   const next = creation[state]?.[event];
   if (!next) throw new Error(`Space creation cannot take ${event} in ${state}`);
@@ -91,6 +126,7 @@ export function spaceCreationTransition(state, event) {
  * `resume` runs the effect of a persisted phase. Every other event is the
  * answer of the effect that phase ran.
  */
+/** @type {readonly SpaceDeletionPhase[]} */
 export const SPACE_DELETION_STATES = Object.freeze([
   "reserved",
   "space_closed",
@@ -101,6 +137,7 @@ export const SPACE_DELETION_STATES = Object.freeze([
   "deleted",
   "released",
 ]);
+/** @type {readonly SpaceDeletionEvent["type"][]} */
 export const SPACE_DELETION_EVENTS = Object.freeze([
   "resume",
   "closed",
@@ -111,7 +148,9 @@ export const SPACE_DELETION_EVENTS = Object.freeze([
   "removed",
 ]);
 
-/** The effect each persisted phase runs when a request resumes it. */
+/** The effect each persisted phase runs when a request resumes it.
+ * @type {Readonly<Record<SpaceDeletionResumablePhase, SpaceDeletionSimpleEffectType>>}
+ */
 const RESUME = Object.freeze({
   reserved: "close_space",
   space_closed: "trash_content",
@@ -120,7 +159,9 @@ const RESUME = Object.freeze({
   content_deleted: "forget_catalog",
   catalog_forgotten: "remove_space",
 });
-/** The one phase that runs the effect each answer belongs to. */
+/** The one phase that runs the effect each answer belongs to.
+ * @type {Readonly<Record<Exclude<SpaceDeletionEvent["type"], "resume">, SpaceDeletionResumablePhase>>}
+ */
 const ANSWERS = Object.freeze({
   closed: "reserved",
   trashed: "space_closed",
@@ -145,6 +186,11 @@ export const SPACE_DELETION_STATUS = Object.freeze({
   project_not_empty: 409,
   purge_preview_invalid: 409,
 });
+/**
+ * @param {keyof typeof SPACE_DELETION_STATUS} code
+ * @param {string} error
+ * @returns {{ status: number; body: { error: string; code: keyof typeof SPACE_DELETION_STATUS } }}
+ */
 const refusal = (code, error) => ({
   status: SPACE_DELETION_STATUS[code],
   body: { error, code },
@@ -158,13 +204,23 @@ const CHANGED = refusal(
   "The Project's content or its comments changed after its preview; preview the deletion again",
 );
 
+/**
+ * @param {unknown} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const bare = (value) => only(value, ["type"]);
+/** @param {Record<string, unknown>} value */
 const named = (value) => only(value, ["name"]);
 
 export const spaceDeletionSpec = Object.freeze({
@@ -180,18 +236,23 @@ export const spaceDeletionSpec = Object.freeze({
     states: Object.fromEntries(SPACE_DELETION_STATES.map((state) => [state, named])),
     events: {
       resume: bare,
+      /** @param {Record<string, unknown>} event */
       closed: (event) => {
         only(event, ["type", "ok", "refusal"]);
         check(typeof event.ok === "boolean", "ok says whether the Space closed");
         check(
-          event.ok ? event.refusal === undefined : ["not_empty", "space"].includes(event.refusal),
+          event.ok
+            ? event.refusal === undefined
+            : typeof event.refusal === "string" && ["not_empty", "space"].includes(event.refusal),
           "a refused close names not_empty or space",
         );
       },
+      /** @param {Record<string, unknown>} event */
       trashed: (event) => {
         only(event, ["type", "outcome"]);
         check(
-          ["trashed", "missing", "changed"].includes(event.outcome),
+          typeof event.outcome === "string" &&
+            ["trashed", "missing", "changed"].includes(event.outcome),
           "outcome is trashed, missing or changed",
         );
       },
@@ -203,9 +264,14 @@ export const spaceDeletionSpec = Object.freeze({
     effects: {
       close_space: bare,
       hide_project: bare,
+      /** @param {Record<string, unknown>} effect */
       persist: (effect) => {
         only(effect, ["type", "state"]);
-        check(SPACE_DELETION_STATES.includes(effect.state), "persist names a state");
+        check(
+          typeof effect.state === "string" &&
+            SPACE_DELETION_STATES.includes(/** @type {SpaceDeletionPhase} */ (effect.state)),
+          "persist names a state",
+        );
       },
       trash_content: bare,
       reopen_space: bare,
@@ -219,22 +285,43 @@ export const spaceDeletionSpec = Object.freeze({
   },
 });
 
+/**
+ * @param {SpaceDeletionSimpleEffectType} type
+ * @returns {{ type: SpaceDeletionSimpleEffectType }}
+ */
 const effect = (type) => ({ type });
-/** Move to `name`, persist it, then run what it runs. */
+/** Move to `name`, persist it, then run what it runs.
+ * @param {SpaceDeletionResumablePhase} name
+ * @param {...SpaceDeletionSimpleEffectType} before
+ * @returns {import("../shared/machine.mjs").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
+ */
 const advance = (name, ...before) => ({
   state: { name },
   effects: [...before.map(effect), { type: "persist", state: name }, effect(RESUME[name])],
 });
+/**
+ * @param {SpaceDeletionResponse} response
+ * @param {...SpaceDeletionSimpleEffectType} before
+ * @returns {import("../shared/machine.mjs").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
+ */
 const release = (response, ...before) => ({
   state: { name: "released" },
   effects: [...before.map(effect), effect("release")],
   response,
 });
 
+/**
+ * @param {SpaceDeletionState} state
+ * @param {SpaceDeletionEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
+ */
 function deletionTransition(state, event) {
   switch (event.type) {
     case "resume":
-      return { state, effects: [effect(RESUME[state.name])] };
+      return {
+        state,
+        effects: [effect(RESUME[/** @type {SpaceDeletionResumablePhase} */ (state.name)])],
+      };
     case "closed":
       if (event.ok) return advance("space_closed", "hide_project");
       // The Space or the content Page refused before anything changed; the
@@ -260,9 +347,10 @@ function deletionTransition(state, event) {
         response: { reply: "receipt" },
       };
   }
-  throw new Error(`Space deletion cannot take ${event.type}`);
+  throw new Error(`Space deletion cannot take ${/** @type {{ type: string }} */ (event).type}`);
 }
 
+/** @type {import("../shared/machine.mjs").Machine<SpaceDeletionState, SpaceDeletionEvent, SpaceDeletionEffect, SpaceDeletionResponse>} */
 export const spaceDeletion = defineMachine({
   ...spaceDeletionSpec,
   initial: { name: "reserved" },

@@ -1,3 +1,4 @@
+// @ts-check
 /** Where this deployment's sign-in providers plug into the gateway.
  *
  * The gateway and the OAuth routes call these functions and no provider
@@ -15,18 +16,31 @@ import {
 import { handleKiloSignIn, kiloSessionProvider } from "./kilo-handoff.mjs";
 import { handleTailscaleSignIn, tailscaleSessionProvider } from "./tailscale-signin.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/session").ServerSessionProvider} ServerSessionProvider
+ */
+
 /** The renewal provider for this deployment's browser sessions, or undefined
- * when it signs in with plain OIDC. */
+ * when it signs in with plain OIDC.
+ * @param {PagesEnv} env
+ * @param {Request} request
+ * @returns {ServerSessionProvider | undefined}
+ */
 export function browserSessionProvider(env, request) {
   return (
-    authsuSessionProvider(env, request) ??
+    /** @type {ServerSessionProvider | undefined} */ (authsuSessionProvider(env, request)) ??
     tailscaleSessionProvider(env, request) ??
     kiloSessionProvider(env, request)
   );
 }
 
 /** Answers `/api/auth/login` and the sign-in callback for a provider that
- * owns them, or null so the generic OIDC routes answer. */
+ * owns them, or null so the generic OIDC routes answer.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<Response | null>}
+ */
 export async function handleProviderSignIn(request, env) {
   return (
     (await handleAuthsuSignIn(request, env)) ??
@@ -37,7 +51,11 @@ export async function handleProviderSignIn(request, env) {
 
 /** Answers GET requests for documents a provider fetches from this
  * deployment (authsu's client metadata), or null. Runs before the OAuth
- * routes, which answer every other `/oauth/` path with a 404. */
+ * routes, which answer every other `/oauth/` path with a 404.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Response | null}
+ */
 export function handleProviderDocument(request, env) {
   return authsuClientDocumentResponse(request, env);
 }

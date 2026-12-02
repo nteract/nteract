@@ -1,3 +1,4 @@
+// @ts-check
 // What agents are told about rich content. The MCP server instructions read
 // markdownRules(); /llms.txt reads the full guide in this
 // module, so an agent learns about every mark, block and diagram language the
@@ -9,7 +10,14 @@ import { HIGHLIGHT_COLORS, MARK_REGISTRY } from "./marks.mjs";
 import { CODE_LANGUAGES, DIAGRAM_LANGUAGE } from "../shared/code-languages.mjs";
 import { OUTLINE_MAX_ITEMS } from "./read-content.mjs";
 
-/** Markdown for each inline mark in marks.json. */
+/**
+ * @typedef {{ marks: readonly { name: string }[] }} GuideMarkRegistry
+ * @typedef {{ features: readonly { blocks?: readonly string[] }[] }} GuideFeatureFile
+ */
+
+/** Markdown for each inline mark in marks.json.
+ * @type {Readonly<Record<string, string>>}
+ */
 export const MARK_SYNTAX = Object.freeze({
   link: "[text](url)",
   em: "*italic*",
@@ -20,7 +28,9 @@ export const MARK_SYNTAX = Object.freeze({
 });
 
 /** Markdown for each block type, in reading order. Every block a features.json
- * feature lists needs an entry. */
+ * feature lists needs an entry.
+ * @type {readonly (readonly [string, string])[]}
+ */
 export const BLOCK_SYNTAX = Object.freeze([
   ["heading", "# … ###### headings"],
   ["unordered-list-item", "- bulleted lists"],
@@ -33,7 +43,9 @@ export const BLOCK_SYNTAX = Object.freeze([
 ]);
 
 /** Block types with no Markdown form, and the node operation that writes
- * each. A feature block needs an entry here or in BLOCK_SYNTAX. */
+ * each. A feature block needs an entry here or in BLOCK_SYNTAX.
+ * @type {readonly (readonly [string, string])[]}
+ */
 export const NODE_OPERATIONS = Object.freeze([
   [
     "dataframe",
@@ -42,11 +54,19 @@ export const NODE_OPERATIONS = Object.freeze([
   ["view", 'insert_node with type "view" and attrs {view_id} places a view defined by set_view'],
 ]);
 
+/**
+ * @param {GuideMarkRegistry} [marks]
+ * @returns {string[]}
+ */
 const markNames = (marks = MARK_REGISTRY) => marks.marks.map((mark) => mark.name);
 
 /** Throws when a registry entry has no agent write path here: Markdown syntax,
  * or for a block, a node operation. Runs at import, so a new mark or feature
- * block can't ship without agent guidance. */
+ * block can't ship without agent guidance.
+ * @param {GuideMarkRegistry} [marks]
+ * @param {GuideFeatureFile} [features]
+ * @returns {void}
+ */
 export function checkCoverage(marks = MARK_REGISTRY, features = featureFile) {
   const unmarked = markNames(marks).filter((name) => !Object.hasOwn(MARK_SYNTAX, name));
   if (unmarked.length) throw Error(`No agent syntax for marks: ${unmarked.join(", ")}`);
@@ -60,6 +80,7 @@ checkCoverage();
 
 const inlineList = () => markNames().map((name) => MARK_SYNTAX[name]);
 const blockList = () => BLOCK_SYNTAX.map(([, syntax]) => syntax);
+/** @param {readonly string[]} items */
 const join = (items) => `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 const diagram = `A \`\`\`${DIAGRAM_LANGUAGE} code block renders as a diagram for people (its language must be exactly ${DIAGRAM_LANGUAGE})`;
 
@@ -100,7 +121,10 @@ export function richEditOperations() {
   return "To change existing content without rewriting it, use edit_page: format_match adds or removes formatting on matched text (occurrence:n picks one match, all:true formats every match in the block); replace_match with replacement_markdown rewrites text with inline formatting; set_node takes {type, attrs} with the names read_page reports: it checks a task (attrs.checked), sets a code block's language (attrs.language), makes a paragraph a heading or changes its level (type heading, attrs.level) or aligns a table column (attrs.align). edit_page's delete_node removes one top-level node by its node_id or a run through through_node_id, including a node with no text, such as a rule or a dataframe; replace_nodes rewrites one node or a run (node_id through through_node_id) with Markdown while keeping untouched neighbours and their comment anchors; and move_nodes moves a run of top-level nodes (node_id through through_node_id) to after another node (after_node_id), keeping their comments attached.";
 }
 
-/** The rich-content paragraph for the MCP server instructions. */
+/** The rich-content paragraph for the MCP server instructions.
+ * @param {string} origin
+ * @returns {string}
+ */
 export function richContentInstructions(origin) {
   return `${markdownRules()} Full guide: ${origin}/llms.txt.`;
 }

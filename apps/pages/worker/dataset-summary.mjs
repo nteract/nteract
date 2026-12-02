@@ -1,3 +1,4 @@
+// @ts-check
 // What a Page's Parquet dataset holds, read from its footer: row count, and
 // each column's type, null count and bounds. Sift's WASM decodes the footer
 // (`parquet_footer_summary`); no data page is read.
@@ -10,6 +11,48 @@
 // SUMMARY_FORMAT, which names the object, so older objects are never read.
 
 import { imageAssetKey } from "./image-assets.mjs";
+
+/**
+ * @typedef {import("./image-assets.mjs").AssetR2Bucket} AssetR2Bucket
+ * @typedef {{
+ *   name: string;
+ *   data_type: string;
+ *   nullable: boolean;
+ *   null_count: number | null;
+ *   min: unknown;
+ *   max: unknown;
+ *   bounded_row_groups: number;
+ *   bounds_exact: boolean;
+ * }} SiftFooterColumn
+ * @typedef {{
+ *   num_rows: number;
+ *   num_row_groups: number;
+ *   created_by: string | null | undefined;
+ *   columns: SiftFooterColumn[];
+ * }} SiftFooterSummary
+ * @typedef {{
+ *   name: string;
+ *   type: string;
+ *   nullable: boolean;
+ *   null_count: number | null;
+ *   min: unknown;
+ *   max: unknown;
+ *   bounds_exact: boolean;
+ * }} AgentSummaryColumn
+ * @typedef {{
+ *   rows: number;
+ *   row_groups: number;
+ *   created_by: string | null;
+ *   column_count: number;
+ *   columns: AgentSummaryColumn[];
+ *   columns_truncated?: boolean;
+ * }} AgentDatasetSummary
+ * @typedef {{
+ *   parquet_footer_length: (trailer: Uint8Array) => number;
+ *   parquet_footer_summary: (tail: Uint8Array, size: number) => SiftFooterSummary;
+ * }} SiftWasmModule
+ * @typedef {{ summary: AgentDatasetSummary; unreadable?: undefined } | { unreadable: string; summary?: undefined }} StoredSummaryRecord
+ */
 
 export const SUMMARY_FORMAT = 1;
 /** The first read of a dataset's end. Most footers fit in it. */
@@ -27,12 +70,23 @@ export const MAX_TEXT_BOUND = 200;
 const MEMORY_ENTRIES = 64;
 const FOOTER_TRAILER = 8;
 
+/**
+ * @param {string} pageId
+ * @param {string} assetId
+ * @returns {string}
+ */
 export const datasetSummaryKey = (pageId, assetId) =>
   `${imageAssetKey(pageId, assetId)}/footer-summary.v${SUMMARY_FORMAT}.json`;
 
-/** The stored dataset's end, enough to hold its footer: one ranged read, and
+/**
+ * The stored dataset's end, enough to hold its footer: one ranged read, and
  * a second when the footer is longer than the first. Null when the dataset
- * isn't stored. Throws `FooterUnreadable` for a footer too long to read. */
+ * isn't stored. Throws `FooterUnreadable` for a footer too long to read.
+ * @param {AssetR2Bucket} bucket
+ * @param {string} key
+ * @param {(trailer: Uint8Array) => number} footerLength
+ * @returns {Promise<{ tail: Uint8Array; size: number } | null>}
+ */
 export async function readParquetTail(bucket, key, footerLength) {
   const head = await bucket.head(key);
   if (!head) return null;
@@ -49,6 +103,13 @@ export async function readParquetTail(bucket, key, footerLength) {
   return { tail, size };
 }
 
+/**
+ * @param {AssetR2Bucket} bucket
+ * @param {string} key
+ * @param {number} offset
+ * @param {number} length
+ * @returns {Promise<Uint8Array>}
+ */
 async function rangeBytes(bucket, key, offset, length) {
   const object = await bucket.get(key, { range: { offset, length } });
   if (!object) throw Error("Dataset changed while its footer was read");
@@ -70,8 +131,11 @@ export class FooterUnreadable extends Error {}
  * `"-Infinity"`, so the summary is plain JSON. `bounds_exact` is false when a
  * writer truncated a text bound. The list stops at MAX_SUMMARY_COLUMNS
  * columns or MAX_SUMMARY_BYTES of JSON, with `columns_truncated` true.
+ * @param {SiftFooterSummary} sift
+ * @returns {AgentDatasetSummary}
  */
 export function agentSummary(sift) {
+  /** @type {AgentDatasetSummary} */
   const summary = {
     rows: sift.num_rows,
     row_groups: sift.num_row_groups,
@@ -82,7 +146,9 @@ export function agentSummary(sift) {
   let bytes = jsonBytes(summary);
   for (const column of sift.columns.slice(0, MAX_SUMMARY_COLUMNS)) {
     const bounded = column.bounded_row_groups === sift.num_row_groups;
+    /** @param {unknown} value */
     const bound = (value) => (bounded ? boundValue(value, column.data_type) : null);
+    /** @type {AgentSummaryColumn} */
     const entry = {
       name: column.name,
       type: column.data_type,
@@ -101,10 +167,23 @@ export function agentSummary(sift) {
   return summary;
 }
 
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
 const jsonBytes = (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+/**
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 const textOrNull = (value) =>
   typeof value === "string" && value.length <= MAX_TEXT_BOUND ? value : null;
 
+/**
+ * @param {unknown} value
+ * @param {string} type
+ * @returns {unknown}
+ */
 function boundValue(value, type) {
   if (value === null || value === undefined) return null;
   if (typeof value === "string") return textOrNull(value);
@@ -118,6 +197,7 @@ function boundValue(value, type) {
 /** Sift modules that trapped. A trap leaves a module's memory in no known
  * state, and wasm-bindgen glue can't be initialized again, so a trapped
  * module summarizes nothing more until its isolate is replaced. */
+/** @type {WeakSet<object>} */
 const trapped = new WeakSet();
 
 /**
@@ -130,13 +210,28 @@ const trapped = new WeakSet();
  * deletes what it wrote, so a purge's prefix deletion leaves nothing behind.
  */
 export class DatasetSummaries {
+  /** @type {AssetR2Bucket} */
   #bucket;
+  /** @type {string} */
   #pageId;
+  /** @type {() => Promise<SiftWasmModule>} */
   #sift;
+  /** @type {Map<string, StoredSummaryRecord>} */
   #memory = new Map();
   #closed = false;
 
-  constructor({ bucket, pageId, sift = () => import("#sift-wasm") }) {
+  /**
+   * @param {{
+   *   bucket: AssetR2Bucket;
+   *   pageId: string;
+   *   sift?: () => Promise<SiftWasmModule>;
+   * }} options
+   */
+  constructor({
+    bucket,
+    pageId,
+    sift = () => /** @type {Promise<SiftWasmModule>} */ (import("#sift-wasm")),
+  }) {
     this.#bucket = bucket;
     this.#pageId = pageId;
     this.#sift = sift;
@@ -147,21 +242,35 @@ export class DatasetSummaries {
     this.#closed = true;
   }
 
+  /**
+   * @param {string} assetId
+   * @returns {Promise<AgentDatasetSummary | null>}
+   */
   async summary(assetId) {
-    if (this.#memory.has(assetId)) return this.#memory.get(assetId).summary ?? null;
+    if (this.#memory.has(assetId)) return this.#memory.get(assetId)?.summary ?? null;
     const key = datasetSummaryKey(this.#pageId, assetId);
     const cached = await this.#bucket.get(key);
+    /** @type {StoredSummaryRecord | null} */
     const stored = cached ? JSON.parse(await cached.text()) : await this.#compute(assetId, key);
     if (stored === null) return null;
     this.#memory.set(assetId, stored);
-    if (this.#memory.size > MEMORY_ENTRIES) this.#memory.delete(this.#memory.keys().next().value);
+    if (this.#memory.size > MEMORY_ENTRIES) {
+      const oldest = this.#memory.keys().next().value;
+      if (oldest !== undefined) this.#memory.delete(oldest);
+    }
     return stored.summary ?? null;
   }
 
-  /** `{ summary }` or `{ unreadable }`, stored; null for a missing dataset. */
+  /**
+   * `{ summary }` or `{ unreadable }`, stored; null for a missing dataset.
+   * @param {string} assetId
+   * @param {string} key
+   * @returns {Promise<StoredSummaryRecord | null>}
+   */
   async #compute(assetId, key) {
     const sift = await this.#sift();
     if (trapped.has(sift)) throw Error("Sift trapped earlier in this isolate");
+    /** @type {StoredSummaryRecord} */
     let stored;
     try {
       const read = await readParquetTail(

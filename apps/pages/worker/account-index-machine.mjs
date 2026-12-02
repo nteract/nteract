@@ -1,4 +1,26 @@
+// @ts-check
 import { defineMachine } from "../shared/machine.mjs";
+
+/**
+ * @typedef {{ name: "unsynced" } | { name: "behind" } | { name: "ready" }} AccountIndexState
+ * @typedef {{ type: "marked" }
+ *   | { type: "epoch" }
+ *   | { type: "completed"; verified: boolean; unchanged: boolean }
+ * } AccountIndexEvent
+ * @typedef {{ type: "clear" }} AccountIndexEffect
+ *
+ * @typedef {{ name: "settled" } | { name: "pending"; token: string }} PageIndexMarkState
+ * @typedef {{ type: "marked"; token: string }
+ *   | { type: "checked"; token: string; outcome: "indexed" | "refused" | "unavailable" }
+ * } PageIndexMarkEvent
+ * @typedef {{ type: "clear" } | { type: "forget_entry" }} PageIndexMarkEffect
+ *
+ * @typedef {{ name: "open" } | { name: "cooling"; until: number }} IndexCooldownState
+ * @typedef {{ type: "refused"; now: number; cooldownMs: number }
+ *   | { type: "expired"; now: number }
+ * } IndexCooldownEvent
+ * @typedef {{ type: "store"; until: number }} IndexCooldownEffect
+ */
 
 /**
  * Whether one account's D1 rows are complete enough to choose a listing's
@@ -43,48 +65,55 @@ import { defineMachine } from "../shared/machine.mjs";
  * no I/O between reading the token for `unchanged` and deleting it, so it
  * never drops a newer mark.
  */
-export const accountIndexMachine = defineMachine({
-  name: "account-index",
-  states: ["unsynced", "behind", "ready"],
-  events: ["marked", "epoch", "completed"],
-  initial: "unsynced",
-  cases: {
-    "unsynced/completed": ["clean", "written-meanwhile", "unverified", "unverified-written"],
-    "behind/completed": ["clean", "written-meanwhile", "unverified", "unverified-written"],
-    "ready/completed": ["clean", "written-meanwhile", "unverified", "unverified-written"],
-  },
-  validate: {
-    events: {
-      marked: () => {},
-      epoch: () => {},
-      completed: (event) => {
-        if (typeof event.verified !== "boolean") throw Error("verified must be a boolean");
-        if (typeof event.unchanged !== "boolean") throw Error("unchanged must be a boolean");
-      },
+/** @type {import("../shared/machine.mjs").Machine<AccountIndexState, AccountIndexEvent, AccountIndexEffect>} */
+export const accountIndexMachine = defineMachine(
+  /** @type {import("../shared/machine.mjs").MachineSpec<AccountIndexState, AccountIndexEvent, AccountIndexEffect>} */ ({
+    name: "account-index",
+    states: ["unsynced", "behind", "ready"],
+    events: ["marked", "epoch", "completed"],
+    initial: "unsynced",
+    cases: {
+      "unsynced/completed": ["clean", "written-meanwhile", "unverified", "unverified-written"],
+      "behind/completed": ["clean", "written-meanwhile", "unverified", "unverified-written"],
+      "ready/completed": ["clean", "written-meanwhile", "unverified", "unverified-written"],
     },
-    effects: { clear: () => {} },
-  },
-  transition(state, event) {
-    // A write can't make D1 synced; it can only put a synced D1 behind.
-    const marked = { name: state.name === "unsynced" ? "unsynced" : "behind" };
-    switch (event.type) {
-      case "marked":
-        return { state: marked, effects: [] };
-      case "epoch":
-        return { state: { name: "unsynced" }, effects: [] };
-      case "completed":
-        // An unverified pass records nothing; only a write that landed while
-        // it ran changes a fact.
-        if (!event.verified) return { state: event.unchanged ? state : marked, effects: [] };
-        if (!event.unchanged) return { state: { name: "behind" }, effects: [] };
-        return { state: { name: "ready" }, effects: [{ type: "clear" }] };
-    }
-  },
-});
+    validate: {
+      events: {
+        marked: () => {},
+        epoch: () => {},
+        completed: (event) => {
+          if (typeof event.verified !== "boolean") throw Error("verified must be a boolean");
+          if (typeof event.unchanged !== "boolean") throw Error("unchanged must be a boolean");
+        },
+      },
+      effects: { clear: () => {} },
+    },
+    transition(state, event) {
+      // A write can't make D1 synced; it can only put a synced D1 behind.
+      /** @type {AccountIndexState} */
+      const marked = { name: state.name === "unsynced" ? "unsynced" : "behind" };
+      switch (event.type) {
+        case "marked":
+          return { state: marked, effects: [] };
+        case "epoch":
+          return { state: { name: "unsynced" }, effects: [] };
+        case "completed":
+          // An unverified pass records nothing; only a write that landed while
+          // it ran changes a fact.
+          if (!event.verified) return { state: event.unchanged ? state : marked, effects: [] };
+          if (!event.unchanged) return { state: { name: "behind" }, effects: [] };
+          return { state: { name: "ready" }, effects: [{ type: "clear" }] };
+      }
+    },
+  }),
+);
 
 /** The state the persisted facts give: `current` is whether D1's account
  * marker names this epoch, and `dirty` is the Catalog's dirty token, or
- * undefined. */
+ * undefined.
+ * @param {{ current: boolean; dirty: unknown }} facts
+ * @returns {AccountIndexState}
+ */
 export function accountIndexState({ current, dirty }) {
   if (!current) return { name: "unsynced" };
   return { name: dirty === undefined ? "ready" : "behind" };
@@ -116,57 +145,70 @@ export function accountIndexState({ current, dirty }) {
  * token and runs both with no I/O between that read and the deletes, so a
  * mark stored meanwhile always survives.
  */
-export const pageIndexMarkMachine = defineMachine({
-  name: "page-index-mark",
-  states: ["settled", "pending"],
-  events: ["marked", "checked"],
-  initial: "settled",
-  cases: {
-    "settled/checked": ["indexed", "refused", "unavailable"],
-    "pending/checked": [
-      "indexed",
-      "indexed-superseded",
-      "refused",
-      "refused-superseded",
-      "unavailable",
-    ],
-  },
-  validate: {
-    states: {
-      settled: () => {},
-      pending: (state) => {
-        if (typeof state.token !== "string" || !state.token) throw Error("token must be a string");
-      },
+/** @type {import("../shared/machine.mjs").Machine<PageIndexMarkState, PageIndexMarkEvent, PageIndexMarkEffect>} */
+export const pageIndexMarkMachine = defineMachine(
+  /** @type {import("../shared/machine.mjs").MachineSpec<PageIndexMarkState, PageIndexMarkEvent, PageIndexMarkEffect>} */ ({
+    name: "page-index-mark",
+    states: ["settled", "pending"],
+    events: ["marked", "checked"],
+    initial: "settled",
+    cases: {
+      "settled/checked": ["indexed", "refused", "unavailable"],
+      "pending/checked": [
+        "indexed",
+        "indexed-superseded",
+        "refused",
+        "refused-superseded",
+        "unavailable",
+      ],
     },
-    events: {
-      marked: (event) => {
-        if (typeof event.token !== "string" || !event.token) throw Error("token must be a string");
+    validate: {
+      states: {
+        settled: () => {},
+        pending: (state) => {
+          if (typeof state.token !== "string" || !state.token)
+            throw Error("token must be a string");
+        },
       },
-      checked: (event) => {
-        if (typeof event.token !== "string" || !event.token) throw Error("token must be a string");
-        if (!["indexed", "refused", "unavailable"].includes(event.outcome))
-          throw Error("outcome must be indexed, refused or unavailable");
+      events: {
+        marked: (event) => {
+          if (typeof event.token !== "string" || !event.token)
+            throw Error("token must be a string");
+        },
+        checked: (event) => {
+          if (typeof event.token !== "string" || !event.token)
+            throw Error("token must be a string");
+          if (!["indexed", "refused", "unavailable"].includes(event.outcome))
+            throw Error("outcome must be indexed, refused or unavailable");
+        },
       },
+      effects: { clear: () => {}, forget_entry: () => {} },
     },
-    effects: { clear: () => {}, forget_entry: () => {} },
-  },
-  transition(state, event) {
-    if (event.type === "marked")
-      return { state: { name: "pending", token: event.token }, effects: [] };
-    // A check settles only the mark it read.
-    if (state.name !== "pending" || state.token !== event.token || event.outcome === "unavailable")
-      return { state, effects: [] };
-    return {
-      state: { name: "settled" },
-      effects:
-        event.outcome === "refused"
-          ? [{ type: "forget_entry" }, { type: "clear" }]
-          : [{ type: "clear" }],
-    };
-  },
-});
+    transition(state, event) {
+      if (event.type === "marked")
+        return { state: { name: "pending", token: event.token }, effects: [] };
+      // A check settles only the mark it read.
+      if (
+        state.name !== "pending" ||
+        state.token !== event.token ||
+        event.outcome === "unavailable"
+      )
+        return { state, effects: [] };
+      return {
+        state: { name: "settled" },
+        effects:
+          event.outcome === "refused"
+            ? [{ type: "forget_entry" }, { type: "clear" }]
+            : [{ type: "clear" }],
+      };
+    },
+  }),
+);
 
-/** The state a stored mark value gives. */
+/** The state a stored mark value gives.
+ * @param {unknown} token
+ * @returns {PageIndexMarkState}
+ */
 export function pageIndexMarkState(token) {
   return typeof token === "string" && token ? { name: "pending", token } : { name: "settled" };
 }
@@ -194,49 +236,61 @@ export function pageIndexMarkState(token) {
  * Effects: `store` persists `until`. A passed cooldown reads as `open`
  * (`indexCooldownState`), so expiry needs no write.
  */
-export const indexCooldownMachine = defineMachine({
-  name: "index-cooldown",
-  states: ["open", "cooling"],
-  events: ["refused", "expired"],
-  initial: "open",
-  cases: { "cooling/refused": ["later", "earlier"], "cooling/expired": ["passed", "early"] },
-  validate: {
-    states: {
-      open: () => {},
-      cooling: (state) => {
-        if (!Number.isFinite(state.until)) throw Error("until must be a time");
+/** @type {import("../shared/machine.mjs").Machine<IndexCooldownState, IndexCooldownEvent, IndexCooldownEffect>} */
+export const indexCooldownMachine = defineMachine(
+  /** @type {import("../shared/machine.mjs").MachineSpec<IndexCooldownState, IndexCooldownEvent, IndexCooldownEffect>} */ ({
+    name: "index-cooldown",
+    states: ["open", "cooling"],
+    events: ["refused", "expired"],
+    initial: "open",
+    cases: { "cooling/refused": ["later", "earlier"], "cooling/expired": ["passed", "early"] },
+    validate: {
+      states: {
+        open: () => {},
+        cooling: (state) => {
+          if (!Number.isFinite(state.until)) throw Error("until must be a time");
+        },
+      },
+      events: {
+        refused: (event) => {
+          if (!Number.isFinite(event.now)) throw Error("now must be a time");
+          if (!(event.cooldownMs > 0)) throw Error("cooldownMs must be positive");
+        },
+        expired: (event) => {
+          if (!Number.isFinite(event.now)) throw Error("now must be a time");
+        },
+      },
+      effects: {
+        store: (effect) => {
+          if (!Number.isFinite(effect.until)) throw Error("until must be a time");
+        },
       },
     },
-    events: {
-      refused: (event) => {
-        if (!Number.isFinite(event.now)) throw Error("now must be a time");
-        if (!(event.cooldownMs > 0)) throw Error("cooldownMs must be positive");
-      },
-      expired: (event) => {
-        if (!Number.isFinite(event.now)) throw Error("now must be a time");
-      },
+    transition(state, event) {
+      if (event.type === "refused") {
+        // A later refusal extends the cooldown; an earlier one never shortens it.
+        const until = Math.max(
+          event.now + event.cooldownMs,
+          state.name === "cooling" ? state.until : 0,
+        );
+        return { state: { name: "cooling", until }, effects: [{ type: "store", until }] };
+      }
+      if (state.name === "cooling" && event.now >= state.until)
+        return { state: { name: "open" }, effects: [] };
+      return { state, effects: [] };
     },
-    effects: {
-      store: (effect) => {
-        if (!Number.isFinite(effect.until)) throw Error("until must be a time");
-      },
-    },
-  },
-  transition(state, event) {
-    if (event.type === "refused") {
-      // A later refusal extends the cooldown; an earlier one never shortens it.
-      const until = Math.max(event.now + event.cooldownMs, state.until ?? 0);
-      return { state: { name: "cooling", until }, effects: [{ type: "store", until }] };
-    }
-    if (state.name === "cooling" && event.now >= state.until)
-      return { state: { name: "open" }, effects: [] };
-    return { state, effects: [] };
-  },
-});
+  }),
+);
 
-/** The state a stored cooldown end gives at `now`. */
+/** The state a stored cooldown end gives at `now`.
+ * @param {unknown} until
+ * @param {number} now
+ * @returns {IndexCooldownState}
+ */
 export function indexCooldownState(until, now) {
-  return Number.isFinite(until) && now < until ? { name: "cooling", until } : { name: "open" };
+  return typeof until === "number" && Number.isFinite(until) && now < until
+    ? { name: "cooling", until }
+    : { name: "open" };
 }
 
 /**
@@ -249,6 +303,8 @@ export function indexCooldownState(until, now) {
  * and a restarted walk lands on the Catalog. Which source serves is decided
  * after: D1 only for a walk that began there, or for a first page while the
  * account index is `ready`.
+ * @param {{ pinned: "index" | "catalog" | null | undefined; cooldown: IndexCooldownState }} params
+ * @returns {boolean}
  */
 export function opensIndex({ pinned, cooldown }) {
   return pinned === "index" || cooldown.name === "open";

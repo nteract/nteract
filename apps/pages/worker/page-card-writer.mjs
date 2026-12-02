@@ -1,5 +1,49 @@
+// @ts-check
 import { defineMachine, reject } from "../shared/machine.mjs";
 import { acceptedTime, validTime } from "./content-activity.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {{ name: "unread" }
+ *   | { name: "idle"; stored: string | null }
+ *   | { name: "queued"; stored: string | null }
+ *   | { name: "writing"; stored: string | null; again: boolean }
+ *   | { name: "stopped"; deleting: boolean }
+ * } PageCardWriterState
+ * @typedef {{ type: "restored"; stored: string | null }
+ *   | { type: "requested" }
+ *   | { type: "start" }
+ *   | { type: "written"; hash: string | null }
+ *   | { type: "failed" }
+ *   | { type: "stop"; deleting: boolean }
+ * } PageCardWriterEvent
+ * @typedef {{ type: "write"; stored: string | null }} PageCardWriterEffect
+ * @typedef {{
+ *   card_hash: string;
+ *   content_updated_at?: string | null;
+ *   [key: string]: unknown;
+ * }} PageCardBundle
+ * @typedef {{
+ *   etag?: string | null;
+ *   card_hash?: string | null;
+ *   content_updated_at?: string | null;
+ *   image?: unknown;
+ * }} PageCardHead
+ * @typedef {{
+ *   head: () => Promise<PageCardHead | null>;
+ *   put: (bundle: PageCardBundle, options: { etag: string | null | undefined; image: unknown }) => Promise<{ etag: string } | null>;
+ *   delete: () => Promise<void>;
+ * }} PageCardStore
+ * @typedef {{
+ *   build: () => Promise<PageCardBundle | null> | PageCardBundle | null;
+ *   store: PageCardStore;
+ *   storage: PagesDurableObjectStorage;
+ *   hold?: (work: Promise<unknown>) => void;
+ *   onError?: (error: unknown) => void;
+ *   onSkip?: () => void;
+ *   now?: () => number;
+ * }} PageCardWriterOptions
+ */
 
 /**
  * Writing a Page's card (model/page-card.mjs) to the Page assets bucket.
@@ -75,17 +119,23 @@ import { acceptedTime, validTime } from "./content-activity.mjs";
  */
 export const PAGE_CARD_KEY = "host/card";
 
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const hash = (value, label) => {
   if (value !== null && (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)))
     throw Error(`${label} must be a card hash or null`);
 };
+/** @param {Record<string, unknown>} state */
 const stored = (state) => hash(state.stored, "stored");
 
+/** @type {import("../shared/machine.mjs").Machine<PageCardWriterState, PageCardWriterEvent, PageCardWriterEffect>} */
 export const pageCardWriterMachine = defineMachine({
   name: "page-card-writer",
   states: ["unread", "idle", "queued", "writing", "stopped"],
   events: ["restored", "requested", "start", "written", "failed", "stop"],
-  initial: { name: "unread" },
+  initial: /** @type {PageCardWriterState} */ ({ name: "unread" }),
   unreachable: [
     ["unread", "written", "only a running write reports an outcome"],
     ["unread", "failed", "only a running write reports an outcome"],
@@ -131,6 +181,10 @@ export const pageCardWriterMachine = defineMachine({
         return { state: { name: "stopped", deleting: true }, effects: [] };
       return reject(state, "the Page host stopped");
     }
+    /**
+     * @param {string | null} value
+     * @returns {import("../shared/machine.mjs").TransitionResult<PageCardWriterState, PageCardWriterEffect>}
+     */
     const queue = (value) => ({ state: { name: "queued", stored: value }, effects: [] });
     switch (event.type) {
       case "restored":
@@ -154,8 +208,11 @@ export const pageCardWriterMachine = defineMachine({
       case "written":
       case "failed": {
         // writing only (see unreachable).
-        const next = event.type === "written" ? event.hash : state.stored;
-        if (state.again) return queue(next);
+        const writing = /** @type {{ name: "writing"; stored: string | null; again: boolean }} */ (
+          state
+        );
+        const next = event.type === "written" ? event.hash : writing.stored;
+        if (writing.again) return queue(next);
         return { state: { name: "idle", stored: next }, effects: [] };
       }
       case "stop":
@@ -181,15 +238,20 @@ export const pageCardWriterMachine = defineMachine({
  * - `now()` is this host's clock, in ms.
  */
 export class PageCardWriter {
+  /** @type {PageCardWriterState} */
   #state = pageCardWriterMachine.initial;
+  /** @type {Promise<void> | undefined} */
   #restored;
   /** The object's etag as this host last saw it: undefined until read,
    * null for no object. It lives beside the machine, not in it: a write
    * reads and replaces it partway through, between its head and its puts,
    * and the transition never branches on it. Folding it in would split
    * `writing` into a state per bucket call. The image record a put copies
-   * stays inside that one write, from its own read. */
+   * stays inside that one write, from its own read.
+   * @type {string | null | undefined}
+   */
   #etag = undefined;
+  /** @param {PageCardWriterOptions} options */
   constructor({
     build,
     store,
@@ -215,7 +277,9 @@ export class PageCardWriter {
   /** Read the stored hash once. */
   restore() {
     this.#restored ??= (async () => {
-      const record = await this.storage.get(PAGE_CARD_KEY);
+      const record = /** @type {{ card_hash?: unknown } | undefined} */ (
+        await this.storage.get(PAGE_CARD_KEY)
+      );
       const value = typeof record?.card_hash === "string" ? record.card_hash : null;
       if (this.#state.name === "unread")
         this.#step({ type: "restored", stored: validHash(value) ? value : null });
@@ -224,7 +288,9 @@ export class PageCardWriter {
   }
 
   /** A newer host wrote the object: put nothing, and read it again next
-   * time. */
+   * time.
+   * @returns {PageCardWriterEvent}
+   */
   #superseded() {
     this.#etag = undefined;
     this.onSkip();
@@ -232,7 +298,11 @@ export class PageCardWriter {
   }
 
   /** Whether the object's content time `stored` is after the built card's
-   * `built`, reading `stored` as content activity would accept it. */
+   * `built`, reading `stored` as content activity would accept it.
+   * @param {unknown} stored
+   * @param {unknown} built
+   * @returns {boolean}
+   */
   #newer(stored, built) {
     const accepted = acceptedTime(stored, this.now());
     return accepted !== null && validTime(built) && Date.parse(accepted) > Date.parse(built);
@@ -252,11 +322,14 @@ export class PageCardWriter {
    * With `deleting` (the Page is being deleted), a put that lands after the
    * stop removes its own object, so it can't outlive the host's delete. A
    * retiring object leaves its object: it is a card of the Page as it is,
-   * and the next host's first flush compares against the stored hash. */
+   * and the next host's first flush compares against the stored hash.
+   * @param {{ deleting?: boolean }} [options]
+   */
   stop({ deleting = false } = {}) {
     this.#step({ type: "stop", deleting });
   }
 
+  /** @param {PageCardWriterEvent} event */
   #step(event) {
     const result = pageCardWriterMachine.step(this.#state, event);
     this.#state = result.state;
@@ -280,7 +353,9 @@ export class PageCardWriter {
     return this.#state.name === "stopped";
   }
 
+  /** @param {string | null} previous */
   async #write(previous) {
+    /** @type {PageCardWriterEvent} */
     let outcome;
     try {
       const bundle = await this.build();
@@ -293,10 +368,13 @@ export class PageCardWriter {
       else if (bundle.card_hash === known) {
         if (known !== previous) await this.storage.put(PAGE_CARD_KEY, { card_hash: known });
         outcome = { type: "written", hash: known };
-      } else if (this.#newer(object.contentUpdatedAt, bundle.content_updated_at)) {
+      } else if (object && this.#newer(object.contentUpdatedAt, bundle.content_updated_at)) {
         outcome = this.#superseded();
       } else {
-        let landed = await this.store.put(bundle, { etag: this.#etag, image: object.image });
+        let landed = await this.store.put(bundle, {
+          etag: this.#etag,
+          image: object?.image ?? null,
+        });
         let newer = false;
         if (!landed && !this.#stopped) {
           // Another writer (a host, or a card image upload) moved the object
@@ -307,7 +385,7 @@ export class PageCardWriter {
           if (!newer && !this.#stopped)
             landed = await this.store.put(bundle, { etag: this.#etag, image: moved.image });
         }
-        if (this.#stopped) {
+        if (this.#state.name === "stopped") {
           // The host deleted the Page while this put ran.
           if (this.#state.deleting && landed) await this.store.delete();
           return;
@@ -323,7 +401,7 @@ export class PageCardWriter {
     } catch (error) {
       // A put that failed may still land: read the object again next time.
       this.#etag = undefined;
-      if (this.#stopped) {
+      if (this.#state.name === "stopped") {
         // A put that timed out may land after the host deleted the Page.
         // Delete again; a miss leaves an object page_cards never serves.
         if (this.#state.deleting) await this.store.delete().catch(() => {});
@@ -339,4 +417,8 @@ export class PageCardWriter {
   }
 }
 
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 const validHash = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);

@@ -1,3 +1,4 @@
+// @ts-check
 // Native span validation and editor-tree encoding. Read projections live in native-read.
 import * as A from "@automerge/automerge/slim";
 import { markSpec, safeUrl, validateMarkValue } from "./marks.mjs";
@@ -13,8 +14,12 @@ import { DATAFRAME_BLOCK, parseAssetPath, readDataframe } from "../shared/datase
 import { VIEW_BLOCK, readViewNode } from "../shared/views.mjs";
 import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode, schema } from "./wordgard-doc.mjs";
 import { noticeNode, treeMarkdown } from "./markdown-serializer.mjs";
-import { UNREADABLE_NAME, codeTextUnmarked, markerParents, textPath } from "./richtext-format.mjs";
+import { UNREADABLE_NAME, codeTextUnmarked, markerParents } from "./richtext-format.mjs";
 
+/**
+ * @param {A.Doc<{ richText: string }>} block
+ * @returns {import("wordgard/doc").Plot.Doc}
+ */
 export const readTree = (block) => decode(codeTextUnmarked(A.spans(block, ["richText"]))).doc;
 export const richDoc = readTree;
 export const pageSpans = encode;
@@ -23,17 +28,22 @@ export const pageSpans = encode;
  * or view out of place, a type this build doesn't know, or anything else the
  * serializer draws as a notice (noticeNode), which a rewrite would turn
  * into literal notice text. A notice with no quotable name answers null
- * from noticeNode and refuses as UNREADABLE_NAME. */
+ * from noticeNode and refuses as UNREADABLE_NAME.
+ * @param {A.Doc<{ richText: string }>} block
+ * @param {string} [pageId]
+ * @returns {string | null}
+ */
 export function markdownlessNode(block, pageId) {
   for (const span of A.spans(block, ["richText"])) {
     if (span.type !== "block") continue;
     const type = markerType(span.value) ?? UNREADABLE_NAME,
       parents = markerParents(span.value),
-      src = span.value?.attrs?.src;
+      attrs = /** @type {Record<string, unknown> | undefined} */ (span.value?.attrs),
+      src = attrs?.src;
     if (
       type === DATAFRAME_BLOCK &&
       (parents.some((parent) => TEXT_CONTAINERS.has(parent)) ||
-        (!span.value?.attrs?.binding &&
+        (!attrs?.binding &&
           pageId !== undefined &&
           parseAssetPath(
             A.isImmutableString(src) ? String(src) : typeof src === "string" ? src : "",
@@ -51,48 +61,79 @@ export function markdownlessNode(block, pageId) {
 /** Whether decode draws the stored marker `value` as a node this build
  * reads. How decode draws a marker depends only on the marker: its type,
  * its attrs and its own parents. A known node under a container this build
- * doesn't know still reads. */
+ * doesn't know still reads.
+ * @param {Record<string, A.MaterializeValue>} value
+ * @returns {boolean}
+ */
 export function readableMarker(value) {
   let readable = true;
-  decode([{ type: "block", value }]).doc.iterate((node) => {
-    if (node.type === PagesUnknownBlock || node.type === PagesUnknownEmbed) readable = false;
-  });
+  decode([{ type: "block", value }]).doc.iterate(
+    (/** @type {import("wordgard/doc").Node} */ node) => {
+      if (node.type === PagesUnknownBlock || node.type === PagesUnknownEmbed) readable = false;
+    },
+  );
   return readable;
 }
 /** The index in `spans` of the node marker whose text holds native offset
  * `at`: the last marker before it that isn't an embed, or -1 for unmarked
  * text at the start of the block, which reads as a paragraph. Text after a
- * marker this build can't read is that node's own content. */
+ * marker this build can't read is that node's own content.
+ * @param {readonly A.Span[]} spans
+ * @param {number} at
+ * @returns {number}
+ */
 export function textOwner(spans, at) {
   let pos = 0,
     index = -1;
   for (let i = 0; i < spans.length && pos <= at; i++) {
-    if (spans[i].type === "block") {
-      if (!spans[i].value?.isEmbed) index = i;
+    const span = spans[i];
+    if (span.type === "block") {
+      if (!span.value?.isEmbed) index = i;
       pos += 1;
-    } else pos += spans[i].value.length;
+    } else pos += span.value.length;
   }
   return index;
 }
+/**
+ * @param {string} message
+ * @returns {Error & { status: 409; code: "newer_content" }}
+ */
 export const newerContent = (message) =>
-  Object.assign(Error(message), { status: 409, code: "newer_content" });
+  Object.assign(Error(message), {
+    status: /** @type {const} */ (409),
+    code: /** @type {const} */ ("newer_content"),
+  });
 /** Refuse a host write to text that belongs to a node this build can't read:
  * text after its marker, which decode draws only in part. A match never
  * crosses a marker, so the text's owner decides. Text in the nodes this
  * build reads stays editable in a block that also holds newer content: the
- * write splices characters and marks and leaves every marker as stored. */
+ * write splices characters and marks and leaves every marker as stored.
+ * @param {readonly A.Span[]} spans
+ * @param {number} at
+ * @param {string} op
+ * @returns {void}
+ */
 export function refuseUnreadableText(spans, at, op) {
   const owner = textOwner(spans, at);
-  if (owner >= 0 && !readableMarker(spans[owner].value))
+  const ownerSpan = owner >= 0 ? spans[owner] : undefined;
+  if (ownerSpan?.type === "block" && !readableMarker(ownerSpan.value))
     throw newerContent(
       `match_text is in a node from a newer version of Pages that this version can't read, so ${op} can't edit it. Edit text in the nodes this version reads, or remove the node with delete_node.`,
     );
 }
 
+/**
+ * @param {A.Doc<{ richText: string }>} block
+ * @returns {void}
+ */
 export const validateRich = (block) => validateRichSpans(A.spans(block, ["richText"]));
 
 /** Admission checks stored envelopes and attributes before asking the native schema
- * to validate structure. A tolerant read projection cannot authorize a write. */
+ * to validate structure. A tolerant read projection cannot authorize a write.
+ * @param {readonly A.Span[]} spans
+ * @param {number} [maxBytes]
+ * @returns {void}
+ */
 export function validateRichSpans(spans, maxBytes = 262144) {
   if (new TextEncoder().encode(JSON.stringify(spans)).length > maxBytes)
     throw Error("Rich block exceeds content limit");
@@ -120,10 +161,13 @@ export function validateRichSpans(spans, maxBytes = 262144) {
       for (const parent of value.parents)
         if (!isKnownBlock(parent)) throw Error("Unsupported rich parent");
       const type = markerType(value),
-        attrs = value.attrs ?? {};
+        def = nodeType(type),
+        attrs = /** @type {Record<string, unknown>} */ (value.attrs ?? {});
       if (
+        !type ||
+        !def ||
         typeof value.isEmbed !== "boolean" ||
-        value.isEmbed !== (nodeType(type).kind === "embed") ||
+        value.isEmbed !== (def.kind === "embed") ||
         typeof attrs !== "object" ||
         Array.isArray(attrs)
       )

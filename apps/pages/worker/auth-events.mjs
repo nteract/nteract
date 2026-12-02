@@ -1,3 +1,4 @@
+// @ts-check
 /** Auth events: one structured JSON line per sign-in, sign-out, OAuth grant
  * step, API key acceptance, Kilo agent token exchange and Project invitation
  * change. Telemetry is the
@@ -28,6 +29,39 @@
 import { projectIdPattern } from "../shared/routes.mjs";
 import { MAX_ORGANIZATIONS } from "./kilo-exchange.mjs";
 import { loggedClientId } from "./oauth-clients.mjs";
+
+/**
+ * @typedef {import("@nteract/session").ServerOidcAuthEvent} ServerOidcAuthEvent
+ * @typedef {import("@nteract/session").ServerSessionRow} ServerSessionRow
+ * @typedef {{
+ *   action: string;
+ *   principal?: unknown;
+ *   credential?: unknown;
+ *   clientId?: unknown;
+ *   grant?: unknown;
+ *   grantType?: unknown;
+ *   scope?: unknown;
+ *   refresh?: unknown;
+ *   revokedBy?: unknown;
+ *   reason?: unknown;
+ *   phase?: unknown;
+ *   kind?: unknown;
+ *   outcome?: unknown;
+ *   projectId?: unknown;
+ *   invite?: unknown;
+ *   role?: unknown;
+ *   organizations?: unknown;
+ *   now?: Date;
+ * }} AuthEventInput
+ * @typedef {AuthEventInput & { grantId?: unknown; inviteId?: unknown }} LogAuthEventInput
+ * @typedef {Record<string, unknown> & {
+ *   service: "nteract-pages-native";
+ *   event: typeof AUTH_EVENT;
+ *   action: string;
+ *   timestamp: string;
+ *   dropped?: number;
+ * }} AuthEventRecord
+ */
 
 export const AUTH_EVENT = "pages.auth.v1";
 export const AUTH_ACTIONS = Object.freeze([
@@ -62,7 +96,10 @@ const ROLES = ["viewer", "commenter", "editor"];
 const REF = /^[0-9a-f]{12}$/;
 const ENUM = /^[a-z0-9_]{1,64}$/;
 
-/** First 12 hex of SHA-256 over `id`, or undefined. Never throws. */
+/** First 12 hex of SHA-256 over `id`, or undefined. Never throws.
+ * @param {unknown} id
+ * @returns {Promise<string | undefined>}
+ */
 export async function authRef(id) {
   if (typeof id !== "string" || !id) return undefined;
   try {
@@ -75,8 +112,15 @@ export async function authRef(id) {
   }
 }
 
+/** @param {unknown} value */
 const enumOf = (value) => (typeof value === "string" && ENUM.test(value) ? value : undefined);
-const oneOf = (values) => (value) => (values.includes(value) ? value : undefined);
+/**
+ * @param {readonly string[]} values
+ * @returns {(value: unknown) => string | undefined}
+ */
+const oneOf = (values) => (value) =>
+  typeof value === "string" && values.includes(value) ? value : undefined;
+/** @param {unknown} value */
 const principalOf = (value) =>
   typeof value === "string" &&
   value.length <= 512 &&
@@ -85,6 +129,11 @@ const principalOf = (value) =>
   value.includes(":")
     ? value
     : undefined;
+/**
+ * @param {unknown} value
+ * @param {string} action
+ * @returns {string | undefined}
+ */
 const scopeOf = (value, action) => {
   if (typeof value !== "string") return undefined;
   if (API_KEY_SCOPES.includes(value)) return value;
@@ -95,15 +144,26 @@ const scopeOf = (value, action) => {
     ? [...new Set(parts)].sort().join(" ")
     : undefined;
 };
+/** @param {unknown} value */
 const refOf = (value) => (typeof value === "string" && REF.test(value) ? value : undefined);
+/** @param {unknown} value */
 const boolOf = (value) => (typeof value === "boolean" ? value : undefined);
+/** @param {unknown} value */
 const countOf = (value) =>
-  Number.isSafeInteger(value) && value >= 0 && value <= MAX_ORGANIZATIONS ? value : undefined;
+  typeof value === "number" &&
+  Number.isSafeInteger(value) &&
+  value >= 0 &&
+  value <= MAX_ORGANIZATIONS
+    ? value
+    : undefined;
 
 let dropped = 0;
 
 /** Build one auth record from already-hashed references. Unknown keys are
- * dropped; absent values omitted. */
+ * dropped; absent values omitted.
+ * @param {AuthEventInput} input
+ * @returns {AuthEventRecord}
+ */
 export function authEvent({
   action,
   principal,
@@ -124,7 +184,9 @@ export function authEvent({
   organizations,
   now = new Date(),
 }) {
-  if (!AUTH_ACTIONS.includes(action)) throw new TypeError(`Unknown auth action ${action}`);
+  if (!(/** @type {readonly string[]} */ (AUTH_ACTIONS).includes(action)))
+    throw new TypeError(`Unknown auth action ${action}`);
+  /** @type {AuthEventRecord} */
   const record = {
     service: "nteract-pages-native",
     event: AUTH_EVENT,
@@ -154,7 +216,10 @@ export function authEvent({
 }
 
 /** Emit one auth line. `grantId` and `inviteId` are hashed into references
- * here and never logged themselves. Never rejects. */
+ * here and never logged themselves. Never rejects.
+ * @param {LogAuthEventInput} input
+ * @returns {Promise<AuthEventRecord | undefined>}
+ */
 export async function logAuthEvent({ grantId, inviteId, ...fields }) {
   try {
     const record = authEvent({
@@ -173,7 +238,9 @@ export async function logAuthEvent({ grantId, inviteId, ...fields }) {
 }
 
 /** The `onAuthEvent` callback for apps/notebook-cloud server-oidc.ts. It maps
- * the shared sign-in events onto Pages auth actions. Never throws. */
+ * the shared sign-in events onto Pages auth actions. Never throws.
+ * @param {ServerOidcAuthEvent | null | undefined} event
+ */
 export function recordOidcEvent(event) {
   try {
     if (event?.type === "sign_in")
@@ -203,7 +270,10 @@ export function recordOidcEvent(event) {
   }
 }
 
-/** The principal in a stored browser session row, or undefined. */
+/** The principal in a stored browser session row, or undefined.
+ * @param {Pick<ServerSessionRow, "session_json"> | null | undefined} row
+ * @returns {string | undefined}
+ */
 export function sessionRowPrincipal(row) {
   try {
     const principal = JSON.parse(row?.session_json ?? "null")?.principal;
@@ -218,15 +288,24 @@ export function sessionRowPrincipal(row) {
 // memory only, as they already do in that cache.
 const API_KEY_WINDOW_MS = 60_000;
 const API_KEY_ENTRIES = 256;
+/** @type {Map<string, number>} */
 const apiKeysSeen = new Map();
 
-/** Whether this isolate should record an acceptance for `token` now. */
+/** Whether this isolate should record an acceptance for `token` now.
+ * @param {string} token
+ * @param {number} [now]
+ * @returns {boolean}
+ */
 export function firstApiKeyUse(token, now = Date.now()) {
   const until = apiKeysSeen.get(token);
   if (until !== undefined && until > now) return false;
   apiKeysSeen.delete(token);
   apiKeysSeen.set(token, now + API_KEY_WINDOW_MS);
-  while (apiKeysSeen.size > API_KEY_ENTRIES) apiKeysSeen.delete(apiKeysSeen.keys().next().value);
+  while (apiKeysSeen.size > API_KEY_ENTRIES) {
+    const oldest = apiKeysSeen.keys().next().value;
+    if (oldest === undefined) break;
+    apiKeysSeen.delete(oldest);
+  }
   return true;
 }
 

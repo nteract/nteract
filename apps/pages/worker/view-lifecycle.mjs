@@ -1,3 +1,4 @@
+// @ts-check
 // One of a Page's views as its host sees it: whether the view's document
 // exists, and the steps that bring it into being or give its slot back. Each
 // view id has its own state; the host keeps them in a map by view id and
@@ -63,13 +64,45 @@
 // transition; the host runs its effects after it, at the edge, one event at
 // a time per view.
 
+/**
+ * @typedef {"absent" | "loading" | "storing" | "recording" | "ready" | "releasing"} ViewStateName
+ * @typedef {Readonly<{ name: ViewStateName }>} ViewState
+ * @typedef {"load" | "store" | "record" | "release"} ViewEffect
+ * @typedef {{ type: "boot"; recorded?: boolean }
+ *   | { type: "create"; recorded?: boolean }
+ *   | { type: "release" }
+ *   | { type: "loaded" }
+ *   | { type: "stored" }
+ *   | { type: "recorded" }
+ *   | { type: "released" }
+ *   | { type: "failed" }
+ *   | { type: "drop" }
+ * } ViewEvent
+ * @typedef {{ state: ViewState; effects: ViewEffect[]; rejected?: true }} ViewStepResult
+ */
+
+/** @type {ViewState} */
 export const VIEW_ABSENT = Object.freeze({ name: "absent" });
+/**
+ * @param {ViewStateName} name
+ * @returns {ViewState}
+ */
 const state = (name) => Object.freeze({ name });
 
 /** `{ state, effects, rejected? }` for `event` in `current`. A rejected
- * event leaves the state as it was and runs nothing. */
+ * event leaves the state as it was and runs nothing.
+ * @param {ViewState} current
+ * @param {ViewEvent} event
+ * @returns {ViewStepResult}
+ */
 export function viewStep(current, event) {
+  /**
+   * @param {ViewStateName} name
+   * @param {ViewEffect[]} [effects]
+   * @returns {ViewStepResult}
+   */
   const to = (name, effects = []) => ({ state: state(name), effects });
+  /** @returns {ViewStepResult} */
   const reject = () => ({ state: current, effects: [], rejected: true });
   if (event.type === "drop") return to("absent");
   switch (current.name) {
@@ -93,7 +126,7 @@ export function viewStep(current, event) {
       if (event.type === "failed") return to("absent");
       return reject();
     case "ready":
-      if (["boot", "create"].includes(event.type)) return to("ready");
+      if (event.type === "boot" || event.type === "create") return to("ready");
       if (event.type === "release") return to("releasing", ["release"]);
       return reject();
     case "releasing":
@@ -101,7 +134,7 @@ export function viewStep(current, event) {
       // The key may still be stored. Nothing is created under this id until
       // a boot or the next write runs the release again and it finishes.
       if (event.type === "failed") return to("releasing");
-      if (["boot", "release"].includes(event.type)) return to("releasing", ["release"]);
+      if (event.type === "boot" || event.type === "release") return to("releasing", ["release"]);
       return reject();
     default:
       return reject();

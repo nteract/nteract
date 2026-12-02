@@ -1,3 +1,4 @@
+// @ts-check
 /** A deployment's Tailscale sign-in settings, and the Pages identity a
  * Tailscale login stands for. The browser sign-in (tailscale-signin.mjs)
  * reads them here.
@@ -18,9 +19,27 @@
 
 import { isLoopbackHost } from "./http-safety.mjs";
 
-/** The principal namespace Tailscale logins sign in under on this deployment. */
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/identity").AuthenticatedConnection} AuthenticatedConnection
+ * @typedef {{
+ *   origin: string;
+ *   logins: readonly string[];
+ *   namespace: string;
+ * }} TailscaleSignInConfig
+ * @typedef {"missing" | "malformed" | "not_allowed"} TailscaleRefusalReason
+ * @typedef {{ login: string; name: string; refused?: undefined }} TailscaleAllowedRequester
+ * @typedef {{ refused: TailscaleRefusalReason }} TailscaleRefusedRequester
+ * @typedef {TailscaleAllowedRequester | TailscaleRefusedRequester} TailscaleRequester
+ */
+
+/** The principal namespace Tailscale logins sign in under on this deployment.
+ * @param {PagesEnv | null | undefined} env
+ * @returns {string}
+ */
 export const tailscalePrincipalNamespace = (env) =>
-  env?.PAGES_TAILSCALE_PRINCIPAL_NAMESPACE?.trim() || "user:tailscale";
+  /** @type {string | undefined} */ (env?.PAGES_TAILSCALE_PRINCIPAL_NAMESPACE)?.trim() ||
+  "user:tailscale";
 
 export const TAILSCALE_LOGIN_HEADER = "tailscale-user-login";
 export const TAILSCALE_NAME_HEADER = "tailscale-user-name";
@@ -43,7 +62,11 @@ const MAX_PRINCIPAL_LENGTH = 512;
 
 /** The logins in `value`, lower-cased and without repeats, or throws when
  * the list is empty, holds something that can't be a login, or names a login
- * whose principal in `namespace` would be too long to store. */
+ * whose principal in `namespace` would be too long to store.
+ * @param {unknown} value
+ * @param {string} namespace
+ * @returns {readonly string[]}
+ */
 function allowedLogins(value, namespace) {
   const logins = String(value)
     .split(",")
@@ -68,16 +91,22 @@ function allowedLogins(value, namespace) {
  * loopback `http:` origin is accepted only beside the local test issuer flag.
  * A set but unusable value throws, and so does a deployment that also names
  * Kilo, so a misconfigured deployment fails loudly and never falls back to
- * another sign-in. */
+ * another sign-in.
+ * @param {PagesEnv | null | undefined} env
+ * @param {Request} request
+ * @returns {TailscaleSignInConfig | null}
+ */
 export function tailscaleSignIn(env, request) {
   const configured = env?.PAGES_TAILSCALE_LOGINS;
   if (!configured) return null;
   if (env.PAGES_KILO_APP_URL) throw new Error("Tailscale sign-in is misconfigured");
   const namespace = tailscalePrincipalNamespace(env);
   const logins = allowedLogins(configured, namespace);
+  /** @type {URL} */
   let origin;
   try {
-    origin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url);
+    const publicOrigin = /** @type {string | undefined} */ (env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN);
+    origin = new URL(publicOrigin || request.url);
   } catch {
     throw new Error("Tailscale sign-in is misconfigured");
   }
@@ -90,7 +119,12 @@ export function tailscaleSignIn(env, request) {
 /** Whether `principal` may use a credential this deployment issued earlier,
  * such as an OAuth grant. True on a deployment that doesn't use Tailscale.
  * On one that does, only the principal of a login still on the list passes,
- * so taking a login off the list also cuts off the agents it connected. */
+ * so taking a login off the list also cuts off the agents it connected.
+ * @param {PagesEnv | null | undefined} env
+ * @param {Request} request
+ * @param {string} principal
+ * @returns {boolean}
+ */
 export function tailscalePrincipalAllowed(env, request, principal) {
   const config = tailscaleSignIn(env, request);
   if (!config) return true;
@@ -100,7 +134,10 @@ export function tailscalePrincipalAllowed(env, request, principal) {
 /** Decodes RFC 2047 "Q" encoded words, which Tailscale uses for a name with
  * characters outside ASCII (`=?utf-8?q?Ferris_B=C3=BCller?=`). Whitespace
  * between two encoded words is dropped, as the RFC says. Returns null when an
- * encoded word isn't UTF-8 Q encoding or doesn't decode. */
+ * encoded word isn't UTF-8 Q encoding or doesn't decode.
+ * @param {string} value
+ * @returns {string | null}
+ */
 export function decodeEncodedWords(value) {
   const WORD = /=\?([^?]+)\?([qQ])\?([^?]*)\?=/g;
   if (!value.includes("=?")) return value;
@@ -112,6 +149,7 @@ export function decodeEncodedWords(value) {
         failed = true;
         return "";
       }
+      /** @type {number[]} */
       const bytes = [];
       for (let i = 0; i < text.length; i++) {
         const char = text[i];
@@ -138,7 +176,11 @@ export function decodeEncodedWords(value) {
 
 /** Who Serve says made `request`: `{ login, name }`, or `{ refused }` with
  * `missing` (no login header: not through Serve, or a tagged device),
- * `malformed`, or `not_allowed` (a login this deployment doesn't list). */
+ * `malformed`, or `not_allowed` (a login this deployment doesn't list).
+ * @param {TailscaleSignInConfig} config
+ * @param {Request} request
+ * @returns {TailscaleRequester}
+ */
 export function tailscaleRequester(config, request) {
   const raw = request.headers.get(TAILSCALE_LOGIN_HEADER);
   if (raw === null || raw === "") return { refused: "missing" };
@@ -159,14 +201,22 @@ export function tailscaleRequester(config, request) {
   return { login, name: name || login };
 }
 
-/** The principal a Tailscale login stands for in `namespace`. */
+/** The principal a Tailscale login stands for in `namespace`.
+ * @param {string} namespace
+ * @param {string} login
+ * @returns {string}
+ */
 export const tailscalePrincipal = (namespace, login) => `${namespace}:${encodeURIComponent(login)}`;
 
 /** The identity an allowed Tailscale login stands for. A login shaped like an
  * address is marked verified: the deployment's owner put that exact address
  * on the list, and Serve vouches that the request came from it. The session
  * then carries the signed email proof (app-session.ts), so the person can
- * claim a Page invitation sent to it. */
+ * claim a Page invitation sent to it.
+ * @param {{ namespace: string }} config
+ * @param {TailscaleAllowedRequester} requester
+ * @returns {AuthenticatedConnection}
+ */
 export function tailscaleIdentity(config, requester) {
   const principal = tailscalePrincipal(config.namespace, requester.login);
   return {

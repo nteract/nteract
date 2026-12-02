@@ -1,3 +1,4 @@
+// @ts-check
 /** Setting headers on a response that may not allow it.
  *
  * A response the Worker built itself has mutable headers. One that came back
@@ -11,7 +12,11 @@ const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
 /** Set each `[name, value]` on `response`. Returns the same response when its
  * headers are mutable, and a copy with the same status, body and other headers
- * when they are not. Not for WebSocket upgrades: a copy drops the socket. */
+ * when they are not. Not for WebSocket upgrades: a copy drops the socket.
+ * @param {Response} response
+ * @param {Iterable<readonly [string, string]>} headers
+ * @returns {Response}
+ */
 export function setResponseHeaders(response, headers) {
   try {
     for (const [name, value] of headers) response.headers.set(name, value);

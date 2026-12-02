@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Opening a Page's comments document on a replica, as a state machine.
  *
@@ -33,27 +34,75 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {
+ *   | { name: "closed" }
+ *   | { name: "opening"; attempt: number; id: string }
+ *   | { name: "ready"; id: string }
+ *   | { name: "retrying"; attempt: number; id: string }
+ *   | { name: "failed"; attempt: number; id: string }
+ * } CommentsOpenState
+ * @typedef {
+ *   | { type: "open"; id: string }
+ *   | { type: "opened"; attempt: number }
+ *   | { type: "lookupFailed"; attempt: number }
+ *   | { type: "timer"; attempt: number }
+ *   | { type: "reconnected" }
+ *   | { type: "retry" }
+ *   | { type: "close" }
+ * } CommentsOpenEvent
+ * @typedef {
+ *   | { type: "lookup"; attempt: number; id: string }
+ *   | { type: "cancel"; attempt: number }
+ *   | { type: "schedule"; attempt: number; delay: number }
+ *   | { type: "clearTimer" }
+ *   | { type: "install"; attempt: number }
+ * } CommentsOpenEffect
+ */
+
 /** Lookups before the machine stops retrying and shows the failure. */
 export const OPEN_ATTEMPTS = 5;
-/** Retry delay after failed attempt `n` (1-based): 1 s, 2 s, 4 s, 8 s. */
+/** Retry delay after failed attempt `n` (1-based): 1 s, 2 s, 4 s, 8 s.
+ * @param {number} attempt
+ * @returns {number} */
 export const retryDelay = (attempt) => Math.min(1000 * 2 ** (attempt - 1), 8000);
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const attempt = (value) =>
   check(
-    Number.isSafeInteger(value.attempt) && value.attempt > 0,
+    typeof value.attempt === "number" && Number.isSafeInteger(value.attempt) && value.attempt > 0,
     "attempt must be a positive integer",
   );
+/** @param {Record<string, unknown>} value */
 const id = (value) => check(typeof value.id === "string" && value.id !== "", "id is required");
+/** @param {Record<string, unknown>} value */
 const delay = (value) =>
-  check(Number.isSafeInteger(value.delay) && value.delay > 0, "delay must be positive");
+  check(
+    typeof value.delay === "number" && Number.isSafeInteger(value.delay) && value.delay > 0,
+    "delay must be positive",
+  );
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ * @param {...((value: Record<string, unknown>) => void)} checks
+ */
 const shape =
   (head, keys, ...checks) =>
+  /** @param {Record<string, unknown>} value */
   (value) => {
     only(value, [head, ...keys]);
     for (const fn of checks) fn(value);
@@ -105,13 +154,28 @@ export const REJECT = Object.freeze({
   noId: "No comments document to open",
 });
 
+/**
+ * @param {CommentsOpenState} state
+ * @param {CommentsOpenEffect[]} [effects]
+ * @returns {import("../shared/machine.mjs").TransitionResult<CommentsOpenState, CommentsOpenEffect>}
+ */
 const ok = (state, effects = []) => ({ state, effects });
+/**
+ * @param {number} attemptNumber
+ * @param {string} documentId
+ * @param {CommentsOpenEffect[]} [effects]
+ */
 const start = (attemptNumber, documentId, effects = []) =>
   ok({ name: "opening", attempt: attemptNumber, id: documentId }, [
     ...effects,
     { type: "lookup", attempt: attemptNumber, id: documentId },
   ]);
 
+/**
+ * @param {CommentsOpenState} state
+ * @param {CommentsOpenEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<CommentsOpenState, CommentsOpenEffect>}
+ */
 function transition(state, event) {
   switch (event.type) {
     case "open":
@@ -165,11 +229,11 @@ function transition(state, event) {
             : [],
       );
   }
-  throw new Error(`unknown event ${event.type}`);
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
 export const commentsOpenMachine = defineMachine({
   ...commentsOpenSpec,
-  initial: { name: "closed" },
+  initial: /** @type {CommentsOpenState} */ ({ name: "closed" }),
   transition,
 });

@@ -1,3 +1,4 @@
+// @ts-check
 import * as A from "@automerge/automerge";
 import { documentIdToBinary } from "../shared/automerge-url.mjs";
 import { BLOCK_KEYS, validBlockFields } from "../model/block-shape.mjs";
@@ -8,16 +9,31 @@ import { commentsMigrated } from "../model/comments.mjs";
 import { STORED_FORM_UNSUPPORTED, storedFormUnsupported } from "../model/stored-form.mjs";
 import { HttpError } from "./auth.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesCompactIdentity} PagesCompactIdentity
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ */
+
+/**
+ * @param {unknown} id
+ * @returns {id is string}
+ */
 export const validPageId = (id) =>
   typeof id === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 // A stored block holds exactly BLOCK_KEYS; its id is its key in `blocks`.
-const map = (value) => value && typeof value === "object" && !Array.isArray(value);
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+const map = (value) => Boolean(value && typeof value === "object" && !Array.isArray(value));
 
 /** Validate the immutable bootstrap, never a replacement for an existing Page.
  * Authorization and ownership are host metadata outside this document. A fresh
  * bootstrap has no comments; later edits arrive through native sync, and comments
  * through the Page's comments document.
+ * @param {unknown} args
+ * @returns {{ doc: A.Doc<PageDoc>; bytes: Uint8Array<ArrayBuffer> }}
  */
 export function readRegistration(args) {
   requireRegistrationAccount(args);
@@ -26,6 +42,7 @@ export function readRegistration(args) {
   // before the base58 quadratic loop, and normalize malformed input to 400.
   if (typeof args.document_id !== "string" || !args.document_id || args.document_id.length > 50)
     throw new HttpError(400, "Invalid document_id");
+  /** @type {Uint8Array | undefined} */
   let nativeId;
   try {
     nativeId = documentIdToBinary(args.document_id);
@@ -36,7 +53,11 @@ export function readRegistration(args) {
     throw new HttpError(400, "Invalid title");
   // The draft's local storage, as viewers name it. Every Page syncs with
   // plain Automerge sync whatever it says.
-  if (![undefined, "native", "automerge"].includes(args.record_storage))
+  if (
+    args.record_storage !== undefined &&
+    args.record_storage !== "native" &&
+    args.record_storage !== "automerge"
+  )
     throw new HttpError(400, "Invalid record_storage");
   const source = args.initial_snapshot_base64;
   if (
@@ -47,6 +68,7 @@ export function readRegistration(args) {
   )
     throw new HttpError(400, "Invalid initial_snapshot_base64");
   if (source.length > 1024 * 1024) throw new HttpError(413, "Initial snapshot is too large");
+  /** @type {A.Doc<PageDoc> | undefined} */
   let doc;
   try {
     const encoded = atob(source);
@@ -83,25 +105,42 @@ export function readRegistration(args) {
     return { doc, bytes };
   } catch (error) {
     if (doc) A.free(doc);
-    if (error.status === 413) throw error;
-    if (error.code === "unsupported_schema_feature")
-      throw Object.assign(new HttpError(409, error.message, error.code), {
-        details: error.details,
-      });
-    if (error.code === STORED_FORM_UNSUPPORTED) throw new HttpError(409, error.message, error.code);
+    const err =
+      error && typeof error === "object"
+        ? /** @type {{ status?: unknown; code?: unknown; message?: unknown; details?: unknown }} */ (
+            error
+          )
+        : null;
+    if (err?.status === 413) throw error;
+    if (err?.code === "unsupported_schema_feature")
+      throw Object.assign(
+        new HttpError(
+          409,
+          typeof err.message === "string" ? err.message : "Unsupported schema feature",
+          err.code,
+        ),
+        { details: err.details },
+      );
+    if (err?.code === STORED_FORM_UNSUPPORTED)
+      throw new HttpError(
+        409,
+        typeof err.message === "string" ? err.message : "Unsupported stored form",
+        err.code,
+      );
     throw new HttpError(400, "Invalid initial Page snapshot");
   }
 }
 
 // This assertion binds an offline draft to its original authenticated account.
 // It cannot grant access: host ownership still comes only from the credential.
+/**
+ * @param {unknown} args
+ * @param {Partial<PagesCompactIdentity> | null | undefined} [identity]
+ */
 export function requireRegistrationAccount(args, identity) {
-  if (
-    typeof args?.expected_principal !== "string" ||
-    !args.expected_principal ||
-    args.expected_principal.length > 1024
-  )
+  const expected = map(args) ? args.expected_principal : undefined;
+  if (typeof expected !== "string" || !expected || expected.length > 1024)
     throw new HttpError(400, "expected_principal is required");
-  if (identity && args.expected_principal !== identity.principal)
+  if (identity && expected !== identity.principal)
     throw new HttpError(403, "Sign in with this Page's original account to register it");
 }

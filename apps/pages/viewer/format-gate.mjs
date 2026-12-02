@@ -1,3 +1,4 @@
+// @ts-check
 // Whether this tab may write a Page whose host refuses its document format.
 //
 // States:
@@ -16,6 +17,12 @@
 //
 // Returns `{ gate, allowed }`, as schemaGateStep does.
 
+/**
+ * @typedef {Readonly<{ name: "open" | "stopped" }>} FormatGateState
+ * @typedef {{ type: "refused"; code?: unknown } | { type: "edit" }} FormatGateEvent
+ * @typedef {{ gate: FormatGateState; allowed: boolean }} FormatGateResult
+ */
+
 export const FORMAT_UNSUPPORTED_CODE = "document_format_unsupported";
 /** Shown when the host closes a socket as document_format_unsupported, which
  * carries no message: the Page's host record names document formats the
@@ -23,12 +30,19 @@ export const FORMAT_UNSUPPORTED_CODE = "document_format_unsupported";
  * refusal carries the same text from the host. */
 export const PAGE_FORMAT_UNSUPPORTED =
   "This Page is stored in a format this version of Pages doesn't open. Its owner can delete it.";
+/** @type {FormatGateState} */
 export const FORMAT_GATE_INITIAL = Object.freeze({ name: "open" });
+/** @type {FormatGateState} */
 const STOPPED = Object.freeze({ name: "stopped" });
 
+/**
+ * @param {FormatGateState} gate
+ * @param {FormatGateEvent} event
+ * @returns {FormatGateResult}
+ */
 export function formatGateStep(gate, event) {
   if (gate?.name !== "open" && gate?.name !== "stopped")
-    throw Error(`Unknown format gate state ${gate?.name}`);
+    throw Error(`Unknown format gate state ${/** @type {{ name?: unknown }} */ (gate)?.name}`);
   switch (event?.type) {
     case "refused": {
       const next = event.code === FORMAT_UNSUPPORTED_CODE ? STOPPED : gate;
@@ -37,5 +51,5 @@ export function formatGateStep(gate, event) {
     case "edit":
       return { gate, allowed: gate.name === "open" };
   }
-  throw Error(`Unknown format gate event ${event?.type}`);
+  throw Error(`Unknown format gate event ${/** @type {{ type?: unknown }} */ (event)?.type}`);
 }

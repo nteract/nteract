@@ -1,3 +1,4 @@
+// @ts-check
 // The Page header's Share, activity and ⋯ menu state (PageControls.jsx).
 //
 // State: `{ view, phone }`. `view` is the one surface open:
@@ -28,14 +29,44 @@
 // reports that as `share` with `open: false`, so `outside` and `focusAway`
 // only close the menu and the activity panel.
 
+/**
+ * @typedef {"closed" | "menu" | "share" | "activity"} PageMenuView
+ * @typedef {{ view: PageMenuView; phone: boolean }} PageMenuState
+ * @typedef {
+ *   | { type: "toggle" }
+ *   | { type: "choose"; item: "share" | "activity" | "action"; activity: number }
+ *   | { type: "escape" }
+ *   | { type: "outside" }
+ *   | { type: "focusAway" }
+ *   | { type: "tab"; shift: boolean }
+ *   | { type: "activityExpired" }
+ *   | { type: "share"; open: boolean }
+ *   | { type: "breakpoint"; phone: boolean; shareFocused?: boolean }
+ * } PageMenuEvent
+ * @typedef {"focusButton" | "preventDefault" | "runAction" | "reclaimShare"} PageMenuEffect
+ */
+
 export const VIEWS = Object.freeze(["closed", "menu", "share", "activity"]);
 
+/**
+ * @param {boolean} phone
+ * @returns {PageMenuState}
+ */
 export const initialPageMenu = (phone) => ({ view: "closed", phone: !!phone });
 
+/**
+ * @param {PageMenuState} state
+ * @param {PageMenuView} view
+ * @returns {PageMenuState}
+ */
 const to = (state, view) => (state.view === view ? state : { ...state, view });
+/** @param {PageMenuView} view */
 const dismissible = (view) => view === "menu" || view === "activity";
 
-/** The next state. Pure: returns `state` itself when the event changes nothing. */
+/** The next state. Pure: returns `state` itself when the event changes nothing.
+ * @param {PageMenuState} state
+ * @param {PageMenuEvent | null | undefined} event
+ * @returns {PageMenuState} */
 export function transition(state, event) {
   switch (event?.type) {
     case "toggle":
@@ -80,6 +111,10 @@ export function transition(state, event) {
  *                   no Share button, so focus it held leaves with the switch
  * Plain Tab focuses ⋯ and keeps its default, so focus moves on to the next
  * control after ⋯ (the menu items are not Tab stops).
+ * @param {PageMenuState} previous
+ * @param {PageMenuState} next
+ * @param {PageMenuEvent} event
+ * @returns {PageMenuEffect[]}
  */
 export function pageMenuEffects(previous, next, event) {
   if (previous === next) return [];

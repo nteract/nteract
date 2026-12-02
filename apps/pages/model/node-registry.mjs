@@ -1,3 +1,4 @@
+// @ts-check
 // The block types a Page's rich text can hold, declared once.
 //
 // Plain data with no Wordgard import, so the Worker, the viewer and the agent
@@ -40,9 +41,58 @@
 // place only.
 import { isImmutableString } from "@automerge/automerge/slim";
 
+/**
+ * @typedef {"left" | "center" | "right"} Alignment
+ * @typedef {"text" | "text-container" | "container" | "leaf" | "embed"} NodeKind
+ * @typedef {{
+ *   type: string;
+ *   values?: readonly string[];
+ *   min?: number;
+ *   max?: number;
+ *   agent?: string;
+ *   set?: string;
+ *   scope?: string;
+ *   nullable?: boolean;
+ *   required?: boolean;
+ * }} NodeAttrSpec
+ * @typedef {{
+ *   op: string;
+ *   asset: string | null;
+ *   view?: boolean;
+ * }} NodeInsertSpec
+ * @typedef {{
+ *   block: string;
+ *   kind: NodeKind;
+ *   retype: string | null;
+ *   label: string;
+ *   plural: string | null;
+ *   governsFirstParagraph: boolean;
+ *   feature: string | null;
+ *   attrs: Readonly<Record<string, NodeAttrSpec>>;
+ *   insert: Readonly<NodeInsertSpec> | null;
+ * }} NodeTypeEntry
+ * @typedef {Readonly<{ asset: string | null; view: boolean }>} InsertOperationTarget
+ * @typedef {{ spec: NodeAttrSpec; stored: string; blocks: readonly string[] }} SettableAttrEntry
+ */
+
+/** @type {readonly Alignment[]} */
 export const ALIGNMENTS = Object.freeze(["left", "center", "right"]);
 export const HEADING_LEVELS = Object.freeze({ min: 1, max: 6 });
 
+/**
+ * @param {string} block
+ * @param {{
+ *   kind: NodeKind;
+ *   label: string;
+ *   retype?: string | null;
+ *   plural?: string | null;
+ *   governsFirstParagraph?: boolean;
+ *   feature?: string | null;
+ *   attrs?: Readonly<Record<string, NodeAttrSpec>>;
+ *   insert?: Readonly<NodeInsertSpec> | null;
+ * }} fields
+ * @returns {Readonly<NodeTypeEntry>}
+ */
 const entry = (block, fields) =>
   Object.freeze({
     block,
@@ -159,53 +209,92 @@ export const NODE_TYPES = Object.freeze([
   }),
 ]);
 
+/** @type {Map<string, Readonly<NodeTypeEntry>>} */
 const BY_BLOCK = new Map(NODE_TYPES.map((type) => [type.block, type]));
 
 /** A stored marker name (a type or a parent) as a string, or null when it is
  * neither a string nor an ImmutableString. A peer can store any value there,
  * and String() on a map can throw (a map whose toString isn't a function), so
- * every reader converts stored names through this. */
+ * every reader converts stored names through this.
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
 export function markerName(raw) {
   if (typeof raw === "string") return raw;
   if (isImmutableString(raw) && typeof raw.val === "string") return raw.val;
   return null;
 }
 
-/** A stored marker value's type as a string, or null when it has none. */
+/** A stored marker value's type as a string, or null when it has none.
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 export const markerType = (value) =>
-  value && typeof value === "object" ? markerName(value.type) : null;
+  value && typeof value === "object"
+    ? markerName(/** @type {{ type?: unknown }} */ (value).type)
+    : null;
 
-/** The registry entry for a stored block marker type, or undefined. */
-export const nodeType = (block) => BY_BLOCK.get(markerName(block));
+/** The registry entry for a stored block marker type, or undefined.
+ * @param {unknown} block
+ * @returns {Readonly<NodeTypeEntry> | undefined}
+ */
+export const nodeType = (block) => {
+  const name = markerName(block);
+  return name === null ? undefined : BY_BLOCK.get(name);
+};
 
-/** Whether this build knows a stored block marker type. */
-export const isKnownBlock = (block) => BY_BLOCK.has(markerName(block));
+/** Whether this build knows a stored block marker type.
+ * @param {unknown} block
+ * @returns {boolean}
+ */
+export const isKnownBlock = (block) => {
+  const name = markerName(block);
+  return name !== null && BY_BLOCK.has(name);
+};
 
 /** Marker types whose content is only text and line breaks. */
 export const TEXT_CONTAINERS = Object.freeze(
   new Set(NODE_TYPES.filter((type) => type.kind === "text-container").map((type) => type.block)),
 );
 
-/** How a refusal names a node of `block`'s type. */
+/** How a refusal names a node of `block`'s type.
+ * @param {unknown} block
+ * @returns {string}
+ */
 export const nodeLabel = (block) => nodeType(block)?.label ?? `a ${block} node`;
 
-/** Whether `level` is a heading level the schema accepts. */
+/** Whether `level` is a heading level the schema accepts.
+ * @param {unknown} level
+ * @returns {level is number}
+ */
 export const validHeadingLevel = (level) =>
-  Number.isInteger(level) && level >= HEADING_LEVELS.min && level <= HEADING_LEVELS.max;
+  typeof level === "number" &&
+  Number.isInteger(level) &&
+  level >= HEADING_LEVELS.min &&
+  level <= HEADING_LEVELS.max;
 
-/** Whether `value` is a stored image or table-column alignment. */
-export const validAlignment = (value) => ALIGNMENTS.includes(value);
+/** Whether `value` is a stored image or table-column alignment.
+ * @param {unknown} value
+ * @returns {value is Alignment}
+ */
+export const validAlignment = (value) =>
+  typeof value === "string" && /** @type {readonly string[]} */ (ALIGNMENTS).includes(value);
 
 /** Each node-creating operation, and for each block type it creates, what
- * the host checks first: `{ op: { block: { asset, view } } }`. */
+ * the host checks first: `{ op: { block: { asset, view } } }`.
+ * @type {Readonly<Record<string, Readonly<Record<string, InsertOperationTarget>>>>}
+ */
 export const INSERT_OPERATIONS = Object.freeze(
   (() => {
+    /** @type {Record<string, Record<string, InsertOperationTarget>>} */
     const out = {};
-    for (const type of NODE_TYPES.filter((type) => type.insert))
+    for (const type of NODE_TYPES) {
+      if (!type.insert) continue;
       (out[type.insert.op] ??= {})[type.block] = Object.freeze({
         asset: type.insert.asset,
         view: !!type.insert.view,
       });
+    }
     for (const value of Object.values(out)) Object.freeze(value);
     return out;
   })(),
@@ -218,19 +307,28 @@ export const DATA_LEAVES = Object.freeze(new Set(["dataframe", "view"]));
 
 /** The node-creating operation `name`, as `{ block: { asset, view } }`, or
  * undefined. Own keys only, so an op named `constructor` or `__proto__`
- * isn't one. */
+ * isn't one.
+ * @param {unknown} name
+ * @returns {Readonly<Record<string, InsertOperationTarget>> | undefined}
+ */
 export const insertOperation = (name) =>
   typeof name === "string" && Object.hasOwn(INSERT_OPERATIONS, name)
     ? INSERT_OPERATIONS[name]
     : undefined;
 
-/** The block types operation `name` creates. */
+/** The block types operation `name` creates.
+ * @param {unknown} name
+ * @returns {string[]}
+ */
 export const insertedTypes = (name) => Object.keys(insertOperation(name) ?? {});
 
 /** Every attribute set_node may change, by agent name: its spec and the block
- * types that hold it. One name has one spec across types. */
+ * types that hold it. One name has one spec across types.
+ * @type {Readonly<Record<string, SettableAttrEntry>>}
+ */
 export const SETTABLE_ATTRS = Object.freeze(
   (() => {
+    /** @type {Record<string, { spec: NodeAttrSpec; stored: string; blocks: string[] }>} */
     const out = {};
     for (const type of NODE_TYPES)
       for (const [stored, spec] of Object.entries(type.attrs)) {
@@ -245,7 +343,11 @@ export const SETTABLE_ATTRS = Object.freeze(
 );
 
 /** The settable attribute `name` on `block`, as `{ stored, spec }`, or
- * undefined. */
+ * undefined.
+ * @param {unknown} block
+ * @param {string} name
+ * @returns {{ stored: string; spec: NodeAttrSpec } | undefined}
+ */
 export function settableAttr(block, name) {
   const type = nodeType(block);
   if (!type) return undefined;
@@ -255,13 +357,19 @@ export function settableAttr(block, name) {
 }
 
 /** "task list items", "paragraphs and headings": how a refusal names a set of
- * block types. */
+ * block types.
+ * @param {readonly string[]} blocks
+ * @returns {string}
+ */
 export function pluralLabel(blocks) {
   const names = [...new Set(blocks.map((block) => nodeType(block)?.plural ?? `${block} nodes`))];
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
 }
 
-/** Block types a node of `block`'s type may become through set_node. */
+/** Block types a node of `block`'s type may become through set_node.
+ * @param {unknown} block
+ * @returns {string[]}
+ */
 export const retypeTargets = (block) => {
   const group = nodeType(block)?.retype;
   return group ? NODE_TYPES.filter((type) => type.retype === group).map((type) => type.block) : [];

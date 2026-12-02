@@ -1,6 +1,8 @@
+// @ts-check
 import React, { useSyncExternalStore } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { themeStore } from "./theme.mjs";
+
 const modes = [
   { value: "system", label: "System", icon: Monitor },
   { value: "light", label: "Light", icon: Sun },

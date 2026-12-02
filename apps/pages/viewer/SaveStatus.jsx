@@ -1,8 +1,15 @@
+// @ts-check
 import { Check, CircleAlert } from "lucide-react";
 import "./save-status.css";
 
+/**
+ * @typedef {"working" | "plain" | "quiet" | "saved" | "attention" | "error"} StatusDisplayKind
+ * @typedef {{ status: string; statusKey: string; compact?: boolean }} SaveStatusProps
+ */
+
 // How each presentation key (STATUS_KEYS in sync-status-machine.mjs) is
 // drawn. A key outside this table, or none, is drawn plain and never as saved.
+/** @type {Record<string, StatusDisplayKind>} */
 const KINDS = {
   connecting: "working",
   connected: "plain",
@@ -22,6 +29,7 @@ const IN_PROGRESS = new Set(["connecting", "connected", "syncing", "saving"]);
 // A save inside its first SLOW_SAVE_MS draws nothing and says nothing, on
 // desktop and phone alike. The live region stays mounted, empty, so the
 // status that follows is still announced.
+/** @param {{ compact: boolean }} props */
 function QuietStatus({ compact }) {
   return (
     <span
@@ -38,6 +46,7 @@ function QuietStatus({ compact }) {
 // sync in progress. Saving pulses (a still dot with reduced motion), syncing
 // and connecting are a still dot, saved shows nothing, and anything that
 // needs attention or failed takes a warning color.
+/** @param {{ status: string; statusKey: string; kind: StatusDisplayKind }} props */
 function StatusDot({ status, statusKey, kind }) {
   return (
     <span
@@ -64,6 +73,7 @@ function StatusDot({ status, statusKey, kind }) {
 // its words, on phones too: remote changes are still landing on the page.
 // The dot stays still. The label sits beside it in the header's free space,
 // so nothing else in the header moves when it comes and goes.
+/** @param {{ status: string }} props */
 function CatchingUp({ status }) {
   return (
     <span
@@ -82,6 +92,7 @@ function CatchingUp({ status }) {
 /**
  * `status` is the label people read; `statusKey` is how it is drawn. Both come
  * from the same PageSession status (`session.status`, `session.statusKey`).
+ * @param {SaveStatusProps} props
  */
 export function SaveStatus({ status, statusKey, compact = false }) {
   // Only the session's exact-head durability receipt earns the saved indicator.

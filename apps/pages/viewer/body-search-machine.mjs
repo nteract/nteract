@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The library's body-text search (search_pages) as a state machine.
  *
@@ -57,39 +58,100 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {{ query: string; projectId: string | null; access: "owned" | "shared" | null }} BodySearchRequest
+ * @typedef {{ sections: unknown[]; [key: string]: unknown }} BodySearchResultItem
+ * @typedef {{ results: BodySearchResultItem[]; partial: boolean; pending: number }} BodySearchAnswer
+ * @typedef {{ key: string; request: BodySearchRequest }} BodySearchWanted
+ * @typedef {
+ *   | { name: "off"; available: boolean }
+ *   | { name: "checking"; key: string; request: BodySearchRequest; wanted: BodySearchWanted | null }
+ *   | { name: "searching"; key: string; request: BodySearchRequest; answer: BodySearchAnswer | null }
+ *   | { name: "shown"; request: BodySearchRequest; answer: BodySearchAnswer }
+ *   | { name: "idle"; request: BodySearchRequest; available: boolean }
+ *   | { name: "unavailable" }
+ * } BodySearchState
+ * @typedef {
+ *   | { type: "query"; key: string; request: BodySearchRequest }
+ *   | { type: "answered"; key: string; answer: BodySearchAnswer }
+ *   | { type: "outOfScope"; key: string }
+ *   | { type: "unavailable"; key: string }
+ *   | { type: "failed"; key: string }
+ *   | { type: "clear" }
+ *   | { type: "reset"; available: boolean | null }
+ * } BodySearchEvent
+ * @typedef {
+ *   | { type: "fetch"; key: string; request: BodySearchRequest }
+ *   | { type: "cancel"; key: string }
+ *   | { type: "remember"; available: boolean }
+ * } BodySearchEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {unknown} value */
 const isText = (value) => typeof value === "string" && value !== "";
+/** @type {readonly (string | null)[]} */
 const ACCESS = [null, "owned", "shared"];
+/** @param {unknown} request */
 function checkRequest(request) {
   check(request !== null && typeof request === "object", "request must be an object");
-  only(request, ["query", "projectId", "access"]);
-  check(isText(request.query), "request.query must be a non-empty string");
-  check(request.projectId === null || isText(request.projectId), "request.projectId is nullable");
-  check(ACCESS.includes(request.access), "request.access is null, owned or shared");
+  const obj = /** @type {Record<string, unknown>} */ (request);
+  only(obj, ["query", "projectId", "access"]);
+  check(isText(obj.query), "request.query must be a non-empty string");
+  check(obj.projectId === null || isText(obj.projectId), "request.projectId is nullable");
+  check(
+    obj.access === null || (typeof obj.access === "string" && ACCESS.includes(obj.access)),
+    "request.access is null, owned or shared",
+  );
 }
+/** @param {unknown} answer */
 function checkAnswer(answer) {
   check(answer !== null && typeof answer === "object", "answer must be an object");
-  only(answer, ["results", "partial", "pending"]);
-  check(Array.isArray(answer.results), "answer.results must be an array");
-  for (const result of answer.results)
-    check(Array.isArray(result?.sections) && result.sections.length > 0, "results have sections");
-  check(typeof answer.partial === "boolean", "answer.partial must be a boolean");
-  check(Number.isSafeInteger(answer.pending) && answer.pending >= 0, "answer.pending counts");
+  const obj = /** @type {Record<string, unknown>} */ (answer);
+  only(obj, ["results", "partial", "pending"]);
+  check(Array.isArray(obj.results), "answer.results must be an array");
+  for (const result of /** @type {unknown[]} */ (obj.results)) {
+    const rec =
+      result !== null && typeof result === "object"
+        ? /** @type {Record<string, unknown>} */ (result)
+        : null;
+    check(Array.isArray(rec?.sections) && rec.sections.length > 0, "results have sections");
+  }
+  check(typeof obj.partial === "boolean", "answer.partial must be a boolean");
+  check(
+    typeof obj.pending === "number" && Number.isSafeInteger(obj.pending) && obj.pending >= 0,
+    "answer.pending counts",
+  );
 }
-const fields = (head, keys) => (value) => {
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ */
+const fields = (head, keys) => /** @param {Record<string, unknown>} value */ (value) => {
   only(value, [head, ...keys]);
   if (keys.includes("key")) check(isText(value.key), "key is required");
   if (keys.includes("request")) checkRequest(value.request);
   if (keys.includes("available"))
     check(typeof value.available === "boolean", "available must be a boolean");
 };
+/** @param {...string} keys */
 const state = (...keys) => fields("name", keys);
+/** @param {...string} keys */
 const event = (...keys) => fields("type", keys);
+/** @param {...string} keys */
 const effect = (...keys) => fields("type", keys);
 
 export const bodySearchSpec = Object.freeze({
@@ -115,18 +177,22 @@ export const bodySearchSpec = Object.freeze({
   validate: {
     states: {
       off: state("available"),
+      /** @param {Record<string, unknown>} value */
       checking(value) {
         state("key", "request", "wanted")(value);
         if (value.wanted === null) return;
         check(typeof value.wanted === "object", "wanted is an object or null");
-        only(value.wanted, ["key", "request"]);
-        check(isText(value.wanted.key), "wanted.key is required");
-        checkRequest(value.wanted.request);
+        const wanted = /** @type {Record<string, unknown>} */ (value.wanted);
+        only(wanted, ["key", "request"]);
+        check(isText(wanted.key), "wanted.key is required");
+        checkRequest(wanted.request);
       },
+      /** @param {Record<string, unknown>} value */
       searching(value) {
         state("key", "request", "answer")(value);
         if (value.answer !== null) checkAnswer(value.answer);
       },
+      /** @param {Record<string, unknown>} value */
       shown(value) {
         state("request", "answer")(value);
         checkAnswer(value.answer);
@@ -136,6 +202,7 @@ export const bodySearchSpec = Object.freeze({
     },
     events: {
       query: event("key", "request"),
+      /** @param {Record<string, unknown>} value */
       answered(value) {
         event("key", "answer")(value);
         checkAnswer(value.answer);
@@ -144,9 +211,13 @@ export const bodySearchSpec = Object.freeze({
       unavailable: event("key"),
       failed: event("key"),
       clear: event(),
+      /** @param {Record<string, unknown>} value */
       reset(value) {
         only(value, ["type", "available"]);
-        check([true, false, null].includes(value.available), "available is a boolean or null");
+        check(
+          value.available === true || value.available === false || value.available === null,
+          "available is a boolean or null",
+        );
       },
     },
     effects: {
@@ -166,23 +237,66 @@ export const BODY_SEARCH_REJECT = Object.freeze({
   unavailable: "This deployment has no body search",
 });
 
+/**
+ * @param {BodySearchState} next
+ * @param {...BodySearchEffect} effects
+ * @returns {import("../shared/machine.mjs").TransitionResult<BodySearchState, BodySearchEffect>}
+ */
 const ok = (next, ...effects) => ({ state: next, effects });
+/**
+ * @param {BodySearchRequest} a
+ * @param {BodySearchRequest} b
+ */
 const sameRequest = (a, b) =>
   a.query === b.query && a.projectId === b.projectId && a.access === b.access;
+/**
+ * @param {string} key
+ * @param {BodySearchRequest} request
+ * @returns {BodySearchEffect}
+ */
 const ask = (key, request) => ({ type: "fetch", key, request });
+/**
+ * @param {string} key
+ * @returns {BodySearchEffect}
+ */
 const cancel = (key) => ({ type: "cancel", key });
+/**
+ * @param {boolean} available
+ * @returns {BodySearchEffect}
+ */
 const remember = (available) => ({ type: "remember", available });
+/**
+ * @param {boolean} available
+ * @returns {BodySearchState}
+ */
 const off = (available) => ({ name: "off", available });
+/**
+ * @param {string} key
+ * @param {BodySearchRequest} request
+ * @param {BodySearchWanted | null} wanted
+ * @returns {BodySearchState}
+ */
 const checking = (key, request, wanted) => ({ name: "checking", key, request, wanted });
+/**
+ * @param {string} key
+ * @param {BodySearchRequest} request
+ * @param {BodySearchAnswer | null} answer
+ * @returns {BodySearchState}
+ */
 const searching = (key, request, answer) => ({ name: "searching", key, request, answer });
-const SETTLED = new Set(["answered", "outOfScope", "unavailable", "failed"]);
-const IN_FLIGHT = new Set(["checking", "searching"]);
 
 /** The machine's first state for an account the tab remembers as
- * `available` (true, false, or null when search_pages has not answered). */
+ * `available` (true, false, or null when search_pages has not answered).
+ * @param {boolean | null} [available]
+ * @returns {BodySearchState} */
 export const bodySearchStart = (available = null) =>
   available === false ? { name: "unavailable" } : off(available === true);
 
+/**
+ * @param {Extract<BodySearchState, { name: "checking" }>} current
+ * @param {Exclude<BodySearchEvent, { type: "reset" }>} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<BodySearchState, BodySearchEffect>}
+ */
 function whileChecking(current, event) {
   const { key, request, wanted } = current;
   switch (event.type) {
@@ -214,8 +328,14 @@ function whileChecking(current, event) {
       if (wanted.key === key) return ok({ name: "idle", request, available: false });
       return ok(checking(wanted.key, wanted.request, wanted), ask(wanted.key, wanted.request));
   }
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
+/**
+ * @param {Extract<BodySearchState, { name: "searching" }>} current
+ * @param {Exclude<BodySearchEvent, { type: "reset" }>} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<BodySearchState, BodySearchEffect>}
+ */
 function whileSearching(current, event) {
   switch (event.type) {
     case "query":
@@ -236,29 +356,48 @@ function whileSearching(current, event) {
     case "clear":
       return ok(off(true), cancel(current.key));
   }
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
+/**
+ * @param {BodySearchState} current
+ * @param {BodySearchEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<BodySearchState, BodySearchEffect>}
+ */
 function transition(current, event) {
-  const { name } = current;
   if (event.type === "reset")
     return ok(
       bodySearchStart(event.available),
-      ...(IN_FLIGHT.has(name) ? [cancel(current.key)] : []),
+      ...(current.name === "checking" || current.name === "searching" ? [cancel(current.key)] : []),
     );
-  if (name === "unavailable") return reject(current, BODY_SEARCH_REJECT.unavailable);
-  if (IN_FLIGHT.has(name)) {
-    if (SETTLED.has(event.type) && event.key !== current.key)
+  if (current.name === "unavailable") return reject(current, BODY_SEARCH_REJECT.unavailable);
+  if (current.name === "checking" || current.name === "searching") {
+    if (
+      (event.type === "answered" ||
+        event.type === "outOfScope" ||
+        event.type === "unavailable" ||
+        event.type === "failed") &&
+      event.key !== current.key
+    )
       return reject(current, BODY_SEARCH_REJECT.superseded);
-    return name === "checking" ? whileChecking(current, event) : whileSearching(current, event);
+    return current.name === "checking"
+      ? whileChecking(current, event)
+      : whileSearching(current, event);
   }
-  if (SETTLED.has(event.type)) return reject(current, BODY_SEARCH_REJECT.noRequest);
-  const available = name === "shown" ? true : current.available;
+  if (
+    event.type === "answered" ||
+    event.type === "outOfScope" ||
+    event.type === "unavailable" ||
+    event.type === "failed"
+  )
+    return reject(current, BODY_SEARCH_REJECT.noRequest);
+  const available = current.name === "shown" ? true : current.available;
   if (event.type === "clear")
-    return name === "off" ? reject(current, BODY_SEARCH_REJECT.off) : ok(off(available));
+    return current.name === "off" ? reject(current, BODY_SEARCH_REJECT.off) : ok(off(available));
   // query, from off, shown or idle. Shown, the answer stays on screen while
   // the new one is asked for; idle asks the same request again.
   const { key, request } = event;
-  if (name === "shown") {
+  if (current.name === "shown") {
     if (sameRequest(request, current.request)) return reject(current, BODY_SEARCH_REJECT.shown);
     return ok(searching(key, request, current.answer), ask(key, request));
   }

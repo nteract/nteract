@@ -1,12 +1,22 @@
+// @ts-check
 import React, { useState } from "react";
 import { RefreshCw } from "lucide-react";
+
+/**
+ * @typedef {{ ok?: boolean; cancelled?: boolean; message?: string }} SchemaReloadResult
+ * @typedef {{
+ *   gate?: { editable?: boolean } | null;
+ *   reload: () => Promise<SchemaReloadResult | null | undefined>;
+ * }} SchemaNoticeProps
+ */
 
 export const SCHEMA_UNSUPPORTED =
   "This Page uses features this version doesn't support. Reload to update.";
 
 /** Shown while the session's schema gate holds the Page read-only.
  * `reload` asks the tab's reload gate, which saves held Pages first and
- * resolves { ok: false, message } when it can't. */
+ * resolves { ok: false, message } when it can't.
+ * @param {SchemaNoticeProps} props */
 export function SchemaNotice({ gate, reload }) {
   const [reloading, setReloading] = useState(false),
     [problem, setProblem] = useState("");

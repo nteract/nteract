@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * create_page_asset_upload's file mode: the Worker downloads a file the
  * client attached to the call and stores it as a Page asset, under the same
@@ -12,6 +13,17 @@ import {
   readAssetBody,
 } from "./image-assets.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("./image-assets.mjs").AssetR2Bucket} AssetR2Bucket
+ * @typedef {{
+ *   download_url: string;
+ *   file_id: string;
+ *   mime_type?: string;
+ *   file_name?: string;
+ * }} AttachedFileParam
+ */
+
 export const FILE_IMPORT_TIMEOUT_MS = 20_000;
 const fileFields = new Set(["download_url", "file_id", "mime_type", "file_name"]);
 /**
@@ -21,6 +33,11 @@ const fileFields = new Set(["download_url", "file_id", "mime_type", "file_name"]
  * host here, after its URLs are checked to be short-lived and per-file.
  */
 const FILE_HOSTS = new Set(["files.oaiusercontent.com"]);
+/**
+ * @param {unknown} value
+ * @param {number} max
+ * @returns {value is string}
+ */
 const boundedText = (value, max) =>
   typeof value === "string" &&
   value.length > 0 &&
@@ -32,16 +49,21 @@ const boundedText = (value, max) =>
 const fileTransferHelp =
   "If you can read the file bytes, call create_page_asset_upload without file and POST the bytes to upload_url using the returned headers. For an image you can also use Insert image in the Page editor.";
 
+/**
+ * @param {unknown} file
+ * @returns {URL}
+ */
 function fileDownloadUrl(file) {
+  const record = /** @type {Record<string, unknown> | null} */ (
+    file && typeof file === "object" && !Array.isArray(file) ? file : null
+  );
   if (
-    !file ||
-    typeof file !== "object" ||
-    Array.isArray(file) ||
-    Object.keys(file).some((key) => !fileFields.has(key)) ||
-    !boundedText(file.download_url, 8192) ||
-    !boundedText(file.file_id, 256) ||
-    (file.mime_type !== undefined && !boundedText(file.mime_type, 127)) ||
-    (file.file_name !== undefined && !boundedText(file.file_name, 512))
+    !record ||
+    Object.keys(record).some((key) => !fileFields.has(key)) ||
+    !boundedText(record.download_url, 8192) ||
+    !boundedText(record.file_id, 256) ||
+    (record.mime_type !== undefined && !boundedText(record.mime_type, 127)) ||
+    (record.file_name !== undefined && !boundedText(record.file_name, 512))
   )
     throw new HttpError(
       400,
@@ -49,7 +71,7 @@ function fileDownloadUrl(file) {
     );
   let url;
   try {
-    url = new URL(file.download_url);
+    url = new URL(record.download_url);
   } catch {
     throw new HttpError(
       400,
@@ -63,7 +85,7 @@ function fileDownloadUrl(file) {
     url.username ||
     url.password ||
     url.hash ||
-    /[\\#\s]/.test(file.download_url)
+    /[\\#\s]/.test(record.download_url)
   )
     throw new HttpError(
       400,
@@ -79,10 +101,19 @@ function fileDownloadUrl(file) {
   return url;
 }
 
+/**
+ * @param {Response | null | undefined} response
+ * @returns {void}
+ */
 function cancelBody(response) {
   void response?.body?.cancel().catch(() => {});
 }
 
+/**
+ * @param {Request} request
+ * @param {URL} url
+ * @returns {Promise<{ bytes: Uint8Array; contentType: string | null }>}
+ */
 async function downloadFile(request, url) {
   const controller = new AbortController();
   const timeout = setTimeout(
@@ -92,6 +123,7 @@ async function downloadFile(request, url) {
   const cancel = () => controller.abort(new HttpError(408, "File import canceled"));
   request.signal.addEventListener("abort", cancel, { once: true });
   if (request.signal.aborted) cancel();
+  /** @type {(() => void) | undefined} */
   let onAbort;
   const aborted = new Promise((_, reject) => {
     onAbort = () => reject(controller.signal.reason);
@@ -139,16 +171,28 @@ async function downloadFile(request, url) {
     throw new HttpError(502, "File could not be downloaded");
   } finally {
     clearTimeout(timeout);
-    controller.signal.removeEventListener("abort", onAbort);
+    if (onAbort) controller.signal.removeEventListener("abort", onAbort);
     request.signal.removeEventListener("abort", cancel);
   }
 }
 
-/** Called only by authenticated tool dispatch. The callback rechecks grant and Page write access. */
+/**
+ * Called only by authenticated tool dispatch. The callback rechecks grant and Page write access.
+ * @param {Request} request
+ * @param {PagesEnv & { PAGES_ASSETS?: AssetR2Bucket }} env
+ * @param {{
+ *   pageId: string;
+ *   file: unknown;
+ *   source?: unknown;
+ *   authorize: (write: boolean, sourceContext?: { source: unknown; file_id: string; asset_id: string }) => Promise<Response>;
+ * }} options
+ * @returns {Promise<Response>}
+ */
 export async function handleFileImport(request, env, { pageId, file, source, authorize }) {
   try {
     if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
     const url = fileDownloadUrl(file);
+    const attached = /** @type {AttachedFileParam} */ (file);
     const access = await authorize(true);
     if (!access.ok) return privateImageResponse(access);
     if (!env.PAGES_ASSETS) throw new HttpError(503, "Image storage is unavailable");
@@ -157,12 +201,12 @@ export async function handleFileImport(request, env, { pageId, file, source, aut
     const { asset, duplicate } = await persistPageAsset(env.PAGES_ASSETS, {
       pageId,
       bytes,
-      contentTypes: [contentType, file.mime_type],
+      contentTypes: [contentType, attached.mime_type],
       expect: { source },
     });
     const current = await authorize(
       true,
-      source && { source, file_id: file.file_id, asset_id: asset.asset_id },
+      source ? { source, file_id: attached.file_id, asset_id: asset.asset_id } : undefined,
     );
     const { url: asset_url, ...metadata } = asset;
     return await uploadReceipt(asset, duplicate, current, !!source, {

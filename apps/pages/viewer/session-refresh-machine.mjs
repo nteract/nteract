@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The browser's session refreshes (browser-session.mjs) as a state machine.
  *
@@ -61,6 +62,30 @@
 import { defineMachine, reject } from "../shared/machine.mjs";
 import { OUTAGE_MS } from "./reconnect-machine.mjs";
 
+/**
+ * @typedef {"renew" | "visible" | "retry"} SessionRefreshReason
+ * @typedef {"quiet" | "outage" | "failure"} SessionRefreshNotice
+ * @typedef {"signedIn" | "signedOut" | "refused" | "unreachable" | "failed"} SessionRefreshOutcome
+ * @typedef {{ name: "idle"; keepAlive: boolean; signedIn: boolean; failingSince: number | null }} IdleRefreshState
+ * @typedef {{ name: "scheduled"; signedIn: boolean; failingSince: number | null }} ScheduledRefreshState
+ * @typedef {{ name: "requesting"; keepAlive: boolean; signedIn: boolean; failingSince: number | null }} RequestingRefreshState
+ * @typedef {{ name: "superseded"; keepAlive: boolean; signedIn: boolean; failingSince: number | null }} SupersededRefreshState
+ * @typedef {{ name: "stopped" }} StoppedRefreshState
+ * @typedef {IdleRefreshState | ScheduledRefreshState | RequestingRefreshState | SupersededRefreshState | StoppedRefreshState} SessionRefreshState
+ * @typedef {
+ *   | { type: "refresh"; reason: SessionRefreshReason }
+ *   | { type: "settled"; outcome: SessionRefreshOutcome; at?: number }
+ *   | { type: "stop" }
+ * } SessionRefreshEvent
+ * @typedef {
+ *   | { type: "request" }
+ *   | { type: "cancelTimer" }
+ *   | { type: "schedule"; delayMs: number }
+ *   | { type: "apply"; outcome: SessionRefreshOutcome; notice?: SessionRefreshNotice }
+ *   | { type: "answer" }
+ * } SessionRefreshEffect
+ */
+
 export const RENEW_MS = 60_000;
 export const REASONS = Object.freeze(["renew", "visible", "retry"]);
 export const NOTICES = Object.freeze(["quiet", "outage", "failure"]);
@@ -72,35 +97,60 @@ export const OUTCOMES = Object.freeze([
   "failed",
 ]);
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const named = (value) => only(value, ["name"]);
+/** @param {Record<string, unknown>} state */
 const failingSince = (state) =>
   check(
-    state.failingSince === null || (Number.isFinite(state.failingSince) && state.failingSince >= 0),
+    state.failingSince === null ||
+      (typeof state.failingSince === "number" &&
+        Number.isFinite(state.failingSince) &&
+        state.failingSince >= 0),
     "failingSince must be null or a time in ms",
   );
+/** @param {Record<string, unknown>} state */
 const signedIn = (state) =>
   check(typeof state.signedIn === "boolean", "signedIn must be a boolean");
+/** @param {Record<string, unknown>} state */
 const tracked = (state) => {
   only(state, ["name", "signedIn", "failingSince"]);
   signedIn(state);
   failingSince(state);
 };
+/** @param {Record<string, unknown>} state */
 const keepAlive = (state) => {
   only(state, ["name", "keepAlive", "signedIn", "failingSince"]);
   check(typeof state.keepAlive === "boolean", "keepAlive must be a boolean");
   signedIn(state);
   failingSince(state);
 };
-const typed = (keys) => (value) => only(value, ["type", ...keys]);
-const oneOf = (key, values) => (value) => {
+/** @param {readonly string[]} keys */
+const typed = (keys) => /** @param {Record<string, unknown>} value */ (value) =>
+  only(value, ["type", ...keys]);
+/**
+ * @param {string} key
+ * @param {readonly string[]} values
+ */
+const oneOf = (key, values) => /** @param {Record<string, unknown>} value */ (value) => {
   only(value, ["type", key]);
-  check(values.includes(value[key]), `${key} must be one of ${values.join(", ")}`);
+  check(
+    typeof value[key] === "string" && values.includes(value[key]),
+    `${key} must be one of ${values.join(", ")}`,
+  );
 };
 
 export const sessionRefreshSpec = Object.freeze({
@@ -138,28 +188,43 @@ export const sessionRefreshSpec = Object.freeze({
     },
     events: {
       refresh: oneOf("reason", REASONS),
+      /** @param {Record<string, unknown>} event */
       settled(event) {
         only(event, ["type", "outcome", "at"]);
-        check(OUTCOMES.includes(event.outcome), `outcome must be one of ${OUTCOMES.join(", ")}`);
+        check(
+          typeof event.outcome === "string" && OUTCOMES.includes(event.outcome),
+          `outcome must be one of ${OUTCOMES.join(", ")}`,
+        );
         if (event.outcome === "unreachable" || "at" in event)
-          check(Number.isFinite(event.at) && event.at >= 0, "at must be a time in ms");
+          check(
+            typeof event.at === "number" && Number.isFinite(event.at) && event.at >= 0,
+            "at must be a time in ms",
+          );
       },
       stop: typed([]),
     },
     effects: {
       request: typed([]),
       cancelTimer: typed([]),
+      /** @param {Record<string, unknown>} effect */
       schedule: (effect) => {
         only(effect, ["type", "delayMs"]);
         check(effect.delayMs === RENEW_MS, `delayMs must be ${RENEW_MS}`);
       },
+      /** @param {Record<string, unknown>} effect */
       apply(effect) {
         only(effect, ["type", "outcome", "notice"]);
-        check(OUTCOMES.includes(effect.outcome), `outcome must be one of ${OUTCOMES.join(", ")}`);
+        check(
+          typeof effect.outcome === "string" && OUTCOMES.includes(effect.outcome),
+          `outcome must be one of ${OUTCOMES.join(", ")}`,
+        );
         const failure = effect.outcome === "failed" || effect.outcome === "unreachable";
         check(failure === "notice" in effect, "only a failed or unreachable outcome has a notice");
         if (failure)
-          check(NOTICES.includes(effect.notice), `notice must be one of ${NOTICES.join(", ")}`);
+          check(
+            typeof effect.notice === "string" && NOTICES.includes(effect.notice),
+            `notice must be one of ${NOTICES.join(", ")}`,
+          );
         if (effect.outcome === "failed")
           check(effect.notice === "failure", "a failed answer's notice is failure");
       },
@@ -175,10 +240,15 @@ export const REJECT = Object.freeze({
   stopped: "Session maintenance stopped",
 });
 
+/** @type {Readonly<{ type: "schedule"; delayMs: number }>} */
 const SCHEDULE = Object.freeze({ type: "schedule", delayMs: RENEW_MS });
 
 /** What the viewer says about a failed or unreachable answer (see NOTICES),
- * `failingFor` ms into the run of unreachable answers. */
+ * `failingFor` ms into the run of unreachable answers.
+ * @param {RequestingRefreshState} state
+ * @param {"failed" | "unreachable"} outcome
+ * @param {number} failingFor
+ * @returns {SessionRefreshNotice} */
 function failureNotice(state, outcome, failingFor) {
   if (outcome === "failed" || !state.signedIn) return "failure";
   return failingFor >= OUTAGE_MS ? "outage" : "quiet";
@@ -186,13 +256,23 @@ function failureNotice(state, outcome, failingFor) {
 
 // `apply` comes last: the viewer's callback may refresh again, and that
 // refresh must start from the settled state with the timer and waiters done.
+/**
+ * @param {RequestingRefreshState} state
+ * @param {{ outcome: SessionRefreshOutcome; at?: number }} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<SessionRefreshState, SessionRefreshEffect>}
+ */
 function settle(state, { outcome, at }) {
   const unreachable = outcome === "unreachable";
   const failed = outcome === "failed" || unreachable;
-  const since = unreachable ? (state.failingSince ?? at) : null;
+  const since = unreachable ? (state.failingSince ?? at ?? null) : null;
   const signedIn = failed ? state.signedIn : outcome === "signedIn";
+  /** @type {SessionRefreshEffect} */
   const apply = failed
-    ? { type: "apply", outcome, notice: failureNotice(state, outcome, at - since) }
+    ? {
+        type: "apply",
+        outcome,
+        notice: failureNotice(state, outcome, (at ?? 0) - (since ?? 0)),
+      }
     : { type: "apply", outcome };
   const renew = outcome === "signedIn" || (failed && state.keepAlive);
   if (renew)
@@ -206,12 +286,18 @@ function settle(state, { outcome, at }) {
   };
 }
 
+/**
+ * @param {SessionRefreshState} state
+ * @param {SessionRefreshEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<SessionRefreshState, SessionRefreshEffect>}
+ */
 function transition(state, event) {
   switch (state.name) {
     case "idle":
       if (event.type === "stop") return { state: { name: "stopped" }, effects: [] };
       // event.type === "refresh"; settled is unreachable.
-      if (event.reason === "renew") return reject(state, REJECT.noRenewal);
+      if (event.type === "refresh" && event.reason === "renew")
+        return reject(state, REJECT.noRenewal);
       return {
         state: { ...state, name: "requesting" },
         effects: [{ type: "request" }],
@@ -244,11 +330,16 @@ function transition(state, event) {
       if (event.type === "settled") return { state, effects: [{ type: "answer" }] };
       return reject(state, REJECT.stopped);
   }
-  throw new Error(`unknown state ${state.name}`);
+  throw new Error(`unknown state ${/** @type {{ name?: unknown }} */ (state).name}`);
 }
 
 export const sessionRefreshMachine = defineMachine({
   ...sessionRefreshSpec,
-  initial: { name: "idle", keepAlive: true, signedIn: false, failingSince: null },
+  initial: /** @type {SessionRefreshState} */ ({
+    name: "idle",
+    keepAlive: true,
+    signedIn: false,
+    failingSince: null,
+  }),
   transition,
 });

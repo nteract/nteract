@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * edit_page set_source with inline `text`: the agent sends a JavaScript, CSS,
  * JSON or CSV source's content in the operation instead of uploading it
@@ -30,6 +31,18 @@ import { assetIdOf, imageAssetKey, persistPageAsset } from "./image-assets.mjs";
 import { inlineTextBytes, validateSourceBatch } from "../model/sources-doc.mjs";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.mjs";
 
+/**
+ * @typedef {import("./image-assets.mjs").AssetR2Bucket} AssetR2Bucket
+ * @typedef {{ bytes: Uint8Array; mediaType: string; sourceId: string }} InlineSourceEntry
+ * @typedef {{
+ *   op: "set_source";
+ *   source_id: string;
+ *   text: string;
+ *   media_type: string;
+ *   [key: string]: unknown;
+ * }} InlineSetSourceOp
+ */
+
 /** The edit_page argument the host adds to a batch it rewrote: `[index,
  * media_type]` for each inline operation. It exists for the journal's
  * fingerprint, which covers the whole arguments object; nothing else reads
@@ -38,8 +51,15 @@ import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.mjs";
  * text, so a caller can't forge one for an inline batch. */
 export const INLINE_FIELD = "inline_text";
 
+/**
+ * @param {unknown} op
+ * @returns {op is InlineSetSourceOp}
+ */
 const isInline = (op) =>
-  !!op && typeof op === "object" && op.op === "set_source" && Object.hasOwn(op, "text");
+  !!op &&
+  typeof op === "object" &&
+  /** @type {{ op?: unknown }} */ (op).op === "set_source" &&
+  Object.hasOwn(op, "text");
 
 /**
  * `args` with each inline set_source as its asset_id operation and
@@ -47,13 +67,19 @@ const isInline = (op) =>
  * `inline` maps an asset id to `{ bytes, mediaType, sourceId }`. A batch with
  * no inline operation comes back as it was. Throws a sources document
  * refusal (model/sources-doc.mjs) for a malformed batch.
+ * @template {Record<string, unknown> | null | undefined} T
+ * @param {T} args
+ * @returns {Promise<{ args: T; inline: Map<string, InlineSourceEntry> }>}
  */
 export async function inlineSourceArguments(args) {
   const operations = args?.operations;
   if (!Array.isArray(operations) || !operations.some(isInline)) return { args, inline: new Map() };
   validateSourceBatch(operations);
+  /** @type {Map<string, InlineSourceEntry>} */
   const inline = new Map();
+  /** @type {unknown[]} */
   const rewritten = [];
+  /** @type {Array<[number, string]>} */
   const recorded = [];
   for (const [index, op] of operations.entries()) {
     if (!isInline(op)) {
@@ -76,17 +102,26 @@ export async function inlineSourceArguments(args) {
     rewritten.push({ ...rest, asset_id: assetId });
     recorded.push([index, mediaType]);
   }
-  return { args: { ...args, operations: rewritten, [INLINE_FIELD]: recorded }, inline };
+  return {
+    args: /** @type {T} */ ({ ...args, operations: rewritten, [INLINE_FIELD]: recorded }),
+    inline,
+  };
 }
 
-/** The refusal for bytes this Page already stores as another media type. It
+/**
+ * The refusal for bytes this Page already stores as another media type. It
  * names a request that works: that media type when inline text can carry it,
- * otherwise the stored asset's id. */
+ * otherwise the stored asset's id.
+ * @param {string} sourceId
+ * @param {string} type
+ * @param {string} assetId
+ * @returns {HttpError}
+ */
 const storedAsAnother = (sourceId, type, assetId) =>
   new HttpError(
     400,
     `${sourceId}: this Page stores the same bytes as ${type}; ${
-      INLINE_SOURCE_MEDIA_TYPES.includes(type)
+      /** @type {readonly string[]} */ (INLINE_SOURCE_MEDIA_TYPES).includes(type)
         ? "send them with that media_type"
         : `pass asset_id ${assetId} in place of text`
     }`,
@@ -100,10 +135,18 @@ const storedAsAnother = (sourceId, type, assetId) =>
  * opening with the source_id it came from; so are bytes the Page stores as
  * another media type, whether they were there before or a concurrent write
  * stored them first. Any other storage failure is thrown as it is.
+ * @param {AssetR2Bucket | null | undefined} bucket
+ * @param {string} pageId
+ * @param {Map<string, InlineSourceEntry>} inline
+ * @returns {Promise<void>}
  */
 export async function storeInlineSources(bucket, pageId, inline) {
   if (!inline.size) return;
   if (!bucket) throw new HttpError(503, "Image storage is unavailable");
+  /**
+   * @param {string} assetId
+   * @returns {Promise<string | undefined>}
+   */
   const storedType = async (assetId) =>
     (await bucket.head(imageAssetKey(pageId, assetId)))?.httpMetadata?.contentType;
   for (const [assetId, { bytes, mediaType, sourceId }] of inline) {
@@ -121,11 +164,12 @@ export async function storeInlineSources(bucket, pageId, inline) {
         expect: { content_type: mediaType },
       }));
     } catch (error) {
-      if (error?.status === 415)
-        throw new HttpError(400, `${sourceId}: ${error.message}`, "invalid_source");
+      const err = /** @type {{ status?: number; message?: string } | null | undefined} */ (error);
+      if (err?.status === 415)
+        throw new HttpError(400, `${sourceId}: ${err.message}`, "invalid_source");
       // A write that stored these bytes as another type between the check
       // above and the conditional put fails persistPageAsset's confirmation.
-      if (error?.status === undefined) {
+      if (err?.status === undefined) {
         const raced = await storedType(assetId).catch(() => undefined);
         if (raced !== undefined && raced !== mediaType)
           throw storedAsAnother(sourceId, raced, assetId);

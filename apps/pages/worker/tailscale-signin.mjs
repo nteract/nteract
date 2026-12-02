@@ -1,3 +1,4 @@
+// @ts-check
 /** Browser sign-in with a Tailscale login, read from the identity headers
  * Tailscale Serve adds (tailscale-config.mjs says what they prove and what
  * the deployment must do for that to hold).
@@ -22,17 +23,29 @@ import { html } from "./oauth.mjs";
 import { safeReturnTo } from "./http-safety.mjs";
 import { tailscaleIdentity, tailscaleRequester, tailscaleSignIn } from "./tailscale-config.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/session").ProviderSessionEnvironment} ProviderSessionEnvironment
+ * @typedef {import("@nteract/session").ServerSessionGrant} ServerSessionGrant
+ * @typedef {import("@nteract/session").ServerSessionProvider} ServerSessionProvider
+ * @typedef {import("./tailscale-config.mjs").TailscaleAllowedRequester} TailscaleAllowedRequester
+ * @typedef {import("./tailscale-config.mjs").TailscaleRefusalReason} TailscaleRefusalReason
+ * @typedef {import("./tailscale-config.mjs").TailscaleSignInConfig} TailscaleSignInConfig
+ */
+
 const LOGIN_PATH = "/api/auth/login";
 const CALLBACK_PATH = "/oidc";
 /** How long a session's proof lasts before a request renews it. A login
  * removed from the list keeps its session at most this long. */
 export const TAILSCALE_PROOF_SECONDS = 60 * 60;
 
+/** @param {Response} response */
 const noStore = (response) => {
   response.headers.set("Cache-Control", "no-store");
   return response;
 };
 
+/** @type {Readonly<Record<TailscaleRefusalReason, { status: number; body: string }>>} */
 const REFUSALS = {
   missing: {
     status: 401,
@@ -49,7 +62,11 @@ const REFUSALS = {
 };
 
 /** Tells the person why they weren't signed in. The audit log gets the coded
- * reason; the page names no account. */
+ * reason; the page names no account.
+ * @param {TailscaleRefusalReason} reason
+ * @param {string} returnTo
+ * @returns {Response}
+ */
 function signInRefused(reason, returnTo) {
   recordOidcEvent({
     type: "sign_in_failed",
@@ -69,7 +86,11 @@ function signInRefused(reason, returnTo) {
   );
 }
 
-/** The grant a requester stands for, with the login as the only bundle. */
+/** The grant a requester stands for, with the login as the only bundle.
+ * @param {TailscaleSignInConfig} config
+ * @param {TailscaleAllowedRequester} requester
+ * @returns {ServerSessionGrant}
+ */
 function grantFor(config, requester) {
   return {
     identity: tailscaleIdentity(config, requester),
@@ -78,7 +99,12 @@ function grantFor(config, requester) {
   };
 }
 
-/** `GET /api/auth/login`: starts a session for the login Serve names. */
+/** `GET /api/auth/login`: starts a session for the login Serve names.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {TailscaleSignInConfig} config
+ * @returns {Promise<Response>}
+ */
 async function signIn(request, env, config) {
   const supplied = request.headers.get("origin");
   if (
@@ -91,7 +117,7 @@ async function signIn(request, env, config) {
   if (requester.refused) return signInRefused(requester.refused, returnTo);
   const cookie = await createServerSession(
     request,
-    env,
+    /** @type {ProviderSessionEnvironment} */ (/** @type {unknown} */ (env)),
     grantFor(config, requester),
     browserSessionOptions(env),
   );
@@ -111,7 +137,11 @@ class TailscaleRequesterUnknown extends Error {
 
 /** The provider `serverOidcSessionStatus` needs for a deployment that signs in
  * with Tailscale, or undefined when this one doesn't. It renews from the
- * headers of the request it was made for. */
+ * headers of the request it was made for.
+ * @param {PagesEnv} env
+ * @param {Request} request
+ * @returns {ServerSessionProvider | undefined}
+ */
 export function tailscaleSessionProvider(env, request) {
   const config = tailscaleSignIn(env, request);
   if (!config) return undefined;
@@ -131,7 +161,11 @@ export function tailscaleSessionProvider(env, request) {
 
 /** Tailscale sign-in's routes. Returns null for any other path, and for every
  * path when this deployment doesn't use Tailscale, so the caller's own routes
- * answer. */
+ * answer.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<Response | null>}
+ */
 export async function handleTailscaleSignIn(request, env) {
   const { pathname } = new URL(request.url);
   if (pathname !== LOGIN_PATH && pathname !== CALLBACK_PATH) return null;

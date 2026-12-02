@@ -1,3 +1,4 @@
+// @ts-check
 import { blockChangeRefusal } from "../model/block-shape.mjs";
 import { commentsGenesis } from "../model/comments-doc.mjs";
 import { documentFeatures } from "../model/schema-features.mjs";
@@ -7,6 +8,46 @@ import { SOURCES_LABEL, VIEW_LABEL } from "../shared/document-ids.mjs";
 import { BLOCKING, commentAdmission } from "../sync/comments.mjs";
 import { Refusal } from "../sync/host.mjs";
 import { COMMENTS_LABEL } from "./comments-store.mjs";
+
+/**
+ * @typedef {import("../sync/host.mjs").HostAutomergeDoc} HostAutomergeDoc
+ * @typedef {import("../sync/host.mjs").HostConnection} HostConnection
+ * @typedef {import("../sync/host.mjs").HostDocument} HostDocument
+ * @typedef {import("../sync/host.mjs").ActorPrincipalLookup} ActorPrincipalLookup
+ * @typedef {{
+ *   isBlocked: (principal: string) => boolean;
+ *   block: (principal: string, code: string) => void;
+ * }} DocumentModuleHost
+ * @typedef {{
+ *   type: "pages.page" | "pages.comments" | "pages.sources" | "pages.view";
+ *   kind: string;
+ *   revisionLetter: string | null;
+ *   revisionNoun: string;
+ *   revisionField: string | null;
+ *   writeAccess: true | "comment" | null;
+ *   deniedWrites: "strip" | "refuse";
+ *   writeAction: string | null;
+ *   hostMessages: boolean;
+ *   keyed?: boolean;
+ *   derived?: Readonly<{ label: string; genesis: (uuid: string) => unknown }>;
+ *   featureStamps?: (live: HostAutomergeDoc) => string[][];
+ *   admit?: (
+ *     conn: HostConnection,
+ *     doc: HostDocument,
+ *     live: HostAutomergeDoc,
+ *     fresh: Uint8Array[],
+ *     preview: HostAutomergeDoc,
+ *     actorPrincipal: ActorPrincipalLookup,
+ *     host: DocumentModuleHost,
+ *   ) => HostAutomergeDoc;
+ *   refused?: (
+ *     conn: HostConnection,
+ *     doc: HostDocument,
+ *     refusal: Refusal,
+ *     host: DocumentModuleHost,
+ *   ) => void;
+ * }} DocumentModule
+ */
 
 // The Page host's document type modules. The host serves a document by its
 // `kind` and asks that kind's module every question whose answer depends on
@@ -69,15 +110,17 @@ import { COMMENTS_LABEL } from "./comments-store.mjs";
 // `host` is PlainSync's state a module may act on: `isBlocked(principal)`
 // and `block(principal, code)` over the Page's comment-blocked principals.
 
-/** The Page document: rich text blocks, written by editors. */
+/** The Page document: rich text blocks, written by editors.
+ * @type {Readonly<DocumentModule>}
+ */
 export const PAGE_MODULE = Object.freeze({
-  type: "pages.page",
+  type: /** @type {const} */ ("pages.page"),
   kind: "page",
   revisionLetter: "r",
   revisionNoun: "Page",
   revisionField: "revision",
-  writeAccess: true,
-  deniedWrites: "strip",
+  writeAccess: /** @type {const} */ (true),
+  deniedWrites: /** @type {const} */ ("strip"),
   writeAction: "page.write",
   hostMessages: true,
   /**
@@ -94,15 +137,17 @@ export const PAGE_MODULE = Object.freeze({
 });
 
 /** The Page's comments document: threads anchored to the Page, written by
- * commenters under the comment rules. */
+ * commenters under the comment rules.
+ * @type {Readonly<DocumentModule>}
+ */
 export const COMMENTS_MODULE = Object.freeze({
-  type: "pages.comments",
+  type: /** @type {const} */ ("pages.comments"),
   kind: "comments",
   revisionLetter: "c",
   revisionNoun: "Page's comments",
   revisionField: "comment_revision",
-  writeAccess: "comment",
-  deniedWrites: "strip",
+  writeAccess: /** @type {const} */ ("comment"),
+  deniedWrites: /** @type {const} */ ("strip"),
   writeAction: "comment.write",
   hostMessages: false,
   derived: Object.freeze({ label: COMMENTS_LABEL, genesis: commentsGenesis }),
@@ -111,34 +156,33 @@ export const COMMENTS_MODULE = Object.freeze({
   /** The comment rules (sync/comments.mjs). A blocked principal's frames
    * are refused, and so is a change the rules forbid. */
   admit(conn, doc, live, fresh, preview, actorPrincipal, host) {
-    return commentAdmission({ isBlocked: (blocked) => host.isBlocked(blocked.principal) })(
-      conn,
-      doc,
-      live,
-      fresh,
-      preview,
-      actorPrincipal,
-    );
+    return commentAdmission({
+      isBlocked: (blocked) =>
+        typeof blocked.principal === "string" && host.isBlocked(blocked.principal),
+    })(conn, doc, live, fresh, preview, actorPrincipal);
   },
   /** A refusal that means the principal authored a forbidden comment change
    * blocks its comment writes on this Page. */
   refused(conn, _doc, refusal, host) {
-    if (BLOCKING.has(refusal.code)) host.block(conn.principal, refusal.code);
+    if (BLOCKING.has(refusal.code) && typeof conn.principal === "string")
+      host.block(conn.principal, refusal.code);
   },
 });
 
 /** The Page's named sources (model/sources-doc.mjs): written by the host
  * alone, from edit_page set_source. A browser reads it; a browser frame that
  * changes it is refused, not stripped, so a client bug shows up as a
- * refusal and leaves nothing behind. */
+ * refusal and leaves nothing behind.
+ * @type {Readonly<DocumentModule>}
+ */
 export const SOURCES_MODULE = Object.freeze({
-  type: "pages.sources",
+  type: /** @type {const} */ ("pages.sources"),
   kind: "sources",
   revisionLetter: "s",
   revisionNoun: "Page's sources",
   revisionField: "sources_revision",
   writeAccess: null,
-  deniedWrites: "refuse",
+  deniedWrites: /** @type {const} */ ("refuse"),
   writeAction: null,
   hostMessages: false,
   derived: Object.freeze({ label: SOURCES_LABEL, genesis: sourcesGenesis }),
@@ -148,22 +192,26 @@ export const SOURCES_MODULE = Object.freeze({
  * from edit_page set_view, and read-only to browsers like the sources
  * document. A view carries its own decimal `revision` in the document, which
  * set_view checks and its receipt returns as `view_revision`, so the agent
- * edge names no handle for it and it has no revision letter. */
+ * edge names no handle for it and it has no revision letter.
+ * @type {Readonly<DocumentModule>}
+ */
 export const VIEW_MODULE = Object.freeze({
-  type: "pages.view",
+  type: /** @type {const} */ ("pages.view"),
   kind: "view",
   revisionLetter: null,
   revisionNoun: "view",
   revisionField: null,
   writeAccess: null,
-  deniedWrites: "refuse",
+  deniedWrites: /** @type {const} */ ("refuse"),
   writeAction: null,
   hostMessages: false,
   keyed: true,
   derived: Object.freeze({ label: VIEW_LABEL, genesis: viewGenesis }),
 });
 
-/** The documents a Page's host serves, in registration order. */
+/** The documents a Page's host serves, in registration order.
+ * @type {readonly Readonly<DocumentModule>[]}
+ */
 export const PAGE_FAMILY_MODULES = Object.freeze([
   PAGE_MODULE,
   COMMENTS_MODULE,
@@ -173,9 +221,14 @@ export const PAGE_FAMILY_MODULES = Object.freeze([
 
 /** `kind → module` over `modules`. Two modules may not share a kind or a
  * revision letter, since both name a document in storage and on the agent
- * edge. */
+ * edge.
+ * @param {readonly Readonly<DocumentModule>[]} [modules]
+ * @returns {Map<string, Readonly<DocumentModule>>}
+ */
 export function modulesByKind(modules = PAGE_FAMILY_MODULES) {
+  /** @type {Map<string, Readonly<DocumentModule>>} */
   const byKind = new Map();
+  /** @type {Set<string>} */
   const letters = new Set();
   for (const module of modules) {
     if (byKind.has(module.kind)) throw new TypeError(`Two modules share kind ${module.kind}`);
@@ -191,11 +244,19 @@ export function modulesByKind(modules = PAGE_FAMILY_MODULES) {
 export const PAGE_FAMILY = modulesByKind(PAGE_FAMILY_MODULES);
 
 /** The name a journal entry gives one document of a keyed module:
- * `view:<view_id>`. */
+ * `view:<view_id>`.
+ * @param {Pick<DocumentModule, "kind">} module
+ * @param {string} key
+ * @returns {string}
+ */
 export const keyedDoc = (module, key) => `${module.kind}:${key}`;
 
 /** The module of the document a journal entry names: a kind, or a keyed
- * module's `<kind>:<key>`. Undefined for neither. */
+ * module's `<kind>:<key>`. Undefined for neither.
+ * @param {unknown} doc
+ * @param {Map<string, Readonly<DocumentModule>>} [family]
+ * @returns {Readonly<DocumentModule> | undefined}
+ */
 export function documentModule(doc, family = PAGE_FAMILY) {
   if (typeof doc !== "string") return undefined;
   const split = doc.indexOf(":");

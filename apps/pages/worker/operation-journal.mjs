@@ -24,19 +24,13 @@ import { validNonce } from "../model/nonce.mjs";
 import { latestRevision, REVISION_DOCS, revisionsFor } from "./revisions.mjs";
 
 /**
- * @typedef {{
- *   get(key: string): Promise<any>;
- *   put: ((entries: Record<string, unknown>) => Promise<void>) &
- *     ((key: string, value: unknown) => Promise<void>);
- *   delete(key: string): Promise<boolean | void>;
- *   list(options?: { prefix?: string; limit?: number; startAfter?: string }): Promise<Map<string, any>>;
- *   sync(): Promise<void>;
- * }} JournalStorage
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {PagesDurableObjectStorage} JournalStorage
  * @typedef {{
  *   pending: boolean;
  *   fingerprint?: string;
  *   recordedAt?: number;
- *   [key: string]: any;
+ *   [key: string]: unknown;
  * }} OperationEntry
  */
 
@@ -121,6 +115,12 @@ function decode(text) {
   if (encode(result) !== text) throw Error("Noncanonical token encoding");
   return result;
 }
+/** @param {JournalStorage} storage @returns {Promise<void>} */
+function syncStorage(storage) {
+  if (typeof storage.sync !== "function") throw new TypeError("Storage does not support sync()");
+  return storage.sync();
+}
+
 /**
  * @overload
  * @param {JournalStorage} storage
@@ -139,15 +139,16 @@ function decode(text) {
  * @returns {Promise<CryptoKey | null>}
  */
 async function signingKey(storage, create) {
-  /** @type {Uint8Array<ArrayBuffer> | undefined} */
-  let bytes = await storage.get(SECRET);
-  if (!bytes && create) {
-    bytes = crypto.getRandomValues(new Uint8Array(32));
-    await storage.put(SECRET, bytes);
+  /** @type {unknown} */
+  let rawBytes = await storage.get(SECRET);
+  if (!rawBytes && create) {
+    rawBytes = crypto.getRandomValues(new Uint8Array(32));
+    await storage.put(SECRET, rawBytes);
   }
-  if (!bytes && !create) return null;
-  if (!bytes || bytes.byteLength !== 32) throw Error("Capability signing key is unavailable");
-  const keyBytes = bytes;
+  if (!rawBytes && !create) return null;
+  if (!(rawBytes instanceof Uint8Array) || rawBytes.byteLength !== 32)
+    throw Error("Capability signing key is unavailable");
+  const keyBytes = /** @type {Uint8Array<ArrayBuffer>} */ (rawBytes);
   const cached = durableSigningKeys.get(storage);
   if (cached && cached.bytes.every((byte, index) => byte === keyBytes[index])) return cached.key;
   const key = await crypto.subtle.importKey(
@@ -160,7 +161,7 @@ async function signingKey(storage, create) {
   if (create) {
     // Cache only a confirmed barrier. A failed first signing retries this
     // sync; warm verifications need no metadata writes or sync calls.
-    await storage.sync();
+    await syncStorage(storage);
     durableSigningKeys.set(storage, { bytes: new Uint8Array(keyBytes), key });
   }
   return key;
@@ -241,7 +242,7 @@ export async function receiptHorizon(storage, now) {
  */
 export async function raiseHorizon(storage, newest, now = Date.now()) {
   await storage.put(HORIZON, Math.max(await receiptHorizon(storage, now), newest));
-  await storage.sync();
+  await syncStorage(storage);
 }
 /** Delete completed receipts `entries`, raising the horizon to the newest of
  * them first. The horizon is durable before any delete is.
@@ -266,13 +267,16 @@ export async function listOperationEntries(storage) {
   /** @type {string | undefined} */
   let startAfter;
   do {
-    /** @type {Map<string, OperationEntry>} */
     const page = await storage.list({
       prefix: PREFIX,
       limit: 128,
       ...(startAfter && { startAfter }),
     });
-    for (const [key, value] of page) result.set(key, value);
+    for (const [key, value] of page) {
+      if (value && typeof value === "object") {
+        result.set(key, /** @type {OperationEntry} */ (value));
+      }
+    }
     const next = page.size === 128 ? [...page.keys()].at(-1) : undefined;
     if (next && next === startAfter) throw Error("Invalid operation journal cursor");
     startAfter = next;
@@ -326,7 +330,7 @@ export async function signCapability(storage, { purpose, prefix, payload }) {
  * @param {JournalStorage} storage
  * @param {unknown} token
  * @param {{ purpose: string; prefix: string }} options
- * @returns {Promise<Record<string, any> | null>}
+ * @returns {Promise<Record<string, unknown> | null>}
  */
 export async function openCapability(storage, token, { purpose, prefix }) {
   if (!validPurpose(purpose)) throw new TypeError("A capability needs a purpose");
@@ -334,7 +338,7 @@ export async function openCapability(storage, token, { purpose, prefix }) {
   let bytes;
   /** @type {Uint8Array<ArrayBuffer>} */
   let signature;
-  /** @type {any} */
+  /** @type {unknown} */
   let payload;
   try {
     if (typeof token !== "string" || token.length > 4096) return null;
@@ -356,7 +360,9 @@ export async function openCapability(storage, token, { purpose, prefix }) {
   } catch {
     return null;
   }
-  return payload && typeof payload === "object" && payload.purpose === purpose ? payload : null;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const record = /** @type {Record<string, unknown>} */ (payload);
+  return record.purpose === purpose ? record : null;
 }
 
 /**
@@ -385,8 +391,11 @@ function capabilityInput(purpose, bytes) {
  * @returns {Promise<{ entry: OperationEntry | undefined }>}
  */
 export async function inspectOperation(storage, { key, digest, pendingEntry }) {
-  /** @type {OperationEntry | undefined} */
-  const stored = await storage.get(key);
+  const rawStored = await storage.get(key);
+  const stored =
+    rawStored && typeof rawStored === "object"
+      ? /** @type {OperationEntry} */ (rawStored)
+      : undefined;
   // Only the internal admission owner may supply its exact retained pending
   // intent after a failed journal put. This is not a caller-controlled fallback.
   if (!stored && pendingEntry !== undefined && pendingEntry.pending !== true)

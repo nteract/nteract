@@ -1,3 +1,4 @@
+// @ts-check
 // What a link to a Page or a Project shows its reader. Four browser routes:
 //
 // - `GET /p/<id>/meta.json` (title, state, role and content time) and
@@ -75,6 +76,38 @@ import { validSpaceId } from "./spaces.mjs";
 import { readPageCards } from "./page-cards.mjs";
 import { cardObjectReaders } from "./card-images.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStub} PagesDurableObjectStub
+ * @typedef {import("./card-images.mjs").CardR2Bucket} CardR2Bucket
+ * @typedef {{ getByName(name: string): PagesDurableObjectStub }} NamedNamespace
+ * @typedef {PagesEnv & {
+ *   PAGES: NamedNamespace;
+ *   PROJECTS: NamedNamespace;
+ *   PAGES_ASSETS?: CardR2Bucket;
+ *   NOTEBOOK_CLOUD_PUBLIC_ORIGIN?: string;
+ * }} LinkPreviewEnv
+ * @typedef {"meta" | "card"} LinkPreviewFile
+ * @typedef {{ kind: "page"; pageId: string; file: LinkPreviewFile }} PageLinkRoute
+ * @typedef {{ kind: "project"; projectId: string; file: LinkPreviewFile }} ProjectLinkRoute
+ * @typedef {PageLinkRoute | ProjectLinkRoute} LinkRoute
+ * @typedef {{
+ *   page_id: string;
+ *   title: string;
+ *   state: string;
+ *   role: string;
+ *   content_updated_at?: string | null;
+ * }} PagePreviewTarget
+ * @typedef {{
+ *   space_id: string;
+ *   title: string;
+ *   description?: unknown;
+ *   role: string;
+ *   document_id: string;
+ * }} ProjectPreviewTarget
+ * @typedef {(error: unknown, stage: string) => void} PreviewFailureLogger
+ */
+
 /** The Page host's route for this check. Host-internal; never forwarded. */
 export const LINK_PREVIEW_PATH = "/internal/link-preview";
 /** The Project host's read-only check (spaces.mjs), asked with `claim: false`. */
@@ -89,7 +122,10 @@ export const PROJECT_UNAVAILABLE = Object.freeze({
   error: "Project unavailable",
   code: "project_unavailable",
 });
-/** The Page host's refusal, raised wherever the host decides not to answer. */
+/**
+ * The Page host's refusal, raised wherever the host decides not to answer.
+ * @returns {HttpError}
+ */
 export const linkUnavailable = () =>
   new HttpError(404, PAGE_UNAVAILABLE.error, PAGE_UNAVAILABLE.code);
 /** The response body version every route carries. */
@@ -103,14 +139,17 @@ const ROUTE = /^\/(p|project)\/([^/]*)\/(meta|card)\.json$/;
  * the path segment as sent, unchecked: a malformed one answers the kind's
  * one 404, after authentication. The older `/s/<id>` Project route has no
  * JSON routes; those paths stay the app's.
+ * @param {string} pathname
+ * @returns {LinkRoute | null}
  */
 export function readLinkRoute(pathname) {
   const match = ROUTE.exec(pathname);
   if (!match) return null;
   const [, prefix, id, file] = match;
+  const previewFile = /** @type {LinkPreviewFile} */ (file);
   return prefix === "p"
-    ? { kind: "page", pageId: id, file }
-    : { kind: "project", projectId: id, file };
+    ? { kind: "page", pageId: id, file: previewFile }
+    : { kind: "project", projectId: id, file: previewFile };
 }
 
 /** Headers on every answer of every route. No CORS headers: only this
@@ -122,22 +161,40 @@ const BASE_HEADERS = Object.freeze({
   "x-content-type-options": "nosniff",
 });
 
+/**
+ * @param {Response} response
+ * @param {Record<string, string>} headers
+ * @returns {Response}
+ */
 function withHeaders(response, headers) {
   const out = new Response(response.body, response);
   for (const [name, value] of Object.entries(headers)) out.headers.set(name, value);
   return out;
 }
 
-/** A refusal or error answer: never stored, like every answer here. */
+/**
+ * A refusal or error answer: never stored, like every answer here.
+ * @param {Response} response
+ * @returns {Response}
+ */
 function uncached(response) {
   return withHeaders(response, { ...BASE_HEADERS, "cache-control": "private, no-store" });
 }
 
-/** The kind's one refusal. */
+/**
+ * The kind's one refusal.
+ * @param {Record<string, string>} body
+ * @returns {Response}
+ */
 const unavailable = (body) => uncached(Response.json(body, { status: 404 }));
 
-/** A 200 answer. The access check ran for this request; nothing is stored,
- * so the next look checks again. */
+/**
+ * A 200 answer. The access check ran for this request; nothing is stored,
+ * so the next look checks again.
+ * @param {Request} request
+ * @param {unknown} body
+ * @returns {Response}
+ */
 function answer(request, body) {
   const text = JSON.stringify(body);
   const headers = { ...BASE_HEADERS, "cache-control": "private, no-store" };
@@ -152,15 +209,24 @@ function answer(request, body) {
  * site (page10.runtimed.run beside page2.runtimed.run) sends this origin's
  * session cookie with its requests, and CORS alone would still let it time
  * the answers.
+ * @param {Request} request
+ * @returns {boolean}
  */
 export function foreignFetch(request) {
   const site = request.headers.get("sec-fetch-site");
   return site !== null && site !== "same-origin" && site !== "none";
 }
 
-/** The internal POST to a host's `path` with `body`, carrying the caller's
+/**
+ * The internal POST to a host's `path` with `body`, carrying the caller's
  * credentials. A browser's same-origin GET may send no Origin; this request
- * is the gateway's own, so it names the public origin, as page_cards' does. */
+ * is the gateway's own, so it names the public origin, as page_cards' does.
+ * @param {Request} request
+ * @param {LinkPreviewEnv} env
+ * @param {string} [path]
+ * @param {Record<string, unknown>} [body]
+ * @returns {Request}
+ */
 function hostRequest(request, env, path = LINK_PREVIEW_PATH, body = {}) {
   const url = new URL(request.url);
   url.pathname = path;
@@ -181,8 +247,11 @@ export const linkPreviewBounds = {
   },
 };
 
-/** The host's answer as meta.json's body, keeping only the fields the
- * reader may see: never the owner, members or ACL. */
+/**
+ * The host's answer as meta.json's body, keeping only the fields the
+ * reader may see: never the owner, members or ACL.
+ * @param {PagePreviewTarget} page
+ */
 export function metaBody(page) {
   return {
     v: LINK_PREVIEW_VERSION,
@@ -194,8 +263,11 @@ export function metaBody(page) {
   };
 }
 
-/** The project meta.json body: what a Project reader may see of it, never
- * its owner, revision, members or content document ID. */
+/**
+ * The project meta.json body: what a Project reader may see of it, never
+ * its owner, revision, members or content document ID.
+ * @param {ProjectPreviewTarget} project
+ */
 export function projectMetaBody(project) {
   return {
     v: LINK_PREVIEW_VERSION,
@@ -212,6 +284,10 @@ export function projectMetaBody(project) {
  * any other status, an error or a timeout (logged through `logFailure`).
  * Building the stub and request inside `send` keeps a setup failure (a
  * missing binding, a bad origin setting) on the same uniform refusal.
+ * @param {() => Promise<Response>} send
+ * @param {string} stage
+ * @param {PreviewFailureLogger} logFailure
+ * @returns {Promise<Record<string, unknown> | null>}
  */
 async function askHost(send, stage, logFailure) {
   try {
@@ -224,7 +300,7 @@ async function askHost(send, stage, logFailure) {
       void response.body?.cancel().catch(() => {});
       return null;
     }
-    return await response.json();
+    return /** @type {Record<string, unknown>} */ (await response.json());
   } catch (error) {
     logFailure(error, stage);
     return null;
@@ -236,6 +312,11 @@ async function askHost(send, stage, logFailure) {
  * the caller's own credentials: the host's answer (`{ page_id, title, state,
  * role, content_updated_at }`), or null for every refusal, error and timeout
  * alike. The caller has already authenticated `request`.
+ * @param {Request} request
+ * @param {LinkPreviewEnv} env
+ * @param {string} pageId
+ * @param {{ logFailure?: PreviewFailureLogger }} [options]
+ * @returns {Promise<PagePreviewTarget | null>}
  */
 export async function checkLinkPreview(request, env, pageId, { logFailure = () => {} } = {}) {
   if (!validPageId(pageId)) return null;
@@ -244,7 +325,7 @@ export async function checkLinkPreview(request, env, pageId, { logFailure = () =
     "link-preview",
     logFailure,
   );
-  return page?.page_id === pageId ? page : null;
+  return page?.page_id === pageId ? /** @type {PagePreviewTarget} */ (page) : null;
 }
 
 /**
@@ -254,6 +335,11 @@ export async function checkLinkPreview(request, env, pageId, { logFailure = () =
  * timeout alike. An answer for another Project, or without a title or a
  * content document, is null too. The caller has already authenticated
  * `request`.
+ * @param {Request} request
+ * @param {LinkPreviewEnv} env
+ * @param {string} projectId
+ * @param {{ logFailure?: PreviewFailureLogger }} [options]
+ * @returns {Promise<ProjectPreviewTarget | null>}
  */
 export async function checkProjectPreview(request, env, projectId, { logFailure = () => {} } = {}) {
   if (!validSpaceId(projectId)) return null;
@@ -272,12 +358,18 @@ export async function checkProjectPreview(request, env, projectId, { logFailure 
     !validPageId(project.document_id)
   )
     return null;
-  return project;
+  return /** @type {ProjectPreviewTarget} */ (project);
 }
 
-/** The stored card of Page document `pageId`, with its card image view, or
+/**
+ * The stored card of Page document `pageId`, with its card image view, or
  * null: page_cards' reads (page-cards.mjs, card-images.mjs) for one ID. Only
- * call it for a reader admitted to the document. */
+ * call it for a reader admitted to the document.
+ * @param {LinkPreviewEnv} env
+ * @param {string} pageId
+ * @param {PreviewFailureLogger} logFailure
+ * @returns {Promise<unknown>}
+ */
 async function storedCard(env, pageId, logFailure) {
   const bucket = env.PAGES_ASSETS;
   if (!bucket) return null;
@@ -292,27 +384,47 @@ async function storedCard(env, pageId, logFailure) {
 const KINDS = {
   page: {
     refusal: PAGE_UNAVAILABLE,
-    id: (route) => route.pageId,
+    /** @param {LinkRoute} route */
+    id: (route) => /** @type {PageLinkRoute} */ (route).pageId,
     check: checkLinkPreview,
-    meta: (page) => metaBody(page),
-    card: async (env, page, logFailure) => ({
-      v: LINK_PREVIEW_VERSION,
-      page_id: page.page_id,
-      card: await storedCard(env, page.page_id, logFailure),
-    }),
+    /** @param {PagePreviewTarget | ProjectPreviewTarget} page */
+    meta: (page) => metaBody(/** @type {PagePreviewTarget} */ (page)),
+    /**
+     * @param {LinkPreviewEnv} env
+     * @param {PagePreviewTarget | ProjectPreviewTarget} target
+     * @param {PreviewFailureLogger} logFailure
+     */
+    card: async (env, target, logFailure) => {
+      const page = /** @type {PagePreviewTarget} */ (target);
+      return {
+        v: LINK_PREVIEW_VERSION,
+        page_id: page.page_id,
+        card: await storedCard(env, page.page_id, logFailure),
+      };
+    },
   },
   project: {
     refusal: PROJECT_UNAVAILABLE,
-    id: (route) => route.projectId,
+    /** @param {LinkRoute} route */
+    id: (route) => /** @type {ProjectLinkRoute} */ (route).projectId,
     check: checkProjectPreview,
-    meta: (project) => projectMetaBody(project),
+    /** @param {PagePreviewTarget | ProjectPreviewTarget} project */
+    meta: (project) => projectMetaBody(/** @type {ProjectPreviewTarget} */ (project)),
     // The content document's card, read only now that the Project admitted
     // this reader: its readers read the content.
-    card: async (env, project, logFailure) => ({
-      v: LINK_PREVIEW_VERSION,
-      project_id: project.space_id,
-      card: await storedCard(env, project.document_id, logFailure),
-    }),
+    /**
+     * @param {LinkPreviewEnv} env
+     * @param {PagePreviewTarget | ProjectPreviewTarget} target
+     * @param {PreviewFailureLogger} logFailure
+     */
+    card: async (env, target, logFailure) => {
+      const project = /** @type {ProjectPreviewTarget} */ (target);
+      return {
+        v: LINK_PREVIEW_VERSION,
+        project_id: project.space_id,
+        card: await storedCard(env, project.document_id, logFailure),
+      };
+    },
   },
 };
 
@@ -322,6 +434,11 @@ const KINDS = {
  * - `route` is readLinkRoute's answer.
  * - `logFailure(error, stage)` records a host or bucket failure; the caller
  *   still gets the kind's uniform 404 (or `card: null` for a card read).
+ * @param {Request} request
+ * @param {LinkPreviewEnv} env
+ * @param {LinkRoute} route
+ * @param {{ logFailure?: PreviewFailureLogger }} [options]
+ * @returns {Promise<Response>}
  */
 export async function handleLinkPreview(request, env, route, { logFailure = () => {} } = {}) {
   const kind = KINDS[route.kind];

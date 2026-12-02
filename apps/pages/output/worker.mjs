@@ -1,3 +1,4 @@
+// @ts-check
 // The credential-free output Worker: it serves the output frame's bootstrap
 // document (@nteract/output-frame/bootstrap) on its own origin. The page
 // sends the frame runtime at boot, so a runtime change needs no deploy here.
@@ -13,6 +14,10 @@ import { OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.mjs";
 import { FRAME_CSP, HEALTH_TEXT } from "./policy.mjs";
 
 export default {
+  /**
+   * @param {Request} request
+   * @returns {Response}
+   */
   fetch(request) {
     const path = new URL(request.url).pathname;
     const frame = OUTPUT_FRAME_PATHS.includes(path);

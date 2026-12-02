@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Whether a viewer session is still catching up to the host after a socket is
  * admitted, as a state machine.
@@ -56,6 +57,34 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {{ page: string[]; comments: string[] | null }} CatchUpFrontier
+ * @typedef {
+ *   | { name: "detached"; attempt: number }
+ *   | { name: "opening"; attempt: number; frontier: CatchUpFrontier | null }
+ *   | { name: "settling"; attempt: number }
+ *   | { name: "catchingUp"; attempt: number; frontier: CatchUpFrontier | null }
+ *   | { name: "current"; attempt: number }
+ *   | { name: "timedOut"; attempt: number }
+ * } ViewerCatchUpState
+ * @typedef {
+ *   | { type: "admitted" }
+ *   | { type: "disconnected" }
+ *   | { type: "elapsed"; attempt: number }
+ *   | { type: "expired"; attempt: number }
+ *   | { type: "remote"; held: boolean }
+ *   | { type: "recheck"; held: boolean }
+ *   | { type: "answered"; attempt: number; frontier: CatchUpFrontier; held: boolean }
+ * } ViewerCatchUpEvent
+ * @typedef {
+ *   | { type: "startTimer"; attempt: number; ms: number }
+ *   | { type: "startLimit"; attempt: number; ms: number }
+ *   | { type: "cancelTimer" }
+ *   | { type: "cancelLimit" }
+ *   | { type: "timedOut"; attempt: number }
+ * } ViewerCatchUpEffect
+ */
+
 /** How long after a socket is admitted catch-up may run before it shows. */
 export const CATCH_UP_SHOW_MS = 300;
 /** How long after a socket is admitted catch-up may show at all. Catching
@@ -67,43 +96,74 @@ export const CATCH_UP_SHOW_MS = 300;
 export const CATCH_UP_LIMIT_MS = 15_000;
 
 const HEAD = /^[0-9a-f]{64}$/;
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const heads = (value, label) =>
   check(
-    Array.isArray(value) && value.length > 0 && value.every((head) => HEAD.test(head)),
+    Array.isArray(value) &&
+      value.length > 0 &&
+      value.every((head) => typeof head === "string" && HEAD.test(head)),
     `${label} must be a non-empty list of heads`,
   );
+/**
+ * @param {unknown} value
+ * @param {boolean} nullable
+ */
 const frontierOf = (value, nullable) => {
   if (value === null && nullable) return;
   check(value !== null && typeof value === "object", "frontier must be an object");
-  only(value, ["page", "comments"]);
-  heads(value.page, "frontier.page");
-  if (value.comments !== null) heads(value.comments, "frontier.comments");
+  const obj = /** @type {Record<string, unknown>} */ (value);
+  only(obj, ["page", "comments"]);
+  heads(obj.page, "frontier.page");
+  if (obj.comments !== null) heads(obj.comments, "frontier.comments");
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {boolean} [positive]
+ */
 const attemptOf = (value, positive = false) =>
   check(
-    Number.isSafeInteger(value.attempt) && value.attempt >= (positive ? 1 : 0),
+    typeof value.attempt === "number" &&
+      Number.isSafeInteger(value.attempt) &&
+      value.attempt >= (positive ? 1 : 0),
     positive ? "attempt must be a positive integer" : "attempt must be a non-negative integer",
   );
+/** @param {Record<string, unknown>} state */
 const bare = (state) => {
   only(state, ["name", "attempt"]);
   attemptOf(state);
 };
+/** @param {Record<string, unknown>} state */
 const admitted = (state) => {
   only(state, ["name", "attempt"]);
   attemptOf(state, true);
 };
+/** @param {Record<string, unknown>} state */
 const keeping = (state) => {
   only(state, ["name", "attempt", "frontier"]);
   attemptOf(state, true);
   frontierOf(state.frontier, true);
 };
-const typed = (keys) => (value) => only(value, ["type", ...keys]);
+/** @param {readonly string[]} keys */
+const typed = (keys) => /** @param {Record<string, unknown>} value */ (value) =>
+  only(value, ["type", ...keys]);
+/** @param {Record<string, unknown>} value */
 const fenced = (value) => {
   only(value, ["type", "attempt"]);
   attemptOf(value);
@@ -141,14 +201,17 @@ export const viewerCatchUpSpec = Object.freeze({
       disconnected: typed([]),
       elapsed: fenced,
       expired: fenced,
+      /** @param {Record<string, unknown>} event */
       remote(event) {
         only(event, ["type", "held"]);
         check(typeof event.held === "boolean", "held must be a boolean");
       },
+      /** @param {Record<string, unknown>} event */
       recheck(event) {
         only(event, ["type", "held"]);
         check(typeof event.held === "boolean", "held must be a boolean");
       },
+      /** @param {Record<string, unknown>} event */
       answered(event) {
         only(event, ["type", "attempt", "frontier", "held"]);
         attemptOf(event);
@@ -157,11 +220,13 @@ export const viewerCatchUpSpec = Object.freeze({
       },
     },
     effects: {
+      /** @param {Record<string, unknown>} effect */
       startTimer(effect) {
         only(effect, ["type", "attempt", "ms"]);
         attemptOf(effect, true);
         check(effect.ms === CATCH_UP_SHOW_MS, "the threshold timer waits CATCH_UP_SHOW_MS");
       },
+      /** @param {Record<string, unknown>} effect */
       startLimit(effect) {
         only(effect, ["type", "attempt", "ms"]);
         attemptOf(effect, true);
@@ -169,6 +234,7 @@ export const viewerCatchUpSpec = Object.freeze({
       },
       cancelTimer: typed([]),
       cancelLimit: typed([]),
+      /** @param {Record<string, unknown>} effect */
       timedOut(effect) {
         only(effect, ["type", "attempt"]);
         attemptOf(effect, true);
@@ -189,12 +255,28 @@ export const REJECT = Object.freeze({
   noFrontier: "No frontier is kept",
 });
 
-const ok = (state, effects = []) => ({ state, effects });
+/**
+ * @param {ViewerCatchUpState} state
+ * @param {readonly ViewerCatchUpEffect[]} [effects]
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerCatchUpState, ViewerCatchUpEffect>}
+ */
+const ok = (state, effects = []) => ({ state, effects: [...effects] });
+/**
+ * @param {number} attempt
+ * @returns {ViewerCatchUpEffect}
+ */
 const startTimer = (attempt) => ({ type: "startTimer", attempt, ms: CATCH_UP_SHOW_MS });
+/**
+ * @param {number} attempt
+ * @returns {ViewerCatchUpEffect}
+ */
 const startLimit = (attempt) => ({ type: "startLimit", attempt, ms: CATCH_UP_LIMIT_MS });
+/** @type {Readonly<ViewerCatchUpEffect>} */
 const CANCEL_TIMER = Object.freeze({ type: "cancelTimer" });
+/** @type {Readonly<ViewerCatchUpEffect>} */
 const CANCEL_LIMIT = Object.freeze({ type: "cancelLimit" });
 // Which timers each state has armed.
+/** @type {Record<ViewerCatchUpState["name"], readonly ViewerCatchUpEffect[]>} */
 const ARMED = {
   detached: [],
   opening: [CANCEL_TIMER, CANCEL_LIMIT],
@@ -204,10 +286,13 @@ const ARMED = {
   timedOut: [],
 };
 
+/**
+ * @param {ViewerCatchUpState} state
+ * @param {ViewerCatchUpEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerCatchUpState, ViewerCatchUpEffect>}
+ */
 function transition(state, event) {
   const { attempt } = state;
-  const to = (name, frontier) =>
-    frontier === undefined ? { name, attempt } : { name, attempt, frontier };
   const stale = "attempt" in event && event.attempt !== attempt;
   switch (event.type) {
     case "admitted": {
@@ -223,16 +308,18 @@ function transition(state, event) {
     }
     case "disconnected":
       if (state.name === "detached") return reject(state, REJECT.detached);
-      return ok(to("detached"), ARMED[state.name]);
+      return ok({ name: "detached", attempt }, ARMED[state.name]);
     case "elapsed":
       if (state.name !== "opening") return reject(state, REJECT.notArmed);
       if (stale) return reject(state, REJECT.stale);
-      return state.frontier ? ok(to("catchingUp", state.frontier)) : ok(to("settling"));
+      return state.frontier
+        ? ok({ name: "catchingUp", attempt, frontier: state.frontier })
+        : ok({ name: "settling", attempt });
     case "expired":
-      if (!["opening", "settling", "catchingUp"].includes(state.name))
+      if (state.name !== "opening" && state.name !== "settling" && state.name !== "catchingUp")
         return reject(state, REJECT.notArmed);
       if (stale) return reject(state, REJECT.stale);
-      return ok(to("timedOut"), [
+      return ok({ name: "timedOut", attempt }, [
         ...(state.name === "opening" ? [CANCEL_TIMER] : []),
         { type: "timedOut", attempt },
       ]);
@@ -241,12 +328,13 @@ function transition(state, event) {
         case "detached":
           return reject(state, REJECT.detached);
         case "opening":
-          if (state.frontier && event.held) return ok(to("current"), ARMED.opening);
+          if (state.frontier && event.held) return ok({ name: "current", attempt }, ARMED.opening);
           return reject(state, REJECT.early);
         case "settling":
-          return ok(to("catchingUp", null));
+          return ok({ name: "catchingUp", attempt, frontier: null });
         case "catchingUp":
-          if (state.frontier && event.held) return ok(to("current"), ARMED.catchingUp);
+          if (state.frontier && event.held)
+            return ok({ name: "current", attempt }, ARMED.catchingUp);
           return reject(state, REJECT.showing);
         case "current":
           return reject(state, REJECT.finished);
@@ -261,7 +349,7 @@ function transition(state, event) {
         case "opening":
         case "catchingUp":
           if (!state.frontier) return reject(state, REJECT.noFrontier);
-          if (event.held) return ok(to("current"), ARMED[state.name]);
+          if (event.held) return ok({ name: "current", attempt }, ARMED[state.name]);
           return reject(state, REJECT.unheld);
         case "settling":
           return reject(state, REJECT.noFrontier);
@@ -275,29 +363,35 @@ function transition(state, event) {
       if (state.name === "detached") return reject(state, REJECT.detached);
       if (state.name === "current") return reject(state, REJECT.finished);
       if (stale) return reject(state, REJECT.stale);
-      if (event.held) return ok(to("current"), ARMED[state.name]);
+      if (event.held) return ok({ name: "current", attempt }, ARMED[state.name]);
       switch (state.name) {
         case "opening":
-          return ok(to("opening", event.frontier));
+          return ok({ name: "opening", attempt, frontier: event.frontier });
         case "settling":
         case "catchingUp":
-          return ok(to("catchingUp", event.frontier));
+          return ok({ name: "catchingUp", attempt, frontier: event.frontier });
         case "timedOut":
           return reject(state, REJECT.gaveUp);
       }
       break;
   }
-  throw new Error(`unknown event ${event.type} in ${state.name}`);
+  throw new Error(
+    `unknown event ${/** @type {{ type?: unknown }} */ (event).type} in ${state.name}`,
+  );
 }
 
 export const viewerCatchUpMachine = defineMachine({
   ...viewerCatchUpSpec,
-  initial: { name: "detached", attempt: 0 },
+  initial: /** @type {ViewerCatchUpState} */ ({ name: "detached", attempt: 0 }),
   transition,
 });
 
-/** Whether the status line says "Catching up…". */
+/** Whether the status line says "Catching up…".
+ * @param {ViewerCatchUpState} state
+ * @returns {boolean} */
 export const catchingUp = (state) => state.name === "catchingUp";
 
-/** The frontier a state keeps, or null. */
-export const keptFrontier = (state) => state.frontier ?? null;
+/** The frontier a state keeps, or null.
+ * @param {ViewerCatchUpState} state
+ * @returns {CatchUpFrontier | null} */
+export const keptFrontier = (state) => ("frontier" in state ? state.frontier : null);

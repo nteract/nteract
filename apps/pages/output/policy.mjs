@@ -1,3 +1,4 @@
+// @ts-check
 // The output Worker's fixed answers: its /health text and the frame CSP.
 // They live beside output/worker.mjs, not in it, because that module is the
 // Worker's entry and may export only its handler: workerd refuses an entry

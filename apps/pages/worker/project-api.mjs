@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The Project API over Space storage.
  *
@@ -16,8 +17,14 @@ import { pageUrl, projectPath } from "../shared/routes.mjs";
 import { HttpError } from "./auth.mjs";
 import { PROJECT_CONTENT_OPERATIONS } from "./project-content.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ */
+
 /** Space tool name → the Project tool that runs it. The internal operation
- * keeps the Space name. */
+ * keeps the Space name.
+ * @type {Readonly<Record<string, string>>}
+ */
 const PROJECT_TOOLS = Object.freeze({
   create_space: "create_project",
   list_spaces: "list_projects",
@@ -26,11 +33,14 @@ const PROJECT_TOOLS = Object.freeze({
 });
 /** Old tool name → the tool that takes the same arguments now. A call to the
  * old name is refused with the new one, so a client with a cached tool list
- * learns where to go. */
+ * learns where to go.
+ * @type {Readonly<Record<string, string>>}
+ */
 export const RENAMED_TOOLS = Object.freeze({
   ...PROJECT_TOOLS,
   import_page_image: "create_page_asset_upload",
 });
+/** @type {Readonly<Record<string, string>>} */
 const INTERNAL_OPERATION = Object.freeze(
   Object.fromEntries(Object.entries(PROJECT_TOOLS).map(([internal, api]) => [api, internal])),
 );
@@ -49,11 +59,19 @@ const MAPPED_RESULTS = new Set([
   "move_page",
 ]);
 
+/**
+ * @param {string} name
+ * @returns {HttpError}
+ */
 export const renamedTool = (name) =>
   new HttpError(400, `\`${name}\` was renamed \`${RENAMED_TOOLS[name]}\``, "tool_renamed");
 
 /** The refusal for an operation outside `internalOperations`, listing the
- * valid ones under their API names. */
+ * valid ones under their API names.
+ * @param {unknown} name
+ * @param {Iterable<string>} internalOperations
+ * @returns {HttpError}
+ */
 export function unknownOperation(name, internalOperations) {
   const valid = [...internalOperations].map((operation) => PROJECT_TOOLS[operation] ?? operation);
   const named =
@@ -66,40 +84,76 @@ export function unknownOperation(name, internalOperations) {
 export const invalidArguments = () =>
   new HttpError(400, "arguments must be a JSON object", "invalid_arguments");
 
+/**
+ * @param {Record<string, unknown>} value
+ * @param {string} from
+ * @param {string} to
+ * @returns {Record<string, unknown>}
+ */
 const renameKey = (value, from, to) =>
   Object.fromEntries(Object.entries(value).map(([key, item]) => [key === from ? to : key, item]));
 
-/** An API call as the internal operation and arguments it runs as. */
+/** An API call as the internal operation and arguments it runs as.
+ * @param {string} operation
+ * @param {unknown} args
+ * @returns {{ operation: string; args: unknown }}
+ */
 export function toInternalCall(operation, args) {
   if (Object.hasOwn(RENAMED_TOOLS, operation)) throw renamedTool(operation);
   let internalArgs = args;
   if (args && typeof args === "object" && !Array.isArray(args)) {
-    if (Object.hasOwn(args, "space_id"))
+    const record = /** @type {Record<string, unknown>} */ (args);
+    if (Object.hasOwn(record, "space_id"))
       throw new HttpError(400, "`space_id` is now `project_id`", "argument_renamed");
-    if (Object.hasOwn(args, "project_id") && !PROJECT_CONTENT_OPERATIONS.has(operation))
-      internalArgs = renameKey(args, "project_id", "space_id");
+    if (Object.hasOwn(record, "project_id") && !PROJECT_CONTENT_OPERATIONS.has(operation))
+      internalArgs = renameKey(record, "project_id", "space_id");
   }
   return { operation: INTERNAL_OPERATION[operation] ?? operation, args: internalArgs };
 }
 
+/**
+ * @param {unknown} row
+ * @returns {unknown}
+ */
 const placement = (row) =>
   row && typeof row === "object" && !Array.isArray(row)
-    ? renameKey(row, "space_id", "project_id")
+    ? renameKey(/** @type {Record<string, unknown>} */ (row), "space_id", "project_id")
     : row;
 /** A stored Space record or receipt as a Project. `org` is always null until a
- * host supplies tenancy. */
+ * host supplies tenancy.
+ * @param {unknown} space
+ * @returns {unknown}
+ */
 const project = (space) => {
   const view = placement(space);
-  return view && typeof view === "object" ? { ...view, org: view.org ?? null } : view;
+  if (!view || typeof view !== "object" || Array.isArray(view)) return view;
+  const record = /** @type {Record<string, unknown>} */ (view);
+  return { ...record, org: record.org ?? null };
 };
-const breadcrumb = (crumb) =>
-  crumb?.kind === "space" ? { ...placement(crumb), kind: "project" } : placement(crumb);
+/**
+ * @param {unknown} crumb
+ * @returns {unknown}
+ */
+const breadcrumb = (crumb) => {
+  const mapped = placement(crumb);
+  if (crumb && typeof crumb === "object" && "kind" in crumb && crumb.kind === "space")
+    return {
+      ...(mapped && typeof mapped === "object" ? mapped : {}),
+      kind: "project",
+    };
+  return mapped;
+};
 
-/** An internal result body in the API's names. */
+/** An internal result body in the API's names.
+ * @param {string} operation
+ * @param {unknown} body
+ * @returns {unknown}
+ */
 export function toProjectBody(operation, body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return body;
   const projectResult =
     Object.hasOwn(INTERNAL_OPERATION, operation) && operation !== "list_projects";
+  /** @type {Record<string, unknown>} */
   const out = {};
   for (const [key, value] of Object.entries(body)) {
     if (key === "space_id") out.project_id = value;
@@ -119,45 +173,65 @@ export function toProjectBody(operation, body) {
  * read_page links to its Project. A Page's url carries its title's slug
  * (pageUrl) when the result has the title, and is `/p/<id>` when it doesn't:
  * nothing reads a title just to build a link, and the id alone opens the Page
- * either way. */
+ * either way.
+ * @param {unknown} body
+ * @param {string} origin
+ * @returns {unknown}
+ */
 export function withBrowserLinks(body, origin) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+  /** @type {Record<string, unknown>} */
   const out = { ...body };
-  if (out.kind === "project" && out.project_id)
+  if (out.kind === "project" && typeof out.project_id === "string" && out.project_id)
     out.url = new URL(projectPath(out.project_id), origin).href;
-  else if (out.page_id && !out.deleted)
-    out.url = pageUrl(origin, { page_id: out.page_id, title: out.title });
-  else if (out.project_id && out.document_id)
+  else if (typeof out.page_id === "string" && out.page_id && !out.deleted)
+    out.url = pageUrl(origin, {
+      page_id: out.page_id,
+      title: typeof out.title === "string" ? out.title : undefined,
+    });
+  else if (typeof out.project_id === "string" && out.project_id && out.document_id)
     out.url = new URL(projectPath(out.project_id), origin).href;
   if (Array.isArray(out.pages))
     out.pages = out.pages.map((page) => ({
-      ...page,
-      url: pageUrl(origin, page),
+      ...(page && typeof page === "object" ? page : {}),
+      url: pageUrl(origin, /** @type {{ page_id: string; title?: string | null }} */ (page)),
     }));
   if (Array.isArray(out.results))
     out.results = out.results.map((result) => ({
-      ...result,
-      url: pageUrl(origin, result),
+      ...(result && typeof result === "object" ? result : {}),
+      url: pageUrl(origin, /** @type {{ page_id: string; title?: string | null }} */ (result)),
     }));
   if (Array.isArray(out.projects))
-    out.projects = out.projects.map((entry) => ({
-      ...entry,
-      url: new URL(projectPath(entry.project_id), origin).href,
-    }));
+    out.projects = out.projects.map((entry) => {
+      const record = /** @type {{ project_id: string; [key: string]: unknown }} */ (entry);
+      return {
+        ...record,
+        url: new URL(projectPath(record.project_id), origin).href,
+      };
+    });
   return out;
 }
 
-/** Links from the configured origin; without a valid one, no links. */
+/** Links from the configured origin; without a valid one, no links.
+ * @param {unknown} body
+ * @param {PagesEnv} env
+ * @returns {unknown}
+ */
 function withConfiguredLinks(body, env) {
   try {
-    return withBrowserLinks(body, pagesPublicOrigin(env));
+    return withBrowserLinks(
+      body,
+      pagesPublicOrigin(/** @type {{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string }} */ (env)),
+    );
   } catch {
     // No configured origin or an unexpected ID: the receipt stands as is.
     return body;
   }
 }
 
-/** Codes for refusals the service answered without one, by HTTP status. */
+/** Codes for refusals the service answered without one, by HTTP status.
+ * @type {Readonly<Record<number, string>>}
+ */
 const STATUS_CODES = Object.freeze({
   400: "invalid_request",
   401: "unauthenticated",
@@ -177,15 +251,25 @@ export const STATUS_FALLBACK_CODES = Object.freeze([
   "request_refused",
 ]);
 
-/** The code for a refusal body: its own, or one from its HTTP status. */
+/** The code for a refusal body: its own, or one from its HTTP status.
+ * @param {number} status
+ * @param {Record<string, unknown> | null | undefined} [body]
+ * @returns {string}
+ */
 export const refusalCode = (status, body) =>
   typeof body?.code === "string" && body.code
     ? body.code
     : (STATUS_CODES[status] ?? (status >= 500 ? "server_error" : "request_refused"));
 
+/** @param {Response} response */
 const isJson = (response) =>
   response.headers.get("content-type")?.includes("application/json") ?? false;
 
+/**
+ * @param {Response} response
+ * @param {unknown} body
+ * @returns {Response}
+ */
 const withBody = (response, body) => {
   const headers = new Headers(response.headers);
   headers.delete("content-length");
@@ -193,21 +277,33 @@ const withBody = (response, body) => {
 };
 
 /** A JSON refusal with a code, so a JSON caller can branch on it as an MCP
- * caller does. A body that already has one passes through. */
+ * caller does. A body that already has one passes through.
+ * @param {Response} response
+ * @returns {Promise<Response>}
+ */
 export async function withRefusalCode(response) {
   if (response.ok || !isJson(response)) return response;
+  /** @type {unknown} */
   let body;
   try {
     body = JSON.parse(await response.clone().text());
   } catch {
     return response;
   }
-  if (!body || typeof body !== "object" || Array.isArray(body) || body.code) return response;
-  return withBody(response, { ...body, code: refusalCode(response.status, body) });
+  if (!body || typeof body !== "object" || Array.isArray(body)) return response;
+  const record = /** @type {Record<string, unknown>} */ (body);
+  if (record.code) return response;
+  return withBody(response, { ...record, code: refusalCode(response.status, record) });
 }
 
 /** Run an API call through `invoke`, which speaks the internal names. With
- * `env`, successful results also carry browser links. */
+ * `env`, successful results also carry browser links.
+ * @param {(operation: string, args: unknown) => Promise<Response>} invoke
+ * @param {string} operation
+ * @param {unknown} args
+ * @param {{ env?: PagesEnv }} [options]
+ * @returns {Promise<Response>}
+ */
 export async function invokeProjectApi(invoke, operation, args, { env } = {}) {
   const call = toInternalCall(operation, args);
   const response = await invoke(call.operation, call.args);
@@ -216,6 +312,6 @@ export async function invokeProjectApi(invoke, operation, args, { env } = {}) {
   if ((!mapped && !linked) || !isJson(response)) return response;
   let body = JSON.parse(await response.text());
   if (mapped) body = toProjectBody(operation, body);
-  if (linked) body = withConfiguredLinks(body, env);
+  if (linked && env) body = withConfiguredLinks(body, env);
   return withBody(response, body);
 }

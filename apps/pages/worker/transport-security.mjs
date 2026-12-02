@@ -1,3 +1,4 @@
+// @ts-check
 /** HTTPS for requests that reach the gateway through Cloudflare.
  *
  * The tunnel's last hop (cloudflared -> celld) is plain HTTP, so `request.url`
@@ -25,17 +26,23 @@ import { setResponseHeaders } from "./response-headers.mjs";
 export const HSTS = "max-age=31536000";
 
 /** The visitor's scheme at the Cloudflare edge, or null when the request did
- * not come through Cloudflare or the header is malformed. */
+ * not come through Cloudflare or the header is malformed.
+ * @param {Request} request
+ * @returns {"http" | "https" | null}
+ */
 export function edgeScheme(request) {
   const raw = request.headers.get("cf-visitor");
   if (!raw || raw.length > 256) return null;
+  /** @type {unknown} */
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  const scheme = typeof parsed?.scheme === "string" ? parsed.scheme.toLowerCase() : null;
+  const rawScheme =
+    parsed && typeof parsed === "object" && "scheme" in parsed ? parsed.scheme : undefined;
+  const scheme = typeof rawScheme === "string" ? rawScheme.toLowerCase() : null;
   return scheme === "http" || scheme === "https" ? scheme : null;
 }
 
@@ -45,11 +52,18 @@ export function edgeScheme(request) {
  * inbound URL a private origin; otherwise from the request URL. A WebSocket
  * upgrade gets the same answer: clients don't follow redirects on a handshake,
  * so it fails with a visible 308 instead of syncing over a scheme that can't
- * carry the cookie. */
+ * carry the cookie.
+ * @param {Request} request
+ * @param {import("../types/pages.d.ts").PagesEnv} [env]
+ * @returns {Response | null}
+ */
 export function httpsRedirect(request, env = {}) {
   if (edgeScheme(request) !== "http") return null;
   const inbound = new URL(request.url);
-  const publicOrigin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN?.trim();
+  const publicOrigin =
+    typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string"
+      ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN.trim()
+      : undefined;
   // Set path and query as fields: resolving them as a relative URL would let
   // a `//host/...` path pick the redirect's host.
   const url = new URL(publicOrigin || inbound.origin);
@@ -64,7 +78,11 @@ export function httpsRedirect(request, env = {}) {
 }
 
 /** Add HSTS to a response for an HTTPS edge request. Other responses, and
- * WebSocket upgrades, are returned untouched. */
+ * WebSocket upgrades, are returned untouched.
+ * @param {Request} request
+ * @param {Response & { webSocket?: unknown }} response
+ * @returns {Response}
+ */
 export function withTransportSecurity(request, response) {
   if (edgeScheme(request) !== "https") return response;
   if (response.status === 101 || response.webSocket) return response;

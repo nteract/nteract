@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * A viewer's Page session as a state machine.
  *
@@ -75,6 +76,42 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"auth" | "access" | "trash" | "reload"} PauseReason
+ * @typedef {"access" | "trash" | "reload"} AccessPauseReason
+ * @typedef {"access" | "deleted"} RetireReason
+ * @typedef {"same" | "changed" | "denied" | "revoked" | "deleted"} GrantOutcome
+ * @typedef {{ access: AccessPauseReason | "none"; auth: boolean }} PauseBreakdown
+ * @typedef {
+ *   | { name: "opening" }
+ *   | { name: "open" }
+ *   | { name: "paused"; reason: PauseReason; auth?: true }
+ *   | { name: "draining"; reason?: PauseReason; auth?: true }
+ *   | { name: "checkpointing"; drained: boolean; saved?: boolean; archive?: true; reason?: PauseReason; auth?: true }
+ *   | { name: "closed"; checkpointWritten: boolean; drained: boolean; saved?: boolean; archived?: true }
+ *   | { name: "retiring"; reason: RetireReason; released?: true }
+ *   | { name: "retired"; reason: RetireReason }
+ *   | { name: "retireFailed"; reason: RetireReason; held?: true }
+ * } ViewerSessionState
+ * @typedef {
+ *   | { type: "opened"; denied: boolean }
+ *   | { type: "accessChanged"; grant: GrantOutcome; tab?: true }
+ *   | { type: "signIn"; ok: boolean }
+ *   | { type: "trash" }
+ *   | { type: "restore" }
+ *   | { type: "reloadAccess" }
+ *   | { type: "leave"; drain: boolean }
+ *   | { type: "drained"; saved: boolean }
+ *   | { type: "checkpointOk" }
+ *   | { type: "checkpointFail"; deleted: boolean }
+ *   | { type: "retireOk" }
+ *   | { type: "retireFail"; held?: true }
+ *   | { type: "retireRetry" }
+ * } ViewerSessionEvent
+ * @typedef {"disconnect" | "persistLocal" | "drain" | "checkpoint" | "archive" | "release" | "reopen" | "retire" | "rekey"} ViewerSessionEffectType
+ * @typedef {{ type: ViewerSessionEffectType }} ViewerSessionEffect
+ */
+
 export const PAUSE_REASONS = Object.freeze(["auth", "access", "trash", "reload"]);
 const ACCESS_PAUSES = new Set(["access", "trash", "reload"]);
 const GRANTS = new Set(["same", "changed", "denied", "revoked", "deleted"]);
@@ -84,42 +121,80 @@ const RETIRE_RESULT = "the interpreter delivers a retirement result only while r
 const CHECKPOINT_RESULT = "the interpreter delivers a checkpoint result only while checkpointing";
 const RETRY_OFFERED = "only a failed archive offers Try again";
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {unknown} value */
 const isBoolean = (value) => typeof value === "boolean";
+/**
+ * @param {unknown} value
+ * @param {string} field
+ */
 const flag = (value, field) =>
   check(value === undefined || value === true, `${field} is true or absent`);
 
+/**
+ * @param {Record<string, unknown>} state
+ * @param {boolean} required
+ */
 function pauseFields(state, required) {
-  if (required) check(PAUSE_REASONS.includes(state.reason), "reason must be a pause reason");
-  else check(state.reason === undefined || PAUSE_REASONS.includes(state.reason), "bad reason");
+  if (required)
+    check(
+      typeof state.reason === "string" && PAUSE_REASONS.includes(state.reason),
+      "reason must be a pause reason",
+    );
+  else
+    check(
+      state.reason === undefined ||
+        (typeof state.reason === "string" && PAUSE_REASONS.includes(state.reason)),
+      "bad reason",
+    );
   flag(state.auth, "auth");
   check(
-    !state.auth || ACCESS_PAUSES.has(state.reason),
+    !state.auth || (typeof state.reason === "string" && ACCESS_PAUSES.has(state.reason)),
     "auth marks an access, trash or reload pause",
   );
 }
 
+/** @param {Record<string, unknown>} state */
 function leaving(state) {
   check(isBoolean(state.drained), "drained must be a boolean");
   check(isBoolean(state.saved) === state.drained, "saved is recorded only for a drained session");
 }
 
+/** @param {Record<string, unknown>} value */
 const fieldless = (value) => only(value, ["name"]);
+/** @param {Record<string, unknown>} state */
 function retiredState(state) {
   only(state, ["name", "reason"]);
-  check(RETIRE_REASONS.includes(state.reason), "reason must be access or deleted");
+  check(
+    typeof state.reason === "string" && RETIRE_REASONS.includes(state.reason),
+    "reason must be access or deleted",
+  );
 }
+/** @param {Record<string, unknown>} state */
 function retireFailedState(state) {
   only(state, ["name", "reason", "held"]);
-  check(RETIRE_REASONS.includes(state.reason), "reason must be access or deleted");
+  check(
+    typeof state.reason === "string" && RETIRE_REASONS.includes(state.reason),
+    "reason must be access or deleted",
+  );
   flag(state.held, "held");
 }
-const typed = (keys) => (value) => only(value, ["type", ...keys]);
+/** @param {readonly string[]} keys */
+const typed = (keys) => /** @param {Record<string, unknown>} value */ (value) =>
+  only(value, ["type", ...keys]);
 
 export const viewerSessionSpec = Object.freeze({
   name: "viewer-session",
@@ -283,14 +358,17 @@ export const viewerSessionSpec = Object.freeze({
     states: {
       opening: fieldless,
       open: fieldless,
+      /** @param {Record<string, unknown>} state */
       paused(state) {
         only(state, ["name", "reason", "auth"]);
         pauseFields(state, true);
       },
+      /** @param {Record<string, unknown>} state */
       draining(state) {
         only(state, ["name", "reason", "auth"]);
         pauseFields(state, false);
       },
+      /** @param {Record<string, unknown>} state */
       checkpointing(state) {
         only(state, ["name", "drained", "saved", "archive", "reason", "auth"]);
         leaving(state);
@@ -301,35 +379,50 @@ export const viewerSessionSpec = Object.freeze({
         } else
           check(state.reason === undefined && state.auth === undefined, "only an archive pauses");
       },
+      /** @param {Record<string, unknown>} state */
       closed(state) {
         only(state, ["name", "checkpointWritten", "drained", "saved", "archived"]);
         check(isBoolean(state.checkpointWritten), "checkpointWritten must be a boolean");
         leaving(state);
         flag(state.archived, "archived");
         check(
-          !state.archived || (state.checkpointWritten && !state.drained),
+          !state.archived || (Boolean(state.checkpointWritten) && !state.drained),
           "an archive wrote its record",
         );
       },
+      /** @param {Record<string, unknown>} state */
       retiring(state) {
         only(state, ["name", "reason", "released"]);
-        check(RETIRE_REASONS.includes(state.reason), "reason must be access or deleted");
+        check(
+          typeof state.reason === "string" && RETIRE_REASONS.includes(state.reason),
+          "reason must be access or deleted",
+        );
         flag(state.released, "released");
       },
       retired: retiredState,
       retireFailed: retireFailedState,
     },
     events: {
+      /** @param {Record<string, unknown>} event */
       opened(event) {
         only(event, ["type", "denied"]);
         check(isBoolean(event.denied), "denied must be a boolean");
       },
+      /** @param {Record<string, unknown>} event */
       accessChanged(event) {
         only(event, ["type", "grant", "tab"]);
-        check(GRANTS.has(event.grant), "grant must be same, changed, denied, revoked or deleted");
+        check(
+          typeof event.grant === "string" && GRANTS.has(event.grant),
+          "grant must be same, changed, denied, revoked or deleted",
+        );
         flag(event.tab, "tab");
-        check(!event.tab || ["changed", "denied"].includes(event.grant), "a tab writes a pause");
+        check(
+          !event.tab ||
+            (typeof event.grant === "string" && ["changed", "denied"].includes(event.grant)),
+          "a tab writes a pause",
+        );
       },
+      /** @param {Record<string, unknown>} event */
       signIn(event) {
         only(event, ["type", "ok"]);
         check(isBoolean(event.ok), "ok must be a boolean");
@@ -337,20 +430,24 @@ export const viewerSessionSpec = Object.freeze({
       trash: typed([]),
       restore: typed([]),
       reloadAccess: typed([]),
+      /** @param {Record<string, unknown>} event */
       leave(event) {
         only(event, ["type", "drain"]);
         check(isBoolean(event.drain), "drain must be a boolean");
       },
+      /** @param {Record<string, unknown>} event */
       drained(event) {
         only(event, ["type", "saved"]);
         check(isBoolean(event.saved), "saved must be a boolean");
       },
       checkpointOk: typed([]),
+      /** @param {Record<string, unknown>} event */
       checkpointFail(event) {
         only(event, ["type", "deleted"]);
         check(isBoolean(event.deleted), "deleted must be a boolean");
       },
       retireOk: typed([]),
+      /** @param {Record<string, unknown>} event */
       retireFail(event) {
         only(event, ["type", "held"]);
         flag(event.held, "held");
@@ -384,30 +481,43 @@ export const REJECT = Object.freeze({
 });
 
 /** The pause a state carries, as the access pause and whether sign-in is
- * also required. Only paused, draining and archiving states carry one. */
+ * also required. Only paused, draining and archiving states carry one.
+ * @param {ViewerSessionState} state
+ * @returns {PauseBreakdown} */
 export function pauseOf(state) {
-  const carries =
-    state.name === "paused" ||
-    state.name === "draining" ||
-    (state.name === "checkpointing" && state.archive);
-  const reason = carries ? state.reason : undefined;
+  if (
+    state.name !== "paused" &&
+    state.name !== "draining" &&
+    !(state.name === "checkpointing" && state.archive)
+  )
+    return { access: "none", auth: false };
+  const reason = state.reason;
   if (!reason) return { access: "none", auth: false };
   if (reason === "auth") return { access: "none", auth: true };
   return { access: reason, auth: state.auth === true };
 }
 
-/** The pause a phase reports, strongest first, or undefined. */
+/** The pause a phase reports, strongest first, or undefined.
+ * @param {ViewerSessionState} state
+ * @returns {PauseReason | undefined} */
 export const pauseReason = (state) => {
   const { access, auth } = pauseOf(state);
   if (access !== "none") return access;
   return auth ? "auth" : undefined;
 };
 
-/** The retirement a state carries, `access` or `deleted`, or undefined. */
-export const retirementOf = (state) => (RETIRED.includes(state.name) ? state.reason : undefined);
+/** The retirement a state carries, `access` or `deleted`, or undefined.
+ * @param {ViewerSessionState} state
+ * @returns {RetireReason | undefined} */
+export const retirementOf = (state) =>
+  state.name === "retiring" || state.name === "retired" || state.name === "retireFailed"
+    ? state.reason
+    : undefined;
 
 /** Whether the session still owns a live replica: it can receive changes,
- * write checkpoints and be paused. */
+ * write checkpoints and be paused.
+ * @param {ViewerSessionState} state
+ * @returns {boolean} */
 export const isLive = (state) =>
   state.name === "opening" ||
   state.name === "open" ||
@@ -415,37 +525,66 @@ export const isLive = (state) =>
   state.name === "draining" ||
   (state.name === "checkpointing" && state.archive === true);
 
+/**
+ * @param {PauseBreakdown} pause
+ * @returns {{ reason?: PauseReason; auth?: true }}
+ */
 function fields({ access, auth }) {
   if (access !== "none") return auth ? { reason: access, auth: true } : { reason: access };
   return auth ? { reason: "auth" } : {};
 }
-/** Shape a live state: `open` becomes paused when a pause remains. */
+/** Shape a live state: `open` becomes paused when a pause remains.
+ * @param {"open" | "draining" | "archive"} name
+ * @param {PauseBreakdown} pause
+ * @returns {ViewerSessionState} */
 function liveState(name, pause) {
   const f = fields(pause);
-  if (name === "open") return f.reason ? { name: "paused", ...f } : { name: "open" };
+  if (name === "open")
+    return f.reason
+      ? { name: "paused", reason: f.reason, ...(f.auth && { auth: f.auth }) }
+      : { name: "open" };
   if (name === "archive") return { name: "checkpointing", drained: false, archive: true, ...f };
   return { name, ...f };
 }
+/**
+ * @param {ViewerSessionState} state
+ * @param {...ViewerSessionEffectType} effects
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerSessionState, ViewerSessionEffect>}
+ */
 const ok = (state, ...effects) => ({ state, effects: effects.map((type) => ({ type })) });
 /** Start retiring the local copy. Sync stops at once; a backend a close
- * already released isn't released again. */
+ * already released isn't released again.
+ * @param {{ grant: GrantOutcome }} event
+ * @param {{ released?: boolean }} [options]
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerSessionState, ViewerSessionEffect>} */
 function retire(event, { released = false } = {}) {
+  /** @type {RetireReason} */
   const reason = event.grant === "revoked" ? "access" : "deleted";
   return released
     ? ok({ name: "retiring", reason, released: true }, "retire")
     : ok({ name: "retiring", reason }, "disconnect", "retire");
 }
+/**
+ * @param {ViewerSessionEvent} event
+ * @returns {event is { type: "accessChanged"; grant: "deleted" | "revoked"; tab?: true }}
+ */
 const refused = (event) =>
   event.type === "accessChanged" && (event.grant === "deleted" || event.grant === "revoked");
 
-/** Access and sign-in answers on a live session, shaped as `name`. */
+/** Access and sign-in answers on a live session, shaped as `name`.
+ * @param {ViewerSessionEvent} event
+ * @param {"open" | "draining" | "archive"} name
+ * @param {PauseBreakdown} pause
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerSessionState, ViewerSessionEffect> | undefined} */
 function pauseStep(event, name, pause) {
   switch (event.type) {
     case "accessChanged": {
       if (event.grant === "deleted" || event.grant === "revoked") return retire(event);
       if (event.grant === "same") return ok(liveState(name, { ...pause, access: "none" }));
+      /** @type {AccessPauseReason} */
       const access = event.grant === "denied" ? "access" : "reload";
       // Another tab already wrote the fact; recovery stays in its checkpoint.
+      /** @type {ViewerSessionEffectType[]} */
       const effects = event.tab ? ["disconnect"] : ["disconnect", "persistLocal"];
       return ok(liveState(name, { ...pause, access }), ...effects);
     }
@@ -459,12 +598,23 @@ function pauseStep(event, name, pause) {
   return undefined;
 }
 
+/**
+ * @param {{ drained: boolean; saved?: boolean }} state
+ * @param {boolean} checkpointWritten
+ * @returns {ViewerSessionState}
+ */
 function closedState(state, checkpointWritten) {
+  /** @type {{ name: "closed"; checkpointWritten: boolean; drained: boolean; saved?: boolean }} */
   const closed = { name: "closed", checkpointWritten, drained: state.drained };
   if (state.drained) closed.saved = state.saved;
   return closed;
 }
 
+/**
+ * @param {ViewerSessionState} state
+ * @param {ViewerSessionEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerSessionState, ViewerSessionEffect>}
+ */
 function transition(state, event) {
   switch (state.name) {
     case "opening": {
@@ -493,14 +643,18 @@ function transition(state, event) {
         return pause.access === "reload"
           ? ok(liveState("archive", pause), "archive")
           : reject(state, REJECT.noReload);
-      return event.drain
-        ? ok(liveState("draining", pause), "drain")
-        : ok({ name: "checkpointing", drained: false }, "checkpoint");
+      if (event.type === "leave")
+        return event.drain
+          ? ok(liveState("draining", pause), "drain")
+          : ok({ name: "checkpointing", drained: false }, "checkpoint");
+      return reject(state, REJECT.closing);
     }
     case "draining": {
       const paused = pauseStep(event, "draining", pauseOf(state));
       if (paused) return paused;
-      return ok({ name: "checkpointing", drained: true, saved: event.saved }, "checkpoint");
+      if (event.type === "drained")
+        return ok({ name: "checkpointing", drained: true, saved: event.saved }, "checkpoint");
+      return reject(state, REJECT.closing);
     }
     case "checkpointing": {
       if (event.type === "checkpointOk")
@@ -536,10 +690,15 @@ function transition(state, event) {
       const reason = state.reason;
       // The archive settled; release the backend unless a close already did.
       if (event.type === "retireOk" || event.type === "retireFail") {
-        const name = event.type === "retireOk" ? "retired" : "retireFailed";
         // Nothing was captured: the backend stays for Try again.
-        if (event.held && !state.released) return ok({ name, reason, held: true });
-        return state.released ? ok({ name, reason }) : ok({ name, reason }, "release");
+        if (event.type === "retireFail" && event.held && !state.released)
+          return ok({ name: "retireFailed", reason, held: true });
+        /** @type {ViewerSessionState} */
+        const next =
+          event.type === "retireOk"
+            ? { name: "retired", reason }
+            : { name: "retireFailed", reason };
+        return state.released ? ok(next) : ok(next, "release");
       }
       // The session's close already covers the archive and the release.
       if (event.type === "leave") return reject(state, REJECT.alreadyClosing);
@@ -561,11 +720,11 @@ function transition(state, event) {
       if (event.type === "leave") return reject(state, REJECT.alreadyClosing);
       return reject(state, state.reason === "deleted" ? REJECT.deleted : REJECT.revoked);
   }
-  throw new Error(`unknown state ${state.name}`);
+  throw new Error(`unknown state ${/** @type {{ name?: unknown }} */ (state).name}`);
 }
 
 export const viewerSessionMachine = defineMachine({
   ...viewerSessionSpec,
-  initial: "opening",
+  initial: /** @type {ViewerSessionState} */ ({ name: "opening" }),
   transition,
 });
