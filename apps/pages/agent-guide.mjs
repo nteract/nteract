@@ -1334,7 +1334,8 @@ returns matching top-level nodes and context_nodes neighbors (0–2; default 1).
 Lists and tables stay whole. section and search are mutually exclusive.
 node_ids (1–100 ids) returns blocks and nodes by id: a block's id returns the
 whole block in blocks; a node's id returns that node in nodes, with its block,
-Markdown and every typed field. With section or search, node_ids takes block
+Markdown and every typed field; a table row's or list item's id returns that
+row or item alone in nodes. With section or search, node_ids takes block
 ids only and narrows them. An image's id is wrong_address_kind; an id that names
 nothing is read_target_not_found.
 
@@ -1646,6 +1647,15 @@ rewriting it:
   table.
 - delete_node with a body row id (and optional through_node_id in the same
   table) removes those rows in place. Deleting the header row is refused.
+- read_page node_ids with a row id returns that row alone: type table-row,
+  table (the table's node_id), row (0 is the header), markdown (its GFM row
+  line, which insert_markdown after a row takes) and cells (each cell's inline
+  Markdown, 0-based in header order, which replace_match with column and no
+  match_text takes as replacement_markdown). A row holding an image or line
+  break, or a cell starting with spaces then -, *, + or >, reads, but those
+  writes refuse it. insert_markdown also refuses a row line with a literal
+  backtick or with only delimiter-like cells such as :-; write those cells
+  by column.
 
 List nodes (bullet-list, ordered-list, task-list) report items: [{ node_id }]
 for top-level items in item order (distinct from the list's own node_id, so
@@ -1666,6 +1676,10 @@ Item ids edit a list without rewriting it:
   removes those items in place. Deleting the first item changes the list's own
   node_id (read again if you still hold it). Passage comments take the list's
   or block's id, not an item's.
+- read_page node_ids with an item id returns that item alone: type list-item,
+  list (the list's node_id, null when it has none), index, markdown (the item
+  and its nested content as a one-item list, which insert_markdown after an
+  item takes; an ordered item reads as 1.) and, in a task list, checked.
 On a stale-revision error (code stale_revision), the refusal names
 current_revision: reconsider the edit, then resend with that revision and a new
 nonce, or read again when you need the changed text. After a timeout or unknown

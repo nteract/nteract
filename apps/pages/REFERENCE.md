@@ -3788,7 +3788,10 @@ nothing live is `node_not_found`. A block's key in `doc.blocks` stays internal
 to the browser, sync, presence wire and comments document.
 
 Reads capture content and heads together. Agents can select blocks or nodes by
-`node_ids`, exact heading sections, or literal hits with neighboring nodes.
+`node_ids`, exact heading sections, or literal hits with neighboring nodes. A
+table row's or list item's id in `node_ids` returns that row or item alone in
+`nodes`, with its table or list in the outline; an image's id is
+`wrong_address_kind`.
 `include_content:false` provides a paginated outline; explicit read projections
 use bounded response budgets and never silently truncate content. Partial slices
 are suitable for literal edits, not whole-block replacement. `list_page_comments`
@@ -5639,7 +5642,7 @@ while the passage is attached.
 | `read_page_presence` | Every attached passage |
 | `read_page` of the whole Page: `page_id` alone, or selectors that leave content on and name no `node_ids`, `section` or `search` | Every attached passage |
 | `read_page` with `node_ids` naming blocks | Passages in those blocks |
-| `read_page` with `node_ids` naming nodes | None: nodes come back as `nodes`, with no block |
+| `read_page` with `node_ids` naming nodes, table rows or list items | None: they come back as `nodes`, with no block |
 | `read_page` with `section` or `search` | None: these return blocks in part (`partial: true`) |
 | `read_page` with `include_content: false` or of sources or views alone, a refused `read_page` (such as `read_budget_exceeded`), `list_page_comments`, `read_page_changes` | No `presence` |
 

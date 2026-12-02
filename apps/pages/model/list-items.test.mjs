@@ -78,11 +78,33 @@ test("read_page and read_page_changes expose stable item node_ids distinct from 
     task.itemIds,
   );
 
-  // Reading directly by an item_id refuses with wrong_address_kind.
-  assert.throws(() => projectReadContent(doc, { node_ids: [bullet.itemIds[0]] }), {
-    status: 400,
-    code: "wrong_address_kind",
-  });
+  // An item id reads that item alone; the outline carries its list.
+  const byItem = projectReadContent(doc, { node_ids: [task.itemIds[2], bullet.itemIds[0]] });
+  assert.deepEqual(byItem.nodes, [
+    {
+      node_id: bullet.itemIds[0],
+      block: bullet.entry.block,
+      type: "list-item",
+      heading_path: [],
+      list: bullet.listId,
+      index: 0,
+      markdown: "- Open item one",
+    },
+    {
+      node_id: task.itemIds[2],
+      block: bullet.entry.block,
+      type: "list-item",
+      heading_path: [],
+      list: task.listId,
+      index: 2,
+      markdown: "- [x] Ship PR 2",
+      checked: true,
+    },
+  ]);
+  assert.deepEqual(
+    byItem.outline.map((e) => e.node_id),
+    [bullet.listId, task.listId],
+  );
 
   // read_page_changes includes items on changed list nodes.
   const baseHeads = A.getHeads(doc);
@@ -358,6 +380,9 @@ test("losing the first list item's outer marker never lets the old item id alias
   const listEntry = read.outline.find((e) => e.type === "bullet-list");
   assert.equal(listEntry.node_id, null);
   assert.equal(listEntry.items[0].node_id, oldFirstItemId);
+  const [readAlone] = projectReadContent(damaged, { node_ids: [oldFirstItemId] }).nodes;
+  assert.equal(readAlone.list, null);
+  assert.equal(readAlone.markdown, "- one");
 
   // delete_node with oldFirstItemId removes only item 0, preserving two and three.
   const { doc: afterDelete } = edit(damaged, [{ op: "delete_node", node_id: oldFirstItemId }]);
@@ -387,4 +412,84 @@ test("losing the first list item's outer marker never lets the old item id alias
       .join("\n\n"),
     /- one\n- inserted\n- two\n- three/,
   );
+});
+
+test("an item read alone writes back unchanged with insert_markdown after it, nested items too", () => {
+  const doc = makePage(
+    [
+      "## Plan",
+      "",
+      "- Parent with **bold**",
+      "  - nested one",
+      "  - nested two",
+      "",
+      "  continued paragraph",
+      "- Second",
+      "",
+      "3. Third step",
+      "4. Fourth step",
+      "",
+      "- [ ] Open task",
+      "- [x] Closed task",
+    ].join("\n"),
+  );
+  for (const kind of ["bullet-list", "ordered-list", "task-list"]) {
+    const list = listInfo(doc, kind);
+    for (const [index, id] of list.itemIds.entries()) {
+      const [item] = projectReadContent(doc, { node_ids: [id] }).nodes;
+      assert.equal(item.type, "list-item");
+      assert.equal(item.list, list.listId);
+      assert.equal(item.index, index);
+      assert.deepEqual(item.heading_path, ["Plan"]);
+      const { doc: next, result } = edit(doc, [
+        { op: "insert_markdown", after_node_id: id, markdown: item.markdown },
+      ]);
+      const [fresh] = result.edits[0].nodes;
+      const [copy] = projectReadContent(next, { node_ids: [fresh] }).nodes;
+      assert.deepEqual(
+        { ...copy, node_id: id, index },
+        item,
+        `${kind} item ${index} reads back as written`,
+      );
+      assert.equal(listInfo(next, kind).itemIds.length, list.itemIds.length + 1);
+    }
+  }
+  const bullet = listInfo(doc, "bullet-list");
+  const [parent] = projectReadContent(doc, { node_ids: [bullet.itemIds[0]] }).nodes;
+  assert.equal(
+    parent.markdown,
+    "- Parent with **bold**\n\n  - nested one\n  - nested two\n\n  continued paragraph",
+  );
+  const task = listInfo(doc, "task-list");
+  assert.deepEqual(
+    projectReadContent(doc, { node_ids: task.itemIds }).nodes.map((n) => n.checked),
+    [false, true],
+  );
+  // An ordered item reads as item 1: Pages numbers every ordered list from 1.
+  const ordered = listInfo(doc, "ordered-list");
+  assert.equal(
+    projectReadContent(doc, { node_ids: [ordered.itemIds[1]] }).nodes[0].markdown,
+    "1. Fourth step",
+  );
+});
+
+test("a list with no id of its own, alone in its block, still reads its items", () => {
+  const doc = makePage("- one\n- two\n- three");
+  const before = listInfo(doc, "bullet-list");
+  const key = Object.keys(doc.blocks)[0];
+  // Remove only the first item's outer marker: the list loses its own id.
+  const damaged = A.change(A.clone(doc), (draft) => {
+    A.splice(draft, ["blocks", key, "richText"], 0, 1);
+  });
+  const entry = projectReadContent(damaged).outline.find((e) => e.type === "bullet-list");
+  assert.equal(entry.node_id, null);
+  assert.deepEqual(
+    entry.items.map((item) => item.node_id),
+    before.itemIds,
+  );
+  const [item] = projectReadContent(damaged, { node_ids: [before.itemIds[1]] }).nodes;
+  assert.equal(item.type, "list-item");
+  assert.equal(item.list, null);
+  assert.equal(item.index, 1);
+  assert.equal(item.markdown, "- two");
 });
