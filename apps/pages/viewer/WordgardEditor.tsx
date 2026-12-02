@@ -1,6 +1,7 @@
 import { editorErrorMessage, exceptionMessage } from "./error-message.ts";
 // Native transaction/selection approach adapted from rgbkrk/wordgard-automerge
 // c9c6ea8 (BSD-3-Clause). See WORDGARD-NOTICE for attribution.
+import { mathInputRule } from "./wordgard-math.ts";
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as A from "@automerge/automerge/slim";
@@ -656,6 +657,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       doc: bound.current.doc,
       config: [
         ...pageNodes(),
+        mathInputRule,
         markdownShortcuts(),
         tables({ cellContent: "inline", cellSpanning: false }),
         tablePresentation,

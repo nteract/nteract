@@ -11,6 +11,8 @@ import { dataframeLine } from "../shared/dataset-assets.ts";
 import { MARK_REGISTRY } from "./marks.ts";
 import { readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode, viewLine } from "../shared/views.ts";
+import { inlineEquation, inlineEquationMarkdown } from "./markdown-math.ts";
+import { DisplayMath, InlineMath } from "./math-nodes.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.ts";
 import {
@@ -212,6 +214,8 @@ for (const { name } of MARK_REGISTRY.marks)
  */
 function kind(node: WordgardNode): string {
   switch (node.type) {
+    case DisplayMath:
+      return "display_math";
     case Paragraph.type:
       return "paragraph";
     case Heading:
@@ -251,11 +255,13 @@ function kind(node: WordgardNode): string {
 const leafKind = (node: WordgardNode) =>
   node.type === LineBreak.type
     ? "hard_break"
-    : node.type === PagesImage
-      ? "image"
-      : node.type === PagesUnknownEmbed
-        ? "unknownLeaf"
-        : node.name;
+    : node.type === InlineMath
+      ? "inline_math"
+      : node.type === PagesImage
+        ? "image"
+        : node.type === PagesUnknownEmbed
+          ? "unknownLeaf"
+          : node.name;
 /**
  * A textblock's inline content: text runs with the same projected marks
  * joined (a mark this build doesn't know projects as nothing), and leaves.
@@ -307,6 +313,7 @@ const literalHighlightTag = /<(?=\/?mark\b)|&(?=#?[a-z0-9]{1,32};)/gi;
 const cellEscapes = /<|&(?=#?[a-z0-9]{1,32};)/gi;
 
 class State {
+  private literalPrices = false;
   declare blocks;
   declare inlines;
   declare escapeExtraCharacters;
@@ -328,6 +335,7 @@ class State {
     this.inlines = inlines;
     this.escapeExtraCharacters = escapeExtraCharacters;
     this.tightLists = false;
+
     this.delim = "";
     // The output as chunks, and its last two characters. Reading the end of
     // a string built by appending flattens it, which would make every check
@@ -404,10 +412,15 @@ class State {
   }
 
   esc(str: string, startOfLine: boolean = false) {
-    str = str.replace(/[`*\\~[\]_]/g, (m, i) =>
+    str = str.replace(/[$`*\\~[\]_]/g, (m, i) =>
       m === "_" && i > 0 && i + 1 < str.length && /\w/.test(str[i - 1]) && /\w/.test(str[i + 1])
         ? m
-        : `\\${m}`,
+        : m === "$" &&
+            this.literalPrices &&
+            (/^\$[\d,.]+(?:[-–]\$[\d,.]+)?(?:\s|[.,!?)]|$)/.test(str.slice(i)) ||
+              ((i === 0 || /\s/.test(str[i - 1])) && /^\$(?:\s|$)/.test(str.slice(i))))
+          ? m
+          : `\\${m}`,
     );
     if (startOfLine)
       str = str
@@ -437,6 +450,15 @@ class State {
    * `items` is the textblock's inlineItems.
    */
   renderInline(items: readonly InlineItem[], fromBlockStart: boolean = true) {
+    const only = items.length === 1 ? items[0] : null;
+    this.literalPrices =
+      !!only?.isText &&
+      !only.marks.length &&
+      !/[\\`]/.test(only.text) &&
+      !only.text.includes("$$") &&
+      !Array.from(only.text.matchAll(/\$/g)).some((match) =>
+        inlineEquation(only.text, match.index, only.text.length),
+      );
     this.atBlockStart = fromBlockStart;
 
     const active: SerialMark[] = [];
@@ -667,6 +689,14 @@ function renderList(
   }
 }
 
+const inlineMath: InlineRenderer = (state, item, items, index) => {
+  if (item.isText || !item.node.isLeaf) return;
+  const next = items[index + 1];
+  state.write(
+    inlineEquationMarkdown(String(item.node.param), !!next?.isText && /^[0-9]/.test(next.text)),
+  );
+};
+
 // A table cell's inline content, serialized on its own: hard breaks become
 // <br>, and `<` is always escaped.
 
@@ -676,6 +706,7 @@ const CELL_INLINES: Record<string, InlineRenderer> = {
   text: (state, item) => {
     if (item.isText) state.text(item.text, !state.inAutolink);
   },
+  inline_math: inlineMath,
   image,
   hard_break: (state) => state.write("<br>"),
   unknownLeaf,
@@ -773,6 +804,7 @@ const INLINE_NODES: Record<string, InlineRenderer> = {
         return;
       }
   },
+  inline_math: inlineMath,
   image,
   unknownLeaf,
 };
@@ -789,6 +821,17 @@ const BLOCK_NODES: Record<string, BlockRenderer> = {
     if (!node.isPlot) return;
     state.wrapBlock("> ", null, node, () => state.renderContent(node));
   },
+  display_math(state, node) {
+    if (!node.isLeaf) return;
+    const tex = String(node.param);
+    if (/^\s*\$\$\s*$|^\s*$/m.test(tex)) {
+      let width = 3;
+      for (const run of tex.matchAll(/`+/g)) width = Math.max(width, run[0].length + 1);
+      const fence = "`".repeat(width);
+      state.text(fence + "math\n" + tex + "\n" + fence, false);
+    } else state.text("$$\n" + tex + "\n$$", false);
+    state.closeBlock(node);
+  },
   horizontal_rule(state, node) {
     state.write("---");
     state.closeBlock(node);
@@ -800,7 +843,7 @@ const BLOCK_NODES: Record<string, BlockRenderer> = {
     const code = textContent(node);
     const params = String(node.mark(CodeBlockLanguage) ?? "");
     let fence;
-    if (params.includes("`")) {
+    if (params.includes("`") || params.trim() === "math") {
       const longest = Math.max(0, ...(code.match(/~{3,}/g) ?? []).map((run) => run.length));
       fence = "~".repeat(Math.max(3, longest + 1));
     } else {

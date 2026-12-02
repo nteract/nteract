@@ -559,6 +559,24 @@ try {
       true,
     );
   }
+  stage = "equations render, edit and sync beside literal prices";
+  await create(
+    'It costs $5 and $10. Try $x^2$.\n\n$$\n\\frac{a}{b}\n$$\n\n```mermaid\nflowchart LR\n A["$$x^2$$"] --> B\n```',
+    "Wordgard math fixture " + Date.now(),
+  );
+  const math = content(a).locator(".pages-equation math");
+  await expect(math).toHaveCount(2);
+  await expect(content(a)).toContainText("It costs $5 and $10.");
+  await expect(content(a).locator(".pages-equation mfrac")).toHaveCount(1);
+  await a.getByRole("button", { name: "Edit equation: x^2", exact: true }).click();
+  await a.getByLabel("LaTeX equation").fill("x^3");
+  await a.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(content(b).locator(".pages-equation annotation").first()).toHaveText("x^3");
+  await expect(
+    content(a).locator(".wordgard-diagram-canvas foreignObject math msup").first(),
+  ).toBeVisible();
+  await expect(content(a).locator(".wordgard-diagram-canvas iframe")).toHaveCount(0);
+  checkpoint(stage);
   const proseFixture = await create(
     "The **fox** crossed the garden.\n\nSecond writer starts here.\n\nOpen [Pages implementation notes](/llms.txt).",
     "Wordgard prose fixture " + Date.now(),

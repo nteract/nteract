@@ -229,3 +229,13 @@ test("comment Markdown from an agent refuses math and HTML, as a Page body's doe
   assert.throws(() => markdownCommentSpans("Math $x$"), { code: "unsupported_markdown" });
   assert.throws(() => markdownCommentSpans("<b>tag</b>"), { code: "unsupported_markdown" });
 });
+
+test("a Page equation pasted into a comment keeps its LaTeX as text", () => {
+  const dom = new JSDOM("");
+  const parser = new dom.window.DOMParser();
+  const html =
+    '<p>Try <span data-pages-tex="x^2">preview</span></p><div data-pages-tex="a=b">preview</div>';
+  const parsed = parser.parseFromString(pastedCommentHTML(html, parser), "text/html");
+  assert.equal(parsed.querySelector("[data-pages-tex]"), null);
+  assert.equal(parsed.body.textContent, "Try x^2a=b");
+});

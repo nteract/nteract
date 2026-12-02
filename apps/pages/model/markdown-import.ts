@@ -14,7 +14,7 @@ export type TokenizerEnv = { pagesLossy?: unknown[] };
 export type ImportLoss = { kind: "lossy-rule" } | LostContent;
 
 /**
- * Markdown as native rich text. Math and HTML Pages can't represent stay as
+ * Markdown as native rich text. HTML Pages can't represent stays as
  * literal text, so this never fails on content and never writes a preserved
  * block. Content whose `kind` is not Markdown is all literal text. Use
  * `parseAgentMarkdown` for agent writes, which refuses such source instead.
@@ -74,8 +74,11 @@ export function lostContent(
  * `unsupported_markdown` refusal naming the first construct Pages can't
  * represent, so the agent can rewrite and retry.
  */
-export function parseAgentMarkdown(source: string): ReturnType<typeof parseTokens> {
-  const { text, tokens } = agentTokens(source);
+export function parseAgentMarkdown(
+  source: string,
+  options: { commentBody?: boolean } = {},
+): ReturnType<typeof parseTokens> {
+  const { text, tokens } = agentTokens(source, options);
   const doc = parseTokens(tokens);
   const lost = lostContent(tokens, doc);
   if (lost) refuseLoss(text, lost);

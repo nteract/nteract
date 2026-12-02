@@ -1133,8 +1133,8 @@ test("import fills the content through project_id, puts the top level at parent 
   );
   assert.deepEqual(
     target.pages.get(id("Alpha")).blocks.map((block) => block.markdown),
-    // Math becomes the literal text Page10 accepts.
-    ["First section.", "\\$\\$x\\$\\$"],
+    // Equation source survives transfer to the destination Page.
+    ["First section.", "$$x$$"],
   );
   for (const call of target.calls.filter((call) => MUTATIONS.has(call.name))) {
     assert.match(call.args.nonce, /^[a-f0-9]{40}$/);

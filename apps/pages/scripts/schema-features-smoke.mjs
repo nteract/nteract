@@ -10,7 +10,7 @@
 //
 // Then the Markdown cutover: a strikethrough or horizontal rule write stamps
 // its feature, so a baseline build's edits are refused; agent writes
-// with math get unsupported_markdown; and a draft that holds a preserved block
+// with math stamp the LaTeX feature; and a draft that holds a preserved block
 // from an older build is refused at registration and registers nothing.
 //
 //   PAGES_ORIGIN=http://localhost:9894 node scripts/schema-features-smoke.mjs
@@ -264,21 +264,18 @@ try {
   await expect(content().first()).toHaveAttribute("contenteditable", "true");
   checkpoint("strike and horizontal-rule stamp; a baseline build's edit is refused");
 
-  stage = "agent Markdown with math is refused with its position";
-  const math = await tool("create_page", {
-    title: "Math " + Date.now(),
-    markdown: "Intro\n\nArea: $\\pi r^2$ and `$kept$`.",
-    nonce: crypto.randomUUID(),
-  });
-  assert.equal(math.status, 400, JSON.stringify(math.body));
-  assert.equal(math.body.code, "unsupported_markdown");
-  assert.deepEqual(math.body.unsupported, {
-    construct: "math",
-    line: 3,
-    column: 7,
-    excerpt: "$\\pi r^2$",
-  });
-  checkpoint("create_page refuses math with unsupported_markdown, line and column");
+  stage = "agent Markdown with math stamps its feature and round-trips";
+  const formula = "Area: $\\pi r^2$ and `$kept$`. It costs $5 and $10.";
+  const mathPage = await create("Math " + Date.now(), formula);
+  const mathRead = await tool("read_page", { page_id: mathPage, comments: "none" });
+  assert.deepEqual(mathRead.body.schema_features, [...CURRENT, "latex-math"]);
+  await page.goto(origin + "/p/" + mathPage);
+  await expect(content().first().locator(".pages-equation math")).toHaveCount(1);
+  await expect(content().first().locator(".pages-equation annotation")).toHaveText("\\pi r^2");
+  await expect(content().first().locator("code")).toHaveText("$kept$");
+  await expect(content().first()).toContainText("It costs $5 and $10.");
+  assert.ok(mathRead.body.blocks[0].markdown.includes("$\\pi r^2$"));
+  checkpoint(stage);
 
   stage = "registration refuses a draft holding a preserved block";
   const draftId = crypto.randomUUID();

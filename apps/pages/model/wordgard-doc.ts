@@ -1,4 +1,5 @@
 import { dataframeValue } from "../shared/dataset-assets.ts";
+import { InlineMath, DisplayMath, validEquation } from "./math-nodes.ts";
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause); see
 // viewer/WORDGARD-NOTICE.
 // The Pages document model: the Wordgard schema (node and mark types), the
@@ -468,6 +469,8 @@ export const elements = [
   TaskList,
   TaskChecked,
   HorizontalRule,
+  InlineMath,
+  DisplayMath,
   PagesImage,
   PagesDataframe,
   PagesView,
@@ -641,6 +644,12 @@ export function unreadableMarker(raw: unknown) {
     attrs = strings(value.attrs);
   if (type === null) return true;
   try {
+    if (type === "inline-math" || type === "display-math")
+      return (
+        !!value.isEmbed !== (type === "inline-math") ||
+        !validEquation(attrs.tex, type === "inline-math") ||
+        Object.keys(attrs).length !== 1
+      );
     if (value.isEmbed) {
       if (type === "image") {
         if (!imageAttrs(value.attrs)) return true;
@@ -736,7 +745,7 @@ export const TABLE_PART_OUTER: Record<string, string[]> = {
  * embed stored in a paragraph that was deleted) can't continue it. */
 export function codeHolds(type: string | null, parents: readonly unknown[]) {
   if (type === "hard-break") return true;
-  if (type === "image") return false;
+  if (type === "image" || type === "inline-math") return false;
   return markerName(parents.at(-1)) === "code-block";
 }
 
@@ -905,6 +914,7 @@ export function decode(spans: readonly A.Span[]) {
       if (inCode() && !codeHolds(type, value.parents)) close();
       ensureText();
       if (type === "hard-break") leaf(LineBreak);
+      else if (type === "inline-math" && !unreadable) leaf(InlineMath.of(String(attrs.tex)));
       else if (type === "image") {
         // An image this build can't read, or whose src it must not render.
         if (unreadable) {
@@ -960,13 +970,15 @@ export function decode(spans: readonly A.Span[]) {
       type === VIEW_BLOCK && !inText && readViewNode(attrs) && Object.values(attrs).every(scalar)
         ? attrs
         : null;
-    const builtIn = type === "horizontal-rule" || !!dataframe || !!view;
+    const math = type === "display-math" && !unreadable && !inText;
+    const builtIn = math || type === "horizontal-rule" || !!dataframe || !!view;
     let desc = builtIn || unreadable ? null : descriptor(type, attrs);
     // The node itself nests the same way. A table part no container in its
     // chain holds is drawn inside the table containers it needs
     // (TABLE_PART_OUTER), which have no marker of their own.
-    const own =
-      type === "horizontal-rule"
+    const own = math
+      ? DisplayMath
+      : type === "horizontal-rule"
         ? HorizontalRule
         : dataframe
           ? PagesDataframe
@@ -1045,6 +1057,7 @@ export function decode(spans: readonly A.Span[]) {
         unknownInline(value);
       } else leaf(PagesUnknownBlock.of(unknownValue(value)));
     } else if (type === "horizontal-rule") leaf(HorizontalRule);
+    else if (math) leaf(DisplayMath.of(String(attrs.tex)));
     else if (dataframe) leaf(PagesDataframe.of(dataframe as Dataframe));
     else if (view) leaf(PagesView.of(view as View));
     else open(desc!.tag, true, type);
@@ -1105,6 +1118,8 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     else if (node.type === LineBreak.type) {
       if (code) spans.push({ type: "text", value: "\n", marks: toMarks(node.marks) });
       else marker("hard-break", parents, {}, true);
+    } else if (node.type === InlineMath) {
+      marker("inline-math", parents, { tex: String(node.tag.param) }, true);
     } else if (node.type === PagesImage) {
       validateImage(node.tag.param);
       marker("image", parents, node.tag.param as Attributes, true);
@@ -1123,6 +1138,10 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     }
     if (node.type === PagesDataframe) {
       marker(DATAFRAME_BLOCK, parents, node.tag.param as Attributes);
+      return;
+    }
+    if (node.type === DisplayMath) {
+      marker("display-math", parents, { tex: String(node.tag.param) });
       return;
     }
     if (node.type === PagesView) {

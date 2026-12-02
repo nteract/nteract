@@ -784,6 +784,9 @@ importers:
       fractional-indexing:
         specifier: 4.0.0
         version: 4.0.0
+      katex:
+        specifier: ^0.16.38
+        version: 0.16.38
       lucide-react:
         specifier: 1.17.0
         version: 1.17.0(react@19.2.7)
@@ -794,8 +797,8 @@ importers:
         specifier: 4.7.0
         version: 4.7.0
       pele:
-        specifier: 1.5.2
-        version: 1.5.2
+        specifier: 1.8.0
+        version: 1.8.0
       react:
         specifier: 19.2.7
         version: 19.2.7
@@ -7914,10 +7917,6 @@ packages:
 
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
-
-  pele@1.5.2:
-    resolution: {integrity: sha512-t1XarodlFluWbSy8eXE4PnkFNXUaP1qLUUKJANHiZpTM0VgDoLCEv9CENj3iHM8s507QXyRdSJFMDiZCmkvtGg==}
-    engines: {node: '>=20'}
 
   pele@1.8.0:
     resolution: {integrity: sha512-AYmHttE70cwNJVXdfPMCANGivFlmc3bGGpMG0GqH5S5vE3RgtEuLlkqbhRfe94Csv/ZEd1TUbv2dMUHpw4p1Bg==}
@@ -16832,8 +16831,6 @@ snapshots:
   pathe@1.1.2: {}
 
   pathe@2.0.3: {}
-
-  pele@1.5.2: {}
 
   pele@1.8.0: {}
 

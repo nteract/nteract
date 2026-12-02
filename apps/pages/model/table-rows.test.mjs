@@ -717,11 +717,10 @@ test("a row read alone gives each cell as the serializer writes it", () => {
   rowIds.forEach((id, row) =>
     assert.equal(read(id).markdown, tableLines[row === 0 ? 0 : row + 1], `row ${row}`),
   );
-  // Dollars in two cells read as math across the line, so the line escapes
-  // them; neither cell holds a pair, so the cells do not.
+  // Each cell reports the same escaped literal dollars as the complete row.
   const dollars = read(rowIds[5]);
   assert.equal(dollars.markdown, "| \\$x | y\\$ |");
-  assert.deepEqual(dollars.cells, ["$x", "y$"]);
+  assert.deepEqual(dollars.cells, ["\\$x", "y\\$"]);
   const backtick = read(rowIds[1]);
   assert.deepEqual(backtick.cells, ["use \\`foo", "bar"]);
   assert.equal(backtick.markdown, "| use \\`foo | bar |");

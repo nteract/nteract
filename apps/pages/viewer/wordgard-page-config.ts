@@ -1,6 +1,7 @@
 // The Page document's editor vocabulary, shared by the editor
 // (WordgardEditor.tsx) and the read-only card shell (card-shell.ts), so a
 // card draws every node the way the Page does.
+import { mathShapes } from "./wordgard-math.ts";
 import { Wordgard, Decoration } from "wordgard/editor";
 import { GardState } from "wordgard/state";
 import { tables } from "wordgard/table";
@@ -38,6 +39,7 @@ export type ViewReplicasLike = import("./wordgard-views.ts").ViewReplicasLike;
 
 /** The block and mark node types every Page editor holds. */
 export const pageNodes = () => [
+  ...mathShapes,
   blockDoc(),
   paragraph(),
   heading(),
