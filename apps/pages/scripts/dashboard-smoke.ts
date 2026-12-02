@@ -1,4 +1,3 @@
-// @ts-check
 // Dashboard, Sift-style Project overflow, Search dedup, and Inbox E2E.
 // Covers the real browser interactions and layout invariants added across the
 // unified dashboard shell:
@@ -21,7 +20,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   createMcpClient,
   createStepLogger,
@@ -31,22 +30,33 @@ import {
 } from "./smoke-harness.ts";
 import { pageIdOf } from "./page-address.mjs";
 
+interface DashboardReport {
+  completed: string[];
+  errors: string[];
+  cleaned: boolean;
+  failure: string | null;
+}
+
+interface ProjectSeed {
+  project_id: string;
+  title: string;
+  description: string;
+}
+
 const { origin, output, keys } = await smokeEnv({
   defaultOutput: "/tmp/pages-dashboard-e2e",
   requireKeys: true,
   keyHint: "Run through local-sharing-e2e.mjs --dashboard for fixture API keys",
 });
-/** @type {{ completed: string[], errors: string[], cleaned: boolean, failure: string | null }} */
-const report = { completed: [], errors: [], cleaned: false, failure: null };
+const report: DashboardReport = { completed: [], errors: [], cleaned: false, failure: null };
 const complete = createStepLogger("Dashboard E2E", report);
 
 const callMcp = createMcpClient({ origin, keys, driver: "Dashboard E2E agent" });
-/**
- * @param {string} operation
- * @param {Record<string, unknown>} [args]
- * @param {string} [who]
- */
-async function mcp(operation, args = {}, who = "owner") {
+async function mcp(
+  operation: string,
+  args: Record<string, unknown> = {},
+  who = "owner",
+): Promise<any> {
   const { isError, body } = await callMcp(who, operation, args);
   assert.notEqual(isError, true, `${who} ${operation}: ${JSON.stringify(body)}`);
   return body;
@@ -55,8 +65,7 @@ async function mcp(operation, args = {}, who = "owner") {
 const nonce = () => crypto.randomUUID();
 
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
-/** @type {import("@playwright/test").Page[]} */
-const openPages = [];
+const openPages: Page[] = [];
 
 try {
   // Seed 7 Projects (crossing the 5-Project inline cap), including one with a
@@ -77,8 +86,7 @@ try {
         "Personal Tinker training runs, Inkling local setup, evaluation sweeps, and the Klondike experiments tracked across weekly notes.",
     },
   ];
-  /** @type {Array<{ project_id: string, title: string, description: string }>} */
-  const projects = [];
+  const projects: ProjectSeed[] = [];
   for (const spec of projectSpecs) {
     const created = await mcp("manage_project", {
       action: "create",
@@ -137,7 +145,7 @@ try {
     nonce: nonce(),
   });
   const readQuartz = await mcp("read_page", { page_id: quartzBoth.page_id }, "editor");
-  const paragraph = readQuartz.blocks.find((/** @type {unknown} */ block) =>
+  const paragraph = readQuartz.blocks.find((block: unknown) =>
     JSON.stringify(block).includes("Quartz samples"),
   );
   assert.ok(paragraph, "expected paragraph block in Quartz notes");
@@ -200,10 +208,10 @@ try {
         ]);
         return (
           (quartzRes.results ?? []).some(
-            (/** @type {{ page_id: string }} */ hit) => hit.page_id === quartzBoth.page_id,
+            (hit: { page_id: string }) => hit.page_id === quartzBoth.page_id,
           ) &&
           (klondikeRes.results ?? []).some(
-            (/** @type {{ page_id: string }} */ hit) => hit.page_id === tinkerPage.page_id,
+            (hit: { page_id: string }) => hit.page_id === tinkerPage.page_id,
           )
         );
       },
@@ -324,9 +332,7 @@ try {
     project_id: tinkerProject.project_id,
   });
   assert.ok(
-    (projectPages.pages ?? []).some(
-      (/** @type {{ page_id: string }} */ p) => p.page_id === createdInProjectId,
-    ),
+    (projectPages.pages ?? []).some((p: { page_id: string }) => p.page_id === createdInProjectId),
     "banner Add Page created the new Page inside the active Project",
   );
   await page.goto(`${origin}/?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`);
