@@ -1,6 +1,7 @@
 import { Leaf } from "wordgard/doc";
 import { Command, deleteUnit, insertText } from "wordgard/command";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
+import { DisplayMath } from "../model/math-nodes.ts";
 import { CodeBlock, CodeBlockLanguage } from "./wordgard-model.ts";
 import { insideStringOrComment, languageFor } from "./code-highlight.ts";
 import { lineEnd, lineStart, selectedCode, sourceOf } from "./wordgard-code-indent.ts";
@@ -38,6 +39,17 @@ const BRACKETS: Record<string, readonly string[]> = { Rust: ["(", "[", "{", '"']
 const STRING_PREFIXES: Record<string, readonly string[]> = {
   Python: ["f", "fr", "rf", "r", "u", "b", "br", "rb", "F", "FR", "RF", "R", "U", "B", "BR", "RB"],
 };
+
+const LATEX_BRACKET_CONFIG: BracketConfig = {
+  brackets: ["(", "[", "{"],
+  prefixes: [],
+  wordChars: "",
+};
+
+const configForBlock = (block: SelectedCode["block"]): BracketConfig =>
+  block.node.type === DisplayMath.type
+    ? LATEX_BRACKET_CONFIG
+    : bracketConfig(block.node.mark(CodeBlockLanguage));
 
 /**
  * What closes in a code block of `stored` language: the brackets, with
@@ -119,7 +131,7 @@ const passCloser: Transaction.Effect.Type<number> = Transaction.Effect.define({
 function onCaretLine(positions: readonly number[], doc: WGDoc, selection: GardSelection): number[] {
   if (!(selection instanceof GardSelection.Text)) return [];
   const block = doc.resolve(selection.head).textblockParent;
-  if (block?.node.type !== CodeBlock.type) return [];
+  if (block?.node.type !== CodeBlock.type && block?.node.type !== DisplayMath.type) return [];
   const source = sourceOf(block.node);
   const head = selection.head - block.start;
   const from = block.start + lineStart(source, head);
@@ -256,7 +268,7 @@ export function typeBracket(
   if (userEvent !== "input.type" || [...insert].length !== 1) return false;
   const code = selectedCode(state);
   if (!code || from !== state.selection.from || to !== state.selection.to) return false;
-  const config = bracketConfig(code.block.node.mark(CodeBlockLanguage));
+  const config = configForBlock(code.block);
   for (const token of config.brackets) {
     if (token.length !== 1) continue;
     const close = closing(token);
@@ -287,7 +299,7 @@ export function deleteBracketPair(
   if (!code || code.from !== code.to) return false;
   const { start, source, from } = code;
   const open = source[from - 1];
-  const { brackets } = bracketConfig(code.block.node.mark(CodeBlockLanguage));
+  const { brackets } = configForBlock(code.block);
   if (!open || !brackets.includes(open) || source[from] !== closing(open)) return false;
   return {
     changes: { from: start + from - 1, to: start + from + 1 },

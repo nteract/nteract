@@ -72,6 +72,19 @@ export function inlineEquationMarkdown(tex: string, beforeDigit: boolean): strin
   return "$" + fence + " " + tex + " " + fence + "$";
 }
 
+const BARE_TEX_OPEN = /^\\begin\{([A-Za-z][A-Za-z0-9*]*)\}/;
+const CODE_FENCE_OPEN = /^`{3,}[^`]*$|^~{3,}/;
+
+export function needsMathCodeFence(tex: string): boolean {
+  return (
+    !tex.trim() ||
+    tex.split("\n").some((line) => {
+      const trimmed = line.trim();
+      return /^\${2,}$/.test(trimmed) || CODE_FENCE_OPEN.test(trimmed);
+    })
+  );
+}
+
 export function installMathRules(md: MarkdownIt) {
   md.inline.ruler.before("escape", "pages_inline_math", (state: InlineState, silent: boolean) => {
     if (state.env.commentBody) return false;
@@ -104,11 +117,13 @@ export function installMathRules(md: MarkdownIt) {
         if (
           token.type === "fence" &&
           token.markup.startsWith("`") &&
-          token.info.trim() === "math" &&
-          token.content.trim()
+          token.info.trim().toLowerCase() === "math"
         ) {
-          token.type = "pages_display_math";
-          token.content = token.content.replace(/\n$/, "");
+          const tex = token.content.replace(/\n$/, "");
+          if (tex === "" || !/[\u0000\r]/.test(tex)) {
+            token.type = "pages_display_math";
+            token.content = tex;
+          }
         }
       }
     },
@@ -129,13 +144,15 @@ export function installMathRules(md: MarkdownIt) {
         if (tex.includes("$$") || first.startsWith("$$$")) return false;
       } else {
         if (tex) return false;
-        for (
-          last++;
-          last < end && line(last) && line(last) !== "$$" && state.sCount[last] >= state.blkIndent;
-          last++
-        ) {}
-        if (last >= end || line(last) !== "$$" || state.sCount[last] < state.blkIndent)
-          return false;
+        // markdown-it adjusts line offsets as it enters quotes and list items.
+        // Look for the next delimiter in this block's current view of the source.
+        for (last = start + 1; last < end; last++) {
+          const inner = line(last);
+          if (!inner) continue;
+          if (state.sCount[last] < state.blkIndent || CODE_FENCE_OPEN.test(inner)) return false;
+          if (inner === "$$") break;
+        }
+        if (last === end) return false;
         tex = state.getLines(start + 1, last, state.blkIndent, false);
       }
       if (!tex.trim()) return false;
@@ -144,6 +161,47 @@ export function installMathRules(md: MarkdownIt) {
       token.map = [start, last + 1];
       token.content = tex;
       state.line = last + 1;
+      return true;
+    },
+    { alt: ["paragraph", "reference", "blockquote", "list"] },
+  );
+
+  // Jupyter / nteract parity: standalone `\begin{Env}...\end{Env}` paragraphs
+  // and fenced `\[\n...\n\]` blocks import as display math blocks. Single-line
+  // `\[...\]` stays CommonMark escaped brackets (e.g. `\[view: daily\]`).
+  md.block.ruler.before(
+    "paragraph",
+    "pages_jupyter_display_math",
+    (state: BlockState, start: number, end: number, silent: boolean) => {
+      if (state.env.commentBody || state.sCount[start] - state.blkIndent >= 4) return false;
+      const line = (n: number) =>
+        state.src.slice(state.bMarks[n] + state.tShift[n], state.eMarks[n]);
+      const firstTrimmed = line(start).trim();
+      const envMatch = BARE_TEX_OPEN.exec(firstTrimmed);
+      const isBracket = !envMatch && firstTrimmed === "\\[";
+      if (!envMatch && !isBracket) return false;
+
+      let last = start + 1;
+      while (last < end && line(last).trim() && state.sCount[last] >= state.blkIndent) last++;
+
+      const raw = state.getLines(start, last, state.blkIndent, false);
+      const trimmed = raw.trim();
+      let tex: string | null = null;
+      if (envMatch) {
+        const closing = `\\end{${envMatch[1]}}`;
+        if (trimmed.endsWith(closing) && trimmed.length > envMatch[0].length + closing.length) {
+          tex = trimmed;
+        }
+      } else if (last > start + 2 && line(last - 1).trim() === "\\]") {
+        const inner = state.getLines(start + 1, last - 1, state.blkIndent, false);
+        if (inner.trim()) tex = inner;
+      }
+      if (!tex) return false;
+      if (silent) return true;
+      const token = state.push("pages_display_math", "", 0);
+      token.map = [start, last];
+      token.content = tex;
+      state.line = last;
       return true;
     },
     { alt: ["paragraph", "reference", "blockquote", "list"] },

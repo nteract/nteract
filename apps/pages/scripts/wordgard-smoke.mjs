@@ -578,23 +578,37 @@ try {
   await inlinePopover.getByRole("button", { name: "Done", exact: true }).click();
   await expect(inlinePopover).toHaveCount(0);
   await expect(content(b).locator(".pages-equation annotation").first()).toHaveText("x^3");
-  // Display equation expands in place; Escape reverts and click-outside commits.
+  // Display equation opens as a realtime Wordgard textblock with live multiline preview.
   await a.getByRole("button", { name: "Edit equation: \\frac{a}{b}", exact: true }).click();
-  const displayCard = content(a).locator(".pages-equation-card");
-  await expect(displayCard).toBeVisible();
-  await displayCard.getByLabel("LaTeX equation").fill("\\frac{c}{d}");
-  await displayCard.getByLabel("LaTeX equation").press("Escape");
-  await expect(displayCard).toHaveCount(0);
-  await expect(content(a).locator(".pages-equation-display annotation").first()).toHaveText(
-    "\\frac{a}{b}",
-  );
-  await a.getByRole("button", { name: "Edit equation: \\frac{a}{b}", exact: true }).click();
-  await expect(displayCard).toBeVisible();
-  await displayCard.getByLabel("LaTeX equation").fill("\\frac{a+1}{b}");
+  const displayPreview = content(a).locator(".pages-equation-live-preview");
+  const displaySource = content(a).locator("pre.pages-equation-source");
+  await expect(displayPreview).toBeVisible();
+  await expect(displaySource).toBeVisible();
+  await a.keyboard.press("End");
+  await a.keyboard.type(" \\\\");
+  await a.keyboard.press("Enter");
+  await a.keyboard.type("d = 32");
+  await expect(displayPreview.locator("mtr")).toHaveCount(2);
+  // Real-time CRDT sync reaches peer B immediately while peer A is still editing.
+  await expect(content(b).locator(".pages-equation-display mtr")).toHaveCount(2);
+  // Clicking Done collapses back to the quiet rendered equation.
+  await content(a)
+    .locator(".pages-equation-live-bar")
+    .getByRole("button", { name: "Done", exact: true })
+    .click();
+  await expect(displayPreview).toHaveCount(0);
+  await expect(content(a).locator(".pages-equation-display mtr")).toHaveCount(2);
+  // Typing $$$ opens a fresh realtime DisplayMath textblock; Mod+Enter collapses it.
   await content(a).locator("p").first().click();
-  await expect(displayCard).toHaveCount(0);
+  await a.keyboard.press("End");
+  await a.keyboard.press("Enter");
+  await a.keyboard.type("$$$");
+  await expect(content(a).locator("pre.pages-equation-source")).toBeVisible();
+  await a.keyboard.type("y = 7");
+  await a.keyboard.press("ControlOrMeta+Enter");
+  await expect(content(a).locator(".pages-equation-live-preview")).toHaveCount(0);
   await expect(content(b).locator(".pages-equation-display annotation").first()).toHaveText(
-    "\\frac{a+1}{b}",
+    "y = 7",
   );
   await expect(
     content(a).locator(".wordgard-diagram-canvas foreignObject math msup").first(),

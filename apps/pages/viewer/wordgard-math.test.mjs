@@ -32,6 +32,21 @@ for (const name of [
   if (dom.window[name]) globalThis[name] ??= dom.window[name];
 }
 globalThis.PointerEvent ??= dom.window.MouseEvent;
+globalThis.DOMRect ??= class DOMRect {
+  constructor(x = 0, y = 0, width = 0, height = 0) {
+    this.x = x;
+    this.y = y;
+    this.width = width;
+    this.height = height;
+    this.left = x;
+    this.top = y;
+    this.right = x + width;
+    this.bottom = y + height;
+  }
+  toJSON() {
+    return { ...this };
+  }
+};
 globalThis.ResizeObserver ??= class {
   observe() {}
   disconnect() {}
@@ -52,29 +67,39 @@ dom.window.Range.prototype.getBoundingClientRect = emptyRect;
 dom.window.document.elementFromPoint = () => null;
 
 const { Wordgard } = await import("wordgard/editor");
-const { GardState } = await import("wordgard/state");
+const { GardSelection, GardState, Transaction } = await import("wordgard/state");
+const { Command, deleteUnit, enter, insertText } = await import("wordgard/command");
 const { Leaf } = await import("wordgard/doc");
-const { schema, decode } = await import("./wordgard-model.ts");
-const { DisplayMath, InlineMath } = await import("../model/math-nodes.ts");
+const { schema, decode, Paragraph } = await import("./wordgard-model.ts");
+const { DisplayMath, DisplayMathLegacy, InlineMath, displayMathSource } =
+  await import("../model/math-nodes.ts");
 const {
   activeInlineMathTarget,
   closeMathEditor,
+  collapseDisplayMath,
   commitMathEditor,
   deleteMathEditorNode,
+  editingDisplayMath,
   mathEditorField,
+  mathInputRule,
   mathShapes,
+  openDisplayMath,
   openMathEditor,
   preloadKatex,
+  tripleDollarInputRule,
   updateMathDraft,
   wordgardMathEditing,
 } = await import("./wordgard-math.ts");
+const { lineDisplayMathFence } = await import("./wordgard-shortcuts.ts");
+const { codeBrackets } = await import("./wordgard-code-brackets.ts");
+const { exitBlock } = await import("./wordgard-leave-block.ts");
 const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const { MathPopover } = await import("./MathPopover.tsx");
 
-function createMathEditor({ readOnly = false } = {}) {
-  const spans = [
+function createMathEditor({ readOnly = false, legacyDisplay = false, spans: customSpans } = {}) {
+  const spans = customSpans ?? [
     { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
     { type: "text", value: "Area " },
     {
@@ -82,17 +107,38 @@ function createMathEditor({ readOnly = false } = {}) {
       value: { type: "inline-math", parents: [], attrs: { tex: "x^2" }, isEmbed: true },
     },
     { type: "text", value: "." },
-    {
-      type: "block",
-      value: { type: "display-math", parents: [], attrs: { tex: "\\frac{1}{2}" }, isEmbed: false },
-    },
+    ...(legacyDisplay
+      ? [
+          {
+            type: "block",
+            value: {
+              type: "display-math",
+              parents: [],
+              attrs: { tex: "\\frac{1}{2}" },
+              isEmbed: false,
+            },
+          },
+        ]
+      : [
+          {
+            type: "block",
+            value: { type: "display-math", parents: [], attrs: {}, isEmbed: false },
+          },
+          { type: "text", value: "\\frac{1}{2}" },
+        ]),
+    { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
+    { type: "text", value: "After" },
   ];
   const state = GardState.create({
     doc: decode(spans).doc,
     config: [
       ...schema.elements.map((e) => GardState.schemaElement.of(e)),
       ...mathShapes,
+      tripleDollarInputRule,
+      mathInputRule,
       ...wordgardMathEditing(),
+      lineDisplayMathFence,
+      ...codeBrackets,
       ...(readOnly ? [GardState.readOnly.of(true)] : []),
     ],
   });
@@ -101,10 +147,22 @@ function createMathEditor({ readOnly = false } = {}) {
   return editor;
 }
 
-function findMathPos(doc, type) {
+function findDisplayBlock(doc) {
   let found = null;
   doc.iterate((node, pos) => {
-    if (node.isLeaf && node.type === type) {
+    if (node.isPlot && node.type === DisplayMath.type) {
+      found = { pos, node, tex: displayMathSource(node) };
+      return false;
+    }
+    return undefined;
+  });
+  return found;
+}
+
+function findInlineMath(doc) {
+  let found = null;
+  doc.iterate((node, pos) => {
+    if (node.isLeaf && node.type === InlineMath) {
       found = { pos, tex: String(node.param) };
       return false;
     }
@@ -113,119 +171,253 @@ function findMathPos(doc, type) {
   return found;
 }
 
-test("display math opens an in-place card, edits live, and commits via Done or Mod-Enter", () => {
+test("display math opens realtime textblock with live multiline preview and collapses on Done or move-out", async () => {
+  await preloadKatex();
   const editor = createMathEditor();
   try {
     const displayTrigger = editor.dom.querySelector('.pages-equation-display [role="button"]');
-    assert.ok(displayTrigger, "display trigger rendered");
+    assert.ok(displayTrigger, "collapsed display trigger rendered");
     assert.equal(displayTrigger.getAttribute("aria-label"), "Edit equation: \\frac{1}{2}");
 
     displayTrigger.click();
     editor.flush();
 
-    assert.equal(document.querySelector("dialog"), null, "no modal dialog is opened");
-    const card = editor.dom.querySelector(".pages-equation-card");
-    assert.ok(card, "in-place display card mounts");
-    const textarea = card.querySelector("textarea");
-    assert.ok(textarea);
-    assert.equal(textarea.value, "\\frac{1}{2}");
-
-    textarea.value = "\\frac{2}{3}";
-    textarea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    editor.flush();
-
-    assert.equal(editor.state.field(mathEditorField).draft, "\\frac{2}{3}");
-
-    // Mod-Enter commits the edit and collapses the card.
-    textarea.dispatchEvent(
-      new dom.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }),
+    assert.equal(document.querySelector("dialog"), null);
+    assert.ok(
+      editor.dom.querySelector(".pages-equation-live-preview"),
+      "live preview header mounted",
     );
-    editor.flush();
-
-    assert.equal(editor.state.field(mathEditorField).name, "idle");
-    assert.equal(editor.dom.querySelector(".pages-equation-card"), null);
-    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "\\frac{2}{3}");
-  } finally {
-    editor.dom.remove();
-  }
-});
-
-test("peer edit elsewhere keeps the mounted display textarea intact and remaps commit pos", () => {
-  const editor = createMathEditor();
-  try {
-    const displayInfo = findMathPos(editor.state.doc, DisplayMath);
-    openMathEditor(editor, displayInfo.pos, { display: true });
-    editor.flush();
-
-    const textareaBefore = editor.dom.querySelector(".pages-equation-card textarea");
-    assert.ok(textareaBefore);
-
-    textareaBefore.value = "a^2 + b^2 = c^2";
-    textareaBefore.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    editor.flush();
-
-    // Simulate a remote peer inserting text before the display equation.
-    editor.dispatch({ changes: { from: 1, insert: [Leaf.text("Prefix text ")] } });
-    editor.flush();
-
-    const textareaAfter = editor.dom.querySelector(".pages-equation-card textarea");
-    assert.equal(textareaAfter, textareaBefore, "textarea DOM node is not remounted");
-    assert.equal(textareaAfter.value, "a^2 + b^2 = c^2");
-    assert.equal(editor.state.field(mathEditorField).name, "editing");
-    assert.equal(
-      editor.state.field(mathEditorField).pos,
-      findMathPos(editor.state.doc, DisplayMath).pos,
+    assert.ok(
+      editor.dom.querySelector("pre.pages-equation-source"),
+      "editable Wordgard pre mounted",
     );
+    assert.ok(editor.dom.querySelector(".pages-equation-live-bar"), "footer bar mounted");
 
-    assert.equal(commitMathEditor(editor), true);
-    editor.flush();
-    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "a^2 + b^2 = c^2");
-  } finally {
-    editor.dom.remove();
-  }
-});
-
-test("peer edit to the same display equation enters conflict without wiping local draft", () => {
-  const editor = createMathEditor();
-  try {
-    const displayInfo = findMathPos(editor.state.doc, DisplayMath);
-    openMathEditor(editor, displayInfo.pos, { display: true });
-    editor.flush();
-
-    const textarea = editor.dom.querySelector(".pages-equation-card textarea");
-    textarea.value = "y = mx + b";
-    textarea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    editor.flush();
-
-    // Peer overwrites the same display equation.
+    // Edit directly in the Wordgard DisplayMath textblock with bare `\\` multiline.
+    const info = findDisplayBlock(editor.state.doc);
     editor.dispatch({
       changes: {
-        from: displayInfo.pos,
-        to: displayInfo.pos + 1,
-        insert: [DisplayMath.of("E = mc^2")],
+        from: info.pos + 1,
+        to: info.pos + 1 + info.node.contentLength,
+        insert: [Leaf.text("x = 2 \\\\"), Leaf.text("\n"), Leaf.text("d = 32")],
       },
     });
     editor.flush();
 
-    const state = editor.state.field(mathEditorField);
-    assert.equal(state.name, "conflict");
-    const currentTextarea = editor.dom.querySelector(".pages-equation-card textarea");
-    assert.ok(currentTextarea);
-    assert.equal(currentTextarea.value, "y = mx + b");
-    assert.ok(editor.dom.querySelector(".pages-equation-card.is-conflict"));
+    const previewMath = editor.dom.querySelector(".pages-equation-live-preview mtable");
+    assert.ok(previewMath, "bare top-level \\\\ renders as multiline mtable in MathML");
+    assert.equal(editor.dom.querySelectorAll(".pages-equation-live-preview mtr").length, 2);
 
-    // Implicit commit refuses to silently overwrite peer's edit.
-    assert.equal(commitMathEditor(editor, { allowEmptyRevert: true }), false);
-    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "E = mc^2");
-
-    // Clicking Overwrite commits local draft explicitly.
-    const overwriteBtn = editor.dom.querySelector(".pages-equation-btn-primary");
-    assert.equal(overwriteBtn.textContent, "Overwrite");
-    overwriteBtn.click();
+    // Clicking Done collapses back to the quiet rendered equation.
+    const doneBtn = editor.dom.querySelector(
+      ".pages-equation-live-bar .pages-equation-btn-primary",
+    );
+    assert.ok(doneBtn);
+    doneBtn.click();
     editor.flush();
 
-    assert.equal(editor.state.field(mathEditorField).name, "idle");
-    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "y = mx + b");
+    assert.equal(editor.state.field(editingDisplayMath).size, 0);
+    assert.equal(editor.dom.querySelector(".pages-equation-live-preview"), null);
+    assert.ok(editor.dom.querySelector(".pages-equation-display mtable"));
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("remote peer edits inside an open DisplayMath textblock merge live without remounting preview", async () => {
+  await preloadKatex();
+  const editor = createMathEditor();
+  try {
+    const info = findDisplayBlock(editor.state.doc);
+    openDisplayMath(editor, info.pos);
+    editor.flush();
+
+    const previewBefore = editor.dom.querySelector(".pages-equation-live-preview");
+    assert.ok(previewBefore);
+
+    // Simulate a remote peer appending ` + 1` inside the open DisplayMath textblock.
+    editor.dispatch({
+      changes: { from: info.pos + 1 + info.node.contentLength, insert: [Leaf.text(" + 1")] },
+      annotations: Transaction.remote.of(true),
+    });
+    editor.flush();
+
+    assert.equal(
+      editor.dom.querySelector(".pages-equation-live-preview"),
+      previewBefore,
+      "preview widget stays mounted across remote edits",
+    );
+    assert.equal(findDisplayBlock(editor.state.doc).tex, "\\frac{1}{2} + 1");
+    assert.equal(
+      editor.dom.querySelector(".pages-equation-live-preview annotation")?.textContent,
+      "\\frac{1}{2} + 1",
+    );
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("remote selection inside a collapsed DisplayMath block clamps to block edge", () => {
+  const editor = createMathEditor();
+  try {
+    const info = findDisplayBlock(editor.state.doc);
+    editor.dispatch({
+      selection: GardSelection.cursor(info.pos + 2),
+      annotations: Transaction.remote.of(true),
+    });
+    editor.flush();
+
+    assert.equal(
+      editor.state.field(editingDisplayMath).size,
+      0,
+      "remote cursor does not open block",
+    );
+    assert.ok(
+      editor.state.selection.head === info.pos ||
+        editor.state.selection.head === info.pos + info.node.length,
+      "remote selection clamps to visible block boundary",
+    );
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("opening a legacy display-math leaf does not mutate the doc; committing an edit upgrades it to a textblock", () => {
+  const editor = createMathEditor({ legacyDisplay: true });
+  try {
+    const docBefore = editor.state.doc;
+    const trigger = editor.dom.querySelector('.pages-equation-display [role="button"]');
+    assert.ok(trigger);
+    trigger.click();
+    editor.flush();
+
+    // Opening leaves the document unchanged so two peers inspecting it never duplicate it.
+    assert.equal(editor.state.doc, docBefore, "opening a legacy leaf writes nothing");
+    const active = editor.state.field(mathEditorField);
+    assert.equal(active.name, "editing");
+    assert.equal(active.display, true);
+    assert.equal(active.draft, "\\frac{1}{2}");
+
+    // Closing without changes leaves the legacy leaf intact.
+    closeMathEditor(editor);
+    editor.flush();
+    assert.equal(editor.state.doc, docBefore);
+
+    // Committing an actual edit promotes it atomically to a realtime DisplayMath textblock.
+    trigger.click();
+    editor.flush();
+    updateMathDraft(editor, "\\frac{3}{4}");
+    assert.equal(commitMathEditor(editor), true);
+    editor.flush();
+
+    const upgraded = findDisplayBlock(editor.state.doc);
+    assert.ok(upgraded, "edited legacy leaf promoted to DisplayMath textblock");
+    assert.equal(upgraded.tex, "\\frac{3}{4}");
+    let legacyCount = 0;
+    editor.state.doc.iterate((node) => {
+      if (node.type === DisplayMathLegacy) legacyCount++;
+    });
+    assert.equal(legacyCount, 0);
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("$$$ input rule and $$ + Enter open an empty DisplayMath textblock, and Backspace reverts it", () => {
+  const spans = [
+    { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
+  ];
+  const editor = createMathEditor({ spans });
+  try {
+    // Type `$$$` via insertText so InputRules run.
+    for (const ch of "$$$") {
+      Command.dispatch(editor, insertText, {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        insert: ch,
+        userEvent: "input.type",
+      });
+    }
+    editor.flush();
+
+    const opened = findDisplayBlock(editor.state.doc);
+    assert.ok(opened, "$$$ created a DisplayMath textblock");
+    assert.equal(opened.tex, "");
+    assert.ok(editor.dom.querySelector("pre.pages-equation-source"));
+
+    // Backspace on the empty DisplayMath block turns it back into a Paragraph.
+    Command.dispatch(editor, deleteUnit, "backward");
+    editor.flush();
+    assert.equal(findDisplayBlock(editor.state.doc), null);
+    assert.equal(editor.state.doc.content[0].type, Paragraph.type);
+
+    // Type `$$` and press Enter.
+    for (const ch of "$$") {
+      Command.dispatch(editor, insertText, {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        insert: ch,
+        userEvent: "input.type",
+      });
+    }
+    Command.dispatch(editor, enter);
+    editor.flush();
+
+    const fromEnter = findDisplayBlock(editor.state.doc);
+    assert.ok(fromEnter, "$$ + Enter created a DisplayMath textblock");
+    assert.equal(fromEnter.tex, "");
+
+    // Typing `{` inside DisplayMath auto-closes `}` while `'` stays a prime (no quote pairing).
+    Command.dispatch(editor, insertText, {
+      from: editor.state.selection.from,
+      to: editor.state.selection.to,
+      insert: "{",
+      userEvent: "input.type",
+    });
+    editor.flush();
+    assert.equal(findDisplayBlock(editor.state.doc).tex, "{}");
+
+    Command.dispatch(editor, insertText, {
+      from: editor.state.selection.from,
+      to: editor.state.selection.to,
+      insert: "'",
+      userEvent: "input.type",
+    });
+    editor.flush();
+    assert.equal(findDisplayBlock(editor.state.doc).tex, "{'}");
+
+    // Mod+Enter (exitBlock) leaves the block and collapses it.
+    const exit = exitBlock(editor);
+    assert.ok(exit);
+    editor.dispatch(exit);
+    editor.flush();
+    assert.equal(editor.state.field(editingDisplayMath).size, 0);
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("single-line $$x = 2$$ creates a collapsed DisplayMath textblock with caret after it", () => {
+  const spans = [
+    { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
+  ];
+  const editor = createMathEditor({ spans });
+  try {
+    for (const ch of "$$x = 2$$") {
+      Command.dispatch(editor, insertText, {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        insert: ch,
+        userEvent: "input.type",
+      });
+    }
+    editor.flush();
+
+    const created = findDisplayBlock(editor.state.doc);
+    assert.ok(created);
+    assert.equal(created.tex, "x = 2");
+    assert.equal(editor.state.field(editingDisplayMath).size, 0, "renders collapsed immediately");
+    assert.ok(editor.dom.querySelector('.pages-equation-display [role="button"]'));
   } finally {
     editor.dom.remove();
   }
@@ -252,200 +444,60 @@ test("inline math mounts active preview target, updates draft live, and commits 
     assert.equal(editor.state.field(mathEditorField).draft, "x^3");
     assert.equal(target.previewEl.dataset.tex, "x^3");
 
-    // Cancel discards draft.
     closeMathEditor(editor);
     editor.flush();
     assert.equal(editor.state.field(mathEditorField).name, "idle");
-    assert.equal(findMathPos(editor.state.doc, InlineMath).tex, "x^2");
+    assert.equal(findInlineMath(editor.state.doc).tex, "x^2");
 
-    // Reopen, edit, and commit.
-    const info = findMathPos(editor.state.doc, InlineMath);
-    openMathEditor(editor, info.pos, { display: false });
+    const info = findInlineMath(editor.state.doc);
+    openMathEditor(editor, info.pos);
     updateMathDraft(editor, "x^4");
     assert.equal(commitMathEditor(editor), true);
     editor.flush();
-    assert.equal(findMathPos(editor.state.doc, InlineMath).tex, "x^4");
-  } finally {
-    editor.dom.remove();
-  }
-});
+    assert.equal(findInlineMath(editor.state.doc).tex, "x^4");
 
-test("switching directly from display card to inline math commits the display edit first", () => {
-  const editor = createMathEditor();
-  try {
-    const displayInfo = findMathPos(editor.state.doc, DisplayMath);
-    openMathEditor(editor, displayInfo.pos, { display: true });
-    editor.flush();
-    updateMathDraft(editor, "\\pi r^2");
-
-    const inlineInfo = findMathPos(editor.state.doc, InlineMath);
-    assert.equal(openMathEditor(editor, inlineInfo.pos, { display: false }), true);
-    editor.flush();
-
-    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "\\pi r^2");
-    const active = editor.state.field(mathEditorField);
-    assert.equal(active.name, "editing");
-    assert.equal(active.display, false);
-    assert.equal(active.originalTex, "x^2");
-  } finally {
-    editor.dom.remove();
-  }
-});
-
-test("Backspace on an empty equation deletes the math node cleanly", () => {
-  const editor = createMathEditor();
-  try {
-    const displayInfo = findMathPos(editor.state.doc, DisplayMath);
-    openMathEditor(editor, displayInfo.pos, { display: true });
-    editor.flush();
-
+    // Backspace on empty inline deletes it cleanly.
+    const nextInfo = findInlineMath(editor.state.doc);
+    openMathEditor(editor, nextInfo.pos);
     updateMathDraft(editor, "");
     assert.equal(deleteMathEditorNode(editor), true);
     editor.flush();
-
-    assert.equal(editor.state.field(mathEditorField).name, "idle");
-    assert.equal(findMathPos(editor.state.doc, DisplayMath), null);
+    assert.equal(findInlineMath(editor.state.doc), null);
   } finally {
     editor.dom.remove();
   }
 });
 
-test("readOnly equations expose no edit buttons", () => {
-  const editor = createMathEditor({ readOnly: true });
-  try {
-    assert.equal(editor.dom.querySelector('.pages-equation [role="button"]'), null);
-    assert.equal(editor.dom.querySelector(".pages-equation-edit"), null);
-    assert.ok(editor.dom.querySelector(".pages-equation-copy"));
-  } finally {
-    editor.dom.remove();
-  }
-});
-
-test("deleting the first of two adjacent identical display equations never targets its neighbor", () => {
+test("deleting the first of two adjacent identical inline equations never targets its neighbor", () => {
   const spans = [
+    { type: "block", value: { type: "paragraph", parents: [], attrs: {}, isEmbed: false } },
     {
       type: "block",
-      value: { type: "display-math", parents: [], attrs: { tex: "a" }, isEmbed: false },
+      value: { type: "inline-math", parents: ["paragraph"], attrs: { tex: "a" }, isEmbed: true },
     },
     {
       type: "block",
-      value: { type: "display-math", parents: [], attrs: { tex: "a" }, isEmbed: false },
+      value: { type: "inline-math", parents: ["paragraph"], attrs: { tex: "a" }, isEmbed: true },
     },
   ];
-  const state = GardState.create({
-    doc: decode(spans).doc,
-    config: [
-      ...schema.elements.map((e) => GardState.schemaElement.of(e)),
-      ...mathShapes,
-      ...wordgardMathEditing(),
-    ],
-  });
-  const editor = new Wordgard({ state, parent: document.body });
-  editor.flush();
+  const editor = createMathEditor({ spans });
   try {
-    const first = findMathPos(editor.state.doc, DisplayMath);
-    openMathEditor(editor, first.pos, { display: true });
+    const first = findInlineMath(editor.state.doc);
+    openMathEditor(editor, first.pos);
     editor.flush();
 
     updateMathDraft(editor, "mine");
     editor.flush();
 
-    // Peer deletes the first display equation while the second (`a`) slides into its offset.
     editor.dispatch({ changes: { from: first.pos, to: first.pos + 1, insert: [] } });
     editor.flush();
 
     const active = editor.state.field(mathEditorField);
     assert.equal(active.name, "conflict");
-    assert.equal(active.pos, null, "deleted equation has no commit target");
-    assert.equal(active.draft, "mine", "local draft stays available to copy");
-
-    // Neither normal commit nor overwrite can touch the surviving neighbor.
+    assert.equal(active.pos, null);
+    assert.equal(active.draft, "mine");
     assert.equal(commitMathEditor(editor, { forceOverwrite: true }), false);
-    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "a");
-  } finally {
-    editor.dom.remove();
-  }
-});
-
-test("Ctrl+Enter and Cmd+Enter do not silently overwrite a display conflict", () => {
-  const editor = createMathEditor();
-  try {
-    const displayInfo = findMathPos(editor.state.doc, DisplayMath);
-    openMathEditor(editor, displayInfo.pos, { display: true });
-    editor.flush();
-
-    const textarea = editor.dom.querySelector(".pages-equation-card textarea");
-    textarea.value = "mine";
-    textarea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    editor.flush();
-
-    // Peer edits the same equation to `peer`.
-    editor.dispatch({
-      changes: {
-        from: displayInfo.pos,
-        to: displayInfo.pos + 1,
-        insert: [DisplayMath.of("peer")],
-      },
-    });
-    editor.flush();
-
-    const currentTextarea = editor.dom.querySelector(".pages-equation-card textarea");
-    currentTextarea.dispatchEvent(
-      new dom.window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
-    );
-    currentTextarea.dispatchEvent(
-      new dom.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }),
-    );
-    editor.flush();
-
-    assert.equal(editor.state.field(mathEditorField).name, "conflict");
-    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "peer");
-  } finally {
-    editor.dom.remove();
-  }
-});
-
-test("clicking outside keeps a display equation open when LaTeX has a KaTeX parse error", async () => {
-  await preloadKatex();
-  const editor = createMathEditor();
-  try {
-    const displayInfo = findMathPos(editor.state.doc, DisplayMath);
-    openMathEditor(editor, displayInfo.pos, { display: true });
-    editor.flush();
-
-    const textarea = editor.dom.querySelector(".pages-equation-card textarea");
-    textarea.value = "\\frac{";
-    textarea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    editor.flush();
-
-    const outside = document.createElement("p");
-    document.body.append(outside);
-    try {
-      outside.dispatchEvent(new dom.window.MouseEvent("pointerdown", { bubbles: true }));
-      editor.flush();
-
-      const active = editor.state.field(mathEditorField);
-      assert.equal(active.name, "editing", "card stays open on click-away with parse error");
-      assert.ok(active.error, "KaTeX parse error is surfaced");
-      assert.equal(document.activeElement, textarea, "textarea keeps focus so Escape/edits work");
-      assert.equal(
-        findMathPos(editor.state.doc, DisplayMath).tex,
-        "\\frac{1}{2}",
-        "incomplete LaTeX is not saved on click-away",
-      );
-
-      // Escape still closes the card when focus has moved to one of its buttons.
-      const cancelBtn = editor.dom.querySelector(".pages-equation-card .pages-equation-btn");
-      assert.ok(cancelBtn);
-      cancelBtn.focus();
-      cancelBtn.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      );
-      editor.flush();
-      assert.equal(editor.state.field(mathEditorField).name, "idle");
-    } finally {
-      outside.remove();
-    }
+    assert.equal(findInlineMath(editor.state.doc).tex, "a");
   } finally {
     editor.dom.remove();
   }
@@ -501,7 +553,6 @@ test("MathPopover ignores IME composition keys and reserves forceOverwrite for t
     const input = document.body.querySelector(".math-popover-input");
     assert.ok(input);
 
-    // IME Enter and Escape must not submit or cancel.
     act(() => {
       input.dispatchEvent(
         new dom.window.KeyboardEvent("keydown", {
@@ -521,7 +572,6 @@ test("MathPopover ignores IME composition keys and reserves forceOverwrite for t
     assert.equal(commits.length, 0);
     assert.equal(cancels.length, 0);
 
-    // Switch popover into conflict state: Enter must NOT pass forceOverwrite: true.
     act(() => {
       root.render(
         React.createElement(MathPopover, {
@@ -554,7 +604,6 @@ test("MathPopover ignores IME composition keys and reserves forceOverwrite for t
     assert.equal(commits.length, 1);
     assert.equal(commits[0].forceOverwrite, false);
 
-    // Explicitly clicking the Overwrite button passes forceOverwrite: true.
     const overwriteBtn = document.body.querySelector(".math-popover .pages-equation-btn-primary");
     assert.equal(overwriteBtn.textContent, "Overwrite");
     act(() => {
@@ -565,5 +614,18 @@ test("MathPopover ignores IME composition keys and reserves forceOverwrite for t
   } finally {
     act(() => root.unmount());
     host.remove();
+  }
+});
+
+test("readOnly equations expose no edit buttons and render collapsed", () => {
+  const editor = createMathEditor({ readOnly: true });
+  try {
+    assert.equal(editor.dom.querySelector('.pages-equation [role="button"]'), null);
+    assert.equal(editor.dom.querySelector(".pages-equation-edit"), null);
+    assert.equal(editor.dom.querySelector(".pages-equation-live-preview"), null);
+    assert.ok(editor.dom.querySelector(".pages-equation-copy"));
+    assert.ok(collapseDisplayMath);
+  } finally {
+    editor.dom.remove();
   }
 });

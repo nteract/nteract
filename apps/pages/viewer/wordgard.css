@@ -1401,16 +1401,21 @@ div.pages-equation .pages-equation-rendered {
   }
 }
 
-/* In-place display equation editor card. */
-.pages-equation-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--background);
-  overflow: hidden;
-  user-select: text;
+/* Suppress Wordgard's sharp node-selection box on active/open equations. */
+.wordgard-editor .wg-selected-node:has(> .pages-equation),
+.wordgard-editor .pages-equation.wg-selected-node {
+  outline-color: transparent;
 }
-.pages-equation-card.is-conflict {
-  border-color: var(--destructive);
+
+/* Live realtime display equation editor: preview header + native Wordgard
+   editable <pre> source + footer bar stitched into one card. */
+.pages-equation-live-preview {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--background);
+  user-select: none;
 }
 .pages-equation-card-preview {
   min-height: 56px;
@@ -1425,36 +1430,34 @@ div.pages-equation .pages-equation-rendered {
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.pages-equation-card-source {
-  border-top: 1px solid var(--border);
-  background: var(--muted);
-  padding: 10px 12px;
-}
-.pages-equation-input {
-  display: block;
-  width: 100%;
-  border: 0;
-  padding: 0;
+.wordgard-editor pre.pages-equation-source {
   margin: 0;
-  background: transparent;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--muted);
   color: var(--foreground);
   font-family: var(--output-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 13px;
   line-height: 1.5;
-  resize: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 2;
   outline: none;
-  box-sizing: border-box;
 }
-.pages-equation-input::placeholder {
-  color: var(--muted-foreground);
-}
-.pages-equation-card-bar {
+.pages-equation-live-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 8px;
+  margin-bottom: 8px;
+  padding: 6px 12px 10px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  background: var(--muted);
+  user-select: none;
 }
 .pages-equation-card-actions {
   display: flex;

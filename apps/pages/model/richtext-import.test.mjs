@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { decode, Code } from "./wordgard-doc.ts";
-import { readKind, readDescendants, readText } from "./native-read.ts";
+import { readKind, readDescendants, readText, readVisibleText } from "./native-read.ts";
 import {
   MATH_SYNTAX,
   exportMarkdown,
@@ -144,8 +144,11 @@ for (const [label, source] of [
 for (const [source, expected] of [
   ["The value is $x + 1$.", "inline-math"],
   ["$$\n\\frac{a}{b}\n$$", "display-math"],
+  ["$$\na = 1\n\nb = 2\n$$", "display-math"],
   ["$$x^2$$", "display-math"],
   ["```math\n\\frac{a}{b}\n\ny\n```", "display-math"],
+  ["\\begin{aligned}\nx &= 2 \\\\\nd &= 32\n\\end{aligned}", "display-math"],
+  ["\\[\n\\frac{a}{b}\n\\]", "display-math"],
   ["$`x^2`$2", "inline-math"],
   ["$a$$b$", "inline-math"],
   ["It costs $5 ($x$ per unit).", "inline-math"],
@@ -165,6 +168,69 @@ test("equations preserve neighbouring currency and refuse unsupported formatting
   assert.equal(mixed.firstChild.content[1].param, "x");
   assert.equal(unsupportedMarkdown("**$x$**")?.construct, "wrapped-math");
   assert.doesNotThrow(() => parseMarkdown("$a`b$<b>`"));
+});
+
+test("GFM/Jupyter display math rules handle blank lines, unclosed fences, and mixed prose safely", () => {
+  // Blank lines inside $$...$$ export cleanly as $$...$$ and round-trip.
+  const blankInside = parseAgentMarkdown("$$\na = 1\n\nb = 2\n$$");
+  assert.equal(exportMarkdown(blankInside), "$$\na = 1\n\nb = 2\n$$");
+
+  // Unclosed $$ never swallows subsequent paragraphs.
+  const unclosed = parseMarkdown("$$\na = 1\n\nb = 2");
+  assert.ok(!kinds(unclosed).includes("display-math"));
+
+  // Blank-only $$ stays literal.
+  const blankOnly = parseMarkdown("$$\n\n$$");
+  assert.ok(!kinds(blankOnly).includes("display-math"));
+
+  // Mixed prose around bare TeX or \[...\] stays a paragraph.
+  for (const prose of [
+    "Before \\begin{align}x &= y\\end{align} after",
+    "Before \\[ x \\] after",
+    "\\[ x \\] trailing",
+    "\\[view: daily\\]",
+  ]) {
+    const parsed = parseMarkdown(prose);
+    assert.ok(!kinds(parsed).includes("display-math"), prose);
+  }
+
+  // A `$$` line inside a fenced code block never terminates an earlier unclosed `$$`.
+  const codeFenceNotCloser = parseAgentMarkdown("$$\na\n```\n$$\n```\nc");
+  assert.ok(!kinds(codeFenceNotCloser).includes("display-math"));
+  assert.ok(kinds(codeFenceNotCloser).includes("code-block"));
+
+  // Display math containing a `$$` line round-trips via a ```math fence.
+  const dollarLine = parseAgentMarkdown("```math\nx\n$$\ny\n```");
+  assert.ok(kinds(dollarLine).includes("display-math"));
+  const exportedDollarLine = exportMarkdown(dollarLine);
+  assert.match(exportedDollarLine, /^```math\n/);
+  assert.equal(exportMarkdown(parseAgentMarkdown(exportedDollarLine)), exportedDollarLine);
+
+  // Empty ```math fence imports as an empty display-math block and round-trips.
+  const emptyMath = parseAgentMarkdown("```math\n```");
+  assert.ok(kinds(emptyMath).includes("display-math"));
+  assert.equal(exportMarkdown(emptyMath), "```math\n```");
+});
+
+test("display math finds its closing delimiter in the current Markdown block", () => {
+  const quoted = parseAgentMarkdown("$$\nx\n$$\n\n> $$\n> y\n> $$");
+  assert.deepEqual(quoted.content.map(readKind), ["display-math", "blockquote"]);
+  assert.deepEqual(quoted.content[1].content.map(readKind), ["display-math"]);
+  assert.equal(readText(quoted.content[1].content[0]), "y");
+
+  const afterCode = parseMarkdown("    ~~~\n\n$$\nx\n$$");
+  assert.deepEqual(afterCode.content.map(readKind), ["code-block", "display-math"]);
+  assert.equal(readText(afterCode.content[1]), "x");
+});
+
+test("TeX lines that resemble Markdown fences survive export and import", () => {
+  for (const line of ["~~~", "```"]) {
+    const tex = "x\n" + line + "\ny";
+    const exported = exportMarkdown(parseAgentMarkdown("````math\n" + tex + "\n````"));
+    const imported = parseAgentMarkdown(exported);
+    assert.deepEqual(imported.content.map(readKind), ["display-math"]);
+    assert.equal(readVisibleText(imported.content[0]), tex);
+  }
 });
 
 // The math gate runs on every agent write. Unclosed delimiters followed by

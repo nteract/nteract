@@ -55,7 +55,9 @@ export function lostSpansContent(
     let open: { href: string | null; text: boolean } | null = null;
     for (const token of list) {
       if (token.type === "inline") walk(token.children ?? []);
-      else if (["text", "code_inline", "fence", "code_block"].includes(token.type)) {
+      else if (
+        ["text", "code_inline", "fence", "code_block", "pages_display_math"].includes(token.type)
+      ) {
         carried.text.push(token.content);
         if (open && /[^\n]/.test(token.content)) open.text = true;
       } else if (token.type === "link_open") {

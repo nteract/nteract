@@ -8,6 +8,7 @@ import {
   deleteMathEditorNode,
   mathEditorField,
   mathInputRule,
+  tripleDollarInputRule,
   updateMathDraft,
   wordgardMathEditing,
   type ActiveMathEditorState,
@@ -677,6 +678,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       doc: bound.current.doc,
       config: [
         ...pageNodes(),
+        tripleDollarInputRule,
         mathInputRule,
         ...wordgardMathEditing(),
         markdownShortcuts(),
@@ -1087,7 +1089,22 @@ export function WordgardEditor(props: WordgardEditorProps) {
                   },
                 ];
               }
-              const rect = editor.coordsAtPos(peer.position ?? 0);
+              let rect = editor.coordsAtPos(peer.position ?? 0);
+              if (!rect || rect.bottom <= rect.top) {
+                // When a peer is editing inside a block that this viewer has
+                // collapsed (e.g. display math or Mermaid), anchor their caret
+                // at the rendered block's edge so presence stays visible.
+                const pos = Math.min(Math.max(0, peer.position ?? 0), editor.state.doc.length);
+                const block = editor.state.doc.resolve(pos).textblockParent;
+                const blockDom = block ? editor.nodeDOM(block.before) : null;
+                if (blockDom instanceof Element) {
+                  const box = blockDom.getBoundingClientRect();
+                  if (box.height > 0) {
+                    const height = Math.max(16, Math.min(22, box.height - 8));
+                    rect = new DOMRect(box.right - 2, box.top + 4, 2, height);
+                  }
+                }
+              }
               if (!rect) return [];
               if (
                 motion &&
@@ -1213,12 +1230,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       const state = editor.state,
         selection = state.selection;
       const nextMath = state.field(mathEditorField, false);
-      const popoverMath =
-        nextMath &&
-        nextMath.name !== "idle" &&
-        (!nextMath.display || (nextMath.name === "conflict" && nextMath.pos === null))
-          ? nextMath
-          : null;
+      const popoverMath = nextMath && nextMath.name !== "idle" ? nextMath : null;
       setMathEdit((previous) => (previous === popoverMath ? previous : popoverMath));
       const saved = pendingLink.current;
       if (saved) {

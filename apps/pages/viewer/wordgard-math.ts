@@ -1,14 +1,29 @@
-// Inline and display LaTeX math nodes in Wordgard: lazy-loaded cached KaTeX
-// MathML rendering, an explicit editing state machine backed by a Wordgard
-// state field, an in-place editing card for display equations, an anchored
-// live-preview hook for inline equations, and markdown `$…$` / `$$…$$` input
-// rules.
-import { Elt, ChangeSet } from "wordgard/doc";
+// Inline and display LaTeX math in Wordgard:
+//
+// - Inline math (`$…$`): atomic `InlineMath` leaf edited through the anchored
+//   `MathPopover` backed by `mathEditorField` (`math-editor-machine.ts`).
+// - Display math (`$$…$$` / `$$$` / `$$` + Enter): realtime `DisplayMath`
+//   textblock with character-level Automerge CRDT edits, native local and
+//   remote cursors, a live KaTeX MathML preview header + footer bar while
+//   focused, and a quiet collapsed rendered equation when unfocused (mirroring
+//   Mermaid in `wordgard-widgets.ts`).
+// - Legacy `DisplayMathLegacy` leaves from older documents decode losslessly
+//   and promote to a `DisplayMath` textblock on edit.
+import { Elt, ChangeSet, Plot } from "wordgard/doc";
+import type { Node as WGNode } from "wordgard/doc";
 import { Decoration, InputRule, KeyBinding, Widget, Wordgard } from "wordgard/editor";
+import { Command, deleteUnit } from "wordgard/command";
 import { history } from "wordgard/history";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { Code, Paragraph } from "wordgard/types";
-import { InlineMath, DisplayMath } from "../model/math-nodes.ts";
+import {
+  DisplayMath,
+  DisplayMathLegacy,
+  InlineMath,
+  displayMathSource,
+  mathTextChildren,
+} from "../model/math-nodes.ts";
+import { KATEX_STRICT, prepareDisplayTex } from "../model/math-display.ts";
 import { inlineEquation } from "../model/markdown-math.ts";
 import { diagramButton, diagramIcon } from "./diagram-icons.ts";
 import {
@@ -64,10 +79,12 @@ export function preloadKatex(): Promise<void> {
  */
 export function validateMathSyntax(tex: string, display: boolean): string | null {
   if (!katexLoaded || !tex.trim()) return null;
+  const prepared = display ? prepareDisplayTex(tex) : tex;
   try {
-    katexLoaded.renderToString(tex, {
+    katexLoaded.renderToString(prepared, {
       displayMode: display,
       output: "mathml",
+      strict: KATEX_STRICT,
       trust: false,
       throwOnError: true,
       maxSize: 20,
@@ -89,13 +106,15 @@ function renderWithKatex(
     if (!keepLastValid) target.textContent = "";
     return null;
   }
+  const prepared = display ? prepareDisplayTex(tex) : tex;
   if (keepLastValid) {
     const doc = target.ownerDocument ?? document;
     const probe = doc.createElement("span");
     try {
-      katex.render(tex, probe, {
+      katex.render(prepared, probe, {
         displayMode: display,
         output: "mathml",
+        strict: KATEX_STRICT,
         trust: false,
         throwOnError: true,
         maxSize: 20,
@@ -107,9 +126,10 @@ function renderWithKatex(
     }
   }
   try {
-    katex.render(tex, target, {
+    katex.render(prepared, target, {
       displayMode: display,
       output: "mathml",
+      strict: KATEX_STRICT,
       trust: false,
       throwOnError: false,
       maxSize: 20,
@@ -155,9 +175,13 @@ export function renderMathPreview(
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Inline math editing state machine (anchored popover)
+// ---------------------------------------------------------------------------
+
 const mathEditorEffect = Transaction.Effect.define<MathEditorEvent>();
 
-function exactMathNodeAt(
+function exactLeafMathAt(
   doc: GardState["doc"],
   pos: number,
   display?: boolean,
@@ -165,24 +189,24 @@ function exactMathNodeAt(
   if (pos < 0 || pos >= doc.length) return null;
   const node = doc.resolve(pos).nodeAfter;
   if (!node?.isLeaf) return null;
-  if (node.type === DisplayMath && (display === undefined || display === true)) {
-    return { pos, tex: String(node.param), display: true };
-  }
   if (node.type === InlineMath && (display === undefined || display === false)) {
     return { pos, tex: String(node.param), display: false };
+  }
+  if (node.type === DisplayMathLegacy && (display === undefined || display === true)) {
+    return { pos, tex: String(node.param), display: true };
   }
   return null;
 }
 
-function mathNodeAt(
+function leafMathNear(
   doc: GardState["doc"],
   pos: number,
   display?: boolean,
 ): { pos: number; tex: string; display: boolean } | null {
-  return exactMathNodeAt(doc, pos, display) ?? exactMathNodeAt(doc, pos - 1, display);
+  return exactLeafMathAt(doc, pos, display) ?? exactLeafMathAt(doc, pos - 1, display);
 }
 
-function findInPlaceMathReplacement(
+function findInPlaceLeafReplacement(
   changes: ChangeSet,
   oldPos: number,
   doc: GardState["doc"],
@@ -191,7 +215,7 @@ function findInPlaceMathReplacement(
   let replacement: { pos: number; tex: string; display: boolean } | null = null;
   changes.iterChanges((fromA, toA, fromB, toB) => {
     if (fromA === oldPos && toA === oldPos + 1 && toB - fromB === 1) {
-      replacement = exactMathNodeAt(doc, fromB, display);
+      replacement = exactLeafMathAt(doc, fromB, display);
     }
   });
   return replacement;
@@ -206,17 +230,14 @@ export const mathEditorField = GardState.Field.define<MathEditorState>({
       if (next.pos !== null) {
         const preservedPos = tr.changes.mapPos(next.pos, 1, "after");
         if (preservedPos !== null) {
-          const found = exactMathNodeAt(tr.state.doc, preservedPos, next.display);
+          const found = exactLeafMathAt(tr.state.doc, preservedPos, next.display);
           next = transitionMathEditor(next, {
             type: "docChanged",
             nextPos: found ? found.pos : null,
             currentTex: found ? found.tex : null,
           });
         } else {
-          // Only treat an exact 1-for-1 leaf replacement at `[pos, pos + 1]`
-          // as a peer edit to this equation; deletions leave `nextPos: null`
-          // so a surviving neighbor sliding into the gap is never targeted.
-          const found = findInPlaceMathReplacement(
+          const found = findInPlaceLeafReplacement(
             tr.changes,
             next.pos,
             tr.state.doc,
@@ -251,13 +272,7 @@ type MountedInlineTarget = {
   previewEl: HTMLElement;
 };
 
-type MountedDisplayCard = {
-  session: number;
-  sync: (state: MathEditorState) => void;
-};
-
 const activeInlineTargets = new WeakMap<Wordgard, MountedInlineTarget>();
-const activeDisplayCards = new WeakMap<Wordgard, MountedDisplayCard>();
 const inlineWidgetEditors = new WeakMap<HTMLElement, Wordgard>();
 
 /** Return the mounted anchor and live-preview DOM nodes for the active inline equation. */
@@ -269,7 +284,7 @@ export function activeInlineMathTarget(wg: Wordgard): MountedInlineTarget | null
   return target;
 }
 
-function restoreSelectionAfterEquation(
+function restoreSelectionAfterLeaf(
   wg: Wordgard,
   pos: number | null,
   display: boolean,
@@ -280,7 +295,7 @@ function restoreSelectionAfterEquation(
     return;
   }
   const doc = wg.state.doc;
-  const found = mathNodeAt(doc, pos, display);
+  const found = exactLeafMathAt(doc, pos, display);
   if (selectNode && found) {
     const node = doc.resolve(found.pos).nodeAfter;
     if (node) {
@@ -314,8 +329,6 @@ export function openMathEditor(
   const current = wg.state.field(mathEditorField, false);
   if (!current) return false;
 
-  // If another equation is already open in editing state, commit it cleanly
-  // before opening the newly clicked equation so switching is seamless.
   let targetPos = pos;
   if (isActiveMathEditor(current) && current.pos !== pos) {
     if (current.name === "conflict") return false;
@@ -326,12 +339,14 @@ export function openMathEditor(
       rejectSyntaxError: true,
     });
     if (prevDecision.action === "commit") {
-      const nodeType = prevDecision.display ? DisplayMath : InlineMath;
+      const replacement = prevDecision.display
+        ? DisplayMath.create(mathTextChildren(prevDecision.tex))
+        : InlineMath.of(prevDecision.tex);
       const tr = wg.state.update({
         changes: {
           from: prevDecision.pos,
           to: prevDecision.pos + 1,
-          insert: [nodeType.of(prevDecision.tex)],
+          insert: [replacement],
         },
         effects: mathEditorEffect.of({ type: "close" }),
         userEvent: "input.math",
@@ -354,7 +369,7 @@ export function openMathEditor(
     }
   }
 
-  const found = mathNodeAt(wg.state.doc, targetPos, options.display);
+  const found = leafMathNear(wg.state.doc, targetPos, options.display);
   if (!found) return false;
 
   wg.dispatch({
@@ -391,7 +406,7 @@ export function updateMathDraft(
       });
     }
   }
-  return null;
+  return validateMathSyntax(draft, current.display);
 }
 
 export function closeMathEditor(wg: Wordgard, options: { returnFocus?: boolean } = {}): void {
@@ -403,7 +418,7 @@ export function closeMathEditor(wg: Wordgard, options: { returnFocus?: boolean }
     annotations: Transaction.addToHistory.of(false),
   });
   if (options.returnFocus) {
-    restoreSelectionAfterEquation(wg, pos, display, true);
+    restoreSelectionAfterLeaf(wg, pos, display, true);
   }
 }
 
@@ -439,15 +454,13 @@ export function commitMathEditor(
     });
     return false;
   }
-  if (decision.action === "conflict") {
-    return false;
-  }
+  if (decision.action === "conflict") return false;
   if (decision.action === "close") {
     closeMathEditor(wg, { returnFocus });
     return true;
   }
 
-  const found = exactMathNodeAt(wg.state.doc, decision.pos, decision.display);
+  const found = exactLeafMathAt(wg.state.doc, decision.pos, decision.display);
   if (!found) {
     wg.dispatch({
       effects: mathEditorEffect.of({ type: "docChanged", nextPos: null, currentTex: null }),
@@ -456,14 +469,18 @@ export function commitMathEditor(
     return false;
   }
 
-  const nodeType = decision.display ? DisplayMath : InlineMath;
+  // Legacy display-math leaves promote to a realtime `DisplayMath` textblock
+  // only when the writer commits a real edit (never on mere open/inspect).
+  const replacement = decision.display
+    ? DisplayMath.create(mathTextChildren(decision.tex))
+    : InlineMath.of(decision.tex);
   wg.dispatch({
-    changes: { from: found.pos, to: found.pos + 1, insert: [nodeType.of(decision.tex)] },
+    changes: { from: found.pos, to: found.pos + 1, insert: [replacement] },
     effects: mathEditorEffect.of({ type: "close" }),
     userEvent: "input.math",
   });
   if (returnFocus) {
-    restoreSelectionAfterEquation(wg, found.pos, decision.display, false);
+    restoreSelectionAfterLeaf(wg, found.pos, decision.display, false);
   }
   return true;
 }
@@ -472,7 +489,7 @@ export function deleteMathEditorNode(wg: Wordgard): boolean {
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current) || current.pos === null) return false;
   if (current.name === "conflict") return false;
-  const found = exactMathNodeAt(wg.state.doc, current.pos, current.display);
+  const found = exactLeafMathAt(wg.state.doc, current.pos, current.display);
   if (!found) {
     closeMathEditor(wg, { returnFocus: true });
     return false;
@@ -487,6 +504,365 @@ export function deleteMathEditorNode(wg: Wordgard): boolean {
   wg.focus();
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Display math textblock state (realtime CRDT source + live KaTeX preview)
+// ---------------------------------------------------------------------------
+
+type DisplayMathModeValue = { pos: number; editing: boolean };
+
+const displayMathMode: Transaction.Effect.Type<DisplayMathModeValue> = Transaction.Effect.define({
+  map(value: DisplayMathModeValue, mapping) {
+    const pos = mapping.mapPos(value.pos, 1, "after");
+    return pos == null ? undefined : { ...value, pos };
+  },
+});
+
+const isDisplayMathBlock = (node: WGNode | null | undefined): node is Plot =>
+  !!node && node.isPlot && node.type === DisplayMath.type;
+
+/**
+ * Open display-math textblocks in this editor view, mapped by document offset
+ * to a stable session id so live preview and footer bar widgets never remount
+ * while typing or receiving remote edits.
+ */
+export const editingDisplayMath: GardState.Field<Map<number, number>> = GardState.Field.define({
+  create: () => new Map(),
+  update(previous, transaction) {
+    if (transaction.state.readOnly) return previous.size ? new Map() : previous;
+
+    const next = new Map<number, number>();
+    for (const [position, session] of previous) {
+      const mapped = transaction.changes.mapPos(position, 1, "after");
+      if (mapped != null && isDisplayMathBlock(transaction.newDoc.nodeAt(mapped))) {
+        next.set(mapped, session);
+      } else {
+        const inside = transaction.changes.mapPos(position + 1, 1, "after");
+        const block = inside == null ? null : transaction.newDoc.resolve(inside).textblockParent;
+        if (block && isDisplayMathBlock(block.node)) next.set(block.before, session);
+      }
+    }
+
+    const explicitlyOpened = new Set<number>();
+    const explicitlyClosed = new Set<number>();
+    for (const effect of transaction.effects) {
+      if (!effect.is(displayMathMode)) continue;
+      if (effect.value.editing && isDisplayMathBlock(transaction.newDoc.nodeAt(effect.value.pos))) {
+        if (!next.has(effect.value.pos)) next.set(effect.value.pos, nextMathSession++);
+        explicitlyOpened.add(effect.value.pos);
+        explicitlyClosed.delete(effect.value.pos);
+      } else {
+        next.delete(effect.value.pos);
+        explicitlyClosed.add(effect.value.pos);
+      }
+    }
+
+    if (
+      !transaction.annotation(Transaction.remote) &&
+      (transaction.selection || transaction.docChanged)
+    ) {
+      const activeBlocks = new Set<number>();
+      for (const endpoint of [transaction.newSelection.anchor, transaction.newSelection.head]) {
+        const block = transaction.newDoc.resolve(endpoint).textblockParent;
+        if (block && isDisplayMathBlock(block.node) && !explicitlyClosed.has(block.before)) {
+          activeBlocks.add(block.before);
+          if (!next.has(block.before)) next.set(block.before, nextMathSession++);
+        }
+      }
+      // Collapse any non-empty display-math block when local selection moves
+      // out of it (unless explicitly opened in this transaction).
+      for (const pos of next.keys()) {
+        if (activeBlocks.has(pos) || explicitlyOpened.has(pos)) continue;
+        const node = transaction.newDoc.nodeAt(pos);
+        if (isDisplayMathBlock(node) && displayMathSource(node).trim()) {
+          next.delete(pos);
+        }
+      }
+    }
+
+    return next;
+  },
+});
+
+export function showDisplayMathSource(state: GardState, node: Plot, pos: number): boolean {
+  if (state.readOnly) return false;
+  if (!displayMathSource(node).trim()) return true;
+  return state.field(editingDisplayMath, false)?.has(pos) === true;
+}
+
+// Keep remote selections and read-only selections out of collapsed display-math
+// source (mirrors `visibleDiagramSelection` in `wordgard-widgets.ts`).
+const visibleDisplayMathSelection = Transaction.extender.of((transaction) => {
+  if (
+    !transaction.annotation(Transaction.remote) &&
+    (transaction.selection || transaction.docChanged) &&
+    !transaction.startState.readOnly
+  )
+    return null;
+  const state = transaction.state;
+  const selection = state.selection;
+  const visibleEndpoint = (position: number, side: number) => {
+    const block = state.doc.resolve(position).textblockParent;
+    if (
+      block &&
+      isDisplayMathBlock(block.node) &&
+      !showDisplayMathSource(state, block.node, block.before)
+    ) {
+      return side < 0 ? block.before : block.after;
+    }
+    return position;
+  };
+  const anchor = visibleEndpoint(selection.anchor, selection.anchor <= selection.head ? -1 : 1);
+  const head = visibleEndpoint(
+    selection.head,
+    selection.empty || selection.head < selection.anchor ? -1 : 1,
+  );
+  if (anchor === selection.anchor && head === selection.head) return null;
+  return {
+    selection: GardSelection.range(anchor, head, selection.headSide),
+    sequential: true,
+  };
+});
+
+function findDisplayMathPos(
+  doc: GardState["doc"],
+  pos: number,
+): { pos: number; node: Plot } | null {
+  const direct = doc.nodeAt(pos);
+  if (isDisplayMathBlock(direct)) return { pos, node: direct };
+  const resolved = doc.resolve(Math.min(Math.max(0, pos), doc.length));
+  if (resolved.textblockParent && isDisplayMathBlock(resolved.textblockParent.node)) {
+    return { pos: resolved.textblockParent.before, node: resolved.textblockParent.node };
+  }
+  if (pos > 0) {
+    const prev = doc.nodeAt(pos - 1);
+    if (isDisplayMathBlock(prev)) return { pos: pos - 1, node: prev };
+  }
+  return null;
+}
+
+/** Open a `DisplayMath` textblock for live in-place editing and place caret at its end. */
+export function openDisplayMath(wg: Wordgard, pos: number): boolean {
+  if (wg.state.readOnly) return false;
+  const found = findDisplayMathPos(wg.state.doc, pos);
+  if (!found) return false;
+  const caret = found.pos + 1 + found.node.contentLength;
+  wg.dispatch({
+    effects: displayMathMode.of({ pos: found.pos, editing: true }),
+    selection: GardSelection.cursor(caret),
+    annotations: Transaction.addToHistory.of(false),
+    scrollIntoView: true,
+  });
+  wg.focus();
+  return true;
+}
+
+/** Collapse an open `DisplayMath` textblock back to its quiet rendered view. */
+export function collapseDisplayMath(wg: Wordgard, pos: number): boolean {
+  const found = findDisplayMathPos(wg.state.doc, pos);
+  if (!found) return false;
+  const block = wg.state.doc.resolve(found.pos + 1).textblockParent;
+  if (!block || !block.parent) return false;
+  const after = block.after;
+  const next = block.nextSibling;
+  if (next?.type === Paragraph.type && next.isPlot) {
+    wg.dispatch({
+      effects: displayMathMode.of({ pos: found.pos, editing: false }),
+      selection: GardSelection.cursor(after + 1),
+      annotations: Transaction.addToHistory.of(false),
+      scrollIntoView: true,
+    });
+  } else if (after === wg.state.doc.length) {
+    wg.dispatch({
+      changes: { from: after, to: after, insert: [Paragraph.create([])] },
+      effects: displayMathMode.of({ pos: found.pos, editing: false }),
+      selection: GardSelection.cursor(after + 1),
+      userEvent: "split.textblock",
+      scrollIntoView: true,
+    });
+  } else {
+    wg.dispatch({
+      effects: displayMathMode.of({ pos: found.pos, editing: false }),
+      selection: GardSelection.near(wg.state, after, 1),
+      annotations: Transaction.addToHistory.of(false),
+      scrollIntoView: true,
+    });
+  }
+  wg.focus();
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Mounted live preview + footer bar controllers for open DisplayMath blocks
+// ---------------------------------------------------------------------------
+
+type LiveDisplayMount = {
+  preview?: (tex: string, onAsyncError?: (err: string | null) => void) => string | null;
+  bar?: (pos: number, tex: string, syntaxError: string | null) => void;
+};
+
+const liveDisplayMounts = new WeakMap<Wordgard, Map<number, LiveDisplayMount>>();
+const liveWidgetMeta = new WeakMap<HTMLElement, { wg: Wordgard; session: number }>();
+
+function getMountEntry(wg: Wordgard, session: number): LiveDisplayMount {
+  let map = liveDisplayMounts.get(wg);
+  if (!map) {
+    map = new Map();
+    liveDisplayMounts.set(wg, map);
+  }
+  let entry = map.get(session);
+  if (!entry) {
+    entry = {};
+    map.set(session, entry);
+  }
+  return entry;
+}
+
+const displayMathPreviewWidget = Widget.define<{ session: number; initialTex: string }>({
+  eq: (a, b) => a.session === b.session,
+  propagateEvent: false,
+  render({ session, initialTex }, wg) {
+    const doc = wg.dom.ownerDocument ?? document;
+    const host = doc.createElement("div");
+    host.className = "pages-equation-live-preview";
+    host.setAttribute("contenteditable", "false");
+    host.dataset.mathSession = String(session);
+
+    const preview = doc.createElement("div");
+    preview.className = "pages-equation-card-preview";
+    host.append(preview);
+
+    const render = (tex: string, onAsyncError?: (err: string | null) => void): string | null => {
+      if (!tex.trim()) {
+        preview.classList.add("is-empty");
+        preview.textContent = "Type LaTeX below…";
+        return null;
+      }
+      preview.classList.remove("is-empty");
+      return renderMathPreview(preview, tex, true, {
+        keepLastValid: true,
+        onAsyncError,
+      });
+    };
+
+    const err = render(initialTex, (asyncErr) => {
+      const entry = liveDisplayMounts.get(wg)?.get(session);
+      const pos = findSessionPos(wg.state, session);
+      if (pos !== null) entry?.bar?.(pos, initialTex, asyncErr);
+    });
+    if (err) {
+      queueMicrotask(() => {
+        const entry = liveDisplayMounts.get(wg)?.get(session);
+        const pos = findSessionPos(wg.state, session);
+        if (pos !== null) entry?.bar?.(pos, initialTex, err);
+      });
+    }
+
+    getMountEntry(wg, session).preview = render;
+    liveWidgetMeta.set(host, { wg, session });
+    return host;
+  },
+  disconnect({ session }, dom) {
+    if (!(dom instanceof HTMLElement)) return;
+    const meta = liveWidgetMeta.get(dom);
+    if (!meta) return;
+    const map = liveDisplayMounts.get(meta.wg);
+    const entry = map?.get(session);
+    if (entry) {
+      delete entry.preview;
+      if (!entry.bar) map?.delete(session);
+    }
+  },
+});
+
+const displayMathBarWidget = Widget.define<{
+  session: number;
+  initialPos: number;
+  initialTex: string;
+}>({
+  eq: (a, b) => a.session === b.session,
+  propagateEvent: false,
+  render({ session, initialPos, initialTex }, wg) {
+    const doc = wg.dom.ownerDocument ?? document;
+    const bar = doc.createElement("div");
+    bar.className = "pages-equation-live-bar";
+    bar.setAttribute("contenteditable", "false");
+    bar.dataset.mathSession = String(session);
+
+    const status = doc.createElement("span");
+    status.className = "pages-equation-status";
+    status.setAttribute("aria-live", "polite");
+
+    const actions = doc.createElement("div");
+    actions.className = "pages-equation-card-actions";
+
+    const doneBtn = doc.createElement("button");
+    doneBtn.type = "button";
+    doneBtn.className = "pages-equation-btn pages-equation-btn-primary";
+    doneBtn.textContent = "Done";
+
+    let currentPos = initialPos;
+
+    doneBtn.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+    });
+    doneBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const resolvedPos = findSessionPos(wg.state, session) ?? currentPos;
+      collapseDisplayMath(wg, resolvedPos);
+    });
+
+    actions.append(doneBtn);
+    bar.append(status, actions);
+
+    const sync = (pos: number, tex: string, syntaxError: string | null) => {
+      currentPos = pos;
+      doneBtn.hidden = !tex.trim();
+      if (syntaxError) {
+        status.className = "pages-equation-status is-hint";
+        status.textContent = syntaxError;
+      } else {
+        status.className = "pages-equation-status";
+        status.textContent = "LaTeX · ⌘↵ Done · Esc Preview";
+      }
+    };
+
+    sync(initialPos, initialTex, validateMathSyntax(initialTex, true));
+    getMountEntry(wg, session).bar = sync;
+    liveWidgetMeta.set(bar, { wg, session });
+    return bar;
+  },
+  disconnect({ session }, dom) {
+    if (!(dom instanceof HTMLElement)) return;
+    const meta = liveWidgetMeta.get(dom);
+    if (!meta) return;
+    const map = liveDisplayMounts.get(meta.wg);
+    const entry = map?.get(session);
+    if (entry) {
+      delete entry.bar;
+      if (!entry.preview) map?.delete(session);
+    }
+  },
+});
+
+function findSessionPos(state: GardState, session: number): number | null {
+  const editing = state.field(editingDisplayMath, false);
+  if (editing) {
+    for (const [pos, id] of editing) {
+      if (id === session) return pos;
+    }
+  }
+  if (session < 0) {
+    const pos = -session - 1;
+    if (isDisplayMathBlock(state.doc.nodeAt(pos))) return pos;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Widgets for rendered inline & collapsed display equations
+// ---------------------------------------------------------------------------
 
 function attachCopyAction(button: HTMLButtonElement, tex: string) {
   let resetTimer: number | null = null;
@@ -515,40 +891,53 @@ function attachCopyAction(button: HTMLButtonElement, tex: string) {
   });
 }
 
-function openFromDom(wg: Wordgard, dom: Element, display: boolean) {
+function openInlineFromDom(wg: Wordgard, dom: Element) {
   if (wg.state.readOnly) return;
   const pos = wg.posAtDOM(dom);
   if (pos === null || pos === undefined) return;
-  openMathEditor(wg, pos, { display, entrySide: "end" });
+  openMathEditor(wg, pos, { entrySide: "end" });
 }
 
-const equationWidget = Widget.define<{ tex: string; display: boolean; readOnly: boolean }>({
-  eq: (a, b) => a.tex === b.tex && a.display === b.display && a.readOnly === b.readOnly,
-  render({ tex, display, readOnly }, wg) {
-    const doc = wg.dom.ownerDocument ?? document;
-    if (!display) {
-      const span = doc.createElement("span");
-      span.className = "pages-equation-rendered";
-      renderMathPreview(span, tex, false);
-      if (!readOnly) {
-        span.setAttribute("role", "button");
-        span.tabIndex = 0;
-        span.setAttribute("aria-label", `Edit equation: ${tex}`);
-        span.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          openFromDom(wg, span, false);
-        });
-        span.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            openFromDom(wg, span, false);
-          }
-        });
-      }
-      return span;
-    }
+function openDisplayFromDom(wg: Wordgard, dom: Element, legacy: boolean) {
+  if (wg.state.readOnly) return;
+  const pos = wg.posAtDOM(dom);
+  if (pos === null || pos === undefined) return;
+  if (legacy) openMathEditor(wg, pos, { display: true, entrySide: "end" });
+  else openDisplayMath(wg, pos);
+}
 
+const inlineEquationWidget = Widget.define<{ tex: string; readOnly: boolean }>({
+  eq: (a, b) => a.tex === b.tex && a.readOnly === b.readOnly,
+  render({ tex, readOnly }, wg) {
+    const doc = wg.dom.ownerDocument ?? document;
+    const span = doc.createElement("span");
+    span.className = "pages-equation-rendered";
+    renderMathPreview(span, tex, false);
+    if (!readOnly) {
+      span.setAttribute("role", "button");
+      span.tabIndex = 0;
+      span.setAttribute("aria-label", `Edit equation: ${tex}`);
+      span.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openInlineFromDom(wg, span);
+      });
+      span.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openInlineFromDom(wg, span);
+        }
+      });
+    }
+    return span;
+  },
+});
+
+const displayEquationWidget = Widget.define<{ tex: string; readOnly: boolean; legacy: boolean }>({
+  eq: (a, b) => a.tex === b.tex && a.readOnly === b.readOnly && a.legacy === b.legacy,
+  propagateEvent: false,
+  render({ tex, readOnly, legacy }, wg) {
+    const doc = wg.dom.ownerDocument ?? document;
     const wrap = doc.createElement("div");
     wrap.className = "pages-equation-display-inner";
 
@@ -563,12 +952,12 @@ const equationWidget = Widget.define<{ tex: string; display: boolean; readOnly: 
       rendered.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openFromDom(wg, wrap, true);
+        openDisplayFromDom(wg, wrap, legacy);
       });
       rendered.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          openFromDom(wg, wrap, true);
+          openDisplayFromDom(wg, wrap, legacy);
         }
       });
     }
@@ -580,7 +969,7 @@ const equationWidget = Widget.define<{ tex: string; display: boolean; readOnly: 
       editBtn.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openFromDom(wg, wrap, true);
+        openDisplayFromDom(wg, wrap, legacy);
       });
       actions.append(editBtn);
     }
@@ -625,324 +1014,133 @@ const inlineMathActiveWidget = Widget.define<{ session: number; initialTex: stri
   },
 });
 
-function resizeTextarea(textarea: HTMLTextAreaElement) {
-  textarea.style.height = "auto";
-  const lineCount = Math.max(2, textarea.value.split("\n").length);
-  textarea.rows = Math.min(lineCount, 12);
-  if (textarea.scrollHeight > 0) {
-    textarea.style.height = `${textarea.scrollHeight}px`;
-  }
-}
-
-const displayCardCleanup = new WeakMap<HTMLElement, () => void>();
-
-const displayMathEditorWidget = Widget.define<{
-  session: number;
-  initialTex: string;
-  entrySide: MathEntrySide;
-}>({
-  eq: (a, b) => a.session === b.session,
-  propagateEvent: false,
-  editable: true,
-  render({ session, initialTex, entrySide }, wg) {
-    const doc = wg.dom.ownerDocument ?? document;
-    const card = doc.createElement("div");
-    card.className = "pages-equation-card";
-    card.dataset.mathSession = String(session);
-    card.setAttribute("role", "group");
-    card.setAttribute("aria-label", "Edit display equation");
-
-    const preview = doc.createElement("div");
-    preview.className = "pages-equation-card-preview";
-
-    const source = doc.createElement("div");
-    source.className = "pages-equation-card-source";
-
-    const textarea = doc.createElement("textarea");
-    textarea.className = "pages-equation-input";
-    textarea.setAttribute("aria-label", "LaTeX equation");
-    textarea.placeholder = "\\frac{1}{2} + \\frac{1}{3} = \\frac{5}{6}";
-    textarea.spellcheck = false;
-    textarea.autocomplete = "off";
-    textarea.autocapitalize = "off";
-    const initialState = wg.state.field(mathEditorField, false);
-    const startTex =
-      initialState && isActiveMathEditor(initialState) && initialState.session === session
-        ? initialState.draft
-        : initialTex;
-    textarea.value = startTex;
-    resizeTextarea(textarea);
-
-    const bar = doc.createElement("div");
-    bar.className = "pages-equation-card-bar";
-
-    const status = doc.createElement("span");
-    status.className = "pages-equation-status";
-    status.setAttribute("aria-live", "polite");
-
-    const actions = doc.createElement("div");
-    actions.className = "pages-equation-card-actions";
-
-    const cancelBtn = doc.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "pages-equation-btn";
-    cancelBtn.textContent = "Cancel";
-
-    const doneBtn = doc.createElement("button");
-    doneBtn.type = "button";
-    doneBtn.className = "pages-equation-btn pages-equation-btn-primary";
-    doneBtn.textContent = "Done";
-
-    actions.append(cancelBtn, doneBtn);
-    bar.append(status, actions);
-    source.append(textarea, bar);
-    card.append(preview, source);
-
-    let syntaxHint: string | null = null;
-
-    const updateStatus = (state: MathEditorState | null | undefined) => {
-      if (state && isActiveMathEditor(state) && state.name === "conflict") {
-        card.classList.add("is-conflict");
-        status.className = "pages-equation-status is-error";
-        status.textContent =
-          state.pos === null
-            ? "This equation was removed by another edit. Copy your LaTeX before closing."
-            : "This equation changed while you were editing. Overwrite it or discard your draft.";
-        cancelBtn.textContent = "Discard";
-        doneBtn.textContent = "Overwrite";
-        doneBtn.hidden = state.pos === null;
-        return;
-      }
-      card.classList.remove("is-conflict");
-      cancelBtn.textContent = "Cancel";
-      doneBtn.textContent = "Done";
-      doneBtn.hidden = false;
-
-      if (state && isActiveMathEditor(state) && state.error) {
-        status.className = "pages-equation-status is-error";
-        status.textContent = state.error;
-      } else if (syntaxHint) {
-        status.className = "pages-equation-status is-hint";
-        status.textContent = syntaxHint;
-      } else {
-        status.className = "pages-equation-status";
-        status.textContent = "LaTeX · ⌘↵ Done · Esc Cancel";
-      }
-    };
-
-    const refreshPreview = (tex: string) => {
-      if (!tex.trim()) {
-        preview.classList.add("is-empty");
-        preview.textContent = "Empty equation";
-        syntaxHint = null;
-        return;
-      }
-      preview.classList.remove("is-empty");
-      syntaxHint = renderMathPreview(preview, tex, true, {
-        keepLastValid: true,
-        onAsyncError: (err) => {
-          syntaxHint = err;
-          updateStatus(wg.state.field(mathEditorField, false));
-        },
-      });
-    };
-
-    refreshPreview(textarea.value);
-    updateStatus(initialState);
-
-    textarea.addEventListener("input", () => {
-      resizeTextarea(textarea);
-      refreshPreview(textarea.value);
-      updateMathDraft(wg, textarea.value);
-      updateStatus(wg.state.field(mathEditorField, false));
-    });
-
-    textarea.addEventListener("keydown", (event) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        event.stopPropagation();
-        commitMathEditor(wg, {
-          allowEmptyRevert: false,
-          forceOverwrite: false,
-          returnFocus: true,
-        });
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeMathEditor(wg, { returnFocus: true });
-        return;
-      }
-      if (event.key === "Backspace" && textarea.value === "") {
-        event.preventDefault();
-        event.stopPropagation();
-        deleteMathEditorNode(wg);
-      }
-    });
-
-    card.addEventListener("keydown", (event) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeMathEditor(wg, { returnFocus: true });
-      }
-    });
-
-    cancelBtn.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMathEditor(wg, { returnFocus: true });
-    });
-
-    doneBtn.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const st = wg.state.field(mathEditorField, false);
-      commitMathEditor(wg, {
-        allowEmptyRevert: false,
-        forceOverwrite: st?.name === "conflict",
-        returnFocus: true,
-      });
-    });
-
-    const controller: MountedDisplayCard = {
-      session,
-      sync(state) {
-        if (!isActiveMathEditor(state) || !state.display || state.session !== session) return;
-        if (state.name === "editing" && state.draft === state.originalTex) {
-          if (textarea.value !== state.draft) {
-            textarea.value = state.draft;
-            resizeTextarea(textarea);
-            refreshPreview(state.draft);
-          }
-        }
-        updateStatus(state);
-      },
-    };
-    activeDisplayCards.set(wg, controller);
-
-    const onOutsidePointerDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (!target || card.contains(target)) return;
-      // Clicking directly on another equation lets its click handler commit
-      // this card and open the next without shifting layout before mouseup.
-      if (target.closest?.(".pages-equation")) return;
-      const st = wg.state.field(mathEditorField, false);
-      if (!st || !isActiveMathEditor(st) || st.session !== session) return;
-      if (st.name === "conflict") return;
-      const committed = commitMathEditor(wg, {
-        allowEmptyRevert: true,
-        rejectSyntaxError: true,
-        returnFocus: false,
-      });
-      if (!committed) {
-        event.preventDefault();
-        textarea.focus({ preventScroll: true });
-      }
-    };
-
-    displayCardCleanup.set(card, () => {
-      doc.removeEventListener("pointerdown", onOutsidePointerDown, true);
-      const current = activeDisplayCards.get(wg);
-      if (current?.session === session) activeDisplayCards.delete(wg);
-    });
-
-    // Attach outside listener and focus in connect() once mounted into the DOM.
-    (
-      card as HTMLElement & {
-        __mountDisplayCard?: () => void;
-      }
-    ).__mountDisplayCard = () => {
-      doc.addEventListener("pointerdown", onOutsidePointerDown, true);
-      textarea.focus({ preventScroll: true });
-      const offset = entrySide === "start" ? 0 : textarea.value.length;
-      textarea.setSelectionRange(offset, offset);
-      resizeTextarea(textarea);
-    };
-
-    return card;
-  },
-  connect(_value, dom) {
-    if (!(dom instanceof HTMLElement)) return;
-    (dom as HTMLElement & { __mountDisplayCard?: () => void }).__mountDisplayCard?.();
-  },
-  disconnect(_value, dom) {
-    if (!(dom instanceof HTMLElement)) return;
-    displayCardCleanup.get(dom)?.();
-    displayCardCleanup.delete(dom);
-  },
-});
-
-export const mathShapes = [InlineMath, DisplayMath].map((type) =>
+export const mathShapes = [
   Decoration.Tag.shape.derived(
-    type,
+    InlineMath,
     (state) => {
       const readOnly = state.readOnly;
       return (tag) =>
-        Elt.mk(
-          type === InlineMath ? "span" : "div",
-          {
-            class:
-              type === InlineMath
-                ? "pages-equation pages-equation-inline"
-                : "pages-equation pages-equation-display",
-          },
-          [equationWidget.of({ tex: String(tag.param), display: type === DisplayMath, readOnly })],
-        );
+        Elt.mk("span", { class: "pages-equation pages-equation-inline" }, [
+          inlineEquationWidget.of({ tex: String(tag.param), readOnly }),
+        ]);
     },
     { atom: true },
   ),
-);
+  Decoration.Tag.shape.derived(
+    DisplayMathLegacy,
+    (state) => {
+      const readOnly = state.readOnly;
+      return (tag) =>
+        Elt.mk("div", { class: "pages-equation pages-equation-display" }, [
+          displayEquationWidget.of({ tex: String(tag.param), readOnly, legacy: true }),
+        ]);
+    },
+    { atom: true },
+  ),
+];
+
+// Backspace on an empty DisplayMath textblock turns it back into an empty
+// Paragraph cleanly (matching CodeBlock / Mermaid ergonomics).
+const backspaceEmptyDisplayMath = Command.handler(deleteUnit, (editor, direction) => {
+  const { state } = editor;
+  if (direction !== "backward" || state.readOnly || !state.selection.empty) return false;
+  const block = state.sel.head.textblockParent;
+  if (!block || !isDisplayMathBlock(block.node) || block.node.content.length) return false;
+  return {
+    changes: { from: block.before, to: block.after, insert: [Paragraph.create([])] },
+    selection: GardSelection.cursor(block.before + 1),
+    userEvent: "delete.backward",
+  };
+});
 
 /**
- * Interactive equation editing extension for live Pages editors.
+ * Interactive and read-only equation editing & rendering extension.
  *
- * Read-only card shells only include `mathShapes` and never mount this
- * extension.
+ * Included in both `WordgardEditor` and `readOnlyPageConfig`: in read-only
+ * views `showDisplayMathSource` is always false, so `DisplayMath` textblocks
+ * render as quiet centered MathML equations without editing chrome.
  */
 export function wordgardMathEditing(): GardState.Extension[] {
   return [
     mathEditorField,
+    editingDisplayMath,
+    visibleDisplayMathSelection,
+    backspaceEmptyDisplayMath,
     Decoration.Point.source.of((state) => {
-      const editing = state.field(mathEditorField);
-      if (!isActiveMathEditor(editing) || editing.pos === null) return Decoration.Point.none;
-      if (editing.display) {
-        return Decoration.Point.set([
-          [
-            Decoration.Point.shape(
-              Elt.mk("div", { class: "pages-equation pages-equation-display is-editing" }, [
-                displayMathEditorWidget.of({
-                  session: editing.session,
-                  initialTex: editing.originalTex,
-                  entrySide: editing.entrySide,
-                }),
-              ]),
-            ),
-            editing.pos,
-          ],
-        ]);
-      }
-      return Decoration.Point.set([
-        [
+      const entries: [Decoration.Point, number][] = [];
+
+      // Active inline equation highlight + live preview target.
+      const inlineEditing = state.field(mathEditorField);
+      if (
+        isActiveMathEditor(inlineEditing) &&
+        !inlineEditing.display &&
+        inlineEditing.pos !== null
+      ) {
+        entries.push([
           Decoration.Point.shape(
             Elt.mk("span", { class: "pages-equation pages-equation-inline is-editing" }, [
               inlineMathActiveWidget.of({
-                session: editing.session,
-                initialTex: editing.originalTex,
+                session: inlineEditing.session,
+                initialTex: inlineEditing.originalTex,
               }),
             ]),
           ),
-          editing.pos,
-        ],
-      ]);
+          inlineEditing.pos,
+        ]);
+      }
+
+      // DisplayMath textblocks: live preview + editable source when active,
+      // quiet rendered MathML with hidden content hole when collapsed/readOnly.
+      const openMap = state.field(editingDisplayMath);
+      state.doc.iterate((node, pos) => {
+        if (!isDisplayMathBlock(node)) return;
+        const source = displayMathSource(node);
+        if (showDisplayMathSource(state, node, pos)) {
+          const session = openMap.get(pos) ?? -pos - 1;
+          entries.push([
+            Decoration.Point.widget(displayMathPreviewWidget.of({ session, initialTex: source }), {
+              side: 1,
+            }),
+            pos,
+          ]);
+          entries.push([
+            Decoration.Point.widget(
+              displayMathBarWidget.of({ session, initialPos: pos, initialTex: source }),
+              { side: -1 },
+            ),
+            pos + node.length,
+          ]);
+        } else {
+          entries.push([
+            Decoration.Point.shape(
+              Elt.mk("div", { class: "pages-equation pages-equation-display" }, [
+                displayEquationWidget.of({ tex: source, readOnly: state.readOnly, legacy: false }),
+                Elt.mk("pre", { hidden: "", "aria-hidden": "true" }, [0]),
+              ]),
+            ),
+            pos,
+          ]);
+        }
+      });
+
+      return entries.length ? Decoration.Point.set(entries) : Decoration.Point.none;
     }),
     Wordgard.updateListener.of((update) => {
-      const state = update.state.field(mathEditorField);
-      const card = activeDisplayCards.get(update.editor);
-      if (card) card.sync(state);
+      const mounts = liveDisplayMounts.get(update.editor);
+      if (!mounts?.size) return;
+      const openMap = update.state.field(editingDisplayMath);
+      update.state.doc.iterate((node, pos) => {
+        if (!isDisplayMathBlock(node)) return;
+        if (!showDisplayMathSource(update.state, node, pos)) return;
+        const session = openMap.get(pos) ?? -pos - 1;
+        const entry = mounts.get(session);
+        if (!entry) return;
+        const source = displayMathSource(node);
+        const err = entry.preview
+          ? entry.preview(source, (asyncErr) => entry.bar?.(pos, source, asyncErr))
+          : validateMathSyntax(source, true);
+        entry.bar?.(pos, source, err);
+      });
     }),
     KeyBinding.of({
       key: "Enter",
@@ -951,11 +1149,16 @@ export function wordgardMathEditing(): GardState.Extension[] {
         if (wg.state.readOnly) return false;
         const sel = wg.state.selection;
         if (!(sel instanceof GardSelection.Node)) return false;
-        if (sel.node.type !== InlineMath && sel.node.type !== DisplayMath) return false;
-        return openMathEditor(wg, sel.from, {
-          display: sel.node.type === DisplayMath,
-          entrySide: "end",
-        });
+        if (sel.node.type === InlineMath) {
+          return openMathEditor(wg, sel.from, { entrySide: "end" });
+        }
+        if (sel.node.type === DisplayMathLegacy) {
+          return openMathEditor(wg, sel.from, { display: true, entrySide: "end" });
+        }
+        if (isDisplayMathBlock(sel.node)) {
+          return openDisplayMath(wg, sel.from);
+        }
+        return false;
       },
     }),
     KeyBinding.of({
@@ -965,17 +1168,71 @@ export function wordgardMathEditing(): GardState.Extension[] {
         if (wg.state.readOnly) return false;
         const sel = wg.state.selection;
         if (!(sel instanceof GardSelection.Node)) return false;
-        if (sel.node.type !== InlineMath && sel.node.type !== DisplayMath) return false;
-        return openMathEditor(wg, sel.from, {
-          display: sel.node.type === DisplayMath,
-          entrySide: "end",
-        });
+        if (sel.node.type === InlineMath) {
+          return openMathEditor(wg, sel.from, { entrySide: "end" });
+        }
+        if (sel.node.type === DisplayMathLegacy) {
+          return openMathEditor(wg, sel.from, { display: true, entrySide: "end" });
+        }
+        if (isDisplayMathBlock(sel.node)) {
+          return openDisplayMath(wg, sel.from);
+        }
+        return false;
+      },
+    }),
+    KeyBinding.of({
+      key: "Escape",
+      allowDefault: true,
+      run: (wg) => {
+        if (wg.state.readOnly) return false;
+        const block = wg.state.sel.head.textblockParent;
+        if (!block || !isDisplayMathBlock(block.node)) return false;
+        if (!displayMathSource(block.node).trim()) {
+          wg.dispatch({
+            changes: { from: block.before, to: block.after, insert: [Paragraph.create([])] },
+            selection: GardSelection.cursor(block.before + 1),
+            userEvent: "delete.backward",
+          });
+          return true;
+        }
+        return collapseDisplayMath(wg, block.before);
       },
     }),
   ];
 }
 
 export type { ActiveMathEditorState, MathEditorState };
+
+/**
+ * Typing `$$$` on an empty paragraph (or after a hard break) immediately opens
+ * an empty realtime `DisplayMath` textblock and places the caret inside it.
+ */
+export const tripleDollarInputRule = InputRule.define({
+  expr: /\$\$\$$/,
+  apply(state, [typed]) {
+    const block = typed.to.textblockParent;
+    if (!block || state.readOnly || block.node.type !== Paragraph.type) return null;
+    if (!block.parent || !state.schema.canContain(block.parent.node.type, DisplayMath.type))
+      return null;
+    const map = state.textblockMap(block);
+    const text = map.text.slice(0, map.toIndex(typed.to.pos));
+    if (text !== "$$$" || typed.to.pos !== block.end) return null;
+    let marked = false;
+    state.doc.iterate(block.start, typed.to.pos, (node) => {
+      if (node.isText && node.marks.length) marked = true;
+    });
+    if (marked || Code.isInSet(state.sel.activeMarks ?? [])) return null;
+    const changes = ChangeSet.create(state.doc, [
+      { from: block.before, to: block.after, insert: [DisplayMath.create([])] },
+    ]);
+    return {
+      changes,
+      selection: { anchor: block.before + 1 },
+      annotations: history.isolate.of(true),
+      userEvent: "input.math",
+    };
+  },
+});
 
 export const mathInputRule = InputRule.define({
   expr: /\$$/,
@@ -1006,7 +1263,7 @@ export const mathInputRule = InputRule.define({
       (block.node.type !== Paragraph.type ||
         typed.to.pos !== block.end ||
         !block.parent ||
-        !state.schema.canContain(block.parent.node.type, DisplayMath))
+        !state.schema.canContain(block.parent.node.type, DisplayMath.type))
     )
       return null;
     const tex = text.slice(open + (display ? 2 : 1), display ? -2 : -1);
@@ -1016,11 +1273,26 @@ export const mathInputRule = InputRule.define({
       if (node.isText && node.marks.length) marked = true;
     });
     if (marked || Code.isInSet(state.sel.activeMarks ?? [])) return null;
-    const from = display ? block.before : map.fromIndex(open);
-    const to = display ? block.after : typed.to.pos;
+
+    if (!display) {
+      const from = map.fromIndex(open);
+      const to = typed.to.pos;
+      const changes = ChangeSet.create(state.doc, [{ from, to, insert: [InlineMath.of(tex)] }]);
+      return { changes, annotations: history.isolate.of(true), userEvent: "input.math" };
+    }
+
+    const mathBlock = DisplayMath.create(mathTextChildren(tex));
+    const hasFollowingParagraph = block.nextSibling?.type === Paragraph.type;
+    const inserted = hasFollowingParagraph ? [mathBlock] : [mathBlock, Paragraph.create([])];
     const changes = ChangeSet.create(state.doc, [
-      { from, to, insert: [(display ? DisplayMath : InlineMath).of(tex)] },
+      { from: block.before, to: block.after, insert: inserted },
     ]);
-    return { changes, annotations: history.isolate.of(true), userEvent: "input.math" };
+    return {
+      changes,
+      // Land outside the new DisplayMath block so it renders collapsed right away.
+      selection: { anchor: block.before + mathBlock.length + 1 },
+      annotations: history.isolate.of(true),
+      userEvent: "input.math",
+    };
   },
 });

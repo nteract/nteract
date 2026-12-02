@@ -1,5 +1,5 @@
 import { dataframeValue } from "../shared/dataset-assets.ts";
-import { InlineMath, DisplayMath, validEquation } from "./math-nodes.ts";
+import { InlineMath, DisplayMath, DisplayMathLegacy, validEquation } from "./math-nodes.ts";
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause); see
 // viewer/WORDGARD-NOTICE.
 // The Pages document model: the Wordgard schema (node and mark types), the
@@ -471,6 +471,7 @@ export const elements = [
   HorizontalRule,
   InlineMath,
   DisplayMath,
+  DisplayMathLegacy,
   PagesImage,
   PagesDataframe,
   PagesView,
@@ -644,12 +645,15 @@ export function unreadableMarker(raw: unknown) {
     attrs = strings(value.attrs);
   if (type === null) return true;
   try {
-    if (type === "inline-math" || type === "display-math")
-      return (
-        !!value.isEmbed !== (type === "inline-math") ||
-        !validEquation(attrs.tex, type === "inline-math") ||
-        Object.keys(attrs).length !== 1
-      );
+    if (type === "inline-math")
+      return !value.isEmbed || !validEquation(attrs.tex, true) || Object.keys(attrs).length !== 1;
+    if (type === "display-math") {
+      if (value.isEmbed) return true;
+      // Legacy display-math leaf carries `{ tex }`; textblock display-math carries no attrs.
+      if (Object.hasOwn(attrs, "tex"))
+        return !validEquation(attrs.tex, false) || Object.keys(attrs).length !== 1;
+      return Object.keys(attrs).length !== 0;
+    }
     if (value.isEmbed) {
       if (type === "image") {
         if (!imageAttrs(value.attrs)) return true;
@@ -690,6 +694,8 @@ function descriptor(type: string | null, attrs: Attributes = {}): { tag: Tag; ou
           ? CodeBlock.withMarks([CodeBlockLanguage.of(String(attrs.params))])
           : CodeBlock,
       };
+    case "display-math":
+      return { tag: DisplayMath };
     case "blockquote":
       return { tag: Blockquote };
     case "aside":
@@ -746,7 +752,8 @@ export const TABLE_PART_OUTER: Record<string, string[]> = {
 export function codeHolds(type: string | null, parents: readonly unknown[]) {
   if (type === "hard-break") return true;
   if (type === "image" || type === "inline-math") return false;
-  return markerName(parents.at(-1)) === "code-block";
+  const parent = markerName(parents.at(-1));
+  return parent === "code-block" || parent === "display-math";
 }
 
 /** The editor tree for a block's spans, the native/editor position maps,
@@ -857,10 +864,12 @@ export function decode(spans: readonly A.Span[]) {
       boundary();
     }
   };
-  const inCode = () => stack.at(-1)?.tag.type === CodeBlock.type;
-  // An unknown node where only text can go: a code block holds nothing but
-  // text, so it shows an object replacement character; other text containers
-  // (a table cell) show the inline notice.
+  const isPlainTextBlock = (t: Node.Type<unknown> | undefined) =>
+    t === CodeBlock.type || t === DisplayMath.type;
+  const inCode = () => isPlainTextBlock(stack.at(-1)?.tag.type);
+  // An unknown node where only text can go: a code or math block holds nothing
+  // but text, so it shows an object replacement character; other text
+  // containers (a table cell) show the inline notice.
   const unknownInline = (value: StoredMarker) => {
     if (inCode()) {
       newer = partial = true;
@@ -871,9 +880,9 @@ export function decode(spans: readonly A.Span[]) {
     if (span.type === "text") {
       ensureText();
       const marks = fromMarks(span.marks);
-      // Wordgard uses a LineBreak leaf for newlines in code and prose. Code
-      // text is unformatted, so marks a code span carries are not decoded.
-      const code = stack.at(-1)?.tag.type === CodeBlock.type;
+      // Wordgard uses a LineBreak leaf for newlines in code, display math, and
+      // prose. Code and math text is unformatted, so marks are not decoded.
+      const code = inCode();
       const textMarks = code ? Mark.none : marks;
       span.value.split("\n").forEach((part, i) => {
         if (i) leaf(LineBreak);
@@ -970,14 +979,15 @@ export function decode(spans: readonly A.Span[]) {
       type === VIEW_BLOCK && !inText && readViewNode(attrs) && Object.values(attrs).every(scalar)
         ? attrs
         : null;
-    const math = type === "display-math" && !unreadable && !inText;
-    const builtIn = math || type === "horizontal-rule" || !!dataframe || !!view;
+    const legacyMath =
+      type === "display-math" && Object.hasOwn(attrs, "tex") && !unreadable && !inText;
+    const builtIn = legacyMath || type === "horizontal-rule" || !!dataframe || !!view;
     let desc = builtIn || unreadable ? null : descriptor(type, attrs);
     // The node itself nests the same way. A table part no container in its
     // chain holds is drawn inside the table containers it needs
     // (TABLE_PART_OUTER), which have no marker of their own.
-    const own = math
-      ? DisplayMath
+    const own = legacyMath
+      ? DisplayMathLegacy
       : type === "horizontal-rule"
         ? HorizontalRule
         : dataframe
@@ -1057,7 +1067,7 @@ export function decode(spans: readonly A.Span[]) {
         unknownInline(value);
       } else leaf(PagesUnknownBlock.of(unknownValue(value)));
     } else if (type === "horizontal-rule") leaf(HorizontalRule);
-    else if (math) leaf(DisplayMath.of(String(attrs.tex)));
+    else if (legacyMath) leaf(DisplayMathLegacy.of(String(attrs.tex)));
     else if (dataframe) leaf(PagesDataframe.of(dataframe as Dataframe));
     else if (view) leaf(PagesView.of(view as View));
     else open(desc!.tag, true, type);
@@ -1140,7 +1150,7 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
       marker(DATAFRAME_BLOCK, parents, node.tag.param as Attributes);
       return;
     }
-    if (node.type === DisplayMath) {
+    if (node.type === DisplayMathLegacy) {
       marker("display-math", parents, { tex: String(node.tag.param) });
       return;
     }
@@ -1179,6 +1189,8 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     } else if (node.type === CodeBlock.type) {
       type = "code-block";
       attrs.params = String(node.mark(CodeBlockLanguage) ?? "");
+    } else if (node.type === DisplayMath.type) {
+      type = "display-math";
     } else if (node.type === Blockquote.type) type = "blockquote";
     else if (node.type === Aside.type) type = "aside";
     else if (node.type === ListItem.type && listType) {
@@ -1191,7 +1203,8 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     } else throw Error(`Unsupported Wordgard block: ${node.name}`);
     marker(type, parents, attrs);
     if (node.inlineContent)
-      for (const child of node.content) inline(child, [...parents, type], type === "code-block");
+      for (const child of node.content)
+        inline(child, [...parents, type], type === "code-block" || type === "display-math");
     else for (const child of node.content) block(child, [...parents, type]);
   };
   for (const node of doc.content) block(node, []);

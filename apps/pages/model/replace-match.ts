@@ -249,7 +249,8 @@ export function textSegments(
   let code = false;
   for (const span of spans ?? A.spans(block, ["richText"])) {
     if (span.type === "block") {
-      code = markerType(span.value) === "code-block";
+      const t = markerType(span.value);
+      code = t === "code-block" || t === "display-math";
       segment = undefined;
       offset++;
     } else {
@@ -1092,7 +1093,8 @@ export function inCodeBlock(
   for (const span of spans ?? A.spans(doc, path)) {
     if (pos > at) break;
     if (span.type === "block") {
-      code = markerType(span.value) === "code-block";
+      const t = markerType(span.value);
+      code = t === "code-block" || t === "display-math";
       pos += 1;
     } else pos += span.value.length;
   }

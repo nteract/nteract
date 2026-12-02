@@ -2,6 +2,7 @@ import { Leaf, Plot } from "wordgard/doc";
 import { Command, enter } from "wordgard/command";
 import { KeyBinding } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
+import { DisplayMath } from "../model/math-nodes.ts";
 import { CodeBlock, CodeBlockLanguage } from "./wordgard-model.ts";
 import { languageFor } from "./code-highlight.ts";
 
@@ -49,7 +50,7 @@ export const lineEnd = (source: string, offset: number): number => {
 export function selectedCodeBlock(state: GardState): PosPlot | null {
   if (!(state.selection instanceof GardSelection.Text)) return null;
   const block = state.sel.head.textblockParent;
-  if (block?.node.type !== CodeBlock.type) return null;
+  if (block?.node.type !== CodeBlock.type && block?.node.type !== DisplayMath.type) return null;
   return state.sel.anchor.textblockParent?.start === block.start ? block : null;
 }
 

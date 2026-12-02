@@ -23,6 +23,7 @@
 // content. decode draws it as a separate paragraph; here it stays part of the
 // unknown node, so the node count and every later node's index match what the
 // Markdown projection reads (one unknown node holding the text).
+import { DisplayMath } from "./math-nodes.ts";
 import { markerType } from "./node-registry.ts";
 import * as A from "@automerge/automerge/slim";
 import { codeTextUnmarked } from "./richtext-format.ts";
@@ -71,7 +72,8 @@ export function blockAddresses(spans: readonly A.Span[]) {
       else if (
         placed &&
         markerType(span.value) !== "hard-break" &&
-        tree.resolve(map.amToWg[length]).parent.node.type === CodeBlock.type
+        (tree.resolve(map.amToWg[length]).parent.node.type === CodeBlock.type ||
+          tree.resolve(map.amToWg[length]).parent.node.type === DisplayMath.type)
       )
         placed = false;
     }

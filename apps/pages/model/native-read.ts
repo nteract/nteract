@@ -1,5 +1,5 @@
 import { dataframeValue } from "../shared/dataset-assets.ts";
-import { InlineMath, DisplayMath } from "./math-nodes.ts";
+import { InlineMath, DisplayMath, DisplayMathLegacy } from "./math-nodes.ts";
 // Read-only projection of stored spans. Ordinary nodes are Wordgard nodes;
 // unknown containers retain their logical children in a reader-only Plot.
 // Neither this projection nor its source correspondence is an editor document.
@@ -129,7 +129,8 @@ const READ_KINDS: Map<unknown, ReadKind> = new Map([
   [HorizontalRule.type, "horizontal-rule"],
   [LineBreak.type, "hard-break"],
   [InlineMath, "inline-math"],
-  [DisplayMath, "display-math"],
+  [DisplayMath.type, "display-math"],
+  [DisplayMathLegacy, "display-math"],
   [PagesImage, "image"],
   [PagesDataframe, "dataframe"],
   [PagesView, "view"],
@@ -151,7 +152,7 @@ export function readText(node: WordgardNode): string {
 export function readVisibleText(node: WordgardNode): string {
   if (readKind(node) === "image")
     return String(((node as Leaf).param as { alt?: unknown }).alt ?? "");
-  if (node.isLeaf && (node.type === InlineMath || node.type === DisplayMath))
+  if (node.isLeaf && (node.type === InlineMath || node.type === DisplayMathLegacy))
     return String(node.param);
   if (readKind(node) === "hard-break") return "\n";
   if (node.isText) return node.param as string;
@@ -261,6 +262,8 @@ function descriptor(type: string, attrs: ReadAttrs = {}): ReadDescriptor {
             ? CodeBlock.withMarks([CodeBlockLanguage.of(attrs.params as string)])
             : CodeBlock,
       };
+    case "display-math":
+      return { tag: DisplayMath };
     case "blockquote":
       return { tag: Blockquote };
     case "aside":
@@ -363,7 +366,10 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
     if (stack.at(-1)?.tag.type === TableRow.type) open({ tag: Cell });
     if (!inline()) open({ tag: Paragraph });
   };
-  const code = () => stack.at(-1)?.tag?.type === CodeBlock.type;
+  const code = () => {
+    const t = stack.at(-1)?.tag?.type;
+    return t === CodeBlock.type || t === DisplayMath.type;
+  };
   // A node this reader can't show reads as notice text where it is stored:
   // inline in a text container, or as a paragraph of its own.
 
@@ -495,15 +501,16 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
         parents.some((parent) => TEXT_CONTAINERS.has(parent)) ||
         (type === "dataframe" && foreign)
       ) && readable;
-    const displayMath =
+    const legacyDisplayMath =
       type === "display-math" &&
+      Object.hasOwn(attrs, "tex") &&
       !unreadable &&
       !parents.some((parent) => TEXT_CONTAINERS.has(parent));
-    let leafNode = displayMath || DATA_LEAVES.has(type) || type === "horizontal-rule";
+    let leafNode = legacyDisplayMath || DATA_LEAVES.has(type) || type === "horizontal-rule";
     if (DATA_LEAVES.has(type) && !shown) {
       if (!inlineAt()) fits(PagesUnknownBlock);
     } else if (leafNode) {
-      if (!fits(displayMath ? DisplayMath : (LEAVES[type] ?? HorizontalRule))) {
+      if (!fits(legacyDisplayMath ? DisplayMathLegacy : (LEAVES[type] ?? HorizontalRule))) {
         leafNode = false;
         unknownNode();
       }
@@ -526,7 +533,8 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
       else if (type === "dataframe")
         append(PagesDataframe.of(attrs as Parameters<typeof PagesDataframe.of>[0]), at, attrs);
       else append(PagesView.of(attrs as Parameters<typeof PagesView.of>[0]), at, attrs);
-    } else if (leafNode && displayMath) append(DisplayMath.of(String(attrs.tex)), at, attrs);
+    } else if (leafNode && legacyDisplayMath)
+      append(DisplayMathLegacy.of(String(attrs.tex)), at, attrs);
     else if (leafNode) append(HorizontalRule.type.of(null), at, attrs);
     else if (desc.tag.type === ReadUnknown && inline()) notice(type);
     else open(desc, at, attrs);
