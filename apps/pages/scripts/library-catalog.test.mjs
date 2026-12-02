@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { lexModuleImports } from "../shared/module-imports.ts";
@@ -40,9 +41,17 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
   const integrity =
     "sha256-" + createHash("sha256").update(files.get("katex.css")).digest("base64");
   assert.ok(new TextDecoder().decode(files.get(imports.katex)).includes(integrity));
+  for (const id of ["katex", "pele", "semiotic/network", "semiotic/xy", "semiotic/ordinal"]) {
+    const license = await readFile(
+      path.join(app, "node_modules", id.split("/")[0], "LICENSE"),
+      "utf8",
+    );
+    assert.ok(new TextDecoder().decode(files.get(imports[id])).includes(license.trim()), id);
+  }
   function staticFiles(entry) {
     const loaded = new Set([imports[entry]]);
     for (const name of loaded) {
+      assert.ok(files.has(name), name);
       const source = new TextDecoder().decode(files.get(name));
       const parsed = lexModuleImports(source);
       assert.ok(parsed.imports, parsed.unparsed);
@@ -64,5 +73,21 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
     assert.ok(
       [...family].some((file) => !plot.has(file) && others.every((other) => !other.has(file))),
     );
+  }
+});
+
+test("a focused Semiotic catalog carries its React peers and exposes only the requested entry", async () => {
+  const { files, manifest } = await buildLibraryCatalog(app, { entries: ["semiotic/network"] });
+  assert.deepEqual(Object.keys(JSON.parse(manifest).imports), ["semiotic/network"]);
+  for (const [name, bytes] of files) {
+    if (!name.endsWith(".js")) continue;
+    const parsed = lexModuleImports(new TextDecoder().decode(bytes));
+    assert.ok(parsed.imports, parsed.unparsed);
+    for (const { specifier } of parsed.imports) {
+      assert.ok(
+        specifier.startsWith("./") && files.has(specifier.slice(2)),
+        name + " imports " + specifier,
+      );
+    }
   }
 });

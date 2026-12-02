@@ -379,3 +379,23 @@ test("check-view.mjs offline stubs cover Plot and d3 named exports and DOM-backe
   assert.equal(d3Report.ok, true, JSON.stringify(d3Report));
   assert.deepEqual(d3Report.warnings, []);
 });
+
+test("the offline checker exposes the pinned optional libraries' ESM exports", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-exports-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const entry = path.join(dir, "entry.mjs");
+  for (const id of ["katex", "pele", "semiotic/network", "semiotic/xy", "semiotic/ordinal"]) {
+    const names = Object.keys(await import(id)).sort();
+    writeFileSync(
+      entry,
+      `import * as lib from "${id}";
+      export function render() {
+        if (JSON.stringify(Object.keys(lib).sort()) !== ${JSON.stringify(JSON.stringify(names))}) throw Error("Export mismatch for ${id}");
+      }`,
+    );
+    const result = await runChecker(checker, [entry, "--json"]);
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+  }
+});

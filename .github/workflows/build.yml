@@ -204,6 +204,7 @@ jobs:
               - "packages/session/**"
               - "packages/sharing-panel/**"
               - "src/styles/notebook-tokens.css"
+              - "scripts/licenses/katex-fonts.txt"
               - "pnpm-workspace.yaml"
               - "pnpm-lock.yaml"
             node:

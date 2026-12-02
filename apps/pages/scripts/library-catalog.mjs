@@ -61,6 +61,12 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
   const groups = Map.groupBy(entries, (id) =>
     core.has(id) ? "core" : id.startsWith("semiotic/") ? "semiotic" : id,
   );
+  if (groups.has("semiotic")) {
+    // A focused catalog still needs one copy of the React peer entries. Only
+    // the caller's requested names are exposed in the public import map.
+    const peers = ["react", "react-dom", "react/jsx-runtime"];
+    groups.set("core", [...new Set([...(groups.get("core") ?? []), ...peers])]);
+  }
   const files = new Map();
   if (entries.includes("katex")) {
     const style = await build({
@@ -179,6 +185,13 @@ export { default } from "plotly.js-dist-min";`;
                 contents = `import api from '${id}'; export default api; export const {${names.join(",")}} = api;`;
               } else {
                 contents = `export * from '${id}';`;
+              }
+              if (group === "semiotic" || group === "pele" || group === "katex") {
+                const license = await readFile(
+                  path.join(app, "node_modules", group, "LICENSE"),
+                  "utf8",
+                );
+                contents = `/*!\n${license}\n*/\n${contents}`;
               }
               return { contents, resolveDir: app };
             });
