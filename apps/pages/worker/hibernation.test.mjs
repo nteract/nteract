@@ -131,6 +131,17 @@ class HibernatingStorage {
   async getAlarm() {
     return this.alarmAt;
   }
+  async transaction(work) {
+    const values = new Map(this.values);
+    const alarmAt = this.alarmAt;
+    try {
+      return await work(this);
+    } catch (error) {
+      this.values = values;
+      this.alarmAt = alarmAt;
+      throw error;
+    }
+  }
 }
 
 function installHibernatingPair(t) {
@@ -625,13 +636,10 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
     env,
     new Request("https://pages.invalid/api/auth/logout", { headers: { cookie: cookieHeader } }),
   );
-  // First the 50 s Project lease alarm extends the Project lease, then the 60 s
-  // OIDC alarm wakes a cold DO and closes the revoked session with 4401.
-  t.mock.timers.tick(PROJECT_ACCESS_LEASE_MS - PROJECT_LEASE_RENEW_AHEAD_MS);
-  await page.alarm();
-  assert.equal(clientSocket2.closed, null);
+  // A broker outage at the Project lease alarm is before the next OIDC check.
+  // A sync frame may still arrive, but must not reset the broker retry deadline.
   let brokerReady = false;
-  page = new Page(makeCtx(), {
+  const stsEnv = {
     ...env,
     PAGES_SECRETS_SOURCE: "sts",
     STS: {
@@ -648,17 +656,38 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
         };
       },
     },
-  });
-  t.mock.timers.tick(OIDC_REAUTH_MS - (PROJECT_ACCESS_LEASE_MS - PROJECT_LEASE_RENEW_AHEAD_MS));
+  };
+  page.env = stsEnv;
+  const leaseAlarmDelay = PROJECT_ACCESS_LEASE_MS - PROJECT_LEASE_RENEW_AHEAD_MS;
+  t.mock.timers.tick(leaseAlarmDelay);
   t.mock.method(console, "error", () => {});
   await page.alarm();
-  assert.equal(clientSocket2.closed, null, "the failed read did not run the session check");
+  assert.equal(clientSocket2.closed, null, "session check is not due before the retry");
   const delay = alarmRetryDelay(1);
-  assert.equal(storage.alarmAt, Date.now() + delay, "broker failure arms a retry");
+  const retryAt = Date.now() + delay;
+  assert.equal(storage.alarmAt, retryAt, "broker failure arms a retry");
+  const serverSocket2 = clientSocket2.other;
+  page = new Page(makeCtx(), stsEnv);
+  await page.webSocketMessage(serverSocket2, encodeFrame({ t: "sync", doc: docHex, m: null, r: 3 }));
+  assert.equal(storage.alarmAt, retryAt, "a sync frame cannot replace the broker retry");
   brokerReady = true;
   t.mock.timers.tick(delay);
   await page.alarm();
-  assert.deepEqual(clientSocket2.closed, { code: 4401, reason: "sign_in_required" });
+  assert.equal(clientSocket2.closed, null, "the broker retry successfully resumes the alarm");
+
+  // At the OIDC deadline, the cold object must close the socket if the broker
+  // cannot provide a signing keyring. It may not use the legacy secret.
+  page = new Page(makeCtx(), {
+    ...stsEnv,
+    STS: {
+      async getBundle() {
+        return { status: "ok", stale: false, secrets: {} };
+      },
+    },
+  });
+  t.mock.timers.tick(OIDC_REAUTH_MS - leaseAlarmDelay - delay);
+  await page.alarm();
+  assert.deepEqual(clientSocket2.closed, { code: 4503, reason: "temporarily_unavailable" });
 
   // 5. Push to a cold DO with zero open sockets returns 204 without booting Automerge.
   const idlePage = new Page(makeCtx(), env);
@@ -667,6 +696,7 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   );
   assert.equal(idlePush.status, 204);
   assert.equal(idlePage.plain, undefined, "idle push does not boot Automerge document");
+  page = idlePage;
 
   // 6. API-key sockets stay on the resident path (not registered via acceptWebSocket).
   const beforeAccepted = acceptedSockets.size;

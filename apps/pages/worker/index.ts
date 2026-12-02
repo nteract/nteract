@@ -1,6 +1,6 @@
 import type { LifecycleOperation as CatalogLifecycleOperation } from "./operation-intent.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
-import { withPagesSecrets } from "./sts-secrets.ts";
+import { PagesSecretsError, withPagesSecrets } from "./sts-secrets.ts";
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import type { LocationEntry } from "../model/location.ts";
 import { pageDocument, commentsDocument, viewDocument } from "./page-document.ts";
@@ -4593,6 +4593,8 @@ function restoredUsage(
     return { name: "open", nextAt: state.nextAt };
   return { name: state?.name === "waiting" ? "waiting" : "closed" };
 }
+const PAGE_ALARM_BACKOFF_KEY = "host/alarm-backoff";
+
 type HibernatedAttach = {
   ws: WorkerSocket;
   att: Attachment;
@@ -4650,6 +4652,7 @@ export class Page {
   declare rehydrated: boolean;
   declare rehydrating: Promise<void> | null;
   declare scheduledAlarmAt: number | null | undefined;
+  declare alarmRetryAt: number | undefined;
   declare storedActivity: { epoch: string; revision: number } | null;
   declare tail: Promise<unknown>;
   declare startupState: import("./page-startup.ts").PageStartupState;
@@ -4709,8 +4712,13 @@ export class Page {
     // document is page-startup's `boot`: here for a record that needs it at
     // once, otherwise on the first request that needs the document.
     this.ready = this.ctx.blockConcurrencyWhile(async () => {
-      const metadata = await this.ctx.storage.get<PageHostRecord>("host/document");
-      const creation = await this.ctx.storage.get<PageCreationIntent>("host/creation");
+      const [metadata, creation, retry] = await Promise.all([
+        this.ctx.storage.get<PageHostRecord>("host/document"),
+        this.ctx.storage.get<PageCreationIntent>("host/creation"),
+        this.ctx.storage.get<{ at: number; failures: number }>(PAGE_ALARM_BACKOFF_KEY),
+      ]);
+      this.alarmRetryAt = retry?.at;
+      this.alarmFailures = retry?.failures;
       this.metadata = metadata;
       this.stepStartup({ type: "loaded", start: startupOf(metadata, creation) }, creation);
       if (this.booting) await this.booting;
@@ -5328,6 +5336,7 @@ export class Page {
   }
 
   async scheduleNextAlarm({ throwOnError = false } = {}) {
+    if (this.alarmRetryAt !== undefined) return;
     if (!this.supportsHibernation() || this.storageRefusal()) return;
     const sockets = [];
     for (const entry of this.hibernated.values()) {
@@ -5716,13 +5725,48 @@ export class Page {
     this.hibernated.get(ws)?.controller.deliverError();
   }
 
+  /** Do not leave a socket authorized past its next check while the broker is down. */
+  refuseSocketsDueBeforeAlarmRetry(retryAt: number) {
+    const due = (reauthAt = Infinity, expiresAt = Infinity) =>
+      reauthAt <= retryAt || expiresAt <= retryAt;
+    for (const entry of this.hibernated.values()) {
+      if (!entry.conn.closed && due(entry.reauthAt, entry.conn.expiresAt)) {
+        void entry.wire.disconnect(4503, "temporarily_unavailable");
+      }
+    }
+    // A cold object has not restored its sockets. Use the persisted deadlines
+    // without rehydrating (which would resume sync without a valid keyring).
+    for (const ws of this.ctx.getWebSockets?.() ?? []) {
+      if (this.hibernated.has(ws)) continue;
+      let attachment = null;
+      try {
+        attachment = parseSocketAttachment(ws.deserializeAttachment?.());
+      } catch {
+        // An unreadable attachment cannot establish an authorization deadline.
+      }
+      if (attachment && !due(attachment.reauthAt, attachment.expiresAt)) continue;
+      try {
+        ws.close(4503, "temporarily_unavailable");
+      } catch {
+        /* Already closed. */
+      }
+    }
+  }
+
   /** Unified Durable Object alarm driving dwell ticks (`page.read`/`page.visit`),
    * Project safety-net lease renewal, periodic 60 s OIDC and organization
    * membership re-checks, and fail-closed expiry without resident timers. */
   async alarm() {
     this.scheduledAlarmAt = undefined;
     await this.ready;
-    if (!this.hasOpenSyncSockets()) return;
+    if (this.alarmRetryAt !== undefined) {
+      await this.ctx.storage.delete(PAGE_ALARM_BACKOFF_KEY);
+      this.alarmRetryAt = undefined;
+    }
+    if (!this.hasOpenSyncSockets()) {
+      this.alarmFailures = 0;
+      return;
+    }
     try {
       this.env = await withPagesSecrets(this.env);
       await this.alarmPass();
@@ -5733,13 +5777,20 @@ export class Page {
       // runtime stops retrying a failing one after a few tries. Arm the next
       // try here, backing off, for as long as sockets stay open. If arming
       // fails too, throw, so the runtime's own retries are left.
-      this.alarmFailures = (this.alarmFailures ?? 0) + 1;
-      const retryAt = Date.now() + alarmRetryDelay(this.alarmFailures);
+      const failures = (this.alarmFailures ?? 0) + 1;
+      this.alarmFailures = failures;
+      const retryAt = Date.now() + alarmRetryDelay(failures);
+      this.alarmRetryAt = retryAt;
+      if (error instanceof PagesSecretsError) this.refuseSocketsDueBeforeAlarmRetry(retryAt);
       this.scheduledAlarmAt = retryAt;
       try {
-        await this.ctx.storage.setAlarm(retryAt);
+        await this.ctx.storage.transaction(async (txn) => {
+          await txn.put(PAGE_ALARM_BACKOFF_KEY, { at: retryAt, failures });
+          await txn.setAlarm(retryAt);
+        });
       } catch {
         this.scheduledAlarmAt = undefined;
+        this.alarmRetryAt = undefined;
         throw error;
       }
     }
