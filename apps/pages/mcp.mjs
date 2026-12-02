@@ -727,7 +727,10 @@ export const MCP_RENAMED_TOOLS = Object.freeze({
 export const QUEUE_OPERATION = "list_comment_inbox";
 export const QUEUE_ARGUMENTS = Object.freeze(["after", "before", "limit"]);
 
-/** A list_page_comments call as the host operation it runs as. */
+/** A list_page_comments call as the host operation it runs as.
+ * @param {Record<string, unknown>} args
+ * @returns {{ operation: string; args: Record<string, unknown> }}
+ */
 function listPageComments(args) {
   const named = Object.keys(args);
   if (args.page_id !== undefined || args.project_id !== undefined) {
@@ -763,21 +766,32 @@ function listPageComments(args) {
  * and its cursor already counts them (comment-inbox-read.mjs). It gives no
  * cursor, so a reader keeps the one it has and reads those threads again.
  * An answer with no thread list reads as partial and empty.
+ * @param {unknown} body
+ * @param {string} origin
+ * @returns {Record<string, unknown>}
  */
 function agentQueue(body, origin) {
-  const listed = Array.isArray(body?.threads);
-  const partial = !listed || body.partial === true;
+  const answer = /** @type {Record<string, unknown>} */ (
+    body && typeof body === "object" ? body : {}
+  );
+  const listed = Array.isArray(answer.threads);
+  const rows = /** @type {Record<string, unknown>[]} */ (listed ? answer.threads : []);
+  const partial = !listed || answer.partial === true;
   // A row whose page_id is not a Page id gets no link. The rest of the queue
   // still reads.
-  const threadUrl = (row) => {
+  const threadUrl = (/** @type {Record<string, unknown>} */ row) => {
     try {
-      return pageThreadUrl(origin, row, row.thread_id);
+      return pageThreadUrl(
+        origin,
+        /** @type {{ page_id: string; title?: string | null }} */ (row),
+        String(row.thread_id),
+      );
     } catch {
       return undefined;
     }
   };
   return {
-    threads: (listed ? body.threads : []).map((row) => ({
+    threads: rows.map((row) => ({
       page_id: row.page_id,
       title: row.title,
       url: threadUrl(row),
@@ -790,8 +804,8 @@ function agentQueue(body, origin) {
       last: row.last,
       activity_seq: row.activity_seq,
     })),
-    cursor: partial ? null : body.cursor,
-    next_before: listed ? (body.next_before ?? null) : null,
+    cursor: partial ? null : answer.cursor,
+    next_before: listed ? (answer.next_before ?? null) : null,
     partial,
   };
 }
