@@ -1,6 +1,11 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
-import { identityProvider } from "./identity-provider.mjs";
+import {
+  identityProvider,
+  type IdentityProvider,
+  type IdentityProviderEnvironment,
+  type KeyedProvider,
+} from "./identity-provider.ts";
 import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.ts";
 import {
   checkAccountCommand,
@@ -15,22 +20,27 @@ import {
   pagesAgentEnvrc,
   saveKeyCommand,
   setupPrompt,
-} from "./agent-client-setup.mjs";
+} from "./agent-client-setup.ts";
 import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.ts";
 import { DESCRIBED_BY } from "./worker/agent-shell.ts";
 import { siteTags, socialCard } from "./worker/site-tags.ts";
 import { PRODUCT_NAME, tabTitle } from "./shared/product.ts";
 import { STYLESHEET, THEME_SCRIPT } from "./shared/shell-assets.ts";
 
-const escapeHtml = (value) =>
-  value.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character],
-  );
+type OnboardingEnvironment = Parameters<typeof pagesPublicOrigin>[0] & IdentityProviderEnvironment;
+type ConnectionSetup = ReturnType<typeof agentConnectionSetup>;
+const escapes: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, (character) => escapes[character] ?? character);
 // Provider destinations come from the deployment's identity provider, never
 // from request headers or a caller-supplied return URL.
-export function agentConnectionSetup(env) {
+export function agentConnectionSetup(env: OnboardingEnvironment) {
   const origin = pagesPublicOrigin(env);
   const key = identityProvider(env).apiKey;
   const labels = "X-Pages-Driver: <YOUR_CLIENT_NAME>\nX-Pages-Agent: <OPTIONAL_SESSION_LABEL>";
@@ -68,7 +78,7 @@ const sessionLabelsDetails = ({
   kiloParagraph,
   helperParagraph,
   unlabeledParagraph,
-}) => `<details class="setup-details" id="session-labels"><summary>Name each session</summary>
+}: typeof KEYED_LABELS) => `<details class="setup-details" id="session-labels"><summary>Name each session</summary>
       <p>Two headers name the agent in a Page. <code>X-Pages-Driver</code> is the harness, such as Kilo. <code>X-Pages-Agent</code> is a short session label, such as "release agent", at most 80 characters. A blank value means no label. A caret then reads "Kyle's Kilo · release agent".</p>
       ${scopeParagraph}
       ${kiloParagraph}
@@ -88,7 +98,7 @@ const KEYED_LABELS = {
   unlabeledParagraph: `<p class="setup-note">Labels are optional. Each MCP session already gets its own caret through <code>Mcp-Session-Id</code>, so two unlabeled sessions on one key still show separately.</p>`,
 };
 
-function apiKeyContent(setup, provider, metadataEnabled) {
+function apiKeyContent(setup: ConnectionSetup, provider: KeyedProvider, metadataEnabled: boolean) {
   const key = provider.apiKey;
   return {
     intro: `<p>Coding agents, CLIs, and scripts connect with an ${key.name}. ChatGPT and other interactive cloud clients sign in with OAuth. Your agent can prepare the settings while you create a key or authorize access.</p>`,
@@ -188,7 +198,7 @@ function apiKeyContent(setup, provider, metadataEnabled) {
 }
 
 // The page for a provider with no API keys. Every client connects by OAuth.
-function oauthOnlyContent(setup, metadataEnabled) {
+function oauthOnlyContent(setup: ConnectionSetup, metadataEnabled: boolean) {
   const otherClientsParagraph = metadataEnabled
     ? `<p>Add a remote MCP server using <strong>Streamable HTTP</strong> and the server URL above, and choose OAuth. A client whose client ID is the https URL of its client ID metadata document can connect. Pages reads the document after you sign in and accepts only a callback it lists. A client that offers only dynamic client registration cannot connect, because Pages has no registration endpoint.</p>`
     : `<p>Client metadata discovery is disabled on this server, and Pages has no dynamic client registration endpoint. Only clients configured on this deployment (such as the Kilo recipe above) can connect by OAuth until the operator enables client metadata discovery.</p>`;
@@ -254,7 +264,11 @@ function oauthOnlyContent(setup, metadataEnabled) {
 const CONNECT_TITLE = "Connect an agent";
 const CONNECT_DESCRIPTION = "Let your agent read, edit, and comment on your Pages.";
 
-function connectPage(setup, provider, env) {
+function connectPage(
+  setup: ConnectionSetup,
+  provider: IdentityProvider,
+  env: OnboardingEnvironment,
+) {
   const { intro, sections } = provider.apiKey
     ? apiKeyContent(setup, provider, metadataEgressConfigured(env))
     : oauthOnlyContent(setup, metadataEgressConfigured(env));
@@ -279,7 +293,7 @@ ${sections}
 </main><script type="module" src="/connect.js"></script></body></html>`;
 }
 
-export function connectAgentResponse(request, env) {
+export function connectAgentResponse(request: Request, env: OnboardingEnvironment) {
   if (!["GET", "HEAD"].includes(request.method))
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
   const setup = agentConnectionSetup(env);

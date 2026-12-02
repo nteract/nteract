@@ -1,5 +1,5 @@
 // The output frame's build. writeFrameHtml writes the bootstrap document that
-// output/worker.mjs imports and the frame runtime text the viewer imports;
+// output/worker.ts imports and the frame runtime text the viewer imports;
 // bundleOutputWorker bundles that Worker into one self-contained module.
 // scripts/build.mjs runs both and writes the module to dist/output/worker.js.
 // Run directly, this script writes only .output-dist, for
@@ -84,7 +84,7 @@ export async function bundleOutputWorker(app = root, define = {}, { skipFrameHtm
     }
   }
   const result = await build({
-    entryPoints: [path.join(app, "output/worker.mjs")],
+    entryPoints: [path.join(app, "output/worker.ts")],
     absWorkingDir: app,
     bundle: true,
     format: "esm",

@@ -319,7 +319,7 @@ argument for harnesses with background calls.
 
 - **An agent reads its queue with `list_page_comments` without a Page.**
   The MCP edge runs the call as the inbox read with `view: "agents"`
-  ([mcp.mjs](../../apps/pages/mcp.mjs)), so the queue has one copy of its
+  ([mcp.ts](../../apps/pages/mcp.ts)), so the queue has one copy of its
   logic and no tool of its own. The form takes `after`, `before` and
   `limit`; its rows leave out the person's fields (`unread`,
   `participating`, the counts). With the inbox off it answers

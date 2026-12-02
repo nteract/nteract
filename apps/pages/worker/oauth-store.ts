@@ -1,6 +1,6 @@
 import { randomSecret, secretHash } from "@nteract/session";
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import { authsuPrincipalNamespace } from "./authsu-config.ts";
 import { kiloPrincipalNamespace } from "./kilo-config.ts";
 import { tailscalePrincipalNamespace } from "./tailscale-config.ts";

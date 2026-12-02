@@ -10,9 +10,9 @@ import {
   kiloApiKeyConfig,
   saveKeyCommand,
   setupPrompt,
-} from "../agent-client-setup.mjs";
-import { connectAgentResponse } from "../connect-agent.mjs";
-import { identityProvider } from "../identity-provider.mjs";
+} from "../agent-client-setup.ts";
+import { connectAgentResponse } from "../connect-agent.ts";
+import { identityProvider } from "../identity-provider.ts";
 import { FAVICON_LINK } from "../shared/brand-mark.ts";
 
 test("private key recipe keeps secrets out of output and rejects empty input without overwriting", () => {

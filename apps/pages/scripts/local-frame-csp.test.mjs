@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FRAME_CSP } from "../output/policy.mjs";
+import { FRAME_CSP } from "../output/policy.ts";
 import { localFrameCsp } from "./local-frame-csp.mjs";
 
 const directive = (csp, name) => csp.split("; ").find((part) => part.startsWith(name + " "));

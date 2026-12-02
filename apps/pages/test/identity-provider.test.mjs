@@ -4,15 +4,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { agentGuide } from "../agent-guide.mjs";
-import { agentConnectionSetup, connectAgentResponse } from "../connect-agent.mjs";
+import { agentGuide } from "../agent-guide.ts";
+import { agentConnectionSetup, connectAgentResponse } from "../connect-agent.ts";
 import {
   claudeCodeOAuthCommand,
   keyFile,
   saveKeyCommand,
   setupPrompt,
-} from "../agent-client-setup.mjs";
-import { companyDomainValid, identityProvider } from "../identity-provider.mjs";
+} from "../agent-client-setup.ts";
+import { companyDomainValid, identityProvider } from "../identity-provider.ts";
 import { credentialRequired } from "../worker/auth.ts";
 import { authsuSignIn } from "../worker/authsu-config.ts";
 import { companyViewDomains } from "../worker/domain-access.ts";
@@ -419,7 +419,7 @@ test("a company domain value is a lower-case hostname of two or more labels", ()
   ])
     assert.equal(companyDomainValid(invalid), false, form);
   // Each provider's reviewed list passes the same check; a bad entry would
-  // have thrown when identity-provider.mjs loaded.
+  // have thrown when identity-provider.ts loaded.
   for (const env of [production, kilo])
     for (const domain of identityProvider(env).companyDomains)
       assert.equal(companyDomainValid(domain), true, domain);
@@ -443,7 +443,7 @@ function shippedFiles(root = app) {
 }
 // Each entry says why the file names the provider and what would remove it.
 const NAMES_THE_PROVIDER = new Map([
-  ["identity-provider.mjs", "the description itself"],
+  ["identity-provider.ts", "the description itself"],
   [
     "auth-fixtures.mjs",
     "the tests' fake provider endpoints; not shipped, leaves if it moves under test/",
@@ -459,7 +459,7 @@ const NAMES_THE_PROVIDER = new Map([
 test("shipped code names the provider only where the list above says", () => {
   const files = shippedFiles();
   // The scan sees both levels; an empty or shallow listing would pass vacuously.
-  assert.ok(files.includes("agent-guide.mjs") && files.includes("worker/auth.ts"));
+  assert.ok(files.includes("agent-guide.ts") && files.includes("worker/auth.ts"));
   const named = files.filter((file) =>
     /anaconda/i.test(readFileSync(path.join(app, file), "utf8")),
   );

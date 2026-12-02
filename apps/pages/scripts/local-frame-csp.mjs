@@ -1,9 +1,9 @@
 // The frame CSP a local output host serves. The output Worker's policy
-// (output/policy.mjs) admits library modules over https: only. A local Pages
+// (output/policy.ts) admits library modules over https: only. A local Pages
 // host serves its library catalog over http on a loopback name, so a local
 // frame server adds exactly that origin to script-src and style-src. Nothing
 // else changes, and a deployed output host never uses this.
-import { FRAME_CSP } from "../output/policy.mjs";
+import { FRAME_CSP } from "../output/policy.ts";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 

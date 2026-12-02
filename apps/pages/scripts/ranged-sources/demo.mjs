@@ -1,7 +1,8 @@
+// @ts-check
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import { localClient, pageEdits } from "../widget-catalog/local-client.mjs";
+import { localClient, pageEdits, record } from "../widget-catalog/local-client.mjs";
 import { PARQUET_MEDIA_TYPE } from "../../shared/dataset-assets.ts";
 
 const origin = "http://localhost:" + Number(process.env.PAGES_PORT ?? 9917);
@@ -16,6 +17,7 @@ try {
       "Daily active people in a sample project. The chart reads the latest 28 days from a synthetic archive of 3,000 projects. The line beneath the chart counts the archive's rows.",
     nonce: crypto.randomUUID(),
   });
+  assert.ok(typeof page_id === "string");
   const link = origin + "/p/" + page_id;
   console.log(link);
   const { source, edit } = pageEdits(tool, page_id);
@@ -44,11 +46,16 @@ try {
   ]);
   await edit([{ op: "insert_node", type: "view", attrs: { view_id: "daily" } }]);
   const read = await tool("read_page", { page_id, view_id: "daily" });
-  assert.equal(saved.result.edits[0].catalog_revision, read.view.catalog_revision);
-  assert.match(read.view.catalog_revision, /^[a-f0-9]{64}$/);
-  assert.ok(read.libraries.includes("@observablehq/plot"));
-  assert.equal(read.view.data.activity.revision, "1");
+  const view = record(read.view);
+  const { edits } = record(saved.result);
+  assert.ok(Array.isArray(edits));
+  assert.equal(record(edits[0]).catalog_revision, view.catalog_revision);
+  assert.ok(typeof view.catalog_revision === "string");
+  assert.match(view.catalog_revision, /^[a-f0-9]{64}$/);
+  assert.ok(Array.isArray(read.libraries) && read.libraries.includes("@observablehq/plot"));
+  assert.equal(record(record(view.data).activity).revision, "1");
   await client.close();
+  /** @type {number[]} */
   const statuses = [];
   page.on("response", (r) => {
     if (new URL(r.url()).pathname.endsWith("/" + asset)) statuses.push(r.status());
@@ -75,7 +82,7 @@ try {
   const libraries = panel.locator("details").filter({ hasText: "Standard libraries" });
   await expect(libraries.locator("summary svg.lucide-library")).toBeVisible();
   await libraries.locator("summary").click();
-  await expect(libraries.locator("code")).toHaveText(read.view.catalog_revision.slice(0, 12));
+  await expect(libraries.locator("code")).toHaveText(view.catalog_revision.slice(0, 12));
   await expect(libraries.getByRole("button", { name: "Daily activity" })).toBeVisible();
   console.log(await report.textContent(), link);
 } finally {

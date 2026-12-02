@@ -1,6 +1,8 @@
+// @ts-check
 import { createElement as h } from "react";
 
 // Owned by this Page. Native frame button styles follow the reader's theme.
+/** @param {{label: string; options: [string, string][]; value: string; onChange: (id: string) => void}} props */
 export function ChoiceGroup({ label, options, value, onChange }) {
   return h(
     "div",

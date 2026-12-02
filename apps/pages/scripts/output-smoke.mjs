@@ -12,7 +12,7 @@ import { prepareFrameHtml } from "./build-output.mjs";
 import { parquetFixture } from "../test/parquet-fixture.mjs";
 import { DATAFRAME_LIMITS } from "../viewer/sift-dataset.ts";
 await prepareFrameHtml();
-const { default: worker } = await import("../output/worker.mjs");
+const { default: worker } = await import("../output/worker.ts");
 import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
 import { OUTPUT_FRAME_PATH } from "../shared/output-frame-paths.ts";
 import { BOOT_FAILURE } from "@nteract/output-frame/lifecycle";

@@ -31,7 +31,7 @@ import {
 import { logAuthEvent, sessionRowPrincipal } from "./auth-events.ts";
 import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
 import { checkInlineBatchSize } from "../model/sources-doc.ts";
-import { handleMcp } from "../mcp.mjs";
+import { handleMcp } from "../mcp.ts";
 import { withMcpAgent } from "./client-provenance.ts";
 import {
   declaredLabels,
@@ -53,8 +53,8 @@ import {
   unknownOperation,
   withRefusalCode,
 } from "./project-api.ts";
-import { agentGuideResponse } from "../agent-guide.mjs";
-import { connectAgentResponse } from "../connect-agent.mjs";
+import { agentGuideResponse } from "../agent-guide.ts";
+import { connectAgentResponse } from "../connect-agent.ts";
 import { handleOAuth, mcpAuthChallenge } from "./oauth.ts";
 import { handleAccountAuth } from "./account-auth.ts";
 import { forgetServerAppSession } from "./session-memo.ts";
@@ -179,11 +179,11 @@ const operations = new Set([
   // The library grid's cards. /api/tools only: no MCP tool describes it.
   "page_cards",
   // Body-text search (search-catalog.ts). Its MCP tool is listed only
-  // where search is on (mcp.mjs listedTools).
+  // where search is on (mcp.ts listedTools).
   "search_pages",
   // The account's comment inbox and its read marks
   // (comment-inbox-read.ts). MCP reads the inbox only as list_page_comments
-  // without a Page, the `agents` view (mcp.mjs); the marks are /api/tools only.
+  // without a Page, the `agents` view (mcp.ts); the marks are /api/tools only.
   ...INBOX_OPERATIONS,
   "create_page",
   "read_page",

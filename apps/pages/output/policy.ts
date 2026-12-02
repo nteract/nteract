@@ -1,6 +1,5 @@
-// @ts-check
 // The output Worker's fixed answers: its /health text and the frame CSP.
-// They live beside output/worker.mjs, not in it, because that module is the
+// They live beside output/worker.ts, not in it, because that module is the
 // Worker's entry and may export only its handler: workerd refuses an entry
 // module with any other export.
 import { PAGES_BUILD } from "../shared/build-identity.ts";

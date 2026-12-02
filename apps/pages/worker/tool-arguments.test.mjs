@@ -8,7 +8,7 @@ import {
   allowedArguments,
   hostArguments,
 } from "./tool-arguments.ts";
-import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, tools } from "../mcp.mjs";
+import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, tools } from "../mcp.ts";
 
 /** A gateway whose Catalog records what reaches it and answers 200. */
 async function gateway(t) {

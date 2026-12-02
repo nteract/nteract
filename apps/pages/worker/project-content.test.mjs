@@ -8,7 +8,7 @@ import { stampFeatures } from "../model/schema-features.ts";
 import { world } from "./projects-fixture.mjs";
 import { headsFor } from "./revisions.ts";
 import { PROJECT_CONTENT_OPERATIONS } from "./project-content.ts";
-import { tools } from "../mcp.mjs";
+import { tools } from "../mcp.ts";
 
 // The Projects fixture stubs native transport. Supply mutable document handles
 // for journal tests; record-admission behavior has its own integration suite.

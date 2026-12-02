@@ -1,7 +1,8 @@
+// @ts-check
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import worker from "../../output/worker.mjs";
+import worker from "../../output/worker.ts";
 import { localFrameCsp } from "../local-frame-csp.mjs";
 import { OUTPUT_FRAME_PATH } from "../../shared/output-frame-paths.ts";
 
@@ -9,9 +10,14 @@ import { OUTPUT_FRAME_PATH } from "../../shared/output-frame-paths.ts";
 // bootstrap and /health) and the catalog files under `dir`, by revision.
 // The bootstrap is the output Worker's bytes. With `pagesOrigin` a local http
 // Pages origin, the frame CSP also admits that origin's library modules.
+/** @param {{dir:string;pin:string;origin:string;port:number;pagesOrigin?:string}} options */
 export function startCatalogServer({ dir, pin, origin, port, pagesOrigin }) {
   const frameCsp = pagesOrigin ? localFrameCsp(pagesOrigin) : undefined;
   const server = createServer(async (req, res) => {
+    /** @param {number} status
+     * @param {string} type
+     * @param {string|Uint8Array} body
+     * @param {import("node:http").OutgoingHttpHeaders} [headers] */
     const send = (status, type, body, headers = {}) => {
       res.writeHead(status, {
         "Content-Type": type,
@@ -20,9 +26,9 @@ export function startCatalogServer({ dir, pin, origin, port, pagesOrigin }) {
       });
       res.end(req.method === "HEAD" ? undefined : body);
     };
-    if (!["GET", "HEAD"].includes(req.method)) return send(405, "text/plain", "Use GET");
+    if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "Use GET");
     try {
-      const url = new URL(req.url, origin);
+      const url = new URL(req.url ?? "/", origin);
       const asset = /^\/catalog\/([a-f0-9]{64})\/([\w-]+\.(?:js|css|json|wasm))$/.exec(
         url.pathname,
       );

@@ -14,7 +14,7 @@ import { cardBucket } from "./card-bucket-fixture.mjs";
 import { storeCardImage } from "./card-images.ts";
 import worker from "./index.ts";
 import { boundedMap } from "./bounded-map.ts";
-import { tools } from "../mcp.mjs";
+import { tools } from "../mcp.ts";
 import { world } from "./projects-fixture.mjs";
 
 /** A 3x2 WebP (the card-images.test.mjs fixture). */

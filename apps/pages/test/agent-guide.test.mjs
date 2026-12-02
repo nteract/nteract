@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import worker from "../worker/index.ts";
-import { agentGuide, guidePartNames, guideUploadCommand } from "../agent-guide.mjs";
+import { agentGuide, guidePartNames, guideUploadCommand } from "../agent-guide.ts";
 import { issueAssetUpload } from "../worker/asset-uploads.ts";
-import { MCP_ERROR_CODES, tools } from "../mcp.mjs";
+import { MCP_ERROR_CODES, tools } from "../mcp.ts";
 import { CLIENT_ERROR_CODES, RETRYABLE_SERVER_CODES } from "../worker/auth.ts";
 import { MOVE_STATUS } from "../worker/move-page.ts";
 import { HOST_REFUSAL_CODES } from "../worker/host-busy.ts";
@@ -13,7 +13,7 @@ import { READ_ERROR_CODES } from "../worker/tool-reads.ts";
 import { CHANGE_ERROR_CODES } from "../worker/tool-changes.ts";
 import { COPY_ERROR_CODES } from "../worker/dataset-copies.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import {
   checkAccountCommand,
   claudeCodeAddCommand,
@@ -23,7 +23,7 @@ import {
   kiloConfig,
   pagesAgentEnvrc,
   saveKeyCommand,
-} from "../agent-client-setup.mjs";
+} from "../agent-client-setup.ts";
 
 /** The `code: "..."` literals in a source file, relative to this test. */
 const codeLiterals = (path) =>
@@ -32,9 +32,9 @@ const codeLiterals = (path) =>
   );
 
 test("MCP_ERROR_CODES lists every code the MCP endpoint writes itself", () => {
-  // A new code literal in mcp.mjs fails here until it is listed, and the
+  // A new code literal in mcp.ts fails here until it is listed, and the
   // guide test below fails until the guide documents it.
-  assert.deepEqual(new Set(codeLiterals("../mcp.mjs")), new Set(MCP_ERROR_CODES));
+  assert.deepEqual(new Set(codeLiterals("../mcp.ts")), new Set(MCP_ERROR_CODES));
 });
 
 const origin = "https://page10.runtimed.run";

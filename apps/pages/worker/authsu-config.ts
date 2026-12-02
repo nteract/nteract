@@ -10,7 +10,7 @@
  * secret. */
 
 import { issuerProfilePicture } from "@nteract/session";
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import { isLoopbackHost } from "./http-safety.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
