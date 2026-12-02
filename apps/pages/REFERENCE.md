@@ -5662,13 +5662,18 @@ and nothing else; the one-Page form takes none of the three. Either mix is
   (`message_id`, `created_at`, `author`, `preview`) and `activity_seq`.
   `actors` names each writer with `driver` and `agent`, so an agent can
   skip a thread another agent answers in.
-- `cursor`, `next_before` and `partial`, as `list_comment_inbox` answers
-  them. A session that keeps `cursor` passes it as `after` to get only the
-  threads that arrived since.
+- `cursor`, `next_before` and `partial`. A session that keeps `cursor`
+  passes it as `after` to get only the threads that arrived since. A
+  `partial` read left out the threads of a Page whose host did not answer,
+  and the inbox's cursor already counts them, so the queue form answers
+  `cursor: null` with `partial: true`: the session keeps the cursor it has
+  and reads again. A row whose `page_id` is not a Page id has no `url`.
 
-The person's fields (`unread`, `participating`, the `unread` counts,
-`principal`) and the storage fields (`source`, `page_truncated`) are left
-out. With the inbox off the queue form is 404 `comment_inbox_unavailable`;
+The person's fields (each row's `unread` and `participating`, the `unread`
+counts, and the answer's own `principal`) and the storage fields (`source`,
+`page_truncated`) are left out. Each writer in `actors` and `last.author`
+keeps its `principal`, as a one-Page read gives it. With the inbox off the
+queue form is 404 `comment_inbox_unavailable`;
 the one-Page form is unaffected. A call to the retired
 `list_comment_activity`, over MCP or `/api/tools`, is 400 `tool_renamed`
 naming `list_page_comments`.

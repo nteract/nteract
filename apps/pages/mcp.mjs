@@ -755,16 +755,32 @@ function listPageComments(args) {
 /**
  * A queue read as an agent gets it: each thread with a link that opens it,
  * and the read's paging fields. The inbox's fields for its person (unread
- * marks and totals, `participating`, `principal`) and its storage details
- * (`source`, `page_truncated`) are left out.
+ * marks and totals, `participating`, the answer's own `principal`) and its
+ * storage details (`source`, `page_truncated`) are left out; every field is
+ * named here, so nothing else the inbox answers reaches an agent.
+ *
+ * A partial read left out the threads of a Page whose host did not answer,
+ * and its cursor already counts them (comment-inbox-read.mjs). It gives no
+ * cursor, so a reader keeps the one it has and reads those threads again.
+ * An answer with no thread list reads as partial and empty.
  */
 function agentQueue(body, origin) {
-  if (!body || typeof body !== "object" || !Array.isArray(body.threads)) return body;
+  const listed = Array.isArray(body?.threads);
+  const partial = !listed || body.partial === true;
+  // A row whose page_id is not a Page id gets no link. The rest of the queue
+  // still reads.
+  const threadUrl = (row) => {
+    try {
+      return pageThreadUrl(origin, row, row.thread_id);
+    } catch {
+      return undefined;
+    }
+  };
   return {
-    threads: body.threads.map((row) => ({
+    threads: (listed ? body.threads : []).map((row) => ({
       page_id: row.page_id,
       title: row.title,
-      url: pageThreadUrl(origin, row, row.thread_id),
+      url: threadUrl(row),
       thread_id: row.thread_id,
       status: row.status,
       quote: row.quote,
@@ -774,9 +790,9 @@ function agentQueue(body, origin) {
       last: row.last,
       activity_seq: row.activity_seq,
     })),
-    cursor: body.cursor,
-    next_before: body.next_before,
-    partial: body.partial,
+    cursor: partial ? null : body.cursor,
+    next_before: listed ? (body.next_before ?? null) : null,
+    partial,
   };
 }
 

@@ -1712,6 +1712,40 @@ test("list_page_comments without a Page reads the agents queue, with links and n
   seen.length = 0;
   assert.equal((await call(undefined)).isError, undefined);
   assert.deepEqual(seen, [{ operation: "list_comment_inbox", args: { view: "agents" } }]);
+  // A partial read gives no cursor: its cursor counts the threads it left
+  // out. A row with a page_id that is not a Page id reads without a link,
+  // and an answer with no thread list reads as partial and empty.
+  const answer = async (body) =>
+    (
+      await (
+        await handleMcp(
+          request("tools/call", { name: "list_page_comments", arguments: {} }),
+          async () => Response.json(body),
+        )
+      ).json()
+    ).result.structuredContent;
+  const partial = await answer({
+    threads: [row, { ...row, page_id: "not-a-page", thread_id: "thread-2" }],
+    cursor: 9,
+    next_before: 4,
+    partial: true,
+  });
+  assert.equal(partial.cursor, null);
+  assert.equal(partial.next_before, 4);
+  assert.equal(partial.partial, true);
+  assert.deepEqual(
+    partial.threads.map(({ thread_id, url }) => [thread_id, url]),
+    [
+      ["thread-1", `https://pages.example/p/${pageId}/Launch-plan?thread=thread-1`],
+      ["thread-2", undefined],
+    ],
+  );
+  assert.deepEqual(await answer({ principal: "person", unread: { total: 3 } }), {
+    threads: [],
+    cursor: null,
+    next_before: null,
+    partial: true,
+  });
   // The one-Page form is unchanged.
   seen.length = 0;
   await call({ page_id: pageId, state: "all" });

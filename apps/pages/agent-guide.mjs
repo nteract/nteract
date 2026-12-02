@@ -1059,7 +1059,9 @@ page_quota_exceeded with limit and count; tell the person rather than retrying.
   across Pages where a person spoke last, newest first. Read it when a session starts. Each
   row is a thread waiting on an agent; skip one whose actors show another agent answers in
   it. Pass the result's cursor as after to get only what arrived since; page with limit and
-  next_before. Your reply takes the thread out. The read marks nothing read.
+  next_before. partial: true means a Page's host didn't answer and its threads are left out:
+  that read has no cursor, so keep the one you have and read again. Your reply takes the
+  thread out. The read marks nothing read.
 - read_page_changes: complete net changes since an earlier revision, with current passage addresses and the current revision.
 - edit_page: replace_match for visible-text edits (literal replacement or inline
   replacement_markdown), format_match to add or remove formatting over one match, the
