@@ -109,11 +109,13 @@ test("imports original bytes privately without forwarding credentials or retaini
   }
 });
 
-test("same-content retries deduplicate even when ChatGPT renews the download URL", async (t) => {
+test("same-content retries deduplicate across the standard and Codex Cloud regional download hosts", async (t) => {
   const f = setup(t);
   const first = await (await f.run()).json();
   const repeated = await f.run({
-    file: descriptor({ download_url: "https://files.oaiusercontent.com/file-new?sig=renewed" }),
+    file: descriptor({
+      download_url: "https://sdmntpreastus3.oaiusercontent.com/file-new?sig=renewed",
+    }),
   });
   assert.equal(repeated.status, 200);
   assert.deepEqual(await repeated.json(), first);
@@ -182,6 +184,11 @@ test("validates the file descriptor and exact HTTPS download host before network
       "http://files.oaiusercontent.com/file",
       "https://files.oaiusercontent.com:444/file",
       "https://files.oaiusercontent.com.attacker.example/file",
+      "https://sdmntpreastus3.oaiusercontent.com.attacker.example/file",
+      "https://sdmntpreastus3-oaiusercontent.com/file",
+      "https://nested.sdmntpreastus3.oaiusercontent.com/file",
+      "https://app.web-sandbox.oaiusercontent.com/file",
+      "https://oaiusercontent.com/file",
       "https://attacker.example/file",
       "https://127.0.0.1/file",
       "https://files.oaiusercontent.com@127.0.0.1/file",

@@ -25,11 +25,11 @@ export const FILE_IMPORT_TIMEOUT_MS = 20_000;
 const fileFields = new Set(["download_url", "file_id", "mime_type", "file_name"]);
 /**
  * The hosts a client's file argument may download from, by exact HTTPS
- * hostname on the default port. ChatGPT's file handoff (openai/fileParams)
- * serves from files.oaiusercontent.com. Another client's handoff adds its own
- * host here, after its URLs are checked to be short-lived and per-file.
+ * hostname on the default port. Codex Cloud also hands off files from a
+ * regional host. The broader *.oaiusercontent.com firewall recommendation
+ * includes widget origins, so add individual hosts observed in file handoffs.
  */
-const FILE_HOSTS = new Set(["files.oaiusercontent.com"]);
+const FILE_HOSTS = new Set(["files.oaiusercontent.com", "sdmntpreastus3.oaiusercontent.com"]);
 
 const boundedText = (value: unknown, max: number): value is string =>
   typeof value === "string" &&
