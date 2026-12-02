@@ -201,9 +201,11 @@ the tool calls and file contents ahead of it are not findings.
 - Main requires four checks, all jobs of the Build workflow: `Lint & Format`,
   `JS Tests & Benchmarks`, `Build shared UI artifacts`, and `Pages typecheck`.
   The queue runs them again on the commit it would put on `main`.
-- `Pages typecheck` is gated on the `pages` path filter in `build.yml`. A change
-  that touches neither `apps/pages` nor the workspace packages Pages resolves
-  leaves it skipped, and GitHub counts a skipped required check as passed.
+- `Pages typecheck` runs `tsc` and then the Pages build, so a bundle rule such
+  as the home route's size ceiling fails the queue. It is gated on the `pages`
+  path filter in `build.yml`. A change that touches neither `apps/pages` nor
+  the workspace packages Pages resolves leaves it skipped, and GitHub counts a
+  skipped required check as passed.
 - Only Build runs in the queue. The Pages, Smoke, and Nix workflows run on the
   pull request and on `main` after the merge. Read their results on the pull
   request before you queue it, and on `main` afterward.
