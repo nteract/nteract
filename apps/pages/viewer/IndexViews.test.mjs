@@ -1949,6 +1949,96 @@ test("a search shows matches in Page text above the title matches, and opens a P
   await app.unmount();
 });
 
+test("search deduplicates Pages already shown in In the text and labels remaining title hits", async () => {
+  const calls = [];
+  const openedProjects = [];
+  const tool = async (name, args) => {
+    calls.push([name, args]);
+    if (name === "search_pages") {
+      return bodyAnswer([bodyHit(1, { title: "Roadmap" })]);
+    }
+    return {
+      pages: [
+        { page_id: id(1), title: "Roadmap", updated_at: "2026-10-12T10:00:00Z" },
+        { page_id: id(2), title: "Roadmap 2", updated_at: "2026-10-12T09:00:00Z" },
+      ],
+      next_cursor: null,
+      principal: "user:alice",
+    };
+  };
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool,
+        projects: [
+          {
+            project_id: projectId,
+            title: "Roadmap Hub",
+            description: "Launch plans",
+            role: "owner",
+          },
+        ],
+        onOpenProject: (pid) => openedProjects.push(pid),
+      }),
+    ),
+  );
+  const { host } = app;
+  await searchFor(host, "road");
+  assert.deepEqual(text(host, ".library-matching-project-link"), ["Roadmap Hub"]);
+  assert.deepEqual(text(host, ".library-matching-project-desc"), ["Launch plans"]);
+  assert.deepEqual(text(host, ".library-text-title"), ["Roadmap"]);
+  assert.equal(host.querySelector(".library-titles-heading")?.textContent, "In titles");
+  assert.deepEqual(
+    text(host, ".index-row-link"),
+    ["Roadmap 2"],
+    "Roadmap already appeared in In the text so it does not duplicate below",
+  );
+  await click(host.querySelector(".library-matching-project-link"));
+  assert.deepEqual(openedProjects, [projectId]);
+  await click(host.querySelector(".library-matching-project-filter"));
+  await settle();
+  assert.equal(calls.at(-1)[1].project_id, projectId);
+  await app.unmount();
+
+  // When every title match is already in "In the text", neither "In titles"
+  // nor the empty-state message shows; while a newer body search is in flight
+  // (stale), rows are not hidden against the previous query's body hits.
+  const bodyReplies = [];
+  let listedTitle = "Roadmap";
+  const staleTool = async (name) => {
+    if (name === "search_pages") {
+      const next = deferred();
+      bodyReplies.push(next);
+      return next.promise;
+    }
+    return {
+      pages: [{ page_id: id(1), title: listedTitle, updated_at: "2026-10-12T10:00:00Z" }],
+      next_cursor: null,
+      principal: "user:alice",
+    };
+  };
+  const dedup = await mount(createElement(Library, libraryProps({ tool: staleTool })));
+  await searchFor(dedup.host, "road");
+  bodyReplies[0].resolve(bodyAnswer([bodyHit(1, { title: "Roadmap" })]));
+  await settle();
+  assert.equal(dedup.host.querySelector(".library-titles-heading"), null);
+  assert.equal(dedup.host.querySelector(".index-row-link"), null);
+  assert.equal(dedup.host.querySelector(".library-empty"), null);
+
+  listedTitle = "Roadmap update";
+  await searchFor(dedup.host, "update");
+  assert.equal(dedup.host.querySelector(".library-text").getAttribute("data-stale"), "true");
+  assert.deepEqual(
+    text(dedup.host, ".index-row-link"),
+    ["Roadmap update"],
+    "stale body hits from the previous query never hide fresh rows",
+  );
+  bodyReplies[1].resolve(bodyAnswer([]));
+  await settle();
+  await dedup.unmount();
+});
+
 test("an empty search says what search covers, and a body match replaces the empty message", async () => {
   const calls = [];
   const app = await mount(
