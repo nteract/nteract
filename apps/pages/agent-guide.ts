@@ -773,7 +773,7 @@ the tool call itself. Pass page_id and the file descriptor the client supplied:
 file has download_url and file_id, with optional mime_type and file_name. The
 tool advertises openai/fileParams, which is how ChatGPT attaches a file today;
 do not invent a download URL from its file ID.
-The current importer accepts direct HTTPS downloads from supported OpenAI attachment hosts and
+The current importer accepts direct HTTPS downloads from subdomains of oaiusercontent.com and
 does not follow redirects or accept arbitrary remote URLs. Do not pass base64
 image data, a local/sandbox path, or a temporary ChatGPT link as the document's
 image reference.

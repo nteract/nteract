@@ -2911,8 +2911,8 @@ For agents, importing bytes and inserting content are separate operations:
      descriptor as `create_page_asset_upload({page_id, file})`. ChatGPT does,
      through `openai/fileParams`. The Worker handles that call at its edge
      ([import-file.ts](worker/import-file.ts)): it requires read/write scope
-     and Page edit access, accepts bounded HTTPS downloads from the hosts in
-     `FILE_HOSTS`, currently `files.oaiusercontent.com` and `sdmntpreastus3.oaiusercontent.com`, without redirects,
+     and Page edit access, accepts bounded HTTPS downloads from subdomains of
+     `oaiusercontent.com` on the default port, refuses redirects,
      stores an image, Parquet file, or declared JSON or CSV file under the upload's checks, and returns
      `asset_id`, reference, MIME, size and an image's dimensions. With `file`
      the call takes no `content_type` or `size`. A file ID alone is not a
@@ -3020,7 +3020,7 @@ connection, ends them at once.
 Base64 bytes in a tool argument and a server-side fetch of an arbitrary URL
 were rejected: the first makes the model emit megabytes of tokens, and the
 second reopens outbound fetches the importer deliberately limits to
-the exact attachment hosts in `FILE_HOSTS`.
+subdomains of `oaiusercontent.com`.
 
 ## Persistence and resource limits
 
