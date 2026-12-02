@@ -1,3 +1,4 @@
+// @ts-check
 import { createFrameData, dataAlias, receiveDataChange } from "./data.mjs";
 import { PROTOCOL_VERSION, RUNTIME_ENTRY, connectVersion, outputTransition } from "./lifecycle.mjs";
 import { applyHostContext } from "./context.mjs";
@@ -10,13 +11,19 @@ import { createWidgetSession } from "./anywidget.mjs";
 // build (an IIFE, for example) calls installRuntime once with the text of
 // styles.css.
 
+/** @type {import("./index.js").OutputState} */
 let state = "connecting";
 const lifetime = new AbortController();
+/** @type {ReturnType<typeof applyHostContext>} */
 let context;
 // The rendered session, and a module view's data inputs by declared name.
+/** @type {ReturnType<typeof createWidgetSession> | undefined} */
 let session;
+/** @type {ReturnType<typeof createFrameData> | undefined} */
 let frameData;
+/** @type {Set<Parameters<import("./index.js").OutputRuntimeHost["onContextChange"]>[0]>} */
 const contextListeners = new Set();
+/** @type {Parameters<NonNullable<import("./index.js").OutputRuntimeHost["onSnapshot"]>>[0] | null} */
 let snapshotHandler = null;
 lifetime.signal.addEventListener(
   "abort",
@@ -35,6 +42,7 @@ window.addEventListener("pagehide", stop, { once: true });
 // The boot message: {type, runtime, connect, nonce} with the mount's port
 // transferred. `connect` names the port protocol, and `nonce` must match this
 // document's fragment, which the host set for this mount.
+/** @param {MessageEvent<{connect?:unknown;nonce?:unknown}>} event */
 function connect(event) {
   const version = connectVersion(event.data?.connect);
   if (
@@ -59,11 +67,14 @@ function connect(event) {
     return;
   }
   state = outputTransition(outputTransition(state, "boot"), "connected");
+  /** @param {unknown} message */
   const send = (message) => port.postMessage(message);
+  /** @param {"loaded"|"initialized"|"rendered"} event */
   const phase = (event) => {
     state = outputTransition(state, event);
     send({ type: "phase", event });
   };
+  /** @param {()=>unknown} fn */
   const cleanup = (fn) => {
     if (typeof fn !== "function") return;
     if (lifetime.signal.aborted)
@@ -81,7 +92,10 @@ function connect(event) {
         { once: true },
       );
   };
-  port.onmessage = async ({ data }) => {
+  /** @typedef {ReturnType<typeof import("./payload.mjs").preparePayload>} Payload */
+  /** @typedef {import("./index.js").OutputHostContext} Context */
+  /** @typedef {{type:"context"; context:Context} | {type:"data"; name?:unknown; input?:unknown} | {type:"snapshot"; id:number; scale:number} | {type:"mount"; context?:Context; payload:Payload; files?:Record<string,unknown>}} HostMessage */
+  port.onmessage = async (/** @type {MessageEvent<HostMessage>} */ { data }) => {
     if (data?.type === "context" && !lifetime.signal.aborted) {
       context = applyHostContext(document, data.context);
       for (const listener of contextListeners) {
@@ -147,13 +161,14 @@ function connect(event) {
     state = outputTransition(state, "mount");
     try {
       context = applyHostContext(document, data.context ?? { theme: "light" });
-      const module = data.payload.kind === "module";
+      const module = "kind" in data.payload;
       frameData = module ? createFrameData(data.files ?? {}, lifetime.signal) : undefined;
       const files = Object.entries(frameData?.initial ?? {});
       const libraries = data.payload.libraries;
       if (libraries || data.payload.imports || files.length) {
         // The libraries are absolute URLs the host checked (payload.mjs);
         // the bound names come after them and may not replace one.
+        /** @type {[string,string][]} */
         const bound = [];
         for (const [name, asset] of Object.entries(data.payload.imports ?? {})) {
           const url = URL.createObjectURL(new Blob([asset.bytes], { type: "text/javascript" }));
@@ -163,6 +178,7 @@ function connect(event) {
         // Each data/ import is bound once, to the file object the view
         // mounted with, which the model also starts with. A later change
         // gives the model a new file object; this one's calls then abort.
+        /** @type {[string,import("./index.js").FileObject][]} */
         const bindings = [];
         for (const [name, input] of files) {
           const url = URL.createObjectURL(
@@ -239,7 +255,10 @@ function connect(event) {
     } catch (error) {
       if (!lifetime.signal.aborted) {
         state = outputTransition(state, "fail");
-        send({ type: "error", message: String(error?.message ?? error).slice(0, 500) });
+        send({
+          type: "error",
+          message: String(error instanceof Error ? error.message : error).slice(0, 500),
+        });
         lifetime.abort();
       }
     }
@@ -250,16 +269,18 @@ function connect(event) {
 
 // The element the view renders into. installRuntime creates it: the frame
 // document's body holds only the bootstrap's script.
+/** @type {HTMLElement} */
 let root;
 
 // Installs the runtime in the frame document: `styles` first in <head>, ahead
 // of any stylesheet the output host placed there, the <main> root the view
 // renders into, at the end of <body>, and window[RUNTIME_ENTRY], which the
 // bootstrap reads once and calls with the boot event.
+/** @param {string} styles */
 export function installRuntime(styles) {
   const style = document.createElement("style");
   style.textContent = styles;
   document.head.prepend(style);
   root = document.body.appendChild(document.createElement("main"));
-  window[RUNTIME_ENTRY] = connect;
+  Object.assign(window, { [RUNTIME_ENTRY]: connect });
 }

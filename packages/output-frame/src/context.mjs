@@ -1,3 +1,4 @@
+// @ts-check
 // A small subset of the notebook embed's HostContext shape. Preference
 // resolution stays with the embedding product: "system" is never a wire value.
 export const OUTPUT_STYLE_VARIABLES = Object.freeze([
@@ -26,6 +27,7 @@ export const OUTPUT_STYLE_VARIABLES = Object.freeze([
   "--output-document-font",
 ]);
 
+/** @param {import("./index.js").OutputHostContext | undefined} context */
 export function normalizeHostContext(context) {
   if (context?.theme !== "light" && context?.theme !== "dark")
     throw Error("The host must resolve its theme to light or dark.");
@@ -44,9 +46,13 @@ export function normalizeHostContext(context) {
   });
 }
 
-/** Read only public design tokens, never copy the host's whole stylesheet. */
+/** Read only public design tokens, never copy the host's whole stylesheet.
+ * @param {HTMLElement} element
+ * @param {"light" | "dark"} theme */
 export function readHostContext(element, theme) {
-  const style = element.ownerDocument.defaultView.getComputedStyle(element);
+  const window = element.ownerDocument.defaultView;
+  if (!window) throw Error("The element must belong to a browser document.");
+  const style = window.getComputedStyle(element);
   return normalizeHostContext({
     theme,
     styles: {
@@ -57,8 +63,10 @@ export function readHostContext(element, theme) {
   });
 }
 
-export function applyHostContext(document, context) {
-  context = normalizeHostContext(context);
+/** @param {Document} document
+ * @param {import("./index.js").OutputHostContext} input */
+export function applyHostContext(document, input) {
+  const context = normalizeHostContext(input);
   const root = document.documentElement;
   root.dataset.theme = context.theme;
   root.classList.toggle("dark", context.theme === "dark");

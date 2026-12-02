@@ -1,3 +1,4 @@
+// @ts-check
 // The whole reads a module view's parent serves, by exposed file. Each file
 // has one share per whole-read kind:
 // - "bytes": the whole file, whose size counts toward the view's limit;
@@ -22,11 +23,19 @@
 // nothing. Returns the next state and, for "reserve", null or why it is
 // refused.
 
+/** @typedef {"bytes" | import("./index.js").TableFormat} ReadKind
+ * @typedef {{phase:"reading"|"delivered";size:number}} Share
+ * @typedef {Readonly<Record<string, Partial<Record<ReadKind, Share>>>>} Shares
+ * @typedef {{type:"reserve";file:string;kind:ReadKind;size:number;limit:number}} Reserve
+ * @typedef {Reserve | {type:"failed"|"delivered";file:string;kind:ReadKind} | {type:"replaced";file:string}} ShareEvent
+ * @type {Shares} */
 export const NO_WHOLE_FILES = Object.freeze({});
 export const WHOLE_READ_KINDS = Object.freeze(["bytes", "parquet", "csv"]);
 
 const MIB = 1024 * 1024;
 
+/** @param {Shares} state
+ * @param {Reserve} event */
 function refusal(state, { file, kind, size, limit }) {
   const share = state[file]?.[kind];
   const what = kind === "bytes" ? "This file is" : "This file's table is";
@@ -41,6 +50,10 @@ function refusal(state, { file, kind, size, limit }) {
   return total > limit ? `This view's files exceed ${limit / MIB} MiB read whole.` : null;
 }
 
+/** @param {Shares} state
+ * @param {string} file
+ * @param {ReadKind} kind
+ * @param {Share|null} share */
 function withShare(state, file, kind, share) {
   const shares = { ...state[file] };
   if (share) shares[kind] = Object.freeze(share);
@@ -51,6 +64,8 @@ function withShare(state, file, kind, share) {
   return Object.freeze(next);
 }
 
+/** @param {Shares} state
+ * @param {ShareEvent} event */
 export function wholeFileTransition(state, event) {
   const unchanged = { state, refused: null };
   if (event.type === "replaced") {
@@ -89,8 +104,10 @@ export function wholeFileTransition(state, event) {
  * wholeFileTransition): `file(id, size)` gives the {reserve, delivered,
  * failed} callbacks for one exposed file, each taking a kind; `replaced(id)`
  * drops its shares. */
+/** @param {number} limit */
 export function createWholeFiles(limit) {
   let state = NO_WHOLE_FILES;
+  /** @param {ShareEvent} event */
   const apply = (event) => {
     const result = wholeFileTransition(state, event);
     state = result.state;
@@ -100,11 +117,17 @@ export function createWholeFiles(limit) {
     get state() {
       return state;
     },
+    /** @param {string} file
+     * @param {number} size */
     file: (file, size) => ({
+      /** @param {ReadKind} kind */
       reserve: (kind) => apply({ type: "reserve", file, kind, size, limit }),
+      /** @param {ReadKind} kind */
       delivered: (kind) => void apply({ type: "delivered", file, kind }),
+      /** @param {ReadKind} kind */
       failed: (kind) => void apply({ type: "failed", file, kind }),
     }),
+    /** @param {string} file */
     replaced: (file) => void apply({ type: "replaced", file }),
   };
 }
