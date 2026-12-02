@@ -216,8 +216,9 @@ test("a second tool edit reaches the Catalog even when its window timer fires ea
   page.contentActivity.now = () => now;
   page.contentActivity.setTimer = (fire, delay) => {
     timers.push({ fire, at: now + delay });
-    return 1;
+    return { unref() {} };
   };
+  page.contentActivity.clearTimer = () => {};
   const read = await h.tool(page, "read_page", { comments: "none" });
   const edit = async (revision, from, to) => {
     const response = await h.tool(page, "edit_page", {
@@ -244,14 +245,26 @@ test("a second tool edit reaches the Catalog even when its window timer fires ea
   assert.equal(h.ownerRow(), first);
   const timer = timers.shift();
   now = timer.at - 1;
+  const heldBeforeEarlyFire = h.held.length;
   timer.fire();
+  assert.equal(h.held.length, heldBeforeEarlyFire + 1, "the callback holds its successor");
+  const retryHold = h.held.at(-1);
+  let retryFinished = false;
+  void retryHold.then(() => {
+    retryFinished = true;
+  });
+  await h.settle();
+  assert.equal(retryFinished, false);
   assert.equal(h.ownerRow(), first);
   assert.equal(timers.length, 1, "the early callback scheduled the remaining millisecond");
   const retry = timers.shift();
   assert.equal(retry.at, timer.at);
   now = retry.at;
+  const heldBeforeRetry = h.held.length;
   retry.fire();
-  await h.settle();
+  assert.equal(h.held.length, heldBeforeRetry + 1, "the retry holds the flush");
+  await Promise.all([retryHold, h.held.at(-1)]);
+  assert.equal(retryFinished, true);
   assert.deepEqual(await h.storage.get(CONTENT_ACTIVITY_KEY), { content_updated_at: second });
   assert.equal(h.ownerRow(), second);
   assert.deepEqual(
