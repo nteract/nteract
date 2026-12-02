@@ -79,6 +79,7 @@ export interface IdentityEnvironment {
   NOTEBOOK_CLOUD_OIDC_REQUIRED_CLIENT_ID?: string;
   NOTEBOOK_CLOUD_OIDC_ISSUER?: string;
   NOTEBOOK_CLOUD_OIDC_JWKS_JSON?: string;
+  NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS?: string;
   NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE?: string;
   NOTEBOOK_CLOUD_OIDC_USERINFO?: string;
   NOTEBOOK_CLOUD_OIDC_USERINFO_ORIGIN?: string;
@@ -118,6 +119,7 @@ interface OidcConfig {
   requiredClientId?: string;
   issuer: string;
   jwksJson?: string;
+  signingAlgorithms?: string;
   principalNamespace: string;
   userInfoEnabled: boolean;
   userInfoOrigin?: string;
@@ -966,6 +968,7 @@ function oidcConfigFromEnv(env: IdentityEnvironment): OidcConfig | undefined {
     requiredClientId: env.NOTEBOOK_CLOUD_OIDC_REQUIRED_CLIENT_ID?.trim() || undefined,
     issuer: normalizeOidcIssuer(rawIssuer),
     jwksJson: env.NOTEBOOK_CLOUD_OIDC_JWKS_JSON,
+    signingAlgorithms: env.NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS,
     principalNamespace: normalizePrincipalNamespace(env.NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE),
     userInfoEnabled: env.NOTEBOOK_CLOUD_OIDC_USERINFO === "true",
     userInfoOrigin: env.NOTEBOOK_CLOUD_OIDC_USERINFO_ORIGIN?.trim() || undefined,

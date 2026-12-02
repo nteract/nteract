@@ -310,7 +310,7 @@ const VALIDATION_FAILURE_REASONS = new Map<string, string>([
   ["OIDC ID token not-before time is invalid", "id_token_not_before_invalid"],
   ["OIDC ID token expected nonce is invalid", "id_token_expected_nonce_invalid"],
   ["OIDC ID token nonce is invalid", "id_token_nonce_invalid"],
-  ["OIDC token must use RS256", "token_algorithm_invalid"],
+  ["OIDC token signing algorithm is not allowed", "token_algorithm_invalid"],
   ["OIDC token signature is invalid", "token_signature_invalid"],
   ["OIDC signing key was not found", "token_signing_key_missing"],
   ["OIDC token must be a JWT", "token_format_invalid"],

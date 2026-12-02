@@ -4,6 +4,7 @@ interface OidcClient {
   issuer: string;
   clientId: string;
   jwksJson?: string;
+  signingAlgorithms?: string;
 }
 
 interface JsonWebKeySet {
@@ -206,12 +207,17 @@ export async function verifyOidcJwtSignature(
   config: OidcClient,
 ): Promise<JwtPayload> {
   const { header, payload, signingInput, signature } = decodeJwt(token, "OIDC");
-  if (header.alg !== "RS256") {
-    throw new AuthError("OIDC token must use RS256", 401);
+  const allowed = (config.signingAlgorithms ?? "RS256").split(",").map((alg) => alg.trim());
+  if (allowed.some((alg) => alg !== "RS256" && alg !== "ML-DSA-65")) {
+    throw new AuthError("OIDC signing algorithm configuration is invalid", 503);
+  }
+  const alg = header.alg;
+  if ((alg !== "RS256" && alg !== "ML-DSA-65") || !allowed.includes(alg)) {
+    throw new AuthError("OIDC token signing algorithm is not allowed", 401);
   }
 
   const keys = selectJwks(await loadOidcJwks(config), header, "OIDC");
-  const verified = await verifyWithAnySigningKey(keys, signingInput, signature);
+  const verified = await verifyWithAnySigningKey(keys, alg, signingInput, signature);
   if (!verified) {
     throw new AuthError("OIDC token signature is invalid", 401);
   }
@@ -355,8 +361,13 @@ function parseJwks(value: string, label: "OIDC"): JsonWebKeySet {
 function selectJwks(jwks: JsonWebKeySet, header: JwtHeader, label: "OIDC"): JsonWebKey[] {
   const keys = jwks.keys ?? [];
   const candidates = keys.filter((key) => {
-    if (key.kty !== "RSA") return false;
-    if (key.alg && key.alg !== "RS256") return false;
+    if (header.alg === "ML-DSA-65") {
+      // RFC 9964 requires an algorithm-bound AKP public key.
+      if (key.kty !== "AKP" || key.alg !== header.alg || !("pub" in key) || "priv" in key)
+        return false;
+    } else if (key.kty !== "RSA" || (key.alg !== undefined && key.alg !== header.alg)) {
+      return false;
+    }
     if (key.use && key.use !== "sig") return false;
     if (key.key_ops && !key.key_ops.includes("verify")) return false;
     if (header.kid && (key as JsonWebKey & { kid?: string }).kid !== header.kid) return false;
@@ -371,21 +382,17 @@ function selectJwks(jwks: JsonWebKeySet, header: JwtHeader, label: "OIDC"): Json
 
 async function verifyWithAnySigningKey(
   keys: JsonWebKey[],
+  alg: "RS256" | "ML-DSA-65",
   signingInput: string,
   signature: Uint8Array<ArrayBuffer>,
 ): Promise<boolean> {
+  const algorithm = alg === "RS256" ? { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } : alg;
   for (const key of keys) {
     try {
-      const cryptoKey = await crypto.subtle.importKey(
-        "jwk",
-        key,
-        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-        false,
-        ["verify"],
-      );
+      const cryptoKey = await crypto.subtle.importKey("jwk", key, algorithm, false, ["verify"]);
       if (
         await crypto.subtle.verify(
-          "RSASSA-PKCS1-v1_5",
+          algorithm,
           cryptoKey,
           signature,
           new TextEncoder().encode(signingInput),
@@ -393,7 +400,13 @@ async function verifyWithAnySigningKey(
       ) {
         return true;
       }
-    } catch {
+    } catch (error) {
+      if (
+        alg === "ML-DSA-65" &&
+        error instanceof DOMException &&
+        error.name === "NotSupportedError"
+      )
+        throw new AuthError("OIDC signing algorithm is unavailable in this runtime", 503);
       continue;
     }
   }

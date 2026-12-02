@@ -31,3 +31,15 @@ renewal that calls a `ServerSessionProvider`, lives in
 Pages imports `@nteract/session` as a workspace dependency. Its editor,
 typecheck, build, and tests resolve the same package source through the
 [Pages TypeScript configs](../../apps/pages/AGENTS.md#shared-source).
+
+## OIDC signing algorithm migration
+
+For the issuer configured by `NOTEBOOK_CLOUD_OIDC_ISSUER`, server sign-in and
+OIDC bearer verification default to RS256. Before changing the issuer, verify
+an ML-DSA-65 signed token on the target runtime. This requires native Web Crypto
+support for RFC 9964 AKP public JWKs. Publish the new public key at least one
+JWKS cache lifetime (five minutes) before signing with it. Configure
+`NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS=RS256,ML-DSA-65` for the overlap.
+Once issuance has switched and old tokens have expired (including clock
+tolerance), set the value to `ML-DSA-65` to retire RSA for that issuer.
+Dedicated sign-in adapters have their own issuer configuration.
