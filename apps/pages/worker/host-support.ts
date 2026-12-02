@@ -247,10 +247,10 @@ export const ASSET_DELETE_TIMEOUT_MS = 10_000;
 /** How long a read waits on a dataset summary or inline source text before leaving it out. */
 export const DATASET_SUMMARY_TIMEOUT_MS = 5_000;
 /** Longest valid UTF-8 prefix of `bytes` within `limit` bytes (never cuts
- * through a multi-byte sequence). */
+ * through a multi-byte sequence, including when `bytes` itself was already
+ * sliced to `limit` bytes). */
 export function utf8Prefix(bytes: Uint8Array, limit: number): Uint8Array {
-  if (bytes.byteLength <= limit) return bytes;
-  let end = limit;
+  let end = Math.min(bytes.byteLength, Math.max(0, Math.trunc(limit)));
   let start = end;
   while (start > 0 && start > end - 4 && (bytes[start - 1] & 0xc0) === 0x80) start--;
   if (start > 0 && start > end - 4) {

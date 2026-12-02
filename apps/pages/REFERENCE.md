@@ -2045,7 +2045,9 @@ nothing, and a journaled source write whose apply didn't finish is replayed
 before a new one is built. `read_page` takes `sources: true`, which lists
 `source_id`, `name`, `source_revision`, `asset_id` and `media_type`, and
 `source_id`, which reads one source with `summary` (for Parquet), inline `text`
-(and `truncated: true` when bounded by `max_bytes`, for `INLINE_SOURCE_MEDIA_TYPES`),
+(and `truncated: true` when bounded by `max_bytes`, for `INLINE_SOURCE_MEDIA_TYPES`,
+served from the Page DO's byte-capped in-memory LRU when warm with R2 range-read
+fallback, shared with `moduleReader()` and cleared on purge),
 `producer`, `history` and `history_truncated`; both together return
 both. Alone they read no Page content; beside other selectors they add to
 them. Reads name `sources_revision` once the document exists.
