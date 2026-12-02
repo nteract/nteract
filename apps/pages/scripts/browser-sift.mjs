@@ -1,3 +1,4 @@
+// @ts-check
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -14,14 +15,20 @@ export const SIFT_CSV_ASSETS_MODULE = "pages-sift-csv-assets";
 export const SIFT_WASM_URL = "/sift.wasm";
 export const SIFT_CSV_WASM_URL = "/sift-csv.wasm";
 
-/** The published Sift WASM, copied by scripts/build.mjs as a hashed asset. */
+/** The published Sift WASM, copied by scripts/build.mjs as a hashed asset.
+ * @param {string} app
+ */
 export const siftWasmPath = (app) =>
   createRequire(path.join(app, "package.json")).resolve("@nteract/sift/sift.wasm");
 
-/** The published Sift CSV WASM, copied the same way. */
+/** The published Sift CSV WASM, copied the same way.
+ * @param {string} app
+ */
 export const siftCsvWasmPath = (app) =>
   createRequire(path.join(app, "package.json")).resolve("@nteract/sift-csv/wasm");
 
+/** @param {string} app
+ * @returns {import("esbuild").Plugin} */
 export function browserSiftPlugin(app, wasmUrl = SIFT_WASM_URL, csvWasmUrl = SIFT_CSV_WASM_URL) {
   const require = createRequire(path.join(app, "package.json"));
   return {

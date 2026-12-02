@@ -1,3 +1,4 @@
+// @ts-check
 // The Cloudflare side of the release package (release-package.mjs): the
 // structural Wrangler configuration of the Pages Worker and the output Worker,
 // the binding names the Worker expects, and the staged worker/ and public/
@@ -6,10 +7,10 @@
 // own Wrangler file, and its secrets in the Worker's secret store. Nothing here
 // creates a resource or deploys.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { outputWorkerFor, stageArtifacts } from "./stage-artifacts.mjs";
+import { isRecord, outputWorkerFor, readBuildReceipt, stageArtifacts } from "./stage-artifacts.mjs";
 import { sourceFingerprint } from "./source-fingerprint.mjs";
 import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
@@ -65,7 +66,10 @@ export function outputStructuralConfig() {
 }
 
 /** Write the output Worker this build's receipt certifies, and its structural
- * config, under `destination`/output. */
+ * config, under `destination`/output.
+ * @param {string} dist
+ * @param {string} destination
+ */
 export function stageOutputWorker(dist, destination) {
   const { bytes } = outputWorkerFor(dist);
   mkdirSync(path.join(destination, "output"));
@@ -83,7 +87,11 @@ export function expectedBindings() {
   return { d1: [AUTH_D1.binding, USAGE_D1.binding], r2: [R2_BINDING] };
 }
 
-/** Stage the Worker/assets layout and write `config` as wrangler.json. */
+/** Stage the Worker/assets layout and write `config` as wrangler.json.
+ * @param {string} dist
+ * @param {string} destination
+ * @param {Record<string, unknown>} config
+ */
 export function stageWithConfig(dist, destination, config) {
   stageArtifacts(dist, destination);
   mkdirSync(path.join(destination, "worker"));
@@ -99,14 +107,16 @@ export function stageWithConfig(dist, destination, config) {
  * matches HEAD and the source on disk; throws otherwise. */
 export function cleanBuildDist() {
   const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  /** @param {...string} args */
   const git = (...args) => execFileSync("git", args, { cwd: app, encoding: "utf8" }).trim();
   if (git("status", "--porcelain")) throw Error("Commit the reviewed source before staging");
   const dist = path.join(app, "dist");
-  const receipt = JSON.parse(readFileSync(path.join(dist, "build-receipt.json")));
+  const receipt = readBuildReceipt(dist);
   if (
     receipt.source_dirty ||
     receipt.source_sha !== git("rev-parse", "HEAD") ||
-    receipt.fingerprint?.sha256 !== sourceFingerprint(app).sha256
+    !isRecord(receipt.fingerprint) ||
+    receipt.fingerprint.sha256 !== sourceFingerprint(app).sha256
   )
     throw Error("Rebuild the clean committed source before staging");
   return dist;

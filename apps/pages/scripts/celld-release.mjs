@@ -1,3 +1,4 @@
+// @ts-check
 // The celld release that local development, the E2E harness and CI run Pages
 // on: the official v0.6.3 Linux x86_64 executable (decompressed release asset).
 // https://github.com/denoland/celld/releases/tag/v0.6.3
@@ -8,6 +9,7 @@ export const CELLD_RELEASE = Object.freeze({
 
 // Allocator diagnostics can precede --version on stdout. Require one complete
 // release line rather than accepting a debug suffix or conflicting versions.
+/** @param {string} output */
 export function parseRuntimeVersion(output) {
   const lines =
     typeof output === "string"

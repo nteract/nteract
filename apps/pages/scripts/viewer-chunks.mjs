@@ -1,3 +1,4 @@
+// @ts-check
 import { viewerCsp } from "../shared/viewer-csp.ts";
 // The viewer bundle is app.js plus content-hashed chunks under public/chunks.
 // app.js renders the shell; the Page editor and the WASM runtimes it waits for
@@ -48,7 +49,9 @@ export const IMMUTABLE = "public, max-age=31536000, immutable";
 export const VIEWER_CSP = viewerCsp();
 
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-/** Eight base32 characters from the first five bytes of a sha256 digest. */
+/** Eight base32 characters from the first five bytes of a sha256 digest.
+ * @param {string} digest
+ */
 export function digestHash(digest) {
   const bytes = Buffer.from(digest, "hex");
   if (bytes.length !== 32) throw new Error("Expected a sha256 digest");
@@ -58,23 +61,31 @@ export function digestHash(digest) {
   for (let shift = 35n; shift >= 0n; shift -= 5n) name += BASE32[Number((bits >> shift) & 31n)];
   return name;
 }
+/** @param {string | Uint8Array} bytes */
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** The dist path a shell asset ships under, e.g. public/app-ABCDEFGH.js. */
+/** The dist path a shell asset ships under, e.g. public/app-ABCDEFGH.js.
+ * @param {string} name
+ * @param {string | Uint8Array} bytes
+ */
 export function hashedAssetPath(name, bytes) {
   if (!VIEWER_ASSETS.includes(name)) throw new Error(`Unknown viewer asset ${name}`);
   const dot = name.lastIndexOf(".");
   return `public/${name.slice(0, dot)}-${digestHash(sha256(bytes))}${name.slice(dot)}`;
 }
 
-/** For a hashed shell asset path, its source name and hash; otherwise null. */
+/** For a hashed shell asset path, its source name and hash; otherwise null.
+ * @param {string} file
+ */
 export function viewerAsset(file) {
   const match = VIEWER_ASSET.exec(file);
   const name = match && `${match[1]}.${match[3]}`;
   return name && VIEWER_ASSETS.includes(name) ? { name, hash: match[2] } : null;
 }
 
-/** The URL a dist path under public/ is served at. */
+/** The URL a dist path under public/ is served at.
+ * @param {string} file
+ */
 export const publicUrl = (file) => {
   if (!file.startsWith("public/")) throw new Error(`Not a public file: ${file}`);
   return "/" + file.slice("public/".length);
@@ -82,7 +93,13 @@ export const publicUrl = (file) => {
 
 /** esbuild options for the viewer: app.js renders the shell, and the editor
  * with the WASM runtimes loads from public/chunks through a dynamic import.
- * `urls` maps the WASM, Mermaid and Sift source names to the URLs to load. */
+ * `urls` maps the WASM, Mermaid and Sift source names to the URLs to load.
+ * @param {string} app
+ * @param {string} dist
+ * @param {Record<string, string>} [define]
+ * @param {Record<string, string>} [urls]
+ * @returns {import("esbuild").BuildOptions & { metafile: true }}
+ */
 export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
   const require = createRequire(path.join(app, "package.json"));
   const wasm = { automerge: urls["automerge.wasm"] ?? BROWSER_WASM_URLS.automerge };
@@ -127,9 +144,13 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
 }
 
 /** The outputs the browser loads before app.js runs: app.js and every chunk
- * it reaches through static imports. */
+ * it reaches through static imports.
+ * @param {import("esbuild").Metafile} metafile
+ */
 export function staticOutputs(metafile, entry = VIEWER_ENTRY) {
+  /** @type {Set<string>} */
   const reached = new Set();
+  /** @param {string} output */
   const visit = (output) => {
     if (reached.has(output)) return;
     const meta = metafile.outputs[output];
@@ -152,6 +173,7 @@ export function staticOutputs(metafile, entry = VIEWER_ENTRY) {
  * Returns `chunks` (every JS chunk, to stage and serve), `preloads` (the
  * chunks app.js imports statically, for index.html) and `styles` (chunk CSS
  * files; app.css already carries their rules).
+ * @param {import("esbuild").Metafile} metafile
  */
 export function viewerSplit(metafile) {
   const outputs = Object.keys(metafile.outputs).filter((file) => !file.endsWith(".map"));
@@ -203,6 +225,7 @@ export const CRITICAL_PATH_CEILING = 583_000;
  * (viewer/editor-loader.ts), the library's body-search chunk, which loads
  * on its first listed query (viewer/body-search-loader.ts), or when it
  * grows past `ceiling`.
+ * @param {import("esbuild").Metafile} metafile
  */
 export function criticalPath(metafile, ceiling = CRITICAL_PATH_CEILING) {
   const files = staticOutputs(metafile);
@@ -237,8 +260,10 @@ const VEGA_INPUT = /node_modules\/vega[^/]*\//;
  * bytes. Neither app.js nor the editor chunk loads view-chart statically, and
  * no viewer output bundles Vega (Vega runs in the output frame via the library
  * catalog).
+ * @param {import("esbuild").Metafile} metafile
  */
 export function chartChunk(metafile) {
+  /** @param {string} input */
   const holding = (input) =>
     Object.keys(metafile.outputs).filter(
       (file) => !file.endsWith(".map") && Object.hasOwn(metafile.outputs[file].inputs, input),
@@ -260,7 +285,10 @@ export function chartChunk(metafile) {
   return { chunk: chart, bytes: metafile.outputs[chart].bytes, editor };
 }
 
-/** True when every rule of a chunk's CSS appears in app.css. */
+/** True when every rule of a chunk's CSS appears in app.css.
+ * @param {string} chunkCss
+ * @param {string} appCss
+ */
 export const stylesCovered = (chunkCss, appCss) =>
   chunkCss
     .split("}")
@@ -272,12 +300,16 @@ const STYLESHEET = '    <link rel="stylesheet" href="/app.css" />\n';
 /** index.html with a modulepreload for each chunk app.js imports statically,
  * so they download beside app.js instead of after it. The editor chunk is not
  * preloaded: app.js requests it at boot, and fetching it beside app.js
- * delayed the shell on fast links while gaining little on slow ones. */
+ * delayed the shell on fast links while gaining little on slow ones.
+ * @param {string} html
+ * @param {string[]} preloads
+ */
 export function withModulePreloads(html, preloads) {
   if (html.split(STYLESHEET).length !== 2)
     throw new Error("index.html must link /app.css exactly once");
   if (html.includes('rel="modulepreload"'))
     throw new Error("index.html source must not list chunk preloads");
+  /** @param {string} file */
   const link = (file) => {
     if (!VIEWER_CHUNK.test(file)) throw new Error(`Unexpected viewer preload ${file}`);
     return `    <link rel="modulepreload" href="/${file.slice("public/".length)}" />\n`;
@@ -297,7 +329,10 @@ const HTML_REFERENCES = Object.freeze({
 
 /** index.html with each shell asset reference pointing at its hashed file.
  * `assets` maps source names to dist paths. Each reference must appear in the
- * source exactly once. */
+ * source exactly once.
+ * @param {string} html
+ * @param {Record<string, string>} assets
+ */
 export function withHashedAssets(html, assets) {
   for (const [name, attribute] of Object.entries(HTML_REFERENCES)) {
     const file = assets[name];
@@ -314,7 +349,9 @@ const FAVICON_PLACEHOLDER = '<link rel="icon" href="/favicon.png" />';
 
 /** index.html with its tab icon placeholder replaced by the inlined Pages mark
  * (shared/brand-mark.ts). The source must hold the placeholder exactly once.
- * No public route serves /favicon.png; this swap is what gives the page an icon. */
+ * No public route serves /favicon.png; this swap is what gives the page an icon.
+ * @param {string} html
+ */
 export function withInlineFavicon(html, links = FAVICON_LINK) {
   if (!links.startsWith('<link rel="icon"')) throw new Error("Expected tab icon links");
   const parts = html.split(FAVICON_PLACEHOLDER);
@@ -323,7 +360,9 @@ export function withInlineFavicon(html, links = FAVICON_LINK) {
 }
 
 /** index.html with PRODUCT_NAME as its tab title, and the Pages mark and
- * PRODUCT_NAME as its header brand, so the static shell matches the app. */
+ * PRODUCT_NAME as its header brand, so the static shell matches the app.
+ * @param {string} html
+ */
 export function withProductName(html, name = PRODUCT_NAME) {
   const brand = `class="brand">${BRAND_MARK_HTML}${name}</a>`;
   const named = html
@@ -337,7 +376,10 @@ export function withProductName(html, name = PRODUCT_NAME) {
 /** The _headers file: `security` headers on every response, and immutable
  * caching on exactly the hashed files this build ships. Exact paths only: a
  * wildcard rule would also apply to the single-page fallback a retired name
- * receives, and cache the app's HTML under that name for a year. */
+ * receives, and cache the app's HTML under that name for a year.
+ * @param {string[]} security
+ * @param {string[]} hashed
+ */
 export function headersFile(security, hashed) {
   const rules = [...hashed].sort().map((file) => {
     if (!VIEWER_CHUNK.test(file) && !viewerAsset(file))
@@ -349,8 +391,11 @@ export function headersFile(security, hashed) {
 
 /** esbuild defines naming the hashed theme script and stylesheet, for the
  * Worker's own HTML pages (shared/shell-assets.ts). `files` lists the hashed
- * dist paths, e.g. the keys of the receipt's viewer_assets. */
+ * dist paths, e.g. the keys of the receipt's viewer_assets.
+ * @param {Iterable<string>} files
+ */
 export function shellAssetDefine(files) {
+  /** @param {string} name */
   const url = (name) => {
     const matches = [...files].filter((file) => viewerAsset(file)?.name === name);
     if (matches.length !== 1) throw new Error(`Expected one hashed ${name}`);
@@ -361,7 +406,9 @@ export function shellAssetDefine(files) {
 
 /** shellAssetDefine for the files in a built `public` directory, for local
  * harnesses that bundle their own fixture Worker beside a dist. A build from
- * before hashed shell assets gets no defines and keeps the source names. */
+ * before hashed shell assets gets no defines and keeps the source names.
+ * @param {string} publicDirectory
+ */
 export function publicShellAssetDefine(publicDirectory) {
   const files = readdirSync(publicDirectory).map((name) => `public/${name}`);
   return files.some((file) => viewerAsset(file)) ? shellAssetDefine(files) : {};

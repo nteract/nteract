@@ -1,3 +1,4 @@
+// @ts-check
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -21,19 +22,26 @@ const excluded = new Set([
   ".celld",
   ".git",
 ]);
+/** @param {string | Uint8Array} bytes */
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+/** @param {string} app */
 const repository = (app) =>
   execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: app, encoding: "utf8" }).trim();
 
-/** Hash only the Pages app, the workspace manifests, and imported local source. */
+/** Hash only the Pages app, the workspace manifests, and imported local source.
+ * @param {string} app
+ */
 export function sourceFingerprint(app, { root = repository(app), verifyInstalled = false } = {}) {
   // Importing this module needs no build dependencies. Taking a fingerprint
   // needs TypeScript, resolved from this trusted checkout.
+  /** @type {typeof import("typescript")} */
   const ts = createRequire(import.meta.url)("typescript");
   app = path.resolve(app);
   root = path.resolve(root);
+  /** @type {Set<string>} */
   const inputs = new Set();
   let outputPackageVerified = false;
+  /** @param {string} file */
   const generated = (file) => {
     const relative = path.relative(app, file);
     return (
@@ -42,6 +50,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
       relative.split(path.sep).some((segment) => excluded.has(segment))
     );
   };
+  /** @param {string} file */
   function add(file) {
     file = path.resolve(file);
     const relative = path.relative(root, file);
@@ -58,6 +67,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
       ts.ScriptTarget.Latest,
       true,
     );
+    /** @param {import("typescript").Node} node */
     function visit(node) {
       const specifier =
         ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
@@ -133,6 +143,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
     }
     visit(source);
   }
+  /** @param {string} directory */
   function walk(directory) {
     for (const name of readdirSync(directory).sort()) {
       if (
@@ -166,6 +177,18 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
   return { algorithm: "sha256-paths-and-content-v1", sha256: sha256(JSON.stringify(files)), files };
 }
 
+/**
+ * @typedef {object} BuildReceiptOptions
+ * @property {string} [expectedFingerprint]
+ * @property {string[]} [viewerChunks]
+ * @property {string[]} [viewerAssets]
+ * @property {string[]} [releaseFiles]
+ * @property {{ revision?: string; files: string[] }} [libraryCatalog]
+ * @property {string[]} [outputFiles]
+ * @property {string} [outputFrameBootstrapSha256]
+ * @property {ReturnType<typeof import("../model/document-types.ts").formatsByType>} [documentFormats]
+ */
+
 /** `viewerChunks` lists the viewer's hashed chunk files and `viewerAssets` its
  * hashed shell assets (paths in dist). The receipt maps each to the sha256 of
  * its bytes as built; staging copies exactly these files and only when their
@@ -174,7 +197,10 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
  * receipt's `files` maps each to its sha256, so a staged bundle can be
  * checked file by file without the source tree. `outputFiles` lists the
  * output Worker's files (stage-artifacts.mjs `OUTPUT_WORKER`), certified apart
- * from `files` because only the release package carries them. */
+ * from `files` because only the release package carries them.
+ * @param {string} app
+ * @param {BuildReceiptOptions} [options]
+ */
 export function writeBuildReceipt(
   app,
   {
@@ -192,6 +218,7 @@ export function writeBuildReceipt(
   const fingerprint = sourceFingerprint(app, { root, verifyInstalled: true });
   if (expectedFingerprint && expectedFingerprint !== fingerprint.sha256)
     throw new Error("Source changed during the build; rebuild before validating");
+  /** @param {string[]} files */
   const certify = (files) =>
     Object.fromEntries(
       [...files].sort().map((file) => [file, sha256(readFileSync(path.join(app, "dist", file)))]),

@@ -1,3 +1,4 @@
+// @ts-check
 // The output frame's build. writeFrameHtml writes the bootstrap document that
 // output/worker.ts imports and the frame runtime text the viewer imports;
 // bundleOutputWorker bundles that Worker into one self-contained module.

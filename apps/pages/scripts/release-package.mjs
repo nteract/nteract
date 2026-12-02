@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 // Package a built Pages checkout as the deployment-neutral release asset:
 //
 //   pages-package-<build_id>.tar.gz          the package
@@ -14,6 +15,7 @@
 // modules and assets with them, and compares the structural fields.
 //
 // This script only reads dist and writes the three files. It never publishes.
+import { readBuildReceipt } from "./stage-artifacts.mjs";
 import { createHash } from "node:crypto";
 import {
   lstatSync,
@@ -54,15 +56,22 @@ export const STRUCTURAL_FIELDS = Object.freeze(Object.keys(structuralConfig()));
 export const OUTPUT_STRUCTURAL_FIELDS = Object.freeze(Object.keys(outputStructuralConfig()));
 const BUILD_ID = /^[0-9a-f]{12}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
+/** @param {string | Uint8Array} bytes */
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+/** @param {string} buildId */
 export const archiveName = (buildId) => `pages-package-${buildId}.tar.gz`;
+/** @param {string} buildId */
 export const releaseTag = (buildId) => `pages-${buildId}`;
 
 /** Every regular file under `directory`, as sorted package paths. Anything
- * that is not a regular file or directory (a symlink, a socket) throws. */
+ * that is not a regular file or directory (a symlink, a socket) throws.
+ * @param {string} directory
+ */
 export function packageFiles(directory) {
+  /** @type {string[]} */
   const files = [];
+  /** @param {string} relative */
   const walk = (relative) => {
     for (const name of readdirSync(path.join(directory, relative)).sort()) {
       const entry = relative ? `${relative}/${name}` : name;
@@ -78,7 +87,9 @@ export function packageFiles(directory) {
 
 /** Why `files` is not a Pages package; empty when it is. The top level is
  * exactly PACKAGE_ENTRIES, worker/ holds only flat modules, and output/ holds
- * exactly OUTPUT_ENTRIES. */
+ * exactly OUTPUT_ENTRIES.
+ * @param {string[]} files
+ */
 export function entryProblems(files) {
   const problems = [];
   const top = new Set(files.map((file) => file.split("/")[0]));
@@ -106,12 +117,16 @@ export function entryProblems(files) {
   return problems;
 }
 
+/** @param {number} value
+ * @param {number} width */
 const octal = (value, width) => value.toString(8).padStart(width - 1, "0") + "\0";
 
 /** A path as ustar's name and prefix fields: the whole path in `name` when it
  * fits in 100 bytes, otherwise split at a slash into a prefix of at most 155
  * bytes and a name of at most 100. A library catalog path
- * (public/catalog/<64 hex>/<file>) needs the prefix. */
+ * (public/catalog/<64 hex>/<file>) needs the prefix.
+ * @param {string} file
+ */
 export function ustarName(file) {
   const bytes = Buffer.from(file);
   if (bytes.length <= 100) return { name: bytes, prefix: Buffer.alloc(0) };
@@ -124,7 +139,9 @@ export function ustarName(file) {
 }
 
 /** A ustar archive of `files` (path → bytes): sorted, mode 0644, owner 0, mtime
- * 0, no directory entries. The same files give the same bytes. */
+ * 0, no directory entries. The same files give the same bytes.
+ * @param {Iterable<readonly [string, Uint8Array]>} files
+ */
 export function tarOf(files) {
   const blocks = [];
   for (const [file, bytes] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -149,7 +166,9 @@ export function tarOf(files) {
   return Buffer.concat(blocks);
 }
 
-/** gzip with a fixed header: no mtime and the Unix OS byte on every platform. */
+/** gzip with a fixed header: no mtime and the Unix OS byte on every platform.
+ * @param {Uint8Array} tar
+ */
 export function gzipOf(tar) {
   const bytes = gzipSync(tar, { level: 9 });
   bytes[4] = bytes[5] = bytes[6] = bytes[7] = 0;
@@ -158,7 +177,10 @@ export function gzipOf(tar) {
 }
 
 /** Write the archive, its digest file and its manifest for the build in
- * `dist` into `outDir` (which must not exist). Returns the manifest. */
+ * `dist` into `outDir` (which must not exist). Returns the manifest.
+ * @param {string} dist
+ * @param {string} outDir
+ */
 export function writeReleasePackage(dist, outDir) {
   outDir = path.resolve(outDir);
   const scratch = mkdtempSync(path.join(os.tmpdir(), "pages-package-"));
@@ -169,10 +191,16 @@ export function writeReleasePackage(dist, outDir) {
     const files = packageFiles(staged);
     const problems = entryProblems(files);
     if (problems.length) throw new Error(problems.join("\n"));
+    /** @type {[string, Buffer][]} */
     const contents = files.map((file) => [file, readFileSync(path.join(staged, file))]);
-    const receipt = JSON.parse(readFileSync(path.join(staged, "build-receipt.json"), "utf8"));
-    if (!BUILD_ID.test(receipt.build_id)) throw new Error("The build receipt has no build id");
-    if (!COMMIT.test(receipt.source_sha) || receipt.source_dirty !== false)
+    const receipt = readBuildReceipt(staged);
+    if (typeof receipt.build_id !== "string" || !BUILD_ID.test(receipt.build_id))
+      throw new Error("The build receipt has no build id");
+    if (
+      typeof receipt.source_sha !== "string" ||
+      !COMMIT.test(receipt.source_sha) ||
+      receipt.source_dirty !== false
+    )
       throw new Error("The build receipt must name a clean commit");
 
     const archive = gzipOf(tarOf(contents));

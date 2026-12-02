@@ -1,3 +1,4 @@
+// @ts-check
 import * as nodeFs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,7 @@ const installedWordgard = path.join("node_modules", "wordgard");
 const stagingWordgard = path.join("node_modules", ".wordgard-patched");
 const usage = "Usage: setup.mjs";
 
+/** @param {string[]} [args] */
 export function setup(
   args = [],
   {

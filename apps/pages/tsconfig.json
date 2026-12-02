@@ -27,6 +27,13 @@
     }
   },
   "include": [
+    "setup.mjs",
+    "patch-wordgard.mjs",
+    "scripts/build.mjs",
+    "scripts/dev.mjs",
+    "scripts/release-package.mjs",
+    "scripts/publish-library-catalog.mjs",
+    "scripts/celld-release.mjs",
     "types/**/*.d.ts",
     "**/*.ts",
     "**/*.tsx",

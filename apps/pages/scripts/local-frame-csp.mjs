@@ -1,3 +1,4 @@
+// @ts-check
 // The frame CSP a local output host serves. The output Worker's policy
 // (output/policy.ts) admits library modules over https: only. A local Pages
 // host serves its library catalog over http on a loopback name, so a local
@@ -9,7 +10,9 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** FRAME_CSP that also admits scripts and styles from `pagesOrigin`, an
  * http origin on a loopback name. An https origin is already admitted, so the
- * policy comes back unchanged. Anything else throws. */
+ * policy comes back unchanged. Anything else throws.
+ * @param {string} pagesOrigin
+ */
 export function localFrameCsp(pagesOrigin, csp = FRAME_CSP) {
   const url = new URL(pagesOrigin);
   if (url.origin !== pagesOrigin) throw new Error(`Not an origin: ${pagesOrigin}`);

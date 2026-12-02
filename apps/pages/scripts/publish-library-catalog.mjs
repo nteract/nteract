@@ -1,3 +1,4 @@
+// @ts-check
 // Publish a build's view library catalog to an R2 bucket that serves a
 // library origin (PAGES_LIBRARY_ORIGIN, DEPLOYMENT.md "Library origin").
 //
@@ -16,6 +17,7 @@ import { parseArgs } from "node:util";
 import { LIBRARY_REVISION } from "../shared/library-catalog.ts";
 import { LIBRARY_CATALOG_DIRECTORY, LIBRARY_FILE } from "./library-catalog.mjs";
 
+/** @type {Readonly<Record<string, string>>} */
 const CONTENT_TYPES = Object.freeze({
   js: "text/javascript; charset=utf-8",
   css: "text/css; charset=utf-8",
@@ -27,7 +29,9 @@ export const CATALOG_CACHE_CONTROL = "public, max-age=31536000, immutable";
 /** The objects to upload for the catalogs in `dist`: {key, file, contentType},
  * manifest.json last in each revision, so a reader that finds a manifest finds
  * its files. Refuses a directory that is not a revision or a file the catalog
- * cannot hold. */
+ * cannot hold.
+ * @param {string} dist
+ */
 export async function catalogUploads(dist) {
   const root = path.join(dist, LIBRARY_CATALOG_DIRECTORY);
   const uploads = [];
@@ -42,7 +46,7 @@ export async function catalogUploads(dist) {
       uploads.push({
         key: `catalog/${revision}/${name}`,
         file: path.join(root, revision, name),
-        contentType: CONTENT_TYPES[name.split(".").at(-1)],
+        contentType: CONTENT_TYPES[path.extname(name).slice(1)],
       });
     }
   }
