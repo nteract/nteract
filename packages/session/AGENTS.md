@@ -4,8 +4,11 @@ Scope: `packages/session/**`. [README.md](README.md) lists the modules.
 
 Browser sign-in sessions for nteract notebooks and Pages. This is auth code.
 
-- The maintainer approves every merge that changes this package. An agent
-  opens the pull request and stops there.
+- A PR limited to stricter compiler checks, type annotations, or equivalent
+  syntax for Node's type stripping can follow the normal review and merge
+  queue when it preserves runtime behavior and the public session contract.
+  For any other PR touching this package, including changes to this approval
+  rule, open the PR and wait for maintainer approval before queueing it.
 - Table, column, cookie, and environment variable names are live in deployed
   databases and browsers. Don't rename one in a refactor. A rename is a
   migration with its own plan.

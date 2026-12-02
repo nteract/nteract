@@ -40,10 +40,13 @@ class SqliteSessionDatabase implements SessionDatabase {
   }
 }
 class SqliteSessionStatement implements SessionDatabaseStatement {
-  constructor(
-    private readonly statement: SqliteStatement,
-    private readonly values: SqliteValue[],
-  ) {}
+  private readonly statement: SqliteStatement;
+  private readonly values: SqliteValue[];
+
+  constructor(statement: SqliteStatement, values: SqliteValue[]) {
+    this.statement = statement;
+    this.values = values;
+  }
   bind(...values: SessionDatabaseValue[]): SessionDatabaseStatement {
     return new SqliteSessionStatement(
       this.statement,

@@ -13,11 +13,11 @@ export interface OidcUserInfo {
 }
 
 export class OidcUserInfoError extends Error {
-  constructor(
-    message: string,
-    readonly status: 401 | 503 = 503,
-  ) {
+  readonly status: 401 | 503;
+
+  constructor(message: string, status: 401 | 503 = 503) {
     super(message);
+    this.status = status;
     this.name = "OidcUserInfoError";
   }
 }
