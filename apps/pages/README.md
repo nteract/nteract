@@ -1,5 +1,13 @@
 # Pages
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/pages-logo-dark.svg">
+  <img src="brand/pages-logo.svg" alt="The nteract notebook with a sparkle on its corner" width="96" height="96">
+</picture>
+
+The default Pages mark lives in [`brand/`](brand/): `pages-logo.svg` for light
+surfaces and `pages-logo-dark.svg` for dark ones. A deployment can bring its own.
+
 Pages is a rich collaborative document product for people and agents: prose,
 images, diagrams, tables, task lists, interactive dataframes, and comments
 anchored to passages. People write in the Wordgard editor. Agents read and edit

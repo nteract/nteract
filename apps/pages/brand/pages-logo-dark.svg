@@ -1,0 +1,32 @@
+<svg width="512" height="512" viewBox="-16 -16 544 544" fill="none" xmlns="http://www.w3.org/2000/svg">
+<title>nteract Pages — dark mode</title>
+<!-- pages-logo.svg for dark surfaces, treated like logo-dark.svg: opaque color
+     fields and a soft light halo, so the black strokes that leave the panel
+     (the sparkle, the cover's top edge, the spine) still read. -->
+<defs>
+  <clipPath id="back-panel">
+    <rect id="back-panel-shape" x="37" y="28" width="454" height="437" rx="80"/>
+  </clipPath>
+  <filter id="halo" x="-40" y="-40" width="592" height="592" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+    <feGaussianBlur stdDeviation="8"/>
+  </filter>
+</defs>
+<!-- The halo traces every shape, 12 units wider on each side, behind the artwork. -->
+<g filter="url(#halo)" stroke="#E8EEE9" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round">
+  <use href="#back-panel-shape" stroke-width="24"/>
+  <path d="M122.5 40A28 28 0 0 1 146.5 26.5H424.5A50 50 0 0 1 474.5 76.5V383.5A50 50 0 0 1 424.5 433.5H146.5A28 28 0 0 1 118.5 405.5V122" stroke-width="56"/>
+  <path d="M220 26.5V483" stroke-width="56"/>
+  <path d="M70 22Q74 76 127 80Q74 84 70 138Q66 84 13 80Q66 76 70 22Z" fill="#E8EEE9" fill-opacity="0.85" stroke-width="42"/>
+</g>
+<g clip-path="url(#back-panel)">
+  <rect x="37" y="28" width="219" height="218" fill="#009966"/>
+  <rect x="256" y="28" width="235" height="218" fill="#0084D1"/>
+  <rect x="37" y="246" width="219" height="219" fill="#9429CF"/>
+  <rect x="256" y="246" width="235" height="219" fill="#D1CE00"/>
+</g>
+<!-- A faint edge keeps the panel's outline when the halo shrinks to icon size. -->
+<use href="#back-panel-shape" stroke="#E8EEE9" stroke-width="5" stroke-opacity="0.3"/>
+<path d="M122.5 40A28 28 0 0 1 146.5 26.5H424.5A50 50 0 0 1 474.5 76.5V383.5A50 50 0 0 1 424.5 433.5H146.5A28 28 0 0 1 118.5 405.5V122" stroke="black" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M220 26.5V483" stroke="black" stroke-width="32" stroke-linecap="round"/>
+<path d="M70 22Q74 76 127 80Q74 84 70 138Q66 84 13 80Q66 76 70 22Z" fill="#009966" stroke="black" stroke-width="18" stroke-linejoin="round"/>
+</svg>

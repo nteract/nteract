@@ -1,0 +1,19 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+<title>nteract Pages</title>
+<!-- The nteract notebook's back panel, cover and spine, with a sparkle on the
+     cover's top-left corner. The cover outline stops short of the sparkle. -->
+<defs>
+  <clipPath id="back-panel">
+    <rect x="37" y="28" width="454" height="437" rx="80"/>
+  </clipPath>
+</defs>
+<g clip-path="url(#back-panel)">
+  <rect x="37" y="28" width="219" height="218" fill="#009966" fill-opacity="0.67"/>
+  <rect x="256" y="28" width="235" height="218" fill="#0084D1" fill-opacity="0.67"/>
+  <rect x="37" y="246" width="219" height="219" fill="#6E0099" fill-opacity="0.67"/>
+  <rect x="256" y="246" width="235" height="219" fill="#D1CE00" fill-opacity="0.67"/>
+</g>
+<path d="M122.5 40A28 28 0 0 1 146.5 26.5H424.5A50 50 0 0 1 474.5 76.5V383.5A50 50 0 0 1 424.5 433.5H146.5A28 28 0 0 1 118.5 405.5V122" stroke="black" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M220 26.5V483" stroke="black" stroke-width="32" stroke-linecap="round"/>
+<path d="M70 22Q74 76 127 80Q74 84 70 138Q66 84 13 80Q66 76 70 22Z" fill="#54BA98" stroke="black" stroke-width="18" stroke-linejoin="round"/>
+</svg>
