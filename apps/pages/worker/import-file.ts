@@ -82,12 +82,19 @@ function fileDownloadUrl(file: unknown): URL {
       `The attachment needs a direct HTTPS file URL on the default port. ${fileTransferHelp}`,
       "invalid_file_download_url",
     );
-  if (!FILE_HOSTS.has(url.hostname))
+  if (!FILE_HOSTS.has(url.hostname)) {
+    const requestId = crypto.randomUUID();
+    console.warn({
+      event: "unsupported_file_download_host",
+      request_id: requestId,
+      download_host: url.hostname.slice(0, 253),
+    });
     throw new HttpError(
       400,
-      `Pages cannot import attachments from this download host. ${fileTransferHelp}`,
+      `Pages cannot import attachments from this download host (request ${requestId}). ${fileTransferHelp}`,
       "unsupported_file_download_host",
     );
+  }
   return url;
 }
 
