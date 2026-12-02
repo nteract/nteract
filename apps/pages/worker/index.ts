@@ -1,5 +1,6 @@
 import type { LifecycleOperation as CatalogLifecycleOperation } from "./operation-intent.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
+import { withPagesSecrets } from "./sts-secrets.ts";
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import type { LocationEntry } from "../model/location.ts";
 import { pageDocument, commentsDocument, viewDocument } from "./page-document.ts";
@@ -747,7 +748,10 @@ export class Catalog {
       },
     }));
   }
-  fetch(request: Request) {
+  async fetch(request: Request) {
+    // A Catalog seals listing cursors with the session keyring, so its
+    // secrets come from the same STS bundle as the gateway's.
+    this.env = await withPagesSecrets(this.env);
     // catalog-lanes.ts says which requests skip the serial queue and why.
     const lane = catalogLane(request);
     if (lane === "location") return this.location(request);
@@ -5717,6 +5721,7 @@ export class Page {
    * membership re-checks, and fail-closed expiry without resident timers. */
   async alarm() {
     this.scheduledAlarmAt = undefined;
+    this.env = await withPagesSecrets(this.env);
     await this.ready;
     if (!this.hasOpenSyncSockets()) return;
     try {
@@ -7295,7 +7300,10 @@ export class Page {
     await this.ctx.storage.sync();
   }
 
-  fetch(request: Request) {
+  async fetch(request: Request) {
+    // Session checks and cursor seals read the keyring, so every Page request
+    // starts from the STS bundle when this deployment binds it.
+    this.env = await withPagesSecrets(this.env);
     // Permission changes/claims and HTTP mutations share one admission order.
     // Sync frames run directly through SyncHost's own queue. Both paths hold
     // the request until it settles (request-hold.ts): a save waits for heads

@@ -24,6 +24,7 @@ import { projectIdPattern } from "../shared/routes.ts";
 import { validPageId } from "./registration.ts";
 import { NO_ACTOR_CHAIN, decide, heldRelation, principalOf, projectObject } from "./authz.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
+import { withPagesSecrets } from "./sts-secrets.ts";
 import {
   GRANT_ORGANIZATION_MEMBER,
   checkPick,
@@ -356,7 +357,10 @@ export class Space {
     this.queue = serialQueue(ctx, "space-queue");
   }
 
-  fetch(request: Request): Promise<Response> {
+  async fetch(request: Request): Promise<Response> {
+    // The Project host authenticates callers and seals cursors with the
+    // session keyring, so it reads the same STS bundle as the gateway.
+    this.env = await withPagesSecrets(this.env);
     // Read-only host snapshots cannot wait behind a membership operation
     // repairing a recipient's discovery hints (which may check this Project).
     if (new URL(request.url).pathname === "/internal/space/policy") {

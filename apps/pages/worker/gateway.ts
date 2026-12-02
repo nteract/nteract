@@ -21,6 +21,8 @@ import {
   serverOidcSessionStatus,
 } from "@nteract/session";
 import { sessionKeysFailure } from "./session-keys.ts";
+import { PagesSecretsError, withPagesSecrets } from "./sts-secrets.ts";
+import type { BundleBinding } from "./sts-secrets.ts";
 import { authsuConfigFailure } from "./authsu-config.ts";
 import { httpsRedirect, withTransportSecurity } from "./transport-security.ts";
 import {
@@ -163,6 +165,11 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string;
     PAGES_LIBRARY_ORIGIN?: string;
     PAGES_OUTPUT_FRAME_URL?: string;
+    STS?: BundleBinding;
+    NOTEBOOK_CLOUD_APP_SESSION_KEYS?: string;
+    PAGES_KILO_EXCHANGE_SECRET?: string;
+    PAGES_SLACK_BOT_TOKEN?: string;
+    PAGES_SLACK_SIGNING_SECRET?: string;
   };
 function strings(value: unknown): string[] {
   return Array.isArray(value)
@@ -894,21 +901,44 @@ export default {
       // build's revision past the response.
       const library = await libraryCatalogResponse(request, env, ctx);
       if (library) return withTransportSecurity(request, library);
-      const misconfigured = sessionKeysFailure(env);
+      // The four runtime secrets come from the STS bundle on a deployment
+      // that binds it; a bundle this build cannot read fails the request
+      // instead of falling back to a Worker secret.
+      let secured: GatewayEnv;
+      try {
+        secured = await withPagesSecrets(env);
+      } catch (error) {
+        if (!(error instanceof PagesSecretsError)) throw error;
+        console.error("[pages-native]", {
+          service: "nteract-pages-native",
+          event: "config.secrets_unavailable",
+          reason: error.message,
+          timestamp: new Date().toISOString(),
+        });
+        return withTransportSecurity(
+          request,
+          Response.json(
+            { error: "Pages is misconfigured", code: "server_misconfigured" },
+            { status: 500, headers: { "cache-control": "no-store" } },
+          ),
+        );
+      }
+      const misconfigured = sessionKeysFailure(secured);
       if (misconfigured) return withTransportSecurity(request, misconfigured);
-      const authsuMisconfigured = authsuConfigFailure(env);
+      const authsuMisconfigured = authsuConfigFailure(secured);
       if (authsuMisconfigured) return withTransportSecurity(request, authsuMisconfigured);
       return withTransportSecurity(
         request,
-        advertiseBuild(request, await gateway.fetch(request, legibleEnv(env), ctx)),
+        advertiseBuild(request, await gateway.fetch(request, legibleEnv(secured), ctx)),
       );
     } finally {
       flushUsage(env, ctx);
     }
   },
   async scheduled(controller: Parameters<typeof runScheduled>[0], env: GatewayEnv) {
-    assertSessionKeyring(env);
-    await runScheduled(controller, env);
+    const secured = await withPagesSecrets(env);
+    assertSessionKeyring(secured);
+    await runScheduled(controller, secured);
   },
 };
 
