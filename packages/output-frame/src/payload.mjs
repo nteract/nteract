@@ -1,3 +1,4 @@
+// @ts-check
 import { checkAnywidgetSpec, widgetDefinitions } from "./schema.mjs";
 
 /** The most libraries one mount's map may name. */
@@ -14,11 +15,16 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // A sha256 integrity value, as an import map's `integrity` takes it.
 const SHA256_INTEGRITY = /^sha256-[A-Za-z0-9+/]{43}=$/;
 
-const isRecord = (value) => value && typeof value === "object" && !Array.isArray(value);
+/** @param {unknown} value
+ * @returns {value is Record<string, unknown>} */
+const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** The catalog revision of `value`, a module URL in the library origin's
  * catalog: `<origin>/catalog/<revision>/<file>.js`, exactly as written, over
- * https or over http on a loopback host. Throws, naming `label`, otherwise. */
+ * https or over http on a loopback host. Throws, naming `label`, otherwise.
+ * @param {unknown} value
+ * @param {string | undefined} origin
+ * @param {string} label */
 function catalogRevision(value, origin, label) {
   let url;
   try {
@@ -41,7 +47,7 @@ function catalogRevision(value, origin, label) {
     throw Error(
       `${label} must be a module in the library catalog: ${origin}/catalog/<revision>/<file>.js over https.`,
     );
-  return path[1];
+  return { url: value, revision: path[1] };
 }
 
 /**
@@ -53,6 +59,9 @@ function catalogRevision(value, origin, label) {
  * only on a loopback host. At most MAX_LIBRARIES names and MAX_LIBRARY_FILES integrity
  * entries; integrity needs libraries. Returns copies, each undefined when
  * empty.
+ * @param {unknown} libraries
+ * @param {string | undefined} origin
+ * @param {unknown} [integrity]
  */
 export function checkLibraries(libraries, origin, integrity) {
   if (libraries === undefined && integrity === undefined)
@@ -61,18 +70,23 @@ export function checkLibraries(libraries, origin, integrity) {
   const entries = Object.entries(libraries);
   if (entries.length > MAX_LIBRARIES)
     throw Error(`A view's library map names at most ${MAX_LIBRARIES} libraries.`);
+  /** @type {string | undefined} */
   let revision;
+  /** @param {string} next */
   const same = (next) => {
     if ((revision ??= next) !== next)
       throw Error("A view's libraries come from one catalog revision.");
   };
+  /** @type {Record<string,string>} */
   const checked = {};
   for (const [name, value] of entries) {
     if (!LIBRARY_NAME.test(name) || name.length > 200 || name in Object.prototype)
       throw Error("A library is named by a bare specifier.");
-    same(catalogRevision(value, origin, `Library ${name}`));
-    checked[name] = value;
+    const entry = catalogRevision(value, origin, `Library ${name}`);
+    same(entry.revision);
+    checked[name] = entry.url;
   }
+  /** @type {Record<string,string> | undefined} */
   let hashes;
   if (integrity !== undefined) {
     if (!isRecord(integrity) || !entries.length)
@@ -82,7 +96,7 @@ export function checkLibraries(libraries, origin, integrity) {
       throw Error(`A view's library integrity names at most ${MAX_LIBRARY_FILES} modules.`);
     hashes = {};
     for (const [url, value] of listed) {
-      same(catalogRevision(url, origin, "A library integrity entry"));
+      same(catalogRevision(url, origin, "A library integrity entry").revision);
       if (typeof value !== "string" || !SHA256_INTEGRITY.test(value))
         throw Error("A library integrity value is sha256-<base64>.");
       hashes[url] = value;
@@ -98,10 +112,17 @@ export function checkLibraries(libraries, origin, integrity) {
 // Only dedicated buffers are transferred; callers retain their data.
 // `origin` is the library origin, the one origin a library map may name
 // (checkLibraries).
+/** @typedef {import("./index.js").AnywidgetOutput & {kind?: undefined}} WidgetPayload */
+/** @typedef {import("./index.js").ModuleOutput} ModulePayload */
+/** @param {WidgetPayload | ModulePayload} payload
+ * @param {{origin?:string}} [options] */
 export function preparePayload(payload, { origin } = {}) {
   const module = payload.kind === "module";
-  const checked = module ? { ok: true, names: ["entry"] } : checkAnywidgetSpec(payload.spec);
+  const checked = module
+    ? { ok: /** @type {const} */ (true), names: ["entry"] }
+    : checkAnywidgetSpec(payload.spec);
   if (!checked.ok) throw Error(checked.error);
+  /** @type {Record<string, import("./index.js").OutputAsset>} */
   const inputs = payload.assets ?? {};
   if (
     Object.keys(inputs).length !== checked.names.length ||
@@ -109,6 +130,7 @@ export function preparePayload(payload, { origin } = {}) {
   )
     throw Error("Provide exactly the assets named by the widget spec.");
   let total = 0;
+  /** @param {import("./index.js").OutputAsset} input */
   function copy(input) {
     if (!(input?.bytes instanceof Uint8Array) || input.bytes.length > 5 * 1024 * 1024)
       throw Error("Widget assets require Uint8Array bytes, at most 5 MiB each.");
@@ -120,9 +142,11 @@ export function preparePayload(payload, { origin } = {}) {
       assetId: input.assetId,
     };
   }
+  /** @type {Record<string, ReturnType<typeof copy>>} */
   const assets = Object.fromEntries(checked.names.map((name) => [name, copy(inputs[name])]));
   const entries = Object.entries(payload.imports ?? {});
   if (entries.length > 16) throw Error("At most 16 widget module imports are supported.");
+  /** @type {Record<string, ReturnType<typeof copy>>} */
   const imports = Object.fromEntries(
     entries.map(([name, input]) => {
       if (
@@ -147,12 +171,13 @@ export function preparePayload(payload, { origin } = {}) {
     if (definition._css && assets[definition._css].mediaType !== "text/css")
       throw Error("_css requires text/css.");
   }
-  return {
+  const common = {
     title: payload.title,
-    ...(module ? { kind: "module" } : { spec: structuredClone(payload.spec) }),
-    assets,
     ...(entries.length && { imports }),
     ...(libraries && { libraries }),
     ...(integrity && { libraryIntegrity: integrity }),
   };
+  return module
+    ? { ...common, kind: /** @type {const} */ ("module"), assets: { entry: assets.entry } }
+    : { ...common, spec: structuredClone(payload.spec), assets };
 }

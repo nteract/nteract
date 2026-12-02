@@ -1,3 +1,4 @@
+// @ts-check
 import { checkColumnSet, copyColumnSet } from "./column-set.mjs";
 import { createReadBudget } from "./read-budget.mjs";
 import { createWholeFiles } from "./whole-file-total.mjs";
@@ -26,37 +27,65 @@ const NOT_A_TABLE = Object.freeze({
 
 // The whole-read share a request holds: "bytes", a table format, or null
 // for a range.
+/** @typedef {import("./index.js").FileInput} FileInput */
+/** @typedef {import("./index.js").ColumnSet} ColumnSet */
+/** @typedef {{kind:"range"; offset:number;length:number} | {kind:"bytes"}} BytesRequest */
+/** @typedef {{kind:"columns";format: import("./index.js").TableFormat}} ColumnRequest */
+/** @typedef {BytesRequest|ColumnRequest} FileRequest */
+/** @typedef {ReturnType<ReturnType<typeof createWholeFiles>["file"]>} Shares */
+/** @typedef {{mimeType:string;size:number;port:MessagePort}} FileDescriptor */
+/** @param {FileRequest} request */
 const shareOf = (request) =>
   request.kind === "columns" ? request.format : request.kind === "bytes" ? "bytes" : null;
 // The largest file a whole-file request reads.
 export const WHOLE_FILE_LIMIT = 5 * 1024 * 1024;
 
-const validRange = ({ offset, length }, size) =>
-  Number.isSafeInteger(offset) &&
-  offset >= 0 &&
-  Number.isSafeInteger(length) &&
-  length >= 0 &&
-  length <= size - offset;
+/** @param {unknown} value
+ * @returns {value is Record<string, unknown>} */
+const record = (value) => value !== null && typeof value === "object";
 
-// Why the parent refuses `request` before it reaches the budget, or null.
-// A whole read that is not refused holds its share until it ends.
-function refusal(request, file, shares) {
-  if (!request || typeof request !== "object" || !REQUEST_KINDS.includes(request.kind))
-    return "Invalid file request.";
-  if (request.kind === "range")
-    return validRange(request, file.byteLength) ? null : "Invalid file read.";
-  if (request.kind === "columns") {
-    if (!TABLE_FORMATS.includes(request.format)) return "Invalid file request.";
-    return typeof file.columns === "function"
-      ? shares.reserve(request.format)
-      : NOT_A_TABLE[request.format];
+/** Validate a port request before it reaches the budget and reserve its whole-file share.
+ * @param {unknown} value
+ * @param {FileInput} file
+ * @param {Shares} shares
+ * @returns {FileRequest | string} */
+function admit(value, file, shares) {
+  if (!record(value)) return "Invalid file request.";
+  switch (value.kind) {
+    case "range": {
+      const { offset, length } = value;
+      if (
+        typeof offset !== "number" ||
+        typeof length !== "number" ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        !Number.isSafeInteger(length) ||
+        length < 0 ||
+        length > file.byteLength - offset
+      )
+        return "Invalid file read.";
+      return { kind: "range", offset, length };
+    }
+    case "columns": {
+      const format = value.format;
+      if (format !== "parquet" && format !== "csv") return "Invalid file request.";
+      if (typeof file.columns !== "function") return NOT_A_TABLE[format];
+      return shares.reserve(format) ?? { kind: "columns", format };
+    }
+    case "bytes":
+      if (file.byteLength > WHOLE_FILE_LIMIT)
+        return `This file is larger than ${WHOLE_FILE_LIMIT / (1024 * 1024)} MiB; read it in ranges with slice(start, end).`;
+      return shares.reserve("bytes") ?? { kind: "bytes" };
+    default:
+      return "Invalid file request.";
   }
-  if (file.byteLength > WHOLE_FILE_LIMIT)
-    return `This file is larger than ${WHOLE_FILE_LIMIT / (1024 * 1024)} MiB; read it in ranges with slice(start, end).`;
-  return shares.reserve("bytes");
 }
 
 // The answer to one admitted request, and the buffers to transfer with it.
+/** @param {FileRequest} request
+ * @param {FileInput} file
+ * @param {AbortSignal} signal
+ * @returns {Promise<[{bytes:Uint8Array}|{columns:ColumnSet}, Transferable[]]>} */
 async function answer(request, file, signal) {
   if (request.kind === "range") {
     const bytes = await file.read(request.offset, request.length, signal);
@@ -77,6 +106,7 @@ async function answer(request, file, signal) {
   }
   // The embedder checks a ColumnSet once, when it decodes it, and the frame
   // checks what it receives; copying it reads only its typed arrays.
+  if (!file.columns) throw Error(NOT_A_TABLE[request.format]);
   const columns = await file.columns(request.format, signal);
   signal.throwIfAborted();
   const [copy, transfer] = copyColumnSet(columns);
@@ -90,7 +120,9 @@ async function answer(request, file, signal) {
  * (createWholeFiles in whole-file-total.mjs): reserve(share) answers null
  * when a whole read may start, or why not; delivered(share) and
  * failed(share) report how it ended. Without them, the file keeps shares of its own.
- * Returns the descriptor the frame receives: {mimeType, size, port}. */
+ * Returns the descriptor the frame receives: {mimeType, size, port}.
+ * @param {FileInput} file
+ * @param {AbortSignal} lifetime */
 export function exposeFile(
   file,
   lifetime,
@@ -102,9 +134,9 @@ export function exposeFile(
   port1.onmessage = ({ data, ports }) => {
     const [reply] = ports;
     if (!reply) return;
-    const refused = refusal(data, file, shares);
-    if (refused) {
-      reply.postMessage({ error: refused });
+    const request = admit(data, file, shares);
+    if (typeof request === "string") {
+      reply.postMessage({ error: request });
       reply.close();
       return;
     }
@@ -113,10 +145,11 @@ export function exposeFile(
     reply.onmessage = () => controller.abort();
     // A whole read's share ends once: delivered, or failed (refused by the
     // budget, cancelled while queued or in flight, or an error).
-    const share = shareOf(data);
+    const share = shareOf(request);
     let ended = share === null;
+    /** @param {boolean} delivered */
     const end = (delivered) => {
-      if (ended) return;
+      if (ended || !share) return;
       ended = true;
       if (delivered) shares.delivered(share);
       else shares.failed(share);
@@ -136,13 +169,15 @@ export function exposeFile(
     const admitted = budget.schedule(signal, async (settle) => {
       started = true;
       try {
-        const [message, transfer] = await answer(data, file, signal);
+        const [message, transfer] = await answer(request, file, signal);
         end(true);
         reply.postMessage(message, transfer);
       } catch (error) {
         failed();
         if (!signal.aborted)
-          reply.postMessage({ error: String(error?.message ?? error).slice(0, 240) });
+          reply.postMessage({
+            error: String(error instanceof Error ? error.message : error).slice(0, 240),
+          });
       } finally {
         settle();
         reply.close();
@@ -159,7 +194,11 @@ export function exposeFile(
 
 // The value of a reply to `request` on a file of `size` bytes, or why it is
 // not one.
-function replyValue(request, data, size) {
+/** @param {FileRequest} request
+ * @param {unknown} value
+ * @param {number} size */
+function replyValue(request, value, size) {
+  const data = record(value) ? value : undefined;
   if (typeof data?.error === "string") throw Error(data.error.slice(0, 240));
   if (request.kind === "columns") return checkColumnSet(data?.columns);
   const expected = request.kind === "range" ? request.length : size;
@@ -170,32 +209,44 @@ function replyValue(request, data, size) {
 
 /** The frame's end of a file port: `request(message, signal)` sends one
  * request and resolves with its bytes or checked ColumnSet. Requests reject
- * as aborted once `signal` or `lifetime` ends. */
+ * as aborted once `signal` or `lifetime` ends.
+ * @param {Pick<FileDescriptor, "size"|"port">} descriptor
+ * @param {AbortSignal} lifetime */
 export function receiveFile({ size, port }, lifetime) {
   lifetime.addEventListener("abort", () => port.close(), { once: true });
-  return {
-    async request(message, signal) {
-      const cancel = signal ? AbortSignal.any([signal, lifetime]) : lifetime;
-      cancel.throwIfAborted();
-      const { port1, port2 } = new MessageChannel();
-      return new Promise((resolve, reject) => {
-        const abort = () => {
-          port1.postMessage("cancel");
-          port1.close();
-          reject(cancel.reason);
-        };
-        cancel.addEventListener("abort", abort, { once: true });
-        port1.onmessage = ({ data }) => {
-          cancel.removeEventListener("abort", abort);
-          port1.close();
-          try {
-            resolve(replyValue(message, data, size));
-          } catch (error) {
-            reject(error);
-          }
-        };
-        port.postMessage(message, [port2]);
-      });
-    },
-  };
+  /** @overload
+   * @param {BytesRequest} message
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Uint8Array>} */
+  /** @overload
+   * @param {ColumnRequest} message
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<ColumnSet>} */
+  /** @param {FileRequest} message
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Uint8Array|ColumnSet>} */
+  async function request(message, signal) {
+    const cancel = signal ? AbortSignal.any([signal, lifetime]) : lifetime;
+    cancel.throwIfAborted();
+    const { port1, port2 } = new MessageChannel();
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        port1.postMessage("cancel");
+        port1.close();
+        reject(cancel.reason);
+      };
+      cancel.addEventListener("abort", abort, { once: true });
+      port1.onmessage = ({ data }) => {
+        cancel.removeEventListener("abort", abort);
+        port1.close();
+        try {
+          resolve(replyValue(message, data, size));
+        } catch (error) {
+          reject(error);
+        }
+      };
+      port.postMessage(message, [port2]);
+    });
+  }
+  return { request };
 }

@@ -1,3 +1,4 @@
+// @ts-check
 import { asyncScheduler, timer } from "rxjs";
 
 // One budget per mounted view, shared by all of its bound files. Every read is
@@ -19,6 +20,10 @@ const TOKEN_MS = 1000 / READ_REFILL_PER_SECOND;
 // `countedAt` is the time up to which tokens have been credited. It advances
 // by whole token intervals, so a partial interval carries over to the next
 // count.
+/** @typedef {{running: readonly number[]; waiting: readonly number[]; tokens: number; countedAt: number; disposed: boolean}} Budget
+ * @typedef {{type: "request"|"settle"|"cancel";id:number;now:number} | {type:"tick";now:number} | {type:"dispose"}} BudgetEvent
+ * @param {number} now
+ * @returns {Budget} */
 export function initialReadBudget(now) {
   return Object.freeze({
     running: Object.freeze([]),
@@ -33,6 +38,8 @@ export function initialReadBudget(now) {
 // {type: "tick", now} and {type: "dispose"}. Returns the next state plus the
 // effects for the edge: ids to start now, whether this request was refused,
 // and when the next token arrives if reads are waiting only on tokens.
+/** @param {Budget} state
+ * @param {BudgetEvent} event */
 export function readBudgetTransition(state, event) {
   if (state.disposed) return effects(state, [], event.type === "request");
   switch (event.type) {
@@ -68,6 +75,8 @@ export function readBudgetTransition(state, event) {
   }
 }
 
+/** @param {Budget} state
+ * @param {number} now */
 function refill(state, now) {
   const earned = Math.floor(Math.max(0, now - state.countedAt) / TOKEN_MS);
   if (state.tokens + earned >= READ_BURST) return { ...state, tokens: READ_BURST, countedAt: now };
@@ -78,6 +87,7 @@ function refill(state, now) {
   };
 }
 
+/** @param {Budget} state */
 function pump(state) {
   const start = [];
   let { running, waiting, tokens } = state;
@@ -92,6 +102,9 @@ function pump(state) {
 }
 
 // An unchanged state comes back as the same frozen object.
+/** @param {Budget} state
+ * @param {number[]} start
+ * @param {boolean} refused */
 function effects(state, start, refused) {
   const frozen = Object.isFrozen(state)
     ? state
@@ -116,11 +129,16 @@ function effects(state, start, refused) {
 // before the read begins removes it from the queue, and `start` never runs.
 // Returns false when the read is refused. One timer at most waits for the next
 // token; the lifetime's abort drops every waiting read and cancels that timer.
+/** @param {{ lifetime?: AbortSignal; scheduler?: import("rxjs").SchedulerLike }} [options] */
 export function createReadBudget({ lifetime, scheduler = asyncScheduler } = {}) {
   let state = initialReadBudget(scheduler.now());
   let nextId = 0;
+  /** @typedef {{at:number; subscription:import("rxjs").Subscription|null}} Wake */
+  /** @type {Wake|null} */
   let wake = null;
+  /** @type {Map<number,()=>void>} */
   const begin = new Map();
+  /** @param {number|null} at */
   const arm = (at) => {
     if (wake?.at === at) return;
     wake?.subscription?.unsubscribe();
@@ -128,6 +146,7 @@ export function createReadBudget({ lifetime, scheduler = asyncScheduler } = {}) 
     if (at === null) return;
     // `wake` names this timer before it is subscribed, so a scheduler that
     // fires during subscribe clears this entry and not a later one.
+    /** @type {Wake} */
     const armed = { at, subscription: null };
     wake = armed;
     armed.subscription = timer(Math.max(0, Math.ceil(at - scheduler.now())), scheduler).subscribe(
@@ -139,6 +158,7 @@ export function createReadBudget({ lifetime, scheduler = asyncScheduler } = {}) 
   };
   // The state and the timer are settled before any read begins, so a read
   // that settles synchronously re-enters against current state.
+  /** @param {BudgetEvent} event */
   const dispatch = (event) => {
     const result = readBudgetTransition(state, event);
     state = result.state;
@@ -157,6 +177,8 @@ export function createReadBudget({ lifetime, scheduler = asyncScheduler } = {}) 
   if (lifetime?.aborted) dispose();
   else lifetime?.addEventListener("abort", dispose, { once: true });
   return {
+    /** @param {AbortSignal | undefined} signal
+     * @param {(settle:()=>void)=>void} start */
     schedule(signal, start) {
       if (state.disposed || signal?.aborted) return false;
       const id = ++nextId;

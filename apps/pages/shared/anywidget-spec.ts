@@ -94,7 +94,7 @@ export function compileAnywidgetSpec(
       }
       // Reuse the runtime's state/path safety rules, without a second codec.
       const checked = checkAnywidgetSpec(out);
-      check(checked.ok, `${location}: ${checked.error}`);
+      if (!checked.ok) throw Error(`${location}: ${checked.error}`);
       return out;
     };
     const compiled = definition(spec, "spec", true);

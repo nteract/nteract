@@ -1,3 +1,4 @@
+// @ts-check
 // What a module view gets for each bound file, from `model.get(alias)` and
 // from `import f from "data/<alias>"`. Its members are Observable
 // FileAttachment's where they overlap, and Blob's for slice:
@@ -24,22 +25,34 @@
 import { receiveFile } from "./byte-source.mjs";
 import { columnRows, columnTable } from "./table.mjs";
 
+/** @param {unknown} value
+ * @returns {value is Record<string,unknown>} */
+const record = (value) => !!value && typeof value === "object";
+
 const MAX_MEDIA_TYPE = 255;
 
 /** Whether `descriptor` is a bound file as the parent describes it:
- * {mimeType, size, port}. */
+ * {mimeType, size, port}.
+ * @param {unknown} descriptor
+ * @returns {descriptor is import("./byte-source.mjs").FileDescriptor} */
 export function isFileDescriptor(descriptor) {
   return (
-    typeof descriptor?.mimeType === "string" &&
+    record(descriptor) &&
+    typeof descriptor.mimeType === "string" &&
     descriptor.mimeType.length <= MAX_MEDIA_TYPE &&
+    typeof descriptor.size === "number" &&
     Number.isSafeInteger(descriptor.size) &&
     descriptor.size >= 0 &&
-    typeof descriptor.port?.postMessage === "function"
+    record(descriptor.port) &&
+    typeof descriptor.port.postMessage === "function"
   );
 }
 
 // Blob.slice's clamping: an integer offset, counted from the end when
 // negative, kept within [0, size].
+/** @param {unknown} value
+ * @param {number} fallback
+ * @param {number} size */
 const clamp = (value, fallback, size) => {
   if (value === undefined) return fallback;
   const offset = Math.trunc(Number(value)) || 0;
@@ -50,6 +63,7 @@ const clamp = (value, fallback, size) => {
 // one options object may be empty or { typed: true }; typed set to anything
 // else, or any other key, is refused.
 const CSV_OPTIONS = "call it with no options or { typed: true }.";
+/** @param {unknown[]} options */
 function csvRefusal(options) {
   if (options.length > 1) return `csv() takes one options object; ${CSV_OPTIONS}`;
   const [given] = options;
@@ -63,15 +77,26 @@ function csvRefusal(options) {
   return null;
 }
 
+/** @param {Uint8Array} bytes */
 const copy = (bytes) => bytes.slice().buffer;
+/** @param {Uint8Array} bytes */
 const decode = (bytes) => new TextDecoder().decode(bytes);
 
 /** The file object for alias `name` over `descriptor`, alive until
  * `lifetime` ends. Throws for a descriptor isFileDescriptor refuses, and
- * closes any port it carries. */
+ * closes any port it carries.
+ * @param {string} name
+ * @param {unknown} descriptor
+ * @param {AbortSignal} lifetime
+ * @returns {import("./index.js").FileObject} */
 export function fileObject(name, descriptor, lifetime) {
   if (!isFileDescriptor(descriptor)) {
-    descriptor?.port?.close?.();
+    if (
+      record(descriptor) &&
+      record(descriptor.port) &&
+      typeof descriptor.port.close === "function"
+    )
+      descriptor.port.close();
     throw Error("Invalid data input.");
   }
   const { mimeType, size } = descriptor;
@@ -79,7 +104,10 @@ export function fileObject(name, descriptor, lifetime) {
   // Each member keeps the promise `start` gives while it is pending and once
   // it resolves; a rejected one is dropped, so the next call asks again.
   // Once the file object ends, every call rejects as aborted.
+  /** @template T
+   * @param {()=>Promise<T>} start */
   const live = (start) => {
+    /** @type {Promise<T>|undefined} */
     let promise;
     return () => {
       if (lifetime.aborted) return Promise.reject(lifetime.reason);
@@ -98,6 +126,8 @@ export function fileObject(name, descriptor, lifetime) {
   const json = live(() => text().then((value) => JSON.parse(value)));
   const table = live(() => port.request({ kind: "columns", format: "parquet" }).then(columnTable));
   const rows = live(() => port.request({ kind: "columns", format: "csv" }).then(columnRows));
+  /** @param {number} [start]
+   * @param {number} [end] */
   const range = (start, end) => {
     const from = clamp(start, 0, size);
     const length = Math.max(clamp(end, size, size) - from, 0);
@@ -118,15 +148,20 @@ export function fileObject(name, descriptor, lifetime) {
     mimeType,
     size,
     byteLength: size,
+    /** @param {number} offset
+     * @param {number} length
+     * @param {AbortSignal} [signal] */
     read: (offset, length, signal) => port.request({ kind: "range", offset, length }, signal),
     arrayBuffer: () => whole().then(copy),
     text,
     json,
+    /** @param {...unknown} options */
     parquet(...options) {
       if (options.length)
         return Promise.reject(Error("parquet() takes no options yet; call it with none."));
       return table();
     },
+    /** @param {...unknown} options */
     csv(...options) {
       const refused = csvRefusal(options);
       if (refused) return Promise.reject(Error(refused));

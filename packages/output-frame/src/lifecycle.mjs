@@ -1,3 +1,4 @@
+// @ts-check
 // A mount runs one immutable set of code. A code change disposes it and needs
 // a new mount; no late completion can revive a disposed mount. Data inputs
 // can change within a mount (see dataTransition).
@@ -17,20 +18,25 @@ export const OUTPUT_STATES = [
   "failed",
   "disposed",
 ];
+/** @typedef {import("./index.js").OutputState} OutputState */
+/** @typedef {"boot" | "connected" | "mount" | "loaded" | "initialized" | "rendered" | "fail" | "dispose"} OutputEvent */
+/** @type {Partial<Record<OutputState, Partial<Record<OutputEvent, OutputState>>>>} */
+const nextStates = {
+  connecting: { boot: "booting" },
+  booting: { connected: "loading" },
+  loading: { mount: "importing" },
+  importing: { loaded: "initializing" },
+  initializing: { initialized: "rendering" },
+  rendering: { rendered: "ready" },
+};
+/** @param {OutputState} state
+ * @param {OutputEvent} event
+ * @returns {OutputState} */
 export function outputTransition(state, event) {
   if (state === "disposed") return state;
   if (event === "dispose") return "disposed";
   if (event === "fail") return "failed";
-  return (
-    {
-      connecting: { boot: "booting" },
-      booting: { connected: "loading" },
-      loading: { mount: "importing" },
-      importing: { loaded: "initializing" },
-      initializing: { initialized: "rendering" },
-      rendering: { rendered: "ready" },
-    }[state]?.[event] ?? state
-  );
+  return nextStates[state]?.[event] ?? state;
 }
 
 // The bootstrap's names (src/bootstrap.mjs): the one message it accepts, the
@@ -48,9 +54,11 @@ export const BOOT_FAILURE = "The output frame did not start. The output host may
 // The view did not render within the host's startup limit.
 export const START_TIMEOUT_FAILURE = "The output took too long to start.";
 // Why a mount fails when its startup limit ends while it is in `state`.
+/** @param {OutputState} state */
 export const startupFailure = (state) =>
   state === "booting" ? BOOT_FAILURE : START_TIMEOUT_FAILURE;
 
+/** @type {readonly never[]} */
 const NO_DATA = Object.freeze([]);
 
 // Data changes for one mount, given its output state. `pending` is a frozen
@@ -62,6 +70,10 @@ const NO_DATA = Object.freeze([]);
 // - at "ready" every entry is sent and nothing waits;
 // - "failed" and "disposed" drop every entry, including `change`.
 // Call it with a change, and with none after each output state change.
+/** @template T
+ * @param {OutputState} state
+ * @param {readonly (readonly [string, T])[]} pending
+ * @param {readonly [string, T]} [change] */
 export function dataTransition(state, pending, change) {
   if (state === "failed" || state === "disposed") return { pending: NO_DATA, send: NO_DATA };
   const next = change ? [...pending.filter(([name]) => name !== change[0]), change] : pending;
@@ -79,6 +91,8 @@ export function dataTransition(state, pending, change) {
 //   then stops awaiting, so one sent message is answered at most once.
 // - {type: "end"}: the mount failed or was disposed; nothing awaits.
 // Returns the next `awaiting` and whether this event is an accepted answer.
+/** @param {readonly string[]} awaiting
+ * @param {{ type: "sent"; names: readonly string[] } | { type: "unhandled"; name: string } | { type: "end" }} event */
 export function answerTransition(awaiting, event) {
   switch (event.type) {
     case "sent": {
@@ -107,6 +121,7 @@ export const PROTOCOL_VERSION = 3;
 export const connectMessageType = (version = PROTOCOL_VERSION) =>
   `nteract-output-connect-v${version}`;
 // The version a `connect` field names, or null for any other value.
+/** @param {unknown} type */
 export function connectVersion(type) {
   const match = /^nteract-output-connect-v([1-9][0-9]{0,3})$/.exec(
     typeof type === "string" ? type : "",

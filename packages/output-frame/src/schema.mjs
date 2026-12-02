@@ -1,19 +1,35 @@
+// @ts-check
 // Pages supplies named assets; AFM code sees the standard model API only.
 export const ROOT_MODEL_ID = "root";
+/** @param {unknown} v
+ * @returns {v is Record<string, unknown>} */
 const object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+/** @param {unknown} v
+ * @returns {v is string} */
 const safeKey = (v) =>
   typeof v === "string" && !["__proto__", "prototype", "constructor"].includes(v);
+/** @param {unknown} v
+ * @returns {v is string} */
 const name = (v) => safeKey(v) && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(v);
+/** @template T
+ * @param {T & { models?: Record<string, T> }} spec
+ * @returns {[string, T][]} */
 export const widgetDefinitions = (spec) => [
   [ROOT_MODEL_ID, spec],
   ...Object.entries(spec.models ?? {}),
 ];
 
+/** @param {unknown} condition
+ * @param {string} message
+ * @returns {asserts condition} */
+function check(condition, message) {
+  if (!condition) throw Error(message);
+}
+
+/** @param {unknown} spec
+ * @returns {{ ok: true; names: string[] } | { ok: false; error: string }} */
 export function checkAnywidgetSpec(spec) {
   try {
-    const check = (condition, message) => {
-      if (!condition) throw Error(message);
-    };
     check(object(spec), "Anywidget spec must be an object.");
     check(
       spec.models === undefined || object(spec.models),
@@ -27,6 +43,7 @@ export function checkAnywidgetSpec(spec) {
     );
     const definitions = widgetDefinitions(spec);
     check(definitions.length <= 32, "At most 32 widget models are allowed.");
+    /** @type {Set<string>} */
     const names = new Set();
     for (const [id, definition] of definitions) {
       check(object(definition), `Widget ${id} must be an object.`);
@@ -65,6 +82,7 @@ export function checkAnywidgetSpec(spec) {
         Array.isArray(paths) && paths.length === buffers.length,
         "buffer_paths must have one path per buffer.",
       );
+      /** @type {unknown[][]} */
       const seen = [];
       for (const path of paths) {
         check(
@@ -79,17 +97,26 @@ export function checkAnywidgetSpec(spec) {
           "Buffer paths must not overlap.",
         );
         seen.push(path);
+        /** @type {unknown} */
         let value = state;
         for (const [index, key] of path.entries()) {
-          check(
-            Array.isArray(value)
-              ? Number.isSafeInteger(key) && key >= 0 && key < value.length
-              : object(value) && safeKey(key),
-            "Buffer paths must address object keys or existing array indices.",
-          );
+          if (Array.isArray(value)) {
+            check(
+              typeof key === "number" &&
+                Number.isSafeInteger(key) &&
+                key >= 0 &&
+                key < value.length,
+              "Buffer paths must address object keys or existing array indices.",
+            );
+          } else {
+            check(
+              object(value) && safeKey(key),
+              "Buffer paths must address object keys or existing array indices.",
+            );
+          }
           if (index < path.length - 1) {
             check(Object.hasOwn(value, key), "Buffer path parents must exist in state.");
-            value = value[key];
+            value = Reflect.get(value, key);
           }
         }
       }
@@ -98,20 +125,33 @@ export function checkAnywidgetSpec(spec) {
     check(names.size <= 32, "A widget view can bind at most 32 sources.");
     return { ok: true, names: [...names] };
   } catch (error) {
-    return { ok: false, error: error.message };
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
 // Jupyter/anywidget buffer_paths semantics: object leaves may have been removed,
 // while list slots remain null placeholders. Never walk an inherited property.
+/** @param {import("./index.js").WidgetDefinition} definition
+ * @param {Record<string, import("./index.js").OutputAsset>} assets */
 export function widgetState(definition, assets) {
   const state = structuredClone(definition.state ?? {});
   for (const [index, path] of (definition.buffer_paths ?? []).entries()) {
+    /** @type {unknown} */
     let parent = state;
-    for (const key of path.slice(0, -1)) parent = parent[key];
-    const bytes = assets[definition.buffers[index]].bytes;
-    parent[path.at(-1)] = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (const key of path.slice(0, -1)) {
+      check(object(parent) || Array.isArray(parent), "Buffer path parents must exist in state.");
+      parent = Reflect.get(parent, key);
+    }
+    const leaf = path.at(-1);
+    const name = definition.buffers?.[index];
+    check(
+      leaf !== undefined && name !== undefined && (object(parent) || Array.isArray(parent)),
+      "Invalid widget buffer path.",
+    );
+    const bytes = assets[name].bytes;
+    Reflect.set(parent, leaf, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   }
+  /** @param {string} name */
   const decode = (name) => new TextDecoder("utf-8", { fatal: true }).decode(assets[name].bytes);
   state._esm = decode(definition._esm);
   if (definition._css !== undefined) state._css = decode(definition._css);
