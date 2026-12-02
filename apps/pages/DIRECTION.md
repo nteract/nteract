@@ -147,15 +147,8 @@ records the node addresses agents use.
   writes it to another's, copying content, titles, images, dataframes and the
   Page tree (not comments, sharing, Trash or history). Copying is optional and
   not a gate.
-- **The targets in this list are demos.** Keep this list current.
-
-  | Target | Host | State |
-  | --- | --- | --- |
-  | `pages2` (`page2.runtimed.run`) | lab2 | Demo. Reset freely |
-  | `page11` | lab2 | Profile in source only; nothing is deployed |
-  | `page12` (`page12.runtimed.run`) | lab2 | Demo. Format 3 / 2 (`pages.page` 3, `pages.comments` 2). Reset freely |
-- **A deployment from the release package belongs to its operator.** It is not
-  in the list above, takes builds of `main`, and can hold documents people use.
+- **A deployment from the release package belongs to its operator.** It takes
+  builds of `main` and can hold documents people use.
   Do not reset it or delete from it. Any change on `main` that stops a stored
   document from opening says so in its PR.
 - **Re-anchoring is a host write.** A peer may move a thread's anchor only if
