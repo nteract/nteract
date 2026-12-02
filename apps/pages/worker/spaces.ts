@@ -24,6 +24,8 @@ import { projectIdPattern } from "../shared/routes.ts";
 import { validPageId } from "./registration.ts";
 import { NO_ACTOR_CHAIN, decide, heldRelation, principalOf, projectObject } from "./authz.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
+import { holdUntilSettled } from "./request-hold.ts";
+import { prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
 import {
   GRANT_ORGANIZATION_MEMBER,
   checkPick,
@@ -356,11 +358,12 @@ export class Space {
     this.queue = serialQueue(ctx, "space-queue");
   }
 
-  fetch(request: Request): Promise<Response> {
+  async fetch(request: Request): Promise<Response> {
     // Read-only host snapshots cannot wait behind a membership operation
     // repairing a recipient's discovery hints (which may check this Project).
     if (new URL(request.url).pathname === "/internal/space/policy") {
       const response = this.run(request) as Promise<Response>;
+      holdUntilSettled(this.ctx, response);
       return response;
     }
     return this.enqueue(request);
@@ -371,7 +374,9 @@ export class Space {
    *  of the same request settled outside the queue (`run` says what).
    */
   enqueue(request: Request, prepared?: PreparedSpaceRequest): Promise<Response> {
-    return this.queue(() => this.run(request, prepared)).then((result) =>
+    const queued = this.queue(() => this.run(request, prepared, secrets));
+    const secrets = prepareQueuedPagesSecrets(this.env);
+    return queued.then((result) =>
       result instanceof AfterQueue ? (result.finish() as Promise<Response>) : result,
     );
   }
@@ -379,7 +384,9 @@ export class Space {
   async run(
     request: Request,
     prepared?: PreparedSpaceRequest,
+    secrets?: () => Promise<PagesEnv>,
   ): Promise<Response | AfterQueue<Response>> {
+    this.env = await (secrets?.() ?? withPagesSecrets(this.env));
     try {
       const path = new URL(request.url).pathname;
       if (path === "/internal/space/content") {
