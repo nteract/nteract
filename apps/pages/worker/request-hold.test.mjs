@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SqliteD1 } from "../test/sqlite-d1.mjs";
-import { catalogIndexDatabase, catalogIndexTimeouts } from "./catalog-index.mjs";
-import { Catalog, Page } from "./index.mjs";
-import { holdUntilSettled } from "./request-hold.mjs";
-import { serialQueue } from "./serial-queue.mjs";
+import { catalogIndexDatabase, catalogIndexTimeouts } from "./catalog-index.ts";
+import { Catalog, Page } from "./index.ts";
+import { holdUntilSettled } from "./request-hold.ts";
+import { serialQueue } from "./serial-queue.ts";
 import { plainStub } from "./plain-stub.mjs";
 
 const turns = async (n = 20) => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import {
   CARDS_LANE,
   CARDS_LANE_HEADER,
@@ -9,13 +9,13 @@ import {
   INBOX_OPERATIONS,
   SEARCH_LANE,
   catalogLane,
-} from "./catalog-lanes.mjs";
+} from "./catalog-lanes.ts";
 import { gatewayFixture } from "./gateway-fixture.mjs";
 import { cardKey, pageCard } from "../model/page-card.ts";
-import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
+import { PAGE_CARD_KEY } from "./page-card-writer.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 import { world } from "./projects-fixture.mjs";
-import { PHASE_TIMING_HEADER, TIMING_REQUEST_HEADER, parseTiming } from "./server-timing.mjs";
+import { PHASE_TIMING_HEADER, TIMING_REQUEST_HEADER, parseTiming } from "./server-timing.ts";
 
 const lane = (path, headers = {}) =>
   catalogLane(new Request(`https://pages.internal${path}`, { method: "POST", headers }));

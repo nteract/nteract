@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { world } from "./projects-fixture.mjs";
-import { observeDirectMemberName, rememberDirectMemberName } from "./sharing.mjs";
+import { observeDirectMemberName, rememberDirectMemberName } from "./sharing.ts";
 
 test("only a recipient's provider name fills a bare active grant", () => {
   const principal = "user:test:member";

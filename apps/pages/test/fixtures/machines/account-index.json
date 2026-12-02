@@ -1,6 +1,6 @@
 {
   "machine": "account-index",
-  "description": "Whether one account's D1 rows may choose list_pages candidates (worker/account-index-machine.mjs). A listing reads D1 only in ready; otherwise the account's Catalog entries serve it, so a Page the Catalog has and D1 lacks never ends a walk early. The state is a function of D1's account marker and the Catalog's dirty token; completed arrives after a verified pass recorded its epoch, and unchanged compares the dirty token read after that with the one the pass started from.",
+  "description": "Whether one account's D1 rows may choose list_pages candidates (worker/account-index-machine.ts). A listing reads D1 only in ready; otherwise the account's Catalog entries serve it, so a Page the Catalog has and D1 lacks never ends a walk early. The state is a function of D1's account marker and the Catalog's dirty token; completed arrives after a verified pass recorded its epoch, and unchanged compares the dirty token read after that with the one the pass started from.",
   "states": [
     "unsynced",
     "behind",

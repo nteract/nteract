@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { world } from "./projects-fixture.mjs";
-import { PROJECT_ACCESS_LEASE_MS, resolveProjectAccess } from "./project-access.mjs";
+import { PROJECT_ACCESS_LEASE_MS, resolveProjectAccess } from "./project-access.ts";
 
 // A Page in a Project grants its members access through a Project snapshot
 // the Page host resolves on each request. A resolution that could not read

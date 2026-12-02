@@ -12,14 +12,14 @@ import {
 } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
-import worker, { Page } from "../worker/index.mjs";
-import { DocumentPolicy } from "../worker/policy.mjs";
+import worker, { Page } from "../worker/index.ts";
+import { DocumentPolicy } from "../worker/policy.ts";
 import {
   inspectImage,
   inspectParquet,
   imageAssetKey,
   requireStoredImageAsset,
-} from "../worker/image-assets.mjs";
+} from "../worker/image-assets.ts";
 import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { plainStub } from "../worker/plain-stub.mjs";

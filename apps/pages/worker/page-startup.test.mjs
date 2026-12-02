@@ -8,7 +8,7 @@ import {
   startupOf,
   storedTitleProjection,
   recordCommentsUuid,
-} from "./page-startup.mjs";
+} from "./page-startup.ts";
 
 const TABLE = new URL("../test/fixtures/machines/page-startup.json", import.meta.url);
 

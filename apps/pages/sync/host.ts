@@ -20,7 +20,7 @@ import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.ts";
 //      documents can't claim one actor for two principals
 //   5. policy.admit (the Worker asks the document's type module: the block
 //      shape of the Page document, the comment rules of the comments
-//      document; worker/document-modules.mjs)
+//      document; worker/document-modules.ts)
 //   6. persist: chunk, new claims and manifest in one saveMany
 //   7. adopt the preview, reply (the ack), fan out to the other connections
 //   8. compact when the chunks outgrow the snapshot. The frame is already

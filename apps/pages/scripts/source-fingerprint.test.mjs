@@ -110,6 +110,6 @@ test("the build receipt lists every record storage mode the Worker opens", () =>
   assert.match(source, /record_storage: \[\.\.\.RECORD_STORAGE_MODES\]/);
   assert.match(source, /plain_storage_formats: \[\.\.\.PLAIN_STORAGE_FORMATS\]/);
   assert.match(source, /document_formats: documentFormats/);
-  const worker = readFileSync(new URL("../worker/index.mjs", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../worker/index.ts", import.meta.url), "utf8");
   assert.match(worker, /!RECORD_STORAGE_MODES\.includes\(metadata\.recordStorage\)/);
 });

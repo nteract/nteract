@@ -509,9 +509,12 @@ export function validateSourceOperation(op: unknown): SourceOperation {
 /**
  * Validate a batch of set_source operations: each well-formed, no source
  * named twice, and inline text within INLINE_SOURCE_BATCH_MAX_BYTES as JSON.
- * Returns the asset ids the batch names by asset_id.
+ * Returns the validated operations.
  */
-export function validateSourceBatch(operations: unknown): string[] {
+export function validatedSourceBatch(operations: unknown): {
+  operations: SourceOperation[];
+  assetIds: string[];
+} {
   if (!Array.isArray(operations) || !operations.length)
     fail("invalid_source", "Provide at least one set_source operation");
 
@@ -526,18 +529,21 @@ export function validateSourceBatch(operations: unknown): string[] {
     validated.push(valid);
   }
   checkInlineBatchSize(validated);
-  return [
-    ...new Set(
-      validated
-        .filter(
-          (op) =>
-            op.op === "set_source" &&
-            Object.hasOwn(op, "asset_id") &&
-            typeof op.asset_id === "string",
-        )
-        .map((op) => (op as SetSourceOperation).asset_id as string),
+  const assetIds = new Set(
+    validated.flatMap((op) =>
+      op.op === "set_source" && Object.hasOwn(op, "asset_id") && typeof op.asset_id === "string"
+        ? [op.asset_id]
+        : [],
     ),
-  ];
+  );
+  return { operations: validated, assetIds: [...assetIds] };
+}
+
+/**
+ * Asset IDs named by a valid source batch.
+ */
+export function validateSourceBatch(operations: unknown): string[] {
+  return validatedSourceBatch(operations).assetIds;
 }
 
 /**
@@ -552,7 +558,7 @@ export function validateSourceBatch(operations: unknown): string[] {
  */
 export function setSources(
   doc: SourcesDoc,
-  operations: readonly SourceOperation[],
+  batch: unknown,
   {
     mediaTypes,
     by: writer,
@@ -561,7 +567,8 @@ export function setSources(
 ): SourceEditReceipt[] {
   const by = boundedWriter(writer);
   if (!validWriter(by) || !validTime(at)) throw Error("A source write needs its writer and time");
-  const previousOf = checkSources(doc, operations);
+  const { operations } = validatedSourceBatch(batch);
+  const previousOf = checkValidatedSources(doc, operations);
   if (!isMap(doc.sources)) doc.sources = {};
   const sources = doc.sources;
   return operations.map((op, index) => {
@@ -609,8 +616,13 @@ export function checkSources(
   doc: SourcesDoc | A.Doc<SourcesDoc> | null | undefined,
   operations: unknown,
 ): (SourceRecord | null)[] {
-  validateSourceBatch(operations);
-  const ops = operations as SourceOperation[];
+  return checkValidatedSources(doc, validatedSourceBatch(operations).operations);
+}
+
+export function checkValidatedSources(
+  doc: SourcesDoc | A.Doc<SourcesDoc> | null | undefined,
+  ops: readonly SourceOperation[],
+) {
   const sources = sourceMap(doc);
   const created = ops.filter(
     (op) => op.op === "set_source" && !Object.hasOwn(sources, op.source_id),

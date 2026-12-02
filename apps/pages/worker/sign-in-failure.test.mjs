@@ -10,7 +10,7 @@ import {
   serverSessionId,
   SERVER_SESSION_COOKIE,
 } from "@nteract/session";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 
 const origin = "https://page10.example";

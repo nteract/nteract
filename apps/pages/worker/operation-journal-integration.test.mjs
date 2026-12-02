@@ -2,20 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { Catalog, Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { Catalog, Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { blockAddress, nodeAddresses } from "../model/addresses.ts";
-import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.mjs";
+import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
 import {
   HORIZON,
   JOURNAL_LIMITS,
   RECEIPT_LIFETIME_MS,
   readRevision,
   reserveOperation,
-} from "./operation-journal.mjs";
-import { headsFor } from "./revisions.mjs";
+} from "./operation-journal.ts";
+import { headsFor } from "./revisions.ts";
 import { plainStub } from "./plain-stub.mjs";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
 

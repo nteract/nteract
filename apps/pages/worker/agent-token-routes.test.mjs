@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { secretHash } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
-import worker from "./index.mjs";
-import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.mjs";
+import worker from "./index.ts";
+import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.ts";
 import { world } from "./projects-fixture.mjs";
 
 const origin = "https://pages.invalid";

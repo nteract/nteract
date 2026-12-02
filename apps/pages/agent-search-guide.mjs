@@ -2,10 +2,10 @@
  * The agent guide for body-text search, at /llms/search.txt.
  *
  * search_pages' description (mcp.mjs SEARCH_TOOL) is short and points here.
- * The guide exists where search is on, the default (worker/search-gate.mjs):
+ * The guide exists where search is on, the default (worker/search-gate.ts):
  * /llms.txt links it there, and a deployment with search off neither links
  * it nor serves it, answering its path as an unknown guide. Every statement describes what
- * worker/search-catalog.mjs does; the numbers come from its constants.
+ * worker/search-catalog.ts does; the numbers come from its constants.
  */
 import {
   SEARCH_DEFAULT_LIMIT,
@@ -13,7 +13,7 @@ import {
   SEARCH_QUERY_MAX_LENGTH,
   SEARCH_QUERY_MAX_TERMS,
   SEARCH_SECTIONS_PER_PAGE,
-} from "./worker/search-text.mjs";
+} from "./worker/search-text.ts";
 
 export const SEARCH_GUIDE_PATH = "/llms/search.txt";
 const TITLE = "Search";

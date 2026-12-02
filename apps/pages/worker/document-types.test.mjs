@@ -7,15 +7,15 @@ import { createAuthFixture } from "../auth-fixtures.mjs";
 import { createPageData, initializePage } from "../model/page.ts";
 import { Storage, fixture, pageId, commentsUuid } from "./trash-fixture.mjs";
 import { world } from "./projects-fixture.mjs";
-import { commentsDocUuid, commentsDocumentId } from "./comments-store.mjs";
+import { commentsDocUuid, commentsDocumentId } from "./comments-store.ts";
 import { BUILD_FORMATS, MEMBER_FORMATS, parseDocumentDescriptor } from "../model/document-types.ts";
 import { PageSession } from "../viewer/session.ts";
 import { previewAnswer } from "../viewer/early-session.ts";
-import { Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { pageState } from "./access.mjs";
-import { ASSET_AUTHORIZE_PATH, ASSET_UPLOAD_OPERATION } from "./asset-uploads.mjs";
+import { pageState } from "./access.ts";
+import { ASSET_AUTHORIZE_PATH, ASSET_UPLOAD_OPERATION } from "./asset-uploads.ts";
 
 test("connect describes host-owned IDs without changing document bytes or host metadata", async (t) => {
   const f = await fixture(t);

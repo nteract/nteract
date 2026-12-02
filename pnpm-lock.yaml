@@ -824,6 +824,9 @@ importers:
         specifier: 0.7.0
         version: 0.7.0
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 5.20261115.1
+        version: 5.20261115.1
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
@@ -856,7 +859,7 @@ importers:
         version: 6.0.3
       wrangler:
         specifier: 4.151.1
-        version: 4.151.1(@types/node@22.20.0)
+        version: 4.151.1(@cloudflare/workers-types@5.20261115.1)(@types/node@22.20.0)
 
   apps/preview-python:
     dependencies:
@@ -1522,6 +1525,9 @@ packages:
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
+
+  '@cloudflare/workers-types@5.20261115.1':
+    resolution: {integrity: sha512-p0i+8isig1e9qK3KJDGxy6Ng3RTONO6DMFrMrLmpt9/KJRAY5gEfgIm9bGrsQhz9p1PkMGwOx9OHA3I8al/5cw==}
 
   '@codemirror/autocomplete@6.20.1':
     resolution: {integrity: sha512-1cvg3Vz1dSSToCNlJfRA2WSI4ht3K+WplO0UMOgmUYPivCyy2oueZY6Lx7M9wThm7SDUBViRmuT+OG/i8+ON9A==}
@@ -9975,6 +9981,8 @@ snapshots:
 
   '@cloudflare/workerd-windows-64@1.20261012.1':
     optional: true
+
+  '@cloudflare/workers-types@5.20261115.1': {}
 
   '@codemirror/autocomplete@6.20.1':
     dependencies:
@@ -18905,7 +18913,7 @@ snapshots:
 
   workerpool@6.5.1: {}
 
-  wrangler@4.151.1(@types/node@22.20.0):
+  wrangler@4.151.1(@cloudflare/workers-types@5.20261115.1)(@types/node@22.20.0):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.0
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261012.1)
@@ -18916,6 +18924,7 @@ snapshots:
       unenv: 2.0.0-rc.24
       workerd: 1.20261012.1
     optionalDependencies:
+      '@cloudflare/workers-types': 5.20261115.1
       fsevents: 2.3.3
     transitivePeerDependencies:
       - '@types/node'

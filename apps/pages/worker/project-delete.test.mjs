@@ -6,8 +6,8 @@ import * as A from "@automerge/automerge";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import { blockAddress } from "../model/addresses.ts";
 import { stampFeatures } from "../model/schema-features.ts";
-import { commentsDocumentId } from "./comments-store.mjs";
-import { imageAssetKey } from "./image-assets.mjs";
+import { commentsDocumentId } from "./comments-store.ts";
+import { imageAssetKey } from "./image-assets.ts";
 import { world } from "./projects-fixture.mjs";
 
 /** Private asset storage that lists and deletes like R2. */

@@ -8,7 +8,7 @@ import { generateKeyBetween } from "fractional-indexing";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { projectReadContent } from "../model/read-content.ts";
 import { orderedBlockIds } from "../model/order.ts";
-import { inspectAsset } from "../worker/image-assets.mjs";
+import { inspectAsset } from "../worker/image-assets.ts";
 import { createHash } from "node:crypto";
 import { imageAssetUrl as assetPath } from "../shared/image-assets.ts";
 import {
@@ -455,7 +455,7 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
   async function assetRoute(url, init) {
     const path = url.slice(origin.length);
     assetCalls.push({ method: init.method, path });
-    // The server limits a pages_ token to /mcp by path (worker/auth.mjs).
+    // The server limits a pages_ token to /mcp by path (worker/auth.ts).
     if (token.startsWith("pages_"))
       return Response.json({ error: "This credential is limited to Pages MCP" }, { status: 403 });
     if (init.headers.Authorization !== `Bearer ${token}`)
@@ -1872,7 +1872,7 @@ test("an expired body batch is rewritten from a fresh read and converges", async
   }
 });
 
-/** Bytes with a valid Parquet container (worker/image-assets.mjs
+/** Bytes with a valid Parquet container (worker/image-assets.ts
  * inspectParquet): PAR1, a body, its length as the footer, PAR1. */
 function frameBytes(label) {
   const body = new TextEncoder().encode(label);

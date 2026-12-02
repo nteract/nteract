@@ -2,7 +2,7 @@
 // comment threads on the moved text re-anchored in the comments document.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
 const origin = "https://pages.invalid";

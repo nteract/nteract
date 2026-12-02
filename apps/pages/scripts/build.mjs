@@ -110,7 +110,7 @@ await writeAsset("sift.wasm", await readFile(siftWasmPath(app)));
 await writeAsset("sift-csv.wasm", await readFile(siftCsvWasmPath(app)));
 
 // The view library catalog, served by the Worker from
-// public/catalog/<revision>/ (worker/library-catalog.mjs). Only this build's
+// public/catalog/<revision>/ (worker/library-catalog.ts). Only this build's
 // revision stays in public/. It is built before the viewer and the Worker,
 // which both carry its revision (shared/library-catalog.ts): the Worker
 // records it on every view save, and the viewer loads it for a view whose
@@ -186,7 +186,7 @@ for (const name of ["app.js", "app.css"]) {
 }
 
 await build({
-  entryPoints: [path.join(app, "worker/index.mjs")],
+  entryPoints: [path.join(app, "worker/index.ts")],
   bundle: true,
   format: "esm",
   platform: "browser",

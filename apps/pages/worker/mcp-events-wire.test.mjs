@@ -8,7 +8,7 @@ import {
   webhookKey,
   webhookRefreshBefore,
   webhookSubscriptionId,
-} from "./mcp-events-wire.mjs";
+} from "./mcp-events-wire.ts";
 
 const secret = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
 const otherSecret = `whsec_${Buffer.alloc(24, 8).toString("base64")}`;

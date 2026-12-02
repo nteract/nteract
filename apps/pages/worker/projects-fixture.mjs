@@ -3,16 +3,16 @@
 // never imports it.
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import worker, { Catalog, Page, Space } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import worker, { Catalog, Page, Space } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { operationKey } from "./mutations.mjs";
-import { LOCATION_SHAPE_KEY, shapeState } from "./location-shape.mjs";
+import { operationKey } from "./mutations.ts";
+import { LOCATION_SHAPE_KEY, shapeState } from "./location-shape.ts";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
-import { resetMembershipCache } from "./organization-memberships.mjs";
+import { resetMembershipCache } from "./organization-memberships.ts";
 
 const KILO_AUDIENCE = "pages-projects-test";
 const KILO_SECRET = "kilo-projects-fixture-secret-0123456789";

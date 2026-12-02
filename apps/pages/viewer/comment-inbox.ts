@@ -59,7 +59,7 @@ export type InboxAuthor = {
   driver: string;
   agent?: InboxAgent;
 };
-/** One row of list_comment_inbox (worker/comment-inbox-read.mjs). */
+/** One row of list_comment_inbox (worker/comment-inbox-read.ts). */
 export type InboxRow = {
   page_id: string;
   title: string;

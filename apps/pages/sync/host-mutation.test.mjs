@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { changesContent } from "../worker/content-activity.mjs";
+import { changesContent } from "../worker/content-activity.ts";
 import { concat, DocStore, MemoryByteStore } from "./doc-store.ts";
 import { browser, host, newId, raw, until, urlOf } from "./test-helpers.mjs";
 import { Refusal } from "./host.ts";

@@ -4,9 +4,9 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { initializePage } from "../model/page.ts";
 import { blockAddress, nodeAddresses } from "../model/addresses.ts";
-import { Page } from "./index.mjs";
+import { Page } from "./index.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { headsFor } from "./revisions.mjs";
+import { headsFor } from "./revisions.ts";
 
 class Storage {
   values = new Map();

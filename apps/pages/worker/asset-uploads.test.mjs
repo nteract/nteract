@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { secretHash } from "@nteract/session";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { Storage, world } from "./projects-fixture.mjs";
 import {
   ASSET_AUTHORIZE_PATH,
@@ -15,14 +15,14 @@ import {
   uploadIdentity,
   uploadVerdict,
   verifyAssetUpload,
-} from "./asset-uploads.mjs";
-import { openCapability, signCapability } from "./operation-journal.mjs";
+} from "./asset-uploads.ts";
+import { openCapability, signCapability } from "./operation-journal.ts";
 import {
   exchangeAuthorizationCode,
   issueAuthorizationCode,
   revokeOAuthToken,
-} from "./oauth-store.mjs";
-import { imageAssetKey, requireStoredImageAsset, uploadReceipt } from "./image-assets.mjs";
+} from "./oauth-store.ts";
+import { imageAssetKey, requireStoredImageAsset, uploadReceipt } from "./image-assets.ts";
 import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";

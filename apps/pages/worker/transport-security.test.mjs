@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import worker from "./index.mjs";
-import { HSTS, edgeScheme } from "./transport-security.mjs";
+import worker from "./index.ts";
+import { HSTS, edgeScheme } from "./transport-security.ts";
 
 // The tunnel's last hop is plain HTTP, so every request URL is http: even
 // when the visitor used HTTPS. Only CF-Visitor tells them apart.

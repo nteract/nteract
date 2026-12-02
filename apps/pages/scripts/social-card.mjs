@@ -1,6 +1,6 @@
 // Draws the link-preview card for the product's own pages (`/`, `/connect`
 // and every Page link with no published preview) and writes it to
-// shared/social-card.ts, which the Worker serves (worker/site-tags.mjs).
+// shared/social-card.ts, which the Worker serves (worker/site-tags.ts).
 //
 //   node scripts/social-card.mjs                      # the card in the repo
 //   node scripts/social-card.mjs --logo logo.png --png card.png
@@ -25,7 +25,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { PRODUCT_NAME } from "../shared/product.ts";
-import { brandCardKey } from "../worker/site-tags.mjs";
+import { brandCardKey } from "../worker/site-tags.ts";
 
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 630;
@@ -356,14 +356,14 @@ async function renderCard(html) {
 export const cardVersion = (png) => createHash("sha256").update(png).digest("hex").slice(0, 12);
 
 /** The PAGES_ASSETS key a deployment stores `png` under and names in
- * PAGES_SOCIAL_CARD (worker/site-tags.mjs socialCard). */
+ * PAGES_SOCIAL_CARD (worker/site-tags.ts socialCard). */
 export const cardKey = (png) => brandCardKey(cardVersion(png));
 
 /** The module the Worker imports: the card's bytes, their digest for the
  * URL, and the size the tags state. */
 export function cardModule(png) {
   return `// The link-preview card for the product's own pages: ${CARD_WIDTH}x${CARD_HEIGHT}, served at
-// SOCIAL_CARD_PATH by the Worker (worker/site-tags.mjs). Link unfurlers fetch
+// SOCIAL_CARD_PATH by the Worker (worker/site-tags.ts). Link unfurlers fetch
 // it by absolute URL, so it needs a route; inlining the bytes keeps it out of
 // the asset build and the release file lists.
 //

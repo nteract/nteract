@@ -7,7 +7,7 @@ import { openServerSecret, readServerAppSession, SERVER_SESSION_COOKIE } from "@
 import { world } from "./projects-fixture.mjs";
 import { blockAddress } from "../model/addresses.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { ServerSessionGrantRejected } from "@nteract/session";
 import { startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
 import { identityProvider } from "../identity-provider.mjs";
@@ -18,24 +18,24 @@ import {
   authsuSignIn,
   AuthsuConfigError,
   AUTHSU_CLIENT_PATH,
-} from "./authsu-config.mjs";
+} from "./authsu-config.ts";
 import {
   authsuClientDocumentResponse,
   authsuSessionProvider,
   handleAuthsuSignIn,
-} from "./authsu-signin.mjs";
-import { browserSessionProvider, handleProviderDocument } from "./custom-providers.mjs";
-import { handleOAuth } from "./oauth.mjs";
-import { authenticate } from "./auth.mjs";
-import { authsuProfilePictures } from "./authsu-profile-pictures.mjs";
-import { AUTHSU_ORGANIZATION_NAME, authsuDirectory } from "./authsu-directory.mjs";
+} from "./authsu-signin.ts";
+import { browserSessionProvider, handleProviderDocument } from "./custom-providers.ts";
+import { handleOAuth } from "./oauth.ts";
+import { authenticate } from "./auth.ts";
+import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
+import { AUTHSU_ORGANIZATION_NAME, authsuDirectory } from "./authsu-directory.ts";
 import {
   organizationDirectory,
   organizationLeases,
   organizationProof,
   resetMembershipCache,
-} from "./organization-memberships.mjs";
-import { issueAuthorizationCode, exchangeAuthorizationCode } from "./oauth-store.mjs";
+} from "./organization-memberships.ts";
+import { issueAuthorizationCode, exchangeAuthorizationCode } from "./oauth-store.ts";
 import { secretHash } from "@nteract/session";
 
 const LEGACY_BINDING = "__Host-pages_authsu_login";

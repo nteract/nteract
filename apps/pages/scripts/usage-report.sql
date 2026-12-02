@@ -1,6 +1,6 @@
 -- Pages usage by day × person × surface × client × model.
 --
--- Reads pages.usage.v1 lines (worker/usage.mjs) from celld's OTel log Parquet.
+-- Reads pages.usage.v1 lines (worker/usage.ts) from celld's OTel log Parquet.
 -- celld stores each Worker console line as the `body` column of a log record.
 -- A usage body is one JSON object. Other Worker lines need not be JSON.
 -- Usage, with credentials for the fleet bucket in the environment:

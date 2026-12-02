@@ -6,13 +6,13 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { listedTools } from "../mcp.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import {
   MODERN_MCP_CLIENT_UUID,
   USAGE_EVENT,
   mcpSessionClient,
   modernMcpClientId,
-} from "./usage.mjs";
+} from "./usage.ts";
 
 const MODERN = "2026-07-28";
 const origin = "https://pages.example";

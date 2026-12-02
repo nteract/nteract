@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { migrateObjectSchema } from "./object-sql-schema.mjs";
+import { migrateObjectSchema } from "./object-sql-schema.ts";
 
 const MIGRATIONS = [
   {

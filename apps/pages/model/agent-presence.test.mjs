@@ -12,7 +12,7 @@ import {
 } from "./agent-presence.ts";
 import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
 import { textPath } from "./richtext.ts";
-import { readTool } from "../worker/tool-reads.mjs";
+import { readTool } from "../worker/tool-reads.ts";
 import { revisionTable } from "../worker/revisions-fixture.mjs";
 import { resolvePeerSelection } from "./presence.ts";
 import { blockAddress, nodeAddresses } from "./addresses.ts";

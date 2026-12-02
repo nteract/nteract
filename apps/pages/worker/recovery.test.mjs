@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { Catalog, Page } from "./index.mjs";
-import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.mjs";
-import { headsFor } from "./revisions.mjs";
+import { Catalog, Page } from "./index.ts";
+import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.ts";
+import { headsFor } from "./revisions.ts";
 import { plainStub } from "./plain-stub.mjs";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
 

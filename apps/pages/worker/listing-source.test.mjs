@@ -10,7 +10,7 @@ import {
   parseListArguments,
   reportContentActivity,
   sealPosition,
-} from "./catalog-index.mjs";
+} from "./catalog-index.ts";
 import { at, catalogFixture, id, member, viewerAcl } from "./catalog-fixture.mjs";
 
 const DIRTY = "host/index/dirty";

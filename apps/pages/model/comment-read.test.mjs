@@ -11,9 +11,9 @@ import { captureSelectionTarget } from "./comments.ts";
 import { projectPage } from "./page.ts";
 import { projectReadComments } from "./read-comments.ts";
 import { projectReadChanges } from "./read-changes.ts";
-import { readTool } from "../worker/tool-reads.mjs";
+import { readTool } from "../worker/tool-reads.ts";
 import { revisionTable } from "../worker/revisions-fixture.mjs";
-import { readChangesTool } from "../worker/tool-changes.mjs";
+import { readChangesTool } from "../worker/tool-changes.ts";
 import { nativeRead, nativeReadSpans, readFingerprint, readMarkdown } from "./native-read.ts";
 
 const S = (value) => new A.ImmutableString(value);

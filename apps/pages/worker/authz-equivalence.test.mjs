@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageAccess, pageDecision, pageGrant, pageRelation } from "./access.mjs";
+import { pageAccess, pageDecision, pageGrant, pageRelation } from "./access.ts";
 import {
   legacyDisclosesDeletion,
   legacyLeaseExpiresAt,
@@ -8,7 +8,7 @@ import {
   legacyPageGrant,
   legacySpaceOwner,
 } from "./access-legacy-fixture.mjs";
-import { NO_ACTOR_CHAIN, decide, heldRelation, principalOf, projectObject } from "./authz.mjs";
+import { NO_ACTOR_CHAIN, decide, heldRelation, principalOf, projectObject } from "./authz.ts";
 
 // decide() must reproduce the access rules it replaced, exactly, on every
 // combination of record and credential the old rules distinguished.

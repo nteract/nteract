@@ -11,10 +11,10 @@ import {
   admissionReason,
   logAdmissionDenied,
   withAdmissionReason,
-} from "./admission-reasons.mjs";
-import { authenticate } from "./auth.mjs";
-import { default as gateway, Page } from "./index.mjs";
-import { DocumentPolicy, PermissionDenied, leaseExpiryError } from "./policy.mjs";
+} from "./admission-reasons.ts";
+import { authenticate } from "./auth.ts";
+import { default as gateway, Page } from "./index.ts";
+import { DocumentPolicy, PermissionDenied, leaseExpiryError } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
 
 const pageId = "33333333-3333-4333-8333-333333333333";

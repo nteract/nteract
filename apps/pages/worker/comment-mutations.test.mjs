@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.ts";
@@ -8,8 +8,8 @@ import { commentsGenesis } from "../model/comments-doc.ts";
 import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
 import { textPath } from "../model/richtext.ts";
 import { blockAddress } from "../model/addresses.ts";
-import { COMMENTS_DOC, documentMutation, PAGE_DOC } from "./mutations.mjs";
-import { headsFor } from "./revisions.mjs";
+import { COMMENTS_DOC, documentMutation, PAGE_DOC } from "./mutations.ts";
+import { headsFor } from "./revisions.ts";
 
 // Comment intents as the Page host runs them: journaled on the comments
 // document, anchored in the Page document, and never writing the Page.

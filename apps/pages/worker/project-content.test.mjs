@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import { blockAddress } from "../model/addresses.ts";
 import { stampFeatures } from "../model/schema-features.ts";
 import { world } from "./projects-fixture.mjs";
-import { headsFor } from "./revisions.mjs";
-import { PROJECT_CONTENT_OPERATIONS } from "./project-content.mjs";
+import { headsFor } from "./revisions.ts";
+import { PROJECT_CONTENT_OPERATIONS } from "./project-content.ts";
 import { tools } from "../mcp.mjs";
 
 // The Projects fixture stubs native transport. Supply mutable document handles

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RECEIPT_LIFETIME_MS } from "./operation-journal.mjs";
+import { RECEIPT_LIFETIME_MS } from "./operation-journal.ts";
 import { world } from "./projects-fixture.mjs";
 
 /**

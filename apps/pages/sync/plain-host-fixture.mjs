@@ -1,4 +1,4 @@
-import { PlainByteStore, PlainSync, treeOf } from "../worker/plain-sync.mjs";
+import { PlainByteStore, PlainSync, treeOf } from "../worker/plain-sync.ts";
 import { DocStore } from "./doc-store.ts";
 
 /** In-memory Durable Object storage; copies on both sides of the storage boundary. */

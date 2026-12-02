@@ -1,4 +1,4 @@
-import { metadataEgressConfigured } from "./worker/oauth-clients.mjs";
+import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { identityProvider } from "./identity-provider.mjs";
 import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.ts";
@@ -17,8 +17,8 @@ import {
   setupPrompt,
 } from "./agent-client-setup.mjs";
 import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.ts";
-import { DESCRIBED_BY } from "./worker/agent-shell.mjs";
-import { siteTags, socialCard } from "./worker/site-tags.mjs";
+import { DESCRIBED_BY } from "./worker/agent-shell.ts";
+import { siteTags, socialCard } from "./worker/site-tags.ts";
 import { PRODUCT_NAME, tabTitle } from "./shared/product.ts";
 import { STYLESHEET, THEME_SCRIPT } from "./shared/shell-assets.ts";
 

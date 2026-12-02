@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
-import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.mjs";
+import worker from "./index.ts";
+import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.ts";
 import { at, catalogFixture, id, member, owner, viewerAcl } from "./catalog-fixture.mjs";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.ts";
-import { SEARCH_MAX_LIMIT } from "./search-text.mjs";
-import { parseSearchArguments, searchAccount } from "./search-catalog.mjs";
-import { SEARCH_CANDIDATE_WINDOW_MAX } from "./user-search-index.mjs";
+import { SEARCH_MAX_LIMIT } from "./search-text.ts";
+import { parseSearchArguments, searchAccount } from "./search-catalog.ts";
+import { SEARCH_CANDIDATE_WINDOW_MAX } from "./user-search-index.ts";
 
 const PROJECT = "prj_00000000-0000-4000-8000-000000000001";
 const OTHER_PROJECT = "prj_00000000-0000-4000-8000-000000000002";

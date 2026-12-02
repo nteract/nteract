@@ -6,8 +6,8 @@ import {
   FORWARDED_CREATION_STATES,
   PROJECT_CREATE_PATH,
   forwardedCreationTransition,
-} from "./project-create.mjs";
-import { resetPageQuotaCache } from "./page-quota.mjs";
+} from "./project-create.ts";
+import { resetPageQuotaCache } from "./page-quota.ts";
 
 const stranger = "user:anaconda-fixture:stranger-user";
 

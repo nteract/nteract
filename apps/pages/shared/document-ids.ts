@@ -18,7 +18,7 @@ import { interpretAsDocumentId } from "./automerge-url.ts";
  * same document next time. The sources and view documents' UUIDs are not
  * stored: the record names the `pages.sources` type once that document
  * exists, and the host lists its views under `host/view/`
- * (worker/index.mjs).
+ * (worker/index.ts).
  */
 
 const hex = (bytes: Uint8Array) =>

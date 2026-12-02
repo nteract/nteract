@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import worker from "../worker/index.mjs";
+import worker from "../worker/index.ts";
 import { SEARCH_TOOL } from "../mcp.mjs";
 import { SEARCH_GUIDE_PATH } from "../agent-search-guide.mjs";
 

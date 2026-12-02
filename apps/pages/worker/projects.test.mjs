@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker, { lifecycleBounds, sharedChildBounds } from "./index.mjs";
-import { pageState, proposeAccessUpdate } from "./access.mjs";
+import worker, { lifecycleBounds, sharedChildBounds } from "./index.ts";
+import { pageState, proposeAccessUpdate } from "./access.ts";
 import {
   CATALOG_MIGRATIONS,
   SHORT_CURSOR_MAX_LENGTH,
@@ -9,12 +9,12 @@ import {
   openCursor,
   reportPageIndex,
   sealCursor,
-} from "./catalog-index.mjs";
-import { validSpaceId } from "./spaces.mjs";
+} from "./catalog-index.ts";
+import { validSpaceId } from "./spaces.ts";
 import { MAX_DEPTH, deriveLocation } from "../model/location.ts";
-import { locationEntries } from "./catalog-location.mjs";
+import { locationEntries } from "./catalog-location.ts";
 import { tools } from "../mcp.mjs";
-import { invokeProjectApi, withBrowserLinks } from "./project-api.mjs";
+import { invokeProjectApi, withBrowserLinks } from "./project-api.ts";
 import { readPageRoute } from "../shared/routes.ts";
 import { ids, locationOf, world } from "./projects-fixture.mjs";
 

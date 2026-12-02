@@ -1,5 +1,5 @@
 // The owner's library redraws stored card images larger than a capture
-// (worker/card-images.mjs) at the capture's size (card-raster.ts).
+// (worker/card-images.ts) at the capture's size (card-raster.ts).
 //
 // The grid offers a Page when the shown image it already loaded is wider or
 // taller than CARD_PIXEL_WIDTH×CARD_PIXEL_HEIGHT and the row says the account

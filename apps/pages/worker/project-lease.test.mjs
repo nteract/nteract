@@ -7,7 +7,7 @@ import {
   ProjectLease,
   projectLeaseMachine,
   renewAt,
-} from "./project-lease.mjs";
+} from "./project-lease.ts";
 
 const T0 = 100_000;
 const idle = (token = 0) => ({ name: "idle", token });

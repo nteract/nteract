@@ -59,7 +59,7 @@ export async function fetchDataset(
   if (response.status === 404) throw Error("This dataset isn't stored on this Page.");
   if (!response.ok) throw Error(`Couldn't load the dataset (${response.status}).`);
   // The asset route names the stored type in X-Pages-Media-Type, and serves
-  // some types under another Content-Type (worker/image-assets.mjs).
+  // some types under another Content-Type (worker/image-assets.ts).
   const type = (response.headers.get("x-pages-media-type") ?? response.headers.get("content-type"))
     ?.split(";")[0]
     .trim()

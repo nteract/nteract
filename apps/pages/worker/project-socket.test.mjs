@@ -8,7 +8,7 @@ import { createPageData, initializePage } from "../model/page.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { hostTreeOf } from "../sync/host-handle.ts";
 import { decodeFrame, encodeFrame } from "../sync/wire.ts";
-import { Page } from "./index.mjs";
+import { Page } from "./index.ts";
 
 // Minimal Cloudflare WebSocketPair double that delivers close codes and binary
 // frames across the pair, so `Page.connect` runs its real plain-sync lease path.

@@ -10,8 +10,8 @@ import {
   inboxRemoval,
   inboxSnapshot,
   inboxThreads,
-} from "./comment-inbox-push.mjs";
-import { aheadRecord, nextPushState, planSync, settledRecord } from "./search-push.mjs";
+} from "./comment-inbox-push.ts";
+import { aheadRecord, nextPushState, planSync, settledRecord } from "./search-push.ts";
 
 const pageId = "00000001-0000-4000-8000-000000000000";
 const OWNER = "user:fixture:owner";

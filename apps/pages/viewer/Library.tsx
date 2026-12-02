@@ -201,7 +201,7 @@ export const DATE_GROUP_REASON = "Sort by Last activity to group by date";
 /** The Project menu's label for a `project` the account can't list. */
 export const UNKNOWN_PROJECT = "Unknown Project";
 /** list_pages' code for a `project_id` the account can't list: deleted,
- * someone else's, or mistyped (worker/spaces.mjs spaceNotFound). */
+ * someone else's, or mistyped (worker/spaces.ts spaceNotFound). */
 export const PROJECT_NOT_FOUND = "project_not_found";
 /** What the library says about a Project filter it can't name. */
 export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";

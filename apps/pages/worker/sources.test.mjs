@@ -9,18 +9,18 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
 import { Storage, pageId } from "./trash-fixture.mjs";
-import { derivedDocUuid, derivedDocumentId } from "./comments-store.mjs";
+import { derivedDocUuid, derivedDocumentId } from "./comments-store.ts";
 import { SOURCE_HISTORY_LIMIT, WRITER_LIMITS, deletedSource } from "../model/sources-doc.ts";
-import { SOURCES_MODULE } from "./document-modules.mjs";
-import { DEFAULT_READ_BYTES } from "./tool-reads.mjs";
-import { Page } from "./index.mjs";
-import { treeOf } from "./plain-sync.mjs";
+import { SOURCES_MODULE } from "./document-modules.ts";
+import { DEFAULT_READ_BYTES } from "./tool-reads.ts";
+import { Page } from "./index.ts";
+import { treeOf } from "./plain-sync.ts";
 import { tableFromArrays, tableToIPC } from "apache-arrow";
 import { write_parquet_ipc } from "@nteract/sift/wasm";
 // Initializes Sift's WASM for write_parquet_ipc, as the host's summaries do.
 import "#sift-wasm";
-import { datasetSummaryKey } from "./dataset-summary.mjs";
-import { imageAssetKey } from "./image-assets.mjs";
+import { datasetSummaryKey } from "./dataset-summary.ts";
+import { imageAssetKey } from "./image-assets.ts";
 
 const PARQUET = "application/vnd.apache.parquet";
 const first = "a".repeat(64),

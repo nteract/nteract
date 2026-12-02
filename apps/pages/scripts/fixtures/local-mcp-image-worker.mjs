@@ -1,9 +1,9 @@
 // TEST-ONLY ENTRY: build.mjs never imports this file. Only the local E2E runner
 // bundles it in temporary storage without a deployable build receipt.
-import worker from "../../worker/index.mjs";
+import worker from "../../worker/index.ts";
 import { fixtureFetch } from "./local-api-keys.mjs";
 import { fixtureImageFetch } from "./local-mcp-images.mjs";
-export { Page, Catalog, PageRecords, Space } from "../../worker/index.mjs";
+export { Page, Catalog, PageRecords, Space } from "../../worker/index.ts";
 
 const origin = PAGES_E2E_ORIGIN;
 // Identifies this isolate in the image source's report. Nothing depends on it.

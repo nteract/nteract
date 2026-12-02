@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import * as pageQuota from "../worker/page-quota.mjs";
-import * as shared from "../worker/quota-rule-match.mjs";
+import * as pageQuota from "../worker/page-quota.ts";
+import * as shared from "../worker/quota-rule-match.ts";
 import {
   QUOTA_SCHEMA_VERSION,
   RULE_CACHE_MINUTES,

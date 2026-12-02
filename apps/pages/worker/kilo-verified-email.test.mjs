@@ -11,15 +11,15 @@ import {
 } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { authenticate } from "./auth.mjs";
-import { companyViewDomains, verifiedCompanyDomains } from "./domain-access.mjs";
-import { exchangeKiloCode, exchangeKiloToken, KiloProtocolError } from "./kilo-exchange.mjs";
-import { handleKiloSignIn } from "./kilo-handoff.mjs";
-import { handleOAuth } from "./oauth.mjs";
-import { quotaEvidence } from "./page-quota.mjs";
-import { indexProjectInvitations, invitedProjects } from "./project-invitations.mjs";
-import { inviteEmail, MAX_INVITE_EMAIL_LENGTH } from "./invite-email.mjs";
-import { claimInvitation, invitationMatches, proposeSharingMutation } from "./sharing.mjs";
+import { authenticate } from "./auth.ts";
+import { companyViewDomains, verifiedCompanyDomains } from "./domain-access.ts";
+import { exchangeKiloCode, exchangeKiloToken, KiloProtocolError } from "./kilo-exchange.ts";
+import { handleKiloSignIn } from "./kilo-handoff.ts";
+import { handleOAuth } from "./oauth.ts";
+import { quotaEvidence } from "./page-quota.ts";
+import { indexProjectInvitations, invitedProjects } from "./project-invitations.ts";
+import { inviteEmail, MAX_INVITE_EMAIL_LENGTH } from "./invite-email.ts";
+import { claimInvitation, invitationMatches, proposeSharingMutation } from "./sharing.ts";
 
 const origin = "http://127.0.0.1:9477";
 const audience = "pages-test";

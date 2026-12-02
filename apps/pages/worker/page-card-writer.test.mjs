@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runTable } from "../shared/machine-test.ts";
-import { PAGE_CARD_KEY, PageCardWriter, pageCardWriterMachine } from "./page-card-writer.mjs";
+import { PAGE_CARD_KEY, PageCardWriter, pageCardWriterMachine } from "./page-card-writer.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 import { cardKey } from "../model/page-card.ts";
 import {
@@ -10,7 +10,7 @@ import {
   cardImageRecordOf,
   cardObjectStore,
   storeCardImage,
-} from "./card-images.mjs";
+} from "./card-images.ts";
 
 const H1 = "1".repeat(64);
 const H2 = "2".repeat(64);

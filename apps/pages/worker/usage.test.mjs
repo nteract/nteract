@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import {
   LABEL_LIMIT,
@@ -18,7 +18,7 @@ import {
   usageDropped,
   usageEvent,
   usageOperation,
-} from "./usage.mjs";
+} from "./usage.ts";
 
 const identity = {
   principal: "anaconda:user-1",

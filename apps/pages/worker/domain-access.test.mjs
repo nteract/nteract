@@ -6,15 +6,15 @@ import { createServerAppSession } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { WRITTEN_FORMATS } from "../model/document-types.ts";
 import { createPageData, initializePage } from "../model/page.ts";
-import { companyViewDomains, domainAccessForIdentity } from "./domain-access.mjs";
+import { companyViewDomains, domainAccessForIdentity } from "./domain-access.ts";
 import {
   audienceEditUntil,
   pageAccess,
   proposeAccessUpdate,
   restrictAccessDuringCommit,
-} from "./access.mjs";
-import { NO_ACTOR_CHAIN, decide, principalOf, projectObject } from "./authz.mjs";
-import { PROJECT_ACCESS_LEASE_MS } from "./project-access.mjs";
+} from "./access.ts";
+import { NO_ACTOR_CHAIN, decide, principalOf, projectObject } from "./authz.ts";
+import { PROJECT_ACCESS_LEASE_MS } from "./project-access.ts";
 import {
   ASSET_UPLOAD_TTL_MS,
   issueAssetUpload,
@@ -22,15 +22,15 @@ import {
   uploadIdentity,
   uploadVerdict,
   verifyAssetUpload,
-} from "./asset-uploads.mjs";
-import { proposeSharingMutation, sharingProjection } from "./sharing.mjs";
-import { DocumentPolicy, leaseExpiryError } from "./policy.mjs";
-import worker, { Page } from "./index.mjs";
-import { authenticate, errorResponse, HttpError, withDomainAccess } from "./auth.mjs";
-import { accessRows, listingRestricted } from "./catalog-index.mjs";
+} from "./asset-uploads.ts";
+import { proposeSharingMutation, sharingProjection } from "./sharing.ts";
+import { DocumentPolicy, leaseExpiryError } from "./policy.ts";
+import worker, { Page } from "./index.ts";
+import { authenticate, errorResponse, HttpError, withDomainAccess } from "./auth.ts";
+import { accessRows, listingRestricted } from "./catalog-index.ts";
 import { plainStub } from "./plain-stub.mjs";
 import { Storage } from "./projects-fixture.mjs";
-import { purgeImpact } from "./trash.mjs";
+import { purgeImpact } from "./trash.ts";
 
 const now = 1_800_000_000_000;
 const namespace = "user:anaconda";

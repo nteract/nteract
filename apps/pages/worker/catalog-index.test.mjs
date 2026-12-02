@@ -3,9 +3,9 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { Catalog, Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
-import { catalogTitle, projectLifecycle } from "./catalog.mjs";
+import { Catalog, Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
+import { catalogTitle, projectLifecycle } from "./catalog.ts";
 import {
   CATALOG_MIGRATIONS,
   CURSOR_MAX_LENGTH,
@@ -32,7 +32,7 @@ import {
   sealPosition,
   titleKey,
   titleMatches,
-} from "./catalog-index.mjs";
+} from "./catalog-index.ts";
 import { plainStub } from "./plain-stub.mjs";
 
 class Storage {

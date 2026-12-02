@@ -9,8 +9,8 @@ import {
   readJson,
   errorResponse,
   logFailure,
-} from "./auth.mjs";
-import worker from "./index.mjs";
+} from "./auth.ts";
+import worker from "./index.ts";
 
 test("whoami returns only verified self-account data and credential capability", async (t) => {
   const fixture = await createAuthFixture();

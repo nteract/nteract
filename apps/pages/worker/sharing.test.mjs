@@ -6,7 +6,7 @@ import {
   invitationMatches,
   proposeSharingMutation,
   sharingProjection,
-} from "./sharing.mjs";
+} from "./sharing.ts";
 import { createServerAppSession } from "@nteract/session";
 const now = Date.now();
 const owner = {
@@ -154,7 +154,7 @@ test("a stale invite cannot override a newer explicit viewer grant or removal", 
 });
 
 test("a pending host commit exposes only the intersection of old and new grants", async () => {
-  const { restrictAccessDuringCommit, pageAccess } = await import("./access.mjs");
+  const { restrictAccessDuringCommit, pageAccess } = await import("./access.ts");
   const invited = await proposeSharingMutation(base, owner, inviteArgs, now);
   const granted = await claimInvitation(invited.metadata, editor, {}, now);
   assert.equal(

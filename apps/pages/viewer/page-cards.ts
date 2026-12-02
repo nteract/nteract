@@ -1,7 +1,7 @@
 // Card previews for the library grid (Library.tsx PageGrid). Each card asks
 // for its Page's card (model/page-card.ts) when it nears the viewport; the
 // requests go out in batches of up to 24 through `page_cards`, which checks
-// access as list_pages does (worker/page-cards.mjs).
+// access as list_pages does (worker/page-cards.ts).
 //
 // Cards that ask wait together for at most 200 ms from the first of them, or
 // until 24 wait, whichever comes first (the page-card-batches machine below),
@@ -85,7 +85,7 @@ export type PageCardsTool = (
   options?: { signal?: AbortSignal },
 ) => Promise<unknown>;
 
-/** The most IDs one page_cards request carries (worker/page-cards.mjs). */
+/** The most IDs one page_cards request carries (worker/page-cards.ts). */
 export const PAGE_CARDS_BATCH = 24;
 /** The longest a card that asked waits for others to share its request. */
 export const PAGE_CARDS_GATHER_MS = 200;

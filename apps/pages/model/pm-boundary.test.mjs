@@ -40,7 +40,7 @@ test("production source has no ProseMirror imports", () => {
 
 test("complete worker and viewer dependency graphs contain no ProseMirror", async () => {
   const result = await build({
-    entryPoints: [join(root, "worker/index.mjs"), join(root, "viewer/main.tsx")],
+    entryPoints: [join(root, "worker/index.ts"), join(root, "viewer/main.tsx")],
     outdir: "unused",
     bundle: true,
     write: false,

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
 import { createPageData, initializePage } from "../model/page.ts";
-import worker, { Page } from "./index.mjs";
-import { authenticate } from "./auth.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import worker, { Page } from "./index.ts";
+import { authenticate } from "./auth.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
 
 const pageId = "33333333-3333-4333-8333-333333333333";

@@ -16,7 +16,7 @@ export const proseNewlineSpans = (text = "One\nTwo") => [
 ];
 
 /** `tree`'s spans with its opening marker left out: unmarked text, as a
- * merge can leave it (decode in wordgard-doc.mjs). */
+ * merge can leave it (decode in wordgard-doc.ts). */
 export const unmarkedSpans = (tree) => encode(tree).slice(1);
 
 /** Inside an `A.change`: give block `id` rich text parsed from the Markdown

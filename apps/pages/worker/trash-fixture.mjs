@@ -2,20 +2,20 @@
 // lifecycle tests. Node tests only.
 
 import * as A from "@automerge/automerge";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { createPageData, initializePage } from "../model/page.ts";
 import { applyComment } from "../model/comments.ts";
 import { blockAddress } from "../model/addresses.ts";
 import { commentsGenesis } from "../model/comments-doc.ts";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
-import { Catalog, Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { Catalog, Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { headsFor } from "./revisions.mjs";
-import { operationKey } from "./mutations.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
-import { LOCATION_SHAPE_KEY, shapeRecord } from "./location-shape.mjs";
+import { headsFor } from "./revisions.ts";
+import { operationKey } from "./mutations.ts";
+import { proposeAccessUpdate } from "./access.ts";
+import { LOCATION_SHAPE_KEY, shapeRecord } from "./location-shape.ts";
 import { SqlStorage } from "./catalog-fixture.mjs";
 
 /** Durable Object storage in memory. `sync()` records what a crash would keep

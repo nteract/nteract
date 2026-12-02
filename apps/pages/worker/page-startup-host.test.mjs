@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { proposeAccessUpdate } from "./access.mjs";
-import { CONTENT_ACTIVITY_KEY } from "./content-activity.mjs";
-import { errorResponse } from "./auth.mjs";
+import { proposeAccessUpdate } from "./access.ts";
+import { CONTENT_ACTIVITY_KEY } from "./content-activity.ts";
+import { errorResponse } from "./auth.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { Page } from "./index.mjs";
-import { DocumentPolicy } from "./policy.mjs";
-import { proposeSharingMutation } from "./sharing.mjs";
-import { trashRecord } from "./trash.mjs";
+import { Page } from "./index.ts";
+import { DocumentPolicy } from "./policy.ts";
+import { proposeSharingMutation } from "./sharing.ts";
+import { trashRecord } from "./trash.ts";
 import { commentsUuid, fixture, pageId } from "./trash-fixture.mjs";
 
 // A shared-Page check (`/internal/catalog`) on a Page host that hasn't booted

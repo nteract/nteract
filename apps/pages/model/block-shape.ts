@@ -7,7 +7,7 @@ export type ChangeWrites = { blocks: boolean; touched: Set<string>; root: Set<st
 // The shape of a stored Page block: exactly `{ position, richText }`, with its
 // id as its key in `doc.blocks`. `position` is a raw-string fractional index
 // and `richText` is an Automerge text object. Registration checks every block
-// of a draft (worker/registration.mjs) and validates the spans inside each
+// of a draft (worker/registration.ts) and validates the spans inside each
 // `richText` (`validateRich`). Plain sync admission checks the shape of the
 // blocks a peer's changes touch (blockChangeRefusal), not the spans: no
 // marker rule applies at admission, since every reader reads any text.

@@ -12,7 +12,7 @@ import {
   parseTagExpression,
   tagPredicate,
   writeTagExpression,
-} from "./page-tags.mjs";
+} from "./page-tags.ts";
 
 const refuses = (input, pattern, position) => {
   assert.throws(

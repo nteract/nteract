@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALL_KEYS, countedStorage } from "./catalog-counts.mjs";
-import { locationScan } from "./catalog-location.mjs";
-import { emptyScanMemo, locationScanMemo, scanMemo } from "./catalog-scan-memo.mjs";
+import { ALL_KEYS, countedStorage } from "./catalog-counts.ts";
+import { locationScan } from "./catalog-location.ts";
+import { emptyScanMemo, locationScanMemo, scanMemo } from "./catalog-scan-memo.ts";
 import { Storage, world } from "./projects-fixture.mjs";
-import { PHASE_TIMING_HEADER, TIMING_REQUEST_HEADER, parseTiming } from "./server-timing.mjs";
+import { PHASE_TIMING_HEADER, TIMING_REQUEST_HEADER, parseTiming } from "./server-timing.ts";
 
 /** Storage that counts each `page/` listing (one per location scan of a
  * small account, though other passes list `page/` too) and can fail chosen

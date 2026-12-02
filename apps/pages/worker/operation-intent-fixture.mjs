@@ -1,6 +1,6 @@
 // Test support for the operation-intent sweeps. The Worker never imports it.
 import assert from "node:assert/strict";
-import { catalogTitle } from "./catalog.mjs";
+import { catalogTitle } from "./catalog.ts";
 
 /** Fields whose values are clocks, compared only for presence. */
 const VOLATILE = new Set([

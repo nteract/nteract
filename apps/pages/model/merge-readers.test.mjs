@@ -342,7 +342,7 @@ function readEvery(doc, id, label, { lossy = false } = {}) {
   const markdown = blockMarkdown(doc.blocks[id], PAGE_ID);
   assert.equal(typeof markdown, "string", label);
   // A block holding a node this build can't place gives no ids
-  // (node-ids.mjs); its outline lists the agent reader's nodes.
+  // (node-ids.ts); its outline lists the agent reader's nodes.
   if (!addresses.placed) {
     assert.ok(
       outline.every((entry) => entry.node_id === null),

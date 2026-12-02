@@ -60,7 +60,7 @@ export function moveToTrashError(error: unknown): unknown {
 /**
  * Whether a delete_page receipt says the Page is in this account's Trash.
  * The host answers a Page already in Trash with the same receipt as the move
- * that put it there (worker/page-lifecycle.mjs `trash`).
+ * that put it there (worker/page-lifecycle.ts `trash`).
  */
 export const inTrash = (receipt: TrashReceipt | null | undefined): boolean =>
   receipt?.state === "trashed" && receipt.trashed === true && !receipt.superseded;
@@ -74,7 +74,7 @@ function applied<T extends TrashReceipt | null | undefined>(result: T): T {
   return result;
 }
 
-/** The largest Page limit any account can have (worker/page-quota.mjs
+/** The largest Page limit any account can have (worker/page-quota.ts
  * MAX_PAGE_QUOTA). A paused account can move every active Page to Trash, so
  * its Trash can hold twice that. */
 export const MAX_PAGE_QUOTA = 10_000;

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { Catalog, Page } from "./index.mjs";
-import { serialQueue, serialQueueBounds } from "./serial-queue.mjs";
-import { Space } from "./spaces.mjs";
+import { Catalog, Page } from "./index.ts";
+import { serialQueue, serialQueueBounds } from "./serial-queue.ts";
+import { Space } from "./spaces.ts";
 
 const turns = async (n = 20) => {
   for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -17,7 +17,7 @@ function objectState(extra = {}) {
     aborts,
     abort(reason) {
       aborts.push(reason);
-      throw reason;
+      throw new Error(reason);
     },
     ...extra,
   };
@@ -71,7 +71,7 @@ test("a request that never settles resets the object at the bound", async (t) =>
   assert.equal(ctx.aborts.length, 0);
   t.mock.timers.tick(1);
   assert.equal(ctx.aborts.length, 1);
-  assert.match(ctx.aborts[0].message, /Try again/);
+  assert.match(ctx.aborts[0], /Try again/);
   const [, entry] = logged.at(-1);
   assert.equal(entry.stage, "test-queue");
   assert.equal(entry.status, 503);

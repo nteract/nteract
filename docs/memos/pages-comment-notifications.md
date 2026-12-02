@@ -1,13 +1,13 @@
 # Comment notifications for Pages
 
 **Status:** Design, 2026-11-30, and the push. The host's push planner
-([comment-inbox-push.mjs](../../apps/pages/worker/comment-inbox-push.mjs)),
+([comment-inbox-push.ts](../../apps/pages/worker/comment-inbox-push.ts)),
 its writer
-([comment-inbox-writer.mjs](../../apps/pages/worker/comment-inbox-writer.mjs))
+([comment-inbox-writer.ts](../../apps/pages/worker/comment-inbox-writer.ts))
 and the Catalog's inbox store
-([user-comment-inbox.mjs](../../apps/pages/worker/user-comment-inbox.mjs))
+([user-comment-inbox.ts](../../apps/pages/worker/user-comment-inbox.ts))
 are wired and on by default; `PAGES_COMMENT_INBOX=false` turns the push off
-([comment-inbox-gate.mjs](../../apps/pages/worker/comment-inbox-gate.mjs)).
+([comment-inbox-gate.ts](../../apps/pages/worker/comment-inbox-gate.ts)).
 Page hosts push and Catalogs store. `/api/tools` reads the inbox and takes
 read marks, and the library's Inbox shows it. An agent reads its queue with
 `list_page_comments` without a Page, and there is no Recent comments dialog
@@ -52,7 +52,7 @@ wakes no Page host.
 The body-text search index already works this way. A Page host pushes its
 section rows to its readers' Catalogs after an edit, records what each
 Catalog acknowledged, retries on its own, and sends removals when access
-ends ([search-push.mjs](../../apps/pages/worker/search-push.mjs)). The
+ends ([search-push.ts](../../apps/pages/worker/search-push.ts)). The
 comment inbox follows that pattern and reuses its record.
 
 ```mermaid
@@ -166,7 +166,7 @@ Pages they never wrote.
 
 The host can name who wrote a change: a tool edit by its writer record, a
 browser edit by its actor's claim
-([host-writers.mjs](../../apps/pages/worker/host-writers.mjs)). It can do so
+([host-writers.ts](../../apps/pages/worker/host-writers.ts)). It can do so
 only by reading history. Making writers recipients needs a set of writing
 accounts that the host keeps as it admits changes. With that set, a writer
 holds every thread on the Page as the owner does, and the once-only rule
@@ -299,7 +299,7 @@ spoke last and keeps no marks.
 | --- | --- | --- | --- |
 | Any | The line on tool results, and `list_page_comments` without a Page | No | The queue read is built; the line on tool results is not |
 | Any that runs a tool in the background | A `wait` argument on that same read, which holds the call until a row arrives | While the session runs | Claude Code moves an MCP call to the background after two minutes and aborts an HTTP call idle for five, so the call sends progress or returns within that window |
-| ChatGPT | MCP Events: `events/subscribe` with a signed webhook | Yes; an event starts a task run | The wire code exists ([mcp-events-wire.mjs](../../apps/pages/worker/mcp-events-wire.mjs)). Missing: a subscription store, the verification challenge, and a transport that pins a public address |
+| ChatGPT | MCP Events: `events/subscribe` with a signed webhook | Yes; an event starts a task run | The wire code exists ([mcp-events-wire.ts](../../apps/pages/worker/mcp-events-wire.ts)). Missing: a subscription store, the verification challenge, and a transport that pins a public address |
 | Claude Code | A `UserPromptSubmit` or `SessionStart` hook that adds "N threads waiting" | No; only when a turn runs | Works with the queue read; a plugin can ship the hook |
 | Claude Code | `/loop` or a scheduled task that reads the queue | While the session runs, or on a schedule of an hour or more | Works with the queue read |
 | Claude Code | Channels (`notifications/claude/channel`) | Delivers on the next turn | Research preview, stdio servers only; a remote server needs a local bridge |
@@ -361,7 +361,7 @@ argument for harnesses with background calls.
    handle that only records, a pass run by the next live request, removal on
    purge. Done, and on by default: the Recent comments dialog it replaces is
    gone, so there is nothing to hold the push back for. The writer runs
-   [search-push-writer.mjs](../../apps/pages/worker/search-push-writer.mjs)'s
+   [search-push-writer.ts](../../apps/pages/worker/search-push-writer.ts)'s
    state machine under its own name; the two should share a runner once the
    second one has run.
 3. The inbox read and the mark-read operation over `/api/tools`

@@ -9,13 +9,13 @@ import { richContentInstructions } from "./model/rich-content-guide.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "./shared/sources.ts";
 import { VIEW_FORMATS } from "./shared/views.ts";
 import { DATAFRAME_MEDIA_TYPES } from "./shared/dataset-assets.ts";
-import { RENAMED_TOOLS, refusalCode, withBrowserLinks } from "./worker/project-api.mjs";
-import { mcpSessionId, usageDropped } from "./worker/usage.mjs";
+import { RENAMED_TOOLS, refusalCode, withBrowserLinks } from "./worker/project-api.ts";
+import { mcpSessionId, usageDropped } from "./worker/usage.ts";
 import { normalizeAgentAssertions } from "./shared/client-provenance.ts";
-import { PROJECT_CONTENT_OPERATIONS } from "./worker/project-content.mjs";
-import { searchIndexEnabled } from "./worker/search-gate.mjs";
-import { SEARCH_SORTS } from "./worker/search-text.mjs";
-import { ASSET_UPLOAD_OPERATION, ASSET_UPLOAD_TYPES } from "./worker/asset-uploads.mjs";
+import { PROJECT_CONTENT_OPERATIONS } from "./worker/project-content.ts";
+import { searchIndexEnabled } from "./worker/search-gate.ts";
+import { SEARCH_SORTS } from "./worker/search-text.ts";
+import { ASSET_UPLOAD_OPERATION, ASSET_UPLOAD_TYPES } from "./worker/asset-uploads.ts";
 import {
   CLIENT_INFO_META_KEY,
   SERVER_INFO_META_KEY,
@@ -75,7 +75,7 @@ const page = { ...string };
 const project = { ...string };
 /**
  * Tools that take a document selector: page_id for a Page, or project_id in
- * its place for a Project's content document (worker/project-content.mjs
+ * its place for a Project's content document (worker/project-content.ts
  * owns the set). tool() adds project_id and the exactly-one rule to each.
  * Catalog operations (create, move, delete, restore, purge) are not here: the
  * content document is not in the Page tree.
@@ -84,7 +84,7 @@ const PROJECT_CONTENT_TOOLS = PROJECT_CONTENT_OPERATIONS;
 const readBudget = { ...integer, description: "Max bytes (default 131072)." };
 /** A Page revision handle (r…) from a read or receipt. since_comment_revision
  * takes the comments' (c…). The host checks the letter for each argument
- * (worker/revisions.mjs parseRevision, invalid_revision). */
+ * (worker/revisions.ts parseRevision, invalid_revision). */
 const revision = { ...string, description: "Revision (r…) from read/receipt." };
 const readSelectors = {
   revision: { ...string, description: "Required for outline_offset > 0." },
@@ -126,7 +126,7 @@ const locator = {
  * valid JSON Schema, but Gemini refuses the whole tool list over it: clients
  * lower the type array to `anyOf`, and Gemini allows no keyword beside
  * `anyOf`. So the schema names CLEAR instead, and the public boundary
- * (worker/tool-arguments.mjs hostArguments) turns it into null. null is still
+ * (worker/tool-arguments.ts hostArguments) turns it into null. null is still
  * accepted. If every client Pages serves accepts nullable enums, the schema can
  * go back to null and CLEAR can be dropped.
  */
@@ -614,8 +614,8 @@ const CACHE_HINTS = Object.freeze({
 
 /**
  * search_pages: body-text search over the caller's own index
- * (worker/search-catalog.mjs). It is not in `tools`: listedTools adds it
- * where search is on, the default (worker/search-gate.mjs), so a deployment
+ * (worker/search-catalog.ts). It is not in `tools`: listedTools adds it
+ * where search is on, the default (worker/search-gate.ts), so a deployment
  * with search off advertises nothing it would refuse.
  */
 export const SEARCH_TOOL = tool(
@@ -719,7 +719,7 @@ export const MCP_RENAMED_TOOLS = Object.freeze({
 
 /**
  * list_page_comments without page_id or project_id reads the caller's queue:
- * the comment inbox's `agents` view (worker/user-comment-inbox.mjs), open
+ * the comment inbox's `agents` view (worker/user-comment-inbox.ts), open
  * threads across Pages where a person wrote the newest message. That view
  * keeps no read marks, so the read changes nothing. The queue form takes
  * only QUEUE_ARGUMENTS, and the one-Page form takes none of them.
@@ -958,7 +958,7 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
     // Presence session: the transport stays stateless (every request is
     // independent), but initialize hands the client an Mcp-Session-Id. Clients
     // echo it, and Pages uses it only to tell agent sessions apart in presence.
-    // The id also carries clientInfo's name/version (worker/usage.mjs), so
+    // The id also carries clientInfo's name/version (worker/usage.ts), so
     // usage events for later tool calls can name the client.
     if (initialize && response.ok) {
       response.headers.set("Mcp-Session-Id", mcpSessionId(initialize.clientInfo));

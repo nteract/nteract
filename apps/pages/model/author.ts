@@ -18,9 +18,9 @@ export type AuthorIdentity =
  * The writer a stored record names: `{ principal, displayName, driver,
  * agent? }`. `identity` is the authenticated account (`principal`) with the
  * labels its client presented; `agent` is `{ name?, model? }`, what the
- * writing client said about itself (worker/client-provenance.mjs), kept only
+ * writing client said about itself (worker/client-provenance.ts), kept only
  * when it says something. A comment message's `author`, a source's
- * `producer.by` and a host edit's writer record (worker/host-writers.mjs) are
+ * `producer.by` and a host edit's writer record (worker/host-writers.ts) are
  * this value, so they never describe a writer differently.
  */
 export function authorOf(
@@ -39,8 +39,8 @@ export function authorOf(
  * The longest attribution labels a stored writer keeps, in UTF-16 code units.
  * They are the bounds those values already have where they enter: an agent's
  * name and model (shared/client-provenance.ts), a driver label
- * (worker/auth.mjs and worker/oauth-clients.mjs), and a display name as the
- * Kilo exchange keeps it (worker/kilo-exchange.mjs). The account principal is
+ * (worker/auth.ts and worker/oauth-clients.ts), and a display name as the
+ * Kilo exchange keeps it (worker/kilo-exchange.ts). The account principal is
  * the authenticated identity and is stored whole.
  */
 export const WRITER_LIMITS = Object.freeze({

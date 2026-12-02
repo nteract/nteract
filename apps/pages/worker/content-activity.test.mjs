@@ -13,7 +13,7 @@ import {
   laterTime,
   retryDelay,
   validTime,
-} from "./content-activity.mjs";
+} from "./content-activity.ts";
 
 const T0 = Date.parse("2026-11-01T00:00:00.000Z");
 const iso = (ms) => new Date(ms).toISOString();

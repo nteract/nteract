@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { Catalog } from "./index.mjs";
-import { COMMENTS_DOC, documentMutation, operationKey } from "./mutations.mjs";
-import { HORIZON, readRevision, reserveOperation } from "./operation-journal.mjs";
+import { Catalog } from "./index.ts";
+import { COMMENTS_DOC, documentMutation, operationKey } from "./mutations.ts";
+import { HORIZON, readRevision, reserveOperation } from "./operation-journal.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
 class Storage {
@@ -186,7 +186,7 @@ for (const operation of ["create_page", "delete_page"]) {
 }
 
 test("host migrations reserve in their own key space, past full client budgets", async () => {
-  const { INTERNAL_PREFIX } = await import("./operation-journal.mjs");
+  const { INTERNAL_PREFIX } = await import("./operation-journal.ts");
   const storage = new Storage();
   fill(storage, 1000);
   const entry = (n) => ({ fingerprint: `migration-${n}`, pending: true, changes: [] });

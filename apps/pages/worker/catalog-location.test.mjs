@@ -9,7 +9,7 @@ import {
   projectOf,
   publicLocation,
   restoreTarget,
-} from "./catalog-location.mjs";
+} from "./catalog-location.ts";
 import {
   LOCATION_SHAPE_KEY,
   LOCATION_SHAPE_VERSION,
@@ -17,8 +17,8 @@ import {
   locationShape,
   migrateLocationShape,
   shapeState,
-} from "./location-shape.mjs";
-import { STORAGE_KEYS_PER_CALL } from "./storage-guard.mjs";
+} from "./location-shape.ts";
+import { STORAGE_KEYS_PER_CALL } from "./storage-guard.ts";
 import { checkInvariants } from "../model/location.ts";
 
 /** Durable Object storage in memory. `puts` records the key count of every

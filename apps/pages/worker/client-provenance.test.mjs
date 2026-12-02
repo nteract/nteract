@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { normalizeAgentAssertions } from "../shared/client-provenance.ts";
 import { handleMcp, tools } from "../mcp.mjs";
-import { authenticate } from "./auth.mjs";
-import { clientProvenance, forwardClientProvenance, withMcpAgent } from "./client-provenance.mjs";
-import { mcpSessionId } from "./usage.mjs";
-import worker from "./index.mjs";
-import { documentMutation, fingerprint } from "./mutations.mjs";
+import { authenticate } from "./auth.ts";
+import { clientProvenance, forwardClientProvenance, withMcpAgent } from "./client-provenance.ts";
+import { mcpSessionId } from "./usage.ts";
+import worker from "./index.ts";
+import { documentMutation, fingerprint } from "./mutations.ts";
 import { Storage } from "./projects-fixture.mjs";
 
 const origin = "https://pages.invalid";

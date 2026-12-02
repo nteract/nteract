@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import test from "node:test";
 import * as A from "@automerge/automerge";
 import {
@@ -9,8 +9,8 @@ import {
   applyPageOperation,
   projectPage,
 } from "../model/page.ts";
-import { documentMutation, recoverDocumentMutations } from "./mutations.mjs";
-import { headsFor } from "./revisions.mjs";
+import { documentMutation, recoverDocumentMutations } from "./mutations.ts";
+import { headsFor } from "./revisions.ts";
 import { blockAddress } from "../model/addresses.ts";
 
 async function fixture() {

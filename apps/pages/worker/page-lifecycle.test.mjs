@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import { pageState } from "./access.mjs";
-import { operationKey } from "./mutations.mjs";
+import { pageState } from "./access.ts";
+import { operationKey } from "./mutations.ts";
 import { runTable } from "../shared/machine-test.ts";
-import { pageLifecycle, pageLifecycleSpec } from "./page-lifecycle.mjs";
+import { pageLifecycle, pageLifecycleSpec } from "./page-lifecycle.ts";
 import { pageId } from "./trash-fixture.mjs";
-import { SEARCH_PUSH_KEY } from "./search-push.mjs";
+import { SEARCH_PUSH_KEY } from "./search-push.ts";
 import {
   boot,
   call,

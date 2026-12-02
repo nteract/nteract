@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VirtualTimeScheduler } from "rxjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { oauthDriverName } from "./oauth-clients.mjs";
+import { oauthDriverName } from "./oauth-clients.ts";
 import {
   createUsageSink,
   migrateUsageStore,
@@ -11,7 +11,7 @@ import {
   USAGE_SCHEMA,
   usageQueueStep,
   writeUsageBatch,
-} from "./usage-store.mjs";
+} from "./usage-store.ts";
 
 const DAY = 86_400_000;
 const page = "44444444-4444-4444-8444-444444444444";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { fixture, trashArgs } from "./trash-fixture.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
+import { proposeAccessUpdate } from "./access.ts";
 
 // The refusal carries current_revision, and says to resend at it only when
 // the edit doesn't depend on content that may have changed: resending a

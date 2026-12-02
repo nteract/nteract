@@ -3,23 +3,23 @@ import { test } from "node:test";
 import { SERVER_SESSION_COOKIE } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import worker from "./index.mjs";
-import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.mjs";
-import { KILO_MEMBER_SEARCH_PATH, kiloDirectory, kiloMembers } from "./kilo-directory.mjs";
-import { MAX_PROOF_LENGTH, exchangeKiloCode, kiloCapabilities } from "./kilo-exchange.mjs";
-import { handleKiloSignIn } from "./kilo-handoff.mjs";
+import worker from "./index.ts";
+import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.ts";
+import { KILO_MEMBER_SEARCH_PATH, kiloDirectory, kiloMembers } from "./kilo-directory.ts";
+import { MAX_PROOF_LENGTH, exchangeKiloCode, kiloCapabilities } from "./kilo-exchange.ts";
+import { handleKiloSignIn } from "./kilo-handoff.ts";
 import {
   DirectoryProtocolError,
   DirectoryRateLimited,
   DirectoryUnavailable,
-} from "./organization-directory.mjs";
+} from "./organization-directory.ts";
 import {
   directoryAccess,
   directoryCredential,
   membershipRecord,
   recordOrganizationMemberships,
   resetMembershipCache,
-} from "./organization-memberships.mjs";
+} from "./organization-memberships.ts";
 import { world } from "./projects-fixture.mjs";
 
 const acme = Object.freeze({ id: "org-acme-5d1e", name: "Acme Research" });

@@ -1,6 +1,6 @@
 {
   "machine": "page-index-mark",
-  "description": "One Page's index mark (worker/account-index-machine.mjs pageIndexMarkMachine). A Catalog write stores a fresh token before it writes the Page's entry; while any mark is pending, listings read the Catalog entries. A writer settles only the token it read, so a newer write's mark survives.",
+  "description": "One Page's index mark (worker/account-index-machine.ts pageIndexMarkMachine). A Catalog write stores a fresh token before it writes the Page's entry; while any mark is pending, listings read the Catalog entries. A writer settles only the token it read, so a newer write's mark survives.",
   "states": [
     "settled",
     "pending"

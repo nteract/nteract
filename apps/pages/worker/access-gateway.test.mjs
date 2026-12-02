@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SERVER_SESSION_COOKIE } from "@nteract/session";
-import worker, { Page } from "./index.mjs";
+import worker, { Page } from "./index.ts";
 import { gatewayFixture, pageId, privateOrigin, publicOrigin } from "./gateway-fixture.mjs";
 
 for (const credential of ["cookie", "bearer"]) {

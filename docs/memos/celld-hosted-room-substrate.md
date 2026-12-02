@@ -148,7 +148,7 @@ What the source shows today:
   it is not visible here. The app bootstraps its catalog schema on first use
   either way (`ensureCatalogSchema` in
   `apps/notebook-cloud/src/storage.ts`). Pages bootstraps its D1 tables the
-  same way, with `CREATE TABLE IF NOT EXISTS` in `worker/oauth-store.mjs` and
+  same way, with `CREATE TABLE IF NOT EXISTS` in `worker/oauth-store.ts` and
   `packages/session/src/oidc-session-store.ts`. Pages `install.mjs` runs
   `celld deploy`, not D1 migrations.
 - A celld D1 database has one writer. Every statement dispatches to the cell

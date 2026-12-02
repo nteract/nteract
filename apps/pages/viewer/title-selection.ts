@@ -156,8 +156,8 @@ export function titleSplice(previous: string, next: string, caret: number): Titl
   return { index, remove: end - index, insert: next.slice(index, caret) };
 }
 
-/** The longest Page title the host accepts (worker/index.mjs and
- * worker/registration.mjs refuse longer ones). The title input stops there. */
+/** The longest Page title the host accepts (worker/index.ts and
+ * worker/registration.ts refuse longer ones). The title input stops there. */
 export const TITLE_MAX_LENGTH = 500;
 
 // The most cells the LCS diff below fills: two unrelated titles at the

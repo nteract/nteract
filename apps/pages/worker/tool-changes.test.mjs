@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage, applyPageOperation } from "../model/page.ts";
-import { readChangesTool } from "./tool-changes.mjs";
+import { readChangesTool } from "./tool-changes.ts";
 import { blockAddress, nodeAddresses } from "../model/addresses.ts";
 import { revisionTable } from "./revisions-fixture.mjs";
 

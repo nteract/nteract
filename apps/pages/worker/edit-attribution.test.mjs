@@ -10,12 +10,12 @@ import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
-import { proposeAccessUpdate } from "./access.mjs";
-import { WRITER_PREFIX } from "./host-writers.mjs";
-import { Page } from "./index.mjs";
-import { documentMutation, fingerprint, operationKey } from "./mutations.mjs";
-import { readRevision } from "./operation-journal.mjs";
-import { HOST_SENDER_ID, treeOf } from "./plain-sync.mjs";
+import { proposeAccessUpdate } from "./access.ts";
+import { WRITER_PREFIX } from "./host-writers.ts";
+import { Page } from "./index.ts";
+import { documentMutation, fingerprint, operationKey } from "./mutations.ts";
+import { readRevision } from "./operation-journal.ts";
+import { HOST_SENDER_ID, treeOf } from "./plain-sync.ts";
 
 // Who wrote each change read_page_changes reports, on a Page host with real
 // plain sync: agent edits through their writer records, browser edits

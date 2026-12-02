@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "./index.mjs";
-import { advertiseBuild } from "./build-advertisement.mjs";
+import worker from "./index.ts";
+import { advertiseBuild } from "./build-advertisement.ts";
 import {
   BUILD_HEADER,
   MIN_VIEWER_PROTOCOL,

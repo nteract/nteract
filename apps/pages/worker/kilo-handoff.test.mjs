@@ -7,10 +7,10 @@ import {
   ServerSessionGrantRejected,
 } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
-import { authenticate } from "./auth.mjs";
-import worker from "./index.mjs";
-import { kiloSignIn } from "./kilo-config.mjs";
-import { handleKiloSignIn, kiloSessionProvider } from "./kilo-handoff.mjs";
+import { authenticate } from "./auth.ts";
+import worker from "./index.ts";
+import { kiloSignIn } from "./kilo-config.ts";
+import { handleKiloSignIn, kiloSessionProvider } from "./kilo-handoff.ts";
 
 const origin = "http://127.0.0.1:9477";
 const audience = "pages-test";

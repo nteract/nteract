@@ -1,5 +1,5 @@
 // The link-preview card for the product's own pages: 1200x630, served at
-// SOCIAL_CARD_PATH by the Worker (worker/site-tags.mjs). Link unfurlers fetch
+// SOCIAL_CARD_PATH by the Worker (worker/site-tags.ts). Link unfurlers fetch
 // it by absolute URL, so it needs a route; inlining the bytes keeps it out of
 // the asset build and the release file lists.
 //

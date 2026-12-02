@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
-import { agentAssertion, withMcpAgent } from "./client-provenance.mjs";
+import worker from "./index.ts";
+import { agentAssertion, withMcpAgent } from "./client-provenance.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
 // Agent name and model a client asserts, stored once on the comment message's

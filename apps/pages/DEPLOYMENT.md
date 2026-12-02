@@ -254,7 +254,7 @@ one ES module per library and its split chunks, Sift's WASM, and
 
 The Worker also archives each used revision in the asset bucket (`PAGES_ASSETS`)
 under `catalog/<revision>/<file>` so views pinned to an older revision keep
-their exact libraries ([worker/library-archive.mjs](worker/library-archive.mjs)):
+their exact libraries ([worker/library-archive.ts](worker/library-archive.ts)):
 
 - **Lazy, atomic copy.** No deploy step is needed. The first request for a
   build's own `manifest.json` copies the revision from build assets into
@@ -291,7 +291,7 @@ before it publishes. The job uploads nothing.
 Every public deployment is HTTPS-only. Behind a proxy that ends TLS, the
 Worker can see `http:` in a request URL, so it reads the visitor's scheme from
 `CF-Visitor`, which the Cloudflare edge adds to each proxied request
-([transport-security.mjs](worker/transport-security.mjs)):
+([transport-security.ts](worker/transport-security.ts)):
 
 | `CF-Visitor` scheme | Answer |
 | --- | --- |
@@ -439,7 +439,7 @@ document, not a Page in the tree:
   entry (preserving title, quota slot, D1 owner row, and direct grants) marked
   `project_content: <project_id>` with no location fields; `space/<id>` records
   name it as `document_id`. This layout is location shape 2
-  (`LOCATION_SHAPE_VERSION` in `worker/location-shape.mjs`, stamped in
+  (`LOCATION_SHAPE_VERSION` in `worker/location-shape.ts`, stamped in
   `host/location/shape`).
 
 **Rollback floor.**
@@ -501,7 +501,7 @@ Storage keeps every Space name exactly as 3548b9750 writes it:
 - the D1 `pages_catalog_spaces` table, the `space_id` column and the
   `host/index/spaces-*` markers. There is no migration 5.
 
-`worker/project-api.mjs` is the only place the names meet. The gateway maps each
+`worker/project-api.ts` is the only place the names meet. The gateway maps each
 call's tool name and `project_id` to the stored names, and each result's
 `space_id`, `space`, `spaces` and `kind: "space"` back. Messages and error
 codes aren't stored, so they say Project at the source.
@@ -637,7 +637,7 @@ are absent.
 ## Old PageRecords objects
 
 The `PageRecords` class and `PAGE_RECORDS` binding are declared with an empty
-class body (`worker/page-records.mjs`). No code calls the binding: purge
+class body (`worker/page-records.ts`). No code calls the binding: purge
 does not call a Page's `PageRecords` object, and no path reads, writes or
 clears an object's storage. No release-package build writes a `buffered`
 Page.
@@ -736,7 +736,7 @@ the write.
 
 - **Values.** The script never accepts SQL. The kind is `principal`, `email`,
   or `domain`. Values are normalized as the Worker normalizes them
-  (`worker/quota-rule-match.mjs`, shared by both), and a value no account could
+  (`worker/quota-rule-match.ts`, shared by both), and a value no account could
   match is refused. The limit is a whole number from 0 to 10,000. Values and
   notes reach the SQL only as `CAST(X'<hex>' AS TEXT)`. Run it with Node 22.18
   or later, which loads that module's TypeScript import without a build step.
@@ -774,16 +774,16 @@ The standard Pages deployment uses Anaconda. Other deployments can use one of th
 
 - A pre-registered OIDC client can use [server OIDC sign-in](#server-oidc-sign-in).
 - `PAGES_AUTHSU_URL` enables [authsu passkey sign-in](#authsu-passkey-sign-in).
-- `PAGES_KILO_APP_URL` enables [Kilo redirect sign-in](worker/kilo-handoff.mjs).
+- `PAGES_KILO_APP_URL` enables [Kilo redirect sign-in](worker/kilo-handoff.ts).
 - `PAGES_TAILSCALE_LOGINS` enables [Tailscale sign-in](#tailscale-sign-in) on a tailnet.
 
-The [provider registry](worker/custom-providers.mjs) connects these sign-ins
+The [provider registry](worker/custom-providers.ts) connects these sign-ins
 to the gateway. The [identity profile](identity-provider.mjs) describes the
 credentials and sharing capabilities available to people and agents.
 
 With any provider, each isolate remembers a browser session it read from
 D1 for at most 10 seconds, and never past the session's expiry
-([session-memo.mjs](worker/session-memo.mjs)). Signing out forgets it in the
+([session-memo.ts](worker/session-memo.ts)). Signing out forgets it in the
 isolate that handles the sign-out. After sign-out or sign out everywhere,
 another isolate may accept the session for up to 10 seconds. The bound is a
 constant, not a setting.
@@ -1047,7 +1047,7 @@ is at most 4,096 characters, and its claims are `version`, `kiloUserId`, `env`,
 A deployment needs nothing new: the same three `PAGES_KILO_*` settings. Pages
 treats a bearer as a Kilo token when it is a three-part JWT whose unverified
 `aud` is `PAGES_KILO_AUDIENCE` and whose `tokenPurpose` is
-`delegated-workload` ([worker/kilo-token.mjs](worker/kilo-token.mjs)). Those
+`delegated-workload` ([worker/kilo-token.ts](worker/kilo-token.ts)). Those
 claims only choose the check; they never become identity. Pages trades the
 token at Kilo's exchange, the same call the browser sign-in makes:
 
@@ -1085,7 +1085,7 @@ token or the secret. A 503 also produces the gateway's generic
 
 Each Worker isolate leases accepted tokens, keyed by SHA-256, so a token costs
 one exchange per isolate rather than one per call
-([worker/kilo-token-lease.mjs](worker/kilo-token-lease.mjs)):
+([worker/kilo-token-lease.ts](worker/kilo-token-lease.ts)):
 
 - **Lease lifetime.** Because Pages cannot read Kilo's clock, a lease ends at
   the earliest of: `exp` (by Pages' clock) minus 30 seconds, the token's whole
@@ -1135,12 +1135,12 @@ Both exchanges, the browser code and the agent token, answer with the
 account's `organizations`. Pages keeps each entry's `id` and `name` (Kilo's
 `role` is not read), at most 50, and drops malformed entries and repeated ids;
 an answer without a usable list counts as no organizations and never fails a
-sign-in ([worker/kilo-exchange.mjs](worker/kilo-exchange.mjs)).
+sign-in ([worker/kilo-exchange.ts](worker/kilo-exchange.ts)).
 
 Every successful exchange writes the principal's membership record to D1
 (`pages_organization_memberships`, migrated through
 `pages_organization_schema`,
-[worker/organization-memberships.mjs](worker/organization-memberships.mjs)):
+[worker/organization-memberships.ts](worker/organization-memberships.ts)):
 
 - **Row shape and ordering.** Each row stores the organization directory's
   `provider` (`kilo`), the organizations, `verified_at_ms` (when Pages sent the
@@ -1158,8 +1158,8 @@ Every successful exchange writes the principal's membership record to D1
   start write the same answer harmlessly).
 
 Pages owns this organization lens; Kilo is its first directory adapter
-([worker/organization-directory.mjs](worker/organization-directory.mjs),
-[worker/kilo-directory.mjs](worker/kilo-directory.mjs)):
+([worker/organization-directory.ts](worker/organization-directory.ts),
+[worker/kilo-directory.ts](worker/kilo-directory.ts)):
 
 - **Transition from `kilo_memberships`.** Earlier builds stored this evidence
   in `kilo_memberships` (`kilo_membership_schema`). This build runs those
@@ -1248,7 +1248,7 @@ A Project's owner can share it with one organization the same way
 - **Discovery via opened hints.** Because there is no member list to receive
   hints, the owner shares the Project's link directly. Opening the Project
   records an opened hint in the member's Catalog (`project-opened/<space_id>`,
-  [worker/project-opened.mjs](worker/project-opened.mjs)), separate from member
+  [worker/project-opened.ts](worker/project-opened.ts)), separate from member
   hints. Project listings merge owned Projects, member hints, and opened hints
   (deduped, shown only while readable).
 - **Storage bounds and lifecycle.** Writing an opened hint uses storage ops
@@ -1270,7 +1270,7 @@ A deployment can run on one machine in a tailnet, reached only through
 requests to Pages and adds `Tailscale-User-Login` and `Tailscale-User-Name`,
 after removing any copies the client sent. With `PAGES_TAILSCALE_LOGINS` set,
 `GET /api/auth/login` reads those headers and starts a session for the login
-they name ([worker/tailscale-signin.mjs](worker/tailscale-signin.mjs)). There
+they name ([worker/tailscale-signin.ts](worker/tailscale-signin.ts)). There
 is no redirect and no callback; `/oidc` answers 404.
 
 The headers are proof only behind Serve. Anything that reaches the Pages
@@ -1337,7 +1337,7 @@ or that the reviewed list doesn't name, turns company sharing off for the
 whole deployment: Pages offers no domain and grants nothing through a stored
 one until the setting is fixed. A bad reviewed entry fails when
 `identity-provider.mjs` loads, so it fails the tests, not a deployment
-([worker/domain-access.mjs](worker/domain-access.mjs) `companyViewDomains`).
+([worker/domain-access.ts](worker/domain-access.ts) `companyViewDomains`).
 
 A reader proves a domain with a verified email: a browser or OAuth sign-in
 counts for six hours, and an API key's account email until the provider lookup
@@ -1433,7 +1433,7 @@ accordingly. Verify actual Parquet delivery under
 `<fleet-prefix>/telemetry/{traces,logs}`; configuration alone is not evidence of
 delivery. Retention collects dated partitions, not an exact rolling-hour cutoff.
 Usage events are `pages.usage.v1` JSON log lines from
-[worker/usage.mjs](worker/usage.mjs), with principal, surface, driver, agent,
+[worker/usage.ts](worker/usage.ts), with principal, surface, driver, agent,
 client and model:
 
 - `mcp.initialize` on `/mcp`.
@@ -1471,7 +1471,7 @@ floor in one transaction and then deletes the old rows in bounded statements
 over one or more runs.
 
 Auth events are `pages.auth.v1` JSON log lines from
-[worker/auth-events.mjs](worker/auth-events.mjs), on the same channel and with
+[worker/auth-events.ts](worker/auth-events.ts), on the same channel and with
 the same 30-day retention. They are the record of who signed in or connected
 an agent: the auth tables hold only live state, and expired or revoked rows
 are deleted. Each line has `action`, `timestamp`, and, where known,
@@ -1524,7 +1524,7 @@ GROUP BY ALL ORDER BY day DESC, principal;"
 ```
 
 Pages on plain Automerge sync add two lines from
-[worker/plain-sync-log.mjs](worker/plain-sync-log.mjs), with the Page id but
+[worker/plain-sync-log.ts](worker/plain-sync-log.ts), with the Page id but
 no principal: `page.sync_refused` for a browser frame the host refused
 (`reason`, and for a fatal refusal the close `code`, `status` and `close`;
 repeats on one connection, including frames refused after its close, are
@@ -1548,7 +1548,7 @@ busy wall time as `dur`, and its slowest run as `<name>_max`. The header carries
 fixed metric names, durations and counts only: no ID, principal, title, path,
 hash or error text. It is never sent on `/mcp`, public routes or a refusal
 before authentication, and no `Timing-Allow-Origin` is sent.
-[worker/server-timing.mjs](worker/server-timing.mjs) defines the recorder and
+[worker/server-timing.ts](worker/server-timing.ts) defines the recorder and
 explains why a phase of pure CPU work reads as zero on Workers.
 
 Set the plain variable `PAGES_SERVER_TIMING=off` to stop sending it. It is a
@@ -1730,7 +1730,7 @@ decides:
   ([On Cloudflare](#on-cloudflare)), never as plain variables.
 - **Address.** A deployment has one address. Where the Worker authenticates a
   request, it refuses an `Origin` other than `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`
-  (`requireSameOrigin` in `worker/auth.mjs`), so a second address would serve
+  (`requireSameOrigin` in `worker/auth.ts`), so a second address would serve
   pages whose own requests it refuses. A deployment on its own hostname sets `workers_dev: false`, sets
   `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` to that hostname's `https` origin, and
   attaches the hostname with one route that names its zone:

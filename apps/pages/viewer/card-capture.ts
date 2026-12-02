@@ -1,4 +1,4 @@
-// The owner's tab draws its Page's grid card images (worker/card-images.mjs).
+// The owner's tab draws its Page's grid card images (worker/card-images.ts).
 //
 // When the `card_hash` of the local document (model/page-card.ts, the same
 // code the Page host runs) differs from the stored image's, and the tab is

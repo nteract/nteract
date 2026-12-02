@@ -1,6 +1,6 @@
 // Grid card image limits shared by the viewer that draws images
 // (viewer/card-raster.ts) and the Worker that accepts them
-// (worker/card-images.mjs).
+// (worker/card-images.ts).
 
 /** The largest upload, in bytes. A 640×480 WebP card is about 20–50 KB;
  * PNG from Safari runs larger. A 1280×960 image from an older capture runs
