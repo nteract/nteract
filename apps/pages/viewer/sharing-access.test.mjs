@@ -24,6 +24,17 @@ function deferred() {
 }
 const tick = () => Promise.resolve();
 
+test("the HTTP reader accepts a sharing ledger and rejects a malformed access record", async (t) => {
+  let reply = ledger();
+  t.mock.method(globalThis, "fetch", async () => Response.json(reply));
+  const cache = createSharingAccess(session());
+  await cache.read();
+  assert.deepEqual(cache.getSnapshot().value, reply);
+
+  reply = { access: "owner" };
+  await assert.rejects(cache.read({ force: true }), { code: "INVALID_RESPONSE" });
+});
+
 test("preload and repeated opens share one request and retain the fresh ledger", async () => {
   const response = deferred(),
     calls = [];

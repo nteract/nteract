@@ -81,6 +81,31 @@ test("movePage sends move_page with a new nonce and no listing first", async () 
   assert.equal(calls[0][1].project_id, null);
 });
 
+test("an unconfirmed container write keeps its nonce so the dialog can retry it", async () => {
+  for (const [operation, malformed, valid, write] of [
+    [
+      "create_project",
+      { title: "A" },
+      { project_id: "prj_a" },
+      (call, attempt) => createProject(call, { title: "A" }, attempt),
+    ],
+    [
+      "move_page",
+      { page_id: "another-page" },
+      { page_id: "p", project_id: null },
+      (call, attempt) => movePage(call, "p", { target: null }, attempt),
+    ],
+  ]) {
+    const first = caller({ [operation]: malformed });
+    const error = await write(first.call).catch((cause) => cause);
+    assert.match(error.message, /did not confirm/);
+    assert.equal(error.attempt.nonce, first.calls[0][1].nonce);
+    const retry = caller({ [operation]: valid });
+    assert.deepEqual(await write(retry.call, error.attempt), valid);
+    assert.deepEqual(first.calls, retry.calls);
+  }
+});
+
 test("destinations list Your items first, then each Project", () => {
   assert.deepEqual(moveDestinations([{ project_id: "prj_a", title: "" }]), [
     { target: null, title: "Your items" },

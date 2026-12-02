@@ -191,7 +191,7 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
-/* A link to another of this deployment's Pages (link-destination.mjs
+/* A link to another of this deployment's Pages (link-destination.ts
    linkAttributes) ends in a small Page glyph, lucide's FileText, and a link
    to one of its Projects in a Project glyph, lucide's Boxes, the icon the
    library, the picker and the Project chip draw Projects with. CSS draws
@@ -227,7 +227,7 @@
   -webkit-mask-position: right center;
   mask-position: right center;
 }
-/* A labeled link whose target this reader can't open (page-chits.mjs
+/* A labeled link whose target this reader can't open (page-chits.ts
    markLabeledLinks) draws its glyph as a lock, lucide's Lock, the icon the
    hover card's unavailable face shows, in the muted colour of an
    unavailable chit. Only the glyph's mask and the colour change, so the
@@ -237,7 +237,7 @@
   --link-glyph: var(--lock-link-glyph);
   color: var(--muted-foreground);
 }
-/* A bare link to another Page or a Project draws as a chit (page-chits.mjs):
+/* A bare link to another Page or a Project draws as a chit (page-chits.ts):
    the URL's text is hidden and a widget shows the glyph first, then the
    title this reader sees. The chit is a pill that wraps as one unit and
    never splits; a long title truncates. */
@@ -329,7 +329,7 @@
   max-width: 100%;
   height: auto;
 }
-/* A Page image (wordgard-images.mjs): the img, with Comment and Expand in its
+/* A Page image (wordgard-images.ts): the img, with Comment and Expand in its
    top-right corner while it is hovered, holds focus, or is selected in the
    focused editor (an unfocused block keeps its selection undrawn). The
    unaligned widget stays inline: Wordgard measures it for vertical caret
@@ -441,7 +441,7 @@
 .wordgard-caret-layer .peer-caret.is-idle {
   opacity: 0.4;
 }
-/* Agent caret glide (experiment, feature-flags.mjs): a faint caret where an
+/* Agent caret glide (experiment, feature-flags.ts): a faint caret where an
    agent's caret was before its last move. The fade runs as an animation. */
 .wordgard-caret-layer .agent-caret-ghosts {
   position: absolute;
@@ -719,7 +719,7 @@
 /* A Vega-Lite chart (viewer/vega-chart.ts): a figure in the text column.
    The title in the Page's type sits above the drawing, with no card around
    it; both start at the column's left edge, and the drawing fills the
-   column's width (vega-frame.mjs). The axes, legend and tooltip inside are
+   column's width (vega-frame.ts). The axes, legend and tooltip inside are
    Vega-Lite's own. */
 .pages-chart {
   display: flex;
@@ -792,8 +792,8 @@
 
    Until the chart draws, the embed reserves the height this browser last
    drew it at (`--pages-view-reserve`, set by wordgard-views.ts from
-   view-heights.mjs), or the default, 365px: what a Vega-Lite bar chart with
-   a title and no height in its spec draws at here (vega-frame.mjs
+   view-heights.ts), or the default, 365px: what a Vega-Lite bar chart with
+   a title and no height in its spec draws at here (vega-frame.ts
    DEFAULT_HEIGHT for the plot, plus the x axis, the frame and the title
    row), measured in Chromium with a 1280px window (scripts/views-layout-smoke.mjs).
    The frame with its sentence stretches to fill the reserve, and the
@@ -803,7 +803,7 @@
 
    The reserve lets go once the embed shows a chart Vega has finished (drawn
    or in its error state), a ready/failed/unavailable widget, or a sentence that stays: a blocked view or one
-   not on this Page, data that couldn't load (view-draw.mjs "blocked" and
+   not on this Page, data that couldn't load (view-draw.ts "blocked" and
    "failed"), or a chart chunk that didn't load. */
 .wordgard-view-embed {
   display: flex;
@@ -980,7 +980,7 @@
     sans-serif;
   white-space: normal;
 }
-/* The expanded viewer (diagram-viewer.mjs): a modal dialog over the whole
+/* The expanded viewer (diagram-viewer.ts): a modal dialog over the whole
    viewport, a bar of controls, and a stage a diagram or image pans and zooms in.
    The bar clears a phone's notch and rounded corners through the safe-area
    insets. */

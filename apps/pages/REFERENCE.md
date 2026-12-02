@@ -3654,6 +3654,11 @@ To add a machine:
 3. Extract the transition with `defineMachine`, make the old code its
    interpreter, and run the same table with `runTable(machine, loadTable(file))`.
 
+For a private loader whose typed events are created by one caller, the
+transition can be a plain function. Keep the lifecycle guards in that function.
+The editor and body-search tests use `defineMachine` to check their transition
+tables, so the production bundle can omit the test metadata and shape checks.
+
 [machine-test.mjs](shared/machine-test.mjs) fails when a state × event pair has
 neither a row nor an unreachable entry, when a declared case has no row, when a
 row covers an unreachable pair, or when the file's names, unreachable pairs or

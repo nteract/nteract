@@ -174,7 +174,7 @@ console.log(
 const appStyles = await readFile(path.join(dist, "public/app.css"), "utf8");
 for (const file of styles) {
   if (!stylesCovered(await readFile(path.join(dist, file), "utf8"), appStyles))
-    throw new Error(`app.css is missing rules from ${file}; import that CSS from main.jsx`);
+    throw new Error(`app.css is missing rules from ${file}; import that CSS from main.tsx`);
   await rm(path.join(dist, file));
 }
 // No chunk imports app.js or app.css; only index.html and the Worker's own

@@ -179,8 +179,8 @@ export function viewerSplit(metafile) {
   };
 }
 
-const EDITOR_ENTRY_INPUT = "../viewer/page-editor.ts";
-const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.ts";
+const EDITOR_ENTRY_INPUT = /(?:^|\/)viewer\/page-editor\.ts$/;
+const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
 /**
  * The ceiling on the home route's critical path: app.js plus every chunk it
  * imports statically, in raw (uncompressed) bytes. The library at / can't
@@ -208,9 +208,9 @@ export function criticalPath(metafile, ceiling = CRITICAL_PATH_CEILING) {
   const files = staticOutputs(metafile);
   for (const file of files)
     for (const input of Object.keys(metafile.outputs[file].inputs)) {
-      if (input === EDITOR_ENTRY_INPUT)
+      if (EDITOR_ENTRY_INPUT.test(input))
         throw new Error(`app.js must load page-editor.ts lazily; ${file} holds it statically`);
-      if (input === BODY_SEARCH_ENTRY_INPUT)
+      if (BODY_SEARCH_ENTRY_INPUT.test(input))
         throw new Error(
           `app.js must load body-search-chunk.ts lazily; ${file} holds it statically`,
         );

@@ -83,7 +83,7 @@
   }
 }
 
-/* The compact bar for narrow touch screens (MobileBar.jsx). It sits on the
+/* The compact bar for narrow touch screens (MobileBar.tsx). It sits on the
    bottom edge of the visual viewport, so it rides above the iOS keyboard.
    --vv-bottom changes every frame while iOS pans the visual viewport, so it
    moves the bar with a transform the compositor applies, not with `bottom`.

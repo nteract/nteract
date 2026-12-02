@@ -45,11 +45,20 @@ export async function createProject(
 ): Promise<unknown> {
   const keyed = prepare(attempt);
   try {
-    return await call("create_project", {
+    const receipt = await call("create_project", {
       title: title.trim(),
       ...(description?.trim() ? { description: description.trim() } : {}),
       ...keyed,
     });
+    if (
+      !receipt ||
+      typeof receipt !== "object" ||
+      !("project_id" in receipt) ||
+      typeof receipt.project_id !== "string" ||
+      !receipt.project_id
+    )
+      throw Error("The host did not confirm the new Project. Try again.");
+    return receipt;
   } catch (error) {
     throw attemptError(error, keyed);
   }
@@ -78,7 +87,15 @@ export async function movePage(
 ): Promise<unknown> {
   const keyed = prepare(attempt);
   try {
-    return await call("move_page", { ...moveArguments(pageId, form), ...keyed });
+    const receipt = await call("move_page", { ...moveArguments(pageId, form), ...keyed });
+    if (
+      !receipt ||
+      typeof receipt !== "object" ||
+      !("page_id" in receipt) ||
+      receipt.page_id !== pageId
+    )
+      throw Error("The host did not confirm the Page move. Try again.");
+    return receipt;
   } catch (error) {
     throw attemptError(error, keyed);
   }

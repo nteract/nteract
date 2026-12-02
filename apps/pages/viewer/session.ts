@@ -142,7 +142,7 @@ function failureInfo(value: unknown) {
 }
 function revisionedAccess(access: LocalAccessRecord | undefined) {
   if (!access || typeof access.revision !== "number") throw Error("Invalid Page access revision");
-  return { ...access, revision: access.revision };
+  return access as LocalAccessRecord & { revision: number };
 }
 function storedHeads(value: unknown): string[] {
   return Array.isArray(value) && value.every((head: unknown) => typeof head === "string")
@@ -222,14 +222,8 @@ type Connection = {
   actorProfiles?: unknown;
   attestedChanges?: unknown;
 };
-// /api/connect publishes a public identity, not the account's server credential.
-// Discovery may omit document IDs on an older host. Require the ID at lookup.
-function connectionResponse(
-  value: Record<string, unknown>,
-  identity: Connection["identity"],
-): Connection {
-  if (!plainObject(value.access)) throw Error("Invalid Page connection");
-  const access = value.access;
+function connectionAccess(access: unknown): LocalAccessRecord & { revision: number } {
+  if (!plainObject(access)) throw Error("Invalid Page connection");
   if (
     [
       access.canRead,
@@ -240,6 +234,24 @@ function connectionResponse(
     ].some((flag) => flag !== undefined && typeof flag !== "boolean")
   )
     throw Error("Invalid Page capabilities");
+  if (
+    typeof access.role !== "string" ||
+    !["owner", "editor", "commenter", "viewer", "none"].includes(access.role) ||
+    !parseGrantGeneration(access.generation) ||
+    typeof access.revision !== "number" ||
+    !Number.isSafeInteger(access.revision) ||
+    access.revision < 0
+  )
+    throw Error("Invalid Page access response");
+  return access as LocalAccessRecord & { revision: number };
+}
+// /api/connect publishes a public identity, not the account's server credential.
+// Discovery may omit document IDs on an older host. Require the ID at lookup.
+function connectionResponse(
+  value: Record<string, unknown>,
+  identity: Connection["identity"],
+  access: LocalAccessRecord,
+): Connection {
   if (typeof value.serverSenderId !== "string") throw Error("Missing host sender ID");
   const recovery = value.recovery;
   return {
@@ -1881,17 +1893,13 @@ export class PageSession {
       },
     );
   }
+  needsReplicaReload(nextKey: string) {
+    return !!this.handle && this.replicaKey !== nextKey;
+  }
   async acceptPageAccess(access: LocalAccessRecord) {
-    if (
-      !access ||
-      typeof access.role !== "string" ||
-      !["owner", "editor", "commenter", "viewer", "none"].includes(access.role) ||
-      !parseGrantGeneration(access.generation) ||
-      typeof access.revision !== "number" ||
-      !Number.isSafeInteger(access.revision) ||
-      access.revision < 0
-    )
-      throw Error("Invalid Page access response");
+    return this.applyPageAccess(connectionAccess(access));
+  }
+  private async applyPageAccess(access: LocalAccessRecord & { revision: number }) {
     this.access = { ...access };
     const nextKey = replicaKey(access, this.credentialCanWrite);
     if (!access.canRead) {
@@ -1902,7 +1910,7 @@ export class PageSession {
       });
     }
     if (this.replicaKey !== nextKey) {
-      if (this.handle) {
+      if (this.needsReplicaReload(nextKey)) {
         this.pauseForAccess(
           access.trashed
             ? "This Page was moved to Trash. Reload to preview it read-only; unsynced edits remain available as a local draft."
@@ -2812,20 +2820,26 @@ export class PageSession {
       if (!this.alive) return;
       if (!plainObject(answer) || (answer.identity !== null && !publicIdentity(answer.identity)))
         throw Error("Invalid Page connection");
+      const access = answer.identity === null ? null : connectionAccess(answer.access);
+      if (access && this.localPage && answer.documentId !== this.localPage.document_id)
+        throw Error("Connected Page identity does not match its local document");
+      // Denial and replica replacement stop discovery before opening a socket.
       const connection =
-        answer.identity === null ? null : connectionResponse(answer, answer.identity);
+        answer.identity &&
+        access?.canRead &&
+        !this.needsReplicaReload(replicaKey(access, this.credentialCanWrite))
+          ? connectionResponse(answer, answer.identity, access)
+          : null;
       if (
         !this.acceptAuthentication({
           identity: answer.identity,
           canWrite: this.credentialCanWrite,
         }) ||
-        !connection
+        !access
       )
         throw Object.assign(Error(this.authProblem), { status: 401 });
-      if (this.localPage && answer.documentId !== this.localPage.document_id)
-        throw Error("Connected Page identity does not match its local document");
-      await this.acceptPageAccess(connection.access);
-      if (!this.alive) return;
+      await this.applyPageAccess(access);
+      if (!this.alive || !connection) return;
       this.connection = connection;
       // Counts accepted connections, so a reader can tell a reconnect from
       // the connection it already saw (projects.ts watchPageLocation).

@@ -548,7 +548,7 @@ test("card.json reads the stored card and the card image info page_cards attache
   // The image route is unchanged: page_cards' decision, from the reader's
   // Catalog. The owner loads the image; a Project member with no Catalog
   // entry for the Page gets a 404, and the viewer keeps the JSON card
-  // (PageCardImage.jsx). A stranger gets neither.
+  // (PageCardImage.tsx). A stranger gets neither.
   assert.equal(await imageStatus("owner"), 200);
   assert.equal(await imageStatus("project"), 404);
   assert.equal(await imageStatus("stranger"), 404);

@@ -75,13 +75,44 @@ for (const [description, answer, error] of [
   test(`discovery with a ${description} leaves access untouched`, async (t) => {
     const session = new PageSession("fixture");
     t.mock.method(session, "registerDraft", async () => {});
-    const accept = t.mock.method(session, "acceptPageAccess");
+    const accessBefore = session.access;
     t.mock.method(globalThis, "fetch", async () =>
       Response.json({ ...answer, access: discoveryAccess }),
     );
     await assert.rejects(session.openConnection(false), error);
-    assert.equal(accept.mock.callCount(), 0);
+    assert.equal(session.access, accessBefore);
     assert.equal(session.authRequired, false);
+    assert.equal(session.connection, undefined);
+    assert.equal(session.identity, undefined);
+  });
+}
+
+for (const [description, access, documentId, message] of [
+  ["unknown role", { ...discoveryAccess, role: "superuser" }, "local", /Invalid Page access/],
+  ["invalid revision", { ...discoveryAccess, revision: -1 }, "local", /Invalid Page access/],
+  [
+    "invalid generation",
+    { ...discoveryAccess, generation: "bogus" },
+    "local",
+    /Invalid Page access/,
+  ],
+  ["wrong document", discoveryAccess, "another", /does not match its local document/],
+]) {
+  test(`discovery rejects ${description} before applying authentication`, async (t) => {
+    const session = new PageSession("fixture");
+    session.localPage = { document_id: "local" };
+    t.mock.method(session, "registerDraft", async () => {});
+    const auth = t.mock.method(session, "acceptAuthentication");
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({
+        identity: { principal: "account", displayName: "Reader" },
+        serverSenderId: "host",
+        documentId,
+        access,
+      }),
+    );
+    await assert.rejects(session.openConnection(false), message);
+    assert.equal(auth.mock.callCount(), 0);
     assert.equal(session.connection, undefined);
     assert.equal(session.identity, undefined);
   });
