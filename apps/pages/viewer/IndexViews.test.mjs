@@ -2672,7 +2672,7 @@ test("ProjectFilterBar caps inline chits above 5, promotes the active Project, a
   await app.unmount();
 });
 
-test("New Page in <Project> only offers Project creation for owner and editor roles", async () => {
+test("Project banner Add Page is offered only for owner and editor roles while New Page stays constant", async () => {
   for (const [role, expectsProjectCreate] of [
     ["owner", true],
     ["editor", true],
@@ -2687,25 +2687,32 @@ test("New Page in <Project> only offers Project creation for owner and editor ro
         libraryProps({
           tool: catalogTool(),
           view: { projectId },
-          projects: [{ project_id: projectId, title: "Launch", role }],
+          projects: [
+            {
+              project_id: projectId,
+              title: "Tinker and Inkling Experiments",
+              description: "Long description that stays left of the banner actions.",
+              role,
+            },
+          ],
           clock: fixedClock(),
           onCreate: () => created.push("plain"),
           onCreateInProject: (id) => createdIn.push(id),
         }),
       ),
     );
-    const btn = app.host.querySelector(".library-create-button");
-    assert.equal(
-      btn.textContent.trim(),
-      expectsProjectCreate ? "New Page in Launch" : "New Page",
-      `role ${role}`,
-    );
-    await click(btn);
+    const primary = app.host.querySelector(".library-create-button");
+    assert.equal(primary.textContent.trim(), "New Page", `role ${role} keeps top-right New Page`);
+    await click(primary);
+    assert.deepEqual(created, ["plain"]);
+
+    const addBtn = app.host.querySelector(".library-project-add");
     if (expectsProjectCreate) {
+      assert.equal(addBtn?.textContent.trim(), "Add Page", `role ${role} shows banner Add Page`);
+      await click(addBtn);
       assert.deepEqual(createdIn, [projectId], `role ${role} creates in Project`);
-      assert.deepEqual(created, []);
     } else {
-      assert.deepEqual(created, ["plain"], `role ${role} falls back to plain New Page`);
+      assert.equal(addBtn, null, `role ${role} hides banner Add Page`);
       assert.deepEqual(createdIn, []);
     }
     await app.unmount();
