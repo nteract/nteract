@@ -1,9 +1,10 @@
 // The Cloudflare side of the release package (release-package.mjs): the
 // structural Wrangler configuration of the Pages Worker and the output Worker,
 // the binding names the Worker expects, and the staged worker/ and public/
-// layout the archive holds. Everything a deployment decides (its name, account,
-// address, databases, bucket, secrets and other variables) lives in the
-// operator's own Wrangler file. Nothing here creates a resource or deploys.
+// layout the archive holds. What a deployment decides (its name, account,
+// address, databases, bucket and other plain variables) lives in the operator's
+// own Wrangler file, and its secrets in the Worker's secret store. Nothing here
+// creates a resource or deploys.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";

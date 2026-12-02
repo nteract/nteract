@@ -1722,15 +1722,15 @@ decides:
   `bucket_name`. Nothing in the package creates a resource.
 - **Variables.** `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, the identity provider's
   settings and any other `PAGES_*` setting, such as `PAGES_CATALOG_INDEX`.
-  `NOTEBOOK_CLOUD_LOCAL_OIDC`, `NOTEBOOK_CLOUD_DEV_TOKEN` and
-  `PAGES_E2E_ONLY` are for local development and tests; leave them unset.
+  `NOTEBOOK_CLOUD_LOCAL_OIDC` and `PAGES_E2E_ONLY` are for local development
+  and tests; leave them unset.
 - **Secrets.** The session keyring or single session secret and the identity
   provider's client secret go in with `wrangler secret put`
   ([On Cloudflare](#on-cloudflare)), never as plain variables.
-- **Address.** A deployment has one address. The Worker refuses a request
-  whose `Origin` is not `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` (`requireSameOrigin` in
-  `worker/auth.mjs`), so a second address would serve pages whose requests it
-  refuses. A deployment on its own hostname sets `workers_dev: false`, sets
+- **Address.** A deployment has one address. Where the Worker authenticates a
+  request, it refuses an `Origin` other than `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`
+  (`requireSameOrigin` in `worker/auth.mjs`), so a second address would serve
+  pages whose own requests it refuses. A deployment on its own hostname sets `workers_dev: false`, sets
   `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` to that hostname's `https` origin, and
   attaches the hostname with one route that names its zone:
 
