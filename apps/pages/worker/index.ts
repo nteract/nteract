@@ -5721,10 +5721,10 @@ export class Page {
    * membership re-checks, and fail-closed expiry without resident timers. */
   async alarm() {
     this.scheduledAlarmAt = undefined;
-    this.env = await withPagesSecrets(this.env);
     await this.ready;
     if (!this.hasOpenSyncSockets()) return;
     try {
+      this.env = await withPagesSecrets(this.env);
       await this.alarmPass();
       this.alarmFailures = 0;
     } catch (error) {

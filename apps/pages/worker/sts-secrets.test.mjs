@@ -44,6 +44,7 @@ const denied = () => ({ status: "denied", reason: "identity_rejected" });
 
 function legacyEnv(overrides = {}) {
   return {
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: "l".repeat(32),
     NOTEBOOK_CLOUD_APP_SESSION_KEYS: OTHER_KEYRING,
     PAGES_KILO_EXCHANGE_SECRET: "legacy-kilo-secret-0123456789-abcdef",
     PAGES_SLACK_BOT_TOKEN: "xoxb-legacy-token",
@@ -59,6 +60,7 @@ test("the STS bundle replaces every named Pages secret and is read once per isol
   const second = await withPagesSecrets(env);
   assert.equal(calls.count, 1);
   for (const name of Object.keys(SECRETS)) assert.equal(first[name], SECRETS[name], name);
+  assert.equal(Object.hasOwn(first, "NOTEBOOK_CLOUD_APP_SESSION_SECRET"), false);
   assert.equal(second.PAGES_SLACK_BOT_TOKEN, SECRETS.PAGES_SLACK_BOT_TOKEN);
 });
 
@@ -149,6 +151,31 @@ test("a stale bundle is rejected for the keyring and not cached", async () => {
   const secured = await withPagesSecrets(env);
   assert.equal(calls, 2);
   assert.equal(secured.NOTEBOOK_CLOUD_APP_SESSION_KEYS, KEYRING);
+});
+
+test("health refuses a missing, empty, or malformed broker keyring and retries after recovery", async () => {
+  const request = new Request("https://pages.invalid/health");
+  const ctx = { waitUntil() {} };
+  for (const values of [
+    {},
+    { NOTEBOOK_CLOUD_APP_SESSION_KEYS: "" },
+    { NOTEBOOK_CLOUD_APP_SESSION_KEYS: "malformed keyring" },
+  ]) {
+    let result = bundle(values);
+    const sts = binding(() => result);
+    const env = legacyEnv({
+      STS: sts,
+      PAGES_SECRETS_SOURCE: "sts",
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
+    });
+    const response = await worker.fetch(request, env, ctx);
+    assert.equal(response.status, 500);
+    assert.equal((await response.json()).code, "server_misconfigured");
+
+    result = bundle();
+    assert.equal((await worker.fetch(request, env, ctx)).status, 200);
+    assert.equal(sts.calls.count, 2, "the rejected bundle did not enter the cache");
+  }
 });
 
 test("a successful RPC result is disposed", async () => {

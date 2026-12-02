@@ -630,8 +630,33 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   t.mock.timers.tick(PROJECT_ACCESS_LEASE_MS - PROJECT_LEASE_RENEW_AHEAD_MS);
   await page.alarm();
   assert.equal(clientSocket2.closed, null);
-  page = new Page(makeCtx(), env);
+  let brokerReady = false;
+  page = new Page(makeCtx(), {
+    ...env,
+    PAGES_SECRETS_SOURCE: "sts",
+    STS: {
+      async getBundle() {
+        if (!brokerReady) return { status: "unavailable" };
+        return {
+          status: "ok",
+          stale: false,
+          secrets: {
+            NOTEBOOK_CLOUD_APP_SESSION_KEYS: {
+              value: JSON.stringify({ active: "k1", keys: { k1: sessionSecret } }),
+            },
+          },
+        };
+      },
+    },
+  });
   t.mock.timers.tick(OIDC_REAUTH_MS - (PROJECT_ACCESS_LEASE_MS - PROJECT_LEASE_RENEW_AHEAD_MS));
+  t.mock.method(console, "error", () => {});
+  await page.alarm();
+  assert.equal(clientSocket2.closed, null, "the failed read did not run the session check");
+  const delay = alarmRetryDelay(1);
+  assert.equal(storage.alarmAt, Date.now() + delay, "broker failure arms a retry");
+  brokerReady = true;
+  t.mock.timers.tick(delay);
   await page.alarm();
   assert.deepEqual(clientSocket2.closed, { code: 4401, reason: "sign_in_required" });
 
@@ -1010,6 +1035,7 @@ test("a failed alarm arms the next try, backing off, while sockets stay open", a
   let open = true;
   const page = {
     ready: Promise.resolve(),
+    env: {},
     ctx: { storage },
     hasOpenSyncSockets: () => open,
     alarmPass: async () => {

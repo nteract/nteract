@@ -10,6 +10,8 @@
 // Without the selector, the deployment uses its configured vars even if the
 // binding is present. A failed STS read never falls back to those vars.
 
+import { assertSessionKeyring } from "@nteract/session";
+
 /** The exact names the Pages workload is granted. */
 const PAGES_SECRET_NAMES = [
   "NOTEBOOK_CLOUD_APP_SESSION_KEYS",
@@ -94,8 +96,7 @@ function release(result: unknown): void {
   }
 }
 
-/** Validates the bundle's shape and returns the granted names it carries. A
- * name the policy grants but the manager does not hold is simply absent. */
+/** Validates the bundle's shape; optional integration names may be absent. */
 type Parsed = { values: Map<PagesSecretName, string>; stale: boolean };
 
 function valuesOf(result: unknown): Parsed {
@@ -156,20 +157,27 @@ function readBundle(binding: BundleBinding): Promise<Map<PagesSecretName, string
   const cached = loaded.get(binding);
   if (cached !== undefined && Date.now() < cached.expiresAt) return Promise.resolve(cached.values);
   return withTimeout(parseAttempt(binding)).then(({ values, stale }) => {
-    if (stale && values.has(SESSION_KEYS_NAME)) throw new PagesSecretsError("bundle is stale");
+    if (stale) throw new PagesSecretsError("bundle is stale");
+    const keyring = values.get(SESSION_KEYS_NAME);
+    if (!keyring) throw new PagesSecretsError("bundle session keyring is missing");
+    try {
+      assertSessionKeyring({ NOTEBOOK_CLOUD_APP_SESSION_KEYS: keyring });
+    } catch {
+      throw new PagesSecretsError("bundle session keyring is invalid");
+    }
     loaded.set(binding, { values, expiresAt: Date.now() + CACHE_TTL_MS });
     return values;
   });
 }
 
-/** `env` with the four names replaced by the STS bundle. A name the bundle
- * does not carry is removed even when `env` held a value, so no consumer can
- * fall back to the deployment's copy. A local deployment returns `env`. */
+/** Replaces the named secrets with the broker's values, removing missing
+ * optional values and the legacy single signing secret. Local mode keeps `env`. */
 export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
   const source = secretsSource(env);
   if (source.kind === "local") return env;
   const values = await readBundle(source.binding);
   const secured: T = Object.assign({}, env);
+  Reflect.deleteProperty(secured, "NOTEBOOK_CLOUD_APP_SESSION_SECRET");
   for (const name of PAGES_SECRET_NAMES) {
     if (values.has(name))
       Object.defineProperty(secured, name, {
