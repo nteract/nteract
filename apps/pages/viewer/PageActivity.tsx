@@ -82,7 +82,7 @@ export function usePageActivity(
     };
   }, [session]);
   useEffect(() => {
-    if (open) return session.observeChange(() => update((value) => value + 1));
+    return open ? session.observeChange(() => update((value) => value + 1)) : undefined;
   }, [session, open]);
 
   const { agents, peers }: { agents: ActivityAgent[]; peers: ActivityPeer[] } = pageActivity(

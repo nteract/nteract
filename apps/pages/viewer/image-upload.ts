@@ -562,7 +562,7 @@ export function createImageUploader({
       return running;
     },
     retry() {
-      if (job && !job.asset && !abort) return run(job);
+      return job && !job.asset && !abort ? run(job) : undefined;
     },
     cancel,
     destroy() {

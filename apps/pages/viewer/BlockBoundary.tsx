@@ -18,17 +18,17 @@ export type ErrorBoundaryState = { error: Error | null };
  * renders: nothing here writes to the Page.
  */
 export class BlockBoundary extends React.Component<BlockBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null };
+  override state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
   }
 
-  componentDidCatch(error: Error) {
+  override componentDidCatch(error: Error) {
     this.props.onError?.(error);
   }
 
-  render() {
+  override render() {
     if (!this.state.error) return this.props.children;
     return (
       <section className="opaque" role="note" data-block-error="true">
@@ -80,17 +80,17 @@ export function PageBlocks<T extends { id: string }>({
  * and a reload opens them again.
  */
 export class ScreenBoundary extends React.Component<ScreenBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null };
+  override state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
   }
 
-  componentDidCatch(error: Error) {
+  override componentDidCatch(error: Error) {
     console.error("Pages failed to draw this screen:", error?.stack ?? error);
   }
 
-  render() {
+  override render() {
     if (!this.state.error) return this.props.children;
     return (
       <main className="screen-error" role="alert">

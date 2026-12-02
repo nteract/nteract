@@ -173,6 +173,7 @@ export async function refreshCatalogTitle(
 export function lifecycleSlotKey(operation: string, pageId: string): string | undefined {
   if (operation === "delete_page") return `trash/${pageId}`;
   if (operation === "restore_page") return `page/${pageId}`;
+  return undefined;
 }
 
 /**
