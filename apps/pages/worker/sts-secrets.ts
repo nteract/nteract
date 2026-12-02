@@ -3,29 +3,31 @@
 // On the Cloudflare deployment these come from the `STS` service binding
 // (`service: "sts"`, entrypoint `SecretsBroker`, `props.caller` naming this
 // Worker). The binding's bundle grants exactly these names; the deployment
-// holds no copy of them. Once `STS` is bound, every read comes from the
-// bundle and a failed bundle fails the request: no value is read from a
-// Worker secret or var as a fallback.
+// holds no copy of them. `PAGES_SECRETS_SOURCE=sts` makes that binding
+// required: a missing binding or a failed bundle fails the request instead of
+// reading a Worker secret or var as a fallback.
 //
-// A deployment without the binding (celld, local tests) keeps its configured
-// vars, the same way `@nteract/session` treats an absent keyring: the source
-// selection is the deployment's shape, never a per-read fallback.
+// A deployment with neither the selector nor the binding (celld, local tests)
+// keeps its configured vars, the same way `@nteract/session` treats an absent
+// keyring: the source selection is the deployment's shape, never a per-read
+// fallback.
 
 /** The exact names the Pages workload is granted. */
-export const PAGES_SECRET_NAMES = [
+const PAGES_SECRET_NAMES = [
   "NOTEBOOK_CLOUD_APP_SESSION_KEYS",
   "PAGES_KILO_EXCHANGE_SECRET",
   "PAGES_SLACK_BOT_TOKEN",
   "PAGES_SLACK_SIGNING_SECRET",
 ] as const;
 
-export type PagesSecretName = (typeof PAGES_SECRET_NAMES)[number];
+type PagesSecretName = (typeof PAGES_SECRET_NAMES)[number];
 
 /** The STS entrypoint as a consumer's service binding exposes it. */
 export type BundleBinding = {
   getBundle(request: { ifNoneMatch?: string }): Promise<unknown>;
 };
 
+const SOURCE_VAR = "PAGES_SECRETS_SOURCE";
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const ATTEMPT_TIMEOUT_MS = 5_000;
 
@@ -37,32 +39,41 @@ export class PagesSecretsError extends Error {
   }
 }
 
-type Loaded = {
-  pending: Promise<Map<PagesSecretName, string>> | null;
-  values: Map<PagesSecretName, string> | null;
-  expiresAt: number;
-};
+type Cached = { values: Map<PagesSecretName, string>; expiresAt: number };
+type Source = { kind: "local" } | { kind: "sts"; binding: BundleBinding };
 
-/** One loaded bundle per STS binding, shared by every request and Durable
- * Object in the isolate. A failed load is dropped so the next read retries. */
-const loaded = new WeakMap<BundleBinding, Loaded>();
+/** A resolved bundle per STS binding, shared by every request and Durable
+ * Object in the isolate. Only values and their expiry live here: an in-flight
+ * RPC belongs to the request that started it and is never cached. */
+const loaded = new WeakMap<BundleBinding, Cached>();
 
-/** True when this deployment reads its secrets over STS. */
-export function stsBound(env: object): env is { STS: BundleBinding } {
-  if (!Object.hasOwn(env, "STS")) return false;
-  const sts: unknown = Reflect.get(env, "STS");
+function isBundleBinding(value: unknown): value is BundleBinding {
   return (
-    typeof sts === "object" &&
-    sts !== null &&
-    !Array.isArray(sts) &&
-    typeof Reflect.get(sts, "getBundle") === "function"
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof Reflect.get(value, "getBundle") === "function"
   );
 }
 
-/** Fails closed: an unknown name is a programming error, not a miss. */
-function assertName(name: string): asserts name is PagesSecretName {
-  if (!(PAGES_SECRET_NAMES as readonly string[]).includes(name))
-    throw new TypeError(`unknown Pages secret name: ${name}`);
+function stsBinding(env: object): BundleBinding | null {
+  if (!Object.hasOwn(env, "STS")) return null;
+  const binding: unknown = Reflect.get(env, "STS");
+  return isBundleBinding(binding) ? binding : null;
+}
+
+/** Fails closed: `sts` without the binding or an unknown selector refuses
+ * every read instead of guessing a source. */
+function secretsSource(env: object): Source {
+  const binding = stsBinding(env);
+  const selector: unknown = Object.hasOwn(env, SOURCE_VAR) ? Reflect.get(env, SOURCE_VAR) : undefined;
+  if (selector === undefined) return binding === null ? { kind: "local" } : { kind: "sts", binding };
+  if (selector === "sts") {
+    if (binding === null)
+      throw new PagesSecretsError(`${SOURCE_VAR} is "sts" but the STS binding is missing`);
+    return { kind: "sts", binding };
+  }
+  throw new PagesSecretsError(`${SOURCE_VAR} is not a supported value`);
 }
 
 function withTimeout<T>(promise: Promise<T>): Promise<T> {
@@ -111,14 +122,9 @@ function valuesOf(result: unknown): Map<PagesSecretName, string> {
 }
 
 function readBundle(binding: BundleBinding): Promise<Map<PagesSecretName, string>> {
-  let entry = loaded.get(binding);
-  if (entry === undefined) {
-    entry = { pending: null, values: null, expiresAt: 0 };
-    loaded.set(binding, entry);
-  }
-  if (entry.pending !== null) return entry.pending;
-  if (entry.values !== null && Date.now() < entry.expiresAt) return Promise.resolve(entry.values);
-  entry.pending = withTimeout(Promise.resolve().then(() => binding.getBundle({})))
+  const cached = loaded.get(binding);
+  if (cached !== undefined && Date.now() < cached.expiresAt) return Promise.resolve(cached.values);
+  return withTimeout(Promise.resolve().then(() => binding.getBundle({})))
     .then(
       (result) => {
         try {
@@ -135,38 +141,18 @@ function readBundle(binding: BundleBinding): Promise<Map<PagesSecretName, string
       },
     )
     .then((values) => {
-      entry.values = values;
-      entry.expiresAt = Date.now() + CACHE_TTL_MS;
+      loaded.set(binding, { values, expiresAt: Date.now() + CACHE_TTL_MS });
       return values;
-    })
-    .finally(() => {
-      entry.pending = null;
     });
-  // A rejected attempt must not poison the isolate: the next request retries.
-  entry.pending.catch(() => {
-    entry.values = null;
-    entry.expiresAt = 0;
-  });
-  return entry.pending;
-}
-
-/** Reads one named secret from the STS bundle, or undefined when the
- * deployment has no binding or the policy grants no value for the name. */
-export async function readPagesSecret(
-  env: object,
-  name: string,
-): Promise<string | undefined> {
-  assertName(name);
-  if (!stsBound(env)) return undefined;
-  return (await readBundle(env.STS)).get(name);
 }
 
 /** `env` with the four names replaced by the STS bundle. A name the bundle
  * does not carry is removed even when `env` held a value, so no consumer can
- * fall back to the deployment's copy. No binding returns `env` unchanged. */
+ * fall back to the deployment's copy. A local deployment returns `env`. */
 export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
-  if (!stsBound(env)) return env;
-  const values = await readBundle(env.STS);
+  const source = secretsSource(env);
+  if (source.kind === "local") return env;
+  const values = await readBundle(source.binding);
   const secured: T = Object.assign({}, env);
   for (const name of PAGES_SECRET_NAMES) {
     if (values.has(name))
