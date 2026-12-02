@@ -285,11 +285,11 @@ jobs:
           fi
           python3 scripts/ci/check-docs-guidance.py --paths-json "$DOCS_AGENT_FILES"
 
-  # Branch protection requires three jobs: lint, build-ui and js-tests. GitHub
-  # counts a skipped required check as passed, and a job is skipped when a job
-  # it needs fails. Each of the three therefore runs when `changes` did not
-  # succeed, and its first step fails. A skip then always means the path
-  # filters ran and found nothing for the job.
+  # Branch protection requires four jobs: lint, pages-typecheck, build-ui and
+  # js-tests. GitHub counts a skipped required check as passed, and a job is
+  # skipped when a job it needs fails. Each of the four therefore runs when
+  # `changes` did not succeed, and its first step fails. A skip then always
+  # means the path filters ran and found nothing for the job.
   lint:
     name: Lint & Format
     needs: [changes]
@@ -454,11 +454,11 @@ jobs:
         run: pnpm --dir apps/pages run build
 
   # Pull requests with source changes always run two of the branch-protection
-  # checks: Lint & Format and JS Tests & Benchmarks. The third, Build shared UI
-  # artifacts, runs for frontend or CI changes. Docs/agent-only changes run the
-  # Docs & Agent Guidance verifier. Every other job below is advisory on PRs: it
-  # runs for relevant paths or ci:* labels, but branch protection does not
-  # require it.
+  # checks: Lint & Format and JS Tests & Benchmarks. Build shared UI artifacts
+  # runs for frontend or CI changes. A Pages change runs Pages typecheck and
+  # Lint & Format. Docs/agent-only changes run the Docs & Agent Guidance
+  # verifier. Every other job below is advisory on PRs: it runs for relevant
+  # paths or ci:* labels, but branch protection does not require it.
   nsis-bootstrap:
     name: NSIS Bootstrap (${{ matrix.os }})
     needs: [changes]

@@ -206,8 +206,8 @@ the tool calls and file contents ahead of it are not findings.
   path filter in `build.yml`: `apps/pages`, the workspace packages Pages
   resolves, the root `package.json`, lockfile and workspace manifest, and the
   shared style tokens. A change that touches none of them leaves it skipped,
-  and GitHub counts a skipped required check as passed. `Lint & Format` runs
-  for the same filter, so a Pages-only change is formatted and linted too.
+  and GitHub counts a skipped required check as passed. `Lint & Format` also
+  starts on that filter, so a Pages-only change is formatted and linted too.
 - Only Build runs in the queue. The Pages, Smoke, and Nix workflows run on the
   pull request and on `main` after the merge. Read their results on the pull
   request before you queue it, and on `main` afterward.
