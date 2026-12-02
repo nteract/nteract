@@ -36,8 +36,8 @@ on:
 permissions:
   contents: read
 
-# Pull requests cancel superseded runs. Every main push runs to completion on
-# its own SHA, so each commit on main has its own result.
+# Pull requests cancel superseded runs. A run on main is never cancelled by a
+# later push.
 concurrency:
   group: authenticated-automerge-spike-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -71,9 +71,9 @@ jobs:
 
   # Builds the release package from a tree no test has run in, with the steps
   # pages-package-release.yml runs on main, then checks the archive the way that
-  # workflow's publish job does before it attests. A change that would stop a
-  # release fails here, on the pull request. Nothing is uploaded: a published
-  # package comes only from the release workflow.
+  # workflow's publish job does before it attests. A source change that would
+  # stop a release fails here, on the pull request. Nothing is uploaded: a
+  # published package comes only from the release workflow.
   release:
     name: Pages release package
     runs-on: ubuntu-24.04

@@ -17,8 +17,8 @@ Pages is a product.
 
 The required `Pages typecheck` check runs in the root `build.yml`, gated on the
 `pages` path filter there. That lane is `tsc` only: install, `setup`, typecheck.
-The native suite, the browser E2E, and the release package check stay in the
-gate workflow.
+The native suite and the release package check stay in the gate workflow. The
+browser E2E runs in `pages-browser-e2e.yml`.
 
 ## Rules for rich-text work
 
