@@ -385,6 +385,35 @@ test("a reply racing its thread's deletion is admitted and changes nothing visib
   A.free(raced.next);
 });
 
+test("a status or anchor write to a thread a non-map value shadows is refused", () => {
+  const { doc, ids } = seed();
+  // The host's document holds a value that is not a map where a thread was.
+  // A write made before that still names the thread, and the final check
+  // refuses it. An anchor write over a value other than null is refused
+  // before that check, with no author to match.
+  const resolve = [BOB, "commenter", REJECTION.INVALID_VALUE];
+  const move = [ALICE, "editor", REJECTION.NOT_THREAD_AUTHOR];
+  for (const [event, value, [principal, role, code]] of [
+    ["resolve", "x", resolve],
+    ["resolve", 1, resolve],
+    ["resolve", ["x"], resolve],
+    ["resolve", null, resolve],
+    ["move_anchor", "x", move],
+    ["move_anchor", 1, move],
+    ["move_anchor", ["x"], move],
+    ["move_anchor", null, [ALICE, "editor", REJECTION.INVALID_VALUE]],
+  ]) {
+    const write = changesOf(doc, (d) => RAW[event](d, { thread: ids.aliceThread }));
+    const shadowed = A.change(A.clone(doc, { actor: actor() }), (d) => {
+      d.threads[ids.aliceThread] = value;
+    });
+    const result = admitCommentChanges(shadowed, write, principal, { role });
+    const label = `${event} over ${JSON.stringify(value)}`;
+    assert.equal(result.ok, false, label);
+    assert.equal(result.reason.code, code, label);
+  }
+});
+
 test("unknown root paths are refused", () => {
   const { doc } = seed();
   assert.equal(
