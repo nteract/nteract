@@ -17,7 +17,7 @@ const ENTRY = "e".repeat(64),
   DATA = "d".repeat(64);
 // What every host's views can import from its library catalog.
 const LIBRARIES =
-  "one of the host's libraries (react, react-dom, react-dom/client, react/jsx-runtime, d3, @observablehq/plot, @nteract/sift/parquet)";
+  "one of the host's libraries (react, react-dom, react-dom/client, react/jsx-runtime, d3, plotly.js, @observablehq/plot, @nteract/sift/parquet)";
 
 /** A Page with three sources: `main` (asset ENTRY) and `helper` (HELPER),
  * both JavaScript, and `sales` (DATA), a dataset. `code` maps an asset id to
@@ -177,6 +177,7 @@ test("react is accepted on a host with no catalog configuration, and the save pi
     "react-dom/client",
     "react/jsx-runtime",
     "d3",
+    "plotly.js",
     "@observablehq/plot",
     "@nteract/sift/parquet",
   ]);
@@ -186,7 +187,7 @@ test("react is accepted on a host with no catalog configuration, and the save pi
   assert.equal(subpath.status, 400);
   assert.match(
     subpath.body.error,
-    /"react-dom\/server" in the module\. A view can import one of the host's libraries \(react, react-dom, react-dom\/client, react\/jsx-runtime, d3, @observablehq\/plot, @nteract\/sift\/parquet\), /,
+    /"react-dom\/server" in the module\. A view can import one of the host's libraries \(react, react-dom, react-dom\/client, react\/jsx-runtime, d3, plotly.js, @observablehq\/plot, @nteract\/sift\/parquet\), /,
   );
 });
 

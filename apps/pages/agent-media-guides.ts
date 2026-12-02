@@ -79,7 +79,7 @@ export const MEDIA_GUIDES = Object.freeze([
   {
     path: "/llms/views.txt",
     title: "Rendering and views",
-    description: "Choose direct rendering or a configured view; place, update and retry it.",
+    description: "Choose a renderer, build a theme-aware Plotly chart, and place or update a view.",
     body: viewsGuide,
   },
   {
@@ -224,6 +224,8 @@ ${edit("save-shared-control", [{ ...example, view_revision: "1", imports: { "act
 
 A view's modules can import the names in read_page.libraries, a name bound in imports, data/<alias> for a file bound in data, or an https: URL. Names match exactly, so a subpath such as d3/array and any relative path fail. set_view reads the entry and each import and refuses the view with invalid_view when a static import can't load, naming each one. An import("…") that can't load, a module it can't parse, or a module it couldn't read is saved with a warning in the receipt. A set_source that gives a followed module new code warns for each view it breaks among the views the host has open; save a view again with set_view to check it.
 
+For an interactive Plotly chart, import the catalog's default export from \`plotly.js\`. The complete module below uses the Page theme for axes, labels and hover text.
+
 ## Match the Page appearance
 
 Pages sends its selected light or dark theme into the frame and updates the CSS variables when the reader switches. Let labels and axes inherit currentColor. Pair surfaces with their text color, including hover details. A custom tooltip can use these frame tokens.
@@ -243,6 +245,8 @@ Before the view first runs, and again on every switch, the frame sets data-theme
 host.getContext() returns { theme: "light" or "dark", styles: { variables } } with the current token values. host.onContextChange(listener) calls the listener after each switch, once the CSS has changed, and returns an unsubscribe function. A view that draws to canvas or WebGL redraws there. A library that can't parse oklch() needs each color converted first; a one-pixel canvas does it, and gives the comma form every color parser reads. Pass it a color token only: a value a canvas can't read as a color comes back black.
 
 \`\`\`js
+import Plotly from "plotly.js";
+
 function rgb(color) {
   const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 })
     .getContext("2d", { willReadFrequently: true });
@@ -251,7 +255,25 @@ function rgb(color) {
   const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
   return \`rgba(\${r}, \${g}, \${b}, \${a / 255})\`;
 }
-const primary = rgb(host.getContext().styles.variables["--primary"]);
+export async function render({ el, host }) {
+  const trace = { type: "bar", x: ["Mon", "Tue", "Wed"], y: [4, 7, 5] };
+  function layout({ styles }) {
+    const color = (token) => rgb(styles.variables[token]);
+    return {
+      height: 300,
+      paper_bgcolor: "transparent",
+      plot_bgcolor: "transparent",
+      font: { color: color("--foreground") },
+      colorway: [color("--primary")],
+      xaxis: { gridcolor: color("--border") },
+      yaxis: { gridcolor: color("--border"), zerolinecolor: color("--border") },
+      hoverlabel: { bgcolor: color("--card"), font: { color: color("--card-foreground") } }
+    };
+  }
+  await Plotly.newPlot(el, [trace], layout(host.getContext()), { responsive: true });
+  const unsubscribe = host.onContextChange(context => Plotly.relayout(el, layout(context)));
+  return () => { unsubscribe(); Plotly.purge(el); };
+}
 \`\`\`
 
 ## Requests and placement

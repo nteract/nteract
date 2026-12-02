@@ -2069,7 +2069,7 @@ the deployment names a [library origin](#library-origin).
 ### Library origin
 
 A module view imports the libraries in the build's catalog (`d3`,
-`@observablehq/plot`, React, Sift) from `/catalog/<revision>/`. The view's
+`@observablehq/plot`, `plotly.js`, React, Sift) from `/catalog/<revision>/`. The view's
 frame loads them itself, from the frame's opaque origin. A deployment reached
 at a public address serves them from its own origin, and needs nothing set.
 
