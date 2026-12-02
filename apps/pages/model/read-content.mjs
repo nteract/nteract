@@ -3,6 +3,7 @@ import { orderedBlockIds } from "./order.mjs";
 import { readableNodeIds } from "./node-ids.mjs";
 import { readableImageIds } from "./image-ids.mjs";
 import { tableRowsInBlock } from "./table-rows.mjs";
+import { listItemsInBlock } from "./list-items.mjs";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
 import { readViewNode } from "../shared/views.mjs";
 import { headingAnchorsByBlock } from "./heading-anchors.mjs";
@@ -100,6 +101,12 @@ function namedAddresses(doc, args) {
         "wrong_address_kind",
         `${id} names a table row; read_page reports it in its table's rows field. node_ids takes a block's or a node's id.`,
       );
+    if (resolved.kind === "list-item")
+      fail(
+        400,
+        "wrong_address_kind",
+        `${id} names a list item; read_page reports it in its list's items field. node_ids takes a block's or a node's id.`,
+      );
     if (resolved.kind === "block") blocks.add(resolved.key);
     else if (args.section !== undefined || args.search !== undefined)
       invalid("With section or search, node_ids takes block ids only");
@@ -134,17 +141,30 @@ export function* readNodeEntries(doc, trees) {
       imageIds = readableImageIds(doc, blockId, tree),
       anchors = blockAnchors(tree, anchorsByBlock.get(blockId) ?? []);
     let tableRowsByIndex;
-    if (ids.some((entry) => entry.id !== null) && tree.nodes.some((n) => readKind(n) === "table")) {
-      try {
-        tableRowsByIndex = tableRowsInBlock(doc, blockId).byTable;
-      } catch {
-        tableRowsByIndex = undefined;
+    let listItemsByIndex;
+    if (ids.some((entry) => entry.id !== null)) {
+      if (tree.nodes.some((n) => readKind(n) === "table")) {
+        try {
+          tableRowsByIndex = tableRowsInBlock(doc, blockId).byTable;
+        } catch {
+          tableRowsByIndex = undefined;
+        }
+      }
+      if (
+        tree.nodes.some((n) => ["bullet-list", "ordered-list", "task-list"].includes(readKind(n)))
+      ) {
+        try {
+          listItemsByIndex = listItemsInBlock(doc, blockId).byList;
+        } catch {
+          listItemsByIndex = undefined;
+        }
       }
     }
     trees?.set(blockId, tree);
     for (let nodeIndex = 0; nodeIndex < tree.nodes.length; nodeIndex++) {
       const node = tree.nodes[nodeIndex];
       const tableRows = tableRowsByIndex?.get(nodeIndex);
+      const listItems = listItemsByIndex?.get(nodeIndex);
       const entry = {
         blockId,
         block,
@@ -153,6 +173,7 @@ export function* readNodeEntries(doc, trees) {
         nodeId: ids[nodeIndex]?.id ?? null,
         imageIds,
         ...(tableRows && { tableRowIds: tableRows.map((row) => row.id) }),
+        ...(listItems && { listItemIds: listItems.map((item) => item.id) }),
         metadata: tree.metadata,
       };
       if (readKind(node) === "heading") {
@@ -221,11 +242,18 @@ const bounded = (name, values, max) =>
  * arrays. */
 export function nodeFields(
   node,
-  { pageId, maxItems = Infinity, imageIds, tableRowIds, metadata, viewSummary } = {},
+  { pageId, maxItems = Infinity, imageIds, tableRowIds, listItemIds, metadata, viewSummary } = {},
 ) {
   // Child-index paths are relative to this top-level node at the read revision,
   // not stable identities. Image occurrences stay bounded even in change feeds.
-  const fields = ownNodeFields(node, { pageId, maxItems, tableRowIds, metadata, viewSummary });
+  const fields = ownNodeFields(node, {
+    pageId,
+    maxItems,
+    tableRowIds,
+    listItemIds,
+    metadata,
+    viewSummary,
+  });
   const images = [];
   let count = 0;
   const limit = Math.min(maxItems, OUTLINE_MAX_ITEMS);
@@ -268,7 +296,10 @@ export function nodeFields(
   return fields;
 }
 
-function ownNodeFields(node, { pageId, maxItems, tableRowIds, metadata, viewSummary }) {
+function ownNodeFields(
+  node,
+  { pageId, maxItems, tableRowIds, listItemIds, metadata, viewSummary },
+) {
   switch (readKind(node)) {
     case "view": {
       const value = readViewNode(node.param);
@@ -292,6 +323,23 @@ function ownNodeFields(node, { pageId, maxItems, tableRowIds, metadata, viewSumm
           checked_count: checked.filter(Boolean).length,
           ...bounded("checked", checked, maxItems),
         },
+        ...(listItemIds &&
+          bounded(
+            "items",
+            listItemIds.map((node_id) => ({ node_id })),
+            maxItems,
+          )),
+      };
+    }
+    case "bullet-list":
+    case "ordered-list": {
+      return {
+        ...(listItemIds &&
+          bounded(
+            "items",
+            listItemIds.map((node_id) => ({ node_id })),
+            maxItems,
+          )),
       };
     }
     case "table": {
@@ -368,6 +416,7 @@ function outlineEntry(entry, pageId, viewSummary) {
       maxItems: OUTLINE_MAX_ITEMS,
       imageIds: entry.imageIds,
       tableRowIds: entry.tableRowIds,
+      listItemIds: entry.listItemIds,
       metadata: entry.metadata,
       viewSummary,
     }),
@@ -471,6 +520,7 @@ const namedNode = (entry, pageId, viewSummary) => ({
     pageId,
     imageIds: entry.imageIds,
     tableRowIds: entry.tableRowIds,
+    listItemIds: entry.listItemIds,
     metadata: entry.metadata,
     viewSummary,
   }),

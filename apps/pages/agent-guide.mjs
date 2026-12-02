@@ -1647,6 +1647,26 @@ rewriting it:
   table.
 - delete_node with a body row id (and optional through_node_id in the same
   table) removes those rows in place. Deleting the header row is refused.
+
+List nodes (bullet-list, ordered-list, task-list) report items: [{ node_id }]
+for top-level items in item order (distinct from the list's own node_id, so
+item ids survive even when item 0 is deleted; a nested item has no id of its
+own, and an item with node_id null can't be addressed — rewrite the list with
+replace_nodes). An item's range includes its nested items (delete_node removes
+them, insert_markdown lands after them, replace_match matches inside them).
+Item ids edit a list without rewriting it:
+- replace_match or format_match with node_id set to an item id scopes matching
+  to that item; under conflict_scope target, edits to other items and item
+  inserts or deletes elsewhere land without conflicting.
+- set_node with node_id set to a task-list item id and attrs: { checked }
+  toggles that task directly without match_text.
+- insert_markdown with after_node_id set to an item id inserts one or more
+  items of the same list kind right after it and returns the new item ids in
+  nodes. Passing the list's node_id inserts top-level content after the list.
+- delete_node with an item id (and optional through_node_id in the same list)
+  removes those items in place. Deleting the first item changes the list's own
+  node_id (read again if you still hold it). Passage comments take the list's
+  or block's id, not an item's.
 On a stale-revision error (code stale_revision), the refusal names
 current_revision: reconsider the edit, then resend with that revision and a new
 nonce, or read again when you need the changed text. After a timeout or unknown

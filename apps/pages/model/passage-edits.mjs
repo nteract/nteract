@@ -4,6 +4,7 @@ import {
   locateRange,
   withinNode,
   withinRow,
+  withinListItem,
   formatChanges,
   formatMatch,
   replacementOf,
@@ -11,6 +12,7 @@ import {
   visibleRangeAddress,
 } from "./replace-match.mjs";
 import { nodeChange, setNode } from "./set-node.mjs";
+import { textPath } from "./richtext-format.mjs";
 import { repairBlockMarkers } from "./richtext-page.mjs";
 import { addressIndex, resolveAddressFor } from "./addresses.mjs";
 import { blockReads } from "./block-reads.mjs";
@@ -31,7 +33,10 @@ const applyPassage = (doc, key, input, context) =>
  * block's key, and the input scoped to the node its node_id names, if any.
  * Throws node_not_found or wrong_address_kind as page scope does. */
 function passageTarget(index, doc, input) {
-  const kinds = input.op === "set_node" ? ["block", "node"] : ["block", "node", "table-row"];
+  const kinds =
+    input.op === "set_node"
+      ? ["block", "node", "list-item"]
+      : ["block", "node", "table-row", "list-item"];
   const target = resolveAddressFor(index, doc, input.node_id, {
     op: input.op,
     field: "node_id",
@@ -52,9 +57,22 @@ function passageTarget(index, doc, input) {
               end: target.end,
             },
           }
-        : target.kind === "node"
-          ? { ...input, [withinNode]: { start: target.start, end: target.end } }
-          : input,
+        : target.kind === "list-item"
+          ? {
+              ...input,
+              [withinNode]: { start: target.start, end: target.end },
+              [withinListItem]: {
+                listIndex: target.listIndex,
+                itemIndex: target.itemIndex,
+                listKind: target.listKind,
+                start: target.start,
+                end: target.end,
+                outerAt: target.outerAt,
+              },
+            }
+          : target.kind === "node"
+            ? { ...input, [withinNode]: { start: target.start, end: target.end } }
+            : input,
   };
 }
 // The same input checks each operation makes, raised before any guard work.
@@ -244,23 +262,56 @@ export function guardPassageEdits(current, baseHeads, operations) {
         const found = passageTarget(baseIndex, base, input);
         id = found.key;
         resolvedTarget = found.target;
-        range = findUniqueVisibleRange(base, id, found.scoped, baseReads);
-        if (range.start === range.end) {
-          if (input.op === "format_match")
-            throw refused("match_zero", "format_match found an empty cell", "column");
-          // Empty cell or short row: guard the addressed child container directly.
+        const isDirectListItemSet =
+          input.op === "set_node" &&
+          resolvedTarget.kind === "list-item" &&
+          input.match_text === undefined;
+        if (isDirectListItemSet) {
+          for (const field of ["context_before", "context_after", "occurrence", "all"]) {
+            if (input[field] !== undefined)
+              throw refused(
+                "field_invalid",
+                `set_node on a list item without match_text does not take ${field}`,
+                field,
+              );
+          }
+          if (resolvedTarget.outerAt === null || resolvedTarget.outerAt === undefined)
+            throw refused(
+              "node_type_mismatch",
+              "This list item has no editable item marker",
+              "node_id",
+            );
+          range = {
+            path: textPath(id),
+            start: resolvedTarget.start,
+            end: resolvedTarget.start,
+            directListItem: true,
+          };
           address = {
-            index: resolvedTarget.tableIndex,
+            index: resolvedTarget.listIndex,
             start: resolvedTarget.start,
             end: resolvedTarget.end,
             ancestry: null,
           };
         } else {
-          address = visibleRangeAddress(base, id, range.start, range.end, baseReads);
-          if (resolvedTarget.kind === "table-row") {
-            // Narrow the conflict window to the addressed child so inserts/deletes
-            // on other rows merge without firing target_structure_changed.
-            address = { ...address, start: resolvedTarget.start, end: resolvedTarget.end };
+          range = findUniqueVisibleRange(base, id, found.scoped, baseReads);
+          if (range.start === range.end) {
+            if (input.op === "format_match")
+              throw refused("match_zero", "format_match found an empty cell", "column");
+            // Empty cell or short row: guard the addressed child container directly.
+            address = {
+              index: resolvedTarget.tableIndex,
+              start: resolvedTarget.start,
+              end: resolvedTarget.end,
+              ancestry: null,
+            };
+          } else {
+            address = visibleRangeAddress(base, id, range.start, range.end, baseReads);
+            if (resolvedTarget.kind === "table-row" || resolvedTarget.kind === "list-item") {
+              // Narrow the conflict window to the addressed child so inserts/deletes
+              // on other rows or list items merge without firing target_structure_changed.
+              address = { ...address, start: resolvedTarget.start, end: resolvedTarget.end };
+            }
           }
         }
       } catch (error) {
@@ -272,26 +323,39 @@ export function guardPassageEdits(current, baseHeads, operations) {
           throw atOperation(Object.assign(error, { status: 400 }), i, input);
         throw atOperation(selectorRefusal(error), i, input);
       }
-      const emptyCell = range.start === range.end;
-      const expectedText = emptyCell ? "" : base.blocks[id].richText.slice(range.start, range.end);
+      const directListItem = range.directListItem === true;
+      const emptyCell = !directListItem && range.start === range.end;
+      const expectedText =
+        emptyCell || directListItem ? "" : base.blocks[id].richText.slice(range.start, range.end);
       const cellAnchor =
         emptyCell && range.resolved?.cell
           ? A.getCursor(base, range.path, range.resolved.cell.start)
           : null;
+      const itemAnchor = directListItem
+        ? A.getCursor(base, range.path, resolvedTarget.outerAt)
+        : null;
       const baseCellCount = emptyCell ? (range.resolved?.row?.cells.length ?? 0) : null;
       const target = {
         input,
         key: id,
         ...range,
+        directListItem,
         emptyCell,
         expectedText,
         cellAnchor,
+        itemAnchor,
         baseCellCount,
-        childTarget: resolvedTarget.kind === "table-row" ? resolvedTarget : null,
+        childTarget:
+          resolvedTarget.kind === "table-row" || resolvedTarget.kind === "list-item"
+            ? resolvedTarget
+            : null,
         address,
         markers: markerOffsets(baseReads.runs(id)),
-        first: emptyCell ? null : A.getCursor(base, range.path, range.start),
-        last: emptyCell ? null : A.getCursor(base, range.path, range.end - lastWidth(expectedText)),
+        first: emptyCell || directListItem ? null : A.getCursor(base, range.path, range.start),
+        last:
+          emptyCell || directListItem
+            ? null
+            : A.getCursor(base, range.path, range.end - lastWidth(expectedText)),
       };
       if (
         !current.blocks[id] ||
@@ -305,6 +369,15 @@ export function guardPassageEdits(current, baseHeads, operations) {
         scope = passageTarget(currentIndex, current, input);
       } catch {
         conflict(target, "target_structure_changed");
+      }
+      if (directListItem) {
+        if (
+          scope.target.kind !== "list-item" ||
+          scope.target.outerAt === null ||
+          A.getCursor(current, range.path, scope.target.outerAt) !== itemAnchor
+        )
+          conflict(target, "target_structure_changed");
+        return { ...target, currentStart: scope.target.start, currentEnd: scope.target.end };
       }
       if (emptyCell) {
         let found;
@@ -395,12 +468,20 @@ export function guardPassageEdits(current, baseHeads, operations) {
           let range;
           let input;
           try {
-            input = passageTarget(index, draft, target.input).scoped;
-            range = locateRange(draft, target.key, input, anchor, reads);
-          } catch {
+            const found = passageTarget(index, draft, target.input);
+            input = found.scoped;
+            if (!target.directListItem)
+              range = locateRange(draft, target.key, input, anchor, reads);
+            else if (
+              found.target.outerAt === null ||
+              A.getCursor(draft, target.path, found.target.outerAt) !== target.itemAnchor
+            )
+              conflict(target, "batch_changes_target_resolution");
+          } catch (error) {
+            if (error.code === "edit_conflict") throw error;
             conflict(target, "batch_changes_target_resolution");
           }
-          if (!target.emptyCell) {
+          if (!target.emptyCell && !target.directListItem) {
             if (
               A.getCursor(draft, target.path, range.start) !== target.first ||
               A.getCursor(draft, target.path, range.end - lastWidth(target.expectedText)) !==
@@ -408,6 +489,7 @@ export function guardPassageEdits(current, baseHeads, operations) {
             )
               conflict(target, "batch_changes_target_resolution");
           } else if (
+            target.emptyCell &&
             target.cellAnchor !== null &&
             (!range.resolved?.cell ||
               A.getCursor(draft, target.path, range.resolved.cell.start) !== target.cellAnchor ||

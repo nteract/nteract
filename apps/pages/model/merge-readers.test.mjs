@@ -392,9 +392,14 @@ function readEvery(doc, id, label, { lossy = false } = {}) {
     label,
   );
   assert.equal(ids.length, types.length, label);
-  // An id is null only for a paragraph of unmarked text.
+  // An id is null only for a paragraph of unmarked text, or a list whose first
+  // item has no outer list-item marker (so item 0's inner marker never aliases the list).
   for (const [index, entry] of ids.entries())
-    if (entry.id === null) assert.equal(types[index], "Paragraph", label);
+    if (entry.id === null)
+      assert.ok(
+        ["Paragraph", "BulletList", "OrderedList", "TaskList"].includes(types[index]),
+        `${label}: unexpected null id on ${types[index]}`,
+      );
   return { decoded, markdown, ids };
 }
 

@@ -58,6 +58,11 @@ export const withinNode = Symbol("withinNode");
  * one. */
 export const withinRow = Symbol("withinRow");
 
+/** List-item target metadata `{ listIndex, itemIndex, listKind, start, end, outerAt }`,
+ * set when `node_id` names a `list-item` address. A symbol, so no request body
+ * can carry one. */
+export const withinListItem = Symbol("withinListItem");
+
 /**
  * Resolve an optional `column` selector on `replace_match` / `format_match`.
  * Returns `null` when `input.column === undefined`.

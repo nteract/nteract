@@ -467,7 +467,7 @@ test("every operation refuses an id of the wrong kind, naming what takes it", ()
       doc,
       operation,
       new RegExp(
-        `^This id names an image; set_image changes it; to insert after it, name the node that holds it\\. ${operation.op} takes a block's id.*, or a node's id from the outline${operation.op === "insert_markdown" ? ", or a table row's id from a table's rows field" : ""} as after_node_id\\.$`,
+        `^This id names an image; set_image changes it; to insert after it, name the node that holds it\\. ${operation.op} takes a block's id.*, or a node's id from the outline${operation.op === "insert_markdown" ? ", or a table row's id from a table's rows field, or a list item's id from a list's items field" : ""} as after_node_id\\.$`,
       ),
     );
   refusedKind(

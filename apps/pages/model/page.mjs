@@ -40,8 +40,10 @@ import {
   replaceMatch,
   withinNode,
   withinRow,
+  withinListItem,
 } from "./replace-match.mjs";
 import { deleteTableRows, insertTableRows } from "./table-rows.mjs";
+import { deleteListItems, insertListItems } from "./list-items.mjs";
 import { REFUSED_FIELDS, setNode } from "./set-node.mjs";
 import { listStartWarning } from "./list-start-warning.mjs";
 import { insertOperation, insertedTypes, validAlignment } from "./node-registry.mjs";
@@ -328,14 +330,14 @@ export function validateEditFields(op) {
 // (model/flow-placement.mjs).
 const PLACE = ["block", "node"];
 const ADDRESSES = new Map([
-  ["insert_markdown", [["after_node_id", ["block", "node", "table-row"]]]],
+  ["insert_markdown", [["after_node_id", ["block", "node", "table-row", "list-item"]]]],
   ["insert_image", [["after_node_id", PLACE]]],
   ["insert_node", [["after_node_id", PLACE]]],
   [
     "delete_node",
     [
-      ["node_id", ["node", "table-row"]],
-      ["through_node_id", ["node", "table-row"]],
+      ["node_id", ["node", "table-row", "list-item"]],
+      ["through_node_id", ["node", "table-row", "list-item"]],
     ],
   ],
   [
@@ -354,9 +356,9 @@ const ADDRESSES = new Map([
     ],
   ],
   ["set_image", [["node_id", ["image"]]]],
-  ["replace_match", [["node_id", ["block", "node", "table-row"]]]],
-  ["format_match", [["node_id", ["block", "node", "table-row"]]]],
-  ["set_node", [["node_id", ["block", "node"]]]],
+  ["replace_match", [["node_id", ["block", "node", "table-row", "list-item"]]]],
+  ["format_match", [["node_id", ["block", "node", "table-row", "list-item"]]]],
+  ["set_node", [["node_id", ["block", "node", "list-item"]]]],
 ]);
 const anchorField = (field, value) =>
   (field === "after_node_id" && (value ?? null) === null) ||
@@ -386,9 +388,22 @@ const scoped = (op, target) =>
           end: target.end,
         },
       }
-    : target.kind === "node"
-      ? { ...op, [withinNode]: { start: target.start, end: target.end } }
-      : op;
+    : target.kind === "list-item"
+      ? {
+          ...op,
+          [withinNode]: { start: target.start, end: target.end },
+          [withinListItem]: {
+            listIndex: target.listIndex,
+            itemIndex: target.itemIndex,
+            listKind: target.listKind,
+            start: target.start,
+            end: target.end,
+            outerAt: target.outerAt,
+          },
+        }
+      : target.kind === "node"
+        ? { ...op, [withinNode]: { start: target.start, end: target.end } }
+        : op;
 const afterKey = (anchor) => (anchor && typeof anchor === "object" ? anchor.key : anchor);
 /** Whether a resolved after_node_id names a top-level node, so the insert
  * writes into that node's block. */
@@ -473,6 +488,20 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
         op: "insert_markdown",
         block: blockAddress(doc, at.after_node_id.key),
         ...(at.after_node_id.tableId && { table: at.after_node_id.tableId }),
+        nodes,
+      };
+    }
+    if (at.after_node_id?.kind === "list-item") {
+      const { nodes } = insertListItems(doc, at.after_node_id, op.markdown, {
+        trace,
+        touched,
+        budget: context.budget,
+        reads: context.reads,
+      });
+      return {
+        op: "insert_markdown",
+        block: blockAddress(doc, at.after_node_id.key),
+        ...(at.after_node_id.listId && { list: at.after_node_id.listId }),
         nodes,
       };
     }
@@ -697,6 +726,19 @@ function applyEdit(doc, op, at, { trace, touched, ...context }) {
         }),
         block: blockAddress(doc, target.key),
         type: "table-row",
+      };
+    }
+    if (target.kind === "list-item" || last.kind === "list-item") {
+      const { count } = deleteListItems(doc, op, { first: target, last }, trace, context.reads);
+      return {
+        op: "delete_node",
+        node_id: op.node_id,
+        ...(op.through_node_id !== undefined && {
+          through_node_id: op.through_node_id,
+          deleted: count,
+        }),
+        block: blockAddress(doc, target.key),
+        type: "list-item",
       };
     }
     return deleteNode(doc, op, { first: target, last }, trace, context.reads);

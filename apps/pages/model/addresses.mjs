@@ -27,6 +27,7 @@ import { spanNodeIds } from "./node-ids.mjs";
 import { spanImageIds } from "./image-ids.mjs";
 import { blockAddresses } from "./node-addresses.mjs";
 import { tableRowsInBlock } from "./table-rows.mjs";
+import { listItemsInBlock } from "./list-items.mjs";
 import { nativeRead, readKind } from "./native-read.mjs";
 import { refused } from "./edit-refusals.mjs";
 import { ADDRESS_PATTERN, MAX_ADDRESS } from "./address-shape.mjs";
@@ -72,8 +73,24 @@ function indexBlock(doc, key, reads) {
           });
         }
       }
+      const { items } = listItemsInBlock(doc, key, addresses);
+      for (const item of items) {
+        if (item.id !== null && !byId.has(item.id)) {
+          byId.set(item.id, {
+            kind: "list-item",
+            listIndex: item.listIndex,
+            itemIndex: item.itemIndex,
+            listId: nodes[item.listIndex]?.id ?? null,
+            listKind: item.listKind,
+            start: item.start,
+            end: item.end,
+            at: item.at,
+            outerAt: item.outerAt,
+          });
+        }
+      }
     } catch {
-      // Unreadable or unplaced blocks carry no table-row addresses.
+      // Unreadable or unplaced blocks carry no child addresses.
     }
   }
   for (const { id, at, index } of spanImageIds(doc, path, spans))
@@ -189,6 +206,18 @@ export function resolveAddress(index, address, field) {
       start: entry.start,
       end: entry.end,
     };
+  if (kind === "list-item")
+    return {
+      kind,
+      key,
+      listIndex: entry.listIndex,
+      itemIndex: entry.itemIndex,
+      listId: entry.listId,
+      listKind: entry.listKind,
+      start: entry.start,
+      end: entry.end,
+      outerAt: entry.outerAt,
+    };
   const { at: start, end } = nodes[entry.index];
   return { kind, key, index: entry.index, start, end };
 }
@@ -200,18 +229,22 @@ const KIND_USES = {
   image: "set_image changes it; to insert after it, name the node that holds it",
   "table-row":
     "replace_match, format_match, delete_node, and insert_markdown's after_node_id take it",
+  "list-item":
+    "replace_match, format_match, set_node, delete_node, and insert_markdown's after_node_id take it",
 };
 const WANTED = {
   block: "a block's id: the block field of the block's first outline entry",
   node: "a node's id from the outline",
   image: "an image's id from summary.images",
   "table-row": "a table row's id from a table's rows field",
+  "list-item": "a list item's id from a list's items field",
 };
 
 /** What `resolved` (resolveAddress) names, as a refusal says it: "a block",
- * "an image", "a table row", or the node's type with its article. */
+ * "an image", "a table row", "a list item", or the node's type with its article. */
 function addressLabel(doc, resolved) {
   if (resolved.kind === "table-row") return "a table row";
+  if (resolved.kind === "list-item") return "a list item";
   if (resolved.kind !== "node") return `${resolved.kind === "image" ? "an" : "a"} ${resolved.kind}`;
   let type = "node";
   try {
