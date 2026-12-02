@@ -1,18 +1,18 @@
 // @ts-check
-import { catalogDigest } from "../shared/widget-imports.mjs";
-import { isExecutableView } from "../shared/anywidget-view.mjs";
+import { catalogDigest } from "../shared/widget-imports.ts";
+import { isExecutableView } from "../shared/anywidget-view.ts";
 // Reading a stored view record (`pages.view`, model/view-doc.mjs): the
 // rules a host write keeps, shared by the host, which writes views, and the
 // viewer, which draws them. It imports no spec checker, so the viewer's
 // editor chunk reads views without the chart code.
-import { bindingOf } from "../shared/sources.mjs";
+import { bindingOf } from "../shared/sources.ts";
 export { bindingOf };
 import {
   MAX_VIEW_DATA,
   MAX_VIEW_TITLE,
   VIEW_REVISION_PATTERN,
   validDataName,
-} from "../shared/views.mjs";
+} from "../shared/views.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesSourceBinding} PagesSourceBinding

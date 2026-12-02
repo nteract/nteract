@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VirtualTimeScheduler, skip } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   PAGE_CARDS_BATCH,
   PAGE_CARDS_CONCURRENCY,

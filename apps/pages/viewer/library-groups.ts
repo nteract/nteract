@@ -161,7 +161,7 @@ export function groupAccent(section: { key?: string } | null | undefined): Libra
  */
 export function groupRows<T extends LibraryRowLike>(
   rows: readonly T[],
-  group: import("../shared/routes.mjs").LibraryGroup | unknown,
+  group: import("../shared/routes.ts").LibraryGroup | unknown,
   { now = Date.now(), locale, timeZone }: TimeFormatOptions & { now?: TimeInput } = {},
 ): LibraryRowSection<T>[] {
   if (group !== "project" && group !== "date")

@@ -24,10 +24,10 @@
 import { bodySearchMachine, bodySearchStart } from "./body-search-machine.ts";
 import { BODY_SEARCH_MEMORY } from "./body-search-loader.ts";
 import { Store } from "./store.ts";
-import { hasSearchableChar, libraryRequest, pagePath } from "../shared/routes.mjs";
+import { hasSearchableChar, libraryRequest, pagePath } from "../shared/routes.ts";
 
-export type LibraryAccess = import("../shared/routes.mjs").LibraryAccess;
-export type LibraryViewInput = import("../shared/routes.mjs").LibraryViewInput;
+export type LibraryAccess = import("../shared/routes.ts").LibraryAccess;
+export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
 export type BodySearchRequest = import("./body-search-machine.ts").BodySearchRequest;
 export type BodySearchState = import("./body-search-machine.ts").BodySearchState;
 export type BodySearchEvent = import("./body-search-machine.ts").BodySearchEvent;

@@ -80,7 +80,7 @@ import * as A from "@automerge/automerge/slim";
  * `author.principal` is the authenticated account. `displayName` and `driver`
  * are labels the writer supplies; they never authorize anything. `agent` is
  * `{ name?, model? }`, what a tool client said about itself when it created
- * the message (shared/client-provenance.mjs bounds). It is set once, only
+ * the message (shared/client-provenance.ts bounds). It is set once, only
  * under the `comment-agent` stamp, and is never verified identity.
  * comment-authority.mjs holds the per-author rules every incoming change from
  * a peer must pass.

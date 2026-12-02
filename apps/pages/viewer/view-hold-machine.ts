@@ -35,7 +35,7 @@
  *   next admitted connection looks the view up again.
  * - retireReplica: retire the replica, if there is one.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type ViewWaitRank = "fresh" | "missing";
 export type ViewHoldState =
@@ -144,7 +144,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: ViewHoldState,
   ...effects: ViewHoldEffectType[]
-): import("../shared/machine.mjs").TransitionResult<ViewHoldState, ViewHoldEffect> => ({
+): import("../shared/machine.ts").TransitionResult<ViewHoldState, ViewHoldEffect> => ({
   state,
   effects: effects.map((type) => ({ type })),
 });
@@ -152,7 +152,7 @@ const ok = (
 function transition(
   state: ViewHoldState,
   event: ViewHoldEvent,
-): import("../shared/machine.mjs").TransitionResult<ViewHoldState, ViewHoldEffect> {
+): import("../shared/machine.ts").TransitionResult<ViewHoldState, ViewHoldEffect> {
   switch (state.name) {
     case "closed":
       if (event.type === "hold") return ok({ name: "waiting", holders: 1, rank: "fresh" });

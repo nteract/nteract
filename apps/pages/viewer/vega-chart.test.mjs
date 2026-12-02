@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { of } from "rxjs";
 import { checkColumnSet } from "@nteract/output-frame/column-set";
-import { CHART_MAX_CELLS, CHART_MAX_ROWS } from "../shared/chart-spec.mjs";
-import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
+import { CHART_MAX_CELLS, CHART_MAX_ROWS } from "../shared/chart-spec.ts";
+import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import { chartSnapshot, mount, toColumnSet } from "./vega-chart.ts";
 import {
   cleanItem,

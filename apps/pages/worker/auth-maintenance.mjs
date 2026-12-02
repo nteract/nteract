@@ -21,7 +21,7 @@ import {
   OAUTH_REVOKED_TABLES,
 } from "./oauth-store.mjs";
 import { deleteExpiredProjectInvitations } from "./project-invitations.mjs";
-import { defineMachine } from "../shared/machine.mjs";
+import { defineMachine } from "../shared/machine.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
@@ -168,10 +168,10 @@ export const AUTH_SWEEP_PHASES = Object.freeze([
  * `persistFailed`.
  *
  * Effects: `delete` a batch, `persist` the cursor, `report` the finished run.
- * @type {import("../shared/machine.mjs").Machine<AuthSweepState, AuthSweepEvent, AuthSweepEffect>}
+ * @type {import("../shared/machine.ts").Machine<AuthSweepState, AuthSweepEvent, AuthSweepEffect>}
  */
 export const authSweepMachine = defineMachine(
-  /** @type {import("../shared/machine.mjs").MachineSpec<AuthSweepState, AuthSweepEvent, AuthSweepEffect>} */ ({
+  /** @type {import("../shared/machine.ts").MachineSpec<AuthSweepState, AuthSweepEvent, AuthSweepEffect>} */ ({
     name: "auth-sweep",
     states: ["idle", "deleting", "persisting", "done"],
     events: ["start", "deleted", "failed", "deadline", "persisted", "persistFailed"],
@@ -206,13 +206,26 @@ export const authSweepMachine = defineMachine(
       events: {
         start: (event) => {
           names(event.phases);
-          if (!(event.phase >= 0 && event.phase < event.phases.length)) throw Error("bad phase");
+          if (!(Number(event.phase) >= 0 && Number(event.phase) < event.phases.length))
+            throw Error("bad phase");
           if (!Number.isSafeInteger(event.rowBudget)) throw Error("bad rowBudget");
-          if (!(Number.isSafeInteger(event.batchLimit) && event.batchLimit >= 1))
+          if (
+            !(
+              typeof event.batchLimit === "number" &&
+              Number.isSafeInteger(event.batchLimit) &&
+              event.batchLimit >= 1
+            )
+          )
             throw Error("bad batchLimit");
         },
         deleted: (event) => {
-          if (!(Number.isSafeInteger(event.changes) && event.changes >= 0))
+          if (
+            !(
+              typeof event.changes === "number" &&
+              Number.isSafeInteger(event.changes) &&
+              event.changes >= 0
+            )
+          )
             throw Error("bad changes");
         },
         failed: (event) => {
@@ -285,7 +298,7 @@ export const authSweepMachine = defineMachine(
     },
   }),
 );
-/** @param {unknown} phases */
+/** @param {unknown} phases @returns {asserts phases is string[]} */
 function names(phases) {
   if (!Array.isArray(phases) || !phases.length || phases.some((p) => typeof p !== "string"))
     throw Error("phases must be non-empty names");
@@ -293,7 +306,7 @@ function names(phases) {
 /**
  * @param {SweepRun} run
  * @param {number} phase
- * @returns {import("../shared/machine.mjs").TransitionResult<AuthSweepState, AuthSweepEffect>}
+ * @returns {import("../shared/machine.ts").TransitionResult<AuthSweepState, AuthSweepEffect>}
  */
 function turn(run, phase) {
   const limit = Math.min(run.batchLimit, run.rowsLeft);
@@ -317,7 +330,7 @@ function turn(run, phase) {
  * @param {SweepRun} run
  * @param {SweepOutcome} outcome
  * @param {number} phase
- * @returns {import("../shared/machine.mjs").TransitionResult<AuthSweepState, AuthSweepEffect>}
+ * @returns {import("../shared/machine.ts").TransitionResult<AuthSweepState, AuthSweepEffect>}
  */
 function persist(run, outcome, phase) {
   const nextPhase = run.phases[phase];

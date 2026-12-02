@@ -15,11 +15,11 @@ import {
   derivedDocumentId,
   sourcesDocUuid,
   viewDocumentId as hostViewDocumentId,
-} from "../shared/document-ids.mjs";
+} from "../shared/document-ids.ts";
 import { until } from "../sync/test-helpers.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const SOURCES_ID = "5".repeat(32);

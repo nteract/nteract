@@ -75,7 +75,7 @@
  */
 import { pauseOf } from "./session-status.ts";
 export { pauseOf, pauseReason } from "./session-status.ts";
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type PauseReason = "auth" | "access" | "trash" | "reload";
 export type AccessPauseReason = "access" | "trash" | "reload";
@@ -524,7 +524,7 @@ function liveState(
 const ok = (
   state: ViewerSessionState,
   ...effects: ViewerSessionEffectType[]
-): import("../shared/machine.mjs").TransitionResult<ViewerSessionState, ViewerSessionEffect> => ({
+): import("../shared/machine.ts").TransitionResult<ViewerSessionState, ViewerSessionEffect> => ({
   state,
   effects: effects.map((type) => ({ type })),
 });
@@ -535,7 +535,7 @@ const ok = (
 function retire(
   event: { grant: GrantOutcome },
   { released = false }: { released?: boolean } = {},
-): import("../shared/machine.mjs").TransitionResult<ViewerSessionState, ViewerSessionEffect> {
+): import("../shared/machine.ts").TransitionResult<ViewerSessionState, ViewerSessionEffect> {
   const reason: RetireReason = event.grant === "revoked" ? "access" : "deleted";
   return released
     ? ok({ name: "retiring", reason, released: true }, "retire")
@@ -555,7 +555,7 @@ function pauseStep(
   name: "open" | "draining" | "archive",
   pause: PauseBreakdown,
 ):
-  | import("../shared/machine.mjs").TransitionResult<ViewerSessionState, ViewerSessionEffect>
+  | import("../shared/machine.ts").TransitionResult<ViewerSessionState, ViewerSessionEffect>
   | undefined {
   switch (event.type) {
     case "accessChanged": {
@@ -593,7 +593,7 @@ function closedState(
 function transition(
   state: ViewerSessionState,
   event: ViewerSessionEvent,
-): import("../shared/machine.mjs").TransitionResult<ViewerSessionState, ViewerSessionEffect> {
+): import("../shared/machine.ts").TransitionResult<ViewerSessionState, ViewerSessionEffect> {
   switch (state.name) {
     case "opening": {
       if (event.type === "opened")

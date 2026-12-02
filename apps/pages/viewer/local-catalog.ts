@@ -4,7 +4,7 @@
 // local-pages.ts owns the snapshot reads and merges, through this module's
 // one store instance.
 import { LocalStore } from "./local-store.ts";
-import { compareGrantGenerations, replicaGrantGeneration } from "../shared/grant-generation.mjs";
+import { compareGrantGenerations, replicaGrantGeneration } from "../shared/grant-generation.ts";
 
 export type LocalIdentity = { principal: string };
 export type LocalAccessRecord = {

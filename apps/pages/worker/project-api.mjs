@@ -12,8 +12,8 @@
  * Callers that still use the old names are refused before anything runs, so
  * no nonce is consumed and a retry with the new names applies once.
  */
-import { pagesPublicOrigin } from "../shared/public-origin.mjs";
-import { pageUrl, projectPath } from "../shared/routes.mjs";
+import { pagesPublicOrigin } from "../shared/public-origin.ts";
+import { pageUrl, projectPath } from "../shared/routes.ts";
 import { HttpError } from "./auth.mjs";
 import { PROJECT_CONTENT_OPERATIONS } from "./project-content.mjs";
 

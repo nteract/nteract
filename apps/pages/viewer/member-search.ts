@@ -6,7 +6,7 @@
 // One pure transition function holds the lifecycle. The stream around it
 // waits for typing to pause, asks the host, and cancels a search a newer
 // query replaces, so a slow answer never shows over a newer one.
-import { isLoopbackHost } from "../shared/public-origin.mjs";
+import { isLoopbackHost } from "../shared/public-origin.ts";
 import {
   BehaviorSubject,
   Observable,

@@ -11,7 +11,7 @@ import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotoc
 import { startImageSource } from "./fixtures/local-mcp-image-source.mjs";
 import { imageDownloadUrl, imageFileId, imagePng } from "./fixtures/local-mcp-images.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-import { pageUrl } from "../shared/routes.mjs";
+import { pageUrl } from "../shared/routes.ts";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN);
 const output = await smokeOutput();

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import worker from "../../output/worker.mjs";
 import { localFrameCsp } from "../local-frame-csp.mjs";
-import { OUTPUT_FRAME_PATH } from "../../shared/output-frame-paths.mjs";
+import { OUTPUT_FRAME_PATH } from "../../shared/output-frame-paths.ts";
 
 // An output host on `origin`: the output Worker's answers (the frame
 // bootstrap and /health) and the catalog files under `dir`, by revision.

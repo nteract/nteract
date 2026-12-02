@@ -6,7 +6,7 @@
 </picture>
 
 The Pages mark lives in [`brand/`](brand/): `pages-logo.svg` for light
-surfaces and `pages-logo-dark.svg` for dark ones. `shared/brand-mark.mjs`
+surfaces and `pages-logo-dark.svg` for dark ones. `shared/brand-mark.ts`
 inlines copies for the tab icon and the header brand; edit the files, then
 paste them there.
 
@@ -98,7 +98,7 @@ the main viewer or Worker bundles.
   count or start a new thread. Maximize, grid card captures, and Published Link
   Previews request a bounded PNG raster snapshot over the output frame's
   MessagePort rather than injecting SVG into the authenticated main DOM.
-- **Admission and budgets:** `shared/chart-spec.mjs` enforces structural
+- **Admission and budgets:** `shared/chart-spec.ts` enforces structural
   admission (plain JSON, depth <= 32, <= 64 KiB, Vega-Lite `$schema`, and named
   Page-source datasets with no `url`, inline `values`, or inline `datasets`).
   Datasets cap at 100,000 rows and 2,000,000 cells.

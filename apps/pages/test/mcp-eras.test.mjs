@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handleMcp, listedTools } from "../mcp.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
 
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
 const MODERN = "2026-07-28";

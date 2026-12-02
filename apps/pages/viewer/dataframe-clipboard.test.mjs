@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { parse, serialize } from "wordgard/doc";
 import { schema, PagesDataframe, filterPastedDataframes } from "./wordgard-model.ts";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const otherPage = "44444444-4444-4444-8444-444444444444";

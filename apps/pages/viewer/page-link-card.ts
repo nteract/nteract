@@ -41,8 +41,8 @@
 // contiguous fragments with one href are one link here (linkRun): one
 // target, and crossing between them keeps the card.
 import { EMPTY, Subject, combineLatest, distinctUntilChanged, map, switchMap, timer } from "rxjs";
-import { defineMachine, reject } from "../shared/machine.mjs";
-import { linkedTarget } from "../shared/page-links.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
+import { linkedTarget } from "../shared/page-links.ts";
 import { returnFocus } from "./editor-focus.ts";
 import { PAGE_LINK_CLASS, PROJECT_LINK_CLASS } from "./link-destination.ts";
 import { linkMenus } from "./link-menu.ts";
@@ -229,10 +229,10 @@ export const pageLinkCardMachine = defineMachine({
   transition(
     state: LinkCardState,
     event: LinkCardEvent,
-  ): import("../shared/machine.mjs").TransitionResult<LinkCardState, LinkCardEffect> {
+  ): import("../shared/machine.ts").TransitionResult<LinkCardState, LinkCardEffect> {
     const pending = (
       target: LinkCardTarget,
-    ): import("../shared/machine.mjs").TransitionResult<LinkCardState, LinkCardEffect> => ({
+    ): import("../shared/machine.ts").TransitionResult<LinkCardState, LinkCardEffect> => ({
       state: { name: "pending", target },
       effects: [{ type: "arm", ms: PAGE_LINK_OPEN_MS }],
     });
@@ -241,7 +241,7 @@ export const pageLinkCardMachine = defineMachine({
       target: LinkCardTarget,
       via: LinkCardVia,
       effects: LinkCardEffect[] = [],
-    ): import("../shared/machine.mjs").TransitionResult<LinkCardState, LinkCardEffect> => ({
+    ): import("../shared/machine.ts").TransitionResult<LinkCardState, LinkCardEffect> => ({
       state: { name: "open", target, via, held: false },
       effects: [...effects, { type: "load", kind: target.kind, id: target.id }],
     });
@@ -249,7 +249,7 @@ export const pageLinkCardMachine = defineMachine({
     const reopen = (
       changes: Partial<{ via: LinkCardVia; held: boolean }>,
       effects: LinkCardEffect[] = [],
-    ): import("../shared/machine.mjs").TransitionResult<LinkCardState, LinkCardEffect> => {
+    ): import("../shared/machine.ts").TransitionResult<LinkCardState, LinkCardEffect> => {
       const current = state as Extract<LinkCardState, { name: "open" | "closing" }>;
       return {
         state: { ...current, name: "open", ...changes },

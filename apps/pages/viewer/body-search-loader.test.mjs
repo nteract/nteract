@@ -1,9 +1,9 @@
 // The body-search load machine over every state and event, and
 // BodySearchLoader's interpretation of it.
 import assert from "node:assert/strict";
-import { defineMachine } from "../shared/machine.mjs";
+import { defineMachine } from "../shared/machine.ts";
 import test from "node:test";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   BODY_SEARCH_LOAD_REJECT as NO,
   bodySearchLoadMachine,

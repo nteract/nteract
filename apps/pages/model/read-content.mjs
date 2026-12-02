@@ -4,8 +4,8 @@ import { readableNodeIds } from "./node-ids.mjs";
 import { readableImageIds } from "./image-ids.mjs";
 import { tableRowsInBlock } from "./table-rows.mjs";
 import { listItemsInBlock } from "./list-items.mjs";
-import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
-import { readViewNode } from "../shared/views.mjs";
+import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
+import { readViewNode } from "../shared/views.ts";
 import { headingAnchorsByBlock } from "./heading-anchors.mjs";
 import { quotableNodeType } from "./richtext-notices.mjs";
 import {

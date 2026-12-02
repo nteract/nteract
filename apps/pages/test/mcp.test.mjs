@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SEARCH_TOOL, handleMcp as handleMcpRequest, listedTools, tools } from "../mcp.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
 import { logUsage } from "../worker/usage.mjs";
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };
 const handleMcp = (request, invoke, options) => handleMcpRequest(request, invoke, env, options);

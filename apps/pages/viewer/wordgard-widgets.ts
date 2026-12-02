@@ -4,7 +4,7 @@ import { Elt } from "wordgard/doc";
 import { CodeBlock, CodeBlockLanguage } from "./wordgard-model.ts";
 import { mermaidTitle } from "./mermaid-title.ts";
 import { diagramButton, diagramIcon, maximizeButton } from "./diagram-icons.ts";
-import { isDiagramLanguage } from "../shared/code-languages.mjs";
+import { isDiagramLanguage } from "../shared/code-languages.ts";
 import { openDiagramViewer } from "./diagram-viewer.ts";
 
 export type WGNode = import("wordgard/doc").Node;

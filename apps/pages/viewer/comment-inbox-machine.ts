@@ -80,7 +80,7 @@
  * through `through` for the rows of `view`, a ReadScope; `report` hands a failure that leaves rows on screen to
  * the screen's banner.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type InboxView = "waiting" | "unread" | "open" | "resolved";
 /** mark_comment_inbox_read's `view`: the rows a Mark all read covers. */

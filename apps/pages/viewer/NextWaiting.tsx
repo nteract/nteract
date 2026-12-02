@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Inbox as InboxIcon } from "lucide-react";
-import { pageTitleSlug } from "../shared/routes.mjs";
+import { pageTitleSlug } from "../shared/routes.ts";
 import { reloadGate } from "./build-freshness.ts";
 import { InboxNext } from "./comment-inbox-next.ts";
 import { useStore } from "./store.ts";

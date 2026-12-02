@@ -41,7 +41,7 @@
  * stops its copies; `insert` lands `token`'s paste with each copied table on
  * this Page and every other as its title.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type DataframeCopyState =
   | { name: "idle" }
@@ -133,7 +133,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: DataframeCopyState,
   effects: DataframeCopyEffect[] = [],
-): import("../shared/machine.mjs").TransitionResult<DataframeCopyState, DataframeCopyEffect> => ({
+): import("../shared/machine.ts").TransitionResult<DataframeCopyState, DataframeCopyEffect> => ({
   state,
   effects,
 });
@@ -146,7 +146,7 @@ const held = (
 function transition(
   state: DataframeCopyState,
   event: DataframeCopyEvent,
-): import("../shared/machine.mjs").TransitionResult<DataframeCopyState, DataframeCopyEffect> {
+): import("../shared/machine.ts").TransitionResult<DataframeCopyState, DataframeCopyEffect> {
   switch (event.type) {
     case "start":
       if (held(state)) return reject(state, REJECT.busy);

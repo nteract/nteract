@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
 import { sourceLine, sourceLineClock, sourceTime } from "./source-line.ts";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 
 const now = Date.parse("2026-11-14T17:00:00Z");
 const options = { locale: "en-US", timeZone: "America/Los_Angeles" };

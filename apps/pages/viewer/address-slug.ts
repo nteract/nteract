@@ -1,5 +1,5 @@
 // The open Page's title in the address bar: `/p/<id>/<slug>`, with the slug
-// pageTitleSlug derives from the title (shared/routes.mjs).
+// pageTitleSlug derives from the title (shared/routes.ts).
 //
 // The address follows the title, a rename typed here or one arriving from
 // another tab or person, once ADDRESS_SLUG_DEBOUNCE_MS pass with no further
@@ -14,7 +14,7 @@
 // This module reaches neither Automerge nor the editor, so the shell
 // (main.tsx) imports it directly.
 import { EMPTY, Subject, distinctUntilChanged, map, switchMap, timer } from "rxjs";
-import { pagePath, pageTitleSlug, readPageRoute } from "../shared/routes.mjs";
+import { pagePath, pageTitleSlug, readPageRoute } from "../shared/routes.ts";
 
 export type TitleSessionLike = {
   pageId: string;
@@ -23,7 +23,7 @@ export type TitleSessionLike = {
   subscribe: (listener: () => void) => () => void;
 };
 export type FollowTitleOptions = {
-  history?: import("../shared/routes.mjs").HistoryLike;
+  history?: import("../shared/routes.ts").HistoryLike;
   location?: { readonly href: string };
   scheduler?: import("rxjs").SchedulerLike;
 };

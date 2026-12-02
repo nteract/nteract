@@ -3,7 +3,7 @@ import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 

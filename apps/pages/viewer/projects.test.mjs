@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readPageRoute, projectPath, writePageRoute } from "../shared/routes.mjs";
+import { readPageRoute, projectPath, writePageRoute } from "../shared/routes.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { VirtualTimeScheduler } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   LOCATION_REJECT,
   LOCATION_RETRIES,

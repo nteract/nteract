@@ -97,7 +97,7 @@ import {
 import { wordgardViews } from "./wordgard-views.ts";
 import { viewHeights } from "./view-heights.ts";
 import { sourcesAnswer$ } from "./page-source-store.ts";
-import { DATASET_ACCEPT } from "../shared/dataset-assets.mjs";
+import { DATASET_ACCEPT } from "../shared/dataset-assets.ts";
 import { markdownShortcuts } from "./wordgard-shortcuts.ts";
 import { displaySymbols } from "./wordgard-symbols.ts";
 import { clickBelowFinalBlock, exitBlock, leaveFinalBlock } from "./wordgard-leave-block.ts";

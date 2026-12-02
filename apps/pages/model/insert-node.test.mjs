@@ -12,7 +12,7 @@ import {
 import { textPath, validateRich } from "./richtext.mjs";
 import { documentFeatures } from "./schema-features.mjs";
 import { decode, encode, PagesDataframe } from "./wordgard-doc.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { blockAddress, nodeAddresses } from "./addresses.mjs";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
@@ -407,7 +407,7 @@ test("an unreadable dataframe exposes none of its stored attrs in typed reads", 
 
 test("a peer-written dataframe's title reads back normalized and bounded", async () => {
   const { projectReadContent } = await import("./read-content.mjs");
-  const { DATAFRAME_TITLE_MAX } = await import("../shared/dataset-assets.mjs");
+  const { DATAFRAME_TITLE_MAX } = await import("../shared/dataset-assets.ts");
   const base = fresh();
   const id = orderedBlockIds(base)[0];
   const next = A.change(A.clone(base), (draft) =>

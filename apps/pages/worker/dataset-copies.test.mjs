@@ -9,7 +9,7 @@ import { world } from "./projects-fixture.mjs";
 import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.mjs";
 import { imageAssetKey } from "./image-assets.mjs";
 import { MAX_DATASET_COPIES, takeAssetHints } from "./dataset-copies.mjs";
-import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const origin = "https://pages.invalid";
 // A pyarrow table, shared with the upload tests.

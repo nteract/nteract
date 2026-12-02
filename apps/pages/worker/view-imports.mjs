@@ -1,14 +1,14 @@
 // @ts-check
-import { checkModuleImports, lexModuleImports } from "../shared/module-imports.mjs";
-import { standardImports } from "../shared/widget-imports.mjs";
+import { checkModuleImports, lexModuleImports } from "../shared/module-imports.ts";
+import { standardImports } from "../shared/widget-imports.ts";
 import {
   ESM_MEDIA_TYPE,
   MODULE_MEDIA_TYPE,
   OUTPUT_MAX_BYTES,
   OUTPUT_MAX_TOTAL_BYTES,
   isExecutableView,
-} from "../shared/anywidget-view.mjs";
-import { viewDependencies } from "../shared/view-dependencies.mjs";
+} from "../shared/anywidget-view.ts";
+import { viewDependencies } from "../shared/view-dependencies.ts";
 import { readSource } from "../model/sources-doc.mjs";
 import { boundVersion } from "../model/view-doc.mjs";
 import { fail } from "../model/view-record.mjs";
@@ -17,7 +17,7 @@ import { withTimeout } from "./catalog-index.mjs";
 /**
  * @typedef {import("../types/pages.d.ts").SourcesDoc} SourcesDoc
  * @typedef {import("../types/pages.d.ts").PagesSourceBinding} PagesSourceBinding
- * @typedef {import("../shared/module-imports.mjs").LexedModuleImports} LexedModuleImports
+ * @typedef {import("../shared/module-imports.ts").LexedModuleImports} LexedModuleImports
  * @typedef {"unbound" | "unread" | "too_large"} UncheckedModuleReason
  * @typedef {LexedModuleImports | { unchecked: UncheckedModuleReason }} ModuleReadResult
  * @typedef {{

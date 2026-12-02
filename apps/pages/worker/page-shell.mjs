@@ -1,6 +1,6 @@
 // @ts-check
 // The app shell for a Page link that carries a slug, `/p/<id>/<slug>`
-// (shared/routes.mjs isPageSlug). A link unfurler has no session, so it can
+// (shared/routes.ts isPageSlug). A link unfurler has no session, so it can
 // read nothing about the Page; the slug's words are the only title it gets.
 //
 // The slug is the link author's text and is trusted as a title: it names
@@ -15,9 +15,9 @@
 // asset is asked without the caller's conditional headers, so it always
 // answers the full shell, and the answer is `no-store`, so no cache keeps one
 // path's words for another.
-import { tabTitle } from "../shared/product.mjs";
+import { tabTitle } from "../shared/product.ts";
 import { escapeHtml, siteTags } from "./site-tags.mjs";
-import { pageSlugWords, readPageRoute } from "../shared/routes.mjs";
+import { pageSlugWords, readPageRoute } from "../shared/routes.ts";
 
 /**
  * @typedef {{ fetch(request: Request): Promise<Response> }} ShellAssetsBinding

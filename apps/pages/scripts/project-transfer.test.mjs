@@ -10,7 +10,7 @@ import { projectReadContent } from "../model/read-content.mjs";
 import { orderedBlockIds } from "../model/order.mjs";
 import { inspectAsset } from "../worker/image-assets.mjs";
 import { createHash } from "node:crypto";
-import { imageAssetUrl as assetPath } from "../shared/image-assets.mjs";
+import { imageAssetUrl as assetPath } from "../shared/image-assets.ts";
 import {
   BUNDLE_FORMAT,
   EDIT_BATCH,

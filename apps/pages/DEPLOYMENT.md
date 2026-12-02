@@ -466,7 +466,7 @@ nothing. Builds before a2c9d5dde don't know `automerge`, so a deployment that
 holds plain Automerge Pages can't run them.
 
 Each build receipt lists the modes its Worker opens as `record_storage`
-(`shared/record-storage.mjs`); the release manifest carries the receipt. A
+(`shared/record-storage.ts`); the release manifest carries the receipt. A
 receipt without the list counts as opening only the Subduction modes, which
 covers every build before the list existed, including a2c9d5dde and #4770.
 
@@ -1589,7 +1589,7 @@ use:
 
 - **30 days** on deployments with OAuth.
   OAuth grants keep a snapshot of the session's email proof for the grant's
-  lifetime (`OAUTH_REFRESH_SECONDS`, `shared/oauth-grant.mjs`). Page quota
+  lifetime (`OAUTH_REFRESH_SECONDS`, `shared/oauth-grant.ts`). Page quota
   and domain-view rules check those proofs against their own verification
   time, with no age limit. Retiring the key sooner silently drops quota and
   domain rules for older grants until the client signs in again.
@@ -2021,7 +2021,7 @@ applied.
 
 Set `PAGES_OUTPUT_FRAME_URL` in the deployment's Worker environment to use your
 own output host, for example `https://widgets.example.net/frame/v2/`. Without
-it, Pages uses `OUTPUT_FRAME_URL` in `shared/anywidget-view.mjs`. The URL must use
+it, Pages uses `OUTPUT_FRAME_URL` in `shared/anywidget-view.ts`. The URL must use
 HTTPS on a separate origin from `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, without
 credentials, query parameters or fragments. Use a separate registrable domain
 for untrusted widget code, and never put application cookies on that domain.
@@ -2045,7 +2045,7 @@ it from `apps/pages`, so that the build command runs in this package. Its
 `scripts/output-smoke.mjs`, it answers `pages-output-v2` with no id.
 
 The shell serves the frame paths in `OUTPUT_FRAME_PATHS`
-(`shared/output-frame-paths.mjs`), and the viewer mounts `OUTPUT_FRAME_PATH`,
+(`shared/output-frame-paths.ts`), and the viewer mounts `OUTPUT_FRAME_PATH`,
 one of them. Each path serves the frame's bootstrap document
 (`@nteract/output-frame/bootstrap`) with `Cache-Control: public,
 max-age=300, no-transform`; `/health` and every other answer stay

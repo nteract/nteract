@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   CONTENT_ACTIVITY_INTERVAL_MS as WINDOW,
   CONTENT_ACTIVITY_KEY,

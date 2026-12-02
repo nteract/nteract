@@ -89,7 +89,7 @@ import {
   SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
 } from "../model/search-sections.mjs";
-import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 
 /**
  * @template [T=Record<string, unknown>]

@@ -21,7 +21,7 @@
  * its build, so a deploy that retired this tab's chunks shows the reload
  * banner as a server change.
  */
-import { reject } from "../shared/machine.mjs";
+import { reject } from "../shared/machine.ts";
 
 export type EditorLoadState =
   | { name: "idle" }
@@ -42,7 +42,7 @@ export const REJECT = Object.freeze({
 function transition(
   state: EditorLoadState,
   event: EditorLoadEvent,
-): import("../shared/machine.mjs").TransitionResult<EditorLoadState, EditorLoadEffect> {
+): import("../shared/machine.ts").TransitionResult<EditorLoadState, EditorLoadEffect> {
   if (state.name === "idle") {
     if (event.type !== "start") throw new Error("The editor import has not started");
     return { state: { name: "loading" }, effects: [{ type: "import" }] };

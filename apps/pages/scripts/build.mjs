@@ -44,7 +44,7 @@ const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const dist = path.join(app, "dist");
 const expectedFingerprint = sourceFingerprint(app, { verifyInstalled: true }).sha256;
-// The Worker and viewer embed the same build id; shared/build-identity.mjs
+// The Worker and viewer embed the same build id; shared/build-identity.ts
 // reads it. Keep the length aligned with writeBuildReceipt's build_id.
 const buildDefine = { __PAGES_BUILD__: JSON.stringify(expectedFingerprint.slice(0, 12)) };
 // A failed in-place build must not leave an older receipt beside mixed outputs.
@@ -112,7 +112,7 @@ await writeAsset("sift-csv.wasm", await readFile(siftCsvWasmPath(app)));
 // The view library catalog, served by the Worker from
 // public/catalog/<revision>/ (worker/library-catalog.mjs). Only this build's
 // revision stays in public/. It is built before the viewer and the Worker,
-// which both carry its revision (shared/library-catalog.mjs): the Worker
+// which both carry its revision (shared/library-catalog.ts): the Worker
 // records it on every view save, and the viewer loads it for a view whose
 // pinned catalog this host doesn't serve.
 await rm(path.join(dist, LIBRARY_CATALOG_DIRECTORY), { recursive: true, force: true });

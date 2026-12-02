@@ -1,5 +1,5 @@
 // @ts-check
-import { scheduledTasks } from "../shared/schedule.mjs";
+import { scheduledTasks } from "../shared/schedule.ts";
 import { runAuthMaintenance } from "./auth-maintenance.mjs";
 import { runUsageMaintenance } from "./usage-store.mjs";
 

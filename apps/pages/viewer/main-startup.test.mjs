@@ -8,8 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { SERVER_UNREACHABLE_ACTION } from "./alerts.ts";
-import { PRODUCT_NAME } from "../shared/product.mjs";
-import { readPageRoute } from "../shared/routes.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
+import { readPageRoute } from "../shared/routes.ts";
 
 // Sign-out leaves for / through location.href, a navigation jsdom can't
 // follow. Every other jsdom error still prints.

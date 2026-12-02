@@ -61,7 +61,7 @@
  * reports an answer's `waiting` count; `recount` asks for the count again;
  * `cancel` drops every timer and request in flight.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type MarkStatus = "pending" | "sending" | "sent" | "retryHeld" | "resending";
 export type Mark = {
@@ -109,30 +109,43 @@ export type MarksEffect =
 export type MarksStep = { state: MarksState; effects: MarksEffect[]; rejected?: string };
 
 /** The key of one mark: its Page, account, thread and message. */
-export const markId = ({ page_id, principal, thread_id, message_id }: MarkTarget) =>
+export const markId = ({
+  page_id,
+  principal,
+  thread_id,
+  message_id,
+}: Partial<Record<keyof MarkTarget, unknown>>) =>
   JSON.stringify([page_id, principal, thread_id, message_id]);
 
-const check = (condition: boolean, message: string) => {
+function check(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
-};
+}
 
 const isText = (value: unknown) => typeof value === "string" && value !== "";
 
-const isRequest = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0;
+const isRequest = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const STATUSES = ["pending", "sending", "sent", "retryHeld", "resending"];
 /** Statuses with a request in flight. */
 const FLYING = new Set(["sending", "resending"]);
 /** Statuses of a mark the server hasn't kept and that isn't in flight. */
 const UNCONFIRMED = new Set(["pending", "retryHeld"]);
 
-const checkState = (value: MarksState) => {
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const checkState = (value: Record<string, unknown>) => {
   check(isRequest(value.next), "next must be a request number");
-  check(value.marks !== null && typeof value.marks === "object", "marks must be an object");
-  check(value.flights !== null && typeof value.flights === "object", "flights must be an object");
+  check(isRecord(value.marks), "marks must be an object");
+  check(isRecord(value.flights), "flights must be an object");
   check(typeof value.recount === "boolean", "recount is a boolean");
   for (const [id, mark] of Object.entries(value.marks)) {
+    check(isRecord(mark), `mark ${id} must be an object`);
     check(id === markId(mark), `mark ${id} is keyed by its target`);
-    check(STATUSES.includes(mark.status), `mark ${id} has no status`);
+    check(
+      typeof mark.status === "string" && STATUSES.includes(mark.status),
+      `mark ${id} has no status`,
+    );
     const waiting = mark.status === "pending" || mark.status === "sent";
     check(waiting ? mark.request === null : isRequest(mark.request), `mark ${id} request`);
     if (FLYING.has(mark.status))
@@ -144,13 +157,13 @@ const checkState = (value: MarksState) => {
   }
 };
 
-const checkTarget = (value: Extract<MarksEvent, { type: "mark" }>) => {
+const checkTarget = (value: Record<string, unknown>) => {
   for (const key of ["page_id", "thread_id", "message_id"] as const)
     check(isText(value[key]), `${key} is required`);
   check(value.principal === null || isText(value.principal), "principal is text or null");
 };
 
-const checkBatch = (value: Pick<MarkTarget, "page_id" | "principal">) => {
+const checkBatch = (value: Record<string, unknown>) => {
   check(isText(value.page_id), "page_id is required");
   check(isText(value.principal), "principal is required");
 };
@@ -176,34 +189,42 @@ export const marksSpec = Object.freeze({
     events: {
       mark: checkTarget,
       flush: checkBatch,
-      answered: (value: Extract<MarksEvent, { type: "answered" }>) => {
+      answered: (value: Record<string, unknown>) => {
         check(isRequest(value.request), "request is required");
         check(typeof value.held === "boolean", "held is a boolean");
         check(
-          value.waiting === null || (Number.isSafeInteger(value.waiting) && value.waiting >= 0),
+          value.waiting === null ||
+            (typeof value.waiting === "number" &&
+              Number.isSafeInteger(value.waiting) &&
+              value.waiting >= 0),
           "waiting is a count or null",
         );
       },
-      failed: (value: Extract<MarksEvent, { type: "failed" }>) => {
+      failed: (value: Record<string, unknown>) => {
         check(isRequest(value.request), "request is required");
         check(typeof value.stop === "boolean", "stop is a boolean");
       },
-      retry: (value: Extract<MarksEvent, { type: "retry" }>) =>
+      retry: (value: Record<string, unknown>) =>
         check(isRequest(value.request), "request is required"),
       stop: () => {},
       reset: () => {},
     },
     effects: {
       batch: checkBatch,
-      send: (value: Extract<MarksEffect, { type: "send" }>) => {
+      send: (value: Record<string, unknown>) => {
         check(isRequest(value.request), "request is required");
         checkBatch(value);
         check(Array.isArray(value.marks) && value.marks.length > 0, "marks are required");
       },
-      hold: (value: Extract<MarksEffect, { type: "hold" }>) =>
+      hold: (value: Record<string, unknown>) =>
         check(isRequest(value.request), "request is required"),
-      observe: (value: Extract<MarksEffect, { type: "observe" }>) =>
-        check(Number.isSafeInteger(value.waiting) && value.waiting >= 0, "waiting is a count"),
+      observe: (value: Record<string, unknown>) =>
+        check(
+          typeof value.waiting === "number" &&
+            Number.isSafeInteger(value.waiting) &&
+            value.waiting >= 0,
+          "waiting is a count",
+        ),
       recount: () => {},
       cancel: () => {},
     },

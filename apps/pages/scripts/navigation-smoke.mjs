@@ -3,7 +3,7 @@
 import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const browser = await launchSmokeBrowser();
 const errors = [];

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { filter, firstValueFrom } from "rxjs";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import { maintainBrowserSession } from "./browser-session.ts";
 import { sessionRefreshMachine } from "./session-refresh-machine.ts";
 import { OUTAGE_MS } from "./reconnect-machine.ts";

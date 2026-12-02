@@ -28,7 +28,7 @@ import {
   throttleTime,
   timer,
 } from "rxjs";
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { captureAllowed } from "./card-raster.ts";
 
 export type PageAutomergeDoc = import("@automerge/automerge/slim").Doc<
@@ -238,7 +238,7 @@ export const cardCaptureMachine = defineMachine({
   transition(
     state: CardCaptureState,
     event: CardCaptureEvent,
-  ): import("../shared/machine.mjs").TransitionResult<CardCaptureState, CardCaptureEffect> {
+  ): import("../shared/machine.ts").TransitionResult<CardCaptureState, CardCaptureEffect> {
     const effects: CardCaptureEffect[] = [];
     if (state.name === "stopped") return reject(state, "stopped");
     switch (event.type) {

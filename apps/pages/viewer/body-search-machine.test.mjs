@@ -1,7 +1,7 @@
 // The library's body-search machine over every state and event.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   BODY_SEARCH_REJECT as NO,
   bodySearchMachine,

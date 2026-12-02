@@ -10,11 +10,11 @@ import {
 } from "../agent-media-guides.mjs";
 import { agentGuide } from "../agent-guide.mjs";
 import { validateSourceOperation } from "../model/sources-doc.mjs";
-import { inspectOutputAsset } from "../shared/output-assets.mjs";
-import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.mjs";
+import { inspectOutputAsset } from "../shared/output-assets.ts";
+import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { validateViewOperation } from "../model/view-doc.mjs";
 import { validateEditFields, validateNodeInsertion } from "../model/page.mjs";
-import { compileAnywidgetSpec } from "../shared/anywidget-spec.mjs";
+import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
 import { widgetState } from "@nteract/output-frame/schema";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 import { tools } from "../mcp.mjs";

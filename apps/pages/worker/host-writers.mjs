@@ -1,5 +1,5 @@
 // @ts-check
-import { cbor } from "../shared/cbor.mjs";
+import { cbor } from "../shared/cbor.ts";
 import { authorOf, boundedWriter } from "../model/author.mjs";
 
 /**

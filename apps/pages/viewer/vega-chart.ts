@@ -4,10 +4,10 @@
 // inside the cross-origin sandboxed frame using the catalog's
 // @nteract/vega-chart module.
 import { mountModuleOutput, readHostContext } from "@nteract/output-frame";
-import { ESM_MEDIA_TYPE, OUTPUT_FRAME_URL } from "../shared/anywidget-view.mjs";
-import { CHART_MAX_CELLS, CHART_MAX_ROWS, checkChartSpec } from "../shared/chart-spec.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
+import { ESM_MEDIA_TYPE, OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { CHART_MAX_CELLS, CHART_MAX_ROWS, checkChartSpec } from "../shared/chart-spec.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import { maximizeButton } from "./diagram-icons.ts";
 import { openImageViewer } from "./diagram-viewer.ts";
 import { registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshots.ts";

@@ -1,13 +1,13 @@
 // @ts-check
 import { randomSecret, secretHash } from "@nteract/session";
-import { pagesPublicOrigin } from "../shared/public-origin.mjs";
+import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { identityProvider } from "../identity-provider.mjs";
 import { authsuPrincipalNamespace } from "./authsu-config.mjs";
 import { kiloPrincipalNamespace } from "./kilo-config.mjs";
 import { tailscalePrincipalNamespace } from "./tailscale-config.mjs";
 import { isolateSetup } from "./isolate-setup.mjs";
 import { logAuthEvent } from "./auth-events.mjs";
-import { OAUTH_REFRESH_REUSE_SECONDS, OAUTH_REFRESH_SECONDS } from "../shared/oauth-grant.mjs";
+import { OAUTH_REFRESH_REUSE_SECONDS, OAUTH_REFRESH_SECONDS } from "../shared/oauth-grant.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv

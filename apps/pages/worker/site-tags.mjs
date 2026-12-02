@@ -10,20 +10,20 @@
 // the same renderer, so the two stay one shape.
 //
 // The image is the deployment's card, served at SOCIAL_CARD_PATH. By default
-// that is the product's card (shared/social-card.mjs, drawn by
+// that is the product's card (shared/social-card.ts, drawn by
 // scripts/social-card.mjs). A deployment that sets PAGES_SOCIAL_CARD to the
 // key of its own card in PAGES_ASSETS serves that one instead (socialCard).
 // A relative URL fails in most unfurlers, so tags that carry it need the
 // origin. The URL carries the card's version: services keep an image by its
 // URL, so a new card must be a new URL.
-import { PRODUCT_DESCRIPTION, PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_DESCRIPTION, PRODUCT_NAME } from "../shared/product.ts";
 import {
   SOCIAL_CARD_BASE64,
   SOCIAL_CARD_HEIGHT,
   SOCIAL_CARD_PATH,
   SOCIAL_CARD_VERSION,
   SOCIAL_CARD_WIDTH,
-} from "../shared/social-card.mjs";
+} from "../shared/social-card.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv

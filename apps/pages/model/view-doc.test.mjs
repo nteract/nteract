@@ -1,5 +1,5 @@
 // A view's own document (model/view-doc.mjs) and the spec check its write
-// runs (shared/view-spec.mjs). The host contract is worker/views.test.mjs.
+// runs (shared/view-spec.ts). The host contract is worker/views.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
@@ -12,8 +12,8 @@ import {
   viewSummary,
 } from "./view-doc.mjs";
 import { setSources, sourcesGenesis } from "./sources-doc.mjs";
-import { checkChartSpec } from "../shared/chart-spec.mjs";
-import { VIEW_SPEC_MAX_BYTES, checkViewSpec } from "../shared/view-spec.mjs";
+import { checkChartSpec } from "../shared/chart-spec.ts";
+import { VIEW_SPEC_MAX_BYTES, checkViewSpec } from "../shared/view-spec.ts";
 
 const uuid = "11111111-1111-4111-8111-111111111111";
 const by = { principal: "account:a", displayName: "A", driver: "Agent" };

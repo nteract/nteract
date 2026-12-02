@@ -4,14 +4,14 @@
 // that store, and React keeps only local UI state.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Boxes, Plus } from "lucide-react";
-import { isPlainNavigation } from "../shared/routes.mjs";
+import { isPlainNavigation } from "../shared/routes.ts";
 import { Listing, listingView, projectRow, projectsRequest } from "./listing.ts";
 import { useStore } from "./store.ts";
 import { timeCell } from "./relative-time.ts";
 import { ProjectCreator } from "./ProjectCreator.tsx";
 
 export type IndexKind = "pages" | "projects";
-export type LibraryRequest = import("../shared/routes.mjs").LibraryRequest;
+export type LibraryRequest = import("../shared/routes.ts").LibraryRequest;
 export type ListingViewModel = {
   loading?: boolean;
   loadingMore?: boolean;

@@ -10,7 +10,7 @@ import { documentFeatures } from "./schema-features.mjs";
 import { decode, encode } from "./wordgard-doc.mjs";
 import { blockAddress, nodeAddresses } from "./addresses.mjs";
 import { imageIds } from "./image-ids.mjs";
-import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "rich_edits", title: "Rich edits" }));

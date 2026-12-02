@@ -17,9 +17,9 @@ import {
   isExecutableView,
   ANYWIDGET_MEDIA_TYPE,
   MODULE_MEDIA_TYPE,
-} from "../shared/anywidget-view.mjs";
-import { parseAssetPath } from "../shared/dataset-assets.mjs";
-import { viewDependencies } from "../shared/view-dependencies.mjs";
+} from "../shared/anywidget-view.ts";
+import { parseAssetPath } from "../shared/dataset-assets.ts";
+import { viewDependencies } from "../shared/view-dependencies.ts";
 import { sourcesAnswer } from "./page-source-store.ts";
 import { Store } from "./store.ts";
 

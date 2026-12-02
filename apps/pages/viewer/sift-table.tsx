@@ -6,7 +6,7 @@
 import { createRoot } from "react-dom/client";
 import { SiftTable, loadTableFile, setWasmUrl } from "@nteract/sift";
 import { SIFT_CSS, SIFT_WASM_URL } from "pages-sift-assets";
-import { PARQUET_MEDIA_TYPE, parseAssetPath } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE, parseAssetPath } from "../shared/dataset-assets.ts";
 import { assetPath } from "./dataframe-binding.ts";
 import { normalizedBytes } from "./normalized-bytes.ts";
 import { DATAFRAME_LIMITS, ensureSiftStyles, fetchDataset } from "./sift-dataset.ts";

@@ -22,7 +22,7 @@ import {
   revokeOAuthToken,
   rotateRefreshToken,
 } from "./oauth-store.mjs";
-import { OAUTH_REFRESH_REUSE_SECONDS } from "../shared/oauth-grant.mjs";
+import { OAUTH_REFRESH_REUSE_SECONDS } from "../shared/oauth-grant.ts";
 
 // Actual SQLite, with D1 batches executed as transactions. Failure injection
 // happens between statements so rollback protects more than a mocked call count.

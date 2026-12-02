@@ -29,7 +29,7 @@ import {
   readPageRoute,
   rememberScroll,
   writeRoute,
-} from "../shared/routes.mjs";
+} from "../shared/routes.ts";
 import {
   SEEK_MS,
   SETTLE_MS,
@@ -46,7 +46,7 @@ export type HeadingScroll = import("./heading-scroll.ts").HeadingScroll;
 export type HeadingScrollTarget = import("./heading-scroll.ts").HeadingScrollTarget;
 export type HeadingScrollEvent = import("./heading-scroll.ts").HeadingScrollEvent;
 export type InAppTargetRoute = Extract<
-  import("../shared/routes.mjs").PageRoute,
+  import("../shared/routes.ts").PageRoute,
   { kind: "page" | "project" }
 >;
 export type HoveredHeading = { anchor: string; text: string; top: number; left: number };

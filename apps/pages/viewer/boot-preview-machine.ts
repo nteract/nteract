@@ -30,7 +30,7 @@
  * Effects: `release` drops the interpreter's hold on the early request and
  * the preview, once, on retirement.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type BootPreviewRetireReason =
   | "signed-out"
@@ -197,7 +197,7 @@ export const REJECT = Object.freeze({
 
 const retire = (
   reason: BootPreviewRetireReason,
-): import("../shared/machine.mjs").TransitionResult<BootPreviewState, BootPreviewEffect> => ({
+): import("../shared/machine.ts").TransitionResult<BootPreviewState, BootPreviewEffect> => ({
   state: { name: "retired", reason },
   effects: [{ type: "release" }],
 });
@@ -206,7 +206,7 @@ const show = (
   pageId: string,
   principal: string,
   preview: BootPreviewData,
-): import("../shared/machine.mjs").TransitionResult<BootPreviewState, BootPreviewEffect> => ({
+): import("../shared/machine.ts").TransitionResult<BootPreviewState, BootPreviewEffect> => ({
   state: { name: "shown", pageId, principal, preview },
   effects: [],
 });
@@ -214,7 +214,7 @@ const show = (
 function transition(
   state: BootPreviewState,
   event: BootPreviewEvent,
-): import("../shared/machine.mjs").TransitionResult<BootPreviewState, BootPreviewEffect> {
+): import("../shared/machine.ts").TransitionResult<BootPreviewState, BootPreviewEffect> {
   if (state.name === "retired") return reject(state, REJECT.retired);
   if (event.type === "start")
     return state.name === "idle"

@@ -4,8 +4,8 @@
 import * as A from "@automerge/automerge/slim";
 import { updateSpansConfig } from "./marks.mjs";
 import { stampSpans } from "./schema-features.mjs";
-import { DATAFRAME_BLOCK, dataframeAttrs } from "../shared/dataset-assets.mjs";
-import { VIEW_BLOCK, readViewNode } from "../shared/views.mjs";
+import { DATAFRAME_BLOCK, dataframeAttrs } from "../shared/dataset-assets.ts";
+import { VIEW_BLOCK, readViewNode } from "../shared/views.ts";
 import {
   decode,
   schema,

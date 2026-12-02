@@ -6,9 +6,9 @@ import {
   authSweepMachine,
   runAuthMaintenance,
 } from "./auth-maintenance.mjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { runScheduled } from "./scheduled.mjs";
-import { AUTH_CRON, USAGE_CRON, scheduledTasks } from "../shared/schedule.mjs";
+import { AUTH_CRON, USAGE_CRON, scheduledTasks } from "../shared/schedule.ts";
 
 // Actual SQLite behind the D1 surface the sweep uses; batches are transactions.
 class SqliteD1 {

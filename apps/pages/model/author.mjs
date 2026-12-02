@@ -38,7 +38,7 @@ export function authorOf(identity, agent) {
 /**
  * The longest attribution labels a stored writer keeps, in UTF-16 code units.
  * They are the bounds those values already have where they enter: an agent's
- * name and model (shared/client-provenance.mjs), a driver label
+ * name and model (shared/client-provenance.ts), a driver label
  * (worker/auth.mjs and worker/oauth-clients.mjs), and a display name as the
  * Kilo exchange keeps it (worker/kilo-exchange.mjs). The account principal is
  * the authenticated identity and is stored whole.

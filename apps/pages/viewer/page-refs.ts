@@ -54,7 +54,7 @@
 // of any kind when the reader comes back to the tab; and through the card
 // on a hover. A hidden tab asks for labeled links only when an editor draws.
 import { timer } from "rxjs";
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { getJson } from "./request.ts";
 import { Store } from "./store.ts";
 
@@ -287,7 +287,7 @@ export const pageRefMachine = defineMachine({
   transition(
     state: PageRefState,
     event: PageRefEvent,
-  ): import("../shared/machine.mjs").TransitionResult<PageRefState, PageRefEffect> {
+  ): import("../shared/machine.ts").TransitionResult<PageRefState, PageRefEffect> {
     switch (event.type) {
       case "wanted": {
         if (state.name === "idle")
@@ -425,7 +425,7 @@ export const pageRefPoolMachine = defineMachine({
   transition(
     state: PageRefPoolState,
     event: PageRefPoolEvent,
-  ): import("../shared/machine.mjs").TransitionResult<PageRefPoolState, PageRefPoolEffect> {
+  ): import("../shared/machine.ts").TransitionResult<PageRefPoolState, PageRefPoolEffect> {
     const { waiting, busy, slots } = state;
     switch (event.type) {
       case "queued":
@@ -517,7 +517,7 @@ export const pageRefAccessMachine = defineMachine({
   transition(
     state: PageRefAccessState,
     event: PageRefAccessEvent,
-  ): import("../shared/machine.mjs").TransitionResult<PageRefAccessState, PageRefAccessEffect> {
+  ): import("../shared/machine.ts").TransitionResult<PageRefAccessState, PageRefAccessEffect> {
     switch (event.type) {
       case "refused":
         if (state.name === "held") return reject(state, "already held");

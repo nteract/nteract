@@ -3,7 +3,7 @@
 // the grid (PageCardImage.tsx) and the shrink pass (card-shrink.ts) share
 // it. It imports no editor, document or rasterizer code, so the library's
 // first download can hold it.
-import { CARD_IMAGE_MAX_BYTES } from "../shared/card-images.mjs";
+import { CARD_IMAGE_MAX_BYTES } from "../shared/card-images.ts";
 
 export type NavigatorCapabilities =
   | Navigator

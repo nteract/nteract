@@ -4,7 +4,7 @@ import { commentsGenesis } from "../model/comments-doc.mjs";
 import { documentFeatures } from "../model/schema-features.mjs";
 import { sourcesGenesis } from "../model/sources-doc.mjs";
 import { viewGenesis } from "../model/view-doc.mjs";
-import { SOURCES_LABEL, VIEW_LABEL } from "../shared/document-ids.mjs";
+import { SOURCES_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
 import { BLOCKING, commentAdmission } from "../sync/comments.mjs";
 import { Refusal } from "../sync/host.mjs";
 import { COMMENTS_LABEL } from "./comments-store.mjs";
@@ -96,7 +96,7 @@ import { COMMENTS_LABEL } from "./comments-store.mjs";
 //                   writeAccess is null
 //   derived         optional: `{ label, genesis(uuid) }` for a document the
 //                   host derives from the Page: its UUID derived from the
-//                   Page ID and `label` (shared/document-ids.mjs
+//                   Page ID and `label` (shared/document-ids.ts
 //                   derivedDocUuid), its first change the fixed `genesis`,
 //                   so creating it twice stores one document
 //   keyed           optional: true for a type a Page holds several documents

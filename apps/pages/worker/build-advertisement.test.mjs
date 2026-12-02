@@ -7,7 +7,7 @@ import {
   MIN_VIEWER_PROTOCOL,
   MIN_VIEWER_PROTOCOL_HEADER,
   PAGES_BUILD,
-} from "../shared/build-identity.mjs";
+} from "../shared/build-identity.ts";
 
 const origin = "http://localhost:9894";
 

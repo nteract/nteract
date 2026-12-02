@@ -1,7 +1,7 @@
 import { browserSessionResponse, publicIdentity } from "./response-values.ts";
 import { exceptionMessage } from "./error-message.ts";
 import * as A from "@automerge/automerge";
-import { parseGrantGeneration } from "../shared/grant-generation.mjs";
+import { parseGrantGeneration } from "../shared/grant-generation.ts";
 import {
   BehaviorSubject,
   asapScheduler,
@@ -19,7 +19,7 @@ import {
   take,
   timer,
 } from "rxjs";
-import { documentIdToBinary } from "../shared/automerge-url.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.ts";
 import { SyncClient } from "../sync/client.mjs";
 import { DocStore } from "../sync/doc-store.mjs";
 import { IdbByteStore } from "../sync/idb-byte-store.mjs";
@@ -51,8 +51,8 @@ import { CatchUp } from "./catch-up.ts";
 import { CATCH_UP_LIMIT_MS } from "./catch-up-machine.ts";
 import { BACKEND_LIMITS } from "../model/limits.mjs";
 import { BUILD_FORMATS } from "../model/document-types.mjs";
-import { MISSING_EDITS_MESSAGE } from "../shared/receipts.mjs";
-import { admissionCloseOutcome } from "../shared/admission.mjs";
+import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
+import { admissionCloseOutcome } from "../shared/admission.ts";
 import { isTransientFailure, isUnansweredFailure, request } from "./request.ts";
 import { connectUrl, requestConnect } from "./early-session.ts";
 import { SERVER_UNREACHABLE } from "./alerts.ts";
@@ -76,7 +76,7 @@ import {
   derivedDocumentId,
   sourcesDocUuid,
   viewDocumentId as deriveViewDocumentId,
-} from "../shared/document-ids.mjs";
+} from "../shared/document-ids.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { fullStatus, overlayStatus, viewerSyncStatusMachine } from "./sync-status-machine.ts";
 import { FORMAT_GATE_INITIAL, PAGE_FORMAT_UNSUPPORTED, formatGateStep } from "./format-gate.ts";

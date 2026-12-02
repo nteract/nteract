@@ -19,7 +19,7 @@ import { build } from "esbuild";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { releaseFilesOf } from "./stage-artifacts.mjs";
 import { USAGE_D1 } from "./d1-databases.mjs";
-import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.mjs";
+import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.ts";
 import { browserMermaidPlugin, mermaidSource } from "./browser-mermaid.mjs";
 import {
   CRITICAL_PATH_CEILING,
@@ -47,8 +47,8 @@ import {
   FAVICON_HREF,
   FAVICON_LINK,
   TAB_ICON_HREF,
-} from "../shared/brand-mark.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+} from "../shared/brand-mark.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 
@@ -195,12 +195,12 @@ for (const fails of [true, false])
           ].join("\n"),
         );
         for (const name of [
-          "anywidget-view.mjs",
-          "output-frame-paths.mjs",
-          "viewer-csp.mjs",
-          "brand-mark.mjs",
-          "product.mjs",
-          "schedule.mjs",
+          "anywidget-view.ts",
+          "output-frame-paths.ts",
+          "viewer-csp.ts",
+          "brand-mark.ts",
+          "product.ts",
+          "schedule.ts",
         ])
           write(
             `shared/${name}`,
@@ -444,7 +444,7 @@ test("the blocking theme asset applies preferences without loading the editor", 
     Object.keys(result.metafile.inputs)
       .map((file) => path.basename(file))
       .sort(),
-    ["early-session.ts", "routes.mjs", "theme-bootstrap.ts", "theme.ts", "wasm-preload.ts"],
+    ["early-session.ts", "routes.ts", "theme-bootstrap.ts", "theme.ts", "wasm-preload.ts"],
   );
   const classes = new Set();
   const root = {
@@ -950,7 +950,7 @@ test("the Worker's own pages load the hashed theme and stylesheet", async () => 
   });
   assert.throws(() => shellAssetDefine(files.filter((file) => file !== theme)), /one hashed theme/);
   const result = await build({
-    entryPoints: [path.join(app, "shared/shell-assets.mjs")],
+    entryPoints: [path.join(app, "shared/shell-assets.ts")],
     bundle: true,
     write: false,
     format: "esm",
@@ -966,7 +966,7 @@ test("the Worker's own pages load the hashed theme and stylesheet", async () => 
     [theme.slice("public".length), styles.slice("public".length)],
   );
   // Unbundled code keeps the source names.
-  const shell = await import("../shared/shell-assets.mjs");
+  const shell = await import("../shared/shell-assets.ts");
   assert.deepEqual([shell.THEME_SCRIPT, shell.STYLESHEET], ["/theme.js", "/app.css"]);
 });
 

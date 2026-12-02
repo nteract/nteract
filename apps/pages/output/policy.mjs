@@ -3,7 +3,7 @@
 // They live beside output/worker.mjs, not in it, because that module is the
 // Worker's entry and may export only its handler: workerd refuses an entry
 // module with any other export.
-import { PAGES_BUILD } from "../shared/build-identity.mjs";
+import { PAGES_BUILD } from "../shared/build-identity.ts";
 
 // The bundle names its build: scripts/build.mjs defines __PAGES_BUILD__ as the
 // build receipt's build_id, so a deployer can match the deployed shell to a

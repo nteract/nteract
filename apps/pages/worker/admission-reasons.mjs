@@ -1,5 +1,5 @@
 // @ts-check
-import { ADMISSION_OUTCOMES } from "../shared/admission.mjs";
+import { ADMISSION_OUTCOMES } from "../shared/admission.ts";
 
 /**
  * @typedef {keyof typeof ADMISSION_REASONS} AdmissionReason

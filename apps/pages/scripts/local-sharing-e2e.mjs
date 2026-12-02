@@ -272,7 +272,7 @@ try {
         await rename(from, to);
         continue;
       }
-      // The build id sits in whichever viewer script holds build-identity.mjs.
+      // The build id sits in whichever viewer script holds shared/build-identity.ts.
       const source = await readFile(from, "utf8");
       if (source.includes(JSON.stringify(buildId))) embedded = true;
       await writeFile(

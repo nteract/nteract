@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cbor } from "../shared/cbor.mjs";
+import { cbor } from "../shared/cbor.ts";
 import { DocStore, MemoryByteStore } from "./doc-store.mjs";
 
 test("append writes constant metadata and cold reads descriptors in numeric order", async () => {

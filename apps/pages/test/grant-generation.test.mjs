@@ -5,7 +5,7 @@ import {
   projectGrantGeneration,
   compareGrantGenerations,
   replicaGrantGeneration,
-} from "../shared/grant-generation.mjs";
+} from "../shared/grant-generation.ts";
 
 const a = "prj_00000000-0000-4000-8000-000000000001";
 const b = "sp_00000000-0000-4000-8000-000000000002";

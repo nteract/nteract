@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { PageSession, classifyRefusal } from "./session.ts";
-import { projectGrantGeneration } from "../shared/grant-generation.mjs";
+import { projectGrantGeneration } from "../shared/grant-generation.ts";
 import { SessionHost } from "./session-host.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { applyComment } from "../model/comments.mjs";

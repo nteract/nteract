@@ -1,7 +1,7 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { cbor } from "../shared/cbor.mjs";
-import { canonicalTreeId, documentIdToBinary } from "../shared/automerge-url.mjs";
+import { cbor } from "../shared/cbor.ts";
+import { canonicalTreeId, documentIdToBinary } from "../shared/automerge-url.ts";
 import { Subject, concatMap, defer, EMPTY, catchError } from "rxjs";
 
 /** @typedef {import("./host.mjs").SyncHost} SyncHost */

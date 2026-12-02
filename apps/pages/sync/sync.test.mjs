@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { assertDocumentLimits } from "../model/limits.mjs";
-import { documentIdToBinary } from "../shared/automerge-url.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.ts";
 import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore, OBJECT_PART_BYTES } from "./doc-store.mjs";
 import { Refusal } from "./host.mjs";

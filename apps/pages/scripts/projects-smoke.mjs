@@ -18,7 +18,7 @@ import {
   launchSmokeBrowser,
   smokeEnv,
 } from "./smoke-harness.ts";
-import { pageUrl } from "../shared/routes.mjs";
+import { pageUrl } from "../shared/routes.ts";
 
 const { origin, output, keys } = await smokeEnv({
   defaultOutput: "/tmp/pages-projects-browser",

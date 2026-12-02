@@ -86,7 +86,7 @@
  * failure in a row, a transient failure also reports an outage. A refusal
  * never does: the host answered.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type AbandonReason = "timeout" | "resume" | "halt" | "failed" | "park";
 export type ActiveReconnectStateName = "ready" | "handshaking" | "waiting" | "refused" | "paused";
@@ -356,7 +356,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: ViewerReconnectState,
   ...effects: ViewerReconnectEffect[]
-): import("../shared/machine.mjs").TransitionResult<
+): import("../shared/machine.ts").TransitionResult<
   ViewerReconnectState,
   ViewerReconnectEffect
 > => ({ state, effects });
@@ -403,7 +403,7 @@ function hiddenStep(
   state: ActiveReconnectState,
   event: ViewerReconnectEvent,
 ):
-  | import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect>
+  | import("../shared/machine.ts").TransitionResult<ViewerReconnectState, ViewerReconnectEffect>
   | undefined {
   const leave = LEAVE_FOR_PARK[state.name];
   switch (event.type) {
@@ -431,7 +431,7 @@ function hiddenStep(
 function parkedStep(
   state: ParkedReconnectState,
   event: ViewerReconnectEvent,
-): import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect> {
+): import("../shared/machine.ts").TransitionResult<ViewerReconnectState, ViewerReconnectEffect> {
   switch (event.type) {
     case "visible":
       return ok(fresh({}), { type: "unpark" });
@@ -467,7 +467,7 @@ function fail(
   refused: boolean,
   before: ViewerReconnectEffect[] = [],
   retryAfterMs?: number,
-): import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect> {
+): import("../shared/machine.ts").TransitionResult<ViewerReconnectState, ViewerReconnectEffect> {
   const refusals = state.refusals + (refused ? 1 : 0);
   if (refusals >= REFUSAL_LIMIT)
     return ok(keep("paused", { ...state, refusals }), ...before, {
@@ -490,7 +490,7 @@ function fail(
 function transition(
   state: ViewerReconnectState,
   event: ViewerReconnectEvent,
-): import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect> {
+): import("../shared/machine.ts").TransitionResult<ViewerReconnectState, ViewerReconnectEffect> {
   if (state.name === "parked") return parkedStep(state, event);
   const hidden = hiddenStep(state, event);
   if (hidden) return hidden;

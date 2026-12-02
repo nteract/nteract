@@ -58,7 +58,7 @@
  * threshold on its own cadence; a tab with only the renewal timer reaches it
  * on the next renewal.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { OUTAGE_MS } from "./session-status.ts";
 
 export type SessionRefreshReason = "renew" | "visible" | "retry";
@@ -273,7 +273,7 @@ function failureNotice(
 function settle(
   state: RequestingRefreshState,
   { outcome, at }: { outcome: SessionRefreshOutcome; at?: number },
-): import("../shared/machine.mjs").TransitionResult<SessionRefreshState, SessionRefreshEffect> {
+): import("../shared/machine.ts").TransitionResult<SessionRefreshState, SessionRefreshEffect> {
   const unreachable = outcome === "unreachable";
   const failed = outcome === "failed" || unreachable;
   const since = unreachable ? (state.failingSince ?? at ?? null) : null;
@@ -301,7 +301,7 @@ function settle(
 function transition(
   state: SessionRefreshState,
   event: SessionRefreshEvent,
-): import("../shared/machine.mjs").TransitionResult<SessionRefreshState, SessionRefreshEffect> {
+): import("../shared/machine.ts").TransitionResult<SessionRefreshState, SessionRefreshEffect> {
   switch (state.name) {
     case "idle":
       if (event.type === "stop") return { state: { name: "stopped" }, effects: [] };

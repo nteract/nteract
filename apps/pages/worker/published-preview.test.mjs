@@ -5,7 +5,7 @@ import { world } from "./projects-fixture.mjs";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 import { imageAssetKey } from "./image-assets.mjs";
 import { COMMITTED_CARD, brandCardKey, socialCard, socialCardUrl } from "./site-tags.mjs";
-import { SOCIAL_CARD_VERSION } from "../shared/social-card.mjs";
+import { SOCIAL_CARD_VERSION } from "../shared/social-card.ts";
 import {
   PREVIEW_KEY,
   publicationTransition,

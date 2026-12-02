@@ -10,7 +10,7 @@ import {
   documentIdToBinary,
   generateAutomergeUrl,
   interpretAsDocumentId,
-} from "../shared/automerge-url.mjs";
+} from "../shared/automerge-url.ts";
 import { SyncClient } from "../sync/client.mjs";
 import {
   DENIED_COPY,
@@ -27,7 +27,7 @@ import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { COMMENTS_FEATURE } from "../model/comments-doc.mjs";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { stampFeatures } from "../model/schema-features.mjs";
-import { admissionCloseOutcome } from "../shared/admission.mjs";
+import { admissionCloseOutcome } from "../shared/admission.ts";
 import { retiredCopies } from "./retired-copies.ts";
 import { decoder, encoder, entryStanding, key, store } from "./local-catalog.ts";
 import {

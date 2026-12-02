@@ -19,7 +19,7 @@ import {
   inspectCardImage,
   storeCardImage,
 } from "./card-images.mjs";
-import { CARD_IMAGE_MAX_BYTES as SHARED_MAX_BYTES } from "../shared/card-images.mjs";
+import { CARD_IMAGE_MAX_BYTES as SHARED_MAX_BYTES } from "../shared/card-images.ts";
 
 // Real rasters (the image-assets fixtures, encoded by Pillow).
 const fixtures = {

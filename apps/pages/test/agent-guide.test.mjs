@@ -12,7 +12,7 @@ import { STATUS_FALLBACK_CODES } from "../worker/project-api.mjs";
 import { READ_ERROR_CODES } from "../worker/tool-reads.mjs";
 import { CHANGE_ERROR_CODES } from "../worker/tool-changes.mjs";
 import { COPY_ERROR_CODES } from "../worker/dataset-copies.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
 import { identityProvider } from "../identity-provider.mjs";
 import {
   checkAccountCommand,

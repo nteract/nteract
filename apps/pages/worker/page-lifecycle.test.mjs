@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { pageState } from "./access.mjs";
 import { operationKey } from "./mutations.mjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { pageLifecycle, pageLifecycleSpec } from "./page-lifecycle.mjs";
 import { pageId } from "./trash-fixture.mjs";
 import { SEARCH_PUSH_KEY } from "./search-push.mjs";

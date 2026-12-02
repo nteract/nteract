@@ -10,8 +10,8 @@ import { foreignDataframes } from "./wordgard-model.ts";
 import { clipboardCopyId, lookupCopy } from "./copy-registry.ts";
 import { resolveImageInsertion, selectionUnmoved } from "./image-upload.ts";
 import { GardSelection } from "wordgard/state";
-import { imageAssetUrl, validAssetId } from "../shared/image-assets.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { imageAssetUrl, validAssetId } from "../shared/image-assets.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 export type DataframeCopyState = import("./dataframe-copy-machine.ts").DataframeCopyState;
 export type DataframeCopyEvent = import("./dataframe-copy-machine.ts").DataframeCopyEvent;
@@ -327,7 +327,7 @@ export function createDataframeCopier({
 
   function step(
     event: DataframeCopyEvent,
-  ): import("../shared/machine.mjs").TransitionResult<DataframeCopyState, DataframeCopyEffect> {
+  ): import("../shared/machine.ts").TransitionResult<DataframeCopyState, DataframeCopyEffect> {
     if (!alive) return { state, effects: [], rejected: "closed" };
     const result = dataframeCopyMachine.step(state, event);
     if (result.rejected) return result;

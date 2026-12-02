@@ -1,14 +1,14 @@
 // @ts-check
 import { ASSET_EXTENSIONS } from "./asset-uploads.mjs";
-import { byteRange } from "../shared/byte-range.mjs";
+import { byteRange } from "../shared/byte-range.ts";
 import {
   ESM_MEDIA_TYPE,
   CSS_MEDIA_TYPE,
   JSON_MEDIA_TYPE,
   CSV_MEDIA_TYPE,
   OUTPUT_ASSET_TYPES,
-} from "../shared/anywidget-view.mjs";
-import { inspectOutputAsset } from "../shared/output-assets.mjs";
+} from "../shared/anywidget-view.ts";
+import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { authenticate, HttpError, errorResponse } from "./auth.mjs";
 import { BodyTooLargeError, readBoundedBytes } from "./http-safety.mjs";
 import { validPageId } from "./registration.mjs";
@@ -20,16 +20,16 @@ import {
   IMAGE_MEDIA_TYPES,
   validAssetId,
   imageAssetUrl,
-} from "../shared/image-assets.mjs";
+} from "../shared/image-assets.ts";
 import {
   DATAFRAME_MEDIA_TYPES,
   DATASET_MAX_BYTES,
   PARQUET_MEDIA_TYPE,
-} from "../shared/dataset-assets.mjs";
+} from "../shared/dataset-assets.ts";
 import {
   ImageValidationError,
   inspectImage as inspectImageContainer,
-} from "../shared/inspect-image.mjs";
+} from "../shared/inspect-image.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv

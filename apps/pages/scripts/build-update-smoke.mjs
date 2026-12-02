@@ -11,8 +11,8 @@ import {
   signIn as signInLocal,
   smokeEnv,
 } from "./smoke-harness.ts";
-import { MIN_VIEWER_PROTOCOL } from "../shared/build-identity.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { MIN_VIEWER_PROTOCOL } from "../shared/build-identity.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-build-update-browser" });
 assert.equal(typeof process.send, "function", "run through local-sharing-e2e.mjs --build-update");

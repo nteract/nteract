@@ -23,14 +23,14 @@ import { addressIndex, blockAddress, nodeAddresses, resolveAddressFor } from "./
 import { blockReads } from "./block-reads.mjs";
 import { updateSpansConfig } from "./marks.mjs";
 import { stampFeatures, stampSpans } from "./schema-features.mjs";
-import { imageAssetUrl, validAssetId } from "../shared/image-assets.mjs";
-import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
+import { imageAssetUrl, validAssetId } from "../shared/image-assets.ts";
+import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 import {
   DATAFRAME_BLOCK,
   dataframeFor,
   readDataframe,
   parseAssetPath,
-} from "../shared/dataset-assets.mjs";
+} from "../shared/dataset-assets.ts";
 import { projectComments } from "./comments.mjs";
 import { COMMENTS_FEATURE } from "./comments-doc.mjs";
 import { orderedBlockIds, positionForInsertion } from "./order.mjs";
@@ -47,7 +47,7 @@ import { deleteListItems, insertListItems } from "./list-items.mjs";
 import { REFUSED_FIELDS, setNode } from "./set-node.mjs";
 import { listStartWarning } from "./list-start-warning.mjs";
 import { insertOperation, insertedTypes, validAlignment } from "./node-registry.mjs";
-import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.mjs";
+import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.ts";
 import { forOperation, refused } from "./edit-refusals.mjs";
 export { orderedBlockIds } from "./order.mjs";
 // A stored block holds its order and its text. Its id is its key in `blocks`.

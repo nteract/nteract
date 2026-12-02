@@ -14,7 +14,7 @@ import {
   socialCard,
   socialCardUrl,
 } from "./site-tags.mjs";
-import { SOCIAL_CARD_VERSION } from "../shared/social-card.mjs";
+import { SOCIAL_CARD_VERSION } from "../shared/social-card.ts";
 import { withProductName } from "../scripts/viewer-chunks.mjs";
 
 const origin = "https://pages.example";

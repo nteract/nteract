@@ -9,7 +9,7 @@
 // is no body search to show.
 import { bodySearchLoadMachine } from "./body-search-load-machine.ts";
 import { Store } from "./store.ts";
-import { hasSearchableChar, normalizePagesQuery } from "../shared/routes.mjs";
+import { hasSearchableChar, normalizePagesQuery } from "../shared/routes.ts";
 
 export type BodySearchLoadParams = import("./body-search-load-machine.ts").BodySearchLoadParams;
 export type BodySearchLoadState = import("./body-search-load-machine.ts").BodySearchLoadState;

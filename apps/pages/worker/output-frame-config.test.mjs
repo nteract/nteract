@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { outputFrameAssets } from "./output-frame-config.mjs";
-import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.mjs";
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.mjs";
+import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.ts";
+import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
 import { VIEWER_CSP } from "../scripts/viewer-chunks.mjs";
 import worker from "./index.mjs";
 
@@ -244,7 +244,7 @@ test("configured URL dollar sequences remain literal in the meta attribute", asy
 });
 
 // The frame URL is the one host setting the shell carries. The viewer bundle
-// carries its own library catalog revision (shared/library-catalog.mjs).
+// carries its own library catalog revision (shared/library-catalog.ts).
 test("a configured shell is the build's HTML with one meta, the frame URL", async () => {
   const assets = outputFrameAssets({ fetch: async () => asset() }, frame, origin);
   const body = await (await assets.fetch(new Request(origin))).text();

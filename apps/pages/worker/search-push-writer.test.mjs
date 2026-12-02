@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
 import { pageSearchSections } from "../model/search-sections.mjs";

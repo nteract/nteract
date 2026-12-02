@@ -1,4 +1,4 @@
-import { PREVIEW_LAYOUTS } from "../shared/preview-layouts.mjs";
+import { PREVIEW_LAYOUTS } from "../shared/preview-layouts.ts";
 
 export type PreviewStateName =
   | "loading"

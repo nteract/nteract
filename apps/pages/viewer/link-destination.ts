@@ -1,7 +1,7 @@
 // No Automerge here: the shell's boot preview (PagePreview.tsx) draws links
 // with linkAttributes' class before the editor chunk loads.
 import { safeUrl } from "../model/marks.mjs";
-import { linkedTarget } from "../shared/page-links.mjs";
+import { linkedTarget } from "../shared/page-links.ts";
 
 export type LinkTargetLike =
   | { kind: "page"; pageId: string }
@@ -44,7 +44,7 @@ export const PAGE_LINK_CLASS = "page-link";
 export const PROJECT_LINK_CLASS = "project-link";
 
 /**
- * The class and data attribute a target (shared/page-links.mjs
+ * The class and data attribute a target (shared/page-links.ts
  * linkTarget) draws with.
  */
 export function targetAttributes(target: LinkTargetLike | null | undefined): TargetAttrs {
@@ -58,7 +58,7 @@ export function targetAttributes(target: LinkTargetLike | null | undefined): Tar
  * The attributes a link mark draws with, in Page blocks and in comments: its
  * resolved href and title, opening in a new tab, or none for a link that
  * doesn't resolve. A link to another of this deployment's Pages or to one of
- * its Projects (shared/page-links.mjs linkedTarget) also gets the kind's
+ * its Projects (shared/page-links.ts linkedTarget) also gets the kind's
  * class and data attribute (targetAttributes). The link text never changes.
  * `currentPageId` is the Page open now, whose links are section links, and
  * `currentProjectId` the Project whose content is open now; without them,

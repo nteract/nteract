@@ -1,5 +1,5 @@
 // @ts-check
-import { dataframeLine } from "../shared/dataset-assets.mjs";
+import { dataframeLine } from "../shared/dataset-assets.ts";
 // Pages Markdown from the Wordgard editor tree: the projection for reads and
 // exports. DOM-free and ProseMirror-free, so the Worker and the browser share
 // it.
@@ -10,8 +10,8 @@ import { dataframeLine } from "../shared/dataset-assets.mjs";
 // corpus. A change to any rule here changes what agents read and write back.
 //
 import { MARK_REGISTRY } from "./marks.mjs";
-import { readDataframe } from "../shared/dataset-assets.mjs";
-import { readViewNode, viewLine } from "../shared/views.mjs";
+import { readDataframe } from "../shared/dataset-assets.ts";
+import { readViewNode, viewLine } from "../shared/views.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.mjs";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.mjs";
 import {

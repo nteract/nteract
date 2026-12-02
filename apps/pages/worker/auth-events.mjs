@@ -26,7 +26,7 @@
  * can't be built is dropped and counted; the next line carries the count as
  * `dropped`. */
 
-import { projectIdPattern } from "../shared/routes.mjs";
+import { projectIdPattern } from "../shared/routes.ts";
 import { MAX_ORGANIZATIONS } from "./kilo-exchange.mjs";
 import { loggedClientId } from "./oauth-clients.mjs";
 

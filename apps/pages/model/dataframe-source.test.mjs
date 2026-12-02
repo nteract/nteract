@@ -7,7 +7,7 @@ import { projectReadContent } from "./read-content.mjs";
 import { validateRichSpans } from "./richtext-spans.mjs";
 import { decode, encode } from "./wordgard-doc.mjs";
 import { blockAddress } from "./addresses.mjs";
-import { readDataframe, dataframeFor, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { readDataframe, dataframeFor, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const pageId = "44444444-4444-4444-8444-444444444444";
 const asset_id = "a".repeat(64);

@@ -3,11 +3,11 @@
 // markdownRules(); /llms.txt reads the full guide in this
 // module, so an agent learns about every mark, block and diagram language the
 // editor offers people. The lists derive from marks.json, features.json and
-// shared/code-languages.mjs; rich-content-guide.test.mjs fails when one of
+// shared/code-languages.ts; rich-content-guide.test.mjs fails when one of
 // them gains an entry this module can't describe.
 import featureFile from "./features.json" with { type: "json" };
 import { HIGHLIGHT_COLORS, MARK_REGISTRY } from "./marks.mjs";
-import { CODE_LANGUAGES, DIAGRAM_LANGUAGE } from "../shared/code-languages.mjs";
+import { CODE_LANGUAGES, DIAGRAM_LANGUAGE } from "../shared/code-languages.ts";
 import { OUTLINE_MAX_ITEMS } from "./read-content.mjs";
 
 /**

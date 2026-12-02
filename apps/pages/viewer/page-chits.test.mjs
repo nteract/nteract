@@ -57,7 +57,7 @@ const {
 } = await import("./page-chits.ts");
 const { PagesLink } = await import("./wordgard-model.ts");
 const { pagesLinkShape } = await import("./page-link-shape.ts");
-const { linkedTarget } = await import("../shared/page-links.mjs");
+const { linkedTarget } = await import("../shared/page-links.ts");
 const { provideChitRefs } = await import("./chit-refs.ts");
 const { PageRefs } = await import("./page-refs.ts");
 

@@ -15,7 +15,7 @@ import { documentFeatures } from "./schema-features.mjs";
 import { writeTargets } from "./agent-presence.mjs";
 import { projectComments } from "./comments.mjs";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { imageAssetUrl } from "../shared/image-assets.mjs";
+import { imageAssetUrl } from "../shared/image-assets.ts";
 import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.mjs";
 
 const PAGE = "44444444-4444-4444-8444-444444444444";

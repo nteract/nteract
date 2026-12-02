@@ -3,7 +3,7 @@
 // triggers mid-recovery.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   RECOVERY_RERUNS,
   REJECT,

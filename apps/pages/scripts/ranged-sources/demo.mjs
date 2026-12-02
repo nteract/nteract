@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { localClient, pageEdits } from "../widget-catalog/local-client.mjs";
-import { PARQUET_MEDIA_TYPE } from "../../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../../shared/dataset-assets.ts";
 
 const origin = "http://localhost:" + Number(process.env.PAGES_PORT ?? 9917);
 const bytes = await readFile(process.argv[2]);

@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { VirtualTimeScheduler } from "rxjs";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   OUTBOUND_DEBOUNCE_MS,
   OUTBOUND_MAX_WAIT_MS,

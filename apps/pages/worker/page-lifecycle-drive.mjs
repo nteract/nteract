@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { SqliteD1 } from "../test/sqlite-d1.mjs";
-import { loadTable } from "../shared/machine-test.mjs";
+import { loadTable } from "../shared/machine-test.ts";
 import { Page } from "./index.mjs";
 import { DocumentPolicy } from "./policy.mjs";
 import { plainStub } from "./plain-stub.mjs";

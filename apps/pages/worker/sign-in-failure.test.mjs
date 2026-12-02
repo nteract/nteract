@@ -11,7 +11,7 @@ import {
   SERVER_SESSION_COOKIE,
 } from "@nteract/session";
 import worker from "./index.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
 
 const origin = "https://page10.example";
 const LOGIN_COOKIE = "__Host-nteract_cloud_oidc_login";

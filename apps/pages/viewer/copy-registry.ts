@@ -18,13 +18,13 @@
 // each for COPY_TTL_MS. Without localStorage (a private window, storage
 // blocked, or a throwing accessor) nothing is recorded or found, so nothing
 // is copied.
-import { validAssetId } from "../shared/image-assets.mjs";
+import { validAssetId } from "../shared/image-assets.ts";
 import { DATAFRAME_ATTR, plainAttrs } from "../model/wordgard-doc.mjs";
 import {
   assetPageId as validPageId,
   parseAssetPath,
   readDataframe,
-} from "../shared/dataset-assets.mjs";
+} from "../shared/dataset-assets.ts";
 
 export type CopyStorage = {
   getItem(key: string): string | null;

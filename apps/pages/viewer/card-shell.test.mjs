@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
 import { mount } from "./view-output.ts";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { JSDOM } from "jsdom";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { firstScreenSpans, shellBlocks, viewSettled } from "./card-shell.ts";

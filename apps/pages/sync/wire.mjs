@@ -1,5 +1,5 @@
 // @ts-check
-import { cbor } from "../shared/cbor.mjs";
+import { cbor } from "../shared/cbor.ts";
 
 // Frames between a browser and the Page host, CBOR in binary WebSocket frames.
 //

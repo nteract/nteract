@@ -1,5 +1,5 @@
 import { asyncScheduler, timer } from "rxjs";
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { isTransientFailure } from "./request.ts";
 
 export type ProjectToolCaller = (
@@ -286,7 +286,7 @@ export const LOCATION_REJECT = Object.freeze({
 
 const ask = (
   reach: string,
-): import("../shared/machine.mjs").TransitionResult<PageLocationState, PageLocationEffect> => ({
+): import("../shared/machine.ts").TransitionResult<PageLocationState, PageLocationEffect> => ({
   state: { name: "asking", asked: reach, tries: 0 },
   effects: [{ type: "locate" }],
 });
@@ -294,7 +294,7 @@ const ask = (
 function locationTransition(
   current: PageLocationState,
   input: PageLocationEvent,
-): import("../shared/machine.mjs").TransitionResult<PageLocationState, PageLocationEffect> {
+): import("../shared/machine.ts").TransitionResult<PageLocationState, PageLocationEffect> {
   if (current.name === "found" || current.name === "stopped")
     return reject(current, LOCATION_REJECT.done);
   if (input.type === "stop")

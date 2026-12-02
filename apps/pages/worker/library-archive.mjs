@@ -15,7 +15,7 @@
 // gives no view a library map, and a retry puts the same bytes again. The
 // files of such a copy still answer by path; each matched its digest before
 // it was put. Nothing deletes an archived revision.
-import { LIBRARY_PATH, LIBRARY_REVISION, libraryPath } from "../shared/library-catalog.mjs";
+import { LIBRARY_PATH, LIBRARY_REVISION, libraryPath } from "../shared/library-catalog.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesR2Bucket} PagesR2Bucket

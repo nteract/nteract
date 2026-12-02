@@ -1,6 +1,6 @@
 // The reference stored on a dataframe, shared by the editor and renderer.
-import { parseAssetPath } from "../shared/dataset-assets.mjs";
-import { imageAssetUrl } from "../shared/image-assets.mjs";
+import { parseAssetPath } from "../shared/dataset-assets.ts";
+import { imageAssetUrl } from "../shared/image-assets.ts";
 
 export type DataframeSourceBinding = { source_id: string; revision?: string };
 export type DataframeAssetBinding = { asset_id: string };
@@ -10,7 +10,7 @@ export type DataframeAttrsLike = { src?: unknown; binding?: DataframeBinding | n
 /**
  * The asset a dataframe node pins, as a binding: `{ asset_id }` for a node
  * whose `src` is a Page asset path, otherwise null. `dataframe` is the node's
- * read attrs (shared/dataset-assets.mjs readDataframe).
+ * read attrs (shared/dataset-assets.ts readDataframe).
  */
 export function pinnedBinding(
   dataframe: DataframeAttrsLike | null | undefined,

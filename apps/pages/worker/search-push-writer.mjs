@@ -1,5 +1,5 @@
 // @ts-check
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { boundedMap } from "./bounded-map.mjs";
 import { retryDelay } from "./content-activity.mjs";
 import {
@@ -138,7 +138,7 @@ const at = (event) => ms(event.now, "now");
  * writer and the comment inbox writer (comment-inbox-writer.mjs) each run
  * one, so a change to its states or transitions changes both.
  * @param {string} name
- * @returns {import("../shared/machine.mjs").Machine<PushWriterState, PushWriterEvent, PushWriterEffect>}
+ * @returns {import("../shared/machine.ts").Machine<PushWriterState, PushWriterEvent, PushWriterEffect>}
  */
 export const pushWriterMachine = (name) =>
   defineMachine({
@@ -195,12 +195,12 @@ export const pushWriterMachine = (name) =>
       if (state.name === "stopped") return reject(state, "the Page host stopped");
       /**
        * @param {number} attempt
-       * @returns {import("../shared/machine.mjs").TransitionResult<PushWriterState, PushWriterEffect>}
+       * @returns {import("../shared/machine.ts").TransitionResult<PushWriterState, PushWriterEffect>}
        */
       const queue = (attempt) => ({ state: { name: "queued", attempt }, effects: [] });
       /**
        * @param {number} attempt
-       * @returns {import("../shared/machine.mjs").TransitionResult<PushWriterState, PushWriterEffect>}
+       * @returns {import("../shared/machine.ts").TransitionResult<PushWriterState, PushWriterEffect>}
        */
       const run = (attempt) => ({
         state: { name: "syncing", again: false, attempt },

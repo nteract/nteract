@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { PAGE_FORMAT_UNSUPPORTED, PageSession, connectionFailureRetries } from "./session.ts";
 import { documentFormatsUnsupported } from "../model/document-types.mjs";
 import { sessionFormatStopped } from "./unopened-page.ts";

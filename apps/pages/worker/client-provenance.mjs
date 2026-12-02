@@ -1,5 +1,5 @@
 // @ts-check
-import { normalizeAgentAssertions } from "../shared/client-provenance.mjs";
+import { normalizeAgentAssertions } from "../shared/client-provenance.ts";
 import { declaredLabels, requestClient } from "./usage.mjs";
 
 /**

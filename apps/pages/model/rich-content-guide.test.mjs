@@ -13,7 +13,7 @@ import {
   richContentGuide,
   richContentInstructions,
 } from "./rich-content-guide.mjs";
-import { CODE_LANGUAGES } from "../shared/code-languages.mjs";
+import { CODE_LANGUAGES } from "../shared/code-languages.ts";
 import { tools } from "../mcp.mjs";
 import { agentGuide } from "../agent-guide.mjs";
 

@@ -8,7 +8,7 @@ import {
   mediaGuideIndex,
 } from "./agent-media-guides.mjs";
 import { identityProvider } from "./identity-provider.mjs";
-import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.mjs";
+import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.ts";
 import {
   assetUploadCommand,
   checkAccountCommand,
@@ -23,15 +23,15 @@ import {
   pagesAgentEnvrc,
   saveKeyCommand,
 } from "./agent-client-setup.mjs";
-import { PRODUCT_NAME } from "./shared/product.mjs";
-import { MAX_PAGE_TITLE } from "./shared/page-title.mjs";
+import { PRODUCT_NAME } from "./shared/product.ts";
+import { MAX_PAGE_TITLE } from "./shared/page-title.ts";
 import {
   INLINE_SOURCE_BATCH_MAX_BYTES,
   INLINE_SOURCE_MAX_BYTES,
   INLINE_SOURCE_MEDIA_TYPES,
-} from "./shared/sources.mjs";
+} from "./shared/sources.ts";
 import { richContentGuide, typedReadFields } from "./model/rich-content-guide.mjs";
-import { pagesPublicOrigin } from "./shared/public-origin.mjs";
+import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { searchIndexEnabled } from "./worker/search-gate.mjs";
 import { SEARCH_GUIDE_PATH, searchGuide, searchGuideIndex } from "./agent-search-guide.mjs";
 

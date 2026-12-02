@@ -10,7 +10,7 @@ import { PageActivity } from "./page-activity.mjs";
 import { readTool } from "./tool-reads.mjs";
 import { revisionTable } from "./revisions-fixture.mjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { authorOf } from "../model/author.mjs";
 function fixture(t, markdown = "# First\n\nKeep this passage.\n\n# Second\n\nOther content.") {
   let doc = A.from(createPageData({ pageId: "read-fixture", title: "Read fixture" }));

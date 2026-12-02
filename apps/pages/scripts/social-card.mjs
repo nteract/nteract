@@ -1,6 +1,6 @@
 // Draws the link-preview card for the product's own pages (`/`, `/connect`
 // and every Page link with no published preview) and writes it to
-// shared/social-card.mjs, which the Worker serves (worker/site-tags.mjs).
+// shared/social-card.ts, which the Worker serves (worker/site-tags.mjs).
 //
 //   node scripts/social-card.mjs                      # the card in the repo
 //   node scripts/social-card.mjs --logo logo.png --png card.png
@@ -24,7 +24,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
 import { brandCardKey } from "../worker/site-tags.mjs";
 
 export const CARD_WIDTH = 1200;
@@ -34,7 +34,7 @@ const app = fileURLToPath(new URL("..", import.meta.url));
 /** The nteract logo drawn for dark backgrounds, in a full checkout. A
  * Pages-only checkout passes `--logo`. */
 const DEFAULT_LOGO = path.join(app, "../../logo-dark.svg");
-const DEFAULT_MODULE = path.join(app, "shared/social-card.mjs");
+const DEFAULT_MODULE = path.join(app, "shared/social-card.ts");
 
 const LOGO_TYPES = {
   ".png": "image/png",

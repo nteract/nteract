@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { fetchDataset } from "./sift-dataset.ts";
 import { assetPath, bindingKey, storedBinding, pinnedBinding } from "./dataframe-binding.ts";
 

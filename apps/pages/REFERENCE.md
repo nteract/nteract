@@ -97,7 +97,7 @@ at `/social-card.png?v=<version>`. The version is the start of the image's
 sha256, so a new card is a new URL to services that kept the old one.
 [scripts/social-card.mjs](scripts/social-card.mjs) draws the card with Chromium
 and writes it, as an 8-bit palette PNG, to
-[shared/social-card.mjs](shared/social-card.mjs), which the Worker inlines. It
+[shared/social-card.ts](shared/social-card.ts), which the Worker inlines. It
 is run by hand and its output is committed; the build never runs it. The logo,
 the name and the product's line sit in the middle column, inside the centred
 square that Slack keeps for its thumbnail. The content of a Page runs off each
@@ -242,7 +242,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
 - **Agent guidance:** [`model/rich-content-guide.mjs`](model/rich-content-guide.mjs)
   writes the rich-content paragraph in the MCP server instructions, the
   `markdown` parameter description and `/llms.txt` from `marks.json`,
-  `features.json` and [`shared/code-languages.mjs`](shared/code-languages.mjs).
+  `features.json` and [`shared/code-languages.ts`](shared/code-languages.ts).
   Importing it throws when a mark or feature block has no agent syntax, so a
   new one can't reach people without reaching agents.
 - **Schema features:** every mark and block type that existed when Page10
@@ -295,7 +295,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     [`viewer/heading-links.ts`](viewer/heading-links.ts)). The editor DOM has
     no `id` attributes; headings resolve by block and ordinal.
 - **Links between Pages and to Projects:**
-  - *Target matching (`shared/page-links.mjs`):* links store only `href`; target
+  - *Target matching (`shared/page-links.ts`):* links store only `href`; target
     titles are never written into the document. Both in-place navigation and
     glyphs use the same check: `safeUrl`, exact resolved origin (accepting
     `HTTPS://Host:443/p/<id>` and relative `/p/<id>`, rejecting look-alike
@@ -419,7 +419,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   - *Node & rendering:* a `dataframe` block marker with no text. Attrs are
     either `src` (a Page asset path) or `binding` (`{source_id, revision?}`),
     plus `media_type` and optional `title`
-    ([`shared/dataset-assets.mjs`](shared/dataset-assets.mjs)).
+    ([`shared/dataset-assets.ts`](shared/dataset-assets.ts)).
     [`viewer/wordgard-dataframes.ts`](viewer/wordgard-dataframes.ts) picks a
     renderer by media type. `application/vnd.apache.parquet` renders as a Sift
     table ([`viewer/sift-table.tsx`](viewer/sift-table.tsx)), lazy-loading its
@@ -506,7 +506,7 @@ gives `Cafe`), case stays as typed, every run of other characters becomes one
 no Latin letter or digit, an empty title and one that reads `view` give no
 slug; nothing transliterates. A slug is 1 to 80 of
 `A-Z a-z 0-9 _ -`, holds a letter or digit, and isn't `view` in any case
-(`isPageSlug` in [shared/routes.mjs](shared/routes.mjs)); any other segment
+(`isPageSlug` in [shared/routes.ts](shared/routes.ts)); any other segment
 after the id is not a Page route. The gateway serves such a path the app
 shell with its `<title>` set to the slug's words (`-` and `_` become spaces,
 runs collapse, the ends trim) beside the product name, and the product's OG and Twitter tags titled with
@@ -1410,7 +1410,7 @@ sign out everywhere, and an open sync socket, which re-authenticates every
 15 seconds, may stay open up to 25 seconds after. OAuth access tokens, API
 keys and Kilo tokens are not remembered this way.
 
-An hourly cron (`35 * * * *` UTC, [shared/schedule.mjs](shared/schedule.mjs))
+An hourly cron (`35 * * * *` UTC, [shared/schedule.ts](shared/schedule.ts))
 sweeps the auth database (worker/auth-maintenance.mjs). It deletes expired
 sign-in transactions and server sessions, expired OAuth consents, codes, tokens
 and grants (keeping a consumed code while its grant lives), grants revoked more
@@ -1566,7 +1566,7 @@ Every refusal on `/api/connect`, `/api/sync` and `/api/saved` logs one `admissio
 OTel log body. It names the refused boundary, not the cause of a storage delay,
 and omits principals, Page IDs, tokens, messages, and content.
 
-Clients receive only a code from [admission.mjs](shared/admission.mjs): HTTP
+Clients receive only a code from [admission.ts](shared/admission.ts): HTTP
 errors carry it as `code`; sync refusals after the upgrade close the socket with
 that code as the reason. Transport refusals (oversized frames, full queues)
 report a bounded category, log it once, and close with `request_rejected` or
@@ -1961,7 +1961,7 @@ database, the same as the Page's and comments' synced bytes.
 The host tells no open socket that the record gained the type, so a document
 it creates while a tab is open isn't named until the next admitted
 connection. The viewer derives the document's id from the Page id instead
-([shared/document-ids.mjs](shared/document-ids.mjs)) and looks it up
+([shared/document-ids.ts](shared/document-ids.ts)) and looks it up
 on the live connection when a reader asks for a source the Page doesn't hold
 and the machine is `absent`. A miss there is the host saying the document
 doesn't exist yet. The lookup retries twice on the backoff, then the machine
@@ -2050,7 +2050,7 @@ with no parameters: the text types among a source's types) in place of
 `asset_id`. Exactly one of `asset_id` and `text` is accepted. `text` is a
 non-empty, well-formed string (a lone UTF-16 surrogate is refused, since
 UTF-8 would store U+FFFD in its place) of at most 256 KiB of UTF-8
-(`INLINE_SOURCE_MAX_BYTES` in [shared/sources.mjs](shared/sources.mjs)).
+(`INLINE_SOURCE_MAX_BYTES` in [shared/sources.ts](shared/sources.ts)).
 A batch's texts take at most 512 KiB as JSON, measured as `JSON.stringify`
 writes them with quotes and escapes (a control character is six bytes), so
 the batch fits the 1 MiB of JSON the Page host reads for one tool call. The
@@ -2129,7 +2129,7 @@ root is:
 ```
 {
   title:      string, 1 to 200 characters; a write refuses control characters
-  media_type: one of the formats in shared/views.mjs
+  media_type: one of the formats in shared/views.ts
   catalog_revision?: the host's library catalog at the executable view's last save;
               the viewer uses it while the host still serves it
   spec:       text, the media-specific spec as JSON
@@ -2158,7 +2158,7 @@ replaced as one map. The genesis holds an empty `spec` and `data` and no
 A view is named by a `view_id` its writer chooses, with the `source_id`
 rules. Its document id is derived from the Page ID and the view id: the
 UUID of `pages-view\0<page_id>\0<view_id>`, as the comments and sources
-documents derive theirs ([shared/document-ids.mjs](shared/document-ids.mjs)
+documents derive theirs ([shared/document-ids.ts](shared/document-ids.ts)
 `viewDocumentId`, which the host and the viewer both import). The id is never
 stored. Its genesis is fixed by that id, so creating a view twice stores one
 document. A view, once created, stays for the life of the Page and can be
@@ -2261,7 +2261,7 @@ There are at most 32 models, 32 buffers per model and 32 distinct source-version
 references. Equal references share one byte transfer; following and pinned
 references stay distinct. The complete spec is bounded by 64 KiB.
 
-The Pages adapter (`shared/anywidget-spec.mjs`) compiles these references to the
+The Pages adapter (`shared/anywidget-spec.ts`) compiles these references to the
 output-frame library's existing named-byte envelope. `viewDependencies` provides
 the inventory used by admission, view summaries and renderer subscriptions.
 The host checks each source, retained pin and module/CSS media type before
@@ -2329,7 +2329,7 @@ Every build carries the view library catalog
 `read_page.libraries`, bundled into `public/catalog/<revision>/` with a
 `manifest.json` that maps each library to its file and each file to its
 sha256. The revision is the sha256 of the manifest's text, and the Worker
-knows its own from the build ([shared/library-catalog.mjs](shared/library-catalog.mjs)).
+knows its own from the build ([shared/library-catalog.ts](shared/library-catalog.ts)).
 The Pages Worker serves `GET`/`HEAD /catalog/<revision>/<file>` before any
 session code, with `Access-Control-Allow-Origin: *`,
 `Cross-Origin-Resource-Policy: cross-origin` and immutable caching
@@ -2341,7 +2341,7 @@ that archive after the response, manifest last, so a revision whose manifest
 is in the bucket is complete
 ([worker/library-archive.mjs](worker/library-archive.mjs)). The viewer
 bundle carries the build's revision, as the Worker does
-([shared/library-catalog.mjs](shared/library-catalog.mjs)), and uses it as the
+([shared/library-catalog.ts](shared/library-catalog.ts)), and uses it as the
 host's current revision on every host, with or without an output frame URL. A
 run from source carries the unbuilt revision and has no current revision.
 A host serves its own build's catalog and the revisions in its archive. A
@@ -2358,7 +2358,7 @@ host accepts a map only on the library origin it is given
 (`@nteract/output-frame` `libraryOrigin`). The catalog's
 `@nteract/sift/parquet` entry carries `sift.wasm`'s sha256 and fetches the wasm
 with that integrity before Sift loads it
-([shared/verified-wasm.mjs](shared/verified-wasm.mjs)), since import map
+([shared/verified-wasm.ts](shared/verified-wasm.ts)), since import map
 integrity covers only modules. The map holds:
 
 - the view's `catalog_revision` while the library origin serves it (200 and a
@@ -2401,7 +2401,7 @@ asks again.
   lane, and the writer records both in [Edit writers](#edit-writers) and as
   `producer.by`.
 
-The spec passes `checkViewSpec` ([shared/view-spec.mjs](shared/view-spec.mjs)):
+The spec passes `checkViewSpec` ([shared/view-spec.ts](shared/view-spec.ts)):
 a JSON object of at most 64 KiB accepted by the media-specific checker.
 Anywidget uses `compileAnywidgetSpec`, which validates direct references and
 reuses the runtime's model/path checks. Vega-Lite uses `checkChartSpec` and must
@@ -2449,7 +2449,7 @@ each revision it keeps; a source keeps its newest 50.
 Before the slot, set_view reads the text of an executable view's modules (the
 entry and each import, or an anywidget's modules) at the versions the view
 binds and lexes their imports ([worker/view-imports.mjs](worker/view-imports.mjs),
-[shared/module-imports.mjs](shared/module-imports.mjs)). A view can use the
+[shared/module-imports.ts](shared/module-imports.ts)). A view can use the
 host's libraries (`read_page.libraries`): every save of an executable view
 records the host's `catalog_revision`. A
 module view's static import that can't load is the refusal above. An
@@ -3469,7 +3469,7 @@ recorded as `build_id` in `dist/build-receipt.json`. The Worker reports it as
 `build` in `/health` and in an `X-Pages-Build` header on every `/api/*`
 response; the viewer bundle embeds the same id. The Worker also advertises
 `minViewerProtocol` (header `X-Pages-Min-Viewer-Protocol`), the oldest viewer
-protocol it serves. Both live in [build-identity.mjs](shared/build-identity.mjs).
+protocol it serves. Both live in [build-identity.ts](shared/build-identity.ts).
 
 The viewer compares on every response it already reads (reconnect, saves,
 session refresh), when a hidden tab becomes visible, and every 10 minutes while
@@ -3601,7 +3601,7 @@ floor.
 
 Each async lifecycle (an operation, a Page's trash state, a viewer session)
 gets named states, named events, and one pure transition function.
-[machine.mjs](shared/machine.mjs) defines them:
+[machine.ts](shared/machine.ts) defines them:
 
 ```js
 const lamp = defineMachine({
@@ -3659,7 +3659,7 @@ transition can be a plain function. Keep the lifecycle guards in that function.
 The editor and body-search tests use `defineMachine` to check their transition
 tables, so the production bundle can omit the test metadata and shape checks.
 
-[machine-test.mjs](shared/machine-test.mjs) fails when a state × event pair has
+[machine-test.ts](shared/machine-test.ts) fails when a state × event pair has
 neither a row nor an unreachable entry, when a declared case has no row, when a
 row covers an unreachable pair, or when the file's names, unreachable pairs or
 cases disagree with the machine. Coverage is exhaustive over names; add rows for each guard outcome.
@@ -4573,7 +4573,7 @@ The viewer lists them on two screens. `/projects` shows every Project
 including Pages in Projects; an owned Page's row links its Project, and a
 shared row never does. Its view lives in the address, defaults left out, so a
 reload, Back and a shared link reproduce it
-([routes.mjs](shared/routes.mjs) `normalizeLibraryView`):
+([routes.ts](shared/routes.ts) `normalizeLibraryView`):
 
 | Parameter | Values | Effect |
 | --- | --- | --- |

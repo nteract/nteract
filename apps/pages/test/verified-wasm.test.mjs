@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { verifiedWasmUrl } from "../shared/verified-wasm.mjs";
+import { verifiedWasmUrl } from "../shared/verified-wasm.ts";
 
 test("the wasm is asked for with its integrity and handed to Sift as a data: URL", async () => {
   const bytes = Uint8Array.from({ length: 70000 }, (_, i) => i % 251);

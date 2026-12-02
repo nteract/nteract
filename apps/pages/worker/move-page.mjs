@@ -39,7 +39,7 @@
  * effect's answer is the next event; `write` has none of its own, since a
  * failed put throws like any storage failure.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 /**
  * @typedef {keyof typeof MOVE_STATUS} MoveCode
@@ -250,7 +250,7 @@ const effect = (type) => ({ type });
  * @param {MoveCode} code
  * @param {string} error
  * @param {Record<string, unknown>} [extra]
- * @returns {import("../shared/machine.mjs").TransitionResult<MovePageState, MovePageEffect, MovePageResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<MovePageState, MovePageEffect, MovePageResponse>}
  */
 const refuse = (code, error, extra = {}) => ({
   state: { name: "refused", code },
@@ -270,7 +270,7 @@ export const MOVE_MESSAGES = Object.freeze({
 /**
  * @param {MovePageState} state
  * @param {MovePageEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<MovePageState, MovePageEffect, MovePageResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<MovePageState, MovePageEffect, MovePageResponse>}
  */
 function transition(state, event) {
   switch (state.name) {
@@ -319,5 +319,5 @@ function transition(state, event) {
   }
 }
 
-/** @type {import("../shared/machine.mjs").Machine<MovePageState, MovePageEvent, MovePageEffect, MovePageResponse>} */
+/** @type {import("../shared/machine.ts").Machine<MovePageState, MovePageEvent, MovePageEffect, MovePageResponse>} */
 export const movePage = defineMachine({ ...movePageSpec, transition });

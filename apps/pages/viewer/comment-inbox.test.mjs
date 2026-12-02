@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { VirtualTimeScheduler } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { EMPTY_PAGES_FOLLOWED, REJECT, inboxMachine, inboxView } from "./comment-inbox-machine.ts";
 import {
   INBOX_LOADING_DELAY_MS,

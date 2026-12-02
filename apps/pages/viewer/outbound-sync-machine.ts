@@ -34,7 +34,7 @@
  * machine only decides when it goes. Sending starts a round; on unload,
  * whether it finishes before the page goes is up to the browser.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type OutboundSyncState =
   | { name: "idle"; sent: number | null }
@@ -150,7 +150,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: OutboundSyncState,
   ...effects: OutboundSyncEffect[]
-): import("../shared/machine.mjs").TransitionResult<OutboundSyncState, OutboundSyncEffect> => ({
+): import("../shared/machine.ts").TransitionResult<OutboundSyncState, OutboundSyncEffect> => ({
   state,
   effects,
 });
@@ -175,7 +175,7 @@ const arm = (deadline: number, at: number): OutboundSyncEffect => ({
 function transition(
   state: OutboundSyncState,
   event: OutboundSyncEvent,
-): import("../shared/machine.mjs").TransitionResult<OutboundSyncState, OutboundSyncEffect> {
+): import("../shared/machine.ts").TransitionResult<OutboundSyncState, OutboundSyncEffect> {
   switch (state.name) {
     case "idle":
       switch (event.type) {

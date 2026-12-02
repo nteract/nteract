@@ -8,7 +8,7 @@
 //   module view's csv() on a file uploaded as generic binary.
 // So a caller must accept either Parquet or Arrow IPC. Sift's loadTableFile
 // and view-arrow.ts decodeArrow tell them apart by the Parquet magic bytes.
-import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 export type NormalizedForm = "parquet" | "csv";
 export type NormalizedVersion = { media_type?: string | null } | null | undefined;

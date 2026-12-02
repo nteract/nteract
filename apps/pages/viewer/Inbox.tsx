@@ -23,7 +23,7 @@
 // for a complete reading (comment-inbox-machine.ts).
 import { useEffect, useId, useMemo, useRef } from "react";
 import { ArrowLeft, Check, CheckCheck, FileText, MessageSquare } from "lucide-react";
-import { inboxPath, normalizeInboxView } from "../shared/routes.mjs";
+import { inboxPath, normalizeInboxView } from "../shared/routes.ts";
 import { INBOX_SCREEN_VIEWS, inboxView } from "./comment-inbox-machine.ts";
 import { InboxListing, inboxGroups, inboxRow } from "./comment-inbox.ts";
 import { attribution, bylineParts, relativeTime } from "./comment-thread-display.ts";

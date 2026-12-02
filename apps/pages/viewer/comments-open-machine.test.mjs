@@ -3,7 +3,7 @@
 // in comments-open.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import { OPEN_ATTEMPTS, commentsOpenMachine, retryDelay } from "./comments-open-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/comments-open.json", import.meta.url);

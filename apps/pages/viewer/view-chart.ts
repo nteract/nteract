@@ -1,7 +1,7 @@
 // The chart embed entry point: pairs view-embed.ts with the ColumnSet
 // Parquet/CSV decoder (module-parquet.ts configures Sift's WASM URL) and the
 // @nteract/output-frame Vega-Lite host adapter.
-import { checkChartSpec } from "../shared/chart-spec.mjs";
+import { checkChartSpec } from "../shared/chart-spec.ts";
 import { parquetColumns } from "./module-parquet.ts";
 import { mount as mountChart } from "./vega-chart.ts";
 import { mountViewEmbed } from "./view-embed.ts";

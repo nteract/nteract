@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { VirtualTimeScheduler } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 
 const here = "1a160b47-6df1-4983-81eb-489ca5a26812";
 const other = "2b160b47-6df1-4983-81eb-489ca5a26812";

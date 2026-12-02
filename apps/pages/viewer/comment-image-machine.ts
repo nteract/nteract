@@ -25,7 +25,7 @@
  * Effects: `upload` sends `token`'s file; `abort` stops it; `insert` puts its
  * asset into the draft where the preview was.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type CommentImageState =
   | { name: "idle" }
@@ -108,7 +108,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: CommentImageState,
   effects: CommentImageEffect[] = [],
-): import("../shared/machine.mjs").TransitionResult<CommentImageState, CommentImageEffect> => ({
+): import("../shared/machine.ts").TransitionResult<CommentImageState, CommentImageEffect> => ({
   state,
   effects,
 });
@@ -116,7 +116,7 @@ const ok = (
 function transition(
   state: CommentImageState,
   event: CommentImageEvent,
-): import("../shared/machine.mjs").TransitionResult<CommentImageState, CommentImageEffect> {
+): import("../shared/machine.ts").TransitionResult<CommentImageState, CommentImageEffect> {
   switch (event.type) {
     case "start":
       if (state.name === "uploading") return reject(state, REJECT.busy);

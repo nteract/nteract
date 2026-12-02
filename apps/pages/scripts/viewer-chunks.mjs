@@ -1,4 +1,4 @@
-import { viewerCsp } from "../shared/viewer-csp.mjs";
+import { viewerCsp } from "../shared/viewer-csp.ts";
 // The viewer bundle is app.js plus content-hashed chunks under public/chunks.
 // app.js renders the shell; the Page editor and the WASM runtimes it waits for
 // load from a chunk (viewer/editor-loader.ts). These checks run on the build's
@@ -13,8 +13,8 @@ import path from "node:path";
 import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import { SIFT_CSV_WASM_URL, SIFT_WASM_URL, browserSiftPlugin } from "./browser-sift.mjs";
 import { BROWSER_WASM_URLS, browserWasmPlugin, wasmUrlDefine } from "./browser-wasm.mjs";
-import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
 
 export const VIEWER_ENTRY = "public/app.js";
 // esbuild's [hash] is eight base32 characters. Staging and the tunnel ingress
@@ -313,7 +313,7 @@ export function withHashedAssets(html, assets) {
 const FAVICON_PLACEHOLDER = '<link rel="icon" href="/favicon.png" />';
 
 /** index.html with its tab icon placeholder replaced by the inlined Pages mark
- * (shared/brand-mark.mjs). The source must hold the placeholder exactly once.
+ * (shared/brand-mark.ts). The source must hold the placeholder exactly once.
  * No public route serves /favicon.png; this swap is what gives the page an icon. */
 export function withInlineFavicon(html, links = FAVICON_LINK) {
   if (!links.startsWith('<link rel="icon"')) throw new Error("Expected tab icon links");
@@ -348,7 +348,7 @@ export function headersFile(security, hashed) {
 }
 
 /** esbuild defines naming the hashed theme script and stylesheet, for the
- * Worker's own HTML pages (shared/shell-assets.mjs). `files` lists the hashed
+ * Worker's own HTML pages (shared/shell-assets.ts). `files` lists the hashed
  * dist paths, e.g. the keys of the receipt's viewer_assets. */
 export function shellAssetDefine(files) {
   const url = (name) => {

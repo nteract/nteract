@@ -54,7 +54,7 @@
  * every row; `cancel` aborts the walk in flight; `report` hands a failure to
  * the picker's error line; `recheck` asks the shell to check the session.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { failureMessage } from "./alerts.ts";
 import { ACCOUNT_CHANGED } from "./page-list.ts";
 import { CHECK_OUTCOMES } from "./signed-out-recovery.ts";
@@ -219,7 +219,7 @@ const CLOSE: readonly PickerWalkEffect[] = Object.freeze([{ type: "cancel" }, { 
 function transition(
   current: PickerWalkState,
   input: PickerWalkEvent,
-): import("../shared/machine.mjs").TransitionResult<PickerWalkState, PickerWalkEffect> {
+): import("../shared/machine.ts").TransitionResult<PickerWalkState, PickerWalkEffect> {
   if (input.type === "open") {
     if (current.name !== "closed") return reject(current, REJECT.open);
     const { principal, key } = input;

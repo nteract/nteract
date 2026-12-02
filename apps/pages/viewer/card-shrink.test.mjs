@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BehaviorSubject, Subject, VirtualTimeScheduler, of } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   CARD_SHRINK_GAP_MS,
   CardShrink,

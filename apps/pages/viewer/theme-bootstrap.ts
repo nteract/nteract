@@ -1,6 +1,6 @@
 import { startEarlyConnect, startEarlySession } from "./early-session.ts";
 import { applyTheme, readThemePreferences } from "./theme.ts";
-import { readPageRoute } from "../shared/routes.mjs";
+import { readPageRoute } from "../shared/routes.ts";
 import { editorBoot, preloadWasm } from "./wasm-preload.ts";
 
 // Small synchronous head script; no editor, React or WASM on the first-paint path.

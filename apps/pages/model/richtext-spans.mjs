@@ -10,8 +10,8 @@ import {
   validHeadingLevel,
   markerType,
 } from "./node-registry.mjs";
-import { DATAFRAME_BLOCK, parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
-import { VIEW_BLOCK, readViewNode } from "../shared/views.mjs";
+import { DATAFRAME_BLOCK, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
+import { VIEW_BLOCK, readViewNode } from "../shared/views.ts";
 import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode, schema } from "./wordgard-doc.mjs";
 import { noticeNode, treeMarkdown } from "./markdown-serializer.mjs";
 import { UNREADABLE_NAME, codeTextUnmarked, markerParents } from "./richtext-format.mjs";

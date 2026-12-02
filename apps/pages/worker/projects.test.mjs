@@ -15,7 +15,7 @@ import { MAX_DEPTH, deriveLocation } from "../model/location.mjs";
 import { locationEntries } from "./catalog-location.mjs";
 import { tools } from "../mcp.mjs";
 import { invokeProjectApi, withBrowserLinks } from "./project-api.mjs";
-import { readPageRoute } from "../shared/routes.mjs";
+import { readPageRoute } from "../shared/routes.ts";
 import { ids, locationOf, world } from "./projects-fixture.mjs";
 
 /** Object state for direct index calls; the test awaits each one. */

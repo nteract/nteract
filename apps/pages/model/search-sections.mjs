@@ -34,7 +34,7 @@
 // not its ordinal, so an index can keep a section that only moved.
 import { readNodeEntries } from "./read-content.mjs";
 import { readChildren, readKind } from "./native-read.mjs";
-import { DATAFRAME_TITLE_MAX } from "../shared/dataset-assets.mjs";
+import { DATAFRAME_TITLE_MAX } from "../shared/dataset-assets.ts";
 
 /**
  * @typedef {{

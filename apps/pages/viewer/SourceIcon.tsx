@@ -10,8 +10,8 @@ import {
   Puzzle,
   Table2,
 } from "lucide-react";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 
 const SOURCE_ICONS: Record<string, import("lucide-react").LucideIcon> = {
   [PARQUET_MEDIA_TYPE]: Table2,

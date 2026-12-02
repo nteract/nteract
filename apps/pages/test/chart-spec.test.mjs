@@ -4,7 +4,7 @@
 // named Page-source datasets) and admits full interactive Vega-Lite specs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CHART_SPEC_LIMITS, checkChartSpec } from "../shared/chart-spec.mjs";
+import { CHART_SPEC_LIMITS, checkChartSpec } from "../shared/chart-spec.ts";
 
 const BAR = {
   data: { name: "sales" },

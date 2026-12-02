@@ -19,7 +19,7 @@
 //
 // It is a classic script, not a module, so the import map the runtime appends
 // at mount still applies in Firefox. A change to this text or to BOOTSTRAP_HTML needs a new frame path
-// (apps/pages/shared/output-frame-paths.mjs).
+// (apps/pages/shared/output-frame-paths.ts).
 //
 // The names it shares with the host and the runtime live in lifecycle.mjs, so
 // neither of them bundles this text.

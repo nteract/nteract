@@ -32,7 +32,7 @@
  * `discardDraft` clears the stored text and anchor; `flash` briefly shows the
  * new thread's passage.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type CommentComposerState =
   | { name: "idle" }
@@ -170,7 +170,7 @@ const idle: CommentComposerState = { name: "idle" };
 function transition(
   state: CommentComposerState,
   event: CommentComposerEvent,
-): import("../shared/machine.mjs").TransitionResult<CommentComposerState, CommentComposerEffect> {
+): import("../shared/machine.ts").TransitionResult<CommentComposerState, CommentComposerEffect> {
   switch (event.type) {
     case "start":
       if (state.name === "sending") return reject(state, REJECT.sending);

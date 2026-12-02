@@ -14,7 +14,7 @@
  * ID, so a
  * lost response repeats the same effect from the same state.
  */
-import { defineMachine } from "../shared/machine.mjs";
+import { defineMachine } from "../shared/machine.ts";
 
 /**
  * @typedef {"reserved" | "space_recorded" | "content_created" | "ready"} SpaceCreationState
@@ -293,7 +293,7 @@ const effect = (type) => ({ type });
 /** Move to `name`, persist it, then run what it runs.
  * @param {SpaceDeletionResumablePhase} name
  * @param {...SpaceDeletionSimpleEffectType} before
- * @returns {import("../shared/machine.mjs").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
  */
 const advance = (name, ...before) => ({
   state: { name },
@@ -302,7 +302,7 @@ const advance = (name, ...before) => ({
 /**
  * @param {SpaceDeletionResponse} response
  * @param {...SpaceDeletionSimpleEffectType} before
- * @returns {import("../shared/machine.mjs").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
  */
 const release = (response, ...before) => ({
   state: { name: "released" },
@@ -313,7 +313,7 @@ const release = (response, ...before) => ({
 /**
  * @param {SpaceDeletionState} state
  * @param {SpaceDeletionEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<SpaceDeletionState, SpaceDeletionEffect, SpaceDeletionResponse>}
  */
 function deletionTransition(state, event) {
   switch (event.type) {
@@ -350,7 +350,7 @@ function deletionTransition(state, event) {
   throw new Error(`Space deletion cannot take ${/** @type {{ type: string }} */ (event).type}`);
 }
 
-/** @type {import("../shared/machine.mjs").Machine<SpaceDeletionState, SpaceDeletionEvent, SpaceDeletionEffect, SpaceDeletionResponse>} */
+/** @type {import("../shared/machine.ts").Machine<SpaceDeletionState, SpaceDeletionEvent, SpaceDeletionEffect, SpaceDeletionResponse>} */
 export const spaceDeletion = defineMachine({
   ...spaceDeletionSpec,
   initial: { name: "reserved" },

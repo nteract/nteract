@@ -1,5 +1,5 @@
 // @ts-check
-import { readPageRoute } from "../shared/routes.mjs";
+import { readPageRoute } from "../shared/routes.ts";
 // Optional, single-workspace Slack app. This adapter only consumes the public
 // publication envelope. Slack identity is never a Pages credential. Until an
 // account-linking flow exists, the flexpane shows that same public snapshot;
@@ -8,7 +8,7 @@ import { HttpError } from "./auth.mjs";
 import { BodyTooLargeError, readBoundedText } from "./http-safety.mjs";
 import { readPublishedPreview, previewImageUrl, previewDescription } from "./published-preview.mjs";
 import { validPageId } from "./registration.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv

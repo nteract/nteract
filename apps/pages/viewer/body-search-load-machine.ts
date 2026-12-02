@@ -33,7 +33,7 @@
  * Effects: `import` runs the dynamic import. `begin` connects the loaded
  * BodySearch and hands it `params`, when there is one.
  */
-import { reject } from "../shared/machine.mjs";
+import { reject } from "../shared/machine.ts";
 
 export type BodySearchLoadParams = Record<string, unknown>;
 export type BodySearchLoadState =
@@ -60,7 +60,7 @@ export const BODY_SEARCH_LOAD_REJECT = Object.freeze({
 const ok = (
   state: BodySearchLoadState,
   ...effects: BodySearchLoadEffect[]
-): import("../shared/machine.mjs").TransitionResult<BodySearchLoadState, BodySearchLoadEffect> => ({
+): import("../shared/machine.ts").TransitionResult<BodySearchLoadState, BodySearchLoadEffect> => ({
   state,
   effects,
 });
@@ -80,7 +80,7 @@ const IMPORT: Readonly<BodySearchLoadEffect> = Object.freeze({ type: "import" })
 function transition(
   state: BodySearchLoadState,
   event: BodySearchLoadEvent,
-): import("../shared/machine.mjs").TransitionResult<BodySearchLoadState, BodySearchLoadEffect> {
+): import("../shared/machine.ts").TransitionResult<BodySearchLoadState, BodySearchLoadEffect> {
   if (state.name !== "loading" && (event.type === "loaded" || event.type === "failed"))
     throw new Error("Body search can only settle while loading");
   switch (state.name) {

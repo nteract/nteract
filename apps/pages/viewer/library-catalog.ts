@@ -7,7 +7,7 @@
 // A view's catalog_revision is the catalog it was last saved against. The
 // viewer uses that catalog while this host still serves it, and otherwise the
 // host's current one: the catalog its own build carries
-// (shared/library-catalog.mjs). A host that serves neither has no libraries:
+// (shared/library-catalog.ts). A host that serves neither has no libraries:
 // the view mounts without a map.
 import { Observable, of, switchMap } from "rxjs";
 import {
@@ -15,7 +15,7 @@ import {
   LIBRARY_REVISION,
   UNBUILT_LIBRARY_CATALOG,
   libraryPath,
-} from "../shared/library-catalog.mjs";
+} from "../shared/library-catalog.ts";
 
 export type LibraryManifestOutcome =
   | { kind: "ready"; libraries: Record<string, string>; integrity: Record<string, string> }

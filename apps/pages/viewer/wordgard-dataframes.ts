@@ -9,7 +9,7 @@ import { Decoration, KeyBinding, Widget } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
 import { PagesDataframe } from "./wordgard-model.ts";
 import { reportRendererUnavailable } from "./wordgard-widgets.ts";
-import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE, readDataframe } from "../shared/dataset-assets.mjs";
+import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE, readDataframe } from "../shared/dataset-assets.ts";
 import { asyncScheduler, timer as rxTimer } from "rxjs";
 import { dataframeTableMachine } from "./dataframe-table-machine.ts";
 import { bindingKey, storedBinding } from "./dataframe-binding.ts";

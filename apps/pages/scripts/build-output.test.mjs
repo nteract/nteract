@@ -12,8 +12,8 @@ import {
   writeFrameHtml,
 } from "./build-output.mjs";
 import { BOOTSTRAP_HTML, BOOTSTRAP_SCRIPT, RUNTIME_ENTRY } from "@nteract/output-frame/bootstrap";
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.mjs";
-import { OUTPUT_FRAME_PATH, OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.mjs";
+import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { OUTPUT_FRAME_PATH, OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.ts";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUILD_ID = "0123456789ab";

@@ -1,5 +1,5 @@
 // @ts-check
-import { ADMISSION_OUTCOMES } from "../shared/admission.mjs";
+import { ADMISSION_OUTCOMES } from "../shared/admission.ts";
 import { PAGE_FAMILY } from "./document-modules.mjs";
 import { validPageId } from "./registration.mjs";
 

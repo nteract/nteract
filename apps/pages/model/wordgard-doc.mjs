@@ -1,4 +1,4 @@
-import { dataframeValue } from "../shared/dataset-assets.mjs";
+import { dataframeValue } from "../shared/dataset-assets.ts";
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause); see
 // viewer/WORDGARD-NOTICE.
 // The Pages document model: the Wordgard schema (node and mark types), the
@@ -44,8 +44,8 @@ import {
   safeUrl,
   updateSpansConfig,
 } from "./marks.mjs";
-import { DATAFRAME_BLOCK, readDataframe } from "../shared/dataset-assets.mjs";
-import { VIEW_ATTR, VIEW_BLOCK, VIEW_ID_ATTR, readViewNode } from "../shared/views.mjs";
+import { DATAFRAME_BLOCK, readDataframe } from "../shared/dataset-assets.ts";
+import { VIEW_ATTR, VIEW_BLOCK, VIEW_ID_ATTR, readViewNode } from "../shared/views.ts";
 import { imageAttrs } from "./image-attrs.mjs";
 import { markerParents } from "./richtext-format.mjs";
 import {
@@ -236,7 +236,7 @@ export const PagesImage = Leaf.Type.define("PagesImage", {
 });
 // A dataframe: a block with no text that names a Page dataset asset. Its
 // value is the stored attrs as strings, including any this build doesn't
-// know, so encode writes them back unchanged (shared/dataset-assets.mjs
+// know, so encode writes them back unchanged (shared/dataset-assets.ts
 // readDataframe). The leaf's shape is what copy writes: a figure carrying the
 // attrs as JSON, which its parse rule reads back on paste. In the editor,
 // viewer/wordgard-dataframes.ts draws the table instead.
@@ -282,7 +282,7 @@ export const PagesDataframe = Leaf.Type.define("PagesDataframe", {
 // A view: a block with no text whose `view_id` names one of the Page's
 // views, a chart in its own document (model/view-doc.mjs). Its value is the
 // stored attrs as scalars, including any this build doesn't know, so encode
-// writes them back unchanged (shared/views.mjs readViewNode). The leaf's
+// writes them back unchanged (shared/views.ts readViewNode). The leaf's
 // shape is what copy writes and what a build without a chart widget draws:
 // a figure naming the view id, which its parse rule reads back on paste.
 export const PagesView = Leaf.Type.define("PagesView", {

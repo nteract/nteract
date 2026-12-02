@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge";
-import { compareGrantGenerations, parseGrantGeneration } from "../shared/grant-generation.mjs";
+import { compareGrantGenerations, parseGrantGeneration } from "../shared/grant-generation.ts";
 import { mergeLocalEdits, readLocalEdits } from "./local-edits.ts";
 import {
   archiveSnapshot,

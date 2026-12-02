@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import * as A from "@automerge/automerge";
-import { documentIdToBinary, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { documentIdToBinary, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { PlainByteStore, treeOf } from "../worker/plain-sync.mjs";
 import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore } from "./doc-store.mjs";

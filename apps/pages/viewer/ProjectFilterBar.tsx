@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, Plus, Search, X } from "lucide-react";
-import { isPlainNavigation, projectPath } from "../shared/routes.mjs";
+import { isPlainNavigation, projectPath } from "../shared/routes.ts";
 import { groupAccent } from "./library-groups.ts";
 
 export type ProjectSummary = {
