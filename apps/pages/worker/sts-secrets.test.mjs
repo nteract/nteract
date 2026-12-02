@@ -65,6 +65,7 @@ test("the STS bundle replaces every named Pages secret and is read once per isol
 test("a bundle read in flight is not shared with another request", async () => {
   let calls = 0;
   const env = legacyEnv({
+    PAGES_SECRETS_SOURCE: "sts",
     STS: {
       async getBundle() {
         calls += 1;
@@ -81,6 +82,7 @@ test("a bundle read in flight is not shared with another request", async () => {
 
 test("a name the bundle does not carry removes the deployment's copy instead of falling back", async () => {
   const env = legacyEnv({
+    PAGES_SECRETS_SOURCE: "sts",
     STS: binding(
       bundle({
         NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
@@ -96,6 +98,7 @@ test("a name the bundle does not carry removes the deployment's copy instead of 
 
 test("the bundle supplies only the four named Pages secrets", async () => {
   const env = legacyEnv({
+    PAGES_SECRETS_SOURCE: "sts",
     UNRELATED_VAR: "kept",
     STS: binding(bundle({ ...SECRETS, SOME_OTHER_SECRET: "not-a-pages-secret" })),
   });
@@ -105,7 +108,7 @@ test("the bundle supplies only the four named Pages secrets", async () => {
 });
 
 test("a denied bundle fails the read and leaves the deployment's values unused", async () => {
-  const env = legacyEnv({ STS: binding(denied()) });
+  const env = legacyEnv({ STS: binding(denied()), PAGES_SECRETS_SOURCE: "sts" });
   await assert.rejects(withPagesSecrets(env), (error) => {
     assert.ok(error instanceof PagesSecretsError);
     assert.match(error.message, /bundle returned denied/);
@@ -115,7 +118,10 @@ test("a denied bundle fails the read and leaves the deployment's values unused",
 });
 
 test("an unrecognized bundle status fails with a bounded message", async () => {
-  const env = legacyEnv({ STS: binding({ status: "leaky-secret-status", secrets: {} }) });
+  const env = legacyEnv({
+    STS: binding({ status: "leaky-secret-status", secrets: {} }),
+    PAGES_SECRETS_SOURCE: "sts",
+  });
   await assert.rejects(withPagesSecrets(env), (error) => {
     assert.ok(error instanceof PagesSecretsError);
     assert.equal(error.message, "Pages secrets are unavailable: bundle failed");
@@ -127,6 +133,7 @@ test("an unrecognized bundle status fails with a bounded message", async () => {
 test("a stale bundle is rejected for the keyring and not cached", async () => {
   let calls = 0;
   const env = legacyEnv({
+    PAGES_SECRETS_SOURCE: "sts",
     STS: {
       async getBundle() {
         calls += 1;
@@ -150,13 +157,14 @@ test("a successful RPC result is disposed", async () => {
   result[Symbol.dispose] = () => {
     disposed += 1;
   };
-  await withPagesSecrets(legacyEnv({ STS: binding(result) }));
+  await withPagesSecrets(legacyEnv({ STS: binding(result), PAGES_SECRETS_SOURCE: "sts" }));
   assert.equal(disposed, 1);
 });
 
 test("a transport failure is not cached and the next read retries", async () => {
   let attempts = 0;
   const env = legacyEnv({
+    PAGES_SECRETS_SOURCE: "sts",
     STS: {
       async getBundle() {
         attempts += 1;
@@ -171,9 +179,11 @@ test("a transport failure is not cached and the next read retries", async () => 
   assert.equal(secured.PAGES_KILO_EXCHANGE_SECRET, SECRETS.PAGES_KILO_EXCHANGE_SECRET);
 });
 
-test("a deployment without the selector or binding keeps its configured vars", async () => {
-  const env = legacyEnv();
+test("a deployment without the selector keeps its configured vars even with a binding", async () => {
+  const sts = binding(denied());
+  const env = legacyEnv({ STS: sts });
   assert.equal(await withPagesSecrets(env), env);
+  assert.equal(sts.calls.count, 0);
 });
 
 test("PAGES_SECRETS_SOURCE=sts fails closed without the STS binding", async () => {
@@ -210,6 +220,7 @@ test("the serving entrypoint reads the keyring from STS, not from the Worker var
     request,
     legacyEnv({
       STS: binding(denied()),
+      PAGES_SECRETS_SOURCE: "sts",
       NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.invalid",
     }),
     ctx,
@@ -221,7 +232,7 @@ test("the serving entrypoint reads the keyring from STS, not from the Worker var
 test("a Durable Object request reads the bundle before doing its work", async () => {
   const space = new Space(
     { id: { name: "space" }, storage: { get: async () => null, put: async () => {} } },
-    { STS: binding(denied()), NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING },
+    { STS: binding(denied()), PAGES_SECRETS_SOURCE: "sts", NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING },
   );
   await assert.rejects(
     space.fetch(new Request("https://pages.invalid/internal/space/policy")),

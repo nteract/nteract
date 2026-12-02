@@ -7,10 +7,8 @@
 // required: a missing binding or a failed bundle fails the request instead of
 // reading a Worker secret or var as a fallback.
 //
-// A deployment with neither the selector nor the binding (celld, local tests)
-// keeps its configured vars, the same way `@nteract/session` treats an absent
-// keyring: the source selection is the deployment's shape, never a per-read
-// fallback.
+// Without the selector, the deployment uses its configured vars even if the
+// binding is present. A failed STS read never falls back to those vars.
 
 /** The exact names the Pages workload is granted. */
 const PAGES_SECRET_NAMES = [
@@ -66,10 +64,10 @@ function stsBinding(env: object): BundleBinding | null {
 /** Fails closed: `sts` without the binding or an unknown selector refuses
  * every read instead of guessing a source. */
 function secretsSource(env: object): Source {
-  const binding = stsBinding(env);
   const selector: unknown = Object.hasOwn(env, SOURCE_VAR) ? Reflect.get(env, SOURCE_VAR) : undefined;
-  if (selector === undefined) return binding === null ? { kind: "local" } : { kind: "sts", binding };
+  if (selector === undefined) return { kind: "local" };
   if (selector === "sts") {
+    const binding = stsBinding(env);
     if (binding === null)
       throw new PagesSecretsError(`${SOURCE_VAR} is "sts" but the STS binding is missing`);
     return { kind: "sts", binding };
