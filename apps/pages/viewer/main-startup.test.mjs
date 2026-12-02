@@ -2062,10 +2062,59 @@ test("an owned Project offers Delete Project… in its document menu, previews, 
   assert.ok(confirmButton, "preview loaded confirmation dialog");
   await click(confirmButton);
   await until(() => location.pathname === "/");
+  assert.ok(
+    await until(() => document.querySelector(".page-library")),
+    "returns cleanly to the home Library after Project deletion",
+  );
+  assert.doesNotMatch(document.body.textContent, /Retry opening Project/);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].action, "preview");
   assert.equal(calls[1].action, "confirm");
   assert.equal(calls[1].preview_token, "pp1.launch");
+});
+
+test("Delete Project… is hidden for Project members and ordinary Pages inside an owned Project", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Shared");
+  await boot(signedIn, {
+    ...catalog,
+    get_project: () => ({
+      project_id: PROJECT,
+      document_id: PLAN,
+      title: "Shared",
+      role: "editor",
+      revision: 1,
+    }),
+    read_page: () => ({ page_id: PLAN, project_id: PROJECT, kind: "project", breadcrumbs: [] }),
+  });
+  assert.ok(await until(() => pageAction("Copy link")));
+  assert.equal(!!pageAction("Delete Project…"), false, "Project editor cannot delete Project");
+
+  // Ordinary Page inside an owned Project offers Move to Trash, not Delete Project….
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  await boot(signedIn, {
+    ...catalog,
+    list_projects: () => ({
+      projects: [{ project_id: PROJECT, document_id: PLAN, title: "Launch", role: "owner" }],
+    }),
+    read_page: () => ({
+      page_id: ROADMAP,
+      project_id: PROJECT,
+      kind: "page",
+      breadcrumbs: [{ kind: "project", project_id: PROJECT, title: "Launch" }],
+    }),
+  });
+  assert.ok(await until(() => pageAction("Move to Trash")));
+  assert.equal(
+    !!pageAction("Delete Project…"),
+    false,
+    "ordinary Page inside owned Project must not offer Delete Project…",
+  );
 });
 
 test("an ordinary remote Page offers Trash only once its placement is known", async (t) => {

@@ -17,29 +17,56 @@ const SAMPLE_PREVIEW = {
   comment_count: 2,
 };
 
-test("delete-project-machine transitions across loading, ready, deleting, blocked, failed, and close", () => {
+test("delete-project-machine transitions across loading, ready, deleting, blocked, failed, stale requestId, and close", () => {
   const start = machine.initialDeleteProject(PROJECT_ID);
-  assert.deepEqual(start, { name: "loading", projectId: PROJECT_ID });
-  assert.deepEqual(machine.openingEffects(start), [{ type: "loadPreview", projectId: PROJECT_ID }]);
+  assert.deepEqual(start, { name: "loading", projectId: PROJECT_ID, requestId: 1 });
+  assert.deepEqual(machine.openingEffects(start), [
+    { type: "loadPreview", projectId: PROJECT_ID, requestId: 1 },
+  ]);
 
-  // Blocked (project_not_empty) -> retry -> loading -> ready.
+  // Stale preview response with mismatched requestId is ignored.
+  const stale = machine.transition(start, {
+    type: "previewLoaded",
+    requestId: 99,
+    preview: SAMPLE_PREVIEW,
+  });
+  assert.equal(stale.state, start);
+
+  // Blocked (project_not_empty) -> retry -> loading(requestId: 2) -> ignores stale requestId 1.
   const blocked = machine.transition(start, {
     type: "previewBlocked",
+    requestId: 1,
     message: "Move them out first",
   });
   assert.equal(blocked.state.name, "blocked");
   const retryBlocked = machine.transition(blocked.state, { type: "retry" });
-  assert.equal(retryBlocked.state.name, "loading");
-  assert.deepEqual(retryBlocked.effects, [{ type: "loadPreview", projectId: PROJECT_ID }]);
+  assert.deepEqual(retryBlocked.state, { name: "loading", projectId: PROJECT_ID, requestId: 2 });
+  assert.deepEqual(retryBlocked.effects, [
+    { type: "loadPreview", projectId: PROJECT_ID, requestId: 2 },
+  ]);
+  const lateStale = machine.transition(retryBlocked.state, {
+    type: "previewBlocked",
+    requestId: 1,
+    message: "Stale",
+  });
+  assert.equal(lateStale.state, retryBlocked.state);
 
   // Failed -> retry -> loading -> ready.
-  const failed = machine.transition(start, { type: "previewFailed", message: "Network down" });
+  const failed = machine.transition(start, {
+    type: "previewFailed",
+    requestId: 1,
+    message: "Network down",
+  });
   assert.equal(failed.state.name, "failed");
   const retryFailed = machine.transition(failed.state, { type: "retry" });
   assert.equal(retryFailed.state.name, "loading");
 
-  // Ready -> confirm -> deleting (ignores close) -> outcome_unknown keeps nonce -> retry reuses nonce -> succeeded.
-  const ready = machine.transition(start, { type: "previewLoaded", preview: SAMPLE_PREVIEW });
+  // Ready -> confirm -> deleting (ignores close) -> uncertain failure keeps nonce -> retry reuses nonce -> succeeded.
+  const ready = machine.transition(start, {
+    type: "previewLoaded",
+    requestId: 1,
+    preview: SAMPLE_PREVIEW,
+  });
   assert.equal(ready.state.name, "ready");
   const deleting = machine.transition(ready.state, { type: "confirm", nonce: "nonce-1" });
   assert.equal(deleting.state.name, "deleting");
@@ -57,13 +84,23 @@ test("delete-project-machine transitions across loading, ready, deleting, blocke
 
   const uncertain = machine.transition(deleting.state, {
     type: "confirmFailed",
-    message: "Uncertain outcome",
+    message: "Network failed",
     keepNonce: true,
   });
   assert.equal(uncertain.state.name, "ready");
   assert.equal(uncertain.state.nonce, "nonce-1");
   const retryConfirm = machine.transition(uncertain.state, { type: "confirm", nonce: "nonce-2" });
-  assert.equal(retryConfirm.effects[0].nonce, "nonce-1", "outcome_unknown retry reuses nonce");
+  assert.equal(retryConfirm.effects[0].nonce, "nonce-1", "uncertain retry reuses nonce");
+
+  // purge_preview_invalid transitions to failed so Retry loads a fresh preview token.
+  const invalidPreview = machine.transition(deleting.state, {
+    type: "confirmPreviewInvalid",
+    message: "Preview expired",
+  });
+  assert.equal(invalidPreview.state.name, "failed");
+  const refreshed = machine.transition(invalidPreview.state, { type: "retry" });
+  assert.equal(refreshed.state.name, "loading");
+  assert.equal(refreshed.state.requestId, 2);
 
   const done = machine.transition(retryConfirm.state, { type: "succeeded" });
   assert.equal(done.state.name, "deleted");
@@ -121,16 +158,18 @@ function mountDialog(t, props) {
   return { dom, container };
 }
 
-test("DeleteProjectDialog shows non-empty blocker, retries preview, and confirms permanent delete", async (t) => {
+test("DeleteProjectDialog shows non-empty blocker, recovers from purge_preview_invalid, preserves nonce on NETWORK_ERROR, and ignores cancel while busy", async (t) => {
   const calls = [];
-  let blockedOnce = true;
+  let previewCount = 0;
+  let confirmCount = 0;
+  let finishConfirm;
   const deleted = [];
   const closed = [];
   const tool = async (name, args) => {
     calls.push([name, args]);
     if (name === "delete_project" && args.action === "preview") {
-      if (blockedOnce) {
-        blockedOnce = false;
+      previewCount++;
+      if (previewCount === 1) {
         throw Object.assign(
           Error(
             "This Project still has 5 Pages. Move them out of the Project or purge them from Trash first.",
@@ -138,15 +177,27 @@ test("DeleteProjectDialog shows non-empty blocker, retries preview, and confirms
           { status: 409, code: "project_not_empty" },
         );
       }
-      return SAMPLE_PREVIEW;
+      return { ...SAMPLE_PREVIEW, preview_token: `pp1.tok-${previewCount}` };
     }
     if (name === "delete_project" && args.action === "confirm") {
-      return { project_id: PROJECT_ID, deleted: true };
+      confirmCount++;
+      if (confirmCount === 1) {
+        throw Object.assign(Error("Preview expired"), {
+          status: 409,
+          code: "purge_preview_invalid",
+        });
+      }
+      if (confirmCount === 2) {
+        throw Object.assign(Error("Network error"), { code: "NETWORK_ERROR" });
+      }
+      return new Promise((resolve) => {
+        finishConfirm = () => resolve({ project_id: PROJECT_ID, deleted: true });
+      });
     }
     throw Error(`unexpected ${name}`);
   };
 
-  const { container } = mountDialog(t, {
+  const { dom, container } = mountDialog(t, {
     tool,
     projectId: PROJECT_ID,
     title: "UISDK Design System",
@@ -157,33 +208,62 @@ test("DeleteProjectDialog shows non-empty blocker, retries preview, and confirms
     await new Promise((r) => setTimeout(r, 0));
   });
 
-  // First preview was blocked with project_not_empty: shows actionable message + Check again.
+  // 1. Blocked with project_not_empty -> Check again loads preview #2.
   assert.match(container.textContent, /still has 5 Pages/);
-  const retryBtn = [...container.querySelectorAll("button")].find((b) =>
-    b.textContent.includes("Check again"),
-  );
-  assert.ok(retryBtn);
   await act(async () => {
-    retryBtn.click();
+    [...container.querySelectorAll("button")]
+      .find((b) => b.textContent.includes("Check again"))
+      .click();
     await new Promise((r) => setTimeout(r, 0));
   });
-
-  // Second preview succeeds: shows consequences from purgeSummary + Delete permanently.
   assert.match(container.textContent, /2 comments will be deleted/);
   assert.match(container.textContent, /1 collaborator will lose access: Ivan/);
-  assert.match(container.textContent, /1 pending invitation will be cancelled/);
-  const confirmBtn = [...container.querySelectorAll("button")].find((b) =>
-    b.textContent.includes("Delete permanently"),
-  );
-  assert.ok(confirmBtn);
+
+  // 2. First confirm hits purge_preview_invalid -> shows Retry -> loads fresh preview #3.
   await act(async () => {
-    confirmBtn.click();
+    [...container.querySelectorAll("button")]
+      .find((b) => b.textContent.includes("Delete permanently"))
+      .click();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  assert.match(container.textContent, /Preview expired/);
+  await act(async () => {
+    [...container.querySelectorAll("button")].find((b) => b.textContent === "Retry").click();
     await new Promise((r) => setTimeout(r, 0));
   });
 
+  // 3. Second confirm hits NETWORK_ERROR -> preserves nonce on third confirm, ignores cancel while in flight.
+  await act(async () => {
+    [...container.querySelectorAll("button")]
+      .find((b) => b.textContent.includes("Delete permanently"))
+      .click();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  assert.match(container.textContent, /Network error/);
+  await act(async () => {
+    [...container.querySelectorAll("button")]
+      .find((b) => b.textContent.includes("Delete permanently"))
+      .click();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  const dialog = container.querySelector("dialog");
+  act(() => {
+    dialog.dispatchEvent(new dom.window.Event("cancel", { cancelable: true }));
+  });
+  assert.equal(closed.length, 0, "cancel is ignored while deletion is in flight");
+  assert.equal(deleted.length, 0);
+
+  await act(async () => {
+    finishConfirm();
+    await new Promise((r) => setTimeout(r, 0));
+  });
   assert.deepEqual(deleted, [PROJECT_ID]);
-  assert.equal(closed.length, 0);
-  const confirmCall = calls.find(([, args]) => args.action === "confirm");
-  assert.equal(confirmCall[1].preview_token, "pp1.fixture");
-  assert.ok(confirmCall[1].nonce);
+  const confirms = calls.filter(([, args]) => args.action === "confirm");
+  assert.equal(confirms.length, 3);
+  assert.equal(confirms[1][1].preview_token, "pp1.tok-3");
+  assert.equal(
+    confirms[2][1].nonce,
+    confirms[1][1].nonce,
+    "retry after NETWORK_ERROR reuses the exact nonce",
+  );
 });

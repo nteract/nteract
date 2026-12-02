@@ -88,7 +88,13 @@ import { Library } from "./Library.jsx";
 import { InboxCount } from "./comment-inbox-count.mjs";
 import { InboxMarks } from "./comment-inbox-marks.mjs";
 import { listProjectPages, pageLocation, watchPageLocation } from "./projects.mjs";
-import { closeTrashedSessions, inTrash, moveToTrashError, restorePage } from "./trash.mjs";
+import {
+  closeTrashedSessions,
+  inTrash,
+  moveToTrashError,
+  purgeGrant,
+  restorePage,
+} from "./trash.mjs";
 import { listAllPages } from "./page-list.mjs";
 import { listingCache } from "./listing-cache.mjs";
 import { PageRefs } from "./page-refs.mjs";
@@ -1611,16 +1617,23 @@ function App() {
   }
   async function projectDeleted(deletedProjectId, deletedDocumentId) {
     setContainerDialog(null);
-    const deleting = host.current;
+    const deleting =
+      deletedDocumentId && host.current?.pageId === deletedDocumentId ? host.current : null;
     const isCurrent =
       deletedProjectId &&
       (projectOpen === deletedProjectId ||
         (deletedDocumentId && host.current?.pageId === deletedDocumentId) ||
         readPageRoute(location.href).projectId === deletedProjectId);
     if (isCurrent) {
+      placementWatch.current?.stop();
+      placementWatch.current = null;
       host.navigate();
       host.detach();
       resetDocumentUI();
+      setProjectOpen(null);
+      setPlacement(null);
+      dispatchProjectDetails({ type: "reset", value: null });
+      setProjectPages(null);
       setOpening(false);
       writePageRoute(null, { replace: true });
     }
@@ -1628,16 +1641,20 @@ function App() {
       ? closeTrashedSessions(host, [deleting], { onError: showError })
       : Promise.resolve();
     if (deletedDocumentId) listingCache.forget(deletedDocumentId);
+    listingCache.forgetOwnedViews();
     setNotice("Project deleted");
     await closing;
-    if (deleting && deletedDocumentId && deleting.identity?.principal) {
-      const grant = { grant: deleting.replicaKey, revision: deleting.access?.revision };
-      await retireLocalPage(deleting.identity, deletedDocumentId, {
+    const identity = deleting?.identity ?? authentication.current?.identity;
+    if (deletedDocumentId && identity?.principal) {
+      const grant = deleting
+        ? { grant: deleting.replicaKey, revision: deleting.access?.revision }
+        : await purgeGrant(identity, deletedDocumentId);
+      await retireLocalPage(identity, deletedDocumentId, {
         reason: "deleted",
         ...grant,
       }).catch(showError);
     }
-    await refresh();
+    await refresh({ fresh: true });
   }
   async function signout() {
     try {
@@ -1992,30 +2009,41 @@ function App() {
             danger: true,
             run: remove,
           },
-        session.canDelete &&
-          (projectOpen || (placement?.kind === "project" && placement.project_id)) &&
-          (placementRole === "owner" || projectDetails.value?.role === "owner") &&
-          !session.authRequired &&
-          session.identity?.principal === authentication.current?.identity?.principal && {
-            key: "delete-project",
-            label: "Delete Project…",
-            icon: Trash2,
-            danger: true,
-            run: () => {
-              const projectId = projectOpen ?? placement.project_id;
-              if (documentDisclosure.current) documentDisclosure.current.open = false;
-              setContainerDialog({
-                kind: "delete-project",
-                projectId,
-                documentId: session.pageId,
-                title:
-                  (projectDetails.value?.project_id === projectId && projectDetails.value.title) ||
-                  placementProject?.title ||
-                  page?.title ||
-                  "Untitled",
-              });
-            },
-          },
+        (() => {
+          const deleteProjectId =
+            projectOpen || (placement?.kind === "project" ? placement.project_id : null);
+          const ownsProject =
+            placementRole === "owner" ||
+            (projectDetails.value?.project_id === deleteProjectId &&
+              projectDetails.value.role === "owner");
+          return (
+            !!deleteProjectId &&
+            session.canDelete &&
+            ownsProject &&
+            !session.authRequired &&
+            !!session.identity?.principal &&
+            session.identity.principal === authentication.current?.identity?.principal && {
+              key: "delete-project",
+              label: "Delete Project…",
+              icon: Trash2,
+              danger: true,
+              run: () => {
+                if (documentDisclosure.current) documentDisclosure.current.open = false;
+                setContainerDialog({
+                  kind: "delete-project",
+                  projectId: deleteProjectId,
+                  documentId: session.pageId,
+                  title:
+                    (projectDetails.value?.project_id === deleteProjectId &&
+                      projectDetails.value.title) ||
+                    placementProject?.title ||
+                    page?.title ||
+                    "Untitled",
+                });
+              },
+            }
+          );
+        })(),
       ].filter(Boolean)
     : [];
   const body = (

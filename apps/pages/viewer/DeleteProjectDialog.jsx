@@ -3,6 +3,7 @@
 import { Trash2 } from "lucide-react";
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.jsx";
 import * as deleteProjectMachine from "./delete-project-machine.mjs";
+import { isUnansweredFailure } from "./request.mjs";
 import { purgeSummary } from "./trash.mjs";
 
 export function DeleteProjectDialog({ tool, projectId, title, returnFocus, onClose, onDeleted }) {
@@ -11,12 +12,16 @@ export function DeleteProjectDialog({ tool, projectId, title, returnFocus, onClo
     (effect, send) => {
       if (effect.type === "loadPreview") {
         tool("delete_project", { project_id: effect.projectId, action: "preview" }).then(
-          (preview) => send({ type: "previewLoaded", preview }),
+          (preview) => send({ type: "previewLoaded", requestId: effect.requestId, preview }),
           (error) =>
             send(
               error?.code === "project_not_empty"
-                ? { type: "previewBlocked", message: error.message }
-                : { type: "previewFailed", message: error?.message || "Couldn't check Project." },
+                ? { type: "previewBlocked", requestId: effect.requestId, message: error.message }
+                : {
+                    type: "previewFailed",
+                    requestId: effect.requestId,
+                    message: error?.message || "Couldn't check Project.",
+                  },
             ),
         );
       } else if (effect.type === "confirmDelete") {
@@ -27,16 +32,27 @@ export function DeleteProjectDialog({ tool, projectId, title, returnFocus, onClo
           nonce: effect.nonce,
         }).then(
           () => send({ type: "succeeded" }),
-          (error) =>
-            send(
-              error?.code === "project_not_empty"
-                ? { type: "confirmBlocked", message: error.message }
-                : {
-                    type: "confirmFailed",
-                    message: error?.message || "Couldn't delete Project.",
-                    keepNonce: error?.code === "outcome_unknown",
-                  },
-            ),
+          (error) => {
+            if (error?.code === "project_not_empty") {
+              send({ type: "confirmBlocked", message: error.message });
+            } else if (error?.code === "purge_preview_invalid") {
+              send({
+                type: "confirmPreviewInvalid",
+                message:
+                  error?.message ||
+                  "This Project changed since the preview. Review the latest summary before deleting.",
+              });
+            } else {
+              send({
+                type: "confirmFailed",
+                message: error?.message || "Couldn't delete Project.",
+                keepNonce:
+                  error?.code === "outcome_unknown" ||
+                  isUnansweredFailure(error) ||
+                  (error?.status ?? 0) >= 500,
+              });
+            }
+          },
         );
       } else if (effect.type === "finish") {
         onDeleted(effect.projectId);
