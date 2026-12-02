@@ -217,6 +217,7 @@ build-update check.
 | Removed access hides the local copy across a reload, with its download | `node scripts/local-sharing-e2e.mjs --revocation` | Starts an isolated fixture |
 | A commenter comments but can't edit; a forged sync edit of another author's message is refused | `node scripts/local-sharing-e2e.mjs --commenter` | Starts an isolated fixture |
 | Projects over MCP and browser, `/projects` and `/pages` mobile layouts, library tabs/filters/sort/groups, breadcrumbs, Project Trash/restore | `node scripts/local-sharing-e2e.mjs --projects` | Starts an isolated fixture |
+| Dashboard shell, >5 Project overflow popover + slot promotion, Project banner sizing & `Add Page`, header search dedup, Trash zero-shift, active pill hover, and dark-mode Inbox (1280/860/390px) | `node scripts/local-sharing-e2e.mjs --dashboard` | Starts an isolated fixture |
 | `list_pages` `content_updated_at` after MCP and browser edits | `node scripts/local-sharing-e2e.mjs --content-activity` | Starts an isolated fixture |
 | Library grid cards in light/dark/phone layouts, shared visibility, and null removal | `node scripts/local-sharing-e2e.mjs --cards` | Starts an isolated fixture |
 | Boot preload timing for `/`, `/pages`, and direct Page loads (WASM and editor chunks) | `node scripts/local-sharing-e2e.mjs --home-boot` | Starts an isolated fixture |
