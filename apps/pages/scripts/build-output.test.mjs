@@ -96,7 +96,7 @@ test("the bootstrap's recorded sha256 is the sha256 of its script", async (t) =>
   assert.equal(FRAME_HTML, BOOTSTRAP_HTML);
   assert.equal(FRAME_BOOTSTRAP_SHA256, createHash("sha256").update(BOOTSTRAP_SCRIPT).digest("hex"));
   assert.equal(FRAME_BOOTSTRAP_SHA256, bootstrapSha256());
-  // What an installer reads back from a served document (deployment/install.mjs).
+  // What a deployment reads back from a served document.
   const served = /<script>([\s\S]*?)<\/script>/.exec(FRAME_HTML)[1];
   assert.equal(createHash("sha256").update(served).digest("hex"), FRAME_BOOTSTRAP_SHA256);
 });

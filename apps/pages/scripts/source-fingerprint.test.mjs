@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PLAIN_STORAGE_FORMATS, RECORD_STORAGE_MODES } from "../shared/record-storage.mjs";
 import { sourceFingerprint } from "./source-fingerprint.mjs";
 
 test("artifact fingerprints need source only; builds also reject missing or stale installed code", (t) => {
@@ -50,4 +51,59 @@ test("artifact fingerprints need source only; builds also reject missing or stal
     () => sourceFingerprint(app, { root, verifyInstalled: true }),
     /differs from this checkout/,
   );
+});
+
+test("fingerprint follows imported auth source and ignores output and unrelated churn", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "pages-inputs-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = path.join(root, "apps/pages");
+  const write = (file, value) => {
+    const absolute = path.join(root, file);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, value);
+  };
+  for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
+    write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
+  write("apps/pages/worker.mjs", 'import "@nteract/session"; import "@nteract/local-oidc";');
+  write("packages/local-oidc/src/index.ts", "export const local = true;");
+  write("packages/identity/src/index.ts", 'export * from "./scope-capabilities";');
+  write("packages/identity/src/scope-capabilities.ts", "export const scopes = ['reader'];");
+  write(
+    "packages/session/src/index.ts",
+    'export * from "./session-keyring.ts"; export * from "@nteract/identity";',
+  );
+  write("packages/session/src/session-keyring.ts", "export const kid = 'k1';");
+  const original = sourceFingerprint(app, { root });
+  assert.equal(sourceFingerprint(app, { root }).sha256, original.sha256);
+  for (const output of [
+    "dist/app.js",
+    "node_modules/fake/index.js",
+    "test-results/out.txt",
+    ".celld/state",
+    ".env",
+    ".dev.vars",
+  ])
+    write("apps/pages/" + output, "not an input");
+  write("unrelated/README.md", "unrelated change");
+  assert.equal(sourceFingerprint(app, { root }).sha256, original.sha256);
+  write("packages/session/src/session-keyring.ts", "export const kid = 'k2';");
+  assert.notEqual(sourceFingerprint(app, { root }).sha256, original.sha256);
+  const updated = sourceFingerprint(app, { root }).sha256;
+  write("apps/pages/new.mjs", "export const feature = true;");
+  assert.notEqual(sourceFingerprint(app, { root }).sha256, updated);
+  assert.ok(original.files["packages/identity/src/index.ts"]);
+  assert.ok(original.files["packages/identity/src/scope-capabilities.ts"]);
+  assert.ok(original.files["packages/session/src/index.ts"]);
+  assert.ok(original.files["packages/session/src/session-keyring.ts"]);
+});
+
+test("the build receipt lists every record storage mode the Worker opens", () => {
+  assert.deepEqual([...RECORD_STORAGE_MODES], ["automerge"]);
+  assert.deepEqual(PLAIN_STORAGE_FORMATS, ["doc-store-v2-host-actor-prefix"]);
+  const source = readFileSync(new URL("./source-fingerprint.mjs", import.meta.url), "utf8");
+  assert.match(source, /record_storage: \[\.\.\.RECORD_STORAGE_MODES\]/);
+  assert.match(source, /plain_storage_formats: \[\.\.\.PLAIN_STORAGE_FORMATS\]/);
+  assert.match(source, /document_formats: documentFormats/);
+  const worker = readFileSync(new URL("../worker/index.mjs", import.meta.url), "utf8");
+  assert.match(worker, /!RECORD_STORAGE_MODES\.includes\(metadata\.recordStorage\)/);
 });

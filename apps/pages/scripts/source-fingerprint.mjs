@@ -11,8 +11,6 @@ const excluded = new Set([
   ".wrangler",
   "dist",
   "node_modules",
-  "upstream",
-  ".source-cache",
   "test-results",
   "playwright-report",
   ".celld",
@@ -22,10 +20,10 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const repository = (app) =>
   execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: app, encoding: "utf8" }).trim();
 
-/** Hash only the Pages app, the pinned upstream setup, and imported local source. */
+/** Hash only the Pages app, the workspace manifests, and imported local source. */
 export function sourceFingerprint(app, { root = repository(app), verifyInstalled = false } = {}) {
-  // Install/publish can import the adapter without build dependencies. Only
-  // preparation needs TypeScript, resolved from this trusted checkout.
+  // Importing this module needs no build dependencies. Taking a fingerprint
+  // needs TypeScript, resolved from this trusted checkout.
   const ts = createRequire(import.meta.url)("typescript");
   app = path.resolve(app);
   root = path.resolve(root);
@@ -81,8 +79,8 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
                       : name === "@nteract/mermaid-renderer"
                         ? path.join(root, "packages/mermaid-renderer/src/index.ts")
                         : undefined;
-        // An import into a generated directory, such as the pinned upstream
-        // checkout, is not source: setup.mjs and upstream-provenance.json pin it.
+        // An import into a generated directory, such as the frame runtime in
+        // .output-dist, is not source: the files that generate it are.
         if (base && generated(base)) base = undefined;
         if (base) {
           const resolved = [
@@ -202,13 +200,12 @@ export function writeBuildReceipt(
     ),
     // Matches the X-Pages-Build header and /health `build` of this bundle.
     build_id: fingerprint.sha256.slice(0, 12),
-    // The Page record storage modes this build's Worker opens. Deployment
-    // refuses a release whose receipt lacks a mode the target may hold.
+    // The Page record storage modes this build's Worker opens. A deployment
+    // compares them with the modes its Pages are stored in.
     record_storage: [...RECORD_STORAGE_MODES],
     plain_storage_formats: [...PLAIN_STORAGE_FORMATS],
-    // The formats of each document type this build reads, by type. Deployment
-    // refuses a release that does not read the formats a target's documents
-    // are in.
+    // The formats of each document type this build reads, by type. A build
+    // that does not read a deployment's document formats cannot open them.
     document_formats: documentFormats,
     viewer_chunks: certify(viewerChunks),
     viewer_assets: certify(viewerAssets),
@@ -221,8 +218,8 @@ export function writeBuildReceipt(
     // module. The release package ships that module as output/worker.js.
     output_frame_paths: [...OUTPUT_FRAME_PATHS],
     // The frame path this build's viewer mounts, and the sha256 of the
-    // bootstrap script it expects there. An installer compares the script the
-    // output host serves with it before switching (deployment/install.mjs).
+    // bootstrap script it expects there. A deployment compares the script its
+    // output host serves with it before switching.
     output_frame_path: OUTPUT_FRAME_PATH,
     output_frame_bootstrap_sha256: outputFrameBootstrapSha256,
     output_files: certify(outputFiles),

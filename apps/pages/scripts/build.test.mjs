@@ -18,7 +18,7 @@ import vm from "node:vm";
 import { build } from "esbuild";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { releaseFilesOf } from "./stage-artifacts.mjs";
-import { USAGE_D1 } from "./deployment/profiles.mjs";
+import { USAGE_D1 } from "./d1-databases.mjs";
 import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.mjs";
 import { browserMermaidPlugin, mermaidSource } from "./browser-mermaid.mjs";
 import {
@@ -161,7 +161,7 @@ for (const fails of [true, false])
           "stage-artifacts.mjs",
           "worker-shape.mjs",
           "worker-modules.mjs",
-          "deployment/profiles.mjs",
+          "d1-databases.mjs",
         ])
           write(`scripts/${name}`, readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
         write(
@@ -287,8 +287,8 @@ for (const fails of [true, false])
             [USAGE_D1],
           );
           assert.deepEqual(config.triggers, { crons: [USAGE_CRON, AUTH_CRON] });
-          // The installer restarts celld when this file's bytes change, so a
-          // reordered key is a restart on every live target.
+          // The key order is part of the build output, so a reordered key
+          // is a change to the file a deployment reads.
           assert.deepEqual(Object.keys(config), [
             "name",
             "main",

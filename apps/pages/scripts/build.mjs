@@ -1,5 +1,5 @@
 import { celldCborPlugin } from "./celld-cbor.mjs";
-import { AUTH_D1, USAGE_D1 } from "./deployment/profiles.mjs";
+import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
 import { workerWasmPlugin } from "./worker-modules.mjs";
 import { mermaidSource } from "./browser-mermaid.mjs";
@@ -229,8 +229,8 @@ await writeFile(
     [...viewerChunks, ...Object.values(assets)],
   ),
 );
-// The installer hashes this file's bytes and restarts celld when they change
-// (scripts/deployment/activation.mjs), so the key order is part of the output.
+// Local celld runs dist as a Worker project with this file as its config. Its
+// key order is part of the build output: scripts/build.test.mjs pins it.
 const { triggers, vars, ...shape } = workerShape();
 await writeFile(
   path.join(dist, "wrangler.json"),
@@ -239,14 +239,7 @@ await writeFile(
       name: "nteract-pages-next",
       main: "index.js",
       ...shape,
-      d1_databases: [
-        {
-          binding: AUTH_D1.binding,
-          database_name: AUTH_D1.database_name,
-          database_id: AUTH_D1.database_id,
-        },
-        USAGE_D1,
-      ],
+      d1_databases: [AUTH_D1, USAGE_D1],
       triggers,
       // celld scopes this bucket beneath the deployment's fleet prefix.
       r2_buckets: [{ binding: "PAGES_ASSETS", bucket_name: "pages-images" }],
