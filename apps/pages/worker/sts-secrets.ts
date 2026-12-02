@@ -192,3 +192,12 @@ export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
   }
   return secured;
 }
+
+/** Start the request-owned read at admission; its queue slot consumes the result. */
+export function prepareQueuedPagesSecrets<T extends object>(env: T): Promise<T> | undefined {
+  if (!Object.hasOwn(env, SOURCE_VAR)) return undefined;
+  const pending = withPagesSecrets(env);
+  // Refusal can arrive before the queued handler starts.
+  void pending.catch(() => {});
+  return pending;
+}

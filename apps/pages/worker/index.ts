@@ -1,6 +1,6 @@
 import type { LifecycleOperation as CatalogLifecycleOperation } from "./operation-intent.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
-import { PagesSecretsError, withPagesSecrets } from "./sts-secrets.ts";
+import { PagesSecretsError, prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import type { LocationEntry } from "../model/location.ts";
 import { pageDocument, commentsDocument, viewDocument } from "./page-document.ts";
@@ -769,8 +769,9 @@ export class Catalog {
       const endQueue = timing.start("queue");
       started = this.queue(() => {
         endQueue();
-        return this.run(request);
+        return this.run(request, undefined, secrets);
       });
+      const secrets = prepareQueuedPagesSecrets(this.env);
     }
     // A request whose `run` returns `AfterQueue` finishes after the queue has
     // released it, and holds itself open until then (request-hold.ts). Every
@@ -1001,8 +1002,8 @@ export class Catalog {
    * `cards` request may only name `page_cards`, a `search` one only
    * `search_pages` or a search route, and an `inbox` one is always an inbox
    * route. */
-  async run(request: Request, { lane = "queued" } = {}) {
-    this.env = await withPagesSecrets(this.env);
+  async run(request: Request, { lane = "queued" } = {}, secrets?: Promise<CatalogHostEnv>) {
+    this.env = await (secrets ?? withPagesSecrets(this.env));
     try {
       const pathname = new URL(request.url).pathname;
       if (pathname === "/internal/space/access-changed") {
@@ -7439,7 +7440,7 @@ export class Page {
     // first (asset-uploads.ts), so it is screened before it may queue.
     const capability = hostUploadCapability(request);
     if (capability !== undefined) return settle(this.screenUpload(request, capability));
-    return settle(this.enqueue(request));
+    return this.enqueue(request);
   }
 
   /** Run `request` in admission order. A request that returns `AfterQueue`
@@ -7448,9 +7449,12 @@ export class Page {
    * `prepared` is what an earlier pass of the same request settled outside
    * the queue (`run` says what). */
   enqueue(request: Request, prepared?: PreparedAccess): Promise<Response> {
-    const next = this.tail.then(() => this.run(request, prepared));
+    const next = this.tail.then(() => this.run(request, prepared, secrets));
     this.tail = next.catch(() => {});
-    return next.then(finishPageRequest);
+    const answer = next.then(finishPageRequest);
+    holdUntilSettled(this.ctx, answer);
+    const secrets = prepareQueuedPagesSecrets(this.env);
+    return answer;
   }
 
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
@@ -7482,8 +7486,12 @@ export class Page {
     await this.ctx.storage.delete("host/signer");
   }
 
-  async run(request: Request, prepared?: PreparedAccess): Promise<Response | AfterQueue<Response>> {
-    this.env = await withPagesSecrets(this.env);
+  async run(
+    request: Request,
+    prepared?: PreparedAccess,
+    secrets?: Promise<HostEnv>,
+  ): Promise<Response | AfterQueue<Response>> {
+    this.env = await (secrets ?? withPagesSecrets(this.env));
     const url = new URL(request.url);
     const admissionRoute = ADMISSION_ROUTES.includes(url.pathname);
     let admissionIdentity: PageIdentity | undefined;

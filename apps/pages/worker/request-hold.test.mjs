@@ -72,6 +72,7 @@ function page() {
   const value = Object.assign(Object.create(Page.prototype), {
     plain: plainStub(),
     ctx,
+    env: {},
     tail: Promise.resolve(),
     run: () => {
       const run = deferred();
@@ -111,19 +112,24 @@ for (const [path, method] of [
   });
 }
 
-test("a Page holds its request while the broker reads the session keyring", async () => {
+test("queued Pages requests hold their own broker reads and time out in the same window", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const { ctx, held } = holding();
   const bundle = deferred();
   const host = new Page(
     { ...ctx, storage: { get: async () => undefined }, blockConcurrencyWhile: (fn) => fn() },
     { PAGES_SECRETS_SOURCE: "sts", STS: { getBundle: () => bundle.promise } },
   );
-  const response = host.fetch(new Request("https://pages.test/internal/tool", { method: "POST" }));
-  assert.equal(held.length, 1, "the hold is registered before awaiting STS");
-  assert.equal(await state(held[0]), "pending");
-  bundle.resolve({ status: "unavailable" });
-  await assert.rejects(response, PagesSecretsError);
-  assert.equal(await state(held[0]), "settled");
+  const request = () => new Request("https://pages.test/internal/tool", { method: "POST" });
+  const responses = [host.fetch(request()), host.fetch(request())];
+  const refused = Promise.all(
+    responses.map((response) => assert.rejects(response, PagesSecretsError)),
+  );
+  assert.equal(held.length, 2, "both requests are held before awaiting STS");
+  assert.deepEqual(await Promise.all(held.map(state)), ["pending", "pending"]);
+  t.mock.timers.tick(5000);
+  assert.equal(await state(refused), "settled", "both requests refuse within one timeout");
+  assert.deepEqual(await Promise.all(held.map(state)), ["settled", "settled"]);
 });
 
 test("a Catalog holds a shared lifecycle read after its caller stops waiting", async () => {

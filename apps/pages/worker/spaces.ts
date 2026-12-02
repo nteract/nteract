@@ -25,7 +25,7 @@ import { validPageId } from "./registration.ts";
 import { NO_ACTOR_CHAIN, decide, heldRelation, principalOf, projectObject } from "./authz.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
-import { withPagesSecrets } from "./sts-secrets.ts";
+import { prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
 import {
   GRANT_ORGANIZATION_MEMBER,
   checkPick,
@@ -374,7 +374,9 @@ export class Space {
    *  of the same request settled outside the queue (`run` says what).
    */
   enqueue(request: Request, prepared?: PreparedSpaceRequest): Promise<Response> {
-    return this.queue(() => this.run(request, prepared)).then((result) =>
+    const queued = this.queue(() => this.run(request, prepared, secrets));
+    const secrets = prepareQueuedPagesSecrets(this.env);
+    return queued.then((result) =>
       result instanceof AfterQueue ? (result.finish() as Promise<Response>) : result,
     );
   }
@@ -382,8 +384,9 @@ export class Space {
   async run(
     request: Request,
     prepared?: PreparedSpaceRequest,
+    secrets?: Promise<PagesEnv>,
   ): Promise<Response | AfterQueue<Response>> {
-    this.env = await withPagesSecrets(this.env);
+    this.env = await (secrets ?? withPagesSecrets(this.env));
     try {
       const path = new URL(request.url).pathname;
       if (path === "/internal/space/content") {
