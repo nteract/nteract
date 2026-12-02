@@ -1,20 +1,20 @@
 // Real local host, OIDC, source writes and view replicas. No live Page is used.
+import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9894");
 const output = process.env.PAGES_SCREENSHOTS ?? "test-results/sources-panel";
 const keep = process.env.PAGES_PANEL_KEEP === "1";
 const keys = process.env.PAGES_E2E_KEY_FILE
   ? JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"))
   : null;
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 const page = await context.newPage();
 const errors = [];

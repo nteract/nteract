@@ -1,9 +1,9 @@
 // Real local celld + OIDC exercise over plain Automerge sync. No production credentials.
+import { localSmokeOrigin } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost", "Generated fixture requires local OIDC");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9894");
 export async function login(user) {
   const cookies = new Map();
   let url = `${origin}/api/auth/login`;
@@ -41,12 +41,13 @@ export async function tool(cookie, operation, args, status = 200) {
   assert.equal(response.status, status, JSON.stringify(body));
   return body;
 }
+const finalMarkdown = "A second paragraph.\n\nThe **otter** crossed the garden.";
 if (process.argv.includes("--verify-restart")) {
   const { page_id } = JSON.parse(
     await readFile(new URL("../test-results/page.json", import.meta.url)),
   );
   const recovered = await tool(await login(), "read_page", { page_id });
-  assert.equal(recovered.blocks[0].markdown, "The **otter** crossed the garden.");
+  assert.equal(recovered.blocks[0].markdown, finalMarkdown);
   assert.equal(recovered.comments.length, 1);
   assert.equal(recovered.comments[0].selectionContext.status, "attached");
   console.log(JSON.stringify({ processRestartRecovery: true, page_id }));
@@ -178,7 +179,7 @@ const movedResult = await moveResponse.json();
 assert.equal(movedResult.result?.isError, undefined, JSON.stringify(movedResult));
 const moved = await tool(cookie, "read_page", { page_id: page.page_id });
 assert.equal(moved.blocks[0].node_id, current.blocks[0].node_id);
-assert.equal(moved.blocks[0].markdown, "A second paragraph.\n\nThe **otter** crossed the garden.");
+assert.equal(moved.blocks[0].markdown, finalMarkdown);
 assert.equal(moved.comments[0].selectionContext.status, "attached");
 
 console.log(

@@ -3,6 +3,7 @@
 // controls (bound slider + hover tooltip + point selection), live light/dark
 // theme switching, bounded PNG snapshots, card-mode rasterization, and zero
 // off-origin requests from a hostile declarative spec.
+import { launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -10,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { viewerCsp } from "../shared/viewer-csp.mjs";
 import { writeFrameHtml } from "./build-output.mjs";
 import { buildLibraryCatalog, writeLibraryCatalog } from "./library-catalog.mjs";
@@ -133,7 +134,7 @@ try {
   outputFrame = await startLocalOutputFrame(pageOrigin);
   frameUrl = outputFrame.url;
 
-  browser = await chromium.launch({
+  browser = await launchSmokeBrowser({
     headless: true,
     args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
   });

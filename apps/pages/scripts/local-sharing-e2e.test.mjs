@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { fixtureFetch, fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
 import { DEFAULT_SUITE, SUITES, selectSuite } from "./local-sharing-suites.mjs";
-import { createStepLogger, smokeEnv } from "./smoke-harness.mjs";
+import { createStepLogger, smokeEnv } from "./smoke-harness.ts";
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 

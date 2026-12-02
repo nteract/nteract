@@ -1,8 +1,9 @@
 // Real local OIDC/PKCE/consent and MCP SDK qualification. No hosted credentials.
+import { launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
 import { redirectingClient } from "./fixtures/local-api-keys.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
@@ -33,15 +34,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     };
   };
   const clients = new Set();
-  const browser = await chromium.launch({
-    headless: true,
-    // Defense in depth: even a missed interception must never resolve a public
-    // callback host. Disable proxies so they cannot bypass this local-only DNS.
-    args: [
-      "--no-proxy-server",
-      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-    ],
-  });
+  const browser = await launchSmokeBrowser({ isolateNetwork: true });
   let owner, collaborator, pageId;
   const endpoint = origin + "/mcp";
   const callback = origin + "/oauth/test/callback";

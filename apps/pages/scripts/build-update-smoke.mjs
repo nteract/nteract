@@ -10,7 +10,7 @@ import {
   restartCelld,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 import { MIN_VIEWER_PROTOCOL } from "../shared/build-identity.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 

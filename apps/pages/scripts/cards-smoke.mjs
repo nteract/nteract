@@ -29,7 +29,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-cards" });
 const shots = process.env.PAGES_CARD_SHOTS || output;

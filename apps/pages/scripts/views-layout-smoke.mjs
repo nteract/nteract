@@ -13,7 +13,7 @@ import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-import { createStepLogger, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.mjs";
+import { createStepLogger, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
 

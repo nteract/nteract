@@ -1,14 +1,13 @@
 // Real local OIDC and two browser contexts; all documents are disposable local fixtures.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9895";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-editable-tables-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9895");
+const output = await smokeOutput("/tmp/pages-editable-tables-browser");
+const browser = await launchSmokeBrowser();
 const errors = [];
 const report = { origin, completed: [], errors, fixtures: [] };
 let stage = "boot",

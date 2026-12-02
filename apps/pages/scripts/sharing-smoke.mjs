@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { expectPendingInvite } from "./sharing-rows.mjs";
-import { api, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.mjs";
+import { api, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ defaultOutput: "/tmp/pages-sharing-browser" });
 const browser = await launchSmokeBrowser();

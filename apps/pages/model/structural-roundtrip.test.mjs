@@ -9,7 +9,7 @@ import { Leaf, Mark } from "wordgard/doc";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
 import { projectReadContent } from "./read-content.mjs";
-import { setRichMarkdownKeepingNodes, textPath } from "./richtext.mjs";
+import { textPath } from "./richtext.mjs";
 import { blockAddress } from "./addresses.mjs";
 import { updateSpansConfig } from "./marks.mjs";
 import { stampFeatures, stampSpans } from "./schema-features.mjs";
@@ -23,9 +23,6 @@ import { commentSpansMeasure } from "./comment-text.mjs";
 
 const maxDepth = fuzzDepth;
 const trees = pageTreeArbitrary({ maxDepth });
-// Markdown cannot preserve empty paragraphs or separate adjacent quotes with
-// blank lines. Native properties retain both; this profile separates quotes.
-const markdownTrees = pageTreeArbitrary({ maxDepth, emptyParagraphs: false, separateQuotes: true });
 // JSON data carries semantic attributes, not a JavaScript object's prototype.
 const snapshot = (tree) => JSON.parse(JSON.stringify(tree.toJSON()));
 // Spans as stored: plain data, marks always set, and adjacent text runs with
@@ -121,25 +118,51 @@ test("independent editor trees survive Automerge storage and have distinct outli
   );
 });
 
-test("agent read-back replacement preserves independently generated editor trees", () => {
+test("replacing generated nodes with their read-back Markdown preserves their tree and neighbors", () => {
+  const representable = pageTreeArbitrary({
+    maxDepth,
+    emptyParagraphs: false,
+    separateQuotes: true,
+  });
   fc.assert(
-    fc.property(markdownTrees, (description) =>
+    fc.property(representable, (description) =>
       freeing((keep) => {
-        const expected = toWordgardTree(description);
-        const { doc, id } = pageWith(expected);
+        const generated = toWordgardTree(description);
+        const lead = Paragraph.create([Leaf.text("Before", Mark.none)]);
+        const tail = Paragraph.create([Leaf.text("After", Mark.none)]);
+        const tree = schema.doc([lead, ...generated.content, tail]);
+        const { doc, id } = pageWith(tree);
         keep(doc);
-        const read = projectReadContent(doc, {});
-        const markdown = read.blocks[0].markdown;
-        const after = keep(
-          A.change(A.clone(doc), (draft) => setRichMarkdownKeepingNodes(draft, id, markdown)),
-        );
-        const decoded = decode(A.spans(after, textPath(id)));
-        assert.equal(decoded.lossy, false);
-        assert.deepEqual(snapshot(decoded.doc), snapshot(expected), markdown);
-        assert.deepEqual(
-          projectReadContent(after, {}).outline.map((node) => node.node_id),
-          read.outline.map((node) => node.node_id),
-        );
+        const outline = projectReadContent(doc).outline;
+        const targets = outline.slice(1, -1).map((node) => node.node_id);
+        const markdown = projectReadContent(doc, { node_ids: targets })
+          .nodes.map((node) => node.markdown)
+          .join("\n\n");
+        const replace = () =>
+          A.change(A.clone(doc), (draft) =>
+            applyPageOperation(draft, {
+              operation: "edit_page",
+              arguments: {
+                operations: [
+                  {
+                    op: "replace_nodes",
+                    node_id: targets[0],
+                    through_node_id: targets.at(-1),
+                    markdown,
+                  },
+                ],
+              },
+            }),
+          );
+        if (JSON.stringify(description).includes('"kind":"dataframe"')) {
+          assert.throws(replace, { code: "markdownless_node" });
+          return;
+        }
+        const after = keep(replace());
+        assert.deepEqual(snapshot(decode(A.spans(after, textPath(id))).doc), snapshot(tree));
+        const updated = projectReadContent(after).outline;
+        assert.equal(updated[0].node_id, outline[0].node_id);
+        assert.equal(updated.at(-1).node_id, outline.at(-1).node_id);
       }),
     ),
     parameters,

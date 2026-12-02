@@ -2,22 +2,19 @@
 // Only the external file download is synthetic: the test Worker forwards it to
 // a loopback image source this smoke owns, which counts every download.
 // This does not establish that ChatGPT forwards generated-image artifacts.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { readFile, writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
 import { startImageSource } from "./fixtures/local-mcp-image-source.mjs";
 import { imageDownloadUrl, imageFileId, imagePng } from "./fixtures/local-mcp-images.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import { pageUrl } from "../shared/routes.mjs";
 
-const origin = process.env.PAGES_ORIGIN;
-assert.equal(new URL(origin).origin, origin);
-assert.equal(new URL(origin).hostname, "localhost");
-assert.equal(new URL(origin).protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS;
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN);
+const output = await smokeOutput();
 const keys = JSON.parse(await readFile(process.env.PAGES_E2E_KEY_FILE, "utf8"));
 const endpoint = origin + "/mcp";
 const callback = origin + "/oauth/test/callback";
@@ -29,13 +26,7 @@ const report = {
   fileHandoff:
     "Synthetic file descriptor; actual ChatGPT upload/generated-image handoff remains unverified",
 };
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 let owner, pageId, asset;
 const fixtures = [];
 const complete = (name) => {

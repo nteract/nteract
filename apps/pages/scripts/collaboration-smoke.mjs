@@ -5,25 +5,15 @@
 // typing at the same caret in the body and the title, offline edits, comment
 // threads across writers, rich paste, keyboard focus, and Move to Trash
 // against a peer's edit.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9896";
-const url = new URL(origin);
-assert.equal(url.origin, origin);
-assert.equal(url.hostname, "localhost");
-assert.equal(url.protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-collaboration-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9896");
+const output = await smokeOutput("/tmp/pages-collaboration-browser");
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const report = { origin, completed: [], todo: [], errors: [] };
 let a,
   b,

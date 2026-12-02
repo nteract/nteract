@@ -11,20 +11,19 @@
 //   Offline/Reconnecting status;
 // - hidden with an edit the host hasn't acknowledged (its receipts held), the
 //   socket stays open until the receipt goes through, then closes.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-hidden-tab";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-hidden-tab");
 
 // viewer/reconnect-machine.mjs PARK_AFTER_MS, which the fake clock steps over.
 const PARK_AFTER_MS = 5 * 60_000;
 const SAVED = "**/api/saved?**";
 
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const report = { origin, completed: [], errors: [] };
 let pageId;
 let a;
