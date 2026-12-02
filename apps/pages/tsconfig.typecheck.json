@@ -38,6 +38,8 @@
   "exclude": [
     "node_modules",
     "dist",
+    "upstream",
+    ".source-cache",
     ".output-dist",
     ".celld",
     ".wrangler"

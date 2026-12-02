@@ -83,6 +83,8 @@ test("fingerprint follows imported auth source and ignores output and unrelated 
     ".output-dist/frame-html.mjs",
     "node_modules/fake/index.js",
     "test-results/out.txt",
+    "upstream/packages/automerge-repo/src/index.ts",
+    ".source-cache/README.md",
     ".celld/state",
     ".env",
     ".dev.vars",

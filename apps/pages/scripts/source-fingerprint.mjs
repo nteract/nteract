@@ -6,11 +6,16 @@ import { createRequire } from "node:module";
 import { RECORD_STORAGE_MODES, PLAIN_STORAGE_FORMATS } from "../shared/record-storage.mjs";
 import { OUTPUT_FRAME_PATH, OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.mjs";
 
+// Directories that are never source: build output, installs, test output,
+// and `upstream` and `.source-cache`, which a checkout set up before Pages
+// joined the workspace still holds.
 const excluded = new Set([
   ".output-dist",
   ".wrangler",
   "dist",
   "node_modules",
+  "upstream",
+  ".source-cache",
   "test-results",
   "playwright-report",
   ".celld",
