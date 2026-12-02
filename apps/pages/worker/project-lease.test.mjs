@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   PROJECT_LEASE_RENEW_AHEAD_MS as AHEAD,
   PROJECT_LEASE_RETRY_MS as RETRY,

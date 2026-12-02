@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { expect } from "@playwright/test";
-import { viewerCsp } from "../shared/viewer-csp.mjs";
+import { viewerCsp } from "../shared/viewer-csp.ts";
 import { writeFrameHtml } from "./build-output.mjs";
 import { buildLibraryCatalog, writeLibraryCatalog } from "./library-catalog.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";

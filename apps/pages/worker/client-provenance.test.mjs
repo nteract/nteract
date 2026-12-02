@@ -3,7 +3,7 @@ import { readRevision } from "./operation-journal.mjs";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { normalizeAgentAssertions } from "../shared/client-provenance.mjs";
+import { normalizeAgentAssertions } from "../shared/client-provenance.ts";
 import { handleMcp, tools } from "../mcp.mjs";
 import { authenticate } from "./auth.mjs";
 import { clientProvenance, forwardClientProvenance, withMcpAgent } from "./client-provenance.mjs";

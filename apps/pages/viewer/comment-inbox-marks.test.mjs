@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { VirtualTimeScheduler } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   MARKS_INITIAL,
   MARKS_KEPT_PER_THREAD,

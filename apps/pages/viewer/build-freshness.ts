@@ -12,7 +12,7 @@ import {
   compareBuild,
   readAdvertisement,
   strongerBuildState,
-} from "../shared/build-identity.mjs";
+} from "../shared/build-identity.ts";
 import { reloadGateMachine } from "./reload-gate-machine.ts";
 import { pauseReason } from "./session-status.ts";
 import { Store } from "./store.ts";
@@ -26,7 +26,7 @@ export {
 
 export type SchedulerLike = import("rxjs").SchedulerLike;
 export type Subscription = import("rxjs").Subscription;
-export type BuildState = import("../shared/build-identity.mjs").BuildState;
+export type BuildState = import("../shared/build-identity.ts").BuildState;
 export type BuildAdvertisement = {
   build: string | undefined;
   minViewerProtocol: number | undefined;

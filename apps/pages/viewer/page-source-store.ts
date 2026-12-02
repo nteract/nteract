@@ -25,8 +25,8 @@
 // while every source read is there.
 import { Observable, combineLatest, distinctUntilChanged, map } from "rxjs";
 import { readSource } from "../model/sources-doc.mjs";
-import { imageAssetUrl, validAssetId } from "../shared/image-assets.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { imageAssetUrl, validAssetId } from "../shared/image-assets.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { normalizedBytes, normalizedForm } from "./normalized-bytes.ts";
 import { CSV_UNREADABLE, DATAFRAME_LIMITS, fetchDataset } from "./sift-dataset.ts";
 import { Store } from "./store.ts";

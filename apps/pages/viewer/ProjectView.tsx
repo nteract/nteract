@@ -3,7 +3,7 @@ import { ListingFooter, useConnected } from "./IndexViews.tsx";
 import { Listing, listingView, PAGES_PER_REQUEST } from "./listing.ts";
 import { useStore } from "./store.ts";
 import { Boxes, FileText, Plus } from "lucide-react";
-import { pageLinkPath, pageTitleSlug, projectPath, isPlainNavigation } from "../shared/routes.mjs";
+import { pageLinkPath, pageTitleSlug, projectPath, isPlainNavigation } from "../shared/routes.ts";
 import { projectTree } from "./projects.ts";
 
 export type ProjectPageRow = { page_id: string; title?: string; [key: string]: unknown };

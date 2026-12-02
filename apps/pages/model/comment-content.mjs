@@ -8,8 +8,8 @@ import { pageSpans, validateRichSpans } from "./richtext-spans.mjs";
 import { Leaf } from "wordgard/doc";
 import { LineBreak, Paragraph, decode, encode, schema } from "./wordgard-doc.mjs";
 import { stampSpans } from "./schema-features.mjs";
-import { DATAFRAME_BLOCK } from "../shared/dataset-assets.mjs";
-import { VIEW_BLOCK } from "../shared/views.mjs";
+import { DATAFRAME_BLOCK } from "../shared/dataset-assets.ts";
+import { VIEW_BLOCK } from "../shared/views.ts";
 import {
   COMMENT_MAX_BYTES,
   COMMENT_MAX_LENGTH,

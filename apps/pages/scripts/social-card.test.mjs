@@ -20,7 +20,7 @@ import {
   SOCIAL_CARD_HEIGHT,
   SOCIAL_CARD_VERSION,
   SOCIAL_CARD_WIDTH,
-} from "../shared/social-card.mjs";
+} from "../shared/social-card.ts";
 
 const LOGO = "data:image/png;base64,AAAA";
 
@@ -63,7 +63,7 @@ test("the committed card is a 1200x630 palette PNG whose version is its digest",
   assert.equal(
     SOCIAL_CARD_VERSION,
     createHash("sha256").update(png).digest("hex").slice(0, 12),
-    "run scripts/social-card.mjs instead of editing shared/social-card.mjs",
+    "run scripts/social-card.mjs instead of editing shared/social-card.ts",
   );
   const image = decode(png);
   assert.deepEqual([image.width, image.height], [SOCIAL_CARD_WIDTH, SOCIAL_CARD_HEIGHT]);

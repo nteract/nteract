@@ -1,5 +1,5 @@
 // @ts-check
-import { LIBRARY_CATALOG_REVISION, LIBRARY_PATH } from "../shared/library-catalog.mjs";
+import { LIBRARY_CATALOG_REVISION, LIBRARY_PATH } from "../shared/library-catalog.ts";
 import { LIBRARY_MANIFEST, archiveKey, catalogArchive } from "./library-archive.mjs";
 
 /**

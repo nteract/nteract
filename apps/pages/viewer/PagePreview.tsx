@@ -8,7 +8,7 @@
 // the text. It never renders wg-content, so nothing that finds the editor by
 // that element finds the preview.
 import React, { createElement, useEffect, useRef } from "react";
-import { linkedTarget } from "../shared/page-links.mjs";
+import { linkedTarget } from "../shared/page-links.ts";
 import { imageLifecycle } from "./image-lifecycle.ts";
 import { targetAttributes } from "./link-destination.ts";
 

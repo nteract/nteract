@@ -3,7 +3,7 @@
 import { localSmokeOrigin } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-import { pageUrl } from "../shared/routes.mjs";
+import { pageUrl } from "../shared/routes.ts";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9896");
 const secrets = new Set();

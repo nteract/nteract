@@ -4,7 +4,7 @@
 // both. What differs per runtime or deployment stays with each caller: the
 // Worker's name, the entry path, and which D1 databases, R2 bucket and
 // variables the bindings point at.
-import { CRONS } from "../shared/schedule.mjs";
+import { CRONS } from "../shared/schedule.ts";
 
 export function workerShape() {
   return {

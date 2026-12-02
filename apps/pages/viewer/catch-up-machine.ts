@@ -54,7 +54,7 @@
  * disarm them; `timedOut` reports a limit that passed unproven. CatchUp
  * (catch-up.ts) runs them on an RxJS scheduler.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type CatchUpFrontier = { page: string[]; comments: string[] | null };
 export type ViewerCatchUpState =
@@ -236,7 +236,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: ViewerCatchUpState,
   effects: readonly ViewerCatchUpEffect[] = [],
-): import("../shared/machine.mjs").TransitionResult<ViewerCatchUpState, ViewerCatchUpEffect> => ({
+): import("../shared/machine.ts").TransitionResult<ViewerCatchUpState, ViewerCatchUpEffect> => ({
   state,
   effects: [...effects],
 });
@@ -270,7 +270,7 @@ const ARMED: Record<ViewerCatchUpState["name"], readonly ViewerCatchUpEffect[]> 
 function transition(
   state: ViewerCatchUpState,
   event: ViewerCatchUpEvent,
-): import("../shared/machine.mjs").TransitionResult<ViewerCatchUpState, ViewerCatchUpEffect> {
+): import("../shared/machine.ts").TransitionResult<ViewerCatchUpState, ViewerCatchUpEffect> {
   const { attempt } = state;
   const stale = "attempt" in event && event.attempt !== attempt;
   switch (event.type) {

@@ -5,7 +5,7 @@
 //
 // A bare link is a link mark whose text is exactly its href, with no title:
 // what a pasted URL becomes (bare-links.ts) and what an agent writes as an
-// autolink, `<url>`. Only links shared/page-links.mjs linkedTarget accepts
+// autolink, `<url>`. Only links shared/page-links.ts linkedTarget accepts
 // draw as chits; this Page's own links and links to the open Project stay
 // plain, as everywhere else. Nothing is stored: the document keeps the URL,
 // Markdown exports `<url>`, copy writes an ordinary link, and older clients
@@ -64,7 +64,7 @@ import { filter, skip } from "rxjs";
 import { Node } from "wordgard/doc";
 import { Decoration, Widget, Wordgard } from "wordgard/editor";
 import { GardState, Transaction } from "wordgard/state";
-import { linkedTarget } from "../shared/page-links.mjs";
+import { linkedTarget } from "../shared/page-links.ts";
 import {
   PAGE_LINK_CLASS,
   PROJECT_LINK_CLASS,
@@ -341,7 +341,7 @@ export function labeledLinkAsks(
 /**
  * The marker a labeled link to `target` draws for its meta ref: "Page
  * unavailable" or "Project unavailable" when the reader can't open it, or
- * null. `target` is a `{ kind }` (shared/page-links.mjs linkedTarget's
+ * null. `target` is a `{ kind }` (shared/page-links.ts linkedTarget's
  * answer, or a PageRefs target); null, for a link that names no other Page
  * or Project, draws none. Loading and a failure with no settled answer draw
  * none either; a refresh keeps the answer it refreshes, as chitLabel does.

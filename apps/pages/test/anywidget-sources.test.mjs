@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { compileAnywidgetSpec } from "../shared/anywidget-spec.mjs";
-import { viewDependencies } from "../shared/view-dependencies.mjs";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
+import { viewDependencies } from "../shared/view-dependencies.ts";
+import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { checkView, readView, setView, viewGenesis, viewSummary } from "../model/view-doc.mjs";
 import { anywidgetPlan } from "../viewer/anywidget-view.ts";

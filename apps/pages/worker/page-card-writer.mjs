@@ -1,5 +1,5 @@
 // @ts-check
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { acceptedTime, validTime } from "./content-activity.mjs";
 
 /**
@@ -130,7 +130,7 @@ const hash = (value, label) => {
 /** @param {Record<string, unknown>} state */
 const stored = (state) => hash(state.stored, "stored");
 
-/** @type {import("../shared/machine.mjs").Machine<PageCardWriterState, PageCardWriterEvent, PageCardWriterEffect>} */
+/** @type {import("../shared/machine.ts").Machine<PageCardWriterState, PageCardWriterEvent, PageCardWriterEffect>} */
 export const pageCardWriterMachine = defineMachine({
   name: "page-card-writer",
   states: ["unread", "idle", "queued", "writing", "stopped"],
@@ -183,7 +183,7 @@ export const pageCardWriterMachine = defineMachine({
     }
     /**
      * @param {string | null} value
-     * @returns {import("../shared/machine.mjs").TransitionResult<PageCardWriterState, PageCardWriterEffect>}
+     * @returns {import("../shared/machine.ts").TransitionResult<PageCardWriterState, PageCardWriterEffect>}
      */
     const queue = (value) => ({ state: { name: "queued", stored: value }, effects: [] });
     switch (event.type) {

@@ -1,17 +1,17 @@
 // @ts-check
-import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.mjs";
+import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
 import { hasNonce } from "./model/nonce.mjs";
-import { pagesPublicOrigin } from "./shared/public-origin.mjs";
-import { PRODUCT_NAME } from "./shared/product.mjs";
+import { pagesPublicOrigin } from "./shared/public-origin.ts";
+import { PRODUCT_NAME } from "./shared/product.ts";
 import { HIGHLIGHT_COLORS, MARK_NAMES, formatAddSchema } from "./model/marks.mjs";
 import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.mjs";
 import { richContentInstructions } from "./model/rich-content-guide.mjs";
-import { INLINE_SOURCE_MEDIA_TYPES } from "./shared/sources.mjs";
-import { VIEW_FORMATS } from "./shared/views.mjs";
-import { DATAFRAME_MEDIA_TYPES } from "./shared/dataset-assets.mjs";
+import { INLINE_SOURCE_MEDIA_TYPES } from "./shared/sources.ts";
+import { VIEW_FORMATS } from "./shared/views.ts";
+import { DATAFRAME_MEDIA_TYPES } from "./shared/dataset-assets.ts";
 import { RENAMED_TOOLS, refusalCode, withBrowserLinks } from "./worker/project-api.mjs";
 import { mcpSessionId, usageDropped } from "./worker/usage.mjs";
-import { normalizeAgentAssertions } from "./shared/client-provenance.mjs";
+import { normalizeAgentAssertions } from "./shared/client-provenance.ts";
 import { PROJECT_CONTENT_OPERATIONS } from "./worker/project-content.mjs";
 import { searchIndexEnabled } from "./worker/search-gate.mjs";
 import { SEARCH_SORTS } from "./worker/search-text.mjs";

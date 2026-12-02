@@ -3,7 +3,7 @@
  * Capability checks use decide() in authz.mjs. Grant identity (pageGrant) and
  * deletion disclosure (pageRelation) use separate projections of the same
  * relation model. */
-import { projectGrantGeneration } from "../shared/grant-generation.mjs";
+import { projectGrantGeneration } from "../shared/grant-generation.ts";
 import {
   NO_ACTOR_CHAIN,
   decide,

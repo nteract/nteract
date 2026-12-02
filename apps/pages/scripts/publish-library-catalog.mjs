@@ -13,7 +13,7 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { LIBRARY_REVISION } from "../shared/library-catalog.mjs";
+import { LIBRARY_REVISION } from "../shared/library-catalog.ts";
 import { LIBRARY_CATALOG_DIRECTORY, LIBRARY_FILE } from "./library-catalog.mjs";
 
 const CONTENT_TYPES = Object.freeze({

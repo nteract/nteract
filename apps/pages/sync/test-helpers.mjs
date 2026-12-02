@@ -1,4 +1,4 @@
-import { interpretAsDocumentId, stringifyAutomergeUrl } from "../shared/automerge-url.mjs";
+import { interpretAsDocumentId, stringifyAutomergeUrl } from "../shared/automerge-url.ts";
 import { SyncClient } from "./client.mjs";
 import { DocStore, MemoryByteStore } from "./doc-store.mjs";
 import { SyncHost } from "./host.mjs";

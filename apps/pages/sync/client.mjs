@@ -1,13 +1,13 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { cbor } from "../shared/cbor.mjs";
+import { cbor } from "../shared/cbor.ts";
 import {
   binaryToDocumentId,
   canonicalTreeId,
   interpretAsDocumentId,
   stringifyAutomergeUrl,
   treeIdForDocument,
-} from "../shared/automerge-url.mjs";
+} from "../shared/automerge-url.ts";
 import { concat } from "./doc-store.mjs";
 
 // Direct Automerge sync client for Pages browsers and peers.

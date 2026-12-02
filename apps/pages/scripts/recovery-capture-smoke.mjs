@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
-import { cbor } from "../shared/cbor.mjs";
+import { cbor } from "../shared/cbor.ts";
 import { resolveCommentDraft } from "../viewer/comment-draft.ts";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN);

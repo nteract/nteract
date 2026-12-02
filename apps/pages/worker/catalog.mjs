@@ -19,7 +19,7 @@ import { markCatalogIndexDirty } from "./catalog-index.mjs";
 import { RECEIPT_LIFETIME_MS } from "./operation-journal.mjs";
 import { operationIntent } from "./operation-intent.mjs";
 import { locationEntries, projectOf, rekeyedEntries, restoreTarget } from "./catalog-location.mjs";
-import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage

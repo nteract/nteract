@@ -42,7 +42,7 @@ const { insertTable } = await import("./wordgard-tables.ts");
 const { wordgardDataframes, dataframeEventReachesEditor, enterDataframeGrid, GRID_ARROW_STEP } =
   await import("./wordgard-dataframes.ts");
 const { collapseAtomOnLeave } = await import("./image-selection.ts");
-const { PARQUET_MEDIA_TYPE } = await import("../shared/dataset-assets.mjs");
+const { PARQUET_MEDIA_TYPE } = await import("../shared/dataset-assets.ts");
 
 test("image widget selects its native image", async () => {
   const { PagesImage } = await import("./wordgard-model.ts");

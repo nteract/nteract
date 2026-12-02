@@ -27,7 +27,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Boxes, ExternalLink, Lock } from "lucide-react";
-import { isPlainNavigation } from "../shared/routes.mjs";
+import { isPlainNavigation } from "../shared/routes.ts";
 import { takesFocus } from "./editor-focus.ts";
 import { openInNewTab } from "./link-destination.ts";
 import { PAGE_LINK_CARD_CLASS, PageLinkCards } from "./page-link-card.ts";

@@ -7,7 +7,7 @@ import {
   compareBuild,
   readAdvertisement,
   strongerBuildState,
-} from "../shared/build-identity.mjs";
+} from "../shared/build-identity.ts";
 
 const A = "aaaaaaaaaaaa",
   B = "bbbbbbbbbbbb";

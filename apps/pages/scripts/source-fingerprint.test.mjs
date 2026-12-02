@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PLAIN_STORAGE_FORMATS, RECORD_STORAGE_MODES } from "../shared/record-storage.mjs";
+import { PLAIN_STORAGE_FORMATS, RECORD_STORAGE_MODES } from "../shared/record-storage.ts";
 import { sourceFingerprint } from "./source-fingerprint.mjs";
 
 test("artifact fingerprints need source only; builds also reject missing or stale installed code", (t) => {

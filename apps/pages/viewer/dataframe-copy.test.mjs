@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { parse, serialize, Slice } from "wordgard/doc";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { REJECT, dataframeCopyMachine } from "./dataframe-copy-machine.ts";
 import * as A from "@automerge/automerge";
 import { GardState } from "wordgard/state";
@@ -45,7 +45,7 @@ import {
   pastedPageHTML,
   schema,
 } from "./wordgard-model.ts";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const idle = { name: "idle" };
 const confirming = { name: "confirming", token: 2 };

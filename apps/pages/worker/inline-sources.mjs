@@ -2,7 +2,7 @@
 /**
  * edit_page set_source with inline `text`: the agent sends a JavaScript, CSS,
  * JSON or CSV source's content in the operation instead of uploading it
- * first (shared/sources.mjs INLINE_SOURCE_MEDIA_TYPES).
+ * first (shared/sources.ts INLINE_SOURCE_MEDIA_TYPES).
  *
  * The Page host turns each inline operation into the asset_id operation an
  * upload of the same bytes would let the agent send, before the journal sees
@@ -29,7 +29,7 @@
 import { HttpError } from "./auth.mjs";
 import { assetIdOf, imageAssetKey, persistPageAsset } from "./image-assets.mjs";
 import { inlineTextBytes, validateSourceBatch } from "../model/sources-doc.mjs";
-import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.mjs";
+import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 
 /**
  * @typedef {import("./image-assets.mjs").AssetR2Bucket} AssetR2Bucket

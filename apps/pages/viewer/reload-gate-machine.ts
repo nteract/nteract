@@ -59,7 +59,7 @@
  * to write its local checkpoint; `startTimer` arms the attempt's timeout;
  * `reload` reloads the tab.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type ReloadSessionPhase = "held" | "closing";
 export type ReloadSaveStatus = "saving" | "stalled" | "failed";
@@ -670,7 +670,7 @@ const base = ({ sessions, records, drafts }: ReloadGateCommon) => ({ sessions, r
 function complete(
   state: Extract<ReloadGateState, { name: "waiting" }>,
   effects: ReloadGateEffect[],
-): import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect> {
+): import("../shared/machine.ts").TransitionResult<ReloadGateState, ReloadGateEffect> {
   const { attempt } = state;
   const ids = attempt.live.map((entry) => entry.id);
 
@@ -679,7 +679,7 @@ function complete(
   const blocked = (
     outcome: ReloadBlockedOutcome,
     records: ReloadGateRecord[] = state.records,
-  ): import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect> => ({
+  ): import("../shared/machine.ts").TransitionResult<ReloadGateState, ReloadGateEffect> => ({
     state: { name: "blocked", ...base({ ...state, records }), outcome },
     effects: [...effects, ...resume],
   });
@@ -725,7 +725,7 @@ function complete(
 function settleAttempt(
   state: Extract<ReloadGateState, { name: "waiting" }>,
   effects: ReloadGateEffect[] = [],
-): import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect> {
+): import("../shared/machine.ts").TransitionResult<ReloadGateState, ReloadGateEffect> {
   const { attempt } = state;
   if (attempt.closing.length || attempt.live.some((entry) => entry.result === null))
     return { state, effects };
@@ -735,7 +735,7 @@ function settleAttempt(
 function start(
   state: ReloadGateState,
   event: Extract<ReloadGateEvent, { type: "reload" }>,
-): import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect> {
+): import("../shared/machine.ts").TransitionResult<ReloadGateState, ReloadGateEffect> {
   const records = state.records.filter((record) => !event.discard.includes(record.key));
   const next = { ...base(state), records };
   if (state.drafts)
@@ -776,7 +776,7 @@ function start(
 function transition(
   state: ReloadGateState,
   event: ReloadGateEvent,
-): import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect> {
+): import("../shared/machine.ts").TransitionResult<ReloadGateState, ReloadGateEffect> {
   switch (event.type) {
     case "reload":
       return start(state, event);

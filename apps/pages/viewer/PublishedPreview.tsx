@@ -14,7 +14,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { PRODUCT_NAME } from "../shared/product.ts";
 import { request } from "./request.ts";
 import { uploadPageImage, validateImageFile } from "./image-upload.ts";
 import { previewEditorTransition } from "./published-preview-state.ts";

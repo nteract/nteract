@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { ESM_MEDIA_TYPE, ANYWIDGET_MEDIA_TYPE, WAV_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
-import { compileAnywidgetSpec } from "../shared/anywidget-spec.mjs";
+import { ESM_MEDIA_TYPE, ANYWIDGET_MEDIA_TYPE, WAV_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
 import { outputTransition, OUTPUT_STATES } from "@nteract/output-frame/lifecycle";
-import { inspectOutputAsset } from "../shared/output-assets.mjs";
-import { checkViewSpec } from "../shared/view-spec.mjs";
+import { inspectOutputAsset } from "../shared/output-assets.ts";
+import { checkViewSpec } from "../shared/view-spec.ts";
 import { fetchOutputAsset } from "../viewer/output-assets.ts";
 import { validateViewOperation } from "../model/view-doc.mjs";
 

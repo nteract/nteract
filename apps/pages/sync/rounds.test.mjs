@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { cbor } from "../shared/cbor.mjs";
+import { cbor } from "../shared/cbor.ts";
 import { SyncClient } from "./client.mjs";
 import { COMPACT_MAX_CHUNKS, DocStore, MemoryByteStore } from "./doc-store.mjs";
 import { SyncHost } from "./host.mjs";

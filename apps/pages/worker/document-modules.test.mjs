@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { MEMBER_TYPES } from "../model/document-types.mjs";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
 import { PlainHostStorage } from "../sync/plain-host-fixture.mjs";
@@ -21,7 +21,7 @@ import {
   modulesByKind,
 } from "./document-modules.mjs";
 import { commentsDocUuid, derivedDocUuid } from "./comments-store.mjs";
-import { viewDocUuid, viewDocumentId } from "../shared/document-ids.mjs";
+import { viewDocUuid, viewDocumentId } from "../shared/document-ids.ts";
 import { PlainSync, treeOf } from "./plain-sync.mjs";
 import { REVISION_DOCS, REVISION_PATTERN, formatRevision, parseRevision } from "./revisions.mjs";
 

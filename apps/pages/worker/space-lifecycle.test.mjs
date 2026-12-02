@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   SPACE_CREATION_EVENTS,
   SPACE_CREATION_STATES,

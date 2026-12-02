@@ -2,7 +2,7 @@
 // machine, then ProjectList's interpretation of it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { ProjectList, REJECT, projectListMachine } from "./project-list.ts";
 
 const idle = { name: "idle" };

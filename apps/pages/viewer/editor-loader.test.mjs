@@ -2,8 +2,8 @@
 // interpretation of it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defineMachine } from "../shared/machine.mjs";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { defineMachine } from "../shared/machine.ts";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import { editorLoadMachine } from "./editor-load-machine.ts";
 import { EDITOR_UNAVAILABLE, EditorLoader } from "./editor-loader.ts";
 import { SessionHost } from "./session-host.ts";

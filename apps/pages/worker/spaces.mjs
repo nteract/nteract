@@ -21,7 +21,7 @@
  */
 import { HttpError, authenticate, json, readJson, requireWrite, errorResponse } from "./auth.mjs";
 import { fingerprint, operationKey } from "./mutations.mjs";
-import { projectIdPattern } from "../shared/routes.mjs";
+import { projectIdPattern } from "../shared/routes.ts";
 import { validPageId } from "./registration.mjs";
 import { NO_ACTOR_CHAIN, decide, heldRelation, principalOf, projectObject } from "./authz.mjs";
 import { AfterQueue, serialQueue } from "./serial-queue.mjs";

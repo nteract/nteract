@@ -252,7 +252,7 @@ harness.
 
 An agent signs in as the account it works for. The account is verified. The
 driver and the agent's name and model are what the client said about itself
-([client-provenance.mjs](../../apps/pages/shared/client-provenance.mjs)).
+([client-provenance.ts](../../apps/pages/shared/client-provenance.ts)).
 
 That is enough here, because an agent label routes and never authorizes. An
 agent can already read every thread its account can. The label only decides

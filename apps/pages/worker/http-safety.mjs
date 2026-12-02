@@ -1,7 +1,7 @@
 // @ts-check
 /** Shared HTTP/URL safety guards and bounded body readers for Worker routes. */
 
-export { isLoopbackHost } from "../shared/public-origin.mjs";
+export { isLoopbackHost } from "../shared/public-origin.ts";
 const CALLBACK_PATH = "/oidc";
 
 /** A same-origin path to land on after sign-in, or `/`. The URL parser decides

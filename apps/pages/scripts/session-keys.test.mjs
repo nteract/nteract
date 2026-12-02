@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseSessionKeyring, SERVER_SESSION_ABSOLUTE_SECONDS } from "@nteract/session";
-import { OAUTH_REFRESH_SECONDS } from "../shared/oauth-grant.mjs";
+import { OAUTH_REFRESH_SECONDS } from "../shared/oauth-grant.ts";
 import {
   DEFAULT_OVERLAP_DAYS,
   OAUTH_OVERLAP_DAYS,

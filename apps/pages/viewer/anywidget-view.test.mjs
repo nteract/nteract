@@ -8,7 +8,7 @@ import { JSDOM } from "jsdom";
 import { BehaviorSubject, of } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { readView, setView, viewGenesis } from "../model/view-doc.mjs";
-import { imageAssetUrl } from "../shared/image-assets.mjs";
+import { imageAssetUrl } from "../shared/image-assets.ts";
 import { anywidgetPlan, mount, planChange } from "./anywidget-view.ts";
 import { forgetLibraryMaps, libraryMap$, sha256Integrity } from "./library-catalog.ts";
 import { PageSourceStore } from "./page-source-store.ts";
@@ -1068,7 +1068,7 @@ test("interactive views mount View comments gated on comment access", (t) => {
 });
 
 test("user module views exclude the internal @nteract/vega-chart catalog entry", async (t) => {
-  const { VEGA_CHART_LIBRARY } = await import("../shared/widget-imports.mjs");
+  const { VEGA_CHART_LIBRARY } = await import("../shared/widget-imports.ts");
   const bothManifest = JSON.stringify({
     imports: { d3: "d3.js", [VEGA_CHART_LIBRARY]: "nteract-vega-chart.js" },
     files: { "d3.js": "1".repeat(64), "nteract-vega-chart.js": "2".repeat(64) },

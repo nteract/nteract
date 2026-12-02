@@ -3,7 +3,7 @@
 // real Catalog and Page hosts (projects-fixture.mjs).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import {
   accountIndexMachine,

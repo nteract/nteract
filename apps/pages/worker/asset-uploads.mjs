@@ -7,7 +7,7 @@ import {
   BINARY_MEDIA_TYPE,
   WAV_MEDIA_TYPE,
   OUTPUT_ASSET_TYPES,
-} from "../shared/anywidget-view.mjs";
+} from "../shared/anywidget-view.ts";
 /**
  * Short-lived, Page-scoped upload capabilities (create_page_asset_upload).
  *
@@ -52,13 +52,13 @@ import {
   validSourceName,
   sourceNameHasControl,
   MAX_SOURCE_NAME,
-} from "../shared/sources.mjs";
+} from "../shared/sources.ts";
 import { audienceEditUntil } from "./access.mjs";
 import { HttpError, withDomainAccess } from "./auth.mjs";
 import { openCapability, signCapability } from "./operation-journal.mjs";
 import { ASSET_UPLOAD_SCHEME, assetUploadCommand } from "../agent-client-setup.mjs";
-import { IMAGE_MAX_BYTES, IMAGE_MEDIA_TYPES } from "../shared/image-assets.mjs";
-import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { IMAGE_MAX_BYTES, IMAGE_MEDIA_TYPES } from "../shared/image-assets.ts";
+import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage

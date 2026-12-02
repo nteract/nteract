@@ -15,7 +15,7 @@
 // (the trigger browser-session.ts uses to notice a sign-in in another tab),
 // on a back/forward cache restore, or when it is older than its bound
 // (EARLY_SESSION_MAX_AGE_MS, EARLY_CONNECT_MAX_AGE_MS).
-import { readPageRoute } from "../shared/routes.mjs";
+import { readPageRoute } from "../shared/routes.ts";
 
 export type EarlyPreviewAnswer =
   | { ok: true; principal: string; preview: Record<string, unknown> }

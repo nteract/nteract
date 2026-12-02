@@ -3,7 +3,7 @@
 // use of it is covered in receipt-reconnect.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   MAX_STEP_MS,
   OUTAGE_ATTEMPTS,

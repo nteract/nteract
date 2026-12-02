@@ -1,8 +1,4 @@
-import {
-  DATASET_MAX_BYTES,
-  PARQUET_MEDIA_TYPE,
-  parseAssetPath,
-} from "../shared/dataset-assets.mjs";
+import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE, parseAssetPath } from "../shared/dataset-assets.ts";
 
 export type DataframeLimits = Readonly<{
   maxBytes: number;

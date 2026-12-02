@@ -7,7 +7,7 @@ import {
   linkedPage,
   linkedTarget,
   pageLink,
-} from "../shared/page-links.mjs";
+} from "../shared/page-links.ts";
 import { inAppLink } from "../viewer/heading-links.ts";
 
 const here = "1a160b47-6df1-4983-81eb-489ca5a26812";

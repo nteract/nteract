@@ -8,7 +8,7 @@ import {
   IMAGE_MEDIA_TYPES,
   imageAssetUrl,
   validAssetId,
-} from "../shared/image-assets.mjs";
+} from "../shared/image-assets.ts";
 import {
   DATAFRAME_BLOCK,
   DATASET_MAX_BYTES,
@@ -16,7 +16,7 @@ import {
   dataframeAttrs,
   isParquetFile,
   titleFromFile,
-} from "../shared/dataset-assets.mjs";
+} from "../shared/dataset-assets.ts";
 
 export type FileTransferLike =
   | {

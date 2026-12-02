@@ -7,7 +7,7 @@ import { buildLibraryCatalog } from "./library-catalog.mjs";
 
 const app = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-// The wasm loads outside import map integrity (shared/verified-wasm.mjs), so
+// The wasm loads outside import map integrity (shared/verified-wasm.ts), so
 // the hashed Parquet entry must carry the wasm's own hash.
 test("the Parquet entry carries the integrity of the catalog's sift.wasm", async () => {
   const { files } = await buildLibraryCatalog(app, { entries: ["@nteract/sift/parquet"] });

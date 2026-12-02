@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BehaviorSubject, Subject, VirtualTimeScheduler } from "rxjs";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import {
   CARD_CAPTURE_IDLE_MS,
   CARD_CAPTURE_REST_MS,

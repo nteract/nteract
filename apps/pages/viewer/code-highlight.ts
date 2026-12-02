@@ -25,7 +25,7 @@ export type HighlightLanguage = import("wordgard/highlight-code").Language;
 export type HighlightStreamParser = import("@codemirror/streamparser").StreamParser<unknown>;
 
 // The code block language menu lives in shared/ so agent guidance lists it too.
-export { CODE_LANGUAGES } from "../shared/code-languages.mjs";
+export { CODE_LANGUAGES } from "../shared/code-languages.ts";
 export const HIGHLIGHT_LANGUAGES = Object.freeze([
   CSS,
   Go,

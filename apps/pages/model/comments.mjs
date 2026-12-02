@@ -13,7 +13,7 @@ import { commentDecision, requireCommentDecision } from "./comment-rules.mjs";
 import { documentFeatures, stampFeatures } from "./schema-features.mjs";
 import { storedFormUnsupported } from "./stored-form.mjs";
 import { markerType } from "./node-registry.mjs";
-import { readViewNode, VIEW_BLOCK } from "../shared/views.mjs";
+import { readViewNode, VIEW_BLOCK } from "../shared/views.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
@@ -333,7 +333,7 @@ function applyThreadStatuses(threads, action, ids, now) {
  * HTML with `unsupported_markdown`.
  *
  * `agent` is `{ name?, model? }`, what the writing client said about itself
- * (shared/client-provenance.mjs). A new message keeps it on its author, under
+ * (shared/client-provenance.ts). A new message keeps it on its author, under
  * the `comment-agent` stamp; later edits never touch it.
  * @param {CommentsDoc} commentsDoc
  * @param {CommentInput} input

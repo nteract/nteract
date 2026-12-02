@@ -1,7 +1,7 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.mjs";
-import { pagesPublicOrigin } from "./shared/public-origin.mjs";
+import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { identityProvider } from "./identity-provider.mjs";
-import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.mjs";
+import { OAUTH_REFRESH_REUSE_SECONDS } from "./shared/oauth-grant.ts";
 import {
   checkAccountCommand,
   claudeCodeAddCommand,
@@ -16,11 +16,11 @@ import {
   saveKeyCommand,
   setupPrompt,
 } from "./agent-client-setup.mjs";
-import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.mjs";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.ts";
 import { DESCRIBED_BY } from "./worker/agent-shell.mjs";
 import { siteTags, socialCard } from "./worker/site-tags.mjs";
-import { PRODUCT_NAME, tabTitle } from "./shared/product.mjs";
-import { STYLESHEET, THEME_SCRIPT } from "./shared/shell-assets.mjs";
+import { PRODUCT_NAME, tabTitle } from "./shared/product.ts";
+import { STYLESHEET, THEME_SCRIPT } from "./shared/shell-assets.ts";
 
 const escapeHtml = (value) =>
   value.replace(

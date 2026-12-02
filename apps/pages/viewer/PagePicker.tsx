@@ -5,7 +5,7 @@ import {
   pageTitleSlug,
   projectPath,
   isPlainNavigation,
-} from "../shared/routes.mjs";
+} from "../shared/routes.ts";
 import { useEffect, useRef, useState } from "react";
 import { Boxes, Check, FileText, Files, Plus, Search, Trash2, X } from "lucide-react";
 

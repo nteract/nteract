@@ -12,7 +12,7 @@ import {
 } from "./comments-doc.mjs";
 import { COMMENTING_ROLES, commentDecision } from "./comment-rules.mjs";
 import { BUILD_FEATURES, documentFeatures } from "./schema-features.mjs";
-import { normalizeAgentAssertions } from "../shared/client-provenance.mjs";
+import { normalizeAgentAssertions } from "../shared/client-provenance.ts";
 
 /**
  * @typedef {import("./comments-doc.mjs").CommentsDoc} CommentsDoc

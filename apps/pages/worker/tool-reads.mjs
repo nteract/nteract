@@ -5,9 +5,9 @@ import { agentBlock, projectReadContent } from "../model/read-content.mjs";
 import { projectReadComments } from "../model/read-comments.mjs";
 import { documentFeatures } from "../model/schema-features.mjs";
 import { listSources, readSource } from "../model/sources-doc.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { readView, viewSummary } from "../model/view-doc.mjs";
-import { validViewId, viewType } from "../shared/views.mjs";
+import { validViewId, viewType } from "../shared/views.ts";
 import { presenceFor } from "./read-presence.mjs";
 
 /**

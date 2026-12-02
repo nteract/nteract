@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import { Catalog } from "./index.mjs";
 import { lifecycleSlot, lifecycleSlotKey } from "./catalog.mjs";
 import { fingerprint, operationKey } from "./mutations.mjs";

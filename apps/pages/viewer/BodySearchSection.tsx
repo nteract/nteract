@@ -9,7 +9,7 @@
 // heading opens the Page.
 import { useId } from "react";
 import { FileText } from "lucide-react";
-import { anchorFragment, pageLinkPath, pageTitleSlug } from "../shared/routes.mjs";
+import { anchorFragment, pageLinkPath, pageTitleSlug } from "../shared/routes.ts";
 import { ActivityTime, follow } from "./IndexViews.tsx";
 import { snippetSegments } from "./search-snippet.ts";
 

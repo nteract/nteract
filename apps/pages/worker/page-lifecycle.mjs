@@ -1,5 +1,5 @@
 // @ts-check
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { pageState } from "./access.mjs";
 
 /**

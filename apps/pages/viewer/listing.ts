@@ -30,15 +30,15 @@ import {
   pageTitleSlug,
   projectPath,
   unlistedCopyShows,
-} from "../shared/routes.mjs";
+} from "../shared/routes.ts";
 
 export type SchedulerLike = import("rxjs").SchedulerLike;
 export type ListingParams = import("./listing-machine.ts").ListingParams;
 export type ListingState = import("./listing-machine.ts").ListingState;
 export type ListingEvent = import("./listing-machine.ts").ListingEvent;
 export type ListingEffect = import("./listing-machine.ts").ListingEffect;
-export type LibraryViewInput = import("../shared/routes.mjs").LibraryViewInput;
-export type PageListingLike = import("../shared/routes.mjs").PageListingLike;
+export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
+export type PageListingLike = import("../shared/routes.ts").PageListingLike;
 export type ListingPageItem = {
   page_id: string;
   title?: string | null;

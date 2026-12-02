@@ -1,8 +1,8 @@
 // @ts-check
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { pageState } from "./access.mjs";
 import { validTime } from "./content-activity.mjs";
-import { RECORD_STORAGE_MODES } from "../shared/record-storage.mjs";
+import { RECORD_STORAGE_MODES } from "../shared/record-storage.ts";
 import { storedFormUnsupported } from "../model/stored-form.mjs";
 
 /**
@@ -126,25 +126,25 @@ const unreachable = [
 /**
  * @param {PageStartupState} state
  * @param {PageStartupServe} how
- * @returns {import("../shared/machine.mjs").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
  */
 const serve = (state, how) => ({ state, effects: [], response: { serve: how } });
 /**
  * @param {PageStartupState} state
- * @returns {import("../shared/machine.mjs").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
  */
 const failed = (state) =>
   reject(state, "the host failed to start", { response: { serve: "failed" } });
 /**
  * @param {PageStartupState} state
- * @returns {import("../shared/machine.mjs").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
  */
 const abandoned = (state) =>
   reject(state, "the runtime reset this object while it started", {
     response: { serve: "failed" },
   });
 
-/** @type {import("../shared/machine.mjs").Machine<PageStartupState, PageStartupEvent, PageStartupEffect, PageStartupResponse>} */
+/** @type {import("../shared/machine.ts").Machine<PageStartupState, PageStartupEvent, PageStartupEffect, PageStartupResponse>} */
 export const pageStartup = defineMachine({
   name: "page-startup",
   states: PAGE_STARTUP_STATES,
@@ -154,12 +154,13 @@ export const pageStartup = defineMachine({
   validate: {
     events: {
       loaded: (event) => {
-        if (!STARTS.includes(event.start)) throw Error(`start must be one of ${STARTS}`);
+        if (!STARTS.some((start) => start === event.start))
+          throw Error(`start must be one of ${STARTS}`);
       },
     },
     effects: {
       boot: (effect) => {
-        if (!["constructor", "request"].includes(effect.within))
+        if (!["constructor", "request"].some((within) => within === effect.within))
           throw Error("a boot runs within the constructor or a request");
       },
     },

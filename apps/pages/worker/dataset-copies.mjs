@@ -24,7 +24,7 @@ import { HttpError } from "./auth.mjs";
 import { copyDatasetAsset } from "./image-assets.mjs";
 import { validPageId } from "./registration.mjs";
 import { validSpaceId } from "./spaces.mjs";
-import { validAssetId } from "../shared/image-assets.mjs";
+import { validAssetId } from "../shared/image-assets.ts";
 
 /**
  * @typedef {import("./image-assets.mjs").AssetR2Bucket} AssetR2Bucket

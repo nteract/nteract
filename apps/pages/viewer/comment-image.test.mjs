@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { REJECT, commentImageMachine } from "./comment-image-machine.ts";
 import { NEEDS_EDIT_ACCESS, ONE_AT_A_TIME, createCommentImageUploader } from "./comment-image.ts";
 import { VirtualTimeScheduler } from "rxjs";

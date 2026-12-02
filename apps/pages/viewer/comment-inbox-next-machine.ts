@@ -64,7 +64,7 @@
  * (`next`), and a yes presses again without it. That press follows the
  * newest row anywhere, which may be newer than the one offered.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type NextRow = { page_id: string; thread_id: string; title: string; message_id: string };
 export type NextName = "idle" | "loading" | "ready" | "unavailable";

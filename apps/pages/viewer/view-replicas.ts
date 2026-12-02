@@ -41,7 +41,7 @@
 import { BehaviorSubject, asyncScheduler, of, switchMap, timer } from "rxjs";
 import { HostDocReplica } from "./host-doc-replica.ts";
 import { slotted, viewHoldMachine } from "./view-hold-machine.ts";
-import { MAX_VIEWS, validViewId } from "../shared/views.mjs";
+import { MAX_VIEWS, validViewId } from "../shared/views.ts";
 import { VIEW_SENTENCES, viewStore } from "./view-store.ts";
 
 export type ViewProjectionStream = import("rxjs").Observable<

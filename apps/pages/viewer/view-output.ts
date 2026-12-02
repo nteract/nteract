@@ -1,6 +1,6 @@
 import { Observable, distinctUntilChanged, scan, shareReplay, switchMap } from "rxjs";
 import { viewPlaceholder } from "./view-placeholder.ts";
-import { isExecutableView } from "../shared/anywidget-view.mjs";
+import { isExecutableView } from "../shared/anywidget-view.ts";
 
 export type ViewProjection = import("./view-store.ts").ViewProjection;
 export type ViewRendererKind = "placeholder" | "anywidget" | "chart";

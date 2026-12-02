@@ -20,15 +20,15 @@ import {
   switchMap,
   toArray,
 } from "rxjs";
-import { checkViewSpec } from "../shared/view-spec.mjs";
-import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
+import { checkViewSpec } from "../shared/view-spec.ts";
+import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import {
   MODULE_MEDIA_TYPE,
   OUTPUT_MAX_TOTAL_BYTES,
   OUTPUT_FRAME_URL,
-} from "../shared/anywidget-view.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { viewDependencies } from "../shared/view-dependencies.mjs";
+} from "../shared/anywidget-view.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import { viewDependencies } from "../shared/view-dependencies.ts";
 import { fetchOutputAsset } from "./output-assets.ts";
 import { mountModuleOutput, readHostContext } from "@nteract/output-frame";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
@@ -151,8 +151,8 @@ export function anywidgetPlan(
   const checked = checkViewSpec(view.spec, view.data, view.media_type);
   if (!checked.ok) throw Error(checked.error);
   const executable = checked as
-    | import("../shared/view-spec.mjs").ModuleCheckOk
-    | import("../shared/view-spec.mjs").AnywidgetCheckOk;
+    | import("../shared/view-spec.ts").ModuleCheckOk
+    | import("../shared/view-spec.ts").AnywidgetCheckOk;
 
   const versions: Record<string, SourceVersion> = {};
 

@@ -1,5 +1,5 @@
 // @ts-check
-import { cbor } from "../shared/cbor.mjs";
+import { cbor } from "../shared/cbor.ts";
 
 // Snapshot plus incremental chunks per document, over a byte store with
 // `load`, `saveMany` (ordered batches), `remove` and `list`. The browser

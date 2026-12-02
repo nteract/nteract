@@ -50,12 +50,12 @@
 // `clear` leaves it; `clearDevice` removes it with everything else. The
 // shell clears it on sign-out and account change, not on a 401 the session
 // check hasn't settled yet.
-import { LIBRARY_DEFAULTS, libraryRequest, sameLibraryRequest } from "../shared/routes.mjs";
+import { LIBRARY_DEFAULTS, libraryRequest, sameLibraryRequest } from "../shared/routes.ts";
 import { libraryDevice } from "./library-device-cache.ts";
 import { monotonicNow } from "./monotonic.ts";
 
-export type LibraryViewInput = import("../shared/routes.mjs").LibraryViewInput;
-export type LibraryAccess = import("../shared/routes.mjs").LibraryAccess;
+export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
+export type LibraryAccess = import("../shared/routes.ts").LibraryAccess;
 export type ListingCacheItem = { page_id: string; title?: string; [key: string]: unknown };
 export type ListingCacheEntry = {
   principal: string;

@@ -1,7 +1,7 @@
 // A small reconnect machine for the machine, table and store tests. It is a
 // test fixture, not the viewer's connection logic.
 
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export const BASE_DELAY_MS = 500;
 export const MAX_DELAY_MS = 10_000;

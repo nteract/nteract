@@ -1,9 +1,9 @@
 // The editor's view of the Pages document model. The schema, node and mark
 // types and the span codec live in model/wordgard-doc.mjs, which the Worker
 // shares; this module re-exports them and adds the editor's DOM-only helpers.
-import { parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
+import { parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
 import { DATAFRAME_ATTR, plainAttrs } from "../model/wordgard-doc.mjs";
-import { VIEW_ATTR } from "../shared/views.mjs";
+import { VIEW_ATTR } from "../shared/views.ts";
 import { normalizePastedHTML, unwrapPastedAsides } from "./clipboard-html.ts";
 import { COPY_ATTR, stripCopyMarkers } from "./copy-registry.ts";
 

@@ -37,9 +37,9 @@ import {
 } from "apache-arrow";
 import { BehaviorSubject, of } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { checkChartSpec } from "../shared/chart-spec.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
+import { checkChartSpec } from "../shared/chart-spec.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import { parquetFromTable, parquetPairs } from "../test/parquet-fixture.mjs";
 import { chartTable } from "./chart-arrow.ts";
 import { parquetColumns } from "./parquet-columns.ts";

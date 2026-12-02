@@ -31,7 +31,7 @@
  * - clearTimer: disarm the retry timer.
  * - install: adopt the handle lookup `attempt` found.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type CommentsOpenState =
   | { name: "closed" }
@@ -144,7 +144,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: CommentsOpenState,
   effects: CommentsOpenEffect[] = [],
-): import("../shared/machine.mjs").TransitionResult<CommentsOpenState, CommentsOpenEffect> => ({
+): import("../shared/machine.ts").TransitionResult<CommentsOpenState, CommentsOpenEffect> => ({
   state,
   effects,
 });
@@ -158,7 +158,7 @@ const start = (attemptNumber: number, documentId: string, effects: CommentsOpenE
 function transition(
   state: CommentsOpenState,
   event: CommentsOpenEvent,
-): import("../shared/machine.mjs").TransitionResult<CommentsOpenState, CommentsOpenEffect> {
+): import("../shared/machine.ts").TransitionResult<CommentsOpenState, CommentsOpenEffect> {
   switch (event.type) {
     case "open":
       if (state.name === "closed") return start(1, event.id);

@@ -55,7 +55,7 @@
  * aborts the request under `key`; `remember` keeps `available` for the
  * account.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type BodySearchRequest = {
   query: string;
@@ -230,7 +230,7 @@ export const BODY_SEARCH_REJECT = Object.freeze({
 const ok = (
   next: BodySearchState,
   ...effects: BodySearchEffect[]
-): import("../shared/machine.mjs").TransitionResult<BodySearchState, BodySearchEffect> => ({
+): import("../shared/machine.ts").TransitionResult<BodySearchState, BodySearchEffect> => ({
   state: next,
   effects,
 });
@@ -272,7 +272,7 @@ export const bodySearchStart = (available: boolean | null = null): BodySearchSta
 function whileChecking(
   current: Extract<BodySearchState, { name: "checking" }>,
   event: Exclude<BodySearchEvent, { type: "reset" }>,
-): import("../shared/machine.mjs").TransitionResult<BodySearchState, BodySearchEffect> {
+): import("../shared/machine.ts").TransitionResult<BodySearchState, BodySearchEffect> {
   const { key, request, wanted } = current;
   switch (event.type) {
     case "query":
@@ -309,7 +309,7 @@ function whileChecking(
 function whileSearching(
   current: Extract<BodySearchState, { name: "searching" }>,
   event: Exclude<BodySearchEvent, { type: "reset" }>,
-): import("../shared/machine.mjs").TransitionResult<BodySearchState, BodySearchEffect> {
+): import("../shared/machine.ts").TransitionResult<BodySearchState, BodySearchEffect> {
   switch (event.type) {
     case "query":
       if (sameRequest(event.request, current.request))
@@ -335,7 +335,7 @@ function whileSearching(
 function transition(
   current: BodySearchState,
   event: BodySearchEvent,
-): import("../shared/machine.mjs").TransitionResult<BodySearchState, BodySearchEffect> {
+): import("../shared/machine.ts").TransitionResult<BodySearchState, BodySearchEffect> {
   if (event.type === "reset")
     return ok(
       bodySearchStart(event.available),

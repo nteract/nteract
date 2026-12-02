@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { deflateRawSync } from "node:zlib";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { blockAddress } from "../model/addresses.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";

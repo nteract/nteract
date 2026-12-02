@@ -38,7 +38,7 @@
  * check's `generation` and `outcome`, and the Browse picker, if it waits on
  * it, learns who is signed in).
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type CheckOutcome = "answered" | "failed";
 export type RecoveryState =
@@ -164,7 +164,7 @@ const start = (
 function transition(
   current: RecoveryState,
   input: RecoveryEvent,
-): import("../shared/machine.mjs").TransitionResult<RecoveryState, RecoveryEffect> {
+): import("../shared/machine.ts").TransitionResult<RecoveryState, RecoveryEffect> {
   if (input.type === "refused") {
     if (current.name !== "idle")
       return { state: { ...current, rearm: true }, effects: [{ type: "forget" }] };

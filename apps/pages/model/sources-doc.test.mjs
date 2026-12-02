@@ -22,7 +22,7 @@ import {
   INLINE_SOURCE_BATCH_MAX_BYTES,
   INLINE_SOURCE_MAX_BYTES,
   INLINE_SOURCE_MEDIA_TYPES,
-} from "../shared/sources.mjs";
+} from "../shared/sources.ts";
 
 const PARQUET = "application/vnd.apache.parquet";
 const first = "a".repeat(64),

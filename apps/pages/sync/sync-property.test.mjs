@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomInt } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { documentIdToBinary } from "../shared/automerge-url.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.ts";
 import { MemoryByteStore } from "./doc-store.mjs";
 import { browser, host, reconnect } from "./test-helpers.mjs";
 

@@ -36,7 +36,7 @@
  * rather than stay. The listing cache (listing-cache.ts) applies the same
  * rule by never storing a page that names no account.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { Store } from "./store.ts";
 import { PROJECTS_PER_REQUEST } from "./listing.ts";
 
@@ -129,7 +129,7 @@ const inFlight = (
 function transition(
   current: ProjectListState,
   input: ProjectListEvent,
-): import("../shared/machine.mjs").TransitionResult<ProjectListState, ProjectListEffect> {
+): import("../shared/machine.ts").TransitionResult<ProjectListState, ProjectListEffect> {
   if (input.type === "reset") return { state: { name: "idle" }, effects: [{ type: "clear" }] };
   if (input.type === "request") {
     if (current.name !== "idle" && current.principal === input.principal) {

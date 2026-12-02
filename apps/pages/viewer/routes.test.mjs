@@ -38,7 +38,7 @@ import {
   libraryRequest,
   normalizeLibraryView,
   sameLibraryRequest,
-} from "../shared/routes.mjs";
+} from "../shared/routes.ts";
 const id = "1a160b47-6df1-4983-81eb-489ca5a26812";
 test("canonical and existing shared Page links resolve to the same document", () => {
   const expected = { kind: "page", pageId: id, path: `/p/${id}`, slug: null };

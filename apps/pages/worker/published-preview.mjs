@@ -6,9 +6,9 @@ import { HttpError, authenticate, readJson, requireWrite } from "./auth.mjs";
 import { pageState } from "./access.mjs";
 import { validPageId } from "./registration.mjs";
 import { imageAssetKey, readImageBody, inspectImage } from "./image-assets.mjs";
-import { validAssetId } from "../shared/image-assets.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
-import { PREVIEW_LAYOUTS } from "../shared/preview-layouts.mjs";
+import { validAssetId } from "../shared/image-assets.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
+import { PREVIEW_LAYOUTS } from "../shared/preview-layouts.ts";
 import { withTimeout } from "./catalog-index.mjs";
 import { escapeHtml, renderMetaTags, socialCard, socialCardTags } from "./site-tags.mjs";
 

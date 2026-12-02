@@ -2,7 +2,7 @@
 // machine. Its interpreter is covered in view-draw.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { REJECT, viewDrawMachine } from "./view-draw-machine.ts";
 
 const waiting = (generation = 2) => ({ name: "waiting", generation });

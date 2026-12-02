@@ -67,7 +67,7 @@
  * before the step (capacity counts run this machine for every slot they
  * visit), `known` is the newest lifecycle revision among this Page's entries.
  */
-import { defineAlphabet, defineMachine, reject } from "../shared/machine.mjs";
+import { defineAlphabet, defineMachine, reject } from "../shared/machine.ts";
 
 /**
  * @typedef {"delete_page" | "restore_page" | "purge_page"} LifecycleOperation
@@ -577,7 +577,7 @@ function pendingFields(state) {
 /** A new request: refuse it when its destination is full, or reserve it.
  * @param {AbsentIntentState} state
  * @param {NewRequestEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
  */
 function reserve(state, event) {
   const { operation, pageId, destination, revision } = event;
@@ -611,7 +611,7 @@ function reserve(state, event) {
  * forwarded, then forward it with its revision fence.
  * @param {PendingIntentState} state
  * @param {ResumeRequestEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
  */
 function proceed(state, event) {
   if (state.slot === "reconciling") return reject(state, "reconciling");
@@ -651,7 +651,7 @@ function proceed(state, event) {
 /** The Page answered a forwarded request.
  * @param {ForwardedIntentState} state
  * @param {PageReplyEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
  */
 function answer(state, event) {
   if (state.slot === "reconciling") return reject(state, "reconciling");
@@ -706,7 +706,7 @@ function answer(state, event) {
  * @param {ForwardedIntentState} state
  * @param {number} target
  * @param {OperationIntentEffect[]} [effects]
- * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
  */
 function retarget(state, target, effects = []) {
   const { target: _target, ...rest } = state;
@@ -728,7 +728,7 @@ function retarget(state, target, effects = []) {
  * request, which meets the guard before it reserves.
  * @param {ForwardedIntentState} state
  * @param {LeafEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
  */
 function guarded(state, event) {
   if (state.target === undefined) return reject(state, "no retarget waits on the leaf guard");
@@ -747,7 +747,7 @@ function guarded(state, event) {
 /** Capacity counting visits this intent's slot.
  * @param {PendingIntentState} state
  * @param {CountEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
  */
 function count(state, event) {
   if (state.slot !== "live") return reject(state, "no reservation");
@@ -769,7 +769,7 @@ function count(state, event) {
  * it, since the request may still apply.
  * @param {PendingIntentState} state
  * @param {LifecycleEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
  */
 function reconcile(state, event) {
   if (state.slot !== "reconciling") return reject(state, "not reading");
@@ -802,7 +802,7 @@ function reconcile(state, event) {
 /**
  * @param {OperationIntentState} state
  * @param {OperationIntentEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
+ * @returns {import("../shared/machine.ts").TransitionResult<OperationIntentState, OperationIntentEffect, OperationIntentResponse>}
  */
 function transition(state, event) {
   // A Trash waiting to retarget moves on only with its guard's answer.
@@ -866,5 +866,5 @@ function transition(state, event) {
   }
 }
 
-/** @type {import("../shared/machine.mjs").Machine<OperationIntentState, OperationIntentEvent, OperationIntentEffect, OperationIntentResponse>} */
+/** @type {import("../shared/machine.ts").Machine<OperationIntentState, OperationIntentEvent, OperationIntentEffect, OperationIntentResponse>} */
 export const operationIntent = defineMachine({ ...operationIntentSpec, transition });

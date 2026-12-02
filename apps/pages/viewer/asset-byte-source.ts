@@ -1,4 +1,4 @@
-import { imageAssetUrl, validAssetId } from "../shared/image-assets.mjs";
+import { imageAssetUrl, validAssetId } from "../shared/image-assets.ts";
 
 export type AssetByteVersion = { asset_id: string; media_type: string };
 export type AssetByteSource = {

@@ -7,7 +7,7 @@ import { COMMENTS_SHEET_QUERY } from "./comments-layout.ts";
 import { sourceTime } from "./source-line.ts";
 import { sourceMatchesQuery, sourceMediaLabel, sourcesPanelStore } from "./sources-panel-store.ts";
 import { dataframeFrame, dataframeLifecycle } from "./wordgard-dataframes.ts";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { useStore } from "./store.ts";
 import { PaneBack, PaneClose, PaneExpand, PaneHeader, PaneNavigation } from "./PaneHeader.tsx";
 import { SourceIcon } from "./SourceIcon.tsx";

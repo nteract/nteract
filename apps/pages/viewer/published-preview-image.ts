@@ -1,5 +1,5 @@
-import { imageAssetUrl, IMAGE_MAX_BYTES } from "../shared/image-assets.mjs";
-import { PRODUCT_NAME } from "../shared/product.mjs";
+import { imageAssetUrl, IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
+import { PRODUCT_NAME } from "../shared/product.ts";
 import { chartSnapshot } from "./chart-snapshots.ts";
 
 export type PreviewVisualChoice = { id: string; node: Element; label: string };

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
-import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 import {
   SEARCH_BUILDER_VERSION,
   SEARCH_HEADING_MAX_BYTES,

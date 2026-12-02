@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import * as A from "@automerge/automerge";
 import { richFromSource } from "../model/richtext-test-support.mjs";
-import { SCROLL_STATE_KEY } from "../shared/routes.mjs";
+import { SCROLL_STATE_KEY } from "../shared/routes.ts";
 import { HeadingScroll } from "./heading-scroll.ts";
 
 const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";

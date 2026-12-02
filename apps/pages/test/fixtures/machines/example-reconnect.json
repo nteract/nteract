@@ -1,6 +1,6 @@
 {
   "machine": "example-reconnect",
-  "description": "Test fixture for shared/machine-test.mjs. Runs against test/example-reconnect.mjs and a flag-based adapter in test/machine.test.mjs.",
+  "description": "Test fixture for shared/machine-test.ts. Runs against test/example-reconnect.mjs and a flag-based adapter in test/machine.test.mjs.",
   "states": ["idle", "connecting", "open", "backoff"],
   "events": ["connect", "opened", "closed", "timer"],
   "unreachable": [

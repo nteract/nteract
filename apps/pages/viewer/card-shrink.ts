@@ -32,7 +32,7 @@ import {
   switchMap,
   timer,
 } from "rxjs";
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { CARD_PIXEL_HEIGHT, CARD_PIXEL_WIDTH, captureAllowed, encodeCard } from "./card-raster.ts";
 
 export type SchedulerLike = import("rxjs").SchedulerLike;
@@ -247,7 +247,7 @@ export const cardShrinkMachine = defineMachine({
   transition(
     state: CardShrinkState,
     event: CardShrinkEvent,
-  ): import("../shared/machine.mjs").TransitionResult<CardShrinkState, CardShrinkEffect> {
+  ): import("../shared/machine.ts").TransitionResult<CardShrinkState, CardShrinkEffect> {
     const effects: CardShrinkEffect[] = [];
     if (state.name === "stopped") return reject(state, "stopped");
     switch (event.type) {

@@ -7,7 +7,7 @@
  * first page or only the next one.
  *
  * `params` is what one listing lists: `{ query, access, sort, projectId }`,
- * already normalized by the caller (libraryRequest in shared/routes.mjs). The
+ * already normalized by the caller (libraryRequest in shared/routes.ts). The
  * machine compares nothing inside it; every `load` starts over.
  *
  * States:
@@ -69,9 +69,9 @@
  * appending otherwise; `report` hands the failure to the screen's banner
  * (alerts.ts).
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
-export type ListingParams = import("../shared/routes.mjs").LibraryRequest;
+export type ListingParams = import("../shared/routes.ts").LibraryRequest;
 export type ListingState =
   | { name: "idle" }
   | { name: "loading"; key: string; params: ListingParams }
@@ -230,7 +230,7 @@ const FIRST_PAGE = new Set(["loading", "refreshing", "revalidating"]);
 function transition(
   current: ListingState,
   input: ListingEvent,
-): import("../shared/machine.mjs").TransitionResult<ListingState, ListingEffect> {
+): import("../shared/machine.ts").TransitionResult<ListingState, ListingEffect> {
   if (input.type === "load")
     return {
       state: { name: "loading", key: input.key, params: input.params },

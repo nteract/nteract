@@ -1,4 +1,4 @@
-// The view library catalog: the libraries in shared/widget-imports.mjs,
+// The view library catalog: the libraries in shared/widget-imports.ts,
 // bundled as ES modules that share one split graph, and their manifest.
 //
 // manifest.json is {imports: id → file name, files: file name → sha256 of its
@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { VEGA_CHART_LIBRARY, standardImports } from "../shared/widget-imports.mjs";
+import { VEGA_CHART_LIBRARY, standardImports } from "../shared/widget-imports.ts";
 
 const defaultEntries = Object.freeze([...standardImports, VEGA_CHART_LIBRARY]);
 
@@ -35,7 +35,7 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
   const siftWasm = await readFile(requireFromApp.resolve("@nteract/sift/sift.wasm"));
   const siftWasmIntegrity = "sha256-" + createHash("sha256").update(siftWasm).digest("base64");
   const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
-  const verifiedWasm = path.join(scriptsDir, "../shared/verified-wasm.mjs");
+  const verifiedWasm = path.join(scriptsDir, "../shared/verified-wasm.ts");
   const vegaFrame = path.join(scriptsDir, "../viewer/vega-frame.ts");
   const result = await build({
     absWorkingDir: app,
@@ -66,7 +66,7 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
             if (id === "@nteract/sift/parquet") {
               // The wasm loads from the library origin, outside import map
               // integrity, so the entry checks it against the hash it
-              // carries before Sift sees it (shared/verified-wasm.mjs).
+              // carries before Sift sees it (shared/verified-wasm.ts).
               contents = [
                 "import {setWasmUrl, loadTableFile as load} from '@nteract/sift';",
                 `import {verifiedWasmUrl} from ${JSON.stringify(verifiedWasm)};`,

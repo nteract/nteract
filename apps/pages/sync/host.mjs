@@ -1,7 +1,7 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { cbor } from "../shared/cbor.mjs";
-import { ADMISSION_OUTCOMES } from "../shared/admission.mjs";
+import { cbor } from "../shared/cbor.ts";
+import { ADMISSION_OUTCOMES } from "../shared/admission.ts";
 import { concat, DocStore } from "./doc-store.mjs";
 import { COMPACTION_READY, compactionStep } from "./compaction-machine.mjs";
 import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.mjs";

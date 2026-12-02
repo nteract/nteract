@@ -59,9 +59,9 @@ import {
   writeRoute,
   isPlainNavigation,
   mergePageListings,
-} from "../shared/routes.mjs";
-import { BRAND_MARK_DARK_HREF, BRAND_MARK_HREF } from "../shared/brand-mark.mjs";
-import { PRODUCT_NAME, tabTitle } from "../shared/product.mjs";
+} from "../shared/routes.ts";
+import { BRAND_MARK_DARK_HREF, BRAND_MARK_HREF } from "../shared/brand-mark.ts";
+import { PRODUCT_NAME, tabTitle } from "../shared/product.ts";
 import { maintainBrowserSession } from "./browser-session.ts";
 import { earlyConnectAnswer, requestSession } from "./early-session.ts";
 import { PagePreview } from "./PagePreview.tsx";
@@ -133,7 +133,7 @@ import { glideSettings, gridRequested, marginRequested } from "./feature-flags.t
 import { writeDisplayMode } from "./display-mode.ts";
 
 import type { PageSession } from "./session.ts";
-import type { InboxView, LibraryView, PageRoute } from "../shared/routes.mjs";
+import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
 import type { LibraryProject, LibraryProps } from "./Library.tsx";
 import type { CapturedMobilePassage } from "./mobile-passage.ts";
 import type { CommentThread } from "./CommentsPanel.tsx";

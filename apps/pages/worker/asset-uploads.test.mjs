@@ -23,8 +23,8 @@ import {
   revokeOAuthToken,
 } from "./oauth-store.mjs";
 import { imageAssetKey, requireStoredImageAsset, uploadReceipt } from "./image-assets.mjs";
-import { IMAGE_MAX_BYTES } from "../shared/image-assets.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 
 const origin = "https://pages.invalid";

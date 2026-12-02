@@ -2,7 +2,7 @@
 // real Catalog, Project and Page hosts (projects-fixture.mjs).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadTable, runTable } from "../shared/machine-test.mjs";
+import { loadTable, runTable } from "../shared/machine-test.ts";
 import {
   MAX_DEPTH,
   REBALANCE_KEY_LENGTH,

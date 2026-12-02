@@ -53,7 +53,7 @@
  * PageSession runs them, feeds `elapsed` back, and renders `fullStatus` after
  * each step; presentation (SaveStatus, the phone header dot) maps its key.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type SyncLinkState = "connecting" | "connected" | "reconnecting" | "offline";
 export type SimpleSyncStateName = "idle" | "syncing" | "saving" | "saved" | "local" | "unsaved";
@@ -277,7 +277,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: SyncStatusState,
   effects: SyncStatusEffect[] = [],
-): import("../shared/machine.mjs").TransitionResult<SyncStatusState, SyncStatusEffect> => ({
+): import("../shared/machine.ts").TransitionResult<SyncStatusState, SyncStatusEffect> => ({
   state,
   effects,
 });
@@ -310,7 +310,7 @@ function queue(
   state: SyncStatusState,
   revision: number,
   edit: boolean,
-): import("../shared/machine.mjs").TransitionResult<SyncStatusState, SyncStatusEffect> {
+): import("../shared/machine.ts").TransitionResult<SyncStatusState, SyncStatusEffect> {
   const pending = state.pending || edit;
   const next = { ...state, revision, pending };
   if (!pending) return ok(at("syncing", next));
@@ -336,7 +336,7 @@ function queue(
 function transition(
   state: SyncStatusState,
   event: SyncStatusEvent,
-): import("../shared/machine.mjs").TransitionResult<SyncStatusState, SyncStatusEffect> {
+): import("../shared/machine.ts").TransitionResult<SyncStatusState, SyncStatusEffect> {
   const link = LINK_EVENTS[event.type];
   if (link) return state.link === link ? ok(state) : ok({ ...state, link });
   switch (event.type) {

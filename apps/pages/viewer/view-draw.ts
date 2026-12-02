@@ -159,7 +159,7 @@ const UNREACHABLE: Readonly<Extract<ViewDrawEvent, { type: "unreachable" }>> = O
  * - `sources`: the Page's source store.
  * - `decode(bytes, limits)`: the chart's decoder for a source's bytes; what it
  *   resolves with is the dataset the chart reads.
- * - `checkChartSpec(spec, { datasets })`: shared/chart-spec.mjs. It runs
+ * - `checkChartSpec(spec, { datasets })`: shared/chart-spec.ts. It runs
  *   before every plan, so a refused spec loads nothing.
  * - `sourcesAnswer$`: what the Page knows about its sources document
  *   (page-source-store.ts `sourcesAnswer`). A plan that names a source the

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { BROWSER_WASM_URLS, wasmUrlDefine } from "../scripts/browser-wasm.mjs";
-import { readPageRoute } from "../shared/routes.mjs";
+import { readPageRoute } from "../shared/routes.ts";
 import { AUTOMERGE_WASM_URL, editorBoot, preloadWasm } from "./wasm-preload.ts";
 
 const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";

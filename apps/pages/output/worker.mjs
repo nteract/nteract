@@ -10,7 +10,7 @@
 // refuses an entry module with any other export, so shared values live in
 // output/policy.mjs.
 import { FRAME_HTML } from "../.output-dist/frame-html.mjs";
-import { OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.mjs";
+import { OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.ts";
 import { FRAME_CSP, HEALTH_TEXT } from "./policy.mjs";
 
 export default {

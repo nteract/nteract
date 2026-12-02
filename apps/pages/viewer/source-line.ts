@@ -4,7 +4,7 @@
 // the asset's upload time nor the date of the rows in that asset.
 import { asyncScheduler, map, timer } from "rxjs";
 import { toDate } from "./relative-time.ts";
-import { ANYWIDGET_MEDIA_TYPE, CSS_MEDIA_TYPE, ESM_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
+import { ANYWIDGET_MEDIA_TYPE, CSS_MEDIA_TYPE, ESM_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 
 export type TimeInput = import("./relative-time.ts").TimeInput;
 export type SourceTimeOptions = { locale?: string; timeZone?: string };

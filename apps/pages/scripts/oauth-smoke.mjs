@@ -7,7 +7,7 @@ import { expect } from "@playwright/test";
 import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
 import { redirectingClient } from "./fixtures/local-api-keys.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-import { OAUTH_REFRESH_REUSE_SECONDS } from "../shared/oauth-grant.mjs";
+import { OAUTH_REFRESH_REUSE_SECONDS } from "../shared/oauth-grant.ts";
 
 // A failed browser navigation can include the callback URL in its diagnostics.
 function redactOAuth(message) {

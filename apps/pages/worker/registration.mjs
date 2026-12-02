@@ -1,6 +1,6 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { documentIdToBinary } from "../shared/automerge-url.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.ts";
 import { BLOCK_KEYS, validBlockFields } from "../model/block-shape.mjs";
 import { assertDocumentLimits } from "../model/limits.mjs";
 import { validateRich } from "../model/richtext-spans.mjs";

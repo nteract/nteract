@@ -4,7 +4,7 @@
 // session-sources.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { parseDocumentDescriptor } from "../model/document-types.mjs";
 import {
   MISSING_ATTEMPTS,

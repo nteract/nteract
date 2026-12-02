@@ -1,4 +1,4 @@
-import { standardImports } from "./shared/widget-imports.mjs";
+import { standardImports } from "./shared/widget-imports.ts";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 
 /** Public route serving the standalone zero-dependency Node dry-runner for Pages views. */

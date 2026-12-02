@@ -17,7 +17,7 @@
 import { Decoration, Widget } from "wordgard/editor";
 import { Elt } from "wordgard/doc";
 import { PagesView } from "../model/wordgard-doc.mjs";
-import { readViewNode } from "../shared/views.mjs";
+import { readViewNode } from "../shared/views.ts";
 import { viewHeight } from "./view-heights.ts";
 import { dataframeLifecycle } from "./wordgard-dataframes.ts";
 import { reportRendererUnavailable } from "./wordgard-widgets.ts";

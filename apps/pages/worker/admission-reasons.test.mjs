@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { ADMISSION_OUTCOMES, admissionCloseOutcome } from "../shared/admission.mjs";
+import { ADMISSION_OUTCOMES, admissionCloseOutcome } from "../shared/admission.ts";
 import {
   ADMISSION_CODES,
   ADMISSION_REASONS,

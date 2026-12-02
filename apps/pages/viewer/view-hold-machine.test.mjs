@@ -2,7 +2,7 @@
 // view-replicas.ts (view-replicas.test.mjs).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runTable } from "../shared/machine-test.mjs";
+import { runTable } from "../shared/machine-test.ts";
 import { REJECT, viewHoldMachine } from "./view-hold-machine.ts";
 
 const closed = { name: "closed" };

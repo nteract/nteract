@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { DATAFRAME_MEDIA_TYPES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { DATAFRAME_MEDIA_TYPES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const {
   DATAFRAME_RENDERERS,
@@ -12,7 +12,7 @@ const {
   viewportWatcher,
 } = await import("./wordgard-dataframes.ts");
 const { dataframeTableMachine } = await import("./dataframe-table-machine.ts");
-const { loadTable, runTable } = await import("../shared/machine-test.mjs");
+const { loadTable, runTable } = await import("../shared/machine-test.ts");
 const { VirtualTimeScheduler } = await import("rxjs");
 const src = `/api/pages/33333333-3333-4333-8333-333333333333/assets/${"e".repeat(64)}`;
 

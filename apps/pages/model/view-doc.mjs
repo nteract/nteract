@@ -1,6 +1,6 @@
 // @ts-check
-import { isExecutableView } from "../shared/anywidget-view.mjs";
-import { viewDependencies } from "../shared/view-dependencies.mjs";
+import { isExecutableView } from "../shared/anywidget-view.ts";
+import { viewDependencies } from "../shared/view-dependencies.ts";
 import * as A from "@automerge/automerge/slim";
 import { boundedWriter } from "./author.mjs";
 import { readSource, validSourceId } from "./sources-doc.mjs";
@@ -13,13 +13,13 @@ import {
   validTitle,
   validTime,
 } from "./view-record.mjs";
-import { SOURCE_ID_PATTERN } from "../shared/sources.mjs";
+import { SOURCE_ID_PATTERN } from "../shared/sources.ts";
 import {
   checkViewSpec,
   quotedDataName,
   quotedDataNames,
   viewDataProblem,
-} from "../shared/view-spec.mjs";
+} from "../shared/view-spec.ts";
 import {
   MAX_VIEW_DATA,
   MAX_VIEW_TITLE,
@@ -31,7 +31,7 @@ import {
   VIEW_FORMATS,
   validDataName,
   validViewId,
-} from "../shared/views.mjs";
+} from "../shared/views.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").SourcesDoc} SourcesDoc
@@ -79,7 +79,7 @@ import {
 
 /** A view is one configured renderer in its own Automerge document, the `pages.view`
  * type, which only the Page's host writes. One document per view; its id
- * derives from the Page id and the view id (shared/document-ids.mjs). Its
+ * derives from the Page id and the view id (shared/document-ids.ts). Its
  * shape:
  *
  * ```

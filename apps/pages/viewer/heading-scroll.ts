@@ -5,11 +5,11 @@
 // scroll; this side owns the requests and the reader's intent.
 //
 // Back and Forward ask for the position the history entry recorded
-// (routes.mjs rememberScroll), or its heading when it has none. A load or
+// (shared/routes.ts rememberScroll), or its heading when it has none. A load or
 // reload asks only for the address's heading, and the browser's own scroll
 // restoration (left on "auto") still covers every other screen.
 import { EMPTY, filter, fromEvent, merge, switchMap } from "rxjs";
-import { readPageRoute, savedScroll } from "../shared/routes.mjs";
+import { readPageRoute, savedScroll } from "../shared/routes.ts";
 import {
   anchorFromHash,
   headingScrollActive,
@@ -78,7 +78,7 @@ export class HeadingScroll {
 
   #window: EventTarget;
 
-  #history: import("../shared/routes.mjs").HistoryLike;
+  #history: import("../shared/routes.ts").HistoryLike;
 
   #location: HeadingScrollLocationLike;
 
@@ -90,7 +90,7 @@ export class HeadingScroll {
     location = globalThis.location,
   }: {
     window?: EventTarget;
-    history?: import("../shared/routes.mjs").HistoryLike;
+    history?: import("../shared/routes.ts").HistoryLike;
     location?: HeadingScrollLocationLike;
   } = {}) {
     this.#window = window;

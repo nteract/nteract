@@ -1,7 +1,7 @@
 // @ts-check
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.mjs";
-import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.mjs";
-import { viewerCsp } from "../shared/viewer-csp.mjs";
+import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.ts";
+import { viewerCsp } from "../shared/viewer-csp.ts";
 
 /**
  * @typedef {{ fetch(request: Request): Promise<Response> }} AssetsFetcher

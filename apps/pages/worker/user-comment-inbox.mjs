@@ -63,7 +63,7 @@
  */
 import { WRITER_LIMITS } from "../model/author.mjs";
 import { isAgentAuthor } from "../model/comment-actor.mjs";
-import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 import { COMMENT_INBOX_BOUNDS, COMMENT_INBOX_SOURCES } from "./comment-inbox-push.mjs";
 import { migrateObjectSchema } from "./object-sql-schema.mjs";
 

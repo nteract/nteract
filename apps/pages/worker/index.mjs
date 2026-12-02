@@ -1,9 +1,9 @@
-import { standardImports } from "../shared/widget-imports.mjs";
-import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.mjs";
+import { standardImports } from "../shared/widget-imports.ts";
+import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.ts";
 
 import { hasNonce } from "../model/nonce.mjs";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { handleLocalOidcRequest } from "@nteract/local-oidc";
 import {
   assertSessionKeyring,
@@ -57,8 +57,8 @@ import {
 import { checkViewBindings, readView, setView, validateViewOperation } from "../model/view-doc.mjs";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.mjs";
 import { inlineSourceArguments, storeInlineSources } from "./inline-sources.mjs";
-import { MAX_VIEWS, validViewId } from "../shared/views.mjs";
-import { viewDocUuid } from "../shared/document-ids.mjs";
+import { MAX_VIEWS, validViewId } from "../shared/views.ts";
+import { viewDocUuid } from "../shared/document-ids.ts";
 import {
   commentsDocUuid,
   commentsDocumentId,
@@ -82,15 +82,15 @@ import {
 import { storedFormUnsupported } from "../model/stored-form.mjs";
 import { readTargets, writeTargets } from "../model/agent-presence.mjs";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.mjs";
-import { MAX_PAGE_TITLE } from "../shared/page-title.mjs";
-import { RECORD_STORAGE_MODES } from "../shared/record-storage.mjs";
+import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
+import { RECORD_STORAGE_MODES } from "../shared/record-storage.ts";
 import { handleMcp } from "../mcp.mjs";
 import {
   agentFromProvenance,
   forwardClientProvenance,
   withMcpAgent,
 } from "./client-provenance.mjs";
-import { normalizeAgentAssertions } from "../shared/client-provenance.mjs";
+import { normalizeAgentAssertions } from "../shared/client-provenance.ts";
 import {
   REPLAYED_RECEIPT_HEADER,
   declaredLabels,
@@ -114,7 +114,7 @@ import {
   withRefusalCode,
 } from "./project-api.mjs";
 import { agentGuideResponse } from "../agent-guide.mjs";
-import { pagesPublicOrigin } from "../shared/public-origin.mjs";
+import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { connectAgentResponse } from "../connect-agent.mjs";
 import { handleOAuth, mcpAuthChallenge } from "./oauth.mjs";
 import { oauthGrantActive } from "./oauth-store.mjs";
@@ -146,7 +146,7 @@ import {
 import { applyCommentRewrites, moveComments } from "../model/move-nodes.mjs";
 import { signInCallbackOptions } from "./sign-in-failure.mjs";
 import { localOidcStore } from "./local-oidc-store.mjs";
-import { MISSING_EDITS_MESSAGE } from "../shared/receipts.mjs";
+import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { openingTitleWarning } from "../model/title-warning.mjs";
 import { listStartWarning } from "../model/list-start-warning.mjs";
 import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
@@ -229,7 +229,7 @@ import {
   withAdmissionReason,
 } from "./admission-reasons.mjs";
 import { ProjectLease } from "./project-lease.mjs";
-import { buildAdvertisement } from "../shared/build-identity.mjs";
+import { buildAdvertisement } from "../shared/build-identity.ts";
 import { advertiseBuild } from "./build-advertisement.mjs";
 import {
   bufferedResponse,
@@ -544,7 +544,7 @@ import { boundedMap } from "./bounded-map.mjs";
 import { legibleEnv, overloadRetryAfterMs, withRepeatSafety } from "./host-busy.mjs";
 import { readTool } from "./tool-reads.mjs";
 import { DatasetSummaries } from "./dataset-summary.mjs";
-import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { checkArguments, hostArguments } from "./tool-arguments.mjs";
 import { readChangesTool } from "./tool-changes.mjs";
 import { resolveWriters } from "./host-writers.mjs";
@@ -584,7 +584,7 @@ import {
 } from "./link-previews.mjs";
 import { agentShellResponse } from "./agent-shell.mjs";
 import { pageShellSlug, slugShellResponse } from "./page-shell.mjs";
-import { SOCIAL_CARD_PATH } from "../shared/social-card.mjs";
+import { SOCIAL_CARD_PATH } from "../shared/social-card.ts";
 import { siteShellResponse, socialCard, socialCardResponse } from "./site-tags.mjs";
 import { outputFrameAssets } from "./output-frame-config.mjs";
 import { libraryCatalogResponse } from "./library-catalog.mjs";
@@ -9785,7 +9785,7 @@ export class Page {
    *
    * A journaled write to this view whose apply didn't finish is replayed
    * first. For a new intent, `prepare` checks the operation, its spec
-   * (shared/view-spec.mjs) and its bindings against the Page's sources,
+   * (shared/view-spec.ts) and its bindings against the Page's sources,
    * then, in the slot queue, the view cap and the caller's access, and only
    * then creates the view's document when the Page has none under this id
    * (view-lifecycle.mjs). Until then the journal reads the fixed genesis

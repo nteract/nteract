@@ -1,7 +1,7 @@
 // A Page or Project open that the host refuses because this account can't
 // read the target gets its own screen, in place of an error banner over the
 // library. The host answers a missing Page and a Page the caller can't read
-// with the same `page_access_denied` (shared/admission.mjs), and a missing
+// with the same `page_access_denied` (shared/admission.ts), and a missing
 // Project and an unreadable one with the same `project_not_found`, so the
 // screen never says the target exists.
 //

@@ -7,7 +7,7 @@ import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
 import { tableFromIPC } from "apache-arrow";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { CSV_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
+import { CSV_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { PageSourceStore } from "./page-source-store.ts";
 import { followSource } from "./source-follow.ts";
 import { csvArrow as convertCsv } from "./csv-arrow.ts";

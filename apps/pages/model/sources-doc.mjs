@@ -1,7 +1,7 @@
 // @ts-check
 import * as A from "@automerge/automerge/slim";
 import { WRITER_LIMITS, boundedWriter } from "./author.mjs";
-import { validAssetId } from "../shared/image-assets.mjs";
+import { validAssetId } from "../shared/image-assets.ts";
 import {
   validSourceName,
   sourceNameHasControl,
@@ -13,7 +13,7 @@ import {
   INLINE_SOURCE_MEDIA_TYPES,
   INLINE_SOURCE_MAX_BYTES,
   INLINE_SOURCE_BATCH_MAX_BYTES,
-} from "../shared/sources.mjs";
+} from "../shared/sources.ts";
 
 export { MAX_SOURCE_NAME, MAX_SOURCES, MAX_SOURCE_IDS };
 

@@ -44,7 +44,7 @@ import {
   unreadWaiting,
 } from "./comment-inbox-count.ts";
 import { Store } from "./store.ts";
-import { pageLinkPath, pageTitleSlug } from "../shared/routes.mjs";
+import { pageLinkPath, pageTitleSlug } from "../shared/routes.ts";
 import { plainText, threadPreview, threadTitle } from "./comment-thread-display.ts";
 
 export type InboxState = import("./comment-inbox-machine.ts").InboxState;

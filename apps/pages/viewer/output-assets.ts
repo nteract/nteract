@@ -1,5 +1,5 @@
-import { imageAssetUrl, validAssetId } from "../shared/image-assets.mjs";
-import { OUTPUT_MAX_BYTES } from "../shared/anywidget-view.mjs";
+import { imageAssetUrl, validAssetId } from "../shared/image-assets.ts";
+import { OUTPUT_MAX_BYTES } from "../shared/anywidget-view.ts";
 
 export type OutputAssetVersion = { asset_id?: unknown; media_type: string };
 export type OutputAssetResult = { bytes: Uint8Array; mediaType: string; assetId: string };

@@ -15,7 +15,7 @@ import {
 import { LinkAccess } from "./LinkAccess.tsx";
 import { MemberPicker } from "./MemberPicker.tsx";
 import { pageMarkdown } from "../model/markdown-export.mjs";
-import { copyLinkPath, readPageRoute } from "../shared/routes.mjs";
+import { copyLinkPath, readPageRoute } from "../shared/routes.ts";
 import { sessionTitle } from "./address-slug.ts";
 
 import { PublishedPreview } from "./PublishedPreview.tsx";

@@ -52,7 +52,7 @@ import { cardKey } from "../model/page-card.mjs";
 import { validPageId } from "./registration.mjs";
 import { setResponseHeaders } from "./response-headers.mjs";
 import { inspectImage, readImageBody } from "./image-assets.mjs";
-import { CARD_IMAGE_MAX_BYTES } from "../shared/card-images.mjs";
+import { CARD_IMAGE_MAX_BYTES } from "../shared/card-images.ts";
 import { timingFor } from "./server-timing.mjs";
 
 export { CARD_IMAGE_MAX_BYTES };

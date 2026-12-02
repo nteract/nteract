@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { ImageValidationError, inspectImage } from "../shared/inspect-image.mjs";
+import { ImageValidationError, inspectImage } from "../shared/inspect-image.ts";
 
 test("transfer CLI starts under plain Node without a loader or bundler aliases", () => {
   const env = { ...process.env };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SCROLL_STATE_KEY } from "../shared/routes.mjs";
+import { SCROLL_STATE_KEY } from "../shared/routes.ts";
 import { HeadingScroll, routeIdOf } from "./heading-scroll.ts";
 
 const id = "1a160b47-6df1-4983-81eb-489ca5a26812";

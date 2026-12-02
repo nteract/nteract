@@ -1,7 +1,7 @@
 import { exceptionMessage } from "./error-message.ts";
 import { useEffect, useRef, useState } from "react";
 import { FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.mjs";
+import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.ts";
 import { LIBRARY_TABS } from "./Library.tsx";
 import { ProjectFilterBar } from "./ProjectFilterBar.tsx";
 import {
@@ -32,7 +32,7 @@ export type TrashViewProps = {
   onRestored: (pageId: string) => Promise<void> | void;
   onPurged: (pageId: string) => Promise<void> | void;
   onBack: () => void;
-  onSelectTab?: (access: import("../shared/routes.mjs").LibraryAccess) => void;
+  onSelectTab?: (access: import("../shared/routes.ts").LibraryAccess) => void;
   onSelectProject?: (projectId: string) => void;
   onOpenProject?: (projectId: string) => void;
   onCreate?: () => void;

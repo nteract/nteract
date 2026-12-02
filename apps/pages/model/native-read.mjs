@@ -1,5 +1,5 @@
 // @ts-check
-import { dataframeValue } from "../shared/dataset-assets.mjs";
+import { dataframeValue } from "../shared/dataset-assets.ts";
 // Read-only projection of stored spans. Ordinary nodes are Wordgard nodes;
 // unknown containers retain their logical children in a reader-only Plot.
 // Neither this projection nor its source correspondence is an editor document.
@@ -42,8 +42,8 @@ import {
 import { tableRowMarkdown, treeMarkdown } from "./markdown-serializer.mjs";
 import { codeTextUnmarked } from "./richtext-format.mjs";
 import { unknownNodeNotice } from "./richtext-notices.mjs";
-import { parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
-import { readViewNode } from "../shared/views.mjs";
+import { parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
+import { readViewNode } from "../shared/views.ts";
 import {
   DATA_LEAVES,
   isKnownBlock,

@@ -1,5 +1,5 @@
 // @ts-check
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
@@ -187,7 +187,7 @@ const fields = (state) => {
 /** @param {Record<string, unknown>} event */
 const at = (event) => ms(event.now, "now");
 
-/** @type {import("../shared/machine.mjs").Machine<ContentActivityState, ContentActivityEvent, ContentActivityEffect>} */
+/** @type {import("../shared/machine.ts").Machine<ContentActivityState, ContentActivityEvent, ContentActivityEffect>} */
 export const contentActivityMachine = defineMachine({
   name: "content-activity",
   states: ["idle", "waiting", "flushQueued", "flushing", "stopped"],
@@ -255,7 +255,7 @@ export const contentActivityMachine = defineMachine({
     if (state.name === "stopped") return reject(state, "the Page host stopped");
     /**
      * @param {ContentActivityFields} fieldsNow
-     * @returns {import("../shared/machine.mjs").TransitionResult<ContentActivityState, ContentActivityEffect>}
+     * @returns {import("../shared/machine.ts").TransitionResult<ContentActivityState, ContentActivityEffect>}
      */
     const flush = (fieldsNow) => {
       const value = /** @type {string} */ (fieldsNow.latest);
@@ -267,13 +267,13 @@ export const contentActivityMachine = defineMachine({
     // A change may come from a context that can't run work (see above).
     /**
      * @param {ContentActivityFields} fieldsNow
-     * @returns {import("../shared/machine.mjs").TransitionResult<ContentActivityState, ContentActivityEffect>}
+     * @returns {import("../shared/machine.ts").TransitionResult<ContentActivityState, ContentActivityEffect>}
      */
     const queue = (fieldsNow) => ({ state: { name: "flushQueued", ...fieldsNow }, effects: [] });
     /**
      * @param {ContentActivityFields} fieldsNow
      * @param {number} dueAt
-     * @returns {import("../shared/machine.mjs").TransitionResult<ContentActivityState, ContentActivityEffect>}
+     * @returns {import("../shared/machine.ts").TransitionResult<ContentActivityState, ContentActivityEffect>}
      */
     const wait = (fieldsNow, dueAt) => ({
       state: { name: "waiting", ...fieldsNow, dueAt },

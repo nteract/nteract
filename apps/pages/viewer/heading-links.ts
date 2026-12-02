@@ -4,8 +4,8 @@
 //
 // This module reaches neither Automerge nor the editor, so the shell
 // (main.tsx) can import it before the editor chunk loads.
-import { anchorFromHash, appRoute } from "../shared/page-links.mjs";
-import { readPageRoute } from "../shared/routes.mjs";
+import { anchorFromHash, appRoute } from "../shared/page-links.ts";
+import { readPageRoute } from "../shared/routes.ts";
 
 export { anchorFromHash };
 
@@ -40,7 +40,7 @@ export type HeadingScrollEffect = "scroll";
  * should follow. `route` is readPageRoute's answer (a Page or a Project);
  * `samePage` says the link names what `base`, the address showing now,
  * shows, with the same search: only its fragment changes. A slug on either
- * side doesn't count, since it names nothing. Which links count is shared/page-links.mjs's one
+ * side doesn't count, since it names nothing. Which links count is shared/page-links.ts's one
  * test (appRoute), so a link opens in place exactly when it gets the Page
  * glyph or is a Project link.
  */
@@ -48,7 +48,7 @@ export function inAppLink(
   href: unknown,
   base: string | URL,
 ): {
-  route: Extract<import("../shared/routes.mjs").PageRoute, { kind: "page" | "project" }>;
+  route: Extract<import("../shared/routes.ts").PageRoute, { kind: "page" | "project" }>;
   anchor: string | null;
   samePage: boolean;
 } | null {

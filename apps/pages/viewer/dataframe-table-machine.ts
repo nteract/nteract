@@ -33,7 +33,7 @@
  * in parked. Leaving either state clears it or is it firing, so `timer` and
  * `parkExpired` can't arrive anywhere else.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type DataframeTableStateName =
   | "idle"
@@ -183,7 +183,7 @@ export const dataframeTableSpec = Object.freeze({
 const ok = (
   next: DataframeTableState,
   ...effects: DataframeTableEffect[]
-): import("../shared/machine.mjs").TransitionResult<DataframeTableState, DataframeTableEffect> => ({
+): import("../shared/machine.ts").TransitionResult<DataframeTableState, DataframeTableEffect> => ({
   state: next,
   effects,
 });
@@ -201,7 +201,7 @@ const next = (
 function transition(
   current: DataframeTableState,
   event: DataframeTableEvent,
-): import("../shared/machine.mjs").TransitionResult<DataframeTableState, DataframeTableEffect> {
+): import("../shared/machine.ts").TransitionResult<DataframeTableState, DataframeTableEffect> {
   const fresh = "generation" in event && event.generation === current.generation;
   switch (event.type) {
     case "connect":

@@ -5,7 +5,7 @@ import { GardState, GardSelection, Transaction } from "wordgard/state";
 import { history, undo, redo } from "wordgard/history";
 import { Command, deleteUnit, enter, insertText, toggleMark } from "wordgard/command";
 import { codeBlock, codeBlockLanguage, orderedList } from "wordgard/schema";
-import { documentIdToBinary } from "../shared/automerge-url.mjs";
+import { documentIdToBinary } from "../shared/automerge-url.ts";
 import { browser, host } from "../sync/test-helpers.mjs";
 
 /** Resolve once `check` stops throwing; rethrow its last error after 4 s. */

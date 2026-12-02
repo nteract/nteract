@@ -80,7 +80,7 @@ import {
   projectPath,
   sameLibraryRequest,
   sameLibraryView,
-} from "../shared/routes.mjs";
+} from "../shared/routes.ts";
 import {
   Listing,
   deviceRows,
@@ -103,12 +103,12 @@ import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.ts";
 import { Store, useStore } from "./store.ts";
 import { ActivityTime, ListingFooter, follow, useConnected } from "./IndexViews.tsx";
 
-export type LibraryAccess = import("../shared/routes.mjs").LibraryAccess;
-export type LibraryGroup = import("../shared/routes.mjs").LibraryGroup;
-export type LibraryRequest = import("../shared/routes.mjs").LibraryRequest;
-export type LibrarySort = import("../shared/routes.mjs").LibrarySort;
-export type LibraryView = import("../shared/routes.mjs").LibraryView;
-export type LibraryViewInput = import("../shared/routes.mjs").LibraryViewInput;
+export type LibraryAccess = import("../shared/routes.ts").LibraryAccess;
+export type LibraryGroup = import("../shared/routes.ts").LibraryGroup;
+export type LibraryRequest = import("../shared/routes.ts").LibraryRequest;
+export type LibrarySort = import("../shared/routes.ts").LibrarySort;
+export type LibraryView = import("../shared/routes.ts").LibraryView;
+export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
 export type DisplayMode = import("./display-mode.ts").DisplayMode;
 export type IndexKind = import("./IndexViews.tsx").IndexKind;
 export type LibraryRowProject = import("./library-groups.ts").LibraryRowProject;

@@ -1,5 +1,5 @@
 // @ts-check
-import { defineMachine } from "../shared/machine.mjs";
+import { defineMachine } from "../shared/machine.ts";
 
 /**
  * @typedef {{ name: "unsynced" } | { name: "behind" } | { name: "ready" }} AccountIndexState
@@ -65,9 +65,9 @@ import { defineMachine } from "../shared/machine.mjs";
  * no I/O between reading the token for `unchanged` and deleting it, so it
  * never drops a newer mark.
  */
-/** @type {import("../shared/machine.mjs").Machine<AccountIndexState, AccountIndexEvent, AccountIndexEffect>} */
+/** @type {import("../shared/machine.ts").Machine<AccountIndexState, AccountIndexEvent, AccountIndexEffect>} */
 export const accountIndexMachine = defineMachine(
-  /** @type {import("../shared/machine.mjs").MachineSpec<AccountIndexState, AccountIndexEvent, AccountIndexEffect>} */ ({
+  /** @type {import("../shared/machine.ts").MachineSpec<AccountIndexState, AccountIndexEvent, AccountIndexEffect>} */ ({
     name: "account-index",
     states: ["unsynced", "behind", "ready"],
     events: ["marked", "epoch", "completed"],
@@ -145,9 +145,9 @@ export function accountIndexState({ current, dirty }) {
  * token and runs both with no I/O between that read and the deletes, so a
  * mark stored meanwhile always survives.
  */
-/** @type {import("../shared/machine.mjs").Machine<PageIndexMarkState, PageIndexMarkEvent, PageIndexMarkEffect>} */
+/** @type {import("../shared/machine.ts").Machine<PageIndexMarkState, PageIndexMarkEvent, PageIndexMarkEffect>} */
 export const pageIndexMarkMachine = defineMachine(
-  /** @type {import("../shared/machine.mjs").MachineSpec<PageIndexMarkState, PageIndexMarkEvent, PageIndexMarkEffect>} */ ({
+  /** @type {import("../shared/machine.ts").MachineSpec<PageIndexMarkState, PageIndexMarkEvent, PageIndexMarkEffect>} */ ({
     name: "page-index-mark",
     states: ["settled", "pending"],
     events: ["marked", "checked"],
@@ -178,7 +178,7 @@ export const pageIndexMarkMachine = defineMachine(
         checked: (event) => {
           if (typeof event.token !== "string" || !event.token)
             throw Error("token must be a string");
-          if (!["indexed", "refused", "unavailable"].includes(event.outcome))
+          if (!["indexed", "refused", "unavailable"].some((outcome) => outcome === event.outcome))
             throw Error("outcome must be indexed, refused or unavailable");
         },
       },
@@ -236,9 +236,9 @@ export function pageIndexMarkState(token) {
  * Effects: `store` persists `until`. A passed cooldown reads as `open`
  * (`indexCooldownState`), so expiry needs no write.
  */
-/** @type {import("../shared/machine.mjs").Machine<IndexCooldownState, IndexCooldownEvent, IndexCooldownEffect>} */
+/** @type {import("../shared/machine.ts").Machine<IndexCooldownState, IndexCooldownEvent, IndexCooldownEffect>} */
 export const indexCooldownMachine = defineMachine(
-  /** @type {import("../shared/machine.mjs").MachineSpec<IndexCooldownState, IndexCooldownEvent, IndexCooldownEffect>} */ ({
+  /** @type {import("../shared/machine.ts").MachineSpec<IndexCooldownState, IndexCooldownEvent, IndexCooldownEffect>} */ ({
     name: "index-cooldown",
     states: ["open", "cooling"],
     events: ["refused", "expired"],
@@ -254,7 +254,7 @@ export const indexCooldownMachine = defineMachine(
       events: {
         refused: (event) => {
           if (!Number.isFinite(event.now)) throw Error("now must be a time");
-          if (!(event.cooldownMs > 0)) throw Error("cooldownMs must be positive");
+          if (!(Number(event.cooldownMs) > 0)) throw Error("cooldownMs must be positive");
         },
         expired: (event) => {
           if (!Number.isFinite(event.now)) throw Error("now must be a time");

@@ -1,5 +1,5 @@
 // @ts-check
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 /**
  * @typedef {{ name: "idle"; token: number }} IdleLeaseState
@@ -77,7 +77,7 @@ const at = (event) => ms(event.now, "now");
 /**
  * @param {ProjectLeaseState} state
  * @param {ProjectLeaseEvent} event
- * @returns {import("../shared/machine.mjs").TransitionResult<ProjectLeaseState, ProjectLeaseEffect, undefined>}
+ * @returns {import("../shared/machine.ts").TransitionResult<ProjectLeaseState, ProjectLeaseEffect, undefined>}
  */
 function transitionLease(state, event) {
   if (state.name === "stopped") return reject(state, "the Project lease runner stopped");

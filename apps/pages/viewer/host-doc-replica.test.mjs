@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { VirtualTimeScheduler, asyncScheduler } from "rxjs";
 import { SyncClient } from "../sync/client.mjs";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkModuleImports } from "../shared/module-imports.mjs";
-import { standardImports } from "../shared/widget-imports.mjs";
+import { checkModuleImports } from "../shared/module-imports.ts";
+import { standardImports } from "../shared/widget-imports.ts";
 
 const libraries = [...standardImports];
 const check = (entry, options = {}) =>

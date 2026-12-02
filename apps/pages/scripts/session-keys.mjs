@@ -40,7 +40,7 @@ export const MIN_SECRET_BYTES = 32;
 const DAY_SECONDS = 24 * 60 * 60;
 /** `SERVER_SESSION_ABSOLUTE_SECONDS` in packages/session/src/oidc-session-store.ts. */
 export const SESSION_OVERLAP_DAYS = 7;
-/** `OAUTH_REFRESH_SECONDS` in shared/oauth-grant.mjs, in days. A test keeps
+/** `OAUTH_REFRESH_SECONDS` in shared/oauth-grant.ts, in days. A test keeps
  * them equal, so this file needs no imports beyond builtins. */
 export const OAUTH_OVERLAP_DAYS = 30;
 /** Where the overlap isn't given, assume OAuth grants hold proofs. */

@@ -17,7 +17,7 @@ export const AUTOMERGE_WASM_URL =
     : "/automerge.wasm";
 
 /**
- * Whether the editor starts at boot on `route` (shared/routes.mjs), and the
+ * Whether the editor starts at boot on `route` (shared/routes.ts), and the
  * fetch priority of its downloads.
  *
  * - A Page or Project content opens a document, which waits on the editor:

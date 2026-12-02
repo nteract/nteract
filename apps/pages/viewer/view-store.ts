@@ -19,7 +19,7 @@
 // of it.
 import { combineLatest, distinctUntilChanged, map } from "rxjs";
 import { readView } from "../model/view-record.mjs";
-import { VIEW_MEDIA_TYPES } from "../shared/views.mjs";
+import { VIEW_MEDIA_TYPES } from "../shared/views.ts";
 
 export type ViewUnavailableReason =
   | "missing"

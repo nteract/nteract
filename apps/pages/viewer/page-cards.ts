@@ -22,7 +22,7 @@
 // its account asks nothing, and an answer that names another account
 // (`principal`) is ignored and counts as failed.
 import { EMPTY, Subject, switchMap, timer } from "rxjs";
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { Store } from "./store.ts";
 
 export type PageCardData = { blocks: unknown[]; [key: string]: unknown };
@@ -163,7 +163,7 @@ export const pageCardMachine = defineMachine({
   transition(
     state: PageCardState,
     event: PageCardEvent,
-  ): import("../shared/machine.mjs").TransitionResult<PageCardState, PageCardEffect> {
+  ): import("../shared/machine.ts").TransitionResult<PageCardState, PageCardEffect> {
     const asked = state.name === "requested" || state.name === "revalidating";
     switch (event.type) {
       case "visible":
@@ -354,7 +354,7 @@ export const pageCardBatchMachine = defineMachine({
   transition(
     state: PageCardBatchState,
     event: PageCardBatchEvent,
-  ): import("../shared/machine.mjs").TransitionResult<PageCardBatchState, PageCardBatchEffect> {
+  ): import("../shared/machine.ts").TransitionResult<PageCardBatchState, PageCardBatchEffect> {
     const effects: PageCardBatchEffect[] = [];
     switch (event.type) {
       case "wanted": {

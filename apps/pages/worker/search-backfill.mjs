@@ -1,5 +1,5 @@
 // @ts-check
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
 import { boundedMap } from "./bounded-map.mjs";
 import { retryDelay } from "./content-activity.mjs";
@@ -160,7 +160,7 @@ const retryTime = (value) => {
   if (value !== null) time(value, "retryAt");
 };
 
-/** @type {import("../shared/machine.mjs").Machine<SearchBackfillState, SearchBackfillEvent, SearchBackfillEffect>} */
+/** @type {import("../shared/machine.ts").Machine<SearchBackfillState, SearchBackfillEvent, SearchBackfillEffect>} */
 export const searchBackfillMachine = defineMachine({
   name: "search-backfill",
   states: ["unknown", "scheduled", "running", "complete"],
@@ -217,7 +217,7 @@ export const searchBackfillMachine = defineMachine({
     /**
      * @param {number} at
      * @param {number} attempt
-     * @returns {import("../shared/machine.mjs").TransitionResult<SearchBackfillState, SearchBackfillEffect>}
+     * @returns {import("../shared/machine.ts").TransitionResult<SearchBackfillState, SearchBackfillEffect>}
      */
     const schedule = (at, attempt) => ({
       state: { name: "scheduled", at, attempt },

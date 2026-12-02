@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.mjs";
-import { lexModuleImports } from "../shared/module-imports.mjs";
+import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.ts";
+import { lexModuleImports } from "../shared/module-imports.ts";
 import { validateViewOperation } from "../model/view-doc.mjs";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.mjs";

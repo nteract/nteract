@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
+import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { RecoveryCapture, RECOVERY_INITIAL, recoveryCaptureStep } from "./recovery-capture.ts";
 import * as recovery from "./recovery-capture.ts";
 import { PageSession } from "./session.ts";

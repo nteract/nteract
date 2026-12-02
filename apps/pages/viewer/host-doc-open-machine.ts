@@ -107,7 +107,7 @@
  * No effect writes the document. It has no local change to queue, retry or
  * resend.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 import { OPEN_ATTEMPTS, retryDelay } from "./comments-open-machine.ts";
 
 export { OPEN_ATTEMPTS, retryDelay };
@@ -390,7 +390,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: HostDocOpenState,
   effects: HostDocOpenEffect[] = [],
-): import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect> => ({
+): import("../shared/machine.ts").TransitionResult<HostDocOpenState, HostDocOpenEffect> => ({
   state,
   effects,
 });
@@ -480,7 +480,7 @@ const leaveLookup = (state: HostDocOpenState): HostDocOpenEffect[] =>
 function discovered(
   state: HostDocOpenState,
   event: DiscoveredEvent,
-): import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
+): import("../shared/machine.ts").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
   if (state.name === "retired") return reject(state, REJECT.retired);
   const misses = event.answer === "derived" ? missesFor(state, event.id) : undefined;
   if (event.answer === "derived" && misses !== undefined) {
@@ -514,7 +514,7 @@ function discovered(
 function stored(
   state: HostDocOpenState,
   event: { type: "stored"; id: string },
-): import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
+): import("../shared/machine.ts").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
   switch (state.name) {
     case "retired":
       return reject(state, REJECT.retired);
@@ -543,7 +543,7 @@ const storedMiss = (state: Extract<HostDocOpenState, { name: "opening" }>) =>
 function wanted(
   state: HostDocOpenState,
   event: { type: "wanted"; id: string },
-): import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
+): import("../shared/machine.ts").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
   switch (state.name) {
     case "retired":
       return reject(state, REJECT.retired);
@@ -571,7 +571,7 @@ function wanted(
  */
 function missing(
   state: Extract<HostDocOpenState, { name: "opening" }> & { via: ConnectedLookupVia },
-): import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
+): import("../shared/machine.ts").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
   if (state.via === "named") return ok({ name: "unserved", id: state.id });
 
   const forget: HostDocOpenEffect = { type: "forget", id: state.id };
@@ -599,7 +599,7 @@ const closedAfter = (state: HostDocOpenState): HostDocOpenState =>
 function transition(
   state: HostDocOpenState,
   event: HostDocOpenEvent,
-): import("../shared/machine.mjs").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
+): import("../shared/machine.ts").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
   switch (event.type) {
     case "discovered":
       return discovered(state, event);

@@ -44,7 +44,7 @@
  *   the tables it replaces.
  * - clear: remove the drawn chart and free its tables.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { defineMachine, reject } from "../shared/machine.ts";
 
 export type ViewDrawFailureCause = "load" | "draw";
 export type ViewDrawState =
@@ -214,7 +214,7 @@ export const REJECT = Object.freeze({
 const ok = (
   state: ViewDrawState,
   effects: ViewDrawEffect[] = [],
-): import("../shared/machine.mjs").TransitionResult<ViewDrawState, ViewDrawEffect> => ({
+): import("../shared/machine.ts").TransitionResult<ViewDrawState, ViewDrawEffect> => ({
   state,
   effects,
 });
@@ -232,7 +232,7 @@ function stop(state: ViewDrawState): ViewDrawEffect[] {
 function transition(
   state: ViewDrawState,
   event: ViewDrawEvent,
-): import("../shared/machine.mjs").TransitionResult<ViewDrawState, ViewDrawEffect> {
+): import("../shared/machine.ts").TransitionResult<ViewDrawState, ViewDrawEffect> {
   if (state.name === "destroyed") return reject(state, REJECT.destroyed);
   const { generation: current } = state;
   switch (event.type) {

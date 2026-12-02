@@ -24,9 +24,9 @@
  * (`startingRetry`). After the last one the page stays, says Pages is taking
  * longer than usual, and offers a link that loads the address again and
  * starts a new count. */
-import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.mjs";
-import { PRODUCT_NAME, tabTitle } from "../shared/product.mjs";
-import { STYLESHEET, THEME_SCRIPT } from "../shared/shell-assets.mjs";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.ts";
+import { PRODUCT_NAME, tabTitle } from "../shared/product.ts";
+import { STYLESHEET, THEME_SCRIPT } from "../shared/shell-assets.ts";
 import { isStartingRefusal } from "./isolate-setup.mjs";
 
 /** The count cookie. `__Host-` pins it to this origin with `Path=/`. */
