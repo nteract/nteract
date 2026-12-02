@@ -224,3 +224,19 @@ test("targeted reads produce passages or hits; broad reads produce none", async 
   assert.equal(resolve(doc, one).quote, "Should carets fade out?");
   assert.deepEqual(readTargets(doc, { ...nodes, include_content: false }, {}), []);
 });
+
+test("a table row's or list item's id reads that row or item as a passage", async () => {
+  const { doc } = fixture("| A | B |\n| --- | --- |\n| a1 | b1 |\n\n- first\n- second");
+  const { outline } = await readBody(doc, { include_content: false });
+  const table = outline.entries.find((entry) => entry.type === "table");
+  const list = outline.entries.find((entry) => entry.type === "bullet-list");
+  for (const [id, quote] of [
+    [table.rows[1].node_id, /a1[\s\S]*b1/],
+    [list.items[1].node_id, /^second$/],
+  ]) {
+    const args = { node_ids: [id] };
+    const [one] = readTargets(doc, args, await readBody(doc, args));
+    assert.equal(one.kind, "passage");
+    assert.match(resolve(doc, one).quote, quote);
+  }
+});

@@ -23,7 +23,7 @@
  * (`startingRetry`). After the last one the page stays, says Pages is taking
  * longer than usual, and offers a link that loads the address again and
  * starts a new count. */
-import { FAVICON_LINK } from "../shared/favicon.mjs";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.mjs";
 import { PRODUCT_NAME, tabTitle } from "../shared/product.mjs";
 import { STYLESHEET, THEME_SCRIPT } from "../shared/shell-assets.mjs";
 import { isStartingRefusal } from "./isolate-setup.mjs";
@@ -124,7 +124,7 @@ function startingDocument(refreshSeconds) {
   const { title, body } = CONTENT[refreshSeconds === null ? "stopped" : "reloading"];
   const refresh =
     refreshSeconds === null ? "" : `<meta http-equiv="refresh" content="${refreshSeconds}">`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh}<title>${tabTitle(title)}</title>${FAVICON_LINK}<script src="${THEME_SCRIPT}"></script><link rel="stylesheet" href="${STYLESHEET}"></head><body><header class="app-header"><a class="brand" href="/">${PRODUCT_NAME}</a></header><main class="agent-setup"><h1>${title}</h1>${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh}<title>${tabTitle(title)}</title>${FAVICON_LINK}<script src="${THEME_SCRIPT}"></script><link rel="stylesheet" href="${STYLESHEET}"></head><body><header class="app-header"><a class="brand" href="/">${BRAND_MARK_HTML}${PRODUCT_NAME}</a></header><main class="agent-setup"><h1>${title}</h1>${body}</main></body></html>`;
 }
 
 /**

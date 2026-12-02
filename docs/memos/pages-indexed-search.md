@@ -74,7 +74,6 @@ are deleted. What it shared with the per-user index stays:
 
 | File | What it does |
 | --- | --- |
-| [celld-fts5-probe.mjs](../../apps/pages/scripts/celld-fts5-probe.mjs) | Runs FTS5 through a D1 binding and through Durable Object SQL on celld. |
 | [search-sections.mjs](../../apps/pages/model/search-sections.mjs) | Projects a loaded Page into search rows, one per heading-to-heading section, with the anchors and node ids `read_page` reports. |
 | [search-text.mjs](../../apps/pages/worker/search-text.mjs) | The query parser, the text cleaner, the limits, weights and snippet marks. |
 
@@ -96,12 +95,6 @@ object. It is the first Durable Object SQL in Pages.
 | [search-backfill.mjs](../../apps/pages/worker/search-backfill.mjs) | The Catalog's alarm-driven backfill as a state machine. |
 | [object-sql-schema.mjs](../../apps/pages/worker/object-sql-schema.mjs) | Versioned migrations for Durable Object SQL, the twin of `d1-schema.mjs`. |
 | [sqlite-object.mjs](../../apps/pages/test/sqlite-object.mjs) | A test double for `ctx.storage.sql` and `transactionSync` on `node:sqlite`. |
-| [user-search-prototype.mjs](../../apps/pages/scripts/user-search-prototype.mjs) | Runs the index alone in a Durable Object under celld with two accounts and a Project, and times it. |
-
-```bash
-node scripts/user-search-prototype.mjs
-node scripts/user-search-prototype.mjs --scale 2000
-```
 
 [REFERENCE.md](../../apps/pages/REFERENCE.md#body-text-search) states the
 behavior with search on.

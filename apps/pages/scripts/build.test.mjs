@@ -40,7 +40,14 @@ import {
   withModulePreloads,
   withProductName,
 } from "./viewer-chunks.mjs";
-import { FAVICON_HREF } from "../shared/favicon.mjs";
+import {
+  BRAND_MARK_DARK_SVG,
+  BRAND_MARK_HTML,
+  BRAND_MARK_SVG,
+  FAVICON_HREF,
+  FAVICON_LINK,
+  TAB_ICON_HREF,
+} from "../shared/brand-mark.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
@@ -191,7 +198,7 @@ for (const fails of [true, false])
           "anywidget-view.mjs",
           "output-frame-paths.mjs",
           "viewer-csp.mjs",
-          "favicon.mjs",
+          "brand-mark.mjs",
           "product.mjs",
           "schedule.mjs",
         ])
@@ -850,16 +857,32 @@ test("the inlined tab icon is a complete 32x32 PNG", () => {
   assert.equal(chunks.at(-1).type, "IEND");
 });
 
-test("index.html inlines the nteract app icon as its tab icon", () => {
+test("the inlined Pages marks match the files in brand/", () => {
+  assert.equal(BRAND_MARK_SVG, readFileSync(path.join(app, "brand/pages-logo.svg"), "utf8"));
+  assert.equal(
+    BRAND_MARK_DARK_SVG,
+    readFileSync(path.join(app, "brand/pages-logo-dark.svg"), "utf8"),
+  );
+  // The tab icon puts both bodies in one document, so their ids must differ.
+  const ids = (svg) => [...svg.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id);
+  assert.deepEqual(
+    ids(BRAND_MARK_SVG).filter((id) => ids(BRAND_MARK_DARK_SVG).includes(id)),
+    [],
+  );
+  const tabIcon = decodeURIComponent(TAB_ICON_HREF.slice("data:image/svg+xml,".length));
+  assert.ok(tabIcon.includes("@media (prefers-color-scheme:dark)"));
+  assert.equal(tabIcon.includes("<title>"), false);
+});
+
+test("index.html inlines the Pages mark as its tab icon", () => {
   const source = readFileSync(path.join(app, "viewer/index.html"), "utf8");
   const html = withInlineFavicon(source);
-  assert.equal(
-    html.split(`<link rel="icon" type="image/png" sizes="32x32" href="${FAVICON_HREF}" />`).length,
-    2,
-  );
+  assert.equal(html.split(FAVICON_LINK).length, 2);
+  assert.ok(FAVICON_LINK.includes(`type="image/png" sizes="32x32" href="${FAVICON_HREF}"`));
+  assert.ok(FAVICON_LINK.includes(`type="image/svg+xml" sizes="any" href="${TAB_ICON_HREF}"`));
   assert.equal(html.includes("/favicon.png"), false);
   assert.throws(() => withInlineFavicon(html), /reference [/]favicon[.]png exactly once/);
-  assert.throws(() => withInlineFavicon(source, "/favicon.ico"), /PNG data URL/);
+  assert.throws(() => withInlineFavicon(source, "/favicon.ico"), /tab icon links/);
 });
 
 test("index.html names the product in its tab title and header brand", () => {
@@ -867,11 +890,11 @@ test("index.html names the product in its tab title and header brand", () => {
   for (const name of [PRODUCT_NAME, "Renamed Product"]) {
     const html = withProductName(source, name);
     assert.ok(html.includes(`<title>${name}</title>`), name);
-    assert.ok(html.includes(`class="brand">${name}</a>`), name);
+    assert.ok(html.includes(`class="brand">${BRAND_MARK_HTML}${name}</a>`), name);
   }
   const built = withProductName(source);
   assert.ok(built.includes("<title>Pages</title>"));
-  assert.ok(built.includes('class="brand">Pages</a>'));
+  assert.ok(built.includes(`class="brand">${BRAND_MARK_HTML}Pages</a>`));
   assert.throws(() => withProductName("<p>no shell</p>"), /one <title> and one brand link/);
 });
 

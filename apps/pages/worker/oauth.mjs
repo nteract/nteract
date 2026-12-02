@@ -1,6 +1,6 @@
 // @ts-check
 import { pagesPublicOrigin } from "../shared/public-origin.mjs";
-import { FAVICON_LINK } from "../shared/favicon.mjs";
+import { FAVICON_LINK } from "../shared/brand-mark.mjs";
 import { PRODUCT_NAME, tabTitle } from "../shared/product.mjs";
 import { STYLESHEET, THEME_SCRIPT } from "../shared/shell-assets.mjs";
 import { loadServerSession, readServerAppSession, serverOidcSessionStatus } from "@nteract/session";
@@ -113,7 +113,8 @@ function json(body, status = 200) {
  * @returns {Response}
  */
 export function html(title, body, status = 200) {
-  // img-src admits data: only, for the inlined tab icon (shared/favicon.mjs).
+  // img-src admits data: only, for the inlined tab icon (shared/brand-mark.mjs).
+  // The consent page shows no image, so no client can put a logo on it.
   return response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(tabTitle(title))}</title>${FAVICON_LINK}<script src="${THEME_SCRIPT}"></script><link rel="stylesheet" href="${STYLESHEET}"></head><body><header class="app-header"><a class="brand" href="/">${escape(PRODUCT_NAME)}</a></header><main class="agent-setup"><h1>${escape(title)}</h1>${body}</main></body></html>`,
     {

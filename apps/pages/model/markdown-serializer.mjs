@@ -553,6 +553,39 @@ const cellMarkdown = (cell) => {
   );
   return state.out;
 };
+/** A table's width: its widest row, so a ragged row is padded and a later
+ * import keeps every cell. */
+const tableWidth = (table) => Math.max(...table.content.map((row) => row.content.length));
+/** Each cell's inline Markdown in `row`, a line break as <br>, padded with
+ * "" to `width`. */
+const rowCells = (row, width) => {
+  const cells = row.content.map((cell) => cellMarkdown(cell).replace(/\n/g, "<br>"));
+  while (cells.length < width) cells.push("");
+  return cells;
+};
+/** A table row's line. Pipes (including those in code spans) are escaped so
+ * Markdown table splitting keeps them. */
+const rowLine = (cells) => `| ${cells.map((cell) => cell.replace(/\|/g, "\\|")).join(" | ")} |`;
+/** Escapes text in a cell that would read back as math or HTML, as the
+ * whole-document export does; a <br> is the cell's line break and stays. A
+ * literal `<` in a cell is always written `\<`, so a bare <br> is a break. */
+const literalCell = (cell) => cell.split("<br>").map(escapeLiteralSyntax).join("<br>");
+
+/** Row `rowIndex` of `table` (a serializer node) read alone: `markdown`, its
+ * line of the table's own Markdown, and `cells`, each cell's inline Markdown
+ * in column order, without the line's pipe escaping and padded with "" to the
+ * table's width. insert_markdown after a row takes the line; replace_match
+ * with column takes a cell as replacement_markdown. The line is escaped as
+ * one line and a cell alone, so text that reads as math across two cells is
+ * escaped in the line and not in either cell. */
+export function tableRowMarkdown(table, rowIndex) {
+  // The table's Markdown holds a line for each row, with the alignment line
+  // after the header's.
+  const markdown = nodesMarkdown([table]).split("\n")[rowIndex === 0 ? 0 : rowIndex + 1];
+  const cells = rowCells(table.content[rowIndex], tableWidth(table)).map(literalCell);
+  return { markdown, cells };
+}
+
 const alignmentRow = (cell) => {
   const align = Alignment.isInSet(cell.tag.marks)?.value;
   return align === "center"
@@ -653,17 +686,8 @@ const NODES = {
   },
   table(state, node) {
     const rows = node.content;
-    const width = Math.max(...rows.map((row) => row.content.length));
-    const lines = rows.map((row) => {
-      // Pipes (including those in code spans) are escaped so Markdown table
-      // splitting keeps them; a ragged row is padded so a later import keeps
-      // every cell.
-      const cells = row.content.map((cell) =>
-        cellMarkdown(cell).replace(/\|/g, "\\|").replace(/\n/g, "<br>"),
-      );
-      while (cells.length < width) cells.push("");
-      return `| ${cells.join(" | ")} |`;
-    });
+    const width = tableWidth(node);
+    const lines = rows.map((row) => rowLine(rowCells(row, width)));
     const alignment = (rows[0]?.content ?? []).map(alignmentRow);
     while (alignment.length < width) alignment.push("---");
     lines.splice(1, 0, `| ${alignment.join(" | ")} |`);

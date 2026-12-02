@@ -470,14 +470,10 @@ export class SyncClient {
       this.#releaseUnusedHandle(tree, handle);
       throw new Error(`Document ${docId} is unavailable`);
     }
-    const result = await this.#synchronize(tree, options);
+    await this.#synchronize(tree, options);
     if (!hasData(tree)) {
       this.#releaseUnusedHandle(tree, handle);
-      throw new Error(
-        result.outcome === "failed" || result.outcome === "no-peers"
-          ? `Document ${docId} is unavailable`
-          : `Document ${docId} is unavailable`,
-      );
+      throw new Error(`Document ${docId} is unavailable`);
     }
     return handle;
   }

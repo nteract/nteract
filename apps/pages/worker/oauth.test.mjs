@@ -18,7 +18,7 @@ import worker from "./index.mjs";
 import { handleOAuth, mcpAuthChallenge } from "./oauth.mjs";
 import { cloudflareConfig, structuralConfig } from "../scripts/cloudflare-stage.mjs";
 import { metadataFetchTimeouts } from "./oauth-clients.mjs";
-import { FAVICON_LINK } from "../shared/favicon.mjs";
+import { FAVICON_LINK } from "../shared/brand-mark.mjs";
 import { readAccessToken } from "./oauth-store.mjs";
 
 class SqliteD1 {
