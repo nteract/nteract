@@ -57,6 +57,7 @@ import {
   isPlainNavigation,
   mergePageListings,
 } from "../shared/routes.mjs";
+import { BRAND_MARK_DARK_HREF, BRAND_MARK_HREF } from "../shared/brand-mark.mjs";
 import { PRODUCT_NAME, tabTitle } from "../shared/product.mjs";
 import { maintainBrowserSession } from "./browser-session.mjs";
 import { earlyConnectAnswer, requestSession } from "./early-session.mjs";
@@ -2051,6 +2052,14 @@ function App() {
       <header className="app-header">
         <div className="header-navigation">
           <a href="/" className="brand" onClick={account ? home : undefined}>
+            <img className="brand-mark" src={BRAND_MARK_HREF} alt="" width={24} height={24} />
+            <img
+              className="brand-mark brand-mark-dark"
+              src={BRAND_MARK_DARK_HREF}
+              alt=""
+              width={24}
+              height={24}
+            />
             {PRODUCT_NAME}
           </a>
           {account && (

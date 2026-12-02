@@ -224,7 +224,8 @@ export function readTargets(doc, args = {}, body = {}) {
     return hits.map(([id, start, end]) => textTarget(doc, "hit", id, start, end));
   }
   if (args.section === undefined && args.node_ids === undefined) return [];
-  // Each passage: a whole block, the nodes of a partial one, or one node.
+  // Each passage: a whole block, the nodes of a partial one, or one node,
+  // table row or list item.
   /** @type {{ key: string; start: number; end: number }[]} */
   const passages = [
     ...blocks.map(({ block, key }) => {
@@ -246,7 +247,7 @@ export function readTargets(doc, args = {}, body = {}) {
     }),
     ...(Array.isArray(body?.nodes) ? body.nodes : []).map((node) => {
       const found = range(node?.node_id);
-      return found?.kind === "node"
+      return found?.kind === "node" || found?.kind === "table-row" || found?.kind === "list-item"
         ? /** @type {{ key: string; start: number; end: number }} */ (found)
         : null;
     }),

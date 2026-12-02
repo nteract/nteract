@@ -38,3 +38,94 @@ test("a sync client over IndexedDB reopens its document", async () => {
   assert.equal(second.doc(id).n, 2);
   await second.close();
 });
+
+test("a failed IndexedDB open does not poison subsequent reads or writes", async () => {
+  const store = new IdbByteStore(`t-${newId()}`);
+  const originalOpen = indexedDB.open.bind(indexedDB);
+  let attempts = 0;
+  indexedDB.open = (...args) => {
+    attempts++;
+    if (attempts === 1) {
+      const request = /** @type {IDBOpenDBRequest} */ (
+        /** @type {unknown} */ ({
+          error: new Error("transient open failure"),
+          onerror: null,
+          onsuccess: null,
+          onupgradeneeded: null,
+          onblocked: null,
+        })
+      );
+      queueMicrotask(() => request.onerror?.(/** @type {Event} */ ({})));
+      return request;
+    }
+    return originalOpen(...args);
+  };
+  try {
+    await assert.rejects(() => store.load("k"), /transient open failure/);
+    await store.saveMany([["k", new Uint8Array([7])]]);
+    assert.deepEqual(await store.load("k"), new Uint8Array([7]));
+  } finally {
+    indexedDB.open = originalOpen;
+    await store.destroy();
+  }
+});
+
+test("a late onsuccess after onblocked closes the orphaned database handle and close() is not clobbered", async () => {
+  const store = new IdbByteStore(`t-${newId()}`);
+  const originalOpen = indexedDB.open.bind(indexedDB);
+  let attempts = 0;
+  let closedOrphan = false;
+  let lateRequest;
+  let firstErrorReject;
+  indexedDB.open = (...args) => {
+    attempts++;
+    if (attempts === 1) {
+      lateRequest = /** @type {IDBOpenDBRequest} */ (
+        /** @type {unknown} */ ({
+          result: {
+            close: () => {
+              closedOrphan = true;
+            },
+          },
+          onerror: null,
+          onsuccess: null,
+          onupgradeneeded: null,
+          onblocked: null,
+        })
+      );
+      queueMicrotask(() => lateRequest.onblocked?.(/** @type {Event} */ ({})));
+      return lateRequest;
+    }
+    if (attempts === 2) {
+      const pending = /** @type {IDBOpenDBRequest} */ (
+        /** @type {unknown} */ ({
+          error: new Error("stale open failed"),
+          onerror: null,
+          onsuccess: null,
+          onupgradeneeded: null,
+          onblocked: null,
+        })
+      );
+      firstErrorReject = () => pending.onerror?.(/** @type {Event} */ ({}));
+      return pending;
+    }
+    return originalOpen(...args);
+  };
+  try {
+    await assert.rejects(() => store.load("k"), /IndexedDB open blocked/);
+    lateRequest.onsuccess?.(/** @type {Event} */ ({}));
+    assert.equal(closedOrphan, true);
+
+    const staleRead = store.load("k");
+    const closing = store.close();
+    const liveWrite = store.saveMany([["k", new Uint8Array([9])]]);
+    firstErrorReject();
+    await assert.rejects(() => staleRead, /stale open failed/);
+    await closing;
+    await liveWrite;
+    assert.deepEqual(await store.load("k"), new Uint8Array([9]));
+  } finally {
+    indexedDB.open = originalOpen;
+    await store.destroy();
+  }
+});

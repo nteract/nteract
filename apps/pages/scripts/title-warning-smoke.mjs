@@ -1,19 +1,16 @@
-// One disposable Page through real HTTP and MCP. The default uses local OIDC.
-// Live use is limited to Page10 and requires --allow-page10 plus an existing
-// authorized PAGES_API_KEY_FILE. This script never starts servers or deploys.
+// One disposable Page through real HTTP and MCP using local OIDC.
+// This script never starts servers or deploys.
 import assert from "node:assert/strict";
-import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
-import { parseEnv } from "node:util";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import { pageUrl } from "../shared/routes.mjs";
 
 const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9896";
 const target = new URL(origin);
 assert.equal(target.origin, origin, "PAGES_ORIGIN must be an origin without a trailing slash");
-const local = target.hostname === "localhost" && target.protocol === "http:";
-const page10 = origin === "https://page10.runtimed.run" && process.argv.includes("--allow-page10");
-assert.ok(local || page10, "Only local OIDC or explicitly opted-in Page10 is supported");
+assert.ok(
+  target.hostname === "localhost" && target.protocol === "http:",
+  "Only local OIDC over http://localhost is supported",
+);
 const secrets = new Set();
 const report = { origin, completed: [], cleanedUp: false };
 const started = performance.now();
@@ -53,41 +50,6 @@ function request(path, options = {}) {
     redirect: "manual",
     signal: AbortSignal.timeout(Math.min(15000, remaining)),
   });
-}
-async function existingApiKey(path) {
-  const before = await lstat(path);
-  assert.ok(
-    before.isFile() && !before.isSymbolicLink(),
-    "API key file must be a regular nonsymlink file",
-  );
-  assert.equal(before.uid, process.getuid(), "API key file must belong to the current user");
-  assert.equal(before.mode & 0o077, 0, "API key file must be readable only by its owner");
-  assert.ok(before.size <= 65536, "API key file exceeds the bounded fixture size");
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let source;
-  try {
-    const after = await file.stat();
-    assert.ok(
-      after.isFile() &&
-        after.dev === before.dev &&
-        after.ino === before.ino &&
-        after.uid === before.uid &&
-        (after.mode & 0o077) === 0 &&
-        after.size <= 65536,
-      "API key file changed while it was being opened",
-    );
-    source = await file.readFile("utf8");
-  } finally {
-    await file.close();
-  }
-  const key = /^\s*(?:export\s+)?ANACONDA_API_KEY\s*=/m.test(source)
-    ? parseEnv(source).ANACONDA_API_KEY?.trim()
-    : source.trim();
-  assert.ok(
-    key && !/[\r\n]/.test(key),
-    "API key file must contain a raw key or ANACONDA_API_KEY dotenv entry",
-  );
-  return key;
 }
 async function login() {
   const cookies = new Map();
@@ -186,17 +148,7 @@ const openingHeading = async () =>
   )?.node_id;
 
 try {
-  let authentication;
-  if (local) authentication = await login();
-  else {
-    assert.ok(
-      process.env.PAGES_API_KEY_FILE,
-      "Page10 requires an existing authorized PAGES_API_KEY_FILE",
-    );
-    const key = await existingApiKey(process.env.PAGES_API_KEY_FILE);
-    secrets.add(key);
-    authentication = { Authorization: `Bearer ${key}` };
-  }
+  const authentication = await login();
   headers = {
     ...authentication,
     Origin: origin,

@@ -251,6 +251,20 @@ summary svg {
   width: 23px;
   height: 23px;
 }
+/* The header carries both Pages marks; the theme picks one. */
+.brand-mark {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+}
+.brand-mark-dark,
+:root.dark .brand-mark:not(.brand-mark-dark) {
+  display: none;
+}
+:root.dark .brand-mark-dark {
+  display: inline;
+}
 .header-actions {
   display: flex;
   align-items: center;

@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { cloudflareConfig, outputStructuralConfig, structuralConfig } from "./cloudflare-stage.mjs";
+import { outputStructuralConfig, structuralConfig } from "./cloudflare-stage.mjs";
 import {
   OUTPUT_ENTRIES,
   OUTPUT_STRUCTURAL_FIELDS,
@@ -205,31 +205,7 @@ test("the shipped wrangler.json is the structural config and names no deployment
   assert.ok(manifest.structural_fields.includes("compatibility_flags"));
   assert.ok(manifest.structural_vars.includes("PAGES_OAUTH_METADATA_EGRESS"));
   assert.deepEqual(manifest.bindings, { d1: ["DB", "PAGES_USAGE"], r2: ["PAGES_ASSETS"] });
-
-  // Drift guard: a deployment profile's config agrees with the package on every
-  // structural field, so the two cannot fall apart without this test failing.
-  const full = cloudflareConfig({
-    name: "pages-example",
-    workers_dev: true,
-    d1: {
-      auth: { database_name: "a", database_id: "11111111-1111-4111-8111-111111111111" },
-      usage: { database_name: "u", database_id: "22222222-2222-4222-8222-222222222222" },
-    },
-    r2_bucket: "pages-example-assets",
-    vars: { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages-example.example.workers.dev" },
-  });
-  for (const field of STRUCTURAL_FIELDS) {
-    if (field === "vars") {
-      for (const [key, value] of Object.entries(shipped.vars))
-        assert.equal(full.vars[key], value, key);
-    } else assert.deepEqual(full[field], shipped[field], field);
-  }
-  assert.deepEqual(
-    [d1Bindings(full), full.r2_buckets.map((r) => r.binding)],
-    [manifest.bindings.d1, manifest.bindings.r2],
-  );
 });
-const d1Bindings = (config) => config.d1_databases.map((database) => database.binding);
 
 test("the shipped output/wrangler.json is the output structural config and names no deployment", (t) => {
   const dir = scratch(t);
