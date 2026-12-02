@@ -84,8 +84,9 @@ browser E2E runs in `pages-browser-e2e.yml`.
 Pages is in the root pnpm workspace (`@nteract/pages`) and declares shared
 workspace packages (`@nteract/identity`, `@nteract/session`,
 `@nteract/local-oidc`, `@nteract/output-frame`) as `workspace:*` dependencies.
-`tsconfig.json` `paths` lets `esbuild`, `tsx`, and `tsc` resolve workspace
-TypeScript source directly.
+Editors and CI read `tsconfig.json` to check workspace source and the renderer
+packages’ declarations. esbuild and tsx extend it with `tsconfig.runtime.json`
+to load the renderer packages’ JavaScript entry points.
 
 - Import a shared package by name: `@nteract/identity`, `@nteract/session`,
   `@nteract/local-oidc`, `@nteract/output-frame`. Don't add a relative import
@@ -97,7 +98,7 @@ When adding a shared source directory, include all three items in one pull
 request:
 
 1. Declare the `workspace:*` dependency in `package.json` (and path mapping in
-   `tsconfig.json` if importing TypeScript source directly).
+   both Pages tsconfigs if importing TypeScript source directly).
 2. Add it to `scripts/source-fingerprint.mjs`.
 3. Update the path filters in the Pages workflows, and the `pages` filter in
    `.github/workflows/build.yml`.
@@ -112,7 +113,7 @@ issuer; `cargo xtask dev` doesn't start it.
 1. Run the narrow tests for the contract you changed.
 2. Run `pnpm run typecheck`, `pnpm test`, and `pnpm run build`. New
    `.ts`/`.tsx` files and `.mjs` files marked `// @ts-check` are strictly
-   checked by `tsconfig.typecheck.json`; add `// @ts-check` or migrate to `.ts`
+   checked by `tsconfig.json`; add `// @ts-check` or migrate to `.ts`
    when touching boundary modules. The required `Pages typecheck` check runs the
    same `pnpm run typecheck` and `pnpm run build`, so a type error or a failed
    build fails the pull request.

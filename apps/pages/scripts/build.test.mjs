@@ -504,10 +504,10 @@ test("shared renderer resolves ESM imports through fixture paths without a root 
     'import purify from "dompurify"; import {mount} from "pele"; export const renderer = [purify,mount];',
   );
   const { paths } = JSON.parse(
-    readFileSync(path.join(app, "tsconfig.json"), "utf8"),
+    readFileSync(path.join(app, "tsconfig.runtime.json"), "utf8"),
   ).compilerOptions;
   writeFileSync(
-    path.join(fixture, "tsconfig.json"),
+    path.join(fixture, "tsconfig.runtime.json"),
     JSON.stringify({
       compilerOptions: { paths: { dompurify: paths.dompurify, pele: paths.pele } },
     }),
@@ -528,7 +528,7 @@ test("shared renderer resolves ESM imports through fixture paths without a root 
     platform: "browser",
     format: "esm",
     metafile: true,
-    tsconfig: path.join(fixture, "tsconfig.json"),
+    tsconfig: path.join(fixture, "tsconfig.runtime.json"),
   });
   assert.match(result.outputFiles[0].text, /browser purifier/);
   assert.match(result.outputFiles[0].text, /browser renderer/);

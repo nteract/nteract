@@ -611,7 +611,7 @@ test("the auth suites print no tokens, codes, state, emails or sealed values", (
     ["--import", "tsx", "--test", "--test-reporter=spec", ...AUTH_SUITES],
     {
       cwd: new URL("../", import.meta.url),
-      env: { ...env, TSX_TSCONFIG_PATH: "tsconfig.json" },
+      env: { ...env, TSX_TSCONFIG_PATH: "tsconfig.runtime.json" },
       encoding: "utf8",
       timeout: 240_000,
       maxBuffer: 64 * 1024 * 1024,

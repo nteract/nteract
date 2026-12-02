@@ -6,7 +6,7 @@
 // these values, so a change here is a tool-contract change.
 //
 // Regenerate only when an input or an intended behavior changes:
-// PAGES_UPDATE_ADDRESSES=1 npm exec -- tsx --tsconfig tsconfig.json --test model/node-addresses.test.mjs
+// PAGES_UPDATE_ADDRESSES=1 npm exec -- tsx --tsconfig tsconfig.runtime.json --test model/node-addresses.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
