@@ -285,21 +285,25 @@ jobs:
           fi
           python3 scripts/ci/check-docs-guidance.py --paths-json "$DOCS_AGENT_FILES"
 
-  # Branch protection requires three jobs: lint, build-ui and js-tests. GitHub
-  # counts a skipped required check as passed, and a job is skipped when a job
-  # it needs fails. Each of the three therefore runs when `changes` did not
-  # succeed, and its first step fails. A skip then always means the path
-  # filters ran and found nothing for the job.
+  # Branch protection requires four jobs: lint, pages-typecheck, build-ui and
+  # js-tests. GitHub counts a skipped required check as passed, and a job is
+  # skipped when a job it needs fails. Each of the four therefore runs when
+  # `changes` did not succeed, and its first step fails. A skip then always
+  # means the path filters ran and found nothing for the job.
   lint:
     name: Lint & Format
     needs: [changes]
     # The root pyproject.toml is not in the `source` filter, so a change to
     # the ruff or ty configuration alone still has to start this job.
+    # `apps/pages` is not in it either, and the Pages workflows run no lint,
+    # so a Pages change starts this job too: `vp check` formats and lints the
+    # whole workspace, `apps/pages` included.
     if: |
       !cancelled() && (
         needs.changes.result != 'success' ||
         needs.changes.outputs.source_changed == 'true' ||
-        needs.changes.outputs.python_lint_changed == 'true'
+        needs.changes.outputs.python_lint_changed == 'true' ||
+        needs.changes.outputs.pages_changed == 'true'
       )
     # Keep generic PR/build checks on GitHub-hosted capacity. The Anaconda
     # runner pool is reserved for post-merge/manual env-heavy lanes below.
@@ -396,10 +400,10 @@ jobs:
   # lane is the fast half of that gap: tsc over the modules carrying
   # `// @ts-check`, then the Pages build, with no tests. The build is here
   # because it holds checks that only a bundle can answer, such as the home
-  # route's size ceiling (`CRITICAL_PATH_CEILING`), and this is the one Pages
-  # lane the merge queue runs. The native suite and the release package check
-  # stay in authenticated-automerge-spike.yml, and the browser E2E in
-  # pages-browser-e2e.yml.
+  # route's size ceiling (`CRITICAL_PATH_CEILING`), and this is the one lane
+  # that compiles Pages in the merge queue. The native suite and the release
+  # package check stay in authenticated-automerge-spike.yml, and the browser
+  # E2E in pages-browser-e2e.yml.
   pages-typecheck:
     name: Pages typecheck
     needs: [changes]
@@ -450,11 +454,11 @@ jobs:
         run: pnpm --dir apps/pages run build
 
   # Pull requests with source changes always run two of the branch-protection
-  # checks: Lint & Format and JS Tests & Benchmarks. The third, Build shared UI
-  # artifacts, runs for frontend or CI changes. Docs/agent-only changes run the
-  # Docs & Agent Guidance verifier. Every other job below is advisory on PRs: it
-  # runs for relevant paths or ci:* labels, but branch protection does not
-  # require it.
+  # checks: Lint & Format and JS Tests & Benchmarks. Build shared UI artifacts
+  # runs for frontend or CI changes. A Pages change runs Pages typecheck and
+  # Lint & Format. Docs/agent-only changes run the Docs & Agent Guidance
+  # verifier. Every other job below is advisory on PRs: it runs for relevant
+  # paths or ci:* labels, but branch protection does not require it.
   nsis-bootstrap:
     name: NSIS Bootstrap (${{ matrix.os }})
     needs: [changes]
