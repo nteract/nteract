@@ -7,7 +7,7 @@ import {
   spaceCreationEffect,
   spaceCreationTransition,
   spaceDeletion,
-} from "./space-lifecycle.mjs";
+} from "./space-lifecycle.ts";
 
 const DELETION_TABLE = new URL("../test/fixtures/machines/space-deletion.json", import.meta.url);
 

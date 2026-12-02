@@ -1,4 +1,4 @@
-/** A stand-in for PlainSync (plain-sync.mjs) in Page host fixtures that bring
+/** A stand-in for PlainSync (plain-sync.ts) in Page host fixtures that bring
  * their own repo and handles. It flushes through `repo` and serves no
  * sockets; `overrides` replaces any member. Tests that need real sync boot a
  * Page host or use sync/plain-host-fixture.mjs. */

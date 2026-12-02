@@ -3,9 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { secretHash, createServerAppSession } from "@nteract/session";
-import worker, { Page, Catalog } from "./index.mjs";
-import { authenticate } from "./auth.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import worker, { Page, Catalog } from "./index.ts";
+import { authenticate } from "./auth.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { blockAddress } from "../model/addresses.ts";
@@ -15,9 +15,9 @@ import {
   readAccessToken,
   revokeOAuthToken,
   rotateRefreshToken,
-} from "./oauth-store.mjs";
+} from "./oauth-store.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { headsFor } from "./revisions.mjs";
+import { headsFor } from "./revisions.ts";
 import { MEMBER_FORMATS } from "../model/document-types.ts";
 
 const origin = "https://page10.example";

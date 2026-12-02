@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import worker from "./index.mjs";
-import { catalogIndexTimeouts } from "./catalog-index.mjs";
-import { TOOL_REQUEST_TIMEOUT_MS } from "./tool-deadline.mjs";
+import worker from "./index.ts";
+import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { TOOL_REQUEST_TIMEOUT_MS } from "./tool-deadline.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const publicOrigin = "https://page10.runtimed.run";

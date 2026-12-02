@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CAPABILITIES, OBJECT_CAPABILITIES, decide } from "./authz.mjs";
+import { CAPABILITIES, OBJECT_CAPABILITIES, decide } from "./authz.ts";
 
 const authzDirectory = fileURLToPath(new URL("../authz/", import.meta.url));
 const fixtures = JSON.parse(readFileSync(join(authzDirectory, "fixtures.json"), "utf8"));

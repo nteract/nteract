@@ -10,19 +10,19 @@ import {
   serverSessionContext,
   serverSessionId,
 } from "@nteract/session";
-import worker, { Page } from "./index.mjs";
+import worker, { Page } from "./index.ts";
 import { world } from "./projects-fixture.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
+import { proposeAccessUpdate } from "./access.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
-import { catalogIndexTimeouts } from "./catalog-index.mjs";
-import { CONTENT_ACTIVITY_KEY } from "./content-activity.mjs";
-import { DocumentPolicy } from "./policy.mjs";
+import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { CONTENT_ACTIVITY_KEY } from "./content-activity.ts";
+import { DocumentPolicy } from "./policy.ts";
 import { plainStub } from "./plain-stub.mjs";
-import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
-import { proposeSharingMutation } from "./sharing.mjs";
-import { trashRecord } from "./trash.mjs";
+import { PAGE_CARD_KEY } from "./page-card-writer.ts";
+import { proposeSharingMutation } from "./sharing.ts";
+import { trashRecord } from "./trash.ts";
 import { commentsUuid, fixture, pageId as fixturePageId } from "./trash-fixture.mjs";
-import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.mjs";
+import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store.ts";
 import {
   LINK_PREVIEW_PATH,
   PAGE_UNAVAILABLE,
@@ -31,8 +31,8 @@ import {
   checkProjectPreview,
   foreignFetch,
   readLinkRoute,
-} from "./link-previews.mjs";
-import { invitedProjects } from "./project-invitations.mjs";
+} from "./link-previews.ts";
+import { invitedProjects } from "./project-invitations.ts";
 import { cardKey, pageCard } from "../model/page-card.ts";
 
 const origin = "https://pages.invalid";

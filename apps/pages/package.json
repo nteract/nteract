@@ -4,8 +4,8 @@
   "type": "module",
   "imports": {
     "#sift-wasm": {
-      "workerd": "./worker/sift-wasm.workerd.mjs",
-      "default": "./worker/sift-wasm.node.mjs"
+      "workerd": "./worker/sift-wasm.workerd.ts",
+      "default": "./worker/sift-wasm.node.ts"
     }
   },
   "scripts": {
@@ -57,6 +57,7 @@
     "wordgard": "0.7.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "5.20261115.1",
     "@modelcontextprotocol/client": "2.4.0",
     "@playwright/test": "1.59.1",
     "@types/node": "22.20.0",

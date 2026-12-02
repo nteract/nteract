@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STORAGE_WRITES, guardContext, guardStorage } from "./storage-guard.mjs";
+import { STORAGE_WRITES, guardContext, guardStorage } from "./storage-guard.ts";
 
 /** Durable Object storage in memory, with every write method the guard
  * knows and a transaction that commits only if its closure succeeds. */

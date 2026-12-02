@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commentInboxEnabled } from "./comment-inbox-gate.mjs";
+import { commentInboxEnabled } from "./comment-inbox-gate.ts";
 
 test("the comment inbox is on by default and off for any value that does not say on", () => {
   for (const value of [

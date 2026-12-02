@@ -1,6 +1,6 @@
 // An executable view's library map: what the viewer sends the frame so the
 // view can import the host's libraries. A catalog lives on this origin at
-// /catalog/<revision>/ (worker/library-catalog.mjs); its manifest.json maps
+// /catalog/<revision>/ (worker/library-catalog.ts); its manifest.json maps
 // each library to a file, and the revision is the sha256 of the manifest's
 // text.
 //

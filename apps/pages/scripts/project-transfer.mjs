@@ -39,7 +39,7 @@ export const STATE_FORMAT = "nteract-pages-project-import-state";
  * is never resumed.
  */
 export const STATE_VERSION = 3;
-/** How long a target keeps a write's receipt (worker/operation-journal.mjs
+/** How long a target keeps a write's receipt (worker/operation-journal.ts
  * RECEIPT_LIFETIME_MS), less an hour for clock skew. An uncertain create
  * first sent longer ago than this may have landed without a receipt left to
  * replay. */
@@ -297,7 +297,7 @@ export function pagesClient({
     }
   }
   // The server limits a Pages OAuth token (pages_…) to /mcp, by path, before
-  // any Page lookup (worker/auth.mjs authenticate). Only other credentials,
+  // any Page lookup (worker/auth.ts authenticate). Only other credentials,
   // such as an Anaconda API key, can use the asset routes.
   const assets = !token.trim().startsWith("pages_");
   /** Whether this target's edit_page takes insert_node, from its tool list.

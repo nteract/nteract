@@ -26,7 +26,7 @@ export type PreparedPreview = {
   url?: string;
   sourceFile?: File;
 };
-type PublishedFields = import("../worker/published-preview.mjs").PublishedPreviewSnapshot;
+type PublishedFields = import("../worker/published-preview.ts").PublishedPreviewSnapshot;
 export type PreviewSnapshot = Pick<PublishedFields, "title" | "description"> &
   Partial<Pick<PublishedFields, "author" | "cover" | "layout">> &
   Record<string, unknown>;

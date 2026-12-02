@@ -281,7 +281,7 @@ function moduleViewWriter() {
 const plan = (key, data, title = "T") => ({ key, data, view: { title } });
 
 // A deployment on a private address names a public library origin
-// (worker/output-frame-config.mjs); the frame host checks the library map
+// (worker/output-frame-config.ts); the frame host checks the library map
 // against it.
 test("a view's libraries come from the shell's library origin, else the page's", async () => {
   const libraryMap = () => of({ kind: "none" });

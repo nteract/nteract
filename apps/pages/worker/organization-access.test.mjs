@@ -1,37 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { pageAccess, restrictAccessDuringCommit } from "./access.mjs";
+import { pageAccess, restrictAccessDuringCommit } from "./access.ts";
 import {
   ASSET_UPLOAD_TTL_MS,
   issueAssetUpload,
   uploaderEditUntil,
   uploadIdentity,
   verifyAssetUpload,
-} from "./asset-uploads.mjs";
-import { errorResponse, HttpError, withDomainAccess } from "./auth.mjs";
+} from "./asset-uploads.ts";
+import { errorResponse, HttpError, withDomainAccess } from "./auth.ts";
 import {
   listingRestricted,
   migrateCatalogIndex,
   queryCatalogIndex,
   reportPageIndex,
   restrictPageIndex,
-} from "./catalog-index.mjs";
-import { Page } from "./index.mjs";
-import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.mjs";
+} from "./catalog-index.ts";
+import { Page } from "./index.ts";
+import { KILO_MEMBERSHIP_SECONDS } from "./kilo-config.ts";
 import {
   organizationLeases,
   recordOrganizationMemberships,
   resetMembershipCache,
-} from "./organization-memberships.mjs";
-import { identityAudienceKeys, organizationAudienceKey } from "./organization-access.mjs";
-import { projectObject } from "./authz.mjs";
-import { PROJECT_ACCESS_LEASE_MS } from "./project-access.mjs";
+} from "./organization-memberships.ts";
+import { identityAudienceKeys, organizationAudienceKey } from "./organization-access.ts";
+import { projectObject } from "./authz.ts";
+import { PROJECT_ACCESS_LEASE_MS } from "./project-access.ts";
 import { plainStub } from "./plain-stub.mjs";
 import { Storage } from "./projects-fixture.mjs";
-import { DocumentPolicy, leaseExpiryError } from "./policy.mjs";
-import { proposeSharingMutation, sharingProjection } from "./sharing.mjs";
-import { purgeImpact } from "./trash.mjs";
+import { DocumentPolicy, leaseExpiryError } from "./policy.ts";
+import { proposeSharingMutation, sharingProjection } from "./sharing.ts";
+import { purgeImpact } from "./trash.ts";
 
 const now = Math.floor(Date.now() / 1000) * 1000;
 const namespace = "user:kilo";

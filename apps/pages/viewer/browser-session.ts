@@ -17,7 +17,7 @@ export type BrowserSessionValue = {
       > &
         Record<string, unknown>)
     | null;
-  accountMenu?: import("../worker/browser-account.mjs").BrowserAccountMenuResult["accountMenu"];
+  accountMenu?: import("../worker/browser-account.ts").BrowserAccountMenuResult["accountMenu"];
   canWrite?: boolean;
   [key: string]: unknown;
 };

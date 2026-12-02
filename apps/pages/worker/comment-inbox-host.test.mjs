@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { COMMENT_INBOX_PUSH_KEY } from "./comment-inbox-push.mjs";
-import { commentsDocumentId } from "./comments-store.mjs";
-import { Page } from "./index.mjs";
-import { treeOf } from "./plain-sync.mjs";
+import { COMMENT_INBOX_PUSH_KEY } from "./comment-inbox-push.ts";
+import { commentsDocumentId } from "./comments-store.ts";
+import { Page } from "./index.ts";
+import { treeOf } from "./plain-sync.ts";
 import { Storage } from "./trash-fixture.mjs";
 import {
   applyInboxPush,
@@ -13,7 +13,7 @@ import {
   listInbox,
   markInboxRead,
   migrateCommentInbox,
-} from "./user-comment-inbox.mjs";
+} from "./user-comment-inbox.ts";
 
 // The comment inbox push on a real Page host: real tool, sharing and
 // lifecycle paths, in-memory host storage, and a Catalog namespace whose

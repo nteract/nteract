@@ -17,7 +17,7 @@ import {
   generateAutomergeUrl,
   interpretAsDocumentId,
 } from "../shared/automerge-url.ts";
-import { readRegistration } from "../worker/registration.mjs";
+import { readRegistration } from "../worker/registration.ts";
 import { host as syncHost, until } from "../sync/test-helpers.mjs";
 import { framePipe } from "../sync/wire.ts";
 

@@ -13,8 +13,8 @@ import {
   reserveOperation,
   revisionClock,
   signCapability,
-} from "./operation-journal.mjs";
-import { fencedHeads, revisionFor } from "./revisions.mjs";
+} from "./operation-journal.ts";
+import { fencedHeads, revisionFor } from "./revisions.ts";
 
 const start = Date.parse("2026-10-25T00:00:00Z");
 const alice = "user:issuer:alice";

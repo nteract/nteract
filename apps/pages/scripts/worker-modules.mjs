@@ -4,7 +4,7 @@ import path from "node:path";
 
 // The WASM the Worker imports: compiled modules that ship beside index.js.
 // Automerge's workerd entry imports its binary; Pages' `#sift-wasm` imports
-// Sift's (worker/sift-wasm.workerd.mjs). The browser copies of both are
+// Sift's (worker/sift-wasm.workerd.ts). The browser copies of both are
 // separate hashed assets under public/ (scripts/build.mjs).
 const MODULE_SOURCES = Object.freeze({
   "automerge.wasm": "@automerge/automerge/",

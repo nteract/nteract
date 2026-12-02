@@ -14,12 +14,12 @@ import {
   serverSessionId,
   SERVER_SESSION_COOKIE,
 } from "@nteract/session";
-import worker from "./index.mjs";
-import { handleOAuth, mcpAuthChallenge } from "./oauth.mjs";
+import worker from "./index.ts";
+import { handleOAuth, mcpAuthChallenge } from "./oauth.ts";
 import { structuralConfig } from "../scripts/cloudflare-stage.mjs";
-import { metadataFetchTimeouts } from "./oauth-clients.mjs";
+import { metadataFetchTimeouts } from "./oauth-clients.ts";
 import { FAVICON_LINK } from "../shared/brand-mark.ts";
-import { readAccessToken } from "./oauth-store.mjs";
+import { readAccessToken } from "./oauth-store.ts";
 
 class SqliteD1 {
   constructor() {

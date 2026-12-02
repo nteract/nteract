@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { gatewayFixture, pageId, privateOrigin, publicOrigin } from "./gateway-fixture.mjs";
 import {
   API_ARGUMENTS,
   REST_ARGUMENTS,
   allowedArguments,
   hostArguments,
-} from "./tool-arguments.mjs";
+} from "./tool-arguments.ts";
 import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, tools } from "../mcp.mjs";
 
 /** A gateway whose Catalog records what reaches it and answers 200. */

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VIEW_ABSENT, viewStep } from "./view-lifecycle.mjs";
+import { VIEW_ABSENT, viewStep } from "./view-lifecycle.ts";
 
 const STATES = ["absent", "loading", "storing", "recording", "ready", "releasing"];
 const EVENTS = [

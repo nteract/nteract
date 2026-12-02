@@ -2,7 +2,7 @@
 // the conversion left in the Page's own storage.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageState } from "./access.mjs";
+import { pageState } from "./access.ts";
 import { fixture, pageId, trashArgs } from "./trash-fixture.mjs";
 
 /** One key of each kind a Subduction Page wrote to its own storage. */

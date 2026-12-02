@@ -1,7 +1,7 @@
 // A Page's search sections: its body text cut at headings, as rows a search
 // index stores. This is a pure projection of a loaded Page document; it does
 // no I/O, and nothing it returns is normative. The Page host pushes the rows
-// to its readers' indexes (worker/search-push.mjs).
+// to its readers' indexes (worker/search-push.ts).
 //
 // A section runs from one top-level heading to the next one of any level.
 // Content before the first heading is the lead section, with a null anchor
@@ -25,7 +25,7 @@
 // with the same anchor, heading and node id and a rising `part`. A Page
 // gives at most SEARCH_MAX_ROWS rows and SEARCH_PAGE_MAX_BYTES of text,
 // counting each row's heading, its serialized `heading_path` and its text,
-// as worker/user-search-index.mjs counts a stored Page.
+// as worker/user-search-index.ts counts a stored Page.
 // When a budget stops the projection, `truncated` is true and the blocks
 // after it are not read.
 //

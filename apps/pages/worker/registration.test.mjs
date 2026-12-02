@@ -11,11 +11,11 @@ import {
   addInside,
   deleteContainer,
 } from "../model/richtext-test-support.mjs";
-import worker, { Catalog, Page } from "./index.mjs";
-import { readRegistration } from "./registration.mjs";
-import { DEFAULT_PAGE_QUOTA } from "./page-quota.mjs";
-import { REPLAYED_RECEIPT_HEADER } from "./usage.mjs";
-import { fingerprint, operationKey } from "./mutations.mjs";
+import worker, { Catalog, Page } from "./index.ts";
+import { readRegistration } from "./registration.ts";
+import { DEFAULT_PAGE_QUOTA } from "./page-quota.ts";
+import { REPLAYED_RECEIPT_HEADER } from "./usage.ts";
+import { fingerprint, operationKey } from "./mutations.ts";
 import { plainStub } from "./plain-stub.mjs";
 
 class Storage {

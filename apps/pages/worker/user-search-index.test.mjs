@@ -13,14 +13,14 @@ import {
   SEARCH_ROW_MAX_BYTES,
   pageSearchSections,
 } from "../model/search-sections.ts";
-import { SEARCH_MAX_LIMIT, SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-text.mjs";
+import { SEARCH_MAX_LIMIT, SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-text.ts";
 import {
   nextPushState,
   planPush,
   pushRevisions,
   pushSnapshot,
   rowsForMissing,
-} from "./search-push.mjs";
+} from "./search-push.ts";
 import {
   SEARCH_ACTIVITY_MAX,
   SEARCH_CANDIDATE_LIMIT,
@@ -50,7 +50,7 @@ import {
   removePage,
   searchIndex,
   unlistedPages,
-} from "./user-search-index.mjs";
+} from "./user-search-index.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-11-29T00:00:00.000Z");

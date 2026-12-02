@@ -4,7 +4,7 @@
 // across a scripted MCP session through the whole host.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import { tools } from "../mcp.mjs";
 import { fixture, pageId } from "./trash-fixture.mjs";
 import { ADDRESS_PATTERN } from "../model/addresses.ts";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { authsuProfilePictures, recordAuthsuProfilePicture } from "./authsu-profile-pictures.mjs";
+import { authsuProfilePictures, recordAuthsuProfilePicture } from "./authsu-profile-pictures.ts";
 
 test("profile pictures resolve only requested principals of the configured issuer and namespace", async (t) => {
   const db = sqliteD1(t).open();

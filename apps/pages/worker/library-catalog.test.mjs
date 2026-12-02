@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { libraryManifestOutcome } from "../viewer/library-catalog.ts";
-import worker from "./index.mjs";
-import { libraryArchive } from "./library-archive.mjs";
+import worker from "./index.ts";
+import { libraryArchive } from "./library-archive.ts";
 import {
   Bucket,
   assetsBinding as catalogAssets,
   catalogFixture,
 } from "./library-archive-fixture.mjs";
-import { libraryCatalogResponse } from "./library-catalog.mjs";
+import { libraryCatalogResponse } from "./library-catalog.ts";
 
 const origin = "https://pages.example";
 const revision = "a".repeat(64);

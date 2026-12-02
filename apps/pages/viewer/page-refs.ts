@@ -1,5 +1,5 @@
 // What a link to another Page or to a Project shows this tab's reader, read
-// with this tab's own session (worker/link-previews.mjs):
+// with this tab's own session (worker/link-previews.ts):
 //
 // - a Page: its title, state and edit time (`/p/<id>/meta.json`) and its
 //   first-screen card (`/p/<id>/card.json`);

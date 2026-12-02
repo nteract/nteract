@@ -15,7 +15,7 @@ export const INLINE_SOURCE_MAX_BYTES = 256 * 1024;
 /** The most bytes one edit_page batch's inline text takes as JSON, all its
  * set_source texts together, quotes and escapes included as JSON.stringify
  * writes them (model/sources-doc.ts inlineTextJsonBytes). The Page host
- * reads at most 1 MiB of JSON for one tool call (worker/auth.mjs readJson),
+ * reads at most 1 MiB of JSON for one tool call (worker/auth.ts readJson),
  * so a batch of source operations within this cap fits the request the
  * gateway forwards. The cap counts inline text only: a request that also
  * carries other large operations can pass the limit, and source operations

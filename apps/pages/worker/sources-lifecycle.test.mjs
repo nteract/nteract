@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SOURCES_ABSENT, sourcesStep } from "./sources-lifecycle.mjs";
+import { SOURCES_ABSENT, sourcesStep } from "./sources-lifecycle.ts";
 
 const STATES = ["absent", "loading", "storing", "recording", "ready"];
 const EVENTS = [

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import zlib from "node:zlib";
-import worker, { Page } from "./index.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
+import worker, { Page } from "./index.ts";
+import { proposeAccessUpdate } from "./access.ts";
 import { cardKey, pageCard } from "../model/page-card.ts";
-import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
+import { PAGE_CARD_KEY } from "./page-card-writer.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 import { world } from "./projects-fixture.mjs";
 import {
@@ -18,7 +18,7 @@ import {
   deleteCardObjects,
   inspectCardImage,
   storeCardImage,
-} from "./card-images.mjs";
+} from "./card-images.ts";
 import { CARD_IMAGE_MAX_BYTES as SHARED_MAX_BYTES } from "../shared/card-images.ts";
 
 // Real rasters (the image-assets fixtures, encoded by Pillow).

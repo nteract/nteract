@@ -69,7 +69,7 @@ Private `meta.json`, `card.json`, assets and document routes retain their access
 checks. There is no public Page mode or model-provider dependency.
 
 The product's own pages carry the same OG and Twitter tags
-([worker/site-tags.mjs](worker/site-tags.mjs)): `/connect`, the shell that
+([worker/site-tags.ts](worker/site-tags.ts)): `/connect`, the shell that
 serves `/` and every other app route, and a Page link with no published
 preview. A published preview always replaces them for its Page. The tags are
 fixed text, so they are the same bytes for every caller and name nothing about
@@ -77,7 +77,7 @@ a Page or Project. Only `/` and `/connect` carry an `og:url`. The rewritten
 shell has no validator and answers `Cache-Control: no-cache`.
 
 Every shell answer also passes through
-[worker/agent-shell.mjs](worker/agent-shell.mjs), which leaves a shell's
+[worker/agent-shell.ts](worker/agent-shell.ts), which leaves a shell's
 body as built. It adds `Link: </llms.txt>; rel="describedby"`, the header form
 of the shell's own `<link>`, which `/connect` sends too. Every shell address
 except `/` with no query answers `X-Robots-Tag: noindex`: each opens something
@@ -115,7 +115,7 @@ other `v`, a missing object or a failed read answers with the committed card
 and `max-age=300`, so a broken setting never leaves a link without an image.
 See [Brand card](DEPLOYMENT.md#brand-card).
 
-The optional single-workspace Slack adapter (`worker/slack-previews.mjs`)
+The optional single-workspace Slack adapter (`worker/slack-previews.ts`)
 turns the same public snapshot into a Content Item Work Object, including its
 image and a full-size image preview. Both unfurls and detail panes currently
 show only published information. They never infer Pages access from a Slack
@@ -510,7 +510,7 @@ slug; nothing transliterates. A slug is 1 to 80 of
 after the id is not a Page route. The gateway serves such a path the app
 shell with its `<title>` set to the slug's words (`-` and `_` become spaces,
 runs collapse, the ends trim) beside the product name, and the product's OG and Twitter tags titled with
-the words alone, HTML-escaped ([worker/page-shell.mjs](worker/page-shell.mjs)).
+the words alone, HTML-escaped ([worker/page-shell.ts](worker/page-shell.ts)).
 It looks nothing up, so the shell is the same bytes whether the Page exists or
 the caller can read it, and it answers `Cache-Control: no-store` with no
 ETag. A bare `/p/<page_id>` is served the plain shell, unchanged: the gateway
@@ -638,7 +638,7 @@ Browser Repo + Wordgard                 Authorized HTTP / MCP operations
             +--------------------+-------------------+
                                  |
                          Page Durable Object
-                         SyncHost + HostRepo (worker/plain-sync.mjs)
+                         SyncHost + HostRepo (worker/plain-sync.ts)
                          host-owned access/control state
                                  |
                          ctx.storage / runtime
@@ -669,7 +669,7 @@ accounts and hosts are never merged. celld 0.6.3 supports
 No host-side provisioning is required.
 
 A second cron, `35 * * * *`, runs the auth sweep in
-[auth-maintenance.mjs](worker/auth-maintenance.mjs): it deletes expired sign-in
+[auth-maintenance.ts](worker/auth-maintenance.ts): it deletes expired sign-in
 transactions, sessions, OAuth rows and invitation index rows, and grants revoked
 more than an hour ago with their tokens and codes. The sweep also runs on the
 daily trigger, so the 00:xx hour sweeps twice. Usage maintenance runs on the
@@ -774,7 +774,7 @@ for owned Pages, `shared/<id>` for shared or company-opened Pages. Setting
 entries into D1 tables (`pages_catalog_pages`, `pages_catalog_access`) so
 `list_pages` can paginate by cursor and search titles without opening every
 shared Page. Migrations are versioned in
-[catalog-index.mjs](worker/catalog-index.mjs) and applied lazily on first use.
+[catalog-index.ts](worker/catalog-index.ts) and applied lazily on first use.
 
 These `pages_catalog_*` tables are a projection: the Durable Objects are the
 source of truth and reconciliation can rebuild the rows. The same D1 database
@@ -907,7 +907,7 @@ row's own creation and content times, the Catalog entry this account's discovery
 time and whatever the last title projection carried.
 
 The Page host records content activity from `change` events on its serving
-document handle (`worker/content-activity.mjs`):
+document handle (`worker/content-activity.ts`):
 
 - **Batching & flush cadence:** writes `host/content-activity` and reports at
   most once per minute. The first change after a quiet minute flushes at once;
@@ -1016,7 +1016,7 @@ advanced only by listings, resumes exactly and does not hold the Catalog's queue
 beyond that bound. While D1 calls take longer than the budget, the pass waits.
 
 A listing reads D1 only while the account index is `ready`
-([account-index-machine.mjs](worker/account-index-machine.mjs)) and no Page
+([account-index-machine.ts](worker/account-index-machine.ts)) and no Page
 index mark is pending: a pass has completed under this epoch, and the Catalog
 has recorded no write since that D1 may miss. A missing D1 row would hide its
 Page and could end a walk with no cursor; the Catalog entries hold every owned
@@ -1130,12 +1130,12 @@ up to 16 at a time (`sharedCheckBounds`); each finished check starts the next,
 and one check gets 3 s. A failed check stops new ones and fails the listing
 once the checks already running settle. A check that times out settles then,
 but its Page host's request isn't cancelled: cancelling a Durable Object
-request strands the work it started (request-hold.mjs). The same check
+request strands the work it started (request-hold.ts). The same check
 confirms a shared parent before a listing of its children, and names the
 ancestors in `read_page` breadcrumbs.
 
 A Page host doesn't boot its repo to answer one
-([page-startup.mjs](worker/page-startup.mjs)). Booting costs about 130 ms cold:
+([page-startup.ts](worker/page-startup.ts)). Booting costs about 130 ms cold:
 the native repo, the document, its comments, and the lifecycle's boot effects.
 The check needs only the host record and a title, so the constructor reads
 `host/document` and `host/creation` and starts the host in `metadata`,
@@ -1168,7 +1168,7 @@ member. So a rejection while the record read or the boot still runs leaves
 the object `abandoned`, and every request still on it fails.
 
 An abandoned object can't write. The constructor wraps its context once
-([storage-guard.mjs](worker/storage-guard.mjs)), and every storage user the
+([storage-guard.ts](worker/storage-guard.ts)), and every storage user the
 host builds (the journal, content activity, plain sync) gets storage from
 that context. Once the object is abandoned, `put`, `delete`, `deleteAll`,
 `sync`, `transaction`, `transactionSync`, `setAlarm` and `deleteAlarm` reject
@@ -1262,7 +1262,7 @@ projection or report. Two marks make a check boot until that repair has run:
   Catalogs already received. Domain-reader discovery likewise cannot invalidate
   delivery to the owner and explicit members.
 
-`worker/title-projection.mjs` owns the title observation's storage and delivery
+`worker/title-projection.ts` owns the title observation's storage and delivery
 states. Either can finish first; both must succeed before clearing the pending
 mark. Attempt tokens reject late outcomes, including an A-to-B-to-A rename.
 The host serializes local mark, title-store and clear effects, so a delayed
@@ -1295,7 +1295,7 @@ its access on every frame, including after a role changes.
 
 Pages also serves OAuth for `/mcp`. Every client is public and requires PKCE
 S256, resource validation, sign-in, and consent
-([worker/oauth-clients.mjs](worker/oauth-clients.mjs)):
+([worker/oauth-clients.ts](worker/oauth-clients.ts)):
 
 - **Named clients:** `pages-chatgpt` and `pages-kilo` each have one exact
   callback.
@@ -1313,7 +1313,7 @@ S256, resource validation, sign-in, and consent
   valid documents up to their `max-age` (max 5 minutes, 64-entry cache). One
   request fetches a given `client_id` at a time; concurrent callers wait on
   their own timer and read the cache
-  ([worker/isolate-setup.mjs](worker/isolate-setup.mjs)). The document's
+  ([worker/isolate-setup.ts](worker/isolate-setup.ts)). The document's
   `client_id` must match the URL, and the requested callback must appear in it
   (`https`, or `http` on `localhost`/`127.0.0.1` with any port). Callbacks on
   the Pages hostname are refused on every port so browsers never send the Pages
@@ -1339,7 +1339,7 @@ S256, resource validation, sign-in, and consent
 
 Kilo deployments also accept a Kilo agent token as a bearer credential for
 headless Kilo harnesses without a browser
-([worker/kilo-token.mjs](worker/kilo-token.mjs); contract in
+([worker/kilo-token.ts](worker/kilo-token.ts); contract in
 [DEPLOYMENT.md](DEPLOYMENT.md#kilo-agent-tokens)):
 
 - **Detection & exchange:** matched when a bearer JWT has unverified `aud` equal
@@ -1358,11 +1358,11 @@ headless Kilo harnesses without a browser
   browser. If Kilo returns a valid `verified_email`, the identity presents it
   like an API key to claim email invitations for the lease (browser sessions
   hold signed email proof for 6 hours); invalid invitation addresses are treated
-  as absent ([worker/kilo-exchange.mjs](worker/kilo-exchange.mjs)). Kilo errors
+  as absent ([worker/kilo-exchange.ts](worker/kilo-exchange.ts)). Kilo errors
   map to `401 invalid_kilo_token`, `403 account_unavailable`, or `503
   sign_in_unavailable` (`retryable: true`) without exposing Kilo's response
   body.
-- **Leasing & bounds (`worker/kilo-token-lease.mjs`):** each isolate leases an
+- **Leasing & bounds (`worker/kilo-token-lease.ts`):** each isolate leases an
   accepted token by SHA-256 until the earliest of `exp - 30 s`, its full
   lifetime after the exchange was sent, or 15 minutes (concurrent requests for
   one leased token share a single exchange). Tokens accepted without a lease
@@ -1400,7 +1400,7 @@ they aren't available here, shows no error, and the menu stops offering them.
 
 Each isolate remembers a browser session it read from D1 for up to 10 seconds,
 and never past the session's own expiry
-([session-memo.mjs](worker/session-memo.mjs)), because every host a request
+([session-memo.ts](worker/session-memo.ts)), because every host a request
 crosses authenticates it again. The memo is keyed by the session id the
 store derives from the cookie, so an unknown or malformed cookie is never
 answered from it. Signing out, signing out everywhere and a
@@ -1411,7 +1411,7 @@ sign out everywhere, and an open sync socket, which re-authenticates every
 keys and Kilo tokens are not remembered this way.
 
 An hourly cron (`35 * * * *` UTC, [shared/schedule.ts](shared/schedule.ts))
-sweeps the auth database (worker/auth-maintenance.mjs). It deletes expired
+sweeps the auth database (worker/auth-maintenance.ts). It deletes expired
 sign-in transactions and server sessions, expired OAuth consents, codes, tokens
 and grants (keeping a consumed code while its grant lives), grants revoked more
 than an hour ago with their tokens and codes, and expired Project invitation
@@ -1483,12 +1483,12 @@ email. Pending invitations cannot authorize sockets or override a newer role.
 There is no public/anonymous access, guest commenting, or ownership transfer.
 
 When the deployment's sign-in has an organization directory (Kilo's today,
-[worker/organization-directory.mjs](worker/organization-directory.mjs)), the
+[worker/organization-directory.ts](worker/organization-directory.ts)), the
 owner can also add a colleague by name, without an email. The share dialog for a Page or a Project searches one of the owner's
 organizations through `POST /api/organization-members`
 (`{ organization_id, query }`, 2 to 100 characters) and shows up to ten names
 and avatars, never an address
-([worker/organization-members.mjs](worker/organization-members.mjs)). Avatars
+([worker/organization-members.ts](worker/organization-members.ts)). Avatars
 load with `referrerpolicy="no-referrer"`. Picking one sends
 `grant_organization_member` (`organization_id`, `member_id`, `role`) to the
 same sharing route. The host asks the directory again whether that id is a
@@ -1532,7 +1532,7 @@ fresh request after it, and only the fresh answer applies (the
 sockets whose attachment fits within 1,900 bytes use Durable Object WebSocket
 hibernation (`ctx.acceptWebSocket` and `alarm()`) when supported by the host
 runtime, keeping only non-secret policy fields and HMAC-derived `{ kid, id }`
-lookup entries in each socket attachment ([hibernation.mjs](worker/hibernation.mjs));
+lookup entries in each socket attachment ([hibernation.ts](worker/hibernation.ts));
 non-OIDC credentials (API keys, OAuth, Kilo tokens) and attachments that don't fit
 when the socket is accepted stay on the resident path. A socket joins up to 13
 documents: the Page, its comments, its sources and up to `MAX_VIEWS` (10) views.
@@ -1553,7 +1553,7 @@ cross-Project moves push `/internal/project-access-changed` (`Space` -> `Catalog
 access_changed`. The push is best-effort: it runs after the change has
 answered, and a Catalog fans it out eight Pages at a time under `waitUntil`, each with a 5 s
 timeout, so a large Project can miss some Pages. The 60-second fail-closed Project lease
-([project-lease.mjs](worker/project-lease.mjs)) bounds every miss, and
+([project-lease.ts](worker/project-lease.ts)) bounds every miss, and
 closes with `4503 project_lease_expired` if the Project stays unavailable. A
 Page alarm that fails arms its next try itself, from 2 s doubling to 60 s,
 while sockets stay open. API-key sockets renew
@@ -1562,7 +1562,7 @@ not instantaneous. A pending or late check cannot revive an expired, disconnecte
 or changed grant. Page ACL enforcement is independent of sign-in renewal.
 
 Every refusal on `/api/connect`, `/api/sync` and `/api/saved` logs one `admission.denied` JSON line with a reason from the closed set in
-[admission-reasons.mjs](worker/admission-reasons.mjs). celld exports it as the
+[admission-reasons.ts](worker/admission-reasons.ts). celld exports it as the
 OTel log body. It names the refused boundary, not the cause of a storage delay,
 and omits principals, Page IDs, tokens, messages, and content.
 
@@ -1719,7 +1719,7 @@ transitions and the label each state renders; a phase pause (sign-in, access,
 deletion) or a failed local save outranks it.
 
 Membership, invitation and connection counts are bounded. See
-[access.mjs](worker/access.mjs) and the Worker tests for membership admission
+[access.ts](worker/access.ts) and the Worker tests for membership admission
 and the associated resource limits. Sharing
 receipts retain the latest 256 results; older retries must still pass the revision
 guard, and receipt capacity never prevents revocation. Comment `displayName` and
@@ -1922,7 +1922,7 @@ A Page has at most one sources document, and a Page with no sources has none.
 Its id is derived from the Page ID with its own label, as the comments
 document's is, and its genesis is fixed, so creating it twice stores one
 document. The host creates it on the first source write
-([worker/sources-lifecycle.mjs](worker/sources-lifecycle.mjs)): it stores the
+([worker/sources-lifecycle.ts](worker/sources-lifecycle.ts)): it stores the
 genesis, then writes the host record with `pages.sources` in
 `documentFormats`. A restart before the record names it starts over on the
 next write; a restart after it loads the document and replays its journal.
@@ -2060,7 +2060,7 @@ character, can still meet the HTTP tool route's 1 MiB limit (413) first.
 
 The Page host turns each inline operation into the `asset_id` operation of
 its UTF-8 bytes before the journal sees the batch
-([worker/inline-sources.mjs](worker/inline-sources.mjs)) and records each
+([worker/inline-sources.ts](worker/inline-sources.ts)) and records each
 inline operation's index and media type in the host-only `inline_text`
 argument, which the public tool boundary refuses. The journal's fingerprint
 covers both, so the same nonce with other text, another media type, or the
@@ -2093,7 +2093,7 @@ ones; existing sources can still be updated or deleted at that limit. The
 journal makes deletion retries and recovery durable like source updates.
 
 A source's `summary` describes the dataset it names now, from the Parquet
-footer alone ([worker/dataset-summary.mjs](worker/dataset-summary.mjs)).
+footer alone ([worker/dataset-summary.ts](worker/dataset-summary.ts)).
 The Page host reads the dataset's end from R2 with ranged reads, at most
 1 MiB of footer, and passes it to Sift's `parquet_footer_summary`, loaded
 from `@nteract/sift/wasm` as a second Worker module beside
@@ -2172,7 +2172,7 @@ views still opens the Page. That host ignores the `host/view/` keys and the
 `view:<view_id>` journal entries, and its purge clears the views' documents
 with the rest of the Page's plain storage. The key is read at boot, for
 discovery, for the cap and on purge. Each view has its own lifecycle
-([worker/view-lifecycle.mjs](worker/view-lifecycle.mjs)): `absent`, then
+([worker/view-lifecycle.ts](worker/view-lifecycle.ts)): `absent`, then
 `storing` (serve, import the genesis, flush), `recording` (put the key),
 `ready`; at boot, a listed view goes through `loading` (serve, import, replay
 its journal) to `ready`. A restart before the key is written starts over on
@@ -2333,13 +2333,13 @@ knows its own from the build ([shared/library-catalog.ts](shared/library-catalog
 The Pages Worker serves `GET`/`HEAD /catalog/<revision>/<file>` before any
 session code, with `Access-Control-Allow-Origin: *`,
 `Cross-Origin-Resource-Policy: cross-origin` and immutable caching
-([worker/library-catalog.mjs](worker/library-catalog.mjs)). A file the build
+([worker/library-catalog.ts](worker/library-catalog.ts)). A file the build
 lacks is read from the archive of revisions in the asset bucket, with the same
 headers; a file neither holds is a 404 with `Cache-Control: no-store`. The
 first request for the build's own `manifest.json` copies its revision into
 that archive after the response, manifest last, so a revision whose manifest
 is in the bucket is complete
-([worker/library-archive.mjs](worker/library-archive.mjs)). The viewer
+([worker/library-archive.ts](worker/library-archive.ts)). The viewer
 bundle carries the build's revision, as the Worker does
 ([shared/library-catalog.ts](shared/library-catalog.ts)), and uses it as the
 host's current revision on every host, with or without an output frame URL. A
@@ -2348,7 +2348,7 @@ A host serves its own build's catalog and the revisions in its archive. A
 deployment with `PAGES_LIBRARY_ORIGIN` names another origin for the catalog
 instead: the gateway puts it in the app shell as
 `<meta name="pages-library-origin">` and adds it to the shell's `connect-src`
-([worker/output-frame-config.mjs](worker/output-frame-config.mjs)). The value
+([worker/output-frame-config.ts](worker/output-frame-config.ts)). The value
 is a bare HTTPS origin; any other value answers 500 for app shells. To mount an
 executable view, the viewer fetches a manifest from the library origin (that
 one, or its own), checks its sha256, and sends the frame a library map of
@@ -2448,7 +2448,7 @@ each revision it keeps; a source keeps its newest 50.
 
 Before the slot, set_view reads the text of an executable view's modules (the
 entry and each import, or an anywidget's modules) at the versions the view
-binds and lexes their imports ([worker/view-imports.mjs](worker/view-imports.mjs),
+binds and lexes their imports ([worker/view-imports.ts](worker/view-imports.ts),
 [shared/module-imports.ts](shared/module-imports.ts)). A view can use the
 host's libraries (`read_page.libraries`): every save of an executable view
 records the host's `catalog_revision`. A
@@ -2643,7 +2643,7 @@ view's document with the Page's, then the `host/view/` keys.
 
 ### Current behavior
 
-Capability checks use `decide()`. Grant identity and deletion disclosure use separate projections of the same relation model. The function lives in [authz.mjs](worker/authz.mjs):
+Capability checks use `decide()`. Grant identity and deletion disclosure use separate projections of the same relation model. The function lives in [authz.ts](worker/authz.ts):
 
 ```text
 decide(principal, actor_chain, object, now)
@@ -2671,7 +2671,7 @@ Capabilities are named: `read`, `comment`, `edit`, `share`, `administer`,
 `trash`, `restore`, `purge`, `create_items`, `manage_members`, `move_within`,
 `move_out`. A Page never gets `manage_members`, and a project never gets
 `comment`. `move_page` enforces ownership and Project-boundary rules in the
-Catalog (`worker/move-page.mjs`) rather than calling `decide()`'s `move_*`
+Catalog (`worker/move-page.ts`) rather than calling `decide()`'s `move_*`
 capabilities. Execute is out of scope for Pages.
 
 decide() runs three steps, in this order:
@@ -2860,7 +2860,7 @@ a new copy is `201`. Upload capabilities can't copy. Images don't copy: an
 image pasted from another Page keeps its `src` there.
 
 Agents copy datasets through `edit_page` instead
-([dataset-copies.mjs](worker/dataset-copies.mjs)):
+([dataset-copies.ts](worker/dataset-copies.ts)):
 
 - **Operation syntax:** `set_source`, dataframe `insert_node`, and `set_node`
   with `attrs.asset_id` accept an optional `asset_from` naming the source Page
@@ -2900,7 +2900,7 @@ For agents, importing bytes and inserting content are separate operations:
    - A client that attaches a file to the tool call itself passes that file
      descriptor as `create_page_asset_upload({page_id, file})`. ChatGPT does,
      through `openai/fileParams`. The Worker handles that call at its edge
-     ([import-file.mjs](worker/import-file.mjs)): it requires read/write scope
+     ([import-file.ts](worker/import-file.ts)): it requires read/write scope
      and Page edit access, accepts bounded HTTPS downloads from the hosts in
      `FILE_HOSTS`, today only `files.oaiusercontent.com`, without redirects,
      stores an image, Parquet file, or declared JSON or CSV file under the upload's checks, and returns
@@ -2915,7 +2915,7 @@ For agents, importing bytes and inserting content are separate operations:
    Every stored asset's answer, from an upload, a dataset copy or an import,
    also carries `insert`: the `edit_page` operation that places it as the
    block its type calls for (`assetInsertOperation` in
-   [image-assets.mjs](worker/image-assets.mjs)). A raster gets
+   [image-assets.ts](worker/image-assets.ts)). A raster gets
    `{"op": "insert_image", "asset_id": "<asset_id>"}`, and the agent adds alt text, which
    `insert_image` requires. A named Parquet upload gets
    `{"op":"insert_node","node":{"type":"dataframe","attrs":{"binding":{"source_id":"<source_id>"}}}}`.
@@ -2951,7 +2951,7 @@ the append-in-order batch for a new Page, and verification through
 
 ### Upload capabilities
 
-`create_page_asset_upload` ([asset-uploads.mjs](worker/asset-uploads.mjs)) lets
+`create_page_asset_upload` ([asset-uploads.ts](worker/asset-uploads.ts)) lets
 any agent that can run curl add a local file without handling its own bearer
 token. It is a Page content tool on MCP and `/api/tools`, takes `page_id` or
 `project_id`, and needs write scope plus current edit access. API-key and
@@ -2970,7 +2970,7 @@ CSS, JSON and CSV up to 256 KiB need no capability: `set_source` takes them as
 inline `text` and stores them as this route would (Sources document, above).
 
 The capability is `pu1.<payload>.<mac>`, an HMAC-SHA-256 signed with the Page
-host's existing retry-token key ([operation-journal.mjs](worker/operation-journal.mjs)
+host's existing retry-token key ([operation-journal.ts](worker/operation-journal.ts)
 `signCapability`/`openCapability`). The MAC covers a purpose string,
 `pages-asset-upload-v1`, ahead of the payload, and the payload repeats it, so a
 retry token never verifies as a capability or the reverse. The payload names
@@ -3034,7 +3034,7 @@ request, with a plain-text `503 cell request limit reached`, and logs
 `cell_overload_refused` with `in_flight` and `limit` (about one line per
 second; the count understates). The gateway turns that body into the JSON
 refusal `503 page_busy` with `retryable: true`, `retry_after_ms` and a
-`Retry-After` header ([host-busy.mjs](worker/host-busy.mjs)); a refused request
+`Retry-After` header ([host-busy.ts](worker/host-busy.ts)); a refused request
 did no work, so the same request, key and token can be sent again.
 
 Cloudflare reports the same conditions by throwing from the stub fetch
@@ -3126,7 +3126,7 @@ after a restart can leave a stuck `/api/connect` holding the Page's serialized
 HTTP queue, and the tab stays at "Saved locally". Nothing in that queue bounds a
 request, so it stays held until the object is discarded.
 
-[isolate-setup.mjs](worker/isolate-setup.mjs) applies the rule. The gateway
+[isolate-setup.ts](worker/isolate-setup.ts) applies the rule. The gateway
 sets up each D1 schema (server sessions, MCP OAuth) once per isolate. Work in
 front of the API-key verifier's cache, which shares pending lookups, runs one
 lookup per token at a time. The request that starts the work awaits it; others
@@ -3194,7 +3194,7 @@ and later writes back off: each
 failure in a row doubles the writes that skip compaction, up to 256
 ([sync/compaction-machine.ts](sync/compaction-machine.ts)).
 
-On the host, [worker/plain-sync.mjs](worker/plain-sync.mjs) runs a `SyncHost`
+On the host, [worker/plain-sync.ts](worker/plain-sync.ts) runs a `SyncHost`
 ([sync/host.ts](sync/host.ts)). Browsers connect to it directly; the host's
 `HostRepo` facade ([sync/host-handle.ts](sync/host-handle.ts)) gives tools,
 comments and lifecycle code stable handles over SyncHost's single live document.
@@ -3246,7 +3246,7 @@ per connection and reason at once and its repeats counted into one line once
 the closed connection has no frame left running, so a frame refused after the
 close counts too. Each connection also logs `page.sync_rounds`, its sync-round
 latency from frame arrival to ack, summarised every 256 rounds and at close rather
-than per keystroke ([worker/plain-sync-log.mjs](worker/plain-sync-log.mjs)).
+than per keystroke ([worker/plain-sync-log.ts](worker/plain-sync-log.ts)).
 
 Journaled host edits use a fresh actor per mutation: the Page host's persisted
 random eight-byte prefix followed by eight random bytes. Concurrent producers
@@ -3325,7 +3325,7 @@ A tab keeps its `sender` across reconnects, so a socket asking for an id an
 open connection holds for the same principal and driver is that tab
 reconnecting, usually after its old socket died without the close reaching
 the host. The new socket takes the id and the connection slot, and the host closes the old one with `access_changed` and
-logs `plain_session_replaced` ([plainSender](worker/plain-sync.mjs)). An id
+logs `plain_session_replaced` ([plainSender](worker/plain-sync.ts)). An id
 held by anyone else, or a malformed one, is replaced by a fresh id. A reload
 starts a new id, so a reloaded tab's dead socket still holds its slot until
 the close arrives.
@@ -3349,7 +3349,7 @@ through the Page host.
 
 A journaled mutation a caller asked for (`edit_page`, including a title or
 source write, and comment writes) records its writer
-([worker/host-writers.mjs](worker/host-writers.mjs)). The writer is the
+([worker/host-writers.ts](worker/host-writers.ts)). The writer is the
 `authorOf` shape comments and sources store: `{ principal, displayName,
 driver, agent? }`, its display name cut to `WRITER_LIMITS` as a source's is
 ([model/author.ts](model/author.ts)). `agent` is the request's resolved
@@ -3412,7 +3412,7 @@ counts the changes but decodes none.
 ### Page quotas
 
 Each account has one Page limit. It bounds the account's active Pages and,
-separately, its Pages in Trash. [page-quota.mjs](worker/page-quota.mjs) resolves
+separately, its Pages in Trash. [page-quota.ts](worker/page-quota.ts) resolves
 it from the first match of:
 
 | Rule | Matches |
@@ -3436,7 +3436,7 @@ arguments, on Catalog calls that can add a Page to either listing
 and on `list_pages`. The Catalog stays the authority for the count. It keeps
 `host/count/active` and `host/count/trash` equal to the number of `page/` and
 `trash/` keys, reservations and pending creations included
-([catalog-counts.mjs](worker/catalog-counts.mjs)). Each counted write runs in
+([catalog-counts.ts](worker/catalog-counts.ts)). Each counted write runs in
 one storage transaction that reads the key's existence and the stored counts
 and writes both, and counted writes run one at a time, so concurrent writes in
 a settle pass never derive counts from the same value. Memory caches the counts
@@ -3691,7 +3691,7 @@ as [store.test.mjs](viewer/store.test.mjs) does for a backoff interpreter.
 supports webhook-triggered work in ChatGPT Work and dots. `read_page_changes`
 remains a net-diff read tool, not an event log or replay feed.
 
-`worker/mcp-events-wire.mjs` is an internal, unconnected foundation for that
+`worker/mcp-events-wire.ts` is an internal, unconnected foundation for that
 implementation: strict wire-shape parsing, principal-scoped deterministic IDs
 from canonical JSON, finite lease calculation, and exact-byte Standard Webhooks
 HMAC signing (including dual signatures for a bounded rotation window). These
@@ -3735,7 +3735,7 @@ failed verification, retry and concurrent unsubscribe, then qualified in ChatGPT
 
 `POST /api/tools` accepts `{operation, arguments}`; `POST /mcp` exposes the same
 Page operations through Streamable HTTP MCP. Two REST routes run operations the
-gateway already has, as thin wrappers (`worker/rest-api.mjs`): `GET /api/pages`
+gateway already has, as thin wrappers (`worker/rest-api.ts`): `GET /api/pages`
 and `PUT|DELETE /api/pages/<page_id>/tags/<tag>` ([Page tags](#page-tags)). MCP accepts a Pages OAuth access
 token or Anaconda API key in `Authorization: Bearer ...`; `X-Pages-Driver` is an
 optional client label and `X-Pages-Agent` an optional session label. OAuth
@@ -4070,7 +4070,7 @@ marked one. Every reader reads it, and a person (Backspace) or an agent
 ### Link previews
 
 Four browser routes tell a reader what a link to a Page or a Project shows
-them ([`worker/link-previews.mjs`](worker/link-previews.mjs)). They are for
+them ([`worker/link-previews.ts`](worker/link-previews.ts)). They are for
 this origin's viewer; they're not tools and aren't in `/llms.txt`.
 
 - `GET /p/<page_id>/meta.json`: `{ v: 1, page_id, title, state, role,
@@ -4121,7 +4121,7 @@ record starts eagerly boots it in the constructor, and the shared request
 cleanup may flush content activity earlier requests deferred. A Page whose
 recovery is blocked answers as usual, as opening it read only does.
 
-For a Project, the Project's host (the `Space` object, `spaces.mjs`) decides
+For a Project, the Project's host (the `Space` object, `spaces.ts`) decides
 from its record, through its read-only `/internal/space/read` with
 `claim: false`, the check read_page breadcrumbs already use. It authenticates
 the caller with their own credentials, reads the record, and answers only a
@@ -4193,7 +4193,7 @@ no reason of its own. An `invalid_edit_selector`, `node_not_found`,
 `edit_page` batch also names it: `edit_index` (zero-based in `operations`),
 `op`, and where known `field` and the operation's `node_id` (only an
 address-shaped id). A refusal of the batch as a whole names no operation.
-[worker/edit-refusal.mjs](worker/edit-refusal.mjs) lists these fields, and
+[worker/edit-refusal.ts](worker/edit-refusal.ts) lists these fields, and
 `errorResponse` writes them into the answer; MCP carries them in
 `structuredContent`.
 
@@ -4253,7 +4253,7 @@ fills each hit. Whole-page and outline reads show nothing.
   so two unlabeled sessions on one credential get distinct carets and colors.
   MCP revision `2026-07-28` has no sessions: the worker ignores
   `Mcp-Session-Id` and builds the tag from `clientInfo` in `_meta`
-  (`withModernMcpClient` in [usage.mjs](worker/usage.mjs)) so requests sharing
+  (`withModernMcpClient` in [usage.ts](worker/usage.ts)) so requests sharing
   client name and version share one caret.
 
 Comment and progress anchors are native cursors, so they skip the exact-revision
@@ -4429,7 +4429,7 @@ Lifecycle fencing and receipts:
   but non-current revision returns `409 stale_revision`. Browser Move to Trash
   sends Automerge heads as `base_heads` instead (peer edits return `409
   stale_revision`); non-cookie credentials sending `base_heads` get `400
-  invalid_arguments` ([tool-arguments.mjs](worker/tool-arguments.mjs)).
+  invalid_arguments` ([tool-arguments.ts](worker/tool-arguments.ts)).
 - **Durability & Catalog retargeting:** each transition commits with its receipt
   in one write and installs in memory only after `sync()`; if the barrier fails,
   the next request finishes the transition first so receipts never replay for
@@ -4441,7 +4441,7 @@ Lifecycle fencing and receipts:
   receipt.
 
 The Page's side is one transition in
-[page-lifecycle.mjs](worker/page-lifecycle.mjs), with its table in
+[page-lifecycle.ts](worker/page-lifecycle.ts), with its table in
 [page-lifecycle.json](test/fixtures/machines/page-lifecycle.json). Its states
 are missing, creating, active, trashing, trashed, restoring, purging, deleting
 and deleted. Trashing, restoring and purging are commits whose sequence has
@@ -4460,7 +4460,7 @@ lifecycle state and either converts the slot to the real entry or releases it.
 A resumed request whose slot lapsed takes a new one if capacity allows;
 otherwise the Page only reports its current state. These rules, with the
 retarget and the revision fence, are the
-[operation-intent machine](worker/operation-intent.mjs). Its
+[operation-intent machine](worker/operation-intent.ts). Its
 [table](test/fixtures/machines/operation-intent.json) runs against the
 transition and through the Catalog, which interprets it.
 
@@ -4508,13 +4508,13 @@ ACL with a revision, a content document created with it (`document_id`) and a
 tree of Pages. Results carry `org`, always `null` until a host supplies tenancy. The name matches the
 organization → project hierarchy hosting platforms use for access, so a Project
 can map one-to-one onto a host's project. Its Durable Object
-([spaces.mjs](worker/spaces.mjs)) is the authority for that record.
+([spaces.ts](worker/spaces.ts)) is the authority for that record.
 
 Projects were called Spaces, and storage keeps that name so a rollback build
 reads the same records: the `Space` class behind the `PROJECTS` binding,
 `space/<id>` Catalog entries, `space_id` on Catalog location entries, journal
 intents and receipts, and the D1 `pages_catalog_spaces` table and `space_id` column.
-[project-api.mjs](worker/project-api.mjs) is the one place callers' names meet
+[project-api.ts](worker/project-api.ts) is the one place callers' names meet
 storage's: it maps `project_id` and the Project tools in, and `space_id` out.
 `create_space`, `list_spaces`, `get_space` and `update_space` answer
 `tool_renamed`, and a `space_id` argument answers `argument_renamed`, before
@@ -4533,7 +4533,7 @@ to every Page in it by role:
 | viewer | read | no | no |
 
 Every Page in a Project is owned by the Project owner and sits in the owner's
-Catalog; inherited access ([project-access.mjs](worker/project-access.mjs))
+Catalog; inherited access ([project-access.ts](worker/project-access.ts))
 depends on it. A Page an editor adds with `create_page` is no exception. It
 counts against the owner's Page limit, and its Page record and Catalog entry
 name the editor as `creator`. The editor's Catalog resolves the Project and its
@@ -4543,7 +4543,7 @@ Catalog checks the fence and decides again before it reserves anything, so a
 revoked or downgraded editor can't land a Page with a stale grant. A forwarding
 record under the editor's own idempotency key names the owner-side creation, so
 a retry resumes it rather than creating a second Page
-([project-create.mjs](worker/project-create.mjs)). The Page host accepts an owner
+([project-create.ts](worker/project-create.ts)). The Page host accepts an owner
 other than its caller only while the owner's Catalog holds that Page's pending
 entry with the caller as creator. Viewers and commenters are refused with
 `403 project_create_forbidden`; a Project or parent the caller can't open still
@@ -4554,7 +4554,7 @@ owner's Projects; a Project change feed comes later.
 The Page host resolves inherited access on each request from anyone but the
 owner: the Page's placement from the owner's Catalog, the Project's ACL, then
 the placement again. The answer is a snapshot that grants for 60 seconds
-([project-access.mjs](worker/project-access.mjs)); Project access changes and
+([project-access.ts](worker/project-access.ts)); Project access changes and
 cross-Project moves also push `/internal/project-access-changed`, best-effort,
 so open sockets usually re-evaluate at once; the 60-second grant bounds a
 missed push. A Page outside any Project,
@@ -4658,7 +4658,7 @@ the content document (by its `document_id`) opens it as a plain Page, `kind:
 "page"`, without revealing the Project.
 
 The owner's Catalog is the only record of where a Page is
-([catalog-location.mjs](worker/catalog-location.mjs)); Page records carry no
+([catalog-location.ts](worker/catalog-location.ts)); Page records carry no
 location. Each owned entry stores `parent_id` and `position`. A root in a
 Project stores the Project's `space_id` with `parent_id: null`; the content
 document's entry stores `project_content` and no location; a sub-page's Project
@@ -4683,7 +4683,7 @@ Project/parent listings, `list_projects` caching, and breadcrumbs:
   against each Page host with the caller's credentials (max 100 checked per
   request; beyond 100, a sealed cursor continues even on a short page, revealing
   only that more than 100 children exist).
-- **`list_projects` & 30 s read memo (`worker/project-read-memo.mjs`):**
+- **`list_projects` & 30 s read memo (`worker/project-read-memo.ts`):**
   draws candidates from `pages_catalog_spaces`, confirms each against the
   owner's `space/<id>` entry (cursors seal filters), and stays in the Catalog's
   queue (writing index sync marks when the account index is on). Accounts with
@@ -4704,20 +4704,20 @@ Project/parent listings, `list_projects` caching, and breadcrumbs:
 
 Every listing and every `/internal/location` read needs the owner's location
 scan: all of its `page/` and `trash/` entries
-([catalog-location.mjs](worker/catalog-location.mjs)). The location route runs
+([catalog-location.ts](worker/catalog-location.ts)). The location route runs
 outside the Catalog's serial queue, and a Page check by someone other than the
 owner asks for it once or twice per request. The Catalog is the only writer of
 its storage, and every write goes through its counted storage, which reports it
 before it is issued and again when it settles, success or not. A transaction or
 `deleteAll` reports every key. So the Catalog keeps the last scan in memory
 until a write under `page/` or `trash/` drops it
-([catalog-scan-memo.mjs](worker/catalog-scan-memo.mjs)). A scan that overlapped
+([catalog-scan-memo.ts](worker/catalog-scan-memo.ts)). A scan that overlapped
 such a write answers its own caller and isn't kept, and no request waits on
 another's scan. Callers get their own maps over frozen entries. A listing that
 reuses a kept scan reports `cat_scan_memo`, a count without a duration.
 
 `move_page` reparents or reorders an owned Page in one Catalog write
-([move-page.mjs](worker/move-page.mjs)): the moved entry's `parent_id` and
+([move-page.ts](worker/move-page.ts)): the moved entry's `parent_id` and
 `position`, any destination siblings rekeyed to repair ties or rebalance long
 keys, `host/location/revision`, the completed journal row with its receipt and
 the index's dirty mark go in one transaction (several puts when a rebalance
@@ -4776,7 +4776,7 @@ transition):
   the leaf guard again before retargeting).
 
 Catalog and Space objects each run one request at a time through
-[serial-queue.mjs](worker/serial-queue.mjs). Not every await inside a request
+[serial-queue.ts](worker/serial-queue.ts). Not every await inside a request
 has its own deadline: Page and Space fetches and credential checks do not. So
 the queue has a watchdog. When the running request reaches 120 s, the object
 resets through `ctx.abort()`, which celld 0.6.3 supports, and the next request
@@ -4799,7 +4799,7 @@ promise never settles. A request still waiting in a queue starts in that dead
 context when its turn comes. Either way it holds the queue: a Catalog or Space
 until the 120 s watchdog, a Page until the object is
 discarded. So each of those objects passes every request to `ctx.waitUntil`
-when it queues it, through [request-hold.mjs](worker/request-hold.mjs). A
+when it queues it, through [request-hold.ts](worker/request-hold.ts). A
 Page's `/api/saved` and `/api/sync` skip its queue but are held the same way: a
 save waits for heads and drains the record store's serialized flush, and a
 sync's resident socket already holds its own request. A Catalog also holds the
@@ -4820,7 +4820,7 @@ keeps that request's context for good. Storage writes from it may land, but a
 fetch, a D1 query or a timer started from it never settles, and nothing logs.
 So a listener on a document handle must not start I/O: it records what it saw,
 and a live request runs the work, as content activity does
-(worker/content-activity.mjs).
+(worker/content-activity.ts).
 
 `update_project` requires `expected_revision`. The Catalog records it in the
 journal intent before the Project sees the request, and every attempt carries it,
@@ -4839,7 +4839,7 @@ and a `preview_token` the Space signs, valid for ten minutes. The token binds
 the owner, the Project's revision and ACL, and the heads of the content and of
 its comments document.
 `action:"confirm"` with that token runs one journal intent through the
-[space-deletion machine](worker/space-lifecycle.mjs), whose
+[space-deletion machine](worker/space-lifecycle.ts), whose
 [table](test/fixtures/machines/space-deletion.json) is its contract. Each
 phase is persisted before the next effect, so an exact retry resumes it and,
 once done, replays `{ project_id, deleted: true }`:
@@ -4906,7 +4906,7 @@ the card holds Mermaid, a dataframe or an image, which the JSON can only stand
 in for; nothing reads it yet.
 
 The card is written beside each content-activity flush and nowhere else
-([page-card-writer.mjs](worker/page-card-writer.mjs)). A flush runs from a live
+([page-card-writer.ts](worker/page-card-writer.ts)). A flush runs from a live
 request on a booted host with its document loaded, at most once a minute, so
 cards cost no new trigger, timer or alarm. The host stores the last written
 hash under `host/card` and puts `pages/<page_id>/card.json` in the Page assets
@@ -4957,7 +4957,7 @@ next host, plain or native, compares against. Trash keeps the card on purpose:
 card at once rather than after the next edit.
 
 `page_cards` (`/api/tools` only, not an MCP tool; agents read Pages directly)
-fetches up to 24 `page_ids` ([page-cards.mjs](worker/page-cards.mjs)):
+fetches up to 24 `page_ids` ([page-cards.ts](worker/page-cards.ts)):
 
 - **Access & lane bypass:** the caller's Catalog authorizes IDs using
   `list_pages` rules without reading D1: owned IDs need a settled `page/<id>`
@@ -4966,7 +4966,7 @@ fetches up to 24 `page_ids` ([page-cards.mjs](worker/page-cards.mjs)):
   from the Page host confirming the Page is active. Because this step is
   read-only, the gateway marks the forward with an internal lane header (never
   copied from clients by `forwarded()`; Catalog rejects other operations in this
-  lane via [catalog-lanes.mjs](worker/catalog-lanes.mjs)) so card requests
+  lane via [catalog-lanes.ts](worker/catalog-lanes.ts)) so card requests
   bypass the Catalog's serial queue (`cat_queue` is not recorded). A queued
   owner write partway through can at most show or hide the owner's own card for
   one call; shared IDs always require the Page host's live answer.
@@ -5106,7 +5106,7 @@ retries on a timer. Each upload wakes that Page's host, which loads its
 document to check the hash.
 
 `PUT /api/pages/:id/card-image?hash=&theme=` stores rasterized cards
-([card-images.mjs](worker/card-images.mjs)):
+([card-images.ts](worker/card-images.ts)):
 
 - **Admission & validation:** admits only the Page owner under the Page host's
   policy. Body must be static WebP, PNG, or JPEG ≤ 300 KB (never SVG). `hash`
@@ -5182,7 +5182,7 @@ different request"). `purge_page` and `delete_project` keep their
 
 Agents never see Automerge heads. A read, receipt or refusal names a Page
 document revision as `r<n>`, a comments document revision as `c<n>` and a
-sources document revision as `s<n>` ([revisions.mjs](worker/revisions.mjs));
+sources document revision as `s<n>` ([revisions.ts](worker/revisions.ts));
 the letters come from the host's type modules. Results carry `revision`,
 `comment_revision` and, once the Page has sources, `sources_revision`;
 revision refusals (`stale_revision`, `edit_conflict`,
@@ -5249,7 +5249,7 @@ host still holds it: up to seven days, and capacity can shorten that. A client
 that lost the response to a write without a revision reads, then decides
 whether to send it again. Browser edits consume no receipts. Catalog deletion
 tombstones remain permanent; Trash writes none. See the
-[operation journal](worker/operation-journal.mjs) and its tests
+[operation journal](worker/operation-journal.ts) and its tests
 ([unit](worker/operation-journal.test.mjs), [capacity](worker/receipt-capacity.test.mjs)).
 
 ### Page tags
@@ -5266,7 +5266,7 @@ They are not in the Page's Automerge document, so changing them never moves its 
 tags, with no backing Durable Object or rebuild path (see
 [Where state lives](DEPLOYMENT.md#where-state-lives) for the distinction from
 the rebuildable `pages_catalog_*` projections). All reads and writes go through
-[page-tags-store.mjs](worker/page-tags-store.mjs); the Page host authorizes
+[page-tags-store.ts](worker/page-tags-store.ts); the Page host authorizes
 edits and holds no tag state, and catalog projections supply only candidate
 Pages:
 
@@ -5292,7 +5292,7 @@ needs URL escaping, and the rest are held back for future operators. `and`, `or`
 and `not` are reserved. A Page holds at most 32 tags. A `ns:value` shape such as
 `session:<session id>`, `repo:org/name` or `status:reviewing` is a convention,
 not a schema. Kilo session ids mix case, so a session tag is lowercased on write
-and on search. [page-tags.mjs](worker/page-tags.mjs) holds the alphabet, limits and
+and on search. [page-tags.ts](worker/page-tags.ts) holds the alphabet, limits and
 parser; [page-tags.test.mjs](worker/page-tags.test.mjs) tests them.
 
 **Changing one tag.** Tags are changed one at a time, by REST routes, and by no
@@ -5317,13 +5317,13 @@ a change applies whole or not at all and two writers racing can't pass the limit
 The outcome comes from that batch and its rows, never from a later read, so a
 concurrent writer can't make a change that landed report the limit.
 
-The route is a thin wrapper, like `GET /api/pages` below: the gateway
-([rest-api.mjs](worker/rest-api.mjs), `index.mjs`) runs the same `invoke` as
+The route is a thin wrapper, like `GET /api/pages` below: [the gateway](worker/gateway.ts)
+runs the same `invoke` as
 `/mcp` and `/api/tools`, with `transport: "http-rest"`, and the internal
 operations `put_page_tag` and `delete_page_tag`, which only these routes may
 name (`REST_OPERATIONS`). Any other method is 405. Pages OAuth grants are
 limited to `/mcp` and are refused here; API keys, browser sessions and Kilo agent
-tokens reach the routes (`KILO_ROUTES` in [auth.mjs](worker/auth.mjs) names
+tokens reach the routes (`KILO_ROUTES` in [auth.ts](worker/auth.ts) names
 exactly `/api/pages` and one tag of one Page for a Kilo token). A browser
 session is held to the same-origin rule on all three, the listing included: a
 listing of a shared Project accepts the caller's pending invitation, so the
@@ -5439,7 +5439,7 @@ cursor from it opens on `/api/tools` and `/mcp` and back. The route keeps no
 list of parameters: they are `list_pages`' schema keys (`query`, `cursor`,
 `limit`, `in_trash`, `project_id`, `parent_id`, `kind`, `access`, `sort`, `tags`,
 `include_tags`), checked by the same argument check as `/mcp` (`transport:
-"http-rest"` in [tool-arguments.mjs](worker/tool-arguments.mjs)), so a change to
+"http-rest"` in [tool-arguments.ts](worker/tool-arguments.ts)), so a change to
 the schema changes the route. Only the typing a query string loses is restored
 (`listArguments`): `limit` as a number, `in_trash` and `include_tags` as
 booleans from `true` or `false`, and `parent_id=null` as a Project's top level
@@ -5451,7 +5451,7 @@ but GET is 405. In a tag expression, write spaces as `+` or `%20`.
 ### Body-text search
 
 On by default. The Worker's `PAGES_SEARCH_INDEX` sets it
-([search-gate.mjs](worker/search-gate.mjs)):
+([search-gate.ts](worker/search-gate.ts)):
 
 | Value | Search |
 | --- | --- |
@@ -5474,7 +5474,7 @@ such as `2`, not the unset default.
 
 **The index.** Each account's Catalog object holds a full-text index of the
 Pages that account owns and the Pages shared with it directly, in the object's
-SQLite storage ([user-search-index.mjs](worker/user-search-index.mjs)). It
+SQLite storage ([user-search-index.ts](worker/user-search-index.ts)). It
 holds each Page's title and its body text cut into sections at headings
 ([search-sections.ts](model/search-sections.ts)). Comments are not indexed.
 A person who reaches a Page only through a Project or a link audience has no
@@ -5482,7 +5482,7 @@ copy of it.
 
 **How a Page reaches it.** The Page host keeps a search push record,
 `host/search-push`, and brings its readers' indexes up to date in passes
-([search-push-writer.mjs](worker/search-push-writer.mjs)). A pass pushes the
+([search-push-writer.ts](worker/search-push-writer.ts)). A pass pushes the
 Page's section rows to the owner and to each person with a direct grant of a
 reading role, and sends a removal to anyone who held the Page and no longer
 reads it. A pass runs after each content-activity flush (at most once a
@@ -5538,7 +5538,7 @@ does not answer drops the hit and sets `partial`. When checks drop hits, the sea
 candidates, up to 200, until the limit is filled or the matches run out. If
 the 200th candidate is reached with the limit unfilled and more matches left,
 `partial` is set too. The operation runs in the Catalog's `search` lane,
-outside its serial queue ([catalog-lanes.mjs](worker/catalog-lanes.mjs)), and
+outside its serial queue ([catalog-lanes.ts](worker/catalog-lanes.ts)), and
 writes no Catalog key.
 
 Relevance ranks by text match and by how recently the Page's content
@@ -5552,7 +5552,7 @@ account's entries do not list is asked about too. `indexing` is `{ pending }`
 while this account has Pages to ask, and null otherwise. A search arms the
 Catalog's alarm; each alarm asks the hosts of up to 20 of them to sync
 (`/internal/search-sync`, naming this account) and arms the next
-([search-backfill.mjs](worker/search-backfill.mjs)). The host pushes to the
+([search-backfill.ts](worker/search-backfill.ts)). The host pushes to the
 account that asked whatever its record says, so an index that lost its text
 gets it back, and answers with the Page's state.
 
@@ -5631,7 +5631,7 @@ and can carry `quote`, up to 256 UTF-16 units of the passage's current text. An
 agent's block marker (`kind: "block"`, after an edit that inserts, moves or
 replaces a block) names its block alone. `quote` is Page content, so a
 `read_page` returns it only for a block that same read returns whole
-([`worker/read-presence.mjs`](worker/read-presence.mjs)).
+([`worker/read-presence.ts`](worker/read-presence.ts)).
 The block and status are on every read that has `presence`, and the offsets
 while the passage is attached.
 
@@ -5690,7 +5690,7 @@ naming `list_page_comments`.
 
 On by default. The Worker's `PAGES_COMMENT_INBOX` turns it off with any value
 other than `true`, `1`, `on` or `yes`, such as `false`
-([comment-inbox-gate.mjs](worker/comment-inbox-gate.mjs)). Off, no Page host
+([comment-inbox-gate.ts](worker/comment-inbox-gate.ts)). Off, no Page host
 pushes and a Catalog answers a push with 404; a purged Page's removal still
 applies. The library's Inbox shows the inbox
 ([Comment inbox in the viewer](#comment-inbox-in-the-viewer));
@@ -5698,7 +5698,7 @@ applies. The library's Inbox shows the inbox
 [comment notifications memo](../../docs/memos/pages-comment-notifications.md).
 
 A Page host pushes its comment threads to the Catalogs of the people they
-concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.mjs)):
+concern ([comment-inbox-writer.ts](worker/comment-inbox-writer.ts)):
 
 - **Who receives it.** The Page's owner gets every thread as `owned`. Each
   account that wrote a message that is not deleted gets the threads it wrote
@@ -5764,7 +5764,7 @@ make a read thread unread. It keeps marks only for a Page it holds rows
 for.
 
 A Catalog takes a push or a removal outside its serial queue, in the `inbox`
-lane ([catalog-lanes.mjs](worker/catalog-lanes.mjs)). A purge the Catalog
+lane ([catalog-lanes.ts](worker/catalog-lanes.ts)). A purge the Catalog
 started holds that queue until the Page host answers, and the host removes
 the Page from this same inbox first, so a queued removal would wait on the
 purge that waits on it.
@@ -5772,13 +5772,13 @@ purge that waits on it.
 In each Catalog the rows live in `comment_inbox_threads`, the fences and
 tombstones in `comment_inbox_pages`, and the read marks and arrival counter
 in `comment_inbox_reads` and `comment_inbox_state`
-([user-comment-inbox.mjs](worker/user-comment-inbox.mjs)). The Catalog
+([user-comment-inbox.ts](worker/user-comment-inbox.ts)). The Catalog
 creates them on the first delivery it receives with the setting on.
 
 ### Comment inbox read
 
 Two `/api/tools` operations read an account's inbox and write its read
-marks ([comment-inbox-read.mjs](worker/comment-inbox-read.mjs)). No MCP tool
+marks ([comment-inbox-read.ts](worker/comment-inbox-read.ts)). No MCP tool
 describes either, so they add nothing to an agent's tool list; MCP reads the
 `agents` view only through `list_page_comments` without a Page
 ([the agent's comment queue](#the-agents-comment-queue)). Both answer

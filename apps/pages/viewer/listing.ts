@@ -482,7 +482,7 @@ export const projectsRequest =
  * list_pages items carry `content_updated_at` (when the Page host last
  * accepted a content change, or null) and `updated_at` (when the catalog
  * entry last changed: a rename, move or share). The server's `activity_at`
- * key is `content_updated_at || updated_at` (worker/catalog-index.mjs
+ * key is `content_updated_at || updated_at` (worker/catalog-index.ts
  * activityKey); a local draft carries only `updated_at`.
  */
 export const activityAt = (

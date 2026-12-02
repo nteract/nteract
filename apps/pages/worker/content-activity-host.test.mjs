@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { CONTENT_ACTIVITY_KEY } from "./content-activity.mjs";
-import { Page } from "./index.mjs";
+import { CONTENT_ACTIVITY_KEY } from "./content-activity.ts";
+import { Page } from "./index.ts";
 import { Storage } from "./trash-fixture.mjs";
 
 // Content activity on a real Page host: the plain-sync repository the host

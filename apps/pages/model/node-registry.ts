@@ -27,7 +27,7 @@
 //   it; `scope: "column"` applies the change to the whole table column;
 //   `nullable` lets null clear it.
 // - `insert`: how agents create it (`op`), and what the host checks before
-//   the change (worker/index.mjs prepare): the stored asset kind it names
+//   the change (worker/index.ts prepare): the stored asset kind it names
 //   (`asset`), or that it names one of the Page's views (`view: true`).
 //   Several types may share an op; insert_node picks one by node.type.
 //

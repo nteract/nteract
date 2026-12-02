@@ -18,7 +18,7 @@ import {
   searchRecipients,
   settledRecord,
   syncPending,
-} from "./search-push.mjs";
+} from "./search-push.ts";
 
 const pageId = "00000001-0000-4000-8000-000000000000";
 const contentUpdatedAt = "2026-11-01T00:00:00.000Z";

@@ -1746,7 +1746,7 @@ function App() {
       )
         throw Error("Sign in with this Page's original account to move it to Trash.");
       // The heads this tab shows guard the move: a peer's edit that lands first
-      // refuses it (BROWSER_TRASH_GUARD in worker/tool-arguments.mjs). A Page
+      // refuses it (BROWSER_TRASH_GUARD in worker/tool-arguments.ts). A Page
       // the host stopped for its format has no heads the host can match.
       const trashed = await tool(
         "delete_page",

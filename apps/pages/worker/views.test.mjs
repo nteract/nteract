@@ -12,14 +12,14 @@ import { MEMBER_FORMATS, readableFormats } from "../model/document-types.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { checkChartSpec } from "../shared/chart-spec.ts";
 import { createPageData, initializePage } from "../model/page.ts";
-import { commentsDocUuid, commentsDocumentId } from "./comments-store.mjs";
+import { commentsDocUuid, commentsDocumentId } from "./comments-store.ts";
 import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
 import { until } from "../sync/test-helpers.mjs";
 import { Storage, pageId } from "./trash-fixture.mjs";
-import { Page } from "./index.mjs";
-import { treeOf } from "./plain-sync.mjs";
+import { Page } from "./index.ts";
+import { treeOf } from "./plain-sync.ts";
 
 const PARQUET = "application/vnd.apache.parquet";
 const VEGA_LITE = "application/vnd.vegalite.v6+json";

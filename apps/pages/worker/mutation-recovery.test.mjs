@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { documentMutation, recoverDocumentMutations } from "./mutations.mjs";
-import { headsFor } from "./revisions.mjs";
-import { refreshCatalogTitle } from "./catalog.mjs";
-import { catalogSource } from "./catalog-index.mjs";
+import { documentMutation, recoverDocumentMutations } from "./mutations.ts";
+import { headsFor } from "./revisions.ts";
+import { refreshCatalogTitle } from "./catalog.ts";
+import { catalogSource } from "./catalog-index.ts";
 
 class Storage {
   values = new Map();

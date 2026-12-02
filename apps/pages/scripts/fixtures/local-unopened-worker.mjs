@@ -6,9 +6,9 @@
 // formats this build doesn't write, as a record from another version of
 // Pages would be. The harness then restarts celld, so the Page host starts
 // cold over the record and opens neither document.
-import worker, { Page as PageHost } from "../../worker/index.mjs";
+import worker, { Page as PageHost } from "../../worker/index.ts";
 import { fixtureFetch } from "./local-api-keys.mjs";
-export { Catalog, PageRecords, Space } from "../../worker/index.mjs";
+export { Catalog, PageRecords, Space } from "../../worker/index.ts";
 
 const UNOPEN_PATH = "/__e2e/unopen";
 // A Page document format no build writes (worker/document-types.test.mjs).

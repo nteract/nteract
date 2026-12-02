@@ -13,8 +13,8 @@ import {
   socialCardResponse,
   socialCardTags,
   socialCardUrl,
-} from "./site-tags.mjs";
-import { previewTags } from "./published-preview.mjs";
+} from "./site-tags.ts";
+import { previewTags } from "./published-preview.ts";
 import { SOCIAL_CARD_BASE64, SOCIAL_CARD_VERSION } from "../shared/social-card.ts";
 
 const origin = "https://pages.example";

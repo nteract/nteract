@@ -9,7 +9,7 @@ import {
   cleanText,
   ftsQuery,
   snippetMarks,
-} from "./search-text.mjs";
+} from "./search-text.ts";
 
 test("ftsQuery quotes terms and makes only a trailing word a prefix", () => {
   assert.equal(ftsQuery("alpha beta"), '"alpha" "beta"*');

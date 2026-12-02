@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readRevision } from "./operation-journal.mjs";
+import { readRevision } from "./operation-journal.ts";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.ts";
@@ -11,10 +11,10 @@ import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { framePipe } from "../sync/wire.ts";
-import { Page } from "./index.mjs";
-import { HOST_SENDER_ID, PlainByteStore } from "./plain-sync.mjs";
-import { documentMutation, operationKey } from "./mutations.mjs";
-import { headsFor } from "./revisions.mjs";
+import { Page } from "./index.ts";
+import { HOST_SENDER_ID, PlainByteStore } from "./plain-sync.ts";
+import { documentMutation, operationKey } from "./mutations.ts";
+import { headsFor } from "./revisions.ts";
 import { applyComment } from "../model/comments.ts";
 import { blockAddress } from "../model/addresses.ts";
 
@@ -844,7 +844,7 @@ test("a browser syncs an automerge Page through connect, and its actor is attrib
 });
 
 import { decodeFrame, encodeFrame } from "../sync/wire.ts";
-import { treeOf } from "./plain-sync.mjs";
+import { treeOf } from "./plain-sync.ts";
 const treeHex = (documentId) => treeOf(documentId);
 const encodeForTest = (frame) => encodeFrame(frame).buffer;
 const decodeForTest = (bytes) => decodeFrame(bytes);
@@ -1168,7 +1168,7 @@ test("an API key's renewal moves a plain connection's lease; OIDC keeps its dead
   assert.equal(oidc.expiresAt, now + 60_000);
 });
 
-import { plainSender } from "./plain-sync.mjs";
+import { plainSender } from "./plain-sync.ts";
 
 test("plainSender keeps a tab's id, replaces only the same principal and driver, and mints otherwise", () => {
   const tab = `b-${crypto.randomUUID()}`;

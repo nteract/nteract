@@ -8,8 +8,8 @@ import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.ts";
 import { lexModuleImports } from "../shared/module-imports.ts";
 import { validateViewOperation } from "../model/view-doc.ts";
 import { Storage, pageId } from "./trash-fixture.mjs";
-import { Page } from "./index.mjs";
-import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.mjs";
+import { Page } from "./index.ts";
+import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
 
 const ENTRY = "e".repeat(64),
   HELPER = "f".repeat(64),

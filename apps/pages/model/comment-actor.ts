@@ -28,9 +28,7 @@ const trimmed = (value: unknown): string => (typeof value === "string" ? value.t
 /**
  * Whether an agent, not the account's person, wrote under `author`.
  */
-export function isAgentAuthor(
-  author: CommentAuthorLike,
-): author is { principal?: unknown; driver: string; agent?: { name?: unknown } | null } {
+export function isAgentAuthor(author: CommentAuthorLike): boolean {
   const driver = trimmed(author?.driver);
   return Boolean(driver) && driver.toLowerCase() !== BROWSER;
 }
@@ -46,7 +44,7 @@ export function actorKey(author: CommentAuthorLike): string {
   if (!isAgentAuthor(author)) return JSON.stringify([principal]);
   return JSON.stringify([
     principal,
-    trimmed(author.driver).toLowerCase(),
-    trimmed(author.agent?.name).toLowerCase(),
+    trimmed(author?.driver).toLowerCase(),
+    trimmed(author?.agent?.name).toLowerCase(),
   ]);
 }

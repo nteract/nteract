@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { randomSecret, SERVER_SESSION_COOKIE } from "@nteract/session";
-import { ADMISSION_ROUTES } from "./admission-reasons.mjs";
-import { isolateSetupTimeouts, isolateSetup, isStartingRefusal } from "./isolate-setup.mjs";
+import { ADMISSION_ROUTES } from "./admission-reasons.ts";
+import { isolateSetupTimeouts, isolateSetup, isStartingRefusal } from "./isolate-setup.ts";
 import {
   isBrowserNavigation,
   STARTING_COOKIE,
@@ -11,8 +11,8 @@ import {
   startingCount,
   startingPage,
   startingRetry,
-} from "./starting-page.mjs";
-import worker from "./index.mjs";
+} from "./starting-page.ts";
+import worker from "./index.ts";
 
 const origin = "http://127.0.0.1:9477";
 // What a browser sends when a person opens an address.
@@ -39,7 +39,7 @@ async function startingRefusal(t) {
   );
 }
 
-// Another 503 with the refusal's status and code (serial-queue.mjs).
+// Another 503 with the refusal's status and code (serial-queue.ts).
 const otherTimeout = () =>
   Object.assign(new Error("A queued request did not settle"), {
     status: 503,

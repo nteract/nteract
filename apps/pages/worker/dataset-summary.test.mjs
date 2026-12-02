@@ -16,8 +16,8 @@ import {
   agentSummary,
   datasetSummaryKey,
   readParquetTail,
-} from "./dataset-summary.mjs";
-import { imageAssetKey } from "./image-assets.mjs";
+} from "./dataset-summary.ts";
+import { imageAssetKey } from "./image-assets.ts";
 
 const pageId = "11111111-1111-4111-8111-111111111111";
 const assetId = "a".repeat(64);

@@ -5,7 +5,7 @@ import {
   slackPageId,
   slackPreviewEntity,
   verifySlackSignature,
-} from "./slack-previews.mjs";
+} from "./slack-previews.ts";
 
 const origin = "https://pages.invalid";
 const id = "12345678-1234-4123-8123-123456789abc";

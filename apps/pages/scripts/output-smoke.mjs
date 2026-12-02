@@ -16,7 +16,7 @@ const { default: worker } = await import("../output/worker.mjs");
 import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
 import { OUTPUT_FRAME_PATH } from "../shared/output-frame-paths.ts";
 import { BOOT_FAILURE } from "@nteract/output-frame/lifecycle";
-import { libraryCatalogResponse } from "../worker/library-catalog.mjs";
+import { libraryCatalogResponse } from "../worker/library-catalog.ts";
 import { localFrameCsp } from "./local-frame-csp.mjs";
 // The page's origin, once its server listens below.
 let pageOrigin;

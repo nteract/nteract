@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "./index.mjs";
+import worker from "./index.ts";
 import {
   NO_TIMING,
   PHASE_TIMING_HEADER,
@@ -12,13 +12,13 @@ import {
   serverTimingEnabled,
   timingFor,
   withServerTiming,
-} from "./server-timing.mjs";
+} from "./server-timing.ts";
 import { cardKey, pageCard } from "../model/page-card.ts";
-import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
+import { PAGE_CARD_KEY } from "./page-card-writer.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
-import { storeCardImage } from "./card-images.mjs";
+import { storeCardImage } from "./card-images.ts";
 import { immutableHeaders, world } from "./projects-fixture.mjs";
-import { proposeAccessUpdate } from "./access.mjs";
+import { proposeAccessUpdate } from "./access.ts";
 
 /** A clock the test moves by hand. */
 function clock() {

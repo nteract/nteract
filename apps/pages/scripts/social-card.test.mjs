@@ -14,7 +14,7 @@ import {
   cardVersion,
   encodePalettePng,
 } from "./social-card.mjs";
-import { socialCard } from "../worker/site-tags.mjs";
+import { socialCard } from "../worker/site-tags.ts";
 import {
   SOCIAL_CARD_BASE64,
   SOCIAL_CARD_HEIGHT,

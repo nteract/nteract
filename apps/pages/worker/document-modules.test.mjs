@@ -19,11 +19,11 @@ import {
   documentModule,
   keyedDoc,
   modulesByKind,
-} from "./document-modules.mjs";
-import { commentsDocUuid, derivedDocUuid } from "./comments-store.mjs";
+} from "./document-modules.ts";
+import { commentsDocUuid, derivedDocUuid } from "./comments-store.ts";
 import { viewDocUuid, viewDocumentId } from "../shared/document-ids.ts";
-import { PlainSync, treeOf } from "./plain-sync.mjs";
-import { REVISION_DOCS, REVISION_PATTERN, formatRevision, parseRevision } from "./revisions.mjs";
+import { PlainSync, treeOf } from "./plain-sync.ts";
+import { REVISION_DOCS, REVISION_PATTERN, formatRevision, parseRevision } from "./revisions.ts";
 
 const NOTES_FEATURE = "test.notes-v1";
 

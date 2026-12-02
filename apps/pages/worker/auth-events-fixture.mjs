@@ -1,4 +1,4 @@
-import { AUTH_EVENT } from "./auth-events.mjs";
+import { AUTH_EVENT } from "./auth-events.ts";
 
 /** What no auth log line may contain: Pages OAuth tokens, bearer headers,
  * OAuth query parameters, anything email-shaped, and sealed `iv.ct` blobs. */

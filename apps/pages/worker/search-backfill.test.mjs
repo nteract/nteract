@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { runTable } from "../shared/machine-test.ts";
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.mjs";
+import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.ts";
 import { at, catalogFixture, id, owner } from "./catalog-fixture.mjs";
-import { retryDelay } from "./content-activity.mjs";
+import { retryDelay } from "./content-activity.ts";
 import {
   SEARCH_BACKFILL_BACKOFF,
   SEARCH_BACKFILL_PAUSE_MS,
@@ -14,8 +14,8 @@ import {
   backfillPass,
   searchBackfillBounds,
   searchBackfillMachine,
-} from "./search-backfill.mjs";
-import { applyPagePush, migrateSearchIndex } from "./user-search-index.mjs";
+} from "./search-backfill.ts";
+import { applyPagePush, migrateSearchIndex } from "./user-search-index.ts";
 
 const unknown = { name: "unknown" };
 const complete = { name: "complete" };

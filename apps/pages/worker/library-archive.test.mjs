@@ -10,7 +10,7 @@ import {
   copyRevision,
   libraryArchive,
   retryDelayMs,
-} from "./library-archive.mjs";
+} from "./library-archive.ts";
 import { Bucket, assetsBinding, catalogFixture } from "./library-archive-fixture.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");

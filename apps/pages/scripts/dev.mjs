@@ -44,7 +44,7 @@ await writeFile(
     ...(configuredFrameUrl ? [`PAGES_OUTPUT_FRAME_URL=${configuredFrameUrl}`] : []),
     ...(process.env.PAGES_E2E_ONLY === "true" ? ["PAGES_E2E_ONLY=true"] : []),
     `PAGES_CATALOG_INDEX=${process.env.PAGES_CATALOG_INDEX ?? "1"}`,
-    // Body-text search (worker/search-gate.mjs) is on unless
+    // Body-text search (worker/search-gate.ts) is on unless
     // PAGES_SEARCH_INDEX says otherwise: `false` turns it off.
     ...(process.env.PAGES_SEARCH_INDEX
       ? [`PAGES_SEARCH_INDEX=${process.env.PAGES_SEARCH_INDEX}`]

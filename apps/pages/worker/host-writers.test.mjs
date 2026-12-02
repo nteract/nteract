@@ -11,7 +11,7 @@ import {
   recordWriter,
   resolveWriters,
   writerId,
-} from "./host-writers.mjs";
+} from "./host-writers.ts";
 
 const prefix = "0123456789abcdef";
 const identity = {

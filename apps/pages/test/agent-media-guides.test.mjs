@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import worker from "../worker/index.mjs";
+import worker from "../worker/index.ts";
 import { readFileSync } from "node:fs";
 import {
   DATA_FORMAT_ADVICE,

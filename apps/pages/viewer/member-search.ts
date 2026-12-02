@@ -1,6 +1,6 @@
 // The share dialog's organization member search: the owner types part of a
 // colleague's name and sees up to ten names and avatars from one of their
-// organizations (worker/organization-members.mjs). Picking one is a sharing
+// organizations (worker/organization-members.ts). Picking one is a sharing
 // change the dialog sends; the host asks Kilo again before it grants.
 //
 // One pure transition function holds the lifecycle. The stream around it

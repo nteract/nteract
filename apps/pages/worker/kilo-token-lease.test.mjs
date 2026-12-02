@@ -10,7 +10,7 @@ import {
   MAX_ENTRIES,
   MAX_IN_FLIGHT,
   MAX_LEASE_MS,
-} from "./kilo-token-lease.mjs";
+} from "./kilo-token-lease.ts";
 
 const absent = { name: "absent" };
 const expired = { name: "expired" };

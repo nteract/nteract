@@ -31,15 +31,12 @@ import {
   parseSocketAttachment,
   parseStoredJoined,
   socketJoinedKey,
-} from "./hibernation.mjs";
-import { Page, alarmRetryDelay } from "./index.mjs";
-import {
-  recordOrganizationMemberships,
-  resetMembershipCache,
-} from "./organization-memberships.mjs";
-import { PROJECT_ACCESS_LEASE_MS } from "./project-access.mjs";
-import { PROJECT_LEASE_RENEW_AHEAD_MS } from "./project-lease.mjs";
-import { READER_MS } from "./usage-session.mjs";
+} from "./hibernation.ts";
+import { Page, alarmRetryDelay } from "./index.ts";
+import { recordOrganizationMemberships, resetMembershipCache } from "./organization-memberships.ts";
+import { PROJECT_ACCESS_LEASE_MS } from "./project-access.ts";
+import { PROJECT_LEASE_RENEW_AHEAD_MS } from "./project-lease.ts";
+import { READER_MS } from "./usage-session.ts";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 

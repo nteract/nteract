@@ -2244,7 +2244,7 @@ details.account-actions > div a:hover {
     padding: 2rem 1.25rem 3rem;
   }
 }
-/* The page a browser gets while Pages starts (worker/starting-page.mjs): the
+/* The page a browser gets while Pages starts (worker/starting-page.ts): the
    library's progress bar on a quiet track, until the page loads again. */
 .starting-progress {
   position: relative;

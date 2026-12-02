@@ -16,7 +16,7 @@ import {
   oauthClientName,
   oauthDriverName,
   redirectAllowed,
-} from "./oauth-clients.mjs";
+} from "./oauth-clients.ts";
 
 import { structuralConfig } from "../scripts/cloudflare-stage.mjs";
 

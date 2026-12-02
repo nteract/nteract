@@ -2,9 +2,9 @@
 // that celld reads. build.mjs writes CRONS into wrangler.json; the Worker's
 // scheduled() handler picks its tasks with scheduledTasks().
 
-/** Daily usage rollup and purge (worker/usage-store.mjs). */
+/** Daily usage rollup and purge (worker/usage-store.ts). */
 export const USAGE_CRON = "5 0 * * *";
-/** Hourly auth sweep (worker/auth-maintenance.mjs). */
+/** Hourly auth sweep (worker/auth-maintenance.ts). */
 export const AUTH_CRON = "35 * * * *";
 export const CRONS = Object.freeze([USAGE_CRON, AUTH_CRON]);
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setResponseHeaders } from "./response-headers.mjs";
-import { privateImageResponse } from "./image-assets.mjs";
+import { setResponseHeaders } from "./response-headers.ts";
+import { privateImageResponse } from "./image-assets.ts";
 import { immutableHeaders } from "./projects-fixture.mjs";
 
 const PRIVATE = [

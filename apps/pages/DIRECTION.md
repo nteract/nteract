@@ -107,7 +107,7 @@ Merge invariants every reader follows:
    owner's one-action in-place upgrade that writes a new document from the old
    one under the same Page.
 6. **Second document type.** Plain sync already runs on the document-type
-   boundary ([worker/document-modules.mjs](worker/document-modules.mjs)), with
+   boundary ([worker/document-modules.ts](worker/document-modules.ts)), with
    `pages.page`, `pages.comments`, and `pages.sources`
    ([model/sources-doc.ts](model/sources-doc.ts)) as its first modules.
    Notebook documents (`NotebookDoc`, `RuntimeStateDoc`, `CommsDoc`,
@@ -118,7 +118,7 @@ Merge invariants every reader follows:
 | When | What | Why it can go |
 | --- | --- | --- |
 | Any time | A snapshot file with no regenerate command, or a test that compares against a fixed commit | It pins code that no longer exists and cannot follow an intended change |
-| Once no deployed target binds it | The `PageRecords` declaration and binding, `recordStorage` stamps and guards, `stored-form.mjs` | Legacy format-1 guards. `PageRecords` already has an empty body and nothing calls it; removing it takes a `deleted_classes` migration |
+| Once no deployed target binds it | The `PageRecords` declaration and binding, `recordStorage` stamps and guards, `model/stored-form.ts` | Legacy format-1 guards. `PageRecords` already has an empty body and nothing calls it; removing it takes a `deleted_classes` migration |
 | With step 4 above | Remaining block-ID agent addressing | Replaced by top-level node IDs with `replace_nodes`, range `delete_node`, `move_nodes`, and in-place inserts |
 
 Keep tests that state behavior: concurrent edits, comment anchors, access

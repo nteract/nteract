@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { proposeAccessUpdate } from "./access.mjs";
+import { proposeAccessUpdate } from "./access.ts";
 import { cardKey, pageCard } from "../model/page-card.ts";
-import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
+import { PAGE_CARD_KEY } from "./page-card-writer.ts";
 import {
   PAGE_CARDS_MAX,
   allowedPageCards,
   pageCardReadBounds,
   parsePageCardIds,
   readPageCards,
-} from "./page-cards.mjs";
+} from "./page-cards.ts";
 import { cardBucket } from "./card-bucket-fixture.mjs";
-import { storeCardImage } from "./card-images.mjs";
-import worker from "./index.mjs";
-import { boundedMap } from "./bounded-map.mjs";
+import { storeCardImage } from "./card-images.ts";
+import worker from "./index.ts";
+import { boundedMap } from "./bounded-map.ts";
 import { tools } from "../mcp.mjs";
 import { world } from "./projects-fixture.mjs";
 

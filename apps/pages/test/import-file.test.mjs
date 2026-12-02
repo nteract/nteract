@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleFileImport, FILE_IMPORT_TIMEOUT_MS } from "../worker/import-file.mjs";
+import { handleFileImport, FILE_IMPORT_TIMEOUT_MS } from "../worker/import-file.ts";
 import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
-import { persistPageAsset, requireStoredImageAsset } from "../worker/image-assets.mjs";
+import { persistPageAsset, requireStoredImageAsset } from "../worker/image-assets.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const downloadUrl = "https://files.oaiusercontent.com/file-fixture?sig=temporary-secret";

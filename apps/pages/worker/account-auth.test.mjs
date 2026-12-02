@@ -13,9 +13,9 @@ import {
   SERVER_SESSION_COOKIE,
 } from "@nteract/session";
 import { captureConsole, secretLines } from "./auth-events-fixture.mjs";
-import worker from "./index.mjs";
-import { handleOAuth } from "./oauth.mjs";
-import { readAccessToken } from "./oauth-store.mjs";
+import worker from "./index.ts";
+import { handleOAuth } from "./oauth.ts";
+import { readAccessToken } from "./oauth-store.ts";
 
 class SqliteD1 {
   constructor() {

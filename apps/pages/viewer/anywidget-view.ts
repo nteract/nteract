@@ -240,7 +240,7 @@ export function mount(
     // files and converted CSV files to ColumnSets with (parquet-columns.ts).
     columnDecoder = loadColumnDecoder,
     // The origin that serves the library catalog: the one the deployment
-    // names (worker/output-frame-config.mjs), else this page's own.
+    // names (worker/output-frame-config.ts), else this page's own.
     libraryOrigin = metaContent(container.ownerDocument.head, "pages-library-origin") ??
       container.ownerDocument.location.origin,
     // Resolves a view's pin to the library map it mounts with

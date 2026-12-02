@@ -1,7 +1,7 @@
 // A Page's card: the first screen of its content as a small JSON bundle the
 // library grid draws in a scaled box (viewer/PageCardPreview.tsx). The Page
 // host builds it from its document and stores it beside the Page's images
-// (worker/page-card-writer.mjs); `page_cards` serves it to readers the
+// (worker/page-card-writer.ts); `page_cards` serves it to readers the
 // Catalog has checked.
 //
 // The content is page-preview.ts's JSON: each element [tag, attrs,

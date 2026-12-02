@@ -1,4 +1,4 @@
-// Grid card images on a real local host (worker/card-images.mjs,
+// Grid card images on a real local host (worker/card-images.ts,
 // viewer/card-capture.ts). The owner opens a Page whose first screen has a
 // heading, a Mermaid diagram, a dataframe and code; their tab draws the card
 // shell in light and dark and uploads both. The owner's grid then shows the

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
-import { reportContentActivity, reportPageIndex } from "./catalog-index.mjs";
-import { CONTENT_ACTIVITY_KEY, CONTENT_ACTIVITY_MAX_SKEW_MS } from "./content-activity.mjs";
+import { reportContentActivity, reportPageIndex } from "./catalog-index.ts";
+import { CONTENT_ACTIVITY_KEY, CONTENT_ACTIVITY_MAX_SKEW_MS } from "./content-activity.ts";
 import { fixture, pageId } from "./trash-fixture.mjs";
 
 // The Page host's side of content activity: which document changes count,
-// what it stores and what it reports (worker/content-activity.mjs).
+// what it stores and what it reports (worker/content-activity.ts).
 
 /** Give `page` a handle that emits `change` with patches, as the repo's
  * DocHandle does, over the fixture's document. */

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.ts";
 import { blockAddress } from "../model/addresses.ts";
-import { PageActivity, ACTIVITY_LIMITS } from "./page-activity.mjs";
-import { pageAccess } from "./access.mjs";
+import { PageActivity, ACTIVITY_LIMITS } from "./page-activity.ts";
+import { pageAccess } from "./access.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const identity = (extra = {}) => ({

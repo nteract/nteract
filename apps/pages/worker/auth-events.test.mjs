@@ -23,11 +23,11 @@ import {
   logAuthEvent,
   recordOidcEvent,
   resetApiKeyUses,
-} from "./auth-events.mjs";
+} from "./auth-events.ts";
 import { SECRET_SHAPES, captureConsole, secretLines } from "./auth-events-fixture.mjs";
-import { authenticate } from "./auth.mjs";
-import worker from "./index.mjs";
-import { handleOAuth } from "./oauth.mjs";
+import { authenticate } from "./auth.ts";
+import worker from "./index.ts";
+import { handleOAuth } from "./oauth.ts";
 
 class SqliteD1 {
   constructor() {

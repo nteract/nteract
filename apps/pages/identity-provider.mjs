@@ -142,7 +142,7 @@ const AUTHSU = Object.freeze({
   /** Email domains an owner may open a Page to. authsu has none. */
   companyDomains: reviewedDomains([]),
   /** authsu names an account's one organization in its ID token
-   * (worker/authsu-directory.mjs). */
+   * (worker/authsu-directory.ts). */
   organizations: true,
   /** authsu has no long-lived key Pages accepts yet: agents connect by OAuth. */
   apiKey: null,
@@ -163,7 +163,7 @@ const TAILSCALE = Object.freeze({
   /** Agents connect by OAuth, from a browser signed in on the tailnet. */
   apiKey: null,
   /** A login is marked verified only when it is shaped like an address
-   * (worker/tailscale-config.mjs); GitHub and passkey logins carry none. */
+   * (worker/tailscale-config.ts); GitHub and passkey logins carry none. */
   verifiedEmail: false,
 });
 

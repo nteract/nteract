@@ -9,7 +9,7 @@ import {
   revisionFor,
   revisionKey,
   revisionPlan,
-} from "./revisions.mjs";
+} from "./revisions.ts";
 
 const at = Date.parse("2026-11-11T00:00:00Z");
 const heads = (label) => [label.repeat(64).slice(0, 64)];

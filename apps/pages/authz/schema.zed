@@ -3,7 +3,7 @@
  * relationship service can adopt them directly. Each permission named like a
  * capability (read, comment, edit, share, administer, trash, restore, purge,
  * create_items, manage_members, move_within, move_out) is the capability that
- * worker/authz.mjs `decide()` returns before nteract's local overlays.
+ * worker/authz.ts `decide()` returns before nteract's local overlays.
  *
  * nteract applies two overlays after this model, in order: the item's
  * lifecycle (Trash, deletion), then the credential's ceiling (a read-only

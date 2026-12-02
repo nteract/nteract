@@ -31,7 +31,7 @@ export interface PagesCompactIdentity {
   namespace?: string;
   credentialKind?: string;
   driver?: string;
-  agent?: PagesAgentAssertion;
+  agent?: string;
   session?: string;
   canWrite: boolean;
   expiresAt?: number;
@@ -68,17 +68,20 @@ export interface PagesDurableObjectStorage {
   sql?: PagesSqlStorage;
 }
 
-export interface PagesSqlCursor<T = Record<string, unknown>> extends Iterable<T> {
+type SqlValue = import("@cloudflare/workers-types").SqlStorageValue;
+type SqlRow = Record<string, SqlValue>;
+
+export interface PagesSqlCursor<T extends SqlRow = SqlRow> extends Iterable<T> {
   toArray(): T[];
   one(): T;
-  raw<R = unknown[]>(): IterableIterator<R>;
+  raw<R extends SqlValue[] = SqlValue[]>(): IterableIterator<R>;
   columnNames: string[];
   rowsRead: number;
   rowsWritten: number;
 }
 
 export interface PagesSqlStorage {
-  exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): PagesSqlCursor<T>;
+  exec<T extends SqlRow = SqlRow>(query: string, ...bindings: SqlValue[]): PagesSqlCursor<T>;
   databaseSize?: number;
 }
 
@@ -167,7 +170,7 @@ export interface PageDoc {
 }
 
 export interface SourcesDoc {
-  schema?: string;
+  schema?: { features?: string[] };
   format?: number;
   page_id?: string;
   sources?: Record<string, Record<string, unknown>>;
@@ -175,7 +178,7 @@ export interface SourcesDoc {
 }
 
 export interface ViewsDoc {
-  schema?: string;
+  schema?: { features?: string[] };
   format?: number;
   page_id?: string;
   views?: Record<string, Record<string, unknown>>;
@@ -201,7 +204,7 @@ export interface PagesSessionCheckEntry {
 }
 
 export interface PagesSessionCheck {
-  entries: PagesSessionCheckEntry[];
+  entries: readonly PagesSessionCheckEntry[];
   origin: string;
 }
 

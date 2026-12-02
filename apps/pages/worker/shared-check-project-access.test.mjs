@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Page } from "./index.mjs";
+import { Page } from "./index.ts";
 import { world } from "./projects-fixture.mjs";
 
 // A shared-Page check (`/internal/catalog`) on a Page host that hasn't booted

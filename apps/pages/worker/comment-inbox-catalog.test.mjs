@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { catalogFixture, id, owner } from "./catalog-fixture.mjs";
-import { commentInboxExists, listInbox } from "./user-comment-inbox.mjs";
+import { commentInboxExists, listInbox } from "./user-comment-inbox.ts";
 
 // The comment inbox routes on a real Catalog object with SQLite storage.
 

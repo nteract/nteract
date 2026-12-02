@@ -1,5 +1,5 @@
 // Node-only loopback fake of the two Kilo routes Pages signs in through
-// (worker/kilo-exchange.mjs): the page a browser is sent to, and the
+// (worker/kilo-exchange.ts): the page a browser is sent to, and the
 // exchange of a code or an agent token. It holds a list of Pages deployments
 // by audience, issues codes that expire and are good only for the audience
 // and state they were issued for, mints agent tokens signed with a key only it

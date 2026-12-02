@@ -6,10 +6,10 @@ import {
   emptyProjectReads,
   projectReadMemo,
   projectReads,
-} from "./project-read-memo.mjs";
-import { invitedProjects } from "./project-invitations.mjs";
+} from "./project-read-memo.ts";
+import { invitedProjects } from "./project-invitations.ts";
 import { world } from "./projects-fixture.mjs";
-import { projectReadBounds } from "./index.mjs";
+import { projectReadBounds } from "./index.ts";
 
 test("projectReadMemo: every state and event", () => {
   const answered = projectReadMemo(emptyProjectReads, {

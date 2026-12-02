@@ -272,19 +272,23 @@ export function insertedViews(operations: readonly Input[]) {
  * its asset kind there and gets the check. Image assets are listed once
  * each. */
 export function insertedAssets(operations: readonly Input[], pageId: string) {
-  const assets = [];
-  const seen = new Set();
+  type InsertedAsset =
+    | { asset: "image"; assetId: string; mediaType?: undefined }
+    | { asset: "dataset"; assetId: string; mediaType: string };
+  const assets: InsertedAsset[] = [];
+  const seen = new Set<string>();
   for (const op of operations) {
     const name = op?.op;
     if (name === "set_node" && isPlainObject(op.attrs) && op.attrs.asset_id !== undefined) {
       const attrs = dataframeFor(pageId, op.attrs);
+      if (typeof op.attrs.asset_id !== "string") throw Error("Invalid dataset asset id");
       assets.push({ asset: "dataset", assetId: op.attrs.asset_id, mediaType: attrs.media_type });
       continue;
     }
     if (name === "set_image") {
       validateImageChange(op);
-      for (const assetId of [op.asset_id, op.dark_asset_id].filter(Boolean)) {
-        if (seen.has(assetId)) continue;
+      for (const assetId of [op.asset_id, op.dark_asset_id]) {
+        if (!assetId || seen.has(assetId)) continue;
         seen.add(assetId);
         assets.push({ asset: "image", assetId });
       }
@@ -310,8 +314,8 @@ export function insertedAssets(operations: readonly Input[], pageId: string) {
     }
     if (insert.asset === "image") {
       validateImageInsertion(op);
-      for (const assetId of [op.asset_id, op.dark_asset_id].filter(Boolean)) {
-        if (seen.has(assetId)) continue;
+      for (const assetId of [op.asset_id, op.dark_asset_id]) {
+        if (!assetId || seen.has(assetId)) continue;
         seen.add(assetId);
         assets.push({ asset: "image", assetId });
       }
@@ -319,6 +323,7 @@ export function insertedAssets(operations: readonly Input[], pageId: string) {
       const input = validateNodeInsertion(op);
       const attrs = dataframeFor(pageId, input);
       if ("binding" in attrs) continue;
+      if (typeof input.asset_id !== "string") throw Error("Invalid dataset asset id");
       assets.push({
         asset: "dataset",
         assetId: input.asset_id,

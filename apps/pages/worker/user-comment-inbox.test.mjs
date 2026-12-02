@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { COMMENT_INBOX_BOUNDS } from "./comment-inbox-push.mjs";
+import { COMMENT_INBOX_BOUNDS } from "./comment-inbox-push.ts";
 import {
   CommentInboxError,
   INBOX_MARKS_PER_THREAD,
@@ -16,7 +16,7 @@ import {
   markInboxRead,
   markInboxReadThrough,
   migrateCommentInbox,
-} from "./user-comment-inbox.mjs";
+} from "./user-comment-inbox.ts";
 
 const ME = "user:fixture:me";
 const OTHER = "user:fixture:other";

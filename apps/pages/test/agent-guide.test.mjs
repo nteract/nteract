@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import worker from "../worker/index.mjs";
+import worker from "../worker/index.ts";
 import { agentGuide, guidePartNames, guideUploadCommand } from "../agent-guide.mjs";
-import { issueAssetUpload } from "../worker/asset-uploads.mjs";
+import { issueAssetUpload } from "../worker/asset-uploads.ts";
 import { MCP_ERROR_CODES, tools } from "../mcp.mjs";
-import { CLIENT_ERROR_CODES, RETRYABLE_SERVER_CODES } from "../worker/auth.mjs";
-import { MOVE_STATUS } from "../worker/move-page.mjs";
-import { HOST_REFUSAL_CODES } from "../worker/host-busy.mjs";
-import { STATUS_FALLBACK_CODES } from "../worker/project-api.mjs";
-import { READ_ERROR_CODES } from "../worker/tool-reads.mjs";
-import { CHANGE_ERROR_CODES } from "../worker/tool-changes.mjs";
-import { COPY_ERROR_CODES } from "../worker/dataset-copies.mjs";
+import { CLIENT_ERROR_CODES, RETRYABLE_SERVER_CODES } from "../worker/auth.ts";
+import { MOVE_STATUS } from "../worker/move-page.ts";
+import { HOST_REFUSAL_CODES } from "../worker/host-busy.ts";
+import { STATUS_FALLBACK_CODES } from "../worker/project-api.ts";
+import { READ_ERROR_CODES } from "../worker/tool-reads.ts";
+import { CHANGE_ERROR_CODES } from "../worker/tool-changes.ts";
+import { COPY_ERROR_CODES } from "../worker/dataset-copies.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { identityProvider } from "../identity-provider.mjs";
 import {
@@ -87,8 +87,8 @@ test("GET llms.txt is readable without authentication and explains the supported
     ...READ_ERROR_CODES,
     ...CHANGE_ERROR_CODES,
     ...COPY_ERROR_CODES,
-    ...codeLiterals("../worker/tool-reads.mjs"),
-    ...codeLiterals("../worker/tool-changes.mjs"),
+    ...codeLiterals("../worker/tool-reads.ts"),
+    ...codeLiterals("../worker/tool-changes.ts"),
   ]))
     assert.match(codeList, new RegExp(`\\b${code}\\b`), code);
   assert.equal(guide.match(/^### One (document )?title/gm).length, 1, "one title section");

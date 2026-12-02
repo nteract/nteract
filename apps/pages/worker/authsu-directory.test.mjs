@@ -6,8 +6,8 @@ import {
   directoryCredentialStep,
   exchangeDirectoryCredential,
   sealDirectoryAccess,
-} from "./authsu-directory.mjs";
-import { authsuClientSecret, exchangeForDirectoryToken } from "./authsu-http.mjs";
+} from "./authsu-directory.ts";
+import { authsuClientSecret, exchangeForDirectoryToken } from "./authsu-http.ts";
 
 test("only an unexpired directory grant for this issuer, account and organization reaches authsu", async () => {
   const issuer = "https://auth.example";

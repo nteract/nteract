@@ -11,12 +11,12 @@ import {
   planMove,
   siblingsOf,
 } from "../model/location.ts";
-import { Catalog } from "./index.mjs";
-import { locationEntries } from "./catalog-location.mjs";
-import { projectLifecycle } from "./catalog.mjs";
-import { operationKey } from "./mutations.mjs";
-import { STORAGE_KEYS_PER_CALL } from "./storage-guard.mjs";
-import { LOCATION_REVISION_KEY, MOVE_STATUS, movePage, movePageSpec } from "./move-page.mjs";
+import { Catalog } from "./index.ts";
+import { locationEntries } from "./catalog-location.ts";
+import { projectLifecycle } from "./catalog.ts";
+import { operationKey } from "./mutations.ts";
+import { STORAGE_KEYS_PER_CALL } from "./storage-guard.ts";
+import { LOCATION_REVISION_KEY, MOVE_STATUS, movePage, movePageSpec } from "./move-page.ts";
 import { CrashStorage } from "./operation-intent-fixture.mjs";
 import { Storage, ids, world } from "./projects-fixture.mjs";
 import { tools } from "../mcp.mjs";

@@ -5,9 +5,9 @@ import {
   REVOKED_GRANT_GRACE_SECONDS,
   authSweepMachine,
   runAuthMaintenance,
-} from "./auth-maintenance.mjs";
+} from "./auth-maintenance.ts";
 import { runTable } from "../shared/machine-test.ts";
-import { runScheduled } from "./scheduled.mjs";
+import { runScheduled } from "./scheduled.ts";
 import { AUTH_CRON, USAGE_CRON, scheduledTasks } from "../shared/schedule.ts";
 
 // Actual SQLite behind the D1 surface the sweep uses; batches are transactions.

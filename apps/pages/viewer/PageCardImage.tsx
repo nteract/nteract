@@ -1,4 +1,4 @@
-// A grid card's image (worker/card-images.mjs): the Page's first screen as
+// A grid card's image (worker/card-images.ts): the Page's first screen as
 // its owner's browser drew it, one per theme. Both <img> elements are in the
 // card; CSS (card-image.css) shows the one for the current theme, and a
 // lazily loaded image that isn't shown isn't fetched. The JSON card stays

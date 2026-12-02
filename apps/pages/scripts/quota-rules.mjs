@@ -12,14 +12,14 @@ import {
   RULE_KINDS,
   normalizeRuleMatch,
   validPageLimit,
-} from "../worker/quota-rule-match.mjs";
+} from "../worker/quota-rule-match.ts";
 
 /** The newest `pages_quota_schema` version this script knows: the last entry
- * of QUOTA_MIGRATIONS in worker/page-quota.mjs. A newer schema may change the
+ * of QUOTA_MIGRATIONS in worker/page-quota.ts. A newer schema may change the
  * columns, so a write is safe only up to this version. */
 export const QUOTA_SCHEMA_VERSION = 2;
 export const NOTE_LIMIT = 200;
-/** pageQuotaBounds.rulesMs in worker/page-quota.mjs. */
+/** pageQuotaBounds.rulesMs in worker/page-quota.ts. */
 export const RULE_CACHE_MINUTES = 5;
 /** The most rows of one kind a scan reads. The Worker reads at most
  * QUOTA_RULE_LIMIT in all, so a larger table is already broken. */
@@ -226,7 +226,7 @@ export function deleteSql(rule, rows) {
 }
 
 /** The stored rows the Worker resolves as `rule`, in the order it applies
- * them (worker/page-quota.mjs ruleSet): by updated_at, the last one winning. */
+ * them (worker/page-quota.ts ruleSet): by updated_at, the last one winning. */
 export function matchingRows(rows, rule) {
   return rows
     .filter(

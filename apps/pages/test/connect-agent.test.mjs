@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import worker from "../worker/index.mjs";
+import worker from "../worker/index.ts";
 import { agentConnectionSetup } from "../connect-agent.mjs";
 import { identityProvider } from "../identity-provider.mjs";
-import { COMMITTED_CARD, socialCardUrl } from "../worker/site-tags.mjs";
+import { COMMITTED_CARD, socialCardUrl } from "../worker/site-tags.ts";
 import {
   checkAccountCommand,
   claudeCodeAddCommand,

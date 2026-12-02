@@ -514,7 +514,7 @@ const UNRECORDED: WriterRecord = Object.freeze({ recorded: false });
  * Who wrote what in `changes` (changeHistory), at block granularity.
  * `writerOf(change)` is the host's answer for one decoded change, from its
  * actor and author: a writer, or null when none is recorded
- * (worker/host-writers.mjs), which reads as
+ * (worker/host-writers.ts), which reads as
  * `{ recorded: false }`. `writtenBy(blockId)` and `title` are writer keys, the
  * canonical JSON of each writer, with `writer(key)` the writer itself.
  *
