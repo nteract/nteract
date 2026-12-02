@@ -87,6 +87,7 @@ import { cbor } from "../shared/cbor.mjs";
  * Minimal WebSocket surface accepted by `socketTransport` (browser, workerd, or celld).
  * @typedef {{
  *   binaryType: string;
+ *   readyState?: number;
  *   send(data: Uint8Array | ArrayBuffer): void;
  *   close(code?: number, reason?: string): void;
  *   addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
@@ -267,7 +268,12 @@ export function socketTransport(
       return closed;
     },
     send(frame) {
-      if (closed) return;
+      if (
+        closed ||
+        (typeof socket.readyState === "number" &&
+          (socket.readyState === 2 || socket.readyState === 3))
+      )
+        return;
       try {
         socket.send(encodeFrame(frame));
       } catch {
