@@ -178,7 +178,7 @@ import {
   parseStoredJoined,
   socketJoinedKey,
 } from "./hibernation.mjs";
-import { hibernatingSocketTransport } from "../sync/wire.mjs";
+import { hibernatingSocketTransport } from "../sync/wire.ts";
 import {
   incompleteHistory,
   isHistoryCapacityError,
@@ -214,7 +214,7 @@ import {
 } from "./plain-sync.mjs";
 import { organizationLeases } from "./organization-memberships.mjs";
 import { logSyncRefused, logSyncRounds } from "./plain-sync-log.mjs";
-import { BLOCKING as BLOCKING_COMMENT_CODES } from "../sync/comments.mjs";
+import { BLOCKING as BLOCKING_COMMENT_CODES } from "../sync/comments.ts";
 import { DocumentPolicy, PermissionDenied, leaseExpiryError } from "./policy.mjs";
 import {
   ADMISSION_CODES,
@@ -10671,7 +10671,7 @@ export class Page {
   }
 
   /** connect()'s socket. HTTP authentication already named the
-   * principal; the socket speaks plain Automerge sync (sync/wire.mjs), and
+   * principal; the socket speaks plain Automerge sync (sync/wire.ts), and
    * PlainSync checks access on every frame. No handshake, no signing key.
    * `sender` is PlainSync.sender's decision for this socket's presence id, and
    * `formats` the document formats its client declared it reads. */

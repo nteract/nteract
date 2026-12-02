@@ -15,7 +15,7 @@ import {
   proseNewlineSpans,
 } from "./richtext-test-support.mjs";
 import { decode } from "./wordgard-doc.mjs";
-import { BLOCKING } from "../sync/comments.mjs";
+import { BLOCKING } from "../sync/comments.ts";
 
 const ALICE = "account:alice";
 const BOB = "account:bob";

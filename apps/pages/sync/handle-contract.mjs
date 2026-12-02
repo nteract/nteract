@@ -74,8 +74,8 @@ export function handleContract(name, makeFixture) {
       assert.deepEqual(f.handle.doc().future, { keep: [1, 2] });
     });
 
-    // worker/index.mjs:5729-5743 retains a doc across an await. The adapter
-    // cannot free borrowed snapshots when sync/host.mjs:339 replaces its doc.
+    // The Page host retains a document across an await. Replacing the live
+    // document after a host edit or a peer sync must preserve borrowed snapshots.
     for (const origin of ["host", "peer"])
       it(`retained snapshots support Automerge reads after a ${origin} replacement`, async (t) => {
         const f = await makeFixture(t);

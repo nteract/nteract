@@ -6,9 +6,9 @@ import { interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { MEMBER_TYPES } from "../model/document-types.mjs";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
 import { PlainHostStorage } from "../sync/plain-host-fixture.mjs";
-import { Refusal } from "../sync/host.mjs";
+import { Refusal } from "../sync/host.ts";
 import { until } from "../sync/test-helpers.mjs";
-import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.mjs";
+import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
 import {
   COMMENTS_MODULE,
   PAGE_FAMILY,

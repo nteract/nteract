@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.mjs";
-import { socketTransport } from "../sync/wire.mjs";
+import { socketTransport } from "../sync/wire.ts";
 import { connectionFailureRetries, PageSession, pageSyncAddress } from "./session.ts";
 
 const activityMessage = (revision = 1, epoch = "epoch-one") => ({

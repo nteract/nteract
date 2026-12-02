@@ -1,5 +1,5 @@
-[Pages](README.md) syncs directly with plain `@automerge/automerge` (`sync/client.mjs`
-and `sync/host.mjs`) against the Automerge build `package.json` pins (nteract's
+[Pages](README.md) syncs directly with plain `@automerge/automerge` (`sync/client.ts`
+and `sync/host.ts`) against the Automerge build `package.json` pins (nteract's
 3.5.0 build; see the [README](README.md)). There is no `automerge-repo`
 checkout or upstream patch step.
 

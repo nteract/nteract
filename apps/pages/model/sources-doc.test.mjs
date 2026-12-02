@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
-import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";
+import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { authorOf } from "./author.mjs";
 import {
   MAX_SOURCES,

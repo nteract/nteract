@@ -19,7 +19,7 @@ import {
 } from "../shared/automerge-url.ts";
 import { readRegistration } from "../worker/registration.mjs";
 import { host as syncHost, until } from "../sync/test-helpers.mjs";
-import { framePipe } from "../sync/wire.mjs";
+import { framePipe } from "../sync/wire.ts";
 
 function browser(t) {
   const values = new Map();

@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { SyncClient } from "../sync/client.mjs";
+import { SyncClient } from "../sync/client.ts";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { PageSession } from "./session.ts";
 import { encodeSnapshot, listLocalPages, readLocalPage, writeLocalPage } from "./local-pages.ts";

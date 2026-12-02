@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { changesContent } from "../worker/content-activity.mjs";
-import { concat, DocStore, MemoryByteStore } from "./doc-store.mjs";
+import { concat, DocStore, MemoryByteStore } from "./doc-store.ts";
 import { browser, host, newId, raw, until, urlOf } from "./test-helpers.mjs";
-import { Refusal } from "./host.mjs";
+import { Refusal } from "./host.ts";
 
 const actor = "ab".repeat(8) + "cd".repeat(8);
 const tick = () => new Promise((resolve) => setImmediate(resolve));

@@ -8,9 +8,9 @@ import { createAuthFixture } from "../auth-fixtures.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { BUILD_FORMATS } from "../model/document-types.mjs";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { SyncClient } from "../sync/client.mjs";
-import { DocStore, MemoryByteStore } from "../sync/doc-store.mjs";
-import { framePipe } from "../sync/wire.mjs";
+import { SyncClient } from "../sync/client.ts";
+import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
+import { framePipe } from "../sync/wire.ts";
 import { Page } from "./index.mjs";
 import { HOST_SENDER_ID, PlainByteStore } from "./plain-sync.mjs";
 import { documentMutation, operationKey } from "./mutations.mjs";
@@ -843,7 +843,7 @@ test("a browser syncs an automerge Page through connect, and its actor is attrib
   }
 });
 
-import { decodeFrame, encodeFrame } from "../sync/wire.mjs";
+import { decodeFrame, encodeFrame } from "../sync/wire.ts";
 import { treeOf } from "./plain-sync.mjs";
 const treeHex = (documentId) => treeOf(documentId);
 const encodeForTest = (frame) => encodeFrame(frame).buffer;

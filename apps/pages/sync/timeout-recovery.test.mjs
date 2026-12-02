@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { SyncClient } from "./client.mjs";
-import { DocStore, MemoryByteStore } from "./doc-store.mjs";
+import { SyncClient } from "./client.ts";
+import { DocStore, MemoryByteStore } from "./doc-store.ts";
 import { host } from "./test-helpers.mjs";
 
 for (const order of ["refusal-before", "refusal-after", "none", "success-before", "obsolete"])

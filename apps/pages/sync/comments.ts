@@ -1,22 +1,22 @@
-// @ts-check
 import { REJECTION, admitCommentChanges } from "../model/comment-authority.mjs";
-import { Refusal } from "./host.mjs";
+import { Refusal } from "./host.ts";
 
-/** @typedef {import("./host.mjs").HostConnection} HostConnection */
-/** @typedef {import("./host.mjs").HostDocument} HostDocument */
-/** @typedef {import("./host.mjs").HostAutomergeDoc} HostAutomergeDoc */
-/** @typedef {import("./host.mjs").ActorPrincipalLookup} ActorPrincipalLookup */
+export type HostConnection = import("./host.ts").HostConnection;
+export type HostDocument = import("./host.ts").HostDocument;
+export type HostAutomergeDoc = import("./host.ts").HostAutomergeDoc;
+export type ActorPrincipalLookup = import("./host.ts").ActorPrincipalLookup;
 
-/** @type {readonly string[]} */
-const NON_BLOCKING = [
+const NON_BLOCKING: readonly string[] = [
   REJECTION.MISSING_DEPENDENCIES,
   REJECTION.INVALID_PRINCIPAL,
   REJECTION.MALFORMED_CHANGE,
   REJECTION.OUTDATED_FORM,
 ];
 
-/** Codes that mean the principal authored a change the comment rules forbid. @type {Set<string>} */
-export const BLOCKING = new Set(
+/**
+ * Codes that mean the principal authored a change the comment rules forbid.
+ */
+export const BLOCKING: Set<string> = new Set(
   Object.values(REJECTION).filter((code) => !NON_BLOCKING.includes(code)),
 );
 
@@ -28,24 +28,24 @@ export const BLOCKING = new Set(
  * (worker/document-modules.mjs). A blocking refusal is fatal; the host's
  * `refused` hook records the block. `isBlocked` says whether a principal's
  * comment writes are already blocked.
- * @param {{ isBlocked?: (conn: HostConnection) => boolean }} [options]
- * @returns {(
- *   conn: HostConnection,
- *   _doc: HostDocument,
- *   live: HostAutomergeDoc,
- *   fresh: Uint8Array[],
- *   _preview: HostAutomergeDoc,
- *   actorPrincipal: ActorPrincipalLookup,
- * ) => HostAutomergeDoc}
  */
-export function commentAdmission({ isBlocked = () => false } = {}) {
+export function commentAdmission({
+  isBlocked = () => false,
+}: { isBlocked?: (conn: HostConnection) => boolean } = {}): (
+  conn: HostConnection,
+  _doc: HostDocument,
+  live: HostAutomergeDoc,
+  fresh: Uint8Array[],
+  _preview: HostAutomergeDoc,
+  actorPrincipal: ActorPrincipalLookup,
+) => HostAutomergeDoc {
   return (conn, _doc, live, fresh, _preview, actorPrincipal) => {
     if (isBlocked(conn))
       throw new Refusal("comments_blocked", "Comment writes are blocked for this account", {
         fatal: true,
       });
     const result = admitCommentChanges(live, fresh, conn.principal ?? "", {
-      role: conn.role,
+      ...(conn.role !== undefined && { role: conn.role }),
       actorPrincipal,
       ...(conn.features && { features: conn.features }),
     });
@@ -53,6 +53,6 @@ export function commentAdmission({ isBlocked = () => false } = {}) {
       throw new Refusal(result.reason.code, result.reason.message, {
         fatal: BLOCKING.has(result.reason.code),
       });
-    return /** @type {HostAutomergeDoc} */ (result.next);
+    return result.next as HostAutomergeDoc;
   };
 }

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.ts";
 import { WRITER_LIMITS } from "../model/author.mjs";
-import { MemoryByteStore } from "../sync/doc-store.mjs";
-import { SyncHost } from "../sync/host.mjs";
+import { MemoryByteStore } from "../sync/doc-store.ts";
+import { SyncHost } from "../sync/host.ts";
 import {
   WRITER_PREFIX,
   hostWriter,

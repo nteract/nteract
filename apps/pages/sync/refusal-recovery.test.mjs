@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { concat, DocStore, MemoryByteStore } from "./doc-store.mjs";
-import { Refusal } from "./host.mjs";
+import { concat, DocStore, MemoryByteStore } from "./doc-store.ts";
+import { Refusal } from "./host.ts";
 import { browser, host, newId, raw, reconnect, until, urlOf } from "./test-helpers.mjs";
-import { encodeFrame } from "./wire.mjs";
+import { encodeFrame } from "./wire.ts";
 
 const history = (doc) =>
   A.getAllChanges(doc)

@@ -4,7 +4,7 @@ import { createHash, randomInt } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { documentIdToBinary } from "../shared/automerge-url.ts";
-import { MemoryByteStore } from "./doc-store.mjs";
+import { MemoryByteStore } from "./doc-store.ts";
 import { browser, host, reconnect } from "./test-helpers.mjs";
 
 // Seeded property test of the browser sync client against one in-process host.

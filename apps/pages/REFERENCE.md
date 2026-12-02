@@ -634,7 +634,7 @@ account clear the screen (`noAccessRefusal` and `noAccessStep` in
 
 ```text
 Browser Repo + Wordgard                 Authorized HTTP / MCP operations
-            | plain Automerge sync (sync/wire.mjs)  |
+            | plain Automerge sync (sync/wire.ts)  |
             +--------------------+-------------------+
                                  |
                          Page Durable Object
@@ -1766,7 +1766,7 @@ author ([model/comment-rules.mjs](model/comment-rules.mjs)):
 
 These rules hold at three layers. The viewer hides disallowed actions, tools
 enforce them in `applyComment`, and the host validates every incoming sync
-change before storing it ([sync/comments.mjs](sync/comments.mjs),
+change before storing it ([sync/comments.ts](sync/comments.ts),
 [model/comment-authority.mjs](model/comment-authority.mjs)):
 
 - **Content & schema (`validateCommentSpans` in [model/comment-content.mjs](model/comment-content.mjs)):**
@@ -3170,13 +3170,13 @@ Page from an earlier build) is refused with "Unsupported Page record storage
 mode", unless the Page is deleted. A draft registers on plain sync whatever
 `record_storage` it names.
 
-Browsers run `SyncClient` ([sync/client.mjs](sync/client.mjs)), which holds
+Browsers run `SyncClient` ([sync/client.ts](sync/client.ts)), which holds
 one live Automerge document per open tree and speaks CBOR frames
-([sync/wire.mjs](sync/wire.mjs)) directly over the authenticated WebSocket
+([sync/wire.ts](sync/wire.ts)) directly over the authenticated WebSocket
 without `automerge-repo` or Sedimentree. History is stored as a snapshot plus
 chunks under one
-manifest per document ([sync/doc-store.mjs](sync/doc-store.mjs)): IndexedDB in
-the browser ([sync/idb-byte-store.mjs](sync/idb-byte-store.mjs)) and the Page's
+manifest per document ([sync/doc-store.ts](sync/doc-store.ts)): IndexedDB in
+the browser ([sync/idb-byte-store.ts](sync/idb-byte-store.ts)) and the Page's
 Durable Object storage under `plain/` on the host. Every write is one
 `saveMany` that puts the manifest last, so a manifest never names a missing
 object. Manifests are written only at `sync/<doc>/m2`, preferred over legacy
@@ -3192,11 +3192,11 @@ history; the count bounds the reads a cold load makes. The host compacts after
 the ack. A failed attempt is logged (`request.failed`, stage `plain-compaction`)
 and later writes back off: each
 failure in a row doubles the writes that skip compaction, up to 256
-([sync/compaction-machine.mjs](sync/compaction-machine.mjs)).
+([sync/compaction-machine.ts](sync/compaction-machine.ts)).
 
 On the host, [worker/plain-sync.mjs](worker/plain-sync.mjs) runs a `SyncHost`
-([sync/host.mjs](sync/host.mjs)). Browsers connect to it directly; the host's
-`HostRepo` facade ([sync/host-handle.mjs](sync/host-handle.mjs)) gives tools,
+([sync/host.ts](sync/host.ts)). Browsers connect to it directly; the host's
+`HostRepo` facade ([sync/host-handle.ts](sync/host-handle.ts)) gives tools,
 comments and lifecycle code stable handles over SyncHost's single live document.
 Trusted host edits apply exact recorded changes through the same per-document
 queue; `flush()` waits for `durable()` and the worker's storage barrier. No host
@@ -3332,7 +3332,7 @@ the close arrives.
 
 Each browser connection may have 256 sync frames or 32 MiB waiting in the
 host's queues, counting a frame until it is stored and acked or refused
-([sync/receive-queue.mjs](sync/receive-queue.mjs)). Over either, the host refuses the frame with
+([sync/receive-queue.ts](sync/receive-queue.ts)). Over either, the host refuses the frame with
 `receive_queue_full` and closes with `temporarily_unavailable`. An ephemeral
 message over 64 KiB is refused with `ephemeral_too_large` and closes with
 `request_rejected`; presence is a few hundred bytes. The host's own
@@ -3712,7 +3712,7 @@ for this use. Ordinary `fetch` after a separate DNS check is insufficient.
 
 Before enabling discovery, the Page host must atomically publish events alongside
 admitted, persisted changes from both browser sync and tool edits. The common
-boundary is `sync/host.mjs` persistence (`store.append(..., extra)`), not a
+boundary is `sync/host.ts` persistence (`store.append(..., extra)`), not a
 post-admission callback: those callbacks run after persistence and swallow errors,
 leaving a crash gap. The plain-sync write hook excludes trusted tool writes, and
 content activity coalesces changes and excludes comments. Neither is an event

@@ -1,40 +1,32 @@
-// @ts-check
 import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.ts";
 import { canonicalTreeId, documentIdToBinary } from "../shared/automerge-url.ts";
 import { Subject, concatMap, defer, EMPTY, catchError } from "rxjs";
 
-/** @typedef {import("./host.mjs").SyncHost} SyncHost */
-/** @typedef {import("./host.mjs").HostAutomergeDoc} HostAutomergeDoc */
-/** @typedef {import("./host.mjs").SyncHostPersistError} SyncHostPersistError */
-/** @typedef {import("./host.mjs").HostEventMap} HostEventMap */
+export type SyncHost = import("./host.ts").SyncHost;
+export type HostAutomergeDoc = import("./host.ts").HostAutomergeDoc;
+export type SyncHostPersistError = import("./host.ts").SyncHostPersistError;
+export type HostEventMap = import("./host.ts").HostEventMap;
 
-/** @typedef {"open" | "draining" | "closed"} HandleLifecycleState */
-/** @typedef {"drain" | "finish"} HandleLifecycleEvent */
-/**
- * @typedef {{
- *   work: () => Promise<unknown> | unknown;
- *   resolve: (value: unknown) => void;
- *   reject: (reason?: unknown) => void;
- * }} HandleWorkItem
- */
-/**
- * @typedef {{
- *   change: { handle: HostHandle; id: string; patches: A.Patch[]; heads: string[] };
- *   "heads-changed": { handle: HostHandle; id: string; heads: string[] };
- *   "ephemeral-message": { handle: HostHandle; senderId: string; message: unknown };
- * }} HostHandleEventMap
- */
+export type HandleLifecycleState = "open" | "draining" | "closed";
+export type HandleLifecycleEvent = "drain" | "finish";
+export type HandleWorkItem = {
+  work: () => Promise<unknown> | unknown;
+  resolve: (value: unknown) => void;
+  reject: (reason?: unknown) => void;
+};
+export type HostHandleEventMap = {
+  change: { handle: HostHandle; id: string; patches: A.Patch[]; heads: string[] };
+  "heads-changed": { handle: HostHandle; id: string; heads: string[] };
+  "ephemeral-message": { handle: HostHandle; senderId: string; message: unknown };
+};
 
-/** @param {string} id @returns {string} */
-export const hostTreeOf = (id) => canonicalTreeId(documentIdToBinary(id) ?? "");
+export const hostTreeOf = (id: string): string => canonicalTreeId(documentIdToBinary(id) ?? "");
 
-/**
- * @param {HandleLifecycleState} state
- * @param {HandleLifecycleEvent} event
- * @returns {HandleLifecycleState}
- */
-export function handleLifecycle(state, event) {
+export function handleLifecycle(
+  state: HandleLifecycleState,
+  event: HandleLifecycleEvent,
+): HandleLifecycleState {
   if (state === "open" && event === "drain") return "draining";
   if (state === "draining" && event === "finish") return "closed";
   return state;
@@ -42,15 +34,15 @@ export function handleLifecycle(state, event) {
 
 /** Only the handle surface used by the Page worker; SyncHost owns all live history. */
 export class HostRepo {
-  /** @type {Map<string, HostHandle>} */
-  #handles = new Map();
-  /** @type {HandleLifecycleState} */
-  #state = "open";
-  /** @type {Promise<void> | undefined} */
-  #shutdown;
+  declare host;
 
-  /** @param {SyncHost} host */
-  constructor(host) {
+  #handles: Map<string, HostHandle> = new Map();
+
+  #state: HandleLifecycleState = "open";
+
+  #shutdown: Promise<void> | undefined;
+
+  constructor(host: SyncHost) {
     this.host = host;
   }
 
@@ -58,11 +50,7 @@ export class HostRepo {
     if (this.#state !== "open") throw Error("HostRepo is shut down");
   }
 
-  /**
-   * @param {string} id
-   * @returns {HostHandle}
-   */
-  #handle(id) {
+  #handle(id: string): HostHandle {
     this.assertOpen();
     const tree = hostTreeOf(id);
     let handle = this.#handles.get(tree);
@@ -73,12 +61,7 @@ export class HostRepo {
     return handle;
   }
 
-  /**
-   * @param {string} id
-   * @param {{ signal?: AbortSignal }} [options]
-   * @returns {Promise<HostHandle>}
-   */
-  async find(id, { signal } = {}) {
+  async find(id: string, { signal }: { signal?: AbortSignal } = {}): Promise<HostHandle> {
     signal?.throwIfAborted();
     const handle = this.#handle(id);
     const loaded = handle.run(async () => {
@@ -93,12 +76,7 @@ export class HostRepo {
     });
   }
 
-  /**
-   * @param {Uint8Array} bytes
-   * @param {{ docId: string }} options
-   * @returns {Promise<HostHandle>}
-   */
-  import(bytes, { docId }) {
+  import(bytes: Uint8Array, { docId }: { docId: string }): Promise<HostHandle> {
     const handle = this.#handle(docId);
     // Own the input before it waits behind another write.
     const saved = bytes.slice();
@@ -113,11 +91,7 @@ export class HostRepo {
     });
   }
 
-  /**
-   * @param {string[]} ids
-   * @returns {Promise<void[]>}
-   */
-  flush(ids) {
+  flush(ids: string[]): Promise<void[]> {
     this.assertOpen();
     return Promise.all(
       ids.map((id) => {
@@ -127,20 +101,18 @@ export class HostRepo {
     );
   }
 
-  /** Remove document `id`. A handle held from before stays closed; once the
-   * removal finishes, the next find or import of `id` gets a new handle, so a
-   * document that is deleted can be made again under the same id.
-   * @param {string} id
-   * @returns {Promise<void>}
+  /**
+   * Remove document `id`. A handle held from before stays closed; once the
+   *  removal finishes, the next find or import of `id` gets a new handle, so a
+   *  document that is deleted can be made again under the same id.
    */
-  async delete(id) {
+  async delete(id: string): Promise<void> {
     const handle = this.#handle(id);
     await handle.close(() => this.host.remove(hostTreeOf(id)));
     if (this.#handles.get(handle.tree) === handle) this.#handles.delete(handle.tree);
   }
 
-  /** @returns {Promise<void>} */
-  shutdown() {
+  shutdown(): Promise<void> {
     if (this.#shutdown) return this.#shutdown;
     this.#state = handleLifecycle(this.#state, "drain");
     this.#shutdown = (async () => {
@@ -153,20 +125,22 @@ export class HostRepo {
 }
 
 export class HostHandle {
-  /** @type {HandleLifecycleState} */
-  #state = "open";
-  /** @type {Subject<HandleWorkItem>} */
-  #work = new Subject();
-  /** @type {Map<keyof HostHandleEventMap, Map<(payload: unknown) => void, (payload: unknown) => void>>} */
-  #listeners = new Map();
-  /** @type {Promise<void> | undefined} */
-  #close;
+  declare repo;
+  declare documentId;
+  declare tree;
 
-  /**
-   * @param {HostRepo} repo
-   * @param {string} documentId
-   */
-  constructor(repo, documentId) {
+  #state: HandleLifecycleState = "open";
+
+  #work: Subject<HandleWorkItem> = new Subject();
+
+  #listeners: Map<
+    keyof HostHandleEventMap,
+    Map<(payload: unknown) => void, (payload: unknown) => void>
+  > = new Map();
+
+  #close: Promise<void> | undefined;
+
+  constructor(repo: HostRepo, documentId: string) {
     this.repo = repo;
     this.documentId = documentId;
     this.tree = hostTreeOf(documentId);
@@ -191,45 +165,32 @@ export class HostHandle {
     if (this.#state !== "open") throw Error(`Document ${this.documentId} is deleted`);
   }
 
-  /**
-   * @template T
-   * @param {() => Promise<T> | T} work
-   * @returns {Promise<T>}
-   */
-  #enqueue(work) {
+  #enqueue<T>(work: () => Promise<T> | T): Promise<T> {
     return new Promise((resolve, reject) =>
       this.#work.next({
         work,
-        resolve: /** @type {(value: unknown) => void} */ (resolve),
+        resolve: resolve as (value: unknown) => void,
         reject,
       }),
     );
   }
 
-  /**
-   * @template T
-   * @param {() => Promise<T> | T} work
-   * @returns {Promise<T>}
-   */
-  run(work) {
+  run<T>(work: () => Promise<T> | T): Promise<T> {
     this.#assertOpen();
     return this.#enqueue(work);
   }
 
-  /** @returns {HostAutomergeDoc} */
-  doc() {
+  doc(): HostAutomergeDoc {
     this.#assertOpen();
     const doc = this.repo.host.doc(this.tree);
     if (!doc) throw Error(`Document ${this.documentId} is not loaded`);
     return doc;
   }
 
-  /**
-   * @param {(doc: HostAutomergeDoc) => HostAutomergeDoc} fn
-   * @param {{ internal?: boolean }} [options]
-   * @returns {Promise<{ heads: string[]; changes: Uint8Array[] }>}
-   */
-  update(fn, { internal = false } = {}) {
+  update(
+    fn: (doc: HostAutomergeDoc) => HostAutomergeDoc,
+    { internal = false }: { internal?: boolean } = {},
+  ): Promise<{ heads: string[]; changes: Uint8Array[] }> {
     return this.run(async () => {
       const host = this.repo.host;
       try {
@@ -239,7 +200,7 @@ export class HostHandle {
       } catch (cause) {
         if (
           cause instanceof Error &&
-          /** @type {SyncHostPersistError} */ (cause).code === "pending_retry_refused"
+          (cause as SyncHostPersistError).code === "pending_retry_refused"
         )
           throw cause;
         throw Object.assign(
@@ -257,11 +218,11 @@ export class HostHandle {
         host.hostActorPrefix + crypto.randomUUID().replaceAll("-", "").slice(0, 16);
       const clone = A.clone(base, actor ? { actor } : undefined);
       let candidate = clone;
-      /** @type {Uint8Array[]} */
-      let changes;
+
+      let changes: Uint8Array[];
       try {
         candidate = fn(clone);
-        if (candidate && typeof candidate === "object" && "then" in candidate && candidate.then)
+        if (candidate && typeof candidate === "object" && "then" in candidate && candidate["then"])
           throw Error("HostHandle.update requires a synchronous callback");
         if (A.getMissingDeps(candidate, []).length)
           throw Error("Recorded edit dependencies are unavailable");
@@ -273,8 +234,7 @@ export class HostHandle {
       try {
         return await host.applyChanges(this.tree, changes, { fenceExempt: internal === true });
       } catch (error) {
-        if (!(error instanceof Error && /** @type {SyncHostPersistError} */ (error).queued))
-          throw error;
+        if (!(error instanceof Error && (error as SyncHostPersistError).queued)) throw error;
         // This callback's exact bytes are pending. Confirm them, never re-run fn.
         // A prerequisite pending_retry_failed belongs to an earlier call instead.
         try {
@@ -282,7 +242,7 @@ export class HostHandle {
         } catch (cause) {
           if (
             cause instanceof Error &&
-            /** @type {SyncHostPersistError} */ (cause).code === "pending_retry_refused"
+            (cause as SyncHostPersistError).code === "pending_retry_refused"
           )
             throw cause;
           throw error;
@@ -293,39 +253,34 @@ export class HostHandle {
     });
   }
 
-  /**
-   * @param {A.ChangeFn<Record<string, unknown>>} fn
-   * @param {A.ChangeOptions<Record<string, unknown>>} [opts]
-   * @returns {Promise<{ heads: string[]; changes: Uint8Array[] }>}
-   */
-  change(fn, opts = {}) {
+  change(
+    fn: A.ChangeFn<Record<string, unknown>>,
+    opts: A.ChangeOptions<Record<string, unknown>> = {},
+  ): Promise<{ heads: string[]; changes: Uint8Array[] }> {
     return this.update((doc) => A.change(doc, opts, fn));
   }
 
-  /**
-   * @template {keyof HostHandleEventMap} K
-   * @param {K} name
-   * @param {(payload: HostHandleEventMap[K]) => void} listener
-   * @returns {this}
-   */
-  on(name, listener) {
+  on<K extends keyof HostHandleEventMap>(
+    name: K,
+    listener: (payload: HostHandleEventMap[K]) => void,
+  ): this {
     this.#assertOpen();
     if (!["change", "heads-changed", "ephemeral-message"].includes(name))
       throw Error(`Unsupported handle event ${name}`);
-    /** @type {keyof HostEventMap} */
-    const event = name === "ephemeral-message" ? "ephemeral" : name;
+
+    const event: keyof HostEventMap = name === "ephemeral-message" ? "ephemeral" : name;
     let listeners = this.#listeners.get(name);
     if (!listeners) {
       listeners = new Map();
       this.#listeners.set(name, listeners);
     }
-    const key = /** @type {(payload: unknown) => void} */ (listener);
+    const key = listener as (payload: unknown) => void;
     if (listeners.has(key)) return this;
-    /** @param {HostEventMap[keyof HostEventMap]} payload */
-    const forward = (payload) => {
+
+    const forward = (payload: HostEventMap[keyof HostEventMap]) => {
       if (payload.id !== this.tree || this.#state !== "open") return;
       if (name === "ephemeral-message") {
-        const eph = /** @type {HostEventMap["ephemeral"]} */ (payload);
+        const eph = payload as HostEventMap["ephemeral"];
         key({
           handle: this,
           senderId: eph.senderId,
@@ -335,32 +290,28 @@ export class HostHandle {
         key({ handle: this, ...payload });
       }
     };
-    listeners.set(key, /** @type {(payload: unknown) => void} */ (forward));
+    listeners.set(key, forward as (payload: unknown) => void);
     this.repo.host.on(event, forward);
     return this;
   }
 
-  /**
-   * @template {keyof HostHandleEventMap} K
-   * @param {K} name
-   * @param {(payload: HostHandleEventMap[K]) => void} listener
-   * @returns {this}
-   */
-  off(name, listener) {
+  off<K extends keyof HostHandleEventMap>(
+    name: K,
+    listener: (payload: HostHandleEventMap[K]) => void,
+  ): this {
     const listeners = this.#listeners.get(name);
-    const key = /** @type {(payload: unknown) => void} */ (listener);
+    const key = listener as (payload: unknown) => void;
     const forward = listeners?.get(key);
     if (forward)
       this.repo.host.off(
         name === "ephemeral-message" ? "ephemeral" : name,
-        /** @type {(payload: HostEventMap[keyof HostEventMap]) => void} */ (forward),
+        forward as (payload: HostEventMap[keyof HostEventMap]) => void,
       );
     listeners?.delete(key);
     return this;
   }
 
-  /** @param {unknown} message */
-  broadcast(message) {
+  broadcast(message: unknown) {
     this.#assertOpen();
     this.repo.host.broadcast(this.tree, {
       messageId: crypto.randomUUID(),
@@ -369,11 +320,7 @@ export class HostHandle {
     });
   }
 
-  /**
-   * @param {() => Promise<void> | void} [remove]
-   * @returns {Promise<void>}
-   */
-  close(remove = async () => {}) {
+  close(remove: () => Promise<void> | void = async () => {}): Promise<void> {
     if (this.#close) return this.#close;
     this.#state = handleLifecycle(this.#state, "drain");
     for (const [name, listeners] of this.#listeners)

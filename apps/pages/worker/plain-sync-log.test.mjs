@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Refusal } from "../sync/host.mjs";
+import { Refusal } from "../sync/host.ts";
 import {
   ROUNDS_EMPTY,
   ROUND_BUCKETS_MS,
