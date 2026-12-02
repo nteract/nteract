@@ -140,10 +140,17 @@ test("a Catalog stuck on a Page fetch resets, and listings queued behind it do n
     sync: async () => {},
   };
   const ctx = objectState({ id: { name: `user:anaconda-fixture:${auth.subject}` }, storage });
-  let pageRequests = 0;
+  const pageFetch = Promise.withResolvers();
   const catalog = new Catalog(ctx, {
     ...auth.env,
-    PAGES: { getByName: () => ({ fetch: () => (pageRequests++, never()) }) },
+    PAGES: {
+      getByName: () => ({
+        fetch() {
+          pageFetch.resolve();
+          return never();
+        },
+      }),
+    },
   });
   const token = auth.apiKey();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
@@ -153,9 +160,13 @@ test("a Catalog stuck on a Page fetch resets, and listings queued behind it do n
       headers: { authorization: `Bearer ${token}` },
       body: JSON.stringify({ operation, arguments: args }),
     });
-  catalog.fetch(request("create_page", { title: "Stuck", nonce: "stuck-create" }));
-  for (let i = 0; i < 200 && pageRequests === 0; i++) await turns(1);
-  assert.equal(pageRequests, 1, "the create reached its Page fetch");
+  const create = catalog.fetch(request("create_page", { title: "Stuck", nonce: "stuck-create" }));
+  await Promise.race([
+    pageFetch.promise,
+    create.then((response) =>
+      assert.fail(`create returned HTTP ${response.status} before the Page fetch`),
+    ),
+  ]);
   let listed = false;
   catalog.fetch(request("list_pages", {})).then(() => (listed = true));
   t.mock.timers.tick(serialQueueBounds.runMs);
