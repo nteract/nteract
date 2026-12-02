@@ -103,7 +103,21 @@ async function importsHost(t) {
   );
   assert.equal(sources.status, 200, JSON.stringify(sources.body));
   const views = async () => (await tool("read_page", { views: true })).body.views;
-  return { code, tool, edit, revision, views };
+  // This fixture swaps code under fixed synthetic asset ids rather than
+  // content-addressed hashes, so replacing an entry clears the host's cache.
+  const mutableCode = {
+    get: (id) => code.get(id),
+    set: (id, text) => {
+      code.set(id, text);
+      host.sourceBytes?.clear();
+      return mutableCode;
+    },
+    delete: (id) => {
+      host.sourceBytes?.clear();
+      return code.delete(id);
+    },
+  };
+  return { code: mutableCode, tool, edit, revision, views };
 }
 
 const moduleView = (fields = {}) => ({

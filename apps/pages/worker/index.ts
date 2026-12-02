@@ -50,6 +50,7 @@ import {
 import { checkViewBindings, readView, setView, validateViewOperation } from "../model/view-doc.ts";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
 import { inlineSourceArguments, storeInlineSources } from "./inline-sources.ts";
+import { SourceBytesCache } from "./source-bytes.ts";
 import { MAX_VIEWS, validViewId } from "../shared/views.ts";
 import { viewDocUuid } from "../shared/document-ids.ts";
 import {
@@ -299,7 +300,7 @@ import {
   withTimeout,
 } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
-import { deleteUploadedAssets, imageAssetKey, requireStoredDatasetAsset } from "./image-assets.ts";
+import { deleteUploadedAssets, requireStoredDatasetAsset } from "./image-assets.ts";
 import { DatasetCopyRequired, checkHintedAssets, copyRequiredResponse } from "./dataset-copies.ts";
 import {
   appendPosition,
@@ -466,7 +467,6 @@ import {
   PAGE_CARD_DELETE_TIMEOUT_MS,
   ASSET_DELETE_TIMEOUT_MS,
   DATASET_SUMMARY_TIMEOUT_MS,
-  utf8Prefix,
   lifecycleBounds,
   lifecycleUnsettled,
   hasChildren,
@@ -4630,6 +4630,7 @@ export class Page {
   declare browserWrites?: BrowserWrites;
   declare cardImageGuard?: CardImageGuard;
   declare datasetSummaries?: DatasetSummaries;
+  declare sourceBytes?: SourceBytesCache;
   declare pageCard?: PageCardWriter | null;
   declare searchPush?: SearchPushWriter | null;
   declare commentInbox?: CommentInboxWriter | null;
@@ -4683,6 +4684,7 @@ export class Page {
   declare policyMetadata: PageHostRecord | undefined;
   declare pendingLifecycle?: PendingLifecycle;
   declare datasetSummariesClosed: boolean | undefined;
+  declare sourceBytesClosed: boolean | undefined;
   declare deletionFinished: boolean | undefined;
 
   constructor(ctx: DurableObjectState, env: HostEnv) {
@@ -6307,40 +6309,32 @@ export class Page {
     }
   }
 
-  /** The UTF-8 text of one of this Page's text sources, bounded to at most
-   * `maxBytes` bytes so a large file never buffers whole in memory. Advisory
-   * like datasetSummary: a missing bucket, missing object, failure or timeout
-   * leaves it out rather than failing the read. */
+  /** This Page host's byte-capped in-memory LRU of immutable text/module
+   * source bytes (source-bytes.ts), or null without a bucket or after purge. */
+  sourceBytesCache(): SourceBytesCache | null {
+    const bucket = this.env.PAGES_ASSETS;
+    if (!bucket || this.sourceBytesClosed) return null;
+    this.sourceBytes ??= new SourceBytesCache({
+      bucket,
+      pageId: loadedPageValue(this.metadata, "metadata").pageId,
+    });
+    return this.sourceBytes;
+  }
+
+  /** The UTF-8 text of one of this Page's text sources, served from the
+   * host's in-memory LRU when warm or fetched via a bounded R2 range read
+   * (at most `maxBytes` bytes). Advisory like datasetSummary: a missing
+   * bucket, missing object, failure or timeout leaves it out rather than
+   * failing the read. */
   async sourceText(
     assetId: string,
     maxBytes: number,
   ): Promise<{ text: string; truncated: boolean } | null> {
-    const bucket = this.env.PAGES_ASSETS;
-    if (typeof bucket?.get !== "function") return null;
-    const limit = Math.max(0, Math.trunc(maxBytes));
-    const key = imageAssetKey(loadedPageValue(this.metadata, "metadata").pageId, assetId);
+    const cache = this.sourceBytesCache();
+    if (!cache) return null;
     try {
       return await withTimeout(
-        (async () => {
-          const object = await bucket.get(key, { range: { offset: 0, length: limit + 1 } });
-          if (!object) return null;
-          const body = object as {
-            size?: number;
-            arrayBuffer?: () => Promise<ArrayBuffer>;
-            text?: () => Promise<string>;
-          };
-          const raw =
-            typeof body.arrayBuffer === "function"
-              ? new Uint8Array(await body.arrayBuffer())
-              : typeof body.text === "function"
-                ? new TextEncoder().encode(await body.text())
-                : null;
-          if (!raw) return null;
-          const totalSize = typeof body.size === "number" ? body.size : raw.byteLength;
-          const truncated = totalSize > limit || raw.byteLength > limit;
-          const slice = truncated ? utf8Prefix(raw, limit) : raw;
-          return { text: new TextDecoder("utf-8").decode(slice), truncated };
-        })(),
+        cache.readText(assetId, maxBytes),
         DATASET_SUMMARY_TIMEOUT_MS,
         "Source text read timed out",
       );
@@ -8800,6 +8794,8 @@ export class Page {
               loadedPageValue(this.metadata, "metadata").pageId,
               inline,
             );
+            const cache = this.sourceBytesCache();
+            if (cache) for (const [assetId, { bytes }] of inline) cache.put(assetId, bytes);
             for (const assetId of inline.keys()) await checkAsset({ assetId });
           }
           // Each loaded view that follows a module this batch changes is
@@ -8930,15 +8926,11 @@ export class Page {
   }
 
   /** A reader of module imports for one write's import check, over this
-   * Page's stored assets (view-imports.ts createModuleReader). */
+   * Page's warm source-bytes LRU with R2 fallback (view-imports.ts). */
   moduleReader() {
-    const bucket = this.env.PAGES_ASSETS;
+    const cache = this.sourceBytesCache();
     return createModuleReader({
-      get:
-        typeof bucket?.get === "function"
-          ? (assetId) =>
-              bucket.get(imageAssetKey(loadedPageValue(this.metadata, "metadata").pageId, assetId))
-          : undefined,
+      get: cache ? (assetId) => cache.readModuleObject(assetId) : undefined,
       onError: (error) => logFailure(error, "view-module-read"),
     });
   }
@@ -9524,9 +9516,11 @@ export class Page {
           await loadedPageValue(this.repo, "document repository").delete(documentId);
         this.dropSources();
         this.dropViews();
-        // Before the asset prefix goes, so no summary lands after it.
+        // Before the asset prefix goes, so no summary or cached bytes land after it.
         this.datasetSummariesClosed = true;
         this.datasetSummaries?.close();
+        this.sourceBytesClosed = true;
+        this.sourceBytes?.close();
         await this.deleteAssets();
         await loadedPageValue(this.plain, "sync host").forget(
           [
