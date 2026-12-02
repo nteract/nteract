@@ -691,10 +691,18 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   assert.equal(shortRes.status, 101);
   assert.equal(storage.alarmAt, expiresAt, "fresh socket expiry wakes before the retry");
   const readsAtAdmission = brokerReads;
-  page = new Page(makeCtx(), stsEnv);
   t.mock.timers.tick(1000);
+  storage.alarmAt = null;
+  const rearm = t.mock.method(storage, "setAlarm", async (at) => {
+    assert.equal(at, retryAt);
+    throw new Error("could not rearm the broker retry");
+  });
+  await assert.rejects(page.alarm(), /could not rearm the broker retry/);
+  assert.equal(shortRes.webSocket.closed?.code, 4503, "warm alarm enforces the socket expiry");
+  assert.equal(clientSocket2.closed, null, "the other live socket still needs its retry");
+  rearm.mock.restore();
+  page = new Page(makeCtx(), stsEnv);
   await page.alarm();
-  assert.equal(shortRes.webSocket.closed?.code, 4503, "cold alarm enforces the socket expiry");
   assert.equal(brokerReads, readsAtAdmission, "expiry does not run the broker retry early");
   assert.equal(storage.alarmAt, retryAt, "expiry wake preserves the original retry");
   t.mock.timers.tick(delay - 1000);
@@ -862,7 +870,7 @@ test("domain-grant and organization-grant readers hibernate and survive cold DO 
         ws.onClosed = (closedWs) => acceptedSockets.delete(closedWs);
       },
       getWebSockets() {
-        return [...acceptedSockets].filter((ws) => !ws.closed);
+        return [...acceptedSockets].filter((ws) => ws.readyState !== 3);
       },
     });
     let page = new Page(makeCtx(), hostEnv);
@@ -976,11 +984,20 @@ test("domain-grant and organization-grant readers hibernate and survive cold DO 
     "33333333-3333-4333-8333-333333333333",
   );
   const [domainServer2] = [...domainHost.acceptedSockets];
-  // Simulate peer closing while DO is cold (no surviving sockets left).
-  domainHost.acceptedSockets.delete(domainServer2);
+  // The runtime still lists the closing socket when it calls the cold object.
+  t.mock.timers.tick(READER_MS);
+  domainClient2.close(1000, "tab-closed");
+  domainServer2.readyState = 2;
+  const closeLog = t.mock.method(console, "info", () => {});
   const coldClosePage = new Page(domainHost.makeCtx(), domainEnv);
+  assert.ok(coldClosePage.ctx.getWebSockets().includes(domainServer2));
   await coldClosePage.webSocketClose(domainServer2, 1000, "tab-closed");
   assert.equal(coldClosePage.plain, undefined, "cold fast-path close skips Automerge boot");
+  await new Page(domainHost.makeCtx(), domainEnv).webSocketClose(domainServer2, 1000, "tab-closed");
+  const closeActions = closeLog.mock.calls.map(({ arguments: [line] }) => JSON.parse(line).action);
+  assert.deepEqual(closeActions, ["page.read", "sync.close"], "cold close accounts for dwell once");
+  domainHost.acceptedSockets.delete(domainServer2);
+  closeLog.mock.restore();
 
   // Reopen and verify changing NOTEBOOK_CLOUD_OIDC_CLIENT_ID invalidates on the next alarm.
   const domainClient3 = await openCookieSync(
@@ -989,7 +1006,6 @@ test("domain-grant and organization-grant readers hibernate and survive cold DO 
     domainCookie,
     "44444444-4444-4444-8444-444444444444",
   );
-  void domainClient2;
   t.mock.timers.tick(OIDC_REAUTH_MS);
   await new Page(domainHost.makeCtx(), {
     ...domainEnv,

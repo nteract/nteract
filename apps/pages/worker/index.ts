@@ -4647,6 +4647,8 @@ export class Page {
   declare wires: Set<SocketWire>;
   declare wirePrincipals: Map<SocketWire, string>;
   declare hibernated: Map<WorkerSocket, HibernatedEntry>;
+  declare recordedHibernatedCloses?: WeakSet<WorkerSocket>;
+  declare sweepingAlarmDeadlines?: boolean;
   declare hibernatedByConn: Map<PlainConnection, HibernatedEntry>;
   declare oidcSessionChecks: WeakMap<object, NonNullable<Attachment["sessionCheck"]>>;
   declare rehydrated: boolean;
@@ -5590,6 +5592,7 @@ export class Page {
     this.hibernated.set(ws, entry);
     this.hibernatedByConn.set(conn, entry);
     conn.transport.onClose((detail) => {
+      this.markHibernatedCloseRecorded(ws);
       usageSession.event("close");
       flushUsage(this.env, this.ctx);
       this.hibernated.delete(ws);
@@ -5626,7 +5629,7 @@ export class Page {
         },
         this.env,
       );
-      void this.scheduleNextAlarm();
+      if (!this.sweepingAlarmDeadlines) void this.scheduleNextAlarm();
     });
     return entry;
   }
@@ -5675,52 +5678,63 @@ export class Page {
     this.commentInbox?.pump();
   }
 
+  markHibernatedCloseRecorded(ws: WorkerSocket) {
+    (this.recordedHibernatedCloses ??= new WeakSet()).add(ws);
+    try {
+      ws.serializeAttachment(null);
+    } catch {
+      /* The socket is already detached. */
+    }
+  }
+
   async webSocketClose(ws: WorkerSocket, code: number, reason: string) {
     await this.ready;
-    if (!this.rehydrated && this.hibernated.size === 0 && this.ctx.getWebSockets?.().length === 0) {
-      let raw = null;
-      try {
-        raw = ws.deserializeAttachment?.();
-      } catch {
-        raw = null;
-      }
-      const att = parseSocketAttachment(raw);
-      if (att) {
-        const syncUsage = {
-          surface: "browser-sync",
-          identity: att.identity,
-          labels: {},
-          pageId: this.metadata?.pageId ?? att.pageId,
-        };
-        const usageSession = new UsageSession({
-          ...syncUsage,
-          owner: this.metadata?.owner,
-          env: this.env,
-          ctx: this.ctx,
-        });
-        usageSession.state = restoredUsage(att.usageState);
-        usageSession.event("close");
-        logUsage(
-          {
-            action: "sync.close",
-            ...syncUsage,
-            latencyMs: Date.now() - att.started,
-            closeReason: "client_close",
-            outcome: "client_close",
-          },
-          this.env,
-        );
-        flushUsage(this.env, this.ctx);
-        if (att.joinedStored && !this.storageRefusal())
-          await this.ctx.storage.delete(socketJoinedKey(att.senderId)).catch(() => {});
-      }
-      this.scheduledAlarmAt = undefined;
-      await this.scheduleNextAlarm();
+    const entry = this.hibernated.get(ws);
+    if (entry) {
+      entry.controller.deliverClose(code, reason);
       return;
     }
-    await this.documentReady();
-    await this.ensureRehydrated();
-    this.hibernated.get(ws)?.controller.deliverClose(code, reason);
+    if (this.recordedHibernatedCloses?.has(ws)) return;
+    let att = null;
+    try {
+      att = parseSocketAttachment(ws.deserializeAttachment?.());
+    } catch {
+      /* The socket is already detached. */
+    }
+    if (att) {
+      this.markHibernatedCloseRecorded(ws);
+      const syncUsage = {
+        surface: "browser-sync",
+        identity: att.identity,
+        labels: {},
+        pageId: this.metadata?.pageId ?? att.pageId,
+      };
+      const usageSession = new UsageSession({
+        ...syncUsage,
+        owner: this.metadata?.owner,
+        env: this.env,
+        ctx: this.ctx,
+      });
+      usageSession.state = restoredUsage(att.usageState);
+      usageSession.event("close");
+      logUsage(
+        {
+          action: "sync.close",
+          ...syncUsage,
+          latencyMs: Date.now() - att.started,
+          closeReason: "client_close",
+          outcome: "client_close",
+        },
+        this.env,
+      );
+      flushUsage(this.env, this.ctx);
+      if (att.joinedStored && !this.storageRefusal())
+        await this.ctx.storage.delete(socketJoinedKey(att.senderId)).catch(() => {});
+    }
+    if (!this.hasOpenSyncSockets()) {
+      this.scheduledAlarmAt = undefined;
+      await this.scheduleNextAlarm();
+    }
   }
 
   async webSocketError(ws: WorkerSocket) {
@@ -5774,6 +5788,15 @@ export class Page {
     return Math.max(Date.now(), nextAt);
   }
 
+  sweepAlarmDeadlines(retryAt: number, closeBy: number) {
+    this.sweepingAlarmDeadlines = true;
+    try {
+      return this.nextAlarmDuringBackoff(retryAt, closeBy);
+    } finally {
+      this.sweepingAlarmDeadlines = false;
+    }
+  }
+
   /** Unified Durable Object alarm driving dwell ticks (`page.read`/`page.visit`),
    * Project safety-net lease renewal, periodic 60 s OIDC and organization
    * membership re-checks, and fail-closed expiry without resident timers. */
@@ -5783,7 +5806,7 @@ export class Page {
     if (this.alarmRetryAt !== undefined) {
       const now = Date.now();
       if (now < this.alarmRetryAt) {
-        await this.scheduleAlarmAt(this.nextAlarmDuringBackoff(this.alarmRetryAt, now), true);
+        await this.scheduleAlarmAt(this.sweepAlarmDeadlines(this.alarmRetryAt, now), true);
         return;
       }
       await this.ctx.storage.delete(PAGE_ALARM_BACKOFF_KEY);
@@ -5807,7 +5830,7 @@ export class Page {
       this.alarmFailures = failures;
       const retryAt = Date.now() + alarmRetryDelay(failures);
       this.alarmRetryAt = retryAt;
-      if (error instanceof PagesSecretsError) this.nextAlarmDuringBackoff(retryAt, retryAt);
+      if (error instanceof PagesSecretsError) this.sweepAlarmDeadlines(retryAt, retryAt);
       this.scheduledAlarmAt = retryAt;
       try {
         await this.ctx.storage.transaction(async (txn) => {
