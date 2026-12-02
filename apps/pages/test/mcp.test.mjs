@@ -51,9 +51,6 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
       visit(schema.additionalProperties, `${path}.additionalProperties`);
   };
   for (const tool of listedTools({})) visit(tool.inputSchema, tool.name);
-  const watch = tools.find((tool) => tool.name === "list_comment_activity").inputSchema.properties
-    .watch;
-  assert.match(watch.description, /1 to 8/);
 });
 
 // Every client reads the whole catalog into its context before its first call,
@@ -251,7 +248,6 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     search_pages: read,
     read_page: read,
     read_page_changes: read,
-    list_comment_activity: read,
     list_page_comments: read,
     list_projects: read,
     create_page: write,
@@ -988,7 +984,6 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "search_pages",
               "read_page",
               "read_page_changes",
-              "list_comment_activity",
               "list_page_comments",
               "list_projects",
             ].includes(tool.name)
@@ -1632,6 +1627,7 @@ test("consolidated access and project tools route cleanly and retired names retu
     ["get_project", "list_projects"],
     ["create_project", "manage_project"],
     ["update_project", "manage_project"],
+    ["list_comment_activity", "list_page_comments"],
   ]) {
     const res = await (
       await handleMcp(request("tools/call", { name: oldName, arguments: {} }), async () =>
@@ -1642,6 +1638,128 @@ test("consolidated access and project tools route cleanly and retired names retu
     assert.equal(res.result.structuredContent.code, "tool_renamed");
     assert.match(res.result.structuredContent.error, new RegExp(replacement));
   }
+});
+
+test("list_page_comments without a Page reads the agents queue, with links and no person fields", async () => {
+  const seen = [];
+  const row = {
+    page_id: pageId,
+    title: "Launch plan",
+    source: "owned",
+    page_truncated: false,
+    thread_id: "thread-1",
+    status: "open",
+    quote: "Friday",
+    opening: "Which Friday?",
+    message_count: 1,
+    participating: false,
+    actors: [{ principal: "person", driver: "browser", agent: null }],
+    last: {
+      message_id: "m1",
+      created_at: "2026-12-01T10:00:00.000Z",
+      author: { principal: "person", name: "Ada", driver: "browser", agent: null },
+      preview: "Which Friday?",
+    },
+    activity_seq: 7,
+    unread: true,
+  };
+  const invoke = async (operation, args) => {
+    seen.push({ operation, args });
+    return Response.json({
+      threads: [row],
+      cursor: 7,
+      next_before: null,
+      partial: false,
+      unread: { total: 1, shared: 0, waiting: 0, pages: { [pageId]: 1 } },
+      principal: "person",
+    });
+  };
+  const call = async (args) =>
+    (
+      await (
+        await handleMcp(
+          request("tools/call", { name: "list_page_comments", arguments: args }),
+          invoke,
+        )
+      ).json()
+    ).result;
+  const result = await call({ after: 3, limit: 10 });
+  assert.equal(result.isError, undefined, JSON.stringify(result));
+  assert.deepEqual(seen, [
+    { operation: "list_comment_inbox", args: { after: 3, limit: 10, view: "agents" } },
+  ]);
+  assert.deepEqual(result.structuredContent, {
+    threads: [
+      {
+        page_id: pageId,
+        title: "Launch plan",
+        url: `https://pages.example/p/${pageId}/Launch-plan?thread=thread-1`,
+        thread_id: "thread-1",
+        status: "open",
+        quote: "Friday",
+        opening: "Which Friday?",
+        message_count: 1,
+        actors: row.actors,
+        last: row.last,
+        activity_seq: 7,
+      },
+    ],
+    cursor: 7,
+    next_before: null,
+    partial: false,
+  });
+  // No arguments is the cold read a new session makes.
+  seen.length = 0;
+  assert.equal((await call(undefined)).isError, undefined);
+  assert.deepEqual(seen, [{ operation: "list_comment_inbox", args: { view: "agents" } }]);
+  // The one-Page form is unchanged.
+  seen.length = 0;
+  await call({ page_id: pageId, state: "all" });
+  assert.deepEqual(seen, [
+    { operation: "list_page_comments", args: { page_id: pageId, state: "all" } },
+  ]);
+
+  // Arguments of the other form are refused before anything runs.
+  for (const [args, pattern] of [
+    [{ state: "open" }, /reads your queue and takes only after, before, limit, not `state`/],
+    [{ node_id: "n1" }, /not `node_id`/],
+    [{ thread_ids: ["thread-1"] }, /not `thread_ids`/],
+    [{ view: "unread" }, /not `view`/],
+    [{ page_id: pageId, after: 3 }, /only without page_id or project_id/],
+    [{ project_id: "prj_1", limit: 5 }, /only without page_id or project_id/],
+  ]) {
+    const refused = (
+      await (
+        await handleMcp(
+          request("tools/call", { name: "list_page_comments", arguments: args }),
+          async () => assert.fail("must not invoke"),
+        )
+      ).json()
+    ).result;
+    assert.equal(refused.isError, true);
+    assert.equal(refused.structuredContent.code, "invalid_arguments", JSON.stringify(args));
+    assert.match(refused.structuredContent.error, pattern);
+  }
+
+  // A host refusal names the tool the agent called, not the inbox read.
+  const off = (
+    await (
+      await handleMcp(
+        request("tools/call", { name: "list_page_comments", arguments: {} }),
+        async () =>
+          Response.json(
+            {
+              error: "list_comment_inbox: the comment inbox is not available",
+              code: "comment_inbox_unavailable",
+            },
+            { status: 404 },
+          ),
+      )
+    ).json()
+  ).result;
+  assert.equal(off.isError, true);
+  assert.equal(off.structuredContent.code, "comment_inbox_unavailable");
+  assert.doesNotMatch(off.structuredContent.error, /list_comment_inbox/);
 });
 
 test("MCP Events stays unavailable until durable delivery and safe transport are integrated", async () => {

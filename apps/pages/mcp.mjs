@@ -1,5 +1,5 @@
 // @ts-check
-import { pagePath, readPageRoute } from "./shared/routes.mjs";
+import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.mjs";
 import { hasNonce } from "./model/nonce.mjs";
 import { pagesPublicOrigin } from "./shared/public-origin.mjs";
 import { PRODUCT_NAME } from "./shared/product.mjs";
@@ -392,28 +392,8 @@ export const tools = [
     READ,
   ),
   tool(
-    "list_comment_activity",
-    "Recent comments across Pages/Project, or poll 1 to 8 via watch: [{page_id, comment_revision}] (/llms.txt).",
-    {
-      watch: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: { page_id: page, comment_revision: nullableString },
-          required: ["page_id"],
-        },
-        description: "1 to 8 Pages to poll.",
-      },
-      cursor: string,
-      project_id: project,
-      access: choice("owned", "shared"),
-    },
-    [],
-    READ,
-  ),
-  tool(
     "list_page_comments",
-    "List comment threads (default open) without body.",
+    "List a Page's comment threads (default open) without body. No page_id/project_id: your queue, open threads where a person spoke last.",
     {
       page_id: page,
       state: choice("open", "resolved", "all"),
@@ -422,6 +402,9 @@ export const tools = [
       include_messages: boolean,
       max_bytes: readBudget,
       revision: readSelectors.revision,
+      after: { ...integer, description: "Queue: cursor it returned." },
+      before: { ...integer, description: "Queue: next_before." },
+      limit: { ...integer, description: "Queue: 1-100." },
     },
     ["page_id"],
     READ,
@@ -734,6 +717,69 @@ export const MCP_RENAMED_TOOLS = Object.freeze({
   update_project: "manage_project",
 });
 
+/**
+ * list_page_comments without page_id or project_id reads the caller's queue:
+ * the comment inbox's `agents` view (worker/user-comment-inbox.mjs), open
+ * threads across Pages where a person wrote the newest message. That view
+ * keeps no read marks, so the read changes nothing. The queue form takes
+ * only QUEUE_ARGUMENTS, and the one-Page form takes none of them.
+ */
+export const QUEUE_OPERATION = "list_comment_inbox";
+export const QUEUE_ARGUMENTS = Object.freeze(["after", "before", "limit"]);
+
+/** A list_page_comments call as the host operation it runs as. */
+function listPageComments(args) {
+  const named = Object.keys(args);
+  if (args.page_id !== undefined || args.project_id !== undefined) {
+    const queued = named.filter((key) => QUEUE_ARGUMENTS.includes(key));
+    if (queued.length)
+      throw Object.assign(
+        new Error(
+          `list_page_comments takes ${QUEUE_ARGUMENTS.join(", ")} only without page_id or project_id, to read your queue`,
+        ),
+        { code: "invalid_arguments" },
+      );
+    return { operation: "list_page_comments", args };
+  }
+  const other = named.find((key) => !QUEUE_ARGUMENTS.includes(key));
+  if (other !== undefined)
+    throw Object.assign(
+      new Error(
+        `list_page_comments without page_id or project_id reads your queue and takes only ${QUEUE_ARGUMENTS.join(", ")}, not \`${other.slice(0, 64)}\``,
+      ),
+      { code: "invalid_arguments" },
+    );
+  return { operation: QUEUE_OPERATION, args: { ...args, view: "agents" } };
+}
+
+/**
+ * A queue read as an agent gets it: each thread with a link that opens it,
+ * and the read's paging fields. The inbox's fields for its person (unread
+ * marks and totals, `participating`, `principal`) and its storage details
+ * (`source`, `page_truncated`) are left out.
+ */
+function agentQueue(body, origin) {
+  if (!body || typeof body !== "object" || !Array.isArray(body.threads)) return body;
+  return {
+    threads: body.threads.map((row) => ({
+      page_id: row.page_id,
+      title: row.title,
+      url: pageThreadUrl(origin, row, row.thread_id),
+      thread_id: row.thread_id,
+      status: row.status,
+      quote: row.quote,
+      opening: row.opening,
+      message_count: row.message_count,
+      actors: row.actors,
+      last: row.last,
+      activity_seq: row.activity_seq,
+    })),
+    cursor: body.cursor,
+    next_before: body.next_before,
+    partial: body.partial,
+  };
+}
+
 /** Translate a consolidated MCP tool call into the underlying host operation
  * and arguments, or throw a 400 invalid_arguments refusal.
  * @param {string} name
@@ -750,6 +796,7 @@ function translateMcpToolCall(name, rawArgs) {
     });
   }
   const args = /** @type {Record<string, unknown>} */ (rawArgs ?? {});
+  if (name === "list_page_comments") return listPageComments(args);
   if (name === "get_access" || name === "manage_access") {
     const hasPage = args.page_id !== undefined;
     const hasProject = args.project_id !== undefined;
@@ -994,9 +1041,11 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
           withClient(agent ? { agent } : undefined, ctx),
         );
         const received = await result.json();
-        const rawBody = result.ok
-          ? /** @type {Record<string, unknown>} */ (withBrowserLinks(received, origin))
-          : refusal(result.status, received);
+        const rawBody = !result.ok
+          ? refusal(result.status, received)
+          : dispatched.operation === QUEUE_OPERATION
+            ? agentQueue(received, origin)
+            : /** @type {Record<string, unknown>} */ (withBrowserLinks(received, origin));
         // Never leak a retired internal host operation name back into an MCP refusal.
         const body =
           !result.ok && dispatched.operation !== params.name && typeof rawBody?.error === "string"

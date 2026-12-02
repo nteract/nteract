@@ -31,14 +31,16 @@ const PROJECT_TOOLS = Object.freeze({
   get_space: "get_project",
   update_space: "update_project",
 });
-/** Old tool name → the tool that takes the same arguments now. A call to the
- * old name is refused with the new one, so a client with a cached tool list
- * learns where to go.
+/** Old tool name → the tool that does its work now. A call to the old name
+ * is refused with the new one, so a client with a cached tool list learns
+ * where to go. list_comment_activity's callers read the comment queue:
+ * list_page_comments without a Page.
  * @type {Readonly<Record<string, string>>}
  */
 export const RENAMED_TOOLS = Object.freeze({
   ...PROJECT_TOOLS,
   import_page_image: "create_page_asset_upload",
+  list_comment_activity: "list_page_comments",
 });
 /** @type {Readonly<Record<string, string>>} */
 const INTERNAL_OPERATION = Object.freeze(
