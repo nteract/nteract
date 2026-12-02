@@ -1,6 +1,6 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { Refusal } from "../sync/host.mjs";
+import { Refusal } from "../sync/host.ts";
 
 /**
  * Whether `error`, or any error in its cause chain, is SyncHost's refusal

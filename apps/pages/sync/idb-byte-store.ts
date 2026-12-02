@@ -1,31 +1,26 @@
-// @ts-check
 // Byte store over one IndexedDB object store, for DocStore in the browser.
 // saveMany is one readwrite transaction: every entry or none.
 
 const STORE = "bytes";
 
 export class IdbByteStore {
-  /** @type {string} */
-  #name;
-  /** @type {Promise<IDBDatabase> | undefined} */
-  #db;
+  #name: string;
 
-  /** @param {string} name */
-  constructor(name) {
+  #db: Promise<IDBDatabase> | undefined;
+
+  constructor(name: string) {
     this.#name = name;
   }
 
-  /** @returns {string} */
-  get name() {
+  get name(): string {
     return this.#name;
   }
 
-  /** @returns {Promise<IDBDatabase>} */
-  #open() {
+  #open(): Promise<IDBDatabase> {
     if (this.#db) return this.#db;
     let settled = false;
-    /** @type {Promise<IDBDatabase>} */
-    const opening = new Promise((resolve, reject) => {
+
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(this.#name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore(STORE);
       request.onsuccess = () => {
@@ -54,18 +49,15 @@ export class IdbByteStore {
     return opening;
   }
 
-  /**
-   * @template [T=void]
-   * @param {IDBTransactionMode} mode
-   * @param {(store: IDBObjectStore, done: (value: T) => void) => void} body
-   * @returns {Promise<T>}
-   */
-  async #run(mode, body) {
+  async #run<T = void>(
+    mode: IDBTransactionMode,
+    body: (store: IDBObjectStore, done: (value: T) => void) => void,
+  ): Promise<T> {
     const db = await this.#open();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, mode);
-      /** @type {T} */
-      let result = /** @type {T} */ (undefined);
+
+      let result: T = undefined as T;
       body(tx.objectStore(STORE), (value) => (result = value));
       tx.oncomplete = () => resolve(result);
       tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
@@ -73,11 +65,7 @@ export class IdbByteStore {
     });
   }
 
-  /**
-   * @param {string} key
-   * @returns {Promise<Uint8Array | undefined>}
-   */
-  load(key) {
+  load(key: string): Promise<Uint8Array | undefined> {
     return this.#run("readonly", (store, done) => {
       const request = store.get(key);
       request.onsuccess = () =>
@@ -85,51 +73,36 @@ export class IdbByteStore {
     });
   }
 
-  /**
-   * @param {ReadonlyArray<readonly [string, Uint8Array]>} entries
-   * @returns {Promise<void>}
-   */
-  saveMany(entries) {
+  saveMany(entries: ReadonlyArray<readonly [string, Uint8Array]>): Promise<void> {
     // Copy synchronously: callers may reuse buffers while the database opens.
-    /** @type {Array<[string, Uint8Array]>} */
-    const copies = entries.map(([key, value]) => [key, new Uint8Array(value)]);
+
+    const copies: Array<[string, Uint8Array]> = entries.map(([key, value]) => [
+      key,
+      new Uint8Array(value),
+    ]);
     return this.#run("readwrite", (store) => {
       for (const [key, value] of copies) store.put(value, key);
     });
   }
 
-  /**
-   * @param {string} key
-   * @param {Uint8Array} value
-   * @returns {Promise<void>}
-   */
-  save(key, value) {
+  save(key: string, value: Uint8Array): Promise<void> {
     return this.saveMany([[key, value]]);
   }
 
-  /**
-   * @param {string} key
-   * @returns {Promise<void>}
-   */
-  remove(key) {
+  remove(key: string): Promise<void> {
     return this.#run("readwrite", (store) => store.delete(key));
   }
 
-  /**
-   * @param {string} prefix
-   * @returns {Promise<string[]>}
-   */
-  list(prefix) {
+  list(prefix: string): Promise<string[]> {
     return this.#run("readonly", (store, done) => {
       const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
       const request = store.getAllKeys(range);
       request.onsuccess = () =>
-        done(request.result.filter(/** @returns {k is string} */ (k) => typeof k === "string"));
+        done(request.result.filter((k): k is string => typeof k === "string"));
     });
   }
 
-  /** @returns {Promise<void>} */
-  async close() {
+  async close(): Promise<void> {
     const opening = this.#db;
     this.#db = undefined;
     if (opening) {
@@ -138,16 +111,16 @@ export class IdbByteStore {
     }
   }
 
-  /** Delete the whole database (local recovery and retirement). @returns {Promise<void>} */
-  async destroy() {
+  /**
+   * Delete the whole database (local recovery and retirement).
+   */
+  async destroy(): Promise<void> {
     await this.close();
-    await /** @type {Promise<void>} */ (
-      new Promise((resolve, reject) => {
-        const request = indexedDB.deleteDatabase(this.#name);
-        request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
-        request.onblocked = () => resolve();
-      })
-    );
+    await (new Promise((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(this.#name);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => resolve();
+    }) as Promise<void>);
   }
 }

@@ -1,10 +1,9 @@
-// @ts-check
 import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.ts";
 import { ADMISSION_OUTCOMES } from "../shared/admission.ts";
-import { concat, DocStore } from "./doc-store.mjs";
-import { COMPACTION_READY, compactionStep } from "./compaction-machine.mjs";
-import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.mjs";
+import { concat, DocStore } from "./doc-store.ts";
+import { COMPACTION_READY, compactionStep } from "./compaction-machine.ts";
+import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.ts";
 
 // The Page host's side of plain Automerge sync. Each connection arrives
 // authenticated, with { principal, role, senderId, sessionId, expiresAt }.
@@ -26,7 +25,7 @@ import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.mjs";
 //   7. adopt the preview, reply (the ack), fan out to the other connections
 //   8. compact when the chunks outgrow the snapshot. The frame is already
 //      stored and acked, so a compaction failure is reported, not refused,
-//      and later writes back off (compaction-machine.mjs)
+//      and later writes back off (compaction-machine.ts)
 //
 // A refusal leaves the live doc and every sync state untouched. Changes the
 // host already holds are filtered in step 3, so re-sending accepted history is
@@ -34,212 +33,192 @@ import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.mjs";
 // it skips the role gate, claims, policy.admit and the receive limits, and is
 // never closed.
 //
-// Each browser connection has a receive queue bound (receive-queue.mjs) and
+// Each browser connection has a receive queue bound (receive-queue.ts) and
 // an ephemeral payload cap; going over either refuses the frame and closes the
 // socket. Every preview the host doesn't adopt is freed, and so is the live
 // doc an adopted preview replaces, unless it was handed to a reader.
 
-/** @typedef {import("./doc-store.mjs").ByteStore} ByteStore */
-/** @typedef {import("./doc-store.mjs").ByteStoreEntry} ByteStoreEntry */
-/** @typedef {import("./compaction-machine.mjs").CompactionState} CompactionState */
-/** @typedef {import("./receive-queue.mjs").ReceiveLimits} ReceiveLimits */
-/** @typedef {import("./receive-queue.mjs").ReceiveState} ReceiveState */
-/** @typedef {import("./receive-queue.mjs").ReceiveEvent} ReceiveEvent */
-/** @typedef {import("./wire.mjs").WireFrame} WireFrame */
-/** @typedef {import("./wire.mjs").SyncWireFrame} SyncWireFrame */
-/** @typedef {import("./wire.mjs").EphemeralWireFrame} EphemeralWireFrame */
-/** @typedef {import("./wire.mjs").EphemeralEnvelope} EphemeralEnvelope */
-/** @typedef {import("./wire.mjs").FrameEndpoint} FrameEndpoint */
-/** @typedef {import("./wire.mjs").WireTransport} WireTransport */
+export type ByteStore = import("./doc-store.ts").ByteStore;
+export type ByteStoreEntry = import("./doc-store.ts").ByteStoreEntry;
+export type CompactionState = import("./compaction-machine.ts").CompactionState;
+export type ReceiveLimits = import("./receive-queue.ts").ReceiveLimits;
+export type ReceiveState = import("./receive-queue.ts").ReceiveState;
+export type ReceiveEvent = import("./receive-queue.ts").ReceiveEvent;
+export type WireFrame = import("./wire.ts").WireFrame;
+export type SyncWireFrame = import("./wire.ts").SyncWireFrame;
+export type EphemeralWireFrame = import("./wire.ts").EphemeralWireFrame;
+export type EphemeralEnvelope = import("./wire.ts").EphemeralEnvelope;
+export type FrameEndpoint = import("./wire.ts").FrameEndpoint;
+export type WireTransport = import("./wire.ts").WireTransport;
 
-/** @typedef {A.Doc<Record<string, unknown>>} HostAutomergeDoc */
-/** @typedef {ReceiveLimits & { maxEphemeralBytes: number }} HostLimits */
-/** @typedef {{ code: number; reason: string }} RefusalClose */
-/** @typedef {"mutate" | "replay" | "retry" | "bridge"} TrustedOrigin */
+export type HostAutomergeDoc = A.Doc<Record<string, unknown>>;
+export type HostLimits = ReceiveLimits & { maxEphemeralBytes: number };
+export type RefusalClose = { code: number; reason: string };
+export type TrustedOrigin = "mutate" | "replay" | "retry" | "bridge";
 
-/**
- * @typedef {{
- *   fenceExempt?: boolean;
- *   admitted?: boolean;
- *   [key: string]: unknown;
- * }} TrustedContext
- */
+export type TrustedContext = {
+  fenceExempt?: boolean;
+  admitted?: boolean;
+  [key: string]: unknown;
+};
 
-/**
- * @typedef {Error & {
- *   code?: string;
- *   queued?: boolean;
- *   changes?: Uint8Array[];
- * }} SyncHostPersistError
- */
+export type SyncHostPersistError = Error & {
+  code?: string;
+  queued?: boolean;
+  changes?: Uint8Array[];
+};
 
-/**
- * @typedef {{
- *   host: true;
- *   firstSeen: number;
- *   principal?: undefined;
- *   displayName?: undefined;
- *   driver?: undefined;
- *   senderId?: undefined;
- * } | {
- *   host?: undefined;
- *   principal?: string;
- *   displayName?: string;
- *   driver?: string;
- *   senderId?: string;
- *   firstSeen: number;
- * }} ActorClaim
- */
+export type ActorClaim =
+  | {
+      host: true;
+      firstSeen: number;
+      principal?: undefined;
+      displayName?: undefined;
+      driver?: undefined;
+      senderId?: undefined;
+    }
+  | {
+      host?: undefined;
+      principal?: string | undefined;
+      displayName?: string | undefined;
+      driver?: string | undefined;
+      senderId?: string | undefined;
+      firstSeen: number;
+    };
 
-/** @typedef {(actor: string) => string | undefined} ActorPrincipalLookup */
+export type ActorPrincipalLookup = (actor: string) => string | undefined;
 
-/**
- * @typedef {{
- *   principal?: string;
- *   role?: string;
- *   senderId?: string;
- *   sessionId?: string;
- *   displayName?: string;
- *   driver?: string;
- *   expiresAt?: number;
- *   features?: readonly string[];
- *   formats?: readonly unknown[];
- *   trusted?: boolean;
- *   context?: TrustedContext;
- *   origin?: TrustedOrigin;
- *   [key: string]: unknown;
- * }} HostConnectionIdentity
- */
+export type HostConnectionIdentity = {
+  principal?: string;
+  role?: string;
+  senderId?: string;
+  sessionId?: string;
+  displayName?: string;
+  driver?: string;
+  expiresAt?: number;
+  features?: readonly string[];
+  formats?: readonly unknown[];
+  trusted?: boolean;
+  context?: TrustedContext;
+  origin?: TrustedOrigin;
+  [key: string]: unknown;
+};
 
-/**
- * @typedef {HostConnectionIdentity & {
- *   transport: WireTransport;
- *   closed: boolean;
- *   receive: ReceiveState;
- * }} HostConnection
- */
+export type HostConnection = HostConnectionIdentity & {
+  transport: WireTransport;
+  closed: boolean;
+  receive: ReceiveState;
+};
 
-/**
- * @typedef {{
- *   trusted: true;
- *   context: TrustedContext;
- *   origin: TrustedOrigin;
- *   principal?: string;
- *   closed?: false;
- * }} InternalTrustedActor
- */
+export type InternalTrustedActor = {
+  trusted: true;
+  context: TrustedContext;
+  origin: TrustedOrigin;
+  principal?: string;
+  closed?: false;
+};
 
-/** @typedef {HostConnection | InternalTrustedActor} AdmissionActor */
+export type AdmissionActor = HostConnection | InternalTrustedActor;
 
-/**
- * @typedef {Readonly<{ status: "durable" }>
- *   | {
- *       status: "failed";
- *       error: SyncHostPersistError;
- *       heads: string[];
- *       contexts: Record<string, TrustedContext>;
- *       pending: Uint8Array[];
- *     }} DurabilityState
- */
+export type DurabilityState =
+  | Readonly<{ status: "durable" }>
+  | {
+      status: "failed";
+      error: SyncHostPersistError;
+      heads: string[];
+      contexts: Record<string, TrustedContext>;
+      pending: Uint8Array[];
+    };
 
-/**
- * @typedef {{
- *   type: "failed";
- *   error: SyncHostPersistError;
- *   heads: string[];
- *   changes: Uint8Array[];
- *   context: TrustedContext;
- * } | { type: "repaired" } | { type: "refused" }} DurabilityEvent
- */
+export type DurabilityEvent =
+  | {
+      type: "failed";
+      error: SyncHostPersistError;
+      heads: string[];
+      changes: Uint8Array[];
+      context: TrustedContext;
+    }
+  | { type: "repaired" }
+  | { type: "refused" };
 
-/**
- * @typedef {{
- *   id: string;
- *   kind: string;
- *   live: HostAutomergeDoc | null;
- *   loading: Promise<HostAutomergeDoc> | null;
- *   reloadNeeded: boolean;
- *   conns: Map<HostConnection, A.SyncState>;
- *   queue: Promise<unknown>;
- *   durability: DurabilityState;
- *   publishedHeads: string[] | null;
- *   compaction: CompactionState;
- * }} HostDocument
- */
+export type HostDocument = {
+  id: string;
+  kind: string;
+  live: HostAutomergeDoc | null;
+  loading: Promise<HostAutomergeDoc> | null;
+  reloadNeeded: boolean;
+  conns: Map<HostConnection, A.SyncState>;
+  queue: Promise<unknown>;
+  durability: DurabilityState;
+  publishedHeads: string[] | null;
+  compaction: CompactionState;
+};
 
-/**
- * @typedef {{
- *   ms: number;
- *   waitMs: number;
- *   changes: number;
- *   bytes: number;
- * }} SyncRoundMetrics
- */
+export type SyncRoundMetrics = {
+  ms: number;
+  waitMs: number;
+  changes: number;
+  bytes: number;
+};
 
-/**
- * @typedef {{
- *   changes: number;
- *   bytes: number;
- * }} SyncRoundAccumulator
- */
+export type SyncRoundAccumulator = {
+  changes: number;
+  bytes: number;
+};
 
-/**
- * @typedef {{
- *   denied(conn: HostConnection, now: number): Refusal | null;
- *   canRead(conn: HostConnection, doc: HostDocument): boolean;
- *   canWrite(conn: HostConnection, doc: HostDocument): boolean;
- *   admit(
- *     conn: HostConnection,
- *     doc: HostDocument,
- *     live: HostAutomergeDoc,
- *     fresh: Uint8Array[],
- *     preview: HostAutomergeDoc,
- *     actorPrincipal: ActorPrincipalLookup,
- *   ): HostAutomergeDoc | Promise<HostAutomergeDoc>;
- *   admitTrusted(
- *     doc: HostDocument,
- *     live: HostAutomergeDoc,
- *     fresh: Uint8Array[],
- *     preview: HostAutomergeDoc,
- *     context: TrustedContext,
- *     conn: AdmissionActor,
- *     origin: TrustedOrigin,
- *   ): HostAutomergeDoc | Promise<HostAutomergeDoc>;
- *   admitted(
- *     conn: AdmissionActor,
- *     doc: HostDocument,
- *     fresh: Uint8Array[],
- *     claims: Map<string, ActorClaim>,
- *   ): void;
- *   joined(conn: HostConnection, doc: HostDocument): void;
- *   refused(conn: HostConnection, doc: HostDocument, error: Refusal): void;
- *   synced(conn: HostConnection, doc: HostDocument, round: SyncRoundMetrics): void;
- *   compactionFailed(doc: HostDocument, error: unknown, attempt: { failures: number }): void;
- *   released(conn: HostConnection): void;
- *   ephemeral?: (conn: HostConnection, doc: HostDocument, envelope: EphemeralEnvelope) => boolean;
- * }} SyncHostPolicy
- */
+export type SyncHostPolicy = {
+  denied(conn: HostConnection, now: number): Refusal | null;
+  canRead(conn: HostConnection, doc: HostDocument): boolean;
+  canWrite(conn: HostConnection, doc: HostDocument): boolean;
+  admit(
+    conn: HostConnection,
+    doc: HostDocument,
+    live: HostAutomergeDoc,
+    fresh: Uint8Array[],
+    preview: HostAutomergeDoc,
+    actorPrincipal: ActorPrincipalLookup,
+  ): HostAutomergeDoc | Promise<HostAutomergeDoc>;
+  admitTrusted(
+    doc: HostDocument,
+    live: HostAutomergeDoc,
+    fresh: Uint8Array[],
+    preview: HostAutomergeDoc,
+    context: TrustedContext,
+    conn: AdmissionActor,
+    origin: TrustedOrigin,
+  ): HostAutomergeDoc | Promise<HostAutomergeDoc>;
+  admitted(
+    conn: AdmissionActor,
+    doc: HostDocument,
+    fresh: Uint8Array[],
+    claims: Map<string, ActorClaim>,
+  ): void;
+  joined(conn: HostConnection, doc: HostDocument): void;
+  refused(conn: HostConnection, doc: HostDocument, error: Refusal): void;
+  synced(conn: HostConnection, doc: HostDocument, round: SyncRoundMetrics): void;
+  compactionFailed(doc: HostDocument, error: unknown, attempt: { failures: number }): void;
+  released(conn: HostConnection): void;
+  ephemeral?: (conn: HostConnection, doc: HostDocument, envelope: EphemeralEnvelope) => boolean;
+};
+
+export type HostEventMap = {
+  change: { id: string; patches: A.Patch[]; heads: string[] };
+  "heads-changed": { id: string; heads: string[] };
+  ephemeral: { id: string; senderId: string; message: EphemeralEnvelope };
+};
+
+export type SyncHostOptions = {
+  bytes: ByteStore;
+  policy?: Partial<SyncHostPolicy>;
+  hostId?: string;
+  now?: () => number;
+  limits?: Partial<HostLimits>;
+};
 
 /**
- * @typedef {{
- *   change: { id: string; patches: A.Patch[]; heads: string[] };
- *   "heads-changed": { id: string; heads: string[] };
- *   ephemeral: { id: string; senderId: string; message: EphemeralEnvelope };
- * }} HostEventMap
+ * Receive bounds per browser connection.
  */
-
-/**
- * @typedef {{
- *   bytes: ByteStore;
- *   policy?: Partial<SyncHostPolicy>;
- *   hostId?: string;
- *   now?: () => number;
- *   limits?: Partial<HostLimits>;
- * }} SyncHostOptions
- */
-
-/** Receive bounds per browser connection. @type {Readonly<HostLimits>} */
-export const HOST_LIMITS = Object.freeze({
+export const HOST_LIMITS: Readonly<HostLimits> = Object.freeze({
   ...RECEIVE_LIMITS,
   // Presence (a selection) is a few hundred bytes; the host fans each
   // message out to every reader.
@@ -251,12 +230,15 @@ export const HOST_LIMITS = Object.freeze({
  * code and reason when given (default 4400 `request_rejected`).
  */
 export class Refusal extends Error {
-  /**
-   * @param {string} code
-   * @param {string} message
-   * @param {{ fatal?: boolean; close?: RefusalClose }} [options]
-   */
-  constructor(code, message, { fatal = false, close } = {}) {
+  declare code;
+  declare fatal;
+  declare close;
+
+  constructor(
+    code: string,
+    message: string,
+    { fatal = false, close }: { fatal?: boolean; close?: RefusalClose } = {},
+  ) {
     super(message);
     this.code = code;
     this.fatal = fatal;
@@ -265,22 +247,17 @@ export class Refusal extends Error {
 }
 
 const ACTOR_PREFIX = "actor/";
-/** @type {Record<string, readonly string[]>} */
-const WRITE_ROLES = {
+
+const WRITE_ROLES: Record<string, readonly string[]> = {
   page: ["owner", "editor"],
   comments: ["owner", "editor", "commenter"],
 };
-/** @type {readonly string[]} */
-const READ_ROLES = ["owner", "editor", "commenter", "viewer"];
 
-/** @type {Readonly<{ status: "durable" }>} */
-const DURABLE = Object.freeze({ status: "durable" });
-/**
- * @param {DurabilityState} state
- * @param {DurabilityEvent} event
- * @returns {DurabilityState}
- */
-function durabilityStep(state, event) {
+const READ_ROLES: readonly string[] = ["owner", "editor", "commenter", "viewer"];
+
+const DURABLE: Readonly<{ status: "durable" }> = Object.freeze({ status: "durable" });
+
+function durabilityStep(state: DurabilityState, event: DurabilityEvent): DurabilityState {
   if (event.type === "failed") {
     const prevHeads = state.status === "failed" ? state.heads : [];
     const prevContexts = state.status === "failed" ? state.contexts : {};
@@ -307,8 +284,10 @@ function durabilityStep(state, event) {
   return state;
 }
 
-/** Lease expiry and role checks; the worker supplies its own policy. @type {SyncHostPolicy} */
-export const defaultPolicy = {
+/**
+ * Lease expiry and role checks; the worker supplies its own policy.
+ */
+export const defaultPolicy: SyncHostPolicy = {
   denied(conn, now) {
     if (conn.expiresAt !== undefined && conn.expiresAt <= now)
       return new Refusal("expired", "The connection's lease has expired", {
@@ -344,22 +323,27 @@ export const defaultPolicy = {
 };
 
 export class SyncHost {
-  /** @type {ByteStore} */
-  #bytes;
-  /** @type {Map<string, ActorClaim>} */
-  #actors = new Map();
-  /** @type {Map<string, string | undefined>} */
-  #reserved = new Map();
-  /** @type {Map<string, HostDocument>} */
-  #docs = new Map();
-  /** @type {Set<HostConnection>} */
-  #conns = new Set();
-  /** @type {Map<keyof HostEventMap, Set<(payload: unknown) => void>>} */
-  #listeners = new Map();
-  /** @type {WeakSet<object>} */
-  #borrowed = new WeakSet();
-  /** @type {string | undefined} */
-  hostActorPrefix;
+  declare store;
+  declare policy: SyncHostPolicy;
+  declare hostId;
+  declare now;
+  declare limits: HostLimits;
+
+  #bytes: ByteStore;
+
+  #actors: Map<string, ActorClaim> = new Map();
+
+  #reserved: Map<string, string | undefined> = new Map();
+
+  #docs: Map<string, HostDocument> = new Map();
+
+  #conns: Set<HostConnection> = new Set();
+
+  #listeners: Map<keyof HostEventMap, Set<(payload: unknown) => void>> = new Map();
+
+  #borrowed: WeakSet<object> = new WeakSet();
+
+  hostActorPrefix: string | undefined;
   stats = {
     admitted: 0,
     refused: 0,
@@ -369,40 +353,41 @@ export class SyncHost {
     freed: 0,
   };
 
-  /** @param {SyncHostOptions} options */
-  constructor({ bytes, policy = {}, hostId = "pages-host", now = () => Date.now(), limits = {} }) {
+  constructor({
+    bytes,
+    policy = {},
+    hostId = "pages-host",
+    now = () => Date.now(),
+    limits = {},
+  }: SyncHostOptions) {
     this.#bytes = bytes;
     this.store = new DocStore(bytes);
-    /** @type {SyncHostPolicy} */
+
     this.policy = { ...defaultPolicy, ...policy };
     this.hostId = hostId;
     this.now = now;
-    /** @type {HostLimits} */
+
     this.limits = { ...HOST_LIMITS, ...limits };
   }
 
-  /** Read stored actor claims. Call once before accepting connections. @returns {Promise<this>} */
-  async load() {
+  /**
+   * Read stored actor claims. Call once before accepting connections.
+   */
+  async load(): Promise<this> {
     for (const key of await this.#bytes.list(ACTOR_PREFIX)) {
       const bytes = await this.#bytes.load(key);
-      if (bytes)
-        this.#actors.set(
-          key.slice(ACTOR_PREFIX.length),
-          /** @type {ActorClaim} */ (cbor.decode(bytes)),
-        );
+      if (bytes) this.#actors.set(key.slice(ACTOR_PREFIX.length), cbor.decode(bytes) as ActorClaim);
     }
     return this;
   }
 
-  /** Declare a document this host serves. Its live doc loads on first use.
-   * One id is one document of one kind: declaring a served id under another
-   * kind (a derived id that equals the Page's own, say) is refused, so no
-   * document is ever written under two kinds' rules.
-   * @param {string} id
-   * @param {string} [kind]
-   * @returns {HostDocument}
+  /**
+   * Declare a document this host serves. Its live doc loads on first use.
+   *  One id is one document of one kind: declaring a served id under another
+   *  kind (a derived id that equals the Page's own, say) is refused, so no
+   *  document is ever written under two kinds' rules.
    */
-  register(id, kind = "page") {
+  register(id: string, kind: string = "page"): HostDocument {
     let doc = this.#docs.get(id);
     if (doc && doc.kind !== kind)
       throw Object.assign(
@@ -429,12 +414,8 @@ export class SyncHost {
 
   /**
    * Host-created history (a new Page or comments genesis) as the first snapshot.
-   * @param {string} id
-   * @param {string} kind
-   * @param {HostAutomergeDoc} automergeDoc
-   * @returns {Promise<HostDocument>}
    */
-  async seed(id, kind, automergeDoc) {
+  async seed(id: string, kind: string, automergeDoc: HostAutomergeDoc): Promise<HostDocument> {
     const doc = this.register(id, kind);
     await this.#run(doc, async () => {
       const live = await this.#live(doc);
@@ -454,64 +435,50 @@ export class SyncHost {
     return doc;
   }
 
-  /** Borrow the committed root synchronously; null until document(id) loads it.
-   * Readers must not mutate or free it. Clone before changing it.
-   * @param {string} id
-   * @returns {HostAutomergeDoc | null}
+  /**
+   * Borrow the committed root synchronously; null until document(id) loads it.
+   *  Readers must not mutate or free it. Clone before changing it.
    */
-  doc(id) {
+  doc(id: string): HostAutomergeDoc | null {
     return this.#borrow(this.#docs.get(id)?.live ?? null);
   }
 
   /**
    * The borrowed live document, loading it from storage if needed.
-   * @param {string} id
-   * @returns {Promise<HostAutomergeDoc | null>}
    */
-  async document(id) {
+  async document(id: string): Promise<HostAutomergeDoc | null> {
     const doc = this.#docs.get(id);
     return doc ? this.#borrow(await this.#live(doc)) : null;
   }
 
-  /**
-   * @template {keyof HostEventMap} K
-   * @param {K} event
-   * @param {(payload: HostEventMap[K]) => void} listener
-   * @returns {this}
-   */
-  on(event, listener) {
+  on<K extends keyof HostEventMap>(event: K, listener: (payload: HostEventMap[K]) => void): this {
     let set = this.#listeners.get(event);
     if (!set) {
       set = new Set();
       this.#listeners.set(event, set);
     }
-    set.add(/** @type {(payload: unknown) => void} */ (listener));
+    set.add(listener as (payload: unknown) => void);
+    return this;
+  }
+
+  off<K extends keyof HostEventMap>(event: K, listener: (payload: HostEventMap[K]) => void): this {
+    this.#listeners.get(event)?.delete(listener as (payload: unknown) => void);
     return this;
   }
 
   /**
-   * @template {keyof HostEventMap} K
-   * @param {K} event
-   * @param {(payload: HostEventMap[K]) => void} listener
-   * @returns {this}
+   * Trusted host edits pass admitTrusted and share admission and storage.
+   *  fn is synchronous. Actors must belong to the configured host namespace.
+   *  An append rejection with error.queued=true retains this call's exact
+   *  changes: do not re-run fn; await durable(id) to confirm it. A prerequisite
+   *  retry failure has code pending_retry_failed and queued=false: this call
+   *  did not run, so retry it after storage recovers.
    */
-  off(event, listener) {
-    this.#listeners.get(event)?.delete(/** @type {(payload: unknown) => void} */ (listener));
-    return this;
-  }
-
-  /** Trusted host edits pass admitTrusted and share admission and storage.
-   * fn is synchronous. Actors must belong to the configured host namespace.
-   * An append rejection with error.queued=true retains this call's exact
-   * changes: do not re-run fn; await durable(id) to confirm it. A prerequisite
-   * retry failure has code pending_retry_failed and queued=false: this call
-   * did not run, so retry it after storage recovers.
-   * @param {string} id
-   * @param {A.ChangeFn<Record<string, unknown>>} fn
-   * @param {{ actor?: string }} [options]
-   * @returns {Promise<{ heads: string[]; changes: Uint8Array[] }>}
-   */
-  mutate(id, fn, { actor } = {}) {
+  mutate(
+    id: string,
+    fn: A.ChangeFn<Record<string, unknown>>,
+    { actor }: { actor?: string } = {},
+  ): Promise<{ heads: string[]; changes: Uint8Array[] }> {
     if (!this.hostActorPrefix) throw new Error("mutate requires hostActorPrefix");
     actor ??=
       this.hostActorPrefix +
@@ -523,14 +490,15 @@ export class SyncHost {
     return this.#mutate(id, (clone) => A.change(clone, fn), { actor });
   }
 
-  /** Replay exact recorded bytes, including a dependency-reversed closure.
-   * The queued/pending_retry_failed error contract is the same as mutate.
-   * @param {string} id
-   * @param {ReadonlyArray<Uint8Array>} changes
-   * @param {{ fenceExempt?: boolean }} [options]
-   * @returns {Promise<{ heads: string[]; changes: Uint8Array[] }>}
+  /**
+   * Replay exact recorded bytes, including a dependency-reversed closure.
+   *  The queued/pending_retry_failed error contract is the same as mutate.
    */
-  applyChanges(id, changes, { fenceExempt = false } = {}) {
+  applyChanges(
+    id: string,
+    changes: ReadonlyArray<Uint8Array>,
+    { fenceExempt = false }: { fenceExempt?: boolean } = {},
+  ): Promise<{ heads: string[]; changes: Uint8Array[] }> {
     // Own the queued input; callers may reuse their journal buffers meanwhile.
     const bytes = concat(changes);
     return this.#mutate(
@@ -544,15 +512,13 @@ export class SyncHost {
     );
   }
 
-  /**
-   * @param {string} id
-   * @param {(clone: HostAutomergeDoc) => HostAutomergeDoc} build
-   * @param {A.InitOptions<Record<string, unknown>> | undefined} options
-   * @param {TrustedContext} [context]
-   * @param {TrustedOrigin} [origin]
-   * @returns {Promise<{ heads: string[]; changes: Uint8Array[] }>}
-   */
-  #mutate(id, build, options, context = {}, origin = "mutate") {
+  #mutate(
+    id: string,
+    build: (clone: HostAutomergeDoc) => HostAutomergeDoc,
+    options: A.InitOptions<Record<string, unknown>> | undefined,
+    context: TrustedContext = {},
+    origin: TrustedOrigin = "mutate",
+  ): Promise<{ heads: string[]; changes: Uint8Array[] }> {
     const doc = this.#docs.get(id);
     if (!doc) return Promise.reject(new Error(`Unknown document ${id}`));
     return this.#run(doc, async () => {
@@ -561,13 +527,16 @@ export class SyncHost {
       } catch (cause) {
         if (
           cause instanceof Error &&
-          /** @type {SyncHostPersistError} */ (cause).code === "pending_retry_refused"
+          (cause as SyncHostPersistError).code === "pending_retry_refused"
         )
           throw cause;
-        /** @type {SyncHostPersistError} */
-        const error = new Error("Earlier pending changes could not be persisted; retry this call", {
-          cause,
-        });
+
+        const error: SyncHostPersistError = new Error(
+          "Earlier pending changes could not be persisted; retry this call",
+          {
+            cause,
+          },
+        );
         error.code = "pending_retry_failed";
         error.queued = false;
         throw error;
@@ -575,8 +544,8 @@ export class SyncHost {
       const live = await this.#live(doc);
       const clone = A.clone(live, options);
       let preview = clone;
-      /** @type {HostAutomergeDoc | null | undefined} */
-      let next;
+
+      let next: HostAutomergeDoc | null | undefined;
       try {
         preview = build(clone);
         next = await this.#admitPreview({ trusted: true, context, origin }, doc, live, preview, {
@@ -597,12 +566,11 @@ export class SyncHost {
     });
   }
 
-  /** Fence earlier work and retry pending trusted bytes. Failures clear only
-   * when their exact heads are contained in stored-and-adopted history.
-   * @param {string} id
-   * @returns {Promise<void>}
+  /**
+   * Fence earlier work and retry pending trusted bytes. Failures clear only
+   *  when their exact heads are contained in stored-and-adopted history.
    */
-  durable(id) {
+  durable(id: string): Promise<void> {
     const doc = this.#docs.get(id);
     if (!doc) return Promise.reject(new Error(`Unknown document ${id}`));
     return this.#run(doc, async () => {
@@ -612,32 +580,29 @@ export class SyncHost {
     });
   }
 
-  /** Resolves once the work queued for `id` so far has run: every frame
-   * handed over before the call is applied or refused, and its `change`
-   * listeners have run. Never rejects; an unknown `id` resolves at once.
-   * @param {string} id
-   * @returns {Promise<void>}
+  /**
+   * Resolves once the work queued for `id` so far has run: every frame
+   *  handed over before the call is applied or refused, and its `change`
+   *  listeners have run. Never rejects; an unknown `id` resolves at once.
    */
-  async settled(id) {
+  async settled(id: string): Promise<void> {
     await this.#docs.get(id)?.queue;
   }
 
-  /** Heads of the last durable commit (what /api/saved reports).
-   * @param {string} id
-   * @returns {Promise<string[]>}
+  /**
+   * Heads of the last durable commit (what /api/saved reports).
    */
-  async durableHeads(id) {
+  async durableHeads(id: string): Promise<string[]> {
     const doc = this.#docs.get(id);
     if (!doc) return [];
     await doc.queue;
     return (await this.store.open(id))?.heads ?? [];
   }
 
-  /** Unregister before draining, so arriving frames cannot resurrect removed history.
-   * @param {string} id
-   * @returns {Promise<void>}
+  /**
+   * Unregister before draining, so arriving frames cannot resurrect removed history.
    */
-  async remove(id) {
+  async remove(id: string): Promise<void> {
     const doc = this.#docs.get(id);
     if (doc) {
       this.#docs.delete(id);
@@ -648,10 +613,10 @@ export class SyncHost {
     await this.store.remove(id);
   }
 
-  /** Close transports and drain admitted work without removing durable history.
-   * @returns {Promise<void>}
+  /**
+   * Close transports and drain admitted work without removing durable history.
    */
-  async close() {
+  async close(): Promise<void> {
     await Promise.all(
       [...this.#conns].map(
         (conn) =>
@@ -670,30 +635,28 @@ export class SyncHost {
     this.#listeners.clear();
   }
 
-  /** @param {string} actor @returns {ActorClaim | undefined} */
-  actor(actor) {
+  actor(actor: string): ActorClaim | undefined {
     return this.#actors.get(actor);
   }
 
-  /** @returns {Map<string, ActorClaim>} */
-  actors() {
+  actors(): Map<string, ActorClaim> {
     return new Map(this.#actors);
   }
 
-  /** @returns {HostConnection[]} */
-  connections() {
+  connections(): HostConnection[] {
     return [...this.#conns];
   }
 
-  /**
-   * @template {HostConnectionIdentity} [T=HostConnectionIdentity]
-   * @param {WireTransport} transport
-   * @param {T} identity
-   * @returns {T & { transport: WireTransport; closed: boolean; receive: ReceiveState }}
-   */
-  accept(transport, identity) {
-    /** @type {T & { transport: WireTransport; closed: boolean; receive: ReceiveState }} */
-    const conn = { transport, ...identity, closed: false, receive: RECEIVE_OPEN };
+  accept<T extends HostConnectionIdentity = HostConnectionIdentity>(
+    transport: WireTransport,
+    identity: T,
+  ): T & { transport: WireTransport; closed: boolean; receive: ReceiveState } {
+    const conn: T & { transport: WireTransport; closed: boolean; receive: ReceiveState } = {
+      transport,
+      ...identity,
+      closed: false,
+      receive: RECEIVE_OPEN,
+    };
     this.#conns.add(conn);
     transport.onMessage((frame) => this.#onFrame(conn, frame));
     transport.onClose(() => {
@@ -705,14 +668,13 @@ export class SyncHost {
     return conn;
   }
 
-  /** Re-attach a rehydrated hibernated connection to documents it had joined
-   * before Durable Object eviction, with fresh Automerge sync state. When a
-   * document is already loaded (e.g. after boot journal replay), kick off a
-   * sync round immediately so idle tabs do not miss recovered edits.
-   * @param {HostConnection} conn
-   * @param {Iterable<string>} docIds
+  /**
+   * Re-attach a rehydrated hibernated connection to documents it had joined
+   *  before Durable Object eviction, with fresh Automerge sync state. When a
+   *  document is already loaded (e.g. after boot journal replay), kick off a
+   *  sync round immediately so idle tabs do not miss recovered edits.
    */
-  rejoin(conn, docIds) {
+  rejoin(conn: HostConnection, docIds: Iterable<string>) {
     for (const id of docIds) {
       const doc = this.#docs.get(id);
       if (!doc || !(conn.trusted || this.policy.canRead(conn, doc))) continue;
@@ -736,22 +698,24 @@ export class SyncHost {
 
   /**
    * Close every connection the predicate selects with an application code.
-   * @param {(conn: HostConnection) => boolean} predicate
-   * @param {number} [code]
-   * @param {string} [reason]
    */
-  disconnect(predicate, code = 4409, reason = "access_changed") {
+  disconnect(
+    predicate: (conn: HostConnection) => boolean,
+    code: number = 4409,
+    reason: string = "access_changed",
+  ) {
     for (const conn of [...this.#conns])
       if (!conn.trusted && predicate(conn)) conn.transport.close(code, reason);
   }
 
   /**
    * Send a host message to every reader of `id` (or one connection).
-   * @param {string} id
-   * @param {EphemeralEnvelope} envelope
-   * @param {{ to?: HostConnection; sender?: FrameEndpoint }} [options]
    */
-  broadcast(id, envelope, { to, sender } = {}) {
+  broadcast(
+    id: string,
+    envelope: EphemeralEnvelope,
+    { to, sender }: { to?: HostConnection; sender?: FrameEndpoint } = {},
+  ) {
     const doc = this.#docs.get(id);
     if (!doc) return;
     for (const conn of to ? [to] : doc.conns.keys())
@@ -764,11 +728,7 @@ export class SyncHost {
         });
   }
 
-  /**
-   * @param {HostConnection} conn
-   * @param {WireFrame} frame
-   */
-  #onFrame(conn, frame) {
+  #onFrame(conn: HostConnection, frame: WireFrame) {
     const doc = this.#docs.get(frame.doc);
     if (!doc || !(conn.trusted || this.policy.canRead(conn, doc))) {
       conn.transport.send({
@@ -820,10 +780,8 @@ export class SyncHost {
 
   /**
    * A close or settle on the receive queue, and its release effect.
-   * @param {HostConnection} conn
-   * @param {ReceiveEvent} event
    */
-  #receive(conn, event) {
+  #receive(conn: HostConnection, event: ReceiveEvent) {
     const { state, effect } = receiveStep(conn.receive, event, this.limits);
     conn.receive = state;
     if (effect !== "release" || conn.trusted) return;
@@ -834,12 +792,7 @@ export class SyncHost {
     }
   }
 
-  /**
-   * @template {HostAutomergeDoc | null} T
-   * @param {T} doc
-   * @returns {T}
-   */
-  #borrow(doc) {
+  #borrow<T extends HostAutomergeDoc | null>(doc: T): T {
     // Roots/views share a WASM handle. Track that handle, not a JS root. Legacy
     // doc() consumers retain snapshots across awaits without release callbacks,
     // so exposed handles use Automerge's GC finalizer instead of explicit free.
@@ -849,12 +802,7 @@ export class SyncHost {
     return doc;
   }
 
-  /**
-   * @template {keyof HostEventMap} K
-   * @param {K} event
-   * @param {HostEventMap[K]} payload
-   */
-  #emit(event, payload) {
+  #emit<K extends keyof HostEventMap>(event: K, payload: HostEventMap[K]) {
     // Snapshot subscriptions so listeners added during delivery wait for the next event.
     const listeners = [...(this.#listeners.get(event) ?? [])];
     for (const listener of listeners)
@@ -865,11 +813,7 @@ export class SyncHost {
       }
   }
 
-  /**
-   * @param {HostDocument} doc
-   * @param {HostConnection} [origin]
-   */
-  #committed(doc, origin) {
+  #committed(doc: HostDocument, origin?: HostConnection) {
     const live = doc.live;
     if (!live) return;
     const heads = A.getHeads(live);
@@ -892,11 +836,7 @@ export class SyncHost {
     this.#fanOut(doc, origin);
   }
 
-  /**
-   * @param {HostDocument} doc
-   * @param {HostAutomergeDoc} live
-   */
-  #repair(doc, live) {
+  #repair(doc: HostDocument, live: HostAutomergeDoc) {
     if (doc.durability.status !== "failed") return;
     if (A.hasHeads(live, doc.durability.heads))
       doc.durability = durabilityStep(doc.durability, { type: "repaired" });
@@ -909,25 +849,23 @@ export class SyncHost {
       };
   }
 
-  /**
-   * @param {HostDocument} doc
-   * @returns {Promise<void>}
-   */
-  async #retryPending(doc) {
+  async #retryPending(doc: HostDocument): Promise<void> {
     if (doc.durability.status !== "failed" || !doc.durability.pending.length) return;
     const live = await this.#live(doc);
-    if (doc.durability.status !== "failed" || !doc.durability.pending.length) return;
+    if (doc.durability.status !== "failed") return;
     // A retry carries only the capability captured with these exact bytes.
     // A later internal operation must never exempt an earlier ordinary write.
     const { pending, contexts } = doc.durability;
-    const context = contexts[A.decodeChange(pending[0]).hash] ?? {};
+    const [first] = pending;
+    if (!first) return;
+    const context = contexts[A.decodeChange(first).hash] ?? {};
     const end = pending.findIndex(
       (bytes) =>
         !!contexts[A.decodeChange(bytes).hash]?.fenceExempt !== !!context.fenceExempt ||
         !!contexts[A.decodeChange(bytes).hash]?.admitted !== !!context.admitted,
     );
-    /** @type {HostAutomergeDoc | null} */
-    let next;
+
+    let next: HostAutomergeDoc | null;
     try {
       next = await this.#admit(
         { trusted: true, context, origin: "retry" },
@@ -957,9 +895,8 @@ export class SyncHost {
 
   /**
    * Free an unexposed Automerge handle the host no longer holds.
-   * @param {HostAutomergeDoc} automergeDoc
    */
-  #free(automergeDoc) {
+  #free(automergeDoc: HostAutomergeDoc) {
     if (this.#borrowed.has(A.getBackend(automergeDoc))) return;
     try {
       A.free(automergeDoc);
@@ -969,13 +906,7 @@ export class SyncHost {
     }
   }
 
-  /**
-   * @template T
-   * @param {HostDocument} doc
-   * @param {() => Promise<T>} work
-   * @returns {Promise<T>}
-   */
-  #run(doc, work) {
+  #run<T>(doc: HostDocument, work: () => Promise<T>): Promise<T> {
     const run = doc.queue
       .catch(() => {})
       .then(async () => {
@@ -986,11 +917,7 @@ export class SyncHost {
     return run;
   }
 
-  /**
-   * @param {HostDocument} doc
-   * @returns {Promise<HostAutomergeDoc>}
-   */
-  async #live(doc) {
+  async #live(doc: HostDocument): Promise<HostAutomergeDoc> {
     if (doc.live && !doc.reloadNeeded) return doc.live;
     doc.loading ??= (doc.reloadNeeded ? this.load() : Promise.resolve())
       .then(() => this.store.read(doc.id))
@@ -1000,7 +927,7 @@ export class SyncHost {
           ? A.load(
               concat(
                 [stored.snapshot, ...stored.chunks].filter(
-                  /** @returns {part is Uint8Array} */ (part) => part !== null,
+                  (part): part is Uint8Array => part !== null,
                 ),
               ),
             )
@@ -1019,13 +946,7 @@ export class SyncHost {
     return doc.loading;
   }
 
-  /**
-   * @param {HostConnection} conn
-   * @param {HostDocument} doc
-   * @param {SyncWireFrame} frame
-   * @param {number} received
-   */
-  async #sync(conn, doc, frame, received) {
+  async #sync(conn: HostConnection, doc: HostDocument, frame: SyncWireFrame, received: number) {
     const started = this.now();
     let live = await this.#live(doc);
     if (conn.closed) return;
@@ -1035,10 +956,10 @@ export class SyncHost {
     let state = doc.conns.get(conn) ?? A.initSyncState();
     let message = frame.m;
     const decoded = message ? A.decodeSyncMessage(message) : null;
-    /** @type {HostAutomergeDoc | null} */
-    let replaced = null;
-    /** @type {SyncRoundAccumulator} */
-    const round = { changes: 0, bytes: 0 };
+
+    let replaced: HostAutomergeDoc | null = null;
+
+    const round: SyncRoundAccumulator = { changes: 0, bytes: 0 };
     if (decoded?.changes.length) {
       if (!conn.trusted && !this.policy.canWrite(conn, doc)) {
         this.stats.stripped += decoded.changes.length;
@@ -1052,8 +973,8 @@ export class SyncHost {
     if (message) [live, state] = A.receiveSyncMessage(live, state, message);
     doc.live = live;
     if (replaced) this.#free(replaced);
-    /** @type {Uint8Array | null} */
-    let reply;
+
+    let reply: Uint8Array | null;
     [state, reply] = A.generateSyncMessage(live, state);
     doc.conns.set(conn, state);
     conn.transport.send({
@@ -1082,9 +1003,8 @@ export class SyncHost {
   /**
    * Fold the chunks into one snapshot, after the ack. The frame's history is
    * already stored, so a failure is reported and left for the next write.
-   * @param {HostDocument} doc
    */
-  async #compact(doc) {
+  async #compact(doc: HostDocument) {
     const live = doc.live;
     if (!live || !this.store.wantsCompaction(doc.id)) return;
     const due = compactionStep(doc.compaction, { type: "due" });
@@ -1110,25 +1030,25 @@ export class SyncHost {
   /**
    * Steps 3-6. Returns the admitted doc, or null when nothing was new. The
    * preview is a clone of `live`; it is freed unless it is returned.
-   * @param {AdmissionActor} conn
-   * @param {HostDocument} doc
-   * @param {HostAutomergeDoc} live
-   * @param {ReadonlyArray<Uint8Array>} changes
-   * @param {SyncRoundAccumulator} round
-   * @returns {Promise<HostAutomergeDoc | null>}
    */
-  async #admit(conn, doc, live, changes, round) {
+  async #admit(
+    conn: AdmissionActor,
+    doc: HostDocument,
+    live: HostAutomergeDoc,
+    changes: ReadonlyArray<Uint8Array>,
+    round: SyncRoundAccumulator,
+  ): Promise<HostAutomergeDoc | null> {
     const clone = A.clone(live);
-    /** @type {HostAutomergeDoc} */
-    let preview;
+
+    let preview: HostAutomergeDoc;
     try {
       preview = A.loadIncremental(clone, concat(changes));
     } catch {
       this.#free(clone);
       throw new Refusal("malformed_change", "A change could not be loaded");
     }
-    /** @type {HostAutomergeDoc | null | undefined} */
-    let admitted;
+
+    let admitted: HostAutomergeDoc | null | undefined;
     try {
       admitted = await this.#admitPreview(conn, doc, live, preview, round);
       return admitted;
@@ -1137,22 +1057,20 @@ export class SyncHost {
     }
   }
 
-  /**
-   * @param {AdmissionActor} conn
-   * @param {HostDocument} doc
-   * @param {HostAutomergeDoc} live
-   * @param {HostAutomergeDoc} preview
-   * @param {SyncRoundAccumulator} round
-   * @returns {Promise<HostAutomergeDoc | null>}
-   */
-  async #admitPreview(conn, doc, live, preview, round) {
+  async #admitPreview(
+    conn: AdmissionActor,
+    doc: HostDocument,
+    live: HostAutomergeDoc,
+    preview: HostAutomergeDoc,
+    round: SyncRoundAccumulator,
+  ): Promise<HostAutomergeDoc | null> {
     const heads = A.getHeads(live);
     if (A.getMissingDeps(preview, []).length)
       throw new Refusal("missing_dependencies", "A change arrived before its dependencies");
     const fresh = A.getChangesSince(preview, heads);
     if (!fresh.length) return null;
-    /** @type {Map<string, ActorClaim>} */
-    const claims = new Map();
+
+    const claims: Map<string, ActorClaim> = new Map();
     for (const bytes of fresh) {
       const { actor } = A.decodeChange(bytes);
       // This namespace belongs to the host, including actors not seen yet.
@@ -1208,13 +1126,14 @@ export class SyncHost {
 
   /**
    * Steps 4 (re-check after policy.admit) and 6: claims and history, stored.
-   * @param {AdmissionActor} conn
-   * @param {HostDocument} doc
-   * @param {Uint8Array[]} fresh
-   * @param {HostAutomergeDoc} next
-   * @param {Map<string, ActorClaim>} claims
    */
-  async #persist(conn, doc, fresh, next, claims) {
+  async #persist(
+    conn: AdmissionActor,
+    doc: HostDocument,
+    fresh: Uint8Array[],
+    next: HostAutomergeDoc,
+    claims: Map<string, ActorClaim>,
+  ) {
     if (!conn.trusted) {
       if (conn.closed) throw new Refusal("closed", "The connection closed during admission");
       // policy.admit may await: re-check that no other document claimed
@@ -1225,16 +1144,19 @@ export class SyncHost {
     }
     for (const actor of claims.keys()) this.#reserved.set(actor, conn.principal);
     try {
-      /** @type {ByteStoreEntry[]} */
-      const extra = [...claims].map(([actor, claim]) => [ACTOR_PREFIX + actor, cbor.encode(claim)]);
+      const extra: ByteStoreEntry[] = [...claims].map(([actor, claim]) => [
+        ACTOR_PREFIX + actor,
+        cbor.encode(claim),
+      ]);
       await this.store.append(doc.id, concat(fresh), A.getHeads(next), extra);
       for (const [actor, claim] of claims) this.#actors.set(actor, claim);
       this.#repair(doc, next);
     } catch (error) {
       // Only trusted attempts may be replayed without browser authorization.
       // Keep our own bytes: callers can journal or modify error.changes.
-      /** @type {SyncHostPersistError} */
-      const err = error instanceof Error ? error : new Error(String(error), { cause: error });
+
+      const err: SyncHostPersistError =
+        error instanceof Error ? error : new Error(String(error), { cause: error });
       if (conn.trusted) {
         const changes = fresh.map((bytes) => bytes.slice());
         err.changes = fresh.map((bytes) => bytes.slice());
@@ -1262,21 +1184,13 @@ export class SyncHost {
 
   /**
    * The principal an actor is (or, in this admission, would be) claimed by.
-   * @param {string} actor
-   * @param {Map<string, ActorClaim>} claims
-   * @param {AdmissionActor} conn
-   * @returns {string | undefined}
    */
-  #owner(actor, claims, conn) {
+  #owner(actor: string, claims: Map<string, ActorClaim>, conn: AdmissionActor): string | undefined {
     if (claims.has(actor)) return conn.principal;
     return this.#actors.get(actor)?.principal ?? this.#reserved.get(actor);
   }
 
-  /**
-   * @param {AdmissionActor} conn
-   * @returns {ActorClaim}
-   */
-  #claim(conn) {
+  #claim(conn: AdmissionActor): ActorClaim {
     return conn.trusted
       ? { host: true, firstSeen: this.now() }
       : {
@@ -1288,11 +1202,7 @@ export class SyncHost {
         };
   }
 
-  /**
-   * @param {HostConnection} conn
-   * @param {HostDocument} doc
-   */
-  #join(conn, doc) {
+  #join(conn: HostConnection, doc: HostDocument) {
     if (doc.conns.has(conn)) return;
     doc.conns.set(conn, A.initSyncState());
     try {
@@ -1302,12 +1212,7 @@ export class SyncHost {
     }
   }
 
-  /**
-   * @param {HostConnection} conn
-   * @param {HostDocument} doc
-   * @returns {boolean}
-   */
-  #deliverable(conn, doc) {
+  #deliverable(conn: HostConnection, doc: HostDocument): boolean {
     if (conn.closed) return false;
     if (conn.trusted) return true;
     const denied = this.policy.denied(conn, this.now());
@@ -1317,11 +1222,7 @@ export class SyncHost {
     return false;
   }
 
-  /**
-   * @param {HostDocument} doc
-   * @param {HostConnection} [origin]
-   */
-  #fanOut(doc, origin) {
+  #fanOut(doc: HostDocument, origin?: HostConnection) {
     const live = doc.live;
     if (!live) return;
     for (const [conn, state] of doc.conns) {
@@ -1339,13 +1240,12 @@ export class SyncHost {
     }
   }
 
-  /**
-   * @param {HostConnection} conn
-   * @param {HostDocument} doc
-   * @param {{ r?: number } | WireFrame} frame
-   * @param {unknown} error
-   */
-  #refuse(conn, doc, frame, error) {
+  #refuse(
+    conn: HostConnection,
+    doc: HostDocument,
+    frame: { r?: number } | WireFrame,
+    error: unknown,
+  ) {
     const refusal =
       error instanceof Refusal ? error : new Refusal("io", "The host couldn't store this change");
     this.stats.refused++;
@@ -1370,12 +1270,7 @@ export class SyncHost {
       );
   }
 
-  /**
-   * @param {HostConnection} conn
-   * @param {HostDocument} doc
-   * @param {EphemeralWireFrame} frame
-   */
-  #ephemeral(conn, doc, frame) {
+  #ephemeral(conn: HostConnection, doc: HostDocument, frame: EphemeralWireFrame) {
     if (!conn.trusted && frame.e.payload.byteLength > this.limits.maxEphemeralBytes)
       return this.#refuse(
         conn,

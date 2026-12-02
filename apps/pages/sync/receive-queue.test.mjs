@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.mjs";
+import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.ts";
 
 const limits = { maxFrames: 2, maxBytes: 100 };
 const open = (frames, bytes) => ({ phase: "open", frames, bytes });

@@ -1,4 +1,3 @@
-// @ts-check
 // Per-connection bound on the sync frames the Page host has taken from a
 // socket but not finished. A frame counts from arrival until its admission
 // run settles (stored and acked, or refused), so the bound covers frames
@@ -17,43 +16,40 @@
 // "release" reports that the closed connection has nothing left running, so
 // anything it reported (a refusal, a round) has been reported.
 
-/** @typedef {Readonly<{ maxFrames: number; maxBytes: number }>} ReceiveLimits */
-/** @typedef {"open" | "overflowed" | "closing" | "closed"} ReceivePhase */
-/** @typedef {Readonly<{ phase: ReceivePhase; frames: number; bytes: number }>} ReceiveState */
-/**
- * @typedef {{ type: "arrive"; bytes: number }
- *   | { type: "settle"; bytes: number }
- *   | { type: "close" }} ReceiveEvent
- */
-/** @typedef {"admit" | "refuse" | "drop" | "release" | null} ReceiveEffect */
-/** @typedef {{ state: ReceiveState; effect: ReceiveEffect }} ReceiveTransition */
+export type ReceiveLimits = Readonly<{ maxFrames: number; maxBytes: number }>;
+export type ReceivePhase = "open" | "overflowed" | "closing" | "closed";
+export type ReceiveState = Readonly<{ phase: ReceivePhase; frames: number; bytes: number }>;
+export type ReceiveEvent =
+  | { type: "arrive"; bytes: number }
+  | { type: "settle"; bytes: number }
+  | { type: "close" };
+export type ReceiveEffect = "admit" | "refuse" | "drop" | "release" | null;
+export type ReceiveTransition = { state: ReceiveState; effect: ReceiveEffect };
 
-/** @type {ReceiveLimits} */
-export const RECEIVE_LIMITS = Object.freeze({
+export const RECEIVE_LIMITS: ReceiveLimits = Object.freeze({
   maxFrames: 256,
   maxBytes: 32 * 1024 * 1024,
 });
 
-/** @type {Readonly<{ phase: "open"; frames: 0; bytes: 0 }>} */
-export const RECEIVE_OPEN = Object.freeze({ phase: "open", frames: 0, bytes: 0 });
-/** @type {Readonly<{ phase: "closed"; frames: 0; bytes: 0 }>} */
-const CLOSED = Object.freeze({ phase: "closed", frames: 0, bytes: 0 });
+export const RECEIVE_OPEN: Readonly<{ phase: "open"; frames: 0; bytes: 0 }> = Object.freeze({
+  phase: "open",
+  frames: 0,
+  bytes: 0,
+});
 
-/**
- * @param {ReceiveState} state
- * @param {number} bytes
- * @returns {ReceiveState}
- */
-const settled = (state, bytes) => ({
+const CLOSED: Readonly<{ phase: "closed"; frames: 0; bytes: 0 }> = Object.freeze({
+  phase: "closed",
+  frames: 0,
+  bytes: 0,
+});
+
+const settled = (state: ReceiveState, bytes: number): ReceiveState => ({
   phase: state.phase,
   frames: Math.max(0, state.frames - 1),
   bytes: Math.max(0, state.bytes - bytes),
 });
-/**
- * @param {ReceiveState} state
- * @returns {ReceiveTransition}
- */
-const closing = (state) =>
+
+const closing = (state: ReceiveState): ReceiveTransition =>
   state.frames === 0
     ? { state: CLOSED, effect: "release" }
     : { state: { ...state, phase: "closing" }, effect: null };
@@ -63,12 +59,12 @@ const closing = (state) =>
  * bytes }` (the bytes its arrival counted) and `{ type: "close" }`.
  * Returns `{ state, effect }`; effect is "admit", "refuse", "drop",
  * "release" or null.
- * @param {ReceiveState} state
- * @param {ReceiveEvent} event
- * @param {ReceiveLimits} [limits]
- * @returns {ReceiveTransition}
  */
-export function receiveStep(state, event, limits = RECEIVE_LIMITS) {
+export function receiveStep(
+  state: ReceiveState,
+  event: ReceiveEvent,
+  limits: ReceiveLimits = RECEIVE_LIMITS,
+): ReceiveTransition {
   switch (state.phase) {
     case "open":
       if (event.type === "arrive") {
@@ -102,6 +98,6 @@ export function receiveStep(state, event, limits = RECEIVE_LIMITS) {
       break;
   }
   throw new TypeError(
-    `No receive transition for ${/** @type {{ type?: unknown }} */ (event).type} in ${state.phase}`,
+    `No receive transition for ${(event as { type?: unknown }).type} in ${state.phase}`,
   );
 }

@@ -2,9 +2,9 @@ import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { SyncClient } from "./client.mjs";
-import { DocStore } from "./doc-store.mjs";
-import { IdbByteStore } from "./idb-byte-store.mjs";
+import { SyncClient } from "./client.ts";
+import { DocStore } from "./doc-store.ts";
+import { IdbByteStore } from "./idb-byte-store.ts";
 import { newId } from "./test-helpers.mjs";
 
 test("the IndexedDB byte store round-trips, lists by prefix and removes", async () => {

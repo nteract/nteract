@@ -20,10 +20,10 @@ import {
   timer,
 } from "rxjs";
 import { documentIdToBinary } from "../shared/automerge-url.ts";
-import { SyncClient } from "../sync/client.mjs";
-import { DocStore } from "../sync/doc-store.mjs";
-import { IdbByteStore } from "../sync/idb-byte-store.mjs";
-import { socketTransport } from "../sync/wire.mjs";
+import { SyncClient } from "../sync/client.ts";
+import { DocStore } from "../sync/doc-store.ts";
+import { IdbByteStore } from "../sync/idb-byte-store.ts";
+import { socketTransport } from "../sync/wire.ts";
 import { applyComment, commentsMigrated } from "../model/comments.mjs";
 import { commentThreads } from "../model/comments-doc.mjs";
 import { createPageData, initializePage, projectPage, projectPageView } from "../model/page.mjs";
@@ -98,7 +98,7 @@ import type {
   ClientDoc,
   ClientHandleEventMap,
   SyncRefusalEvent,
-} from "../sync/client.mjs";
+} from "../sync/client.ts";
 import type { LocalAccessRecord, LocalCatalogRecord, LocalGrantRef } from "./local-catalog.ts";
 import type { LocalEdits } from "./local-edits.ts";
 
@@ -537,7 +537,7 @@ export function pageSyncAddress(
 ) {
   const address = new URL(`/api/sync?page=${encodeURIComponent(pageId)}`, href);
   address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
-  // Plain Automerge sync (sync/wire.mjs), the only sync the host speaks.
+  // Plain Automerge sync (sync/wire.ts), the only sync the host speaks.
   address.searchParams.set("sync", "automerge");
   address.searchParams.set("formats", BUILD_FORMATS);
   if (activityEpoch) address.searchParams.set("activity_epoch", activityEpoch);
@@ -2864,7 +2864,7 @@ export class PageSession {
     this.receiveActivity(present(this.connection, "discovery").activity, { initial: true });
     return this.openPlainConnection();
   }
-  /** openConnection's socket: plain Automerge sync frames (sync/wire.mjs)
+  /** openConnection's socket: plain Automerge sync frames (sync/wire.ts)
    * after the WebSocket opens. HTTP authentication admits it; the host checks
    * access on every frame. */
   async openPlainConnection() {
@@ -3494,7 +3494,7 @@ export class PageSession {
     )
       return;
     // The sender id is the id the backend reports for the message. The host
-    // names every connection (sync/host.mjs), and its own messages carry the
+    // names every connection (sync/host.ts), and its own messages carry the
     // connect response's serverSenderId.
     if (senderId === this.connection?.serverSenderId) {
       if (message.kind === "page-activity") {

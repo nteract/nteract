@@ -4,9 +4,9 @@ import { cbor } from "../shared/cbor.ts";
 import { WRITTEN_FORMATS } from "../model/document-types.mjs";
 import { BACKEND_LIMITS, assertStoredSize } from "../model/limits.mjs";
 import { BUILD_FEATURES, missingFeatures, schemaUnsupported } from "../model/schema-features.mjs";
-import { HostRepo, hostTreeOf } from "../sync/host-handle.mjs";
-import { Refusal, SyncHost } from "../sync/host.mjs";
-import { socketTransport } from "../sync/wire.mjs";
+import { HostRepo, hostTreeOf } from "../sync/host-handle.ts";
+import { Refusal, SyncHost } from "../sync/host.ts";
+import { socketTransport } from "../sync/wire.ts";
 import {
   admissionCloseCode,
   admissionCloseReason,
@@ -21,14 +21,14 @@ import { PermissionDenied, leaseExpiryError } from "./policy.mjs";
 /**
  * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
  * @typedef {import("../types/pages.d.ts").PagesCompactIdentity} PagesCompactIdentity
- * @typedef {import("../sync/host.mjs").HostAutomergeDoc} HostAutomergeDoc
- * @typedef {import("../sync/host.mjs").HostConnection} HostConnection
- * @typedef {import("../sync/host.mjs").HostDocument} HostDocument
- * @typedef {import("../sync/host.mjs").AdmissionActor} AdmissionActor
- * @typedef {import("../sync/host.mjs").ActorClaim} ActorClaim
- * @typedef {import("../sync/host.mjs").SyncRoundMetrics} SyncRoundMetrics
- * @typedef {import("../sync/wire.mjs").WireSocket} WireSocket
- * @typedef {import("../sync/wire.mjs").WireTransport} WireTransport
+ * @typedef {import("../sync/host.ts").HostAutomergeDoc} HostAutomergeDoc
+ * @typedef {import("../sync/host.ts").HostConnection} HostConnection
+ * @typedef {import("../sync/host.ts").HostDocument} HostDocument
+ * @typedef {import("../sync/host.ts").AdmissionActor} AdmissionActor
+ * @typedef {import("../sync/host.ts").ActorClaim} ActorClaim
+ * @typedef {import("../sync/host.ts").SyncRoundMetrics} SyncRoundMetrics
+ * @typedef {import("../sync/wire.ts").WireSocket} WireSocket
+ * @typedef {import("../sync/wire.ts").WireTransport} WireTransport
  * @typedef {import("./access.mjs").PageAccessProjection} PageAccessProjection
  * @typedef {import("./document-modules.mjs").DocumentModule} DocumentModule
  * @typedef {import("./document-modules.mjs").DocumentModuleHost} DocumentModuleHost
@@ -53,7 +53,7 @@ import { PermissionDenied, leaseExpiryError } from "./policy.mjs";
  */
 
 // The Page host's sync: plain Automerge sync, `recordStorage: "automerge"`.
-// Browsers connect to a SyncHost (sync/host.mjs). The
+// Browsers connect to a SyncHost (sync/host.ts). The
 // HostRepo facade gives worker code handles over that same live document.
 // Trusted edits and durability barriers use SyncHost's admission queue.
 // History and actor claims live in the Page's own storage under `plain/`.

@@ -4,8 +4,8 @@ import * as A from "@automerge/automerge";
 import { applyComment } from "../model/comments.mjs";
 import { commentsGenesis } from "../model/comments-doc.mjs";
 import { proseNewlineSpans } from "../model/richtext-test-support.mjs";
-import { commentAdmission } from "./comments.mjs";
-import { Refusal, defaultPolicy } from "./host.mjs";
+import { commentAdmission } from "./comments.ts";
+import { Refusal, defaultPolicy } from "./host.ts";
 import { browser, host, idle, newId, raw, until, urlOf } from "./test-helpers.mjs";
 
 const ALICE = "account:alice";

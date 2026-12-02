@@ -16,7 +16,7 @@ import { pageHeadingAnchors } from "../model/heading-anchors.mjs";
 import { commentThreads } from "../model/comments-doc.mjs";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { browser as syncBrowser, host as syncHost, until } from "../sync/test-helpers.mjs";
-import { framePipe } from "../sync/wire.mjs";
+import { framePipe } from "../sync/wire.ts";
 import { createWordgardBinding } from "./wordgard-binding.ts";
 import { createWordgardCollaboration } from "./wordgard-collaboration.ts";
 import { threadLocation } from "./comment-thread-display.ts";

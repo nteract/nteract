@@ -5,15 +5,15 @@ import { documentFeatures } from "../model/schema-features.mjs";
 import { sourcesGenesis } from "../model/sources-doc.mjs";
 import { viewGenesis } from "../model/view-doc.mjs";
 import { SOURCES_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
-import { BLOCKING, commentAdmission } from "../sync/comments.mjs";
-import { Refusal } from "../sync/host.mjs";
+import { BLOCKING, commentAdmission } from "../sync/comments.ts";
+import { Refusal } from "../sync/host.ts";
 import { COMMENTS_LABEL } from "./comments-store.mjs";
 
 /**
- * @typedef {import("../sync/host.mjs").HostAutomergeDoc} HostAutomergeDoc
- * @typedef {import("../sync/host.mjs").HostConnection} HostConnection
- * @typedef {import("../sync/host.mjs").HostDocument} HostDocument
- * @typedef {import("../sync/host.mjs").ActorPrincipalLookup} ActorPrincipalLookup
+ * @typedef {import("../sync/host.ts").HostAutomergeDoc} HostAutomergeDoc
+ * @typedef {import("../sync/host.ts").HostConnection} HostConnection
+ * @typedef {import("../sync/host.ts").HostDocument} HostDocument
+ * @typedef {import("../sync/host.ts").ActorPrincipalLookup} ActorPrincipalLookup
  * @typedef {{
  *   isBlocked: (principal: string) => boolean;
  *   block: (principal: string, code: string) => void;
@@ -153,7 +153,7 @@ export const COMMENTS_MODULE = Object.freeze({
   derived: Object.freeze({ label: COMMENTS_LABEL, genesis: commentsGenesis }),
   /** The comments document's own schema stamp gates its writes too. */
   featureStamps: (live) => [documentFeatures(live)],
-  /** The comment rules (sync/comments.mjs). A blocked principal's frames
+  /** The comment rules (sync/comments.ts). A blocked principal's frames
    * are refused, and so is a change the rules forbid. */
   admit(conn, doc, live, fresh, preview, actorPrincipal, host) {
     return commentAdmission({

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
 import * as A from "@automerge/automerge";
-import { SyncClient, dependencyRecoveryStep } from "./client.mjs";
-import { concat, DocStore, MemoryByteStore } from "./doc-store.mjs";
-import { Refusal } from "./host.mjs";
+import { SyncClient, dependencyRecoveryStep } from "./client.ts";
+import { concat, DocStore, MemoryByteStore } from "./doc-store.ts";
+import { Refusal } from "./host.ts";
 import { host } from "./test-helpers.mjs";
-import { MAX_FRAME_BYTES, decodeFrame, encodeFrame } from "./wire.mjs";
+import { MAX_FRAME_BYTES, decodeFrame, encodeFrame } from "./wire.ts";
 
 const id = "02".repeat(32);
 const history = (doc) =>

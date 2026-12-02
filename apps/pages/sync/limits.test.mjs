@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { MemoryByteStore } from "./doc-store.mjs";
-import { SyncHost } from "./host.mjs";
+import { MemoryByteStore } from "./doc-store.ts";
+import { SyncHost } from "./host.ts";
 import { newId, raw, until } from "./test-helpers.mjs";
 
 /** A byte store whose writes wait while held. */

@@ -16,7 +16,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import { OUTBOUND_DEBOUNCE_MS, OUTBOUND_MAX_WAIT_MS } from "../viewer/outbound-sync-machine.ts";
-import { decodeFrame } from "../sync/wire.mjs";
+import { decodeFrame } from "../sync/wire.ts";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9896");
 const output = await smokeOutput("/tmp/pages-typing-batch");
@@ -31,7 +31,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
 const report = { origin, measureOnly, cpuThrottle, phases: [], errors: [] };
 const frames = [];
-// Frames are CBOR (sync/wire.mjs): a browser's sync frame carrying a message
+// Frames are CBOR (sync/wire.ts): a browser's sync frame carrying a message
 // opens or continues a round and carries its changes, so it counts as a
 // round; "eph" is presence. An unrecognized frame fails the run, so a framing
 // change can't skew the counts.

@@ -63,7 +63,7 @@ export type CollaborationChangeEvent = {
   remote?: boolean;
   actors?: readonly string[];
   changes?: ChangeSet;
-  nativeAfter?: import("../sync/client.mjs").ClientDoc | null;
+  nativeAfter?: import("../sync/client.ts").ClientDoc | null;
   after?: CurrentProjection | null;
   changeOps?: readonly ChangeOpRange[];
 };
@@ -136,7 +136,7 @@ const illuminationTTL = 2000;
 // a caret at its end: select, then change.
 export const SELECT_BEAT_MS = 600;
 
-const textObject = (doc: import("../sync/client.mjs").ClientDoc | null | undefined, id: string) => {
+const textObject = (doc: import("../sync/client.ts").ClientDoc | null | undefined, id: string) => {
   const block = nativeBlock(doc, id);
   return block ? A.getObjectId(block, "richText") : undefined;
 };

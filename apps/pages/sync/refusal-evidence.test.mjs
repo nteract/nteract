@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { SyncClient } from "./client.mjs";
-import { DocStore, MemoryByteStore } from "./doc-store.mjs";
+import { SyncClient } from "./client.ts";
+import { DocStore, MemoryByteStore } from "./doc-store.ts";
 import { newId } from "./test-helpers.mjs";
 
 test("refusal evidence retains document and frame identity without trusting stale frames", async () => {

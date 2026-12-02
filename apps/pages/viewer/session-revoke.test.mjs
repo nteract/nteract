@@ -11,7 +11,7 @@ import {
   generateAutomergeUrl,
   interpretAsDocumentId,
 } from "../shared/automerge-url.ts";
-import { SyncClient } from "../sync/client.mjs";
+import { SyncClient } from "../sync/client.ts";
 import {
   DENIED_COPY,
   PageSession,

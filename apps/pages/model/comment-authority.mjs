@@ -107,7 +107,7 @@ export const REJECTION = Object.freeze({
   UNSUPPORTED_FEATURE: "unsupported_feature",
   // Spans out of the editor's form, as an earlier build wrote them. A stale
   // tab isn't an attack, so this refusal never blocks the key
-  // (sync/comments.mjs BLOCKING); the tab must reload (viewer protocol 3).
+  // (sync/comments.ts BLOCKING); the tab must reload (viewer protocol 3).
   OUTDATED_FORM: "outdated_form",
 });
 

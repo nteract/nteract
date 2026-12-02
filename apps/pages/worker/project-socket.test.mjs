@@ -6,8 +6,8 @@ import { createAuthFixture } from "../auth-fixtures.mjs";
 import { BUILD_FORMATS } from "../model/document-types.mjs";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { hostTreeOf } from "../sync/host-handle.mjs";
-import { decodeFrame, encodeFrame } from "../sync/wire.mjs";
+import { hostTreeOf } from "../sync/host-handle.ts";
+import { decodeFrame, encodeFrame } from "../sync/wire.ts";
 import { Page } from "./index.mjs";
 
 // Minimal Cloudflare WebSocketPair double that delivers close codes and binary

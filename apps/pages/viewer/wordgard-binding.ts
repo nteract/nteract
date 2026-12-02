@@ -34,7 +34,7 @@ export type Pos = import("wordgard/doc").Pos;
 export type PosPlot = import("wordgard/doc").Pos.Plot;
 export type TransactionSpec = import("wordgard/state").Transaction.Spec;
 export type Wordgard = import("wordgard/editor").Wordgard;
-type ClientDoc = import("../sync/client.mjs").ClientDoc;
+type ClientDoc = import("../sync/client.ts").ClientDoc;
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
 export type BindingProjectionEvent = import("./wordgard-projection-state.ts").ProjectionEvent<
   BlockProjection,

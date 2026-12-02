@@ -15,7 +15,7 @@ import { createPageData, initializePage } from "../model/page.mjs";
 import { commentsDocUuid, commentsDocumentId } from "./comments-store.mjs";
 import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.mjs";
+import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
 import { until } from "../sync/test-helpers.mjs";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.mjs";
