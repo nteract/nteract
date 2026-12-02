@@ -1,4 +1,5 @@
 import { dataframeValue } from "../shared/dataset-assets.ts";
+import { InlineMath, DisplayMath } from "./math-nodes.ts";
 // Read-only projection of stored spans. Ordinary nodes are Wordgard nodes;
 // unknown containers retain their logical children in a reader-only Plot.
 // Neither this projection nor its source correspondence is an editor document.
@@ -70,6 +71,8 @@ export type ReadKind =
   | "table-header"
   | "horizontal-rule"
   | "hard-break"
+  | "inline-math"
+  | "display-math"
   | "image"
   | "dataframe"
   | "view"
@@ -125,6 +128,8 @@ const READ_KINDS: Map<unknown, ReadKind> = new Map([
   [HeaderCell.type, "table-header"],
   [HorizontalRule.type, "horizontal-rule"],
   [LineBreak.type, "hard-break"],
+  [InlineMath, "inline-math"],
+  [DisplayMath, "display-math"],
   [PagesImage, "image"],
   [PagesDataframe, "dataframe"],
   [PagesView, "view"],
@@ -146,6 +151,8 @@ export function readText(node: WordgardNode): string {
 export function readVisibleText(node: WordgardNode): string {
   if (readKind(node) === "image")
     return String(((node as Leaf).param as { alt?: unknown }).alt ?? "");
+  if (node.isLeaf && (node.type === InlineMath || node.type === DisplayMath))
+    return String(node.param);
   if (readKind(node) === "hard-break") return "\n";
   if (node.isText) return node.param as string;
   return readChildren(node)
@@ -392,7 +399,9 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
       if (type === "hard-break") {
         if (code()) append(Leaf.text("\n", Mark.none));
         else append(LineBreak, at, attrs);
-      } else if (type === "image" && !unreadable)
+      } else if (type === "inline-math" && !unreadable)
+        append(InlineMath.of(String(attrs.tex)), at, attrs);
+      else if (type === "image" && !unreadable)
         append(PagesImage.of(attrs as Parameters<typeof PagesImage.of>[0]), at, attrs);
       else if (code()) notice(type);
       else append(PagesUnknownEmbed.of({ type }), at, attrs);
@@ -486,11 +495,15 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
         parents.some((parent) => TEXT_CONTAINERS.has(parent)) ||
         (type === "dataframe" && foreign)
       ) && readable;
-    let leafNode = DATA_LEAVES.has(type) || type === "horizontal-rule";
+    const displayMath =
+      type === "display-math" &&
+      !unreadable &&
+      !parents.some((parent) => TEXT_CONTAINERS.has(parent));
+    let leafNode = displayMath || DATA_LEAVES.has(type) || type === "horizontal-rule";
     if (DATA_LEAVES.has(type) && !shown) {
       if (!inlineAt()) fits(PagesUnknownBlock);
     } else if (leafNode) {
-      if (!fits(LEAVES[type] ?? HorizontalRule)) {
+      if (!fits(displayMath ? DisplayMath : (LEAVES[type] ?? HorizontalRule))) {
         leafNode = false;
         unknownNode();
       }
@@ -513,7 +526,8 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
       else if (type === "dataframe")
         append(PagesDataframe.of(attrs as Parameters<typeof PagesDataframe.of>[0]), at, attrs);
       else append(PagesView.of(attrs as Parameters<typeof PagesView.of>[0]), at, attrs);
-    } else if (leafNode) append(HorizontalRule.type.of(null), at, attrs);
+    } else if (leafNode && displayMath) append(DisplayMath.of(String(attrs.tex)), at, attrs);
+    else if (leafNode) append(HorizontalRule.type.of(null), at, attrs);
     else if (desc.tag.type === ReadUnknown && inline()) notice(type);
     else open(desc, at, attrs);
     at++;

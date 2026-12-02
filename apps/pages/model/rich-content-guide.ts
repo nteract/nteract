@@ -36,6 +36,8 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ["blockquote", "> quotes"],
   ["table", "pipe tables (the first row is the header; |:---:| aligns a column)"],
   ["horizontal-rule", "--- rules"],
+  ["inline-math", "$x^2$ inline LaTeX"],
+  ["display-math", "$$ on separate lines around display LaTeX"],
   ["code-block", "fenced code blocks with a language"],
 ]);
 
@@ -94,14 +96,14 @@ export function pageLinks() {
 
 /** The Markdown Pages accepts, in a few sentences. */
 export function markdownSyntax() {
-  return `Pages stores Markdown as native rich text: ${join(inlineList())}; ${join(blockList())}. Highlight colors are ${HIGHLIGHT_COLORS.join(", ")} or #rrggbb. ${diagram}. ${headingLinks()} ${pageLinks()} Math ($…$) and raw HTML are refused with unsupported_markdown; escape a literal $ or < with a backslash.`;
+  return `Pages stores Markdown as native rich text: ${join(inlineList())}; ${join(blockList())}. Highlight colors are ${HIGHLIGHT_COLORS.join(", ")} or #rrggbb. ${diagram}. ${headingLinks()} ${pageLinks()} Prices such as $5 and $10 stay literal. Raw HTML is refused with unsupported_markdown; escape a literal $ or < with a backslash.`;
 }
 
 /** Where Pages Markdown differs from what an agent already writes, in a few
  * sentences. The MCP server instructions carry this; the full syntax list
  * stays in /llms.txt. */
 export function markdownRules() {
-  return `Pages Markdown: highlights ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join(", ")} or #rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, heading links [text](#anchor), and Page/Project autolinks <https://…/p/<id>> or <https://…/project/<id>> (shown as live title chips; don't label with title). Math ($…$) and raw HTML fail with unsupported_markdown; escape literal $ or < with \\.`;
+  return `Pages Markdown: highlights ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join(", ")} or #rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, heading links [text](#anchor), and Page/Project autolinks <https://…/p/<id>> or <https://…/project/<id>> (shown as live title chips; don't label with title). Use $x^2$ for inline math or $$ on separate lines for display math. Raw HTML fails with unsupported_markdown; escape literal $ or < with \\.`;
 }
 
 /** The typed fields read_page's outline entries and read_page_changes'

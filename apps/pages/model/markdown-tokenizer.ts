@@ -1,10 +1,16 @@
 // The Pages Markdown tokenizer: markdown-it with the Pages rules (task items,
 // table line breaks, highlight tags) and the lossy-construct rules that record
 // `env.pagesLossy`. Token-level only; it builds no document tree.
+import { installMathRules } from "./markdown-math.ts";
 import MarkdownIt from "markdown-it";
 import { DEFAULT_HIGHLIGHT, normalizeHighlight, safeUrl } from "./marks.ts";
 
-export type LossyConstruct = "table-cells" | "definition" | "wrapped-image" | "empty-link";
+export type LossyConstruct =
+  | "table-cells"
+  | "definition"
+  | "wrapped-image"
+  | "wrapped-math"
+  | "empty-link";
 export type LossyFinding = { construct: LossyConstruct; offset: number };
 export type MarkdownToken = {
   type: string;
@@ -25,6 +31,7 @@ export type ImageAltToken = {
   children?: readonly ImageAltToken[] | null;
 };
 export type PagesTokenizerEnv = {
+  commentBody?: boolean;
   pagesTableCell?: boolean;
   pagesLossy?: LossyFinding[];
   references?: Record<string, unknown>;
@@ -75,6 +82,7 @@ export const tokenizer = new MarkdownIt("commonmark", {
   html: false,
   linkify: false,
 }).enable(["table", "strikethrough"]);
+installMathRules(tokenizer);
 // A destination Pages can't render stays literal text, so import never writes
 // a link or image that validation would then refuse.
 const defaultValidateLink = tokenizer.validateLink;
@@ -363,7 +371,14 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
   for (const token of state.tokens) {
     if (token.map) map = token.map;
     if (token.type !== "inline" || !map) continue;
-    if (!token.children?.some((child) => child.type === "image" || child.type === "link_open"))
+    if (
+      !token.children?.some(
+        (child) =>
+          child.type === "image" ||
+          child.type === "link_open" ||
+          child.type === "pages_inline_math",
+      )
+    )
       continue;
     // Inline children have no positions: point at the nearest bracket after
     // the previous finding, within this block.
@@ -382,6 +397,7 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
       // Highlight tokens have nesting 0, so each close is matched by name.
       if (marks.has(child.type)) depth++;
       else if (marks.has(child.type.replace(/_close$/, "_open"))) depth--;
+      if (child.type === "pages_inline_math" && depth > 0) lossy(env, "wrapped-math", find("$"));
       if (child.type === "image" && depth > 0) lossy(env, "wrapped-image", find("!["));
       if (child.type === "link_open" && children[index + 1]?.type === "link_close")
         lossy(env, "empty-link", find("[]"));

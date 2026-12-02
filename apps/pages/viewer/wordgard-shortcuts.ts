@@ -391,8 +391,7 @@ function codeSpan(text: string): { open: number; close: number } | null {
 
 // `text` followed by a typed closing backtick becomes code-marked `text`. The
 // text keeps its tokens: the rule deletes the two backticks and adds the mark,
-// so undo puts the literal backticks back. Dollar signs get no rule: people
-// type prices.
+// so undo puts the literal backticks back. Equation shortcuts live in wordgard-math.ts.
 export const inlineCodeInputRule = InputRule.define({
   expr: /`$/,
   apply(state, [typed]) {

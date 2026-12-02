@@ -1343,3 +1343,13 @@
   text-align: center;
   pointer-events: none;
 }
+
+div.pages-equation {
+  max-width: 100%;
+  overflow-x: auto;
+  text-align: center;
+  padding-block: 0.5em;
+}
+.pages-equation [role="button"] {
+  cursor: pointer;
+}

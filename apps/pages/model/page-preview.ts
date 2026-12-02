@@ -130,6 +130,9 @@ export function renderNode(
   switch (kind) {
     case "heading":
       return [[`h${node.tag.param}`, {}, ...children()]];
+    case "inline-math":
+    case "display-math":
+      return [[kind === "inline-math" ? "span" : "p", {}, String(node.tag.param)]];
     case "code-block":
       return [["pre", {}, ["code", {}, ...children()]]];
     case "ordered-list":

@@ -107,10 +107,17 @@ export const pastedPageHTML = (
  * composer that can't hold a view.
  */
 function viewsAsText(html: string, parser: DOMParser): string {
-  if (!html.includes(VIEW_ATTR)) return html;
+  if (!html.includes(VIEW_ATTR) && !/data-pages-tex/i.test(html)) return html;
   const doc = parser.parseFromString(html, "text/html");
   const figures = doc.body.querySelectorAll(`figure[${VIEW_ATTR}]`);
-  if (!figures.length) return html;
+  for (const equation of doc.body.querySelectorAll("[data-pages-tex]")) {
+    const tex = equation.getAttribute("data-pages-tex") ?? "";
+    if (equation.localName === "div") {
+      const p = doc.createElement("p");
+      p.textContent = tex;
+      equation.replaceWith(p);
+    } else equation.replaceWith(doc.createTextNode(tex));
+  }
   for (const figure of figures) {
     const text = doc.createElement("p");
     text.textContent = figure.textContent;

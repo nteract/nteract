@@ -382,7 +382,7 @@ test("replacement_markdown refuses blocks, line breaks, code text and doubled re
   refuses(doc, [{ ...base, replacement_markdown: "# Heading" }], /inline Markdown on one line/);
   refuses(doc, [{ ...base, replacement_markdown: "- item" }], /inline Markdown on one line/);
   refuses(doc, [{ ...base, replacement_markdown: "a\nb" }], /inline Markdown on one line/);
-  refuses(doc, [{ ...base, replacement_markdown: "$x$" }], /math/i);
+  refuses(doc, [{ ...base, replacement_markdown: "$x$" }], /inline Markdown/i);
   refuses(
     doc,
     [{ ...base, replacement: "x", replacement_markdown: "x" }],
@@ -806,7 +806,7 @@ test("target scope keeps unsupported_markdown and lets set_node share a passage"
           op: "replace_match",
           node_id: blockAddress(doc, id),
           match_text: "beta",
-          replacement_markdown: "$x$",
+          replacement_markdown: "<section>x</section>",
         },
       ]),
     (error) => error.code === "unsupported_markdown" && !!error.details?.unsupported,

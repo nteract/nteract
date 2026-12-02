@@ -108,7 +108,7 @@ export function parseInlineMarkdown(source: string): InlineRun[] {
               attrs: { src: token.attrGet("src"), alt: imageAlt(token.children) },
             },
           });
-        } else if (token.type === "hardbreak") {
+        } else if (token.type === "pages_inline_math" || token.type === "hardbreak") {
           flush();
           embedded = true;
         } else throw inlineOnly();

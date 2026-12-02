@@ -34,6 +34,7 @@ import {
 import { taskLists, outdentListItem } from "./wordgard-task-lists.ts";
 import { delimitedSpan, markdownShortcuts } from "./wordgard-shortcuts.ts";
 import { displaySymbols, symbolRanges } from "./wordgard-symbols.ts";
+import { mathInputRule } from "./wordgard-math.ts";
 
 // The editor configuration WordgardEditor installs, minus the DOM.
 const editorConfig = () => [
@@ -46,6 +47,7 @@ const editorConfig = () => [
   blockquote(),
   codeBlock(),
   markdownShortcuts(),
+  mathInputRule,
   wordgardCodeNewlines,
   wordgardListStarts,
   history(),
@@ -500,14 +502,16 @@ test("inline code keeps the typed characters' Automerge identity", () => {
   f.binding.destroy();
 });
 
-test("backticks stay literal in code, empty spans, fences, and across breaks; $ never converts", () => {
+test("backticks stay literal in code, empty spans, fences, and across breaks; only equation delimiters convert", () => {
   for (const [markdown, typed, expected] of [
     ["", "``", "\\`\\`"],
     ["", "` `", "\\` \\`"],
     ["", "```", "\\`\\`\\`"],
     ["", "spent $30 and $25", "spent $30 and $25"],
-    // Literal math text: the projection escapes it, so an agent may write it back.
-    ["", "$x$", "\\$x\\$"],
+    ["", "$x$", "$x$"],
+    ["", "$2x$", "$2x$"],
+    ["", "$$x^2$$", "$$\nx^2\n$$"],
+    ["", "Between $5-$10", "Between $5-$10"],
   ]) {
     const f = fixture(markdown);
     f.editor.select(1);

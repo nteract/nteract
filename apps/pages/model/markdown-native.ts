@@ -1,4 +1,5 @@
 // Markdown-it tokens become the same Wordgard tree the editor writes.
+import { InlineMath, DisplayMath } from "./math-nodes.ts";
 import { Leaf, Mark } from "wordgard/doc";
 import {
   schema,
@@ -109,6 +110,10 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
       }
       if (type === "code_inline") {
         text(token.content, Code.addToSet(marks));
+        continue;
+      }
+      if (type === "pages_inline_math" || type === "pages_display_math") {
+        append((type === "pages_inline_math" ? InlineMath : DisplayMath).of(token.content));
         continue;
       }
       if (type === "image") {

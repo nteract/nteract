@@ -18,9 +18,12 @@ export type LostContent =
   | { kind: "text"; value?: undefined }
   | { kind: "link" | "image"; value: string | null };
 
-export function agentTokens(source: string): { text: string; tokens: MarkdownToken[] } {
+export function agentTokens(
+  source: string,
+  { commentBody = false } = {},
+): { text: string; tokens: MarkdownToken[] } {
   const text = normalizeSource(source),
-    env = {};
+    env = { commentBody };
   const tokens = tokenizer.parse(text, env);
   const found = firstUnsupported(text, tokens, env);
   if (found) throw unsupportedMarkdownError(found);

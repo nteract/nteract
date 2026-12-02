@@ -87,6 +87,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
     "dataframe-source",
     "horizontal-rule",
     "image-theme-variants",
+    "latex-math",
     "preserved-markdown-converted",
     "strike",
     "view",
@@ -99,6 +100,8 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
   assert.deepEqual(
     [...FEATURE_REGISTRY.blocks],
     [
+      ["inline-math", "latex-math"],
+      ["display-math", "latex-math"],
       ["horizontal-rule", "horizontal-rule"],
       ["dataframe", "dataframe"],
       ["view", "view"],

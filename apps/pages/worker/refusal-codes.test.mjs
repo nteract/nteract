@@ -366,7 +366,7 @@ test("rich edits go through the host: set_node, all and replacement_markdown, wi
     { op: "replace_match", node_id: f.block, match_text: "Friday", replacement_markdown: "$x$" },
   ]);
   assert.equal(math.status, 400);
-  assert.equal(math.body.code, "unsupported_markdown");
+  assert.equal(math.body.code, "invalid_edit_selector");
   // A comment body is Markdown unless it says plain; its refusal names both ways out.
   const comment = await f.tool("owner", "manage_page_comment", {
     nonce: "comment-math",

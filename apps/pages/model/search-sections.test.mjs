@@ -267,3 +267,11 @@ test("each heading_path entry keeps at most SEARCH_PATH_HEADING_MAX_BYTES", asyn
   );
   assert.ok(pathBytes < 100 * (SEARCH_PATH_HEADING_MAX_BYTES + 8), `${pathBytes}`);
 });
+
+test("search includes the source of inline and display equations", async (t) => {
+  const doc = page("Use $x^2$ here.\n\n$$\n\\frac{a}{b}\n$$");
+  t.after(() => A.free(doc));
+  const { sections } = await pageSearchSections(doc);
+  assert.match(sections[0].text, /Use x\^2 here\./);
+  assert.ok(sections[0].text.includes("\\frac{a}{b}"));
+});

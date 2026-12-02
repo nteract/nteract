@@ -219,7 +219,7 @@ ${part.authErrorItems}
 - unsupported_schema_feature: the Page uses features this version of Pages
   can't edit (listed in unsupported_features). Read it; don't retry the edit.
 - unsupported_markdown: the Markdown has something Pages can't represent.
-  unsupported gives construct ("math", "html", "wrapped-image",
+  unsupported gives construct ("math", "html", "wrapped-image", "wrapped-math",
   "table-cells", "empty-link", "definition" or "unrepresentable"), line,
   column and excerpt. Rewrite that part as code, escaped text or plain
   Markdown and retry with a new nonce.
@@ -1636,8 +1636,8 @@ Markdown is a projection of the rich text, not its storage. Highlights read as
 <mark data-color="green">text</mark>; insert_markdown, replace_nodes and
 create_page accept that tag. ~~text~~ is strikethrough, --- on its own line is a
 horizontal rule, and reference links ([text][ref] with a [ref]: definition)
-become ordinary links. Pages has no math and no other HTML: a write with
-$...$, $$...$$ or any other tag outside code fails with code
+become ordinary links. Write inline LaTeX as $x^2$ and display equations between
+lines containing only $$. Prices such as $5 and $10 stay text. Other HTML outside code fails with code
 unsupported_markdown, naming the construct, line and column. So does Markdown
 that would lose content: an image inside a link or formatting, a table row with
 more cells than its header, a link with no text, a reference definition no

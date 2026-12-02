@@ -191,10 +191,14 @@ test("Markdown comments refuse math and HTML and name both ways out", () => {
     const { doc, path } = add(fixture(), body, { body_format: "plain" });
     assert.equal(commentMarkdown(messageAt(doc, path)), body);
   }
-  for (const body of ["$x^2$", "$$\\int f$$"])
+  for (const body of ["$x^2$", "$$\\int f$$", "> $$\n> x\n> $$", "$`x^2`$2"])
     assert.throws(() => add(fixture(), body, { body_format: undefined }), {
       code: "unsupported_markdown",
     });
+  assert.doesNotThrow(() => add(fixture(), "```math\n$x^2$\n```", { body_format: undefined }));
+  assert.doesNotThrow(() =>
+    add(fixture(), "See $a [link](https://example.com/$)", { body_format: undefined }),
+  );
   // Escaped markers are text, not math or HTML.
   for (const body of ["Costs \\$x\\$ each", "Use \\<b>"])
     assert.doesNotThrow(() => add(fixture(), body, { body_format: undefined }), body);

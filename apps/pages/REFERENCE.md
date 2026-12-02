@@ -149,8 +149,12 @@ block nobody can write inside (a read-only editor, content this build draws
 lossily, or a block shown as a notice because drawing it threw) gets a new
 empty block after it.
 
-Agent Markdown writes (create, insert or replace Markdown, and comment bodies
-parsed as Markdown) refuse math and HTML other than highlight tags with
+Page Markdown accepts inline LaTeX (`$x^2$`), display equations between lines
+of `$$`, and backtick fences with the language `math`. Prices such as $5 and
+$10 stay text. Select a rendered equation in the editor to edit its LaTeX.
+KaTeX renders Page equations as MathML. Mermaid `$$…$$` labels use the same
+KaTeX output. Pele positions each label and the viewer attaches its locally generated MathML after sanitizing the diagram SVG.
+Comments accept equations as literal text or code. Unsupported HTML returns
 `400 unsupported_markdown` and `unsupported: { construct, line, column, excerpt }`,
 before anything is written. Export escapes literal `$` and `<`, so every read is
 writable. A node from a newer build opens read-only through its feature stamp;

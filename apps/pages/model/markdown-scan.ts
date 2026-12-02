@@ -1,6 +1,7 @@
 // Math and HTML Pages can't represent: the scan that finds them outside code,
 // the refusal agent writes get, and the literal escaping imports and exports
 // use. Works on source text and markdown-it block tokens only.
+import { inlineEquation, installMathRules } from "./markdown-math.ts";
 import MarkdownIt from "markdown-it";
 import { normalizeHighlight } from "./marks.ts";
 import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN, splitCells, tokenizer } from "./markdown-tokenizer.ts";
@@ -20,7 +21,7 @@ export type UnsupportedMarkdownLocation = {
 };
 export type BlockTokenLike = { type: string; map?: [number, number] | null };
 
-// Pages has no math node. These rules decide what Markdown counts as math:
+// Comments still refuse equation syntax. Their refusal recognizes these forms:
 // - A `$$` at a line start, after optional spaces, opens display math.
 // - A `$$` pair on one line is display math, with or without spaces.
 // - A `$` pair follows Pandoc's dollar rule: the opening `$` is followed by a
@@ -70,6 +71,7 @@ const blockTokenizer = new MarkdownIt("commonmark", {
 })
   .enable("table")
   .disable(["inline", "text_join"]);
+installMathRules(blockTokenizer);
 const MASKED = "\u0000";
 
 const isAsciiPunctuation = (code: number) =>
@@ -186,14 +188,17 @@ function maskDestinations(source: string, masked: Uint8Array) {
  */
 export function scanMarkdown(
   source: string,
-  tokens: readonly BlockTokenLike[] = blockTokenizer.parse(source, {}),
+  tokens?: readonly BlockTokenLike[],
+  includeMath = false,
 ): MarkdownScan {
+  tokens ??= blockTokenizer.parse(source, { commentBody: includeMath, scanEquations: true });
   const lineStarts = [0];
   for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1))
     lineStarts.push(i + 1);
 
   const offset = (line: number) => (line < lineStarts.length ? lineStarts[line] : source.length);
   const masked = new Uint8Array(source.length);
+  const found: ScanRange[] = [];
   // Inline content, as `[start, end, inTable]`, in order: where code spans
   // pair and where HTML can be. A table cell is its own range, as Markdown-it
   // splits cells before reading their inline content.
@@ -203,7 +208,17 @@ export function scanMarkdown(
     if (!token.map) continue;
     const start = offset(token.map[0]),
       end = offset(token.map[1]);
-    if (token.type === "fence" || token.type === "code_block") masked.fill(1, start, end);
+    if (includeMath && token.type === "pages_display_math") {
+      const delimiter = source.indexOf("$$", start);
+      if (delimiter >= start && delimiter < end)
+        found.push({ construct: "math", start: delimiter, end });
+    }
+    if (
+      token.type === "fence" ||
+      token.type === "code_block" ||
+      (!includeMath && token.type === "pages_display_math")
+    )
+      masked.fill(1, start, end);
     else if (token.type === "inline") inline.push([start, end, false]);
     else if (token.type === "table_open")
       for (let line = token.map[0]; line < token.map[1]; line++) {
@@ -229,32 +244,48 @@ export function scanMarkdown(
     for (let i = 0; i < chars.length; i++) if (masked[i] && chars[i] !== "\n") chars[i] = MASKED;
     text = chars.join("");
   }
-
-  const found: ScanRange[] = [];
-  const math = new RegExp(MATH_SYNTAX.source, "g");
-  const blank = /\n[ \t]*\n/g;
-  let paragraphEnd = -1;
-  for (let match = math.exec(text); match; match = math.exec(text)) {
-    const first = match.index + match[0].indexOf("$"),
-      matched = match.index + match[0].length;
-
-    let end: number;
-    if (matched - first === 2) {
-      // A line-start `$$` opens display math. It runs to the next `$$` before
-      // a blank line, or to that blank line.
-      if (paragraphEnd < matched) {
-        blank.lastIndex = matched;
-        paragraphEnd = blank.exec(text)?.index ?? text.length;
-      }
-      const close = text.indexOf("$$", matched);
-      end = close >= 0 && close < paragraphEnd ? close + 2 : paragraphEnd;
-    } else if (text[first + 1] === "$") end = matched;
-    // The dollar rule's body holds no `$`, and its match may read one more
-    // character after the closing `$`.
-    else end = text.indexOf("$", first + 1) + 1;
-    found.push({ construct: "math", start: first, end });
-    math.lastIndex = end;
+  if (includeMath) {
+    const math = new RegExp(MATH_SYNTAX.source, "g");
+    const blank = /\n[ \t]*\n/g;
+    let paragraphEnd = -1;
+    for (let match = math.exec(text); match; match = math.exec(text)) {
+      const first = match.index + match[0].indexOf("$"),
+        matched = match.index + match[0].length;
+      let end: number;
+      if (matched - first === 2) {
+        // A line-start `$$` opens display math. It runs to the next `$$` before
+        // a blank line, or to that blank line.
+        if (paragraphEnd < matched) {
+          blank.lastIndex = matched;
+          paragraphEnd = blank.exec(text)?.index ?? text.length;
+        }
+        const close = text.indexOf("$$", matched);
+        end = close >= 0 && close < paragraphEnd ? close + 2 : paragraphEnd;
+      } else if (text[first + 1] === "$") end = matched;
+      // The dollar rule's body holds no `$`, and its match may read one more
+      // character after the closing `$`.
+      else end = text.indexOf("$", first + 1) + 1;
+      found.push({ construct: "math", start: first, end });
+      math.lastIndex = end;
+    }
   }
+  {
+    for (const [start, end] of inline) {
+      for (let i = start; i < end; i++) {
+        if (source[i] !== "$" || masked[i]) continue;
+        if (source[i + 1] === "$") {
+          while (i + 1 < end && source[i + 1] === "$") i++;
+          continue;
+        }
+        const close = inlineEquation(source, i, end)?.end ?? -1;
+        if (close >= 0 && !masked[close]) {
+          found.push({ construct: "math", start: i, end: close + 1 });
+          i = close;
+        }
+      }
+    }
+  }
+  if (includeMath) found.sort((a, b) => a.start - b.start);
   const mathCount = found.length;
   let inMath = 0;
   const tags = text.includes("<") ? tagMatcher(text) : null;
@@ -289,7 +320,10 @@ export function scanMarkdown(
     if (last && range.start < last.end) last.end = Math.max(last.end, range.end);
     else merged.push({ ...range });
   }
-  return { found: merged, masked };
+  return {
+    found: includeMath ? merged : merged.filter((range) => range.construct !== "math"),
+    masked,
+  };
 }
 
 // CommonMark raw HTML, recognized at a `<` within an inline range: an open or
@@ -430,6 +464,11 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
     advice:
       "Use it in a link such as [text][label], or remove it. Write [label]: as \\[label]: to keep it as text.",
   },
+  "wrapped-math": {
+    name: "Formatting around an equation",
+    advice:
+      "Put formatting inside the LaTeX expression, or move the equation outside the formatted passage.",
+  },
   "wrapped-image": {
     name: "An image inside a link or formatting",
     advice:
@@ -447,7 +486,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   math: {
     name: "Math",
     advice:
-      "Pages has no math. Put it in a code span or a ```math code block, or escape each $ as \\$ to keep it as text.",
+      "Comments support math as source. Put it in a code span or a ```math code block, or escape each $ as \\$ to keep it as text.",
   },
   html: {
     name: "HTML",

@@ -288,20 +288,24 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
     state.alive = true;
     state.timer = setTimeout(
       () =>
-        loadMermaid()
+        Promise.all([
+          loadMermaid(),
+          state.source.includes("$$") ? import("./diagram-math.ts") : null,
+        ])
           .catch((error) => {
             try {
               rendererUnavailable();
             } catch {}
             throw error;
           })
-          .then(({ mountMermaid }) => {
+          .then(([{ mountMermaid }, equations]) => {
             if (!state.alive) return;
             state.instance = mountMermaid(
               state.canvas,
               state.source,
               `pages-wordgard-${++diagramId}`,
               {
+                typeset: equations?.diagramMath,
                 onRender: () => {
                   state.status.hidden = true;
                   state.maximize.hidden = !renderedSvg(state.canvas);

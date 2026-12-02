@@ -1,5 +1,11 @@
 import { markerType } from "./node-registry.ts";
 import * as A from "@automerge/automerge/slim";
+import {
+  scanMarkdown,
+  normalizeSource,
+  locate,
+  unsupportedMarkdownError,
+} from "./markdown-scan.ts";
 import { parseAgentMarkdown } from "./markdown-import.ts";
 import { updateSpansConfig } from "./marks.ts";
 import { updateSpansExactly } from "./richtext-format.ts";
@@ -202,8 +208,12 @@ export const plainCommentSpans = (text: unknown): A.Span[] =>
  * An agent's Markdown as a comment's spans, through the Page body's path
  * (pageSpans): math and HTML are refused with `unsupported_markdown`.
  */
-export const markdownCommentSpans = (source: string): A.Span[] =>
-  pageSpans(parseAgentMarkdown(source));
+export const markdownCommentSpans = (source: string): A.Span[] => {
+  const text = normalizeSource(source);
+  const first = scanMarkdown(text, undefined, true).found[0];
+  if (first) throw unsupportedMarkdownError(locate(text, first));
+  return pageSpans(parseAgentMarkdown(source, { commentBody: true }));
+};
 
 /**
  * A comment body's Markdown as spans. A refusal also names the comment's
@@ -264,6 +274,8 @@ export function validateCommentSpans(spans: unknown): void {
   }
   for (const span of list)
     if (span?.type === "block") {
+      if (["inline-math", "display-math"].includes(markerType(span.value) ?? ""))
+        throw Error("Comments hold equations as text or code");
       if (markerType(span.value) === DATAFRAME_BLOCK)
         throw Error("Comments can't hold a dataframe");
       if (markerType(span.value) === VIEW_BLOCK) throw Error("Comments can't hold a view");

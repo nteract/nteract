@@ -171,6 +171,18 @@ export const NODE_TYPES = Object.freeze([
     feature: "horizontal-rule",
     label: "a horizontal rule",
   }),
+  entry("inline-math", {
+    kind: "embed",
+    feature: "latex-math",
+    label: "an inline equation",
+    attrs: { tex: { type: "string", required: true } },
+  }),
+  entry("display-math", {
+    kind: "leaf",
+    feature: "latex-math",
+    label: "a display equation",
+    attrs: { tex: { type: "string", required: true } },
+  }),
   entry("image", {
     kind: "embed",
     label: "an image",

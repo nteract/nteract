@@ -125,9 +125,10 @@ test("create_page and replace_nodes store the diagnosis as native rich text", ()
 
 // Dollar signs in prose are currency unless they delimit math: an opening `$`
 // is followed by a non-space, and a closing `$` follows a non-space and is not
-// followed by a digit. Spaces are ASCII whitespace only; see parseMarkdown.
+// followed by a digit.
 for (const [label, source] of [
   ["two prices in one line", "No auto-math, so $30 and $25 stay as text."],
+  ["a million-dollar idea", "That's a $1,000,000 idea."],
   ["a price range", "Budget $5-$10 per seat."],
   ["prices separated by spaces", "Between $5 and $10."],
   ["a trailing dollar sign", "It costs 30 $ or 25 $."],
@@ -140,90 +141,30 @@ for (const [label, source] of [
   });
 }
 
-// Math is found: an agent write naming it is refused, and a literal import
-// keeps it as text whose export an agent may write back unchanged.
-function assertLiteralMath(source) {
-  assert.equal(unsupportedMarkdown(source)?.construct, "math");
-  assert.throws(() => parseAgentMarkdown(source), { code: "unsupported_markdown" });
-  const doc = parseMarkdown(source);
-  readDescendants(doc, (node) => assert.notEqual(readKind(node), "raw"));
-  for (const part of source.split(/\r\n?|\n/)) assert.ok(readText(doc).includes(part.trim()));
-  const exported = exportMarkdown(doc);
-  assert.equal(unsupportedMarkdown(exported), null, exported);
-  assert.ok(parseAgentMarkdown(exported).eq(doc), exported);
-}
-
-for (const source of [
-  "The value is $x + 1$.",
-  "$x$",
-  "Inline $a=b$ math",
-  "$$\nx\n$$",
-  // A `$$` pair anywhere on a line is display math, with or without spaces.
-  "Before $$ \\{x\\} $$ after.",
-  "Inline $$x$$ math.",
-  "Escapes $$\\frac{a}{b} \\_ \\{x\\}$$ stay.",
-  "$$ \\{x\\} $$",
-  "$5 and $$x$$",
-  "Costs $5 and $$ x $$ later.",
-  // A `$$` at a line start opens display math. A line starts at the start of
-  // input or after LF, CR, CRLF, U+2028 or U+2029.
-  "Before\n$$\n\\{x\\}",
-  "Before\r$$\n\\{x\\}",
-  "Before\r\n$$\r\n\\{x\\}",
-  "Before\r \t$$\n\\{x\\}",
-  "Before\r\r\v\f$$\r\\{x\\}",
-  "Before\u2028$$\n\\{x\\}",
-  "Before\u2029$$\n\\{x\\}",
-  "Before\u2028 \u00a0$$\n\\{x\\}",
-  // Only ASCII whitespace disqualifies a delimiter. Other spaces are content.
-  "$\u0085x$",
-  "$\ufeffx$",
-  "$\u00a0x$",
-  "$\u2028x$",
-  "$x\u00a0$",
+for (const [source, expected] of [
+  ["The value is $x + 1$.", "inline-math"],
+  ["$$\n\\frac{a}{b}\n$$", "display-math"],
+  ["$$x^2$$", "display-math"],
+  ["```math\n\\frac{a}{b}\n\ny\n```", "display-math"],
+  ["$`x^2`$2", "inline-math"],
+  ["$a$$b$", "inline-math"],
+  ["It costs $5 ($x$ per unit).", "inline-math"],
+  ["Price \\$5, $x$", "inline-math"],
+  ["I spent $5 and $10 to test $x^2$.", "inline-math"],
 ]) {
-  test(`math is found and stays literal text: ${JSON.stringify(source)}`, () => {
-    assertLiteralMath(source);
+  test("equation round trip: " + source, () => {
+    const doc = parseAgentMarkdown(source);
+    assert.ok(kinds(doc).includes(expected));
+    assert.ok(parseAgentMarkdown(exportMarkdown(doc)).eq(doc));
   });
 }
 
-// Before a line-start `$$`, any character either codec's `\s` matches is a
-// space, except CR and LF. Each of these lines opens display math.
-for (const space of [
-  "\u00a0",
-  "\u0085",
-  "\u1680",
-  "\u2000",
-  "\u200a",
-  "\u2028",
-  "\u2029",
-  "\u202f",
-  "\u205f",
-  "\u3000",
-  "\ufeff",
-  " \t\v\f\u00a0\ufeff",
-]) {
-  // A space and a tab at the start of a block indent four columns, which
-  // makes an indented code block; only the continuation line is prose there.
-  const sources = space.startsWith(" \t")
-    ? [`Before\r${space}$$\n\\{x\\}`]
-    : [`${space}$$\n\\{x\\}`, `Before\r${space}$$\n\\{x\\}`];
-  for (const source of sources) {
-    test(`a Unicode space before $$ opens display math: ${JSON.stringify(source)}`, () => {
-      assertLiteralMath(source);
-    });
-  }
-}
-
-test("other characters before $$ do not open display math", () => {
-  for (const source of ["\u200b$$\n\\{x\\}", "x$$\n\\{x\\}", "\u00ad$$\n\\{x\\}"])
-    assert.equal(readKind(parseMarkdown(source).firstChild), "paragraph", JSON.stringify(source));
-});
-
-// The pattern has no flags: it writes its own line starts, so a multiline `^`
-// would overlap them, and its BMP `\uXXXX` escapes need no `u` flag.
-test("the math pattern has no JS flags", () => {
-  assert.equal(MATH_SYNTAX.flags, "");
+test("equations preserve neighbouring currency and refuse unsupported formatting", () => {
+  const mixed = parseAgentMarkdown("It costs $5 ($x$ per unit).");
+  assert.equal(mixed.firstChild.firstChild.param, "It costs $5 (");
+  assert.equal(mixed.firstChild.content[1].param, "x");
+  assert.equal(unsupportedMarkdown("**$x$**")?.construct, "wrapped-math");
+  assert.doesNotThrow(() => parseMarkdown("$a`b$<b>`"));
 });
 
 // The math gate runs on every agent write. Unclosed delimiters followed by

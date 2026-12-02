@@ -89,14 +89,66 @@ export function sanitizeMermaidSvg(svg: string): DocumentFragment {
   });
 }
 
+export type MermaidEquation = { math: MathMLElement; width: number; height: number };
+export type MermaidTypesetter = (
+  tex: string,
+  size: number,
+  document: Document,
+) => MermaidEquation | null;
+
+// Only a MathML element built locally by the trusted typesetter can occupy a
+// label. Pele positions an empty SVG placeholder. All diagram markup passes
+// through the ordinary SVG sanitizer before we attach that element.
+function equationLabels(document: Document, typeset: MermaidTypesetter) {
+  const prefix = "math-" + crypto.randomUUID() + "-";
+  const labels = new Map<string, MermaidEquation>();
+  const bySource = new Map<string, string>();
+  const svgNS = "http://www.w3.org/2000/svg";
+  return {
+    math(tex: string, size: number) {
+      const key = JSON.stringify([size, tex]);
+      let id = bySource.get(key);
+      if (!id) {
+        if (labels.size >= 500) return null;
+        const label = typeset(tex, size, document);
+        if (!label) return null;
+        id = prefix + labels.size;
+        bySource.set(key, id);
+        labels.set(id, label);
+      }
+      const { width, height } = labels.get(id)!;
+      return {
+        svg: '<svg id="' + id + '" width="' + width + '" height="' + height + '"></svg>',
+        width,
+        height,
+      };
+    },
+    sanitize(svg: string) {
+      const fragment = sanitizeMermaidSvg(svg);
+      for (const slot of fragment.querySelectorAll("svg[id]")) {
+        const label = labels.get(slot.id);
+        if (!label) continue;
+        slot.removeAttribute("id");
+        const box = document.createElementNS(svgNS, "foreignObject");
+        box.setAttribute("width", String(label.width));
+        box.setAttribute("height", String(label.height));
+        box.append(label.math.cloneNode(true));
+        slot.append(box);
+      }
+      return fragment;
+    },
+  };
+}
+
 export function mountMermaid(
   element: HTMLElement,
   source: string,
   id: string,
-  callbacks: Pick<MountOptions, "onRender" | "onError">,
+  callbacks: Pick<MountOptions, "onRender" | "onError"> & { typeset?: MermaidTypesetter },
 ) {
+  const { typeset, ...events } = callbacks;
   return mount(element, source, {
-    ...callbacks,
+    ...events,
     idPrefix: `nteract-mermaid-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`,
     autoDirection: false,
     links: false,
@@ -104,7 +156,9 @@ export function mountMermaid(
     limit: 50_000,
     maxEdges: 500,
     outputLimit: 1_000_000,
-    sanitize: sanitizeMermaidSvg,
+    ...(typeset
+      ? equationLabels(element.ownerDocument, typeset)
+      : { sanitize: sanitizeMermaidSvg }),
     zoom: "auto",
   });
 }
