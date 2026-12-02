@@ -1,3 +1,4 @@
+// @ts-check
 // The Pages library, at / and /pages: every Page the account can open, with
 // tabs for All, Your items and Shared with you, a Project filter, a sort, and
 // group sections over the rows it has loaded. It renders from the shell
@@ -114,7 +115,88 @@ import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.mjs";
 import { Store, useStore } from "./store.mjs";
 import { ActivityTime, IndexNav, ListingFooter, follow, useConnected } from "./IndexViews.jsx";
 
-/** The tabs, list_pages' `access`. */
+/**
+ * @typedef {import("../shared/routes.mjs").LibraryAccess} LibraryAccess
+ * @typedef {import("../shared/routes.mjs").LibraryGroup} LibraryGroup
+ * @typedef {import("../shared/routes.mjs").LibraryRequest} LibraryRequest
+ * @typedef {import("../shared/routes.mjs").LibrarySort} LibrarySort
+ * @typedef {import("../shared/routes.mjs").LibraryView} LibraryView
+ * @typedef {import("../shared/routes.mjs").LibraryViewInput} LibraryViewInput
+ * @typedef {import("./display-mode.mjs").DisplayMode} DisplayMode
+ * @typedef {import("./IndexViews.jsx").IndexKind} IndexKind
+ * @typedef {import("./library-groups.mjs").LibraryRowProject} LibraryRowProject
+ * @typedef {import("./library-folds.mjs").FoldKind} FoldKind
+ * @typedef {import("./library-folds.mjs").FoldsByKind} FoldsByKind
+ * @typedef {import("./body-search-loader.mjs").ToolCaller} ToolCaller
+ * @typedef {import("./body-search-loader.mjs").BodySearchChunk} BodySearchChunk
+ * @typedef {import("./body-search.mjs").BodySearch} BodySearch
+ * @typedef {import("./body-search.mjs").BodySearchView} BodySearchView
+ * @typedef {import("./body-search-machine.mjs").BodySearchState} BodySearchState
+ * @typedef {import("./listing-cache.mjs").ListingCache} ListingCache
+ * @typedef {import("./comment-inbox-count.mjs").InboxCount} InboxCount
+ * @typedef {import("./comment-inbox-count.mjs").CountState} CountState
+ * @typedef {import("./PageCardImage.jsx").CardImageRef} CardImageRef
+ * @typedef {import("./PageCardPreview.jsx").PageCardData} PageCardData
+ * @typedef {{
+ *   project_id: string;
+ *   title?: string;
+ *   document_id?: string;
+ *   [key: string]: unknown;
+ * }} LibraryProject
+ * @typedef {import("./listing.mjs").ListingPageItem} LibraryPageItem
+ * @typedef {ReturnType<typeof pageRow>} LibraryRow
+ * @typedef {import("./library-groups.mjs").LibraryRowSection<LibraryRow>} LibrarySection
+ * @typedef {{ quota: unknown; principal: string | null }} LibraryAnswer
+ * @typedef {import("./page-cards.mjs").CardRowLike} CardRowLike
+ * @typedef {import("./page-cards.mjs").RecalledCardEntry} RecalledCardEntry
+ * @typedef {import("./listing-machine.mjs").ListingParams} ListingParams
+ * @typedef {{ slug?: string | null; anchor?: string | null }} LibraryOpenOptions
+ * @typedef {{ replace?: boolean }} LibraryViewChangeOptions
+ * @typedef {{ id: string | undefined; folded: boolean }} LibraryListInfo
+ * @typedef {{
+ *   tool: ToolCaller;
+ *   principal?: string | null;
+ *   view: LibraryViewInput;
+ *   projects?: readonly LibraryProject[] | null;
+ *   drafts?: readonly LibraryPageItem[];
+ *   notice?: string;
+ *   creating?: boolean;
+ *   onNavigate: (kind: IndexKind) => void;
+ *   onViewChange: (view: LibraryView, options?: LibraryViewChangeOptions) => void;
+ *   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
+ *   onOpenProject: (projectId: string) => void;
+ *   onCreate: () => void;
+ *   onTrash: () => void;
+ *   onCopyLink: (pageId: string, href: string) => void;
+ *   onWarm?: () => void;
+ *   onError: (message: string) => void;
+ *   onRetry: (retry: () => void) => void;
+ *   onAnswer?: (answer: LibraryAnswer) => void;
+ *   cache?: ListingCache | null;
+ *   searchMemory?: Map<string, boolean>;
+ *   loadBodySearch?: () => BodySearchChunk | PromiseLike<BodySearchChunk>;
+ *   clock?: Clock;
+ *   inboxCount?: InboxCount | null;
+ *   onOpenInbox?: () => void;
+ * }} LibraryProps
+ * @typedef {{
+ *   sections: readonly LibrarySection[];
+ *   grouping: LibraryGroup;
+ *   folded: readonly string[];
+ *   onToggle: (key: string) => void;
+ *   busy: boolean;
+ *   now: number;
+ *   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
+ *   onOpenProject: (projectId: string) => void;
+ *   onCopyLink: (pageId: string, href: string) => void;
+ *   onWarm?: () => void;
+ *   cards: PageCards;
+ *   shrink: CardShrinkOffers;
+ * }} LibraryRowsProps
+ */
+
+/** The tabs, list_pages' `access`.
+ * @type {readonly { access: LibraryAccess; label: string }[]} */
 export const LIBRARY_TABS = Object.freeze([
   { access: null, label: "All" },
   { access: "owned", label: "Your items" },
@@ -137,7 +219,9 @@ export const PROJECT_NOT_FOUND = "project_not_found";
 /** What the library says about a Project filter it can't name. */
 export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";
 
-/** What an empty listing says, for the view it listed. */
+/** What an empty listing says, for the view it listed.
+ * @param {LibraryRequest} params
+ * @returns {string} */
 export function emptyMessage(params) {
   if (params.query) return `No Pages match “${params.query}”.`;
   if (params.projectId) return "No Pages in this Project.";
@@ -146,10 +230,24 @@ export function emptyMessage(params) {
   return "Start a page and write together.";
 }
 
-/** Whether a key press belongs to a field or editor rather than the page. */
-const typing = (target) =>
-  !!target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+/** Whether a key press belongs to a field or editor rather than the page.
+ * @param {EventTarget | null} target
+ * @returns {boolean} */
+const typing = (target) => {
+  const element = /** @type {{ closest?: (selector: string) => Element | null } | null} */ (target);
+  return !!element?.closest?.(
+    'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+  );
+};
 
+/** @param {ListingParams} params @returns {LibraryRequest} */
+const asLibraryRequest = (params) =>
+  /** @type {LibraryRequest} */ (/** @type {unknown} */ (params));
+
+/** @param {LibraryRow} row @returns {CardRowLike} */
+const asCardRow = (row) => /** @type {CardRowLike} */ (/** @type {unknown} */ (row));
+
+/** @param {LibraryProps} props */
 export function Library({
   tool,
   principal = null,
@@ -182,25 +280,38 @@ export function Library({
   const clock = useConnected(() => givenClock ?? new Clock());
   const now = useStore(clock.store);
   // The owner's latest callbacks, for the listing's subscription and replies.
-  const latest = useRef(null);
+  const latest = useRef({ onViewChange, onAnswer, onError });
   latest.current = { onViewChange, onAnswer, onError };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
   // The grid's card loader, set once it exists, for cards the device kept.
+  /** @type {import("react").RefObject<PageCards | null>} */
   const cardsRef = useRef(null);
   const listing = useConnected(() => {
+    const toolCall = /** @type {import("./listing.mjs").ListingToolCall} */ (tool);
+    const fetchPages = pagesRequest(toolCall);
     const created = new Listing({
-      fetch: pagesRequest(tool),
+      fetch: ({ params, cursor }) =>
+        /** @type {Promise<import("./listing.mjs").ListingFetchResult<import("./listing-cache.mjs").ListingCacheItem>>} */ (
+          /** @type {unknown} */ (fetchPages({ params: asLibraryRequest(params), cursor }))
+        ),
       // A Project the account can't list says so beside its filter, with
       // the way out, rather than in the banner.
       report: (message) => {
-        if (created.snapshot().state.code !== PROJECT_NOT_FOUND) latest.current.onError(message);
+        const state = created.snapshot().state;
+        const code = state.name === "failed" || state.name === "kept" ? state.code : null;
+        if (code !== PROJECT_NOT_FOUND) latest.current.onError(message);
       },
-      idOf: (page) => page.page_id,
+      idOf: (page) => String(page.page_id ?? ""),
       cache: scope,
       onShown: ({ quota, principal: answeredBy }) =>
         latest.current.onAnswer?.({ quota, principal: answeredBy }),
-      onRecalled: (record) => cardsRef.current?.recall(record.cards),
+      onRecalled: (record) => {
+        const recalled = /** @type {readonly RecalledCardEntry[] | null | undefined} */ (
+          record.cards
+        );
+        cardsRef.current?.recall(recalled);
+      },
     });
     return created;
   });
@@ -227,10 +338,12 @@ export function Library({
       .select((current) => current.state.params, sameLibraryRequest)
       .subscribe((listed) => {
         if (!listed || sameLibraryRequest(listed, reported.current)) return;
-        reported.current = listed;
-        latest.current.onViewChange(normalizeLibraryView({ ...listed, group: groupNow.current }), {
-          replace: true,
-        });
+        const nextListed = /** @type {LibraryRequest} */ (listed);
+        reported.current = nextListed;
+        latest.current.onViewChange(
+          normalizeLibraryView({ ...nextListed, group: groupNow.current }),
+          { replace: true },
+        );
       });
     const searched = listing.store
       .select((current) => current.state.params, sameLibraryRequest)
@@ -251,7 +364,7 @@ export function Library({
     applied.current = shownKey;
     const next = normalizeLibraryView(shown);
     setGroup(next.group);
-    if (sameLibraryRequest(next, listing.params())) return;
+    if (sameLibraryRequest(next, asLibraryRequest(listing.params()))) return;
     setText(next.query);
     reported.current = libraryRequest(next);
     listing.load(next);
@@ -281,13 +394,20 @@ export function Library({
   const view = listingView(snapshot);
   // The loaded body search, once its chunk is in.
   useStore(bodySearch.store);
-  const { search: textSearch, module: textModule } = bodySearch;
-  const bodyState = useStore(textSearch?.store ?? NO_TEXT_SEARCH);
+  const textSearch = /** @type {BodySearch | null} */ (bodySearch.search);
+  const textModule = /** @type {typeof import("./body-search-chunk.mjs") | null} */ (
+    bodySearch.module
+  );
+  /** @type {import("./store.mjs").ReadableStore<BodySearchState | null>} */
+  const textStore = textSearch?.store ?? NO_TEXT_SEARCH;
+  const bodyState = useStore(textStore);
   // The params a choice starts from: what is listed, with the text typed so
   // far, so a choice made mid-search carries it. Choosing what already shows
   // (the current tab, say) does nothing, unless the listing failed.
+  /** @param {LibraryViewInput} patch */
   const choose = (patch) => {
-    const current = normalizeLibraryView({ ...listing.params(), query: text, group });
+    const listedParams = asLibraryRequest(listing.params());
+    const current = normalizeLibraryView({ ...listedParams, query: text, group });
     const restoreDefaultGroup =
       patch.sort !== undefined &&
       patch.group === undefined &&
@@ -304,7 +424,7 @@ export function Library({
     reported.current = libraryRequest(next);
     applied.current = libraryPath("/", next);
     latest.current.onViewChange(next, { replace: false });
-    if (!sameLibraryRequest(next, listing.params()) || view.failed) {
+    if (!sameLibraryRequest(next, listedParams) || view.failed) {
       listing.load(next);
       if (view.failed) bodySearch.show(next);
     }
@@ -318,7 +438,7 @@ export function Library({
   const cards = useConnected(
     () =>
       new PageCards({
-        tool,
+        tool: /** @type {import("./page-cards.mjs").PageCardsTool} */ (tool),
         principal,
         onCards: (entries) => scope?.device?.cards(entries),
       }),
@@ -327,13 +447,15 @@ export function Library({
   // Card images of the account's own Pages that are larger than a capture,
   // for this visit's shrink pass (card-shrink-offers.mjs).
   const shrink = useConnected(() => new CardShrinkOffers());
-  const chooseDisplay = useCallback((mode) => {
+  const chooseDisplay = useCallback((/** @type {DisplayMode} */ mode) => {
     const shown = writeDisplayMode(browser(), mode);
     if (shown) setDisplay(shown);
   }, []);
 
+  /** @type {import("react").RefObject<HTMLInputElement | null>} */
   const search = useRef(null);
   useEffect(() => {
+    /** @param {KeyboardEvent} event */
     const focusSearch = (event) => {
       if (event.key !== "/" || event.defaultPrevented || event.metaKey || event.ctrlKey) return;
       if (event.altKey || typing(event.target) || document.querySelector("dialog[open]")) return;
@@ -344,27 +466,29 @@ export function Library({
     return () => document.removeEventListener("keydown", focusSearch);
   }, []);
 
-  const params = view.params;
+  const params = asLibraryRequest(view.params);
   const titles = useMemo(() => projectTitles(projects), [projects]);
   // A failed first page lists nothing, except over device rows: the
   // account's own stay, held shared slots go (listing-machine.mjs `kept`).
-  const items = useMemo(
-    () =>
-      view.kept
-        ? snapshot.items.filter((page) => !page.held)
-        : view.failed
-          ? EMPTY
-          : snapshot.items,
-    [view.kept, view.failed, snapshot.items],
-  );
-  const contents = useMemo(
-    () => new Set((projects ?? []).map((project) => project.document_id).filter(Boolean)),
-    [projects],
-  );
+  /** @type {readonly LibraryPageItem[]} */
+  const items = useMemo(() => {
+    const rawItems = /** @type {readonly LibraryPageItem[]} */ (snapshot.items);
+    return view.kept ? rawItems.filter((page) => !page.held) : view.failed ? EMPTY : rawItems;
+  }, [view.kept, view.failed, snapshot.items]);
+  const contents = useMemo(() => {
+    /** @type {Set<string>} */
+    const ids = new Set();
+    for (const project of projects ?? []) {
+      if (project.document_id) ids.add(project.document_id);
+    }
+    return ids;
+  }, [projects]);
+  /** @type {readonly LibraryPageItem[]} */
   const local = useMemo(
     () => deviceRows(drafts, items, params, { failed: view.failed, contents }),
     [drafts, items, params, view.failed, contents],
   );
+  /** @type {LibraryRow[]} */
   const rows = useMemo(
     () => [
       ...local.map((page) => pageRow(page, titles, { local: true })),
@@ -373,7 +497,16 @@ export function Library({
     [local, items, titles],
   );
   const shownGroup = groupApplies(group, params.sort) ? group : null;
-  const sections = useMemo(() => groupRows(rows, shownGroup, { now }), [rows, shownGroup, now]);
+  const sections = useMemo(() => {
+    const grouped = groupRows(
+      /** @type {readonly import("./library-groups.mjs").LibraryRowLike[]} */ (
+        /** @type {unknown} */ (rows)
+      ),
+      shownGroup,
+      { now },
+    );
+    return /** @type {LibrarySection[]} */ (/** @type {unknown} */ (grouped));
+  }, [rows, shownGroup, now]);
   // Folds for the grouping that shows. The account this library listed for
   // owns them; one it doesn't know folds for this visit only.
   const [folds, setFolds] = useState(() => readFolds(browser(), principal));
@@ -382,11 +515,13 @@ export function Library({
     () => sections.filter((section) => section.label !== null).map((section) => section.key),
     [sections],
   );
+  /** @param {readonly string[]} next */
   const changeFolds = (next) => {
     if (!shownGroup) return;
     const kept = writeFolds(browser(), principal, shownGroup, next);
-    setFolds((current) => ({ ...current, [shownGroup]: kept }));
+    if (kept) setFolds((current) => ({ ...current, [shownGroup]: kept }));
   };
+  /** @param {string} key */
   const toggleGroup = (key) => changeFolds(toggleFold(folded, key));
 
   // The controls show what was chosen, which a slow request hasn't listed yet.
@@ -399,6 +534,7 @@ export function Library({
     view.failureCode === PROJECT_NOT_FOUND &&
     params.projectId === chosen.projectId;
   const projectChoices = useMemo(() => {
+    /** @type {import("./ChoiceMenu.jsx").MenuChoice<string | null>[]} */
     const known = (projects ?? []).map((project) => ({
       value: project.project_id,
       label: project.title || "Untitled",
@@ -410,6 +546,7 @@ export function Library({
       });
     return [{ value: null, label: "Any project" }, ...known];
   }, [projects, chosen.projectId, unknownProject]);
+  /** @type {readonly import("./ChoiceMenu.jsx").MenuChoice<LibraryGroup>[]} */
   const groupChoices = [
     { value: null, label: "None", short: "No grouping" },
     { value: "project", label: "Project", short: "By Project" },
@@ -418,9 +555,10 @@ export function Library({
       label: "Date",
       short: "By date",
       disabled: !groupApplies("date", chosen.sort),
-      note: groupApplies("date", chosen.sort) ? null : DATE_GROUP_REASON,
+      note: groupApplies("date", chosen.sort) ? undefined : DATE_GROUP_REASON,
     },
   ];
+  /** @type {readonly import("./ChoiceMenu.jsx").MenuAction[]} */
   const foldActions = shownGroup
     ? [
         {
@@ -443,10 +581,14 @@ export function Library({
   // only for the account shown, so another account's render before the
   // rebind shows none of it.
   const body =
-    textSearch?.principal === (principal || null)
+    textSearch && textModule && bodyState && textSearch.principal === (principal || null)
       ? textModule.bodySearchView(bodyState, params.access)
       : NO_BODY_SEARCH;
-  const textSection = normalizePagesQuery(text) ? body.section : null;
+  const textSection = normalizePagesQuery(text)
+    ? /** @type {import("./BodySearchSection.jsx").BodySearchView | null} */ (
+        /** @type {unknown} */ (body.section)
+      )
+    : null;
   const empty = view.empty && rows.length === 0 && !unknownProject && !textSection?.results.length;
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
@@ -576,7 +718,7 @@ export function Library({
           </p>
         )}
         {/* Matches in Page text, above the title matches. */}
-        {textSection && (
+        {textSection && textModule && (
           <textModule.BodySearchSection
             section={textSection}
             now={now}
@@ -608,7 +750,7 @@ export function Library({
           </p>
         )}
         {empty &&
-          (params.query && body.available ? (
+          (params.query && body.available && textModule ? (
             <div className="library-state library-empty-state">
               <p className="muted index-status library-empty">{emptyMessage(params)}</p>
               <p className="muted library-empty-note">{textModule.SEARCH_COVERAGE}</p>
@@ -640,19 +782,26 @@ export function Library({
   );
 }
 
+/** @type {readonly never[]} */
 const EMPTY = Object.freeze([]);
+/** @type {CountState} */
+const NO_INBOX_STATE = { name: "unknown", principal: null, read: 0 };
 /** The count the library reads without an InboxCount: no Inbox control. */
-const NO_INBOX_COUNT = new Store({ name: "unknown", principal: null });
+const NO_INBOX_COUNT = new Store(NO_INBOX_STATE);
+/** @type {Readonly<BodySearchView>} */
 const NO_BODY_SEARCH = Object.freeze({ section: null, available: false });
+/** @type {BodySearchState | null} */
+const NO_TEXT_SEARCH_STATE = null;
 /** The store the library reads while body search hasn't loaded. */
-const NO_TEXT_SEARCH = new Store(null);
+const NO_TEXT_SEARCH = new Store(NO_TEXT_SEARCH_STATE);
 
 /** The window whose localStorage holds the display mode, when there is one. */
 const browser = () => (typeof window === "undefined" ? undefined : window);
 
 /** The Inbox control: a link to /inbox with the count of threads waiting on
  * the person beside it. A count of zero, or one not known yet, shows no
- * number. */
+ * number.
+ * @param {{ waiting: number; onOpen?: () => void }} props */
 function InboxLink({ waiting, onOpen }) {
   return (
     <a
@@ -671,7 +820,8 @@ function InboxLink({ waiting, onOpen }) {
   );
 }
 
-/** Grid or list, remembered for this browser. */
+/** Grid or list, remembered for this browser.
+ * @param {{ mode: DisplayMode; onChange: (mode: DisplayMode) => void }} props */
 function DisplayToggle({ mode, onChange }) {
   return (
     <div className="index-display" role="group" aria-label="Display">
@@ -690,12 +840,14 @@ function DisplayToggle({ mode, onChange }) {
     </div>
   );
 }
+/** @type {readonly { value: DisplayMode; label: string; Icon: import("lucide-react").LucideIcon }[]} */
 const DISPLAY_CHOICES = Object.freeze([
   { value: "grid", label: "Grid view", Icon: LayoutGrid },
   { value: "list", label: "List view", Icon: List },
 ]);
 
-/** The icon beside a group's label, by its accent (groupAccent). */
+/** The icon beside a group's label, by its accent (groupAccent).
+ * @type {Readonly<Record<string, import("lucide-react").LucideIcon>>} */
 const GROUP_ICONS = Object.freeze({
   shared: Users,
   device: HardDrive,
@@ -706,7 +858,15 @@ const GROUP_ICONS = Object.freeze({
 /** A group's heading: a disclosure button that folds the group's rows, with
  * its label and how many of its rows have loaded, which stay when folded. A
  * Project group links to its Project beside the button. The accent (a bar,
- * a tint and the label's color) helps the eye; the label names the group. */
+ * a tint and the label's color) helps the eye; the label names the group.
+ * @param {{
+ *   labelId: string;
+ *   listId: string;
+ *   section: LibrarySection;
+ *   folded: boolean;
+ *   onToggle: (key: string) => void;
+ *   onOpenProject: (projectId: string) => void;
+ * }} props */
 function GroupHeading({ labelId, listId, section, folded, onToggle, onOpenProject }) {
   const count = section.rows.length;
   const { accent, recency } = groupAccent(section);
@@ -732,13 +892,15 @@ function GroupHeading({ labelId, listId, section, folded, onToggle, onOpenProjec
           </span>
         </span>
       </button>
-      {section.href && (
+      {section.href && section.projectId && (
         <a
           className="icon-button library-group-open"
           href={section.href}
           aria-label={`Open Project ${section.label}`}
           title="Open Project"
-          onClick={follow(() => onOpenProject(section.projectId))}
+          onClick={follow(() => {
+            if (section.projectId) onOpenProject(section.projectId);
+          })}
         >
           <ArrowUpRight size={16} aria-hidden="true" />
         </a>
@@ -750,7 +912,14 @@ function GroupHeading({ labelId, listId, section, folded, onToggle, onOpenProjec
 /** One section per group, or one unlabeled list. Each list is named for its
  * group, or "Pages". `children(section, name, list)` draws a section's list;
  * `list` holds its `id` and whether it is `folded`, when it draws nothing
- * but the empty, hidden list its heading controls. */
+ * but the empty, hidden list its heading controls.
+ * @param {{
+ *   sections: readonly LibrarySection[];
+ *   folded: readonly string[];
+ *   onToggle: (key: string) => void;
+ *   onOpenProject: (projectId: string) => void;
+ *   children: (section: LibrarySection, name: string, list: LibraryListInfo) => import("react").ReactNode;
+ * }} props */
 function Sections({ sections, folded, onToggle, onOpenProject, children }) {
   const prefix = useId();
   return sections.map((section, index) => {
@@ -782,7 +951,12 @@ function Sections({ sections, folded, onToggle, onOpenProject, children }) {
 }
 
 /** Where a row comes from, in the Source column. A row only this browser
- * holds says "On this device", unless its group heading already does. */
+ * holds says "On this device", unless its group heading already does.
+ * @param {{
+ *   row: LibraryRow;
+ *   grouping: LibraryGroup;
+ *   onOpenProject: (projectId: string) => void;
+ * }} props */
 function Source({ row, grouping, onOpenProject }) {
   if (row.local && grouping)
     return (
@@ -791,16 +965,17 @@ function Source({ row, grouping, onOpenProject }) {
       </span>
     );
   if (row.local) return <span className="index-row-local">{DEVICE_GROUP.label}</span>;
-  if (row.project)
+  const project = row.project;
+  if (project)
     return (
       <a
         className="index-row-project"
-        href={row.project.href}
-        aria-label={`Project ${row.project.title}`}
-        onClick={follow(() => onOpenProject(row.project.id))}
+        href={project.href}
+        aria-label={`Project ${project.title}`}
+        onClick={follow(() => onOpenProject(project.id))}
       >
         <Boxes size={13} aria-hidden="true" />
-        <span>{row.project.title}</span>
+        <span>{project.title}</span>
       </a>
     );
   if (row.shared) return <span className="index-row-shared">Shared</span>;
@@ -815,7 +990,8 @@ function Source({ row, grouping, onOpenProject }) {
  * action. The column labels are visual only; each cell names itself to
  * assistive tech. The Name link covers the row; the Project label and Copy
  * link sit above it as their own targets. Grouped by Project, the group
- * heading names each row's source, so the Source column goes. */
+ * heading names each row's source, so the Source column goes.
+ * @param {LibraryRowsProps} props */
 function PageList({
   sections,
   grouping,
@@ -900,7 +1076,8 @@ function PageList({
 
 /** A shared row's place from the device cache (pageRow `held`): the shape
  * of a row with nothing in it, hidden from assistive tech, until the server
- * lists the row again or drops it. It names nothing and opens nothing. */
+ * lists the row again or drops it. It names nothing and opens nothing.
+ * @param {{ source: boolean }} props */
 function HeldRow({ source }) {
   return (
     <li className="index-row index-page-row index-row-held" aria-hidden="true">
@@ -927,6 +1104,7 @@ function HeldRow({ source }) {
 // fewest images ahead of everything else on the link. Measure before raising.
 export const FIRST_SCREEN_CARDS = 5;
 
+/** @param {LibraryRowsProps} props */
 function PageGrid({
   sections,
   folded,
@@ -943,7 +1121,9 @@ function PageGrid({
   useEffect(
     () =>
       cards.arrange(
-        sections.flatMap((section) => (folded.includes(section.key) ? [] : section.rows)),
+        sections.flatMap((section) =>
+          folded.includes(section.key) ? [] : section.rows.map(asCardRow),
+        ),
       ),
     [cards, sections, folded],
   );
@@ -991,25 +1171,40 @@ function PageGrid({
 /** One grid card. A row the server listed asks for its card once it nears
  * the viewport; a row only this browser holds has none to ask for. A listed
  * row of the account's own Page offers its loaded card images to the shrink
- * pass; the Page host still decides whether it may upload. */
+ * pass; the Page host still decides whether it may upload.
+ * @param {{
+ *   row: LibraryRow;
+ *   cards: PageCards;
+ *   shrink?: CardShrinkOffers | null;
+ *   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
+ *   onWarm?: () => void;
+ *   priority: boolean;
+ * }} props */
 function GridCard({ row, cards, shrink, onOpen, onWarm, priority }) {
+  /** @type {import("react").RefObject<HTMLLIElement | null>} */
   const element = useRef(null);
-  const key = cardKeyOf(row);
+  const cardRow = asCardRow(row);
+  const key = cardKeyOf(cardRow);
   const listed = !row.local && !row.held;
   const owned = listed && !row.shared;
   const onImageLoaded = useMemo(
     () =>
       owned && shrink
-        ? (image, width, height) => shrink.offer(row.id, image, width, height)
+        ? /** @param {CardImageRef} image @param {number} width @param {number} height */ (
+            image,
+            width,
+            height,
+          ) => shrink.offer(row.id, image, width, height)
         : undefined,
     [owned, shrink, row.id],
   );
   useEffect(
-    () => (listed ? cards.observe(element.current, row) : undefined),
+    () => (listed ? cards.observe(element.current, cardRow) : undefined),
     // `row` is read when the key changes; its other fields don't change the ask.
     [cards, key, listed],
   );
   const state = useStore(cards.store, (current) => current.get(key) ?? IDLE_CARD);
+  const card = /** @type {PageCardData | null} */ (drawnCard(state));
   // A held shared slot: the card's shape, no title, link or preview.
   if (row.held)
     return (
@@ -1037,11 +1232,7 @@ function GridCard({ row, cards, shrink, onOpen, onWarm, priority }) {
             {row.title}
           </span>
         </span>
-        <PageCardPreview
-          card={drawnCard(state)}
-          priority={priority}
-          onImageLoaded={onImageLoaded}
-        />
+        <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
       </a>
     </li>
   );

@@ -1,3 +1,4 @@
+// @ts-check
 import {
   useEffect,
   useLayoutEffect,
@@ -52,8 +53,96 @@ import { PageExcerpt, PassageSnippet } from "./PageExcerpt.jsx";
 import { threadMark } from "./comment-thread-mark.mjs";
 import "./comments.css";
 
-const NO_COMPOSER = new Store({ state: { name: "idle" }, composer: null, body: "" });
+/**
+ * @typedef {"open" | "mine" | "resolved"} CommentFilter
+ * @typedef {import("./comment-nav.mjs").CommentNavState} CommentNavState
+ * @typedef {import("./comment-nav.mjs").CommentReviewQueue} CommentReviewQueue
+ * @typedef {import("./comment-composer.mjs").CommentComposer} CommentComposer
+ * @typedef {import("./comment-composer.mjs").CommentComposerSnapshot} CommentComposerSnapshot
+ * @typedef {import("./comment-composer.mjs").CommentDraftBody} CommentDraftBody
+ * @typedef {import("./comment-composer.mjs").RichCommentDraft} RichCommentDraft
+ * @typedef {import("../model/comment-text.mjs").CommentSpan} CommentSpan
+ * @typedef {import("./CommentAvatar.jsx").CommentAuthor} CommentAuthor
+ * @typedef {import("./comment-thread-display.mjs").ThreadLocation} ThreadLocation
+ * @typedef {import("./CommentThreadParts.jsx").ThreadMessage} ThreadMessage
+ * @typedef {import("react").CSSProperties & Record<string, string | undefined>} CustomStyle
+ * @typedef {{
+ *   id: string;
+ *   author?: CommentAuthor;
+ *   createdAt?: string | null;
+ *   body?: string;
+ *   deletedAt?: string | null;
+ *   content_error?: unknown;
+ *   [key: string]: unknown;
+ * }} PanelMessage
+ * @typedef {{
+ *   id: string;
+ *   state: CommentReviewQueue;
+ *   messages: PanelMessage[];
+ *   target?: {
+ *     kind?: string;
+ *     blockId?: string;
+ *     anchor?: { blockId?: string };
+ *     quote?: unknown;
+ *   } | null;
+ *   selectionContext?: {
+ *     status: string;
+ *     text?: string;
+ *     start?: { blockId: string; offsetUtf16: number };
+ *     end?: { blockId: string; offsetUtf16: number };
+ *   } | null;
+ *   [key: string]: unknown;
+ * }} CommentThread
+ * @typedef {{
+ *   richText?: unknown;
+ *   bodyFormat?: string;
+ *   deletedAt?: unknown;
+ *   [key: string]: unknown;
+ * }} StoredCommentMessage
+ * @typedef {{
+ *   doc: import("../types/pages.d.ts").PageDoc;
+ *   pageId?: string | null;
+ *   canComment: boolean;
+ *   canWrite?: boolean;
+ *   commentsUnavailable?: boolean;
+ *   access?: { role?: string; [key: string]: unknown } | null;
+ *   comment: (input: Record<string, unknown>, spans?: readonly CommentSpan[]) => Promise<unknown>;
+ *   commentMessage: (threadId: string, messageId: string) => StoredCommentMessage | null | undefined;
+ *   retryComments: () => void;
+ *   watchCommentDrafts?: (read: () => Record<string, unknown>[]) => (() => void) | void;
+ * }} CommentSession
+ * @typedef {{ id?: string | null; source?: string; request?: unknown }} CommentTarget
+ * @typedef {{
+ *   threadId: string;
+ *   messageId: string;
+ *   initial: A.Span[];
+ *   initialFormat: string | undefined;
+ *   parentModal: boolean;
+ *   opener: HTMLButtonElement | null;
+ * }} EditingMessageState
+ * @typedef {{
+ *   nav: CommentNavState;
+ *   filter: CommentFilter;
+ *   open: boolean;
+ *   documentOrder: CommentThread[];
+ * }} PanelSnapshot
+ * @typedef {{ before: string; passage: string; after: string }} PassageExcerptData
+ */
+
+/** @type {CommentComposerSnapshot} */
+const NO_COMPOSER_SNAPSHOT = { state: { name: "idle" }, composer: null, body: "" };
+const NO_COMPOSER = new Store(NO_COMPOSER_SNAPSHOT);
+/** @type {readonly CommentFilter[]} */
 const FILTERS = ["open", "mine", "resolved"];
+
+/** @param {unknown} error @returns {string} */
+const errorMessage = (error) => {
+  if (error && typeof error === "object" && "message" in error) {
+    const message = /** @type {{ message?: unknown }} */ (error).message;
+    return message === undefined ? "" : String(message);
+  }
+  return error === undefined || error === null ? "" : String(error);
+};
 
 /**
  * The comments panel: a list of threads grouped by the Page's headings, and
@@ -83,6 +172,23 @@ function useTabVisible() {
   return useSyncExternalStore(subscribeVisibility, tabVisible, () => true);
 }
 
+/**
+ * @param {{
+ *   open: boolean;
+ *   session: CommentSession;
+ *   threads: CommentThread[];
+ *   composer?: CommentComposer | null;
+ *   target?: CommentTarget | null;
+ *   principal?: string | null;
+ *   hovered?: string | null;
+ *   onClose: () => void;
+ *   onComposeFromReading?: (() => void) | null;
+ *   onReveal: (thread: CommentThread) => void;
+ *   onSelect?: (threadId: string | null) => void;
+ *   onRead?: (mark: { thread_id: string; message_id: string }) => void;
+ *   next?: ((thread: CommentThread) => import("react").ReactNode) | null;
+ * }} props
+ */
 export function CommentsPanel({
   open,
   session,
@@ -98,20 +204,25 @@ export function CommentsPanel({
   onRead,
   next = null,
 }) {
-  const dialog = useRef(null),
-    list = useRef(null);
+  /** @type {import("react").RefObject<HTMLDialogElement | null>} */
+  const dialog = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const list = useRef(null);
   const [nav, dispatch] = useReducer(navigate, LIST);
-  const [filter, setFilter] = useState("open");
-  const [editing, setEditing] = useState(null);
+  const [filter, setFilter] = useState(/** @type {CommentFilter} */ ("open"));
+  const [editing, setEditing] = useState(/** @type {EditingMessageState | null} */ (null));
+  /** @type {import("react").RefObject<string | null>} */
   const returnTo = useRef(null);
   // The inline composer (CommentPopover) owns new comments. The panel shows a
   // draft only after the popover closed with text in it.
   const draft = useStore(composer?.store ?? NO_COMPOSER);
   const keptDraft = draft.state.name === "dismissed" ? draft : null;
   const [mobile, setMobile] = useState(() => matchMedia(COMMENTS_SHEET_QUERY).matches);
-  const [drafts, setDrafts] = useState({});
-  const [sending, setSending] = useState({});
-  const [replyRequest, setReplyRequest] = useState(null);
+  const [drafts, setDrafts] = useState(/** @type {Record<string, CommentDraftBody>} */ ({}));
+  const [sending, setSending] = useState(/** @type {Record<string, boolean>} */ ({}));
+  const [replyRequest, setReplyRequest] = useState(
+    /** @type {{ id: string; at: number } | null} */ (null),
+  );
   const now = useNow();
   const [expanded, setExpanded] = useState(false);
   // A modal sheet makes everything outside it inert, the inline composer
@@ -125,7 +236,7 @@ export function CommentsPanel({
   // the panel instead of the composer. Beside the Page it stays usable.
   const inert = mobile && composerShowing;
   const [problem, setProblem] = useState("");
-  const [changing, setChanging] = useState(null);
+  const [changing, setChanging] = useState(/** @type {string | null} */ (null));
   useEffect(() => {
     const media = matchMedia(COMMENTS_SHEET_QUERY);
     const update = () => setMobile(media.matches);
@@ -137,11 +248,14 @@ export function CommentsPanel({
   }, [open]);
   useLayoutEffect(() => {
     const element = dialog.current;
+    if (!element) return;
     const focused = element.contains(document.activeElement) ? document.activeElement : null;
-    const selection =
-      focused?.tagName === "TEXTAREA"
-        ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection]
-        : null;
+    const textarea =
+      focused?.tagName === "TEXTAREA" ? /** @type {HTMLTextAreaElement} */ (focused) : null;
+    /** @type {[number, number, "forward" | "backward" | "none"] | null} */
+    const selection = textarea
+      ? [textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection]
+      : null;
     const browserSelection = document.getSelection();
     const richSelection =
       focused?.closest(".comment-rich-editor") && browserSelection?.rangeCount
@@ -152,10 +266,15 @@ export function CommentsPanel({
     if (open) {
       if (modal) element.showModal();
       else element.show();
-      if (focused?.isConnected && element.contains(focused)) {
-        focused.focus({ preventScroll: true });
-        if (selection) focused.setSelectionRange(...selection);
-        if (richSelection?.startContainer.isConnected && richSelection.endContainer.isConnected) {
+      const focusable = /** @type {HTMLElement | null} */ (focused);
+      if (focusable?.isConnected && element.contains(focusable)) {
+        focusable.focus({ preventScroll: true });
+        if (selection && textarea) textarea.setSelectionRange(...selection);
+        if (
+          browserSelection &&
+          richSelection?.startContainer.isConnected &&
+          richSelection.endContainer.isConnected
+        ) {
           browserSelection.removeAllRanges();
           browserSelection.addRange(richSelection);
         }
@@ -179,7 +298,9 @@ export function CommentsPanel({
     // Only a new request should open a thread, not a thread list update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.id, target?.source, target?.request]);
+  /** @param {string} id @param {CommentDraftBody} value */
   const changeDraft = (id, value) => setDrafts((previous) => ({ ...previous, [id]: value }));
+  /** @param {string} id @param {boolean} value */
   const markSending = (id, value) =>
     setSending((previous) => {
       const next = { ...previous };
@@ -191,8 +312,10 @@ export function CommentsPanel({
   // still has a place on screen: the inline composer's draft (in the popover,
   // or here once dismissed) and a reply on any thread, open or resolved. Each
   // of those stays reachable to copy or discard.
-  const unsent =
-    (draft.composer && hasDraftText(draft.body)) || threads.some((t) => hasDraft(drafts[t.id]));
+  const unsent = Boolean(
+    (draft.composer && hasDraftText(draft.body)) || threads.some((t) => hasDraft(drafts[t.id])),
+  );
+  /** @type {import("react").RefObject<{ set: (value: boolean) => void; stop: () => void } | null>} */
   const draftSource = useRef(null);
   useEffect(() => {
     const source = reloadGate.watchDrafts();
@@ -205,7 +328,7 @@ export function CommentsPanel({
   useEffect(() => draftSource.current?.set(unsent), [unsent]);
   // Reply drafts live only here. A refusal reads them into the recovery
   // archive before this panel unmounts.
-  const replyDrafts = useRef(null);
+  const replyDrafts = useRef({ drafts, threads });
   replyDrafts.current = { drafts, threads };
   useEffect(
     () =>
@@ -225,28 +348,31 @@ export function CommentsPanel({
       ),
     [session],
   );
-  let quote = keptDraft?.composer.quote || "",
+  let quote = keptDraft?.composer?.quote || "",
     draftProblem = "";
-  if (keptDraft) {
+  if (keptDraft?.composer) {
     try {
+      const resolved = resolveCommentDraft(
+        session.doc,
+        /** @type {import("./comment-draft.mjs").CommentDraft} */ (keptDraft.composer.draft),
+      );
       quote =
-        resolveCommentDraft(session.doc, keptDraft.composer.draft).selected_text?.replaceAll(
-          "\ufffc",
-          "\n",
-        ) || "";
+        ("selected_text" in resolved ? resolved.selected_text?.replaceAll("\ufffc", "\n") : "") ||
+        "";
     } catch (error) {
-      draftProblem = error.message;
+      draftProblem = errorMessage(error);
     }
   }
   function continueDraft() {
     if (onComposeFromReading) return onComposeFromReading();
     if (mobile) {
       onClose();
-      requestAnimationFrame(() => composer.reopen());
-    } else composer.reopen();
+      requestAnimationFrame(() => composer?.reopen());
+    } else composer?.reopen();
   }
 
   // Threads in document order, grouped under their headings.
+  /** @param {CommentThread} thread */
   const locate = (thread) => threadLocation(session.doc, thread);
   const openThreads = threads.filter((thread) => thread.state === "open");
   const resolvedThreads = threads.filter((thread) => thread.state === "resolved");
@@ -259,10 +385,11 @@ export function CommentsPanel({
   const allIds = threads.map((thread) => thread.id);
   const idsKey = allIds.join("\n");
   useEffect(() => dispatch({ type: "sync", ids: idsKey ? idsKey.split("\n") : [] }), [idsKey]);
-  const current = nav.name !== "list" ? threads.find((t) => t.id === nav.id) : null;
-  const reviewing = Boolean(current) && nav.name === "review";
+  const current = nav.name !== "list" ? (threads.find((t) => t.id === nav.id) ?? null) : null;
+  const reviewNav = current && nav.name === "review" ? nav : null;
+  const reviewing = Boolean(reviewNav);
   // Review steps through open threads, or through history when a resolved row is selected.
-  const queue = reviewing ? nav.queue : filter;
+  const queue = reviewNav ? reviewNav.queue : filter;
   const stepIds = documentOrder
     .filter(
       (thread) =>
@@ -275,6 +402,7 @@ export function CommentsPanel({
 
   // A resolve may finish after the reader moves or another thread changes.
   // Advance against the latest document order while the same queue is on screen.
+  /** @type {import("react").RefObject<PanelSnapshot | null>} */
   const panel = useRef(null);
   useLayoutEffect(() => {
     panel.current = { nav, filter, open, documentOrder };
@@ -283,6 +411,7 @@ export function CommentsPanel({
     };
   });
 
+  /** @param {CommentThread} thread */
   async function changeThread(thread) {
     setProblem("");
     setChanging(thread.id);
@@ -310,27 +439,32 @@ export function CommentsPanel({
       }
       requestAnimationFrame(() => {
         if (!dialog.current?.open) return;
-        const active = document.activeElement;
+        const active = /** @type {(Element & { disabled?: boolean }) | null} */ (
+          document.activeElement
+        );
         if (active && active !== document.body && dialog.current.contains(active)) {
           if (active.isConnected && !active.disabled) return;
         }
-        const nextFocus =
+        const nextFocus = /** @type {HTMLElement | null} */ (
           dialog.current.querySelector(".thread-view .thread-state-action, .comments-back") ??
-          dialog.current.querySelector(".comments-filter[aria-selected=true]");
+          dialog.current.querySelector(".comments-filter[aria-selected=true]")
+        );
         nextFocus?.focus({ preventScroll: true });
       });
     } catch (error) {
-      setProblem(error.message);
+      setProblem(errorMessage(error));
     } finally {
       setChanging(null);
     }
   }
+  /** @param {CommentThread} thread */
   function reveal(thread) {
     if (mobile) {
       onClose();
       requestAnimationFrame(() => onReveal(thread));
     } else onReveal(thread);
   }
+  /** @param {string} id @param {{ reply?: boolean }} [options] */
   function openThread(id, { reply = false } = {}) {
     dispatch({ type: "open", id, scroll: list.current?.scrollTop ?? 0 });
     if (reply) setReplyRequest({ id, at: performance.now() });
@@ -342,6 +476,7 @@ export function CommentsPanel({
     if (current) setFilter((value) => filterFor(current, value, principal));
     dispatch({ type: "back" });
   }
+  /** @param {-1 | 1} by */
   function step(by) {
     dispatch({ type: "step", by, ids: stepIds });
   }
@@ -373,9 +508,12 @@ export function CommentsPanel({
     const id = current?.state === "open" ? current.id : unresolvedIds[0];
     if (!id) return;
     dispatch({ type: "review", id, scroll: list.current?.scrollTop ?? 0 });
-    requestAnimationFrame(() =>
-      dialog.current?.querySelector(".thread-view")?.focus({ preventScroll: true }),
-    );
+    requestAnimationFrame(() => {
+      const view = /** @type {HTMLElement | null} */ (
+        dialog.current?.querySelector(".thread-view") ?? null
+      );
+      view?.focus({ preventScroll: true });
+    });
   }
   // Each thread's view is keyed by its ID, so stepping in review replaces the
   // view that held focus and focus falls to the body, out of reach of the
@@ -384,8 +522,12 @@ export function CommentsPanel({
     if (!reviewing) return;
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    dialog.current?.querySelector(".thread-view")?.focus({ preventScroll: true });
+    const view = /** @type {HTMLElement | null} */ (
+      dialog.current?.querySelector(".thread-view") ?? null
+    );
+    view?.focus({ preventScroll: true });
   }, [reviewing, current?.id]);
+  /** @param {"exit" | "next" | "previous" | "reply" | "resolve"} command */
   function reviewCommand(command) {
     switch (command) {
       case "next":
@@ -410,17 +552,25 @@ export function CommentsPanel({
     if (list.current) list.current.scrollTop = nav.scroll;
     const id = returnTo.current;
     returnTo.current = null;
-    if (id)
-      dialog.current
-        ?.querySelector(`.thread-row[data-thread-id="${CSS.escape(id)}"]`)
-        ?.focus({ preventScroll: true });
+    if (id) {
+      const row = /** @type {HTMLElement | null} */ (
+        dialog.current?.querySelector(`.thread-row[data-thread-id="${CSS.escape(id)}"]`) ?? null
+      );
+      row?.focus({ preventScroll: true });
+    }
   }, [nav]);
 
+  /** @param {import("react").KeyboardEvent<HTMLDivElement>} event */
   function rowKeys(event) {
-    const rows = [...(list.current?.querySelectorAll(".thread-row") ?? [])];
-    const index = rows.indexOf(document.activeElement);
+    const rows = /** @type {HTMLElement[]} */ ([
+      ...(list.current?.querySelectorAll(".thread-row") ?? []),
+    ]);
+    const active = /** @type {HTMLElement | null} */ (document.activeElement);
+    const index = active ? rows.indexOf(active) : -1;
     if (index < 0) return;
-    const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    /** @type {Record<string, number>} */
+    const moves = { ArrowDown: 1, ArrowUp: -1 };
+    const move = moves[event.key];
     if (move) {
       event.preventDefault();
       rows[Math.min(rows.length - 1, Math.max(0, index + move))]?.focus();
@@ -433,22 +583,28 @@ export function CommentsPanel({
     }
     if (event.key.toLowerCase() === "r" && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const id = rows[index].dataset.threadId;
-      const thread = threads.find((item) => item.id === id);
-      if (thread?.state === "open" && session.canComment) {
+      const thread = id ? threads.find((item) => item.id === id) : undefined;
+      if (id && thread?.state === "open" && session.canComment) {
         event.preventDefault();
         openThread(id, { reply: true });
       }
     }
   }
 
+  /**
+   * @param {CommentThread} thread
+   * @param {ThreadMessage} message
+   * @param {unknown} source
+   */
   function editFor(thread, message, source) {
+    const stored = /** @type {StoredCommentMessage | null | undefined} */ (source);
     if (
-      !source ||
+      !stored ||
       message.content_error ||
       !session.canComment ||
       !commentDecision({
         action: "edit",
-        role: session.access?.role,
+        role: session.access?.role ?? "",
         principal,
         message,
       }).allowed
@@ -460,7 +616,7 @@ export function CommentsPanel({
         className="subtle-button message-edit"
         aria-label={`Edit your comment: ${message.body?.slice(0, 60) || message.id}`}
         onClick={(event) => {
-          const initial = A.spans(source, ["richText"]);
+          const initial = A.spans(/** @type {A.Doc<unknown>} */ (stored), ["richText"]);
           const decoded = decode(initial);
           if (decoded.lossy || decoded.newer) {
             setProblem("This message contains formatting this editor cannot preserve.");
@@ -470,7 +626,7 @@ export function CommentsPanel({
             threadId: thread.id,
             messageId: message.id,
             initial,
-            initialFormat: source.bodyFormat,
+            initialFormat: stored.bodyFormat,
             parentModal: modal,
             opener: event.currentTarget,
           });
@@ -481,6 +637,7 @@ export function CommentsPanel({
     );
   }
 
+  /** @param {CommentThread} thread */
   const threadView = (thread) => (
     <ThreadView
       key={thread.id}
@@ -517,7 +674,7 @@ export function CommentsPanel({
       }
       aria-labelledby="comments-title"
       onClose={() => {
-        if (!dialog.current.open && open) onClose();
+        if (!dialog.current?.open && open) onClose();
       }}
       onClick={(event) => {
         if (modal && event.target === dialog.current) onClose();
@@ -554,11 +711,11 @@ export function CommentsPanel({
         }
       }}
     >
-      {reviewing ? (
+      {reviewNav && current && where ? (
         <ReviewWorkspace
           current={current}
           ordered={documentOrder}
-          queue={nav.queue}
+          queue={reviewNav.queue}
           where={where}
           locate={locate}
           now={now}
@@ -673,7 +830,7 @@ export function CommentsPanel({
                       <button
                         type="button"
                         className="subtle-button"
-                        onClick={() => composer.cancel()}
+                        onClick={() => composer?.cancel()}
                       >
                         Discard
                       </button>
@@ -802,7 +959,10 @@ export function CommentsPanel({
 
 const hasDraft = hasDraftText;
 
-/** Whether `principal` started or replied in a thread. */
+/** Whether `principal` started or replied in a thread.
+ * @param {CommentThread} thread
+ * @param {string | null} principal
+ * @returns {boolean} */
 function involves(thread, principal) {
   return (
     Boolean(principal) &&
@@ -810,7 +970,11 @@ function involves(thread, principal) {
   );
 }
 
-/** The filter that shows `thread`, keeping the current one when it does. */
+/** The filter that shows `thread`, keeping the current one when it does.
+ * @param {CommentThread} thread
+ * @param {CommentFilter} current
+ * @param {string | null} principal
+ * @returns {CommentFilter} */
 function filterFor(thread, current, principal) {
   if (current === "mine" && involves(thread, principal)) return current;
   if (current === "resolved" && thread.state === "resolved") return current;
@@ -818,6 +982,12 @@ function filterFor(thread, current, principal) {
   return thread.state === "resolved" ? "resolved" : "open";
 }
 
+/**
+ * @param {CommentFilter} filter
+ * @param {number} total
+ * @param {boolean} canComment
+ * @returns {string}
+ */
 function emptyText(filter, total, canComment) {
   if (filter === "resolved") return "No resolved threads.";
   if (filter === "mine") return "No threads you've started or replied to.";
@@ -830,6 +1000,25 @@ function emptyText(filter, total, canComment) {
  * the passage live in its Page in the middle, and the conversation with
  * Resolve and next on the right. Keys: J/K move, R reply, E resolve and
  * next, Esc back to the panel.
+ * @param {{
+ *   current: CommentThread;
+ *   ordered: CommentThread[];
+ *   queue: CommentReviewQueue;
+ *   where: { index: number; total: number };
+ *   locate: (thread: CommentThread) => ThreadLocation;
+ *   now: number;
+ *   drafts: Record<string, CommentDraftBody>;
+ *   problem: string;
+ *   canComment: boolean;
+ *   changing: boolean;
+ *   onGo: (thread: CommentThread) => void;
+ *   onStep: (by: -1 | 1) => void;
+ *   onResolveNext: () => void;
+ *   onExit: () => void;
+ *   onOpenInPage: () => void;
+ *   onClose: () => void;
+ *   threadView: import("react").ReactNode;
+ * }} props
  */
 function ReviewWorkspace({
   current,
@@ -869,6 +1058,7 @@ function ReviewWorkspace({
   useEffect(() => {
     if (queue === "resolved") setShowResolved(true);
   }, [queue, current.id]);
+  /** @param {CommentThread} thread */
   const row = (thread) => (
     <ThreadRow
       key={thread.id}
@@ -1036,7 +1226,17 @@ function ReviewWorkspace({
   );
 }
 
-/** One compact row in the thread list. Clicking opens the thread. */
+/** One compact row in the thread list. Clicking opens the thread.
+ * @param {{
+ *   thread: CommentThread;
+ *   now: number;
+ *   location: ThreadLocation;
+ *   active: boolean;
+ *   hovered?: boolean;
+ *   draft: boolean;
+ *   onOpen: () => void;
+ *   onHover: () => void;
+ * }} props */
 function ThreadRow({ thread, now, location, active, hovered = false, draft, onOpen, onHover }) {
   const messages = thread.messages.filter((message) => !message.deletedAt);
   const [first] = messages;
@@ -1047,6 +1247,8 @@ function ThreadRow({ thread, now, location, active, hovered = false, draft, onOp
   const repliers = replyAuthors(messages);
   const who = attribution(first?.author);
   const anchor = location.anchor;
+  /** @type {CustomStyle} */
+  const rowStyle = { "--rail": who.color };
   return (
     <button
       type="button"
@@ -1058,7 +1260,7 @@ function ThreadRow({ thread, now, location, active, hovered = false, draft, onOp
         (thread.state === "resolved" ? " resolved" : "") +
         (title.length > 42 ? " thread-row-two" : "")
       }
-      style={{ "--rail": who.color }}
+      style={rowStyle}
       data-thread-id={thread.id}
       onClick={onOpen}
       onPointerEnter={onHover}
@@ -1110,6 +1312,22 @@ function ThreadRow({ thread, now, location, active, hovered = false, draft, onOp
 /**
  * One thread, opened: its title, state and Resolve; the passage in its
  * paragraph; the conversation; and a reply composer docked at the bottom.
+ * @param {{
+ *   thread: CommentThread;
+ *   session: CommentSession;
+ *   now: number;
+ *   excerpt: PassageExcerptData | null;
+ *   location: ThreadLocation;
+ *   editFor: (message: ThreadMessage, source: unknown) => import("react").ReactNode;
+ *   changing: boolean;
+ *   sending: boolean;
+ *   value: CommentDraftBody;
+ *   replyRequest: number | null;
+ *   onChange: (body: CommentDraftBody) => void;
+ *   onSending: (value: boolean) => void;
+ *   onReveal: () => void;
+ *   onChangeThread: () => void;
+ * }} props
  */
 function ThreadView({
   thread,
@@ -1136,16 +1354,21 @@ function ThreadView({
   // discarded. Reload counts it until then.
   const keptDraft = !canReply && hasDraft(value);
   const [replying, setReplying] = useState(() => hasDraft(value));
-  const form = useRef(null),
-    replyButton = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const form = useRef(null);
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
+  const replyButton = useRef(null);
   useEffect(() => {
     if (replyRequest && canReply) setReplying(true);
   }, [replyRequest, canReply]);
   useEffect(() => {
     if (!replying || !replyRequest) return;
-    const frame = requestAnimationFrame(() =>
-      form.current?.querySelector('[role="textbox"]')?.focus({ preventScroll: true }),
-    );
+    const frame = requestAnimationFrame(() => {
+      const textbox = /** @type {HTMLElement | null} */ (
+        form.current?.querySelector('[role="textbox"]') ?? null
+      );
+      textbox?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(frame);
   }, [replying, replyRequest]);
   return (
@@ -1274,9 +1497,12 @@ function ThreadView({
               aria-label={hasDraft(value) ? "Continue reply" : "Reply"}
               onClick={() => {
                 setReplying(true);
-                requestAnimationFrame(() =>
-                  form.current?.querySelector('[role="textbox"]')?.focus({ preventScroll: true }),
-                );
+                requestAnimationFrame(() => {
+                  const textbox = /** @type {HTMLElement | null} */ (
+                    form.current?.querySelector('[role="textbox"]') ?? null
+                  );
+                  textbox?.focus({ preventScroll: true });
+                });
               }}
             >
               <span>
@@ -1293,15 +1519,37 @@ function ThreadView({
   );
 }
 
+/**
+ * @param {{
+ *   session: CommentSession;
+ *   threadId: string;
+ *   messageId: string;
+ *   initial: A.Span[];
+ *   initialFormat: string | undefined;
+ *   opener: HTMLButtonElement | null;
+ *   onClose: () => void;
+ * }} props
+ */
 function EditMessage({ session, threadId, messageId, initial, initialFormat, opener, onClose }) {
-  const [value, setValue] = useState(() => ({ spans: initial, text: commentDraftText(initial) }));
+  const [value, setValue] = useState(
+    /** @returns {CommentDraftBody} */ () => ({
+      spans: /** @type {readonly CommentSpan[]} */ (/** @type {unknown} */ (initial)),
+      text: commentDraftText(
+        /** @type {readonly CommentSpan[]} */ (/** @type {unknown} */ (initial)),
+      ),
+    }),
+  );
+  /** @type {import("react").RefObject<HTMLDialogElement | null>} */
   const form = useRef(null);
   const closing = useRef(false);
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
     closing.current = false;
-    if (!form.current.open) form.current.showModal();
-    form.current.querySelector('[role="textbox"]')?.focus();
+    const dialogEl = form.current;
+    if (!dialogEl) return;
+    if (!dialogEl.open) dialogEl.showModal();
+    const textbox = /** @type {HTMLElement | null} */ (dialogEl.querySelector('[role="textbox"]'));
+    textbox?.focus();
   }, []);
   function close() {
     if (closing.current) return;
@@ -1310,11 +1558,14 @@ function EditMessage({ session, threadId, messageId, initial, initialFormat, ope
     if (form.current?.open) form.current.close();
     onClose();
     requestAnimationFrame(() => {
-      const target = opener?.isConnected ? opener : panel?.querySelector("button:not(:disabled)");
+      const target = /** @type {HTMLElement | null | undefined} */ (
+        opener?.isConnected ? opener : panel?.querySelector("button:not(:disabled)")
+      );
       target?.focus({ preventScroll: true });
     });
   }
-  const dirty = value.spans !== initial && hasDraftText(value);
+  const valueSpans = typeof value === "object" && value !== null ? value.spans : undefined;
+  const dirty = valueSpans !== /** @type {unknown} */ (initial) && hasDraftText(value);
   function cancel() {
     if (!dirty || window.confirm("Discard your edits to this comment?")) close();
   }
@@ -1372,14 +1623,15 @@ function EditMessage({ session, threadId, messageId, initial, initialFormat, ope
             throw Error("This comment was removed. You can copy your changes.");
           if (
             current.bodyFormat !== initialFormat ||
-            !sameSpans(A.spans(current, ["richText"]), initial)
+            !sameSpans(A.spans(/** @type {A.Doc<unknown>} */ (current), ["richText"]), initial)
           )
             throw Error(
               "This comment changed while you were editing. Copy your changes and reopen the editor.",
             );
+          const draftSpans = typeof draft === "object" && draft !== null ? draft.spans : undefined;
           return session.comment(
             { action: "edit", thread_id: threadId, message_id: messageId },
-            draft.spans,
+            draftSpans,
           );
         }}
       />
@@ -1387,6 +1639,24 @@ function EditMessage({ session, threadId, messageId, initial, initialFormat, ope
   );
 }
 
+/**
+ * @param {{
+ *   label: string;
+ *   value: CommentDraftBody;
+ *   onChange: (value: CommentDraftBody) => void;
+ *   submit: (value: CommentDraftBody) => Promise<unknown>;
+ *   disabled?: boolean;
+ *   onSuccess?: () => void;
+ *   onCancel?: () => void;
+ *   compact?: boolean;
+ *   cancelLabel?: string;
+ *   submitLabel?: string;
+ *   onBusyChange?: (busy: boolean) => void;
+ *   copyOnError?: boolean;
+ *   onDiscard?: () => void;
+ *   images?: { pageId?: string | null; canUpload?: boolean };
+ * }} props
+ */
 function CommentForm({
   label,
   value,
@@ -1430,7 +1700,7 @@ function CommentForm({
       onChange("");
       if (mounted.current) onSuccess?.();
     } catch (error) {
-      if (mounted.current) setError(error.message);
+      if (mounted.current) setError(errorMessage(error));
     } finally {
       onBusyChange?.(false);
       if (mounted.current) setBusy(false);
@@ -1461,7 +1731,7 @@ function CommentForm({
           onChange={onChange}
           onError={setDraftError}
           disabled={busy || disabled}
-          images={images}
+          images={images?.pageId ? { pageId: images.pageId, canUpload: images.canUpload } : null}
           onUploadingChange={setUploading}
         />
       </div>
@@ -1473,7 +1743,7 @@ function CommentForm({
       <div className="comment-form-actions">
         <button
           className="primary comment-send"
-          disabled={busy || uploading || disabled || draftError || !ready}
+          disabled={busy || uploading || disabled || Boolean(draftError) || !ready}
           title={submitLabel + " (⌘/Ctrl+Enter)"}
         >
           {submitLabel} <kbd aria-hidden="true">⌘↵</kbd>

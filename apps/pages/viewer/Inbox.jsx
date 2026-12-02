@@ -1,3 +1,4 @@
+// @ts-check
 // The comment inbox, at /inbox: the account's comment threads across Pages,
 // grouped by Page, drawn with the Comments panel's rows (comments.css). It is
 // its own chunk, loaded from the shell when /inbox shows, and nothing it
@@ -32,8 +33,44 @@ import { IndexNav, follow, useConnected } from "./IndexViews.jsx";
 import { useStore } from "./store.mjs";
 import "./comments.css";
 
+/**
+ * @typedef {import("./comment-inbox-machine.mjs").InboxView} InboxView
+ * @typedef {import("./comment-inbox.mjs").InboxRow} InboxRow
+ * @typedef {import("./comment-inbox.mjs").ToolCall} ToolCall
+ * @typedef {import("./comment-inbox-count.mjs").InboxCount} InboxCount
+ * @typedef {import("./comment-inbox-marks.mjs").InboxMarks} InboxMarks
+ * @typedef {import("./IndexViews.jsx").IndexKind} IndexKind
+ * @typedef {ReturnType<typeof inboxGroups>[number]} InboxGroup
+ * @typedef {ReturnType<typeof inboxRow>} ShownInboxRow
+ * @typedef {ReturnType<typeof inboxView>} InboxViewModel
+ * @typedef {import("react").CSSProperties & Record<string, string | number | undefined>} InboxRowStyle
+ * @typedef {{
+ *   tool: ToolCall;
+ *   principal?: string | null;
+ *   canWrite?: boolean;
+ *   view?: unknown;
+ *   count?: InboxCount | null;
+ *   marks?: InboxMarks | null;
+ *   onNavigate: (kind: IndexKind) => void;
+ *   onViewChange: (view: InboxView) => void;
+ *   onOpen: (pageId: string, options: { slug: string | null; thread?: string }) => void;
+ *   onError: (message: string) => void;
+ *   onRetry?: (retry: () => void) => void;
+ *   onOtherAccount?: () => void;
+ * }} InboxProps
+ */
+
+/** @type {import("react").ComponentType<{ current: IndexKind | null; onNavigate: (kind: IndexKind) => void }>} */
+const InboxIndexNav =
+  /** @type {import("react").ComponentType<{ current: IndexKind | null; onNavigate: (kind: IndexKind) => void }>} */ (
+    /** @type {unknown} */ (IndexNav)
+  );
+
+/** @type {readonly InboxGroup[]} */
 const NO_GROUPS = Object.freeze([]);
-/** The filters, list_comment_inbox's `view`. */
+/** The filters, list_comment_inbox's `view`.
+ * @type {Readonly<Record<InboxView, string>>}
+ */
 const FILTER_LABELS = Object.freeze({
   waiting: "For you",
   unread: "Unread",
@@ -41,7 +78,9 @@ const FILTER_LABELS = Object.freeze({
   resolved: "Resolved",
 });
 
-/** What an empty inbox says, for the view it listed. */
+/** What an empty inbox says, for the view it listed.
+ * @type {Readonly<Record<InboxView, string>>}
+ */
 export const INBOX_EMPTY = Object.freeze({
   waiting: "Nothing is waiting on you.",
   unread: "You're all caught up.",
@@ -53,7 +92,11 @@ export const INBOX_PARTIAL_MESSAGE = "Some Pages did not answer.";
 /** What an empty view says when its own count is above zero and nothing
  * arrived while it was read: the server counts every row but lists only the
  * rows on Pages the account can open. Mark all read is named only for a
- * credential that has it. */
+ * credential that has it.
+ * @param {number} count
+ * @param {boolean} [canWrite]
+ * @returns {string}
+ */
 export const unlistedMessage = (count, canWrite = true) =>
   (count === 1
     ? "1 unread thread is on a Page you can't open now."
@@ -63,7 +106,10 @@ export const unlistedMessage = (count, canWrite = true) =>
  * while it was read, so the count and the list may not describe the same
  * threads. */
 export const INBOX_CHANGED_MESSAGE = "New activity arrived while the inbox loaded.";
-/** What an empty For you says of the unread threads it leaves out. */
+/** What an empty For you says of the unread threads it leaves out.
+ * @param {number} count
+ * @returns {string}
+ */
 export const otherUnreadMessage = (count) =>
   count === 1 ? "1 other thread is unread." : `${count} other threads are unread.`;
 
@@ -78,6 +124,7 @@ export const otherUnreadMessage = (count) =>
  * - onError(message): a failure that leaves rows on screen, for the banner.
  *   onRetry(retry) runs each request a person starts (a filter, Load more,
  *   Retry, Mark all read), so the owner clears that banner first.
+ * @param {InboxProps} props
  */
 export function Inbox({
   tool,
@@ -93,7 +140,7 @@ export function Inbox({
   onRetry = (retry) => retry(),
   onOtherAccount,
 }) {
-  const latest = useRef(null);
+  const latest = useRef({ onError, onOtherAccount, principal });
   latest.current = { onError, onOtherAccount, principal };
   const listing = useConnected(
     () =>
@@ -114,12 +161,19 @@ export function Inbox({
   const groups = useMemo(() => inboxGroups(snapshot.rows), [snapshot.rows]);
   const now = useNow();
   const prefix = useId();
+  const failedMessage = snapshot.state.name === "failed" ? snapshot.state.message : "";
 
+  /** @param {InboxView} next */
   const choose = (next) => {
     if (next === chosen && !view.failed) return;
     onViewChange(next);
     onRetry(() => listing.load(next));
   };
+  /**
+   * @param {InboxRow} row
+   * @param {ShownInboxRow} shownRow
+   * @returns {() => void}
+   */
   const followRow = (row, shownRow) => () => {
     // A row without its newest message's id still opens; it marks nothing.
     const message_id = row.last?.message_id;
@@ -135,7 +189,7 @@ export function Inbox({
 
   return (
     <main className="page-library index-view inbox-view">
-      <IndexNav current={null} onNavigate={onNavigate} />
+      <InboxIndexNav current={null} onNavigate={onNavigate} />
       <div className="library-heading">
         <h1>Inbox</h1>
         {!view.unavailable && canWrite && (
@@ -198,7 +252,7 @@ export function Inbox({
         ) : (
           view.failed && (
             <p className="index-status inbox-state inbox-failed" role="alert">
-              <span>{snapshot.state.message || "The inbox couldn't load."}</span>
+              <span>{failedMessage || "The inbox couldn't load."}</span>
               <button
                 type="button"
                 className="subtle-button"
@@ -288,7 +342,13 @@ export function Inbox({
   );
 }
 
-/** Load more under the rows, its progress, or its retry. */
+/** Load more under the rows, its progress, or its retry.
+ * @param {{
+ *   view: InboxViewModel;
+ *   listing: InboxListing;
+ *   onRetry: (retry: () => void) => void;
+ * }} props
+ */
 function InboxFooter({ view, listing, onRetry }) {
   if (view.loadingMore)
     return (
@@ -324,10 +384,17 @@ function InboxFooter({ view, listing, onRetry }) {
  * newest message, when, the opening as the title, the newest message's
  * preview, the quoted passage, the message count and the state. The whole
  * row is one link.
+ * @param {{
+ *   row: ShownInboxRow;
+ *   now: number;
+ *   onFollow: () => void;
+ * }} props
  */
 function InboxThreadRow({ row, now, onFollow }) {
   const who = attribution(row.author);
   const byline = bylineParts(who);
+  /** @type {InboxRowStyle} */
+  const rowStyle = { "--rail": who.color };
   return (
     <a
       className={
@@ -336,7 +403,7 @@ function InboxThreadRow({ row, now, onFollow }) {
         (row.unread ? " inbox-row-unread" : "") +
         (row.title.length > 42 ? " thread-row-two" : "")
       }
-      style={{ "--rail": who.color }}
+      style={rowStyle}
       href={row.href}
       onClick={follow(onFollow)}
     >

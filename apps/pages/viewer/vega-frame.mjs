@@ -1,3 +1,4 @@
+// @ts-check
 // Interactive Vega-Lite renderer inside @nteract/output-frame.
 // Bundled into the library catalog as @nteract/vega-chart so Vega and Vega-Lite
 // load lazily inside the cross-origin sandboxed frame and stay out of the main
@@ -8,6 +9,31 @@ import * as vega from "vega";
 import * as vl from "vega-lite";
 import { expressionInterpreter } from "vega-interpreter";
 import { Handler } from "vega-tooltip";
+
+/**
+ * @typedef {import("@nteract/output-frame").AnyModel} AnyModel
+ * @typedef {import("@nteract/output-frame").FileObject} FileObject
+ * @typedef {import("@nteract/output-frame").OutputHostContext} OutputHostContext
+ * @typedef {import("@nteract/output-frame").OutputRuntimeHost} OutputRuntimeHost
+ * @typedef {{
+ *   title?: { limit: number };
+ *   axisX?: { titleLimit: { expr: string } };
+ *   axisY?: { titleLimit: { expr: string } };
+ * }} ChartTextLimits
+ * @typedef {{
+ *   dark: boolean;
+ *   text: string;
+ *   muted: string;
+ *   line: string;
+ *   font: string;
+ * }} ChartTheme
+ * @typedef {{
+ *   model: AnyModel;
+ *   el: HTMLElement;
+ *   signal: AbortSignal;
+ *   host: OutputRuntimeHost;
+ * }} VegaFrameRenderProps
+ */
 
 export const CHART_RENDERER = `vega-lite@${vl.version} vega@${vega.version}`;
 const DEFAULT_HEIGHT = 260;
@@ -29,9 +55,17 @@ export const deniedLoader = Object.freeze({
   file: () => Promise.reject(Error("A chart can't load a file.")),
 });
 
-const isComposite = (spec) =>
-  ["concat", "hconcat", "vconcat", "facet", "repeat"].some((key) => key in spec) ||
-  ["row", "column", "facet"].some((key) => key in (spec.encoding ?? {}));
+/** @param {Record<string, unknown>} spec */
+const isComposite = (spec) => {
+  const encoding =
+    spec.encoding && typeof spec.encoding === "object"
+      ? /** @type {Record<string, unknown>} */ (spec.encoding)
+      : {};
+  return (
+    ["concat", "hconcat", "vconcat", "facet", "repeat"].some((key) => key in spec) ||
+    ["row", "column", "facet"].some((key) => key in encoding)
+  );
+};
 const DISCRETE = new Set(["nominal", "ordinal"]);
 
 /** Space around a single or layered chart's drawing. The sides keep only
@@ -49,7 +83,9 @@ export const FRAME_PADDING = Object.freeze({
 /** `spec` with a `"container"` width or height left unset. The frame is the
  * container: its width is the column the chart fills, and its height follows
  * the chart, so a container height has nothing to fill. Vega's own container
- * sizing would add the axes to the container's width. */
+ * sizing would add the axes to the container's width.
+ * @param {Record<string, unknown>} spec
+ * @returns {Record<string, unknown>} */
 export function frameSize(spec) {
   if (spec.width !== "container" && spec.height !== "container") return spec;
   const { width, height, ...rest } = spec;
@@ -63,19 +99,37 @@ export function frameSize(spec) {
 /** Whether a frame now `width` px wide redraws a chart drawn at `drawn` px.
  * Any narrower frame does: a chart even one pixel wider than its frame
  * scrolls. A frame less than two pixels wider keeps the drawing, so a
- * fractional column settling between two whole widths doesn't redraw twice. */
+ * fractional column settling between two whole widths doesn't redraw twice.
+ * @param {number} width
+ * @param {number} drawn
+ * @returns {boolean} */
 export const redrawsAt = (width, drawn) =>
   width >= MIN_WIDTH && (width < drawn || width - drawn >= 2);
 
+/**
+ * @param {Record<string, unknown>} spec
+ * @param {number} width
+ * @returns {ChartTextLimits}
+ */
 export function textLimits(spec, width) {
   const own = frameSize(spec);
   if (isComposite(own) || own.width !== undefined || !(width > 2 * SIDE_PADDING)) return {};
-  const config = own.config ?? {};
+  const config =
+    own.config && typeof own.config === "object"
+      ? /** @type {Record<string, unknown>} */ (own.config)
+      : {};
+  /** @type {ChartTextLimits} */
   const limits = {};
-  if (config.title?.limit === undefined) limits.title = { limit: width - 2 * SIDE_PADDING };
-  const ownAxisLimit = Object.entries(config).some(
-    ([key, value]) => key.startsWith("axis") && value?.titleLimit !== undefined,
-  );
+  const titleConfig =
+    config.title && typeof config.title === "object"
+      ? /** @type {{ limit?: unknown }} */ (config.title)
+      : undefined;
+  if (titleConfig?.limit === undefined) limits.title = { limit: width - 2 * SIDE_PADDING };
+  const ownAxisLimit = Object.entries(config).some(([key, value]) => {
+    if (!key.startsWith("axis") || !value || typeof value !== "object") return false;
+    const record = /** @type {{ titleLimit?: unknown }} */ (value);
+    return record.titleLimit !== undefined;
+  });
   if (!ownAxisLimit) {
     limits.axisX = { titleLimit: { expr: "width" } };
     limits.axisY = { titleLimit: { expr: "height" } };
@@ -85,15 +139,26 @@ export function textLimits(spec, width) {
 
 /** A single or layered `spec` sized for a frame `width` px wide: the frame's
  * width unless the spec sets its own, and a default plot height. A composite
- * spec keeps the size Vega-Lite gives it. */
+ * spec keeps the size Vega-Lite gives it.
+ * @param {Record<string, unknown>} spec
+ * @param {number} width
+ * @returns {Record<string, unknown>} */
 export function sizedSpec(spec, width) {
   if (isComposite(spec)) return spec;
   const own = frameSize(spec);
+  const encoding =
+    own.encoding && typeof own.encoding === "object"
+      ? /** @type {Record<string, unknown>} */ (own.encoding)
+      : undefined;
+  const yEncoding =
+    encoding?.y && typeof encoding.y === "object"
+      ? /** @type {{ type?: unknown }} */ (encoding.y)
+      : undefined;
+  const yType = typeof yEncoding?.type === "string" ? yEncoding.type : "";
   return {
     ...own,
     ...(own.width === undefined && width > 0 && { width: Math.max(MIN_WIDTH, width) }),
-    ...(own.height === undefined &&
-      !DISCRETE.has(own.encoding?.y?.type) && { height: DEFAULT_HEIGHT }),
+    ...(own.height === undefined && !DISCRETE.has(yType) && { height: DEFAULT_HEIGHT }),
   };
 }
 
@@ -126,67 +191,94 @@ const ALLOWED_BIND_ATTRS = new Set([
   "debounce",
 ]);
 
+/**
+ * @param {unknown} signals
+ * @returns {unknown[]}
+ */
 function sanitizeSignals(signals) {
   const list = Array.isArray(signals) ? signals : [signals];
+  /** @type {unknown[]} */
   const result = [];
   for (const signal of list) {
     // Strip user-defined "cursor" signals so a spec cannot override Vega's
     // internal cursor signal with a runtime expression like `'ur'+'l(...)'`.
-    if (signal && typeof signal === "object" && signal.name === "cursor") continue;
-    if (!signal || typeof signal !== "object" || !("bind" in signal)) {
-      result.push(signal);
+    if (signal && typeof signal === "object") {
+      const record = /** @type {Record<string, unknown>} */ (signal);
+      if (record.name === "cursor") continue;
+      if (!("bind" in record)) {
+        result.push(signal);
+        continue;
+      }
+      const bind = record.bind;
+      const bindRecord =
+        bind && typeof bind === "object" ? /** @type {Record<string, unknown>} */ (bind) : null;
+      if (
+        !bindRecord ||
+        typeof bindRecord.input !== "string" ||
+        !ALLOWED_BIND_INPUTS.has(bindRecord.input)
+      ) {
+        const { bind: _dropped, ...rest } = record;
+        result.push(rest);
+        continue;
+      }
+      /** @type {Record<string, unknown>} */
+      const clean = {};
+      for (const [key, value] of Object.entries(bindRecord)) {
+        if (ALLOWED_BIND_ATTRS.has(key)) clean[key] = value;
+      }
+      result.push({ ...record, bind: clean });
       continue;
     }
-    const bind = signal.bind;
-    if (
-      !bind ||
-      typeof bind !== "object" ||
-      typeof bind.input !== "string" ||
-      !ALLOWED_BIND_INPUTS.has(bind.input)
-    ) {
-      const { bind: _dropped, ...rest } = signal;
-      result.push(rest);
-      continue;
-    }
-    const clean = {};
-    for (const [key, value] of Object.entries(bind)) {
-      if (ALLOWED_BIND_ATTRS.has(key)) clean[key] = value;
-    }
-    result.push({ ...signal, bind: clean });
+    result.push(signal);
   }
   return result;
 }
 
+/**
+ * @param {unknown} marks
+ * @returns {unknown[]}
+ */
 function sanitizeMarks(marks) {
   const list = Array.isArray(marks) ? marks : [marks];
   return list.map((mark) => {
     if (!mark || typeof mark !== "object") return mark;
-    const hasSignals = mark.signals != null;
-    const hasMarks = mark.marks != null;
+    const record = /** @type {Record<string, unknown>} */ (mark);
+    const hasSignals = record.signals != null;
+    const hasMarks = record.marks != null;
     if (!hasSignals && !hasMarks) return mark;
     return {
-      ...mark,
-      ...(hasSignals && { signals: sanitizeSignals(mark.signals) }),
-      ...(hasMarks && { marks: sanitizeMarks(mark.marks) }),
+      ...record,
+      ...(hasSignals && { signals: sanitizeSignals(record.signals) }),
+      ...(hasMarks && { marks: sanitizeMarks(record.marks) }),
     };
   });
 }
 
+/**
+ * @template T
+ * @param {T} vgSpec
+ * @returns {T}
+ */
 export function sanitizeBindings(vgSpec) {
   if (!vgSpec || typeof vgSpec !== "object") return vgSpec;
-  const hasSignals = vgSpec.signals != null;
-  const hasMarks = vgSpec.marks != null;
-  const hasConfigSignals =
-    vgSpec.config && typeof vgSpec.config === "object" && vgSpec.config.signals != null;
+  const record = /** @type {Record<string, unknown>} */ (vgSpec);
+  const hasSignals = record.signals != null;
+  const hasMarks = record.marks != null;
+  const configRecord =
+    record.config && typeof record.config === "object"
+      ? /** @type {Record<string, unknown>} */ (record.config)
+      : null;
+  const hasConfigSignals = configRecord != null && configRecord.signals != null;
   if (!hasSignals && !hasMarks && !hasConfigSignals) return vgSpec;
-  return {
-    ...vgSpec,
-    ...(hasSignals && { signals: sanitizeSignals(vgSpec.signals) }),
-    ...(hasMarks && { marks: sanitizeMarks(vgSpec.marks) }),
-    ...(hasConfigSignals && {
-      config: { ...vgSpec.config, signals: sanitizeSignals(vgSpec.config.signals) },
-    }),
-  };
+  return /** @type {T} */ ({
+    ...record,
+    ...(hasSignals && { signals: sanitizeSignals(record.signals) }),
+    ...(hasMarks && { marks: sanitizeMarks(record.marks) }),
+    ...(hasConfigSignals &&
+      configRecord && {
+        config: { ...configRecord, signals: sanitizeSignals(configRecord.signals) },
+      }),
+  });
 }
 
 const CHART_CURSORS = new Set([
@@ -250,26 +342,41 @@ const BLENDS = new Set([
 ]);
 const CSS_ESCAPE = /\\(?:([0-9a-fA-F]{1,6})\s?|(.))/gs;
 const CSS_RESOURCE = /(?:^|[^\w-])(?:url|src|image-set|-webkit-image-set)\(/i;
+/** @param {string} text */
 const loadsResource = (text) =>
   CSS_RESOURCE.test(
     text.replace(CSS_ESCAPE, (_m, hex, char) =>
       hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff) || 0xfffd) : char,
     ),
   );
+/**
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 const safeColor = (value) => (typeof value === "string" && PAINT.test(value.trim()) ? value : null);
 
 /** A fill or stroke the SVG renderer may write: a color, or a gradient whose
- * stops are colors. Vega writes its own `url(#id)` for a gradient. */
+ * stops are colors. Vega writes its own `url(#id)` for a gradient.
+ * @param {unknown} value
+ * @returns {unknown} */
 export function safePaint(value) {
-  if (value && typeof value === "object" && value.gradient) {
-    for (const stop of Array.isArray(value.stops) ? value.stops : [])
-      if (stop && typeof stop === "object") stop.color = safeColor(stop.color) ?? "transparent";
-    return Array.isArray(value.stops) ? value : null;
+  if (value && typeof value === "object") {
+    const record = /** @type {Record<string, unknown>} */ (value);
+    if (record.gradient) {
+      for (const stop of Array.isArray(record.stops) ? record.stops : []) {
+        if (stop && typeof stop === "object") {
+          const stopRecord = /** @type {Record<string, unknown>} */ (stop);
+          stopRecord.color = safeColor(stopRecord.color) ?? "transparent";
+        }
+      }
+      return Array.isArray(record.stops) ? value : null;
+    }
   }
   return safeColor(value);
 }
 
-/** Clean scene item properties that reach SVG attributes, inline CSS, or cursor. */
+/** Clean scene item properties that reach SVG attributes, inline CSS, or cursor.
+ * @param {Record<string, unknown>} item */
 export function cleanItem(item) {
   for (const key of ["fill", "stroke"])
     if (item[key] != null) {
@@ -281,20 +388,49 @@ export function cleanItem(item) {
     (typeof item.font !== "string" || loadsResource(item.font) || /[\\();{}]/.test(item.font))
   )
     item.font = null;
-  if (item.blend != null && !BLENDS.has(item.blend)) item.blend = null;
-  if (item.cursor != null && !CHART_CURSORS.has(item.cursor)) item.cursor = null;
+  if (item.blend != null && (typeof item.blend !== "string" || !BLENDS.has(item.blend)))
+    item.blend = null;
+  if (item.cursor != null && (typeof item.cursor !== "string" || !CHART_CURSORS.has(item.cursor)))
+    item.cursor = null;
 }
 
+/**
+ * Vega's runtime exports `SVGRenderer` and `renderModule` even though
+ * `vega-typings` omits those scenegraph internals.
+ * @typedef {{
+ *   new (...args: unknown[]): {
+ *     _update(mdef: unknown, el: unknown, item: unknown): unknown;
+ *     style(el: unknown, item: unknown): unknown;
+ *     background(color?: string | null): unknown;
+ *   };
+ * }} VegaSVGRendererCtor
+ * @typedef {{
+ *   SVGRenderer: VegaSVGRendererCtor;
+ *   renderModule: (name: string, module?: Record<string, unknown>) => Record<string, unknown>;
+ * }} VegaRendererExports
+ */
+const vegaRender = /** @type {VegaRendererExports} */ (/** @type {unknown} */ (vega));
+
 /** Vega's SVG renderer with per-item sanitization before DOM writes. */
-class PagesSVGRenderer extends vega.SVGRenderer {
+class PagesSVGRenderer extends vegaRender.SVGRenderer {
+  /**
+   * @param {unknown} mdef
+   * @param {unknown} el
+   * @param {Record<string, unknown> | null | undefined} item
+   */
   _update(mdef, el, item) {
     if (item) cleanItem(item);
     return super._update(mdef, el, item);
   }
+  /**
+   * @param {unknown} el
+   * @param {Record<string, unknown> | null | undefined} item
+   */
   style(el, item) {
     if (item) cleanItem(item);
     return super.style(el, item);
   }
+  /** @param {unknown} [color] */
   background(color) {
     if (!arguments.length) return super.background();
     return super.background(safeColor(color));
@@ -305,33 +441,44 @@ class PagesSVGRenderer extends vega.SVGRenderer {
  * `CHART_CURSORS` after Vega's own `setCursor` writer runs. Registering via
  * `view.add(..., { cursor })` after `new vega.View(...)` guarantees a strictly
  * higher dataflow rank than `initializeCursor`'s writer (unlike
- * `addSignalListener`, which shares the signal's rank and runs before it). */
+ * `addSignalListener`, which shares the signal's rank and runs before it).
+ * @param {vega.View} view
+ * @param {HTMLElement} root */
 export function installCursorGuard(view, root) {
   view.globalCursor(false);
-  if (!view._signals?.cursor) return;
-  view.add(
+  const internal = /** @type {{
+   *   _signals?: Record<string, unknown>;
+   *   add: (op: unknown, update: () => void, params: Record<string, unknown>) => unknown;
+   * }} */ (/** @type {unknown} */ (view));
+  if (!internal._signals?.cursor) return;
+  internal.add(
     null,
     () => {
       const cur = root.style.cursor;
       if (cur && !CHART_CURSORS.has(cur)) root.style.removeProperty("cursor");
     },
-    { cursor: view._signals.cursor },
+    { cursor: internal._signals.cursor },
   );
 }
 
 const PAGES_SVG_RENDERER = "pages-svg";
-vega.renderModule(PAGES_SVG_RENDERER, {
-  ...vega.renderModule("svg"),
+vegaRender.renderModule(PAGES_SVG_RENDERER, {
+  ...vegaRender.renderModule("svg"),
   renderer: PagesSVGRenderer,
 });
 
 const TOOLTIP_ROWS_MAX = 40;
 const TOOLTIP_TEXT_MAX = 400;
 
+/** @param {string} text */
 function clampTooltipText(text) {
   return text.length > TOOLTIP_TEXT_MAX ? `${text.slice(0, TOOLTIP_TEXT_MAX - 1)}…` : text;
 }
 
+/**
+ * @param {unknown} item
+ * @returns {string}
+ */
 function tooltipCellText(item) {
   if (item == null) return "";
   if (typeof item === "string") return clampTooltipText(item);
@@ -349,14 +496,18 @@ function tooltipCellText(item) {
 }
 
 /** Text-only tooltip formatter: escapes all keys and values into a bounded
- * table and never emits `<img>` for an `image` field. */
+ * table and never emits `<img>` for an `image` field.
+ * @param {unknown} value
+ * @param {(text: string) => string} sanitize
+ * @returns {string} */
 export function formatSafeTooltip(value, sanitize) {
   if (value == null) return "";
   if (typeof value !== "object" || value instanceof Date || Array.isArray(value))
     return sanitize(tooltipCellText(value));
-  const entries = Object.entries(value);
+  const record = /** @type {Record<string, unknown>} */ (value);
+  const entries = Object.entries(record);
   if (!entries.length) return "";
-  const title = Object.hasOwn(value, "title") ? value.title : undefined;
+  const title = Object.hasOwn(record, "title") ? record.title : undefined;
   let html = title != null ? `<h2>${sanitize(tooltipCellText(title))}</h2>` : "";
   const rows = entries.filter(([key, cell]) => key !== "title" && cell !== undefined);
   if (rows.length) {
@@ -375,18 +526,29 @@ export function formatSafeTooltip(value, sanitize) {
 }
 
 /** Whether `autosize` names its own type: a string, or an object with
- * `type`. An object with only options (`resize`, `contains`) does not. */
-const namesAutosizeType = (autosize) =>
-  typeof autosize === "string" || (autosize != null && autosize.type !== undefined);
+ * `type`. An object with only options (`resize`, `contains`) does not.
+ * @param {unknown} autosize
+ * @returns {boolean} */
+const namesAutosizeType = (autosize) => {
+  if (typeof autosize === "string") return true;
+  if (autosize == null || typeof autosize !== "object") return false;
+  const record = /** @type {{ type?: unknown }} */ (autosize);
+  return record.type !== undefined;
+};
 
 /** Compile `spec` for a frame `width` px wide. A single or layered chart
  * with a numeric width fits it with its axes and labels inside (`fit-x`); one
  * whose width comes from a step fits its height instead. Only a spec's own
  * width can make it wider than the frame. A spec's `autosize` that names a
  * type is the spec's; one with only options keeps them under the frame's
- * type. A padding the spec or its config sets is the spec's. */
+ * type. A padding the spec or its config sets is the spec's.
+ * @param {Record<string, unknown>} spec
+ * @param {number} width
+ * @param {vl.Config} config
+ * @returns {vega.Spec} */
 export function compileChart(spec, width, config) {
-  const compiled = vl.compile(sizedSpec(spec, width), { config }).spec;
+  const sized = /** @type {vl.TopLevelSpec} */ (/** @type {unknown} */ (sizedSpec(spec, width)));
+  const compiled = vl.compile(sized, { config }).spec;
   if (isComposite(spec) || namesAutosizeType(spec.autosize)) return sanitizeBindings(compiled);
   const type =
     typeof compiled.width === "number"
@@ -394,24 +556,47 @@ export function compileChart(spec, width, config) {
       : typeof compiled.height === "number"
         ? "fit-y"
         : "pad";
-  const options = typeof spec.autosize === "object" && spec.autosize ? spec.autosize : {};
-  const ownPadding = spec.padding !== undefined || spec.config?.padding !== undefined;
-  return sanitizeBindings({
-    ...compiled,
-    autosize: { ...options, type, contains: "padding" },
-    ...(!ownPadding && { padding: FRAME_PADDING }),
-  });
+  const options =
+    typeof spec.autosize === "object" && spec.autosize
+      ? /** @type {Record<string, unknown>} */ (spec.autosize)
+      : {};
+  const specConfig =
+    spec.config && typeof spec.config === "object"
+      ? /** @type {{ padding?: unknown }} */ (spec.config)
+      : undefined;
+  const ownPadding = spec.padding !== undefined || specConfig?.padding !== undefined;
+  const merged = /** @type {vega.Spec} */ (
+    /** @type {unknown} */ ({
+      ...compiled,
+      autosize: { ...options, type, contains: "padding" },
+      ...(!ownPadding && { padding: FRAME_PADDING }),
+    })
+  );
+  return sanitizeBindings(merged);
 }
 
+/**
+ * @param {Document} doc
+ * @param {Readonly<OutputHostContext> | null | undefined} context
+ * @returns {ChartTheme}
+ */
 function resolveTheme(doc, context) {
   const dark = context?.theme === "dark";
   const vars = context?.styles?.variables ?? {};
   const computed = doc.defaultView?.getComputedStyle?.(doc.documentElement);
+  /**
+   * @param {string} name
+   * @param {string} fallback
+   */
   const token = (name, fallback) =>
     vars[name]?.trim() || computed?.getPropertyValue(name)?.trim() || fallback;
   // Filter color tokens through safeColor so CSS expressions like color-mix()
   // from @nteract/output-frame's fallback stylesheet fall back to hex defaults
   // instead of being stripped to null by PagesSVGRenderer.
+  /**
+   * @param {string} name
+   * @param {string} fallback
+   */
   const colorToken = (name, fallback) =>
     safeColor(vars[name]?.trim()) ||
     safeColor(computed?.getPropertyValue(name)?.trim()) ||
@@ -425,38 +610,45 @@ function resolveTheme(doc, context) {
   };
 }
 
+/**
+ * @param {ChartTheme} theme
+ * @param {ChartTextLimits} [limits]
+ * @returns {vl.Config}
+ */
 export function themeConfig(theme, limits = {}) {
   const category = theme.dark ? CATEGORY.dark : CATEGORY.light;
-  return {
-    background: null,
-    font: theme.font || FALLBACK_FONT,
-    view: { stroke: null },
-    axis: {
-      labelColor: theme.muted,
-      titleColor: theme.text,
-      gridColor: theme.line,
-      domainColor: theme.line,
-      tickColor: theme.line,
-      labelFontSize: 11,
-      titleFontWeight: 500,
-    },
-    ...(limits.axisX && { axisX: limits.axisX }),
-    ...(limits.axisY && { axisY: limits.axisY }),
-    legend: { labelColor: theme.muted, titleColor: theme.text },
-    title: {
-      color: theme.text,
-      anchor: "start",
-      fontSize: 14,
-      fontWeight: 600,
-      ...limits.title,
-    },
-    header: { labelColor: theme.muted, titleColor: theme.text },
-    range: { category },
-    mark: { color: category[0], tooltip: { content: "encoding" } },
-    bar: { cornerRadiusEnd: 4 },
-    line: { strokeWidth: 2 },
-    point: { size: 64 },
-  };
+  return /** @type {vl.Config} */ (
+    /** @type {unknown} */ ({
+      background: null,
+      font: theme.font || FALLBACK_FONT,
+      view: { stroke: null },
+      axis: {
+        labelColor: theme.muted,
+        titleColor: theme.text,
+        gridColor: theme.line,
+        domainColor: theme.line,
+        tickColor: theme.line,
+        labelFontSize: 11,
+        titleFontWeight: 500,
+      },
+      ...(limits.axisX && { axisX: limits.axisX }),
+      ...(limits.axisY && { axisY: limits.axisY }),
+      legend: { labelColor: theme.muted, titleColor: theme.text },
+      title: {
+        color: theme.text,
+        anchor: "start",
+        fontSize: 14,
+        fontWeight: 600,
+        ...limits.title,
+      },
+      header: { labelColor: theme.muted, titleColor: theme.text },
+      range: { category },
+      mark: { color: category[0], tooltip: { content: "encoding" } },
+      bar: { cornerRadiusEnd: 4 },
+      line: { strokeWidth: 2 },
+      point: { size: 64 },
+    })
+  );
 }
 
 const FRAME_CSS = `
@@ -571,6 +763,7 @@ main {
 }
 `;
 
+/** @param {Document} doc */
 function ensureStyles(doc) {
   if (doc.querySelector("style[data-pages-vega]")) return;
   const style = doc.createElement("style");
@@ -579,7 +772,9 @@ function ensureStyles(doc) {
   doc.head.append(style);
 }
 
-/** Normalize BigInt values so Vega arithmetic and formatting never throw. */
+/** Normalize BigInt values so Vega arithmetic and formatting never throw.
+ * @param {Record<string, unknown>[]} rows
+ * @returns {Record<string, unknown>[]} */
 function normalizeRows(rows) {
   let hasBigInt = false;
   for (const row of rows) {
@@ -593,6 +788,7 @@ function normalizeRows(rows) {
   }
   if (!hasBigInt) return rows;
   return rows.map((row) => {
+    /** @type {Record<string, unknown>} */
     const copy = {};
     for (const key in row) {
       const value = row[key];
@@ -602,6 +798,10 @@ function normalizeRows(rows) {
   });
 }
 
+/**
+ * @param {FileObject | null | undefined} file
+ * @returns {Promise<Record<string, unknown>[]>}
+ */
 async function readDataset(file) {
   if (!file) return [];
   if (file.mimeType === "text/csv") return normalizeRows(Array.from(await file.csv()));
@@ -614,9 +814,15 @@ async function readDataset(file) {
  * `datasetBindings` is an array of `[vegaName, modelKey]` pairs (or bare names
  * when both match) mapping each named Vega-Lite dataset to its output-frame
  * model file key.
+ * @param {Record<string, unknown>} spec
+ * @param {readonly (string | readonly [string, string])[]} [datasetBindings]
+ * @returns {(props: VegaFrameRenderProps) => Promise<(() => void) | undefined>}
  */
 export function mountVegaChart(spec, datasetBindings = []) {
-  const bindings = datasetBindings.map((entry) => (Array.isArray(entry) ? entry : [entry, entry]));
+  /** @type {readonly (readonly [string, string])[]} */
+  const bindings = datasetBindings.map((entry) =>
+    typeof entry === "string" ? /** @type {const} */ ([entry, entry]) : entry,
+  );
   return async function render({ model, el, signal, host }) {
     const doc = el.ownerDocument;
     ensureStyles(doc);
@@ -624,11 +830,13 @@ export function mountVegaChart(spec, datasetBindings = []) {
     root.className = "pages-vega-root";
     el.replaceChildren(root);
 
+    /** @type {Map<string, Record<string, unknown>[]>} */
     const datasets = new Map();
     const loadAll = async () => {
       await Promise.all(
         bindings.map(async ([name, key]) => {
-          const rows = await readDataset(model.get(key));
+          const file = /** @type {FileObject | null | undefined} */ (model.get(key));
+          const rows = await readDataset(file);
           datasets.set(name, rows);
         }),
       );
@@ -636,6 +844,7 @@ export function mountVegaChart(spec, datasetBindings = []) {
     await loadAll();
     if (signal.aborted) return;
 
+    /** @type {vega.View | null} */
     let currentView = null;
     let drawing = false;
     // The layout width, rounded down: `clientWidth` rounds a fractional
@@ -659,8 +868,15 @@ export function mountVegaChart(spec, datasetBindings = []) {
     };
 
     const paramNames = Array.isArray(spec.params)
-      ? spec.params.map((p) => p?.name).filter((name) => typeof name === "string")
+      ? spec.params
+          .map((p) => {
+            if (!p || typeof p !== "object") return undefined;
+            const record = /** @type {{ name?: unknown }} */ (p);
+            return record.name;
+          })
+          .filter((name) => typeof name === "string")
       : [];
+    /** @type {Map<string, unknown>} */
     const lastParams = new Map();
     const captureParams = () => {
       if (!currentView || drawing || !paramNames.length) return;
@@ -679,7 +895,7 @@ export function mountVegaChart(spec, datasetBindings = []) {
       const theme = resolveTheme(doc, currentContext);
       const config = themeConfig(theme, textLimits(spec, currentWidth));
       const compiled = compileChart(spec, currentWidth, config);
-      const runtime = vega.parse(compiled, null, { ast: true });
+      const runtime = vega.parse(compiled, undefined, { ast: true });
       const tooltip = new Handler({
         theme: "pages",
         disableDefaultStyle: true,
@@ -689,9 +905,9 @@ export function mountVegaChart(spec, datasetBindings = []) {
       root.replaceChildren();
       const view = new vega.View(runtime, {
         expr: expressionInterpreter,
-        loader: deniedLoader,
+        loader: /** @type {vega.Loader} */ (/** @type {unknown} */ (deniedLoader)),
         logLevel: vega.Warn,
-        renderer: PAGES_SVG_RENDERER,
+        renderer: /** @type {vega.Renderers} */ (/** @type {unknown} */ (PAGES_SVG_RENDERER)),
         container: root,
         hover: true,
         tooltip: tooltip.call,
@@ -776,11 +992,12 @@ export function mountVegaChart(spec, datasetBindings = []) {
     }
     mounted = true;
 
-    const stopSnapshot = host.onSnapshot?.(async ({ scale = 2 } = {}) => {
+    const stopSnapshot = host.onSnapshot?.(async ({ scale = 2 } = { scale: 2 }) => {
       if (!currentView || drawing) return null;
       const safeScale = Number.isFinite(scale) && scale > 0 ? Math.min(scale, 4) : 2;
       try {
         const canvas = await currentView.toCanvas(safeScale);
+        /** @type {Blob | null} */
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
         if (!blob) return null;
         const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -792,12 +1009,14 @@ export function mountVegaChart(spec, datasetBindings = []) {
       }
     });
 
+    /** @type {Map<string, number>} */
     const updateSeq = new Map();
     for (const [name, key] of bindings) {
       model.on(`change:${key}`, () => {
         const seq = (updateSeq.get(key) ?? 0) + 1;
         updateSeq.set(key, seq);
-        void readDataset(model.get(key))
+        const file = /** @type {FileObject | null | undefined} */ (model.get(key));
+        void readDataset(file)
           .then(async (rows) => {
             if (signal.aborted || updateSeq.get(key) !== seq) return;
             datasets.set(name, rows);

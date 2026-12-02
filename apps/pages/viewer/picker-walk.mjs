@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The Browse picker's lifecycle as a state machine, and the interpreter the
  * shell runs it with.
@@ -60,11 +61,65 @@ import { ACCOUNT_CHANGED } from "./page-list.mjs";
 import { CHECK_OUTCOMES } from "./signed-out-recovery.mjs";
 import { Store } from "./store.mjs";
 
+/**
+ * @typedef {import("./signed-out-recovery.mjs").CheckOutcome} CheckOutcome
+ * @typedef {import("./page-list.mjs").ListedPage} ListedPage
+ * @typedef {(
+ *   | { name: "closed" }
+ *   | { name: "loading"; principal: string; key: string }
+ *   | { name: "refreshing"; principal: string; key: string }
+ *   | { name: "ready"; principal: string }
+ *   | { name: "checking"; principal: string; after: number }
+ *   | { name: "failed"; principal: string; message: string }
+ * )} PickerWalkState
+ * @typedef {(
+ *   | { type: "open"; principal: string; key: string; seeded: boolean }
+ *   | { type: "loaded"; key: string }
+ *   | { type: "failed"; key: string; message: string }
+ *   | { type: "foreign"; key: string; after: number }
+ *   | { type: "close" }
+ *   | { type: "forget" }
+ *   | { type: "refused" }
+ *   | { type: "settled"; principal: string; outcome: CheckOutcome; generation: number }
+ * )} PickerWalkEvent
+ * @typedef {(
+ *   | { type: "fetch"; key: string; principal: string }
+ *   | { type: "paint"; principal: string }
+ *   | { type: "show"; key: string }
+ *   | { type: "clear" }
+ *   | { type: "cancel" }
+ *   | { type: "report"; message: string }
+ *   | { type: "recheck" }
+ * )} PickerWalkEffect
+ * @typedef {{ pages?: readonly ListedPage[]; principal?: string | null } | null | undefined} PickerWalkAnswer
+ * @typedef {{ state: PickerWalkState; items: readonly ListedPage[] }} PickerWalkSnapshot
+ * @typedef {{
+ *   walk: (options: { principal: string; signal: AbortSignal }) => PickerWalkAnswer | Promise<PickerWalkAnswer>;
+ *   seed?: (principal: string) => readonly ListedPage[] | null | undefined;
+ *   report?: (message: string) => void;
+ *   onOtherAccount?: () => void;
+ *   generation?: () => number;
+ *   newKey?: () => string;
+ * }} PickerWalkOptions
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 const text = (value) => typeof value === "string" && value !== "";
-const shape = (head, keys) => (value) => {
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ */
+const shape = (head, keys) => /** @param {Record<string, unknown>} value */ (value) => {
   for (const key of Object.keys(value))
     check(key === head || keys.includes(key), `unexpected field ${key}`);
   if (keys.includes("principal")) check(text(value.principal), "principal is required");
@@ -72,12 +127,24 @@ const shape = (head, keys) => (value) => {
   if (keys.includes("message")) check(typeof value.message === "string", "message is a string");
   if (keys.includes("seeded")) check(typeof value.seeded === "boolean", "seeded is a boolean");
   for (const count of ["after", "generation"])
-    if (keys.includes(count))
-      check(Number.isSafeInteger(value[count]) && value[count] >= 0, `${count} is a count`);
-  if (keys.includes("outcome"))
-    check(CHECK_OUTCOMES.includes(value.outcome), "outcome is answered or failed");
+    if (keys.includes(count)) {
+      const num = value[count];
+      check(
+        typeof num === "number" && Number.isSafeInteger(num) && num >= 0,
+        `${count} is a count`,
+      );
+    }
+  if (keys.includes("outcome")) {
+    const out = value.outcome;
+    check(
+      typeof out === "string" && CHECK_OUTCOMES.includes(/** @type {CheckOutcome} */ (out)),
+      "outcome is answered or failed",
+    );
+  }
 };
+/** @param {...string} keys */
 const state = (...keys) => shape("name", keys);
+/** @param {...string} keys */
 const event = (...keys) => shape("type", keys);
 
 export const pickerWalkSpec = Object.freeze({
@@ -152,9 +219,19 @@ export const SAME_ACCOUNT_MESSAGE =
 export const CHECK_FAILED_MESSAGE =
   "Couldn't check who is signed in. Close Pages and open it again to retry.";
 
+/**
+ * @param {PickerWalkState} current
+ * @returns {current is Extract<PickerWalkState, { name: "loading" | "refreshing" }>}
+ */
 const walking = (current) => current.name === "loading" || current.name === "refreshing";
+/** @type {readonly PickerWalkEffect[]} */
 const CLOSE = Object.freeze([{ type: "cancel" }, { type: "clear" }]);
 
+/**
+ * @param {PickerWalkState} current
+ * @param {PickerWalkEvent} input
+ * @returns {import("../shared/machine.mjs").TransitionResult<PickerWalkState, PickerWalkEffect>}
+ */
 function transition(current, input) {
   if (input.type === "open") {
     if (current.name !== "closed") return reject(current, REJECT.open);
@@ -225,11 +302,15 @@ function transition(current, input) {
 
 export const pickerWalkMachine = defineMachine({
   ...pickerWalkSpec,
-  initial: { name: "closed" },
+  initial: /** @type {PickerWalkState} */ ({ name: "closed" }),
   transition,
 });
 
-const CLOSED = Object.freeze({ state: pickerWalkMachine.initial, items: Object.freeze([]) });
+/** @type {Readonly<PickerWalkSnapshot>} */
+const CLOSED = Object.freeze({
+  state: pickerWalkMachine.initial,
+  items: Object.freeze(/** @type {ListedPage[]} */ ([])),
+});
 
 /**
  * Runs the machine. The store holds `{ state, items }`.
@@ -249,15 +330,26 @@ const CLOSED = Object.freeze({ state: pickerWalkMachine.initial, items: Object.f
  * such a page but never remembers it. The picker remembers nothing.
  */
 export class PickerWalk {
+  /** @type {Store<PickerWalkSnapshot>} */
   store = new Store(CLOSED);
+  /** @type {PickerWalkOptions["walk"]} */
   #walk;
+  /** @type {(principal: string) => readonly ListedPage[] | null | undefined} */
   #seed;
+  /** @type {(message: string) => void} */
   #report;
+  /** @type {() => void} */
   #onOtherAccount;
+  /** @type {() => number} */
   #generation;
+  /** @type {() => string} */
   #newKey;
+  /** @type {{ key: string; controller: AbortController } | null} */
   #flight = null;
+  /** @type {PickerWalkAnswer} */
   #answer = null;
+
+  /** @param {PickerWalkOptions} options */
   constructor({
     walk,
     seed = () => null,
@@ -276,7 +368,9 @@ export class PickerWalk {
   get state() {
     return this.store.snapshot().state;
   }
-  /** Show the picker for `principal` and walk. No account, no walk. */
+  /** Show the picker for `principal` and walk. No account, no walk.
+   * @param {string | null | undefined} principal
+   * @returns {boolean} */
   open(principal) {
     if (!text(principal)) return false;
     const seeded = (this.#seed(principal)?.length ?? 0) > 0;
@@ -296,11 +390,17 @@ export class PickerWalk {
    * `failed`) and `principal` signed in. A picker waiting on a check that
    * started after its walk's answer says to try again, says the check
    * failed, or closes if the account changed. A check that started before
-   * the walk's answer makes it ask again. */
+   * the walk's answer makes it ask again.
+   * @param {{ principal: string | null | undefined; outcome: CheckOutcome; generation: number }} info
+   * @returns {boolean} */
   settled({ principal, outcome, generation }) {
     if (!text(principal)) return false;
     return this.#dispatch({ type: "settled", principal, outcome, generation });
   }
+  /**
+   * @param {PickerWalkEvent} input
+   * @returns {boolean}
+   */
   #dispatch(input) {
     const result = pickerWalkMachine.step(this.state, input);
     if (result.rejected) return false;
@@ -308,6 +408,7 @@ export class PickerWalk {
     for (const effect of result.effects) this.#run(effect);
     return true;
   }
+  /** @param {PickerWalkEffect} effect */
   #run(effect) {
     switch (effect.type) {
       case "fetch":
@@ -335,12 +436,15 @@ export class PickerWalk {
       case "recheck":
         return this.#onOtherAccount();
     }
-    throw new Error(`unknown effect ${effect.type}`);
+    const unknownEffect = /** @type {{ type?: unknown }} */ (effect);
+    throw new Error(`unknown effect ${unknownEffect.type}`);
   }
+  /** @param {{ key: string; principal: string }} request */
   #start({ key, principal }) {
     const controller = new AbortController();
     this.#flight = { key, controller };
     const { signal } = controller;
+    /** @type {Promise<PickerWalkAnswer>} */
     let pending;
     try {
       pending = Promise.resolve(this.#walk({ principal, signal }));
@@ -364,7 +468,8 @@ export class PickerWalk {
       (error) => {
         if (signal.aborted) return;
         settled();
-        if (error?.code === ACCOUNT_CHANGED) {
+        const err = /** @type {{ code?: unknown } | null | undefined} */ (error);
+        if (err?.code === ACCOUNT_CHANGED) {
           this.#dispatch({ type: "foreign", key, after: this.#generation() });
           return;
         }

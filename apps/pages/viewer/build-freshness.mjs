@@ -1,3 +1,4 @@
+// @ts-check
 // Tells an open tab when the Worker behind it has moved to another build.
 //
 // Every request through request.mjs reports its response headers here, so a
@@ -24,14 +25,110 @@ export {
   unsavedMessage,
 } from "./reload-gate-machine.mjs";
 
+/**
+ * @typedef {import("rxjs").SchedulerLike} SchedulerLike
+ * @typedef {import("rxjs").Subscription} Subscription
+ * @typedef {import("../shared/build-identity.mjs").BuildState} BuildState
+ * @typedef {{ build: string | undefined; minViewerProtocol: number | undefined }} BuildAdvertisement
+ * @typedef {{ state: BuildState; server: BuildAdvertisement | null }} BuildMonitorSnapshot
+ * @typedef {{
+ *   visibilityState?: DocumentVisibilityState;
+ *   addEventListener?: (type: string, listener: () => void) => void;
+ *   removeEventListener?: (type: string, listener: () => void) => void;
+ * }} VisibilityDocumentLike
+ * @typedef {import("./session-machine.mjs").ViewerSessionState} ViewerSessionState
+ * @typedef {import("./reload-gate-machine.mjs").ReloadSaveStatus} ReloadSaveStatus
+ * @typedef {import("./reload-gate-machine.mjs").SchemaHoldStatus} SchemaHoldStatus
+ * @typedef {import("./reload-gate-machine.mjs").ReloadSessionEntry} ReloadSessionEntry
+ * @typedef {import("./reload-gate-machine.mjs").ReloadGateState} ReloadGateState
+ * @typedef {import("./reload-gate-machine.mjs").ReloadGateEvent} ReloadGateEvent
+ * @typedef {import("./reload-gate-machine.mjs").ReloadGateEffect} ReloadGateEffect
+ * @typedef {import("./reload-gate-machine.mjs").ReloadBlockedOutcome} ReloadBlockedOutcome
+ * @typedef {import("./reload-gate-machine.mjs").ClosedSessionPhaseEvent} ClosedSessionPhaseEvent
+ * @typedef {import("./reload-gate-machine.mjs").DeletedSessionPhaseEvent} DeletedSessionPhaseEvent
+ * @typedef {{
+ *   identity?: { principal?: string } | null;
+ *   pageId: string;
+ *   hidden?: boolean;
+ *   recoveryPending?: boolean;
+ *   alive: boolean;
+ *   saveState: ReloadSaveStatus;
+ *   savedHeads?: readonly string[] | null;
+ *   schemaHold?: SchemaHoldStatus;
+ *   doc?: { title?: string } | null;
+ *   retireFailed?: boolean;
+ *   retainedCopy?: { title?: string; markdown: string; heads?: readonly string[] | null } | null;
+ *   leaveRecord?: {
+ *     saved: boolean;
+ *     title?: string;
+ *     recovery?: { markdown: string; heads: readonly string[] } | null;
+ *   } | null;
+ *   checkpointWritten?: boolean;
+ *   phase$: { snapshot(): ViewerSessionState; state$: import("rxjs").Observable<ViewerSessionState> };
+ *   subscribe(handler: () => void): () => void;
+ *   closeSettled(): Promise<unknown>;
+ *   pauseEdits?(reason: string, active?: boolean): void;
+ *   retryConnection?(options?: { retryReceipt?: boolean }): unknown;
+ *   queueSaved?(): void;
+ *   checkpointForSchema?(): unknown;
+ * }} ReloadGateSession
+ * @typedef {{
+ *   store: { state$: import("rxjs").Observable<{ current: unknown; owned: readonly { session: ReloadGateSession }[] }> };
+ * }} SessionHostLike
+ * @typedef {{
+ *   id: string;
+ *   subscription: Subscription;
+ *   last?: string;
+ *   releasing?: boolean;
+ * }} TrackedReloadSession
+ * @typedef {(
+ *   | { ok: true }
+ *   | ({ ok: false } & ReloadBlockedOutcome)
+ *   | { ok: false; cancelled: true }
+ * )} ReloadOutcome
+ */
+
 export const BUILD_CHECK_INTERVAL_MS = 10 * 60_000;
 // A tab switched back and forth checks at most this often.
 export const VISIBLE_RECHECK_MS = 30_000;
 
 export class BuildMonitor {
+  /** @type {BuildMonitorSnapshot} */
   snapshot = { state: "current", server: null };
+  /** @type {Set<(snapshot: BuildMonitorSnapshot) => void>} */
   listeners = new Set();
   lastCheck = -Infinity;
+  /** @type {string} */
+  build;
+  /** @type {number} */
+  protocol;
+  /** @type {(() => unknown) | undefined} */
+  fetchAdvertisement;
+  /** @type {VisibilityDocumentLike | undefined} */
+  page;
+  /** @type {((fn: () => void, ms: number) => ReturnType<typeof setInterval>) | undefined} */
+  every;
+  /** @type {((id: ReturnType<typeof setInterval> | undefined) => void) | undefined} */
+  cancel;
+  /** @type {() => number} */
+  now;
+  /** @type {Promise<void> | undefined} */
+  checking;
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  timer;
+  started = false;
+
+  /**
+   * @param {{
+   *   build?: string;
+   *   protocol?: number;
+   *   fetchAdvertisement?: () => unknown;
+   *   document?: VisibilityDocumentLike;
+   *   setInterval?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
+   *   clearInterval?: (id: ReturnType<typeof setInterval> | undefined) => void;
+   *   now?: () => number;
+   * }} [options]
+   */
   constructor({
     build = PAGES_BUILD,
     protocol = VIEWER_PROTOCOL,
@@ -41,13 +138,21 @@ export class BuildMonitor {
     clearInterval: cancel = globalThis.clearInterval?.bind(globalThis),
     now = monotonicNow,
   } = {}) {
-    Object.assign(this, { build, protocol, fetchAdvertisement, page, every, cancel, now });
+    this.build = build;
+    this.protocol = protocol;
+    this.fetchAdvertisement = fetchAdvertisement;
+    this.page = page;
+    this.every = every;
+    this.cancel = cancel;
+    this.now = now;
   }
+  /** @param {(snapshot: BuildMonitorSnapshot) => void} fn */
   subscribe = (fn) => {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
   getSnapshot = () => this.snapshot;
+  /** @param {unknown} advertisement */
   observe(advertisement) {
     const server = readAdvertisement(advertisement);
     if (!server) return;
@@ -60,12 +165,14 @@ export class BuildMonitor {
     if (state === "required") this.stop();
     for (const fn of this.listeners) fn(this.snapshot);
   }
+  /** @param {{ get?: (name: string) => string | null } | null | undefined} headers */
   observeHeaders = (headers) => this.observe(advertisementFromHeaders(headers));
   check() {
     if (this.snapshot.state === "required" || !this.fetchAdvertisement) return Promise.resolve();
+    const fetchAdvertisement = this.fetchAdvertisement;
     this.lastCheck = this.now();
     this.checking ??= Promise.resolve()
-      .then(() => this.fetchAdvertisement())
+      .then(() => fetchAdvertisement())
       .then(
         (value) => this.observe(value),
         () => {}, // Offline or mid-deploy: the next trigger asks again.
@@ -105,8 +212,10 @@ export class BuildMonitor {
   }
 }
 
+/** @param {ReloadGateSession} session */
 const keyOf = (session) => `${session.identity?.principal}:${session.pageId}`;
 
+/** @param {ReloadGateSession} session */
 function pendingOf(session) {
   if (session.hidden) return false;
   try {
@@ -120,6 +229,7 @@ const HELD = new Set(["opening", "open", "paused"]);
 // The release has started: the checkpoint settled, or a retired copy's
 // archive write settled, whatever its result. A failed capture holds its
 // backend until the session is left.
+/** @param {ViewerSessionState} phase */
 const releasing = (phase) =>
   phase.name === "closed" ||
   phase.name === "retired" ||
@@ -127,9 +237,13 @@ const releasing = (phase) =>
 
 /** What the gate keeps about an owned session, from its phase and receipt.
  * Membership follows the lifecycle, not who started the close: a session
- * closed directly is closing exactly like one left through the drain. */
+ * closed directly is closing exactly like one left through the drain.
+ * @param {string} id
+ * @param {ReloadGateSession} session
+ * @returns {ReloadSessionEntry} */
 function summarize(id, session) {
   const phase = session.phase$.snapshot();
+  /** @type {ReloadSessionEntry} */
   const entry = {
     id,
     key: keyOf(session),
@@ -149,9 +263,13 @@ function summarize(id, session) {
 
 /** A session whose backend release settled: how it closed, and what a failed
  * final checkpoint left to recover. An access reload reports saved: it keeps
- * its own recovery record. */
+ * its own recovery record.
+ * @param {string} id
+ * @param {ReloadGateSession} session
+ * @returns {Omit<ClosedSessionPhaseEvent, "type"> | Omit<DeletedSessionPhaseEvent, "type">} */
 function released(id, session) {
   const savedHeads = [...(session.savedHeads ?? [])];
+  const account = /** @type {string} */ (session.identity?.principal);
   if (session.hidden) {
     // An archived copy is in IndexedDB like a deleted one: the gate keeps no
     // record. A failed archive leaves only the tab's export, or a failed
@@ -166,7 +284,7 @@ function released(id, session) {
       saved: false,
       checkpointWritten: false,
       savedHeads,
-      account: session.identity?.principal,
+      account,
       pageId: session.pageId,
       title: kept.title ?? "",
       // A retired copy can hold comment drafts no document receipt
@@ -174,7 +292,10 @@ function released(id, session) {
       recovery: { markdown: kept.markdown, heads: [...(kept.heads ?? [])], explicit: true },
     };
   }
-  const left = (!session.phase$.snapshot().archived && session.leaveRecord) || { saved: true };
+  const phase = session.phase$.snapshot();
+  const archived = phase.name === "closed" && phase.archived;
+  const left = (!archived && session.leaveRecord) || { saved: true };
+  /** @type {Omit<ClosedSessionPhaseEvent, "type">} */
   const event = {
     id,
     key: keyOf(session),
@@ -182,7 +303,7 @@ function released(id, session) {
     saved: left.saved,
     checkpointWritten: session.checkpointWritten === true,
     savedHeads,
-    account: session.identity?.principal,
+    account,
     pageId: session.pageId,
     title: left.title ?? "",
   };
@@ -191,6 +312,10 @@ function released(id, session) {
   return event;
 }
 
+/**
+ * @param {ReloadGateState} state
+ * @returns {ReloadOutcome}
+ */
 function outcomeOf(state) {
   if (state.name === "reloading") return { ok: true };
   if (state.name === "blocked") return { ok: false, ...state.outcome };
@@ -214,28 +339,51 @@ function outcomeOf(state) {
  */
 export class ReloadGate {
   store = new Store(reloadGateMachine.initial);
+  /** @type {Map<ReloadGateSession, TrackedReloadSession>} */
   #tracked = new Map();
+  /** @type {WeakSet<ReloadGateSession>} */
   #released = new WeakSet();
+  /** @type {Map<string, ReloadGateSession>} */
   #byId = new Map();
   #ids = 0;
+  /** @type {unknown} */
   #current = null;
+  /** @type {Map<object, boolean>} */
   #drafts = new Map();
+  /** @type {Array<(outcome: ReloadOutcome) => void>} */
   #waiters = [];
+  /** @type {Subscription | null} */
   #timer = null;
+  /** @type {() => void} */
   #reload = () => globalThis.location.reload();
+  /** @type {Subscription | undefined} */
   #watching;
-  /** `idOf` names a session in the machine's state; tests pass their own. */
+  /** @type {SchedulerLike} */
+  scheduler;
+  /** @type {(session: ReloadGateSession) => string} */
+  idOf;
+
+  /** `idOf` names a session in the machine's state; tests pass their own.
+   * @param {{
+   *   scheduler?: SchedulerLike;
+   *   idOf?: (session: ReloadGateSession) => string;
+   * }} [options] */
   constructor({ scheduler = asyncScheduler, idOf } = {}) {
     this.scheduler = scheduler;
     this.idOf = idOf ?? (() => `s${++this.#ids}`);
   }
-  /** Follow a SessionHost's owned sessions. Returns a stop function. */
+  /** Follow a SessionHost's owned sessions. Returns a stop function.
+   * @param {SessionHostLike} host
+   * @returns {() => void} */
   watch(host) {
     this.#watching?.unsubscribe();
-    this.#watching = host.store.state$.subscribe((state) => this.#observe(state));
-    return () => this.#watching.unsubscribe();
+    const subscription = host.store.state$.subscribe((state) => this.#observe(state));
+    this.#watching = subscription;
+    return () => subscription.unsubscribe();
   }
+  /** @param {{ current: unknown; owned: readonly { session: ReloadGateSession }[] }} hostState */
   #observe({ current, owned }) {
+    /** @type {Set<ReloadGateSession>} */
     const seen = new Set();
     for (const { session } of owned) {
       seen.add(session);
@@ -244,16 +392,21 @@ export class ReloadGate {
       if (this.#released.has(session)) continue;
       let tracked = this.#tracked.get(session);
       if (!tracked) {
-        tracked = { id: this.idOf(session) };
-        this.#tracked.set(session, tracked);
-        this.#byId.set(tracked.id, session);
-        tracked.subscription = merge(
+        const id = this.idOf(session);
+        const subscription = merge(
           session.phase$.state$,
           fromEventPattern(
+            /** @param {() => void} handler */
             (handler) => session.subscribe(handler),
-            (_, unsubscribe) => unsubscribe(),
+            (_handler, unsubscribe) => {
+              const stop = /** @type {() => void} */ (unsubscribe);
+              stop();
+            },
           ),
         ).subscribe(() => this.#report(session));
+        tracked = { id, subscription };
+        this.#tracked.set(session, tracked);
+        this.#byId.set(id, session);
       }
       this.#report(session);
     }
@@ -268,6 +421,7 @@ export class ReloadGate {
       this.#dispatch({ type: "navigate" });
     }
   }
+  /** @param {ReloadGateSession} session */
   #report(session) {
     const tracked = this.#tracked.get(session);
     if (!tracked) return;
@@ -286,7 +440,8 @@ export class ReloadGate {
         .then(() => this.#release(session));
     }
   }
-  /** Report a session's final phase once and stop following it. */
+  /** Report a session's final phase once and stop following it.
+   * @param {ReloadGateSession} session */
   #release(session) {
     const tracked = this.#tracked.get(session);
     if (!tracked) return;
@@ -296,6 +451,7 @@ export class ReloadGate {
     this.#released.add(session);
     this.#dispatch({ type: "sessionPhase", ...released(tracked.id, session) });
   }
+  /** @param {ReloadGateEvent} event */
   #dispatch(event) {
     const result = reloadGateMachine.step(this.store.snapshot(), event);
     if (result.rejected) return result;
@@ -312,6 +468,7 @@ export class ReloadGate {
     }
     return result;
   }
+  /** @param {ReloadGateEffect} effect */
   #perform(effect) {
     switch (effect.type) {
       case "pauseEdits":
@@ -325,8 +482,8 @@ export class ReloadGate {
         // A stalled save gets the same retry as the Retry button. Otherwise
         // ask for a receipt; an in-flight one for these heads is reused.
         const session = this.#byId.get(effect.id);
-        if (effect.retry) void session?.retryConnection({ retryReceipt: true });
-        else session?.queueSaved();
+        if (effect.retry) void session?.retryConnection?.({ retryReceipt: true });
+        else session?.queueSaved?.();
         return;
       }
       case "checkpoint":
@@ -344,7 +501,8 @@ export class ReloadGate {
         this.#reload();
         return;
     }
-    throw new Error(`unknown effect ${effect.type}`);
+    const unknownEffect = /** @type {{ type?: unknown }} */ (effect);
+    throw new Error(`unknown effect ${unknownEffect.type}`);
   }
   /** Returns { ok: true } after calling reload, or { ok: false, ... }:
    * - { message } when an open Page or comment draft can't be saved;
@@ -352,7 +510,13 @@ export class ReloadGate {
    *   failed: download or discard each (`discard` takes their keys);
    * - { reason: "checkpointed", pages, message } when closed Pages wait in
    *   IndexedDB; pass acceptCheckpoints to reload anyway;
-   * - { cancelled: true } when navigation changed what to save. */
+   * - { cancelled: true } when navigation changed what to save.
+   * @param {{
+   *   reload?: () => void;
+   *   acceptCheckpoints?: boolean;
+   *   discard?: Iterable<string>;
+   * }} [options]
+   * @returns {Promise<ReloadOutcome>} */
   reload({
     reload = () => globalThis.location.reload(),
     acceptCheckpoints = false,
@@ -379,6 +543,7 @@ export class ReloadGate {
     const source = {};
     this.#drafts.set(source, false);
     return {
+      /** @param {boolean} present */
       set: (present) => {
         if (!this.#drafts.has(source)) return;
         this.#drafts.set(source, !!present);

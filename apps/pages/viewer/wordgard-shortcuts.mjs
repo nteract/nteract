@@ -1,3 +1,4 @@
+// @ts-check
 import { ChangeSet, Leaf, Node, Plot } from "wordgard/doc";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { InputRule, KeyBinding, Wordgard } from "wordgard/editor";
@@ -27,6 +28,30 @@ import {
 } from "./wordgard-model.mjs";
 import { taskListInputRule } from "./wordgard-task-lists.mjs";
 
+/**
+ * @typedef {import("wordgard/doc").Mark} Mark
+ * @typedef {import("wordgard/doc").Plot.Tag} PlotTag
+ * @typedef {import("wordgard/doc").Pos.Plot} PosPlot
+ * @typedef {import("wordgard/doc").Token} Token
+ * @typedef {import("wordgard/state").TextblockMap} TextblockMap
+ * @typedef {import("wordgard/state").Transaction.Spec} TransactionSpec
+ * @typedef {{ from: number; to: number }} BreakRun
+ * @typedef {{ from: number; to: number; insert?: Token[] }} SplitSpec
+ * @typedef {InputRule & {
+ *   readonly expr: RegExp;
+ *   readonly lookahead?: RegExp;
+ *   readonly apply: (state: GardState, match: InputRule.MatchArray) => TransactionSpec | null;
+ * }} RuntimeInputRule
+ */
+
+/**
+ * Wordgard's `InputRule` instances carry `expr`, `lookahead`, and `apply` at
+ * runtime, though the published `.d.ts` only exposes `extension`.
+ * @param {InputRule} rule
+ * @returns {RuntimeInputRule}
+ */
+const asRuntimeRule = (rule) => /** @type {RuntimeInputRule} */ (rule);
+
 // Shift+Enter and pasted <br> write LineBreak leaves, so one paragraph can show
 // several visual lines. Wordgard's block shortcuts and block commands work on whole
 // textblocks. The helpers here split a paragraph at the hard breaks around a
@@ -39,10 +64,15 @@ import { taskListInputRule } from "./wordgard-task-lists.mjs";
 // The TextblockMap stands in U+FFFC for every leaf, LineBreak or not.
 const LEAF = "\ufffc";
 
+/** @param {Node} node */
 const isBreak = (node) => node.type.hasRole(Node.Role.LineBreak);
 
 // Prose textblocks whose LineBreaks are visual lines. Code blocks use LineBreak
 // for source newlines. List items and table cells keep whole-block behavior.
+/**
+ * @param {PosPlot | null | undefined} block
+ * @returns {block is PosPlot}
+ */
 function splittable(block) {
   if (!block?.parent) return false;
   const type = block.node.type;
@@ -50,7 +80,12 @@ function splittable(block) {
   return block.parent.node.type !== ListItem.type;
 }
 
+/**
+ * @param {PosPlot} block
+ * @returns {BreakRun[]}
+ */
 function breakRuns(block) {
+  /** @type {BreakRun[]} */
   const runs = [];
   let pos = block.start;
   for (const child of block.node.content) {
@@ -68,31 +103,48 @@ function breakRuns(block) {
 // before the first line and the run after the last. Consecutive breaks are one
 // boundary, so a blank line made with two breaks does not linger as an empty
 // visual line on either side of the split.
+/**
+ * @param {GardState} state
+ * @param {number} from
+ * @param {number} to
+ * @returns {{
+ *   before: (BreakRun & { block: PosPlot }) | null;
+ *   after: (BreakRun & { block: PosPlot }) | null;
+ * } | null}
+ */
 function lineBoundaries(state, from, to) {
   const start = state.doc.resolve(from).textblockParent,
     end = state.doc.resolve(to).textblockParent;
   const range = from < to;
   const before = splittable(start)
-    ? breakRuns(start)
+    ? (breakRuns(start)
         .filter((run) => run.to <= from || (range && run.from <= from && from < run.to))
-        .at(-1)
+        .at(-1) ?? null)
     : null;
   const after = splittable(end)
-    ? breakRuns(end).find((run) => run.from >= to || (range && run.from < to && to <= run.to))
+    ? (breakRuns(end).find((run) => run.from >= to || (range && run.from < to && to <= run.to)) ??
+      null)
     : null;
   if (before && after && before === after) return null;
   return {
-    before: before && { ...before, block: start },
-    after: after && { ...after, block: end },
+    before: before && start ? { ...before, block: start } : null,
+    after: after && end ? { ...after, block: end } : null,
   };
 }
 
 // Change specs that turn the visual lines covering `from`..`to` into their own
 // textblock(s). Returns null when the range already starts and ends at
 // textblock edges.
+/**
+ * @param {GardState} state
+ * @param {number} from
+ * @param {number} to
+ * @returns {SplitSpec[] | null}
+ */
 function lineSplits(state, from, to) {
   const bounds = lineBoundaries(state, from, to);
   if (!bounds) return null;
+  /** @type {SplitSpec[]} */
   const changes = [];
   for (const run of [bounds.before, bounds.after]) {
     if (!run) continue;
@@ -106,6 +158,12 @@ function lineSplits(state, from, to) {
   return changes.length ? changes : null;
 }
 
+/**
+ * @param {GardState} state
+ * @param {number} from
+ * @param {number} to
+ * @returns {{ changes: ChangeSet; state: GardState } | null}
+ */
 function splitLines(state, from, to) {
   const specs = lineSplits(state, from, to);
   if (!specs) return null;
@@ -113,6 +171,11 @@ function splitLines(state, from, to) {
   // A range edge on a replaced break stays on its own line: the start moves
   // past the boundary and the end stays before it. A caret goes with the line
   // its break belonged to.
+  /**
+   * @param {number} pos
+   * @param {-1 | 1} side
+   * @returns {number}
+   */
   const map = (pos, side) => {
     if (from === to) side = specs.some((spec) => spec.to === pos) ? 1 : -1;
     const edge = specs.find((spec) => (side < 0 ? spec.to === pos : spec.from === pos));
@@ -133,6 +196,12 @@ function splitLines(state, from, to) {
 
 // Run `command` on the state after the split and compose both change sets into
 // one transaction, so undo restores the hard breaks along with the block type.
+/**
+ * @param {{ changes: ChangeSet; state: GardState }} split
+ * @param {boolean | TransactionSpec | null | undefined} spec
+ * @param {{ userEvent?: string; annotations?: TransactionSpec["annotations"] }} [fallback]
+ * @returns {TransactionSpec | null}
+ */
 function afterSplit(split, spec, fallback = {}) {
   if (!spec || spec === true) return null;
   const tr = split.state.update(spec);
@@ -149,6 +218,12 @@ function afterSplit(split, spec, fallback = {}) {
 // Toolbar and keyboard block commands go through Command.dispatch, which asks
 // handlers first. When the selection covers part of a paragraph's lines, split
 // those lines out and convert only them. Otherwise fall through to Wordgard.
+/**
+ * @template P
+ * @param {Command.Pure<P>} command
+ * @param {(state: GardState) => boolean} [applies]
+ * @returns {GardState.Extension}
+ */
 const lineCommand = (command, applies = () => true) =>
   Command.handler(command, (editor, param) => {
     const { state } = editor;
@@ -160,6 +235,7 @@ const lineCommand = (command, applies = () => true) =>
   });
 
 // List toggles inside a list item keep Wordgard's unwrap/retype behavior.
+/** @param {GardState} state */
 const outsideLists = (state) =>
   !state.sel.head.matchingParent((node) => node.type === ListItem.type);
 
@@ -178,7 +254,10 @@ export const bulletListOnStarOrPlus = InputRule.wrapping(/^ ?[*+] $/, BulletList
 
 // Pages stores every ordered list with a start of one. Wrap with that tag
 // immediately so Wordgard can join adjacent lists, including after "2. ".
-const numberedParagraph = InputRule.wrapping(orderedList.createOnNumber.expr, OrderedList.default);
+const orderedListTag = /** @type {PlotTag} */ (OrderedList.default);
+const numberedParagraph = asRuntimeRule(
+  InputRule.wrapping(asRuntimeRule(orderedList.createOnNumber).expr, orderedListTag),
+);
 const orderedParagraphPrefix = InputRule.define({
   expr: numberedParagraph.expr,
   apply(state, match) {
@@ -202,25 +281,38 @@ export const blockInputRules = [
   orderedParagraphPrefix,
 ];
 
+/**
+ * @param {GardState} state
+ * @param {TextblockMap} map
+ * @param {RegExpExecArray} match
+ * @returns {[InputRule.Match, ...(InputRule.Match | null)[]]}
+ */
 function docMatch(state, map, match) {
+  /** @type {(InputRule.Match | null)[]} */
   const result = [];
   for (let i = 0; i < match.length; i++) {
-    if (match[i] == null) {
+    const span = match.indices?.[i];
+    if (match[i] == null || !span) {
       result.push(null);
       continue;
     }
-    const [from, to] = match.indices[i];
+    const [from, to] = span;
     result.push({
       from: state.doc.resolve(map.fromIndex(from)),
       to: state.doc.resolve(map.fromIndex(to)),
       text: match[i],
     });
   }
-  return result;
+  return /** @type {[InputRule.Match, ...(InputRule.Match | null)[]]} */ (result);
 }
 
 // Mirrors Wordgard's applyInputRules for one textblock: same regexp, lookahead
 // and match positions, so each rule sees what it would see at a paragraph start.
+/**
+ * @param {GardState} state
+ * @param {readonly InputRule[]} rules
+ * @returns {TransactionSpec | null}
+ */
 function applyBlockRule(state, rules) {
   const cursor = state.sel.head,
     block = cursor.textblockParent;
@@ -229,7 +321,8 @@ function applyBlockRule(state, rules) {
     index = map.toIndex(cursor.pos);
   const before = map.text.slice(0, index),
     after = map.text.slice(index);
-  for (const rule of rules) {
+  for (const rawRule of rules) {
+    const rule = asRuntimeRule(rawRule);
     const match = rule.expr.exec(before);
     if (!match || (rule.lookahead && !rule.lookahead.test(after))) continue;
     const spec = rule.apply(state, docMatch(state, map, match));
@@ -241,6 +334,10 @@ function applyBlockRule(state, rules) {
 // Every block prefix ends in the space just typed, so the rule's regexp only
 // checks that. The line is the text after the last leaf before the caret; a
 // backward scan keeps the per-keystroke cost linear in the line length.
+/**
+ * @param {readonly InputRule[]} [rules]
+ * @returns {InputRule}
+ */
 export const lineStartInputRule = (rules = blockInputRules) =>
   InputRule.define({
     expr: / $/,
@@ -255,7 +352,7 @@ export const lineStartInputRule = (rules = blockInputRules) =>
       const node = state.doc.resolve(map.fromIndex(leaf)).nodeAfter;
       if (!node || !isBreak(node)) return null;
       const line = text.slice(leaf + 1);
-      if (!rules.some((rule) => rule.expr.test(line))) return null;
+      if (!rules.some((rule) => asRuntimeRule(rule).expr.test(line))) return null;
       const cursor = state.sel.head.pos;
       const split = splitLines(state, cursor, cursor);
       if (!split) return null;
@@ -268,6 +365,10 @@ export const lineStartInputRule = (rules = blockInputRules) =>
 
 // ```, optional spaces, and an optional language word. Returns the language
 // ("" for none) or null when the line is not a fence.
+/**
+ * @param {string} line
+ * @returns {string | null}
+ */
 function fenceLanguage(line) {
   if (!line.startsWith("```")) return null;
   const language = line.slice(3).trim();
@@ -295,7 +396,9 @@ export const lineCodeFence = Command.handler(enter, (editor) => {
   const split = splitLines(state, head, head);
   if (!split) return false;
   const fence = split.state.sel.head.textblockParent;
-  if (!split.state.doc.schema.canContain(fence.parent.node.type, CodeBlock.type)) return false;
+  if (!fence?.parent || !split.state.doc.schema.canContain(fence.parent.node.type, CodeBlock.type))
+    return false;
+  /** @type {PlotTag} */
   let tag = CodeBlock;
   if (language && split.state.schema.has(CodeBlockLanguage))
     tag = tag.withMarks([CodeBlockLanguage.of(language)]);
@@ -314,6 +417,10 @@ export const lineCodeFence = Command.handler(enter, (editor) => {
 // costs one linear pass. The content must hold non-whitespace and no leaf
 // (hard break or image). An opening backtick that follows another backtick, or
 // an odd number of backslashes, is literal.
+/**
+ * @param {string} text
+ * @returns {{ open: number; close: number } | null}
+ */
 function codeSpan(text) {
   const close = text.length - 1;
   if (text[close] !== "`") return null;
@@ -388,12 +495,16 @@ const WORD = /[\p{L}\p{N}]/u;
  *   `https://example.org/_draft_` keeps the underscores.
  * The opening delimiter is the nearest one before the closing one, found by a
  * backward scan, so a long line without one costs one linear pass.
+ * @param {string} text
+ * @param {string} delimiter
+ * @returns {{ open: number; close: number } | null}
  */
 export function delimitedSpan(text, delimiter) {
   const width = delimiter.length,
     char = delimiter[0];
   const close = text.length - width;
   if (close < 1 || !text.endsWith(delimiter) || text[close - 1] === char) return null;
+  /** @param {number} at */
   const escaped = (at) => {
     let slashes = 0;
     while (text[at - 1 - slashes] === "\\") slashes++;
@@ -425,6 +536,12 @@ export function delimitedSpan(text, delimiter) {
 // Whether text[from, to) lies in a URL-like token: the run of non-spaces
 // around it holds `://`, starts with `www.`, or reads as an email address.
 // Reads only that run.
+/**
+ * @param {string} text
+ * @param {number} from
+ * @param {number} to
+ * @returns {boolean}
+ */
 function urlToken(text, from, to) {
   let start = from,
     end = to;
@@ -447,6 +564,11 @@ export const pasteStrikethroughTags = Wordgard.clipboardInputHTMLFilter.of((html
 // delimiter is typed. Like the inline code rule, the text keeps its tokens:
 // the rule deletes the delimiters and adds the mark, so undo restores them.
 // Nothing happens inside code.
+/**
+ * @param {string} delimiter
+ * @param {Mark} mark
+ * @returns {InputRule}
+ */
 const delimitedMarkRule = (delimiter, mark) =>
   InputRule.define({
     expr: new RegExp(`${delimiter.replace(/[*~]/g, "\\$&")}$`),
@@ -496,6 +618,12 @@ export const markInputRules = [
 ];
 
 // Whether any text in from..to carries the inline code mark.
+/**
+ * @param {GardState} state
+ * @param {number} from
+ * @param {number} to
+ * @returns {boolean}
+ */
 function hasCode(state, from, to) {
   let coded = false;
   state.doc.iterate(from, to, (node) => {
@@ -506,11 +634,13 @@ function hasCode(state, from, to) {
 
 // Marks an em dash substitution, so the field below can remember where it
 // went and Backspace right after it can put the typed `--` back.
+/** @type {Transaction.Annotation.Type<number>} */
 const emDashTyped = Transaction.Annotation.define();
 
 // Position of the em dash the last transaction typed, or -1. Any later
 // transaction (typing, deleting, moving the caret, a remote edit) clears it,
 // so Backspace restores `--` only straight after the substitution.
+/** @type {GardState.Field<number>} */
 const lastEmDash = GardState.Field.define({
   create: () => -1,
   update(_value, tr) {
@@ -555,6 +685,7 @@ export const emDashBackspace = Command.handler(deleteUnit, (editor, direction) =
   const at = state.field(lastEmDash, false) ?? -1;
   const { selection } = state;
   if (at < 0 || !selection.isCursor || selection.head !== at + 1) return false;
+  /** @type {readonly Mark[] | null} */
   let marks = null;
   state.doc.iterate(at, at + 1, (node) => {
     if (node.isText) marks = node.marks;

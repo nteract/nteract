@@ -1,3 +1,4 @@
+// @ts-check
 // Draws each dataframe node (model/wordgard-doc.mjs PagesDataframe) by its media
 // type. The node is an atomic leaf with no text, so the table is its whole
 // shape; selecting the node and pressing Backspace removes it.
@@ -14,10 +15,61 @@ import { asyncScheduler, timer as rxTimer } from "rxjs";
 import { dataframeTableMachine } from "./dataframe-table-machine.mjs";
 import { bindingKey, storedBinding } from "./dataframe-binding.mjs";
 
+/**
+ * @typedef {import("rxjs").SchedulerLike} SchedulerLike
+ * @typedef {import("rxjs").Subscription} Subscription
+ * @typedef {import("wordgard/state").GardState} GardState
+ * @typedef {import("wordgard/editor").Wordgard} Wordgard
+ * @typedef {import("./page-source-store.mjs").PageSourceStore} PageSourceStore
+ * @typedef {import("./dataframe-binding.mjs").DataframeBinding} DataframeBinding
+ * @typedef {import("./dataframe-table-machine.mjs").DataframeTableState} DataframeTableState
+ * @typedef {import("./dataframe-table-machine.mjs").DataframeTableStateName} DataframeTableStateName
+ * @typedef {import("./dataframe-table-machine.mjs").DataframeTableEvent} DataframeTableEvent
+ * @typedef {{ type: "showStatus"; status: "waiting" | "loading" }
+ *   | { type: "observe" }
+ *   | { type: "unobserve" }
+ *   | { type: "startTimer"; timer: "delay" | "park"; generation: number }
+ *   | { type: "clearTimer" }
+ *   | { type: "load"; generation: number }
+ *   | { type: "mount"; generation: number }
+ *   | { type: "markMoved" }
+ *   | { type: "fail" }
+ *   | { type: "destroy" }
+ * } DataframeTableEffect
+ * @typedef {(element: Element, onChange: (near: boolean) => void) => () => void} ViewportObserve
+ * @typedef {{ destroy(): void }} MountedRenderer
+ * @typedef {{ mount(container: HTMLElement, options: any): MountedRenderer }} RendererModule
+ * @typedef {{
+ *   src?: string;
+ *   media_type: string;
+ *   title: string | null;
+ *   pageId: string;
+ *   eager: boolean;
+ *   binding: DataframeBinding | null;
+ *   sources: PageSourceStore | null;
+ * }} DataframeWidgetValue
+ * @typedef {{
+ *   connect(): void;
+ *   disconnect(): void;
+ *   readonly state: DataframeTableStateName;
+ * }} DataframeLifecycleHandle
+ */
+
+/**
+ * @param {EventTarget | null} target
+ * @param {string} selector
+ * @returns {Element | null}
+ */
+const closestElement = (target, selector) => {
+  const el = /** @type {{ closest?: (s: string) => Element | null } | null} */ (target);
+  return el?.closest?.(selector) ?? null;
+};
+
 /** Media type -> lazily loaded renderer module with
  * `mount(container, { src, pageId, binding?, sources? })` returning
  * `{ destroy }`. Each is its own chunk, loaded only when a Page shows that
- * kind of dataframe. */
+ * kind of dataframe.
+ * @type {Readonly<Record<string, (() => Promise<RendererModule>) | undefined>>} */
 export const DATAFRAME_RENDERERS = Object.freeze({
   [PARQUET_MEDIA_TYPE]: () => import("./sift-table.jsx"),
   [CSV_MEDIA_TYPE]: () => import("./sift-table.jsx"),
@@ -28,6 +80,7 @@ export const DATAFRAME_RENDERERS = Object.freeze({
  * frame's edges belong to the node: a click there selects the table the way
  * a click selects an image (Wordgard's native atom selection). The canvas
  * belongs to Sift.
+ * @param {{ title?: string | null; media_type: string }} attrs
  */
 export function dataframeFrame({ title, media_type }) {
   const dom = document.createElement("section");
@@ -62,9 +115,11 @@ export function dataframeFrame({ title, media_type }) {
 }
 
 /** Events inside Sift's canvas are the grid's; Wordgard never sees them.
- * Everything on the frame reaches Wordgard, which selects the node. */
+ * Everything on the frame reaches Wordgard, which selects the node.
+ * @param {Event} event
+ * @returns {boolean} */
 export const dataframeEventReachesEditor = (event) =>
-  !event.target?.closest?.(".wordgard-dataframe-canvas");
+  !closestElement(event.target, ".wordgard-dataframe-canvas");
 
 /** Status text while a table waits for the viewport, and while it loads. */
 export const DATAFRAME_STATUS = Object.freeze({
@@ -84,6 +139,8 @@ export const PRELOAD_MARGIN = "600px 0px";
  * viewport or leaves it, and returns the function that stops watching.
  * Printing counts every watched table as near, so a printed Page starts
  * loading its tables. Without an Observer every table counts as near.
+ * @param {{ Observer?: typeof IntersectionObserver; target?: EventTarget | null }} [options]
+ * @returns {ViewportObserve}
  */
 export function viewportWatcher({ Observer, target } = {}) {
   if (typeof Observer !== "function")
@@ -91,7 +148,9 @@ export function viewportWatcher({ Observer, target } = {}) {
       onChange(true);
       return () => {};
     };
+  /** @type {Map<Element, (near: boolean) => void>} */
   const watched = new Map();
+  /** @type {IntersectionObserver | null} */
   let observer = null;
   target?.addEventListener?.("beforeprint", () => {
     for (const onChange of watched.values()) onChange(true);
@@ -110,13 +169,15 @@ export function viewportWatcher({ Observer, target } = {}) {
       // from an older one leaves that registration watched.
       if (watched.get(element) !== onChange) return;
       watched.delete(element);
-      observer.unobserve(element);
+      observer?.unobserve(element);
     };
   };
 }
 
+/** @type {ViewportObserve | null} */
 let defaultWatcher = null;
-/** The page's shared viewport watcher. */
+/** The page's shared viewport watcher.
+ * @type {ViewportObserve} */
 export const observeNearViewport = (element, onChange) =>
   (defaultWatcher ??= viewportWatcher({
     Observer: globalThis.IntersectionObserver,
@@ -130,6 +191,22 @@ export const observeNearViewport = (element, onChange) =>
  * (`load` undefined) never connects. `texts` (waiting, loading) and
  * `unavailable` are what it shows; a chart embed (wordgard-views.mjs) passes
  * its own.
+ * @param {{
+ *   load?: () => Promise<RendererModule>;
+ *   dom?: HTMLElement;
+ *   canvas: HTMLElement;
+ *   status: HTMLElement;
+ *   announce?: HTMLElement | null;
+ *   attrs: Record<string, unknown>;
+ *   delay?: number;
+ *   park?: number;
+ *   observe?: ViewportObserve;
+ *   scheduler?: SchedulerLike;
+ *   onUnavailable?: (() => void) | null;
+ *   texts?: Readonly<{ waiting: string; loading: string }>;
+ *   unavailable?: string;
+ * }} options
+ * @returns {DataframeLifecycleHandle}
  */
 export function dataframeLifecycle({
   load,
@@ -146,16 +223,23 @@ export function dataframeLifecycle({
   texts = DATAFRAME_STATUS,
   unavailable = DATAFRAME_UNAVAILABLE,
 }) {
-  let model = dataframeTableMachine.initial,
-    timer = null,
-    instance = null,
-    stopWatching = null,
-    module = null;
+  /** @type {DataframeTableState} */
+  let model = dataframeTableMachine.initial;
+  /** @type {Subscription | null} */
+  let timer = null;
+  /** @type {MountedRenderer | null} */
+  let instance = null;
+  /** @type {(() => void) | null} */
+  let stopWatching = null;
+  /** @type {{ generation: number; loaded: RendererModule } | null} */
+  let module = null;
+  /** @param {DataframeTableEvent} event */
   const dispatch = (event) => {
     const result = dataframeTableMachine.step(model, event);
     model = result.state;
     for (const effect of result.effects) run(effect);
   };
+  /** @param {DataframeTableEffect} effect */
   const run = (effect) => {
     switch (effect.type) {
       case "showStatus":
@@ -188,7 +272,7 @@ export function dataframeLifecycle({
         timer = null;
         return;
       case "load":
-        load().then(
+        load?.().then(
           (loaded) => {
             module = { generation: effect.generation, loaded };
             dispatch({ type: "loaded", generation: effect.generation });
@@ -199,6 +283,7 @@ export function dataframeLifecycle({
       case "mount":
         // The renderer draws its own loading and error states, including
         // fetchDataset's access and missing-asset messages.
+        if (!module) return;
         status.hidden = true;
         instance = module.loaded.mount(canvas, attrs);
         module = null;
@@ -221,23 +306,30 @@ export function dataframeLifecycle({
     }
   };
   return {
-    connect: () => load && dispatch({ type: "connect" }),
-    disconnect: () => load && dispatch({ type: "disconnect" }),
+    connect() {
+      if (load) dispatch({ type: "connect" });
+    },
+    disconnect() {
+      if (load) dispatch({ type: "disconnect" });
+    },
     get state() {
       return model.name;
     },
   };
 }
 
+/** @type {WeakMap<Node, DataframeLifecycleHandle>} */
 const mounted = new WeakMap();
 
 /** A watcher that reports every table near the viewport at once, for a
- * shell no one scrolls (card-shell.mjs). */
+ * shell no one scrolls (card-shell.mjs).
+ * @type {ViewportObserve} */
 const alwaysNear = (_element, onChange) => {
   onChange(true);
   return () => {};
 };
 
+/** @type {Widget.Type<DataframeWidgetValue>} */
 const dataframeTable = Widget.define({
   eq: (a, b) =>
     a.src === b.src &&
@@ -288,6 +380,12 @@ const dataframeTable = Widget.define({
  * draws its stored binding (or its original asset URL). A source binding
  * draws through `sources`, the Page's source store (page-source-store.mjs);
  * without one, the node draws its pinned asset.
+ * @param {{
+ *   pageId?: string;
+ *   eager?: boolean;
+ *   sources?: PageSourceStore | null;
+ *   binding?: (dataframe: ReturnType<typeof readDataframe>) => DataframeBinding | null;
+ * }} [options]
  */
 export function wordgardDataframes({
   pageId,
@@ -302,7 +400,9 @@ export function wordgardDataframes({
       PagesDataframe,
       (tag) => {
         const dataframe = readDataframe(tag.param);
-        const { src, media_type, title } = dataframe;
+        const src = dataframe && "src" in dataframe ? dataframe.src : undefined;
+        const media_type = dataframe?.media_type ?? "";
+        const title = dataframe?.title ?? null;
         return dataframeTable.of({
           src,
           media_type,
@@ -320,14 +420,24 @@ export function wordgardDataframes({
   ];
 }
 
+/**
+ * @param {GardState} state
+ * @returns {GardSelection.Node | null}
+ */
 const selectedDataframe = (state) =>
   state.selection instanceof GardSelection.Node && state.selection.node.type === PagesDataframe
     ? state.selection
     : null;
 
-/** The focus target inside a rendered table: Sift's grid container. */
-const gridTarget = (frame) =>
-  frame?.querySelector(".wordgard-dataframe-canvas [tabindex='0']") ?? null;
+/** The focus target inside a rendered table: Sift's grid container.
+ * @param {Element | null | undefined} frame
+ * @returns {HTMLElement | null} */
+const gridTarget = (frame) => {
+  const target = /** @type {HTMLElement | null | undefined} */ (
+    frame?.querySelector(".wordgard-dataframe-canvas [tabindex='0']")
+  );
+  return target ?? null;
+};
 
 /**
  * Enter on a selected dataframe moves focus into Sift's grid, where arrows,
@@ -335,14 +445,22 @@ const gridTarget = (frame) =>
  * on the selected table does nothing, rather than its usual work of
  * replacing the selected node. Returns false only when no table is
  * selected.
+ * @param {Wordgard} editor
+ * @returns {boolean}
  */
 export function enterDataframeGrid(editor) {
   const selection = selectedDataframe(editor.state);
   if (!selection) return false;
   const dom = editor.nodeDOM(selection.from);
-  const frame = dom?.matches?.(".wordgard-dataframe-table")
-    ? dom
-    : dom?.querySelector?.(".wordgard-dataframe-table");
+  const frame =
+    dom &&
+    "matches" in dom &&
+    typeof dom.matches === "function" &&
+    dom.matches(".wordgard-dataframe-table")
+      ? dom
+      : dom && "querySelector" in dom && typeof dom.querySelector === "function"
+        ? dom.querySelector(".wordgard-dataframe-table")
+        : null;
   gridTarget(frame)?.focus({ preventScroll: true });
   return true;
 }
@@ -351,11 +469,13 @@ export function enterDataframeGrid(editor) {
  * Escape inside the grid returns to the table selected in the editor. Sift
  * uses its first Escape to clear active filters (and prevents the default);
  * only an Escape it didn't take leaves the grid.
+ * @param {Wordgard} editor
+ * @param {HTMLElement} frame
  */
 function leaveGridOnEscape(editor, frame) {
   frame.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
-    if (!event.target?.closest?.(".wordgard-dataframe-canvas")) return;
+    if (!closestElement(event.target, ".wordgard-dataframe-canvas")) return;
     const block = editor.nodeFromDOM(frame);
     if (!block || block.node.type !== PagesDataframe) return;
     event.preventDefault();
@@ -372,6 +492,8 @@ function leaveGridOnEscape(editor, frame) {
  * it, so nothing was selected. A tap still ends in a click; selecting here
  * covers it. After a mouse press the table is already selected, and this
  * does nothing.
+ * @param {Wordgard} editor
+ * @param {HTMLElement} frame
  */
 function selectOnTap(editor, frame) {
   frame.addEventListener("click", (event) => {
@@ -379,7 +501,7 @@ function selectOnTap(editor, frame) {
     // A modified click extends or edits a selection; leave it to the editor,
     // as WordgardEditor's own click handler does.
     if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.target?.closest?.(".wordgard-dataframe-canvas")) return;
+    if (closestElement(event.target, ".wordgard-dataframe-canvas")) return;
     const block = editor.nodeFromDOM(frame);
     if (!block || block.node.type !== PagesDataframe) return;
     const selection = editor.state.selection;
@@ -402,12 +524,13 @@ export const GRID_ARROW_STEP = 40;
  * contenteditable moves the DOM caret out of the table, and Wordgard follows
  * it through selectionchange. Keys Sift took (a column header moving between
  * headers, say) are left alone.
+ * @param {HTMLElement} frame
  */
 function keepArrowsInGrid(frame) {
   frame.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const canvas = event.target?.closest?.(".wordgard-dataframe-canvas");
+    const canvas = closestElement(event.target, ".wordgard-dataframe-canvas");
     if (!canvas) return;
     event.preventDefault();
     // Sift's viewport is the only element that scrolls the grid sideways, and
@@ -423,6 +546,8 @@ function keepArrowsInGrid(frame) {
 /**
  * Escape on a selected dataframe puts the caret just after it, so the table
  * is no longer selected. Returns false (letting Escape through) otherwise.
+ * @param {Wordgard} editor
+ * @returns {boolean}
  */
 export function deselectDataframe(editor) {
   const selection = selectedDataframe(editor.state);

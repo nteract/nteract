@@ -1,3 +1,4 @@
+// @ts-check
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause).
 import * as A from "@automerge/automerge/slim";
 import { stickyCaret, stickyCaretPosition } from "../model/sticky-caret.mjs";
@@ -28,6 +29,50 @@ import { MARK_NAMES, markExpand } from "../model/marks.mjs";
 import { updateSpansExactly } from "../model/richtext-format.mjs";
 import { stampMarks, stampSpans } from "../model/schema-features.mjs";
 
+/**
+ * @typedef {import("wordgard/doc").ChangeSet.Spec} ChangeSpec
+ * @typedef {import("wordgard/doc").Plot.Doc} WGDoc
+ * @typedef {import("wordgard/doc").Pos} Pos
+ * @typedef {import("wordgard/doc").Pos.Plot} PosPlot
+ * @typedef {import("wordgard/state").Transaction.Spec} TransactionSpec
+ * @typedef {import("wordgard/editor").Wordgard} Wordgard
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {import("./wordgard-projection-state.mjs").ProjectionEvent<BlockProjection, InsertedCheck[]>} BindingProjectionEvent
+ * @typedef {{ wgToAm: number[]; amToWg: number[] }} ProjectionMap
+ * @typedef {{
+ *   doc: WGDoc;
+ *   map: ProjectionMap;
+ *   lossy: boolean;
+ *   newer?: boolean;
+ *   adjusted?: boolean;
+ * }} BlockProjection
+ * @typedef {{ at: number; text: string }} InsertedCheck
+ * @typedef {{ hash: string; actor: string; startOp: number; maxOp: number }} ChangeOpRange
+ * @typedef {{
+ *   before: BlockProjection;
+ *   after: BlockProjection;
+ *   nativeBefore: A.Doc<PageDoc> | PageDoc | undefined;
+ *   nativeAfter: A.Doc<PageDoc> | PageDoc;
+ *   readonly changes: ChangeSet;
+ *   remote: boolean;
+ *   actors: string[];
+ *   hashes: string[];
+ *   changeOps: ChangeOpRange[];
+ * }} BindingChangeEvent
+ * @typedef {{
+ *   patchInfo?: { before?: A.Doc<PageDoc> | PageDoc; after?: A.Doc<PageDoc> | PageDoc };
+ *   before?: A.Doc<PageDoc> | PageDoc;
+ *   after?: A.Doc<PageDoc> | PageDoc;
+ *   patches?: A.Patch[];
+ *   remote?: boolean;
+ * }} ReplicaChangeEvent
+ * @typedef {{
+ *   readonly doc: A.Doc<PageDoc> | PageDoc;
+ *   observeChange(listener: (event: ReplicaChangeEvent) => void): () => void;
+ *   change<T>(fn: (doc: PageDoc) => T): T;
+ * }} BindingReplica
+ */
+
 // Enter inserts LineBreak leaves, while Wordgard's code clipboard parser can
 // insert text containing newlines. Keep one editor representation before local
 // transactions reach the native binding. Correction skips remote transactions;
@@ -38,6 +83,12 @@ import { stampMarks, stampSpans } from "../model/schema-features.mjs";
 // and detach comments and cursors anchored there. A newline becomes a
 // LineBreak leaf through its own one-character replacement, and mark removals
 // skip those characters so the two kinds of change never overlap.
+/**
+ * @param {number} from
+ * @param {string} text
+ * @param {readonly Mark[]} marks
+ * @returns {ChangeSpec[]}
+ */
 const unmark = (from, text, marks) =>
   marks.length
     ? text
@@ -48,25 +99,35 @@ const unmark = (from, text, marks) =>
         })
         .flatMap((range) => marks.map((mark) => ({ ...range, remove: mark })))
     : [];
+
+/**
+ * @param {PosPlot} position
+ * @returns {ChangeSpec[] | null}
+ */
 const normalizeCode = (position) => {
+  /** @type {ChangeSpec[]} */
   const changes = [];
   let from = position.start;
   for (const child of position.node.content) {
     if (child.isText) {
-      for (let i = child.param.indexOf("\n"); i >= 0; i = child.param.indexOf("\n", i + 1))
+      const text = String(child.param);
+      for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1))
         changes.push({ from: from + i, to: from + i + 1, insert: [LineBreak] });
-      changes.push(...unmark(from, child.param, child.marks));
+      changes.push(...unmark(from, text, child.marks));
     }
     from += child.length;
   }
   return changes.length ? changes : null;
 };
+
 export const wordgardCodeNewlines = [
   Correction.onContent(CodeBlock, normalizeCode),
   // onContent sees inserted text; onMarks sees marks added to existing text.
   Correction.onMarks(Leaf.Text, (position) =>
-    position.node.marks.length && position.parent?.node.type === CodeBlock.type
-      ? unmark(position.before, position.node.param, position.node.marks)
+    position.node.isText &&
+    position.node.marks.length &&
+    position.parent?.node.type === CodeBlock.type
+      ? unmark(position.before, String(position.node.param), position.node.marks)
       : null,
   ),
 ];
@@ -78,6 +139,10 @@ export const wordgardCodeNewlines = [
 // brings nothing back. encode (toMarks) then never sees both for one name.
 // The stored names a mark writes, or none for a mark encode doesn't write
 // (a code block's language).
+/**
+ * @param {Mark} mark
+ * @returns {string[]}
+ */
 const namesOf = (mark) => {
   try {
     return markNames(mark);
@@ -85,13 +150,15 @@ const namesOf = (mark) => {
     return [];
   }
 };
+
 export const wordgardForeignMarks = Correction.onMarks(Leaf.Text, (position) => {
   const { marks } = position.node;
   const foreign = marks.find((mark) => mark.type === PagesForeignMarks);
   if (!foreign) return null;
+  const foreignValue = /** @type {Record<string, unknown>} */ (foreign.value);
   const named = new Set(marks.filter((mark) => mark !== foreign).flatMap(namesOf));
-  const kept = Object.entries(foreign.value).filter(([name]) => !named.has(name));
-  if (kept.length === Object.keys(foreign.value).length) return null;
+  const kept = Object.entries(foreignValue).filter(([name]) => !named.has(name));
+  if (kept.length === Object.keys(foreignValue).length) return null;
   const range = { from: position.before, to: position.before + position.node.length };
   return kept.length
     ? { ...range, add: PagesForeignMarks.of(Object.fromEntries(kept)) }
@@ -101,12 +168,16 @@ export const wordgardForeignMarks = Correction.onMarks(Leaf.Text, (position) => 
 // Shift+Enter. A hard break is a native block marker, which can't carry
 // marks, so insert an unmarked break and keep the active marks on the cursor
 // for the text typed after it. Wordgard's command copies them onto the break.
+/**
+ * @param {{ state: GardState }} target
+ * @returns {false | TransactionSpec}
+ */
 export const insertPlainLineBreak = (target) => {
   const { state } = target;
   if (state.readOnly) return false;
   const brk = state.doc.schema.lineBreak;
   if (!brk || !state.doc.schema.canContain(state.sel.from.parent.node.type, brk.type))
-    return insertLineBreak(target);
+    return insertLineBreak(target, null);
   const { from, to } = state.selection.replacementRange;
   const changes = ChangeSet.create(state.doc, { from, to, insert: [brk], fit: true });
   const pos = changes.findInserted((node) => node.type === brk.type);
@@ -138,17 +209,49 @@ export const wordgardListStarts = Correction.onContent(OrderedList, (position) =
 // than a projection diff. A caret sticks to the code point before it (see
 // model/sticky-caret.mjs). Selection ends, and a caret with no character
 // before it, stick to the character after them.
+/**
+ * @param {Pick<BindingChangeEvent, "before" | "after" | "nativeBefore" | "nativeAfter">} event
+ * @param {readonly string[]} path
+ * @param {number} pos
+ * @param {{ caret?: boolean }} [options]
+ * @returns {number}
+ */
 export function remoteEditorPosition(event, path, pos, { caret = false } = {}) {
   const { before, after, nativeBefore, nativeAfter } = event;
   const index = before.map.wgToAm[pos];
-  const textOf = (doc) => path.reduce((value, key) => value?.[key], doc) ?? "";
+  /**
+   * @param {unknown} doc
+   * @returns {string}
+   */
+  const textOf = (doc) => {
+    /** @type {unknown} */
+    let current = doc;
+    for (const key of path) {
+      if (current && typeof current === "object") {
+        current = /** @type {Record<string, unknown>} */ (current)[key];
+      } else {
+        current = undefined;
+        break;
+      }
+    }
+    return typeof current === "string" ? current : "";
+  };
+  const nativePath = /** @type {A.Prop[]} */ ([...path]);
   let offset;
-  if (caret && index > 0) {
-    const cursor = stickyCaret(nativeBefore, path, textOf(nativeBefore), index);
-    offset = stickyCaretPosition(nativeAfter, path, textOf(nativeAfter), cursor);
+  const sticky =
+    caret && index > 0 && nativeBefore
+      ? stickyCaret(nativeBefore, nativePath, textOf(nativeBefore), index)
+      : null;
+  if (sticky) {
+    offset = stickyCaretPosition(nativeAfter, nativePath, textOf(nativeAfter), sticky);
   } else {
-    const cursor = A.getCursor(nativeBefore, path, index, "after");
-    offset = A.getCursorPosition(nativeAfter, path, cursor);
+    const cursor = A.getCursor(
+      /** @type {A.Doc<PageDoc>} */ (nativeBefore),
+      nativePath,
+      index,
+      "after",
+    );
+    offset = A.getCursorPosition(nativeAfter, nativePath, cursor);
   }
   return after.map.amToWg[offset] ?? after.doc.length - 1;
 }
@@ -158,7 +261,7 @@ export function remoteEditorPosition(event, path, pos, { caret = false } = {}) {
 // the Page never accepted it, and undoing it would apply its inverse to the
 // restored document.
 export function wordgardHistory() {
-  const slot = new GardState.Compartment();
+  const slot = GardState.Compartment.define();
   return {
     extension: slot.of(history()),
     // Separate transactions: reinstalling history in the same transaction
@@ -171,6 +274,15 @@ export function wordgardHistory() {
 // transaction rolls back inside replica.change, so the Page keeps its last
 // accepted state. Put the editor back on that projection, reset its undo
 // history, and rethrow so the caller can show the error.
+/**
+ * @param {Pick<Wordgard, "state" | "dispatch">} editor
+ * @param {{ readonly current: BlockProjection; applyEditorTransaction(tr: Transaction): void }} binding
+ * @param {readonly Transaction[]} transactions
+ * @param {{
+ *   annotations?: readonly Transaction.Annotation<unknown>[];
+ *   undoHistory?: ReturnType<typeof wordgardHistory> | null;
+ * }} [options]
+ */
 export function commitEditorTransactions(
   editor,
   binding,
@@ -190,37 +302,64 @@ export function commitEditorTransactions(
   }
 }
 
-const textOnly = (tokens) =>
-  [...tokens].every((token) => token.tokenType === Token.Type.Node && token.isText);
+/**
+ * @param {Token} token
+ * @returns {token is Leaf}
+ */
+const isTextToken = (token) => token.tokenType === Token.Type.Node && token.isText;
+
+/**
+ * @param {Iterable<Token>} tokens
+ * @returns {boolean}
+ */
+const textOnly = (tokens) => [...tokens].every(isTextToken);
+
 // Characters decode draws as something other than text: a newline becomes a
 // LineBreak leaf, and U+FFFC stands for a node.
 const SPECIAL_TEXT = /[\n\uFFFC]/;
+/** @param {Pos} pos */
 const inlineParent = (pos) => !!pos.parent.node.type.spec.inlineContent;
 // Automerge won't split a surrogate pair, so a native splice there lands
 // elsewhere than the editor's.
+/**
+ * @param {WGDoc} doc
+ * @param {number} pos
+ * @returns {boolean}
+ */
 const splitsPair = (doc, pos) => {
   const before = doc.resolve(pos).nodeBefore;
   return !!before?.isText && /[\uD800-\uDBFF]$/.test(String(before.param));
 };
 /** Whether the textblock holding editor position `pos` opens with a native
- * marker of its own: false for unmarked text, which only a merge leaves. */
+ * marker of its own: false for unmarked text, which only a merge leaves.
+ * @param {Pick<BlockProjection, "doc" | "map">} projection
+ * @param {number} pos
+ * @returns {boolean} */
 function ownMarker({ doc, map }, pos) {
   const level = doc.resolve(pos).parent;
   if (!level?.parent || !level.node.type.spec.inlineContent) return true;
   return map.wgToAm[level.before + 1] > map.wgToAm[level.before];
 }
 /** Whether every textblock the editor range `[from, to]` touches opens with
- * a native marker of its own (ownMarker). */
+ * a native marker of its own (ownMarker).
+ * @param {Pick<BlockProjection, "doc" | "map">} projection
+ * @param {number} from
+ * @param {number} to
+ * @returns {boolean} */
 function rangeMarked(projection, from, to) {
   if (!ownMarker(projection, from) || !ownMarker(projection, to)) return false;
   let marked = true;
   projection.doc.iterate(from, to, (node, pos) => {
-    if (node.inlineContent && !ownMarker(projection, pos + 1)) marked = false;
+    if (node.isPlot && node.inlineContent && !ownMarker(projection, pos + 1)) marked = false;
   });
   return marked;
 }
-/** `spans` with the native ranges `[from, to)` (ascending, disjoint) cut out. */
+/** `spans` with the native ranges `[from, to)` (ascending, disjoint) cut out.
+ * @param {readonly A.Span[]} spans
+ * @param {readonly [number, number][]} ranges
+ * @returns {A.Span[]} */
 function withoutRanges(spans, ranges) {
+  /** @type {A.Span[]} */
   const out = [];
   let at = 0;
   for (const span of spans) {
@@ -237,6 +376,7 @@ function withoutRanges(spans, ranges) {
   }
   return out;
 }
+/** @param {unknown} value */
 const plainValue = (value) =>
   JSON.stringify(value, (_key, item) => {
     if (A.isImmutableString(item)) return String(item);
@@ -247,16 +387,22 @@ const plainValue = (value) =>
     return item;
   });
 /** Whether two span lists store the same content: adjacent text runs with
- * the same marks are one run. */
+ * the same marks are one run.
+ * @param {readonly A.Span[]} a
+ * @param {readonly A.Span[]} b
+ * @returns {boolean} */
 export function sameSpans(a, b) {
+  /** @param {readonly A.Span[]} spans */
   const runs = (spans) => {
+    /** @type {({ type: "text"; value: string; marks: string } | { type: string; value: string })[]} */
     const out = [];
     for (const span of spans) {
       if (span.type !== "text") out.push({ type: span.type, value: plainValue(span.value) });
       else if (span.value) {
         const marks = plainValue(span.marks ?? {});
         const last = out.at(-1);
-        if (last?.type === "text" && last.marks === marks) last.value += span.value;
+        if (last && last.type === "text" && "marks" in last && last.marks === marks)
+          last.value += span.value;
         else out.push({ type: "text", value: span.value, marks });
       }
     }
@@ -264,11 +410,20 @@ export function sameSpans(a, b) {
   };
   return runs(a) === runs(b);
 }
+/**
+ * @param {PageDoc} doc
+ * @param {string} id
+ */
 const nativeLength = (doc, id) => String(doc.blocks?.[id]?.richText ?? "").length;
 
 /** Position maps after replacing editor range `[from, to)` with `length`
  * characters of text, where the replaced range and the new text are plain
- * text: one editor position per native index. */
+ * text: one editor position per native index.
+ * @param {ProjectionMap} map
+ * @param {number} from
+ * @param {number} to
+ * @param {number} length
+ * @returns {ProjectionMap} */
 export function spliceProjectionMap({ wgToAm, amToWg }, from, to, length) {
   const start = wgToAm[from],
     end = wgToAm[to],
@@ -289,6 +444,12 @@ export function spliceProjectionMap({ wgToAm, amToWg }, from, to, length) {
 // draw it as unmarked text). Text inserted before a block marker, or at the
 // end, joins the content before it: the first editor position sharing that
 // native index.
+/**
+ * @param {WGDoc} doc
+ * @param {ProjectionMap} map
+ * @param {number} index
+ * @returns {number | null}
+ */
 function insertionPoint(doc, map, index) {
   let pos = map.amToWg[index];
   if (pos === undefined || map.wgToAm[pos] !== index) return null;
@@ -300,10 +461,15 @@ function insertionPoint(doc, map, index) {
 /** Apply Automerge text patches to a decoded block without reading it again.
  * Handles plain-text insertions and deletions inside textblocks; returns null
  * for anything else (marks, block markers, newlines, unknown actions), and
- * the caller reads the block instead. */
+ * the caller reads the block instead.
+ * @param {BlockProjection} projection
+ * @param {readonly A.Patch[]} patches
+ * @param {readonly string[]} path
+ * @returns {{ projection: BlockProjection; changes: ChangeSet } | null} */
 export function applyTextPatches(projection, patches, path) {
-  let { doc, map } = projection,
-    changes = null;
+  let { doc, map } = projection;
+  /** @type {ChangeSet | null} */
+  let changes = null;
   for (const patch of patches) {
     const at = patch.path;
     if (!Array.isArray(at)) return null;
@@ -311,6 +477,7 @@ export function applyTextPatches(projection, patches, path) {
     if (!path.slice(0, shared).every((part, index) => part === at[index])) continue;
     const index = at[path.length];
     if (at.length !== path.length + 1 || typeof index !== "number") return null;
+    /** @type {ChangeSet} */
     let step;
     try {
       if (patch.action === "del") {
@@ -370,26 +537,49 @@ export function applyTextPatches(projection, patches, path) {
 // come from that read instead of offset arithmetic, and the result must equal
 // the editor's tree. `trace` receives "local" and "remote" when a projection
 // is carried without a read, and "read" for each whole-block read.
+/**
+ * @param {BindingReplica} replica
+ * @param {string} id
+ * @param {{
+ *   encodeSpans?: typeof encode;
+ *   verify?: boolean;
+ *   trace?: (kind: "local" | "remote" | "read") => void;
+ * }} [options]
+ */
 export function createWordgardBinding(
   replica,
   id,
   { encodeSpans = encode, verify = false, trace = () => {} } = {},
 ) {
-  const path = ["blocks", id, "richText"],
-    listeners = new Set();
+  const path = ["blocks", id, "richText"];
+  /** @type {Set<(event: BindingChangeEvent) => void>} */
+  const listeners = new Set();
+  /**
+   * @param {A.Doc<PageDoc> | PageDoc} doc
+   * @returns {BlockProjection}
+   */
   const read = (doc) => {
     trace("read");
     return decode(A.spans(doc, path));
   };
+  /** @param {unknown} at */
   const touches = (at) =>
     Array.isArray(at) &&
     path.slice(0, Math.min(path.length, at.length)).every((part, index) => part === at[index]);
+  /** @type {import("./wordgard-projection-state.mjs").ProjectionState<BlockProjection, InsertedCheck[]>} */
   let state = synced(A.getHeads(replica.doc), read(replica.doc));
+  /** @param {BindingProjectionEvent} event */
   const step = (event) => (state = projectionStep(state, event));
   // A plain write's projection matches the Page when the native text has the
   // projected length and holds each inserted string where it was written.
   // (Reading the text after the change costs nothing: the document keeps it
   // materialized.)
+  /**
+   * @param {PageDoc} doc
+   * @param {BlockProjection} projection
+   * @param {readonly InsertedCheck[] | null} inserted
+   * @returns {boolean}
+   */
   const holdsWrite = (doc, projection, inserted) => {
     if (!inserted) return true;
     const text = String(doc.blocks?.[id]?.richText ?? "");
@@ -401,6 +591,7 @@ export function createWordgardBinding(
   const stop = replica.observeChange((event) => {
     const nativeBefore = event.patchInfo?.before ?? event.before;
     const nativeAfter = event.patchInfo?.after ?? event.after;
+    if (!nativeAfter) return;
     const patches = Array.isArray(event.patches) ? event.patches : null;
     const beforeHeads = nativeBefore ? A.getHeads(nativeBefore) : null,
       afterHeads = A.getHeads(nativeAfter);
@@ -420,6 +611,7 @@ export function createWordgardBinding(
       return;
     }
     const before = publishedProjection(state);
+    /** @type {ChangeSet | null} */
     let changes = null;
     if (!event.remote && state.type === "writing") {
       const checked = holdsWrite(nativeAfter, state.pending, state.check);
@@ -442,9 +634,10 @@ export function createWordgardBinding(
     if (!projectionAt(state, afterHeads))
       step({ type: "read", heads: afterHeads, projection: read(nativeAfter) });
     const after = publishedProjection(state);
-    const remoteChanges = event.remote
-      ? A.getChangesMetaSince(nativeAfter, A.getHeads(nativeBefore))
-      : [];
+    const remoteChanges =
+      event.remote && nativeBefore
+        ? A.getChangesMetaSince(nativeAfter, A.getHeads(nativeBefore))
+        : [];
     const actors = [...new Set(remoteChanges.map((change) => change.actor))];
     // Change hashes name an edit even when one actor writes for several
     // people (the host writes every API agent's edit with its own actor).
@@ -458,6 +651,7 @@ export function createWordgardBinding(
     }));
     // `changes` maps `before.doc` to `after.doc`. Remote text patches supply
     // it; otherwise the projection diff runs only when a listener reads it.
+    /** @type {BindingChangeEvent} */
     const payload = {
       before,
       after,
@@ -477,10 +671,12 @@ export function createWordgardBinding(
     get current() {
       return publishedProjection(state);
     },
+    /** @param {(event: BindingChangeEvent) => void} listener */
     observe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    /** @param {Transaction} tr */
     applyEditorTransaction(tr) {
       if (!tr.docChanged || tr.annotation(Transaction.remote)) return;
       const heads = A.getHeads(replica.doc);
@@ -491,32 +687,35 @@ export function createWordgardBinding(
         // the Page as it is.
         step({ type: "read", heads, projection: original });
       }
+      const base = original;
       // The editor couldn't draw this block as stored because it holds
       // content from a newer build; any write would reshape what it left out.
-      if (original.lossy && original.newer)
+      if (base.lossy && base.newer)
         throw Error("This block holds content from a newer version of Pages. Reload to edit it.");
-      if (original.doc !== tr.startState.doc && !original.doc.eq(tr.startState.doc))
+      if (base.doc !== tr.startState.doc && !base.doc.eq(tr.startState.doc))
         throw Error("Wordgard editor is behind its Pages document");
-      const replacements = [],
-        formats = [];
+      /** @type {{ from: number; to: number; fromB: number; toB: number; inserted: readonly Token[] }[]} */
+      const replacements = [];
+      /** @type {{ from: number; to: number; add?: Record<string, A.MarkValue>; remove?: string[] }[]} */
+      const formats = [];
       // A block whose only problem is nesting a merge left (decode's
       // `adjusted`) is written through encode, which stores the tree the
       // editor drew.
-      let structural = !!original.adjusted;
+      let structural = !!base.adjusted;
       tr.changes.iterChanges(
         (from, to, fromB, toB, inserted) => {
           const removed = tr.startState.doc.slice(from, to);
           if (!textOnly([...inserted, ...removed])) structural = true;
-          if (to - from !== original.map.wgToAm[to] - original.map.wgToAm[from]) structural = true;
+          if (to - from !== base.map.wgToAm[to] - base.map.wgToAm[from]) structural = true;
           // An edit inside unmarked text (no marker opens its textblock; see
           // decode) is written through encode, which gives it its marker.
-          if (!ownMarker(original, from)) structural = true;
+          if (!ownMarker(base, from)) structural = true;
           replacements.push({ from, to, fromB, toB, inserted });
         },
         (fromA, toA, from, to, modifications) => {
           // Formatting inside unmarked text, or a selection that reaches
           // into it, is written through encode too, which marks it.
-          if (modifications?.length && !rangeMarked(original, fromA, toA)) structural = true;
+          if (modifications?.length && !rangeMarked(base, fromA, toA)) structural = true;
           // A readable mark that replaces a stored value of the same name
           // (wordgardForeignMarks) removes the foreign mark in the same
           // modification set: that name is written by the readable mark,
@@ -528,17 +727,19 @@ export function createWordgardBinding(
           );
           for (const mod of modifications ?? []) {
             try {
-              formats.push(
-                "add" in mod
-                  ? { from, to, add: toMarks([mod.add]) }
-                  : {
-                      from,
-                      to,
-                      remove: markNames(mod.remove).filter(
-                        (name) => mod.remove.type !== PagesForeignMarks || !added.has(name),
-                      ),
-                    },
-              );
+              if ("add" in mod) {
+                const add = /** @type {Record<string, A.MarkValue>} */ (toMarks([mod.add]));
+                formats.push({ from, to, add });
+              } else {
+                formats.push({
+                  from,
+                  to,
+                  remove: markNames(mod.remove).filter(
+                    (/** @type {string} */ name) =>
+                      mod.remove.type !== PagesForeignMarks || !added.has(name),
+                  ),
+                });
+              }
             } catch {
               structural = true;
             }
@@ -561,10 +762,14 @@ export function createWordgardBinding(
             // An emptied textblock stays as long as its own marker does;
             // emptied unmarked text has none, and decode draws nothing for it.
             (tr.newDoc.resolve(range.fromB).parent.node.content.length > 0 ||
-              ownMarker(original, range.from)) &&
+              ownMarker(base, range.from)) &&
             range.inserted.every((token) => {
+              if (!isTextToken(token)) return false;
               const text = String(token.param);
-              if (!text.isWellFormed() || SPECIAL_TEXT.test(text)) return false;
+              const wellFormed = /** @type {{ isWellFormed(): boolean }} */ (
+                /** @type {unknown} */ (text)
+              );
+              if (!wellFormed.isWellFormed() || SPECIAL_TEXT.test(text)) return false;
               if (!token.marks.length) return true;
               try {
                 return (
@@ -579,18 +784,21 @@ export function createWordgardBinding(
       // Replacements are text for text, so native offsets move one for one
       // with editor positions: this maps a position in `tr.newDoc` to the
       // native index after the splices.
+      /** @param {number} posB */
       const shiftedAt = (posB) => {
         let shift = 0;
         for (const range of replacements) {
           if (posB < range.fromB) break;
-          if (posB <= range.toB)
-            return original.map.wgToAm[range.from] + shift + posB - range.fromB;
+          if (posB <= range.toB) return base.map.wgToAm[range.from] + shift + posB - range.fromB;
           shift += range.toB - range.fromB - (range.to - range.from);
         }
-        return original.map.wgToAm[posB - shift] + shift;
+        return base.map.wgToAm[posB - shift] + shift;
       };
       try {
         return replica.change((d) => {
+          const stampable = /** @type {import("../model/schema-features.mjs").StampableDoc} */ (
+            /** @type {unknown} */ (d)
+          );
           // Schema features this transaction's content needs join the Page's
           // stamp in the same change.
           if (structural) {
@@ -602,49 +810,55 @@ export function createWordgardBinding(
             // neighbour's marker with the same value and keep the removed
             // node's: the neighbour's node id and anything anchored to the
             // removed node would then move.
+            /** @type {[number, number][] | null} */
             const deleted =
               !formats.length &&
               replacements.length > 0 &&
               replacements.every((range) => range.toB === range.fromB)
                 ? replacements.map((range) => [
-                    original.map.wgToAm[range.from],
-                    original.map.wgToAm[range.to],
+                    base.map.wgToAm[range.from],
+                    base.map.wgToAm[range.to],
                   ])
                 : null;
             if (deleted && sameSpans(withoutRanges(A.spans(d, path), deleted), spans))
               for (const [from, to] of [...deleted].reverse()) A.splice(d, path, from, to - from);
             else updateSpansExactly(d, path, spans, expand);
-            stampSpans(d, spans);
+            stampSpans(stampable, spans);
           } else {
+            /** @type {Set<string>} */
             const written = new Set();
             for (const range of [...replacements].reverse()) {
-              const from = original.map.wgToAm[range.from],
-                to = original.map.wgToAm[range.to];
+              const from = base.map.wgToAm[range.from],
+                to = base.map.wgToAm[range.to];
               A.splice(
                 d,
                 path,
                 from,
                 to - from,
-                range.inserted.map((token) => String(token.param)).join(""),
+                range.inserted
+                  .map((token) => (isTextToken(token) ? String(token.param) : ""))
+                  .join(""),
               );
             }
             const spliced = verify ? read(d).map : null;
+            /** @type {(posB: number) => number} */
             const nativeAt = spliced ? (posB) => spliced.wgToAm[posB] : shiftedAt;
             for (const range of replacements) {
               let pos = nativeAt(range.fromB);
               for (const token of range.inserted) {
-                const length = String(token.param).length,
-                  desired = toMarks(token.marks);
+                if (!isTextToken(token)) continue;
+                const length = String(token.param).length;
+                const desired = /** @type {Record<string, A.MarkValue>} */ (toMarks(token.marks));
                 const present = A.marks(d, path)
                   .filter((mark) => mark.start < pos + length && mark.end > pos)
                   .map((mark) => mark.name);
                 const names = new Set([...MARK_NAMES, ...Object.keys(desired), ...present]);
                 for (const name of names) {
-                  const range = { start: pos, end: pos + length, expand: markExpand(name) };
+                  const markRange = { start: pos, end: pos + length, expand: markExpand(name) };
                   if (desired[name] !== undefined) {
-                    A.mark(d, path, range, name, desired[name]);
+                    A.mark(d, path, markRange, name, desired[name]);
                     written.add(name);
-                  } else if (present.includes(name)) A.unmark(d, path, range, name);
+                  } else if (present.includes(name)) A.unmark(d, path, markRange, name);
                 }
                 pos += length;
               }
@@ -660,19 +874,24 @@ export function createWordgardBinding(
                 written.add(name);
               }
             }
-            stampMarks(d, written);
+            stampMarks(stampable, written);
           }
-          let pending, inserted;
+          /** @type {BlockProjection} */
+          let pending;
+          /** @type {InsertedCheck[] | undefined} */
+          let inserted;
           if (plain) {
             const map = replacements.reduceRight(
               (result, range) =>
                 spliceProjectionMap(result, range.from, range.to, range.toB - range.fromB),
-              original.map,
+              base.map,
             );
             pending = { doc: tr.newDoc, map, lossy: false };
             inserted = replacements.map((range) => ({
               at: shiftedAt(range.fromB),
-              text: range.inserted.map((token) => String(token.param)).join(""),
+              text: range.inserted
+                .map((token) => (isTextToken(token) ? String(token.param) : ""))
+                .join(""),
             }));
           } else {
             const checked = read(d);

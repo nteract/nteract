@@ -1,9 +1,21 @@
+// @ts-check
 import { Leaf } from "wordgard/doc";
 import { Command, deleteUnit, insertText } from "wordgard/command";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { CodeBlock, CodeBlockLanguage } from "./wordgard-model.mjs";
 import { insideStringOrComment, languageFor } from "./code-highlight.mjs";
 import { lineEnd, lineStart, selectedCode, sourceOf } from "./wordgard-code-indent.mjs";
+
+/**
+ * @typedef {import("wordgard/doc").Plot.Doc} WGDoc
+ * @typedef {import("wordgard/state").Transaction.Spec} TransactionSpec
+ * @typedef {import("./wordgard-code-indent.mjs").SelectedCode} SelectedCode
+ * @typedef {{
+ *   brackets: readonly string[];
+ *   prefixes: readonly string[];
+ *   wordChars: string;
+ * }} BracketConfig
+ */
 
 // Closing brackets and quotes in a code block, following CodeMirror's
 // closeBrackets (@codemirror/autocomplete). Typing an opener before
@@ -22,31 +34,49 @@ const DEFAULT_BRACKETS = ["(", "[", "{", "'", '"'];
 // An opener pairs only before one of these, whitespace, or the end of a line.
 const CLOSE_BEFORE = ")]}:;>";
 // Rust's ' starts a lifetime or a char, not a string.
+/** @type {Record<string, readonly string[]>} */
 const BRACKETS = { Rust: ["(", "[", "{", '"'] };
 // From @codemirror/lang-python: f"", r"" and b"" pair like "".
+/** @type {Record<string, readonly string[]>} */
 const STRING_PREFIXES = {
   Python: ["f", "fr", "rf", "r", "u", "b", "br", "rb", "F", "FR", "RF", "R", "U", "B", "BR", "RB"],
 };
 
 /** What closes in a code block of `stored` language: the brackets, with
  * triple quotes where the language has them, the prefixes that can start a
- * string, and the characters besides letters, digits and _ that make words. */
+ * string, and the characters besides letters, digits and _ that make words.
+ * @param {unknown} stored
+ * @returns {BracketConfig} */
 export function bracketConfig(stored) {
   const language = languageFor(stored);
-  const data = language?.parser.languageData ?? {};
+  const name = language?.name ?? "";
+  const data =
+    /** @type {{ closeBrackets?: { brackets?: readonly string[]; stringPrefixes?: readonly string[] }; wordChars?: string }} */ (
+      language?.parser.languageData ?? {}
+    );
   return {
-    brackets: BRACKETS[language?.name] ?? data.closeBrackets?.brackets ?? DEFAULT_BRACKETS,
-    prefixes: STRING_PREFIXES[language?.name] ?? data.closeBrackets?.stringPrefixes ?? [],
+    brackets: BRACKETS[name] ?? data.closeBrackets?.brackets ?? DEFAULT_BRACKETS,
+    prefixes: STRING_PREFIXES[name] ?? data.closeBrackets?.stringPrefixes ?? [],
     wordChars: data.wordChars ?? "",
   };
 }
 
+/** @type {Record<string, string>} */
 const PAIRS = { "(": ")", "[": "]", "{": "}" };
+/** @param {string} open */
 const closing = (open) => PAIRS[open] ?? open;
+/**
+ * @param {string | undefined} ch
+ * @param {BracketConfig} config
+ */
 const isWord = (ch, { wordChars }) => !!ch && (/[\p{L}\p{N}_]/u.test(ch) || wordChars.includes(ch));
 
 /** Where a string typed at `at` would start: `at` after a non-word character,
- * before a string prefix such as Python's f, or -1. */
+ * before a string prefix such as Python's f, or -1.
+ * @param {string} source
+ * @param {number} at
+ * @param {BracketConfig} config
+ * @returns {number} */
 function stringStart(source, at, config) {
   if (!isWord(source[at - 1], config)) return at;
   for (const prefix of config.prefixes) {
@@ -57,7 +87,11 @@ function stringStart(source, at, config) {
 }
 
 /** For a block with no highlighter: whether the line before `at` leaves a
- * `quote` string open, holding an odd number of unescaped `quote`s. */
+ * `quote` string open, holding an odd number of unescaped `quote`s.
+ * @param {string} source
+ * @param {number} at
+ * @param {string} quote
+ * @returns {boolean} */
 function insideString(source, at, quote) {
   let open = false;
   for (let i = lineStart(source, at); i < at; i++) {
@@ -68,7 +102,11 @@ function insideString(source, at, quote) {
 }
 
 /** Whether `offset` lies outside every string and comment, where a quote can
- * open a string. */
+ * open a string.
+ * @param {SelectedCode} code
+ * @param {number} offset
+ * @param {string} quote
+ * @returns {boolean} */
 function outsideStrings(code, offset, quote) {
   const language = code.block.node.mark(CodeBlockLanguage);
   const inside = insideStringOrComment(language, code.source, offset);
@@ -78,14 +116,20 @@ function outsideStrings(code, offset, quote) {
 // Closers the editor inserted, by document position. Typing a closer moves
 // over one of these, never over a closer someone typed. They are forgotten
 // when the caret leaves their line, as in CodeMirror.
+/** @type {Transaction.Effect.Type<number>} */
 const trackCloser = Transaction.Effect.define({
-  map: (pos, mapping) => mapping.mapPos(pos, -1, "after") ?? undefined,
+  map: (/** @type {number} */ pos, mapping) => mapping.mapPos(pos, -1, "after") ?? undefined,
 });
+/** @type {Transaction.Effect.Type<number>} */
 const passCloser = Transaction.Effect.define({
-  map: (pos, mapping) => mapping.mapPos(pos, -1, "after") ?? undefined,
+  map: (/** @type {number} */ pos, mapping) => mapping.mapPos(pos, -1, "after") ?? undefined,
 });
 
-/** The positions in `positions` on the caret's line of its code block. */
+/** The positions in `positions` on the caret's line of its code block.
+ * @param {readonly number[]} positions
+ * @param {WGDoc} doc
+ * @param {GardSelection} selection
+ * @returns {number[]} */
 function onCaretLine(positions, doc, selection) {
   if (!(selection instanceof GardSelection.Text)) return [];
   const block = doc.resolve(selection.head).textblockParent;
@@ -97,8 +141,12 @@ function onCaretLine(positions, doc, selection) {
   return positions.filter((pos) => pos >= from && pos < to);
 }
 
+/** @type {GardState.Field<number[]>} */
 const insertedClosers = GardState.Field.define({
-  create: () => [],
+  /** @returns {number[]} */
+  create() {
+    return [];
+  },
   update(value, tr) {
     if (!value.length && !tr.effects.length) return value;
     let closers = value;
@@ -117,9 +165,17 @@ const insertedClosers = GardState.Field.define({
   },
 });
 
+/**
+ * @param {TransactionSpec} spec
+ * @returns {TransactionSpec}
+ */
 const typed = (spec) => ({ ...spec, scrollIntoView: true, userEvent: "input.type" });
 
-/** `open` and `close` at the caret, with the caret between them. */
+/** `open` and `close` at the caret, with the caret between them.
+ * @param {number} at
+ * @param {string} open
+ * @param {string} close
+ * @returns {TransactionSpec} */
 function insertPair(at, open, close) {
   return typed({
     changes: { from: at, insert: [Leaf.text(open + close)] },
@@ -128,7 +184,11 @@ function insertPair(at, open, close) {
   });
 }
 
-/** `open` and `close` around the selection, which stays on the same text. */
+/** `open` and `close` around the selection, which stays on the same text.
+ * @param {GardState} state
+ * @param {string} open
+ * @param {string} close
+ * @returns {TransactionSpec} */
 function wrapSelection(state, open, close) {
   const { anchor, head, from, to } = state.selection;
   return typed({
@@ -149,7 +209,10 @@ function wrapSelection(state, open, close) {
  * A select event, not an input one: until the view flushes, Wordgard places
  * the next typed key at the DOM caret unless a pending transaction moved the
  * selection with a non-input event. Typed fast, the key after the closer would
- * otherwise land in front of it. */
+ * otherwise land in front of it.
+ * @param {number} at
+ * @param {number} length
+ * @returns {TransactionSpec} */
 function passOver(at, length) {
   return {
     selection: GardSelection.cursor(at + length),
@@ -159,6 +222,12 @@ function passOver(at, length) {
   };
 }
 
+/**
+ * @param {GardState} state
+ * @param {SelectedCode} code
+ * @param {string} open
+ * @returns {false | TransactionSpec}
+ */
 function typeOpen(state, code, open) {
   const { start, source, from, to } = code;
   if (from !== to) return wrapSelection(state, open, closing(open));
@@ -167,6 +236,13 @@ function typeOpen(state, code, open) {
   return insertPair(start + from, open, closing(open));
 }
 
+/**
+ * @param {GardState} state
+ * @param {SelectedCode} code
+ * @param {string} quote
+ * @param {BracketConfig} config
+ * @returns {false | TransactionSpec}
+ */
 function typeQuote(state, code, quote, config) {
   const { start, source, from, to } = code;
   if (from !== to) return wrapSelection(state, quote, quote);
@@ -199,7 +275,10 @@ function typeQuote(state, code, quote, config) {
 }
 
 /** Typed text in a code block. Returns false for anything that isn't one
- * bracket or quote typed over the selection, which Wordgard then inserts. */
+ * bracket or quote typed over the selection, which Wordgard then inserts.
+ * @param {{ state: GardState }} target
+ * @param {{ from: number; to: number; insert: string; userEvent?: string }} param
+ * @returns {false | TransactionSpec} */
 export function typeBracket({ state }, { from, to, insert, userEvent }) {
   if (userEvent !== "input.type" || [...insert].length !== 1) return false;
   const code = selectedCode(state);
@@ -223,7 +302,10 @@ export function typeBracket({ state }, { from, to, insert, userEvent }) {
   return false;
 }
 
-/** Backspace between an opener and its closer deletes both. */
+/** Backspace between an opener and its closer deletes both.
+ * @param {{ state: GardState }} target
+ * @param {"forward" | "backward"} direction
+ * @returns {false | TransactionSpec} */
 export function deleteBracketPair({ state }, direction) {
   if (direction !== "backward") return false;
   const code = selectedCode(state);

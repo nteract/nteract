@@ -1,19 +1,63 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
 import { stickyCaret, stickyCaretPosition } from "../model/sticky-caret.mjs";
 
+/**
+ * @typedef {A.Doc<{ title?: string; [key: string]: unknown }>} TitleDoc
+ * @typedef {{ cursor: A.Cursor; before: boolean }} TitleCursor
+ * @typedef {{ start: TitleCursor; end: TitleCursor | null }} CapturedTitleSelection
+ * @typedef {{ value: string; heads: A.Heads; cursors: CapturedTitleSelection | null }} TitleSnapshot
+ * @typedef {{ index: number; remove: number; insert: string }} TitleSplice
+ * @typedef {{ offset: number; width: number }} TitleDeletion
+ * @typedef {{ gap: number; text: string }} TitleInsertRun
+ * @typedef {{ run: TitleInsertRun; into: number } | { gap: number }} TitleCaretAt
+ * @typedef {Readonly<{ phase: "idle" }>} TitleInputIdleState
+ * @typedef {{
+ *   phase: "composing";
+ *   session: unknown;
+ *   base: TitleSnapshot | null;
+ *   value: string;
+ * }} TitleInputComposingState
+ * @typedef {TitleInputIdleState | TitleInputComposingState} TitleInputState
+ * @typedef {(
+ *   | { type: "compositionstart"; session: unknown; base: TitleSnapshot | null; value: string }
+ *   | { type: "input"; session: unknown; base: TitleSnapshot | null; value: string; composing: boolean }
+ *   | { type: "compositionend" }
+ *   | { type: "blur"; value: string }
+ *   | { type: "reset" }
+ * )} TitleInputEvent
+ * @typedef {{ type: "commit"; base: TitleSnapshot | null }} TitleInputEffect
+ * @typedef {{ state: TitleInputState; effect: TitleInputEffect | null }} TitleInputResult
+ */
+
 const path = ["title"];
+/** @param {number} unit */
 const isHigh = (unit) => unit >= 0xd800 && unit <= 0xdbff;
 
 // The title input's selection as native cursors. A caret sticks to the code
 // point before it, so a peer typing at the same spot lands after the caret and
 // each person keeps an unbroken run. A selection end, and a caret at the start
 // of the title, stick to the character after them.
+/**
+ * @param {A.Doc<{ title: string }>} doc
+ * @param {number} offset
+ * @param {boolean} caret
+ * @returns {TitleCursor}
+ */
 function capture(doc, offset, caret) {
   const text = doc.title;
-  if (caret && offset > 0) return { cursor: stickyCaret(doc, path, text, offset), before: true };
+  if (caret && offset > 0) {
+    const cursor = stickyCaret(doc, path, text, offset);
+    if (cursor !== null) return { cursor, before: true };
+  }
   return { cursor: A.getCursor(doc, path, offset >= text.length ? "end" : offset), before: false };
 }
 
+/**
+ * @param {A.Doc<{ title: string }>} doc
+ * @param {TitleCursor} cursorInfo
+ * @returns {number}
+ */
 function resolve(doc, { cursor, before }) {
   return before
     ? stickyCaretPosition(doc, path, doc.title, cursor)
@@ -21,23 +65,35 @@ function resolve(doc, { cursor, before }) {
 }
 
 /** Capture a selection against `doc`, the revision whose title the input
- * shows. Offsets are UTF-16, as the input reports them. */
+ * shows. Offsets are UTF-16, as the input reports them.
+ * @param {TitleDoc | null | undefined} doc
+ * @param {number} start
+ * @param {number} [end]
+ * @returns {CapturedTitleSelection | null} */
 export function captureTitleSelection(doc, start, end = start) {
-  if (typeof doc?.title !== "string" || end > doc.title.length) return null;
+  if (!doc || typeof doc.title !== "string" || end > doc.title.length) return null;
+  const titled = /** @type {A.Doc<{ title: string }>} */ (doc);
   const caret = start === end;
   try {
-    return { start: capture(doc, start, caret), end: caret ? null : capture(doc, end, false) };
+    return {
+      start: capture(titled, start, caret),
+      end: caret ? null : capture(titled, end, false),
+    };
   } catch {
     return null;
   }
 }
 
-/** Where a captured title selection lands in a later document. */
+/** Where a captured title selection lands in a later document.
+ * @param {TitleDoc | null | undefined} doc
+ * @param {CapturedTitleSelection | null | undefined} captured
+ * @returns {{ start: number; end: number } | null} */
 export function resolveTitleSelection(doc, captured) {
-  if (!captured || typeof doc?.title !== "string") return null;
+  if (!captured || !doc || typeof doc.title !== "string") return null;
+  const titled = /** @type {A.Doc<{ title: string }>} */ (doc);
   try {
-    const start = resolve(doc, captured.start);
-    const end = captured.end ? Math.max(start, resolve(doc, captured.end)) : start;
+    const start = resolve(titled, captured.start);
+    const end = captured.end ? Math.max(start, resolve(titled, captured.end)) : start;
     return { start, end };
   } catch {
     return null;
@@ -49,14 +105,22 @@ export function resolveTitleSelection(doc, captured) {
  * revision. The input can lag the document by a peer's change React hasn't
  * rendered yet, so the current document is used only when its title is what
  * the input shows; otherwise the last remembered revision is reused if it
- * still matches. With neither, the previous snapshot stands. */
+ * still matches. With neither, the previous snapshot stands.
+ * @param {TitleDoc | null | undefined} doc
+ * @param {TitleSnapshot | null | undefined} previous
+ * @param {string} value
+ * @param {number} start
+ * @param {number} [end]
+ * @returns {TitleSnapshot | null} */
 export function titleSnapshot(doc, previous, value, start, end = start) {
-  let shown = null,
-    heads = null;
-  if (doc?.title === value) {
+  /** @type {TitleDoc | null} */
+  let shown = null;
+  /** @type {A.Heads | null} */
+  let heads = null;
+  if (doc && doc.title === value) {
     shown = doc;
     heads = A.getHeads(doc);
-  } else if (previous?.value === value && Array.isArray(previous.heads)) {
+  } else if (doc && previous?.value === value && Array.isArray(previous.heads)) {
     try {
       const view = A.view(doc, previous.heads);
       if (view.title === value) {
@@ -67,7 +131,7 @@ export function titleSnapshot(doc, previous, value, start, end = start) {
       /* Unknown heads. */
     }
   }
-  if (!shown) return previous ?? null;
+  if (!shown || !heads) return previous ?? null;
   return { value, heads, cursors: captureTitleSelection(shown, start, end) };
 }
 
@@ -76,7 +140,11 @@ export function titleSnapshot(doc, previous, value, start, end = start) {
  * run of repeated characters: typing a space after "Notes: " reads the same
  * as typing it before. The caret ends the inserted text, so the edit keeps
  * the position the person typed at. The splice never starts inside a
- * surrogate pair. Returns null when the caret doesn't fit a single splice. */
+ * surrogate pair. Returns null when the caret doesn't fit a single splice.
+ * @param {string} previous
+ * @param {string} next
+ * @param {number} caret
+ * @returns {TitleSplice | null} */
 export function titleSplice(previous, next, caret) {
   if (!Number.isInteger(caret) || caret < 0 || caret > next.length) return null;
   const after = next.slice(caret);
@@ -105,16 +173,22 @@ const LCS_BUDGET = TITLE_MAX_LENGTH * TITLE_MAX_LENGTH;
  * keeps every character the two share, as updateText does. A middle larger
  * than LCS_BUDGET is replaced whole. `at` describes the caret: inside an
  * insertion run (`run`, `into`), or at a gap between kept characters
- * (`gap`). `work` counts the diff cells filled. */
+ * (`gap`). `work` counts the diff cells filled.
+ * @param {string} from
+ * @param {string} next
+ * @param {number} caret
+ * @returns {{ deleted: TitleDeletion[]; runs: TitleInsertRun[]; at: TitleCaretAt; work: number }} */
 function titleOps(from, next, caret) {
   const splice = titleSplice(from, next, caret);
   if (splice) {
+    /** @type {TitleDeletion[]} */
     const deleted = [];
     for (let offset = splice.index; offset < splice.index + splice.remove; ) {
-      const width = from.codePointAt(offset) > 0xffff ? 2 : 1;
+      const width = (from.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1;
       deleted.push({ offset, width });
       offset += width;
     }
+    /** @type {TitleInsertRun[]} */
     const runs = splice.insert ? [{ gap: splice.index, text: splice.insert }] : [];
     return {
       deleted,
@@ -136,21 +210,27 @@ function titleOps(from, next, caret) {
     tail++;
   const n = a.length - tail,
     m = b.length - tail;
-  const deleted = [],
-    runs = [];
+  /** @type {TitleDeletion[]} */
+  const deleted = [];
+  /** @type {TitleInsertRun[]} */
+  const runs = [];
   let offset = a.slice(0, start).reduce((sum, c) => sum + c.length, 0),
-    valueAt = offset,
-    // A caret inside the common prefix sits at that gap.
-    at = caret < offset ? { gap: caret } : null;
+    valueAt = offset;
+  // A caret inside the common prefix sits at that gap.
+  /** @type {TitleCaretAt | null} */
+  let at = caret < offset ? { gap: caret } : null;
+  /** @param {string} c */
   const keep = (c) => {
     if (!at && caret === valueAt) at = { gap: offset };
     offset += c.length;
     valueAt += c.length;
   };
+  /** @param {string} c */
   const remove = (c) => {
     deleted.push({ offset, width: c.length });
     offset += c.length;
   };
+  /** @param {string} c */
   const insert = (c) => {
     let run = runs.at(-1);
     if (run?.gap === offset) run.text += c;
@@ -175,6 +255,10 @@ function titleOps(from, next, caret) {
             ? table[cell + cols + 1] + 1
             : Math.max(table[cell + cols], table[cell + 1]);
       }
+    /**
+     * @param {number} i
+     * @param {number} j
+     */
     const lcs = (i, j) => table[(i - start) * cols + (j - start)];
     let i = start,
       j = start;
@@ -190,6 +274,10 @@ function titleOps(from, next, caret) {
   return { deleted, runs, at, work: cells > LCS_BUDGET ? 0 : cells };
 }
 
+/**
+ * @param {readonly string[]} a
+ * @param {readonly string[]} b
+ */
 const sameHeads = (a, b) => a.length === b.length && a.every((head) => b.includes(head));
 
 /** A title input's edit, as splices on the current document, and where the
@@ -201,11 +289,16 @@ const sameHeads = (a, b) => a.length === b.length && a.every((head) => b.include
  * goes after the code point that preceded it in the input (a run at the start
  * goes before the first one). A peer's unseen text is never deleted, and
  * every step is an ordinary change on the current document. `work` counts
- * the diff cells filled. Returns null when the document has no title. */
+ * the diff cells filled. Returns null when the document has no title.
+ * @param {TitleDoc | null | undefined} doc
+ * @param {TitleSnapshot | null | undefined} base
+ * @param {string} next
+ * @param {number} caret
+ * @returns {{ edits: TitleSplice[]; caret: number; work: number } | null} */
 export function titleChange(doc, base, next, caret) {
   const current = doc?.title;
-  if (typeof current !== "string") return null;
-  let shown = doc;
+  if (!doc || typeof current !== "string") return null;
+  let shown = /** @type {A.Doc<{ title: string }>} */ (doc);
   if (base && typeof base.value === "string" && Array.isArray(base.heads)) {
     try {
       const view = A.view(doc, base.heads);
@@ -215,7 +308,9 @@ export function titleChange(doc, base, next, caret) {
       // walks the text at its heads each time, while a clone is a document at
       // them, with the same cursor ids, built once. It is only read.
       if (view.title === base.value)
-        shown = sameHeads(base.heads, A.getHeads(doc)) ? doc : A.clone(view);
+        shown = /** @type {A.Doc<{ title: string }>} */ (
+          sameHeads(base.heads, A.getHeads(doc)) ? doc : A.clone(view)
+        );
     } catch {
       /* Unknown heads: read against the current title. */
     }
@@ -223,6 +318,7 @@ export function titleChange(doc, base, next, caret) {
   const from = shown.title;
   const { deleted, runs, at, work } = titleOps(from, next, caret);
   // Where a shown character is now, and whether it is still there.
+  /** @param {number} offset */
   const locate = (offset) => {
     const cursor = A.getCursor(shown, path, offset);
     const position = A.getCursorPosition(doc, path, cursor);
@@ -235,15 +331,19 @@ export function titleChange(doc, base, next, caret) {
     return { position, alive };
   };
   // Where a gap between shown characters is now.
+  /** @param {number} gap */
   const place = (gap) => {
-    if (gap > 0)
-      return stickyCaretPosition(doc, path, current, stickyCaret(shown, path, from, gap));
+    if (gap > 0) {
+      const cursor = stickyCaret(shown, path, from, gap);
+      if (cursor !== null) return stickyCaretPosition(doc, path, current, cursor);
+    }
     return from.length ? locate(0).position : 0;
   };
   const inserts = runs.map((run) => ({ run, position: place(run.gap) }));
   const insertAt = new Set(inserts.map((r) => r.position));
   // Characters that are still there, merged into ranges where they are
   // adjacent now. A range never spans an insertion point.
+  /** @type {{ position: number; width: number }[]} */
   const removals = [];
   for (const { offset, width } of deleted) {
     const { position, alive } = locate(offset);
@@ -253,11 +353,16 @@ export function titleChange(doc, base, next, caret) {
       last.width += width;
     else removals.push({ position, width });
   }
+  /** @param {number} position */
   const removedBefore = (position) =>
     removals.reduce(
       (sum, r) => (r.position < position ? sum + Math.min(r.width, position - r.position) : sum),
       0,
     );
+  /**
+   * @param {number} position
+   * @param {number} gap
+   */
   const insertedBefore = (position, gap) =>
     inserts.reduce(
       (sum, r) =>
@@ -286,8 +391,9 @@ export function titleChange(doc, base, next, caret) {
     .toSorted((x, y) => y.position - x.position || y.rank - x.rank || y.gap - x.gap)
     .map(({ edit }) => edit);
   let landed;
-  if (at.run) {
-    const position = inserts.find((r) => r.run === at.run).position;
+  if ("run" in at) {
+    const matched = inserts.find((r) => r.run === at.run);
+    const position = matched ? matched.position : 0;
     landed = position - removedBefore(position) + insertedBefore(position, at.run.gap) + at.into;
   } else {
     const position = place(at.gap);
@@ -296,7 +402,9 @@ export function titleChange(doc, base, next, caret) {
   return { edits, caret: landed, work };
 }
 
-/** Apply titleChange's splices inside a change callback. */
+/** Apply titleChange's splices inside a change callback.
+ * @param {TitleDoc} doc
+ * @param {readonly TitleSplice[]} edits */
 export function writeTitle(doc, edits) {
   for (const { index, remove, insert } of edits)
     if (remove || insert) A.splice(doc, path, index, remove, insert);
@@ -320,12 +428,28 @@ export function writeTitle(doc, edits) {
 // and React then shows the document's title again.
 //
 // Effects for the caller: null, or { type: "commit", base }.
+/** @type {TitleInputIdleState} */
 export const TITLE_IDLE = Object.freeze({ phase: "idle" });
 
+/**
+ * @param {TitleInputState} state
+ * @param {unknown} session
+ * @returns {state is TitleInputComposingState}
+ */
 const composingIn = (state, session) => state.phase === "composing" && state.session === session;
 
+/**
+ * @param {TitleInputState} state
+ * @param {TitleInputEvent} event
+ * @returns {TitleInputResult}
+ */
 export function titleInput(state, event) {
+  /**
+   * @param {TitleSnapshot | null} base
+   * @returns {TitleInputResult}
+   */
   const commit = (base) => ({ state: TITLE_IDLE, effect: { type: "commit", base } });
+  /** @type {TitleInputResult} */
   const stay = { state, effect: null };
   switch (event.type) {
     case "compositionstart":
