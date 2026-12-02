@@ -35,9 +35,9 @@
 // account is known, cards included, and the server's answer replaces it in
 // place: rows are keyed by Page ID, so a row still listed keeps its element.
 // A device row opens through the host like any other. The library has no
-// row action that changes anything (Copy link only copies), so nothing on
-// a device row waits for the live session. What a shown page says besides its rows (the
-// account's quota, the principal that answered) goes to onAnswer.
+// mutating row actions, so nothing on a device row waits for the live session.
+// What a shown page says besides its rows (the account's quota, the principal
+// that answered) goes to onAnswer.
 //
 // A non-empty query also asks search_pages (body-search.mjs) for each request
 // the Listing lists, so both searches share its debounce. Its matches show
@@ -56,9 +56,6 @@ import {
   Boxes,
   CalendarDays,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  Copy,
   FileText,
   HardDrive,
   Inbox as InboxIcon,
@@ -94,14 +91,7 @@ import {
   projectTitles,
 } from "./listing.mjs";
 import { DEVICE_GROUP, groupAccent, groupRows } from "./library-groups.mjs";
-import {
-  allFolded,
-  foldAll,
-  readFolds,
-  toggleFold,
-  unfoldAll,
-  writeFolds,
-} from "./library-folds.mjs";
+import { readFolds, toggleFold, writeFolds } from "./library-folds.mjs";
 import { listingCache } from "./listing-cache.mjs";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.mjs";
 import { Clock } from "./clock.mjs";
@@ -168,7 +158,6 @@ import { ActivityTime, ListingFooter, follow, useConnected } from "./IndexViews.
  *   onCreateInProject?: (projectId: string) => void;
  *   onCreateProject?: () => void;
  *   onTrash: () => void;
- *   onCopyLink: (pageId: string, href: string) => void;
  *   onWarm?: () => void;
  *   onError: (message: string) => void;
  *   onRetry: (retry: () => void) => void;
@@ -190,7 +179,6 @@ import { ActivityTime, ListingFooter, follow, useConnected } from "./IndexViews.
  *   now: number;
  *   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
  *   onOpenProject: (projectId: string) => void;
- *   onCopyLink: (pageId: string, href: string) => void;
  *   onWarm?: () => void;
  *   cards: PageCards;
  *   shrink: CardShrinkOffers;
@@ -208,9 +196,6 @@ export const LIBRARY_TABS = Object.freeze([
 /** Why the Project filter is unavailable on the shared tab. */
 export const SHARED_PROJECT_REASON =
   "Projects hold only your own Pages. Switch to All or Your items to filter by Project.";
-/** The Group menu's actions over every shown group. */
-export const FOLD_ALL = "Fold all";
-export const UNFOLD_ALL = "Unfold all";
 /** Why date groups are unavailable under the title sort. */
 export const DATE_GROUP_REASON = "Sort by Last activity to group by date";
 /** The Project menu's label for a `project` the account can't list. */
@@ -265,7 +250,6 @@ export function Library({
   onCreateInProject,
   onCreateProject,
   onTrash,
-  onCopyLink,
   onWarm,
   onError,
   onRetry,
@@ -543,10 +527,6 @@ export function Library({
   // owns them; one it doesn't know folds for this visit only.
   const [folds, setFolds] = useState(() => readFolds(browser(), principal));
   const folded = shownGroup ? (folds[shownGroup] ?? EMPTY) : EMPTY;
-  const shownKeys = useMemo(
-    () => sections.filter((section) => section.label !== null).map((section) => section.key),
-    [sections],
-  );
   /** @param {readonly string[]} next */
   const changeFolds = (next) => {
     if (!shownGroup) return;
@@ -573,7 +553,6 @@ export function Library({
     [projects, chosen.projectId, unknownProject],
   );
   const dateGroupAvailable = groupApplies("date", chosen.sort);
-  const everythingFolded = shownGroup ? allFolded(folded, shownKeys) : false;
   const normalizedQuery = normalizePagesQuery(text);
   const matchingProjects = useMemo(() => {
     if (!normalizedQuery || chosen.projectId || chosen.access === "shared") return EMPTY;
@@ -600,6 +579,11 @@ export function Library({
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
   const activeProjectTitle = activeProject ? activeProject.title || "Untitled" : null;
+  // The host allows only the Project owner and editors to add Pages to a Project.
+  const canCreateInActiveProject =
+    !!activeProject &&
+    !!onCreateInProject &&
+    (activeProject.role === "owner" || activeProject.role === "editor");
   return (
     <main className="page-library index-view library-view">
       <h1 className="sr-only">Pages</h1>
@@ -659,16 +643,14 @@ export function Library({
           <button
             className="primary library-create-button"
             onClick={() => {
-              if (activeProject && onCreateInProject) onCreateInProject(activeProject.project_id);
+              if (canCreateInActiveProject) onCreateInProject(activeProject.project_id);
               else onCreate?.();
             }}
             disabled={creating}
           >
             <Plus size={18} aria-hidden="true" />
             <span className="library-create-label">
-              {activeProjectTitle && onCreateInProject
-                ? `New Page in ${activeProjectTitle}`
-                : "New Page"}
+              {canCreateInActiveProject ? `New Page in ${activeProjectTitle}` : "New Page"}
             </span>
           </button>
         </div>
@@ -763,23 +745,6 @@ export function Library({
               By Project
             </button>
           </div>
-          {shownGroup && shownKeys.length > 0 && (
-            <button
-              type="button"
-              className="icon-button library-fold-button"
-              aria-label={everythingFolded ? UNFOLD_ALL : FOLD_ALL}
-              title={everythingFolded ? UNFOLD_ALL : FOLD_ALL}
-              onClick={() =>
-                changeFolds(everythingFolded ? unfoldAll() : foldAll(folded, shownKeys))
-              }
-            >
-              {everythingFolded ? (
-                <ChevronsUpDown size={16} aria-hidden="true" />
-              ) : (
-                <ChevronsDownUp size={16} aria-hidden="true" />
-              )}
-            </button>
-          )}
           <ChoiceMenu
             label="Sort"
             icon={ArrowDownUp}
@@ -906,7 +871,6 @@ export function Library({
             now={now}
             onOpen={onOpen}
             onOpenProject={onOpenProject}
-            onCopyLink={onCopyLink}
             onWarm={onWarm}
             cards={cards}
             shrink={shrink}
@@ -1121,11 +1085,11 @@ function Source({ row, grouping, onOpenProject }) {
   );
 }
 
-/** List mode: Name, Source and Last activity columns, and a Copy link
- * action. The column labels are visual only; each cell names itself to
- * assistive tech. The Name link covers the row; the Project label and Copy
- * link sit above it as their own targets. Grouped by Project, the group
- * heading names each row's source, so the Source column goes.
+/** List mode: Name, Source and Last activity columns. The column labels are
+ * visual only; each cell names itself to assistive tech. The Name link covers
+ * the row; the Project label sits above it as its own target. Grouped by
+ * Project, the group heading names each row's source, so the Source column
+ * goes.
  * @param {LibraryRowsProps} props */
 function PageList({
   sections,
@@ -1136,7 +1100,6 @@ function PageList({
   now,
   onOpen,
   onOpenProject,
-  onCopyLink,
   onWarm,
 }) {
   const source = grouping !== "project";
@@ -1149,7 +1112,6 @@ function PageList({
         <span className="index-column-name">Name</span>
         {source && <span className="index-column-source">Source</span>}
         <span className="index-column-updated">Last activity</span>
-        <span />
       </div>
       <Sections
         sections={sections}
@@ -1188,17 +1150,6 @@ function PageList({
                   <div className="index-cell-updated">
                     <ActivityTime value={row.activityAt} now={now} />
                   </div>
-                  <div className="index-cell-actions">
-                    <button
-                      type="button"
-                      className="icon-button index-row-action"
-                      aria-label={`Copy link to ${row.title}`}
-                      title="Copy link"
-                      onClick={() => onCopyLink(row.id, row.href)}
-                    >
-                      <Copy size={16} aria-hidden="true" />
-                    </button>
-                  </div>
                 </li>
               ),
             )}
@@ -1222,7 +1173,6 @@ function HeldRow({ source }) {
       </div>
       {source && <div className="index-cell-source" />}
       <div className="index-cell-updated" />
-      <div className="index-cell-actions" />
     </li>
   );
 }

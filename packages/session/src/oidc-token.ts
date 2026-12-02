@@ -94,11 +94,11 @@ const jwksLookup = createSettledLookup<string, JsonWebKeySet>({
   timeoutError: () => new AuthError("OIDC JWKS fetch timed out", 503),
 });
 export class AuthError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
+  readonly status: number;
+
+  constructor(message: string, status = 400) {
     super(message);
+    this.status = status;
     this.name = "AuthError";
   }
 }

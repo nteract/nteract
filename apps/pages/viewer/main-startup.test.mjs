@@ -2789,6 +2789,12 @@ test("dashboard Trash tab and header omni search transition cleanly within the u
   await settle();
   assert.equal(document.querySelector("main h1")?.textContent, "Pages");
   assert.equal(document.querySelector('header input[type="search"]').value, "road");
+
+  // Switching to Trash clears the stale library query from the header search input.
+  await click(document.querySelector(".library-tab-trash"));
+  await settle();
+  assert.equal(document.querySelector("main h1")?.textContent, "Trash");
+  assert.equal(document.querySelector('header input[type="search"]').value, "");
 });
 
 test("Move to… opens nothing if the account changed while read_page was asked", async (t) => {

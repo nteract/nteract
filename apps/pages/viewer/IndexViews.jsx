@@ -163,19 +163,17 @@ export function ProjectsIndex({
   );
 
   return (
-    <main className="page-library index-view">
+    <main className="page-library index-view projects-view">
+      {onNavigate && (
+        <a href="/" className="index-back-link" onClick={follow(() => onNavigate("pages"))}>
+          <ArrowLeft size={15} aria-hidden="true" /> Pages
+        </a>
+      )}
       <div className="library-heading">
         <h1>Projects</h1>
-        <div className="inbox-heading-actions">
-          {onNavigate && (
-            <button type="button" className="subtle-button" onClick={() => onNavigate("pages")}>
-              <ArrowLeft size={16} aria-hidden="true" /> Back to Pages
-            </button>
-          )}
-          <button className="primary" onClick={() => setCreating(true)}>
-            <Plus size={18} aria-hidden="true" /> New Project
-          </button>
-        </div>
+        <button className="primary" onClick={() => setCreating(true)}>
+          <Plus size={18} aria-hidden="true" /> New Project
+        </button>
       </div>
       <ListingStatus
         view={view}
