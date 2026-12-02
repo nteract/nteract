@@ -1306,6 +1306,27 @@ try {
   await expect(narrow.getByRole("heading", { level: 2, name: /^Shared with you/ })).toBeVisible({
     timeout: 30000,
   });
+  await narrow.setViewportSize({ width: 320, height: 844 });
+  const createButton = narrow.getByRole("button", { name: "New Page", exact: true });
+  const createBox = await createButton.boundingBox();
+  assert.ok(createBox && createBox.x >= 0 && createBox.x + createBox.width <= 320, "New Page fits");
+  assert.ok(await narrow.evaluate(() => document.documentElement.scrollWidth <= 320));
+  const trashTab = narrow.getByRole("button", { name: "Trash", exact: true });
+  await trashTab.scrollIntoViewIfNeeded();
+  const trashBox = await trashTab.boundingBox();
+  assert.ok(
+    trashBox && trashBox.x >= 0 && trashBox.x + trashBox.width <= 320,
+    "Trash scrolls into view",
+  );
+  await narrow.setViewportSize({ width: 641, height: 844 });
+  const searchBox = await narrow.getByRole("search").boundingBox();
+  const inboxBox = await narrow.getByRole("link", { name: /^Inbox/ }).boundingBox();
+  assert.ok(searchBox && searchBox.width >= 120, "Search remains wide enough to type");
+  assert.ok(
+    inboxBox && searchBox.x + searchBox.width <= inboxBox.x,
+    "Inbox clears the search field",
+  );
+  await narrow.setViewportSize({ width: 390, height: 844 });
   const width = await narrow.evaluate(() => [
     document.documentElement.scrollWidth,
     window.innerWidth,
@@ -1334,6 +1355,16 @@ try {
   await narrow.screenshot({ path: `${shots}/library-phone-sort-menu.png` });
   await narrow.getByRole("menuitemradio", { name: "Title", exact: true }).tap();
   await expect(narrow).toHaveURL(`${origin}/?sort=title&group=project`);
+  const dashboardSearch = narrow.getByRole("searchbox", { name: "Search Pages" });
+  await dashboardSearch.fill("Alpha survey");
+  await expect(narrow.getByRole("link", { name: "Alpha survey", exact: true })).toBeVisible();
+  await expect(narrow.getByRole("link", { name: "Zeta loose note", exact: true })).toBeHidden();
+  await narrow.getByRole("link", { name: /^Inbox/ }).tap();
+  await expect(narrow).toHaveURL(`${origin}/inbox`);
+  await expect(dashboardSearch).toHaveValue("");
+  await narrow.locator("main").getByRole("link", { name: "Pages", exact: true }).tap();
+  await expect(narrow.getByRole("link", { name: "Zeta loose note", exact: true })).toBeVisible();
+  complete("Opening Inbox clears library search and the Pages link returns to the full list");
   await alicePhone.close();
   phones.delete("alice-phone");
   complete("The library on a phone: no sideways scroll, 44px controls, and a menu sheet");
@@ -1440,8 +1471,17 @@ try {
     return { memberContext, tab, teamList };
   };
   {
-    const { memberContext, teamList } = await memberTab("bob@localhost");
+    const { memberContext, tab, teamList } = await memberTab("bob@localhost");
     await expect(teamList.getByRole("button", { name: "New Page" })).toHaveCount(0);
+    await tab.goto(`${origin}/?show=owned&project=${team.project_id}`);
+    await expect(tab.getByRole("link", { name: "Open Project", exact: true })).toBeVisible();
+    await tab.getByRole("button", { name: "New Page", exact: true }).click();
+    await expect(tab.getByLabel("Page title")).toBeFocused({ timeout: 30000 });
+    const created = pageIdOf(tab.url());
+    const personal = await ok("viewer", "list_pages", { access: "owned" });
+    const entry = personal.pages.find((page) => page.page_id === created);
+    assert.ok(entry, "the viewer owns the Page created from the filtered library");
+    assert.ok(!entry.project_id, "the Page is outside the shared Project");
     await memberContext.close();
   }
   {
