@@ -1988,7 +1988,12 @@ test("search deduplicates Pages already shown in In the text and labels remainin
   assert.deepEqual(text(host, ".library-matching-project-link"), ["Roadmap Hub"]);
   assert.deepEqual(text(host, ".library-matching-project-desc"), ["Launch plans"]);
   assert.deepEqual(text(host, ".library-text-title"), ["Roadmap"]);
-  assert.equal(host.querySelector(".library-titles-heading")?.textContent, "In titles");
+  const titlesHeading = host.querySelector(".library-titles-heading");
+  assert.equal(titlesHeading.textContent, "In titles");
+  const titlesRegion = titlesHeading.closest("section");
+  assert.ok(titlesHeading.id);
+  assert.equal(titlesRegion.getAttribute("aria-labelledby"), titlesHeading.id);
+  assert.ok(titlesRegion.contains(host.querySelector(".index-row-link")));
   assert.deepEqual(
     text(host, ".index-row-link"),
     ["Roadmap 2"],
@@ -1996,7 +2001,9 @@ test("search deduplicates Pages already shown in In the text and labels remainin
   );
   await click(host.querySelector(".library-matching-project-link"));
   assert.deepEqual(openedProjects, [projectId]);
-  await click(host.querySelector(".library-matching-project-filter"));
+  const filter = host.querySelector('button[aria-label="Filter Pages in Roadmap Hub"]');
+  assert.ok(filter);
+  await click(filter);
   await settle();
   assert.equal(calls.at(-1)[1].project_id, projectId);
   await app.unmount();

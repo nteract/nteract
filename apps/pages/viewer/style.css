@@ -249,7 +249,7 @@ a.subtle-button:hover {
 }
 .app-header.dashboard-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(14rem, 28rem) minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 28rem) minmax(max-content, 1fr);
   align-items: center;
   gap: 0.75rem 1rem;
   border-bottom: 1px solid var(--border);
@@ -3989,6 +3989,7 @@ a.library-matching-project-link:hover {
   border-radius: 0.25rem;
   font-weight: 500;
 }
+/* Search hits use a quiet amber tint and light text against the result row. */
 :root.dark .library-text-snippet mark[data-highlight] {
   background: color-mix(in srgb, #fbd452 24%, transparent);
   color: #fde68a;
@@ -4093,8 +4094,8 @@ a.library-matching-project-link:hover {
     padding: 1.25rem 1rem 3rem;
   }
   .library-workspace-bar {
-    flex-direction: column;
-    align-items: stretch;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.65rem;
   }
   .library-workspace-bar .library-actions {
