@@ -96,6 +96,10 @@ const baseStyle = await readFile(
   "utf8",
 );
 const editorStyle = await readFile(new URL("../viewer/wordgard.css", import.meta.url), "utf8");
+const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").match(
+  /```js\n(import Plotly [\s\S]*?)\n```/,
+);
+assert.ok(plotlyExample, "The views guide must contain its runnable Plotly example.");
 const entries = {
   counter: [
     await readFile(new URL("../test/fixtures/anywidget-counter/index.mjs", import.meta.url)),
@@ -229,14 +233,7 @@ export async function render({ el }) {
     Buffer.from('export default {initialize(){throw Error("intentional failure")},render(){}}'),
     "text/javascript",
   ],
-  "plotly-example": [
-    Buffer.from(
-      mediaGuide("/llms/views.txt", "https://pages.example").match(
-        /```js\n(import Plotly [\s\S]*?)\n```/,
-      )[1],
-    ),
-    "text/javascript",
-  ],
+  "plotly-example": [Buffer.from(plotlyExample[1]), "text/javascript"],
   // A module view that imports a library from this origin's catalog.
   libview: [
     Buffer.from(`import { shout } from 'catalog-shout';
@@ -615,8 +612,14 @@ try {
     await expect(chart.locator(".barlayer .point")).toHaveCount(3);
     await page.setViewportSize({ width: 390, height: 844 });
     await expect
-      .poll(() => chart.locator(".main-svg").first().getAttribute("width").then(Number))
-      .toBeLessThanOrEqual(390);
+      .poll(async () => {
+        const width = await chart
+          .locator(".main-svg")
+          .first()
+          .evaluate((svg) => svg.getBoundingClientRect().width);
+        return width > 0 && width <= 390;
+      })
+      .toBe(true);
     const ticks = chart.locator(".ytick text").first();
     const light = await ticks.evaluate((el) => getComputedStyle(el).fill);
     await page.selectOption("#appearance", "dark");

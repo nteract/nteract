@@ -65,7 +65,7 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
             path: path.slice(8),
             namespace: "catalog",
           }));
-          plugin.onLoad({ filter: /.*/, namespace: "catalog" }, ({ path: id }) => {
+          plugin.onLoad({ filter: /.*/, namespace: "catalog" }, async ({ path: id }) => {
             let contents;
             if (id === "@nteract/sift/parquet") {
               // The wasm loads from the library origin, outside import map
@@ -84,7 +84,14 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
             } else if (id === VEGA_CHART_LIBRARY) {
               contents = `export * from ${JSON.stringify(vegaFrame)};`;
             } else if (id === "plotly.js") {
-              contents = 'export { default } from "plotly.js-dist-min";';
+              const license = await readFile(
+                requireFromApp.resolve("plotly.js-dist-min/LICENSE"),
+                "utf8",
+              );
+              contents = `/*!
+${license}
+*/
+export { default } from "plotly.js-dist-min";`;
             } else if (id.startsWith("react")) {
               // Publish CJS React entry points as real named ESM exports. All
               // importers resolve the same React module within the split graph.
