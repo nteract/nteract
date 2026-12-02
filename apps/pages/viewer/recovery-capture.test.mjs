@@ -4,20 +4,20 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
-import { RecoveryCapture, RECOVERY_INITIAL, recoveryCaptureStep } from "./recovery-capture.mjs";
-import * as recovery from "./recovery-capture.mjs";
-import { PageSession } from "./session.mjs";
-import { saveRecoveryCopy, archiveSnapshot, key, store } from "./local-catalog.mjs";
+import { RecoveryCapture, RECOVERY_INITIAL, recoveryCaptureStep } from "./recovery-capture.ts";
+import * as recovery from "./recovery-capture.ts";
+import { PageSession } from "./session.ts";
+import { saveRecoveryCopy, archiveSnapshot, key, store } from "./local-catalog.ts";
 import {
   decodeSnapshot,
   encodeSnapshot,
   listLocalRecoveries,
   writeLocalPage,
-} from "./local-pages.mjs";
+} from "./local-pages.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { captureSelectionTarget, selectionContext } from "../model/comments.mjs";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.mjs";
+import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.ts";
 
 const history = (doc) =>
   A.getAllChanges(doc)
@@ -282,7 +282,7 @@ test("mixed retirement and capture archives offer the complete bundle, never a m
 });
 
 test("archive menu delegates purpose selection instead of selecting the last mixed record", () => {
-  const source = readFileSync(new URL("./main.jsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./main.tsx", import.meta.url), "utf8");
   assert.match(source, /recoveryDownloadAction\(localRecoveries, downloadDraft\)/);
   assert.doesNotMatch(source, /downloadDraft\(localRecoveries\.at\(-1\)\)/);
 });

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { libraryManifestOutcome } from "../viewer/library-catalog.mjs";
+import { libraryManifestOutcome } from "../viewer/library-catalog.ts";
 import worker from "./index.mjs";
 import { libraryArchive } from "./library-archive.mjs";
 import {

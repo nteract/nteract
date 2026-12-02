@@ -5,7 +5,7 @@ import {
   domainSharingProjection,
   linkAccessProjection,
   organizationSharingProjection,
-} from "./sharing-projection.mjs";
+} from "./sharing-projection.ts";
 
 const owner = {
   access: { canManageAccess: true },

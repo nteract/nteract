@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { listingMachine } from "./listing-machine.mjs";
+import { listingMachine } from "./listing-machine.ts";
 import {
   Listing,
   SEARCH_DEBOUNCE_MS,
@@ -17,9 +17,9 @@ import {
   projectRow,
   projectTitles,
   projectsRequest,
-} from "./listing.mjs";
-import { SERVER_UNREACHABLE_ACTION } from "./alerts.mjs";
-import { LISTING_CACHE_MAX_AGE_MS, ListingCache } from "./listing-cache.mjs";
+} from "./listing.ts";
+import { SERVER_UNREACHABLE_ACTION } from "./alerts.ts";
+import { LISTING_CACHE_MAX_AGE_MS, ListingCache } from "./listing-cache.ts";
 
 const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";
 const projectId = "prj_2b160b47-6df1-4983-81eb-489ca5a26812";

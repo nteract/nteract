@@ -6,7 +6,7 @@ import { compileAnywidgetSpec } from "../shared/anywidget-spec.mjs";
 import { outputTransition, OUTPUT_STATES } from "@nteract/output-frame/lifecycle";
 import { inspectOutputAsset } from "../shared/output-assets.mjs";
 import { checkViewSpec } from "../shared/view-spec.mjs";
-import { fetchOutputAsset } from "../viewer/output-assets.mjs";
+import { fetchOutputAsset } from "../viewer/output-assets.ts";
 import { validateViewOperation } from "../model/view-doc.mjs";
 
 test("JSON uploads accept any JSON root and reject malformed JSON and UTF-8", () => {

@@ -279,6 +279,25 @@ test("copy actions copy only public recipes and report the matching next step", 
   dom.window.close();
 });
 
+test("copy works when the setup page has no status element", async () => {
+  const dom = new JSDOM(
+    '<button data-copy="endpoint" hidden>Copy</button><code id="endpoint">https://pages.example/mcp</code>',
+    { runScripts: "outside-only" },
+  );
+  const copied = [];
+  Object.defineProperty(dom.window.navigator, "clipboard", {
+    value: { writeText: async (text) => copied.push(text) },
+  });
+  dom.window.eval(await readFile(new URL("../viewer/connect-agent.js", import.meta.url), "utf8"));
+  const button = dom.window.document.querySelector("button");
+  assert.equal(button.hidden, false);
+  button.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(copied, ["https://pages.example/mcp"]);
+  assert.equal(button.disabled, false);
+  dom.window.close();
+});
+
 test("/connect omits automatic client metadata discovery claims when metadata egress is disabled", async () => {
   for (const extra of [{}, { PAGES_KILO_APP_URL: "https://kilo.example" }]) {
     const disabled = await (

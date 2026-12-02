@@ -9,7 +9,7 @@ import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./PageCardPreview.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./PageCardPreview.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
@@ -119,8 +119,8 @@ test("every other card loads both images lazily, with the 4:3 ratio before CSS a
 });
 
 test("the intrinsic size is the size cards are captured at: 640×480 pixels", async () => {
-  const { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH } = await import("./card-raster.mjs");
-  const { CARD_IMAGE_HEIGHT, CARD_IMAGE_WIDTH } = await import("./PageCardImage.jsx");
+  const { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH } = await import("./card-raster.ts");
+  const { CARD_IMAGE_HEIGHT, CARD_IMAGE_WIDTH } = await import("./PageCardImage.tsx");
   assert.deepEqual(
     [CARD_IMAGE_WIDTH, CARD_IMAGE_HEIGHT],
     [CARD_WIDTH * CARD_SCALE, CARD_HEIGHT * CARD_SCALE],

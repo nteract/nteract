@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { OUTBOUND_DEBOUNCE_MS, OUTBOUND_MAX_WAIT_MS } from "../viewer/outbound-sync-machine.mjs";
+import { OUTBOUND_DEBOUNCE_MS, OUTBOUND_MAX_WAIT_MS } from "../viewer/outbound-sync-machine.ts";
 import { decodeFrame } from "../sync/wire.mjs";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9896");

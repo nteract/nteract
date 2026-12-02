@@ -9,7 +9,7 @@ import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { COMMENTS_SHEET_QUERY } from "../viewer/comments-layout.mjs";
+import { COMMENTS_SHEET_QUERY } from "../viewer/comments-layout.ts";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-comments-layout";

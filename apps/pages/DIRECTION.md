@@ -68,7 +68,7 @@ Merge invariants every reader follows:
 2. **Editor tree-carry on large single-block Pages.** The host reads each block
    once per batch ([model/block-reads.mjs](model/block-reads.mjs)), but the
    editor still re-reads the whole block for every structural or formatting
-   write ([viewer/wordgard-binding.mjs](viewer/wordgard-binding.mjs)): one
+   write ([viewer/wordgard-binding.ts](viewer/wordgard-binding.ts)): one
    block of ~115 KB costs ~199 ms per line break (17 ms at 16 KB), with
    `A.spans` alone costing ~80 ms on 100,000 units and called twice per
    structural write. Carry the editor's tree through structural and formatting
@@ -102,7 +102,7 @@ Merge invariants every reader follows:
      instead of detaching and reporting it.
 5. **Older-format read-only serving and in-place upgrade.** Host records stamp
    `documentFormats`, and the viewer keeps cached copies readable and copyable
-   when a format is refused ([viewer/format-gate.mjs](viewer/format-gate.mjs)).
+   when a format is refused ([viewer/format-gate.ts](viewer/format-gate.ts)).
    Remaining: host read-only serving for older formats after format 3, and the
    owner's one-action in-place upgrade that writes a new document from the old
    one under the same Page.

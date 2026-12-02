@@ -8,7 +8,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { BROWSER_WASM_URLS, wasmUrlDefine } from "../scripts/browser-wasm.mjs";
 import { readPageRoute } from "../shared/routes.mjs";
-import { AUTOMERGE_WASM_URL, editorBoot, preloadWasm } from "./wasm-preload.mjs";
+import { AUTOMERGE_WASM_URL, editorBoot, preloadWasm } from "./wasm-preload.ts";
 
 const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";
 const projectId = "prj_2b160b47-6df1-4983-81eb-489ca5a26812";
@@ -77,7 +77,7 @@ test("a low-priority preload says so", () => {
 // theme.js as the build bundles it, with the hashed URL defined.
 const themeScript = (
   await build({
-    entryPoints: [fileURLToPath(new URL("./theme-bootstrap.mjs", import.meta.url))],
+    entryPoints: [fileURLToPath(new URL("./theme-bootstrap.ts", import.meta.url))],
     bundle: true,
     write: false,
     format: "iife",

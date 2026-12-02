@@ -29,7 +29,7 @@ import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { Command, insertLineBreak, insertText } from "wordgard/command";
 import { schema } from "../model/wordgard-doc.mjs";
 import { setRichMarkdown } from "../model/richtext-page.mjs";
-import { projectChanges } from "../viewer/wordgard-projection.mjs";
+import { projectChanges } from "../viewer/wordgard-projection.ts";
 
 const pages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: pages })
@@ -44,7 +44,7 @@ mkdirSync(output, { recursive: true });
 
 // The base binding, with its relative imports pointed at this checkout's
 // modules. Only the binding differs between the two variants.
-const bindingPath = path.relative(repo, path.join(pages, "viewer/wordgard-binding.mjs"));
+const bindingPath = path.relative(repo, path.join(pages, "viewer/wordgard-binding.ts"));
 const baseRevision = execFileSync("git", ["rev-parse", "--short", BASE], { cwd: repo })
   .toString()
   .trim();
@@ -61,7 +61,7 @@ const variants = {
     reuseChanges: false,
   },
   current: {
-    create: (await import("../viewer/wordgard-binding.mjs")).createWordgardBinding,
+    create: (await import("../viewer/wordgard-binding.ts")).createWordgardBinding,
     reuseChanges: true,
   },
 };

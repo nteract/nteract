@@ -6,7 +6,7 @@ import {
   DISPLAY_MODES,
   readDisplayMode,
   writeDisplayMode,
-} from "./display-mode.mjs";
+} from "./display-mode.ts";
 
 function memoryBrowser(initial = {}) {
   const values = new Map(Object.entries(initial));

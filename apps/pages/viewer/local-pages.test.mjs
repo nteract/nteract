@@ -8,9 +8,9 @@ import {
   listLocalPages,
   readLocalPage,
   writeLocalPage,
-} from "./local-pages.mjs";
-import { encoder, key, markLocalPageTrashed, store } from "./local-catalog.mjs";
-import { deviceRows } from "./listing.mjs";
+} from "./local-pages.ts";
+import { encoder, key, markLocalPageTrashed, store } from "./local-catalog.ts";
+import { deviceRows } from "./listing.ts";
 
 function fixture() {
   const identity = { principal: crypto.randomUUID() };
@@ -82,7 +82,7 @@ test("deletion is scoped to the account even when another account has the same P
 
 test("a persisted deletion blocks stale writers using another tab's database connection", async () => {
   const { identity, page } = fixture();
-  const peer = await import(`./local-pages.mjs?peer=${crypto.randomUUID()}`);
+  const peer = await import(`./local-pages.ts?peer=${crypto.randomUUID()}`);
   assert.notEqual(peer.readLocalPage, readLocalPage);
   await writeLocalPage(identity, page);
   const stale = await peer.readLocalPage(identity, page.page_id);

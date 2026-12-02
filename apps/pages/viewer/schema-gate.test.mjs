@@ -11,11 +11,11 @@ import { createPageData, initializePage } from "../model/page.mjs";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import "fake-indexeddb/auto";
 import { VirtualTimeScheduler } from "rxjs";
-import { PageSession, pageSyncAddress } from "./session.mjs";
-import { SessionHost } from "./session-host.mjs";
-import { ReloadGate } from "./build-freshness.mjs";
-import { SAVE_TIMEOUT, SCHEMA_CHECKPOINT_FAILED } from "./reload-gate-machine.mjs";
-import { decodeSnapshot, readLocalPage } from "./local-pages.mjs";
+import { PageSession, pageSyncAddress } from "./session.ts";
+import { SessionHost } from "./session-host.ts";
+import { ReloadGate } from "./build-freshness.ts";
+import { SAVE_TIMEOUT, SCHEMA_CHECKPOINT_FAILED } from "./reload-gate-machine.ts";
+import { decodeSnapshot, readLocalPage } from "./local-pages.ts";
 
 const owner = {
   role: "owner",
@@ -153,7 +153,7 @@ test("a remote change that adds an unknown feature makes the open Page read-only
 
 const require = createRequire(import.meta.url);
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./SchemaNotice.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./SchemaNotice.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

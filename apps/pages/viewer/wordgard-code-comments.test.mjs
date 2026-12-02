@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { GardSelection } from "wordgard/state";
 import { undo } from "wordgard/history";
 import * as fixtures from "../test/code-block-fixture.mjs";
-import { codeComments, commentTokens, toggleCodeComment } from "./wordgard-code-comments.mjs";
+import { codeComments, commentTokens, toggleCodeComment } from "./wordgard-code-comments.ts";
 
 const fixture = (markdown) => fixtures.fixture(markdown, codeComments);
 const codeFixture = (language, drawn) => fixtures.codeFixture(language, drawn, codeComments);

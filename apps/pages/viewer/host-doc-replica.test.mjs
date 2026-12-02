@@ -19,15 +19,15 @@ import { PlainSync, treeOf } from "../worker/plain-sync.mjs";
 import { BUILD_FEATURES } from "../model/schema-features.mjs";
 import { readableFormats } from "../model/document-types.mjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { MISSING_ATTEMPTS, lookAgainDelay, retryDelay } from "./host-doc-open-machine.mjs";
+import { MISSING_ATTEMPTS, lookAgainDelay, retryDelay } from "./host-doc-open-machine.ts";
 import {
   LOOKUP_TIMEOUT_MS,
   HostDocReplica,
   UNAVAILABLE,
   evictUnavailable,
   monotonicClock,
-} from "./host-doc-replica.mjs";
-import { monotonicNow } from "./monotonic.mjs";
+} from "./host-doc-replica.ts";
+import { monotonicNow } from "./monotonic.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const ID = "sources-1";

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { fetchDataset } from "./sift-dataset.mjs";
-import { assetPath, bindingKey, storedBinding, pinnedBinding } from "./dataframe-binding.mjs";
+import { fetchDataset } from "./sift-dataset.ts";
+import { assetPath, bindingKey, storedBinding, pinnedBinding } from "./dataframe-binding.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const node = (title = "Usage") => ({

@@ -4,11 +4,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runTable } from "../shared/machine-test.mjs";
-import { REJECT, commentImageMachine } from "./comment-image-machine.mjs";
-import { NEEDS_EDIT_ACCESS, ONE_AT_A_TIME, createCommentImageUploader } from "./comment-image.mjs";
+import { REJECT, commentImageMachine } from "./comment-image-machine.ts";
+import { NEEDS_EDIT_ACCESS, ONE_AT_A_TIME, createCommentImageUploader } from "./comment-image.ts";
 import { VirtualTimeScheduler } from "rxjs";
-import { ReloadGate } from "./build-freshness.mjs";
-import { UNSENT_COMMENT } from "./reload-gate-machine.mjs";
+import { ReloadGate } from "./build-freshness.ts";
+import { UNSENT_COMMENT } from "./reload-gate-machine.ts";
 
 const idle = { name: "idle" };
 const uploading = { name: "uploading", token: 2 };
@@ -293,7 +293,7 @@ test("closing the composer aborts its upload", async () => {
 });
 
 test("the comment composer has no table button and one draft scroller", async () => {
-  const source = await readFile(new URL("./CommentRichText.jsx", import.meta.url), "utf8");
+  const source = await readFile(new URL("./CommentRichText.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /TableMenu/);
   const css = await readFile(new URL("./comments.css", import.meta.url), "utf8");
   // The popover scrolls its draft in one box; wg-content must not scroll too.

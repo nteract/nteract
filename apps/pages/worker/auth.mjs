@@ -92,7 +92,7 @@ export function driverLabel(request) {
 }
 
 /** "Browser" means a person in the Pages web app, signed in with a cookie;
- * viewers show such a session by name alone (viewer/activity.mjs). A request
+ * viewers show such a session by name alone (viewer/activity.ts). A request
  * that carries a bearer credential (API key, Pages OAuth token or Kilo agent
  * token) is a client acting for the account, so a "Browser" label from it reads as "API".
  * Other labels pass through.

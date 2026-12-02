@@ -10,8 +10,8 @@ import {
   trashOutcome,
   unopenedAction,
   unopenedPageStep,
-} from "./unopened-page.mjs";
-import { signingKeyRefused } from "./session.mjs";
+} from "./unopened-page.ts";
+import { signingKeyRefused } from "./session.ts";
 
 const OWNER = { role: "owner", canRead: true, canDelete: true };
 const MEMBER = { role: "editor", canRead: true, canDelete: false };

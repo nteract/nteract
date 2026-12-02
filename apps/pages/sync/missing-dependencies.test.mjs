@@ -178,10 +178,10 @@ test("a real Bloom omission recovers on the same socket without another edit", a
 
 test("real dependency recovery records evidence; only explicit capture archives intact history", async (t) => {
   await import("fake-indexeddb/auto");
-  const { PageSession } = await import("../viewer/session.mjs");
+  const { PageSession } = await import("../viewer/session.ts");
   const { decodeSnapshot, encodeSnapshot, listLocalRecoveries, writeLocalPage } =
-    await import("../viewer/local-pages.mjs");
-  const { key, store } = await import("../viewer/local-catalog.mjs");
+    await import("../viewer/local-pages.ts");
+  const { key, store } = await import("../viewer/local-catalog.ts");
   const identity = { principal: crypto.randomUUID(), displayName: "Synthetic writer" };
   const session = new PageSession(crypto.randomUUID(), {
     authentication: { identity, canWrite: true },

@@ -16,7 +16,7 @@ import {
   listLocalRecoveries,
   readLocalPage,
   writeLocalPage,
-} from "./local-pages.mjs";
+} from "./local-pages.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", {
   url: "http://localhost/trash",
@@ -42,7 +42,7 @@ after(() => {
 });
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./TrashView.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./TrashView.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

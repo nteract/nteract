@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
-import { mount } from "./view-output.mjs";
+import { mount } from "./view-output.ts";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
 import { JSDOM } from "jsdom";
 import { createPageData, initializePage } from "../model/page.mjs";
-import { firstScreenSpans, shellBlocks, viewSettled } from "./card-shell.mjs";
-import { VIEW_EMBED_STATUS, VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.mjs";
+import { firstScreenSpans, shellBlocks, viewSettled } from "./card-shell.ts";
+import { VIEW_EMBED_STATUS, VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
 
 const page = (markdown) =>
   A.change(
@@ -52,8 +52,8 @@ test("an empty Page has no shell blocks", () => {
   assert.deepEqual(shellBlocks(page("")), []);
 });
 
-/** A view embed's DOM as wordgard-views.mjs, view-embed.mjs and
- * vega-chart.mjs build it: `state` is view-draw's, `chart` the figure's
+/** A view embed's DOM as wordgard-views.ts, view-embed.ts and
+ * vega-chart.ts build it: `state` is view-draw's, `chart` the figure's
  * `data-chart-status`, `status` the lifecycle's sentence. */
 function embed({ state = null, chart = null, chartHidden = false, status = null } = {}) {
   const { document } = new JSDOM("<!doctype html><body></body>").window;

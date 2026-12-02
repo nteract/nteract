@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
-import { PageSession } from "./session.mjs";
+import { PageSession } from "./session.ts";
 
 function fixture(t, doc, respond) {
   const original = globalThis.fetch;

@@ -26,7 +26,7 @@ import { commentDraftsMarkdown, pageMarkdown } from "./markdown-export.mjs";
 import { blockPreview } from "./page-preview.mjs";
 import { cardContent } from "./page-card.mjs";
 import { openingTitleWarning } from "./title-warning.mjs";
-import { shellBlocks } from "../viewer/card-shell.mjs";
+import { shellBlocks } from "../viewer/card-shell.ts";
 import { projectReadContent } from "./read-content.mjs";
 import { blockMarkdown, textPath } from "./richtext.mjs";
 import { repairBlockMarkers } from "./richtext-page.mjs";

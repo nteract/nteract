@@ -11,8 +11,8 @@ import {
   groupAccent,
   groupRows,
   projectGroup,
-} from "./library-groups.mjs";
-import { pageRow, projectTitles } from "./listing.mjs";
+} from "./library-groups.ts";
+import { pageRow, projectTitles } from "./listing.ts";
 
 const id = (n) => `1a160b47-6df1-4983-81eb-${String(n).padStart(12, "0")}`;
 const launch = "prj_2b160b47-6df1-4983-81eb-489ca5a26812";

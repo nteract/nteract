@@ -49,12 +49,12 @@ export interface SharingAccessProjection<Row extends SharingAccessRow> {
   runtimeAccessRows: readonly Row[];
   runtimeAccessSummary: string | null;
 }
-export interface SharingScopeSelectProps {
+export interface SharingScopeSelectProps<Scope extends string = SharingInviteScope> {
   id: string;
-  value: SharingInviteScope;
-  onValueChange: (value: SharingInviteScope) => void;
+  value: Scope;
+  onValueChange: (value: Scope) => void;
 }
-export interface SharingPrimitives {
+export interface SharingPrimitives<Scope extends string = SharingInviteScope> {
   Button: ComponentType<
     ButtonHTMLAttributes<HTMLButtonElement> & {
       variant?: "outline" | "ghost";
@@ -63,12 +63,12 @@ export interface SharingPrimitives {
   >;
   Input: ComponentType<InputHTMLAttributes<HTMLInputElement>>;
   Label: ComponentType<LabelHTMLAttributes<HTMLLabelElement>>;
-  ScopeSelect: ComponentType<SharingScopeSelectProps>;
+  ScopeSelect: ComponentType<SharingScopeSelectProps<Scope>>;
   /** Per-row role picker. Hosts without row roles can leave it out. */
   RoleSelect?: ComponentType<SharingRoleSelectProps>;
   Separator: ComponentType;
 }
-export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessRow> {
+interface PanelOptions<Row extends SharingAccessRow, Scope extends string> {
   accessProjection: SharingAccessProjection<Row>;
   busyAction: string | null;
   compactCopyLinkLabel: string;
@@ -76,12 +76,12 @@ export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessR
   formError: string | null;
   inviteEmail: string;
   inviteReady: boolean;
-  inviteScope: SharingInviteScope;
+  inviteScope: Scope;
   message: string | null;
   messageKind: SharingMessageKind;
   onCopyLink: () => void;
   onInviteEmailChange: (value: string) => void;
-  onInviteScopeChange: (value: SharingInviteScope) => void;
+  onInviteScopeChange: (value: Scope) => void;
   onRemoveAccessRow: (row: Row) => void;
   onResolveAccessRequest: (row: Row, action: SharingAccessRequestAction) => void;
   onSubmitInvite: (event: FormEvent<HTMLFormElement>) => void;
@@ -99,7 +99,6 @@ export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessR
     accessRequests?: boolean;
     runtimeAccess?: boolean;
   };
-  primitives?: SharingPrimitives;
   /**
    * Show emails as `k•••@example.com` until the row is hovered or focused, so
    * a screen recording or screenshot does not capture full addresses.
@@ -109,6 +108,13 @@ export interface SharingPanelProps<Row extends SharingAccessRow = SharingAccessR
   roleOptions?: readonly SharingRoleOption[];
   onChangeAccessRowRole?: (row: Row, role: string) => void;
 }
+
+export type SharingPanelProps<
+  Row extends SharingAccessRow = SharingAccessRow,
+  Scope extends string = SharingInviteScope,
+> =
+  | (PanelOptions<Row, Scope> & { primitives: SharingPrimitives<Scope> })
+  | (PanelOptions<Row, SharingInviteScope> & { primitives?: undefined });
 
 function NativeButton({ variant, size, ...props }: ComponentProps<SharingPrimitives["Button"]>) {
   return <button data-variant={variant} data-size={size} {...props} />;
@@ -163,38 +169,40 @@ export function concealEmail(text: string): string {
  * Presentational sharing body used by the cloud notebook and Elements. Hosts supply access facts
  * and actions; this component does not fetch or derive authorization.
  */
-export function SharingPanel<Row extends SharingAccessRow>({
-  accessProjection,
-  busyAction,
-  compactCopyLinkLabel,
-  copyLinkLabel,
-  formError,
-  inviteEmail,
-  inviteReady,
-  inviteScope,
-  message,
-  messageKind,
-  onCopyLink,
-  onInviteEmailChange,
-  onInviteScopeChange,
-  onRemoveAccessRow,
-  onResolveAccessRequest,
-  onSubmitInvite,
-  onTogglePublicAccess,
-  publicBusy,
-  publicEnabled,
-  showInitialAccessLoading,
-  resourceLabel = "notebook",
-  title = `Share ${resourceLabel}`,
-  description = "Invite people, review requests, and manage link access.",
-  emptyAccessMessage = `Only the owner can access this ${resourceLabel}.`,
-  sections = {},
-  primitives = nativePrimitives,
-  concealEmails = false,
-  roleOptions,
-  onChangeAccessRowRole,
-}: SharingPanelProps<Row>) {
-  const { Button, Input, Label, ScopeSelect, Separator } = primitives;
+export function SharingPanel<
+  Row extends SharingAccessRow,
+  Scope extends string = SharingInviteScope,
+>(props: SharingPanelProps<Row, Scope>) {
+  const {
+    accessProjection,
+    busyAction,
+    compactCopyLinkLabel,
+    copyLinkLabel,
+    formError,
+    inviteEmail,
+    inviteReady,
+    message,
+    messageKind,
+    onCopyLink,
+    onInviteEmailChange,
+    onRemoveAccessRow,
+    onResolveAccessRequest,
+    onSubmitInvite,
+    onTogglePublicAccess,
+    publicBusy,
+    publicEnabled,
+    showInitialAccessLoading,
+    resourceLabel = "notebook",
+    title = `Share ${resourceLabel}`,
+    description = "Invite people, review requests, and manage link access.",
+    emptyAccessMessage = `Only the owner can access this ${resourceLabel}.`,
+    sections = {},
+    primitives = nativePrimitives,
+    concealEmails = false,
+    roleOptions,
+    onChangeAccessRowRole,
+  } = props;
+  const { Button, Input, Label, Separator } = primitives;
   const RoleSelect = primitives.RoleSelect ?? nativePrimitives.RoleSelect!;
   const inputId = useId();
   return (
@@ -279,11 +287,19 @@ export function SharingPanel<Row extends SharingAccessRow>({
             <Label htmlFor={`${inputId}-scope`} className="text-xs text-muted-foreground">
               Access
             </Label>
-            <ScopeSelect
-              id={`${inputId}-scope`}
-              value={inviteScope}
-              onValueChange={onInviteScopeChange}
-            />
+            {props.primitives ? (
+              <props.primitives.ScopeSelect
+                id={`${inputId}-scope`}
+                value={props.inviteScope}
+                onValueChange={props.onInviteScopeChange}
+              />
+            ) : (
+              <nativePrimitives.ScopeSelect
+                id={`${inputId}-scope`}
+                value={props.inviteScope}
+                onValueChange={props.onInviteScopeChange}
+              />
+            )}
           </div>
           <Button
             type="submit"

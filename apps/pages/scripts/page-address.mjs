@@ -1,5 +1,5 @@
 // A Page's address in a browser smoke. Once a Page is open, the viewer adds
-// the slug its title gives (viewer/address-slug.mjs) about a second after the
+// the slug its title gives (viewer/address-slug.ts) about a second after the
 // title is known, so an address a smoke checks may show `/p/<id>` or
 // `/p/<id>/<slug>` depending on timing. Smokes that test something else match
 // either; navigation-smoke.mjs checks the slug itself.

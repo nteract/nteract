@@ -4,7 +4,7 @@ import { validAlignment } from "./node-registry.mjs";
 // runtimes load and its first sync finishes. The host projects Wordgard's
 // native read tree into the preview's stable tags and attributes. Each element is
 // [tag, attributes, ...children] and each text run is a string. The viewer
-// (viewer/PagePreview.jsx) builds elements from an allowlist; nothing here is
+// (viewer/PagePreview.tsx) builds elements from an allowlist; nothing here is
 // HTML.
 import { readChildren, readKind } from "./native-read.mjs";
 import { surfaceRead } from "./page-surface-read.mjs";

@@ -19,7 +19,7 @@ import { expect } from "@playwright/test";
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const output = await smokeOutput("/tmp/pages-hidden-tab");
 
-// viewer/reconnect-machine.mjs PARK_AFTER_MS, which the fake clock steps over.
+// viewer/reconnect-machine.ts PARK_AFTER_MS, which the fake clock steps over.
 const PARK_AFTER_MS = 5 * 60_000;
 const SAVED = "**/api/saved?**";
 

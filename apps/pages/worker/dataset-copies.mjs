@@ -51,7 +51,7 @@ export const COPY_ERROR_CODES = Object.freeze([
 ]);
 
 /** The most datasets one batch copies, and how many copy at once: a paste's
- * own limits (viewer/dataframe-copy.mjs). */
+ * own limits (viewer/dataframe-copy.ts). */
 export const MAX_DATASET_COPIES = 8;
 const COPY_CONCURRENCY = 2;
 

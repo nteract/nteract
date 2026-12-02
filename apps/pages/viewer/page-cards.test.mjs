@@ -11,7 +11,7 @@ import {
   cardKeyOf,
   pageCardBatchMachine,
   pageCardMachine,
-} from "./page-cards.mjs";
+} from "./page-cards.ts";
 
 const CARD = { v: 1, card_hash: "h", blocks: [{ id: "b", content: [["p", {}, "Hi"]] }] };
 const BLANK = { v: 1, card_hash: "h", blocks: [] };
@@ -123,7 +123,7 @@ const rows = [
     event: { type: "left" },
     expect: ok({ name: "idle" }),
   },
-  // Cards this browser kept from an earlier visit (library-device-cache.mjs).
+  // Cards this browser kept from an earlier visit (library-device-cache.ts).
   {
     label: "a kept card draws before this visit asks",
     state: { name: "idle" },

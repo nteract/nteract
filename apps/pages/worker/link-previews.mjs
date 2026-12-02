@@ -7,7 +7,7 @@
 //   `GET /project/<id>/card.json` (the first screen of the Project's
 //   content document).
 //
-// The viewer's glyphs and hover card read them (viewer/page-refs.mjs).
+// The viewer's glyphs and hover card read them (viewer/page-refs.ts).
 // Nothing about the target is stored with the link: each reader's own
 // credentials resolve it, at the time they look.
 //

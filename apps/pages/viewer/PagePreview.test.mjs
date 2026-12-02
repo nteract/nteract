@@ -8,7 +8,7 @@ import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./PagePreview.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./PagePreview.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

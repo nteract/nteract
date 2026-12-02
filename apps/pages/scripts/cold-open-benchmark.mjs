@@ -400,7 +400,7 @@ function phases({ timings }) {
     idbOpens: idb.length,
     idbFirstStart: idb.length ? Math.min(...idb.map((e) => e.start)) : undefined,
     idbTotalMs: idb.reduce((sum, e) => sum + (e.end - e.start), 0),
-    // The read-only preview (viewer/PagePreview.jsx), when this build has one.
+    // The read-only preview (viewer/PagePreview.tsx), when this build has one.
     previewContent: cold.marks.previewContent,
     firstContent: cold.marks.firstContent,
     fullContent: cold.marks.fullContent,

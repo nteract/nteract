@@ -125,7 +125,7 @@ async function select(editor, text) {
 /**
  * The prose-entry hints on a writing surface: AutoFill off, correction and
  * capitalization on so the iOS keyboard keeps QuickType. See
- * viewer/prose-entry.mjs.
+ * viewer/prose-entry.ts.
  */
 async function expectProseEntry(field, name, spellcheck = "true") {
   const attributes = await field.evaluate((element) =>

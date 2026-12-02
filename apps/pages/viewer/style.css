@@ -457,7 +457,7 @@ a.subtle-button:hover {
     max-height: min(32rem, calc(var(--vv-height, 100dvh) - var(--page-header-height) - 2rem));
   }
 }
-/* The phone header's ⋯ menu (PageMenu in PageControls.jsx). The header
+/* The phone header's ⋯ menu (PageMenu in PageControls.tsx). The header
    follows the visual viewport's top, so the menu hangs from it and caps its
    height at the visible part below; the rest scrolls. */
 .page-menu {
@@ -705,7 +705,7 @@ details.document-actions > div button {
    and article padding separate prose from the panel by 3rem. Percentages
    resolve against the viewport for both the Page and the fixed panel, so both
    rules compute the same edge. This query is the exact complement of
-   COMMENTS_SHEET_QUERY in comments-layout.mjs, which selects the modal sheet,
+   COMMENTS_SHEET_QUERY in comments-layout.ts, which selects the modal sheet,
    so fractional widths such as 900.5px under browser zoom get one layout. */
 @media screen and (width > 900px) {
   .document.with-comments {
@@ -962,7 +962,7 @@ details.document-actions > div button {
 .toolbar-select:hover {
   background: var(--accent);
 }
-/* A heading scrolled to by its link (HeadingAnchors.jsx) clears the sticky
+/* A heading scrolled to by its link (HeadingAnchors.tsx) clears the sticky
    header and the formatting toolbar. */
 .page-block :is(h1, h2, h3, h4, h5, h6) {
   scroll-margin-top: calc(64px + 49px + 1rem);
@@ -996,7 +996,7 @@ details.document-actions > div button {
 .page-block {
   position: relative;
 }
-/* Blank click target below the last block (main.jsx). Its label shows only
+/* Blank click target below the last block (main.tsx). Its label shows only
    under keyboard focus. */
 .writing-continuation {
   display: block;
@@ -1711,7 +1711,7 @@ span.unknown-node {
     font-size: 0.7rem;
   }
 }
-/* Phones (MOBILE_EDITOR_QUERY in visual-viewport.mjs, the same query that
+/* Phones (MOBILE_EDITOR_QUERY in visual-viewport.ts, the same query that
    puts Share and activity under ⋯): one 48px header row, so the keyboard
    leaves the most room for writing. The switcher and save dot sit left;
    Comments, ⋯ and Account sit right. The wrappers between the header and
@@ -2612,7 +2612,7 @@ details.account-actions > div a:hover {
   outline-offset: 2px;
 }
 /* A shared row's place from the device cache: the shape only, until the
-   server lists it (Library.jsx HeldRow, GridCard). */
+   server lists it (Library.tsx HeldRow, GridCard). */
 .index-card-held .index-card-link,
 .index-row-held {
   opacity: 0.5;
@@ -2661,7 +2661,7 @@ details.account-actions > div a:hover {
 .index-card-placeholder {
   opacity: 0.55;
 }
-/* A card preview (PageCardPreview.jsx): the Page's first content laid out at
+/* A card preview (PageCardPreview.tsx): the Page's first content laid out at
    a reading width (the card's width divided by --card-scale) and scaled down
    with a transform, so every card shows the same small type. It is absolutely
    placed, so the card keeps its 4:3 body however long the content runs, and
@@ -2957,7 +2957,7 @@ html:has(:is(.index-view, .trash-view)) {
 html:has(main.workspace.document) {
   overflow-y: scroll;
 }
-/* Group accents (library-groups.mjs groupAccent): six for Projects, and one
+/* Group accents (library-groups.ts groupAccent): six for Projects, and one
    each for Shared with you and On this device. Each reads as text at 4.5:1 or
    more on the page and on its heading's tint, in both themes
    (library-groups.test.mjs checks). */
@@ -3523,7 +3523,7 @@ a.library-matching-project-link:hover {
 .library-options .index-display {
   margin-inline-start: 0.25rem;
 }
-/* Library choice menus (ChoiceMenu.jsx, e.g. Sort). */
+/* Library choice menus (ChoiceMenu.tsx, e.g. Sort). */
 .library-menu-root {
   position: relative;
 }
@@ -3580,7 +3580,7 @@ a.library-matching-project-link:hover {
 .library-menu-start {
   left: 0;
 }
-/* The phone sheet's title (ChoiceMenu.jsx); the desktop menu sits under its
+/* The phone sheet's title (ChoiceMenu.tsx); the desktop menu sits under its
    button, which names it. */
 .library-menu-title {
   display: none;
@@ -3910,7 +3910,7 @@ a.library-matching-project-link:hover {
   color: var(--muted-foreground);
   font-size: 0.9rem;
 }
-/* The "In the text" section (BodySearchSection.jsx): Pages whose text
+/* The "In the text" section (BodySearchSection.tsx): Pages whose text
    matched the search, above the title matches, on the list rows' rhythm.
    A newer search dims it as it dims the rows. */
 .library-text {
@@ -4293,7 +4293,7 @@ a.library-matching-project-link:hover {
   }
 }
 
-/* New Project and Move to… (ContainerDialog.jsx). */
+/* New Project and Move to… (ContainerDialog.tsx). */
 .container-dialog .picker-content {
   max-height: inherit;
   overflow-y: auto;
@@ -4352,7 +4352,7 @@ a.library-matching-project-link:hover {
   }
 }
 
-/* Connected agents (ConnectedAgents.jsx). */
+/* Connected agents (ConnectedAgents.tsx). */
 .connected-agents {
   display: flex;
   flex-direction: column;

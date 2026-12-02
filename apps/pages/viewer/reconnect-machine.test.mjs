@@ -11,7 +11,7 @@ import {
   backoffStep,
   reconnectDelay,
   viewerReconnectMachine,
-} from "./reconnect-machine.mjs";
+} from "./reconnect-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/viewer-reconnect.json", import.meta.url);
 

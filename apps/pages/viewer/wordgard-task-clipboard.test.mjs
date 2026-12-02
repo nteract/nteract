@@ -11,7 +11,7 @@ import {
   ListItem,
   Paragraph,
   BulletList,
-} from "./wordgard-model.mjs";
+} from "./wordgard-model.ts";
 
 const item = (checked, text) =>
   ListItem.withMarks([TaskChecked.of(checked)]).create([Paragraph.create([Leaf.text(text)])]);

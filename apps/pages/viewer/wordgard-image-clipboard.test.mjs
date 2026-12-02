@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { parse, serialize } from "wordgard/doc";
-import { schema, encode, decode, Paragraph, PagesImage } from "./wordgard-model.mjs";
+import { schema, encode, decode, Paragraph, PagesImage } from "./wordgard-model.ts";
 
 const value = {
   src: "https://example.com/image.png",

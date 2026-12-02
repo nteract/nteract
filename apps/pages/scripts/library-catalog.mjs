@@ -36,7 +36,7 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
   const siftWasmIntegrity = "sha256-" + createHash("sha256").update(siftWasm).digest("base64");
   const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
   const verifiedWasm = path.join(scriptsDir, "../shared/verified-wasm.mjs");
-  const vegaFrame = path.join(scriptsDir, "../viewer/vega-frame.mjs");
+  const vegaFrame = path.join(scriptsDir, "../viewer/vega-frame.ts");
   const result = await build({
     absWorkingDir: app,
     entryPoints: entries.map((id) => ({ in: `catalog:${id}`, out: nameOf(id) })),

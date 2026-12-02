@@ -5,9 +5,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { markCopiedHTML, COPY_ATTR } from "./copy-registry.mjs";
-import { createDataframeCopier } from "./dataframe-copy.mjs";
-import { filterPastedDataframes, foreignDataframes } from "./wordgard-model.mjs";
+import { markCopiedHTML, COPY_ATTR } from "./copy-registry.ts";
+import { createDataframeCopier } from "./dataframe-copy.ts";
+import { filterPastedDataframes, foreignDataframes } from "./wordgard-model.ts";
 
 const here = "0b9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const there = "1c9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";

@@ -10,9 +10,9 @@ import {
   OUTBOUND_DEBOUNCE_MS,
   OUTBOUND_MAX_WAIT_MS,
   outboundSyncMachine,
-} from "./outbound-sync-machine.mjs";
-import { OutboundSync } from "./outbound-sync.mjs";
-import { PageSession } from "./session.mjs";
+} from "./outbound-sync-machine.ts";
+import { OutboundSync } from "./outbound-sync.ts";
+import { PageSession } from "./session.ts";
 
 const TABLE = new URL("../test/fixtures/machines/outbound-sync.json", import.meta.url);
 

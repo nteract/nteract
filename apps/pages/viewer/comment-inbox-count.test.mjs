@@ -8,7 +8,7 @@ import {
   countTransition,
   unreadTotal,
   unreadWaiting,
-} from "./comment-inbox-count.mjs";
+} from "./comment-inbox-count.ts";
 
 const unknown = { name: "unknown", principal: "me", read: 2 };
 const counted = { name: "counted", principal: "me", waiting: 3, read: 2 };

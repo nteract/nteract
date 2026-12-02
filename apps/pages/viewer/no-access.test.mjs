@@ -11,9 +11,9 @@ import {
   noAccessMessage,
   noAccessRefusal,
   noAccessStep,
-} from "./no-access.mjs";
-import { formatRefused } from "./unopened-page.mjs";
-import { classifyRefusal, signingKeyRefused } from "./session.mjs";
+} from "./no-access.ts";
+import { formatRefused } from "./unopened-page.ts";
+import { classifyRefusal, signingKeyRefused } from "./session.ts";
 
 const PRINCIPAL = "account-1";
 const httpError = (status, code, message = "Refused") =>
@@ -150,7 +150,7 @@ test("the message never says the target exists, and names the account", () => {
 
 const require = createRequire(import.meta.url);
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./NoAccess.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./NoAccess.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

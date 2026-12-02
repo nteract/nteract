@@ -24,14 +24,14 @@ import {
   PagesLink,
   Paragraph,
   Strong,
-} from "./wordgard-model.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
+} from "./wordgard-model.ts";
+import { projectChanges } from "./wordgard-projection.ts";
 import {
   createWordgardBinding,
   wordgardCodeNewlines,
   wordgardHistory,
   wordgardListStarts,
-} from "./wordgard-binding.mjs";
+} from "./wordgard-binding.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { orderedBlockIds } from "../model/order.mjs";
 import { textPath } from "../model/richtext.mjs";

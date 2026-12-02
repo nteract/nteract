@@ -1,4 +1,4 @@
-// main.jsx's real session startup, mounted in jsdom: the shell, browser
+// main.tsx's real session startup, mounted in jsdom: the shell, browser
 // session maintenance and the banner region, with only the network and the
 // editor chunk replaced.
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { SERVER_UNREACHABLE_ACTION } from "./alerts.mjs";
+import { SERVER_UNREACHABLE_ACTION } from "./alerts.ts";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 import { readPageRoute } from "../shared/routes.mjs";
 
@@ -80,7 +80,7 @@ after(() => {
 
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./main.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./main.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
@@ -91,7 +91,7 @@ const bundle = await build({
       name: "test-shell",
       setup(build) {
         // The editor chunk loads the WASM runtimes; the landing never needs it.
-        build.onResolve({ filter: /\/page-editor\.mjs$/ }, () => ({
+        build.onResolve({ filter: /\/page-editor\.ts$/ }, () => ({
           path: "page-editor",
           namespace: "stub",
         }));
@@ -140,7 +140,7 @@ const popstateListeners = [];
 }
 const { act } = await import("react");
 
-/** Mount main.jsx once, with `session` answering /api/auth/session and
+/** Mount main.tsx once, with `session` answering /api/auth/session and
  * `tools` answering /api/tools operations (a value, or a function of the
  * arguments that returns one or a Response). `connect` answers /api/connect,
  * `paths` answers other paths by pathname, and `head` runs where theme.js
@@ -172,7 +172,7 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
     return Response.json({ error: "Not in this fixture" }, { status: 404 });
   };
   head?.();
-  // A fresh module instance per boot: main.jsx renders at import.
+  // A fresh module instance per boot: main.tsx renders at import.
   await act(
     () => import(`data:text/javascript;base64,${source}#${requests.length}${Math.random()}`),
   );
@@ -670,7 +670,7 @@ test("Back from a Page paints the library from memory and lists it once", async 
 });
 
 // A Page whose host refuses its format shows a stopped screen
-// (UnopenedPage.jsx). It is what the Page route shows: every route change
+// (UnopenedPage.tsx). It is what the Page route shows: every route change
 // leaves it, and it never stays over the library.
 test("the stopped screen for a Page in an unopened format leaves with its route", async (t) => {
   t.after(() => delete globalThis.__openPage);
@@ -745,7 +745,7 @@ test("the stopped screen asks the host again for an account that signs in over i
 // The boot preview in the real shell: the head script's discovery, the
 // session check, and an editor whose Page open never finishes, so the shell
 // stays in "Opening" where the preview may show.
-const { startEarlyConnect } = await import("./early-session.mjs");
+const { startEarlyConnect } = await import("./early-session.ts");
 const PREVIEW_PAGE = "5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70";
 const SECRET = "Only Alice can read this.";
 const accountSession = (who) => () =>
@@ -777,7 +777,7 @@ async function bootPreview(who, answer) {
   });
 }
 const sessionCheck = async () => {
-  // A visible tab rechecks the session (browser-session.mjs).
+  // A visible tab rechecks the session (browser-session.ts).
   await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
   await settle();
 };
@@ -854,9 +854,9 @@ test("navigating away and back to the Page doesn't bring the boot preview back",
 // What the shell remembers for an account (the library's first pages and the
 // account's Projects) and the edits that change it, through the real shell.
 const { BehaviorSubject } = await import("rxjs");
-const { RECOVERY_RERUNS } = await import("./signed-out-recovery.mjs");
+const { RECOVERY_RERUNS } = await import("./signed-out-recovery.ts");
 const { CHECK_FAILED_MESSAGE, SAME_ACCOUNT_MESSAGE, SIGNED_OUT_MESSAGE } =
-  await import("./picker-walk.mjs");
+  await import("./picker-walk.ts");
 const { createElement, useEffect } = await import("react");
 const PLAN = "2b160b47-6df1-4983-81eb-489ca5a26812";
 const PROJECT = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";

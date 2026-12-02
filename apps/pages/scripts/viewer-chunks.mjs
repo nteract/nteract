@@ -1,7 +1,7 @@
 import { viewerCsp } from "../shared/viewer-csp.mjs";
 // The viewer bundle is app.js plus content-hashed chunks under public/chunks.
 // app.js renders the shell; the Page editor and the WASM runtimes it waits for
-// load from a chunk (viewer/editor-loader.mjs). These checks run on the build's
+// load from a chunk (viewer/editor-loader.ts). These checks run on the build's
 // metafile, with output paths relative to dist.
 //
 // Every file the viewer loads by a build-specific name carries a content hash,
@@ -44,7 +44,7 @@ const VIEWER_ASSET =
 export const IMMUTABLE = "public, max-age=31536000, immutable";
 /** The viewer's Content-Security-Policy. No 'unsafe-eval': only WebAssembly
  * compiles at runtime, so Vega charts run with its expression interpreter
- * (viewer/vega-chart.mjs). scripts/chart-smoke.mjs serves its fixture with it. */
+ * (viewer/vega-chart.ts). scripts/chart-smoke.mjs serves its fixture with it. */
 export const VIEWER_CSP = viewerCsp();
 
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -87,7 +87,7 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
   const require = createRequire(path.join(app, "package.json"));
   const wasm = { automerge: urls["automerge.wasm"] ?? BROWSER_WASM_URLS.automerge };
   return {
-    entryPoints: { app: path.join(app, "viewer/main.jsx") },
+    entryPoints: { app: path.join(app, "viewer/main.tsx") },
     alias: {
       // cbor-x's default decoder probes new Function at startup,
       // which reports a violation under the viewer's script-src policy.
@@ -161,7 +161,7 @@ export function viewerSplit(metafile) {
   );
   if (runtime.length)
     throw new Error(
-      `app.js must not import the WASM runtimes statically; load them through page-editor.mjs (${runtime.join(", ")})`,
+      `app.js must not import the WASM runtimes statically; load them through page-editor.ts (${runtime.join(", ")})`,
     );
   const chunks = [],
     styles = [];
@@ -179,43 +179,40 @@ export function viewerSplit(metafile) {
   };
 }
 
-const EDITOR_ENTRY_INPUT = "../viewer/page-editor.mjs";
-const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.mjs";
+const EDITOR_ENTRY_INPUT = /(?:^|\/)viewer\/page-editor\.ts$/;
+const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
 /**
  * The ceiling on the home route's critical path: app.js plus every chunk it
  * imports statically, in raw (uncompressed) bytes. The library at / can't
- * draw until all of it has downloaded and run. A deliberate number, not a
- * measurement: the home shell holds React, RxJS, routing, the Pages mark,
+ * draw until all of it has downloaded and run. Separating editor-only state machines and loader
+ * checks brought this route to 565.2 KiB, with a 569.3 KiB limit. The shell holds React, RxJS, routing, the Pages mark,
  * header omni search, the Project filter bar and popover
- * (ProjectFilterBar.jsx), the library's device cache, Inbox count/read-mark
- * sender (comment-inbox-count.mjs, comment-inbox-marks.mjs), profile
- * pictures, and shell boot/preview logic (~581.3 KiB raw / 187.3 KiB gzip).
- * The viewer's modules narrow untyped values
- * (errors, stored JSON, server answers) at run time under `@ts-check`; those
- * guards are part of the total and grow with typed coverage. Wordgard,
- * CodeMirror, @automerge/automerge/slim, the Page editor, MarginThreads,
- * SourcesLine, CommentComposer, body search, Inbox, and NextWaiting all load
+ * (ProjectFilterBar.tsx), the library's device cache, Inbox count/read-mark
+ * sender, profile pictures, and boot preview. The shell reads the session's
+ * pause reason and outage threshold without loading either editor state machine.
+ * Wordgard, CodeMirror, @automerge/automerge/slim, the Page editor,
+ * MarginThreads, SourcesLine, CommentComposer, body search, Inbox, and NextWaiting load
  * dynamically. Raise it in a change that says why.
  */
-export const CRITICAL_PATH_CEILING = 600_000;
+export const CRITICAL_PATH_CEILING = 583_000;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static
  * chunks) and their raw size. Throws when the path holds the Page editor's
  * entry or a WASM runtime, which load only when the editor starts
- * (viewer/editor-loader.mjs), the library's body-search chunk, which loads
- * on its first listed query (viewer/body-search-loader.mjs), or when it
+ * (viewer/editor-loader.ts), the library's body-search chunk, which loads
+ * on its first listed query (viewer/body-search-loader.ts), or when it
  * grows past `ceiling`.
  */
 export function criticalPath(metafile, ceiling = CRITICAL_PATH_CEILING) {
   const files = staticOutputs(metafile);
   for (const file of files)
     for (const input of Object.keys(metafile.outputs[file].inputs)) {
-      if (input === EDITOR_ENTRY_INPUT)
-        throw new Error(`app.js must load page-editor.mjs lazily; ${file} holds it statically`);
-      if (input === BODY_SEARCH_ENTRY_INPUT)
+      if (EDITOR_ENTRY_INPUT.test(input))
+        throw new Error(`app.js must load page-editor.ts lazily; ${file} holds it statically`);
+      if (BODY_SEARCH_ENTRY_INPUT.test(input))
         throw new Error(
-          `app.js must load body-search-chunk.mjs lazily; ${file} holds it statically`,
+          `app.js must load body-search-chunk.ts lazily; ${file} holds it statically`,
         );
       if (WASM_RUNTIME_INPUT.test(input) || input.endsWith(".wasm"))
         throw new Error(`app.js must not reach a WASM runtime statically; ${file} holds ${input}`);
@@ -231,12 +228,12 @@ export function criticalPath(metafile, ceiling = CRITICAL_PATH_CEILING) {
   return { files, bytes };
 }
 
-const CHART_INPUT = "../viewer/view-chart.mjs";
-const EDITOR_INPUT = "../viewer/WordgardEditor.jsx";
+const CHART_INPUT = "../viewer/view-chart.ts";
+const EDITOR_INPUT = "../viewer/WordgardEditor.tsx";
 const VEGA_INPUT = /node_modules\/vega[^/]*\//;
 
 /**
- * The chart chunk a view embed loads (viewer/view-chart.mjs) and its size in
+ * The chart chunk a view embed loads (viewer/view-chart.ts) and its size in
  * bytes. Neither app.js nor the editor chunk loads view-chart statically, and
  * no viewer output bundles Vega (Vega runs in the output frame via the library
  * catalog).
@@ -247,7 +244,7 @@ export function chartChunk(metafile) {
       (file) => !file.endsWith(".map") && Object.hasOwn(metafile.outputs[file].inputs, input),
     );
   const [chart, ...others] = holding(CHART_INPUT);
-  if (!chart || others.length) throw new Error("view-chart.mjs must build into one chunk");
+  if (!chart || others.length) throw new Error("view-chart.ts must build into one chunk");
   const [editor] = holding(EDITOR_INPUT);
   if (!editor) throw new Error("The viewer build has no editor chunk");
   for (const entry of [VIEWER_ENTRY, editor])
@@ -291,7 +288,7 @@ export function withModulePreloads(html, preloads) {
 
 // The attributes in viewer/index.html that name a shell asset. The WASM isn't
 // one: theme.js preloads it only where the editor starts at boot
-// (viewer/wasm-preload.mjs).
+// (viewer/wasm-preload.ts).
 const HTML_REFERENCES = Object.freeze({
   "theme.js": 'src="/theme.js"',
   "app.css": 'href="/app.css"',

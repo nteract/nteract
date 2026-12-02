@@ -25,7 +25,7 @@
 //
 // The owner creates the Pages, edits each once (which writes its JSON card)
 // and opens each, so their own tab captures the card images
-// (viewer/card-capture.mjs) as it does in production. Each measured load is
+// (viewer/card-capture.ts) as it does in production. Each measured load is
 // a new browser context with an empty HTTP cache, signed in by cookie, on the
 // grid at 1440x900, throttled to Chrome DevTools' "Fast 4G" preset (9 Mbit/s
 // down, 1.5 up, 165 ms latency, each at DevTools' 90%) through CDP. Static

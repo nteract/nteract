@@ -10,7 +10,7 @@
 // Marks with `expand: "both"` (em, strong, strike, highlight) grow over text
 // spliced at their end, so every inserted character is unmarked first and
 // then given exactly the marks its encoded span names, as the editor binding
-// writes typed text (viewer/wordgard-binding.mjs).
+// writes typed text (viewer/wordgard-binding.ts).
 //
 // A list has no marker of its own: its items' markers name it as a parent.
 // A list item written next to items of the same kind joins their list, and a

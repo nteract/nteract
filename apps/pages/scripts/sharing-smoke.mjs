@@ -65,7 +65,7 @@ async function agentEdit(name, before, after, allowed = true) {
   );
 }
 const content = (page) => page.locator("wg-content");
-/** Every `pending` flag this browser's local catalog (viewer/local-catalog.mjs)
+/** Every `pending` flag this browser's local catalog (viewer/local-catalog.ts)
  * stores for the Page, read in `page`. */
 const storedPending = (page) =>
   page.evaluate(async (pageId) => {

@@ -7,7 +7,7 @@ import {
   presenceLabel,
   progressPassages,
   pageActivity,
-} from "./activity.mjs";
+} from "./activity.ts";
 import { createProgressTargets } from "../model/presence.mjs";
 import { blockAddress } from "../model/addresses.mjs";
 import { textPath } from "../model/richtext.mjs";
@@ -130,7 +130,7 @@ test("progress ranges follow edits, detach on deletion, and never mutate the doc
 });
 
 test("agent presence entries are validated one at a time", async () => {
-  const { activitySnapshot } = await import("./activity.mjs");
+  const { activitySnapshot } = await import("./activity.ts");
   const observed = "2026-10-31T00:00:00.000Z";
   const good = {
     agent_id: "a1",
@@ -175,7 +175,7 @@ test("agent presence entries are validated one at a time", async () => {
 });
 
 test("a caret and a progress lease from one agent session are one participant", async () => {
-  const { agentParticipants } = await import("./activity.mjs");
+  const { agentParticipants } = await import("./activity.ts");
   const who = { principal: "user:kyle", displayName: "Kyle", driver: "Kilo" };
   const caret = (id, extra) => [
     id,
@@ -297,7 +297,7 @@ test("progress snapshots keep the session label", () => {
 });
 
 test("a caret and a lease merge only within one MCP session", async () => {
-  const { agentParticipants } = await import("./activity.mjs");
+  const { agentParticipants } = await import("./activity.ts");
   const who = { principal: "user:kyle", displayName: "Kyle", driver: "Kilo", agent: null };
   const session = {
     agentPresence: new Map([
@@ -331,7 +331,7 @@ test("a caret and a lease merge only within one MCP session", async () => {
 });
 
 test("a caret fades and expires on the viewer's clock from the times the host published", async () => {
-  const { activitySnapshot, agentStateAt, agentParticipants } = await import("./activity.mjs");
+  const { activitySnapshot, agentStateAt, agentParticipants } = await import("./activity.ts");
   const observed = "2026-10-31T00:00:00.000Z";
   const snapshot = activitySnapshot(
     {

@@ -3,9 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { bootPreviewMachine } from "./boot-preview-machine.mjs";
-import { BootPreview, isPagePreview, visiblePreview } from "./boot-preview.mjs";
-import { EARLY_CONNECT, earlyConnectAnswer, startEarlyConnect } from "./early-session.mjs";
+import { bootPreviewMachine } from "./boot-preview-machine.ts";
+import { BootPreview, isPagePreview, visiblePreview } from "./boot-preview.ts";
+import { EARLY_CONNECT, earlyConnectAnswer, startEarlyConnect } from "./early-session.ts";
 
 const TABLE = new URL("../test/fixtures/machines/boot-preview.json", import.meta.url);
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { socketTransport } from "../sync/wire.mjs";
-import { PageSession, pageSyncAddress } from "./session.mjs";
+import { connectionFailureRetries, PageSession, pageSyncAddress } from "./session.ts";
 
 const activityMessage = (revision = 1, epoch = "epoch-one") => ({
   kind: "page-activity",
@@ -38,6 +38,85 @@ test("the sync address pins the freshly discovered activity epoch, and names pla
   assert.equal(legacy.protocol, "ws:");
   assert.equal(legacy.searchParams.has("activity_epoch"), false);
 });
+
+const discoveryAccess = {
+  role: "owner",
+  generation: 0,
+  revision: 0,
+  canRead: true,
+  canWrite: true,
+};
+
+test("signed-out discovery pauses the session until sign-in", async (t) => {
+  const session = new PageSession("fixture");
+  t.mock.method(session, "registerDraft", async () => {});
+  t.mock.method(globalThis, "fetch", async () => Response.json({ identity: null }));
+  await assert.rejects(session.openConnection(false), (error) => {
+    assert.equal(error.status, 401);
+    assert.equal(connectionFailureRetries(error), false);
+    return true;
+  });
+  assert.equal(session.authRequired, true);
+  assert.equal(session.connection, undefined);
+});
+
+for (const [description, answer, error] of [
+  [
+    "malformed identity",
+    { identity: { principal: 42 }, serverSenderId: "host" },
+    /Invalid Page connection/,
+  ],
+  [
+    "missing host sender",
+    { identity: { principal: "account", displayName: "Reader" } },
+    /Missing host sender ID/,
+  ],
+]) {
+  test(`discovery with a ${description} leaves access untouched`, async (t) => {
+    const session = new PageSession("fixture");
+    t.mock.method(session, "registerDraft", async () => {});
+    const accessBefore = session.access;
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ ...answer, access: discoveryAccess }),
+    );
+    await assert.rejects(session.openConnection(false), error);
+    assert.equal(session.access, accessBefore);
+    assert.equal(session.authRequired, false);
+    assert.equal(session.connection, undefined);
+    assert.equal(session.identity, undefined);
+  });
+}
+
+for (const [description, access, documentId, message] of [
+  ["unknown role", { ...discoveryAccess, role: "superuser" }, "local", /Invalid Page access/],
+  ["invalid revision", { ...discoveryAccess, revision: -1 }, "local", /Invalid Page access/],
+  [
+    "invalid generation",
+    { ...discoveryAccess, generation: "bogus" },
+    "local",
+    /Invalid Page access/,
+  ],
+  ["wrong document", discoveryAccess, "another", /does not match its local document/],
+]) {
+  test(`discovery rejects ${description} before applying authentication`, async (t) => {
+    const session = new PageSession("fixture");
+    session.localPage = { document_id: "local" };
+    t.mock.method(session, "registerDraft", async () => {});
+    const auth = t.mock.method(session, "acceptAuthentication");
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({
+        identity: { principal: "account", displayName: "Reader" },
+        serverSenderId: "host",
+        documentId,
+        access,
+      }),
+    );
+    await assert.rejects(session.openConnection(false), message);
+    assert.equal(auth.mock.callCount(), 0);
+    assert.equal(session.connection, undefined);
+    assert.equal(session.identity, undefined);
+  });
+}
 
 test("a rejected stale-epoch upgrade retires the discovered activity before retry", async (t) => {
   const session = new PageSession("fixture");

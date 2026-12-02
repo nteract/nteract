@@ -29,7 +29,7 @@ const output = await smokeOutput("/tmp/pages-schema-features-browser");
 const FUTURE = "e2e-future-feature";
 // What every current Page carries: its comments live in their own document.
 const CURRENT = ["comments-doc"];
-// viewer/SchemaNotice.jsx SCHEMA_UNSUPPORTED.
+// viewer/SchemaNotice.tsx SCHEMA_UNSUPPORTED.
 const SCHEMA_UNSUPPORTED =
   "This Page uses features this version doesn't support. Reload to update.";
 const report = { origin, completed: [], errors: [] };

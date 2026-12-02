@@ -8,14 +8,14 @@ import {
   REJECT,
   nextMachine,
   visitKey,
-} from "./comment-inbox-next-machine.mjs";
+} from "./comment-inbox-next-machine.ts";
 import {
   InboxNext,
   LEAVE_UNSENT,
   NEXT_PAGE_SIZE,
   nextBefore,
   nextRows,
-} from "./comment-inbox-next.mjs";
+} from "./comment-inbox-next.ts";
 
 const ME = "user:me";
 const A = "1a160b47-6df1-4983-81eb-00000000000a";
@@ -32,7 +32,7 @@ const ROW_A2 = row(A, "t2");
 const ROW_B1 = row(B, "t1");
 const ROW_B2 = row(B, "t2");
 
-/** @typedef {import("./comment-inbox-next-machine.mjs").NextState} NextState */
+/** @typedef {import("./comment-inbox-next-machine.ts").NextState} NextState */
 /** @returns {NextState} */
 const state = (/** @type {Partial<NextState>} */ fields = {}) => ({
   ...NEXT_INITIAL,

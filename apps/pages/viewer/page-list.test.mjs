@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ACCOUNT_CHANGED, listAllPages, matchingPages } from "./page-list.mjs";
+import { ACCOUNT_CHANGED, listAllPages, matchingPages } from "./page-list.ts";
 
 test("search matches visible titles case-insensitively without changing catalog identity or order", () => {
   const pages = [

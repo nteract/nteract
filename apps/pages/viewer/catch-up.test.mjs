@@ -10,8 +10,8 @@ import {
   CATCH_UP_SHOW_MS,
   catchingUp,
   viewerCatchUpMachine,
-} from "./catch-up-machine.mjs";
-import { CatchUp } from "./catch-up.mjs";
+} from "./catch-up-machine.ts";
+import { CatchUp } from "./catch-up.ts";
 
 const TABLE = new URL("../test/fixtures/machines/viewer-catch-up.json", import.meta.url);
 

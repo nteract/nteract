@@ -9,8 +9,8 @@ import {
   screenBanners,
   sessionAnswerNotice,
   sessionCheckBanner,
-} from "./alerts.mjs";
-import { request } from "./request.mjs";
+} from "./alerts.ts";
+import { request } from "./request.ts";
 
 async function failureOf(response) {
   try {

@@ -4,7 +4,7 @@
 // refusals, and what the library shows under each tab.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BodySearch, bodySearchAnswer, bodySearchRequest, bodySearchView } from "./body-search.mjs";
+import { BodySearch, bodySearchAnswer, bodySearchRequest, bodySearchView } from "./body-search.ts";
 
 const ALICE = "user:alice";
 const BOB = "user:bob";

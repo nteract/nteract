@@ -38,8 +38,12 @@ test("the scan flags session close reads and writes, not machine fields", () => 
 
 test("only closeSettled() reads a session's close", () => {
   const dir = new URL(".", import.meta.url);
-  const found = readdirSync(dir)
-    .filter((name) => /\.(mjs|jsx)$/.test(name) && !name.endsWith(".test.mjs"))
-    .flatMap((name) => violations(readFileSync(new URL(name, dir), "utf8"), name));
+  const sources = readdirSync(dir).filter(
+    (name) => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(name) && !/\.test\./.test(name),
+  );
+  assert.ok(sources.includes("session.ts"), "the scan includes the session implementation");
+  const found = sources.flatMap((name) =>
+    violations(readFileSync(new URL(name, dir), "utf8"), name),
+  );
   assert.deepEqual(found, []);
 });

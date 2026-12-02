@@ -20,7 +20,7 @@ import {
   refusalOf,
   listLocalPages,
   signingKeyRefused,
-} from "./session.mjs";
+} from "./session.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { applyComment } from "../model/comments.mjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
@@ -28,8 +28,8 @@ import { COMMENTS_FEATURE } from "../model/comments-doc.mjs";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { stampFeatures } from "../model/schema-features.mjs";
 import { admissionCloseOutcome } from "../shared/admission.mjs";
-import { retiredCopies } from "./retired-copies.mjs";
-import { decoder, encoder, entryStanding, key, store } from "./local-catalog.mjs";
+import { retiredCopies } from "./retired-copies.ts";
+import { decoder, encoder, entryStanding, key, store } from "./local-catalog.ts";
 import {
   decodeSnapshot,
   encodeSnapshot,
@@ -38,7 +38,7 @@ import {
   readLocalPage,
   retireLocalPage,
   writeLocalPage,
-} from "./local-pages.mjs";
+} from "./local-pages.ts";
 
 const BODY = "Only the collaborator's browser still holds this sentence.";
 const COMMENT = "A comment that must survive in the archive.";

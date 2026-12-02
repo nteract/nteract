@@ -10,7 +10,7 @@
 // catalog read lands before the server's list never draws its title, while an
 // unregistered draft on the same device still shows.
 //
-// The library device cache (viewer/library-device-cache.mjs): with every
+// The library device cache (viewer/library-device-cache.ts): with every
 // tool call held, a reload paints the rows and their previews from the
 // device; releasing them moves no card and keeps layout shift under 0.1, at
 // a wide and a narrow width. A second account signed in on the same browser
@@ -144,7 +144,7 @@ const card = (page, title) =>
     .filter({ has: page.locator(`.index-card-title[title="${title}"]`) });
 
 /** Run `action` ("get", "put" or "delete") on one entry of the local Page
- * catalog (viewer/local-catalog.mjs) in `page`'s browser. Entries are JSON;
+ * catalog (viewer/local-catalog.ts) in `page`'s browser. Entries are JSON;
  * "get" drops the Automerge snapshots. */
 const localCatalog = (page, action, key, value) =>
   page.evaluate(
@@ -186,7 +186,7 @@ const localCatalog = (page, action, key, value) =>
 const catalogKey = (principal, pageId) => `account/${encodeURIComponent(principal)}/${pageId}`;
 
 /** The library device cache's keys and records in `page`'s browser
- * (viewer/library-device-cache.mjs). */
+ * (viewer/library-device-cache.ts). */
 const deviceRecords = (page) =>
   page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {

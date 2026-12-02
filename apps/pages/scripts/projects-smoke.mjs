@@ -1557,7 +1557,7 @@ try {
     "A fresh /projects load lists without the editor, a Page in its Project shows an agent's caret, and / opens the Pages library",
   );
 
-  // Agent caret glide (viewer/caret-glide.mjs), an experiment behind ?glide=1.
+  // Agent caret glide (viewer/caret-glide.ts), an experiment behind ?glide=1.
   // The owner tab keeps the default and must not change; a second tab opts in.
   const glidePage = await ok("owner", "create_page", {
     title: "Glide",

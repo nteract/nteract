@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { parse, serialize, Slice } from "wordgard/doc";
 import { runTable } from "../shared/machine-test.mjs";
-import { REJECT, dataframeCopyMachine } from "./dataframe-copy-machine.mjs";
+import { REJECT, dataframeCopyMachine } from "./dataframe-copy-machine.ts";
 import * as A from "@automerge/automerge";
 import { GardState } from "wordgard/state";
 import {
@@ -22,7 +22,7 @@ import {
   landHeldPaste,
   pastedSlice,
   readsPastedHTML,
-} from "./dataframe-copy.mjs";
+} from "./dataframe-copy.ts";
 import {
   COPY_LIMIT,
   COPY_TITLE_MAX,
@@ -32,9 +32,9 @@ import {
   lookupCopy,
   markCopiedHTML,
   recordCopy,
-} from "./copy-registry.mjs";
-import { captureImageInsertion } from "./image-upload.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
+} from "./copy-registry.ts";
+import { captureImageInsertion } from "./image-upload.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
 import { blockMarkdown } from "../model/richtext.mjs";
 import {
@@ -44,7 +44,7 @@ import {
   foreignDataframes,
   pastedPageHTML,
   schema,
-} from "./wordgard-model.mjs";
+} from "./wordgard-model.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
 
 const idle = { name: "idle" };

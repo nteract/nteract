@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.mjs";
-import { resolveCommentDraft } from "../viewer/comment-draft.mjs";
+import { resolveCommentDraft } from "../viewer/comment-draft.ts";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN);
 const output = await smokeOutput();

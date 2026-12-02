@@ -11,9 +11,9 @@ import {
   REJECT,
   markId,
   marksMachine,
-} from "./comment-inbox-marks-machine.mjs";
-import { InboxMarks, MARK_BATCH_MS, MARK_HOLD_MS, stopsMarks } from "./comment-inbox-marks.mjs";
-import { newestMessage, threadMark } from "./comment-thread-mark.mjs";
+} from "./comment-inbox-marks-machine.ts";
+import { InboxMarks, MARK_BATCH_MS, MARK_HOLD_MS, stopsMarks } from "./comment-inbox-marks.ts";
+import { newestMessage, threadMark } from "./comment-thread-mark.ts";
 
 const PAGE = "1a160b47-6df1-4983-81eb-000000000001";
 const ME = "user:me";

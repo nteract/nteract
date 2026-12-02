@@ -1,4 +1,4 @@
-/* A grid card's image (PageCardImage.jsx) covers the JSON card beneath it,
+/* A grid card's image (PageCardImage.tsx) covers the JSON card beneath it,
    top aligned, and only the current theme's image shows. A sibling card with
    a two-line title stretches 1-line-title .index-card-preview boxes taller
    than 4:3; object-fit: contain keeps the full 4:3 capture width without

@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { PageSession } from "./session.mjs";
-import { openPageWithRetry } from "./page-open.mjs";
+import { PageSession } from "./session.ts";
+import { openPageWithRetry } from "./page-open.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 

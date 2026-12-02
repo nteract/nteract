@@ -1,4 +1,4 @@
-// Sizing of a Vega-Lite chart in its output frame (viewer/vega-frame.mjs):
+// Sizing of a Vega-Lite chart in its output frame (viewer/vega-frame.ts):
 // a single or layered chart fills the frame's width exactly, axes included.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +12,7 @@ import {
   textLimits,
   themeConfig,
   FRAME_PADDING,
-} from "./vega-frame.mjs";
+} from "./vega-frame.ts";
 
 const theme = { dark: false, text: "#111", muted: "#666", line: "#ddd", font: "sans-serif" };
 const start = Date.parse("2026-11-29T09:00:00Z");

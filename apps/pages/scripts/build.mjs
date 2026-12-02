@@ -75,7 +75,7 @@ await writeAsset(
   "theme.js",
   firstOutput(
     await build({
-      entryPoints: [path.join(app, "viewer/theme-bootstrap.mjs")],
+      entryPoints: [path.join(app, "viewer/theme-bootstrap.ts")],
       bundle: true,
       format: "iife",
       platform: "browser",
@@ -104,9 +104,9 @@ await writeAsset(
     }),
   ),
 );
-// Sift's WASM loads only when a Page shows a Parquet dataframe (viewer/sift-table.jsx).
+// Sift's WASM loads only when a Page shows a Parquet dataframe (viewer/sift-table.tsx).
 await writeAsset("sift.wasm", await readFile(siftWasmPath(app)));
-// Sift's CSV WASM loads the first time a Page reads a CSV (viewer/module-csv.mjs).
+// Sift's CSV WASM loads the first time a Page reads a CSV (viewer/module-csv.ts).
 await writeAsset("sift-csv.wasm", await readFile(siftCsvWasmPath(app)));
 
 // The view library catalog, served by the Worker from
@@ -174,7 +174,7 @@ console.log(
 const appStyles = await readFile(path.join(dist, "public/app.css"), "utf8");
 for (const file of styles) {
   if (!stylesCovered(await readFile(path.join(dist, file), "utf8"), appStyles))
-    throw new Error(`app.css is missing rules from ${file}; import that CSS from main.jsx`);
+    throw new Error(`app.css is missing rules from ${file}; import that CSS from main.tsx`);
   await rm(path.join(dist, file));
 }
 // No chunk imports app.js or app.css; only index.html and the Worker's own

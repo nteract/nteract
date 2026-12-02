@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 // as the Pages build does.
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./ProjectSharing.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./ProjectSharing.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

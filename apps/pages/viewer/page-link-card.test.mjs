@@ -76,15 +76,15 @@ const {
   linkRun,
   linkAt,
   pageLinkCardMachine,
-} = await import("./page-link-card.mjs");
-const { PageRefs } = await import("./page-refs.mjs");
-const { Store } = await import("./store.mjs");
-const { linkMenuOpened } = await import("./link-menu.mjs");
+} = await import("./page-link-card.ts");
+const { PageRefs } = await import("./page-refs.ts");
+const { Store } = await import("./store.ts");
+const { linkMenuOpened } = await import("./link-menu.ts");
 // Built before any test is defined: the root test's after() hook restores
 // the globals once every defined test has ended.
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./PageLinkCard.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./PageLinkCard.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
@@ -744,7 +744,7 @@ test("a clicked action closes the card; only keyboard focus holds it open", () =
 
 test("a link in an editable editor gives focus back to the editor, keeping its caret", async () => {
   const c = controller();
-  const { registerEditor } = await import("./editor-focus.mjs");
+  const { registerEditor } = await import("./editor-focus.ts");
   const content = document.createElement("wg-content");
   content.setAttribute("contenteditable", "true");
   content.tabIndex = 0;
@@ -1193,9 +1193,9 @@ test("a formatted link draws as one element with one glyph target, in Page block
   const { GardState } = await import("wordgard/state");
   const { Leaf } = await import("wordgard/doc");
   const { schema, Paragraph, PagesLink, PagesHighlight, Strong, Emphasis, Code, Strikethrough } =
-    await import("./wordgard-model.mjs");
-  const { pagesLinkShape } = await import("./page-link-shape.mjs");
-  const { encode } = await import("./wordgard-model.mjs");
+    await import("./wordgard-model.ts");
+  const { pagesLinkShape } = await import("./page-link-shape.ts");
+  const { encode } = await import("./wordgard-model.ts");
   const href = `/p/${other}`;
   const link = PagesLink.of({ href, title: null });
   const rows = [
@@ -1246,8 +1246,8 @@ test("comments leave the open Page's own links without the glyph", async () => {
   const { Wordgard } = await import("wordgard/editor");
   const { GardState } = await import("wordgard/state");
   const { Leaf } = await import("wordgard/doc");
-  const { schema, Paragraph, PagesLink } = await import("./wordgard-model.mjs");
-  const { pagesLinkShape } = await import("./page-link-shape.mjs");
+  const { schema, Paragraph, PagesLink } = await import("./wordgard-model.ts");
+  const { pagesLinkShape } = await import("./page-link-shape.ts");
   // A Project route names no Page in its address: only the session does.
   history.replaceState(null, "", `/project/prj_${other}`);
   try {
@@ -1278,14 +1278,14 @@ test("comments leave the open Page's own links without the glyph", async () => {
     // CommentRichText passes the session's Page and Project through
     // CurrentPage and CurrentProject to its composer and its displayed
     // messages, and Page blocks read CurrentProject too.
-    const source = await readFile(new URL("./CommentRichText.jsx", import.meta.url), "utf8");
+    const source = await readFile(new URL("./CommentRichText.tsx", import.meta.url), "utf8");
     assert.equal(source.match(/useContext\(CurrentPage\)/g)?.length, 2);
     assert.equal(source.match(/useContext\(CurrentProject\)/g)?.length, 2);
     assert.equal(
       source.match(/nativeConfig\(\{\s+currentPageId: [^}]+currentProjectId: /g)?.length,
       2,
     );
-    const editorSource = await readFile(new URL("./WordgardEditor.jsx", import.meta.url), "utf8");
+    const editorSource = await readFile(new URL("./WordgardEditor.tsx", import.meta.url), "utf8");
     assert.match(editorSource, /useContext\(CurrentProject\)/);
     assert.match(editorSource, /currentProjectId: \(\) => currentProject\.current/);
   } finally {
@@ -1297,8 +1297,8 @@ test("Page blocks and comments put the glyph's hooks only on links to other Page
   const { Wordgard } = await import("wordgard/editor");
   const { GardState } = await import("wordgard/state");
   const { Leaf } = await import("wordgard/doc");
-  const { schema, Paragraph, PagesLink } = await import("./wordgard-model.mjs");
-  const { pagesLinkShape } = await import("./page-link-shape.mjs");
+  const { schema, Paragraph, PagesLink } = await import("./wordgard-model.ts");
+  const { pagesLinkShape } = await import("./page-link-shape.ts");
   const hrefs = [
     `/p/${other}`,
     `https://pages.example/p/${third}#plan`,
@@ -1375,8 +1375,8 @@ test("Project links in Page blocks, comments and the preview get the Project gly
   const { Wordgard } = await import("wordgard/editor");
   const { GardState } = await import("wordgard/state");
   const { Leaf } = await import("wordgard/doc");
-  const { schema, Paragraph, PagesLink, Strong } = await import("./wordgard-model.mjs");
-  const { pagesLinkShape } = await import("./page-link-shape.mjs");
+  const { schema, Paragraph, PagesLink, Strong } = await import("./wordgard-model.ts");
+  const { pagesLinkShape } = await import("./page-link-shape.ts");
   const link = (href) => PagesLink.of({ href, title: null });
   const doc = schema.doc([
     Paragraph.create([
@@ -1446,7 +1446,7 @@ test("the preview draws Project links with their glyph's hooks, except the open 
     `data:text/javascript;base64,${Buffer.from(
       (
         await build({
-          entryPoints: [fileURLToPath(new URL("./PagePreview.jsx", import.meta.url))],
+          entryPoints: [fileURLToPath(new URL("./PagePreview.tsx", import.meta.url))],
           bundle: true,
           write: false,
           platform: "node",
@@ -1570,7 +1570,7 @@ test("a Project link and a Page link in one run of text are separate targets", (
 });
 
 test("the live region announces a Project as 'Project: <title>' or 'Project unavailable'", async () => {
-  const { announcement } = await import("./page-link-card.mjs");
+  const { announcement } = await import("./page-link-card.ts");
   const readable = (title) => ({ name: "readable", value: { title }, stale: false });
   assert.equal(announcement(readable("Launch"), "project"), "Project: Launch");
   assert.equal(announcement(readable(""), "project"), "Project: Untitled");

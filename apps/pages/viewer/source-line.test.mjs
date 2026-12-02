@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
-import { sourceLine, sourceLineClock, sourceTime } from "./source-line.mjs";
+import { sourceLine, sourceLineClock, sourceTime } from "./source-line.ts";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
 
 const now = Date.parse("2026-11-14T17:00:00Z");

@@ -8,7 +8,7 @@ import { createPageData, initializePage, orderedBlockIds } from "./page.mjs";
 import { blockMarkdown, isBlankBlock, textPath } from "./richtext.mjs";
 import { MARK_NAMES, updateSpansConfig } from "./marks.mjs";
 import { stampSpans } from "./schema-features.mjs";
-import { encode } from "../viewer/wordgard-model.mjs";
+import { encode } from "../viewer/wordgard-model.ts";
 import { PAGE_ID, pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 
 const parameters = {

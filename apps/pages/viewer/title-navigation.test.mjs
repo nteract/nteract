@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.mjs";
+import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.ts";
 
 test("creation focus selects the title only while its writable session is still active", () => {
   const dom = new JSDOM('<input value="Untitled"><button>Elsewhere</button>');

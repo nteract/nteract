@@ -19,7 +19,7 @@ const escapeAttribute = (value) => value.replace(/[&"<>]/g, (c) => ATTR_ESCAPES[
  * Configure the app shell at delivery, including shells used by link previews.
  * A configured shell names the output frame URL (`value`, or the build's
  * default) and, with `library`, the library origin views import the catalog
- * from (viewer/anywidget-view.mjs), with the CSP that admits both. Without
+ * from (viewer/anywidget-view.ts), with the CSP that admits both. Without
  * either setting the shell is the build's own. Asset bytes stay immutable;
  * configured HTML has no build-time validator.
  * @param {AssetsFetcher} assets

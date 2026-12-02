@@ -16,7 +16,7 @@ import { textSegments } from "./replace-match.mjs";
 import { blockAddress } from "./addresses.mjs";
 import { projectComments } from "./comments.mjs";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { decode, encode, Paragraph, schema } from "../viewer/wordgard-model.mjs";
+import { decode, encode, Paragraph, schema } from "../viewer/wordgard-model.ts";
 import { PAGE_ID, pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 import { fuzzDepth, fuzzParameters as parameters } from "../test/fuzz-parameters.mjs";
 import { plainSpans } from "../test/plain-spans.mjs";

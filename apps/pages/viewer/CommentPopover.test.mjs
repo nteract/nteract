@@ -59,7 +59,7 @@ after(() => {
 const require = createRequire(import.meta.url);
 const bundled = await build({
   stdin: {
-    contents: `export * from "./CommentPopover.jsx"; export { CommentsPanel } from "./CommentsPanel.jsx";`,
+    contents: `export * from "./CommentPopover.tsx"; export { CommentsPanel } from "./CommentsPanel.tsx";`,
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -72,13 +72,13 @@ const bundled = await build({
     {
       name: "test-component",
       setup(build) {
-        build.onResolve({ filter: /CommentRichText\.jsx$/ }, () => ({
+        build.onResolve({ filter: /CommentRichText\.tsx$/ }, () => ({
           path: "comment-editor",
           namespace: "test-stub",
         }));
         // The draft's anchors are covered by comment-draft.test.mjs. Here a
         // draft is broken only when the test says so.
-        build.onResolve({ filter: /comment-draft\.mjs$/ }, () => ({
+        build.onResolve({ filter: /comment-draft\.ts$/ }, () => ({
           path: "comment-draft",
           namespace: "test-stub",
         }));
@@ -98,8 +98,8 @@ const bundled = await build({
           loader: "js",
         }));
         // Share the app's reload gate with this test instead of bundling a copy.
-        build.onResolve({ filter: /build-freshness\.mjs$/ }, () => ({
-          path: new URL("./build-freshness.mjs", import.meta.url).href,
+        build.onResolve({ filter: /build-freshness\.ts$/ }, () => ({
+          path: new URL("./build-freshness.ts", import.meta.url).href,
           external: true,
         }));
         build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
@@ -114,7 +114,7 @@ const bundled = await build({
 const { CommentPopover, CommentsPanel, COMMENT_POPOVER_LABEL, PASSAGE_REMOVED_NOTE } = await import(
   `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`
 );
-const { CommentComposer } = await import("./comment-composer.mjs");
+const { CommentComposer } = await import("./comment-composer.ts");
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));

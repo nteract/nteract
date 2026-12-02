@@ -6,7 +6,7 @@ import {
   BODY_SEARCH_REJECT as NO,
   bodySearchMachine,
   bodySearchStart,
-} from "./body-search-machine.mjs";
+} from "./body-search-machine.ts";
 
 const heron = { query: "heron", projectId: null, access: null };
 const heronInProject = {

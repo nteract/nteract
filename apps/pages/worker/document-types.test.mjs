@@ -13,8 +13,8 @@ import {
   MEMBER_FORMATS,
   parseDocumentDescriptor,
 } from "../model/document-types.mjs";
-import { PageSession } from "../viewer/session.mjs";
-import { previewAnswer } from "../viewer/early-session.mjs";
+import { PageSession } from "../viewer/session.ts";
+import { previewAnswer } from "../viewer/early-session.ts";
 import { Page } from "./index.mjs";
 import { DocumentPolicy } from "./policy.mjs";
 import { plainStub } from "./plain-stub.mjs";
@@ -529,7 +529,7 @@ test("the owner lists, trashes, restores and permanently deletes a Page in a for
 });
 
 // The browser's stopped screen for such a Page offers Move to Trash, or Trash
-// once it's there, only from this answer (viewer/unopened-page.mjs).
+// once it's there, only from this answer (viewer/unopened-page.ts).
 test("the access read says who may trash a Page in a format this build doesn't write", async (t) => {
   const { f, loads } = await storedPage(t);
   const access = async (who) => {

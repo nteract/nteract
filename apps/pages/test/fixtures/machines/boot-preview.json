@@ -1,6 +1,6 @@
 {
   "machine": "boot-preview",
-  "description": "The read-only preview a Page route may show while the editor loads, for one page load and only to the account the host authenticated for the answer. Runs against viewer/boot-preview-machine.mjs in viewer/boot-preview.test.mjs.",
+  "description": "The read-only preview a Page route may show while the editor loads, for one page load and only to the account the host authenticated for the answer. Runs against viewer/boot-preview-machine.ts in viewer/boot-preview.test.mjs.",
   "states": [
     "idle",
     "pending",

@@ -6,7 +6,7 @@ import { markerParents } from "./richtext-format.mjs";
 
 /**
  * @typedef {Record<string, unknown>} BlockSpanValue
- * @typedef {{ type: "text"; value: string; marks?: Record<string, unknown> } | { type: "block"; value: BlockSpanValue }} CommentSpan
+ * @typedef {import("@automerge/automerge/slim").Span} CommentSpan
  */
 
 /** At most this many text characters (UTF-16 code units) in one message.

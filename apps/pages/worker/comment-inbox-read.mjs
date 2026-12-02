@@ -178,7 +178,7 @@ export async function readInbox({ storage, principal, args, confirm, map, concur
  * inbox holds the Page and kept the marks (markInboxRead). A view of a Page
  * can be ahead of the Page's first push to this account, and the answer to
  * its mark is then `held: false`; the viewer sends the mark once more a
- * few seconds later (viewer/comment-inbox-marks-machine.mjs).
+ * few seconds later (viewer/comment-inbox-marks-machine.ts).
  *
  * @param {{ storage: InboxStorage, principal: string, args: Record<string, any> }} write
  */

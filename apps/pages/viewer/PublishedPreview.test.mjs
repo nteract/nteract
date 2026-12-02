@@ -8,7 +8,7 @@ import { act, createElement } from "react";
 
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./PublishedPreview.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./PublishedPreview.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
@@ -23,7 +23,7 @@ const bundle = await build({
           external: true,
         }));
         build.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "empty" }));
-        build.onLoad({ filter: /published-preview-image\.mjs$/ }, () => ({
+        build.onLoad({ filter: /published-preview-image\.ts$/ }, () => ({
           contents:
             "export const previewVisuals = () => []; export const renderPublishedPreview = async (draft, visuals, signal) => ({ blob: await globalThis.renderPreviewForTest(draft, signal) });",
         }));

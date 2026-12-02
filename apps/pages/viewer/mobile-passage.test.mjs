@@ -4,12 +4,12 @@ import { fuzzParameters } from "../test/fuzz-parameters.mjs";
 import test from "node:test";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
-import { resolveCommentDraft } from "./comment-draft.mjs";
+import { resolveCommentDraft } from "./comment-draft.ts";
 import {
   registerMobilePassages,
   selectedMobilePassage,
   selectedMobileRange,
-} from "./mobile-passage.mjs";
+} from "./mobile-passage.ts";
 
 function fixture(source) {
   const dom = new JSDOM("<article><wg-content></wg-content><wg-content></wg-content></article>");

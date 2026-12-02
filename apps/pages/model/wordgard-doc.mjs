@@ -9,7 +9,7 @@ import { dataframeValue } from "../shared/dataset-assets.mjs";
 // It imports only wordgard/doc and wordgard/types, which are DOM-free, so the
 // Worker and the browser share it. Shapes and parse rules are data until an
 // editor calls them. Code that needs the DOM or wordgard/editor belongs in
-// viewer/ (viewer/wordgard-model.mjs re-exports this module for the editor).
+// viewer/ (viewer/wordgard-model.ts re-exports this module for the editor).
 import * as A from "@automerge/automerge/slim";
 import { Schema, Leaf, Plot, Mark, Node, Elt, parse } from "wordgard/doc";
 import {
@@ -239,7 +239,7 @@ export const PagesImage = Leaf.Type.define("PagesImage", {
 // know, so encode writes them back unchanged (shared/dataset-assets.mjs
 // readDataframe). The leaf's shape is what copy writes: a figure carrying the
 // attrs as JSON, which its parse rule reads back on paste. In the editor,
-// viewer/wordgard-dataframes.mjs draws the table instead.
+// viewer/wordgard-dataframes.ts draws the table instead.
 export const DATAFRAME_ATTR = "data-pages-dataframe";
 const scalar = (v) => v === null || ["string", "number", "boolean"].includes(typeof v);
 export const plainAttrs = (value) =>
@@ -316,7 +316,7 @@ export const PagesView = Leaf.Type.define("PagesView", {
   },
 });
 // A node this build doesn't know, written by a newer build. Its feature stamp
-// makes the Page read-only here (schemaGateStep in viewer/session.mjs), so it
+// makes the Page read-only here (schemaGateStep in viewer/session.ts), so it
 // is drawn as a notice. Its value is the stored marker: type, attrs, parents
 // and isEmbed, and encode writes exactly that marker back. decode reports
 // `newer` content and `lossy` when it skips a container this build doesn't
@@ -388,7 +388,7 @@ function storedAttrs({ attrs, immutable }) {
 }
 // A copy carries data-pages-aside, so a paste tells an aside copied inside
 // Pages from one in outside HTML, which unwrapPastedAsides
-// (viewer/clipboard-html.mjs) replaces by its content.
+// (viewer/clipboard-html.ts) replaces by its content.
 export const Aside = Plot.define("PagesAside", {
   group: Node.Group.Content,
   blockContent: Node.Group.Content,
@@ -542,7 +542,7 @@ export function toMarks(marks) {
   const result = {};
   // A readable mark wins over a stored value of the same name in
   // PagesForeignMarks, whatever their order (wordgardForeignMarks in
-  // viewer/wordgard-binding.mjs keeps the editor from holding both).
+  // viewer/wordgard-binding.ts keeps the editor from holding both).
   const readable = new Set(
     [...marks]
       .filter((mark) => mark.type !== PagesForeignMarks)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { layoutMargin, marginFits } from "./comment-margin-layout.mjs";
+import { layoutMargin, marginFits } from "./comment-margin-layout.ts";
 
 const items = [
   { id: "c", anchorTop: 120, height: 50 },

@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const require = createRequire(import.meta.url);
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./CodeHighlight.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./CodeHighlight.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

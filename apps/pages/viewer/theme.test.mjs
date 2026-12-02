@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { applyTheme, createThemeStore, MODE_KEY, readThemePreferences } from "./theme.mjs";
+import { applyTheme, createThemeStore, MODE_KEY, readThemePreferences } from "./theme.ts";
 
 function environment({ mode, dark = false, blocked = false } = {}) {
   const { window } = new JSDOM("<!doctype html><html><body></body></html>", {

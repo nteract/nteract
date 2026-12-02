@@ -1,6 +1,6 @@
 {
   "machine": "viewer-catch-up",
-  "description": "Whether one viewer PageSession's status line says Catching up after a socket is admitted. The host's frontier (durableHeads and durableCommentHeads from /api/saved, asked once per socket and answered by every receipt) ends catch-up when this replica holds it, comments included; a kept frontier is rechecked on every remote change and when the comments replica installs or fails to open. The label shows only on evidence 300 ms after admission and stops quietly 15 s after it. Runs against viewer/catch-up-machine.mjs in viewer/catch-up.test.mjs.",
+  "description": "Whether one viewer PageSession's status line says Catching up after a socket is admitted. The host's frontier (durableHeads and durableCommentHeads from /api/saved, asked once per socket and answered by every receipt) ends catch-up when this replica holds it, comments included; a kept frontier is rechecked on every remote change and when the comments replica installs or fails to open. The label shows only on evidence 300 ms after admission and stops quietly 15 s after it. Runs against viewer/catch-up-machine.ts in viewer/catch-up.test.mjs.",
   "states": [
     "detached",
     "opening",

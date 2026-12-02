@@ -41,7 +41,7 @@ const load = async (options) => {
   );
 };
 const { PagePreview, previewNodes } = await load({
-  entryPoints: [fileURLToPath(new URL("../viewer/PagePreview.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("../viewer/PagePreview.tsx", import.meta.url))],
   plugins: [externalPackages],
 });
 

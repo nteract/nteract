@@ -5,7 +5,7 @@ import {
   isEditable,
   trackVisualViewport,
   viewportInsets,
-} from "./visual-viewport.mjs";
+} from "./visual-viewport.ts";
 
 // iPhone 13: 844px layout viewport. The keyboard and its accessory row cover
 // 380px, leaving a 464px visual viewport.

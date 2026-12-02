@@ -3,7 +3,7 @@ import test from "node:test";
 import { exposeFile, receiveFile } from "@nteract/output-frame/byte-source";
 import { VirtualTimeScheduler } from "rxjs";
 import { createReadBudget, READ_WAITING_LIMIT } from "@nteract/output-frame/read-budget";
-import { openAssetByteSource } from "../viewer/asset-byte-source.mjs";
+import { openAssetByteSource } from "../viewer/asset-byte-source.ts";
 
 // The frame's range reads on an exposed file.
 function rangeReader(descriptor, lifetime) {

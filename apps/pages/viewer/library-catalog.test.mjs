@@ -12,7 +12,7 @@ import {
   libraryDecision,
   libraryManifestOutcome,
   libraryMap$,
-} from "./library-catalog.mjs";
+} from "./library-catalog.ts";
 import { UNBUILT_LIBRARY_CATALOG } from "../shared/library-catalog.mjs";
 
 const origin = "https://pages.example";

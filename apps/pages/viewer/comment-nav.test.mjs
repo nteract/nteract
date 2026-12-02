@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LIST, groupByHeading, navigate, position } from "./comment-nav.mjs";
+import { LIST, groupByHeading, navigate, position } from "./comment-nav.ts";
 
 const ids = ["a", "b", "c"];
 
@@ -92,7 +92,7 @@ test("review enters from any state, keeps its mode while moving, and exits to th
 });
 
 test("afterResolve prefers the next open thread, then the previous", async () => {
-  const { afterResolve } = await import("./comment-nav.mjs");
+  const { afterResolve } = await import("./comment-nav.ts");
   assert.equal(afterResolve("a", ids), "b");
   assert.equal(afterResolve("c", ids), "b");
   assert.equal(afterResolve("a", ["a"]), null);
@@ -100,7 +100,7 @@ test("afterResolve prefers the next open thread, then the previous", async () =>
 });
 
 test("reviewKey maps J/K/R/E/Escape and ignores keys while typing", async () => {
-  const { reviewKey } = await import("./comment-nav.mjs");
+  const { reviewKey } = await import("./comment-nav.ts");
   const key = (key, extra = {}) => ({ key, target: { closest: () => null }, ...extra });
   assert.equal(reviewKey(key("j")), "next");
   assert.equal(reviewKey(key("K")), "previous");

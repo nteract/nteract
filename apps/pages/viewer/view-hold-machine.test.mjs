@@ -1,9 +1,9 @@
 // The view-hold table over every state and event. Its interpreter is
-// view-replicas.mjs (view-replicas.test.mjs).
+// view-replicas.ts (view-replicas.test.mjs).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runTable } from "../shared/machine-test.mjs";
-import { REJECT, viewHoldMachine } from "./view-hold-machine.mjs";
+import { REJECT, viewHoldMachine } from "./view-hold-machine.ts";
 
 const closed = { name: "closed" };
 const waiting = (holders, rank = "fresh") => ({ name: "waiting", holders, rank });

@@ -24,16 +24,16 @@ import {
   Strikethrough,
   Strong,
   TaskList,
-} from "./wordgard-model.mjs";
+} from "./wordgard-model.ts";
 import {
   createWordgardBinding,
   insertPlainLineBreak,
   wordgardCodeNewlines,
   wordgardListStarts,
-} from "./wordgard-binding.mjs";
-import { taskLists, outdentListItem } from "./wordgard-task-lists.mjs";
-import { delimitedSpan, markdownShortcuts } from "./wordgard-shortcuts.mjs";
-import { displaySymbols, symbolRanges } from "./wordgard-symbols.mjs";
+} from "./wordgard-binding.ts";
+import { taskLists, outdentListItem } from "./wordgard-task-lists.ts";
+import { delimitedSpan, markdownShortcuts } from "./wordgard-shortcuts.ts";
+import { displaySymbols, symbolRanges } from "./wordgard-symbols.ts";
 
 // The editor configuration WordgardEditor installs, minus the DOM.
 const editorConfig = () => [
@@ -804,7 +804,7 @@ test("emphasis delimiters typed one at a time inside URLs stay literal", () => {
 
 test("pasted <del> and <strike> tags read as strikethrough", async () => {
   const { Wordgard } = await import("wordgard/editor");
-  const { pasteStrikethroughTags } = await import("./wordgard-shortcuts.mjs");
+  const { pasteStrikethroughTags } = await import("./wordgard-shortcuts.ts");
   const state = GardState.create({ config: [...editorConfig(), pasteStrikethroughTags] });
   const filters = state.facet(Wordgard.clipboardInputHTMLFilter);
   const html = filters.reduce(

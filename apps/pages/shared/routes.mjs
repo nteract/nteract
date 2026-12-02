@@ -230,7 +230,7 @@ export function normalizePagesQuery(value) {
 export const hasSearchableChar = (text) => typeof text === "string" && /[\p{L}\p{N}]/u.test(text);
 /** The library's sort orders, list_pages' `sort` values. The first is the
  * default. `dated` orders rows newest first by the time the date groups read
- * (list_pages' activity key, activityAt in viewer/listing.mjs), which
+ * (list_pages' activity key, activityAt in viewer/listing.ts), which
  * grouping by date needs. A new order is one entry here.
  * @type {readonly LibrarySortEntry[]}
  */
@@ -371,7 +371,7 @@ export function libraryPath(base, view = LIBRARY_DEFAULTS) {
  */
 export const pagesPath = (query = "") => libraryPath(PAGES_PATH, { query });
 
-// The comment inbox (viewer/Inbox.jsx): the account's comment threads across
+// The comment inbox (viewer/Inbox.tsx): the account's comment threads across
 // Pages. Its view is list_comment_inbox's `view`, kept in the address as
 // `view`; the default, waiting (the threads the library's Inbox badge
 // counts), is the bare path.
@@ -398,13 +398,13 @@ export const inboxPath = (view = INBOX_VIEWS[0]) => {
  * Page opens. Home (/) is the library too but starts the editor at boot,
  * since a Page usually opens next.
  * @param {PageRoute | null | undefined} route
- * @returns {boolean}
+ * @returns {route is Extract<PageRoute, {kind: "projects" | "pages" | "inbox"}>}
  */
 export const isIndexRoute = (route) =>
   route?.kind === "projects" || route?.kind === "pages" || route?.kind === "inbox";
 /** Both addresses of the Pages library.
  * @param {PageRoute | null | undefined} route
- * @returns {boolean}
+ * @returns {route is Extract<PageRoute, {kind: "home" | "pages"}>}
  */
 export const isLibraryRoute = (route) => route?.kind === "home" || route?.kind === "pages";
 /** The path a library route keeps its view on.
@@ -530,7 +530,7 @@ export const anchorFragment = (anchor) => (anchor ? `#${encodeURIComponent(ancho
  * thread the address shows for the same Page, as it keeps the fragment.
  * `slug` is the Page's slug when the caller knows its title (pageTitleSlug);
  * without one, a replace keeps the slug the address shows for the same Page,
- * until the open Page's title gives its own (viewer/address-slug.mjs). A push
+ * until the open Page's title gives its own (viewer/address-slug.ts). A push
  * is a new visit and starts with no fragment, thread or shown slug unless
  * given.
  * @param {string | null | undefined} id
@@ -672,7 +672,7 @@ export function writeRoute(
 }
 
 /**
- * Whether a local copy (viewer/local-catalog.mjs listLocalPages) lists while
+ * Whether a local copy (viewer/local-catalog.ts listLocalPages) lists while
  * the server's list doesn't hold it: it has edits the host hasn't confirmed,
  * and it isn't known to be someone else's Page. The server's list is the
  * only evidence that this account can still open a shared Page, so a shared

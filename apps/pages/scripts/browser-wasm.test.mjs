@@ -105,7 +105,7 @@ test("theme.js preloads the hashed runtime the editor chunk fetches", async () =
   const urls = { automerge: publicUrl(assets["automerge.wasm"]) };
   // theme.js and app.js both reach the preload through this define.
   const theme = await build({
-    entryPoints: [path.join(app, "viewer/wasm-preload.mjs")],
+    entryPoints: [path.join(app, "viewer/wasm-preload.ts")],
     bundle: true,
     write: false,
     format: "esm",

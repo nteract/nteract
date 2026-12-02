@@ -12,7 +12,7 @@ import {
   viewerEffects,
   wheelFactor,
   zoomAvailability,
-} from "./diagram-viewer-machine.mjs";
+} from "./diagram-viewer-machine.ts";
 
 const deepFreeze = (value) => {
   if (value && typeof value === "object") {

@@ -220,7 +220,7 @@ test("a never-created draft answers its owner with the unified 403", async (t) =
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
   t.mock.method(console, "warn", () => {});
-  // viewer/session.mjs reconcileExpiredRegistration renews the registration
+  // viewer/session.ts reconcileExpiredRegistration renews the registration
   // on page_access_denied; every client gets this answer, header or not.
   const missing = await disclosureFixture(auth, undefined);
   for (const path of ["/api/connect", "/api/sync", "/api/saved"])

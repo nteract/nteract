@@ -1,5 +1,5 @@
 // When the library and a Page load the editor, on a real local host
-// (viewer/wasm-preload.mjs editorBoot). Home (/) starts the editor at boot,
+// (viewer/wasm-preload.ts editorBoot). Home (/) starts the editor at boot,
 // with theme.js preloading Automerge's WASM at fetchpriority="low" beside
 // app.js. /pages lists from the shell alone: neither the editor chunk nor the
 // WASM loads until a Page opens, and a click on a row opens it. A direct Page

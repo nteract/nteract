@@ -61,7 +61,7 @@ const bundle = (file) =>
         setup(build) {
           // These tests exercise thread/draft lifetime, not editor layout. The
           // native Wordgard surface is exercised by rich-comments-smoke.mjs.
-          build.onResolve({ filter: /CommentRichText\.jsx$/ }, () => ({
+          build.onResolve({ filter: /CommentRichText\.tsx$/ }, () => ({
             path: "comment-editor",
             namespace: "test-comment-editor",
           }));
@@ -75,8 +75,8 @@ const bundle = (file) =>
             loader: "js",
           }));
           // Share the app's reload gate with this test instead of bundling a copy.
-          build.onResolve({ filter: /build-freshness\.mjs$/ }, () => ({
-            path: new URL("./build-freshness.mjs", import.meta.url).href,
+          build.onResolve({ filter: /build-freshness\.ts$/ }, () => ({
+            path: new URL("./build-freshness.ts", import.meta.url).href,
             external: true,
           }));
           build.onResolve({ filter: /^[^./]/ }, ({ path }) => ({
@@ -88,10 +88,10 @@ const bundle = (file) =>
       },
     ],
   });
-const { CommentsPanel } = await load("./CommentsPanel.jsx");
-const { default: NextWaiting } = await load("./NextWaiting.jsx");
-const { reloadGate } = await import("./build-freshness.mjs");
-const { Store } = await import("./store.mjs");
+const { CommentsPanel } = await load("./CommentsPanel.tsx");
+const { default: NextWaiting } = await load("./NextWaiting.tsx");
+const { reloadGate } = await import("./build-freshness.ts");
+const { Store } = await import("./store.ts");
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const tick = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
@@ -695,7 +695,7 @@ test("Resolve and next button and Open in Page", async (t) => {
 });
 
 test("a kept inline-composer draft shows as Unsent comment with Continue and Discard", async (t) => {
-  const { Store } = await import("./store.mjs");
+  const { Store } = await import("./store.ts");
   let reopened = 0,
     cancelled = 0;
   const store = new Store({

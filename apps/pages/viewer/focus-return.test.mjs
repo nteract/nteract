@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { focusReturnTarget } from "./focus-return.mjs";
+import { focusReturnTarget } from "./focus-return.ts";
 
 function page(blockIds) {
   const { document } = new JSDOM("<!doctype html><body></body>").window;

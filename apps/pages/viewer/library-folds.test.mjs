@@ -15,7 +15,7 @@ import {
   toggleFold,
   unfoldAll,
   writeFolds,
-} from "./library-folds.mjs";
+} from "./library-folds.ts";
 
 function memoryBrowser(initial = {}) {
   const values = new Map(Object.entries(initial));

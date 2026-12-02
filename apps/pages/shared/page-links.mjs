@@ -1,8 +1,8 @@
 // @ts-check
 // Links in Page content that go to this deployment's app, and which Page or
 // Project a link names. One test for everything that treats such a link
-// specially: in-place navigation (viewer/heading-links.mjs inAppLink), the
-// Page and Project glyphs and the hover card (viewer/link-destination.mjs
+// specially: in-place navigation (viewer/heading-links.ts inAppLink), the
+// Page and Project glyphs and the hover card (viewer/link-destination.ts
 // linkAttributes), and later the server, which will pass the deployment's
 // public origin as `base`.
 //

@@ -9,8 +9,8 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { VirtualTimeScheduler } from "rxjs";
-import { LOOK_AGAIN_MS, MISSING_ATTEMPTS, retryDelay } from "./host-doc-open-machine.mjs";
-import { PageSession } from "./session.mjs";
+import { LOOK_AGAIN_MS, MISSING_ATTEMPTS, retryDelay } from "./host-doc-open-machine.ts";
+import { PageSession } from "./session.ts";
 import {
   derivedDocumentId,
   sourcesDocUuid,

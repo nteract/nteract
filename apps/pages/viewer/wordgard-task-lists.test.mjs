@@ -15,14 +15,14 @@ import {
   ListItem,
   BulletList,
   Paragraph,
-} from "./wordgard-model.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
+} from "./wordgard-model.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
 import {
   indentListItem,
   outdentListItem,
   taskLists,
   toggleTaskItem,
-} from "./wordgard-task-lists.mjs";
+} from "./wordgard-task-lists.ts";
 
 const path = textPath("one");
 

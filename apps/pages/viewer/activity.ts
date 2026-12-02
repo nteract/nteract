@@ -1,0 +1,400 @@
+import {
+  resolveProgressTargets,
+  resolvePeerSelection,
+  validatePeerSelection,
+} from "../model/presence.mjs";
+import { AGENT_PRESENCE, STATES } from "../model/agent-presence.mjs";
+import { monotonicNow } from "./monotonic.ts";
+
+export type CommentEndpoint = import("../model/presence.mjs").CommentEndpoint;
+export type ProgressAnchor = import("../model/presence.mjs").ProgressAnchor;
+export type PeerSelectionPayload = import("../model/presence.mjs").PeerSelectionPayload;
+export type ResolvedPeerSelection = import("../model/presence.mjs").ResolvedPeerSelection;
+export type PresencePageDoc = import("../model/presence.mjs").PresencePageDoc;
+export type AgentPresenceState = import("../model/agent-presence.mjs").AgentPresenceState;
+export type AgentTextTargetKind = "text" | "hit" | "passage";
+export type ActivityAgentTarget =
+  | { kind: "block"; block_id: string }
+  | ({ kind: AgentTextTargetKind } & PeerSelectionPayload);
+export type ActivityProgressItem = {
+  progress_id: string;
+  principal: string;
+  displayName: string;
+  driver: string;
+  agent: string | null;
+  session: string | null;
+  message: string;
+  targets: ProgressAnchor[];
+  until: number;
+  updated: number;
+};
+export type ActivityAgentItem = {
+  agent_id: string;
+  principal: string;
+  displayName: string;
+  driver: string;
+  agent: string | null;
+  session: string | null;
+  state: AgentPresenceState;
+  seq: number;
+  targets: ActivityAgentTarget[];
+  until: number;
+  fadesAt: number | null;
+};
+export type ActivitySnapshot = {
+  epoch: string;
+  revision: number;
+  progress: Map<string, ActivityProgressItem>;
+  agents: Map<string, ActivityAgentItem>;
+};
+export type AgentParticipant = {
+  key: string;
+  principal: string;
+  displayName: string;
+  driver: string;
+  agent: string | null;
+  session: string | null;
+  presence: ActivityAgentItem | null;
+  progress: ActivityProgressItem[];
+};
+export type PeerActivityRecord = {
+  at: number;
+  value: unknown;
+  [key: string]: unknown;
+};
+export type ActivitySessionLike = {
+  now?: () => number;
+  doc: PresencePageDoc;
+  agentProgress?: Map<string, ActivityProgressItem>;
+  agentPresence?: Map<string, ActivityAgentItem>;
+  peers?: Iterable<[string, PeerActivityRecord]>;
+};
+
+// Activity lifetimes are elapsed time on the session's monotonic clock
+// (PageSession.now, monotonic.ts): `until` and a peer's `at` are readings of
+// it, so `now` must be too.
+
+const sessionNow = (session: { now?: () => number }) => session.now?.() ?? monotonicNow();
+
+const bounded = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= max;
+// The host's MCP session tag: 16 hex digits, or null when the agent has none.
+
+const sessionTagOf = (value: unknown): string | null =>
+  typeof value === "string" && /^[0-9a-f]{16}$/.test(value) ? value : null;
+
+const endpoint = (value: unknown, blockId: string): value is CommentEndpoint => {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    record.blockId === blockId &&
+    bounded(record.textObjectId, 256) &&
+    bounded(record.relativePositionBase64, 1024)
+  );
+};
+
+// Keep only the presentation fields from the authenticated host. In particular,
+// a lease token or arbitrary caller-supplied identity never reaches UI state.
+
+export function activitySnapshot(
+  message: unknown,
+  now: number = monotonicNow(),
+): ActivitySnapshot | null {
+  if (!message || typeof message !== "object") return null;
+  const msg = message as Record<string, unknown>;
+  if (
+    msg.kind !== "page-activity" ||
+    !bounded(msg.epoch, 128) ||
+    typeof msg.revision !== "number" ||
+    !Number.isSafeInteger(msg.revision) ||
+    msg.revision < 0 ||
+    !Array.isArray(msg.progress) ||
+    msg.progress.length > 16
+  )
+    return null;
+  const observedAt = typeof msg.observed_at === "string" ? Date.parse(msg.observed_at) : NaN;
+  if (!Number.isFinite(observedAt)) return null;
+
+  const progress: Map<string, ActivityProgressItem> = new Map();
+  for (const rawItem of msg.progress) {
+    if (!rawItem || typeof rawItem !== "object") return null;
+    const item = rawItem as Record<string, unknown>;
+    if (
+      !bounded(item.progress_id, 128) ||
+      progress.has(item.progress_id) ||
+      !bounded(item.principal, 512) ||
+      !bounded(item.displayName, 256) ||
+      !bounded(item.driver, 128) ||
+      !bounded(item.message, 500) ||
+      !Array.isArray(item.targets) ||
+      item.targets.length > 3
+    )
+      return null;
+    const expiresAt = typeof item.expires_at === "string" ? Date.parse(item.expires_at) : NaN;
+    const remaining = expiresAt - observedAt;
+    if (!Number.isFinite(remaining) || remaining > 60000) return null;
+    // When the host accepted this update, as a duration before the snapshot,
+    // so ordering uses the host's clock carried onto this session's clock.
+    const updatedAt = typeof item.updated_at === "string" ? Date.parse(item.updated_at) : NaN;
+    const age = observedAt - updatedAt;
+
+    const targets: ProgressAnchor[] = [];
+    for (const rawAnchor of item.targets) {
+      if (!rawAnchor || typeof rawAnchor !== "object") return null;
+      const anchor = rawAnchor as Record<string, unknown>;
+      const rawTarget =
+        anchor.target && typeof anchor.target === "object"
+          ? (anchor.target as Record<string, unknown>)
+          : null;
+      if (
+        !bounded(anchor.block_id, 128) ||
+        !bounded(anchor.quote, 1024) ||
+        rawTarget?.kind !== "selection" ||
+        !endpoint(rawTarget.anchor, anchor.block_id) ||
+        !endpoint(rawTarget.head, anchor.block_id)
+      )
+        return null;
+
+      const copy = ({
+        blockId,
+        textObjectId,
+        relativePositionBase64,
+      }: CommentEndpoint): CommentEndpoint => ({
+        blockId,
+        textObjectId,
+        relativePositionBase64,
+      });
+      targets.push({
+        block_id: anchor.block_id,
+        quote: anchor.quote,
+        target: {
+          kind: "selection",
+          anchor: copy(rawTarget.anchor),
+          head: copy(rawTarget.head),
+        },
+      });
+    }
+    if (remaining > 0)
+      progress.set(item.progress_id, {
+        progress_id: item.progress_id,
+        principal: item.principal,
+        displayName: item.displayName,
+        driver: item.driver,
+        agent: bounded(item.agent, 128) ? item.agent : null,
+        session: sessionTagOf(item.session),
+        message: item.message,
+        targets,
+        until: now + remaining,
+        updated: now - (Number.isFinite(age) && age >= 0 ? age : 0),
+      });
+  }
+  return {
+    epoch: msg.epoch,
+    revision: msg.revision,
+    progress,
+    agents: agentSnapshot(msg.agents, observedAt, now),
+  };
+}
+
+const TEXT_KINDS: readonly AgentTextTargetKind[] = ["text", "hit", "passage"];
+
+const isTextKind = (kind: unknown): kind is AgentTextTargetKind =>
+  typeof kind === "string" && TEXT_KINDS.includes(kind as AgentTextTargetKind);
+
+const isAgentState = (state: unknown): state is AgentPresenceState =>
+  typeof state === "string" && STATES.includes(state as AgentPresenceState);
+
+// Agent entries are validated one at a time: a bad entry drops only itself, so
+// a newer host's agent fields never hide progress or other agents.
+
+function agentSnapshot(
+  agents: unknown,
+  observedAt: number,
+  now: number,
+): Map<string, ActivityAgentItem> {
+  const result: Map<string, ActivityAgentItem> = new Map();
+  if (!Array.isArray(agents)) return result;
+  for (const rawItem of agents.slice(0, AGENT_PRESENCE.agents)) {
+    if (!rawItem || typeof rawItem !== "object") continue;
+    const item = rawItem as Record<string, unknown>;
+    if (
+      !bounded(item.agent_id, 128) ||
+      result.has(item.agent_id) ||
+      !bounded(item.principal, 512) ||
+      !bounded(item.displayName, 256) ||
+      !bounded(item.driver, 128) ||
+      !isAgentState(item.state) ||
+      typeof item.seq !== "number" ||
+      !Number.isSafeInteger(item.seq) ||
+      item.seq < 1 ||
+      !Array.isArray(item.targets) ||
+      item.targets.length > AGENT_PRESENCE.maxTargets
+    )
+      continue;
+    const expiresAt = typeof item.expires_at === "string" ? Date.parse(item.expires_at) : NaN;
+    const remaining = expiresAt - observedAt;
+    if (!Number.isFinite(remaining) || remaining > AGENT_PRESENCE.idleMs || remaining <= 0)
+      continue;
+    // When the caret fades, on this clock. The host announces no transitions
+    // on its own; an entry carries its fade and expiry and the viewer applies
+    // them. A host without idle_at fades nothing; its entries still expire.
+    const fading =
+      item.idle_at === undefined || item.idle_at === null
+        ? null
+        : typeof item.idle_at === "string"
+          ? Date.parse(item.idle_at) - observedAt
+          : NaN;
+
+    const targets: ActivityAgentTarget[] = [];
+    for (const rawTarget of item.targets) {
+      if (!rawTarget || typeof rawTarget !== "object") continue;
+      const target = rawTarget as Record<string, unknown>;
+      if (target.kind === "block" && bounded(target.block_id, 128))
+        targets.push({ kind: "block", block_id: target.block_id });
+      else if (isTextKind(target.kind)) {
+        const value = validatePeerSelection(target);
+        if (value) targets.push({ kind: target.kind, ...value });
+      }
+    }
+    result.set(item.agent_id, {
+      agent_id: item.agent_id,
+      principal: item.principal,
+      displayName: item.displayName,
+      driver: item.driver,
+      agent:
+        item.agent === null || item.agent === undefined
+          ? null
+          : bounded(item.agent, 128)
+            ? item.agent
+            : null,
+      session: sessionTagOf(item.session),
+      state: item.state,
+      seq: item.seq,
+      targets,
+      until: now + remaining,
+      fadesAt: fading !== null && Number.isFinite(fading) ? now + fading : null,
+    });
+  }
+  return result;
+}
+
+/**
+ * An agent entry's state at `now`: idle once its fade time has passed.
+ */
+export const agentStateAt = (
+  item: Pick<ActivityAgentItem, "state" | "fadesAt">,
+  now: number,
+): AgentPresenceState =>
+  item.state === "active" && item.fadesAt !== null && item.fadesAt <= now ? "idle" : item.state;
+
+export function activityIdentity(
+  identity: { displayName?: string | null; driver?: string | null } | null | undefined,
+): { name: string; driver: string | undefined; delegated: boolean; label: string } {
+  const name = identity?.displayName?.trim() || "Collaborator";
+  const driver = identity?.driver?.trim();
+  const delegated = !!driver && driver.toLowerCase() !== "browser";
+  return { name, driver, delegated, label: delegated ? `${driver} on behalf of ${name}` : name };
+}
+
+/**
+ * The short name on a peer's caret: the person's name when they're in the
+ * browser, otherwise their name and the client that holds the session
+ * ("Kyle Kelley · Mobile"). The driver on the wire is unchanged.
+ */
+export function presenceLabel(
+  identity: { displayName?: string | null; driver?: string | null } | null | undefined,
+): string {
+  const { name, driver, delegated } = activityIdentity(identity);
+  return delegated ? `${name} · ${driver}` : name;
+}
+
+export function progressPassages(session: ActivitySessionLike, now: number = sessionNow(session)) {
+  const result = [];
+  for (const progress of session.agentProgress?.values() ?? []) {
+    if (progress.until <= now) continue;
+    for (const [index, target] of resolveProgressTargets(session.doc, progress.targets).entries()) {
+      if (target.status !== "attached") continue;
+      result.push({ ...target, progress, index });
+    }
+  }
+  return result;
+}
+
+/**
+ * Newest accepted update first. Expiry can't order updates: the host caps a
+ * lease at its credential's expiry, so two late reports can share one.
+ */
+export const newestProgressFirst = (
+  a: Pick<ActivityProgressItem, "updated" | "progress_id">,
+  b: Pick<ActivityProgressItem, "updated" | "progress_id">,
+): number =>
+  b.updated - a.updated ||
+  (a.progress_id < b.progress_id ? 1 : a.progress_id > b.progress_id ? -1 : 0);
+
+/**
+ * One key per agent session: account, harness, optional session label and
+ * the host's MCP session tag.
+ * A caret and a progress lease with the same key are one participant.
+ */
+export const agentKey = (item: {
+  principal?: string | null;
+  driver?: string | null;
+  agent?: string | null;
+  session?: string | null;
+}): string =>
+  [item.principal ?? "", item.driver ?? "", item.agent ?? "", item.session ?? ""].join("\u0000");
+
+/**
+ * Agents in this Page, merged: each has its caret or reading marker (if any)
+ * and its live progress leases, newest first.
+ */
+export function agentParticipants(
+  session: Pick<ActivitySessionLike, "now" | "agentPresence" | "agentProgress">,
+  now: number = sessionNow(session),
+): AgentParticipant[] {
+  const participants: Map<string, AgentParticipant> = new Map();
+
+  const entry = (
+    item: Pick<AgentParticipant, "principal" | "displayName" | "driver" | "agent" | "session">,
+  ): AgentParticipant => {
+    const key = agentKey(item);
+    let existing = participants.get(key);
+    if (!existing) {
+      existing = {
+        key,
+        principal: item.principal,
+        displayName: item.displayName,
+        driver: item.driver,
+        agent: item.agent ?? null,
+        session: item.session ?? null,
+        presence: null,
+        progress: [],
+      };
+      participants.set(key, existing);
+    }
+    return existing;
+  };
+  for (const item of session.agentPresence?.values() ?? [])
+    if (item.until > now) entry(item).presence = { ...item, state: agentStateAt(item, now) };
+  for (const item of session.agentProgress?.values() ?? [])
+    if (item.until > now) entry(item).progress.push(item);
+  for (const participant of participants.values()) participant.progress.sort(newestProgressFirst);
+  return [...participants.values()];
+}
+
+export function pageActivity(
+  session: ActivitySessionLike,
+  now: number = sessionNow(session),
+  { resolveSelections = true }: { resolveSelections?: boolean } = {},
+) {
+  const progress = [...(session.agentProgress?.values() ?? [])].filter((item) => item.until > now);
+  const agents = agentParticipants(session, now);
+  const peers = [...(session.peers ?? [])]
+    .filter(([, item]) => now - item.at <= 30000)
+    .map(([id, item]) => ({
+      id,
+      ...item,
+      ...(resolveSelections ? { selection: resolvePeerSelection(session.doc, item.value) } : {}),
+    }));
+  return { progress, agents, peers };
+}

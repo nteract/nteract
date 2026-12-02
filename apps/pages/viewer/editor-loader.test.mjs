@@ -2,20 +2,40 @@
 // interpretation of it.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { defineMachine } from "../shared/machine.mjs";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { editorLoadMachine } from "./editor-load-machine.mjs";
-import { EDITOR_UNAVAILABLE, EditorLoader } from "./editor-loader.mjs";
-import { SessionHost } from "./session-host.mjs";
+import { editorLoadMachine } from "./editor-load-machine.ts";
+import { EDITOR_UNAVAILABLE, EditorLoader } from "./editor-loader.ts";
+import { SessionHost } from "./session-host.ts";
 
 const TABLE = new URL("../test/fixtures/machines/editor-load.json", import.meta.url);
 
 test("the editor-load table runs through the pure machine", async () => {
-  assert.deepEqual(await runTable(editorLoadMachine, loadTable(TABLE)), {
+  const machine = defineMachine({
+    name: "editor-load",
+    states: ["idle", "loading", "ready", "failed"],
+    events: ["start", "loaded", "failed"],
+    unreachable: [
+      ["idle", "loaded", "The import runs only after start"],
+      ["idle", "failed", "The import runs only after start"],
+    ],
+    transition: editorLoadMachine.step,
+  });
+  assert.deepEqual(await runTable(machine, loadTable(TABLE)), {
     rows: 10,
     pairs: 10,
     unreachable: 2,
     cases: 0,
   });
+});
+
+test("the editor import can only settle after start", () => {
+  for (const event of [{ type: "loaded" }, { type: "failed", message: "offline" }]) {
+    assert.throws(
+      () => editorLoadMachine.step(editorLoadMachine.initial, event),
+      /has not started/,
+    );
+  }
 });
 
 function deferred() {
@@ -101,7 +121,7 @@ test("a failing build check does not escape the loader", async () => {
   await assert.rejects(throwing.ready(), { code: "EDITOR_UNAVAILABLE" });
 });
 
-// main.jsx's create(): navigate, wait for the editor while the navigation and
+// main.tsx's create(): navigate, wait for the editor while the navigation and
 // account still hold, then create. Anything that moves either during the
 // download must stop creation before a draft is written.
 async function createAfterEditor(host, loader, account) {
