@@ -18,9 +18,9 @@ export const BRAND_MARK_SVG = `<svg width="512" height="512" viewBox="0 0 512 51
 <rect x="245" y="132" width="34" height="248"/>
 <rect x="305" y="132" width="34" height="248"/>
 </g>
-<path d="M389 150.0Q404 150.0 404 161.0Q404 150.0 419 150.0M404 161.0V191.0M389 202.0Q404 202.0 404 191.0Q404 202.0 419 202.0" stroke="#00B386" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M125 218.0Q140 218.0 140 229.0Q140 218.0 155 218.0M140 229.0V271.0M125 282.0Q140 282.0 140 271.0Q140 282.0 155 282.0" stroke="#1E9BEA" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M285 313.0Q300 313.0 300 324.0Q300 313.0 315 313.0M300 324.0V366.0M285 377.0Q300 377.0 300 366.0Q300 377.0 315 377.0" stroke="#E5DD1C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M392.75 152Q404 152 404 160.25Q404 152 415.25 152M404 160.25V191.75M392.75 200Q404 200 404 191.75Q404 200 415.25 200" stroke="#00B386" stroke-width="6.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M106.188 208Q124 208 124 221.062Q124 208 141.812 208M124 221.062V270.938M106.188 284Q124 284 124 270.938Q124 284 141.812 284" stroke="#1E9BEA" stroke-width="10.6875" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M314.312 322Q334 322 334 336.438Q334 322 353.688 322M334 336.438V391.562M314.312 406Q334 406 334 391.562Q334 406 353.688 406" stroke="#E5DD1C" stroke-width="11.8125" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 `;
 
@@ -34,9 +34,9 @@ export const BRAND_MARK_DARK_SVG = `<svg width="512" height="512" viewBox="0 0 5
 <rect x="245" y="132" width="34" height="248"/>
 <rect x="305" y="132" width="34" height="248"/>
 </g>
-<path d="M389 150.0Q404 150.0 404 161.0Q404 150.0 419 150.0M404 161.0V191.0M389 202.0Q404 202.0 404 191.0Q404 202.0 419 202.0" stroke="#00B386" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M125 218.0Q140 218.0 140 229.0Q140 218.0 155 218.0M140 229.0V271.0M125 282.0Q140 282.0 140 271.0Q140 282.0 155 282.0" stroke="#1E9BEA" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M285 313.0Q300 313.0 300 324.0Q300 313.0 315 313.0M300 324.0V366.0M285 377.0Q300 377.0 300 366.0Q300 377.0 315 377.0" stroke="#E5DD1C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M392.75 152Q404 152 404 160.25Q404 152 415.25 152M404 160.25V191.75M392.75 200Q404 200 404 191.75Q404 200 415.25 200" stroke="#00B386" stroke-width="6.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M106.188 208Q124 208 124 221.062Q124 208 141.812 208M124 221.062V270.938M106.188 284Q124 284 124 270.938Q124 284 141.812 284" stroke="#1E9BEA" stroke-width="10.6875" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M314.312 322Q334 322 334 336.438Q334 322 353.688 322M334 336.438V391.562M314.312 406Q334 406 334 391.562Q334 406 353.688 406" stroke="#E5DD1C" stroke-width="11.8125" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 `;
 
@@ -69,7 +69,7 @@ export const TAB_ICON_HREF = svgDataUrl(TAB_ICON_SVG);
 // `rsvg-convert -w 32 -h 32 brand/pages-logo.svg | base64 | tr -d '\n'`.
 // scripts/build.test.mjs checks that it decodes to a complete 32x32 PNG.
 export const FAVICON_HREF =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAADO0lEQVRYhe2WS2gTaxiGn78JTWJrx8S6MfFSDWJbPRWp1aKIOzcuSosuFC0oImd3EKUoLvTsPHAUFEEL4sa6EKwoCuKq1lsaL9RLr6ZGbXMKHrQlMbW5zPwu1Jop08wYEtz4Lob5/v/73vfl+y8z8Bu/GMJo0O/3OyaTcp+UcjuwAkRJbvQyDrwUUrQ5naI1FAolTA34fMu8Umg3QdbkJjoDhOwWmn3LyMhgZEYDfr/f8TlBV97FM0y4iovWZXaiKHN+Min3FUwcQIpVE5Nyb+aQzoCUYkfBxL9BCHQadv20rDIq2rRpIwf2/8WSJRVomkp//yAejwefbz42m43BVyGeP3/B9es3uf/goZmHFTpDmYF3wVJpVLFtaxMn/j1uRgxAe/s19h9oIZ1OAxDdshq1fDYld3opDv8PQGR4aErXlllcpniOGrKKr4+aP1aSSCQ5dfoMiWSCxYsXATA2Pk46lcLhcFBZuRyXy0Vn5z0AisPvSS2cy6xAaIouFh079v1dtwdmQk9PHxfbLgGQTCY4cfIUHR13p+avXLlKbd16bt26DcCe3c3MKy+3Qm3NgBXE4xMcbDmMpmnY7Xbq69cCENtcg6qUkKyYZ1hnNxz9BuGrRlTUIZHwscvUxNjYOLFYDEVRUBQFgLIbT7PWZO2AHOkB12wIXjYVB6hbUzslHA6/sVRjvgRqCqmms6a43W6aGhs4d/Y0AJHIf3QFH1kykHUJABCG3ysdmhobaGpsAEBVVVoOHSGVSlkykL0D3iooLUdsaLZE9vbtO3bu2kNHR6elfDDrQKQXLfL31/fqSsOU3t4+zrWe53U4zLNnL9A0zbI45OEYDo9EGBhop772Kbt3Wmt7Xg0AvOwpwm6TtF3+ebq8XUSqBqpqvmELZkAISwfG1MCnmRLj8QkCgSDBR48BGB0dJRAIMjAwSHWVRmkpNG/Pfl8ACIhOi3/Au8DfBbLOsv3cEIgMD9V/D3QdEFJeLLA4UtKWGesMOJ2iFSG7C6YuZLdbcbbqhqbn+HzLvLIofQMpVuVb3Oi33DY9Lxr9EFvom3/h82T6vRB4gDlAcY6ynxA8kZJ/3GWuP4eG+sdz5PmNwuELZ/4gmQ3QsW0AAAAASUVORK5CYII=";
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAADeUlEQVRYhe2WX2hbVRzHPyc3a5K5NWuYWtt0dvXqNtlswdlZBNmr6ENpp4z5F4cM8cWNSVF8UPBFwQkbwjYYvqy+teqwUAU11n9pZax/lq7tGutsY1Co6ZKmzb25uceHrjGZ9y63Wasv+z7ce37n/H7f75fzOwcO3ML/DGE1qaqqJ6PLQ1LKA8BOELeVRy/TwEUhRafXK05PTk5qJQ0Eg/fVSmH2gGwsT9QGQg4K0/3EzMxEzNaAqqqeRY3+VRcvMOGrcD1cuBOuwvWMLg+tmTiAFE0LGflS4VSRASnF02smfg1CUKThLl6W91sV7d37KEePvEpDw1ZMM8fY2ASBQIBgsAZFUZi4PMnw8AjnzvXww48/lfKws8hQYVBbd4+0qnjqyXaOvf9uKWIAurs/48jRDgzDAEDbdhf61jvZ8M1FhLY0F5uO5nWVwuJKf+AtS1ax9Gl8YBeapnP8xIdoukZ9/d0AJObmMLJZPB4PO3Zsx+fz0df3PQDu2XmMYICK6B95ulQy8fbyuOgM2CESucTZzo8B0HWNYx8cJxT6Lr/e1fUJu5sfobf3SwAOvvg8t2/e7ITa3oCovhfhr0bUNcI6b0midHqB1zrewDRN3G43LS17gKUWmN4KpMdtWWdrQCrrcO17B7FlV0nxZSQSc6RSKQD8fj8AnvE4G3sH8/13bIDYKDI+jrzQA9mMIwPND+3OC09N/eqoxtEZKIWqqira21o5dfIEALHY7/QP/Oyo1roxK0R7Wyvtba0A5HI5Ol5/k2w266jW/hA2Pg53NCAeOwzrKx2RXbnyG88+d5BQqM9RPtxgB+TIF8ihHnC5wTSAWsu80dFLnDp9hl+mphgaGsE0TcfiNzSwJFrwt8H0TIyu7k8BqKmGxFXJeq/AyEmuJi2fGw4NlIHt23K88IzJX7Nw8ozy3xv4+luFhno4PygYu+zsgq3KNbwZXL8D88AGq8R0eoFweID0QhqAeDxOODzA+PjEigQFJK+L/0FtndoPsnlFjAVQFDj8isGFYcFXIcUuLRybjrYsB0UtEFKeLVccYP++HPNpeLBJ0tJsfR2lpLNIszBQVdWzqJthpGi6GSO2EHJw00bfnkgkolsagGvPcpfx+aqbsHmW/6tRyeRsakuw5qPFjPGnEASATUBFmbLzCM5LyXtVlb6Xo9GxuTJ5bmHt8DcJZkIVftPjCAAAAABJRU5ErkJggg==";
 
 /** The tab icon links for a page's head: the PNG, then the SVG that browsers
  * with SVG tab icons prefer. */

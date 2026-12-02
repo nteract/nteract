@@ -8,7 +8,7 @@
 <rect x="245" y="132" width="34" height="248"/>
 <rect x="305" y="132" width="34" height="248"/>
 </g>
-<path d="M389 150.0Q404 150.0 404 161.0Q404 150.0 419 150.0M404 161.0V191.0M389 202.0Q404 202.0 404 191.0Q404 202.0 419 202.0" stroke="#00B386" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M125 218.0Q140 218.0 140 229.0Q140 218.0 155 218.0M140 229.0V271.0M125 282.0Q140 282.0 140 271.0Q140 282.0 155 282.0" stroke="#1E9BEA" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M285 313.0Q300 313.0 300 324.0Q300 313.0 315 313.0M300 324.0V366.0M285 377.0Q300 377.0 300 366.0Q300 377.0 315 377.0" stroke="#E5DD1C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M392.75 152Q404 152 404 160.25Q404 152 415.25 152M404 160.25V191.75M392.75 200Q404 200 404 191.75Q404 200 415.25 200" stroke="#00B386" stroke-width="6.75" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M106.188 208Q124 208 124 221.062Q124 208 141.812 208M124 221.062V270.938M106.188 284Q124 284 124 270.938Q124 284 141.812 284" stroke="#1E9BEA" stroke-width="10.6875" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M314.312 322Q334 322 334 336.438Q334 322 353.688 322M334 336.438V391.562M314.312 406Q334 406 334 391.562Q334 406 353.688 406" stroke="#E5DD1C" stroke-width="11.8125" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
