@@ -1,3 +1,4 @@
+// @ts-check
 // The Page document's editor vocabulary, shared by the editor
 // (WordgardEditor.jsx) and the read-only card shell (card-shell.mjs), so a
 // card draws every node the way the Page does.
@@ -33,6 +34,11 @@ import { wordgardViews } from "./wordgard-views.mjs";
 import { wordgardImages } from "./wordgard-images.mjs";
 import { codeHighlighting } from "./code-highlight.mjs";
 
+/**
+ * @typedef {import("./page-source-store.mjs").PageSourceStore} PageSourceStore
+ * @typedef {import("./wordgard-views.mjs").ViewReplicasLike} ViewReplicasLike
+ */
+
 /** The block and mark node types every Page editor holds. */
 export const pageNodes = () => [
   blockDoc(),
@@ -59,6 +65,12 @@ export const pageNodes = () => [
  * With `views` and `sources` (a session's view replicas and source store),
  * each view node draws its chart near the viewport, as the editor does.
  * Without them a view node draws its own inert figure.
+ * @param {{
+ *   pageId: string;
+ *   eagerDataframes?: boolean;
+ *   views?: ViewReplicasLike | null;
+ *   sources?: PageSourceStore | null;
+ * }} options
  */
 export function readOnlyPageConfig({
   pageId,

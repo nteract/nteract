@@ -1,3 +1,4 @@
+// @ts-check
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "@automerge/automerge/slim";
 import { Wordgard, KeyBinding } from "wordgard/editor";
@@ -69,18 +70,47 @@ import {
 } from "../model/comment-text.mjs";
 import "./wordgard.css";
 
+/**
+ * @typedef {import("wordgard/editor").Wordgard} WordgardEditor
+ * @typedef {import("wordgard/state").GardState} GardStateInstance
+ * @typedef {import("lucide-react").LucideIcon} LucideIcon
+ * @typedef {import("./comment-composer.mjs").CommentDraftBody} CommentDraftBody
+ * @typedef {import("../model/comment-text.mjs").CommentSpan} CommentSpan
+ * @typedef {{ text: string; spans: CommentSpan[] }} CommentRichTextDraft
+ * @typedef {{ pageId?: string | null; canUpload?: boolean }} CommentRichTextImages
+ * @typedef {
+ *   | { name: string; Icon: LucideIcon; kind: "mark"; arg: typeof Strong }
+ *   | { name: string; Icon: LucideIcon; kind: "list"; arg: typeof BulletList }
+ * } ToolbarControl
+ * @typedef {{
+ *   value: CommentDraftBody;
+ *   onChange: (draft: CommentRichTextDraft) => void;
+ *   onError: (message: string) => void;
+ *   disabled?: boolean;
+ *   label: string;
+ *   images?: CommentRichTextImages | null;
+ *   onUploadingChange?: (uploading: boolean) => void;
+ * }} CommentRichTextProps
+ * @typedef {{
+ *   message: { content_error?: string | null; body?: string | null };
+ *   source: unknown;
+ * }} CommentContentProps
+ */
+
+/** @param {boolean} editable */
 const permissions = (editable) => [
   GardState.readOnly.of(!editable),
   Wordgard.editable.of(editable),
 ];
 const quiet = () => [Transaction.remote.of(true), Transaction.addToHistory.of(false)];
+/** @type {readonly ToolbarControl[]} */
 const controls = [
-  ["Bold", Bold, toggleMark, Strong],
-  ["Italic", Italic, toggleMark, Emphasis],
-  ["Strikethrough", StrikethroughIcon, toggleMark, Strikethrough],
-  ["Inline code", CodeIcon, toggleMark, Code],
-  ["Bulleted list", List, toggleList, BulletList],
-  ["Task list", ListTodo, toggleList, TaskList],
+  { name: "Bold", Icon: Bold, kind: "mark", arg: Strong },
+  { name: "Italic", Icon: Italic, kind: "mark", arg: Emphasis },
+  { name: "Strikethrough", Icon: StrikethroughIcon, kind: "mark", arg: Strikethrough },
+  { name: "Inline code", Icon: CodeIcon, kind: "mark", arg: Code },
+  { name: "Bulleted list", Icon: List, kind: "list", arg: BulletList },
+  { name: "Task list", Icon: ListTodo, kind: "list", arg: TaskList },
 ];
 
 // Comments use the document's native vocabulary, so tables and images an agent
@@ -88,7 +118,9 @@ const controls = [
 // never edited by a viewer selection.
 /** `currentPageId()` names the Page open in this tab, whose own links get
  * no Page glyph, and `currentProjectId()` the Project whose content is open,
- * whose own links get no Project glyph. */
+ * whose own links get no Project glyph.
+ * @param {{ currentPageId?: () => string | null; currentProjectId?: () => string | null }} [options]
+ */
 function nativeConfig({ currentPageId = () => null, currentProjectId = () => null } = {}) {
   return [
     blockDoc(),
@@ -126,8 +158,11 @@ function nativeConfig({ currentPageId = () => null, currentProjectId = () => nul
 }
 
 /** The editor tree a draft body (comment-composer.mjs) shows: its spans,
- * or an empty paragraph. */
-const draftDoc = (value) => decode(Array.isArray(value?.spans) ? value.spans : []).doc;
+ * or an empty paragraph.
+ * @param {CommentDraftBody} value
+ */
+const draftDoc = (value) =>
+  decode(value && typeof value === "object" && Array.isArray(value.spans) ? value.spans : []).doc;
 
 /**
  * `value` is the draft body: `{ text, spans }` or "" for an empty draft.
@@ -139,6 +174,7 @@ const draftDoc = (value) => decode(Array.isArray(value?.spans) ? value.spans : [
  * the Page's asset endpoint, and the draft gets the asset URL the way Page
  * Markdown does. `onUploadingChange(boolean)` lets the form hold Send while
  * an image uploads.
+ * @param {CommentRichTextProps} props
  */
 export function CommentRichText({
   value,
@@ -149,12 +185,23 @@ export function CommentRichText({
   images,
   onUploadingChange,
 }) {
-  const mount = useRef(null),
-    view = useRef(null),
-    compartment = useRef(new GardState.Compartment());
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const mount = useRef(null);
+  /** @type {import("react").RefObject<WordgardEditor | null>} */
+  const view = useRef(null);
+  const compartment = useRef(GardState.Compartment.define());
   const currentPageId = useContext(CurrentPage);
   const currentProjectId = useContext(CurrentProject);
-  const latest = useRef({ value, onChange, onError, disabled, images });
+  const latest = useRef({
+    value,
+    onChange,
+    onError,
+    disabled,
+    images,
+    onUploadingChange,
+    currentPageId,
+    currentProjectId,
+  });
   latest.current = {
     value,
     onChange,
@@ -166,43 +213,51 @@ export function CommentRichText({
     currentProjectId,
   };
   const lastValue = useRef(value);
+  /** @type {import("react").RefObject<ReturnType<typeof createCommentImageUploader> | null>} */
   const uploader = useRef(null);
-  const [editor, setEditor] = useState(null),
-    [format, setFormat] = useState({}),
-    [imageProblem, setImageProblem] = useState("");
-  const [link, setLink] = useState(null),
-    [href, setHref] = useState("");
+  const [editor, setEditor] = useState(/** @type {WordgardEditor | null} */ (null));
+  const [format, setFormat] = useState(/** @type {Record<string, boolean>} */ ({}));
+  const [imageProblem, setImageProblem] = useState("");
+  const [link, setLink] = useState(/** @type {{ from: number; to: number } | null} */ (null));
+  const [href, setHref] = useState("");
   const [linkError, setLinkError] = useState("");
+  /** @type {import("react").RefObject<HTMLInputElement | null>} */
   const linkInput = useRef(null);
   useEffect(() => {
     if (link) linkInput.current?.focus();
   }, [link]);
   // A phone tap focuses this textbox immediately after the composer mounts.
   useLayoutEffect(() => {
+    if (!mount.current) return;
     let alive = true;
+    /** @param {GardStateInstance} state */
     function refreshFormatting(state) {
       if (!alive) return;
       const selection = state.selection;
+      /** @type {Record<string, boolean>} */
       const next = Object.fromEntries(
-        controls.map(([name, , command, arg]) => [
-          name,
-          command === toggleList
-            ? listIsActive(arg)(state)
+        controls.map((control) => [
+          control.name,
+          control.kind === "list"
+            ? listIsActive(control.arg)(state)
             : selection.empty
-              ? !!arg.isInSet(state.sel.activeMarks)
+              ? !!control.arg.isInSet(state.sel.activeMarks)
               : !selection.ranges.some((range) =>
-                  canAddMarkInRange(state.doc, range.from, range.to, arg),
+                  canAddMarkInRange(state.doc, range.from, range.to, control.arg),
                 ),
         ]),
       );
       setFormat((previous) =>
-        controls.every(([name]) => previous[name] === next[name]) ? previous : next,
+        controls.every((control) => previous[control.name] === next[control.name])
+          ? previous
+          : next,
       );
     }
     // Where a pasted or dropped image will land, until its upload starts.
+    /** @type {{ pos: number; file: File } | null} */
     let landing = null;
-    const images = createCommentImageUploader({
-      pageId: latest.current.images?.pageId,
+    const imageUploader = createCommentImageUploader({
+      pageId: latest.current.images?.pageId ?? "",
       insert(asset, alt) {
         const pending = editor.state.field(uploadPreview, false);
         if (!alive || !pending || editor.state.readOnly)
@@ -229,7 +284,7 @@ export function CommentRichText({
             resolve: () => pos,
             src: "",
             name: file.name ?? "",
-            onCancel: () => images.cancel(),
+            onCancel: () => imageUploader.cancel(),
           };
           editor.dispatch({ effects: setUploadPreview.of(preview), annotations: quiet() });
           // A data: URL of the file shows while it uploads (the page CSP
@@ -240,7 +295,7 @@ export function CommentRichText({
               const current = editor.state.field(uploadPreview, false);
               if (
                 !alive ||
-                images.state.name !== "uploading" ||
+                imageUploader.state.name !== "uploading" ||
                 current?.resolve !== preview.resolve
               )
                 return;
@@ -248,7 +303,7 @@ export function CommentRichText({
                 effects: setUploadPreview.of({
                   ...preview,
                   resolve: () => current.pos,
-                  src: reader.result,
+                  src: typeof reader.result === "string" ? reader.result : "",
                 }),
                 annotations: quiet(),
               });
@@ -259,12 +314,17 @@ export function CommentRichText({
           editor.dispatch({ effects: setUploadPreview.of(null), annotations: quiet() });
       },
     });
-    uploader.current = images;
+    uploader.current = imageUploader;
+    /**
+     * @param {File[]} files
+     * @param {number} [pos]
+     * @returns {boolean}
+     */
     const acceptImages = (files, pos) => {
       if (!files.length || !latest.current.images) return false;
       if (latest.current.disabled) return true;
       landing = { pos: pos ?? editor.state.selection.to, file: files[0] };
-      const handled = images.accept(files, { canUpload: latest.current.images.canUpload });
+      const handled = imageUploader.accept(files, { canUpload: latest.current.images.canUpload });
       landing = null;
       return handled;
     };
@@ -295,7 +355,10 @@ export function CommentRichText({
           "aria-multiline": "true",
           ...PROSE_ENTRY_ATTRIBUTES,
         }),
-        Wordgard.exceptionSink.of((error) => latest.current.onError(error.message)),
+        Wordgard.exceptionSink.of((error) => {
+          const message = error instanceof Error ? error.message : String(error ?? "");
+          latest.current.onError(message);
+        }),
         Wordgard.transactionListener.of((transactions) => {
           if (!alive) return;
           for (const tr of transactions) {
@@ -304,10 +367,11 @@ export function CommentRichText({
             // Re-select rather than applying a stale range after another edit.
             setLink(null);
             setLinkError("");
-            if (images.state.name === "failed") images.cancel();
+            if (imageUploader.state.name === "failed") imageUploader.cancel();
             try {
-              const spans = encode(tr.state.doc),
-                draft = { text: commentDraftText(spans), spans };
+              /** @type {CommentSpan[]} */
+              const spans = encode(tr.state.doc);
+              const draft = { text: commentDraftText(spans), spans };
               lastValue.current = draft;
               latest.current.onChange(draft);
               // The content rule's limits (comment-content.mjs): text
@@ -319,7 +383,8 @@ export function CommentRichText({
                   : "",
               );
             } catch (error) {
-              latest.current.onError(error.message);
+              const message = error instanceof Error ? error.message : String(error ?? "");
+              latest.current.onError(message);
             }
           }
         }),
@@ -334,7 +399,7 @@ export function CommentRichText({
     refreshFormatting(editor.state);
     return () => {
       forget();
-      images.destroy();
+      imageUploader.destroy();
       latest.current.onUploadingChange?.(false);
       alive = false;
       uploader.current = null;
@@ -359,19 +424,24 @@ export function CommentRichText({
       annotations: quiet(),
     });
   }, [value]);
-  function run(command, arg) {
+  /** @param {ToolbarControl} control */
+  function run(control) {
     if (!editor?.editable) return;
     try {
-      Command.dispatch(editor, command, arg);
+      if (control.kind === "list") Command.dispatch(editor, toggleList, control.arg);
+      else Command.dispatch(editor, toggleMark, control.arg);
       editor.focus();
     } catch (error) {
-      onError(error.message);
+      const message = error instanceof Error ? error.message : String(error ?? "");
+      onError(message);
     }
   }
+  /** @param {import("react").KeyboardEvent<HTMLDivElement>} event */
   function toolbarKeys(event) {
     // Keys from a portaled child still bubble through its React parent; only
     // the toolbar's own buttons navigate here.
-    if (event.defaultPrevented || !event.currentTarget.contains(event.target)) return;
+    const targetNode = /** @type {Node | null} */ (event.target);
+    if (event.defaultPrevented || !event.currentTarget.contains(targetNode)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -379,8 +449,11 @@ export function CommentRichText({
       return;
     }
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    const buttons = [...event.currentTarget.querySelectorAll("button:not(:disabled)")];
-    const index = buttons.indexOf(event.target);
+    const buttons = /** @type {HTMLButtonElement[]} */ ([
+      ...event.currentTarget.querySelectorAll("button:not(:disabled)"),
+    ]);
+    const targetButton = /** @type {HTMLButtonElement | null} */ (event.target);
+    const index = targetButton ? buttons.indexOf(targetButton) : -1;
     if (!buttons.length || index < 0) return;
     event.preventDefault();
     buttons[
@@ -399,21 +472,24 @@ export function CommentRichText({
         aria-label={`${label} formatting`}
         onKeyDown={toolbarKeys}
       >
-        {controls.map(([name, Icon, command, arg]) => (
-          <button
-            key={name}
-            type="button"
-            className={`toolbar-button${format[name] ? " is-active" : ""}`}
-            title={name}
-            aria-label={name}
-            aria-pressed={Boolean(format[name])}
-            disabled={disabled}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => run(command, arg)}
-          >
-            <Icon size={16} aria-hidden="true" />
-          </button>
-        ))}
+        {controls.map((control) => {
+          const { name, Icon } = control;
+          return (
+            <button
+              key={name}
+              type="button"
+              className={`toolbar-button${format[name] ? " is-active" : ""}`}
+              title={name}
+              aria-label={name}
+              aria-pressed={Boolean(format[name])}
+              disabled={disabled}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => run(control)}
+            >
+              <Icon size={16} aria-hidden="true" />
+            </button>
+          );
+        })}
         <button
           type="button"
           className="toolbar-button"
@@ -506,22 +582,26 @@ export function CommentRichText({
   );
 }
 
+/** @param {CommentContentProps} props */
 export function CommentContent({ message, source }) {
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
   const mount = useRef(null);
   const currentPageId = useContext(CurrentPage);
   const currentProjectId = useContext(CurrentProject);
-  const current = useRef(null);
+  const current = useRef({ pageId: currentPageId, projectId: currentProjectId });
   current.current = { pageId: currentPageId, projectId: currentProjectId };
   const unavailable = message.content_error === "rich_text_unavailable";
   const [problem, setProblem] = useState(false);
   useEffect(() => {
     setProblem(false);
-    if (unavailable) return;
+    if (unavailable || !mount.current) return;
+    /** @type {WordgardEditor | undefined} */
     let editor;
     try {
+      const docSource = /** @type {A.Doc<Record<string, unknown>>} */ (source);
       editor = Wordgard.create({
         parent: mount.current,
-        doc: decode(A.spans(source, ["richText"])).doc,
+        doc: decode(A.spans(docSource, ["richText"])).doc,
         config: [
           ...nativeConfig({
             currentPageId: () => current.current.pageId,

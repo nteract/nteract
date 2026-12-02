@@ -1,3 +1,4 @@
+// @ts-check
 // A bare link to another of this deployment's Pages or Projects draws as a
 // chit: its glyph and the title this reader sees, or "Page unavailable".
 // Page blocks (WordgardEditor.jsx) and comments (CommentRichText.jsx) both
@@ -75,17 +76,59 @@ import { asking, pageTarget, projectTarget, refKey, settledOf } from "./page-ref
 import { PagesLink } from "./wordgard-model.mjs";
 import { chitRefs as tabRefs } from "./chit-refs.mjs";
 
-/** Measure the current visual anchor even after a peer's edits redraw the link. */
+/**
+ * @typedef {import("wordgard/doc").Mark} WordgardMark
+ * @typedef {import("wordgard/doc").Plot.Doc} WordgardDoc
+ * @typedef {import("wordgard/editor").Wordgard} WordgardEditor
+ * @typedef {import("wordgard/state").GardSelection} WordgardSelection
+ * @typedef {import("./page-refs.mjs").PageRefs} PageRefs
+ * @typedef {import("./page-refs.mjs").PageRefState} PageRefState
+ * @typedef {import("./page-refs.mjs").RefTarget} RefTarget
+ * @typedef {import("./page-refs.mjs").RefTargetKind} RefTargetKind
+ * @typedef {NonNullable<ReturnType<typeof linkedTarget>>} LinkedTarget
+ * @typedef {{
+ *   base: () => string | URL | undefined;
+ *   currentPageId: () => string | null;
+ *   currentProjectId: () => string | null;
+ * }} ChitPlace
+ * @typedef {{
+ *   from: number;
+ *   to: number;
+ *   href: string;
+ *   target: LinkedTarget;
+ * }} BareLinkRange
+ * @typedef {{
+ *   ranges: BareLinkRange[];
+ *   focused: boolean;
+ *   revealed: number[];
+ * }} ChitFieldValue
+ * @typedef {"readable" | "unavailable" | "failed" | "loading"} ChitLabelState
+ * @typedef {"draw" | "change" | "return"} LabeledLinkCause
+ * @typedef {{ href: string; kind: RefTargetKind; id: string }} ChitWidgetValue
+ * @typedef {{
+ *   href: string;
+ *   kind: RefTargetKind;
+ *   id: string;
+ *   label: HTMLSpanElement;
+ *   unsubscribe: (() => void) | null;
+ * }} ChitMount
+ */
+
+/** Measure the current visual anchor even after a peer's edits redraw the link.
+ * @param {WordgardEditor} editor
+ * @param {number} from
+ */
 export function linkAnchorRect(editor, from) {
   const { node } = editor.domAtPos(from, 1);
-  const element = node.nodeType === 1 ? node : node.parentElement;
+  const element = node.nodeType === 1 ? /** @type {Element} */ (node) : node.parentElement;
   // A closed chit's visible widget sits just before its hidden link text.
   const chit = element?.closest(".wg-chit-source")?.previousElementSibling;
   return chit?.matches("a.wg-chit") ? chit.getBoundingClientRect() : editor.coordsAtPos(from);
 }
 
 /** Where chits are drawn: the address the links resolve against, and what
- * is open now, whose own links stay plain. */
+ * is open now, whose own links stay plain.
+ * @type {import("wordgard/state").GardState.Facet<ChitPlace, ChitPlace>} */
 const chitPlace = GardState.Facet.define({
   combine: (values) =>
     values[0] ?? {
@@ -100,31 +143,45 @@ const chitPlace = GardState.Facet.define({
  * to, href, target }` in document order. `target` is linkedTarget's answer
  * for its href against `base`. A link's text may span several text nodes
  * (part of it bold); a link in a code block never counts.
+ * @param {WordgardDoc} doc
+ * @param {{
+ *   base: string | URL | undefined;
+ *   currentPageId?: string | null;
+ *   currentProjectId?: string | null;
+ * }} options
+ * @returns {BareLinkRange[]}
  */
 export function bareLinkRanges(doc, { base, currentPageId = null, currentProjectId = null }) {
+  /** @type {BareLinkRange[]} */
   const ranges = [];
+  /** @type {{ link: WordgardMark; from: number; to: number; text: string } | null} */
   let run = null;
   const close = () => {
     if (!run) return;
     const { link, from, to, text } = run;
     run = null;
-    const { href, title } = link.value ?? {};
-    if (title || typeof href !== "string" || text !== href) return;
+    const value = /** @type {{ href?: unknown; title?: unknown }} */ (link.value ?? {});
+    const { href, title } = value;
+    if (title || typeof href !== "string" || text !== href || base == null) return;
     const target = linkedTarget(href, base, { currentPageId, currentProjectId });
     if (target) ranges.push({ from, to, href, target });
   };
   doc.iterate((node, pos) => {
     if (node.type.hasRole(Node.Role.Code)) return false;
-    if (!node.isTextblock) return true;
+    if (!node.isPlot || !node.isTextblock) return true;
     let at = pos + 1;
     for (const child of node.content) {
-      const link = child.isText ? PagesLink.isInSet(child.marks) : null;
-      if (link && run && (run.link === link || run.link.eq(link)) && run.to === at) {
-        run.to += child.length;
-        run.text += child.param;
+      if (child.isText) {
+        const link = PagesLink.isInSet(child.marks);
+        if (link && run && (run.link === link || run.link.eq(link)) && run.to === at) {
+          run.to += child.length;
+          run.text += child.param;
+        } else {
+          close();
+          if (link) run = { link, from: at, to: at + child.length, text: String(child.param) };
+        }
       } else {
         close();
-        if (link) run = { link, from: at, to: at + child.length, text: String(child.param) };
       }
       at += child.length;
     }
@@ -136,7 +193,10 @@ export function bareLinkRanges(doc, { base, currentPageId = null, currentProject
 }
 
 /** The ranges `selection` reveals: an empty caret inside or at an edge, or
- * either end of a selection strictly inside. */
+ * either end of a selection strictly inside.
+ * @param {readonly BareLinkRange[]} ranges
+ * @param {Pick<WordgardSelection, "anchor" | "head">} selection
+ * @returns {BareLinkRange[]} */
 export function revealedBy(ranges, selection) {
   const { anchor, head } = selection;
   return ranges.filter(({ from, to }) =>
@@ -146,10 +206,16 @@ export function revealedBy(ranges, selection) {
   );
 }
 
+/** @type {import("wordgard/state").Transaction.Effect.Type<boolean>} */
 const chitFocus = Transaction.Effect.define();
 
+/**
+ * @param {WordgardDoc} doc
+ * @param {GardState} state
+ * @returns {BareLinkRange[]}
+ */
 const scan = (doc, state) => {
-  const place = state.facet(chitPlace);
+  const place = state.facet(chitPlace.reader);
   return bareLinkRanges(doc, {
     base: place.base(),
     currentPageId: place.currentPageId(),
@@ -157,20 +223,8 @@ const scan = (doc, state) => {
   });
 };
 
-/**
- * The chit field: `{ ranges, focused, revealed }`. `revealed` holds the
- * starts of the ranges shown as text. States and events:
- *
- * - a document change rescans `ranges`;
- * - a focus effect sets `focused`; losing it clears `revealed`;
- * - a local transaction that sets the selection, changes the document or
- *   moves focus recomputes `revealed` from the selection, when focused and
- *   editable;
- * - any other transaction (a peer's edit, a repaint) keeps the revealed
- *   ranges that still start where they did, mapped through the change, and
- *   never adds one.
- */
-export const chitField = GardState.Field.define({
+/** @type {import("wordgard/state").GardState.Field.Spec<ChitFieldValue>} */
+const chitFieldSpec = {
   create: (state) => ({ ranges: scan(state.doc, state), focused: false, revealed: [] }),
   update(value, tr) {
     let { ranges, focused, revealed } = value;
@@ -199,7 +253,22 @@ export const chitField = GardState.Field.define({
       return value;
     return { ranges, focused, revealed };
   },
-});
+};
+
+/**
+ * The chit field: `{ ranges, focused, revealed }`. `revealed` holds the
+ * starts of the ranges shown as text. States and events:
+ *
+ * - a document change rescans `ranges`;
+ * - a focus effect sets `focused`; losing it clears `revealed`;
+ * - a local transaction that sets the selection, changes the document or
+ *   moves focus recomputes `revealed` from the selection, when focused and
+ *   editable;
+ * - any other transaction (a peer's edit, a repaint) keeps the revealed
+ *   ranges that still start where they did, mapped through the change, and
+ *   never adds one.
+ */
+export const chitField = GardState.Field.define(chitFieldSpec);
 
 const hidden = Decoration.Range.wrapper("span", {
   attributes: { class: "wg-chit-source" },
@@ -208,7 +277,10 @@ const hidden = Decoration.Range.wrapper("span", {
   rank: 10,
 });
 
-/** The label a chit shows for its target's meta ref. */
+/** The label a chit shows for its target's meta ref.
+ * @param {RefTargetKind} kind
+ * @param {PageRefState | null | undefined} ref
+ * @returns {{ text: string | null; state: ChitLabelState }} */
 export function chitLabel(kind, ref) {
   const settled = ref ? settledOf(ref) : null;
   if (settled?.name === "readable")
@@ -223,7 +295,9 @@ export function chitLabel(kind, ref) {
 }
 
 /** Whether a chit should ask for `ref` again: never asked, stale, or failed
- * with its backoff passed. */
+ * with its backoff passed.
+ * @param {PageRefState | null | undefined} ref
+ * @returns {boolean} */
 export function needsAsking(ref) {
   if (!ref || ref.name === "idle") return true;
   if (ref.name === "readable" || ref.name === "unavailable") return ref.stale;
@@ -247,6 +321,9 @@ export function needsAsking(ref) {
  *
  * A request in flight, a fresh answer or a failure still backing off asks
  * nothing, whatever the cause.
+ * @param {PageRefState | null | undefined} ref
+ * @param {{ cause: LabeledLinkCause; visible?: boolean }} options
+ * @returns {boolean}
  */
 export function labeledLinkAsks(ref, { cause, visible = true }) {
   if (!ref || ref.name === "idle") return cause === "draw" || cause === "return";
@@ -267,7 +344,10 @@ export function labeledLinkAsks(ref, { cause, visible = true }) {
  * null. `target` is a `{ kind }` (shared/page-links.mjs linkedTarget's
  * answer, or a PageRefs target); null, for a link that names no other Page
  * or Project, draws none. Loading and a failure with no settled answer draw
- * none either; a refresh keeps the answer it refreshes, as chitLabel does. */
+ * none either; a refresh keeps the answer it refreshes, as chitLabel does.
+ * @param {{ kind: RefTargetKind } | null | undefined} target
+ * @param {PageRefState | null | undefined} ref
+ * @returns {string | null} */
 export function unavailableLabel(target, ref) {
   if (!target) return null;
   const { text, state } = chitLabel(target.kind, ref);
@@ -279,21 +359,27 @@ export const UNAVAILABLE_DESCRIPTION_IDS = Object.freeze({
   page: "pages-link-unavailable-page",
   project: "pages-link-unavailable-project",
 });
+/** @type {Set<string>} */
 const DESCRIPTION_TOKENS = new Set(Object.values(UNAVAILABLE_DESCRIPTION_IDS));
 
 /** The id describing an unavailable link to a `kind`. The first call in a
  * document puts both descriptions at the end of its body, hidden and outside
  * every editor, so they never enter a document, a copy or an editor's DOM;
- * referenced hidden text still describes the link. */
+ * referenced hidden text still describes the link.
+ * @param {RefTargetKind} kind
+ * @param {Document} document
+ * @returns {string} */
 function describedBy(kind, document) {
   const id = UNAVAILABLE_DESCRIPTION_IDS[kind];
   if (!document.getElementById(id)) {
     const holder = document.createElement("div");
     holder.hidden = true;
-    for (const [each, text] of [
+    /** @type {readonly [RefTargetKind, string][]} */
+    const descriptions = [
       ["page", "Page unavailable"],
       ["project", "Project unavailable"],
-    ]) {
+    ];
+    for (const [each, text] of descriptions) {
       const description = holder.appendChild(document.createElement("span"));
       description.id = UNAVAILABLE_DESCRIPTION_IDS[each];
       description.textContent = text;
@@ -304,7 +390,9 @@ function describedBy(kind, document) {
 }
 
 /** Set `link`'s marker: unavailable, described by `descriptionId`, or none
- * when it's null. Other `aria-describedby` tokens (the hover card's) stay. */
+ * when it's null. Other `aria-describedby` tokens (the hover card's) stay.
+ * @param {HTMLAnchorElement} link
+ * @param {string | null} descriptionId */
 function setMarker(link, descriptionId) {
   if (descriptionId) {
     if (link.dataset.linkState !== "unavailable") link.dataset.linkState = "unavailable";
@@ -327,23 +415,31 @@ const LABELED_LINKS = [
 
 /** Draw each labeled link under `root` from `refs` as they are now, clear
  * the marker from any <a> that no longer is one, and ask once for each
- * target labeledLinkAsks names for this pass's `cause`. */
+ * target labeledLinkAsks names for this pass's `cause`.
+ * @param {ParentNode} root
+ * @param {PageRefs} refs
+ * @param {{ cause: LabeledLinkCause; visible?: boolean }} options */
 export function markLabeledLinks(root, refs, { cause, visible = true }) {
+  /** @type {Map<string, RefTarget>} */
   const asks = new Map();
+  /** @type {Set<HTMLAnchorElement>} */
   const labeled = new Set();
-  for (const link of root.querySelectorAll(LABELED_LINKS)) {
+  for (const node of root.querySelectorAll(LABELED_LINKS)) {
+    const link = /** @type {HTMLAnchorElement} */ (node);
     if (link.closest(".wg-chit-source")) continue;
     labeled.add(link);
     const target = link.classList.contains(PROJECT_LINK_CLASS)
-      ? projectTarget(link.dataset.projectId)
-      : pageTarget(link.dataset.pageId);
+      ? projectTarget(/** @type {string} */ (link.dataset.projectId))
+      : pageTarget(/** @type {string} */ (link.dataset.pageId));
     const ref = refs.ref(target, "meta");
     if (labeledLinkAsks(ref, { cause, visible })) asks.set(refKey(target, "meta"), target);
     const unavailable = unavailableLabel(target, ref) !== null;
     setMarker(link, unavailable ? describedBy(target.kind, link.ownerDocument) : null);
   }
-  for (const link of root.querySelectorAll("a[data-link-state]"))
+  for (const node of root.querySelectorAll("a[data-link-state]")) {
+    const link = /** @type {HTMLAnchorElement} */ (node);
     if (!labeled.has(link)) setMarker(link, null);
+  }
   for (const target of asks.values()) refs.want(target, ["meta"]);
 }
 
@@ -351,13 +447,15 @@ export function markLabeledLinks(root, refs, { cause, visible = true }) {
 const tabVisible = () => globalThis.document?.visibilityState !== "hidden";
 
 /** The connected editors whose labeled links refresh when the reader comes
- * back to the tab. */
+ * back to the tab.
+ * @type {Set<WordgardEditor>} */
 const markedEditors = new Set();
 
 /** The reader came back to the tab: one "return" pass over every connected
  * editor. An ask moves its ref to requested, so a target linked from several
  * blocks is asked once, and a return that fires both focus and
- * visibilitychange asks once in all. */
+ * visibilitychange asks once in all.
+ * @param {Event} event */
 function returnToMarkedEditors(event) {
   if (event.type === "visibilitychange" && !tabVisible()) return;
   const refs = tabRefs();
@@ -367,7 +465,8 @@ function returnToMarkedEditors(event) {
 }
 
 /** One pair of listeners for the tab while any editor is connected, however
- * many blocks the Page has. */
+ * many blocks the Page has.
+ * @param {WordgardEditor} wg */
 function markEditor(wg) {
   markedEditors.add(wg);
   if (markedEditors.size !== 1) return;
@@ -375,6 +474,7 @@ function markEditor(wg) {
   globalThis.window?.addEventListener("focus", returnToMarkedEditors);
 }
 
+/** @param {WordgardEditor} wg */
 function unmarkEditor(wg) {
   if (!markedEditors.delete(wg) || markedEditors.size !== 0) return;
   globalThis.document?.removeEventListener("visibilitychange", returnToMarkedEditors);
@@ -391,7 +491,9 @@ function unmarkEditor(wg) {
  * with the account kept: its "change" pass repaints, taking lock markers
  * off the dropped refs, and asks nothing; no pass asks until the release. */
 const labeledLinkMarks = Wordgard.Plugin.define((wg) => {
+  /** @type {import("rxjs").Subscription | null} */
   let subscription = null;
+  /** @param {LabeledLinkCause} cause */
   const paint = (cause) => {
     const refs = tabRefs();
     if (refs) markLabeledLinks(wg.contentDOM, refs, { cause, visible: tabVisible() });
@@ -423,10 +525,13 @@ const labeledLinkMarks = Wordgard.Plugin.define((wg) => {
   };
 });
 
+/** @type {WeakMap<Element | Text, ChitMount>} */
 const mounted = new WeakMap();
 /** A chit's selection while the tab's refs are held. */
 const HELD = Symbol("held");
-const chit = Widget.define({
+
+/** @type {import("wordgard/editor").Widget.Spec<ChitWidgetValue>} */
+const chitWidgetSpec = {
   eq: (a, b) => a.href === b.href && a.kind === b.kind && a.id === b.id,
   render({ href, kind, id }, editor) {
     const dom = document.createElement("a");
@@ -440,7 +545,8 @@ const chit = Widget.define({
     const attributes = targetAttributes(
       kind === "project" ? { kind, projectId: id } : { kind, pageId: id },
     );
-    for (const [name, value] of Object.entries(attributes)) dom.setAttribute(name, value);
+    for (const [name, value] of Object.entries(attributes))
+      if (value !== undefined) dom.setAttribute(name, value);
     dom.classList.add("wg-chit");
     dom.setAttribute("href", linkDestination(href, globalThis.location?.href) ?? href);
     dom.setAttribute("target", "_blank");
@@ -479,23 +585,29 @@ const chit = Widget.define({
     if (entry) entry.unsubscribe = null;
   },
   propagateEvent: () => false,
-});
+};
 
-/** Draw `dom`'s label from the ref store as it is now. */
+const chit = Widget.define(chitWidgetSpec);
+
+/** Draw `dom`'s label from the ref store as it is now.
+ * @param {Element | Text} dom */
 function paint(dom) {
   const entry = mounted.get(dom);
   if (!entry) return;
+  const anchor = /** @type {HTMLAnchorElement} */ (dom);
   const target = entry.kind === "project" ? projectTarget(entry.id) : pageTarget(entry.id);
   const ref = tabRefs()?.ref(target, "meta");
   const { text, state } = chitLabel(entry.kind, ref);
   // A failed lookup shows the URL, so the link still says where it goes.
   const shown = text ?? entry.href;
   if (entry.label.textContent !== shown) entry.label.textContent = shown;
-  if (dom.dataset.state !== state) dom.dataset.state = state;
+  if (anchor.dataset.state !== state) anchor.dataset.state = state;
 }
 
 /** The field as drawn: a read-only block shows no URL, even in the
- * transaction that made it read-only. */
+ * transaction that made it read-only.
+ * @param {GardState} state
+ * @returns {ChitFieldValue} */
 const shown = (state) => {
   const value = state.field(chitField);
   return state.readOnly && value.revealed.length ? { ...value, revealed: [] } : value;
@@ -506,6 +618,8 @@ const shown = (state) => {
  * (labeledLinkMarks). `base()` is the address links resolve against (the
  * page's own, by default); `currentPageId()` and `currentProjectId()` name
  * what is open, whose own links stay plain links.
+ * @param {Partial<ChitPlace>} [options]
+ * @returns {import("wordgard/state").GardState.Extension[]}
  */
 export function pageChits({
   base = () => globalThis.location?.href,
@@ -531,7 +645,7 @@ export function pageChits({
       return Decoration.Range.set(
         ranges
           .filter((range) => !revealed.includes(range.from))
-          .map((range) => [hidden, range.from, range.to]),
+          .map((range) => /** @type {const} */ ([hidden, range.from, range.to])),
       );
     }),
     Decoration.Point.source.of((state) => {
@@ -539,7 +653,7 @@ export function pageChits({
       return Decoration.Point.set(
         ranges
           .filter((range) => !revealed.includes(range.from))
-          .map((range) => [
+          .map((range) => /** @type {const} */ ([
             Decoration.Point.widget(
               chit.of({
                 href: range.href,
@@ -549,7 +663,7 @@ export function pageChits({
               { side: -1 },
             ),
             range.from,
-          ]),
+          ])),
       );
     }),
   ];

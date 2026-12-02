@@ -1,3 +1,4 @@
+// @ts-check
 // Links to a Page's headings: the "#" beside a heading under the pointer
 // copies its link, a fragment in the address scrolls to its heading once the
 // Page has synced and drawn it, Back and Forward return to the entry's
@@ -42,6 +43,26 @@ import {
 import { routeIdOf } from "./heading-scroll.mjs";
 import { useStore } from "./store.mjs";
 
+/**
+ * @typedef {import("./heading-scroll.mjs").HeadingScroll} HeadingScroll
+ * @typedef {import("./heading-scroll.mjs").HeadingScrollTarget} HeadingScrollTarget
+ * @typedef {import("./heading-scroll.mjs").HeadingScrollEvent} HeadingScrollEvent
+ * @typedef {Extract<import("../shared/routes.mjs").PageRoute, { kind: "page" | "project" }>} InAppTargetRoute
+ * @typedef {{ anchor: string; text: string; top: number; left: number }} HoveredHeading
+ * @typedef {{
+ *   pageId?: string | null;
+ *   doc?: import("../types/pages.d.ts").PageDoc | null;
+ * }} HeadingAnchorsSession
+ * @typedef {{
+ *   article: import("react").RefObject<Element | null>;
+ *   session?: HeadingAnchorsSession | null;
+ *   projectId?: string | null;
+ *   scroll: HeadingScroll;
+ *   onOpenRoute: (route: InAppTargetRoute, anchor: string | null) => void;
+ *   onError?: (message: string) => void;
+ * }} HeadingAnchorsProps
+ */
+
 const BUTTON_SIZE = 24;
 /** How long the "#" stays after the pointer leaves its heading's row. */
 const HIDE_GRACE_MS = 150;
@@ -49,6 +70,10 @@ const HIDE_GRACE_MS = 150;
  * throttle history.replaceState, so not on every scroll event. */
 const SCROLL_RECORD_MS = 200;
 
+/**
+ * @param {Element} element
+ * @returns {Observable<void>}
+ */
 const mutations = (element) =>
   new Observable((subscriber) => {
     const observer = new MutationObserver(() => subscriber.next());
@@ -56,6 +81,10 @@ const mutations = (element) =>
     return () => observer.disconnect();
   });
 
+/**
+ * @param {Element} element
+ * @returns {Observable<void>}
+ */
 const resizes = (element) =>
   new Observable((subscriber) => {
     const observer = new ResizeObserver(() => subscriber.next());
@@ -63,7 +92,10 @@ const resizes = (element) =>
     return () => observer.disconnect();
   });
 
-/** Whether the document can scroll down to `y`. */
+/** Whether the document can scroll down to `y`.
+ * @param {number} y
+ * @returns {boolean}
+ */
 const reachable = (y) => y <= 0 || document.documentElement.scrollHeight - window.innerHeight >= y;
 
 /**
@@ -72,6 +104,7 @@ const reachable = (y) => y <= 0 || document.documentElement.scrollHeight - windo
  * this reports its target drawn and runs its scrolls. `onOpenRoute(route,
  * anchor)` opens another Page or Project (readPageRoute's answer) with a
  * heading to show.
+ * @param {HeadingAnchorsProps} props
  */
 export function HeadingAnchors({
   article,
@@ -82,8 +115,8 @@ export function HeadingAnchors({
   onError,
 }) {
   const scroll = useStore(scroller.store);
-  const [hovered, setHovered] = useState(null);
-  const latest = useRef(null);
+  const [hovered, setHovered] = useState(/** @type {HoveredHeading | null} */ (null));
+  const latest = useRef({ session, projectId, onOpenRoute, onError });
   latest.current = { session, projectId, onOpenRoute, onError };
   const pageId = session?.pageId ?? null;
 
@@ -91,19 +124,24 @@ export function HeadingAnchors({
     const doc = latest.current.session?.doc;
     return doc ? pageHeadingAnchors(doc) : [];
   };
+  /** @param {string} anchor */
   const targetElement = (anchor) =>
     headingElement(article.current, headingForAnchor(anchorsNow(), anchor));
-  /** Whether `target` is drawn and can be scrolled to now. */
+  /** Whether `target` is drawn and can be scrolled to now.
+   * @param {HeadingScrollTarget} target
+   * @returns {boolean}
+   */
   const targetReady = (target) =>
     target.kind === "anchor"
       ? !!targetElement(target.anchor)
       : !!article.current?.querySelector("wg-content") && reachable(target.y);
 
+  /** @param {HeadingScrollEvent} event */
   function dispatch(event) {
     const effects = scroller.dispatch(event);
     const state = scroller.store.snapshot();
     for (const effect of effects) {
-      if (effect !== "scroll" || !state.target) continue;
+      if (effect !== "scroll" || !("target" in state) || !state.target) continue;
       if (state.target.kind === "anchor")
         targetElement(state.target.anchor)?.scrollIntoView({ block: "start" });
       else window.scrollTo({ top: state.target.y, left: 0, behavior: "instant" });
@@ -170,11 +208,14 @@ export function HeadingAnchors({
     return () => subscription.unsubscribe();
   }, []);
 
-  /** Show heading `anchor` of the open Page and put it in the address. */
+  /** Show heading `anchor` of the open Page and put it in the address.
+   * @param {string} anchor
+   */
   function showHere(anchor) {
-    const routeId = shownRouteId() ?? latest.current.session?.pageId;
+    const routeId = shownRouteId() ?? latest.current.session?.pageId ?? null;
+    const state = /** @type {Record<string, unknown> | null} */ (history.state);
     writeRoute(`${location.pathname}${location.search}${anchorFragment(anchor)}`, {
-      state: history.state,
+      state,
     });
     scroller.request(routeId, anchor);
   }
@@ -183,9 +224,11 @@ export function HeadingAnchors({
   // a click on a link it edits (its link menu); a read-only Page's links and
   // the menu's Open link come here.
   useEffect(() => {
+    /** @param {MouseEvent} event */
     const click = (event) => {
       if (!isPlainNavigation(event)) return;
-      const link = event.target.closest?.("a[href]");
+      const targetEl = /** @type {Element | null} */ (event.target);
+      const link = targetEl?.closest?.("a[href]");
       if (!link || link.hasAttribute("download") || link.closest(".wordgard-widget")) return;
       if (!link.closest("[data-block-id], .link-popover")) return;
       const target = inAppLink(link.getAttribute("href"), location.href);
@@ -211,7 +254,9 @@ export function HeadingAnchors({
   useEffect(() => {
     const element = article.current;
     if (!element) return;
-    /** Where the pointer is, in the viewport, while it is over the article. */
+    /** Where the pointer is, in the viewport, while it is over the article.
+     * @type {{ x: number; y: number } | null}
+     */
     let pointer = null;
     /** Whether a key was pressed since the pointer last moved. */
     let typing = false;
@@ -219,6 +264,8 @@ export function HeadingAnchors({
      * The heading whose row holds (x, y) left of its text. The probe looks
      * at the article's middle, which a heading spanning the content column
      * covers, including one indented in a list item or quote.
+     * @param {number} x
+     * @param {number} y
      */
     const probeRow = (x, y) => {
       if (typeof document.elementFromPoint !== "function") return null;
@@ -230,7 +277,9 @@ export function HeadingAnchors({
       if (!position || position.heading.closest("td, th")) return null;
       return x < position.heading.getBoundingClientRect().left ? position : null;
     };
+    /** @type {import("../types/pages.d.ts").PageDoc | null} */
     let anchorsFor = null;
+    /** @type {ReturnType<typeof pageHeadingAnchors>} */
     let anchors = [];
     /** The open Page's anchors, computed again only when its doc changes. */
     const currentAnchors = () => {
@@ -241,7 +290,10 @@ export function HeadingAnchors({
       }
       return anchors;
     };
-    /** "keep" over the "#", the hovered heading's state, or null. */
+    /** "keep" over the "#", the hovered heading's state, or null.
+     * @param {{ target: Element | null; x: number; y: number }} sample
+     * @returns {HoveredHeading | "keep" | null}
+     */
     const resolve = ({ target, x, y }) => {
       const hit =
         target ??
@@ -275,21 +327,29 @@ export function HeadingAnchors({
             : heading.right - box.left - BUTTON_SIZE,
       };
     };
+    /**
+     * @param {HoveredHeading | null} a
+     * @param {HoveredHeading | null} b
+     * @returns {boolean}
+     */
     const sameSpot = (a, b) =>
       a === b || (!!a && !!b && a.anchor === b.anchor && a.top === b.top && a.left === b.left);
+    /** @param {HoveredHeading | "keep" | null} next */
     const show = (next) => {
       // Nothing shows once the pointer has left the article, even from a
       // sample taken before, or after a key until the pointer moves.
       if (next === "keep" || (next !== null && (pointer === null || typing))) return;
       setHovered((current) => (sameSpot(current, next) ? current : next));
     };
+    /** @param {Event} event */
     const fromPointer = (event) => {
-      const { clientX: x, clientY: y } = event;
+      const pointerEvent = /** @type {PointerEvent} */ (event);
+      const { clientX: x, clientY: y } = pointerEvent;
       // Browsers send pointerover when a scroll moves content under a still
       // pointer; only a pointer that moves ends typing.
       if (!pointer || pointer.x !== x || pointer.y !== y) typing = false;
       pointer = { x, y };
-      return { target: event.target, x, y };
+      return { target: /** @type {Element | null} */ (pointerEvent.target), x, y };
     };
     const subscription = merge(
       merge(fromEvent(element, "pointerover"), fromEvent(element, "pointermove")).pipe(
@@ -297,7 +357,10 @@ export function HeadingAnchors({
       ),
       fromEvent(window, "scroll", { passive: true }).pipe(
         filter(() => pointer !== null),
-        map(() => ({ target: null, ...pointer })),
+        map(() => {
+          const current = /** @type {{ x: number; y: number }} */ (pointer);
+          return { target: /** @type {Element | null} */ (null), x: current.x, y: current.y };
+        }),
       ),
     )
       .pipe(
@@ -330,6 +393,7 @@ export function HeadingAnchors({
 
   // A copy that works says nothing: the address bar already shows the
   // section's link. Only a failed copy reports.
+  /** @param {string} anchor */
   async function copy(anchor) {
     showHere(anchor);
     try {

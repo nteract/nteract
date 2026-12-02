@@ -1,9 +1,17 @@
+// @ts-check
 import { Command, deleteWord, moveByWord } from "wordgard/command";
 import { Wordgard } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
 import { CodeBlock, CodeBlockLanguage } from "./wordgard-model.mjs";
 import { languageFor } from "./code-highlight.mjs";
 import { lineEnd, lineStart, sourceOf } from "./wordgard-code-indent.mjs";
+
+/**
+ * @typedef {import("wordgard/doc").Pos.Plot} PosPlot
+ * @typedef {import("wordgard/state").GardState} GardState
+ * @typedef {import("wordgard/state").Transaction.Spec} TransactionSpec
+ * @typedef {{ from: number; to: number }} WordRange
+ */
 
 // Words in a code block are identifiers. Wordgard's own word is a run of
 // letters and digits, which is right for prose and splits `pages_catalog_tags`
@@ -25,7 +33,8 @@ const CLASSES = new Map([
   ["TypeScript", WITH_DOLLAR],
   ["CSS", WITH_HYPHEN],
 ]);
-const classFor = (language) => CLASSES.get(languageFor(language)?.name) ?? PLAIN;
+/** @param {unknown} language */
+const classFor = (language) => CLASSES.get(languageFor(language)?.name ?? "") ?? PLAIN;
 const JOINER = /[_$-]/;
 
 const segmenter = Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "word" }) : null;
@@ -33,9 +42,12 @@ const segmenter = Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 
 /** The words in a run of word characters, as offsets into the run. A run is
  * one word unless it holds text in a script that writes words without spaces,
  * such as Japanese in a comment. There the segmenter's boundaries apply, apart
- * from those beside a joining character: it splits `$name` and `font-size`. */
+ * from those beside a joining character: it splits `$name` and `font-size`.
+ * @param {string} run
+ * @returns {WordRange[]} */
 function wordsIn(run) {
   if (!segmenter) return [{ from: 0, to: run.length }];
+  /** @type {WordRange[]} */
   const words = [];
   let from = 0;
   for (const { index } of segmenter.segment(run)) {
@@ -47,10 +59,15 @@ function wordsIn(run) {
   return words;
 }
 
-/** The line that holds `offset` and its words, all as source offsets. */
+/** The line that holds `offset` and its words, all as source offsets.
+ * @param {string} source
+ * @param {number} offset
+ * @param {unknown} language
+ * @returns {{ from: number; to: number; words: WordRange[] }} */
 function lineWords(source, offset, language) {
   const from = lineStart(source, offset);
   const to = lineEnd(source, offset);
+  /** @type {WordRange[]} */
   const words = [];
   for (const run of source.slice(from, to).matchAll(classFor(language).run))
     for (const word of wordsIn(run[0]))
@@ -60,7 +77,11 @@ function lineWords(source, offset, language) {
 
 /** The word at `offset` in a code block's source, as `{ from, to }` offsets,
  * or null when no word touches it. `language` is the block's stored language.
- * Between two words, `bias` picks the one after (1) or before (-1). */
+ * Between two words, `bias` picks the one after (1) or before (-1).
+ * @param {string} source
+ * @param {number} offset
+ * @param {{ bias?: -1 | 1; language?: unknown }} [options]
+ * @returns {WordRange | null} */
 export function codeWordAt(source, offset, { bias = 1, language } = {}) {
   const touching = lineWords(source, offset, language).words.filter(
     (word) => word.from <= offset && offset <= word.to,
@@ -70,7 +91,12 @@ export function codeWordAt(source, offset, { bias = 1, language } = {}) {
 
 /** Where word motion from `offset` lands: the end of the next word going
  * forward, the start of the previous one going back. Null when no word lies
- * that way. */
+ * that way.
+ * @param {string} source
+ * @param {number} offset
+ * @param {boolean} forward
+ * @param {unknown} [language]
+ * @returns {number | null} */
 export function codeWordBoundary(source, offset, forward, language) {
   for (let at = offset; ; ) {
     const line = lineWords(source, at, language);
@@ -85,13 +111,19 @@ export function codeWordBoundary(source, offset, forward, language) {
 
 /** What word deletion removes at a caret, as `{ from, to }` offsets: the
  * whitespace beside the caret, then one run of word characters or one run of
- * other characters. It stays inside the line. Null at the line's edge. */
+ * other characters. It stays inside the line. Null at the line's edge.
+ * @param {string} source
+ * @param {number} offset
+ * @param {boolean} forward
+ * @param {unknown} [language]
+ * @returns {WordRange | null} */
 export function codeWordDeletion(source, offset, forward, language) {
   const { char } = classFor(language);
   const { from, to } = lineWords(source, offset, language);
   const chars = Array.from(forward ? source.slice(offset, to) : source.slice(from, offset));
   if (!forward) chars.reverse();
   let size = 0;
+  /** @type {"word" | "other" | null} */
   let run = null;
   for (const ch of chars) {
     const kind = /\s/.test(ch) ? null : char.test(ch) ? "word" : "other";
@@ -103,13 +135,22 @@ export function codeWordDeletion(source, offset, forward, language) {
   return forward ? { from: offset, to: offset + size } : { from: offset - size, to: offset };
 }
 
+/**
+ * @param {GardState} state
+ * @param {number} pos
+ * @returns {PosPlot | null}
+ */
 const codeBlockAt = (state, pos) => {
   const block = state.doc.resolve(pos).textblockParent;
   return block?.node.type === CodeBlock.type ? block : null;
 };
 
 /** What a double-click at `pos` selects in a code block: the word there, or a
- * caret when there is none. Null outside a code block. */
+ * caret when there is none. Null outside a code block.
+ * @param {GardState} state
+ * @param {number} pos
+ * @param {-1 | 1} [bias]
+ * @returns {GardSelection.Text | null} */
 export function codeWordSelection(state, pos, bias = 1) {
   const block = codeBlockAt(state, pos);
   if (!block) return null;
@@ -126,12 +167,17 @@ export function codeWordSelection(state, pos, bias = 1) {
  * for any other press. It is Wordgard's double-click gesture with the code
  * word in place of its own: a drag extends by whole words from the first one,
  * and Shift extends the selection that was there. A drag that leaves the code
- * block selects Wordgard's words from there on. */
+ * block selects Wordgard's words from there on.
+ * @param {Wordgard} wg
+ * @param {MouseEvent} event
+ * @returns {Wordgard.MouseSelectionStyle | null} */
 export function codeWordMouseSelection(wg, event) {
   if (event.button !== 0 || event.detail !== 2) return null;
+  /** @param {{ clientX: number; clientY: number }} coords */
   const posAt = ({ clientX, clientY }) => wg.posAtCoords({ x: clientX, y: clientY });
   // Wordgard's wordAt is null where no textblock holds the position; its own
   // gesture falls back to the nearest selection there.
+  /** @param {{ pos: number; side: -1 | 1 }} place */
   const wordAt = ({ pos, side }) =>
     codeWordSelection(wg.state, pos, side || 1) ??
     wg.state.wordAt(pos, side || 1) ??
@@ -179,7 +225,10 @@ const RIGHT_TO_LEFT =
  *
  * It moves through the source in order, which is the order on screen only
  * while every character runs one way. A block that holds right-to-left text
- * keeps Wordgard's motion, which follows the screen. */
+ * keeps Wordgard's motion, which follows the screen.
+ * @param {{ state: GardState }} target
+ * @param {{ dir: "left" | "right"; extend?: boolean }} param
+ * @returns {false | TransactionSpec} */
 export function moveByCodeWord({ state }, { dir, extend }) {
   const { selection } = state;
   if (!(selection instanceof GardSelection.Text)) return false;
@@ -210,7 +259,10 @@ export function moveByCodeWord({ state }, { dir, extend }) {
 }
 
 /** Word deletion at a caret in a code block. A selection, or a caret at the
- * line's edge, stays Wordgard's to delete. */
+ * line's edge, stays Wordgard's to delete.
+ * @param {{ state: GardState }} target
+ * @param {"forward" | "backward"} dir
+ * @returns {false | TransactionSpec} */
 export function deleteCodeWord({ state }, dir) {
   const { selection } = state;
   if (state.readOnly || !selection.isCursor) return false;

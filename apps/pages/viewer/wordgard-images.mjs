@@ -1,3 +1,4 @@
+// @ts-check
 import { Elt } from "wordgard/doc";
 import { Decoration, Widget } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
@@ -8,11 +9,40 @@ import { imageLifecycle } from "./image-lifecycle.mjs";
 import { maximizeButton } from "./diagram-icons.mjs";
 import { openImageViewer } from "./diagram-viewer.mjs";
 
-/** Events on the image's own controls (Comment and Expand) are the image's;
- * everything else reaches Wordgard, which selects the node. */
-export const imageEventReachesEditor = (event) =>
-  !event.target?.closest?.(".wordgard-diagram-actions");
+/**
+ * @typedef {import("./embed-discussion.mjs").EmbedComments} EmbedComments
+ * @typedef {import("./image-lifecycle.mjs").ImageAttrs} ImageAttrs
+ * @typedef {ImageAttrs & { align?: unknown }} ImageNodeAttrs
+ * @typedef {{
+ *   attrs: ImageNodeAttrs;
+ *   comments: EmbedComments | null;
+ *   expand: boolean;
+ * }} ImageWidgetValue
+ * @typedef {{
+ *   lifecycle: ReturnType<typeof imageLifecycle>;
+ *   viewer: { close(): void } | null;
+ *   comment: HTMLButtonElement | null;
+ * }} ImageMountState
+ */
 
+/**
+ * @param {EventTarget | null} target
+ * @param {string} selector
+ * @returns {Element | null}
+ */
+const closestElement = (target, selector) => {
+  const el = /** @type {{ closest?: (s: string) => Element | null } | null} */ (target);
+  return el?.closest?.(selector) ?? null;
+};
+
+/** Events on the image's own controls (Comment and Expand) are the image's;
+ * everything else reaches Wordgard, which selects the node.
+ * @param {Event} event
+ * @returns {boolean} */
+export const imageEventReachesEditor = (event) =>
+  !closestElement(event.target, ".wordgard-diagram-actions");
+
+/** @param {MouseEvent} event */
 const plainClick = (event) =>
   !event.defaultPrevented &&
   event.button === 0 &&
@@ -21,7 +51,11 @@ const plainClick = (event) =>
   !event.ctrlKey &&
   !event.altKey;
 
+/** @type {WeakMap<Node, ImageMountState>} */
 const mounted = new WeakMap();
+
+/** @type {readonly ("src" | "dark_src" | "alt" | "title")[]} */
+const IMAGE_COMPARE_KEYS = ["src", "dark_src", "alt", "title"];
 
 /**
  * One image node: the img the lifecycle draws, and its corner controls.
@@ -31,10 +65,11 @@ const mounted = new WeakMap();
  * - Expand opens the loaded image in the expanded viewer.
  * - Comment, with `comments`, selects the node and opens the composer. It
  *   shows only while `comments.allowed()`.
+ * @type {Widget.Type<ImageWidgetValue>}
  */
 const image = Widget.define({
   eq: (a, b) =>
-    ["src", "dark_src", "alt", "title"].every((key) => a.attrs[key] === b.attrs[key]) &&
+    IMAGE_COMPARE_KEYS.every((key) => a.attrs[key] === b.attrs[key]) &&
     a.comments === b.comments &&
     a.expand === b.expand,
   render({ attrs, comments, expand }, editor) {
@@ -53,9 +88,11 @@ const image = Widget.define({
         if (expandButton) expandButton.hidden = phase !== "ready";
       },
     });
+    /** @type {ImageMountState} */
     const state = { lifecycle, viewer: null, comment: null };
     mounted.set(dom, state);
 
+    /** @param {HTMLElement | null} opener */
     const open = (opener) => {
       const img = lifecycle.image;
       if (!expand || !img) return false;
@@ -139,19 +176,21 @@ const image = Widget.define({
  * Draw Page images. `expand` adds the Expand control and the click and
  * double-click that open the expanded viewer. `comments`
  * (`{ allowed, open(dom) }`) adds Comment on image.
+ * @param {{ comments?: EmbedComments | null; expand?: boolean }} [options]
  */
 export const wordgardImages = ({ comments = null, expand = false } = {}) =>
   Decoration.Tag.shape(
     PagesImage,
     (tag) => {
-      const { align } = tag.param;
+      const attrs = /** @type {ImageNodeAttrs} */ (tag.param);
+      const { align } = attrs;
       return Elt.mk(
         "span",
         {
           class: "pages-image-node",
           ...(validAlignment(align) && { "data-image-align": align }),
         },
-        [image.of({ attrs: tag.param, comments, expand })],
+        [image.of({ attrs, comments, expand })],
       );
     },
     { atom: true },
