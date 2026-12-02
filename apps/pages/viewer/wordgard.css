@@ -1474,6 +1474,9 @@ div.pages-equation .pages-equation-rendered {
 .pages-equation-status.is-error {
   color: var(--destructive);
 }
+.pages-equation-btn[hidden] {
+  display: none;
+}
 .pages-equation-btn {
   display: inline-flex;
   align-items: center;
@@ -1509,7 +1512,7 @@ div.pages-equation .pages-equation-rendered {
 /* Anchored inline equation popover (matches LinkPopover surface and tokens). */
 .math-popover {
   position: fixed;
-  z-index: 60;
+  z-index: 100;
   width: min(360px, calc(100vw - 24px));
   padding: 10px;
   border: 1px solid var(--line);

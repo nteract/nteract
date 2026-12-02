@@ -184,9 +184,19 @@ export function transitionMathEditor(
 
 export function decideMathCommit(
   state: MathEditorState,
-  options: { allowEmptyRevert?: boolean; forceOverwrite?: boolean } = {},
+  options: {
+    allowEmptyRevert?: boolean;
+    forceOverwrite?: boolean;
+    syntaxError?: string | null;
+    rejectSyntaxError?: boolean;
+  } = {},
 ): MathCommitDecision {
-  const { allowEmptyRevert = false, forceOverwrite = false } = options;
+  const {
+    allowEmptyRevert = false,
+    forceOverwrite = false,
+    syntaxError = null,
+    rejectSyntaxError = false,
+  } = options;
   if (state.name === "idle") return { action: "close" };
 
   if (state.name === "conflict") {
@@ -201,12 +211,16 @@ export function decideMathCommit(
       : { action: "invalid", message: invalidEquationMessage(state.display) };
   }
 
+  if (state.name === "editing" && state.draft === state.originalTex) {
+    return { action: "close" };
+  }
+
   if (!validEquation(state.draft, !state.display)) {
     return { action: "invalid", message: invalidEquationMessage(state.display) };
   }
 
-  if (state.name === "editing" && state.draft === state.originalTex) {
-    return { action: "close" };
+  if (rejectSyntaxError && syntaxError) {
+    return { action: "invalid", message: syntaxError };
   }
 
   return {

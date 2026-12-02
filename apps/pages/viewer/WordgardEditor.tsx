@@ -1774,9 +1774,12 @@ export function WordgardEditor(props: WordgardEditorProps) {
   );
 
   const handleMathCommit = useCallback(
-    (options: { allowEmptyRevert: boolean; forceOverwrite: boolean; returnFocus: boolean }) => {
-      if (view.current) commitMathEditor(view.current, options);
-    },
+    (options: {
+      allowEmptyRevert: boolean;
+      forceOverwrite: boolean;
+      rejectSyntaxError?: boolean;
+      returnFocus: boolean;
+    }) => (view.current ? commitMathEditor(view.current, options) : false),
     [],
   );
 

@@ -32,6 +32,10 @@ for (const name of [
   if (dom.window[name]) globalThis[name] ??= dom.window[name];
 }
 globalThis.PointerEvent ??= dom.window.MouseEvent;
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  disconnect() {}
+};
 
 const emptyRect = () => ({
   top: 0,
@@ -60,9 +64,14 @@ const {
   mathEditorField,
   mathShapes,
   openMathEditor,
+  preloadKatex,
   updateMathDraft,
   wordgardMathEditing,
 } = await import("./wordgard-math.ts");
+const React = await import("react");
+const { act } = React;
+const { createRoot } = await import("react-dom/client");
+const { MathPopover } = await import("./MathPopover.tsx");
 
 function createMathEditor({ readOnly = false } = {}) {
   const spans = [
@@ -309,5 +318,252 @@ test("readOnly equations expose no edit buttons", () => {
     assert.ok(editor.dom.querySelector(".pages-equation-copy"));
   } finally {
     editor.dom.remove();
+  }
+});
+
+test("deleting the first of two adjacent identical display equations never targets its neighbor", () => {
+  const spans = [
+    {
+      type: "block",
+      value: { type: "display-math", parents: [], attrs: { tex: "a" }, isEmbed: false },
+    },
+    {
+      type: "block",
+      value: { type: "display-math", parents: [], attrs: { tex: "a" }, isEmbed: false },
+    },
+  ];
+  const state = GardState.create({
+    doc: decode(spans).doc,
+    config: [
+      ...schema.elements.map((e) => GardState.schemaElement.of(e)),
+      ...mathShapes,
+      ...wordgardMathEditing(),
+    ],
+  });
+  const editor = new Wordgard({ state, parent: document.body });
+  editor.flush();
+  try {
+    const first = findMathPos(editor.state.doc, DisplayMath);
+    openMathEditor(editor, first.pos, { display: true });
+    editor.flush();
+
+    updateMathDraft(editor, "mine");
+    editor.flush();
+
+    // Peer deletes the first display equation while the second (`a`) slides into its offset.
+    editor.dispatch({ changes: { from: first.pos, to: first.pos + 1, insert: [] } });
+    editor.flush();
+
+    const active = editor.state.field(mathEditorField);
+    assert.equal(active.name, "conflict");
+    assert.equal(active.pos, null, "deleted equation has no commit target");
+    assert.equal(active.draft, "mine", "local draft stays available to copy");
+
+    // Neither normal commit nor overwrite can touch the surviving neighbor.
+    assert.equal(commitMathEditor(editor, { forceOverwrite: true }), false);
+    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "a");
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("Ctrl+Enter and Cmd+Enter do not silently overwrite a display conflict", () => {
+  const editor = createMathEditor();
+  try {
+    const displayInfo = findMathPos(editor.state.doc, DisplayMath);
+    openMathEditor(editor, displayInfo.pos, { display: true });
+    editor.flush();
+
+    const textarea = editor.dom.querySelector(".pages-equation-card textarea");
+    textarea.value = "mine";
+    textarea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    editor.flush();
+
+    // Peer edits the same equation to `peer`.
+    editor.dispatch({
+      changes: {
+        from: displayInfo.pos,
+        to: displayInfo.pos + 1,
+        insert: [DisplayMath.of("peer")],
+      },
+    });
+    editor.flush();
+
+    const currentTextarea = editor.dom.querySelector(".pages-equation-card textarea");
+    currentTextarea.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
+    );
+    currentTextarea.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }),
+    );
+    editor.flush();
+
+    assert.equal(editor.state.field(mathEditorField).name, "conflict");
+    assert.equal(findMathPos(editor.state.doc, DisplayMath).tex, "peer");
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("clicking outside keeps a display equation open when LaTeX has a KaTeX parse error", async () => {
+  await preloadKatex();
+  const editor = createMathEditor();
+  try {
+    const displayInfo = findMathPos(editor.state.doc, DisplayMath);
+    openMathEditor(editor, displayInfo.pos, { display: true });
+    editor.flush();
+
+    const textarea = editor.dom.querySelector(".pages-equation-card textarea");
+    textarea.value = "\\frac{";
+    textarea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    editor.flush();
+
+    const outside = document.createElement("p");
+    document.body.append(outside);
+    try {
+      outside.dispatchEvent(new dom.window.MouseEvent("pointerdown", { bubbles: true }));
+      editor.flush();
+
+      const active = editor.state.field(mathEditorField);
+      assert.equal(active.name, "editing", "card stays open on click-away with parse error");
+      assert.ok(active.error, "KaTeX parse error is surfaced");
+      assert.equal(document.activeElement, textarea, "textarea keeps focus so Escape/edits work");
+      assert.equal(
+        findMathPos(editor.state.doc, DisplayMath).tex,
+        "\\frac{1}{2}",
+        "incomplete LaTeX is not saved on click-away",
+      );
+
+      // Escape still closes the card when focus has moved to one of its buttons.
+      const cancelBtn = editor.dom.querySelector(".pages-equation-card .pages-equation-btn");
+      assert.ok(cancelBtn);
+      cancelBtn.focus();
+      cancelBtn.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+      editor.flush();
+      assert.equal(editor.state.field(mathEditorField).name, "idle");
+    } finally {
+      outside.remove();
+    }
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("MathPopover ignores IME composition keys and reserves forceOverwrite for the Overwrite button", () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const commits = [];
+  const cancels = [];
+
+  try {
+    const baseState = {
+      name: "editing",
+      session: 1,
+      pos: 5,
+      originalTex: "x^2",
+      draft: "\\text{日本}",
+      display: false,
+      entrySide: "end",
+      error: null,
+      remoteTex: null,
+    };
+
+    act(() => {
+      root.render(
+        React.createElement(MathPopover, {
+          state: baseState,
+          getAnchorRect: () => ({
+            top: 40,
+            bottom: 60,
+            left: 40,
+            right: 80,
+            width: 40,
+            height: 20,
+            x: 40,
+            y: 40,
+            toJSON: () => ({}),
+          }),
+          onDraftChange: () => null,
+          onCommit: (opts) => {
+            commits.push(opts);
+            return true;
+          },
+          onDelete: () => {},
+          onCancel: (focus) => cancels.push(focus),
+        }),
+      );
+    });
+
+    const input = document.body.querySelector(".math-popover-input");
+    assert.ok(input);
+
+    // IME Enter and Escape must not submit or cancel.
+    act(() => {
+      input.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Enter",
+          isComposing: true,
+          bubbles: true,
+        }),
+      );
+      input.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          isComposing: true,
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(commits.length, 0);
+    assert.equal(cancels.length, 0);
+
+    // Switch popover into conflict state: Enter must NOT pass forceOverwrite: true.
+    act(() => {
+      root.render(
+        React.createElement(MathPopover, {
+          state: { ...baseState, name: "conflict", remoteTex: "peer" },
+          getAnchorRect: () => ({
+            top: 40,
+            bottom: 60,
+            left: 40,
+            right: 80,
+            width: 40,
+            height: 20,
+            x: 40,
+            y: 40,
+            toJSON: () => ({}),
+          }),
+          onDraftChange: () => null,
+          onCommit: (opts) => {
+            commits.push(opts);
+            return true;
+          },
+          onDelete: () => {},
+          onCancel: (focus) => cancels.push(focus),
+        }),
+      );
+    });
+
+    act(() => {
+      input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    assert.equal(commits.length, 1);
+    assert.equal(commits[0].forceOverwrite, false);
+
+    // Explicitly clicking the Overwrite button passes forceOverwrite: true.
+    const overwriteBtn = document.body.querySelector(".math-popover .pages-equation-btn-primary");
+    assert.equal(overwriteBtn.textContent, "Overwrite");
+    act(() => {
+      overwriteBtn.click();
+    });
+    assert.equal(commits.length, 2);
+    assert.equal(commits[1].forceOverwrite, true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
   }
 });

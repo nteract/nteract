@@ -49,6 +49,35 @@ function cleanKatexError(error: unknown): string {
   return raw.replace(/^KaTeX parse error:\s*/i, "").trim() || "Invalid LaTeX";
 }
 
+/** Preload the lazy KaTeX module so subsequent syntax checks run synchronously. */
+export function preloadKatex(): Promise<void> {
+  return loadKatex().then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
+/**
+ * Validate LaTeX syntax synchronously once KaTeX has loaded. Returns the
+ * cleaned parse error message when invalid, or null when valid or before KaTeX
+ * is loaded.
+ */
+export function validateMathSyntax(tex: string, display: boolean): string | null {
+  if (!katexLoaded || !tex.trim()) return null;
+  try {
+    katexLoaded.renderToString(tex, {
+      displayMode: display,
+      output: "mathml",
+      trust: false,
+      throwOnError: true,
+      maxSize: 20,
+    });
+    return null;
+  } catch (error) {
+    return cleanKatexError(error);
+  }
+}
+
 function renderWithKatex(
   katex: KatexModule,
   target: HTMLElement,
@@ -128,24 +157,44 @@ export function renderMathPreview(
 
 const mathEditorEffect = Transaction.Effect.define<MathEditorEvent>();
 
+function exactMathNodeAt(
+  doc: GardState["doc"],
+  pos: number,
+  display?: boolean,
+): { pos: number; tex: string; display: boolean } | null {
+  if (pos < 0 || pos >= doc.length) return null;
+  const node = doc.resolve(pos).nodeAfter;
+  if (!node?.isLeaf) return null;
+  if (node.type === DisplayMath && (display === undefined || display === true)) {
+    return { pos, tex: String(node.param), display: true };
+  }
+  if (node.type === InlineMath && (display === undefined || display === false)) {
+    return { pos, tex: String(node.param), display: false };
+  }
+  return null;
+}
+
 function mathNodeAt(
   doc: GardState["doc"],
   pos: number,
   display?: boolean,
 ): { pos: number; tex: string; display: boolean } | null {
-  const matches = (candidatePos: number) => {
-    if (candidatePos < 0 || candidatePos >= doc.length) return null;
-    const node = doc.resolve(candidatePos).nodeAfter;
-    if (!node?.isLeaf) return null;
-    if (node.type === DisplayMath && (display === undefined || display === true)) {
-      return { pos: candidatePos, tex: String(node.param), display: true };
+  return exactMathNodeAt(doc, pos, display) ?? exactMathNodeAt(doc, pos - 1, display);
+}
+
+function findInPlaceMathReplacement(
+  changes: ChangeSet,
+  oldPos: number,
+  doc: GardState["doc"],
+  display: boolean,
+): { pos: number; tex: string; display: boolean } | null {
+  let replacement: { pos: number; tex: string; display: boolean } | null = null;
+  changes.iterChanges((fromA, toA, fromB, toB) => {
+    if (fromA === oldPos && toA === oldPos + 1 && toB - fromB === 1) {
+      replacement = exactMathNodeAt(doc, fromB, display);
     }
-    if (node.type === InlineMath && (display === undefined || display === false)) {
-      return { pos: candidatePos, tex: String(node.param), display: false };
-    }
-    return null;
-  };
-  return matches(pos) ?? matches(pos - 1);
+  });
+  return replacement;
 }
 
 export const mathEditorField = GardState.Field.define<MathEditorState>({
@@ -157,17 +206,22 @@ export const mathEditorField = GardState.Field.define<MathEditorState>({
       if (next.pos !== null) {
         const preservedPos = tr.changes.mapPos(next.pos, 1, "after");
         if (preservedPos !== null) {
-          const found = mathNodeAt(tr.state.doc, preservedPos, next.display);
+          const found = exactMathNodeAt(tr.state.doc, preservedPos, next.display);
           next = transitionMathEditor(next, {
             type: "docChanged",
             nextPos: found ? found.pos : null,
             currentTex: found ? found.tex : null,
           });
         } else {
-          // The leaf at `next.pos` was replaced or deleted. Check whether a
-          // peer replaced it in place with the same math node type.
-          const replacedPos = tr.changes.mapPos(next.pos, -1);
-          const found = mathNodeAt(tr.state.doc, replacedPos, next.display);
+          // Only treat an exact 1-for-1 leaf replacement at `[pos, pos + 1]`
+          // as a peer edit to this equation; deletions leave `nextPos: null`
+          // so a surviving neighbor sliding into the gap is never targeted.
+          const found = findInPlaceMathReplacement(
+            tr.changes,
+            next.pos,
+            tr.state.doc,
+            next.display,
+          );
           next = transitionMathEditor(next, {
             type: "docChanged",
             nextPos: found ? found.pos : null,
@@ -265,7 +319,12 @@ export function openMathEditor(
   let targetPos = pos;
   if (isActiveMathEditor(current) && current.pos !== pos) {
     if (current.name === "conflict") return false;
-    const prevDecision = decideMathCommit(current, { allowEmptyRevert: true });
+    const syntaxError = validateMathSyntax(current.draft, current.display);
+    const prevDecision = decideMathCommit(current, {
+      allowEmptyRevert: true,
+      syntaxError,
+      rejectSyntaxError: true,
+    });
     if (prevDecision.action === "commit") {
       const nodeType = prevDecision.display ? DisplayMath : InlineMath;
       const tr = wg.state.update({
@@ -284,6 +343,12 @@ export function openMathEditor(
         effects: mathEditorEffect.of({ type: "close" }),
         annotations: Transaction.addToHistory.of(false),
       });
+    } else if (prevDecision.action === "invalid") {
+      wg.dispatch({
+        effects: mathEditorEffect.of({ type: "setError", error: prevDecision.message }),
+        annotations: Transaction.addToHistory.of(false),
+      });
+      return false;
     } else {
       return false;
     }
@@ -344,13 +409,29 @@ export function closeMathEditor(wg: Wordgard, options: { returnFocus?: boolean }
 
 export function commitMathEditor(
   wg: Wordgard,
-  options: { allowEmptyRevert?: boolean; forceOverwrite?: boolean; returnFocus?: boolean } = {},
+  options: {
+    allowEmptyRevert?: boolean;
+    forceOverwrite?: boolean;
+    rejectSyntaxError?: boolean;
+    returnFocus?: boolean;
+  } = {},
 ): boolean {
-  const { allowEmptyRevert = false, forceOverwrite = false, returnFocus = false } = options;
+  const {
+    allowEmptyRevert = false,
+    forceOverwrite = false,
+    rejectSyntaxError = false,
+    returnFocus = false,
+  } = options;
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current)) return false;
 
-  const decision = decideMathCommit(current, { allowEmptyRevert, forceOverwrite });
+  const syntaxError = rejectSyntaxError ? validateMathSyntax(current.draft, current.display) : null;
+  const decision = decideMathCommit(current, {
+    allowEmptyRevert,
+    forceOverwrite,
+    syntaxError,
+    rejectSyntaxError,
+  });
   if (decision.action === "invalid") {
     wg.dispatch({
       effects: mathEditorEffect.of({ type: "setError", error: decision.message }),
@@ -366,7 +447,7 @@ export function commitMathEditor(
     return true;
   }
 
-  const found = mathNodeAt(wg.state.doc, decision.pos, decision.display);
+  const found = exactMathNodeAt(wg.state.doc, decision.pos, decision.display);
   if (!found) {
     wg.dispatch({
       effects: mathEditorEffect.of({ type: "docChanged", nextPos: null, currentTex: null }),
@@ -391,7 +472,7 @@ export function deleteMathEditorNode(wg: Wordgard): boolean {
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current) || current.pos === null) return false;
   if (current.name === "conflict") return false;
-  const found = mathNodeAt(wg.state.doc, current.pos, current.display);
+  const found = exactMathNodeAt(wg.state.doc, current.pos, current.display);
   if (!found) {
     closeMathEditor(wg, { returnFocus: true });
     return false;
@@ -677,13 +758,13 @@ const displayMathEditorWidget = Widget.define<{
     });
 
     textarea.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         event.stopPropagation();
-        const st = wg.state.field(mathEditorField, false);
         commitMathEditor(wg, {
           allowEmptyRevert: false,
-          forceOverwrite: st?.name === "conflict",
+          forceOverwrite: false,
           returnFocus: true,
         });
         return;
@@ -698,6 +779,15 @@ const displayMathEditorWidget = Widget.define<{
         event.preventDefault();
         event.stopPropagation();
         deleteMathEditorNode(wg);
+      }
+    });
+
+    card.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMathEditor(wg, { returnFocus: true });
       }
     });
 
@@ -743,7 +833,15 @@ const displayMathEditorWidget = Widget.define<{
       const st = wg.state.field(mathEditorField, false);
       if (!st || !isActiveMathEditor(st) || st.session !== session) return;
       if (st.name === "conflict") return;
-      commitMathEditor(wg, { allowEmptyRevert: true, returnFocus: false });
+      const committed = commitMathEditor(wg, {
+        allowEmptyRevert: true,
+        rejectSyntaxError: true,
+        returnFocus: false,
+      });
+      if (!committed) {
+        event.preventDefault();
+        textarea.focus({ preventScroll: true });
+      }
     };
 
     displayCardCleanup.set(card, () => {

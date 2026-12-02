@@ -15,8 +15,9 @@ export type MathPopoverProps = {
   onCommit: (options: {
     allowEmptyRevert: boolean;
     forceOverwrite: boolean;
+    rejectSyntaxError?: boolean;
     returnFocus: boolean;
-  }) => void;
+  }) => boolean;
   onDelete: () => void;
   onCancel: (returnFocus: boolean) => void;
 };
@@ -64,8 +65,8 @@ export function MathPopover({
       const viewport = window.visualViewport;
       const viewLeft = (viewport?.offsetLeft ?? 0) + 12;
       const viewTop = (viewport?.offsetTop ?? 0) + 12;
-      const viewRight = viewLeft + (viewport?.width ?? innerWidth) - 24;
-      const viewBottom = viewTop + (viewport?.height ?? innerHeight) - 24;
+      const viewRight = viewLeft + (viewport?.width ?? window.innerWidth) - 24;
+      const viewBottom = viewTop + (viewport?.height ?? window.innerHeight) - 24;
       const bounds = box.getBoundingClientRect();
       const anchor = getAnchorRect();
 
@@ -114,7 +115,16 @@ export function MathPopover({
       // Clicking another equation lets its click handler commit and switch cleanly.
       if (eventTarget.closest?.(".pages-equation")) return;
       if (isConflict) return;
-      onCommit({ allowEmptyRevert: true, forceOverwrite: false, returnFocus: false });
+      const committed = onCommit({
+        allowEmptyRevert: true,
+        forceOverwrite: false,
+        rejectSyntaxError: true,
+        returnFocus: false,
+      });
+      if (!committed) {
+        event.preventDefault();
+        inputRef.current?.focus({ preventScroll: true });
+      }
     };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
@@ -126,6 +136,7 @@ export function MathPopover({
   };
 
   const handleKeyDown = (event: import("react").KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -137,7 +148,7 @@ export function MathPopover({
       event.stopPropagation();
       onCommit({
         allowEmptyRevert: false,
-        forceOverwrite: isConflict,
+        forceOverwrite: false,
         returnFocus: true,
       });
       return;
@@ -170,6 +181,7 @@ export function MathPopover({
       role="dialog"
       aria-label="Edit equation"
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
@@ -180,11 +192,6 @@ export function MathPopover({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          onCommit({
-            allowEmptyRevert: false,
-            forceOverwrite: isConflict,
-            returnFocus: true,
-          });
         }}
       >
         {isMultiline ? (
@@ -228,7 +235,17 @@ export function MathPopover({
               {isConflict ? (state.pos === null ? "Close" : "Discard") : "Cancel"}
             </button>
             {(!isConflict || state.pos !== null) && (
-              <button type="submit" className="pages-equation-btn pages-equation-btn-primary">
+              <button
+                type="button"
+                className="pages-equation-btn pages-equation-btn-primary"
+                onClick={() =>
+                  onCommit({
+                    allowEmptyRevert: false,
+                    forceOverwrite: isConflict,
+                    returnFocus: true,
+                  })
+                }
+              >
                 {isConflict ? "Overwrite" : "Done"}
               </button>
             )}

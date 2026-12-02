@@ -224,3 +224,49 @@ test("readOnly true closes active editing state", () => {
     initialMathEditor,
   );
 });
+
+test("implicit commit rejects a syntax error when dirty, but closes if unchanged", () => {
+  const opened = transitionMathEditor(initialMathEditor, {
+    type: "open",
+    session: 1,
+    pos: 10,
+    tex: "\\frac{1}{2}",
+    display: true,
+  });
+  const broken = transitionMathEditor(opened, { type: "input", draft: "\\frac{" });
+  assert.deepEqual(
+    decideMathCommit(broken, {
+      allowEmptyRevert: true,
+      syntaxError: "Expected '}', got 'EOF'",
+      rejectSyntaxError: true,
+    }),
+    { action: "invalid", message: "Expected '}', got 'EOF'" },
+  );
+
+  // Explicit commit without rejectSyntaxError still allows saving.
+  assert.deepEqual(
+    decideMathCommit(broken, {
+      allowEmptyRevert: false,
+      syntaxError: "Expected '}', got 'EOF'",
+      rejectSyntaxError: false,
+    }),
+    { action: "commit", pos: 10, tex: "\\frac{", display: true },
+  );
+
+  // Opening an already-broken equation and clicking away without edits closes cleanly.
+  const preBroken = transitionMathEditor(initialMathEditor, {
+    type: "open",
+    session: 2,
+    pos: 10,
+    tex: "\\frac{",
+    display: true,
+  });
+  assert.deepEqual(
+    decideMathCommit(preBroken, {
+      allowEmptyRevert: true,
+      syntaxError: "Expected '}', got 'EOF'",
+      rejectSyntaxError: true,
+    }),
+    { action: "close" },
+  );
+});
