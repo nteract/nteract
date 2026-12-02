@@ -5579,8 +5579,8 @@ any of its text is kept. Results with a section match show as an "In the text" s
 the Page title, a "Shared with you" chip, the content time, and up to three
 matches, each with its heading trail and the matched words marked. A match opens
 the Page at its heading ([BodySearchSection.jsx](viewer/BodySearchSection.jsx)).
-Matching Projects appear in a "Projects" list above "In the text" when no
-Project filter is active. Server rows already shown in a fresh "In the text"
+Matching Projects appear in a "Projects" list above "In the text" in All and Your
+items when no Project filter is active. Server rows already shown in a fresh "In the text"
 result set are deduplicated from the rows below (unsynced local device rows stay
 visible), and any remaining title-only hits render under an "In titles" heading.
 The Your items and Shared with you tabs send `access`, so the server filters

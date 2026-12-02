@@ -3989,6 +3989,7 @@ a.library-matching-project-link:hover {
   border-radius: 0.25rem;
   font-weight: 500;
 }
+/* Search hits use a quiet amber tint and light text against the result row. */
 :root.dark .library-text-snippet mark[data-highlight] {
   background: color-mix(in srgb, #fbd452 24%, transparent);
   color: #fde68a;
