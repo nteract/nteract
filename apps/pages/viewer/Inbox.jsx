@@ -23,7 +23,7 @@
 // its failure, shows none of the last filter's. The empty message shows only
 // for a complete reading (comment-inbox-machine.mjs).
 import { useEffect, useId, useMemo, useRef } from "react";
-import { ArrowLeft, CheckCheck, ChevronRight, MessageSquare } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, FileText, MessageSquare } from "lucide-react";
 import { inboxPath, normalizeInboxView } from "../shared/routes.mjs";
 import { INBOX_SCREEN_VIEWS, inboxView } from "./comment-inbox-machine.mjs";
 import { InboxListing, inboxGroups, inboxRow } from "./comment-inbox.mjs";
@@ -188,12 +188,12 @@ export function Inbox({
           <ArrowLeft size={15} aria-hidden="true" /> Pages
         </a>
       )}
-      <div className="library-heading">
+      <div className="library-heading inbox-heading">
         <h1>Inbox</h1>
         {!view.unavailable && canWrite && (
           <button
             type="button"
-            className="subtle-button"
+            className="subtle-button inbox-mark-all"
             disabled={!view.canMarkAll}
             aria-busy={view.marking || undefined}
             onClick={() => onRetry(() => listing.markAll())}
@@ -303,6 +303,7 @@ export function Inbox({
             aria-labelledby={`${prefix}-page-${index}`}
           >
             <h2 className="inbox-group-heading">
+              <FileText size={15} className="inbox-group-icon" aria-hidden="true" />
               <a
                 id={`${prefix}-page-${index}`}
                 href={group.href}
@@ -310,6 +311,9 @@ export function Inbox({
               >
                 {group.title}
               </a>
+              <span className="inbox-group-count" aria-hidden="true">
+                {group.truncated ? `${group.rows.length}+` : group.rows.length}
+              </span>
             </h2>
             <ul className="inbox-list" aria-label={group.title}>
               {group.rows.map((row) => {
@@ -391,6 +395,7 @@ function InboxFooter({ view, listing, onRetry }) {
 function InboxThreadRow({ row, now, onFollow }) {
   const who = attribution(row.author);
   const byline = bylineParts(who);
+  const hasMeta = Boolean(row.quote || row.resolved);
   /** @type {InboxRowStyle} */
   const rowStyle = { "--rail": who.color };
   return (
@@ -405,44 +410,54 @@ function InboxThreadRow({ row, now, onFollow }) {
       href={row.href}
       onClick={follow(onFollow)}
     >
-      <Avatar author={row.author} size={26} />
+      <span className="inbox-row-gutter">
+        {row.unread && (
+          <span className="inbox-unread-dot" title="Unread">
+            <span className="sr-only">Unread</span>
+          </span>
+        )}
+      </span>
+      <span className="inbox-row-avatar">
+        <Avatar author={row.author} size={28} />
+      </span>
       <span className="thread-row-main">
-        <span className="thread-row-line">
-          <span className="thread-row-title">{row.title}</span>
-          {row.unread && (
-            <span className="inbox-unread-dot" title="Unread">
-              <span className="sr-only">Unread</span>
-            </span>
-          )}
-          {row.at && (
-            <time className="thread-row-time" dateTime={row.at}>
-              {relativeTime(row.at, now)}
-            </time>
-          )}
-        </span>
+        <span className="thread-row-title">{row.title}</span>
         <span className="thread-row-preview">
           <span className="inbox-row-author">{byline.name}</span>
           {byline.via && <span className="inbox-row-delegate"> {byline.via}</span>}
           {byline.onBehalf && <span className="inbox-row-delegate"> {byline.onBehalf}</span>}
           {row.preview && <span>: {row.preview}</span>}
         </span>
-        <span className="thread-row-meta">
-          {row.quote && (
-            <span className="thread-row-chip thread-row-chip-selection">
-              <span>{row.quote}</span>
-            </span>
-          )}
-          {row.resolved && <span className="thread-state thread-state-resolved">Resolved</span>}
-          <span className="thread-row-replies">
-            <MessageSquare size={12} aria-hidden="true" />
-            <span className="thread-row-count">
-              {row.count}
-              <span className="sr-only"> {row.count === 1 ? "message" : "messages"}</span>
-            </span>
+        {hasMeta && (
+          <span className="thread-row-meta">
+            {row.quote && (
+              <span className="thread-row-chip thread-row-chip-selection">
+                <span>{row.quote}</span>
+              </span>
+            )}
+            {row.resolved && (
+              <span className="thread-state thread-state-resolved">
+                <Check size={11} aria-hidden="true" />
+                Resolved
+              </span>
+            )}
+          </span>
+        )}
+      </span>
+      <span className="inbox-row-aside">
+        {row.at && (
+          <time className="thread-row-time" dateTime={row.at}>
+            {relativeTime(row.at, now)}
+          </time>
+        )}
+        <span className="thread-row-replies">
+          <MessageSquare size={12} aria-hidden="true" />
+          <span className="thread-row-count">
+            {row.count}
+            <span className="sr-only"> {row.count === 1 ? "message" : "messages"}</span>
           </span>
         </span>
       </span>
-      <ChevronRight size={14} className="thread-row-chevron" aria-hidden="true" />
     </a>
   );
 }
