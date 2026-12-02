@@ -1,3 +1,4 @@
+// @ts-check
 // A Page's sources document as its host sees it: whether the document
 // exists, and the steps that bring it into being. A Page with no sources has
 // no sources document; the host creates it on the first source write.
@@ -37,13 +38,43 @@
 // Effects: `load`, `store`, `record`. sourcesStep is the only transition; the
 // host runs its effects after it, at the edge.
 
+/**
+ * @typedef {"absent" | "loading" | "storing" | "recording" | "ready"} SourcesStateName
+ * @typedef {Readonly<{ name: SourcesStateName }>} SourcesState
+ * @typedef {"load" | "store" | "record"} SourcesEffect
+ * @typedef {{ type: "boot"; recorded?: boolean }
+ *   | { type: "create"; recorded?: boolean }
+ *   | { type: "loaded" }
+ *   | { type: "stored" }
+ *   | { type: "recorded" }
+ *   | { type: "failed" }
+ *   | { type: "drop" }
+ * } SourcesEvent
+ * @typedef {{ state: SourcesState; effects: SourcesEffect[]; rejected?: true }} SourcesStepResult
+ */
+
+/** @type {SourcesState} */
 export const SOURCES_ABSENT = Object.freeze({ name: "absent" });
+/**
+ * @param {SourcesStateName} name
+ * @returns {SourcesState}
+ */
 const state = (name) => Object.freeze({ name });
 
 /** `{ state, effects, rejected? }` for `event` in `current`. A rejected
- * event leaves the state as it was and runs nothing. */
+ * event leaves the state as it was and runs nothing.
+ * @param {SourcesState} current
+ * @param {SourcesEvent} event
+ * @returns {SourcesStepResult}
+ */
 export function sourcesStep(current, event) {
+  /**
+   * @param {SourcesStateName} name
+   * @param {SourcesEffect[]} [effects]
+   * @returns {SourcesStepResult}
+   */
   const to = (name, effects = []) => ({ state: state(name), effects });
+  /** @returns {SourcesStepResult} */
   const reject = () => ({ state: current, effects: [], rejected: true });
   if (event.type === "drop") return to("absent");
   switch (current.name) {
@@ -74,7 +105,7 @@ export function sourcesStep(current, event) {
     case "ready":
       // The document is open: a reload of the Page's documents or another
       // write needs nothing more.
-      if (["boot", "create"].includes(event.type)) return to("ready");
+      if (event.type === "boot" || event.type === "create") return to("ready");
       return reject();
     default:
       return reject();

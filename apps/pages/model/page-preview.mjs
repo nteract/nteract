@@ -1,3 +1,4 @@
+// @ts-check
 import { validAlignment } from "./node-registry.mjs";
 // A read-only rendering of a Page the viewer can show before its WASM
 // runtimes load and its first sync finishes. The host projects Wordgard's
@@ -21,21 +22,41 @@ import {
   Strong,
 } from "./wordgard-doc.mjs";
 
+/**
+ * @typedef {import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>} PageAutomergeDoc
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {import("./native-read.mjs").WordgardNode} WordgardNode
+ * @typedef {import("./native-read.mjs").ReadAttrs} ReadAttrs
+ * @typedef {[string, Record<string, unknown>, ...unknown[]]} PreviewElement
+ * @typedef {string | PreviewElement} PreviewNode
+ * @typedef {{
+ *   node?: (node: WordgardNode, children: () => PreviewNode[], attrs: ReadAttrs) => PreviewNode[] | undefined;
+ *   mark?: (mark: Mark<unknown>, content: PreviewNode[]) => PreviewNode[] | undefined;
+ * }} PreviewOverrides
+ * @typedef {{ id: string; content: PreviewNode[] }} PreviewBlock
+ * @typedef {{ title: string; blocks: PreviewBlock[]; truncated: boolean }} PagePreview
+ */
+
 /** The most UTF-8 bytes the serialized preview may take. */
 export const PREVIEW_MAX_BYTES = 256 * 1024;
 
-const MARKS = new Map([
-  [PagesLink, "link"],
-  [Emphasis.type, "em"],
-  [Strong.type, "strong"],
-  [Strikethrough.type, "strike"],
-  [PagesHighlight, "highlight"],
-  [Code.type, "code"],
-  [PagesForeignMarks, "foreign"],
-]);
+/** @type {Map<unknown, string>} */
+const MARKS = new Map(
+  /** @type {[unknown, string][]} */ ([
+    [PagesLink, "link"],
+    [Emphasis.type, "em"],
+    [Strong.type, "strong"],
+    [Strikethrough.type, "strike"],
+    [PagesHighlight, "highlight"],
+    [Code.type, "code"],
+    [PagesForeignMarks, "foreign"],
+  ]),
+);
+/** @type {Map<string, number>} */
 const MARK_RANK = new Map(
   [...MARK_REGISTRY.marks.map(({ name }) => name), "foreign"].map((name, index) => [name, index]),
 );
+/** @type {Record<string, string>} */
 const TAGS = {
   paragraph: "p",
   blockquote: "blockquote",
@@ -53,12 +74,19 @@ const TAGS = {
  * content)` may return a replacement for a mark's wrapper. Returning
  * undefined keeps the preview rendering. Cards (page-card.mjs) use them.
  * Metadata is the native reader's private map of stored scalar attributes.
+ * @param {WordgardNode} node
+ * @param {PreviewOverrides} [overrides]
+ * @param {WeakMap<WordgardNode, ReadAttrs>} [metadata]
+ * @returns {PreviewNode[]}
  */
 export function renderNode(node, overrides, metadata) {
   if (node.isText) {
-    let content = [node.param];
+    /** @type {PreviewNode[]} */
+    let content = [/** @type {string} */ (node.param)];
     const marks = [...node.marks].sort(
-      (a, b) => MARK_RANK.get(MARKS.get(b.type)) - MARK_RANK.get(MARKS.get(a.type)),
+      (a, b) =>
+        (MARK_RANK.get(MARKS.get(b.type) ?? "") ?? 0) -
+        (MARK_RANK.get(MARKS.get(a.type) ?? "") ?? 0),
     );
     for (const mark of marks) {
       const replaced = overrides?.mark?.(mark, content);
@@ -68,7 +96,7 @@ export function renderNode(node, overrides, metadata) {
       }
       const name = MARKS.get(mark.type);
       if (name === "link") {
-        const { href, title } = mark.value;
+        const { href, title } = /** @type {{ href?: unknown; title?: unknown }} */ (mark.value);
         content = safeUrl(href)
           ? [["a", { href, ...(title != null && { title }) }, ...content]]
           : [["span", {}, ...content]];
@@ -79,15 +107,17 @@ export function renderNode(node, overrides, metadata) {
     }
     return content;
   }
+  /** @returns {PreviewNode[]} */
   const children = () => {
+    /** @type {PreviewNode[]} */
     const out = [];
     const nodes = readChildren(node);
     for (let i = 0; i < nodes.length; i++) {
       let child = nodes[i];
       if (child.isText) {
-        let text = child.param;
+        let text = /** @type {string} */ (child.param);
         while (nodes[i + 1]?.isText && Mark.sameSet(child.marks, nodes[i + 1].marks))
-          text += nodes[++i].param;
+          text += /** @type {string} */ (/** @type {Leaf} */ (nodes[++i]).param);
         if (text !== child.param) child = Leaf.text(text, child.marks);
       }
       out.push(...renderNode(child, overrides, metadata));
@@ -98,7 +128,7 @@ export function renderNode(node, overrides, metadata) {
   const replaced = overrides?.node?.(node, children, attrs);
   if (replaced) return replaced;
   const kind = readKind(node);
-  if (TAGS[kind]) return [[TAGS[kind], {}, ...children()]];
+  if (kind && TAGS[kind]) return [[TAGS[kind], {}, ...children()]];
   switch (kind) {
     case "heading":
       return [[`h${node.tag.param}`, {}, ...children()]];
@@ -142,7 +172,11 @@ export function renderNode(node, overrides, metadata) {
         ],
       ];
     case "image": {
-      const { src, alt, title, dark_src } = node.param;
+      const param =
+        /** @type {{ src?: unknown; alt?: unknown; title?: unknown; dark_src?: unknown; align?: unknown }} */ (
+          /** @type {Leaf} */ (node).param
+        );
+      const { src, alt, title, dark_src } = param;
       if (!safeUrl(src)) return [["span", {}, "Image omitted"]];
       return [
         [
@@ -150,7 +184,7 @@ export function renderNode(node, overrides, metadata) {
           {
             src,
             alt: alt ?? "",
-            ...(validAlignment(node.param.align) && { "data-image-align": node.param.align }),
+            ...(validAlignment(param.align) && { "data-image-align": param.align }),
             ...(title != null && { title }),
             ...(dark_src != null && safeUrl(dark_src) && { dark_src }),
           },
@@ -158,7 +192,9 @@ export function renderNode(node, overrides, metadata) {
       ];
     }
     case "dataframe": {
-      const { media_type, title } = node.param;
+      const { media_type, title } = /** @type {{ media_type?: unknown; title?: unknown }} */ (
+        /** @type {Leaf} */ (node).param
+      );
       // Scalar titles are not DOM specs. Zero means no caption; unsupported
       // title shapes fail closed rather than constructing elements.
       if (title != null && typeof title !== "string" && title !== 0)
@@ -167,30 +203,38 @@ export function renderNode(node, overrides, metadata) {
         [
           "figure",
           media_type == null ? {} : { "data-dataframe": media_type },
-          ...(title === 0 ? [] : [title ?? "Dataframe"]),
+          ...(title === 0 ? [] : [/** @type {string} */ (title ?? "Dataframe")]),
         ],
       ];
     }
     // A figure naming the view, as the editor draws a view it has no chart
     // for. The chart reads the view's own document.
     case "view": {
-      const { view_id } = node.param;
+      const { view_id } = /** @type {{ view_id?: unknown }} */ (/** @type {Leaf} */ (node).param);
       if (typeof view_id !== "string") throw Error("Unreadable view id");
       return [["figure", { "data-view": view_id }, view_id]];
     }
     case "unknown":
       return [["div", { "data-unknown-block": "true" }, ...children()]];
     case "unknown-inline":
-      return [unknownNodeNotice(node.param.type)];
+      return [
+        unknownNodeNotice(
+          String(/** @type {{ type?: unknown }} */ (/** @type {Leaf} */ (node).param).type ?? ""),
+        ),
+      ];
     default:
       return children();
   }
 }
 
-/** One block's preview content, or null when it can't be rendered. */
+/** One block's preview content, or null when it can't be rendered.
+ * @param {import("@automerge/automerge/slim").Doc<{ richText: string }>} block
+ * @returns {PreviewNode[] | null}
+ */
 export function blockPreview(block) {
   try {
     const { nodes, metadata } = surfaceRead(block);
+    /** @type {PreviewNode[]} */
     const out = [];
     for (const child of nodes) out.push(...renderNode(child, undefined, metadata));
     return out;
@@ -200,12 +244,22 @@ export function blockPreview(block) {
 }
 
 const encoder = new TextEncoder();
-/** UTF-8 bytes of a string, as a response body carries it. */
+/** UTF-8 bytes of a string, as a response body carries it.
+ * @param {string} text
+ */
 const utf8 = (text) => encoder.encode(text).length;
-/** The serialized preview. Its fields and their order are the response shape. */
+/** The serialized preview. Its fields and their order are the response shape.
+ * @param {string} title
+ * @param {PreviewBlock[]} blocks
+ * @param {boolean} truncated
+ */
 const serialize = (title, blocks, truncated) => JSON.stringify({ title, blocks, truncated });
 
-/** The longest prefix of `title`, by code point, whose envelope fits `budget`. */
+/** The longest prefix of `title`, by code point, whose envelope fits `budget`.
+ * @param {string} title
+ * @param {number} budget
+ * @returns {string}
+ */
 function fittingTitle(title, budget) {
   const points = Array.from(title);
   let low = 0;
@@ -224,6 +278,9 @@ function fittingTitle(title, budget) {
  * and JSON punctuation. Blocks stop at the first one that doesn't fit or can't
  * be rendered; a title too long for the budget is cut at a code point.
  * `truncated` says whether anything was left out.
+ * @param {PageAutomergeDoc | PageDoc} doc
+ * @param {{ maxBytes?: number }} [options]
+ * @returns {PagePreview}
  */
 export function pagePreview(doc, { maxBytes = PREVIEW_MAX_BYTES } = {}) {
   let title = String(doc.title ?? "");
@@ -235,6 +292,7 @@ export function pagePreview(doc, { maxBytes = PREVIEW_MAX_BYTES } = {}) {
     title = fittingTitle(title, maxBytes);
     titleCut = true;
   }
+  /** @type {PreviewBlock[]} */
   const blocks = [];
   let bytes = utf8(serialize(title, [], false));
   let truncated = titleCut;

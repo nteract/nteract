@@ -227,45 +227,47 @@ const flag = (value, label) => {
   if (value !== undefined && value !== true) throw new Error(`${label} is true or absent`);
 };
 
-/** @param {any} state */
-const bare = (state) => fields(state, ["name"], state.name);
-/** @param {any} state */
+/** @param {Record<string, unknown>} state */
+const bare = (state) => fields(state, ["name"], String(state.name));
+/** @param {Record<string, unknown>} state */
 const recorded = (state) => {
-  fields(state, ["name", "revision", "intent"], state.name);
+  fields(state, ["name", "revision", "intent"], String(state.name));
   count(state.revision, "revision");
   flag(state.intent, "intent");
 };
 
 /** A durable record as `boot` reads it.
- * @param {any} value
+ * @param {unknown} value
  * @param {string} label
  */
 function recordSummary(value, label) {
   if (value === null) return;
   if (!value || typeof value !== "object") throw new Error(`${label} must be an object or null`);
-  fields(value, ["state", "revision", "deletion"], label);
-  oneOf(value.state, ["active", "trashed", "deleted"], `${label}.state`);
-  count(value.revision, `${label}.revision`);
-  flag(value.deletion, `${label}.deletion`);
+  const record = /** @type {Record<string, unknown>} */ (value);
+  fields(record, ["state", "revision", "deletion"], label);
+  oneOf(record.state, ["active", "trashed", "deleted"], `${label}.state`);
+  count(record.revision, `${label}.revision`);
+  flag(record.deletion, `${label}.deletion`);
 }
 
 /** A receipt as a response or a `recorded` field shows it.
- * @param {any} value
+ * @param {unknown} value
  * @param {string} label
  */
 function receiptSummary(value, label) {
   if (!value || typeof value !== "object") throw new Error(`${label} must be an object`);
-  fields(value, ["state", "restored", "deleted", "purged", "superseded"], label);
+  const record = /** @type {Record<string, unknown>} */ (value);
+  fields(record, ["state", "restored", "deleted", "purged", "superseded"], label);
 }
 
 const ACTORS = ["owner", "member", "stranger"];
 /**
  * @param {readonly string[]} allowed
- * @returns {(event: any) => void}
+ * @returns {(event: Record<string, unknown>) => void}
  */
 function request(allowed) {
   return (event) => {
-    fields(event, ["type", "actor", ...allowed], event.type);
+    fields(event, ["type", "actor", ...allowed], String(event.type));
     oneOf(event.actor, ACTORS, "actor");
     // A request the host refuses before reading its body has no key or heads.
     if ("key" in event) oneOf(event.key, ["fresh", "recorded", "conflict"], "key");
@@ -283,16 +285,16 @@ function request(allowed) {
     if ("deletion" in event) receiptSummary(event.deletion, "deletion");
   };
 }
-/** @param {any} event */
-const nothing = (event) => fields(event, ["type"], event.type);
+/** @param {Record<string, unknown>} event */
+const nothing = (event) => fields(event, ["type"], String(event.type));
 /**
  * @param {readonly string[]} [allowed]
- * @returns {(value: any) => void}
+ * @returns {(value: Record<string, unknown>) => void}
  */
 const effect =
   (allowed = []) =>
   (value) =>
-    fields(value, ["type", ...allowed], value.type);
+    fields(value, ["type", ...allowed], String(value.type));
 
 export const pageLifecycleSpec = {
   name: "page-lifecycle",
@@ -320,7 +322,7 @@ export const pageLifecycleSpec = {
       commitOk: nothing,
       commitFailed: nothing,
       tombstone: nothing,
-      /** @param {any} event */
+      /** @param {Record<string, unknown>} event */
       boot: (event) => {
         fields(event, ["type", "record", "creation"], "boot");
         recordSummary(event.record, "record");
@@ -329,14 +331,14 @@ export const pageLifecycleSpec = {
     },
     effects: {
       // Record a commit phase; settling repeats the sequence that follows.
-      /** @param {any} value */
+      /** @param {Record<string, unknown>} value */
       begin: (value) => {
         effect(["phase", "revision"])(value);
         oneOf(value.phase, PENDING, "phase");
         count(value.revision, "revision");
       },
       // Install a more restrictive record in memory before it is durable.
-      /** @param {any} value */
+      /** @param {Record<string, unknown>} value */
       withdrawAccess: (value) => {
         effect(["record"])(value);
         oneOf(value.record, ["trashed", "deleted"], "record");
@@ -344,7 +346,7 @@ export const pageLifecycleSpec = {
       // Pre-commit removal of non-owner catalog index rows.
       restrictIndex: effect(),
       // One multi-key write: this request's receipt and/or the record.
-      /** @param {any} value */
+      /** @param {Record<string, unknown>} value */
       putRecord: (value) => {
         effect(["receipt", "record"])(value);
         if (typeof value.receipt !== "boolean" || typeof value.record !== "boolean")

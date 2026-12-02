@@ -1,3 +1,4 @@
+// @ts-check
 /** A token Kilo mints for one of its agents, presented to Pages as
  * `Authorization: Bearer <token>`.
  *
@@ -37,6 +38,27 @@ import { kiloIdentity, kiloSignIn } from "./kilo-config.mjs";
 import { exchangeKiloToken, KiloProtocolError, KiloUnavailable } from "./kilo-exchange.mjs";
 import { kiloTokenLease, leaseEnd } from "./kilo-token-lease.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("./kilo-config.mjs").KiloSignInConfig} KiloSignInConfig
+ * @typedef {import("./kilo-exchange.mjs").KiloOrganization} KiloOrganization
+ * @typedef {{
+ *   config: KiloSignInConfig;
+ *   claims: Record<string, unknown>;
+ *   uts: boolean;
+ * }} KiloTokenSelection
+ * @typedef {Readonly<{
+ *   id: string;
+ *   name: string | null;
+ *   verifiedEmail?: string;
+ *   organizations: KiloOrganization[];
+ *   memberSearchProof?: string;
+ *   directoryCapabilities: string[];
+ *   verifiedAt: number;
+ *   until: number;
+ * }>} KiloTokenAccount
+ */
+
 /** The `tokenPurpose` Kilo gives a token minted for an agent. */
 export const KILO_TOKEN_PURPOSE = "delegated-workload";
 /** The longest token Kilo mints. A longer bearer is not a Kilo token. */
@@ -47,7 +69,9 @@ const UTS_SCOPE = "pages-dev:tools.use";
 
 /** How long Kilo's refusal of a token answers repeats of it without an
  * exchange: an invalid token can't become valid, and an account Kilo blocks
- * is asked about again soon. Nothing else Kilo answers is kept. */
+ * is asked about again soon. Nothing else Kilo answers is kept.
+ * @type {Readonly<Record<string, number>>}
+ */
 export const REMEMBER_REFUSAL_MS = Object.freeze({
   invalid_kilo_token: 5 * 60 * 1000,
   account_unavailable: 30 * 1000,
@@ -60,12 +84,23 @@ export const UNLEASED_VALIDITY_MS = 30 * 1000;
 
 // One request waits at most this long, past the exchange's own 10 s timeout,
 // so a waiter can still use an answer that comes in just in time.
-const lease = kiloTokenLease({
-  holdMs: 15_000,
-  busy: (reason) => unavailable(reason),
-  rememberFor: (failure) => REMEMBER_REFUSAL_MS[failure?.code] ?? 0,
-});
+/** @type {import("./kilo-token-lease.mjs").KiloTokenLease<KiloTokenAccount>} */
+const lease = /** @type {import("./kilo-token-lease.mjs").KiloTokenLease<KiloTokenAccount>} */ (
+  kiloTokenLease({
+    holdMs: 15_000,
+    busy: (reason) => unavailable(reason),
+    rememberFor: (failure) => {
+      const code =
+        failure && typeof failure === "object" && "code" in failure ? failure.code : undefined;
+      return typeof code === "string" ? (REMEMBER_REFUSAL_MS[code] ?? 0) : 0;
+    },
+  })
+);
 
+/**
+ * @param {string} segment
+ * @returns {Record<string, unknown> | null}
+ */
 function unverifiedJsonObject(segment) {
   try {
     const text = atob(segment.replaceAll("-", "+").replaceAll("_", "/"));
@@ -74,14 +109,19 @@ function unverifiedJsonObject(segment) {
         Uint8Array.from(text, (char) => char.charCodeAt(0)),
       ),
     );
-    return claims && typeof claims === "object" && !Array.isArray(claims) ? claims : null;
+    return claims && typeof claims === "object" && !Array.isArray(claims)
+      ? /** @type {Record<string, unknown>} */ (claims)
+      : null;
   } catch {
     return null;
   }
 }
 
 /** The claims of a JWT, read without checking its signature, or null for a
- * bearer that isn't a JWT with a JSON object payload. Never throws. */
+ * bearer that isn't a JWT with a JSON object payload. Never throws.
+ * @param {unknown} token
+ * @returns {Record<string, unknown> | null}
+ */
 export function unverifiedClaims(token) {
   if (typeof token !== "string" || token.length > MAX_KILO_TOKEN_LENGTH) return null;
   const match = JWT.exec(token);
@@ -89,7 +129,12 @@ export function unverifiedClaims(token) {
 }
 
 /** The exchange recipient and lease inputs for a Kilo agent token. The
- * authenticated exchange, not this classifier, verifies the token. */
+ * authenticated exchange, not this classifier, verifies the token.
+ * @param {PagesEnv | null | undefined} env
+ * @param {Request} request
+ * @param {string} token
+ * @returns {KiloTokenSelection | null}
+ */
 export function kiloToken(env, request, token) {
   if (!env?.PAGES_KILO_APP_URL) return null;
   const claims = unverifiedClaims(token);
@@ -105,6 +150,7 @@ export function kiloToken(env, request, token) {
   return { config, claims, uts };
 }
 
+/** @param {string} reason */
 const unavailable = (reason) => {
   void logAuthEvent({ action: "kilo_token.refused", credential: "kilo-token", reason });
   return withAdmissionReason(
@@ -117,6 +163,12 @@ const unavailable = (reason) => {
   );
 };
 
+/**
+ * @param {number} status
+ * @param {string} code
+ * @param {string} message
+ * @param {string} reason
+ */
 const refused = (status, code, message, reason) => {
   void logAuthEvent({ action: "kilo_token.refused", credential: "kilo-token", reason });
   return withAdmissionReason(
@@ -125,6 +177,10 @@ const refused = (status, code, message, reason) => {
   );
 };
 
+/**
+ * @param {string} text
+ * @returns {Promise<string>}
+ */
 async function digest(text) {
   const bytes = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
@@ -140,7 +196,11 @@ async function digest(text) {
  * `UNLEASED_VALIDITY_MS` after Kilo answered when there is no lease. Throws a
  * coded error when Kilo refuses it (401 `invalid_kilo_token`, 403
  * `account_unavailable`) or can't answer (503 `sign_in_unavailable`,
- * retryable). */
+ * retryable).
+ * @param {KiloTokenSelection} selection
+ * @param {string} token
+ * @returns {Promise<KiloTokenAccount>}
+ */
 export async function kiloTokenAccount({ config, claims, uts }, token) {
   const key = await digest(`${config.appUrl}\u0000${config.audience}\u0000${token}`);
   return lease.resolve(key, async () => {
@@ -181,9 +241,10 @@ export async function kiloTokenAccount({ config, claims, uts }, token) {
     const until = leaseEnd(claims, { sentAt, settledAt });
     // An unleased UTS identity must not outlive its verified access token.
     const requestUntil = until ?? settledAt + UNLEASED_VALIDITY_MS;
-    const expiresAt = uts ? Math.min(requestUntil, claims.exp * 1000) : requestUntil;
+    const expiresAt = uts ? Math.min(requestUntil, Number(claims.exp) * 1000) : requestUntil;
     if (uts && !(expiresAt > settledAt))
       throw refused(401, "invalid_kilo_token", "The Kilo token expired", "token_expired");
+    /** @type {KiloTokenAccount} */
     const value = Object.freeze({
       id: answer.id,
       name: answer.name,

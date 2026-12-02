@@ -1,3 +1,4 @@
+// @ts-check
 import { compileModuleView } from "./module-view.mjs";
 import { ANYWIDGET_MEDIA_TYPE, MODULE_MEDIA_TYPE } from "./anywidget-view.mjs";
 import { compileAnywidgetSpec } from "./anywidget-spec.mjs";
@@ -5,20 +6,40 @@ import { compileAnywidgetSpec } from "./anywidget-spec.mjs";
 // data; widgets compile direct source references from spec.
 import { checkChartSpec } from "./chart-spec.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesViewDependency} PagesViewDependency
+ * @typedef {import("@nteract/output-frame").AnywidgetSpec} AnywidgetSpec
+ * @typedef {{ ok: true; names: string[] }} ChartCheckOk
+ * @typedef {{ ok: true; dependencies: PagesViewDependency[] }} ModuleCheckOk
+ * @typedef {{ ok: true; spec: AnywidgetSpec; dependencies: PagesViewDependency[] }} AnywidgetCheckOk
+ * @typedef {{ ok: false; error: string }} ViewCheckError
+ * @typedef {ChartCheckOk | ModuleCheckOk | AnywidgetCheckOk | ViewCheckError} ViewCheckResult
+ */
+
 /** UTF-8 bytes of a view's spec as JSON. */
 export const VIEW_SPEC_MAX_BYTES = 64 * 1024;
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** A data name as a refusal prints it: its first 64 characters as a JSON
- * string, so quotes and control characters stay escaped on one line. */
+ * string, so quotes and control characters stay escaped on one line.
+ * @param {unknown} name
+ * @returns {string}
+ */
 export const quotedDataName = (name) => JSON.stringify(String(name).slice(0, 64));
 
 /** The most data names one refusal lists. */
 const LISTED_NAMES = 8;
 
 /** `names` as a refusal lists them: each quoted, at most LISTED_NAMES, then
- * how many more. */
+ * how many more.
+ * @param {readonly string[]} names
+ * @returns {string}
+ */
 export function quotedDataNames(names) {
   const listed = names.slice(0, LISTED_NAMES).map(quotedDataName).join(", ");
   return names.length > LISTED_NAMES ? `${listed} and ${names.length - LISTED_NAMES} more` : listed;
@@ -27,6 +48,9 @@ export function quotedDataNames(names) {
 /**
  * Why `data`, a view's `{ [data_name]: binding }` map, doesn't bind exactly
  * `names`, the data names its spec reads, or null.
+ * @param {readonly string[]} names
+ * @param {Record<string, unknown>} data
+ * @returns {string | null}
  */
 export function viewDataProblem(names, data) {
   const unbound = names.find((name) => !Object.hasOwn(data, name));
@@ -42,9 +66,14 @@ export function viewDataProblem(names, data) {
  * Check `spec`. Charts return `{ ok: true, names }` and, when data is given,
  * require exactly those bindings. Widgets reject data and return their
  * compiled spec and dependencies. Refusals return `{ ok: false, error }`.
+ * @param {unknown} spec
+ * @param {unknown} [data]
+ * @param {string} [mediaType]
+ * @returns {ViewCheckResult}
  */
 export function checkViewSpec(spec, data, mediaType) {
   if (!isObject(spec)) return { ok: false, error: "spec must be a JSON object." };
+  /** @type {string} */
   let json;
   try {
     json = JSON.stringify(spec);

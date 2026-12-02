@@ -1,3 +1,4 @@
+// @ts-check
 import { markerType } from "./node-registry.mjs";
 import * as A from "@automerge/automerge/slim";
 import { parseAgentMarkdown } from "./markdown-import.mjs";
@@ -23,13 +24,25 @@ export {
   commentMessageState,
   commentThreadState,
 } from "./comment-read.mjs";
+
+/**
+ * @typedef {{
+ *   at: number;
+ *   markers: readonly { type: string; parents: readonly string[]; attrs?: Record<string, unknown> }[];
+ * }} MissingMarkerEntry
+ * @typedef {{ body?: unknown; body_format?: string }} CommentContentInput
+ */
+
 /** The most UTF-8 bytes of `body` source a tool write may send. The stored
  * content rule still applies to what it parses to. */
 export const COMMENT_MAX_SOURCE = COMMENT_MAX_BYTES;
 
 /** `spans` in the editor's form: what Wordgard's `encode` writes for the
  * tree they decode to, the form every Page body is in. Refuses spans the
- * editor can't hold whole, as pageSpans does. */
+ * editor can't hold whole, as pageSpans does.
+ * @param {readonly A.Span[]} spans
+ * @returns {A.Span[]}
+ */
 export function editorCommentSpans(spans) {
   const decoded = decode(spans);
   if (decoded.lossy || decoded.newer)
@@ -41,8 +54,15 @@ export function editorCommentSpans(spans) {
 
 /** Spans as stored, for comparing forms: plain data with sorted keys, marks
  * always present, and adjacent text runs with the same marks joined, the
- * way Automerge reads them back. */
+ * way Automerge reads them back.
+ * @param {readonly A.Span[]} spans
+ * @returns {string}
+ */
 function storedForm(spans) {
+  /**
+   * @param {unknown} value
+   * @returns {unknown}
+   */
   const sorted = (value) =>
     Array.isArray(value)
       ? value.map(sorted)
@@ -50,12 +70,17 @@ function storedForm(spans) {
         ? Object.fromEntries(
             Object.keys(value)
               .sort()
-              .map((key) => [key, sorted(value[key])]),
+              .map((key) => [key, sorted(/** @type {Record<string, unknown>} */ (value)[key])]),
           )
         : value;
+  /** @type {unknown[]} */
   const out = [];
-  for (const span of JSON.parse(JSON.stringify(spans))) {
-    const last = out.at(-1);
+  for (const span of /** @type {Array<{ type: string; value: string; marks?: Record<string, unknown> }>} */ (
+    JSON.parse(JSON.stringify(spans))
+  )) {
+    const last = /** @type {{ type?: string; value?: string; marks?: unknown } | undefined} */ (
+      out.at(-1)
+    );
     const marks = span.marks ?? {};
     if (span.type !== "text") out.push(sorted(span));
     else if (last?.type === "text" && JSON.stringify(last.marks) === JSON.stringify(sorted(marks)))
@@ -82,19 +107,28 @@ function storedForm(spans) {
  * and both are in the form: unmarked text (a peer typed into a node another
  * deleted), and a container whose marker is gone while a node a peer added
  * inside it survives (decode's `rebuilt`). The comparison counts the
- * markers a writer would store for those as present. */
+ * markers a writer would store for those as present.
+ * @param {readonly A.Span[]} spans
+ * @returns {boolean}
+ */
 export function isEditorForm(spans) {
   try {
     const decoded = decode(spans);
     // decode draws what this build can't read as a notice instead of
     // throwing; a notice is never the editor's form.
     if (decoded.lossy || decoded.newer) return false;
+    /** @type {MissingMarkerEntry[]} */
     const missing = [
-      ...decoded.unmarked.map(({ at, markers }) => ({ at, markers })),
-      ...decoded.rebuilt.map(({ at, type, parents }) => ({
+      ...decoded.unmarked.map((/** @type {MissingMarkerEntry} */ { at, markers }) => ({
         at,
-        markers: [{ type, parents, attrs: WRITTEN_ATTRS[type] ?? {} }],
+        markers,
       })),
+      ...decoded.rebuilt.map(
+        (/** @type {{ at: number; type: string; parents: string[] }} */ { at, type, parents }) => ({
+          at,
+          markers: [{ type, parents, attrs: WRITTEN_ATTRS[type] ?? {} }],
+        }),
+      ),
     ].sort((a, b) => a.at - b.at);
     return storedForm(withMarkers(spans, missing)) === storedForm(encode(decoded.doc));
   } catch {
@@ -103,27 +137,35 @@ export function isEditorForm(spans) {
 }
 
 // The attrs encode writes for a container that has none of its own.
+/** @type {Record<string, Record<string, unknown>>} */
 const WRITTEN_ATTRS = { "task-list-item": { checked: false } };
 
 /** `spans` with the markers `missing` names (`[{ at, markers }]`, sorted by
- * `at`) inserted at their text offsets. */
+ * `at`) inserted at their text offsets.
+ * @param {readonly A.Span[]} spans
+ * @param {readonly MissingMarkerEntry[]} unmarked
+ * @returns {readonly A.Span[]}
+ */
 function withMarkers(spans, unmarked) {
   if (!unmarked.length) return spans;
+  /** @type {A.Span[]} */
   const out = [];
   let at = 0,
     next = 0;
   const insert = () => {
     while (next < unmarked.length && unmarked[next].at === at) {
       for (const { type, parents, attrs = {} } of unmarked[next].markers)
-        out.push({
-          type: "block",
-          value: {
-            type: new A.ImmutableString(type),
-            parents: parents.map((parent) => new A.ImmutableString(parent)),
-            attrs,
-            isEmbed: false,
-          },
-        });
+        out.push(
+          /** @type {A.Span} */ ({
+            type: "block",
+            value: {
+              type: new A.ImmutableString(type),
+              parents: parents.map((parent) => new A.ImmutableString(parent)),
+              attrs,
+              isEmbed: false,
+            },
+          }),
+        );
       next++;
     }
   };
@@ -151,7 +193,10 @@ function withMarkers(spans, unmarked) {
 }
 
 /** Literal text as a comment's spans: one paragraph, each newline a hard
- * break, no marks. `*` stays a `*`. */
+ * break, no marks. `*` stays a `*`.
+ * @param {unknown} text
+ * @returns {A.Span[]}
+ */
 export const plainCommentSpans = (text) =>
   encode(
     schema.doc([
@@ -164,17 +209,26 @@ export const plainCommentSpans = (text) =>
   );
 
 /** An agent's Markdown as a comment's spans, through the Page body's path
- * (pageSpans): math and HTML are refused with `unsupported_markdown`. */
+ * (pageSpans): math and HTML are refused with `unsupported_markdown`.
+ * @param {string} source
+ * @returns {A.Span[]}
+ */
 export const markdownCommentSpans = (source) => pageSpans(parseAgentMarkdown(source));
 
 /** A comment body's Markdown as spans. A refusal also names the comment's
  * other way out: Markdown is the default, so the caller may not have chosen
- * it. */
+ * it.
+ * @param {string} source
+ * @returns {A.Span[]}
+ */
 const commentMarkdownSpans = (source) => {
   try {
     return markdownCommentSpans(source);
   } catch (error) {
-    if (error?.code === "unsupported_markdown")
+    if (
+      error instanceof Error &&
+      /** @type {{ code?: unknown }} */ (error).code === "unsupported_markdown"
+    )
       error.message += ' To keep the whole comment as literal text, pass body_format: "plain".';
     throw error;
   }
@@ -195,43 +249,57 @@ const LENGTH_MESSAGE = `Comment must contain 1–${COMMENT_MAX_LENGTH} character
  *
  * Throws an Error naming the problem.
  */
+/** @param {unknown} value */
 const bytesOf = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+/** @param {A.Span | null | undefined} span */
 const isLineBreak = (span) =>
   span?.type === "block" && span.value?.isEmbed === true && markerType(span.value) === "hard-break";
 
-/** How many lines `spans` hold: one more than their hard breaks. */
+/** How many lines `spans` hold: one more than their hard breaks.
+ * @param {readonly A.Span[]} spans
+ * @returns {number}
+ */
 export const commentLines = (spans) => spans.filter(isLineBreak).length + 1;
 
+/**
+ * @param {unknown} spans
+ * @returns {void}
+ */
 export function validateCommentSpans(spans) {
   if (!Array.isArray(spans)) throw Error("Rich comment content is not rich text");
-  if (bytesOf(spans) > COMMENT_MAX_BYTES) {
+  const list = /** @type {A.Span[]} */ (spans);
+  if (bytesOf(list) > COMMENT_MAX_BYTES) {
     // Each line break is a block marker of its own (about 90 bytes stored),
     // so many short lines can pass the length limit and still overflow.
-    if (bytesOf(spans.filter((span) => !isLineBreak(span))) <= COMMENT_MAX_BYTES)
+    if (bytesOf(list.filter((span) => !isLineBreak(span))) <= COMMENT_MAX_BYTES)
       throw Object.assign(
         Error(
-          `This comment has too many lines for one comment: ${commentLines(spans)} lines take more than 64 KiB, because each line break is stored as its own marker. Split it into replies.`,
+          `This comment has too many lines for one comment: ${commentLines(list)} lines take more than 64 KiB, because each line break is stored as its own marker. Split it into replies.`,
         ),
         { code: "comment_too_many_lines" },
       );
     throw Error("Rich comment exceeds 64 KiB content limit");
   }
-  for (const span of spans)
+  for (const span of list)
     if (span?.type === "block") {
       if (markerType(span.value) === DATAFRAME_BLOCK)
         throw Error("Comments can't hold a dataframe");
       if (markerType(span.value) === VIEW_BLOCK) throw Error("Comments can't hold a view");
-      if (markerType(span.value) === "image" && span.value?.attrs?.dark_src != null)
+      const attrs = /** @type {Record<string, unknown> | undefined} */ (span.value?.attrs);
+      if (markerType(span.value) === "image" && attrs?.dark_src != null)
         throw Error("Comments can't hold theme image variants; use a Page image instead");
     }
-  const { length, content } = commentSpansMeasure(spans);
+  const { length, content } = commentSpansMeasure(list);
   if (!content || length > COMMENT_MAX_LENGTH) throw Error(LENGTH_MESSAGE);
   // Embeds are checked here too: an image needs a safe URL.
-  validateRichSpans(spans, COMMENT_MAX_BYTES);
+  validateRichSpans(list, COMMENT_MAX_BYTES);
 }
 
 /** The format a write without `body_format` keeps: plain for a message
- * written as plain text, Markdown otherwise, including a new message. */
+ * written as plain text, Markdown otherwise, including a new message.
+ * @param {{ bodyFormat?: unknown } | null | undefined} message
+ * @returns {"plain" | "markdown"}
+ */
 const currentFormat = (message) =>
   String(message?.bodyFormat ?? "") === PLAIN_FORMAT ? PLAIN_FORMAT : "markdown";
 
@@ -249,11 +317,22 @@ const currentFormat = (message) =>
  *
  * A plain write records `bodyFormat: "plain"` so reads return the text
  * literally; a rich write removes it. No Markdown copy (`body`) is kept.
+ * @param {import("./schema-features.mjs").StampableDoc} doc
+ * @param {readonly string[]} path
+ * @param {CommentContentInput} input
+ * @param {readonly A.Span[] | null | undefined} [nativeSpans]
+ * @returns {void}
  */
 export function setCommentContent(doc, path, input, nativeSpans) {
-  const message = path.reduce((value, key) => value[key], doc);
+  const message = /** @type {Record<string, unknown>} */ (
+    path.reduce(
+      (value, key) => /** @type {Record<string, unknown>} */ (value)[key],
+      /** @type {unknown} */ (doc),
+    )
+  );
   const format = nativeSpans ? "markdown" : (input.body_format ?? currentFormat(message));
   if (!["plain", "markdown"].includes(format)) throw Error("body_format must be plain or markdown");
+  /** @type {A.Span[]} */
   let spans;
   if (nativeSpans) spans = editorCommentSpans(nativeSpans);
   else {
@@ -271,9 +350,20 @@ export function setCommentContent(doc, path, input, nativeSpans) {
 /** Store editor-form `spans` as the message at `path`, inside the caller's
  * change, keeping the message's identity: its id, author and timestamps,
  * and the unchanged characters of its text. A new message (no content yet)
- * gets its rich text here. */
+ * gets its rich text here.
+ * @param {import("./schema-features.mjs").StampableDoc} doc
+ * @param {readonly string[]} path
+ * @param {A.Span[]} spans
+ * @param {{ plain?: boolean }} [options]
+ * @returns {void}
+ */
 export function writeCommentSpans(doc, path, spans, { plain = false } = {}) {
-  const message = path.reduce((value, key) => value[key], doc);
+  const message = /** @type {Record<string, unknown>} */ (
+    path.reduce(
+      (value, key) => /** @type {Record<string, unknown>} */ (value)[key],
+      /** @type {unknown} */ (doc),
+    )
+  );
   if (message.richText === undefined) message.richText = "";
   updateSpansExactly(doc, [...path, "richText"], spans, updateSpansConfig);
   if (plain) {

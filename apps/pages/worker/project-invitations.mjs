@@ -1,9 +1,33 @@
+// @ts-check
 import { invitationMatches } from "./sharing.mjs";
 import { HttpError } from "./auth.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesD1Database} PagesD1Database
+ * @typedef {import("./access.mjs").StoredInvite} StoredInvite
+ * @typedef {import("./sharing.mjs").SharingIdentity} SharingIdentity
+ * @typedef {PagesEnv & { DB?: PagesD1Database }} ProjectInvitationsEnv
+ * @typedef {{
+ *   space_id: string;
+ *   acl?: { invites?: Record<string, StoredInvite> } | null;
+ * }} ProjectInviteRecord
+ * @typedef {{
+ *   project_id: string;
+ *   invite_id: string;
+ *   email: string;
+ *   namespace: string;
+ *   expires_at: number;
+ * }} ProjectInvitationRow
+ */
 
 // Candidate index only: a row never authorizes a Project. Keep exact-email
 // proof verification in the established invitation matcher, including OIDC's
 // opaque binding. No email/principal directory is created or exposed.
+/**
+ * @param {ProjectInvitationsEnv} env
+ * @returns {Promise<PagesD1Database>}
+ */
 async function database(env) {
   if (!env.DB) throw new HttpError(503, "Project invitation discovery unavailable");
   await env.DB.prepare(
@@ -18,6 +42,11 @@ async function database(env) {
   return env.DB;
 }
 
+/**
+ * @param {ProjectInvitationsEnv} env
+ * @param {ProjectInviteRecord} record
+ * @returns {Promise<void>}
+ */
 export async function indexProjectInvitations(env, record) {
   const db = await database(env);
   await db
@@ -41,6 +70,9 @@ export async function indexProjectInvitations(env, record) {
  * Deletes this Project's index rows whose invitation is no longer in
  * `record.acl.invites`: revoked, accepted or replaced. Rows for invitations
  * still pending stay. Idempotent, so a retry or replay can repeat it.
+ * @param {ProjectInvitationsEnv} env
+ * @param {ProjectInviteRecord} record
+ * @returns {Promise<number>}
  */
 export async function pruneProjectInvitations(env, record) {
   const db = await database(env);
@@ -52,10 +84,14 @@ export async function pruneProjectInvitations(env, record) {
     )
     .bind(record.space_id, JSON.stringify(live))
     .run();
-  return result.meta?.changes ?? 0;
+  return typeof result.meta?.changes === "number" ? result.meta.changes : 0;
 }
 
-/** Deletes at most `limit` expired index rows. `now` is in milliseconds, like expires_at. */
+/** Deletes at most `limit` expired index rows. `now` is in milliseconds, like expires_at.
+ * @param {ProjectInvitationsEnv} env
+ * @param {{ now: number; limit: number }} options
+ * @returns {Promise<number>}
+ */
 export async function deleteExpiredProjectInvitations(env, { now, limit }) {
   if (!Number.isSafeInteger(now) || now < 0) throw new Error("Invalid invitation cleanup time");
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
@@ -68,27 +104,36 @@ export async function deleteExpiredProjectInvitations(env, { now, limit }) {
     )
     .bind(now, limit)
     .run();
-  return result.meta?.changes ?? 0;
+  return typeof result.meta?.changes === "number" ? result.meta.changes : 0;
 }
 
+/**
+ * @param {ProjectInvitationsEnv} env
+ * @param {SharingIdentity} identity
+ * @returns {Promise<string[]>}
+ */
 export async function invitedProjects(env, identity) {
   if (!identity.namespace || (!identity.verifiedEmail && !identity.emailProof)) return [];
   const db = await database(env);
+  /** @type {Set<string>} */
   const found = new Set();
   let after = "";
   for (;;) {
+    /** @type {ProjectInvitationRow[]} */
     const rows =
-      (
-        await db
-          .prepare(
-            `SELECT project_id, invite_id, email, namespace, expires_at
+      /** @type {ProjectInvitationRow[] | undefined} */ (
+        (
+          await db
+            .prepare(
+              `SELECT project_id, invite_id, email, namespace, expires_at
       FROM pages_project_invitations WHERE namespace = ? AND expires_at > ?
       AND (project_id || ':' || invite_id) > ?
       ORDER BY project_id || ':' || invite_id LIMIT 100`,
-          )
-          .bind(identity.namespace, Date.now(), after)
-          .all()
-      ).results ?? [];
+            )
+            .bind(identity.namespace, Date.now(), after)
+            .all()
+        ).results
+      ) ?? [];
     for (const row of rows) {
       if (
         await invitationMatches(
@@ -102,6 +147,7 @@ export async function invitedProjects(env, identity) {
     }
     if (rows.length < 100) return [...found];
     const last = rows.at(-1);
+    if (!last) return [...found];
     after = `${last.project_id}:${last.invite_id}`;
   }
 }

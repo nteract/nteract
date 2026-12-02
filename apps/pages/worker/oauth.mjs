@@ -1,3 +1,4 @@
+// @ts-check
 import { pagesPublicOrigin } from "../shared/public-origin.mjs";
 import { FAVICON_LINK } from "../shared/favicon.mjs";
 import { PRODUCT_NAME, tabTitle } from "../shared/product.mjs";
@@ -28,6 +29,28 @@ import {
   redirectAllowed,
 } from "./oauth-clients.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/session").CloudAppSession} CloudAppSession
+ * @typedef {import("@nteract/session").ServerOidcEnvironment} ServerOidcEnvironment
+ * @typedef {import("@nteract/session").ServerSessionEnvironment} ServerSessionEnvironment
+ * @typedef {import("@nteract/session").ServerSessionProvider} ServerSessionProvider
+ * @typedef {import("@nteract/session").ServerSessionRow} ServerSessionRow
+ * @typedef {import("./oauth-clients.mjs").OAuthClient} OAuthClient
+ * @typedef {import("./oauth-store.mjs").OAuthAuthorizationRequest} OAuthAuthorizationRequest
+ * @typedef {import("./oauth-store.mjs").OAuthIdentityInput} OAuthIdentityInput
+ * @typedef {import("./request-hold.mjs").WaitUntilContext} WaitUntilContext
+ * @typedef {{
+ *   authorization?: { redirectUri: string; state?: string };
+ *   cookie?: string | null;
+ *   clientId?: string;
+ *   grantType?: string;
+ * }} OAuthRequestContext
+ * @typedef {{ response: Response; row?: undefined; session?: undefined; cookie?: undefined }
+ *   | { response?: undefined; row: ServerSessionRow; session: CloudAppSession; cookie: string | null }
+ *   | { response?: undefined; row: ServerSessionRow | null; session: null; cookie: string | null }} CurrentSessionResult
+ */
+
 const READ = "pages:read";
 const WRITE = "pages:write";
 const SHARE = "pages:share";
@@ -44,11 +67,21 @@ export const OAUTH_ROUTES = new Set([
   "/oauth/token",
   "/oauth/revoke",
 ]);
-const escape = (value) =>
-  String(value).replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
-  );
+/** @type {Readonly<Record<string, string>>} */
+const HTML_ENTITIES = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+/** @param {unknown} value */
+const escape = (value) => String(value).replace(/[&<>"']/g, (c) => HTML_ENTITIES[c] ?? c);
+/**
+ * @param {BodyInit | null} body
+ * @param {{ status?: number; headers?: Record<string, string> }} [options]
+ * @returns {Response}
+ */
 function response(body, { status = 200, headers = {} } = {}) {
   return new Response(body, {
     status,
@@ -61,6 +94,11 @@ function response(body, { status = 200, headers = {} } = {}) {
     },
   });
 }
+/**
+ * @param {unknown} body
+ * @param {number} [status]
+ * @returns {Response}
+ */
 function json(body, status = 200) {
   return response(JSON.stringify(body), {
     status,
@@ -68,7 +106,12 @@ function json(body, status = 200) {
   });
 }
 /** A Pages-styled HTML document. `body` is trusted markup; escape any input in
- * it. */
+ * it.
+ * @param {string} title
+ * @param {string} body
+ * @param {number} [status]
+ * @returns {Response}
+ */
 export function html(title, body, status = 200) {
   // img-src admits data: only, for the inlined tab icon (shared/favicon.mjs).
   return response(
@@ -86,6 +129,13 @@ export function html(title, body, status = 200) {
     },
   );
 }
+/**
+ * @param {Request} request
+ * @param {{ redirectUri: string; state?: string }} authorization
+ * @param {string} issuer
+ * @param {Record<string, string>} fields
+ * @returns {Response}
+ */
 function authorizationResponse(request, authorization, issuer, fields) {
   const url = new URL(authorization.redirectUri);
   for (const [name, value] of Object.entries(fields)) url.searchParams.set(name, value);
@@ -108,12 +158,23 @@ function authorizationResponse(request, authorization, issuer, fields) {
   page.headers.set("Referrer-Policy", "no-referrer");
   return page;
 }
+/**
+ * @param {string} allow
+ * @returns {Response}
+ */
 function methodResponse(allow) {
   return response(null, { status: 405, headers: { Allow: allow } });
 }
 
+/** @param {PagesEnv} env */
+const publicOrigin = (env) =>
+  pagesPublicOrigin(
+    /** @type {{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string }} */ (/** @type {unknown} */ (env)),
+  );
+
+/** @param {PagesEnv} env */
 export function oauthProtectedResourceMetadata(env) {
-  const origin = pagesPublicOrigin(env);
+  const origin = publicOrigin(env);
   return {
     resource: origin + "/mcp",
     authorization_servers: [origin],
@@ -123,8 +184,9 @@ export function oauthProtectedResourceMetadata(env) {
     resource_documentation: origin + "/connect",
   };
 }
+/** @param {PagesEnv} env */
 export function oauthAuthorizationServerMetadata(env) {
-  const origin = pagesPublicOrigin(env);
+  const origin = publicOrigin(env);
   return {
     issuer: origin,
     authorization_endpoint: origin + "/oauth/authorize",
@@ -142,6 +204,11 @@ export function oauthAuthorizationServerMetadata(env) {
     service_documentation: origin + "/connect",
   };
 }
+/**
+ * @param {PagesEnv} env
+ * @param {Response} original
+ * @returns {Response}
+ */
 export function mcpAuthChallenge(env, original) {
   if (original.status !== 401) return original;
   const headers = new Headers(original.headers);
@@ -149,7 +216,7 @@ export function mcpAuthChallenge(env, original) {
   // SDK. Advertise capabilities in metadata and let consent enforce the request.
   headers.set(
     "WWW-Authenticate",
-    `Bearer resource_metadata="${pagesPublicOrigin(env)}/.well-known/oauth-protected-resource/mcp"`,
+    `Bearer resource_metadata="${publicOrigin(env)}/.well-known/oauth-protected-resource/mcp"`,
   );
   headers.set("Cache-Control", "no-store");
   return new Response(original.body, {
@@ -163,14 +230,38 @@ export function mcpAuthChallenge(env, original) {
  * checked for its form and for the deployment's admission as it is now, so a
  * grant issued to a client the deployment has since stopped admitting gets
  * `invalid_client`. These endpoints never fetch: the code or grant a request
- * presents was issued to one client id and matches no other. */
+ * presents was issued to one client id and matches no other.
+ * @param {string} clientId
+ * @param {PagesEnv} env
+ * @returns {(OAuthClient & { named: true }) | { id: string; named: false }}
+ */
 function requestClient(clientId, env) {
-  const origin = pagesPublicOrigin(env);
+  const origin = publicOrigin(env);
   const client = namedClient(clientId, origin, env);
-  if (client) return client;
+  if (client) return /** @type {OAuthClient & { named: true }} */ (client);
   if (metadataClientUrl(clientId, origin)) return { id: clientId, named: false };
   throw new OAuthError("invalid_client", "This OAuth client is not supported.");
 }
+/**
+ * @overload
+ * @param {URLSearchParams} params
+ * @param {string} name
+ * @param {{ required?: true; max?: number }} [options]
+ * @returns {string}
+ */
+/**
+ * @overload
+ * @param {URLSearchParams} params
+ * @param {string} name
+ * @param {{ required: false; max?: number }} options
+ * @returns {string | undefined}
+ */
+/**
+ * @param {URLSearchParams} params
+ * @param {string} name
+ * @param {{ required?: boolean; max?: number }} [options]
+ * @returns {string | undefined}
+ */
 function single(params, name, { required = true, max = 2048 } = {}) {
   const values = params.getAll(name);
   if (
@@ -181,6 +272,10 @@ function single(params, name, { required = true, max = 2048 } = {}) {
     throw new OAuthError("invalid_request", `Invalid ${name}.`);
   return values[0];
 }
+/**
+ * @param {string | undefined} value
+ * @returns {string}
+ */
 function scopeFor(value) {
   const requested = new Set(value === undefined ? [READ] : value.split(" "));
   if (
@@ -194,9 +289,16 @@ function scopeFor(value) {
   if (requested.has(WRITE)) requested.add(READ);
   return [READ, WRITE, SHARE, OFFLINE].filter((scope) => requested.has(scope)).join(" ");
 }
+/**
+ * @param {URLSearchParams} params
+ * @param {PagesEnv} env
+ * @param {OAuthRequestContext} context
+ * @param {OAuthClient} client
+ * @returns {OAuthAuthorizationRequest}
+ */
 function authorizationRequest(params, env, context, client) {
   const redirectUri = single(params, "redirect_uri");
-  const origin = pagesPublicOrigin(env);
+  const origin = publicOrigin(env);
   if (!redirectAllowed(client, redirectUri, origin)) {
     // On a local server the usual cause is a native client that listens on
     // the loopback name Pages itself uses. Say which name to run Pages on.
@@ -222,7 +324,7 @@ function authorizationRequest(params, env, context, client) {
   if (mode !== undefined && mode !== "query")
     throw new OAuthError("invalid_request", "Use query response mode.");
   const resource = single(params, "resource");
-  if (resource !== pagesPublicOrigin(env) + "/mcp")
+  if (resource !== publicOrigin(env) + "/mcp")
     throw new OAuthError("invalid_target", "Request this Pages MCP resource.");
   const codeChallenge = single(params, "code_challenge", { max: 43 });
   if (
@@ -240,11 +342,16 @@ function authorizationRequest(params, env, context, client) {
     ...(state === undefined ? {} : { state }),
   };
 }
+/**
+ * @param {Request} request
+ * @returns {Promise<URLSearchParams>}
+ */
 async function form(request) {
   if (
     !/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers.get("content-type") ?? "")
   )
     throw new OAuthError("invalid_request", "Use an application/x-www-form-urlencoded request.");
+  /** @type {string} */
   let text;
   try {
     text = await boundedText(request.body, MAX_INPUT_BYTES);
@@ -257,6 +364,12 @@ async function form(request) {
   for (const key of params.keys()) single(params, key, { required: false, max: MAX_INPUT_BYTES });
   return params;
 }
+/**
+ * @param {URLSearchParams} params
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {(OAuthClient & { named: true }) | { id: string; named: false }}
+ */
 function publicClient(params, request, env) {
   if (
     request.headers.has("authorization") ||
@@ -270,9 +383,17 @@ function publicClient(params, request, env) {
 }
 /** The browser session on a consent request, renewed first if its proof
  * lapsed. `sessionProvider` returns the deployment's renewal provider, the
- * one every browser-session renewal uses (custom-providers.mjs). */
+ * one every browser-session renewal uses (custom-providers.mjs).
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {WaitUntilContext | null | undefined} ctx
+ * @param {(() => ServerSessionProvider | undefined) | undefined} sessionProvider
+ * @returns {Promise<CurrentSessionResult>}
+ */
 async function currentSession(request, env, ctx, sessionProvider) {
-  const refreshed = await serverOidcSessionStatus(request, env, async () => {}, {
+  const oidcEnv = /** @type {ServerOidcEnvironment} */ (/** @type {unknown} */ (env));
+  const sessionEnv = /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env));
+  const refreshed = await serverOidcSessionStatus(request, oidcEnv, async () => {}, {
     ...browserSessionOptions(env),
     provider: sessionProvider?.(),
     hold: (work) => holdUntilSettled(ctx, work),
@@ -280,16 +401,26 @@ async function currentSession(request, env, ctx, sessionProvider) {
   await forgetServerAppSession(env, request);
   if (!refreshed.ok) return { response: refreshed };
   const now = Math.floor(Date.now() / 1000);
-  const row = await loadServerSession(env, request, now);
-  const session = row ? await readServerAppSession(env, request, now) : null;
-  if (session && JSON.parse(row.session_json).principal !== session.principal)
+  const row = await loadServerSession(sessionEnv, request, now);
+  const session = row ? await readServerAppSession(sessionEnv, request, now) : null;
+  if (row && session && JSON.parse(row.session_json).principal !== session.principal)
     throw new OAuthError("access_denied", "Your sign-in changed. Start the connection again.", 403);
-  return { row, session, cookie: refreshed.headers.get("set-cookie") };
+  if (row && session) return { row, session, cookie: refreshed.headers.get("set-cookie") };
+  return { row, session: null, cookie: refreshed.headers.get("set-cookie") };
 }
+/**
+ * @param {Response} result
+ * @param {string | null | undefined} cookie
+ * @returns {Response}
+ */
 function withSessionCookie(result, cookie) {
   if (cookie) result.headers.append("Set-Cookie", cookie);
   return result;
 }
+/**
+ * @param {CloudAppSession} session
+ * @returns {OAuthIdentityInput}
+ */
 function consentIdentity(session) {
   return {
     principal: session.principal,
@@ -304,6 +435,11 @@ function consentIdentity(session) {
     },
   };
 }
+/**
+ * @param {Request} request
+ * @param {string} name
+ * @returns {Response}
+ */
 function signInPage(request, name) {
   const returnTo = "/oauth/authorize" + new URL(request.url).search;
   const login = "/api/auth/login?" + new URLSearchParams({ return_to: returnTo });
@@ -315,7 +451,12 @@ function signInPage(request, name) {
 /** Who is asking and where the browser goes next, as markup for the consent
  * screen. Both hosts come from validated values: the client id and the
  * callback checked for this request. A client Pages has no name for is headed
- * by the host of its id; the name its document gives is shown as a claim. */
+ * by the host of its id; the name its document gives is shown as a claim.
+ * @param {OAuthClient} client
+ * @param {string} redirectUri
+ * @param {string} origin
+ * @returns {string}
+ */
 function consentParties(client, redirectUri, origin) {
   const pages = `<strong>${escape(new URL(origin).host)}</strong>`;
   const host = `<strong>${escape(client.host)}</strong>`;
@@ -333,9 +474,17 @@ function consentParties(client, redirectUri, origin) {
   );
   return parts.join("");
 }
+/**
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {OAuthRequestContext} context
+ * @param {WaitUntilContext | null | undefined} ctx
+ * @param {(() => ServerSessionProvider | undefined) | undefined} sessionProvider
+ * @returns {Promise<Response>}
+ */
 async function authorize(request, env, context, ctx, sessionProvider) {
   if (!["GET", "POST"].includes(request.method)) return methodResponse("GET, POST");
-  const origin = pagesPublicOrigin(env);
+  const origin = publicOrigin(env);
   // Consent is an authenticated browser action. Public OAuth client requests to
   // the token endpoint never use cookies and have a different trust boundary.
   if (
@@ -348,8 +497,10 @@ async function authorize(request, env, context, ctx, sessionProvider) {
       "Approve this connection from the Pages consent screen.",
       403,
     );
-  let auth = null,
-    current;
+  /** @type {{ client: OAuthClient; request: OAuthAuthorizationRequest } | null} */
+  let auth = null;
+  /** @type {CurrentSessionResult | undefined} */
+  let current;
   if (request.method === "GET") {
     const params = new URL(request.url).searchParams;
     for (const key of params.keys()) single(params, key, { required: false, max: MAX_INPUT_BYTES });
@@ -379,15 +530,17 @@ async function authorize(request, env, context, ctx, sessionProvider) {
         "<p>Your sign-in expired. Return to the client and connect again.</p>",
         401,
       );
-    return signInPage(request, auth.client.name);
+    return signInPage(request, /** @type {{ client: OAuthClient }} */ (auth).client.name);
   }
   const binding = { sessionId: current.row.id, principal: current.session.principal };
   if (request.method === "GET") {
+    const resolvedAuth =
+      /** @type {{ client: OAuthClient; request: OAuthAuthorizationRequest }} */ (auth);
     const consent = await issueConsent(env, {
-      request: { ...auth.request, allowRefresh: true },
+      request: { ...resolvedAuth.request, allowRefresh: true },
       ...binding,
     });
-    const scopes = new Set(auth.request.scope.split(" "));
+    const scopes = new Set(resolvedAuth.request.scope.split(" "));
     const permissions = ["Read the Pages your account can access."];
     if (scopes.has(SHARE))
       permissions.push(
@@ -397,8 +550,8 @@ async function authorize(request, env, context, ctx, sessionProvider) {
       permissions.push("Create Pages, edit or comment where allowed, and delete Pages you own.");
     permissions.push("Stay connected for up to 30 days. Disconnect anytime from Connected agents.");
     return html(
-      `Connect ${auth.client.name} to Pages`,
-      `${consentParties(auth.client, auth.request.redirectUri, origin)}<p>Signed in as <strong>${escape(current.session.displayName || "your Pages account")}</strong>.</p><ul>${permissions.map((permission) => `<li>${escape(permission)}</li>`).join("")}</ul><form method="post" action="/oauth/authorize"><input type="hidden" name="consent_id" value="${escape(consent.consentId)}"><input type="hidden" name="csrf_token" value="${escape(consent.csrfToken)}"><button class="primary setup-action" name="decision" value="approve" type="submit">Allow access</button> <button name="decision" value="cancel" type="submit">Cancel</button></form>`,
+      `Connect ${resolvedAuth.client.name} to Pages`,
+      `${consentParties(resolvedAuth.client, resolvedAuth.request.redirectUri, origin)}<p>Signed in as <strong>${escape(current.session.displayName || "your Pages account")}</strong>.</p><ul>${permissions.map((permission) => `<li>${escape(permission)}</li>`).join("")}</ul><form method="post" action="/oauth/authorize"><input type="hidden" name="consent_id" value="${escape(consent.consentId)}"><input type="hidden" name="csrf_token" value="${escape(consent.csrfToken)}"><button class="primary setup-action" name="decision" value="approve" type="submit">Allow access</button> <button name="decision" value="cancel" type="submit">Cancel</button></form>`,
     );
   }
   const params = await form(request);
@@ -429,6 +582,7 @@ async function authorize(request, env, context, ctx, sessionProvider) {
     await logAuthEvent({ action: "oauth.consent_denied", ...audit });
     return authorizationResponse(request, saved, origin, { error: "access_denied" });
   }
+  /** @type {string} */
   let code;
   try {
     // The approving session must still exist when the code is written: a
@@ -447,13 +601,19 @@ async function authorize(request, env, context, ctx, sessionProvider) {
   await logAuthEvent({ action: "oauth.code_issued", ...audit });
   return authorizationResponse(request, saved, origin, { code });
 }
+/**
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {OAuthRequestContext} context
+ * @returns {Promise<Response>}
+ */
 async function token(request, env, context) {
   if (request.method !== "POST") return methodResponse("POST");
   const params = await form(request);
   const client = publicClient(params, request, env);
   context.clientId = client.id;
   const resource = single(params, "resource");
-  if (resource !== pagesPublicOrigin(env) + "/mcp")
+  if (resource !== publicOrigin(env) + "/mcp")
     throw new OAuthError("invalid_target", "Request this Pages MCP resource.");
   const grant = single(params, "grant_type");
   if (GRANT_TYPES.includes(grant)) context.grantType = grant;
@@ -486,6 +646,11 @@ async function token(request, env, context) {
   }
   throw new OAuthError("unsupported_grant_type", "Use authorization_code or refresh_token.");
 }
+/**
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<Response>}
+ */
 async function revoke(request, env) {
   if (request.method !== "POST") return methodResponse("POST");
   const params = await form(request);
@@ -496,7 +661,13 @@ async function revoke(request, env) {
 
 /** The OAuth routes, or null for another path. `sessionProvider` returns the
  * renewal provider for this deployment's browser sessions, as the gateway's
- * own session route uses. */
+ * own session route uses.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {WaitUntilContext | null | undefined} [ctx]
+ * @param {() => ServerSessionProvider | undefined} [sessionProvider]
+ * @returns {Promise<Response | null>}
+ */
 export async function handleOAuth(request, env, ctx, sessionProvider) {
   const url = new URL(request.url);
   if (!OAUTH_ROUTES.has(url.pathname)) {
@@ -504,6 +675,7 @@ export async function handleOAuth(request, env, ctx, sessionProvider) {
       ? json({ error: "not_found" }, 404)
       : null;
   }
+  /** @type {OAuthRequestContext} */
   const context = {};
   try {
     if (request.url.length > MAX_INPUT_BYTES)
@@ -547,7 +719,7 @@ export async function handleOAuth(request, env, ctx, sessionProvider) {
       });
     if (url.pathname === "/oauth/authorize" && context.authorization)
       return withSessionCookie(
-        authorizationResponse(request, context.authorization, pagesPublicOrigin(env), {
+        authorizationResponse(request, context.authorization, publicOrigin(env), {
           error: code,
           error_description: message,
         }),

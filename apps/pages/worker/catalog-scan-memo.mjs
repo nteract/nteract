@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * A Catalog's location scan (catalog-location.mjs `locationScan`), kept in the
  * object's memory until a write changes a key it covers.
@@ -28,8 +29,30 @@
 import { ALL_KEYS } from "./catalog-counts.mjs";
 import { LOCATION_SCAN_PREFIXES, locationScan } from "./catalog-location.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {import("./catalog-location.mjs").LocationScanResult} LocationScanResult
+ * @typedef {{ scan: LocationScanResult; verified: boolean }} HeldScan
+ * @typedef {{
+ *   readonly generation: number;
+ *   readonly writing: number;
+ *   readonly held: HeldScan | null;
+ * }} ScanMemoState
+ * @typedef {{ type: "write_issued" }
+ *   | { type: "write_settled" }
+ *   | { type: "scanned"; generation: number; scan: LocationScanResult }
+ *   | { type: "verified"; scan: LocationScanResult }
+ * } ScanMemoEvent
+ * @typedef {{ state: ScanMemoState; kept?: boolean; rejected?: string }} ScanMemoResult
+ */
+
+/** @type {ScanMemoState} */
 export const emptyScanMemo = Object.freeze({ generation: 0, writing: 0, held: null });
 
+/**
+ * @param {string[] | typeof ALL_KEYS} keys
+ * @returns {boolean}
+ */
 const covered = (keys) =>
   keys === ALL_KEYS ||
   keys.some(
@@ -37,8 +60,13 @@ const covered = (keys) =>
       typeof key === "string" && LOCATION_SCAN_PREFIXES.some((prefix) => key.startsWith(prefix)),
   );
 
-/** One memo step: `{ state, kept? }`, or `{ state, rejected }` with the
- * state unchanged. */
+/**
+ * One memo step: `{ state, kept? }`, or `{ state, rejected }` with the
+ * state unchanged.
+ * @param {ScanMemoState} state
+ * @param {ScanMemoEvent} event
+ * @returns {ScanMemoResult}
+ */
 export function scanMemo(state, event) {
   switch (event.type) {
     case "write_issued":
@@ -61,13 +89,22 @@ export function scanMemo(state, event) {
   }
 }
 
-/** `scan` with frozen entries, for keeping. */
+/**
+ * `scan` with frozen entries, for keeping.
+ * @param {LocationScanResult} scan
+ * @returns {LocationScanResult}
+ */
 const frozen = ({ entries, contents, counts }) => ({
   entries: new Map([...entries].map(([id, entry]) => [id, Object.freeze(entry)])),
   contents: new Map([...contents].map(([id, content]) => [id, Object.freeze(content)])),
   counts: Object.freeze({ ...counts }),
 });
-/** A caller's own copy of a kept scan: new maps over the frozen entries. */
+
+/**
+ * A caller's own copy of a kept scan: new maps over the frozen entries.
+ * @param {LocationScanResult} scan
+ * @returns {LocationScanResult}
+ */
 const copy = ({ entries, contents, counts }) => ({
   entries: new Map(entries),
   contents: new Map(contents),
@@ -80,9 +117,15 @@ const copy = ({ entries, contents, counts }) => ({
  * the caller's own (new maps, frozen entries), `hit` says it came from
  * memory, `verified` that a listing already checked the stored counts
  * against it, and `token` names it for `verified(token)`.
+ * @param {{ scan?: (storage: PagesDurableObjectStorage) => Promise<LocationScanResult> }} [options]
  */
 export function locationScanMemo({ scan = locationScan } = {}) {
+  /** @type {ScanMemoState} */
   let state = emptyScanMemo;
+  /**
+   * @param {ScanMemoEvent} event
+   * @returns {ScanMemoResult}
+   */
   const step = (event) => {
     const result = scanMemo(state, event);
     if (result.rejected) throw new Error(`Location scan memo: ${result.rejected}`);
@@ -90,8 +133,12 @@ export function locationScanMemo({ scan = locationScan } = {}) {
     return result;
   };
   return {
-    /** Report a write of `keys` (or ALL_KEYS) before it is issued. Returns
-     * the function to call once it settles, either way. */
+    /**
+     * Report a write of `keys` (or ALL_KEYS) before it is issued. Returns
+     * the function to call once it settles, either way.
+     * @param {string[] | typeof ALL_KEYS} keys
+     * @returns {() => void}
+     */
     writing(keys) {
       if (!covered(keys)) return () => {};
       step({ type: "write_issued" });
@@ -102,6 +149,10 @@ export function locationScanMemo({ scan = locationScan } = {}) {
         step({ type: "write_settled" });
       };
     },
+    /**
+     * @param {PagesDurableObjectStorage} storage
+     * @returns {Promise<{ scan: LocationScanResult; hit: boolean; verified: boolean; token: LocationScanResult }>}
+     */
     async read(storage) {
       const held = state.held;
       if (held)
@@ -111,6 +162,10 @@ export function locationScanMemo({ scan = locationScan } = {}) {
       step({ type: "scanned", generation, scan: kept });
       return { scan: copy(kept), hit: false, verified: false, token: kept };
     },
+    /**
+     * @param {LocationScanResult} token
+     * @returns {void}
+     */
     verified(token) {
       step({ type: "verified", scan: token });
     },

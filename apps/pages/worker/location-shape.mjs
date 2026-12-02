@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The shape of location in a Catalog.
  *
@@ -22,16 +23,38 @@
  * location again must bump LOCATION_SHAPE_VERSION and add the check that
  * guards its own retired shape here.
  */
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {"unmigrated" | "checking" | "migrated"} LocationShapeName
+ * @typedef {{ name: LocationShapeName; [key: string]: unknown }} LocationShapeState
+ * @typedef {{ type: "start" } | { type: "done" }} LocationShapeEvent
+ * @typedef {{ state: LocationShapeState; rejected?: string }} LocationShapeResult
+ * @typedef {{ version: number; state: LocationShapeName; [key: string]: unknown }} LocationShapeRecord
+ */
+
 export const LOCATION_SHAPE_KEY = "host/location/shape";
 export const LOCATION_SHAPE_VERSION = 2;
-export const SHAPE_STATES = Object.freeze(["unmigrated", "checking", "migrated"]);
+/** @type {readonly LocationShapeName[]} */
+export const SHAPE_STATES = Object.freeze([
+  /** @type {const} */ ("unmigrated"),
+  /** @type {const} */ ("checking"),
+  /** @type {const} */ ("migrated"),
+]);
 
 /**
  * The transition function. `state` is `{ name }` with one of SHAPE_STATES;
  * `event` is `{ type }`. Returns `{ state }`, or `{ state, rejected }` with
  * the state unchanged.
+ * @param {LocationShapeState} state
+ * @param {LocationShapeEvent} event
+ * @returns {LocationShapeResult}
  */
 export function locationShape(state, event) {
+  /**
+   * @param {string} rejected
+   * @returns {LocationShapeResult}
+   */
   const reject = (rejected) => ({ state, rejected });
   switch (event.type) {
     case "start":
@@ -46,20 +69,30 @@ export function locationShape(state, event) {
   }
 }
 
-/** The state a stored record describes. A record from another version, an
- * unknown state, or none, is `unmigrated`; an interrupted check is too. */
+/**
+ * The state a stored record describes. A record from another version, an
+ * unknown state, or none, is `unmigrated`; an interrupted check is too.
+ * @param {unknown} record
+ * @returns {LocationShapeState}
+ */
 export function shapeState(record) {
+  const row = /** @type {{ version?: unknown; state?: unknown } | null | undefined} */ (record);
   if (
-    !record ||
-    record.version !== LOCATION_SHAPE_VERSION ||
-    !SHAPE_STATES.includes(record.state) ||
-    record.state === "checking"
+    !row ||
+    row.version !== LOCATION_SHAPE_VERSION ||
+    typeof row.state !== "string" ||
+    !(/** @type {readonly string[]} */ (SHAPE_STATES).includes(row.state)) ||
+    row.state === "checking"
   )
     return { name: "unmigrated" };
-  return { name: record.state };
+  return { name: /** @type {LocationShapeName} */ (row.state) };
 }
 
-/** The record stored for `state`. It carries no clock. */
+/**
+ * The record stored for `state`. It carries no clock.
+ * @param {LocationShapeState} state
+ * @returns {LocationShapeRecord}
+ */
 export function shapeRecord(state) {
   const { name, ...detail } = state;
   return { version: LOCATION_SHAPE_VERSION, state: name, ...detail };
@@ -68,10 +101,16 @@ export function shapeRecord(state) {
 /**
  * Record the current shape. Runs inside the Catalog's serial queue. A
  * `migrated` record costs one read.
+ * @param {PagesDurableObjectStorage} storage
+ * @returns {Promise<LocationShapeState>}
  */
 export async function migrateLocationShape(storage) {
   let state = shapeState(await storage.get(LOCATION_SHAPE_KEY));
   if (state.name === "migrated") return state;
+  /**
+   * @param {LocationShapeEvent} event
+   * @returns {void}
+   */
   const step = (event) => {
     const result = locationShape(state, event);
     if (result.rejected) throw new Error(`Location shape: ${result.rejected}`);

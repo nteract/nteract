@@ -1,3 +1,4 @@
+// @ts-check
 // A minute clock for relative times on screen. The store holds the current
 // time in epoch milliseconds and moves once a period while connected, so
 // "5m" becomes "6m" without a reload. React connects it on mount and
@@ -9,10 +10,15 @@ import { Store } from "./store.mjs";
 export const CLOCK_PERIOD_MS = 60_000;
 
 export class Clock {
+  /** @type {() => number} */
   #now;
+  /** @type {number} */
   #period;
+  /** @type {import("rxjs").SchedulerLike} */
   #scheduler;
+  /** @type {Store<number>} */
   store;
+  /** @param {{ now?: () => number; period?: number; scheduler?: import("rxjs").SchedulerLike }} [options] */
   constructor({ now = Date.now, period = CLOCK_PERIOD_MS, scheduler = asyncScheduler } = {}) {
     this.#now = now;
     this.#period = period;

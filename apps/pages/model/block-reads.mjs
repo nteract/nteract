@@ -1,3 +1,4 @@
+// @ts-check
 // What one edit_page batch has read from each block, so a later operation on
 // the same block doesn't read it again.
 //
@@ -48,16 +49,51 @@ import { nativeReadSpans } from "./native-read.mjs";
 import { spanNodeIds } from "./node-ids.mjs";
 import { blockAddresses } from "./node-addresses.mjs";
 
+/**
+ * @typedef {{ type: "text"; value: string } | { type: "block"; value: Record<string, A.MaterializeValue> }} TextRun
+ * @typedef {import("./native-read.mjs").NativeReadResult} NativeReadResult
+ * @typedef {import("./node-ids.mjs").NodeIdEntry} NodeIdEntry
+ * @typedef {{
+ *   spans?: A.Span[];
+ *   marks?: A.Mark[];
+ *   decoded?: ReturnType<typeof decode>;
+ *   tree?: NativeReadResult;
+ *   nodeIds?: { ids: NodeIdEntry[]; error?: undefined } | { ids?: undefined; error: unknown };
+ *   addresses?: ReturnType<typeof blockAddresses>;
+ *   runs?: TextRun[];
+ * }} CachedBlockReads
+ * @typedef {{
+ *   spans(key: string): A.Span[];
+ *   marks(key: string): A.Mark[];
+ *   decoded(key: string): ReturnType<typeof decode>;
+ *   tree(key: string): NativeReadResult;
+ *   nodeIds(key: string): NodeIdEntry[];
+ *   addresses(key: string): ReturnType<typeof blockAddresses>;
+ *   runs(key: string): TextRun[];
+ *   forget(key: string): void;
+ *   wrote(key: string): void;
+ *   marked(key: string): void;
+ *   spliced(key: string, at: number, remove: number, insert: string): void;
+ *   settle(touched: Iterable<string>): void;
+ * }} BlockReads
+ */
+
+/** @param {A.Span | TextRun} span */
 const width = (span) => (span.type === "text" ? span.value.length : 1);
 
 /** `spans` without marks, with neighbouring text joined: what a text search,
- * a code-block test and a node owner read. Each marker keeps its value. */
+ * a code-block test and a node owner read. Each marker keeps its value.
+ * @param {readonly A.Span[]} spans
+ * @returns {TextRun[]}
+ */
 export function textRuns(spans) {
+  /** @type {TextRun[]} */
   const runs = [];
   for (const span of spans) {
+    const prev = runs.at(-1);
     if (span.type === "block") runs.push({ type: "block", value: span.value });
-    else if (runs.at(-1)?.type === "text")
-      runs[runs.length - 1] = { type: "text", value: runs.at(-1).value + span.value };
+    else if (prev?.type === "text")
+      runs[runs.length - 1] = { type: "text", value: prev.value + span.value };
     else if (span.value) runs.push({ type: "text", value: span.value });
   }
   return runs;
@@ -65,7 +101,13 @@ export function textRuns(spans) {
 
 /** `runs` after a text splice at `at` that removes `remove` units and inserts
  * `insert`, as A.splice writes it, or null when the splice reaches a marker:
- * only a fresh read can say where the text then lands. */
+ * only a fresh read can say where the text then lands.
+ * @param {readonly TextRun[]} runs
+ * @param {number} at
+ * @param {number} remove
+ * @param {string} insert
+ * @returns {TextRun[] | null}
+ */
 export function spliceRuns(runs, at, remove, insert) {
   let pos = 0;
   for (let i = 0; i <= runs.length; i++) {
@@ -75,7 +117,7 @@ export function spliceRuns(runs, at, remove, insert) {
       if (remove) return null;
       return insert
         ? [...runs.slice(0, i), { type: "text", value: insert }, ...runs.slice(i)]
-        : runs;
+        : [...runs];
     }
     if (!run) return null;
     const end = pos + width(run);
@@ -83,7 +125,7 @@ export function spliceRuns(runs, at, remove, insert) {
       const value = run.value.slice(0, at - pos) + insert + run.value.slice(at - pos + remove);
       return [
         ...runs.slice(0, i),
-        ...(value ? [{ type: "text", value }] : []),
+        ...(value ? [/** @type {TextRun} */ ({ type: "text", value })] : []),
         ...runs.slice(i + 1),
       ];
     }
@@ -93,16 +135,23 @@ export function spliceRuns(runs, at, remove, insert) {
   return null;
 }
 
-/** The reads of one batch over `doc`, a draft inside A.change. */
+/** The reads of one batch over `doc`, a draft inside A.change.
+ * @param {A.Doc<{ page_id?: string; blocks: Record<string, { richText: string }> }>} doc
+ * @returns {BlockReads}
+ */
 export function blockReads(doc) {
+  /** @type {Map<string, CachedBlockReads>} */
   const blocks = new Map();
   // The blocks the current operation reported its writes to.
+  /** @type {Set<string>} */
   const reported = new Set();
+  /** @param {string} key */
   const entry = (key) => {
     let found = blocks.get(key);
     if (!found) blocks.set(key, (found = {}));
     return found;
   };
+  /** @type {BlockReads} */
   const reads = {
     /** Block `key`'s spans as stored now. */
     spans(key) {
@@ -134,8 +183,8 @@ export function blockReads(doc) {
         } catch (error) {
           block.nodeIds = { error };
         }
-      if (block.nodeIds.error) throw block.nodeIds.error;
-      return block.nodeIds.ids;
+      if ("error" in block.nodeIds && block.nodeIds.error !== undefined) throw block.nodeIds.error;
+      return /** @type {NodeIdEntry[]} */ (block.nodeIds.ids);
     },
     /** blockAddresses of block `key`'s spans (model/node-addresses.mjs).
      * Throws as blockAddresses does, and is read again after a throw. */

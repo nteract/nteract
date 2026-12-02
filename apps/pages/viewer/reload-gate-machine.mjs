@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The tab's reload gate as a state machine.
  *
@@ -61,29 +62,164 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"held" | "closing"} ReloadSessionPhase
+ * @typedef {"saving" | "stalled" | "failed"} ReloadSaveStatus
+ * @typedef {"auth" | "access" | "trash" | "reload"} ReloadPauseReason
+ * @typedef {"refused" | "writing" | "written" | "failed"} SchemaHoldStatus
+ * @typedef {{
+ *   id: string;
+ *   key: string;
+ *   phase: ReloadSessionPhase;
+ *   alive: boolean;
+ *   pending: boolean;
+ *   save: ReloadSaveStatus;
+ *   reason?: ReloadPauseReason;
+ *   savedHeads: string[];
+ *   schema?: SchemaHoldStatus;
+ *   title?: string;
+ * }} ReloadSessionEntry
+ * @typedef {{
+ *   key: string;
+ *   account: string;
+ *   pageId: string;
+ *   title: string;
+ *   checkpointWritten: true;
+ * }} CheckpointedRecord
+ * @typedef {{
+ *   key: string;
+ *   account: string;
+ *   pageId: string;
+ *   title: string;
+ *   checkpointWritten: false;
+ *   heads: string[];
+ *   markdown: string;
+ *   explicit?: true;
+ * }} UnsavedRecord
+ * @typedef {CheckpointedRecord | UnsavedRecord} ReloadGateRecord
+ * @typedef {{
+ *   id: string;
+ *   key: string;
+ *   result: string | null;
+ *   savedHeads: string[];
+ * }} AttemptLiveEntry
+ * @typedef {{
+ *   acceptCheckpoints: boolean;
+ *   navigated: boolean;
+ *   live: AttemptLiveEntry[];
+ *   closing: string[];
+ * }} ReloadAttempt
+ * @typedef {{
+ *   message: string;
+ *   reason?: "unsaved" | "checkpointed";
+ *   pages?: ReloadGateRecord[];
+ * }} ReloadBlockedOutcome
+ * @typedef {{
+ *   sessions: ReloadSessionEntry[];
+ *   records: ReloadGateRecord[];
+ *   drafts: boolean;
+ * }} ReloadGateCommon
+ * @typedef {{ name: "idle"; sessions: ReloadSessionEntry[]; records: ReloadGateRecord[]; drafts: boolean }} ReloadGateIdleState
+ * @typedef {{ name: "waiting"; sessions: ReloadSessionEntry[]; records: ReloadGateRecord[]; drafts: boolean; attempt: ReloadAttempt }} ReloadGateWaitingState
+ * @typedef {{ name: "blocked"; sessions: ReloadSessionEntry[]; records: ReloadGateRecord[]; drafts: boolean; outcome: ReloadBlockedOutcome }} ReloadGateBlockedState
+ * @typedef {{ name: "reloading"; sessions: ReloadSessionEntry[]; records: ReloadGateRecord[]; drafts: boolean }} ReloadGateReloadingState
+ * @typedef {{ name: "cancelled"; sessions: ReloadSessionEntry[]; records: ReloadGateRecord[]; drafts: boolean }} ReloadGateCancelledState
+ * @typedef {ReloadGateIdleState | ReloadGateWaitingState | ReloadGateBlockedState | ReloadGateReloadingState | ReloadGateCancelledState} ReloadGateState
+ * @typedef {{ markdown: string; heads: string[]; explicit?: true }} ClosedRecoveryInfo
+ * @typedef {{
+ *   type: "sessionPhase";
+ *   id: string;
+ *   key: string;
+ *   phase: ReloadSessionPhase;
+ *   alive: boolean;
+ *   pending: boolean;
+ *   save: ReloadSaveStatus;
+ *   reason?: ReloadPauseReason;
+ *   savedHeads: string[];
+ *   schema?: SchemaHoldStatus;
+ *   title?: string;
+ * }} LiveSessionPhaseEvent
+ * @typedef {{
+ *   type: "sessionPhase";
+ *   id: string;
+ *   key: string;
+ *   phase: "closed";
+ *   saved: boolean;
+ *   checkpointWritten: boolean;
+ *   savedHeads: string[];
+ *   account: string;
+ *   pageId: string;
+ *   title: string;
+ *   recovery?: ClosedRecoveryInfo;
+ * }} ClosedSessionPhaseEvent
+ * @typedef {{ type: "sessionPhase"; id: string; key: string; phase: "deleted"; savedHeads: string[] }} DeletedSessionPhaseEvent
+ * @typedef {LiveSessionPhaseEvent | ClosedSessionPhaseEvent | DeletedSessionPhaseEvent} SessionPhaseEvent
+ * @typedef {
+ *   | { type: "reload"; acceptCheckpoints: boolean; discard: string[] }
+ *   | SessionPhaseEvent
+ *   | { type: "navigate" }
+ *   | { type: "draft"; present: boolean }
+ *   | { type: "timeout" }
+ * } ReloadGateEvent
+ * @typedef {
+ *   | { type: "pauseEdits"; ids: string[] }
+ *   | { type: "resumeEdits"; ids: string[] }
+ *   | { type: "requestSave"; id: string; retry: boolean }
+ *   | { type: "checkpoint"; id: string }
+ *   | { type: "startTimer"; ms: number }
+ *   | { type: "reload" }
+ * } ReloadGateEffect
+ */
+
 const PHASES = new Set(["held", "closing"]);
 const SAVES = new Set(["saving", "stalled", "failed"]);
 const REASONS = new Set(["auth", "access", "trash", "reload"]);
 const SCHEMA_HOLDS = new Set(["refused", "writing", "written", "failed"]);
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 const isString = (value) => typeof value === "string" && value !== "";
+/**
+ * @param {unknown} value
+ * @returns {value is boolean}
+ */
 const isBoolean = (value) => typeof value === "boolean";
+/**
+ * @param {unknown} value
+ * @param {string} field
+ */
 const strings = (value, field) =>
   check(
     Array.isArray(value) && value.every((item) => typeof item === "string"),
     `${field}: strings`,
   );
 
+/** @param {unknown} entry */
 function sessionEntry(entry) {
   check(isObject(entry), "a session entry is an object");
-  only(entry, [
+  const obj = /** @type {Record<string, unknown>} */ (entry);
+  only(obj, [
     "id",
     "key",
     "phase",
@@ -95,28 +231,36 @@ function sessionEntry(entry) {
     "schema",
     "title",
   ]);
-  check(isString(entry.id) && isString(entry.key), "id and key are required");
-  check(PHASES.has(entry.phase), "phase must be held or closing");
-  check(isBoolean(entry.alive) && isBoolean(entry.pending), "alive and pending are booleans");
+  check(isString(obj.id) && isString(obj.key), "id and key are required");
+  check(typeof obj.phase === "string" && PHASES.has(obj.phase), "phase must be held or closing");
+  check(isBoolean(obj.alive) && isBoolean(obj.pending), "alive and pending are booleans");
   check(
-    entry.phase === "closing" || entry.alive,
+    obj.phase === "closing" || Boolean(obj.alive),
     "a held session is live; a closed one is closing",
   );
-  check(SAVES.has(entry.save), "save must be saving, stalled or failed");
-  check(entry.reason === undefined || REASONS.has(entry.reason), "reason must be a pause reason");
-  strings(entry.savedHeads, "savedHeads");
-  check(entry.schema === undefined || SCHEMA_HOLDS.has(entry.schema), "schema must be a hold");
   check(
-    (entry.schema === undefined) === (entry.title === undefined),
-    "a schema hold names its title",
+    typeof obj.save === "string" && SAVES.has(obj.save),
+    "save must be saving, stalled or failed",
   );
-  check(entry.schema === undefined || entry.phase === "held", "only a held session is held");
-  if (entry.title !== undefined) check(typeof entry.title === "string", "title is a string");
+  check(
+    obj.reason === undefined || (typeof obj.reason === "string" && REASONS.has(obj.reason)),
+    "reason must be a pause reason",
+  );
+  strings(obj.savedHeads, "savedHeads");
+  check(
+    obj.schema === undefined || (typeof obj.schema === "string" && SCHEMA_HOLDS.has(obj.schema)),
+    "schema must be a hold",
+  );
+  check((obj.schema === undefined) === (obj.title === undefined), "a schema hold names its title");
+  check(obj.schema === undefined || obj.phase === "held", "only a held session is held");
+  if (obj.title !== undefined) check(typeof obj.title === "string", "title is a string");
 }
 
+/** @param {unknown} value */
 function record(value) {
   check(isObject(value), "a record is an object");
-  only(value, [
+  const obj = /** @type {Record<string, unknown>} */ (value);
+  only(obj, [
     "key",
     "account",
     "pageId",
@@ -126,38 +270,42 @@ function record(value) {
     "markdown",
     "explicit",
   ]);
-  check(value.key === `${value.account}:${value.pageId}`, "records are keyed account:pageId");
-  check(isString(value.title) && isBoolean(value.checkpointWritten), "title and checkpointWritten");
-  if (value.checkpointWritten)
-    check(value.heads === undefined, "a written checkpoint keeps no copy");
+  check(obj.key === `${obj.account}:${obj.pageId}`, "records are keyed account:pageId");
+  check(isString(obj.title) && isBoolean(obj.checkpointWritten), "title and checkpointWritten");
+  if (obj.checkpointWritten) check(obj.heads === undefined, "a written checkpoint keeps no copy");
   else {
-    strings(value.heads, "heads");
-    check(typeof value.markdown === "string", "a failed checkpoint keeps its Markdown");
+    strings(obj.heads, "heads");
+    check(typeof obj.markdown === "string", "a failed checkpoint keeps its Markdown");
   }
-  check(value.explicit === undefined || value.explicit === true, "explicit is true or absent");
-  check(!value.explicit || !value.checkpointWritten, "only a lost copy is explicit");
+  check(obj.explicit === undefined || obj.explicit === true, "explicit is true or absent");
+  check(!obj.explicit || !obj.checkpointWritten, "only a lost copy is explicit");
 }
 
+/**
+ * @param {Record<string, unknown>} state
+ * @param {readonly string[]} [extra]
+ */
 function common(state, extra = []) {
   only(state, ["name", "sessions", "records", "drafts", ...extra]);
   check(Array.isArray(state.sessions), "sessions must be an array");
-  state.sessions.forEach(sessionEntry);
-  check(new Set(state.sessions.map((s) => s.id)).size === state.sessions.length, "unique ids");
+  const sessions = /** @type {Record<string, unknown>[]} */ (state.sessions);
+  sessions.forEach(sessionEntry);
+  check(new Set(sessions.map((s) => s.id)).size === sessions.length, "unique ids");
   check(Array.isArray(state.records), "records must be an array");
-  state.records.forEach(record);
-  check(
-    new Set(state.records.map((r) => r.key)).size === state.records.length,
-    "one record per key",
-  );
+  const records = /** @type {Record<string, unknown>[]} */ (state.records);
+  records.forEach(record);
+  check(new Set(records.map((r) => r.key)).size === records.length, "one record per key");
   check(isBoolean(state.drafts), "drafts must be a boolean");
 }
 
-function attempt(value) {
-  check(isObject(value), "attempt is an object");
+/** @param {unknown} raw */
+function attempt(raw) {
+  check(isObject(raw), "attempt is an object");
+  const value = /** @type {Record<string, unknown>} */ (raw);
   only(value, ["acceptCheckpoints", "navigated", "live", "closing"]);
   check(isBoolean(value.acceptCheckpoints) && isBoolean(value.navigated), "attempt flags");
   check(Array.isArray(value.live), "attempt.live must be an array");
-  for (const entry of value.live) {
+  for (const entry of /** @type {Record<string, unknown>[]} */ (value.live)) {
     only(entry, ["id", "key", "result", "savedHeads"]);
     check(isString(entry.id) && isString(entry.key), "live entries name their session");
     check(entry.result === null || isString(entry.result), "result is null, ok or a message");
@@ -166,15 +314,25 @@ function attempt(value) {
   strings(value.closing, "attempt.closing");
 }
 
+/** @param {unknown} value */
 function outcome(value) {
   check(isObject(value), "outcome is an object");
-  only(value, ["message", "reason", "pages"]);
-  check(isString(value.message), "an outcome says why");
-  check(value.reason === undefined || ["unsaved", "checkpointed"].includes(value.reason), "reason");
-  check((value.reason === undefined) === (value.pages === undefined), "pages come with a reason");
-  if (value.pages) value.pages.forEach(record);
+  const obj = /** @type {Record<string, unknown>} */ (value);
+  only(obj, ["message", "reason", "pages"]);
+  check(isString(obj.message), "an outcome says why");
+  check(
+    obj.reason === undefined ||
+      (typeof obj.reason === "string" && ["unsaved", "checkpointed"].includes(obj.reason)),
+    "reason",
+  );
+  check((obj.reason === undefined) === (obj.pages === undefined), "pages come with a reason");
+  if (obj.pages !== undefined) {
+    if (!Array.isArray(obj.pages)) check(false, "outcome pages is an array");
+    else obj.pages.forEach(record);
+  }
 }
 
+/** @param {Record<string, unknown>} event */
 function sessionPhase(event) {
   check(isString(event.id) && isString(event.key), "sessionPhase names its session");
   if (event.phase === "held" || event.phase === "closing") {
@@ -199,13 +357,12 @@ function sessionPhase(event) {
     check(typeof event.title === "string", "title is a string");
     strings(event.savedHeads, "savedHeads");
     if (event.recovery !== undefined) {
-      only(event.recovery, ["markdown", "heads", "explicit"]);
-      check(typeof event.recovery.markdown === "string", "recovery Markdown");
-      strings(event.recovery.heads, "recovery heads");
-      check(
-        event.recovery.explicit === undefined || event.recovery.explicit === true,
-        "explicit is true or absent",
-      );
+      check(isObject(event.recovery), "recovery is an object");
+      const rec = /** @type {Record<string, unknown>} */ (event.recovery);
+      only(rec, ["markdown", "heads", "explicit"]);
+      check(typeof rec.markdown === "string", "recovery Markdown");
+      strings(rec.heads, "recovery heads");
+      check(rec.explicit === undefined || rec.explicit === true, "explicit is true or absent");
     }
   } else {
     check(event.phase === "deleted", "phase must be held, closing, closed or deleted");
@@ -214,7 +371,9 @@ function sessionPhase(event) {
   }
 }
 
-const typed = (keys) => (value) => only(value, ["type", ...keys]);
+/** @param {readonly string[]} keys */
+const typed = (keys) => /** @param {Record<string, unknown>} value */ (value) =>
+  only(value, ["type", ...keys]);
 
 export const reloadGateSpec = Object.freeze({
   name: "reload-gate",
@@ -298,19 +457,25 @@ export const reloadGateSpec = Object.freeze({
   },
   validate: {
     states: {
+      /** @param {Record<string, unknown>} state */
       idle: (state) => common(state),
+      /** @param {Record<string, unknown>} state */
       waiting(state) {
         common(state, ["attempt"]);
         attempt(state.attempt);
       },
+      /** @param {Record<string, unknown>} state */
       blocked(state) {
         common(state, ["outcome"]);
         outcome(state.outcome);
       },
+      /** @param {Record<string, unknown>} state */
       reloading: (state) => common(state),
+      /** @param {Record<string, unknown>} state */
       cancelled: (state) => common(state),
     },
     events: {
+      /** @param {Record<string, unknown>} event */
       reload(event) {
         only(event, ["type", "acceptCheckpoints", "discard"]);
         check(isBoolean(event.acceptCheckpoints), "acceptCheckpoints must be a boolean");
@@ -318,6 +483,7 @@ export const reloadGateSpec = Object.freeze({
       },
       sessionPhase,
       navigate: typed([]),
+      /** @param {Record<string, unknown>} event */
       draft(event) {
         only(event, ["type", "present"]);
         check(isBoolean(event.present), "present must be a boolean");
@@ -325,25 +491,33 @@ export const reloadGateSpec = Object.freeze({
       timeout: typed([]),
     },
     effects: {
+      /** @param {Record<string, unknown>} effect */
       pauseEdits(effect) {
         only(effect, ["type", "ids"]);
         strings(effect.ids, "ids");
       },
+      /** @param {Record<string, unknown>} effect */
       resumeEdits(effect) {
         only(effect, ["type", "ids"]);
         strings(effect.ids, "ids");
       },
+      /** @param {Record<string, unknown>} effect */
       requestSave(effect) {
         only(effect, ["type", "id", "retry"]);
         check(isString(effect.id) && isBoolean(effect.retry), "requestSave names a session");
       },
+      /** @param {Record<string, unknown>} effect */
       checkpoint(effect) {
         only(effect, ["type", "id"]);
         check(isString(effect.id), "checkpoint names a session");
       },
+      /** @param {Record<string, unknown>} effect */
       startTimer(effect) {
         only(effect, ["type", "ms"]);
-        check(Number.isSafeInteger(effect.ms) && effect.ms > 0, "ms must be positive");
+        check(
+          typeof effect.ms === "number" && Number.isSafeInteger(effect.ms) && effect.ms > 0,
+          "ms must be positive",
+        );
       },
       reload: typed([]),
     },
@@ -366,15 +540,19 @@ export const SCHEMA_CHECKPOINT_FAILED =
 // A live result: the session's edits wait in a written local checkpoint.
 const KEPT = "checkpointed";
 
+/** @param {readonly { title: string }[]} pages */
 const names = (pages) => {
   const titles = pages.map((page) => page.title);
   return titles.length === 1 ? titles[0] : `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`;
 };
+/** @param {readonly { title: string }[]} pages */
 export const checkpointedMessage = (pages) =>
   `Edits on ${names(pages)} haven't reached the server yet. They're saved in this browser and sync when you open ${pages.length === 1 ? "that Page" : "those Pages"} again.`;
+/** @param {readonly { title: string }[]} pages */
 export const unsavedMessage = (pages) =>
   `Edits on ${names(pages)} couldn't be saved in this browser and haven't reached the server. Download them before reloading, or they'll be lost.`;
 
+/** @param {ReloadSessionEntry} entry */
 function blockedMessage(entry) {
   if (entry.save === "failed") return BLOCKED.failed;
   if (entry.reason === "auth") return BLOCKED.auth;
@@ -382,7 +560,9 @@ function blockedMessage(entry) {
   return undefined;
 }
 /** A live session's result: "ok", KEPT, a blocking message, or null while it
- * waits. A schema hold waits on its checkpoint, never on a receipt. */
+ * waits. A schema hold waits on its checkpoint, never on a receipt.
+ * @param {ReloadSessionEntry} entry
+ * @returns {string | null} */
 function resultFor(entry) {
   if (!entry.alive || !entry.pending) return "ok";
   if (entry.schema === "written") return KEPT;
@@ -390,17 +570,28 @@ function resultFor(entry) {
   if (entry.schema) return null;
   return blockedMessage(entry) ?? null;
 }
+/** @param {string} key */
 const splitKey = (key) => {
   const at = key.lastIndexOf(":");
   return { account: key.slice(0, at), pageId: key.slice(at + 1) };
 };
 
+/**
+ * @param {LiveSessionPhaseEvent} event
+ * @returns {ReloadSessionEntry}
+ */
 function entryOf(event) {
   const { type: _, ...entry } = event;
   return entry;
 }
 
 // A receipt clears a lost copy it covers; an explicit one waits for Discard.
+/**
+ * @param {ReloadGateRecord[]} records
+ * @param {string} key
+ * @param {readonly string[]} savedHeads
+ * @returns {ReloadGateRecord[]}
+ */
 const acknowledge = (records, key, savedHeads) =>
   records.filter(
     (record) =>
@@ -413,6 +604,12 @@ const acknowledge = (records, key, savedHeads) =>
       ),
   );
 
+/**
+ * @param {ReloadGateRecord[]} records
+ * @param {ReloadSessionEntry[]} sessions
+ * @param {Extract<SessionPhaseEvent, { phase: "closed" }>} event
+ * @returns {ReloadGateRecord[]}
+ */
 function recordClosed(records, sessions, event) {
   const { key, account, pageId } = event;
   const previous = records.find((record) => record.key === key);
@@ -424,6 +621,7 @@ function recordClosed(records, sessions, event) {
   }
   // Each failed checkpoint is its own lost copy: keep every one.
   const lost = previous && !previous.checkpointWritten ? previous : undefined;
+  /** @type {UnsavedRecord} */
   const next = {
     key,
     account,
@@ -441,7 +639,9 @@ function recordClosed(records, sessions, event) {
     : [...records, next];
 }
 
-/** Track a session's phase. Returns whether the held/closing set moved. */
+/** Track a session's phase. Returns whether the held/closing set moved.
+ * @param {ReloadGateState} state
+ * @param {SessionPhaseEvent} event */
 function bookkeep(state, event) {
   let { sessions, records } = state;
   const index = sessions.findIndex((s) => s.id === event.id);
@@ -469,12 +669,24 @@ function bookkeep(state, event) {
   return { sessions, records, moved: false };
 }
 
+/** @param {ReloadGateCommon} state */
 const base = ({ sessions, records, drafts }) => ({ sessions, records, drafts });
 
+/**
+ * @param {Extract<ReloadGateState, { name: "waiting" }>} state
+ * @param {ReloadGateEffect[]} effects
+ * @returns {import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect>}
+ */
 function complete(state, effects) {
   const { attempt } = state;
   const ids = attempt.live.map((entry) => entry.id);
+  /** @type {ReloadGateEffect[]} */
   const resume = ids.length ? [{ type: "resumeEdits", ids }] : [];
+  /**
+   * @param {ReloadBlockedOutcome} outcome
+   * @param {ReloadGateRecord[]} [records]
+   * @returns {import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect>}
+   */
   const blocked = (outcome, records = state.records) => ({
     state: { name: "blocked", ...base({ ...state, records }), outcome },
     effects: [...effects, ...resume],
@@ -483,7 +695,7 @@ function complete(state, effects) {
     return { state: { name: "cancelled", ...base(state) }, effects: [...effects, ...resume] };
   if (state.drafts) return blocked({ message: UNSENT_COMMENT });
   const failed = attempt.live.find((entry) => entry.result !== "ok" && entry.result !== KEPT);
-  if (failed) return blocked({ message: failed.result });
+  if (failed && failed.result !== null) return blocked({ message: failed.result });
   let records = state.records;
   for (const entry of attempt.live) records = acknowledge(records, entry.key, entry.savedHeads);
   const unsaved = records.filter((record) => !record.checkpointWritten);
@@ -493,11 +705,17 @@ function complete(state, effects) {
       records,
     );
   // Open Pages whose edits wait in a schema checkpoint, listed like records.
+  /** @type {CheckpointedRecord[]} */
   const kept = attempt.live
     .filter((entry) => entry.result === KEPT)
     .map((entry) => {
-      const title = state.sessions.find((s) => s.id === entry.id)?.title.trim() || "Untitled";
-      return { key: entry.key, ...splitKey(entry.key), title, checkpointWritten: true };
+      const title = state.sessions.find((s) => s.id === entry.id)?.title?.trim() || "Untitled";
+      return {
+        key: entry.key,
+        ...splitKey(entry.key),
+        title,
+        checkpointWritten: /** @type {const} */ (true),
+      };
     })
     .filter((page) => !records.some((record) => record.key === page.key));
   const waiting = [...records, ...kept];
@@ -512,6 +730,11 @@ function complete(state, effects) {
   };
 }
 
+/**
+ * @param {Extract<ReloadGateState, { name: "waiting" }>} state
+ * @param {ReloadGateEffect[]} [effects]
+ * @returns {import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect>}
+ */
 function settleAttempt(state, effects = []) {
   const { attempt } = state;
   if (attempt.closing.length || attempt.live.some((entry) => entry.result === null))
@@ -519,6 +742,11 @@ function settleAttempt(state, effects = []) {
   return complete(state, effects);
 }
 
+/**
+ * @param {ReloadGateState} state
+ * @param {Extract<ReloadGateEvent, { type: "reload" }>} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect>}
+ */
 function start(state, event) {
   const records = state.records.filter((record) => !event.discard.includes(record.key));
   const next = { ...base(state), records };
@@ -528,6 +756,7 @@ function start(state, event) {
       effects: [],
     };
   const live = state.sessions.filter((s) => s.phase === "held" && s.alive);
+  /** @type {ReloadGateEffect[]} */
   const effects = [];
   if (live.length) effects.push({ type: "pauseEdits", ids: live.map((s) => s.id) });
   const entries = live.map((s) => ({
@@ -546,6 +775,7 @@ function start(state, event) {
   for (const entry of entries) if (entry.result === SCHEMA_CHECKPOINT_FAILED) entry.result = null;
   if (entries.some((entry) => entry.result === null))
     effects.push({ type: "startTimer", ms: SAVE_BEFORE_RELOAD_MS });
+  /** @type {ReloadAttempt} */
   const attempt = {
     acceptCheckpoints: event.acceptCheckpoints,
     navigated: false,
@@ -555,6 +785,11 @@ function start(state, event) {
   return settleAttempt({ name: "waiting", ...next, attempt }, effects);
 }
 
+/**
+ * @param {ReloadGateState} state
+ * @param {ReloadGateEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ReloadGateState, ReloadGateEffect>}
+ */
 function transition(state, event) {
   switch (event.type) {
     case "reload":
@@ -574,6 +809,7 @@ function transition(state, event) {
       const item = state.attempt.live.find((candidate) => candidate.id === event.id);
       // A refusal that arrives mid-attempt starts its checkpoint here: a
       // receipt can no longer settle this session.
+      /** @type {ReloadGateEffect[]} */
       const effects =
         item?.result === null &&
         entry?.phase === "held" &&
@@ -609,7 +845,7 @@ function transition(state, event) {
       );
     }
     case "timeout": {
-      if (!state.attempt.live.some((entry) => entry.result === null))
+      if (state.name !== "waiting" || !state.attempt.live.some((entry) => entry.result === null))
         return reject(state, NOTHING_SAVING);
       const live = state.attempt.live.map((entry) =>
         entry.result === null ? { ...entry, result: SAVE_TIMEOUT } : entry,
@@ -617,11 +853,16 @@ function transition(state, event) {
       return settleAttempt({ ...state, attempt: { ...state.attempt, live } });
     }
   }
-  throw new Error(`unknown event ${event.type}`);
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
 export const reloadGateMachine = defineMachine({
   ...reloadGateSpec,
-  initial: { name: "idle", sessions: [], records: [], drafts: false },
+  initial: /** @type {ReloadGateState} */ ({
+    name: "idle",
+    sessions: [],
+    records: [],
+    drafts: false,
+  }),
   transition,
 });

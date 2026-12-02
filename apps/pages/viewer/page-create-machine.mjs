@@ -1,3 +1,4 @@
+// @ts-check
 // Creating a Page in a Project from where you are: the Project's "New Page"
 // row, "New sub-page" in the page menu, or the picker's "In <Project>".
 // Each is one create_page with a placement, then
@@ -51,6 +52,41 @@
 // `pageCreations()` below holds what outlives one run: the one-at-a-time
 // guard and the attempts to replay, per placement, for one account.
 
+/**
+ * @typedef {{ project_id?: string; parent_id?: string }} PagePlacement
+ * @typedef {{ nonce: string; [key: string]: unknown }} PageCreateAttempt
+ * @typedef {{ page_id: string; [key: string]: unknown }} PageCreateReceipt
+ * @typedef {"preparing" | "writing" | "writingDetached" | "opening" | "done" | "failed" | "cancelled"} PageCreateStateName
+ * @typedef {{
+ *   name: PageCreateStateName;
+ *   placement: PagePlacement;
+ *   attempt: PageCreateAttempt | null;
+ *   receipt?: PageCreateReceipt;
+ *   cause?: Error;
+ * }} PageCreateState
+ * @typedef {
+ *   | { type: "prepared"; attempt: PageCreateAttempt }
+ *   | { type: "written"; receipt: PageCreateReceipt }
+ *   | { type: "opened" }
+ *   | { type: "failed"; error: unknown }
+ *   | { type: "cancel" }
+ * } PageCreateEvent
+ * @typedef {
+ *   | { type: "prepare"; attempt: PageCreateAttempt | null }
+ *   | { type: "write"; placement: PagePlacement; attempt: PageCreateAttempt }
+ *   | { type: "open"; pageId: string }
+ *   | { type: "refresh" }
+ * } PageCreateEffect
+ * @typedef {{
+ *   placement: PagePlacement;
+ *   attempt?: PageCreateAttempt | null;
+ *   call: (operation: string, args: Record<string, unknown>) => Promise<PageCreateReceipt>;
+ *   open: (pageId: string) => unknown;
+ *   refresh: () => unknown;
+ *   current: () => boolean;
+ * }} RunPageCreationOptions
+ */
+
 export const STATES = Object.freeze([
   "preparing",
   "writing",
@@ -66,26 +102,39 @@ export const FINAL = Object.freeze(["done", "failed", "cancelled"]);
 /** States with a step in flight that can fail. */
 const RUNNING = Object.freeze(["preparing", "writing", "writingDetached", "opening"]);
 
-/** create_page's placement arguments. */
+/** create_page's placement arguments.
+ * @param {PagePlacement | null | undefined} placement
+ * @returns {{ parent_id: string } | { project_id: string }} */
 export function placementArguments(placement) {
   if (placement?.parent_id) return { parent_id: placement.parent_id };
   if (placement?.project_id) return { project_id: placement.project_id };
   throw new TypeError("A Page created here needs a Project or a parent Page");
 }
 
-/** One key per placement, for the attempts map. */
+/** One key per placement, for the attempts map.
+ * @param {PagePlacement | null | undefined} placement
+ * @returns {string} */
 export function placementKey(placement) {
   const args = placementArguments(placement);
-  return args.parent_id ? `parent:${args.parent_id}` : `project:${args.project_id}`;
+  return "parent_id" in args ? `parent:${args.parent_id}` : `project:${args.project_id}`;
 }
 
 /** Whether the server refused to replay this attempt: its nonce went with a
- * different request. Replaying it again can only fail the same way. */
+ * different request. Replaying it again can only fail the same way.
+ * @param {unknown} error
+ * @returns {boolean} */
 export function attemptSpent(error) {
-  return error?.code === "nonce_conflict";
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    /** @type {Record<string, unknown>} */ (error).code === "nonce_conflict"
+  );
 }
 
-/** A run's first state and effects. `attempt` replays an earlier request. */
+/** A run's first state and effects. `attempt` replays an earlier request.
+ * @param {PagePlacement} placement
+ * @param {PageCreateAttempt | null} [attempt]
+ * @returns {{ state: PageCreateState; effects: PageCreateEffect[] }} */
 export function start(placement, attempt = null) {
   placementArguments(placement);
   return {
@@ -95,17 +144,30 @@ export function start(placement, attempt = null) {
 }
 
 /** The attempt the next try for the same placement replays: any run that
- * didn't reach `done` may have written, so its key must be reused. */
+ * didn't reach `done` may have written, so its key must be reused.
+ * @param {PageCreateState} state
+ * @returns {PageCreateAttempt | null} */
 export function replayAttempt(state) {
   return state.name === "done" ? null : (state.attempt ?? null);
 }
 
+/**
+ * @param {PageCreateState} state
+ * @returns {{ state: PageCreateState; effects: PageCreateEffect[] }}
+ */
 const stay = (state) => ({ state, effects: [] });
+/**
+ * @param {unknown} error
+ * @returns {Error}
+ */
 const failure = (error) =>
   error instanceof Error ? error : new Error("Couldn't create the Page. Try again.");
 
 /** The next state and its effects. Pure: an event that changes nothing
- * returns the same state object and no effects. */
+ * returns the same state object and no effects.
+ * @param {PageCreateState} state
+ * @param {PageCreateEvent | null | undefined} event
+ * @returns {{ state: PageCreateState; effects: PageCreateEffect[] }} */
 export function transition(state, event) {
   switch (event?.type) {
     case "prepared":
@@ -161,16 +223,19 @@ export function transition(state, event) {
  * read after each answer, so a late answer never opens a Page over wherever
  * the person went. `call` is the tool caller; `open(pageId)` opens the new
  * Page (a navigation of its own); `refresh()` lists Pages again.
+ * @param {RunPageCreationOptions} options
+ * @returns {Promise<PageCreateState>}
  */
 export async function runPageCreation({ placement, attempt = null, call, open, refresh, current }) {
   let { state, effects } = start(placement, attempt);
+  /** @param {PageCreateEvent} event */
   const apply = (event) => {
     const next = transition(state, event);
     state = next.state;
     effects.push(...next.effects);
   };
   while (effects.length) {
-    const effect = effects.shift();
+    const effect = /** @type {PageCreateEffect} */ (effects.shift());
     if (effect.type === "refresh") {
       void Promise.resolve()
         .then(refresh)
@@ -184,6 +249,7 @@ export async function runPageCreation({ placement, attempt = null, call, open, r
       apply({ type: "cancel" });
       continue;
     }
+    /** @type {PageCreateEvent | undefined} */
     let event;
     try {
       if (effect.type === "prepare") {
@@ -205,7 +271,7 @@ export async function runPageCreation({ placement, attempt = null, call, open, r
     // open() navigates by itself, so only the other answers check the
     // navigation they started on.
     if (effect.type !== "open" && !current()) apply({ type: "cancel" });
-    apply(event);
+    if (event) apply(event);
   }
   return state;
 }
@@ -223,16 +289,25 @@ export async function runPageCreation({ placement, attempt = null, call, open, r
  *   nothing.
  *
  * `run` is the single-run driver, injected for tests.
+ * @param {{ run?: typeof runPageCreation }} [options]
  */
 export function pageCreations({ run = runPageCreation } = {}) {
   let pending = false;
+  /** @type {string | null} */
   let owner = null;
+  /** @type {Map<string, PageCreateAttempt>} */
   const attempts = new Map();
+  /** @param {string | null | undefined} principal */
   const account = (principal) => {
     if ((principal ?? null) === owner) return;
     attempts.clear();
     owner = principal ?? null;
   };
+  /**
+   * @template T
+   * @param {() => Promise<T> | T} task
+   * @returns {Promise<{ busy: true } | { busy: false; value: T }>}
+   */
   async function exclusive(task) {
     if (pending) return { busy: true };
     pending = true;
@@ -248,12 +323,17 @@ export function pageCreations({ run = runPageCreation } = {}) {
     },
     account,
     exclusive,
-    /** The attempt `create()` would replay for this account and placement. */
+    /** The attempt `create()` would replay for this account and placement.
+     * @param {string | null | undefined} principal
+     * @param {PagePlacement} placement
+     * @returns {PageCreateAttempt | null} */
     attempt(principal, placement) {
       return principal === owner ? (attempts.get(placementKey(placement)) ?? null) : null;
     },
     /** Run one placed creation for `principal`. Answers the run's final
-     * state, or null when another creation is pending. */
+     * state, or null when another creation is pending.
+     * @param {Omit<RunPageCreationOptions, "attempt"> & { principal: string }} options
+     * @returns {Promise<PageCreateState | null>} */
     async create({ principal, placement, ...deps }) {
       if (!principal) throw new TypeError("A placed creation needs a signed-in account");
       const key = placementKey(placement);

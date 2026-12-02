@@ -166,6 +166,28 @@ export function encodeSocketAttachment({
   return attachment;
 }
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+/**
+ * @param {unknown} entry
+ * @returns {entry is { kid: string; id: string }}
+ */
+function isSessionCheckEntry(entry) {
+  return Boolean(
+    isRecord(entry) &&
+    typeof entry.kid === "string" &&
+    entry.kid.length > 0 &&
+    typeof entry.id === "string" &&
+    entry.id.length > 0,
+  );
+}
+
 /** Validate a value returned by `ws.deserializeAttachment()`. Returns `null` if
  * missing, from an unknown version, or structurally invalid. A version 2
  * attachment parses with `joinedStored: true` and an empty `joined`; the host
@@ -174,72 +196,82 @@ export function encodeSocketAttachment({
  * @returns {PagesSocketAttachment | null}
  */
 export function parseSocketAttachment(rawValue) {
-  /** @type {any} */
-  const raw = rawValue;
-  if (!raw || typeof raw !== "object") return null;
-  if (raw.v !== ATTACHMENT_VERSION && raw.v !== ATTACHMENT_JOINED_STORED_VERSION) return null;
-  const joinedStored = raw.v === ATTACHMENT_JOINED_STORED_VERSION;
-  if (typeof raw.senderId !== "string" || !raw.senderId) return null;
-  if (!raw.identity || typeof raw.identity.principal !== "string" || !raw.identity.principal)
+  if (!isRecord(rawValue)) return null;
+  const v = rawValue.v;
+  if (v !== ATTACHMENT_VERSION && v !== ATTACHMENT_JOINED_STORED_VERSION) return null;
+  const joinedStored = v === ATTACHMENT_JOINED_STORED_VERSION;
+  if (typeof rawValue.senderId !== "string" || !rawValue.senderId) return null;
+  const rawIdentity = rawValue.identity;
+  if (!isRecord(rawIdentity) || typeof rawIdentity.principal !== "string" || !rawIdentity.principal)
     return null;
-  if (!raw.access || typeof raw.access.role !== "string") return null;
-  if (!Array.isArray(raw.joined) || !Array.isArray(raw.features)) return null;
+  const rawAccess = rawValue.access;
+  if (!isRecord(rawAccess) || typeof rawAccess.role !== "string") return null;
+  if (!Array.isArray(rawValue.joined) || !Array.isArray(rawValue.features)) return null;
+  const rawSessionCheck = rawValue.sessionCheck;
   const sessionCheck =
-    raw.sessionCheck &&
-    Array.isArray(raw.sessionCheck.entries) &&
-    raw.sessionCheck.entries.length >= 1 &&
-    raw.sessionCheck.entries.length <= SESSION_KEYRING_MAX_KEYS &&
-    raw.sessionCheck.entries.every(
-      (/** @type {any} */ entry) =>
-        entry &&
-        typeof entry.kid === "string" &&
-        entry.kid.length > 0 &&
-        typeof entry.id === "string" &&
-        entry.id.length > 0,
-    ) &&
-    typeof raw.sessionCheck.origin === "string" &&
-    raw.sessionCheck.origin.length > 0
+    isRecord(rawSessionCheck) &&
+    Array.isArray(rawSessionCheck.entries) &&
+    rawSessionCheck.entries.length >= 1 &&
+    rawSessionCheck.entries.length <= SESSION_KEYRING_MAX_KEYS &&
+    rawSessionCheck.entries.every(isSessionCheckEntry) &&
+    typeof rawSessionCheck.origin === "string" &&
+    rawSessionCheck.origin.length > 0
       ? {
-          entries: raw.sessionCheck.entries.map((/** @type {any} */ entry) => ({
+          entries: rawSessionCheck.entries.map((entry) => ({
             kid: entry.kid,
             id: entry.id,
           })),
-          origin: raw.sessionCheck.origin,
+          origin: rawSessionCheck.origin,
         }
       : null;
   if (!sessionCheck) return null;
+  const rawUsageState = rawValue.usageState;
+  /** @type {PagesUsageState} */
+  const usageState =
+    isRecord(rawUsageState) && typeof rawUsageState.name === "string"
+      ? /** @type {PagesUsageState} */ (rawUsageState)
+      : { name: "closed" };
   return {
-    v: raw.v,
-    senderId: raw.senderId,
-    started: Number.isSafeInteger(raw.started) ? raw.started : Date.now(),
-    expiresAt: Number.isFinite(raw.expiresAt) ? raw.expiresAt : undefined,
-    reauthAt: Number.isFinite(raw.reauthAt) ? raw.reauthAt : undefined,
-    projectBound: raw.projectBound === true,
+    v,
+    senderId: rawValue.senderId,
+    started:
+      typeof rawValue.started === "number" && Number.isSafeInteger(rawValue.started)
+        ? rawValue.started
+        : Date.now(),
+    expiresAt:
+      typeof rawValue.expiresAt === "number" && Number.isFinite(rawValue.expiresAt)
+        ? rawValue.expiresAt
+        : undefined,
+    reauthAt:
+      typeof rawValue.reauthAt === "number" && Number.isFinite(rawValue.reauthAt)
+        ? rawValue.reauthAt
+        : undefined,
+    projectBound: rawValue.projectBound === true,
     joined: joinedStored
       ? []
-      : raw.joined.filter((/** @type {unknown} */ id) => typeof id === "string"),
+      : rawValue.joined.filter(/** @returns {id is string} */ (id) => typeof id === "string"),
     joinedStored,
-    features: raw.features.filter((/** @type {unknown} */ f) => typeof f === "string"),
-    formats: Array.isArray(raw.formats) ? raw.formats : undefined,
-    access: raw.access,
-    identity: Object.freeze({
-      ...raw.identity,
-      ...(raw.identity.domainAccess &&
-        typeof raw.identity.domainAccess === "object" && {
-          domainAccess: Object.freeze({ ...raw.identity.domainAccess }),
+    features: rawValue.features.filter(/** @returns {f is string} */ (f) => typeof f === "string"),
+    formats: Array.isArray(rawValue.formats) ? rawValue.formats : undefined,
+    access: /** @type {{ role: string; [key: string]: unknown }} */ (rawAccess),
+    identity: /** @type {PagesCompactIdentity} */ (
+      Object.freeze({
+        ...rawIdentity,
+        ...(isRecord(rawIdentity.domainAccess) && {
+          domainAccess: Object.freeze({ ...rawIdentity.domainAccess }),
         }),
-      ...(Array.isArray(raw.identity.organizations) && {
-        organizations: Object.freeze(
-          raw.identity.organizations.map((/** @type {any} */ org) => Object.freeze({ ...org })),
-        ),
-      }),
-    }),
+        ...(Array.isArray(rawIdentity.organizations) && {
+          organizations: Object.freeze(
+            rawIdentity.organizations.map((org) =>
+              Object.freeze({ ...(isRecord(org) ? org : {}) }),
+            ),
+          ),
+        }),
+      })
+    ),
     sessionCheck,
-    usageState:
-      raw.usageState && typeof raw.usageState.name === "string"
-        ? raw.usageState
-        : { name: "closed" },
-    pageId: typeof raw.pageId === "string" ? raw.pageId : null,
+    usageState,
+    pageId: typeof rawValue.pageId === "string" ? rawValue.pageId : null,
   };
 }
 

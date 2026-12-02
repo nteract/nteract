@@ -1,3 +1,4 @@
+// @ts-check
 /** How long this isolate keeps what Kilo said about an agent token, so a
  * token costs one exchange with Kilo and not one per call.
  *
@@ -51,6 +52,52 @@
  * The table holds account ids, names, verified addresses, organizations,
  * member search proofs and refusals, never a token. */
 
+/**
+ * @template [T=unknown]
+ * @typedef {{ name: "absent" }
+ *   | { name: "exchanging"; generation: number; deadline: number }
+ *   | { name: "leased"; value: T; until: number }
+ *   | { name: "refused"; failure: unknown; until: number }
+ *   | { name: "expired" }} LeaseState
+ */
+
+/**
+ * @template [T=unknown]
+ * @typedef {{ type: "start"; generation: number; now: number; deadline: number }
+ *   | { type: "settle"; generation: number; now: number; value: T; until: number }
+ *   | { type: "refuse"; generation: number; failure: unknown; until: number }
+ *   | { type: "fail"; generation: number }
+ *   | { type: "expire"; now: number }} LeaseEvent
+ */
+
+/**
+ * @template [T=unknown]
+ * @typedef {{ state: LeaseState<T>; rejected?: string }} LeaseTransitionResult
+ */
+
+/**
+ * @typedef {{
+ *   holdMs?: number;
+ *   busy?: (reason: string) => unknown;
+ *   rememberFor?: (failure: unknown) => number;
+ *   pollMs?: number;
+ *   maxEntries?: number;
+ *   maxInFlight?: number;
+ *   now?: () => number;
+ *   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+ * }} KiloTokenLeaseOptions
+ */
+
+/**
+ * @template [T=unknown]
+ * @typedef {{
+ *   resolve: (key: string, exchange: () => Promise<{ value: T; until: number | null }>) => Promise<T>;
+ *   size: () => number;
+ *   state: (key: string) => LeaseState<T>;
+ *   inFlight: () => number;
+ * }} KiloTokenLease
+ */
+
 /** The longest a lease lasts after its exchange, whatever the token says. */
 export const MAX_LEASE_MS = 15 * 60 * 1000;
 /** How many tokens one isolate remembers. */
@@ -62,7 +109,10 @@ export const MAX_TOKEN_LIFETIME_SECONDS = 900;
 /** How far Pages' clock may run behind Kilo's before a lease outlives `exp`. */
 export const CLOCK_ALLOWANCE_MS = 30_000;
 
-/** When an entry's time is over, or undefined for one with no end. */
+/** When an entry's time is over, or undefined for one with no end.
+ * @param {LeaseState<unknown>} state
+ * @returns {number | undefined}
+ */
 function endOf(state) {
   if (state.name === "exchanging") return state.deadline;
   if (state.name === "leased" || state.name === "refused") return state.until;
@@ -86,10 +136,16 @@ function endOf(state) {
  * `settle`, `refuse` and `fail` change only the attempt they name, so a late
  * answer from an abandoned attempt changes nothing. Returns `{ state }`, or
  * `{ state, rejected }` with the state unchanged.
+ * @template [T=unknown]
+ * @param {LeaseState<T>} state
+ * @param {LeaseEvent<T>} event
+ * @returns {LeaseTransitionResult<T>}
  */
 export function leaseTransition(state, event) {
+  /** @param {string} rejected @returns {LeaseTransitionResult<T>} */
   const reject = (rejected) => ({ state, rejected });
-  const current = state.name === "exchanging" && state.generation === event.generation;
+  const current =
+    state.name === "exchanging" && "generation" in event && state.generation === event.generation;
   switch (event.type) {
     case "start":
       if (state.name === "leased" && event.now < state.until) return reject("the lease is live");
@@ -125,7 +181,11 @@ export function leaseTransition(state, event) {
 }
 
 /** What a request does in `state` at `now`: `use` the lease, `fail` with the
- * refusal, `wait` for the running exchange, or `start` an exchange. */
+ * refusal, `wait` for the running exchange, or `start` an exchange.
+ * @param {LeaseState<unknown>} state
+ * @param {number} now
+ * @returns {"use" | "fail" | "wait" | "start"}
+ */
 export function leaseAction(state, now) {
   if (state.name === "leased" && now < state.until) return "use";
   if (state.name === "refused" && now < state.until) return "fail";
@@ -134,7 +194,11 @@ export function leaseAction(state, now) {
 }
 
 /** Whether an entry may leave to admit another token at `now`: anything but
- * a running exchange or a live lease. */
+ * a running exchange or a live lease.
+ * @param {LeaseState<unknown>} state
+ * @param {number} now
+ * @returns {boolean}
+ */
 export function evictable(state, now) {
   if (state.name === "exchanging") return now >= state.deadline;
   if (state.name === "leased") return now >= state.until;
@@ -154,11 +218,20 @@ export function evictable(state, now) {
  * lifetime. `iat` and `exp` must be whole seconds with
  * `0 < exp - iat <= MAX_TOKEN_LIFETIME_SECONDS`; anything else, millisecond
  * values included, gives no lease.
+ * @param {{ iat?: unknown; exp?: unknown } | null | undefined} claims
+ * @param {{ sentAt: number; settledAt: number }} timing
+ * @returns {number | null}
  */
 export function leaseEnd(claims, { sentAt, settledAt }) {
   const iat = claims?.iat;
   const exp = claims?.exp;
-  if (!Number.isSafeInteger(iat) || !Number.isSafeInteger(exp)) return null;
+  if (
+    typeof iat !== "number" ||
+    typeof exp !== "number" ||
+    !Number.isSafeInteger(iat) ||
+    !Number.isSafeInteger(exp)
+  )
+    return null;
   const lifetime = exp - iat;
   if (lifetime <= 0 || lifetime > MAX_TOKEN_LIFETIME_SECONDS) return null;
   const anchor = Math.min(sentAt, settledAt);
@@ -170,7 +243,11 @@ export function leaseEnd(claims, { sentAt, settledAt }) {
   return until > settledAt ? until : null;
 }
 
-/** Resolves after `ms`, or at once when `signal` aborts. */
+/** Resolves after `ms`, or at once when `signal` aborts.
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<void>}
+ */
 const realSleep = (ms, signal) =>
   new Promise((resolve) => {
     if (signal?.aborted) return resolve();
@@ -193,6 +270,8 @@ const realSleep = (ms, signal) =>
  * long an attempt may hold its key and slot from its start; it is longer
  * than the exchange's own timeout. `now`, `sleep` and `pollMs` let tests
  * drive time.
+ * @template [T=unknown]
+ * @param {KiloTokenLeaseOptions} [options]
  */
 export function kiloTokenLease({
   holdMs,
@@ -204,11 +283,16 @@ export function kiloTokenLease({
   now = Date.now,
   sleep = realSleep,
 } = {}) {
-  if (!(holdMs > 0)) throw new TypeError("holdMs is required");
+  if (!(typeof holdMs === "number" && holdMs > 0)) throw new TypeError("holdMs is required");
   if (typeof busy !== "function") throw new TypeError("busy is required");
+  const validHoldMs = holdMs;
+  const busyFailure = busy;
+  /** @type {Map<string, LeaseState<T>>} */
   const entries = new Map();
   let generations = 0;
+  /** @param {string} key @returns {LeaseState<T>} */
   const stateOf = (key) => entries.get(key) ?? { name: "absent" };
+  /** @param {string} key @param {LeaseEvent<T>} event */
   const step = (key, event) => {
     const result = leaseTransition(stateOf(key), event);
     if (result.rejected) return result;
@@ -217,6 +301,7 @@ export function kiloTokenLease({
     if (result.state.name !== "expired") entries.set(key, result.state);
     return result;
   };
+  /** @param {number} at */
   const inFlight = (at) => {
     let count = 0;
     for (const state of entries.values())
@@ -224,10 +309,14 @@ export function kiloTokenLease({
     return count;
   };
   /** Makes room for one more token, or returns false when only running
-   * exchanges and live leases remain. */
+   * exchanges and live leases remain.
+   * @param {number} at
+   */
   const admit = (at) => {
     if (entries.size < maxEntries) return true;
-    for (const pass of [(state) => state.name === "refused", (state) => evictable(state, at)])
+    /** @type {Array<(state: LeaseState<T>) => boolean>} */
+    const passes = [(state) => state.name === "refused", (state) => evictable(state, at)];
+    for (const pass of passes)
       for (const [key, state] of entries)
         if (pass(state)) {
           entries.delete(key);
@@ -235,14 +324,19 @@ export function kiloTokenLease({
         }
     return false;
   };
+  /**
+   * @param {string} key
+   * @param {() => Promise<{ value: T; until: number | null }>} exchange
+   * @returns {Promise<T>}
+   */
   const resolve = async (key, exchange) => {
-    const deadline = now() + holdMs;
+    const deadline = now() + validHoldMs;
     for (;;) {
-      if (now() >= deadline) throw busy("wait_timeout");
+      if (now() >= deadline) throw busyFailure("wait_timeout");
       const state = stateOf(key);
       const action = leaseAction(state, now());
-      if (action === "use") return state.value;
-      if (action === "fail") throw state.failure;
+      if (action === "use" && state.name === "leased") return state.value;
+      if (action === "fail" && state.name === "refused") throw state.failure;
       if (action === "start") break;
       await sleep(Math.min(pollMs, deadline - now()));
     }
@@ -251,10 +345,10 @@ export function kiloTokenLease({
     // `holdMs` from now at most, whatever becomes of this request.
     const at = now();
     step(key, { type: "expire", now: at });
-    if (inFlight(at) >= maxInFlight) throw busy("exchanges_in_flight");
-    if (!entries.has(key) && !admit(at)) throw busy("lease_capacity");
+    if (inFlight(at) >= maxInFlight) throw busyFailure("exchanges_in_flight");
+    if (!entries.has(key) && !admit(at)) throw busyFailure("lease_capacity");
     const generation = ++generations;
-    step(key, { type: "start", generation, now: at, deadline: at + holdMs });
+    step(key, { type: "start", generation, now: at, deadline: at + validHoldMs });
     const attempt = Promise.resolve().then(exchange);
     // The attempt's answer drives the transition even after this request
     // has given up; a stale generation changes nothing.
@@ -281,6 +375,7 @@ export function kiloTokenLease({
     );
     const stop = new AbortController();
     const abandoned = {};
+    /** @type {{ value: T; until: number | null } | typeof abandoned} */
     let answer;
     try {
       answer = await Promise.race([
@@ -290,8 +385,8 @@ export function kiloTokenLease({
     } finally {
       stop.abort();
     }
-    if (answer === abandoned) throw busy("wait_timeout");
-    return answer.value;
+    if (answer === abandoned) throw busyFailure("wait_timeout");
+    return /** @type {{ value: T; until: number | null }} */ (answer).value;
   };
   return { resolve, size: () => entries.size, state: stateOf, inFlight: () => inFlight(now()) };
 }

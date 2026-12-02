@@ -1,9 +1,27 @@
+// @ts-check
 /** A deployment's Kilo sign-in settings and the Pages identity a Kilo account
  * stands for. The browser sign-in (kilo-handoff.mjs) and the agent token
  * (kilo-token.mjs) both read them here, so a person is the same principal
  * whichever way they arrive. */
 
 import { isLoopbackHost } from "./http-safety.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/identity").AuthenticatedConnection} AuthenticatedConnection
+ * @typedef {{
+ *   appUrl: string;
+ *   audience: string;
+ *   namespace: string;
+ *   secret: string;
+ * }} KiloClientConfig
+ * @typedef {KiloClientConfig & { origin: string }} KiloSignInConfig
+ * @typedef {{
+ *   id: string;
+ *   name?: string | null;
+ *   verifiedEmail?: string;
+ * }} KiloIdentityAccount
+ */
 
 const MIN_SECRET_LENGTH = 32;
 // A name Kilo can hold for a deployment, such as `pages-dev`.
@@ -16,16 +34,27 @@ const AUDIENCE = /^\S{1,200}$/;
  * from an organization keeps its access for at most as long. */
 export const KILO_MEMBERSHIP_SECONDS = 8 * 60 * 60;
 
-/** The principal namespace Kilo accounts sign in under on this deployment. */
+/** The principal namespace Kilo accounts sign in under on this deployment.
+ * @param {PagesEnv | null | undefined} env
+ * @returns {string}
+ */
 export const kiloPrincipalNamespace = (env) =>
-  env?.PAGES_KILO_PRINCIPAL_NAMESPACE?.trim() || "user:kilo";
+  /** @type {string | undefined} */ (env?.PAGES_KILO_PRINCIPAL_NAMESPACE)?.trim() || "user:kilo";
 
 /** The principal a Kilo account id stands for in `namespace`: the one
- * encoding sign-in, sharing grants and member search all use. */
+ * encoding sign-in, sharing grants and member search all use.
+ * @param {string} namespace
+ * @param {string} id
+ * @returns {string}
+ */
 export const kiloPrincipal = (namespace, id) => `${namespace}:${encodeURIComponent(id)}`;
 
 /** The Kilo account id `principal` names in `namespace`, or null when it
- * names none there. */
+ * names none there.
+ * @param {string} namespace
+ * @param {unknown} principal
+ * @returns {string | null}
+ */
 export function kiloAccountId(namespace, principal) {
   const prefix = `${namespace}:`;
   if (typeof principal !== "string" || !principal.startsWith(prefix)) return null;
@@ -42,13 +71,18 @@ export function kiloAccountId(namespace, principal) {
  * `PAGES_KILO_AUDIENCE` is the name Kilo holds this deployment under, and
  * `PAGES_KILO_EXCHANGE_SECRET` is what Kilo checks at the exchange. A set but
  * unusable value, or a missing audience or secret, throws, so a misconfigured
- * deployment fails loudly and never falls back to another sign-in. */
+ * deployment fails loudly and never falls back to another sign-in.
+ * @param {PagesEnv | null | undefined} env
+ * @param {Request} request
+ * @returns {KiloSignInConfig | null}
+ */
 export function kiloSignIn(env, request) {
   const client = kiloClient(env);
   if (!client) return null;
+  const publicOrigin = /** @type {string | undefined} */ (env?.NOTEBOOK_CLOUD_PUBLIC_ORIGIN);
   return {
     ...client,
-    origin: new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin,
+    origin: new URL(publicOrigin || request.url).origin,
   };
 }
 
@@ -56,7 +90,10 @@ export function kiloSignIn(env, request) {
  * namespace }`, or null when this deployment doesn't use Kilo. The same
  * checks as `kiloSignIn`, without the sign-in's own origin. A deployment that
  * also lists Tailscale logins is misconfigured: every Kilo path, including
- * agent tokens, refuses rather than admit accounts the list doesn't name. */
+ * agent tokens, refuses rather than admit accounts the list doesn't name.
+ * @param {PagesEnv | null | undefined} env
+ * @returns {KiloClientConfig | null}
+ */
 export function kiloClient(env) {
   const configured = env?.PAGES_KILO_APP_URL;
   if (!configured) return null;
@@ -96,7 +133,11 @@ export function kiloClient(env) {
  * name and the address Kilo verified for it (`account.verifiedEmail`, from
  * kilo-exchange.mjs). That address is marked verified, so a browser session
  * made from this identity carries the signed email proof (app-session.ts) and
- * can claim an invitation sent to it. */
+ * can claim an invitation sent to it.
+ * @param {{ namespace: string }} config
+ * @param {KiloIdentityAccount} account
+ * @returns {AuthenticatedConnection}
+ */
 export function kiloIdentity(config, account) {
   const principal = kiloPrincipal(config.namespace, account.id);
   return {

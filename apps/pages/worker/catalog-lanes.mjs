@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Which lane a Catalog request runs in. `Catalog.fetch` asks `catalogLane`
  * once per request and never reads the body to decide.
@@ -68,8 +69,15 @@ const SEARCH_PATHS = new Set(["/internal/search-push", "/internal/search-remove"
 /** Host-only routes of the `inbox` lane. */
 const INBOX_PATHS = new Set(["/internal/comment-inbox-push", "/internal/comment-inbox-remove"]);
 
+/**
+ * @typedef {"queued" | "location" | "discovery" | "cards" | "search" | "inbox"} CatalogLane
+ */
+
 /** `queued`, `location`, `discovery`, `cards`, `search` or `inbox` for one
- * Catalog request. */
+ * Catalog request.
+ * @param {Request} request
+ * @returns {CatalogLane}
+ */
 export function catalogLane(request) {
   const { pathname } = new URL(request.url);
   if (pathname === "/internal/location") return "location";

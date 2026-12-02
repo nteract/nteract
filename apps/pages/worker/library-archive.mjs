@@ -1,3 +1,4 @@
+// @ts-check
 // The bucket archive of view library catalog revisions.
 //
 // A build's static assets carry only its own catalog revision
@@ -16,13 +17,47 @@
 // it was put. Nothing deletes an archived revision.
 import { LIBRARY_PATH, LIBRARY_REVISION, libraryPath } from "../shared/library-catalog.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesR2Bucket} PagesR2Bucket
+ * @typedef {import("../types/pages.d.ts").PagesR2Object} PagesR2Object
+ * @typedef {{ fetch(request: Request): Promise<Response> }} AssetsBinding
+ * @typedef {PagesR2Bucket & { head(key: string): Promise<PagesR2Object | null> }} ArchiveBucket
+ * @typedef {{ kind: "unknown" }
+ *   | { kind: "checking"; attempts: number; deadline: number }
+ *   | { kind: "copying"; attempts: number; deadline: number }
+ *   | { kind: "archived" }
+ *   | { kind: "failed"; attempts: number; retryAt: number }
+ * } ArchiveState
+ * @typedef {{ type: "request"; now: number }
+ *   | { type: "present" }
+ *   | { type: "absent"; now: number }
+ *   | { type: "copied" }
+ *   | { type: "failed"; now: number }
+ * } ArchiveEvent
+ * @typedef {{
+ *   revision: string;
+ *   assets: AssetsBinding;
+ *   bucket: ArchiveBucket;
+ *   origin: string;
+ * }} ArchiveRequestIo
+ */
+
 export const LIBRARY_MANIFEST = "manifest.json";
 
-/** The bucket key of one catalog file: catalog/<revision>/<name>. */
+/**
+ * The bucket key of one catalog file: catalog/<revision>/<name>.
+ * @param {string} revision
+ * @param {string} name
+ * @returns {string}
+ */
 export const archiveKey = (revision, name) => libraryPath(revision, name).slice(1);
 
-/** The wait after the nth consecutive failure before a request starts the
- * archive again: one minute, doubling, at most an hour. */
+/**
+ * The wait after the nth consecutive failure before a request starts the
+ * archive again: one minute, doubling, at most an hour.
+ * @param {number} attempts
+ * @returns {number}
+ */
 export const retryDelayMs = (attempts) => Math.min(60_000 * 2 ** (attempts - 1), 3_600_000);
 
 /** How long a check or copy may run before a later request counts it as
@@ -58,6 +93,9 @@ export const EFFECT_DEADLINE_MS = 120_000;
  * cannot hold the revision. If that effect does settle later, its event is
  * read like any other. Every order ends in the same place, because a check
  * reads the bucket again and a copy puts the same bytes.
+ * @param {ArchiveState} state
+ * @param {ArchiveEvent} event
+ * @returns {ArchiveState}
  */
 export function archiveTransition(state, event) {
   switch (event.type) {
@@ -87,13 +125,23 @@ export function archiveTransition(state, event) {
   }
 }
 
+/**
+ * @param {number} attempts
+ * @param {number} now
+ * @returns {{ kind: "failed"; attempts: number; retryAt: number }}
+ */
 const failedAt = (attempts, now) => ({
   kind: "failed",
   attempts,
   retryAt: now + retryDelayMs(attempts),
 });
 
-/** The effect a transition into `next` starts, or null. */
+/**
+ * The effect a transition into `next` starts, or null.
+ * @param {ArchiveState} previous
+ * @param {ArchiveState} next
+ * @returns {"checking" | "copying" | null}
+ */
 const effectOf = (previous, next) =>
   previous.kind !== next.kind && (next.kind === "checking" || next.kind === "copying")
     ? next.kind
@@ -104,13 +152,24 @@ const effectOf = (previous, next) =>
  * carries. */
 class ArchiveRefusal extends Error {}
 
+/**
+ * @param {Uint8Array} bytes
+ * @returns {Promise<string>}
+ */
 const sha256Hex = async (bytes) =>
-  [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+  [...new Uint8Array(await crypto.subtle.digest("SHA-256", /** @type {BufferSource} */ (bytes)))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 
-/** The bytes of one catalog file from the build's assets. The asset binding
- * answers a missing path with the app's HTML shell, so that answer refuses. */
+/**
+ * The bytes of one catalog file from the build's assets. The asset binding
+ * answers a missing path with the app's HTML shell, so that answer refuses.
+ * @param {AssetsBinding} assets
+ * @param {string} origin
+ * @param {string} revision
+ * @param {string} name
+ * @returns {Promise<Uint8Array>}
+ */
 async function readAsset(assets, origin, revision, name) {
   const found = await assets.fetch(
     new Request(new URL(libraryPath(revision, name), origin), { method: "GET" }),
@@ -127,10 +186,13 @@ async function readAsset(assets, origin, revision, name) {
  * manifest lists, each checked against its sha256 there, then the manifest,
  * checked against the revision. Throws ArchiveRefusal on a mismatch or a
  * missing file, before the manifest is written.
+ * @param {ArchiveRequestIo} options
+ * @returns {Promise<void>}
  */
 export async function copyRevision({ assets, bucket, origin, revision }) {
   const manifestBytes = await readAsset(assets, origin, revision, LIBRARY_MANIFEST);
   if ((await sha256Hex(manifestBytes)) !== revision) throw new ArchiveRefusal("manifest_digest");
+  /** @type {unknown} */
   let files;
   try {
     ({ files } = JSON.parse(new TextDecoder().decode(manifestBytes)));
@@ -151,6 +213,11 @@ export async function copyRevision({ assets, bucket, origin, revision }) {
   await bucket.put(archiveKey(revision, LIBRARY_MANIFEST), manifestBytes);
 }
 
+/**
+ * @param {string} revision
+ * @param {unknown} error
+ * @returns {void}
+ */
 function logArchiveFailure(revision, error) {
   console.warn(
     JSON.stringify({
@@ -169,12 +236,25 @@ function logArchiveFailure(revision, error) {
  * lifecycle and returns a promise that settles when the effect it started,
  * if any, has run; it never rejects. `archive.state(revision)` reads the
  * current state. `now` is the clock the failure waits use.
+ * @param {{ now?: () => number }} [options]
  */
 export function libraryArchive({ now = Date.now } = {}) {
+  /** @type {Map<string, ArchiveState>} */
   const states = new Map();
+  /**
+   * @param {string} revision
+   * @returns {ArchiveState}
+   */
   const state = (revision) => states.get(revision) ?? { kind: "unknown" };
 
+  /**
+   * @param {string} revision
+   * @param {"checking" | "copying"} effect
+   * @param {ArchiveRequestIo} io
+   * @returns {Promise<void>}
+   */
   async function run(revision, effect, io) {
+    /** @type {ArchiveEvent} */
     let event;
     try {
       if (effect === "checking") {
@@ -192,6 +272,12 @@ export function libraryArchive({ now = Date.now } = {}) {
     await step(revision, event, io);
   }
 
+  /**
+   * @param {string} revision
+   * @param {ArchiveEvent} event
+   * @param {ArchiveRequestIo} io
+   * @returns {Promise<void>}
+   */
   function step(revision, event, io) {
     const previous = state(revision);
     const next = archiveTransition(previous, event);
@@ -206,6 +292,10 @@ export function libraryArchive({ now = Date.now } = {}) {
 
   return {
     state,
+    /**
+     * @param {ArchiveRequestIo} io
+     * @returns {Promise<void>}
+     */
     request: (io) => step(io.revision, { type: "request", now: now() }, io),
   };
 }

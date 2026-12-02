@@ -1,3 +1,4 @@
+// @ts-check
 /** Kilo as an organization directory (organization-directory.mjs).
  *
  * Kilo reports an account's organizations with each exchange
@@ -47,6 +48,15 @@ import {
   retryAfterMs,
 } from "./organization-directory.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("./kilo-exchange.mjs").KiloFetcher} KiloFetcher
+ * @typedef {import("./organization-directory.mjs").DirectoryMember} DirectoryMember
+ * @typedef {import("./organization-directory.mjs").DirectoryRefusal} DirectoryRefusal
+ * @typedef {import("./organization-directory.mjs").DirectorySearchResult} DirectorySearchResult
+ * @typedef {import("./organization-directory.mjs").OrganizationDirectoryAdapter} OrganizationDirectoryAdapter
+ */
+
 /** Where Pages searches an organization's members. */
 export const KILO_MEMBER_SEARCH_PATH = "/api/pages-auth/organization-members";
 /** The most members one answer holds. */
@@ -59,28 +69,41 @@ const MAX_IMAGE_URL_LENGTH = 2048;
 
 /** Kilo's refusals, by status and `error`, as the directory's. `invalid_client`
  * is this deployment's misconfiguration, so it reads as unavailable. Anything
- * else is a protocol error. */
+ * else is a protocol error.
+ * @type {Readonly<Record<string, DirectoryRefusal>>}
+ */
 const REFUSALS = Object.freeze({
   "400:invalid_request": "request",
   "401:invalid_proof": "credential",
   "403:not_a_member": "membership",
 });
 
+/** @param {Response} response */
 const discard = async (response) => {
   try {
     await response.body?.cancel();
   } catch {}
 };
 
+/**
+ * @param {Response} response
+ * @returns {Promise<Record<string, unknown> | null | undefined>}
+ */
 async function readJson(response) {
   try {
-    return JSON.parse(new TextDecoder().decode(await readLimited(response)));
+    return /** @type {Record<string, unknown> | null | undefined} */ (
+      JSON.parse(new TextDecoder().decode(await readLimited(response)))
+    );
   } catch (error) {
     if (error instanceof KiloUnavailable) throw new DirectoryUnavailable();
     throw new DirectoryProtocolError();
   }
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 function imageUrl(value) {
   if (typeof value !== "string" || !value || value.length > MAX_IMAGE_URL_LENGTH) return null;
   try {
@@ -94,13 +117,19 @@ function imageUrl(value) {
 /** Kilo's `members`, as `[{ id, name, imageUrl }]` in Kilo's order and at
  * most `MAX_MEMBERS`. An entry Pages can't show, or one that could show an
  * address, is dropped; a repeated id keeps its first entry. Anything but an
- * array is a protocol error, since Kilo answers `[]` for nobody. */
+ * array is a protocol error, since Kilo answers `[]` for nobody.
+ * @param {unknown} value
+ * @returns {DirectoryMember[]}
+ */
 export function kiloMembers(value) {
   if (!Array.isArray(value)) throw new DirectoryProtocolError();
+  /** @type {Map<string, DirectoryMember>} */
   const members = new Map();
   for (const entry of value) {
     if (members.size === MAX_MEMBERS) break;
-    const id = entry?.id;
+    const record =
+      entry && typeof entry === "object" ? /** @type {Record<string, unknown>} */ (entry) : null;
+    const id = record?.id;
     if (
       typeof id !== "string" ||
       !id ||
@@ -109,16 +138,26 @@ export function kiloMembers(value) {
       members.has(id)
     )
       continue;
-    const name = typeof entry.name === "string" ? entry.name.trim() : "";
+    const name = typeof record?.name === "string" ? record.name.trim() : "";
     if (!name || name.length > MAX_NAME_LENGTH || /[@＠]/u.test(name)) continue;
-    members.set(id, { id, name, imageUrl: imageUrl(entry.image_url) });
+    members.set(id, { id, name, imageUrl: imageUrl(record?.image_url) });
   }
   return [...members.values()];
 }
 
 /** One call to Kilo's member route with `body` and the deployment secret.
- * Answers `{ members }` or `{ refused }`; throws the directory's errors. */
+ * Answers `{ members }` or `{ refused }`; throws the directory's errors.
+ * @param {KiloFetcher} fetcher
+ * @param {{
+ *   appUrl: string;
+ *   secret: string;
+ *   body: Record<string, string>;
+ *   timeoutMs?: number;
+ * }} options
+ * @returns {Promise<DirectorySearchResult>}
+ */
 async function ask(fetcher, { appUrl, secret, body, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  /** @type {Response} */
   let response;
   try {
     response = await fetcher(new URL(KILO_MEMBER_SEARCH_PATH, appUrl), {
@@ -161,7 +200,11 @@ async function ask(fetcher, { appUrl, secret, body, timeoutMs = DEFAULT_TIMEOUT_
 }
 
 /** Kilo as this deployment's organization directory. `fetcher` replaces
- * `fetch` in tests. */
+ * `fetch` in tests.
+ * @param {PagesEnv} env
+ * @param {{ fetcher?: KiloFetcher; timeoutMs?: number }} [options]
+ * @returns {OrganizationDirectoryAdapter}
+ */
 export function kiloDirectory(env, { fetcher = (...args) => fetch(...args), timeoutMs } = {}) {
   const namespace = kiloPrincipalNamespace(env);
   /** The deployment's Kilo client, or DirectoryUnavailable when it has none
@@ -176,6 +219,7 @@ export function kiloDirectory(env, { fetcher = (...args) => fetch(...args), time
     if (!config) throw new DirectoryUnavailable();
     return config;
   };
+  /** @param {{ principal: string; organizationId: string; credential: string }} input */
   const common = ({ principal, organizationId, credential }) => {
     const { appUrl, secret, audience } = client();
     const searcherId = kiloAccountId(namespace, principal);
@@ -198,10 +242,18 @@ export function kiloDirectory(env, { fetcher = (...args) => fetch(...args), time
     evidenceSeconds: KILO_MEMBERSHIP_SECONDS,
     /** What an exchange (kilo-exchange.mjs) reported for the account. */
     memberships(account) {
+      const record =
+        account && typeof account === "object"
+          ? /** @type {{
+             *   organizations?: Array<{ id: string; name: string }>;
+             *   memberSearchProof?: string | null;
+             *   directoryCapabilities?: unknown;
+             * }} */ (account)
+          : null;
       return {
-        organizations: account.organizations ?? [],
-        credential: account.memberSearchProof ?? null,
-        capabilities: knownCapabilities(account.directoryCapabilities),
+        organizations: record?.organizations ?? [],
+        credential: record?.memberSearchProof ?? null,
+        capabilities: knownCapabilities(record?.directoryCapabilities),
       };
     },
     memberPrincipal: (memberId) => kiloPrincipal(namespace, memberId),

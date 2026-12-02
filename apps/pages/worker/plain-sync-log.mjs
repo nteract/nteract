@@ -1,6 +1,46 @@
+// @ts-check
 import { ADMISSION_OUTCOMES } from "../shared/admission.mjs";
 import { PAGE_FAMILY } from "./document-modules.mjs";
 import { validPageId } from "./registration.mjs";
+
+/**
+ * @typedef {keyof typeof ADMISSION_OUTCOMES} AdmissionOutcomeKey
+ * @typedef {{
+ *   fatal?: boolean;
+ *   code?: string;
+ *   close?: { reason?: string; code?: number };
+ * }} SyncRefusalLike
+ * @typedef {{
+ *   pageId?: unknown;
+ *   kind?: unknown;
+ *   refusal?: SyncRefusalLike | null;
+ *   credential?: unknown;
+ *   repeats?: number;
+ *   now?: Date;
+ * }} SyncRefusedFields
+ * @typedef {{
+ *   rounds: number;
+ *   changes: number;
+ *   bytes: number;
+ *   msSum: number;
+ *   msMax: number;
+ *   waitMsSum: number;
+ *   buckets: number[];
+ * }} RoundsSummary
+ * @typedef {{ readonly phase: "empty" }
+ *   | { readonly phase: "collecting"; readonly summary: RoundsSummary }
+ *   | { readonly phase: "closed" }
+ * } RoundsState
+ * @typedef {{ type: "round"; ms: number; waitMs: number; changes: number; bytes: number }
+ *   | { type: "close" }
+ * } RoundsEvent
+ * @typedef {{
+ *   pageId?: unknown;
+ *   summary: RoundsSummary;
+ *   credential?: unknown;
+ *   now?: Date;
+ * }} SyncRoundsFields
+ */
 
 // Structured lines for plain Automerge sync, one JSON object each, in the
 // style of `admission.denied` and `pages.usage.v1`. They carry the Page id,
@@ -22,16 +62,38 @@ const REASON = /^[a-z0-9_]{1,64}$/;
 const KINDS = new Set(PAGE_FAMILY.keys());
 const CREDENTIALS = new Set(["oidc", "api-key", "oauth", "session"]);
 
-const pageIdOf = (value) => (validPageId(value) ? value : undefined);
-const credentialOf = (value) => (CREDENTIALS.has(value) ? value : "none");
-const finite = (value) => (Number.isFinite(value) && value >= 0 ? Math.round(value) : 0);
+/**
+ * @param {unknown} value
+ * @returns {string | undefined}
+ */
+const pageIdOf = (value) => (validPageId(value) ? /** @type {string} */ (value) : undefined);
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
+const credentialOf = (value) =>
+  typeof value === "string" && CREDENTIALS.has(value) ? value : "none";
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+const finite = (value) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+/**
+ * @template {Record<string, unknown>} T
+ * @param {T} record
+ * @returns {T}
+ */
 const clean = (record) => {
   for (const key of Object.keys(record)) if (record[key] === undefined) delete record[key];
   return record;
 };
 
-/** One `page.sync_refused` record. `code`, `status` and `close` are the
- * client-safe admission outcome a fatal refusal closes the socket with. */
+/**
+ * One `page.sync_refused` record. `code`, `status` and `close` are the
+ * client-safe admission outcome a fatal refusal closes the socket with.
+ * @param {SyncRefusedFields} fields
+ */
 export function syncRefusedRecord({
   pageId,
   kind,
@@ -41,21 +103,23 @@ export function syncRefusedRecord({
   now = new Date(),
 }) {
   const fatal = refusal?.fatal === true;
+  const closeReason = refusal?.close?.reason;
+  /** @type {AdmissionOutcomeKey | undefined} */
   const outcome = fatal
-    ? Object.hasOwn(ADMISSION_OUTCOMES, refusal.close?.reason)
-      ? refusal.close.reason
+    ? typeof closeReason === "string" && Object.hasOwn(ADMISSION_OUTCOMES, closeReason)
+      ? /** @type {AdmissionOutcomeKey} */ (closeReason)
       : "request_rejected"
     : undefined;
   return clean({
     service: SERVICE,
     event: "page.sync_refused",
     page_id: pageIdOf(pageId),
-    doc: KINDS.has(kind) ? kind : "unknown",
-    reason: REASON.test(refusal?.code ?? "") ? refusal.code : "unknown",
+    doc: typeof kind === "string" && KINDS.has(kind) ? kind : "unknown",
+    reason: REASON.test(refusal?.code ?? "") ? refusal?.code : "unknown",
     fatal,
     code: outcome,
     status: outcome && ADMISSION_OUTCOMES[outcome].status,
-    close: outcome && (refusal.close?.code ?? ADMISSION_OUTCOMES[outcome].close),
+    close: outcome && (refusal?.close?.code ?? ADMISSION_OUTCOMES[outcome].close),
     credential: credentialOf(credential),
     repeats: repeats > 0 ? finite(repeats) : undefined,
     timestamp: now.toISOString(),
@@ -74,9 +138,12 @@ export const ROUNDS_PER_RECORD = 256;
 //
 // `roundsStep` is the only transition; `emit` is a summary to log, or null.
 
-export const ROUNDS_EMPTY = Object.freeze({ phase: "empty" });
-const ROUNDS_CLOSED = Object.freeze({ phase: "closed" });
+/** @type {RoundsState} */
+export const ROUNDS_EMPTY = Object.freeze({ phase: /** @type {const} */ ("empty") });
+/** @type {RoundsState} */
+const ROUNDS_CLOSED = Object.freeze({ phase: /** @type {const} */ ("closed") });
 
+/** @returns {RoundsSummary} */
 const emptySummary = () => ({
   rounds: 0,
   changes: 0,
@@ -87,6 +154,11 @@ const emptySummary = () => ({
   buckets: Array(ROUND_BUCKETS_MS.length + 1).fill(0),
 });
 
+/**
+ * @param {RoundsSummary} summary
+ * @param {{ ms: number; waitMs: number; changes: number; bytes: number }} round
+ * @returns {RoundsSummary}
+ */
 function addRound(summary, { ms, waitMs, changes, bytes }) {
   const latency = finite(ms);
   const bucket = ROUND_BUCKETS_MS.findIndex((bound) => latency <= bound);
@@ -106,6 +178,10 @@ function addRound(summary, { ms, waitMs, changes, bytes }) {
 /**
  * One transition. Events: `{ type: "round", ms, waitMs, changes, bytes }` and
  * `{ type: "close" }`. Returns `{ state, emit }`.
+ * @param {RoundsState} state
+ * @param {RoundsEvent} event
+ * @param {{ perRecord?: number }} [options]
+ * @returns {{ state: RoundsState; emit: RoundsSummary | null }}
  */
 export function roundsStep(state, event, { perRecord = ROUNDS_PER_RECORD } = {}) {
   if (state.phase === "closed") return { state, emit: null };
@@ -120,11 +196,16 @@ export function roundsStep(state, event, { perRecord = ROUNDS_PER_RECORD } = {})
       ? { state: ROUNDS_EMPTY, emit: summary }
       : { state: { phase: "collecting", summary }, emit: null };
   }
-  throw new TypeError(`No rounds transition for ${event.type} in ${state.phase}`);
+  throw new TypeError(
+    `No rounds transition for ${/** @type {{ type?: unknown }} */ (event).type} in ${state.phase}`,
+  );
 }
 
-/** One `page.sync_rounds` record from a summary. Bucket keys are the
- * inclusive upper bound in ms, and "+Inf". */
+/**
+ * One `page.sync_rounds` record from a summary. Bucket keys are the
+ * inclusive upper bound in ms, and "+Inf".
+ * @param {SyncRoundsFields} fields
+ */
 export function syncRoundsRecord({ pageId, summary, credential, now = new Date() }) {
   return clean({
     service: SERVICE,
@@ -144,7 +225,13 @@ export function syncRoundsRecord({ pageId, summary, credential, now = new Date()
   });
 }
 
-/** Emit a line. Telemetry must never fail a frame. */
+/**
+ * Emit a line. Telemetry must never fail a frame.
+ * @template T
+ * @param {"warn" | "info"} level
+ * @param {() => T} build
+ * @returns {T | undefined}
+ */
 function emit(level, build) {
   try {
     const record = build();
@@ -155,5 +242,7 @@ function emit(level, build) {
   }
 }
 
+/** @param {SyncRefusedFields} fields */
 export const logSyncRefused = (fields) => emit("warn", () => syncRefusedRecord(fields));
+/** @param {SyncRoundsFields} fields */
 export const logSyncRounds = (fields) => emit("info", () => syncRoundsRecord(fields));

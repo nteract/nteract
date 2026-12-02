@@ -1,8 +1,38 @@
+// @ts-check
 import { defineMachine, reject } from "../shared/machine.mjs";
 import { pageState } from "./access.mjs";
 import { validTime } from "./content-activity.mjs";
 import { RECORD_STORAGE_MODES } from "../shared/record-storage.mjs";
 import { storedFormUnsupported } from "../model/stored-form.mjs";
+
+/**
+ * @typedef {"loading" | "metadata" | "booting" | "ready" | "failed" | "abandoned"} PageStartupStateName
+ * @typedef {{ name: PageStartupStateName }} PageStartupState
+ * @typedef {"missing" | "lazy" | "eager"} PageStartupKind
+ * @typedef {"record" | "wait" | "document" | "failed"} PageStartupServe
+ * @typedef {{ type: "loaded"; start: PageStartupKind }
+ *   | { type: "catalog" }
+ *   | { type: "document" }
+ *   | { type: "booted" }
+ *   | { type: "bootFailed" }
+ *   | { type: "reset" }
+ * } PageStartupEvent
+ * @typedef {{ type: "boot"; within: "constructor" | "request" }} PageStartupEffect
+ * @typedef {{ serve: PageStartupServe }} PageStartupResponse
+ * @typedef {import("./authz.mjs").PageMetadataRecord & {
+ *   documentId?: unknown;
+ *   comments_doc?: unknown;
+ *   recordStorage?: unknown;
+ * }} HostRecordLike
+ * @typedef {{ title: string; observed_at: string; [key: string]: unknown }} StoredTitleProjection
+ * @typedef {"creation_intent"
+ *   | "no_record"
+ *   | "legacy_record"
+ *   | "index_report_pending"
+ *   | "projection_pending"
+ *   | "no_stored_title"
+ * } RecordFallbackReason
+ */
 
 /**
  * How a Page host starts: from its stored record to a loaded document.
@@ -51,6 +81,7 @@ import { storedFormUnsupported } from "../model/stored-form.mjs";
  * one the request opens. Machine state is JSON, so the boot's promise and
  * its error stay with the interpreter as the effect's handles.
  */
+/** @type {readonly PageStartupStateName[]} */
 export const PAGE_STARTUP_STATES = Object.freeze([
   "loading",
   "metadata",
@@ -59,6 +90,7 @@ export const PAGE_STARTUP_STATES = Object.freeze([
   "failed",
   "abandoned",
 ]);
+/** @type {readonly PageStartupEvent["type"][]} */
 export const PAGE_STARTUP_EVENTS = Object.freeze([
   "loaded",
   "catalog",
@@ -67,6 +99,7 @@ export const PAGE_STARTUP_EVENTS = Object.freeze([
   "bootFailed",
   "reset",
 ]);
+/** @type {readonly PageStartupKind[]} */
 const STARTS = ["missing", "lazy", "eager"];
 
 const unreachable = [
@@ -90,14 +123,28 @@ const unreachable = [
   ],
 ];
 
+/**
+ * @param {PageStartupState} state
+ * @param {PageStartupServe} how
+ * @returns {import("../shared/machine.mjs").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
+ */
 const serve = (state, how) => ({ state, effects: [], response: { serve: how } });
+/**
+ * @param {PageStartupState} state
+ * @returns {import("../shared/machine.mjs").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
+ */
 const failed = (state) =>
   reject(state, "the host failed to start", { response: { serve: "failed" } });
+/**
+ * @param {PageStartupState} state
+ * @returns {import("../shared/machine.mjs").TransitionResult<PageStartupState, PageStartupEffect, PageStartupResponse>}
+ */
 const abandoned = (state) =>
   reject(state, "the runtime reset this object while it started", {
     response: { serve: "failed" },
   });
 
+/** @type {import("../shared/machine.mjs").Machine<PageStartupState, PageStartupEvent, PageStartupEffect, PageStartupResponse>} */
 export const pageStartup = defineMachine({
   name: "page-startup",
   states: PAGE_STARTUP_STATES,
@@ -117,7 +164,7 @@ export const pageStartup = defineMachine({
       },
     },
   },
-  initial: { name: "loading" },
+  initial: /** @type {PageStartupState} */ ({ name: "loading" }),
   transition(state, event) {
     switch (event.type) {
       case "loaded":
@@ -160,15 +207,19 @@ export const pageStartup = defineMachine({
  * booting. A live or trashed Page's record without a comments document name,
  * or with a storage mode the boot refuses (a Subduction Page's), boots at
  * once, and the boot refuses it. A deleted Page's record needs neither: it
- * answers as deleted either way. */
+ * answers as deleted either way.
+ * @param {unknown} record
+ * @returns {boolean}
+ */
 export function recordAnswerable(record) {
+  if (!record || typeof record !== "object") return false;
+  const candidate = /** @type {HostRecordLike} */ (record);
+  const modes = /** @type {readonly unknown[]} */ (RECORD_STORAGE_MODES);
   return (
-    !!record &&
-    typeof record === "object" &&
-    typeof record.pageId === "string" &&
-    typeof record.documentId === "string" &&
-    (typeof record.comments_doc === "string" || pageState(record) === "deleted") &&
-    (RECORD_STORAGE_MODES.includes(record.recordStorage) || pageState(record) === "deleted")
+    typeof candidate.pageId === "string" &&
+    typeof candidate.documentId === "string" &&
+    (typeof candidate.comments_doc === "string" || pageState(candidate) === "deleted") &&
+    (modes.includes(candidate.recordStorage) || pageState(candidate) === "deleted")
   );
 }
 
@@ -176,7 +227,10 @@ export function recordAnswerable(record) {
  * serve. A live or trashed Page's record carries `comments_doc`, and one
  * without it fails closed. A deleted Page serves no comments: its record may
  * lack the name, since earlier builds wrote it at boot and a tombstone never
- * booted again, so it names none and keeps answering as deleted. */
+ * booted again, so it names none and keeps answering as deleted.
+ * @param {HostRecordLike | null | undefined} record
+ * @returns {string | undefined}
+ */
 export function recordCommentsUuid(record) {
   if (!record?.pageId) return undefined;
   if (typeof record.comments_doc === "string") return record.comments_doc;
@@ -185,7 +239,11 @@ export function recordCommentsUuid(record) {
 }
 
 /** How the constructor starts the host from what it read. A creation intent
- * boots at once: the boot commits or replays it. */
+ * boots at once: the boot commits or replays it.
+ * @param {unknown} record
+ * @param {unknown} creation
+ * @returns {PageStartupKind}
+ */
 export function startupOf(record, creation) {
   if (!record && !creation) return "missing";
   if (creation || !recordAnswerable(record)) return "eager";
@@ -194,9 +252,16 @@ export function startupOf(record, creation) {
 
 /** The stored title projection when it can stand in for the document's
  * title: a string title and the time it was observed. The loaded host
- * (`restoreTitleProjection`) reads it with the same test. */
+ * (`restoreTitleProjection`) reads it with the same test.
+ * @param {unknown} value
+ * @returns {StoredTitleProjection | null}
+ */
 export function storedTitleProjection(value) {
-  return typeof value?.title === "string" && validTime(value.observed_at) ? value : null;
+  if (!value || typeof value !== "object") return null;
+  const candidate = /** @type {Record<string, unknown>} */ (value);
+  return typeof candidate.title === "string" && validTime(candidate.observed_at)
+    ? /** @type {StoredTitleProjection} */ (candidate)
+    : null;
 }
 
 /**
@@ -219,6 +284,14 @@ export function storedTitleProjection(value) {
  * (it is hidden or deleted) or boots (a grant holder's check of a trashed
  * Page loads its document, as before). The caller decides those after it
  * authenticates.
+ * @param {{
+ *   record: HostRecordLike | null | undefined;
+ *   creation?: unknown;
+ *   projection?: unknown;
+ *   reportPending?: boolean;
+ *   projectionPending?: boolean;
+ * }} params
+ * @returns {RecordFallbackReason | null}
  */
 export function recordFallback({ record, creation, projection, reportPending, projectionPending }) {
   if (creation) return "creation_intent";

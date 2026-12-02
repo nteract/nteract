@@ -1,3 +1,4 @@
+// @ts-check
 import { cbor } from "../shared/cbor.mjs";
 
 // Snapshot plus incremental chunks per document, over a byte store with
@@ -22,31 +23,93 @@ import { cbor } from "../shared/cbor.mjs";
 // Callers serialize writes per document. The manifest cache is the source of
 // truth between writes; `open` loads it.
 
+/** @typedef {readonly [string, Uint8Array]} ByteStoreEntry */
+
+/**
+ * Ordered key-value byte store used by `DocStore` and `SyncHost`.
+ * @typedef {{
+ *   load(key: string): Promise<Uint8Array | undefined>;
+ *   saveMany(entries: ReadonlyArray<ByteStoreEntry>): Promise<void>;
+ *   remove(key: string): Promise<void>;
+ *   list(prefix: string): Promise<string[]>;
+ * }} ByteStore
+ */
+
+/**
+ * @typedef {{
+ *   seq: number;
+ *   parts: number;
+ *   bytes: number;
+ * }} ObjectDescriptor
+ */
+
+/** @typedef {"automerge" | "opaque"} DocStoreFormat */
+
+/**
+ * @typedef {{
+ *   version?: 2;
+ *   seq: number;
+ *   format: DocStoreFormat;
+ *   snapshot: ObjectDescriptor | null;
+ *   chunks: ObjectDescriptor[];
+ *   heads: string[];
+ * }} DocManifest
+ */
+
+/**
+ * @typedef {{
+ *   manifest: DocManifest;
+ *   snapshot: Uint8Array | null;
+ *   chunks: Uint8Array[];
+ * }} StoredDocument
+ */
+
+/**
+ * @typedef {{
+ *   compactMinBytes?: number;
+ *   compactMaxChunks?: number;
+ * }} DocStoreOptions
+ */
+
 export const OBJECT_PART_BYTES = 1024 * 1024;
 export const COMPACT_MIN_BYTES = 64 * 1024;
 // Bound cold-load reads; keystroke-sized chunks reach this before the byte rule.
 export const COMPACT_MAX_CHUNKS = 256;
 
+/** @param {string} id @returns {string} */
 const manifestKey = (id) => `sync/${id}/m2`;
+/** @param {string} id @returns {string} */
 const legacyManifestKey = (id) => `sync/${id}/m`;
+/** @param {string} id @param {number} seq @param {number} part @returns {string} */
 const objectKey = (id, seq, part) => `sync/${id}/o/${seq}/${part}`;
+/** @param {string} id @param {number} seq @returns {string} */
 const chunkKey = (id, seq) => `sync/${id}/c/${seq}`;
+/** @param {string} id @returns {string} */
 const syncStateKey = (id) => `sync/${id}/s`;
+/** @type {Readonly<DocManifest>} */
 const EMPTY = Object.freeze({
-  version: 2,
+  version: /** @type {const} */ (2),
   seq: 0,
-  format: "automerge",
+  format: /** @type {const} */ ("automerge"),
   snapshot: null,
   chunks: [],
   heads: [],
 });
 
 export class DocStore {
+  /** @type {ByteStore} */
   #bytes;
+  /** @type {Map<string, DocManifest | null>} */
   #manifests = new Map();
+  /** @type {number} */
   #compactMinBytes;
+  /** @type {number} */
   #compactMaxChunks;
 
+  /**
+   * @param {ByteStore} bytes
+   * @param {DocStoreOptions} [options]
+   */
   constructor(
     bytes,
     { compactMinBytes = COMPACT_MIN_BYTES, compactMaxChunks = COMPACT_MAX_CHUNKS } = {},
@@ -56,45 +119,59 @@ export class DocStore {
     this.#compactMaxChunks = compactMaxChunks;
   }
 
-  /** Document ids with a stored manifest. Loads every manifest. */
+  /** Document ids with a stored manifest. Loads every manifest. @returns {Promise<string[]>} */
   async ids() {
     const keys = await this.#bytes.list("sync/");
     const ids = [
       ...new Set(keys.filter((k) => /\/m2?$/.test(k)).map((k) => k.slice(5, k.lastIndexOf("/")))),
     ];
     await Promise.all(ids.map((id) => this.open(id)));
-    return ids.filter((id) => this.#manifests.get(id));
+    return ids.filter((id) => Boolean(this.#manifests.get(id)));
   }
 
-  /** The stored manifest, or null. Cached after the first call. */
+  /**
+   * The stored manifest, or null. Cached after the first call.
+   * @param {string} id
+   * @returns {Promise<DocManifest | null>}
+   */
   async open(id) {
-    if (this.#manifests.has(id)) return this.#manifests.get(id);
+    if (this.#manifests.has(id)) return this.#manifests.get(id) ?? null;
     const bytes =
       (await this.#bytes.load(manifestKey(id))) ?? (await this.#bytes.load(legacyManifestKey(id)));
-    const manifest = bytes ? normalize(cbor.decode(bytes)) : null;
+    const manifest = bytes
+      ? normalize(/** @type {Record<string, unknown>} */ (cbor.decode(bytes)))
+      : null;
     if (manifest?.version === 2) {
       // Every committed seq after the snapshot is an append. Read that exact
       // range, not a prefix listing that could include an interrupted append.
       manifest.chunks = await Promise.all(
         Array.from({ length: manifest.seq - (manifest.snapshot?.seq ?? 0) }, async (_, i) => {
           const seq = (manifest.snapshot?.seq ?? 0) + i + 1;
-          const bytes = await this.#bytes.load(chunkKey(id, seq));
-          if (!bytes) throw new Error(`Missing stored chunk descriptor ${id}/${seq}`);
-          const chunk = cbor.decode(bytes);
+          const chunkBytes = await this.#bytes.load(chunkKey(id, seq));
+          if (!chunkBytes) throw new Error(`Missing stored chunk descriptor ${id}/${seq}`);
+          const chunk = /** @type {ObjectDescriptor} */ (cbor.decode(chunkBytes));
           if (chunk.seq !== seq) throw new Error(`Invalid stored chunk descriptor ${id}/${seq}`);
           return chunk;
         }),
       );
     }
     if (!this.#manifests.has(id)) this.#manifests.set(id, manifest);
-    return this.#manifests.get(id);
+    return this.#manifests.get(id) ?? null;
   }
 
+  /**
+   * @param {string} id
+   * @returns {DocManifest | null}
+   */
   manifest(id) {
     return this.#manifests.get(id) ?? null;
   }
 
-  /** Snapshot bytes (or null) and chunk bytes, in manifest order. */
+  /**
+   * Snapshot bytes (or null) and chunk bytes, in manifest order.
+   * @param {string} id
+   * @returns {Promise<StoredDocument | null>}
+   */
   async read(id) {
     const m = await this.open(id);
     if (!m) return null;
@@ -109,23 +186,29 @@ export class DocStore {
    * Persist one chunk with `extra` entries and commit the manifest. `format`
    * is fixed by a document's first write: "automerge" chunks concatenate into
    * one A.load; "opaque" is the contract suite's verbatim record mode.
+   * @param {string} id
+   * @param {Uint8Array} chunk
+   * @param {readonly string[]} heads
+   * @param {ReadonlyArray<ByteStoreEntry>} [extra]
+   * @param {{ format?: DocStoreFormat }} [options]
+   * @returns {Promise<DocManifest>}
    */
   async append(id, chunk, heads, extra = [], { format = "automerge" } = {}) {
     const m = (await this.open(id)) ?? { ...EMPTY, format };
     if (m.format !== format) throw new Error(`Document ${id} is stored as ${m.format}`);
     const seq = m.seq + 1;
+    /** @type {ObjectDescriptor} */
     const object = { seq, parts: partCount(chunk), bytes: chunk.byteLength };
+    /** @type {DocManifest} */
     const next = {
       ...m,
       seq,
       chunks: [...m.chunks, object],
       heads: [...heads],
     };
-    await this.#commit(id, next, [
-      ...this.#parts(id, seq, chunk),
-      ...(m.version === 2 ? [[chunkKey(id, seq), cbor.encode(object)]] : []),
-      ...extra,
-    ]);
+    /** @type {ByteStoreEntry[]} */
+    const descriptorEntry = m.version === 2 ? [[chunkKey(id, seq), cbor.encode(object)]] : [];
+    await this.#commit(id, next, [...this.#parts(id, seq, chunk), ...descriptorEntry, ...extra]);
     return next;
   }
 
@@ -135,6 +218,8 @@ export class DocStore {
    * the byte threshold grows with it: each rewrite follows at least half a
    * snapshot of new history, and a small document waits for the floor rather
    * than rewriting on every write. The chunk count bounds cold-load reads.
+   * @param {string} id
+   * @returns {boolean}
    */
   wantsCompaction(id) {
     const m = this.#manifests.get(id);
@@ -144,11 +229,20 @@ export class DocStore {
     return chunkBytes > Math.max((m.snapshot?.bytes ?? 0) / 2, this.#compactMinBytes);
   }
 
-  /** Replace the live set with one `A.save()` that covers every stored head. */
+  /**
+   * Replace the live set with one `A.save()` that covers every stored head.
+   * @param {string} id
+   * @param {Uint8Array} save
+   * @param {readonly string[]} heads
+   * @param {ReadonlyArray<ByteStoreEntry>} [extra]
+   * @returns {Promise<DocManifest>}
+   */
   async compact(id, save, heads, extra = []) {
     const m = (await this.open(id)) ?? EMPTY;
     const seq = m.seq + 1;
+    /** @type {ObjectDescriptor} */
     const snapshot = { seq, parts: partCount(save), bytes: save.byteLength };
+    /** @type {DocManifest} */
     const next = {
       version: 2,
       seq,
@@ -158,12 +252,19 @@ export class DocStore {
       heads: [...heads],
     };
     await this.#commit(id, next, [...this.#parts(id, seq, save), ...extra]);
-    await this.#reclaim(id, [m.snapshot, ...m.chunks].filter(Boolean));
+    await this.#reclaim(
+      id,
+      [m.snapshot, ...m.chunks].filter(/** @returns {o is ObjectDescriptor} */ (o) => o !== null),
+    );
     await this.#reclaimChunks(id, next);
     return next;
   }
 
-  /** Remove the manifest first, so an interrupted removal leaves only orphans. */
+  /**
+   * Remove the manifest first, so an interrupted removal leaves only orphans.
+   * @param {string} id
+   * @returns {Promise<void>}
+   */
   async remove(id) {
     const m = await this.open(id);
     if (!m) return;
@@ -172,18 +273,35 @@ export class DocStore {
     await this.#bytes.remove(manifestKey(id));
     this.#manifests.set(id, null);
     await this.#bytes.remove(syncStateKey(id));
-    await this.#reclaim(id, [m.snapshot, ...m.chunks].filter(Boolean));
+    await this.#reclaim(
+      id,
+      [m.snapshot, ...m.chunks].filter(/** @returns {o is ObjectDescriptor} */ (o) => o !== null),
+    );
     await this.#reclaimChunks(id, m);
   }
 
+  /**
+   * @param {string} id
+   * @returns {Promise<Uint8Array | null>}
+   */
   async syncState(id) {
     return (await this.#bytes.load(syncStateKey(id))) ?? null;
   }
 
+  /**
+   * @param {string} id
+   * @param {Uint8Array} bytes
+   * @returns {Promise<void>}
+   */
   async saveSyncState(id, bytes) {
     await this.#bytes.saveMany([[syncStateKey(id), bytes]]);
   }
 
+  /**
+   * @param {string} id
+   * @param {DocManifest} next
+   * @param {ReadonlyArray<ByteStoreEntry>} entries
+   */
   async #commit(id, next, entries) {
     // Legacy manifests retain their inline chunks until the next compaction.
     // The v2 cache has the same shape for callers, but disk metadata is O(1)
@@ -208,6 +326,12 @@ export class DocStore {
       await this.#bytes.remove(legacyManifestKey(id));
   }
 
+  /**
+   * @param {string} id
+   * @param {number} seq
+   * @param {Uint8Array} bytes
+   * @returns {Generator<ByteStoreEntry, void, void>}
+   */
   *#parts(id, seq, bytes) {
     const count = partCount(bytes);
     for (let part = 0; part < count; part++)
@@ -217,6 +341,11 @@ export class DocStore {
       ];
   }
 
+  /**
+   * @param {string} id
+   * @param {ObjectDescriptor} object
+   * @returns {Promise<Uint8Array>}
+   */
   async #readObject(id, object) {
     const parts = await Promise.all(
       Array.from({ length: object.parts }, (_, part) =>
@@ -225,15 +354,23 @@ export class DocStore {
     );
     if (parts.some((p) => p === undefined))
       throw new Error(`Missing stored object ${id}/${object.seq}`);
-    return concat(parts);
+    return concat(/** @type {Uint8Array[]} */ (parts));
   }
 
+  /**
+   * @param {string} id
+   * @param {ReadonlyArray<ObjectDescriptor>} objects
+   */
   async #reclaim(id, objects) {
     for (const object of objects)
       for (let part = 0; part < object.parts; part++)
         await this.#bytes.remove(objectKey(id, object.seq, part));
   }
 
+  /**
+   * @param {string} id
+   * @param {DocManifest} manifest
+   */
   async #reclaimChunks(id, manifest) {
     const prefix = `sync/${id}/c/`;
     for (const key of await this.#bytes.list(prefix))
@@ -243,18 +380,29 @@ export class DocStore {
 
 /** In-memory byte store with operation counts and one-shot failure injection. */
 export class MemoryByteStore {
+  /** @type {Map<string, Uint8Array>} */
   #values = new Map();
+  /** @type {unknown} */
   #failNext = null;
   stats = { saves: 0, savedBytes: 0, loads: 0, removes: 0 };
 
+  /** @param {unknown} [error] */
   failNext(error = new Error("injected save failure")) {
     this.#failNext = error;
   }
+  /**
+   * @param {string} key
+   * @returns {Promise<Uint8Array | undefined>}
+   */
   async load(key) {
     this.stats.loads++;
     const value = this.#values.get(key);
     return value && new Uint8Array(value);
   }
+  /**
+   * @param {ReadonlyArray<ByteStoreEntry>} entries
+   * @returns {Promise<void>}
+   */
   async saveMany(entries) {
     if (this.#failNext) {
       const error = this.#failNext;
@@ -267,16 +415,30 @@ export class MemoryByteStore {
       this.#values.set(key, new Uint8Array(value));
     }
   }
+  /**
+   * @param {string} key
+   * @param {Uint8Array} value
+   * @returns {Promise<void>}
+   */
   async save(key, value) {
     await this.saveMany([[key, value]]);
   }
+  /**
+   * @param {string} key
+   * @returns {Promise<void>}
+   */
   async remove(key) {
     this.stats.removes++;
     this.#values.delete(key);
   }
+  /**
+   * @param {string} prefix
+   * @returns {Promise<string[]>}
+   */
   async list(prefix) {
     return [...this.#values.keys()].filter((k) => k.startsWith(prefix)).sort();
   }
+  /** @returns {number} */
   bytesAtRest() {
     let n = 0;
     for (const v of this.#values.values()) n += v.byteLength;
@@ -284,23 +446,35 @@ export class MemoryByteStore {
   }
 }
 
+/**
+ * @param {Uint8Array} bytes
+ * @returns {number}
+ */
 function partCount(bytes) {
   return Math.max(1, Math.ceil(bytes.byteLength / OBJECT_PART_BYTES));
 }
 
+/**
+ * @param {Record<string, unknown>} m
+ * @returns {DocManifest}
+ */
 function normalize(m) {
   if (m.version !== undefined && m.version !== 2)
     throw new Error(`Unsupported manifest version ${m.version}`);
   return {
-    ...(m.version === 2 && { version: 2 }),
-    seq: m.seq,
-    format: m.format ?? "automerge",
-    snapshot: m.snapshot ?? null,
-    chunks: m.chunks ?? [],
-    heads: m.heads ?? [],
+    ...(m.version === 2 ? { version: /** @type {const} */ (2) } : {}),
+    seq: /** @type {number} */ (m.seq),
+    format: /** @type {DocStoreFormat} */ (m.format ?? "automerge"),
+    snapshot: /** @type {ObjectDescriptor | null} */ (m.snapshot ?? null),
+    chunks: /** @type {ObjectDescriptor[]} */ (m.chunks ?? []),
+    heads: /** @type {string[]} */ (m.heads ?? []),
   };
 }
 
+/**
+ * @param {ReadonlyArray<Uint8Array>} parts
+ * @returns {Uint8Array}
+ */
 export function concat(parts) {
   let total = 0;
   for (const p of parts) total += p.byteLength;

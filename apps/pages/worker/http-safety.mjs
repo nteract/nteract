@@ -1,3 +1,4 @@
+// @ts-check
 /** Shared HTTP/URL safety guards and bounded body readers for Worker routes. */
 
 export { isLoopbackHost } from "../shared/public-origin.mjs";
@@ -8,7 +9,11 @@ const CALLBACK_PATH = "/oidc";
  * one hiding a second slash behind a tab, is refused. So is one whose
  * normalized path starts with two slashes, as `/a/..//host` does: handed back
  * to a browser, that path is another origin. Auth and callback routes are
- * refused so sign-in never loops back onto them. */
+ * refused so sign-in never loops back onto them.
+ * @param {unknown} value
+ * @param {string} origin
+ * @returns {string}
+ */
 export function safeReturnTo(value, origin) {
   if (typeof value !== "string" || !value.startsWith("/") || /[\\\t\r\n]/.test(value)) return "/";
   let url;
@@ -29,6 +34,10 @@ export function safeReturnTo(value, origin) {
 
 /** Thrown when a streamed body exceeds its byte limit. */
 export class BodyTooLargeError extends Error {
+  /**
+   * @param {number} limit
+   * @param {string} [message]
+   */
   constructor(limit, message = `Body exceeds ${limit} bytes`) {
     super(message);
     this.name = "BodyTooLargeError";
@@ -47,11 +56,17 @@ export class BodyTooLargeError extends Error {
  * - `awaitCancel`: when `false`, cancels fire-and-forget instead of awaiting
  *   `reader.cancel()` (required for tee branches such as `request.clone().body`
  *   and upstream streams whose cancel must not block).
+ * @param {ReadableStream<Uint8Array> | null | undefined} body
+ * @param {number} maxBytes
+ * @param {{ signal?: AbortSignal; awaitCancel?: boolean }} [options]
+ * @returns {Promise<Uint8Array>}
  */
 export async function readBoundedBytes(body, maxBytes, { signal, awaitCancel = true } = {}) {
   if (!body) return new Uint8Array();
   const reader = body.getReader();
+  /** @type {(() => void) | undefined} */
   let onAbort;
+  /** @type {Promise<never> | undefined} */
   const aborted = signal
     ? new Promise((_, reject) => {
         if (signal.aborted) reject(signal.reason);
@@ -63,6 +78,7 @@ export async function readBoundedBytes(body, maxBytes, { signal, awaitCancel = t
     : undefined;
   // Unobserved once the body finishes reading without aborting.
   aborted?.catch(() => {});
+  /** @type {Uint8Array[]} */
   const chunks = [];
   let size = 0;
   try {
@@ -83,7 +99,7 @@ export async function readBoundedBytes(body, maxBytes, { signal, awaitCancel = t
     }
     throw error;
   } finally {
-    if (onAbort) signal.removeEventListener("abort", onAbort);
+    if (onAbort && signal) signal.removeEventListener("abort", onAbort);
     reader.releaseLock();
   }
   const bytes = new Uint8Array(size);
@@ -98,6 +114,10 @@ export async function readBoundedBytes(body, maxBytes, { signal, awaitCancel = t
 /**
  * Read a `ReadableStream` up to `maxBytes` bytes and decode it as UTF-8.
  * Pass `fatal: true` to reject invalid UTF-8 sequences with `TypeError`.
+ * @param {ReadableStream<Uint8Array> | null | undefined} body
+ * @param {number} maxBytes
+ * @param {{ signal?: AbortSignal; awaitCancel?: boolean; fatal?: boolean }} [options]
+ * @returns {Promise<string>}
  */
 export async function readBoundedText(
   body,

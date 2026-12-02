@@ -1,5 +1,13 @@
+// @ts-check
 import { logFailure } from "./auth.mjs";
 import { holdUntilSettled } from "./request-hold.mjs";
+
+/**
+ * @typedef {{
+ *   abort?: (reason?: unknown) => void;
+ *   waitUntil?: (promise: Promise<unknown>) => void;
+ * }} SerialQueueContext
+ */
 
 /*
  * One request at a time for a Durable Object, with a stuck-head watchdog.
@@ -28,11 +36,15 @@ import { holdUntilSettled } from "./request-hold.mjs";
 /** What a queued `run` returns for a request whose queue work is done:
  * `work` answers the request once the queue has released it (Page
  * `enqueue`, Catalog and Space `fetch`), so a slow dependency, such as an
- * organization directory, can't hold the requests queued behind it. */
+ * organization directory, can't hold the requests queued behind it.
+ * @template T
+ */
 export class AfterQueue {
+  /** @param {() => Promise<T> | T} work */
   constructor(work) {
     this.work = work;
   }
+  /** @returns {Promise<T> | T} */
   finish() {
     return this.work();
   }
@@ -55,9 +67,14 @@ const stuckError = () =>
  * Serialize `work` for one object. `ctx` is the object's state; `stage`
  * names the object kind in logs. Returns a function with the shape of a
  * Durable Object's `fetch`: pass it the work for one request.
+ * @param {SerialQueueContext} ctx
+ * @param {string} stage
+ * @returns {<T>(work: () => Promise<T> | T) => Promise<T>}
  */
 export function serialQueue(ctx, stage) {
+  /** @type {Promise<void>} */
   let tail = Promise.resolve();
+  /** @type {{ startedAt: number } | undefined} */
   let running;
   const reset = () => {
     logFailure(stuckError(), stage);
@@ -85,7 +102,10 @@ export function serialQueue(ctx, stage) {
         if (running === current) running = undefined;
       }
     });
-    tail = next.catch(() => {});
+    tail = next.then(
+      () => {},
+      () => {},
+    );
     holdUntilSettled(ctx, tail);
     return next;
   };

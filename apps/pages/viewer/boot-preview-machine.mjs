@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The boot preview of a Page as a state machine.
  *
@@ -32,27 +33,68 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"signed-out" | "principal-changed" | "principal-mismatch" | "refused" | "navigated" | "installed" | "invalidated" | "wrong-page"} BootPreviewRetireReason
+ * @typedef {{ title: string; blocks: unknown[]; [key: string]: unknown }} BootPreviewData
+ * @typedef {{ principal: string; preview: BootPreviewData }} BootPreviewAnswer
+ * @typedef {
+ *   | { name: "idle" }
+ *   | { name: "pending"; pageId: string; principal?: string; answer?: BootPreviewAnswer }
+ *   | { name: "shown"; pageId: string; principal: string; preview: BootPreviewData }
+ *   | { name: "retired"; reason: BootPreviewRetireReason }
+ * } BootPreviewState
+ * @typedef {
+ *   | { type: "start"; pageId: string }
+ *   | { type: "session"; principal: string | null }
+ *   | { type: "resolved"; pageId: string; principal: string; preview: BootPreviewData }
+ *   | { type: "refused" }
+ *   | { type: "navigated"; pageId: string | null }
+ *   | { type: "installed" }
+ *   | { type: "invalidated" }
+ * } BootPreviewEvent
+ * @typedef {{ type: "release" }} BootPreviewEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const id = (value, label) =>
   check(typeof value === "string" && value !== "", `${label} must be a non-empty string`);
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const principalOrNull = (value, label) =>
   check(
     value === null || (typeof value === "string" && value !== ""),
     `${label} must be a principal or null`,
   );
-const previewData = (value) =>
+/** @param {unknown} value */
+const previewData = (value) => {
+  const obj =
+    value !== null && typeof value === "object"
+      ? /** @type {Record<string, unknown>} */ (value)
+      : null;
   check(
-    !!value &&
-      typeof value === "object" &&
-      typeof value.title === "string" &&
-      Array.isArray(value.blocks),
+    !!obj && typeof obj.title === "string" && Array.isArray(obj.blocks),
     "preview must be { title, blocks }",
   );
+};
 
 export const RETIRE = Object.freeze([
   "signed-out",
@@ -83,40 +125,57 @@ export const bootPreviewSpec = Object.freeze({
   },
   validate: {
     states: {
+      /** @param {Record<string, unknown>} state */
       idle: (state) => only(state, ["name"]),
+      /** @param {Record<string, unknown>} state */
       pending: (state) => {
         only(state, ["name", "pageId", "principal", "answer"]);
         id(state.pageId, "pageId");
         if ("principal" in state) id(state.principal, "principal");
         if ("answer" in state) {
-          only(state.answer, ["principal", "preview"]);
-          id(state.answer.principal, "answer.principal");
-          previewData(state.answer.preview);
+          check(
+            state.answer !== null && typeof state.answer === "object",
+            "answer must be an object",
+          );
+          const ans = /** @type {Record<string, unknown>} */ (state.answer);
+          only(ans, ["principal", "preview"]);
+          id(ans.principal, "answer.principal");
+          previewData(ans.preview);
         }
       },
+      /** @param {Record<string, unknown>} state */
       shown: (state) => {
         only(state, ["name", "pageId", "principal", "preview"]);
         id(state.pageId, "pageId");
         id(state.principal, "principal");
         previewData(state.preview);
       },
+      /** @param {Record<string, unknown>} state */
       retired: (state) => {
         only(state, ["name", "reason"]);
-        check(RETIRE.includes(state.reason), `unknown reason ${state.reason}`);
+        check(
+          typeof state.reason === "string" && RETIRE.includes(state.reason),
+          `unknown reason ${state.reason}`,
+        );
       },
     },
     events: {
+      /** @param {Record<string, unknown>} event */
       start: (event) => (only(event, ["type", "pageId"]), id(event.pageId, "pageId")),
+      /** @param {Record<string, unknown>} event */
       session: (event) => (
         only(event, ["type", "principal"]), principalOrNull(event.principal, "principal")
       ),
+      /** @param {Record<string, unknown>} event */
       resolved: (event) => {
         only(event, ["type", "pageId", "principal", "preview"]);
         id(event.pageId, "pageId");
         id(event.principal, "principal");
         previewData(event.preview);
       },
+      /** @param {Record<string, unknown>} event */
       refused: (event) => only(event, ["type"]),
+      /** @param {Record<string, unknown>} event */
       navigated: (event) => {
         only(event, ["type", "pageId"]);
         check(
@@ -124,10 +183,15 @@ export const bootPreviewSpec = Object.freeze({
           "pageId must be a string or null",
         );
       },
+      /** @param {Record<string, unknown>} event */
       installed: (event) => only(event, ["type"]),
+      /** @param {Record<string, unknown>} event */
       invalidated: (event) => only(event, ["type"]),
     },
-    effects: { release: (effect) => only(effect, ["type"]) },
+    effects: {
+      /** @param {Record<string, unknown>} effect */
+      release: (effect) => only(effect, ["type"]),
+    },
   },
 });
 
@@ -140,12 +204,27 @@ export const REJECT = Object.freeze({
   duplicate: "The early answer already arrived",
 });
 
+/**
+ * @param {BootPreviewRetireReason} reason
+ * @returns {import("../shared/machine.mjs").TransitionResult<BootPreviewState, BootPreviewEffect>}
+ */
 const retire = (reason) => ({ state: { name: "retired", reason }, effects: [{ type: "release" }] });
+/**
+ * @param {string} pageId
+ * @param {string} principal
+ * @param {BootPreviewData} preview
+ * @returns {import("../shared/machine.mjs").TransitionResult<BootPreviewState, BootPreviewEffect>}
+ */
 const show = (pageId, principal, preview) => ({
   state: { name: "shown", pageId, principal, preview },
   effects: [],
 });
 
+/**
+ * @param {BootPreviewState} state
+ * @param {BootPreviewEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<BootPreviewState, BootPreviewEffect>}
+ */
 function transition(state, event) {
   if (state.name === "retired") return reject(state, REJECT.retired);
   if (event.type === "start")
@@ -177,6 +256,7 @@ function transition(state, event) {
     return { state: { ...state, principal: event.principal }, effects: [] };
   }
   // resolved, while pending.
+  if (state.name !== "pending") return reject(state, REJECT.duplicate);
   if (event.pageId !== state.pageId) return retire("wrong-page");
   if (state.answer) return reject(state, REJECT.duplicate);
   if (state.principal !== undefined)
@@ -191,6 +271,6 @@ function transition(state, event) {
 
 export const bootPreviewMachine = defineMachine({
   ...bootPreviewSpec,
-  initial: { name: "idle" },
+  initial: /** @type {BootPreviewState} */ ({ name: "idle" }),
   transition,
 });

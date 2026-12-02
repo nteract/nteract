@@ -1,3 +1,4 @@
+// @ts-check
 import { pageState } from "./authz.mjs";
 import { boundedMap } from "./bounded-map.mjs";
 import {
@@ -17,6 +18,29 @@ import {
   syncPending,
 } from "./search-push.mjs";
 import { SearchCallRefused, pushWriterMachine } from "./search-push-writer.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {import("./comment-inbox-push.mjs").InboxThread} InboxThread
+ * @typedef {import("./search-push.mjs").PageMetadataLike} PageMetadataLike
+ * @typedef {import("./search-push.mjs").PushRecord} PushRecord
+ * @typedef {import("./search-push-writer.mjs").PushWriterEvent} PushWriterEvent
+ * @typedef {import("./search-push-writer.mjs").PushWriterState} PushWriterState
+ * @typedef {import("./search-push-writer.mjs").SearchSendFn} SearchSendFn
+ * @typedef {import("./search-push-writer.mjs").SyncOutcome} SyncOutcome
+ * @typedef {PushRecord & { reached: string[] }} InboxPushRecord
+ * @typedef {{ title: string; threads: InboxThread[]; heads: string[] | null }} InboxBuiltDocument
+ * @typedef {{
+ *   storage: PagesDurableObjectStorage;
+ *   build: () => Promise<InboxBuiltDocument | null> | InboxBuiltDocument | null;
+ *   metadata: () => (PageMetadataLike & { pageId: string }) | null | undefined;
+ *   heads: () => string[] | null;
+ *   send: SearchSendFn;
+ *   hold?: (work: Promise<unknown>) => void;
+ *   onError?: (error: unknown) => void;
+ *   now?: () => number;
+ * }} CommentInboxWriterOptions
+ */
 
 /**
  * Bringing the comment inboxes of a Page's readers up to date
@@ -65,23 +89,37 @@ export const commentInboxWriterMachine = pushWriterMachine("comment-inbox-writer
 const RECORD_LABEL = "comment inbox push";
 
 /** The stored comment inbox push record: search-push.mjs's pushRecord shape
- * plus `reached`, a sorted list of principals (absent reads as none). */
+ * plus `reached`, a sorted list of principals (absent reads as none).
+ * @param {unknown} value
+ * @returns {InboxPushRecord | null}
+ */
 function inboxRecord(value) {
   const record = pushRecord(value, RECORD_LABEL);
   if (!record) return null;
   const reached = record.reached ?? [];
   if (!Array.isArray(reached) || reached.some((principal) => typeof principal !== "string"))
     throw Error(`The ${RECORD_LABEL} record is malformed`);
-  return record.reached ? record : { ...record, reached };
+  return record.reached
+    ? /** @type {InboxPushRecord} */ (record)
+    : /** @type {InboxPushRecord} */ ({ ...record, reached });
 }
 
 /** `record` holding `reached` (sorted), or `record` itself when it already
- * does. */
+ * does.
+ * @param {PushRecord | null} record
+ * @param {string[]} reached
+ * @returns {InboxPushRecord | null}
+ */
 function withReached(record, reached) {
-  const known = record?.reached;
+  if (!record) return null;
+  const known = /** @type {string[] | undefined} */ (record.reached);
   const same =
-    known?.length === reached.length && known.every((principal, i) => principal === reached[i]);
-  return !record || same ? record : { ...record, reached };
+    Array.isArray(known) &&
+    known.length === reached.length &&
+    known.every((principal, i) => principal === reached[i]);
+  return same
+    ? /** @type {InboxPushRecord} */ (record)
+    : /** @type {InboxPushRecord} */ ({ ...record, reached });
 }
 
 /**
@@ -103,14 +141,21 @@ function withReached(record, reached) {
  * - `now()` is this host's clock, in ms.
  */
 export class CommentInboxWriter {
+  /** @type {PushWriterState} */
   #state = commentInboxWriterMachine.initial;
+  /** @type {Promise<void> | undefined} */
   #restored;
   /** Passes started so far; a pass is named by its number. */
   #started = 0;
-  /** `sync()` calls waiting for pass `pass` to end. */
+  /** `sync()` calls waiting for pass `pass` to end.
+   * @type {{ pass: number; resolve: (outcome: SyncOutcome) => void }[]}
+   */
   #waiters = [];
-  /** Resolvers for `serve()` loops waiting for a request. */
+  /** Resolvers for `serve()` loops waiting for a request.
+   * @type {Set<() => void>}
+   */
   #sleepers = new Set();
+  /** @param {CommentInboxWriterOptions} options */
   constructor({
     storage,
     build,
@@ -181,7 +226,9 @@ export class CommentInboxWriter {
   /** From a live request that stays open, such as a resident socket's: pump
    * whenever a pass is asked for, until `until` settles or the host stops.
    * Its continuations run in the caller's request, so a pass it starts is
-   * held by a request that has not responded. */
+   * held by a request that has not responded.
+   * @param {Promise<unknown>} until
+   */
   async serve(until) {
     let open = true;
     const close = () => {
@@ -191,7 +238,7 @@ export class CommentInboxWriter {
     until.then(close, close);
     while (open && !this.#stopped) {
       this.pump();
-      await new Promise((resolve) => this.#sleepers.add(resolve));
+      await new Promise((resolve) => this.#sleepers.add(/** @type {() => void} */ (resolve)));
     }
   }
 
@@ -211,10 +258,13 @@ export class CommentInboxWriter {
   /** From a live request: ask for a pass and start it. Resolves with the
    * outcome of the next pass to start, `synced`, `failed` or `stopped`. A
    * pass already running may have built before this call, so it never
-   * answers one. */
+   * answers one.
+   * @returns {Promise<SyncOutcome>}
+   */
   sync() {
     if (this.#stopped) return Promise.resolve("stopped");
     const pass = this.#started + 1;
+    /** @type {Promise<SyncOutcome>} */
     const outcome = new Promise((resolve) => this.#waiters.push({ pass, resolve }));
     this.request();
     this.pump();
@@ -231,6 +281,7 @@ export class CommentInboxWriter {
     return this.#state.name === "stopped";
   }
 
+  /** @param {PushWriterEvent} event */
   #step(event) {
     const result = commentInboxWriterMachine.step(this.#state, event);
     this.#state = result.state;
@@ -242,14 +293,19 @@ export class CommentInboxWriter {
       if (effect.type === "sync") this.hold(this.#sync(++this.#started));
   }
 
-  /** Resolve the `sync()` calls waiting for pass `pass` or an earlier one. */
+  /** Resolve the `sync()` calls waiting for pass `pass` or an earlier one.
+   * @param {number} pass
+   * @param {SyncOutcome} outcome
+   */
   #answer(pass, outcome) {
     const waiting = this.#waiters;
     this.#waiters = waiting.filter((waiter) => waiter.pass > pass);
     for (const waiter of waiting) if (waiter.pass <= pass) waiter.resolve(outcome);
   }
 
+  /** @param {number} pass */
   async #sync(pass) {
+    /** @type {"synced" | "failed" | undefined} */
     let outcome;
     try {
       outcome = await this.#pass();
@@ -258,14 +314,16 @@ export class CommentInboxWriter {
       this.onError(error);
       outcome = "failed";
     }
-    if (this.#stopped) return;
+    if (this.#stopped || !outcome) return;
     this.#step(outcome === "synced" ? { type: "synced" } : { type: "failed", now: this.now() });
     this.#answer(pass, outcome);
     // A request that arrived during the pass runs in this same request.
     this.pump();
   }
 
-  /** One pass. Returns `synced` or `failed`, or nothing once stopped. */
+  /** One pass. Returns `synced` or `failed`, or nothing once stopped.
+   * @returns {Promise<"synced" | "failed" | undefined>}
+   */
   async #pass() {
     const record = inboxRecord(await this.storage.get(COMMENT_INBOX_PUSH_KEY));
     if (this.#stopped) return;
@@ -304,6 +362,11 @@ export class CommentInboxWriter {
       if (this.#stopped) return;
     }
     const { aclRevision, lifecycleRevision } = pushRevisions(metadata);
+    /**
+     * @param {string} principal
+     * @param {string} path
+     * @param {unknown} body
+     */
     const applied = async (principal, path, body) =>
       (await this.send(principal, path, body))?.applied === true;
     const deliveries = [
@@ -316,11 +379,11 @@ export class CommentInboxWriter {
             push: inboxPush(
               {
                 pageId: metadata.pageId,
-                title: built.title,
-                threads: built.threads,
+                title: /** @type {InboxBuiltDocument} */ (built).title,
+                threads: /** @type {InboxBuiltDocument} */ (built).threads,
                 aclRevision,
                 lifecycleRevision,
-                state,
+                state: /** @type {{ revision: number }} */ (state),
               },
               { principal, source },
             ),
@@ -337,11 +400,12 @@ export class CommentInboxWriter {
               pageId: metadata.pageId,
               aclRevision,
               lifecycleRevision,
-              revision: ahead.revision,
+              revision: /** @type {InboxPushRecord} */ (ahead).revision,
             }),
           ),
       })),
     ];
+    /** @type {unknown} */
     let failure;
     const acknowledged = await boundedMap(
       deliveries,
@@ -357,11 +421,13 @@ export class CommentInboxWriter {
     );
     if (this.#stopped) return;
     if (failure) this.onError(failure);
-    const settled = settledRecord(ahead, {
-      pushed: deliveries.filter((d, i) => acknowledged[i] && !d.removal).map((d) => d.principal),
-      removed: deliveries.filter((d, i) => acknowledged[i] && d.removal).map((d) => d.principal),
-    });
-    if (settled !== ahead) await this.storage.put(COMMENT_INBOX_PUSH_KEY, settled);
+    if (ahead) {
+      const settled = settledRecord(ahead, {
+        pushed: deliveries.filter((d, i) => acknowledged[i] && !d.removal).map((d) => d.principal),
+        removed: deliveries.filter((d, i) => acknowledged[i] && d.removal).map((d) => d.principal),
+      });
+      if (settled !== ahead) await this.storage.put(COMMENT_INBOX_PUSH_KEY, settled);
+    }
     return acknowledged.every(Boolean) ? "synced" : "failed";
   }
 }
@@ -394,6 +460,14 @@ export class CommentInboxWriter {
  * Catalog holds. The reduced record is stored; once no principal is left
  * the record is deleted. Throws while any principal is kept, so the
  * lifecycle repeats the step. No record: nothing to do.
+ * @param {{
+ *   storage: PagesDurableObjectStorage;
+ *   metadata: PageMetadataLike & { pageId: string };
+ *   send: SearchSendFn;
+ *   onError?: (error: unknown) => void;
+ *   bounds?: { readonly concurrency: number };
+ * }} params
+ * @returns {Promise<void>}
  */
 export async function removeDeletedInboxPage({
   storage,
@@ -411,6 +485,7 @@ export async function removeDeletedInboxPage({
     revision: record.revision,
     purged: true,
   });
+  /** @type {unknown} */
   let unanswered;
   const answered = await boundedMap(principals, bounds.concurrency, async (principal) => {
     try {

@@ -1,3 +1,4 @@
+// @ts-check
 import { defineMachine, reject } from "../shared/machine.mjs";
 import { boundedMap } from "./bounded-map.mjs";
 import { retryDelay } from "./content-activity.mjs";
@@ -16,6 +17,53 @@ import {
   settledRecord,
   syncPending,
 } from "./search-push.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {import("./search-push.mjs").PageMetadataLike} PageMetadataLike
+ * @typedef {import("./search-push.mjs").PushRecord} PushRecord
+ * @typedef {import("./search-push.mjs").PushState} PushState
+ * @typedef {import("./search-push.mjs").SearchPushInputs} SearchPushInputs
+ * @typedef {import("./search-push.mjs").SearchRecipientSource} SearchRecipientSource
+ * @typedef {import("./search-push.mjs").SearchSection} SearchSection
+ * @typedef {{ name: "unread" }
+ *   | { name: "idle" }
+ *   | { name: "queued"; attempt: number }
+ *   | { name: "syncing"; again: boolean; attempt: number }
+ *   | { name: "waiting"; attempt: number; retryAt: number }
+ *   | { name: "stopped" }
+ * } PushWriterState
+ * @typedef {{ type: "restored"; pending: boolean }
+ *   | { type: "requested" }
+ *   | { type: "start" }
+ *   | { type: "tick"; now: number }
+ *   | { type: "synced" }
+ *   | { type: "failed"; now: number }
+ *   | { type: "stop" }
+ * } PushWriterEvent
+ * @typedef {{ type: "sync" }} PushWriterEffect
+ * @typedef {"synced" | "failed" | "stopped"} SyncOutcome
+ * @typedef {{
+ *   title: string;
+ *   sections: readonly SearchSection[];
+ *   truncated?: boolean;
+ *   contentUpdatedAt?: string | null;
+ *   heads: string[] | null;
+ * }} SearchBuiltDocument
+ * @typedef {{ applied?: boolean; missing?: string[] }} SearchSendAnswer
+ * @typedef {(principal: string, path: string, body: unknown) => Promise<SearchSendAnswer | null | undefined>} SearchSendFn
+ * @typedef {{
+ *   storage: PagesDurableObjectStorage;
+ *   build: () => Promise<SearchBuiltDocument | null> | SearchBuiltDocument | null;
+ *   metadata: () => (PageMetadataLike & { pageId: string }) | null | undefined;
+ *   heads: () => string[] | null;
+ *   send: SearchSendFn;
+ *   contentTime?: () => string | null | undefined;
+ *   hold?: (work: Promise<unknown>) => void;
+ *   onError?: (error: unknown) => void;
+ *   now?: () => number;
+ * }} SearchPushWriterOptions
+ */
 
 /**
  * Bringing a Page's readers' search indexes up to date (search-push.mjs on
@@ -64,24 +112,40 @@ import {
  */
 export const searchPushBounds = Object.freeze({ concurrency: 4, timeoutMs: 10_000 });
 
+/**
+ * @param {unknown} value
+ * @param {string} label
+ * @param {number} [min]
+ */
 const count = (value, label, min = 0) => {
-  if (!Number.isSafeInteger(value) || value < min) throw Error(`${label} must be a count`);
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min)
+    throw Error(`${label} must be a count`);
 };
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const ms = (value, label) => {
-  if (!Number.isSafeInteger(value) || value < 0) throw Error(`${label} must be a time in ms`);
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw Error(`${label} must be a time in ms`);
 };
+/** @param {Record<string, unknown>} state */
 const attempts = (state) => count(state.attempt, "attempt");
+/** @param {Record<string, unknown>} event */
 const at = (event) => ms(event.now, "now");
 
 /** The machine the module comment describes, named `name`. The search push
  * writer and the comment inbox writer (comment-inbox-writer.mjs) each run
- * one, so a change to its states or transitions changes both. */
+ * one, so a change to its states or transitions changes both.
+ * @param {string} name
+ * @returns {import("../shared/machine.mjs").Machine<PushWriterState, PushWriterEvent, PushWriterEffect>}
+ */
 export const pushWriterMachine = (name) =>
   defineMachine({
     name,
     states: ["unread", "idle", "queued", "syncing", "waiting", "stopped"],
     events: ["restored", "requested", "start", "tick", "synced", "failed", "stop"],
-    initial: { name: "unread" },
+    initial: /** @type {PushWriterState} */ ({ name: "unread" }),
     unreachable: [
       ["unread", "synced", "only a running pass reports an outcome"],
       ["unread", "failed", "only a running pass reports an outcome"],
@@ -129,7 +193,15 @@ export const pushWriterMachine = (name) =>
     },
     transition(state, event) {
       if (state.name === "stopped") return reject(state, "the Page host stopped");
+      /**
+       * @param {number} attempt
+       * @returns {import("../shared/machine.mjs").TransitionResult<PushWriterState, PushWriterEffect>}
+       */
       const queue = (attempt) => ({ state: { name: "queued", attempt }, effects: [] });
+      /**
+       * @param {number} attempt
+       * @returns {import("../shared/machine.mjs").TransitionResult<PushWriterState, PushWriterEffect>}
+       */
       const run = (attempt) => ({
         state: { name: "syncing", again: false, attempt },
         effects: [{ type: "sync" }],
@@ -155,15 +227,22 @@ export const pushWriterMachine = (name) =>
           if (state.name !== "waiting") return reject(state, "no retry waits");
           if (event.now < state.retryAt) return reject(state, "the retry is not due yet");
           return run(state.attempt);
-        case "synced":
+        case "synced": {
           // syncing only (see unreachable).
-          if (state.again) return queue(0);
+          const syncing = /** @type {{ name: "syncing"; again: boolean; attempt: number }} */ (
+            state
+          );
+          if (syncing.again) return queue(0);
           return { state: { name: "idle" }, effects: [] };
+        }
         case "failed": {
           // syncing only (see unreachable). A request during the failed pass
           // queues at once, as one during `waiting` does.
-          const attempt = state.attempt + 1;
-          if (state.again) return queue(attempt);
+          const syncing = /** @type {{ name: "syncing"; again: boolean; attempt: number }} */ (
+            state
+          );
+          const attempt = syncing.attempt + 1;
+          if (syncing.again) return queue(attempt);
           return {
             state: { name: "waiting", attempt, retryAt: event.now + retryDelay(attempt) },
             effects: [],
@@ -197,24 +276,33 @@ export const searchPushWriterMachine = pushWriterMachine("search-push-writer");
  * - `now()` is this host's clock, in ms.
  */
 export class SearchPushWriter {
+  /** @type {PushWriterState} */
   #state = searchPushWriterMachine.initial;
+  /** @type {Promise<void> | undefined} */
   #restored;
   /** What this host last pushed in this object's life, `{ revision, keys }`,
    * or null. A recipient that acknowledged that revision holds those keys,
    * so its next push carries only the rest. It lives beside the machine,
    * not in it: it is set partway through a pass, after the plan, and the
    * transition never branches on it. Another object, or one that restarted,
-   * knows nothing and sends the order alone. */
+   * knows nothing and sends the order alone.
+   * @type {{ revision: number; keys: Set<string> } | null}
+   */
   #sent = null;
   /** Passes started so far; a pass is named by its number. */
   #started = 0;
-  /** `sync()` calls waiting for pass `pass` to end. */
+  /** `sync()` calls waiting for pass `pass` to end.
+   * @type {{ pass: number; resolve: (outcome: SyncOutcome) => void }[]}
+   */
   #waiters = [];
   /** Principals whose Catalog asked for the Page (`sync({ refresh })`), for
    * the next pass to start. In memory, beside the machine: the transition
    * never branches on it, and one lost with this object is asked for again
-   * by that Catalog's backfill. */
+   * by that Catalog's backfill.
+   * @type {Set<string>}
+   */
   #refresh = new Set();
+  /** @param {SearchPushWriterOptions} options */
   constructor({
     storage,
     build,
@@ -279,11 +367,15 @@ export class SearchPushWriter {
    * outcome of the next pass to start, `synced`, `failed` or `stopped`. A
    * pass already running may have built before this call, so it never
    * answers one. `refresh`, a principal, is pushed in that pass while it is
-   * a recipient, as if its index held nothing (planSync). */
+   * a recipient, as if its index held nothing (planSync).
+   * @param {{ refresh?: string }} [options]
+   * @returns {Promise<SyncOutcome>}
+   */
   sync({ refresh } = {}) {
     if (this.#stopped) return Promise.resolve("stopped");
     if (typeof refresh === "string") this.#refresh.add(refresh);
     const pass = this.#started + 1;
+    /** @type {Promise<SyncOutcome>} */
     const outcome = new Promise((resolve) => this.#waiters.push({ pass, resolve }));
     this.request();
     this.pump();
@@ -300,6 +392,7 @@ export class SearchPushWriter {
     return this.#state.name === "stopped";
   }
 
+  /** @param {PushWriterEvent} event */
   #step(event) {
     const result = searchPushWriterMachine.step(this.#state, event);
     this.#state = result.state;
@@ -312,14 +405,22 @@ export class SearchPushWriter {
       }
   }
 
-  /** Resolve the `sync()` calls waiting for pass `pass` or an earlier one. */
+  /** Resolve the `sync()` calls waiting for pass `pass` or an earlier one.
+   * @param {number} pass
+   * @param {SyncOutcome} outcome
+   */
   #answer(pass, outcome) {
     const waiting = this.#waiters;
     this.#waiters = waiting.filter((waiter) => waiter.pass > pass);
     for (const waiter of waiting) if (waiter.pass <= pass) waiter.resolve(outcome);
   }
 
+  /**
+   * @param {number} pass
+   * @param {Set<string>} refresh
+   */
   async #sync(pass, refresh) {
+    /** @type {"synced" | "failed" | undefined} */
     let outcome;
     try {
       outcome = await this.#pass(refresh);
@@ -328,7 +429,7 @@ export class SearchPushWriter {
       this.onError(error);
       outcome = "failed";
     }
-    if (this.#stopped) return;
+    if (this.#stopped || !outcome) return;
     this.#step(outcome === "synced" ? { type: "synced" } : { type: "failed", now: this.now() });
     this.#answer(pass, outcome);
     // A request that arrived during the pass runs in this same request.
@@ -336,7 +437,10 @@ export class SearchPushWriter {
   }
 
   /** One pass, pushing to the recipients in `refresh` whatever `held`
-   * says. Returns `synced` or `failed`, or nothing once stopped. */
+   * says. Returns `synced` or `failed`, or nothing once stopped.
+   * @param {Set<string>} refresh
+   * @returns {Promise<"synced" | "failed" | undefined>}
+   */
   async #pass(refresh) {
     const record = searchPushRecord(await this.storage.get(SEARCH_PUSH_KEY));
     const built = await this.build();
@@ -366,17 +470,21 @@ export class SearchPushWriter {
       if (this.#stopped) return;
     }
     const revisions = pushRevisions(metadata);
-    const inputs = state && {
-      pageId: metadata.pageId,
-      title: built.title,
-      sections: built.sections,
-      truncated: built.truncated,
-      contentUpdatedAt: built.contentUpdatedAt,
-      ...revisions,
-      state,
-    };
+    /** @type {SearchPushInputs | null} */
+    const inputs =
+      state && built
+        ? {
+            pageId: metadata.pageId,
+            title: built.title,
+            sections: built.sections,
+            truncated: built.truncated,
+            contentUpdatedAt: built.contentUpdatedAt ?? null,
+            ...revisions,
+            state,
+          }
+        : null;
     const sent = this.#sent;
-    if (plan.pushes.length)
+    if (plan.pushes.length && state && built)
       this.#sent = { revision: state.revision, keys: new Set(pushKeys(built.sections)) };
     const deliveries = [
       ...plan.pushes.map(({ principal, source }) => ({
@@ -384,9 +492,9 @@ export class SearchPushWriter {
         removal: false,
         run: () =>
           this.#push(principal, source, {
-            ...inputs,
+            .../** @type {SearchPushInputs} */ (inputs),
             known:
-              sent && !refresh.has(principal) && ahead.held[principal] === sent.revision
+              sent && !refresh.has(principal) && ahead?.held[principal] === sent.revision
                 ? sent.keys
                 : null,
           }),
@@ -404,6 +512,7 @@ export class SearchPushWriter {
           )?.applied === true,
       })),
     ];
+    /** @type {unknown} */
     let failure;
     const acknowledged = await boundedMap(
       deliveries,
@@ -419,17 +528,24 @@ export class SearchPushWriter {
     );
     if (this.#stopped) return;
     if (failure) this.onError(failure);
-    const settled = settledRecord(ahead, {
-      pushed: deliveries.filter((d, i) => acknowledged[i] && !d.removal).map((d) => d.principal),
-      removed: deliveries.filter((d, i) => acknowledged[i] && d.removal).map((d) => d.principal),
-    });
-    if (settled !== ahead) await this.storage.put(SEARCH_PUSH_KEY, settled);
+    if (ahead) {
+      const settled = settledRecord(ahead, {
+        pushed: deliveries.filter((d, i) => acknowledged[i] && !d.removal).map((d) => d.principal),
+        removed: deliveries.filter((d, i) => acknowledged[i] && d.removal).map((d) => d.principal),
+      });
+      if (settled !== ahead) await this.storage.put(SEARCH_PUSH_KEY, settled);
+    }
     return acknowledged.every(Boolean) ? "synced" : "failed";
   }
 
   /** One push, and its follow-up when the recipient names missing rows.
    * `known` is the keys the recipient holds, or null when this host doesn't
-   * know. True when the recipient's index acknowledged it complete. */
+   * know. True when the recipient's index acknowledged it complete.
+   * @param {string} principal
+   * @param {SearchRecipientSource} source
+   * @param {SearchPushInputs & { known: ReadonlySet<string> | null }} params
+   * @returns {Promise<boolean>}
+   */
   async #push(principal, source, { known, ...inputs }) {
     const first = await this.send(principal, "/internal/search-push", {
       source,
@@ -449,6 +565,7 @@ export class SearchPushWriter {
  * Catalog was reached and has decided, unlike a call that threw, timed out
  * or got a 5xx. */
 export class SearchCallRefused extends Error {
+  /** @param {number} status */
   constructor(status) {
     super(`Search call refused with ${status}`);
     this.name = "SearchCallRefused";
@@ -483,6 +600,14 @@ export class SearchCallRefused extends Error {
  * timeout. The reduced record is stored; once `held` is empty the record is
  * deleted. Throws while any principal is kept, so the lifecycle repeats the
  * step, as it repeats a failed tag delete. No record: nothing to do.
+ * @param {{
+ *   storage: PagesDurableObjectStorage;
+ *   metadata: PageMetadataLike & { pageId: string };
+ *   send: SearchSendFn;
+ *   onError?: (error: unknown) => void;
+ *   bounds?: { readonly concurrency: number };
+ * }} params
+ * @returns {Promise<void>}
  */
 export async function removeDeletedPage({
   storage,
@@ -500,6 +625,7 @@ export async function removeDeletedPage({
     acl_revision: aclRevision,
     lifecycle_revision: lifecycleRevision,
   };
+  /** @type {unknown} */
   let unanswered;
   const answered = await boundedMap(principals, bounds.concurrency, async (principal) => {
     try {

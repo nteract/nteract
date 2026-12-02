@@ -1,3 +1,4 @@
+// @ts-check
 /** Picking a colleague from one of your organizations by name.
  *
  * A person who shares a Page or a Project types part of a name; Pages asks
@@ -36,6 +37,14 @@ import {
   organizationProof,
 } from "./organization-memberships.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesIdentity} PagesIdentity
+ * @typedef {import("./organization-directory.mjs").DirectoryRefusal} DirectoryRefusal
+ * @typedef {import("./organization-directory.mjs").OrganizationDirectoryAdapter} OrganizationDirectoryAdapter
+ * @typedef {PagesIdentity & { canShare?: boolean }} MemberSearchIdentity
+ */
+
 /** A query's length after trimming. */
 export const MIN_QUERY_LENGTH = 2;
 export const MAX_QUERY_LENGTH = 100;
@@ -67,13 +76,21 @@ const unavailable = () =>
 const proofRequired = () =>
   new HttpError(403, "Sign in again to search your organization", PROOF_REQUIRED);
 
+/**
+ * @param {unknown} value
+ * @param {string} what
+ * @returns {string}
+ */
 function checkedId(value, what) {
   if (typeof value !== "string" || !value || value.length > MAX_ID_LENGTH || value !== value.trim())
     throw new HttpError(400, `Choose ${what}`, "invalid_arguments");
   return value;
 }
 
-/** The query as Pages takes it: trimmed, 2 to 100 characters. */
+/** The query as Pages takes it: trimmed, 2 to 100 characters.
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function checkedQuery(value) {
   const query = typeof value === "string" ? value.trim() : "";
   if (query.length < MIN_QUERY_LENGTH || query.length > MAX_QUERY_LENGTH)
@@ -88,7 +105,12 @@ export function checkedQuery(value) {
 /** Whether `identity` can search its organizations now: this deployment has
  * an organization directory, and its newest exchange, which still counts,
  * advertised `member_search` and carried a credential. The share dialog
- * shows the picker only then. */
+ * shows the picker only then.
+ * @param {PagesEnv} env
+ * @param {MemberSearchIdentity | null | undefined} identity
+ * @param {number} [now]
+ * @returns {Promise<boolean>}
+ */
 export async function memberSearchAvailable(env, identity, now = Date.now()) {
   if (!identity || !organizationDirectory(env)) return false;
   const access = await directoryAccess(env, identity, now);
@@ -96,15 +118,27 @@ export async function memberSearchAvailable(env, identity, now = Date.now()) {
 }
 
 /** What one directory call needs for `identity` in `organizationId`, after
- * the four checks in the header. Throws a coded HttpError for each. */
+ * the four checks in the header. Throws a coded HttpError for each.
+ * @param {PagesEnv} env
+ * @param {MemberSearchIdentity} identity
+ * @param {unknown} organizationId
+ * @param {number} now
+ * @returns {Promise<{
+ *   directory: OrganizationDirectoryAdapter;
+ *   input: { principal: string; organizationId: string; credential: string };
+ * }>}
+ */
 async function searchContext(env, identity, organizationId, now) {
-  const directory = organizationDirectory(env);
+  const directory = /** @type {OrganizationDirectoryAdapter | null} */ (organizationDirectory(env));
   if (!directory)
     throw new HttpError(404, "Organization search isn't used here", MEMBER_SEARCH_UNAVAILABLE);
   if (identity?.credentialKind === "oauth" && !identity.canShare)
     throw new HttpError(403, "Pages sharing permission is required", "oauth_insufficient_scope");
   const id = checkedId(organizationId, "an organization");
-  const state = (await organizationProof(env, identity, [id], now))[id];
+  const proofByOrg = /** @type {Record<string, "verified" | "expired" | "missing">} */ (
+    await organizationProof(env, identity, [id], now)
+  );
+  const state = proofByOrg[id];
   if (state !== "verified")
     throw new HttpError(
       403,
@@ -124,7 +158,10 @@ async function searchContext(env, identity, organizationId, now) {
   };
 }
 
-/** The directory's refusal as the coded HttpError Pages answers with. */
+/** The directory's refusal as the coded HttpError Pages answers with.
+ * @param {DirectoryRefusal} refused
+ * @returns {HttpError}
+ */
 function directoryRefusal(refused) {
   if (refused === "credential") return proofRequired();
   if (refused === "membership")
@@ -140,6 +177,11 @@ function directoryRefusal(refused) {
   );
 }
 
+/**
+ * @template T
+ * @param {() => Promise<T>} call
+ * @returns {Promise<T>}
+ */
 async function askDirectory(call) {
   try {
     return await call();
@@ -156,7 +198,20 @@ async function askDirectory(call) {
 
 /** Members of `organization_id` whose name has a word starting with
  * `query`, as `{ members: [{ id, name, image_url }] }`, at most 10. The
- * caller's own account is left out: an owner can't share with themself. */
+ * caller's own account is left out: an owner can't share with themself.
+ * @param {PagesEnv} env
+ * @param {MemberSearchIdentity} identity
+ * @param {{ organization_id?: unknown; query?: unknown } | null | undefined} args
+ * @param {number} [now]
+ * @returns {Promise<{
+ *   members: Array<{
+ *     id: string;
+ *     name: string;
+ *     image_url: string | null | undefined;
+ *     account_id?: string;
+ *   }>;
+ * }>}
+ */
 export async function searchOrganizationMembers(env, identity, args, now = Date.now()) {
   const query = checkedQuery(args?.query);
   const { directory, input } = await searchContext(env, identity, args?.organization_id, now);
@@ -176,7 +231,13 @@ export async function searchOrganizationMembers(env, identity, args, now = Date.
 
 /** The account to grant for a pick, `{ principal, displayName }`, once the
  * directory confirms `member_id` is a member of `organization_id` now.
- * Throws 404 `member_not_found` when it lists nobody by that id there. */
+ * Throws 404 `member_not_found` when it lists nobody by that id there.
+ * @param {PagesEnv} env
+ * @param {MemberSearchIdentity} identity
+ * @param {{ organization_id?: unknown; member_id?: unknown } | null | undefined} args
+ * @param {number} [now]
+ * @returns {Promise<{ principal: string; displayName: string }>}
+ */
 export async function resolveOrganizationMember(env, identity, args, now = Date.now()) {
   const memberId = checkedId(args?.member_id, "a person");
   const { directory, input } = await searchContext(env, identity, args?.organization_id, now);
@@ -199,7 +260,12 @@ export async function resolveOrganizationMember(env, identity, args, now = Date.
  *
  * Pages sets no limit of its own here: it has no shared rate limiter, so
  * Kilo's per-deployment and per-searcher limits are the only ones. One person
- * searching hard can use up the deployment's share. */
+ * searching hard can use up the deployment's share.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {MemberSearchIdentity} identity
+ * @returns {Promise<Response>}
+ */
 export async function organizationMembersRoute(request, env, identity) {
   if (request.method !== "POST") throw new HttpError(405, "Use POST");
   const args = await readJson(request);
@@ -211,18 +277,36 @@ export async function organizationMembersRoute(request, env, identity) {
   )
     throw new HttpError(400, "Send organization_id and query", "invalid_arguments");
   try {
-    return json(await searchOrganizationMembers(env, identity, args));
+    return json(
+      await searchOrganizationMembers(
+        env,
+        identity,
+        /** @type {{ organization_id?: unknown; query?: unknown }} */ (args),
+      ),
+    );
   } catch (error) {
     // The directory's own wait, passed on, so the dialog doesn't search
     // again before the limit resets.
-    if (error?.status !== 429 || !error.retryAfterMs) throw error;
+    const rateError =
+      error && typeof error === "object"
+        ? /** @type {{ status?: unknown; retryAfterMs?: unknown; message?: unknown }} */ (error)
+        : null;
+    if (
+      rateError?.status !== 429 ||
+      typeof rateError.retryAfterMs !== "number" ||
+      !rateError.retryAfterMs
+    )
+      throw error;
     return Response.json(
-      { error: error.message, retry_after_ms: error.retryAfterMs },
+      {
+        error: typeof rateError.message === "string" ? rateError.message : "Rate limited",
+        retry_after_ms: rateError.retryAfterMs,
+      },
       {
         status: 429,
         headers: {
           "cache-control": "no-store",
-          "retry-after": String(Math.ceil(error.retryAfterMs / 1000)),
+          "retry-after": String(Math.ceil(rateError.retryAfterMs / 1000)),
         },
       },
     );

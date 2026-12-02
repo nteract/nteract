@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * A viewer session's automatic reconnects as a state machine.
  *
@@ -88,6 +89,42 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"timeout" | "resume" | "halt" | "failed" | "park"} AbandonReason
+ * @typedef {"ready" | "handshaking" | "waiting" | "refused" | "paused"} ActiveReconnectStateName
+ * @typedef {{ name: ActiveReconnectStateName; attempts: number; refusals: number; park?: true }} ActiveReconnectState
+ * @typedef {{ name: "parked" }} ParkedReconnectState
+ * @typedef {ActiveReconnectState | ParkedReconnectState} ViewerReconnectState
+ * @typedef {
+ *   | { type: "handshake" }
+ *   | { type: "admitted" }
+ *   | { type: "handshakeEnded" }
+ *   | { type: "handshakeTimeout" }
+ *   | { type: "failed"; refused: boolean; retryAfterMs?: number }
+ *   | { type: "keyRefused" }
+ *   | { type: "stable" }
+ *   | { type: "leaseExpired" }
+ *   | { type: "timer" }
+ *   | { type: "resume" }
+ *   | { type: "halt" }
+ *   | { type: "hiddenTimeout"; synced: boolean }
+ *   | { type: "synced" }
+ *   | { type: "unsynced" }
+ *   | { type: "visible" }
+ * } ViewerReconnectEvent
+ * @typedef {
+ *   | { type: "armHandshake"; ms: number }
+ *   | { type: "disarmHandshake" }
+ *   | { type: "abandonHandshake"; reason: AbandonReason }
+ *   | { type: "schedule"; step: number; minMs?: number }
+ *   | { type: "cancel" }
+ *   | { type: "pauseSync" }
+ *   | { type: "reportOutage" }
+ *   | { type: "park" }
+ *   | { type: "unpark" }
+ * } ViewerReconnectEffect
+ */
+
 export const BASE_STEP_MS = 500;
 export const MAX_STEP_MS = 60_000;
 export const REFUSAL_LIMIT = 6;
@@ -109,32 +146,56 @@ export const PARK_AFTER_MS = 5 * 60_000;
 export const ABANDON_REASONS = Object.freeze(["timeout", "resume", "halt", "failed", "park"]);
 
 /** The backoff step before jitter for a retry after `attempts` earlier ones:
- * 0.5 s doubling to a 60 s cap. */
+ * 0.5 s doubling to a 60 s cap.
+ * @param {number} attempts
+ * @returns {number} */
 export const backoffStep = (attempts) => Math.min(MAX_STEP_MS, BASE_STEP_MS * 2 ** attempts);
 
 /** Equal jitter: half the step, plus a random share of the other half, so
  * tabs dropped together spread out but never retry sooner than step / 2.
- * `random` is in [0, 1), as from Math.random. */
+ * `random` is in [0, 1), as from Math.random.
+ * @param {number} step
+ * @param {number} random
+ * @returns {number} */
 export const reconnectDelay = (step, random) => Math.round(step / 2 + random * (step / 2));
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {string} key
+ * @param {number} [max]
+ */
 const count = (value, key, max = Number.MAX_SAFE_INTEGER) =>
   check(
-    Number.isSafeInteger(value[key]) && value[key] >= 0 && value[key] <= max,
+    typeof value[key] === "number" &&
+      Number.isSafeInteger(value[key]) &&
+      value[key] >= 0 &&
+      value[key] <= max,
     `${key} must be an integer from 0 to ${max}`,
   );
+/** @param {Record<string, unknown>} state */
 function counters(state) {
   only(state, ["name", "attempts", "refusals", "park"]);
   count(state, "attempts");
   count(state, "refusals", REFUSAL_LIMIT);
   check(state.park === undefined || state.park === true, "park is true or absent");
 }
-const typed = (keys) => (value) => only(value, ["type", ...keys]);
+/** @param {readonly string[]} keys */
+const typed = (keys) => /** @param {Record<string, unknown>} value */ (value) =>
+  only(value, ["type", ...keys]);
 
 export const viewerReconnectSpec = Object.freeze({
   name: "viewer-reconnect",
@@ -176,24 +237,41 @@ export const viewerReconnectSpec = Object.freeze({
   },
   validate: {
     states: {
+      /** @param {Record<string, unknown>} state */
       ready(state) {
         counters(state);
-        check(state.refusals < REFUSAL_LIMIT, "a ready session is below the refusal limit");
+        check(
+          typeof state.refusals === "number" && state.refusals < REFUSAL_LIMIT,
+          "a ready session is below the refusal limit",
+        );
       },
+      /** @param {Record<string, unknown>} state */
       handshaking(state) {
         counters(state);
-        check(state.refusals < REFUSAL_LIMIT, "a handshaking session is below the refusal limit");
+        check(
+          typeof state.refusals === "number" && state.refusals < REFUSAL_LIMIT,
+          "a handshaking session is below the refusal limit",
+        );
       },
+      /** @param {Record<string, unknown>} state */
       waiting(state) {
         counters(state);
-        check(state.attempts > 0, "a waiting session has scheduled a retry");
-        check(state.refusals < REFUSAL_LIMIT, "a waiting session is below the refusal limit");
+        check(
+          typeof state.attempts === "number" && state.attempts > 0,
+          "a waiting session has scheduled a retry",
+        );
+        check(
+          typeof state.refusals === "number" && state.refusals < REFUSAL_LIMIT,
+          "a waiting session is below the refusal limit",
+        );
       },
       refused: counters,
+      /** @param {Record<string, unknown>} state */
       paused(state) {
         counters(state);
         check(state.refusals === REFUSAL_LIMIT, "a paused session reached the refusal limit");
       },
+      /** @param {Record<string, unknown>} state */
       parked: (state) => only(state, ["name"]),
     },
     events: {
@@ -201,12 +279,15 @@ export const viewerReconnectSpec = Object.freeze({
       admitted: typed([]),
       handshakeEnded: typed([]),
       handshakeTimeout: typed([]),
+      /** @param {Record<string, unknown>} event */
       failed(event) {
         only(event, ["type", "refused", "retryAfterMs"]);
         check(typeof event.refused === "boolean", "refused must be a boolean");
         if ("retryAfterMs" in event)
           check(
-            Number.isSafeInteger(event.retryAfterMs) && event.retryAfterMs > 0,
+            typeof event.retryAfterMs === "number" &&
+              Number.isSafeInteger(event.retryAfterMs) &&
+              event.retryAfterMs > 0,
             "retryAfterMs must be a positive integer",
           );
       },
@@ -216,6 +297,7 @@ export const viewerReconnectSpec = Object.freeze({
       timer: typed([]),
       resume: typed([]),
       halt: typed([]),
+      /** @param {Record<string, unknown>} event */
       hiddenTimeout(event) {
         only(event, ["type", "synced"]);
         check(typeof event.synced === "boolean", "synced must be a boolean");
@@ -225,24 +307,36 @@ export const viewerReconnectSpec = Object.freeze({
       visible: typed([]),
     },
     effects: {
+      /** @param {Record<string, unknown>} effect */
       armHandshake(effect) {
         only(effect, ["type", "ms"]);
         check(effect.ms === HANDSHAKE_TIMEOUT_MS, "the handshake timer is fixed");
       },
       disarmHandshake: typed([]),
+      /** @param {Record<string, unknown>} effect */
       abandonHandshake(effect) {
         only(effect, ["type", "reason"]);
-        check(ABANDON_REASONS.includes(effect.reason), "reason names what ended the handshake");
+        check(
+          typeof effect.reason === "string" && ABANDON_REASONS.includes(effect.reason),
+          "reason names what ended the handshake",
+        );
       },
+      /** @param {Record<string, unknown>} effect */
       schedule(effect) {
         only(effect, ["type", "step", "minMs"]);
         check(
-          Number.isSafeInteger(effect.step) && effect.step > 0 && effect.step <= MAX_STEP_MS,
+          typeof effect.step === "number" &&
+            Number.isSafeInteger(effect.step) &&
+            effect.step > 0 &&
+            effect.step <= MAX_STEP_MS,
           "step must be a positive integer no greater than the cap",
         );
         if ("minMs" in effect)
           check(
-            Number.isSafeInteger(effect.minMs) && effect.minMs > 0 && effect.minMs <= MAX_STEP_MS,
+            typeof effect.minMs === "number" &&
+              Number.isSafeInteger(effect.minMs) &&
+              effect.minMs > 0 &&
+              effect.minMs <= MAX_STEP_MS,
             "minMs must be a positive integer no greater than the cap",
           );
       },
@@ -270,28 +364,56 @@ export const REJECT = Object.freeze({
   noSocket: "No socket to park",
 });
 
+/**
+ * @param {ViewerReconnectState} state
+ * @param {...ViewerReconnectEffect} effects
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect>}
+ */
 const ok = (state, ...effects) => ({ state, effects });
 // Every transition but showing the tab or parking keeps the park flag.
+/**
+ * @param {{ park?: true }} state
+ * @returns {{ park?: true }}
+ */
 const parkOf = (state) => (state.park ? { park: true } : {});
+/**
+ * @param {{ park?: true }} state
+ * @returns {ActiveReconnectState}
+ */
 const fresh = (state) => ({ name: "ready", attempts: 0, refusals: 0, ...parkOf(state) });
+/**
+ * @param {ActiveReconnectStateName} name
+ * @param {ActiveReconnectState} state
+ * @returns {ActiveReconnectState}
+ */
 const keep = (name, state) => ({
   name,
   attempts: state.attempts,
   refusals: state.refusals,
   ...parkOf(state),
 });
+/**
+ * @param {ActiveReconnectState} state
+ * @returns {ActiveReconnectState}
+ */
 const unflag = ({ park: _park, ...state }) => state;
+/** @type {Readonly<ParkedReconnectState>} */
 const PARKED = Object.freeze({ name: "parked" });
+/** @type {Readonly<ViewerReconnectEffect>} */
 const PARK = Object.freeze({ type: "park" });
 // What a state drops on its way to `parked`: its pending retry or
 // handshake, then its sockets. Refused and paused hold neither.
+/** @type {Partial<Record<ActiveReconnectStateName, readonly ViewerReconnectEffect[]>>} */
 const LEAVE_FOR_PARK = Object.freeze({
   ready: [PARK],
   waiting: [{ type: "cancel" }, PARK],
   handshaking: [{ type: "disarmHandshake" }, { type: "abandonHandshake", reason: "park" }, PARK],
 });
 
-/** The tab's hidden events on every state but `parked`, or undefined. */
+/** The tab's hidden events on every state but `parked`, or undefined.
+ * @param {ActiveReconnectState} state
+ * @param {ViewerReconnectEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect> | undefined} */
 function hiddenStep(state, event) {
   const leave = LEAVE_FOR_PARK[state.name];
   switch (event.type) {
@@ -313,7 +435,10 @@ function hiddenStep(state, event) {
   return undefined;
 }
 
-/** A parked session: only showing the tab or a local change reconnects it. */
+/** A parked session: only showing the tab or a local change reconnects it.
+ * @param {ParkedReconnectState} state
+ * @param {ViewerReconnectEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect>} */
 function parkedStep(state, event) {
   switch (event.type) {
     case "visible":
@@ -342,7 +467,12 @@ function parkedStep(state, event) {
 
 /** A failed attempt from `state`: back off, or pause at the refusal limit.
  * `retryAfterMs` is the host's requested wait; the retry waits at least that,
- * up to the backoff cap. `before` runs ahead of the backoff effects. */
+ * up to the backoff cap. `before` runs ahead of the backoff effects.
+ * @param {ActiveReconnectState} state
+ * @param {boolean} refused
+ * @param {ViewerReconnectEffect[]} [before]
+ * @param {number} [retryAfterMs]
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect>} */
 function fail(state, refused, before = [], retryAfterMs) {
   const refusals = state.refusals + (refused ? 1 : 0);
   if (refusals >= REFUSAL_LIMIT)
@@ -350,6 +480,7 @@ function fail(state, refused, before = [], retryAfterMs) {
       type: "pauseSync",
     });
   const attempts = state.attempts + 1;
+  /** @type {ViewerReconnectEffect} */
   const schedule = {
     type: "schedule",
     step: backoffStep(state.attempts),
@@ -362,6 +493,11 @@ function fail(state, refused, before = [], retryAfterMs) {
   return ok(keep("waiting", { ...state, attempts, refusals }), ...before, schedule);
 }
 
+/**
+ * @param {ViewerReconnectState} state
+ * @param {ViewerReconnectEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewerReconnectState, ViewerReconnectEffect>}
+ */
 function transition(state, event) {
   if (state.name === "parked") return parkedStep(state, event);
   const hidden = hiddenStep(state, event);
@@ -475,11 +611,11 @@ function transition(state, event) {
         return reject(state, REJECT.noHandshake);
       return reject(state, REJECT.paused);
   }
-  throw new Error(`unknown state ${state.name}`);
+  throw new Error(`unknown state ${/** @type {{ name?: unknown }} */ (state).name}`);
 }
 
 export const viewerReconnectMachine = defineMachine({
   ...viewerReconnectSpec,
-  initial: { name: "ready", attempts: 0, refusals: 0 },
+  initial: /** @type {ViewerReconnectState} */ ({ name: "ready", attempts: 0, refusals: 0 }),
   transition,
 });

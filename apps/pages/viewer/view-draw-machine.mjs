@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One view embed's drawing, as a state machine: what is on screen, and which
  * load is the current one. view-draw.mjs runs it for each embed.
@@ -46,33 +47,86 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"load" | "draw"} ViewDrawFailureCause
+ * @typedef {
+ *   | { name: "waiting"; generation: number }
+ *   | { name: "unreachable"; generation: number }
+ *   | { name: "blocked"; generation: number; sentence: string }
+ *   | { name: "loading"; generation: number; key: string }
+ *   | { name: "drawn"; generation: number; key: string }
+ *   | { name: "failed"; generation: number; key: string; cause: ViewDrawFailureCause; reason?: string }
+ *   | { name: "destroyed"; generation: number }
+ * } ViewDrawState
+ * @typedef {
+ *   | { type: "pending" }
+ *   | { type: "unreachable" }
+ *   | { type: "blocked"; sentence: string }
+ *   | { type: "plan"; key: string }
+ *   | { type: "loaded"; generation: number }
+ *   | { type: "loadFailed"; generation: number; reason?: string }
+ *   | { type: "drawFailed"; generation: number }
+ *   | { type: "destroy" }
+ * } ViewDrawEvent
+ * @typedef {
+ *   | { type: "load"; generation: number; key: string }
+ *   | { type: "cancel"; generation: number }
+ *   | { type: "release"; generation: number }
+ *   | { type: "draw"; generation: number }
+ *   | { type: "clear" }
+ * } ViewDrawEffect
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {Record<string, unknown>} value */
 const generation = (value) =>
   check(
-    Number.isSafeInteger(value.generation) && value.generation >= 0,
+    typeof value.generation === "number" &&
+      Number.isSafeInteger(value.generation) &&
+      value.generation >= 0,
     "generation must be a whole number",
   );
+/** @param {Record<string, unknown>} value */
 const positive = (value) =>
   check(
-    Number.isSafeInteger(value.generation) && value.generation > 0,
+    typeof value.generation === "number" &&
+      Number.isSafeInteger(value.generation) &&
+      value.generation > 0,
     "generation must be positive",
   );
+/** @param {Record<string, unknown>} value */
 const key = (value) => check(typeof value.key === "string" && value.key !== "", "key is required");
+/** @param {Record<string, unknown>} value */
 const sentence = (value) =>
   check(typeof value.sentence === "string" && value.sentence !== "", "sentence is required");
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ * @param {...((value: Record<string, unknown>) => void)} checks
+ */
 const shape =
   (head, keys, ...checks) =>
+  /** @param {Record<string, unknown>} value */
   (value) => {
     only(value, [head, ...keys]);
     for (const fn of checks) fn(value);
   };
 const settled = shape("type", ["generation"], positive);
 const MAX_REASON = 240;
+/** @param {Record<string, unknown>} value */
 const reason = (value) =>
   check(
     value.reason === undefined ||
@@ -82,7 +136,9 @@ const reason = (value) =>
     `reason is 1 to ${MAX_REASON} characters`,
   );
 const CAUSES = ["load", "draw"];
-const cause = (value) => check(CAUSES.includes(value.cause), "cause is load or draw");
+/** @param {Record<string, unknown>} value */
+const cause = (value) =>
+  check(typeof value.cause === "string" && CAUSES.includes(value.cause), "cause is load or draw");
 
 export const STATES = Object.freeze([
   "waiting",
@@ -162,9 +218,16 @@ export const REJECT = Object.freeze({
   keep: "What is drawn stays while the view is found again",
 });
 
+/**
+ * @param {ViewDrawState} state
+ * @param {ViewDrawEffect[]} [effects]
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewDrawState, ViewDrawEffect>}
+ */
 const ok = (state, effects = []) => ({ state, effects });
 
-/** What leaving `state` for a state that draws nothing needs. */
+/** What leaving `state` for a state that draws nothing needs.
+ * @param {ViewDrawState} state
+ * @returns {ViewDrawEffect[]} */
 function stop(state) {
   if (state.name === "loading")
     return [{ type: "cancel", generation: state.generation }, { type: "clear" }];
@@ -172,6 +235,11 @@ function stop(state) {
   return [];
 }
 
+/**
+ * @param {ViewDrawState} state
+ * @param {ViewDrawEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewDrawState, ViewDrawEffect>}
+ */
 function transition(state, event) {
   if (state.name === "destroyed") return reject(state, REJECT.destroyed);
   const { generation: current } = state;
@@ -191,11 +259,16 @@ function transition(state, event) {
         return reject(state, REJECT.same);
       return ok({ name: "blocked", generation: current, sentence: event.sentence }, stop(state));
     case "plan": {
-      if (["loading", "drawn", "failed"].includes(state.name) && state.key === event.key)
+      if (
+        (state.name === "loading" || state.name === "drawn" || state.name === "failed") &&
+        state.key === event.key
+      )
         return reject(state, REJECT.same);
       const next = current + 1;
       return ok({ name: "loading", generation: next, key: event.key }, [
-        ...(state.name === "loading" ? [{ type: "cancel", generation: current }] : []),
+        ...(state.name === "loading"
+          ? [/** @type {ViewDrawEffect} */ ({ type: "cancel", generation: current })]
+          : []),
         { type: "load", generation: next, key: event.key },
       ]);
     }
@@ -227,11 +300,11 @@ function transition(state, event) {
     case "destroy":
       return ok({ name: "destroyed", generation: current }, stop(state));
   }
-  throw new Error(`unknown event ${event.type}`);
+  throw new Error(`unknown event ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
 export const viewDrawMachine = defineMachine({
   ...viewDrawSpec,
-  initial: { name: "waiting", generation: 0 },
+  initial: /** @type {ViewDrawState} */ ({ name: "waiting", generation: 0 }),
   transition,
 });

@@ -30,11 +30,16 @@ import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.mjs";
 
 /**
  * @typedef {"start" | "end"} FlowEdge
- * @typedef {{ position?: unknown; richText: string; [key: string]: unknown }} FlowBlock
+ * @typedef {import("../types/pages.d.ts").PageBlock} PageBlock
+ * @typedef {import("./order.mjs").OrderedBlock & Pick<PageBlock, "richText">} FlowBlock
  * @typedef {import("@automerge/automerge/slim").Doc<{ page_id?: string; blocks: Record<string, FlowBlock> }>} FlowDoc
+ * @typedef {import("./native-read.mjs").WordgardNode} WordgardNode
  * @typedef {{
  *   decoded(key: string): { lossy: boolean };
- *   tree(key: string): { nodes: readonly unknown[]; source?: { get(node: unknown): number | undefined } };
+ *   tree(key: string): {
+ *     nodes: readonly WordgardNode[];
+ *     source?: WeakMap<WordgardNode, number | null> | { get(node: unknown): number | null | undefined };
+ *   };
  *   addresses(key: string): { nodes: readonly { at: number | null; start: number; end: number }[] };
  *   nodeIds(key: string): import("./node-ids.mjs").NodeIdEntry[];
  * }} BatchReads
@@ -101,7 +106,12 @@ export function flowAnchor(doc, spans, edge, { budget, reads, replaced }) {
     if (reads.decoded(key).lossy) return null;
     tree = reads.tree(key);
     nodes = reads.addresses(key).nodes;
-    const ids = nodeIds(doc, key, tree, reads.nodeIds(key));
+    const ids = nodeIds(
+      doc,
+      key,
+      /** @type {import("./node-ids.mjs").NodeIdTree} */ (/** @type {unknown} */ (tree)),
+      reads.nodeIds(key),
+    );
     if (!ids.length || ids.some(({ id }) => id === null)) return null;
   } catch {
     return null;

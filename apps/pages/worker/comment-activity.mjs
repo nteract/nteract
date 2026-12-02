@@ -1,3 +1,4 @@
+// @ts-check
 import * as A from "@automerge/automerge";
 import { commentBodyProjection } from "../model/comment-read.mjs";
 import { commentThreads } from "../model/comments-doc.mjs";
@@ -7,12 +8,53 @@ import { parseRevision } from "./revisions.mjs";
 import { readResponseJson, untilAborted, withinToolDeadline } from "./tool-deadline.mjs";
 import { validPageId } from "./registration.mjs";
 
+/**
+ * @typedef {{ page_id: string; comment_revision?: string | null }} CommentWatchEntry
+ * @typedef {{
+ *   watch?: CommentWatchEntry[];
+ *   cursor?: string;
+ *   space_id?: string;
+ *   access?: string;
+ * }} CommentActivityArgs
+ * @typedef {{
+ *   listing?: { limit: number; cursor?: string; space_id?: string; access?: string };
+ *   watch?: CommentWatchEntry[];
+ * }} CommentActivitySelection
+ * @typedef {{
+ *   list: (listing: NonNullable<CommentActivitySelection["listing"]>) => Promise<Response>;
+ *   fetchPage: (entry: CommentWatchEntry, signal: AbortSignal) => Promise<Response>;
+ *   onError: (error: unknown) => void;
+ *   pageTimeoutMs?: number;
+ * }} ListCommentActivityDeps
+ * @typedef {{
+ *   heads: (kind: "comments", revision: string, field?: string) => Promise<string[]>;
+ *   handle: (kind: "comments", heads: string[]) => Promise<string>;
+ * }} CommentRevisions
+ * @typedef {{
+ *   deletedAt?: unknown;
+ *   createdAt: string;
+ *   author?: { displayName?: string; principal?: string };
+ *   [key: string]: unknown;
+ * }} CommentMessageLike
+ * @typedef {{
+ *   messages?: Record<string, CommentMessageLike>;
+ * }} CommentThreadLike
+ */
+
 export const ACTIVITY_PAGES = 8;
 const PREVIEW_MESSAGES = 8;
+/**
+ * @param {string} message
+ * @returns {HttpError}
+ */
 const invalid = (message) => new HttpError(400, message, "invalid_arguments");
 
-/** With no watch, discover the next catalog page. A returned watch can be
- * polled separately, even after a Page moves in catalog order. */
+/**
+ * With no watch, discover the next catalog page. A returned watch can be
+ * polled separately, even after a Page moves in catalog order.
+ * @param {CommentActivityArgs} args
+ * @returns {CommentActivitySelection}
+ */
 export function activityRequest({ watch, cursor, space_id, access }) {
   if (watch === undefined) {
     if (cursor !== undefined && (typeof cursor !== "string" || cursor.length > 8192))
@@ -39,8 +81,13 @@ export function activityRequest({ watch, cursor, space_id, access }) {
   return { watch };
 }
 
-/** Discover in catalog order, or check a known working set. Cold or stalled
- * hosts get a budget of their own so another Page's reply can still arrive. */
+/**
+ * Discover in catalog order, or check a known working set. Cold or stalled
+ * hosts get a budget of their own so another Page's reply can still arrive.
+ * @param {CommentActivityArgs} args
+ * @param {ListCommentActivityDeps} deps
+ * @returns {Promise<Response>}
+ */
 export async function listCommentActivity(
   args,
   { list, fetchPage, onError, pageTimeoutMs = 8000 },
@@ -49,11 +96,18 @@ export async function listCommentActivity(
   return withinToolDeadline(
     async (signal) => {
       let watch = selection.watch;
+      /** @type {string | null} */
       let next_cursor = null;
       if (!watch) {
-        const response = await untilAborted(list(selection.listing), signal);
+        const response = await untilAborted(
+          list(/** @type {NonNullable<CommentActivitySelection["listing"]>} */ (selection.listing)),
+          signal,
+        );
         if (!response.ok) return response;
-        const listed = await readResponseJson(response, signal);
+        const listed =
+          /** @type {{ pages: Array<{ page_id: string }>; next_cursor: string | null }} */ (
+            await readResponseJson(response, signal)
+          );
         watch = listed.pages.map(({ page_id }) => ({ page_id }));
         next_cursor = listed.next_cursor;
       }
@@ -66,10 +120,16 @@ export async function listCommentActivity(
         const timer = setTimeout(() => perPage.abort(), pageTimeoutMs);
         try {
           const response = await untilAborted(fetchPage(entry, perPage.signal), perPage.signal);
-          if (response.ok)
-            return { page_id, ...(await readResponseJson(response, perPage.signal)) };
+          if (response.ok) {
+            const payload = /** @type {Record<string, unknown>} */ (
+              await readResponseJson(response, perPage.signal)
+            );
+            return { page_id, ...payload };
+          }
           if (response.status === 409) {
-            const body = await readResponseJson(response, perPage.signal);
+            const body = /** @type {{ code?: string }} */ (
+              await readResponseJson(response, perPage.signal)
+            );
             if (body.code === "resync_required") return { page_id, error: "resync_required" };
           } else {
             if (response.body) await untilAborted(response.body.cancel(), perPage.signal);
@@ -78,7 +138,11 @@ export async function listCommentActivity(
               return { page_id, error: "inaccessible" };
           }
         } catch (error) {
-          if (signal.aborted || error.status === 401) throw error;
+          if (
+            signal.aborted ||
+            /** @type {{ status?: number } | null | undefined} */ (error)?.status === 401
+          )
+            throw error;
           onError(error);
         } finally {
           clearTimeout(timer);
@@ -92,9 +156,14 @@ export async function listCommentActivity(
   );
 }
 
-/** Only new messages belong in the activity list. Existing messages edited,
+/**
+ * Only new messages belong in the activity list. Existing messages edited,
  * resolved, or deleted never become new replies. Time orders their display;
- * the comments revision determines which messages arrived. */
+ * the comments revision determines which messages arrived.
+ * @param {A.Doc<Record<string, unknown>> | null | undefined} doc
+ * @param {string | null | undefined} since
+ * @param {CommentRevisions} revisions
+ */
 export async function readCommentActivity(doc, since, revisions) {
   const prior = since == null ? null : await revisions.heads("comments", since, "comment_revision");
   if (prior && (!doc || !A.hasHeads(doc, prior)))
@@ -103,10 +172,14 @@ export async function readCommentActivity(doc, since, revisions) {
   const heads = A.getHeads(doc);
   const comment_revision = await revisions.handle("comments", heads);
   if (since === comment_revision) return { comment_revision, messages: [] };
-  const baseline = prior && commentThreads(A.view(doc, prior));
+  const baseline = /** @type {Record<string, CommentThreadLike> | null} */ (
+    prior ? commentThreads(A.view(doc, prior)) : null
+  );
+  /** @type {Array<{ thread_id: string; message_id: string; created_at: string; message: CommentMessageLike }>} */
   const recent = [];
   let count = 0;
-  for (const [thread_id, thread] of Object.entries(commentThreads(doc))) {
+  const threads = /** @type {Record<string, CommentThreadLike>} */ (commentThreads(doc));
+  for (const [thread_id, thread] of Object.entries(threads)) {
     for (const [message_id, message] of Object.entries(thread.messages ?? {})) {
       if (
         message.deletedAt ||

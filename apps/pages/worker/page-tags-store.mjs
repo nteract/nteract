@@ -1,3 +1,4 @@
+// @ts-check
 // The Page tag store: D1 table `page_tags`, the single normative record of
 // every Page's tags.
 //
@@ -38,7 +39,25 @@ import { migrateSchema } from "./d1-schema.mjs";
 import { isolateSetup } from "./isolate-setup.mjs";
 import { MAX_TAGS_PER_PAGE, tagPredicate } from "./page-tags.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesD1Database} PagesD1Database
+ * @typedef {import("../types/pages.d.ts").PagesD1PreparedStatement} PagesD1PreparedStatement
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("./catalog-index.mjs").CatalogEnv} CatalogEnv
+ * @typedef {import("./page-tags.mjs").TagAst} TagAst
+ * @typedef {Omit<PagesD1Database, "batch"> & {
+ *   batch<T = Record<string, unknown>>(
+ *     statements: PagesD1PreparedStatement[],
+ *   ): Promise<import("../types/pages.d.ts").PagesD1Result<T>[]>;
+ * }} BatchD1Database
+ */
+
 const TIMED_OUT = "Page tags timed out";
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @returns {Promise<T>}
+ */
 const read = (promise) => withTimeout(promise, catalogIndexTimeouts.read, TIMED_OUT);
 
 /** The tag table's migrations, numbered from 1 in `page_tags_schema`. NORMATIVE,
@@ -66,7 +85,12 @@ export const PAGE_TAGS_MIGRATIONS = Object.freeze([
   }),
 ]);
 
-/** Apply the tag table's pending migrations; returns its schema version. */
+/**
+ * Apply the tag table's pending migrations; returns its schema version.
+ * @param {PagesD1Database} db
+ * @param {typeof PAGE_TAGS_MIGRATIONS} [migrations]
+ * @param {() => string} [now]
+ */
 export function migratePageTags(
   db,
   migrations = PAGE_TAGS_MIGRATIONS,
@@ -75,15 +99,30 @@ export function migratePageTags(
   return migrateSchema(db, { table: "page_tags_schema", migrations, now });
 }
 
-const tagSchemaReady = isolateSetup((db) => migratePageTags(db));
+const tagSchemaReady = isolateSetup(
+  /** @param {PagesD1Database} db */
+  (db) => migratePageTags(db),
+);
 
-/** The D1 binding with the catalog schema (the Trash fence's table) and the
- * tag schema both current. Throws when D1 doesn't answer. */
+/**
+ * The D1 binding with the catalog schema (the Trash fence's table) and the
+ * tag schema both current. Throws when D1 doesn't answer.
+ * @param {PagesEnv & { DB?: PagesD1Database }} env
+ * @param {Parameters<typeof catalogIndexDatabase>[1]} [ctx]
+ * @returns {Promise<BatchD1Database>}
+ */
 export async function pageTagsDatabase(env, ctx) {
-  const db = await withTimeout(
-    catalogIndexDatabase(env, ctx),
-    catalogIndexTimeouts.read,
-    TIMED_OUT,
+  const db = /** @type {BatchD1Database} */ (
+    /** @type {unknown} */ (
+      await withTimeout(
+        catalogIndexDatabase(
+          /** @type {CatalogEnv} */ (env),
+          /** @type {Parameters<typeof catalogIndexDatabase>[1]} */ (ctx),
+        ),
+        catalogIndexTimeouts.read,
+        TIMED_OUT,
+      )
+    )
   );
   await tagSchemaReady(db);
   return db;
@@ -92,11 +131,18 @@ export async function pageTagsDatabase(env, ctx) {
 /** Page IDs per D1 statement when a filter or a read names candidates. */
 const TAG_CHUNK = 400;
 
-/** The Set of `pageIds` whose tags satisfy `ast`, read from `page_tags`. The
+/**
+ * The Set of `pageIds` whose tags satisfy `ast`, read from `page_tags`. The
  * IDs come from the caller's own candidate list, never from the tags table, so
  * a Page with no tags (and so no row here) still matches `NOT x`. This decides
- * nothing about access: every candidate is still verified before it lists. */
+ * nothing about access: every candidate is still verified before it lists.
+ * @param {PagesD1Database} db
+ * @param {TagAst} ast
+ * @param {string[]} pageIds
+ * @returns {Promise<Set<string>>}
+ */
 export async function tagMatchingIds(db, ast, pageIds) {
+  /** @type {Set<string>} */
   const matched = new Set();
   const { sql, params } = tagPredicate(ast, "j.value");
   for (let start = 0; start < pageIds.length; start += TAG_CHUNK) {
@@ -107,14 +153,18 @@ export async function tagMatchingIds(db, ast, pageIds) {
         .bind(JSON.stringify(chunk), ...params)
         .all(),
     );
-    for (const row of result.results ?? []) matched.add(row.page_id);
+    for (const row of result.results ?? []) matched.add(/** @type {string} */ (row.page_id));
   }
   return matched;
 }
 
-/** The refusal for a Page whose lifecycle mark in `pages_catalog_pages` says it
+/**
+ * The refusal for a Page whose lifecycle mark in `pages_catalog_pages` says it
  * takes no tag change, or nothing when it is open. The mark is a projection of
- * the Page host's lifecycle, used here only as a fence; it is not tag data. */
+ * the Page host's lifecycle, used here only as a fence; it is not tag data.
+ * @param {unknown} state
+ * @returns {HttpError | undefined}
+ */
 function lifecycleRefusal(state) {
   if (state === "deleted") return new HttpError(404, "Page not found", "page_not_found");
   if (state === "trashed")
@@ -157,6 +207,9 @@ const PAGE_OPEN = `NOT EXISTS (SELECT 1 FROM pages_catalog_pages p
  * A retry of a write whose answer was lost finds its own earlier insert
  * already there and reports `added: false`. Nothing in the response tells that
  * apart from another writer having added the tag first.
+ * @param {BatchD1Database} db
+ * @param {{ pageId: string; principal: string; tag: string; now: string }} options
+ * @returns {Promise<{ tags: string[]; added: boolean }>}
  */
 export async function addPageTag(db, { pageId, principal, tag, now }) {
   const have = "(SELECT count(*) FROM page_tags WHERE page_id = ?)";
@@ -182,13 +235,16 @@ export async function addPageTag(db, { pageId, principal, tag, now }) {
     catalogIndexTimeouts.write,
     TIMED_OUT,
   );
-  const { state, present, existing } = decided.results[0];
+  const { state, present, existing } =
+    /** @type {{ state: string | null; present: number | boolean; existing: number }} */ (
+      (decided.results ?? [])[0]
+    );
   // A marked Page answers its lifecycle refusal, even for a change that
   // would have changed nothing.
   const refusal = lifecycleRefusal(state);
   if (refusal) throw refusal;
-  const tags = listed.results.map((row) => row.tag);
-  if (inserted.results.length) return { tags, added: true };
+  const tags = (listed.results ?? []).map((row) => /** @type {string} */ (row.tag));
+  if ((inserted.results ?? []).length) return { tags, added: true };
   if (present) return { tags, added: false };
   if (existing >= MAX_TAGS_PER_PAGE)
     throw new HttpError(
@@ -206,6 +262,9 @@ export async function addPageTag(db, { pageId, principal, tag, now }) {
  * there, and the delete runs only while the Page is open, so a late or
  * timed-out batch can't change a Page that was trashed or purged first. A retry
  * of a write whose answer was lost reports `removed: false`.
+ * @param {BatchD1Database} db
+ * @param {{ pageId: string; tag: string }} options
+ * @returns {Promise<{ tags: string[]; removed: boolean }>}
  */
 export async function removePageTag(db, { pageId, tag }) {
   const [decided, deleted, listed] = await withTimeout(
@@ -226,13 +285,15 @@ export async function removePageTag(db, { pageId, tag }) {
     catalogIndexTimeouts.write,
     TIMED_OUT,
   );
-  const { state, present } = decided.results[0];
+  const { state, present } = /** @type {{ state: string | null; present: number | boolean }} */ (
+    (decided.results ?? [])[0]
+  );
   const refusal = lifecycleRefusal(state);
   if (refusal) throw refusal;
-  const removed = deleted.results.length === 1;
+  const removed = (deleted.results ?? []).length === 1;
   if (removed !== Boolean(present))
     throw new Error("A tag write changed rows its own read did not predict");
-  return { tags: listed.results.map((row) => row.tag), removed };
+  return { tags: (listed.results ?? []).map((row) => /** @type {string} */ (row.tag)), removed };
 }
 
 /**
@@ -243,10 +304,16 @@ export async function removePageTag(db, { pageId, tag }) {
  * With the index off, the table may not exist (its migration never ran), and
  * then there is nothing to delete. A database failure throws, so the Page's
  * lifecycle repeats this step on its next request. Idempotent.
+ * @param {PagesEnv & { DB?: PagesD1Database }} env
+ * @param {Parameters<typeof catalogIndexDatabase>[1]} ctx
+ * @param {string} pageId
+ * @returns {Promise<void>}
  */
 export async function deletePageTags(env, ctx, pageId) {
   if (!env.DB?.prepare) return;
-  const db = catalogIndexEpoch(env) ? await pageTagsDatabase(env, ctx) : env.DB;
+  const db = catalogIndexEpoch(/** @type {CatalogEnv} */ (env))
+    ? await pageTagsDatabase(env, ctx)
+    : env.DB;
   try {
     await withTimeout(
       db.prepare("DELETE FROM page_tags WHERE page_id = ?").bind(pageId).run(),
@@ -254,13 +321,20 @@ export async function deletePageTags(env, ctx, pageId) {
       TIMED_OUT,
     );
   } catch (error) {
-    if (!/no such table/i.test(String(error?.message))) throw error;
+    const message = /** @type {{ message?: unknown } | null | undefined} */ (error)?.message;
+    if (!/no such table/i.test(String(message))) throw error;
   }
 }
 
-/** The tags of each of `pageIds`, read from `page_tags`, as a Map from Page ID to a sorted array. A
- * Page with none has no entry. */
+/**
+ * The tags of each of `pageIds`, read from `page_tags`, as a Map from Page ID to a sorted array. A
+ * Page with none has no entry.
+ * @param {PagesD1Database} db
+ * @param {string[]} pageIds
+ * @returns {Promise<Map<string, string[]>>}
+ */
 export async function readPageTags(db, pageIds) {
+  /** @type {Map<string, string[]>} */
   const tags = new Map();
   for (let start = 0; start < pageIds.length; start += TAG_CHUNK) {
     const chunk = pageIds.slice(start, start + TAG_CHUNK);
@@ -274,9 +348,11 @@ export async function readPageTags(db, pageIds) {
         .all(),
     );
     for (const row of result.results ?? []) {
-      const list = tags.get(row.page_id);
-      if (list) list.push(row.tag);
-      else tags.set(row.page_id, [row.tag]);
+      const pageId = /** @type {string} */ (row.page_id);
+      const tag = /** @type {string} */ (row.tag);
+      const list = tags.get(pageId);
+      if (list) list.push(tag);
+      else tags.set(pageId, [tag]);
     }
   }
   return tags;

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * move_page as a state machine over one queued Catalog request.
  *
@@ -40,6 +41,35 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {keyof typeof MOVE_STATUS} MoveCode
+ * @typedef {{
+ *   page_id: string;
+ *   parent_id: string | null;
+ *   position: string;
+ *   location_revision: number;
+ *   [key: string]: unknown;
+ * }} MoveReceipt
+ * @typedef {{ name: "received" }
+ *   | { name: "settling" }
+ *   | { name: "planning" }
+ *   | { name: "writing"; receipt: MoveReceipt }
+ *   | { name: "replied"; receipt: MoveReceipt }
+ *   | { name: "refused"; code: MoveCode }
+ * } MovePageState
+ * @typedef {{ type: "inspected"; row: "absent" | "pending" | "conflict"; receipt?: undefined }
+ *   | { type: "inspected"; row: "completed"; receipt: MoveReceipt }
+ * } MoveInspectedEvent
+ * @typedef {{ type: "settled"; ok: boolean }} MoveSettledEvent
+ * @typedef {{ type: "planned"; ok: true; receipt: MoveReceipt }
+ *   | { type: "planned"; ok: false; code: MoveCode; message: string }
+ * } MovePlannedEvent
+ * @typedef {{ type: "synced"; ok: boolean }} MoveSyncedEvent
+ * @typedef {MoveInspectedEvent | MoveSettledEvent | MovePlannedEvent | MoveSyncedEvent} MovePageEvent
+ * @typedef {{ type: "settle" | "plan" | "write" | "sync" }} MovePageEffect
+ * @typedef {{ status: number; body: Record<string, unknown> }} MovePageResponse
+ */
+
 /** The HTTP status for each code a move can end with. */
 export const MOVE_STATUS = Object.freeze({
   page_not_found: 404,
@@ -66,26 +96,43 @@ export const MOVE_STATUS = Object.freeze({
  * write bumps. Absent means 0. */
 export const LOCATION_REVISION_KEY = "host/location/revision";
 
+/**
+ * @param {unknown} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+/** @param {unknown} receipt */
 const receiptShape = (receipt) => {
   check(isObject(receipt), "receipt must be an object");
-  check(typeof receipt.page_id === "string", "receipt names its page_id");
+  const record = /** @type {Record<string, unknown>} */ (receipt);
+  check(typeof record.page_id === "string", "receipt names its page_id");
   check(
-    receipt.parent_id === null || typeof receipt.parent_id === "string",
+    record.parent_id === null || typeof record.parent_id === "string",
     "receipt names its parent_id, null for a root in Your items",
   );
-  check(typeof receipt.position === "string", "receipt carries the position");
+  check(typeof record.position === "string", "receipt carries the position");
   check(
-    Number.isSafeInteger(receipt.location_revision) && receipt.location_revision >= 0,
+    typeof record.location_revision === "number" &&
+      Number.isSafeInteger(record.location_revision) &&
+      record.location_revision >= 0,
     "receipt carries the location revision",
   );
 };
+/** @param {Record<string, unknown>} value */
 const noFields = (value) => only(value, ["type"]);
 
 const ROWS = ["absent", "completed", "pending", "conflict"];
@@ -124,36 +171,51 @@ export const movePageSpec = Object.freeze({
   },
   validate: {
     states: {
+      /** @param {Record<string, unknown>} state */
       received: (state) => only(state, ["name"]),
+      /** @param {Record<string, unknown>} state */
       settling: (state) => only(state, ["name"]),
+      /** @param {Record<string, unknown>} state */
       planning: (state) => only(state, ["name"]),
+      /** @param {Record<string, unknown>} state */
       writing: (state) => {
         only(state, ["name", "receipt"]);
         receiptShape(state.receipt);
       },
+      /** @param {Record<string, unknown>} state */
       replied: (state) => {
         only(state, ["name", "receipt"]);
         receiptShape(state.receipt);
       },
+      /** @param {Record<string, unknown>} state */
       refused: (state) => {
         only(state, ["name", "code"]);
-        check(Object.hasOwn(MOVE_STATUS, state.code), "code must be a move refusal");
+        check(
+          typeof state.code === "string" && Object.hasOwn(MOVE_STATUS, state.code),
+          "code must be a move refusal",
+        );
       },
     },
     events: {
+      /** @param {Record<string, unknown>} event */
       inspected: (event) => {
         only(event, ["type", "row", "receipt"]);
-        check(ROWS.includes(event.row), "row must be absent, completed, pending or conflict");
+        check(
+          typeof event.row === "string" && ROWS.includes(event.row),
+          "row must be absent, completed, pending or conflict",
+        );
         check(
           (event.row === "completed") === (event.receipt !== undefined),
           "only a completed row carries its receipt",
         );
         if (event.receipt !== undefined) receiptShape(event.receipt);
       },
+      /** @param {Record<string, unknown>} event */
       settled: (event) => {
         only(event, ["type", "ok"]);
         check(typeof event.ok === "boolean", "ok says whether the reservations settled");
       },
+      /** @param {Record<string, unknown>} event */
       planned: (event) => {
         only(event, ["type", "ok", "receipt", "code", "message"]);
         check(typeof event.ok === "boolean", "ok says whether the plan succeeded");
@@ -162,10 +224,14 @@ export const movePageSpec = Object.freeze({
           receiptShape(event.receipt);
         } else {
           check(event.receipt === undefined, "a refusal has no receipt");
-          check(Object.hasOwn(MOVE_STATUS, event.code), "code must be a move refusal");
+          check(
+            typeof event.code === "string" && Object.hasOwn(MOVE_STATUS, event.code),
+            "code must be a move refusal",
+          );
           check(typeof event.message === "string" && event.message !== "", "message is required");
         }
       },
+      /** @param {Record<string, unknown>} event */
       synced: (event) => {
         only(event, ["type", "ok"]);
         check(typeof event.ok === "boolean", "ok says whether the barrier held");
@@ -175,7 +241,17 @@ export const movePageSpec = Object.freeze({
   },
 });
 
+/**
+ * @param {MovePageEffect["type"]} type
+ * @returns {MovePageEffect}
+ */
 const effect = (type) => ({ type });
+/**
+ * @param {MoveCode} code
+ * @param {string} error
+ * @param {Record<string, unknown>} [extra]
+ * @returns {import("../shared/machine.mjs").TransitionResult<MovePageState, MovePageEffect, MovePageResponse>}
+ */
 const refuse = (code, error, extra = {}) => ({
   state: { name: "refused", code },
   effects: [],
@@ -191,41 +267,57 @@ export const MOVE_MESSAGES = Object.freeze({
     "The move was written but its durability could not be confirmed; retry with the same nonce and arguments",
 });
 
+/**
+ * @param {MovePageState} state
+ * @param {MovePageEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<MovePageState, MovePageEffect, MovePageResponse>}
+ */
 function transition(state, event) {
   switch (state.name) {
     case "received": {
-      if (event.row === "absent")
+      const inspected = /** @type {MoveInspectedEvent} */ (event);
+      if (inspected.row === "absent")
         return { state: { name: "settling" }, effects: [effect("settle")] };
-      if (event.row === "completed")
+      if (inspected.row === "completed")
         // The receipt is already in storage; a previous attempt may have
         // stored it before its barrier failed, so the barrier runs again.
-        return { state: { name: "writing", receipt: event.receipt }, effects: [effect("sync")] };
-      if (event.row === "pending")
+        return {
+          state: { name: "writing", receipt: inspected.receipt },
+          effects: [effect("sync")],
+        };
+      if (inspected.row === "pending")
         return refuse("operation_pending", MOVE_MESSAGES.operation_pending);
       return refuse("nonce_conflict", MOVE_MESSAGES.nonce_conflict);
     }
-    case "settling":
-      return event.ok
+    case "settling": {
+      const settled = /** @type {MoveSettledEvent} */ (event);
+      return settled.ok
         ? { state: { name: "planning" }, effects: [effect("plan")] }
         : refuse("lifecycle_unsettled", MOVE_MESSAGES.lifecycle_unsettled);
-    case "planning":
-      return event.ok
+    }
+    case "planning": {
+      const planned = /** @type {MovePlannedEvent} */ (event);
+      return planned.ok
         ? {
-            state: { name: "writing", receipt: event.receipt },
+            state: { name: "writing", receipt: planned.receipt },
             effects: [effect("write"), effect("sync")],
           }
-        : refuse(event.code, event.message);
-    case "writing":
-      return event.ok
+        : refuse(planned.code, planned.message);
+    }
+    case "writing": {
+      const synced = /** @type {MoveSyncedEvent} */ (event);
+      return synced.ok
         ? {
             state: { name: "replied", receipt: state.receipt },
             effects: [],
             response: { status: 200, body: state.receipt },
           }
         : refuse("move_unconfirmed", MOVE_MESSAGES.move_unconfirmed, { retryable: true });
+    }
     default:
       return reject(state, "the request was answered");
   }
 }
 
+/** @type {import("../shared/machine.mjs").Machine<MovePageState, MovePageEvent, MovePageEffect, MovePageResponse>} */
 export const movePage = defineMachine({ ...movePageSpec, transition });

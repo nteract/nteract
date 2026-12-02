@@ -1,3 +1,4 @@
+// @ts-check
 import { cbor } from "../shared/cbor.mjs";
 
 // Frames between a browser and the Page host, CBOR in binary WebSocket frames.
@@ -14,44 +15,203 @@ import { cbor } from "../shared/cbor.mjs";
 // short (16-byte) Automerge document id. The host answers a frame
 // only after any change it carried is durable, so a reply is the ack.
 
+/**
+ * @typedef {{
+ *   kind: string;
+ *   id: string;
+ * }} FrameEndpoint
+ */
+
+/**
+ * @typedef {{
+ *   messageId: string;
+ *   origin: FrameEndpoint;
+ *   payload: Uint8Array;
+ * }} EphemeralEnvelope
+ */
+
+/**
+ * @typedef {{
+ *   t: "sync";
+ *   doc: string;
+ *   m: Uint8Array | null;
+ *   r?: number;
+ *   heads?: string[];
+ *   has?: boolean;
+ * }} SyncWireFrame
+ */
+
+/**
+ * @typedef {{
+ *   t: "eph";
+ *   doc: string;
+ *   e: EphemeralEnvelope;
+ *   sender?: FrameEndpoint;
+ * }} EphemeralWireFrame
+ */
+
+/**
+ * @typedef {{
+ *   t: "refused";
+ *   doc: string;
+ *   r?: number;
+ *   code: string;
+ *   message: string;
+ *   fatal: boolean;
+ * }} RefusedWireFrame
+ */
+
+/** @typedef {SyncWireFrame | EphemeralWireFrame | RefusedWireFrame} WireFrame */
+
+/**
+ * @typedef {{
+ *   code?: number;
+ *   reason?: string;
+ *   peer?: boolean;
+ * }} CloseDetail
+ */
+
+/** @typedef {"unsupported_frame" | "frame_too_large"} WireRejectionReason */
+
+/**
+ * @typedef {{
+ *   readonly closed: boolean;
+ *   send(frame: WireFrame): void;
+ *   onMessage(handler: (frame: WireFrame) => void): void;
+ *   onClose(handler: (detail?: CloseDetail) => void): void;
+ *   close(code?: number, reason?: string): void;
+ * }} WireTransport
+ */
+
+/**
+ * Minimal WebSocket surface accepted by `socketTransport` (browser, workerd, or celld).
+ * @typedef {{
+ *   binaryType: string;
+ *   send(data: Uint8Array | ArrayBuffer): void;
+ *   close(code?: number, reason?: string): void;
+ *   addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+ *   addEventListener(type: "close", listener: (event: { code?: number; reason?: string }) => void): void;
+ *   addEventListener(type: "error", listener: (event: unknown) => void): void;
+ * }} WireSocket
+ */
+
+/**
+ * Minimal send/close socket surface for Cloudflare/celld hibernatable WebSockets.
+ * @typedef {{
+ *   send(data: Uint8Array | ArrayBuffer): void;
+ *   close(code?: number, reason?: string): void;
+ * }} HibernatingSocket
+ */
+
+/**
+ * @typedef {{
+ *   maxFrameBytes?: number;
+ *   onRejected?: (reason: WireRejectionReason) => void;
+ * }} TransportOptions
+ */
+
+/**
+ * @typedef {{
+ *   transport: WireTransport;
+ *   deliverMessage(data: unknown): WireFrame | undefined;
+ *   deliverClose(code?: number, reason?: string): void;
+ *   deliverError(): void;
+ * }} HibernatingTransportController
+ */
+
+/**
+ * @typedef {{
+ *   aToB: number;
+ *   bToA: number;
+ *   framesAToB: number;
+ *   framesBToA: number;
+ * }} FramePipeStats
+ */
+
+/**
+ * @typedef {WireTransport & {
+ *   peer: FramePipeEnd | null;
+ *   closed: boolean;
+ *   closing: boolean;
+ *   closeCode?: number;
+ *   closeReason?: string;
+ *   messages: Set<(frame: WireFrame) => void>;
+ *   closes: Set<(detail?: CloseDetail) => void>;
+ * }} FramePipeEnd
+ */
+
 export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 const DOC = /^(?:[0-9a-f]{32}|[0-9a-f]{64})$/;
 
+/**
+ * @param {WireFrame | Record<string, unknown>} frame
+ * @returns {Uint8Array}
+ */
 export const encodeFrame = (frame) => new Uint8Array(cbor.encode(frame));
 
+/**
+ * @param {unknown} value
+ * @returns {Uint8Array | null}
+ */
 const bytes = (value) =>
   value instanceof Uint8Array
     ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     : null;
 
-/** Decode and check a frame. Returns null for anything malformed. */
+/**
+ * Decode and check a frame. Returns null for anything malformed.
+ * @param {Uint8Array} data
+ * @returns {WireFrame | null}
+ */
 export function decodeFrame(data) {
-  let frame;
+  /** @type {unknown} */
+  let raw;
   try {
-    frame = cbor.decode(data);
+    raw = cbor.decode(data);
   } catch {
     return null;
   }
-  if (!frame || typeof frame !== "object" || typeof frame.doc !== "string" || !DOC.test(frame.doc))
+  if (!raw || typeof raw !== "object") return null;
+  const frame = /** @type {Record<string, unknown>} */ (raw);
+  if (typeof frame.doc !== "string" || !DOC.test(frame.doc)) return null;
+  if (frame.r !== undefined && (typeof frame.r !== "number" || !Number.isSafeInteger(frame.r)))
     return null;
-  if (frame.r !== undefined && !Number.isSafeInteger(frame.r)) return null;
+  const r = frame.r;
   if (frame.t === "sync") {
     const m = frame.m === null || frame.m === undefined ? null : bytes(frame.m);
     if (frame.m && !m) return null;
     const heads = Array.isArray(frame.heads)
-      ? frame.heads.filter((h) => typeof h === "string")
+      ? frame.heads.filter(/** @returns {h is string} */ (h) => typeof h === "string")
       : undefined;
-    return { t: "sync", doc: frame.doc, m, r: frame.r, heads, has: frame.has };
+    return {
+      t: "sync",
+      doc: frame.doc,
+      m,
+      r,
+      heads,
+      has: /** @type {boolean | undefined} */ (frame.has),
+    };
   }
   if (frame.t === "eph") {
-    const e = frame.e;
+    const e =
+      frame.e && typeof frame.e === "object"
+        ? /** @type {Record<string, unknown>} */ (frame.e)
+        : null;
     const payload = bytes(e?.payload);
-    if (!payload || typeof e.messageId !== "string" || typeof e.origin?.id !== "string")
+    const rawOrigin =
+      e?.origin && typeof e.origin === "object"
+        ? /** @type {Record<string, unknown>} */ (e.origin)
+        : null;
+    if (!payload || typeof e?.messageId !== "string" || typeof rawOrigin?.id !== "string")
       return null;
-    const origin = { kind: String(e.origin.kind ?? ""), id: e.origin.id };
+    const origin = { kind: String(rawOrigin.kind ?? ""), id: rawOrigin.id };
+    const rawSender =
+      frame.sender && typeof frame.sender === "object"
+        ? /** @type {Record<string, unknown>} */ (frame.sender)
+        : null;
     const sender =
-      frame.sender && typeof frame.sender.id === "string"
-        ? { kind: String(frame.sender.kind ?? ""), id: frame.sender.id }
+      rawSender && typeof rawSender.id === "string"
+        ? { kind: String(rawSender.kind ?? ""), id: rawSender.id }
         : undefined;
     return {
       t: "eph",
@@ -64,7 +224,7 @@ export function decodeFrame(data) {
     return {
       t: "refused",
       doc: frame.doc,
-      r: frame.r,
+      r,
       code: String(frame.code ?? ""),
       message: String(frame.message ?? ""),
       fatal: frame.fatal === true,
@@ -76,23 +236,32 @@ export function decodeFrame(data) {
 /**
  * Frame transport over a WebSocket (browser, workerd or celld). Malformed or
  * oversized input closes the socket with 4400 `request_rejected`.
+ * @param {WireSocket} socket
+ * @param {TransportOptions} [options]
+ * @returns {WireTransport}
  */
 export function socketTransport(
   socket,
   { maxFrameBytes = MAX_FRAME_BYTES, onRejected = () => {} } = {},
 ) {
+  /** @type {Set<(frame: WireFrame) => void>} */
   const messages = new Set();
+  /** @type {Set<(detail?: CloseDetail) => void>} */
   const closes = new Set();
   let closed = false;
+  /** @type {CloseDetail | null} */
   let pendingClose = null;
+  /** @type {CloseDetail} */
   let closeDetail = {};
   socket.binaryType = "arraybuffer";
+  /** @param {CloseDetail} [detail] */
   const finish = (detail = {}) => {
     if (closed) return;
     closed = true;
     closeDetail = detail;
     for (const h of closes) h(detail);
   };
+  /** @type {WireTransport} */
   const transport = {
     get closed() {
       return closed;
@@ -158,22 +327,31 @@ export function socketTransport(
  * forwarded via the returned controller. `deliverMessage` returns the frame
  * it handed to the transport's handlers, or undefined for a closed socket
  * or a frame it refused.
+ * @param {HibernatingSocket} socket
+ * @param {TransportOptions} [options]
+ * @returns {HibernatingTransportController}
  */
 export function hibernatingSocketTransport(
   socket,
   { maxFrameBytes = MAX_FRAME_BYTES, onRejected = () => {} } = {},
 ) {
+  /** @type {Set<(frame: WireFrame) => void>} */
   const messages = new Set();
+  /** @type {Set<(detail?: CloseDetail) => void>} */
   const closes = new Set();
   let closed = false;
+  /** @type {CloseDetail | null} */
   let pendingClose = null;
+  /** @type {CloseDetail} */
   let closeDetail = {};
+  /** @param {CloseDetail} [detail] */
   const finish = (detail = {}) => {
     if (closed) return;
     closed = true;
     closeDetail = detail;
     for (const h of closes) h(detail);
   };
+  /** @type {WireTransport} */
   const transport = {
     get closed() {
       return closed;
@@ -246,10 +424,18 @@ export function hibernatingSocketTransport(
  * An in-process transport pair for tests and benchmarks in place of a socket.
  * Frames go through the same codec
  * and arrive asynchronously, in order. Bytes and frames are counted.
+ * @returns {{ client: FramePipeEnd; host: FramePipeEnd; stats: FramePipeStats }}
  */
 export function framePipe() {
+  /** @type {FramePipeStats} */
   const stats = { aToB: 0, bToA: 0, framesAToB: 0, framesBToA: 0 };
+  /**
+   * @param {"aToB" | "bToA"} bytesKey
+   * @param {"framesAToB" | "framesBToA"} framesKey
+   * @returns {FramePipeEnd}
+   */
   const end = (bytesKey, framesKey) => {
+    /** @type {FramePipeEnd} */
     const self = {
       peer: null,
       closed: false,
@@ -263,8 +449,9 @@ export function framePipe() {
         stats[framesKey]++;
         const peer = self.peer;
         setTimeout(() => {
-          if (peer.closed) return;
+          if (!peer || peer.closed) return;
           const decoded = decodeFrame(encoded);
+          if (!decoded) return;
           for (const h of peer.messages) h(decoded);
         }, 0);
       },
@@ -278,11 +465,13 @@ export function framePipe() {
       // Like a WebSocket close: frames already sent are still delivered.
       close(code = 1000, reason = "Disconnected") {
         if (self.closing) return;
-        self.closing = self.peer.closing = true;
-        self.closeCode = self.peer.closeCode = code;
-        self.closeReason = self.peer.closeReason = reason;
+        const peer = self.peer;
+        if (!peer) return;
+        self.closing = peer.closing = true;
+        self.closeCode = peer.closeCode = code;
+        self.closeReason = peer.closeReason = reason;
         setTimeout(() => {
-          for (const e of [self, self.peer]) {
+          for (const e of [self, peer]) {
             if (e.closed) continue;
             e.closed = true;
             for (const h of e.closes) h();

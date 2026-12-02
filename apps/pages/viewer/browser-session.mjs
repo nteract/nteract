@@ -1,3 +1,4 @@
+// @ts-check
 // The server owns refresh tokens. This browser only renews its same-origin cookie.
 //
 // Interprets session-refresh-machine.mjs. One session request is in flight at
@@ -9,11 +10,38 @@ import { isUnansweredFailure } from "./request.mjs";
 import { monotonicNow } from "./monotonic.mjs";
 import { Store } from "./store.mjs";
 
+/**
+ * @typedef {{ identity: Record<string, unknown> | null; canWrite?: boolean; [key: string]: unknown }} BrowserSessionValue
+ * @typedef {{ value: BrowserSessionValue } | { error: unknown }} SessionAnswer
+ * @typedef {{
+ *   promise: Promise<BrowserSessionValue | undefined>;
+ *   resolve: (value: BrowserSessionValue | undefined) => void;
+ *   reject: (reason?: unknown) => void;
+ * }} DeferredSession
+ * @typedef {{
+ *   request: () => BrowserSessionValue | Promise<BrowserSessionValue>;
+ *   onSession: (session: BrowserSessionValue, meta: { refusal?: unknown }) => void;
+ *   onError: (error: unknown, meta: { notice?: string }) => void;
+ *   now?: () => number;
+ *   document?: Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener"> | null;
+ *   setTimeout?: typeof globalThis.setTimeout;
+ *   clearTimeout?: typeof globalThis.clearTimeout;
+ * }} MaintainBrowserSessionOptions
+ */
+
+/** @type {Readonly<BrowserSessionValue>} */
 const SIGNED_OUT = Object.freeze({ identity: null, canWrite: false });
 
+/**
+ * @param {SessionAnswer} answer
+ * @returns {"signedIn" | "signedOut" | "refused" | "unreachable" | "failed"}
+ */
 function outcomeOf(answer) {
   if (!("error" in answer)) return answer.value?.identity ? "signedIn" : "signedOut";
-  const status = answer.error?.status;
+  const status =
+    answer.error !== null && typeof answer.error === "object"
+      ? /** @type {Record<string, unknown>} */ (answer.error).status
+      : undefined;
   if (status === 401 || status === 403) return "refused";
   return isUnansweredFailure(answer.error) ? "unreachable" : "failed";
 }
@@ -29,6 +57,7 @@ function outcomeOf(answer) {
  * tab's checks have gone unanswered for OUTAGE_MS, and `failure` for
  * anything else, including every unanswered check of a tab with no account. `now` is
  * the monotonic clock those runs are timed with (monotonic.mjs).
+ * @param {MaintainBrowserSessionOptions} options
  */
 export function maintainBrowserSession({
   request,
@@ -41,11 +70,15 @@ export function maintainBrowserSession({
 }) {
   const store = new Store(sessionRefreshMachine.initial);
   // The waiters for the current answer, kept across a superseded request.
+  /** @type {DeferredSession | undefined} */
   let round;
   // The latest request's answer: { value } or { error }.
+  /** @type {SessionAnswer | undefined} */
   let settled;
+  /** @type {ReturnType<typeof globalThis.setTimeout> | undefined} */
   let timer;
 
+  /** @param {Parameters<typeof sessionRefreshMachine.step>[1]} event */
   function dispatch(event) {
     const result = sessionRefreshMachine.step(store.snapshot(), event);
     if (result.rejected) return;
@@ -53,6 +86,7 @@ export function maintainBrowserSession({
     for (const effect of result.effects) run(effect);
   }
 
+  /** @param {ReturnType<typeof sessionRefreshMachine.step>["effects"][number]} effect */
   function run(effect) {
     switch (effect.type) {
       case "request":
@@ -64,20 +98,28 @@ export function maintainBrowserSession({
         timer = undefined;
         return;
       case "schedule":
-        timer = setTimeout(() => ask("renew").catch(() => {}), effect.delayMs);
+        timer = setTimeout(
+          () => ask("renew").catch(() => {}),
+          /** @type {number} */ (effect.delayMs),
+        );
         return;
       case "answer": {
         const waiters = round;
         round = undefined;
-        if ("error" in settled) waiters?.reject(settled.error);
-        else waiters?.resolve(settled.value);
+        if (settled && "error" in settled) waiters?.reject(settled.error);
+        else waiters?.resolve(settled?.value);
         return;
       }
       case "apply":
         if (effect.outcome === "failed" || effect.outcome === "unreachable")
-          onError(settled.error, { notice: effect.notice });
-        else if (effect.outcome === "refused") onSession(SIGNED_OUT, { refusal: settled.error });
-        else onSession(settled.value, {});
+          onError(settled && "error" in settled ? settled.error : undefined, {
+            notice: /** @type {string | undefined} */ (effect.notice),
+          });
+        else if (effect.outcome === "refused")
+          onSession(SIGNED_OUT, {
+            refusal: settled && "error" in settled ? settled.error : undefined,
+          });
+        else if (settled && "value" in settled) onSession(settled.value, {});
         return;
     }
     throw new Error(`unknown effect ${effect.type}`);
@@ -90,15 +132,17 @@ export function maintainBrowserSession({
     );
   }
 
+  /** @param {SessionAnswer} answer */
   function finish(answer) {
     settled = answer;
     dispatch({ type: "settled", outcome: outcomeOf(answer), at: now() });
   }
 
+  /** @param {"renew" | "visible" | "retry"} reason */
   function ask(reason) {
     dispatch({ type: "refresh", reason });
-    if (store.snapshot().name === "stopped") return Promise.resolve();
-    return round?.promise ?? Promise.resolve();
+    if (store.snapshot().name === "stopped") return Promise.resolve(undefined);
+    return round?.promise ?? Promise.resolve(undefined);
   }
 
   const resume = () => {
@@ -117,8 +161,12 @@ export function maintainBrowserSession({
   };
 }
 
+/** @returns {DeferredSession} */
 function deferred() {
-  let resolve, reject;
+  /** @type {(value: BrowserSessionValue | undefined) => void} */
+  let resolve = () => {};
+  /** @type {(reason?: unknown) => void} */
+  let reject = () => {};
   const promise = new Promise((yes, no) => ((resolve = yes), (reject = no)));
   return { promise, resolve, reject };
 }

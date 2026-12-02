@@ -1,7 +1,18 @@
+// @ts-check
 import { IMAGE_MAX_DIMENSION, IMAGE_MAX_PIXELS } from "./image-assets.mjs";
+
+/**
+ * @typedef {{ width: number; height: number }} ImageDimensions
+ * @typedef {"image/png" | "image/jpeg" | "image/webp"} ImageMimeType
+ * @typedef {{ mime_type: ImageMimeType; width: number; height: number }} InspectedImage
+ */
 
 /** Host-independent validation error; HTTP adapters translate its status. */
 export class ImageValidationError extends Error {
+  /**
+   * @param {number} status
+   * @param {string} message
+   */
   constructor(status, message) {
     super(message);
     this.name = "ImageValidationError";
@@ -9,28 +20,52 @@ export class ImageValidationError extends Error {
   }
 }
 
-const invalid = () => {
+/** @returns {never} */
+function invalid() {
   throw new ImageValidationError(415, "Use a valid, static PNG, JPEG, or WebP image");
-};
+}
+
+/**
+ * @param {Uint8Array} bytes
+ * @param {number} offset
+ * @param {number} length
+ * @returns {string}
+ */
 const ascii = (bytes, offset, length) =>
   String.fromCharCode(...bytes.subarray(offset, offset + length));
+
 const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
   return value >>> 0;
 });
+
+/**
+ * @param {Uint8Array} bytes
+ * @param {number} start
+ * @param {number} end
+ * @returns {number}
+ */
 function crc32(bytes, start, end) {
   let crc = 0xffffffff;
   for (let i = start; i < end; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 255];
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+/**
+ * @param {Uint8Array} bytes
+ * @param {DataView} view
+ * @returns {ImageDimensions}
+ */
 function pngDimensions(bytes, view) {
   let offset = 8,
+    /** @type {number | undefined} */
     width,
+    /** @type {number | undefined} */
     height,
     data = false,
     endedData = false,
     palette = false,
+    /** @type {number | undefined} */
     color;
   while (offset + 12 <= bytes.length) {
     const length = view.getUint32(offset),
@@ -49,6 +84,7 @@ function pngDimensions(bytes, view) {
       height = view.getUint32(offset + 12);
       const depth = bytes[offset + 16];
       color = bytes[offset + 17];
+      /** @type {Record<number, readonly number[]>} */
       const depths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
       if (
         !depths[color]?.includes(depth) ||
@@ -63,7 +99,14 @@ function pngDimensions(bytes, view) {
     } else {
       if (data) endedData = true;
       if (type === "IEND") {
-        if (!data || length !== 0 || end !== bytes.length) invalid();
+        if (
+          !data ||
+          length !== 0 ||
+          end !== bytes.length ||
+          width === undefined ||
+          height === undefined
+        )
+          invalid();
         return { width, height };
       }
       if (type === "PLTE") {
@@ -76,9 +119,16 @@ function pngDimensions(bytes, view) {
   invalid();
 }
 
+/**
+ * @param {Uint8Array} bytes
+ * @param {DataView} view
+ * @returns {ImageDimensions}
+ */
 function jpegDimensions(bytes, view) {
   let offset = 2,
+    /** @type {number | undefined} */
     width,
+    /** @type {number | undefined} */
     height,
     scans = 0,
     entropy = false;
@@ -102,7 +152,7 @@ function jpegDimensions(bytes, view) {
     while (bytes[offset] === 255) offset++;
     const marker = bytes[offset++];
     if (marker === 0xd9) {
-      if (!width || !scans || offset !== bytes.length) invalid();
+      if (!width || height === undefined || !scans || offset !== bytes.length) invalid();
       return { width, height };
     }
     if (
@@ -132,11 +182,19 @@ function jpegDimensions(bytes, view) {
   invalid();
 }
 
+/**
+ * @param {Uint8Array} bytes
+ * @param {DataView} view
+ * @returns {ImageDimensions}
+ */
 function webpDimensions(bytes, view) {
   if (bytes.length < 20 || view.getUint32(4, true) + 8 !== bytes.length) invalid();
-  let offset = 12,
-    dimensions,
-    canvas;
+  let offset = 12;
+  /** @type {ImageDimensions | undefined} */
+  let dimensions;
+  /** @type {ImageDimensions | undefined} */
+  let canvas;
+  /** @param {number} i */
   const uint24 = (i) => bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16);
   while (offset + 8 <= bytes.length) {
     const type = ascii(bytes, offset, 4),
@@ -183,11 +241,17 @@ function webpDimensions(bytes, view) {
   return dimensions;
 }
 
-/** Validate raster containers and dimensions without decoding pixels. */
+/** Validate raster containers and dimensions without decoding pixels.
+ * @param {unknown} bytes
+ * @returns {InspectedImage}
+ */
 export function inspectImage(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length < 12) invalid();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let mime_type, dimensions;
+  /** @type {ImageMimeType} */
+  let mime_type;
+  /** @type {ImageDimensions} */
+  let dimensions;
   if (ascii(bytes, 0, 8) === "\x89PNG\r\n\x1a\n") {
     mime_type = "image/png";
     dimensions = pngDimensions(bytes, view);

@@ -1,3 +1,4 @@
+// @ts-check
 import { defineMachine, reject } from "../shared/machine.mjs";
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
 import { boundedMap } from "./bounded-map.mjs";
@@ -13,6 +14,36 @@ import {
   removePage,
   unlistedPages,
 } from "./user-search-index.mjs";
+
+/**
+ * @typedef {import("./user-search-index.mjs").SearchStorage} SearchStorage
+ * @typedef {{ pageId: string; contentMs: number | null }} BackfillCandidate
+ * @typedef {{
+ *   outcome?: string;
+ *   recipient?: boolean;
+ *   state?: string;
+ *   [key: string]: unknown;
+ * }} BackfillAskAnswer
+ * @typedef {{ name: "unknown" }
+ *   | { name: "scheduled"; at: number; attempt: number }
+ *   | { name: "running"; attempt: number; changed: boolean }
+ *   | { name: "complete" }
+ * } SearchBackfillState
+ * @typedef {{ type: "noticed"; now: number; due: number; retryAt: number | null }
+ *   | { type: "alarm"; now: number }
+ *   | { type: "passed"; now: number; remaining: number; retryAt: number | null }
+ *   | { type: "failed"; now: number }
+ *   | { type: "unarmed"; at: number }
+ *   | { type: "changed" }
+ * } SearchBackfillEvent
+ * @typedef {{ type: "arm"; at: number } | { type: "pass" }} SearchBackfillEffect
+ * @typedef {{
+ *   pass: () => Promise<{ remaining: number; retryAt: number | null }>;
+ *   arm: (at: number) => Promise<void> | void;
+ *   onError?: (error: unknown) => void;
+ *   now?: () => number;
+ * }} SearchBackfillOptions
+ */
 
 /**
  * The search index backfill of one account's Catalog.
@@ -98,29 +129,43 @@ export const searchBackfillBounds = { batch: 20, concurrency: 4, timeoutMs: 15_0
  * with each one after, at most `maxMs`. */
 export const SEARCH_BACKFILL_BACKOFF = Object.freeze({ baseMs: 60_000, maxMs: 24 * 60 * 60_000 });
 
-/** How long a Page waits after its `attempts`th unanswered ask. */
+/** How long a Page waits after its `attempts`th unanswered ask.
+ * @param {number} attempts
+ * @returns {number}
+ */
 export const backfillPageDelay = (attempts) =>
   Math.min(
     SEARCH_BACKFILL_BACKOFF.baseMs * 2 ** Math.min(attempts - 1, 30),
     SEARCH_BACKFILL_BACKOFF.maxMs,
   );
 
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const time = (value, label) => {
-  if (!Number.isFinite(value)) throw Error(`${label} must be a time in ms`);
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw Error(`${label} must be a time in ms`);
 };
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const count = (value, label) => {
-  if (!Number.isSafeInteger(value) || value < 0)
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
     throw Error(`${label} must be a non-negative integer`);
 };
+/** @param {unknown} value */
 const retryTime = (value) => {
   if (value !== null) time(value, "retryAt");
 };
 
+/** @type {import("../shared/machine.mjs").Machine<SearchBackfillState, SearchBackfillEvent, SearchBackfillEffect>} */
 export const searchBackfillMachine = defineMachine({
   name: "search-backfill",
   states: ["unknown", "scheduled", "running", "complete"],
   events: ["noticed", "alarm", "passed", "failed", "unarmed", "changed"],
-  initial: { name: "unknown" },
+  initial: /** @type {SearchBackfillState} */ ({ name: "unknown" }),
   unreachable: [
     ["unknown", "passed", "only a running pass reports an outcome"],
     ["unknown", "failed", "only a running pass reports an outcome"],
@@ -169,6 +214,11 @@ export const searchBackfillMachine = defineMachine({
     effects: { arm: (effect) => time(effect.at, "at"), pass: () => {} },
   },
   transition(state, event) {
+    /**
+     * @param {number} at
+     * @param {number} attempt
+     * @returns {import("../shared/machine.mjs").TransitionResult<SearchBackfillState, SearchBackfillEffect>}
+     */
     const schedule = (at, attempt) => ({
       state: { name: "scheduled", at, attempt },
       effects: [{ type: "arm", at }],
@@ -201,16 +251,23 @@ export const searchBackfillMachine = defineMachine({
           },
           effects: [{ type: "pass" }],
         };
-      case "passed":
+      case "passed": {
         // running only (see unreachable).
+        const running = /** @type {{ name: "running"; attempt: number; changed: boolean }} */ (
+          state
+        );
         if (event.remaining > 0) return schedule(event.now + SEARCH_BACKFILL_PAUSE_MS, 0);
         if (event.retryAt !== null) return schedule(Math.max(event.retryAt, event.now), 0);
         // The pass compared entries that have changed since: the next search
         // compares them again.
-        return { state: { name: state.changed ? "unknown" : "complete" }, effects: [] };
+        return { state: { name: running.changed ? "unknown" : "complete" }, effects: [] };
+      }
       case "failed": {
         // running only (see unreachable).
-        const attempt = state.attempt + 1;
+        const running = /** @type {{ name: "running"; attempt: number; changed: boolean }} */ (
+          state
+        );
+        const attempt = running.attempt + 1;
         return schedule(event.now + retryDelay(attempt), attempt);
       }
       case "unarmed":
@@ -241,6 +298,16 @@ export const searchBackfillMachine = defineMachine({
  * that order, and `due` their count; `retryAt` is the earliest backoff end
  * among the rest, or null. `unlisted` is the set of unlisted rows' Page
  * ids. A settled Page counts nowhere.
+ * @param {SearchStorage} storage
+ * @param {BackfillCandidate[]} candidates
+ * @param {number} now
+ * @returns {{
+ *   pending: number;
+ *   due: number;
+ *   dueIds: string[];
+ *   retryAt: number | null;
+ *   unlisted: Set<string>;
+ * }}
  */
 export function backfillStatus(storage, candidates, now) {
   const unlisted = unlistedPages(
@@ -250,7 +317,9 @@ export function backfillStatus(storage, candidates, now) {
   const missing = [...pagesToIndex(storage, candidates, SEARCH_BUILDER_VERSION), ...unlisted];
   const backoff = backfillBackoff(storage, missing);
   const todo = missing.filter((pageId) => backoff.get(pageId)?.eligible !== false);
+  /** @type {string[]} */
   const dueIds = [];
+  /** @type {number | null} */
   let retryAt = null;
   for (const pageId of todo) {
     const until = backoff.get(pageId)?.retryMs ?? 0;
@@ -261,9 +330,13 @@ export function backfillStatus(storage, candidates, now) {
 }
 
 /** Whether a host's `/internal/search-sync` answer says this account's
- * index is not its to fill: not a recipient, or a Page it cannot open. */
+ * index is not its to fill: not a recipient, or a Page it cannot open.
+ * @param {BackfillAskAnswer | null | undefined} answer
+ */
 const declined = (answer) => answer?.recipient === false || answer?.outcome === "unavailable";
-/** Whether a host's answer says the Page is gone for good. */
+/** Whether a host's answer says the Page is gone for good.
+ * @param {BackfillAskAnswer | null | undefined} answer
+ */
 const gone = (answer) => answer?.state === "deleted" || answer?.state === "missing";
 
 /**
@@ -275,6 +348,16 @@ const gone = (answer) => answer?.state === "deleted" || answer?.state === "missi
  *
  * `ask(pageId)` asks one host and resolves its answer, `{ outcome,
  * recipient, state }`; a rejection counts as an unanswered ask.
+ * @param {{
+ *   storage: SearchStorage;
+ *   candidates: BackfillCandidate[];
+ *   ask: (pageId: string) => Promise<BackfillAskAnswer | null | undefined>;
+ *   isListed?: (pageId: string) => Promise<boolean> | boolean;
+ *   now?: () => number;
+ *   bounds?: { batch: number; concurrency: number };
+ *   map?: typeof boundedMap;
+ * }} params
+ * @returns {Promise<{ remaining: number; retryAt: number | null }>}
  */
 export async function backfillPass({
   storage,
@@ -298,11 +381,15 @@ export async function backfillPass({
   const missing = new Set(
     pagesToIndex(
       storage,
-      batch.flatMap((pageId) => (listed.has(pageId) ? [listed.get(pageId)] : [])),
+      batch.flatMap((pageId) => {
+        const item = listed.get(pageId);
+        return item ? [item] : [];
+      }),
       SEARCH_BUILDER_VERSION,
     ),
   );
   const at = now();
+  /** @type {{ drop: string[]; settle: string[]; tombstone: string[]; raise: string[]; clear: string[] }} */
   const outcome = { drop: [], settle: [], tombstone: [], raise: [], clear: [] };
   for (const [index, pageId] of batch.entries()) {
     const answer = answers[index];
@@ -354,8 +441,11 @@ export async function backfillPass({
  * - `now()` is the object's clock, in ms.
  */
 export class SearchBackfill {
+  /** @type {SearchBackfillState} */
   #state = searchBackfillMachine.initial;
+  /** @type {Promise<void>} */
   #arming = Promise.resolve();
+  /** @param {SearchBackfillOptions} options */
   constructor({ pass, arm, onError = () => {}, now = () => Date.now() }) {
     this.pass = pass;
     this.arm = arm;
@@ -368,7 +458,9 @@ export class SearchBackfill {
   }
 
   /** From a `search_pages` request: `{ due, retryAt }` from backfillStatus.
-   * Arms the alarm when a pass is wanted sooner than it is armed. */
+   * Arms the alarm when a pass is wanted sooner than it is armed.
+   * @param {{ due: number; retryAt: number | null }} status
+   */
   async notice({ due, retryAt }) {
     await this.#step({ type: "noticed", now: this.now(), due, retryAt });
   }
@@ -386,6 +478,7 @@ export class SearchBackfill {
     this.#state = searchBackfillMachine.step(this.#state, { type: "changed" }).state;
   }
 
+  /** @param {SearchBackfillEvent} event */
   async #step(event) {
     const result = searchBackfillMachine.step(this.#state, event);
     this.#state = result.state;
@@ -395,6 +488,7 @@ export class SearchBackfill {
     }
   }
 
+  /** @param {number} at */
   async #arm(at) {
     // Serialize setAlarm writes so a slower earlier target can never overwrite
     // a newer sooner alarm in DO storage, and skip superseded targets.
@@ -412,6 +506,7 @@ export class SearchBackfill {
   }
 
   async #pass() {
+    /** @type {SearchBackfillEvent} */
     let outcome;
     try {
       const { remaining, retryAt } = await this.pass();

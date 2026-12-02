@@ -1,3 +1,4 @@
+// @ts-check
 // A Page's card: the first screen of its content as a small JSON bundle the
 // library grid draws in a scaled box (viewer/PageCardPreview.jsx). The Page
 // host builds it from its document and stores it beside the Page's images
@@ -29,6 +30,29 @@ import { PagesLink } from "./wordgard-doc.mjs";
 import { orderedBlockIds } from "./order.mjs";
 import { renderNode } from "./page-preview.mjs";
 
+/**
+ * @typedef {import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>} PageAutomergeDoc
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {import("./page-preview.mjs").PreviewNode} PreviewNode
+ * @typedef {import("./page-preview.mjs").PreviewBlock} PreviewBlock
+ * @typedef {import("./page-preview.mjs").PreviewOverrides} PreviewOverrides
+ * @typedef {{
+ *   title: string;
+ *   blocks: PreviewBlock[];
+ *   truncated: boolean;
+ *   rich: boolean;
+ * }} CardContent
+ * @typedef {{
+ *   v: typeof CARD_VERSION;
+ *   card_hash: string;
+ *   content_updated_at: string | null;
+ *   title: string;
+ *   blocks: PreviewBlock[];
+ *   truncated: boolean;
+ *   rich: boolean;
+ * }} PageCard
+ */
+
 export const CARD_VERSION = 1;
 /**
  * The builder's own version, hashed into `card_hash`. Bump it whenever this
@@ -48,14 +72,21 @@ export const CARD_TITLE_MAX = 300;
 export const CARD_MAX_NODES = 64;
 /** A clipped node is kept only when this much room is left for it. */
 const CLIP_MIN_BYTES = 48;
-/** Where a Page's card lives in the Page assets bucket. */
+/** Where a Page's card lives in the Page assets bucket.
+ * @param {string} pageId
+ */
 export const cardKey = (pageId) => `pages/${pageId}/card.json`;
 
 const encoder = new TextEncoder();
+/** @param {string} text */
 const utf8 = (text) => encoder.encode(text).length;
 
 /** The UTF-8 size of JSON.stringify(value), or Infinity once it passes
- * `limit`. Work stays proportional to `limit`, not to the value. */
+ * `limit`. Work stays proportional to `limit`, not to the value.
+ * @param {unknown} value
+ * @param {number} limit
+ * @returns {number}
+ */
 export function sizeWithin(value, limit) {
   if (limit < 0) return Infinity;
   if (typeof value === "string") {
@@ -76,7 +107,11 @@ export function sizeWithin(value, limit) {
   return size;
 }
 
-/** The longest code point prefix of `text` whose JSON fits `room`, or null. */
+/** The longest code point prefix of `text` whose JSON fits `room`, or null.
+ * @param {string} text
+ * @param {number} room
+ * @returns {string | null}
+ */
 function clipText(text, room) {
   const points = Array.from(text.slice(0, Math.max(0, room)));
   let low = 0;
@@ -93,12 +128,17 @@ function clipText(text, room) {
  * cells out of line with the header. */
 const WHOLE = new Set(["tr"]);
 
-/** As much of `node` as fits `room` bytes, in document order, or null. */
+/** As much of `node` as fits `room` bytes, in document order, or null.
+ * @param {unknown} node
+ * @param {number} room
+ * @returns {PreviewNode | null}
+ */
 export function clipNode(node, room) {
   if (typeof node === "string") return clipText(node, room);
   if (!Array.isArray(node) || typeof node[0] !== "string" || WHOLE.has(node[0])) return null;
   const [tag, attrs, ...children] = node;
-  const out = [tag, attrs];
+  /** @type {[string, Record<string, unknown>, ...unknown[]]} */
+  const out = [tag, /** @type {Record<string, unknown>} */ (attrs)];
   let used = utf8(JSON.stringify(out));
   if (used > room) return null;
   for (const child of children) {
@@ -115,7 +155,10 @@ export function clipNode(node, room) {
   return out.length > 2 ? out : null;
 }
 
-/** A code block's language, from its params' first word, when it names one. */
+/** A code block's language, from its params' first word, when it names one.
+ * @param {unknown} params
+ * @returns {string | null}
+ */
 export function codeLanguage(params) {
   const word = String(params ?? "")
     .trim()
@@ -123,26 +166,33 @@ export function codeLanguage(params) {
   return /^[A-Za-z0-9_+#.-]{1,32}$/.test(word) ? word.toLowerCase() : null;
 }
 
+/**
+ * @param {unknown} value
+ * @param {number} [max]
+ */
 const cut = (value, max = 200) =>
   Array.from(String(value ?? ""))
     .slice(0, max)
     .join("");
 
-/** How a card renders the nodes it changes (see the header). */
+/** How a card renders the nodes it changes (see the header).
+ * @type {Readonly<PreviewOverrides>}
+ */
 const CARD_OVERRIDES = Object.freeze({
   node(node, children, attrs) {
+    const param = node.isLeaf ? /** @type {Record<string, unknown>} */ (node.param) : undefined;
     switch (readKind(node)) {
       case "image": {
-        const alt = cut(node.param.alt || node.param.title);
+        const alt = cut(param?.alt || param?.title);
         return [["span", { "data-card-placeholder": "image" }, ...(alt ? [alt] : [])]];
       }
       case "dataframe":
         return [
-          ["div", { "data-card-placeholder": "dataframe" }, cut(node.param.title) || "Dataframe"],
+          ["div", { "data-card-placeholder": "dataframe" }, cut(param?.title) || "Dataframe"],
         ];
       // The view's title is in its own document; the card names the view.
       case "view":
-        return [["div", { "data-card-placeholder": "view" }, cut(String(node.param.view_id))]];
+        return [["div", { "data-card-placeholder": "view" }, cut(String(param?.view_id))]];
       case "code-block": {
         const language = codeLanguage(attrs.params);
         return [
@@ -168,7 +218,10 @@ const CARD_OVERRIDES = Object.freeze({
   },
 });
 
-/** One block's top-level card nodes, lazily, or null when it can't render. */
+/** One block's top-level card nodes, lazily, or null when it can't render.
+ * @param {import("@automerge/automerge/slim").Doc<{ richText: string }>} block
+ * @returns {Generator<PreviewNode, void, undefined> | null}
+ */
 function blockNodes(block) {
   let doc;
   try {
@@ -176,27 +229,39 @@ function blockNodes(block) {
   } catch {
     return null;
   }
+  const read = doc;
   return (function* () {
-    for (const child of doc.nodes) yield* renderNode(child, CARD_OVERRIDES, doc.metadata);
+    for (const child of read.nodes) yield* renderNode(child, CARD_OVERRIDES, read.metadata);
   })();
 }
 
 /** Whether a card node shows anything: text that isn't blank, an image or
  * dataframe placeholder, a rule, or a task checkbox. A Page emptied to
- * blank paragraphs then has no blocks, and the grid keeps its icon. */
+ * blank paragraphs then has no blocks, and the grid keeps its icon.
+ * @param {unknown} node
+ * @returns {boolean}
+ */
 export function showsContent(node) {
   if (typeof node === "string") return node.trim().length > 0;
   if (!Array.isArray(node) || typeof node[0] !== "string") return false;
   const [tag, attrs, ...children] = node;
-  if (tag === "hr" || tag === "input" || attrs?.["data-card-placeholder"]) return true;
+  if (
+    tag === "hr" ||
+    tag === "input" ||
+    /** @type {Record<string, unknown> | undefined} */ (attrs)?.["data-card-placeholder"]
+  )
+    return true;
   return children.some(showsContent);
 }
 
-/** Whether card content holds Mermaid, a dataframe, a view or an image. */
+/** Whether card content holds Mermaid, a dataframe, a view or an image.
+ * @param {unknown} content
+ * @returns {boolean}
+ */
 export function holdsRich(content) {
   if (!Array.isArray(content)) return false;
   if (typeof content[0] === "string" && content[1] && typeof content[1] === "object") {
-    const attrs = content[1];
+    const attrs = /** @type {Record<string, unknown>} */ (content[1]);
     if (attrs["data-card-placeholder"] || attrs["data-language"] === "mermaid") return true;
     return content.slice(2).some(holdsRich);
   }
@@ -208,11 +273,15 @@ export function holdsRich(content) {
  * serialized `blocks` fit `maxBytes`, and whether anything was left out. A
  * node that doesn't fit is clipped (its leading children, its leading text)
  * when enough room is left, and the card ends there.
+ * @param {PageAutomergeDoc | PageDoc} doc
+ * @param {{ maxBytes?: number }} [options]
+ * @returns {CardContent}
  */
 export function cardContent(doc, { maxBytes = CARD_BLOCKS_MAX_BYTES } = {}) {
   const points = Array.from(String(doc.title ?? ""));
   const title = points.slice(0, CARD_TITLE_MAX).join("");
   let truncated = points.length > CARD_TITLE_MAX;
+  /** @type {PreviewBlock[]} */
   const blocks = [];
   // "[]" around the blocks.
   let bytes = 2;
@@ -223,6 +292,7 @@ export function cardContent(doc, { maxBytes = CARD_BLOCKS_MAX_BYTES } = {}) {
       truncated = true;
       break;
     }
+    /** @type {PreviewNode[]} */
     const content = [];
     // {"id":…,"content":[]} and the comma before it after the first block.
     const shell = utf8(JSON.stringify({ id, content: [] })) + (blocks.length ? 1 : 0);
@@ -267,7 +337,11 @@ export function cardContent(doc, { maxBytes = CARD_BLOCKS_MAX_BYTES } = {}) {
 }
 
 /** SHA-256 over the builder version and exactly what the card shows, as
- * lowercase hex. */
+ * lowercase hex.
+ * @param {{ title: string; blocks: PreviewBlock[]; truncated: boolean }} card
+ * @param {{ builderVersion?: number }} [options]
+ * @returns {Promise<string>}
+ */
 export async function cardHash(
   { title, blocks, truncated },
   { builderVersion = CARD_BUILDER_VERSION } = {},
@@ -283,6 +357,9 @@ export async function cardHash(
  * The `card.v1` bundle for a Page document:
  * `{ v, card_hash, content_updated_at, title, blocks, truncated, rich }`.
  * `contentUpdatedAt` is the host's content time, or null when it has none.
+ * @param {PageAutomergeDoc | PageDoc} doc
+ * @param {{ contentUpdatedAt?: string | null; maxBytes?: number }} [options]
+ * @returns {Promise<PageCard>}
  */
 export async function pageCard(doc, { contentUpdatedAt = null, maxBytes } = {}) {
   const content = cardContent(doc, { maxBytes });
@@ -298,20 +375,29 @@ export async function pageCard(doc, { contentUpdatedAt = null, maxBytes } = {}) 
 }
 
 /** A stored card as `page_cards` returns it, or null when it isn't one this
- * build reads. Readers never trust the stored object's extra fields. */
+ * build reads. Readers never trust the stored object's extra fields.
+ * @param {unknown} value
+ * @returns {PageCard | null}
+ */
 export function readStoredCard(value) {
-  if (!value || typeof value !== "object" || value.v !== CARD_VERSION) return null;
-  if (typeof value.card_hash !== "string" || !Array.isArray(value.blocks)) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = /** @type {Record<string, unknown>} */ (value);
+  if (record.v !== CARD_VERSION) return null;
+  if (typeof record.card_hash !== "string" || !Array.isArray(record.blocks)) return null;
   return {
     v: CARD_VERSION,
-    card_hash: value.card_hash,
+    card_hash: record.card_hash,
     content_updated_at:
-      typeof value.content_updated_at === "string" ? value.content_updated_at : null,
-    title: typeof value.title === "string" ? value.title : "",
-    blocks: value.blocks.filter(
-      (block) => block && typeof block.id === "string" && Array.isArray(block.content),
+      typeof record.content_updated_at === "string" ? record.content_updated_at : null,
+    title: typeof record.title === "string" ? record.title : "",
+    blocks: record.blocks.filter(
+      (block) =>
+        !!block &&
+        typeof block === "object" &&
+        typeof (/** @type {Record<string, unknown>} */ (block).id) === "string" &&
+        Array.isArray(/** @type {Record<string, unknown>} */ (block).content),
     ),
-    truncated: value.truncated === true,
-    rich: value.rich === true,
+    truncated: record.truncated === true,
+    rich: record.rich === true,
   };
 }

@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { PAGE_FORMAT_UNSUPPORTED } from "./format-gate.mjs";
@@ -9,12 +10,28 @@ import {
   unopenedPageStep,
 } from "./unopened-page.mjs";
 
+/**
+ * @typedef {{ name: string; nonce?: string; message?: string }} UnopenedPageState
+ * @typedef {{
+ *   pageId: string;
+ *   principal: string;
+ *   request: (url: string) => Promise<{ access?: Record<string, unknown> } | null | undefined>;
+ *   tool: (operation: string, args: Record<string, unknown>) => Promise<unknown>;
+ *   onTrashed: (pageId: string) => void;
+ *   onOpenTrash: () => void;
+ *   onHome: () => void;
+ * }} UnopenedPageProps
+ */
+
 /** Shown in place of a Page whose host refuses its document format, when no
  * session opened. The owner can move it to Trash from here (unopened-page.mjs);
  * anyone else sees the refusal alone. `principal` is the signed-in account
- * the host checks the move against; mount one per Page and account. */
+ * the host checks the move against; mount one per Page and account.
+ * @param {UnopenedPageProps} props */
 export function UnopenedPage({ pageId, principal, request, tool, onTrashed, onOpenTrash, onHome }) {
-  const [state, setState] = useState(UNOPENED_INITIAL);
+  /** @type {[UnopenedPageState, import("react").Dispatch<import("react").SetStateAction<UnopenedPageState>>]} */
+  const [state, setState] = useState(/** @type {UnopenedPageState} */ (UNOPENED_INITIAL));
+  /** @type {import("react").MutableRefObject<UnopenedPageState>} */
   const current = useRef(UNOPENED_INITIAL);
   const alive = useRef(true);
   const check = () =>
@@ -22,6 +39,7 @@ export function UnopenedPage({ pageId, principal, request, tool, onTrashed, onOp
       (answer) => dispatch({ type: "answered", access: answer?.access }),
       () => dispatch({ type: "unanswered" }),
     );
+  /** @param {Record<string, unknown>} event */
   const dispatch = (event) => {
     if (!alive.current) return;
     const { state: next, effects } = unopenedPageStep(current.current, event);
@@ -30,7 +48,7 @@ export function UnopenedPage({ pageId, principal, request, tool, onTrashed, onOp
     for (const effect of effects) {
       if (effect.type === "leave") onTrashed(pageId);
       else if (effect.type === "check") check();
-      else if (effect.type === "trash")
+      else if (effect.type === "trash" && "nonce" in effect)
         void tool(
           "delete_page",
           trashArguments({ pageId, principal, nonce: effect.nonce, heads: undefined }),

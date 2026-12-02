@@ -1,3 +1,4 @@
+// @ts-check
 // Comment reads have no writer or editor-schema dependency. Legacy tolerance
 // here projects stored content only; it never makes that content admissible.
 import * as A from "@automerge/automerge/slim";
@@ -13,25 +14,57 @@ import {
 } from "./node-registry.mjs";
 import { unknownNodeNotice } from "./richtext-notices.mjs";
 
+/**
+ * @typedef {import("./native-read.mjs").WordgardNode} WordgardNode
+ * @typedef {import("./comments-doc.mjs").CommentMessage} CommentMessage
+ * @typedef {import("./comments-doc.mjs").CommentThread} CommentThread
+ * @typedef {{
+ *   body: string;
+ *   body_format?: "markdown" | "plain";
+ *   content_error?: "rich_text_unavailable";
+ * }} CommentBodyProjection
+ */
+
+/** @returns {never} */
 const unreadable = () => {
   throw Object.assign(Error("Unreadable comment spans"), { code: "unreadable_comment_spans" });
 };
 // A dataframe or view stored in a text container, which no reader draws.
+/**
+ * @param {string | null} type
+ * @param {readonly string[]} parents
+ * @returns {boolean}
+ */
 const dataframeInText = (type, parents) =>
-  DATA_LEAVES.has(type) && parents.some((parent) => TEXT_CONTAINERS.has(parent));
-const marker = (type, parents = [], attrs = {}, isEmbed = false) => ({
+  type !== null && DATA_LEAVES.has(type) && parents.some((parent) => TEXT_CONTAINERS.has(parent));
+/**
+ * @param {unknown} type
+ * @param {unknown[]} [parents]
+ * @param {Record<string, unknown>} [attrs]
+ * @param {boolean} [isEmbed]
+ * @returns {A.Span}
+ */
+const marker = (type, parents = [], attrs = {}, isEmbed = false) => /** @type {A.Span} */ ({
   type: "block",
   value: { type, parents, attrs, isEmbed },
 });
 
 // Notice placement precedes legacy marker normalization. In a fallback, every
 // unknown node becomes a notice, including earlier nodes that were placeable.
+/**
+ * @param {readonly A.Span[]} spans
+ * @param {boolean} all
+ * @returns {A.Span[]}
+ */
 function commentNoticeSpans(spans, all) {
+  /** @type {A.Span[]} */
   const out = [];
+  /** @param {readonly string[]} parents */
   const known = (parents) =>
     parents.filter(isKnownBlock).map((type) => new A.ImmutableString(type));
   for (const span of spans) {
-    const leaf = out.at(-1)?.type === "block" ? out.at(-1).value : null;
+    const prev = out.at(-1);
+    const leaf = prev?.type === "block" ? prev.value : null;
     if (
       (span.type !== "block" || span.value?.isEmbed) &&
       leaf &&
@@ -40,7 +73,9 @@ function commentNoticeSpans(spans, all) {
       markerType(leaf) !== "pages-opaque" &&
       !markerParents(leaf).some((parent) => TEXT_CONTAINERS.has(parent))
     )
-      out.push(marker(new A.ImmutableString("paragraph"), leaf.parents));
+      out.push(
+        marker(new A.ImmutableString("paragraph"), Array.isArray(leaf.parents) ? leaf.parents : []),
+      );
     if (span.type !== "block") {
       out.push(span);
       continue;
@@ -51,16 +86,27 @@ function commentNoticeSpans(spans, all) {
     if (unknown && (all || (span.value.isEmbed && parents.includes("code-block")))) {
       if (!span.value.isEmbed && !parents.some((parent) => TEXT_CONTAINERS.has(parent)))
         out.push(marker(new A.ImmutableString("paragraph"), known(parents)));
-      out.push({ type: "text", value: unknownNodeNotice(type), marks: {} });
+      out.push({ type: "text", value: unknownNodeNotice(type ?? ""), marks: {} });
     } else if (all && parents.some((parent) => !isKnownBlock(parent)))
-      out.push({ ...span, value: { ...span.value, parents: known(parents) } });
+      out.push(
+        /** @type {A.Span} */ ({
+          ...span,
+          value: { ...span.value, parents: known(parents) },
+        }),
+      );
     else out.push(span);
   }
   return out;
 }
 
+/**
+ * @param {readonly A.Span[]} spans
+ * @returns {A.Span[]}
+ */
 function commentReadSpans(spans) {
+  /** @type {string[]} */
   let context = [];
+  /** @param {string | undefined} type */
   const container = (type) => !type || !isKnownBlock(type) || nodeType(type)?.kind === "container";
   return spans.flatMap((span, index, input) => {
     if (span.type === "text") {
@@ -71,19 +117,22 @@ function commentReadSpans(spans) {
     const value = span.value;
     // Mutable marker names and parent lists have an established literal
     // reading. Normalize copies, never the Automerge source or its writers.
-    const type = A.isImmutableString(value.type) ? markerType(value) : "paragraph";
+    const type = A.isImmutableString(value.type) ? (markerType(value) ?? "paragraph") : "paragraph";
     let parents =
       Array.isArray(value.parents) && value.parents.every(A.isImmutableString)
         ? value.parents.map(String)
         : [];
-    const attrs = value.attrs && typeof value.attrs === "object" ? { ...value.attrs } : {};
+    const attrs =
+      value.attrs && typeof value.attrs === "object"
+        ? { .../** @type {Record<string, unknown>} */ (value.attrs) }
+        : {};
     if (type === "task-list-item") attrs.checked = attrs.checked === true;
     const isEmbed = !!value.isEmbed;
     const next = input[index + 1];
     const inlineNext = next && (next.type !== "block" || next.value?.isEmbed);
     const nextType =
       next?.type === "block" && A.isImmutableString(next.value.type)
-        ? markerType(next.value)
+        ? (markerType(next.value) ?? "paragraph")
         : "paragraph";
     const inlineContentNext =
       inlineNext &&
@@ -92,7 +141,8 @@ function commentReadSpans(spans) {
     if (isEmbed) {
       if (context.at(-1) === "code-block" && !isKnownBlock(type)) unreadable();
       if (type === "hard-break" && context.at(-1) === "code-block") unreadable();
-      if (isKnownBlock(type) && nodeType(type).kind !== "embed") {
+      const typeDef = nodeType(type);
+      if (typeDef && typeDef.kind !== "embed") {
         if (!container(context.at(-1))) unreadable();
         if (["table-cell", "table-header"].includes(type)) {
           if (context.at(-1) !== "table-row") {
@@ -104,8 +154,9 @@ function commentReadSpans(spans) {
             ...(inlineContentNext ? [marker("table-cell", context)] : []),
           ];
         }
+        const top = context.at(-1);
         if (
-          ["table", "table-row"].includes(context.at(-1)) ||
+          (top !== undefined && ["table", "table-row"].includes(top)) ||
           !["paragraph", "heading", "code-block", "horizontal-rule", ...DATA_LEAVES].includes(type)
         )
           unreadable();
@@ -144,15 +195,17 @@ function commentReadSpans(spans) {
       }
       if (nodeType(type)?.kind === "leaf" && inlineNext) unreadable();
       if (nodeType(type)?.kind === "embed") {
+        const lastParent = parents.at(-1);
         if (
           inlineNext ||
-          !["paragraph", "heading", "table-cell", "table-header"].includes(parents.at(-1))
+          lastParent === undefined ||
+          !["paragraph", "heading", "table-cell", "table-header"].includes(lastParent)
         )
           unreadable();
         const open =
-          context.length === parents.length && context.every((type, i) => type === parents[i])
+          context.length === parents.length && context.every((t, i) => t === parents[i])
             ? []
-            : [marker(parents.at(-1), parents.slice(0, -1))];
+            : [marker(lastParent, parents.slice(0, -1))];
         context = parents;
         return [...open, marker(type, parents, attrs, true)];
       }
@@ -163,38 +216,49 @@ function commentReadSpans(spans) {
   });
 }
 
+/**
+ * @param {readonly WordgardNode[]} nodes
+ * @returns {readonly WordgardNode[]}
+ */
 function commentNodes(nodes) {
   for (const node of nodes) {
     const kind = readKind(node),
       children = readChildren(node);
+    const param = node.isLeaf ? /** @type {Record<string, unknown>} */ (node.param) : undefined;
     if (kind === "code-block" && children.some((child) => !child.isText)) unreadable();
-    if (kind === "image" && node.param.src === undefined) unreadable();
-    if (
-      kind === "dataframe" &&
-      (node.param.src === undefined || node.param.media_type === undefined)
-    )
+    if (kind === "image" && param?.src === undefined) unreadable();
+    if (kind === "dataframe" && (param?.src === undefined || param?.media_type === undefined))
       unreadable();
-    if (kind === "view" && node.param.view_id === undefined) unreadable();
+    if (kind === "view" && param?.view_id === undefined) unreadable();
     commentNodes(children);
   }
   return nodes;
 }
 
+/**
+ * @param {A.Doc<unknown> | Record<string, unknown>} message
+ * @returns {string}
+ */
 export function commentMarkdown(message) {
   return commentBodyProjection(message).body;
 }
 
 /** Literal comments omit body_format until their spans contain formatting.
  * Unreadable rich text fails per message, never per thread or Page. No read
- * repairs or overwrites shared content. */
+ * repairs or overwrites shared content.
+ * @param {A.Doc<unknown> | Record<string, unknown>} message
+ * @returns {CommentBodyProjection}
+ */
 export function commentBodyProjection(message) {
+  const msg = /** @type {{ richText?: unknown; bodyFormat?: unknown }} */ (message);
   try {
     const spans = A.spans(message, ["richText"]);
-    if (String(message.bodyFormat ?? "") === PLAIN_FORMAT) {
+    if (String(msg.bodyFormat ?? "") === PLAIN_FORMAT) {
       const text = plainCommentText(spans);
       if (text !== null) return { body: text };
     }
     const unmarked = codeTextUnmarked(spans);
+    /** @param {boolean} all */
     const read = (all) =>
       readMarkdown(
         commentNodes(nativeReadSpans(commentReadSpans(commentNoticeSpans(unmarked, all))).nodes),
@@ -205,6 +269,7 @@ export function commentBodyProjection(message) {
     } catch (error) {
       // Retry eligibility is the first raw unknown name. An empty name is
       // falsy even when a later marker would otherwise permit a retry.
+      /** @type {string | null | undefined} */
       let unknown;
       for (const span of unmarked) {
         if (span.type !== "block") continue;
@@ -215,8 +280,9 @@ export function commentBodyProjection(message) {
           : [type, ...parents].find((name) => !isKnownBlock(name));
         if (unknown !== undefined) break;
       }
+      const code = /** @type {{ code?: unknown } | null | undefined} */ (error)?.code;
       const incompatible =
-        error?.code === "unreadable_comment_spans" ||
+        code === "unreadable_comment_spans" ||
         (error instanceof Error && error.message === "Match cannot be null");
       if (!unknown || !incompatible) throw error;
       body = read(true);
@@ -224,10 +290,7 @@ export function commentBodyProjection(message) {
     return { body, body_format: "markdown" };
   } catch {
     return {
-      body:
-        typeof message.richText === "string"
-          ? message.richText.replaceAll("\ufffc", "\n").trim()
-          : "",
+      body: typeof msg.richText === "string" ? msg.richText.replaceAll("\ufffc", "\n").trim() : "",
       body_format: "plain",
       content_error: "rich_text_unavailable",
     };
@@ -235,6 +298,11 @@ export function commentBodyProjection(message) {
 }
 
 // JSON values omit marks and table marker attributes; change feeds need spans.
+/**
+ * @template {Record<string, unknown>} T
+ * @param {A.Doc<T>} message
+ * @returns {(T & { spans: A.Span[] }) | (T & { content_error: "rich_text_unavailable" })}
+ */
 export function commentMessageState(message) {
   try {
     return { ...message, spans: A.spans(message, ["richText"]) };
@@ -242,13 +310,19 @@ export function commentMessageState(message) {
     return { ...message, content_error: "rich_text_unavailable" };
   }
 }
+/**
+ * @param {CommentThread} thread
+ * @returns {Omit<CommentThread, "messages"> & { messages: Record<string, ReturnType<typeof commentMessageState>> }}
+ */
 export function commentThreadState(thread) {
   return {
     ...thread,
     messages: Object.fromEntries(
       Object.entries(thread.messages ?? {}).map(([id, message]) => [
         id,
-        commentMessageState(message),
+        commentMessageState(
+          /** @type {A.Doc<Record<string, unknown>>} */ (/** @type {unknown} */ (message)),
+        ),
       ]),
     ),
   };

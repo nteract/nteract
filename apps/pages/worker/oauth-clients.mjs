@@ -1,3 +1,4 @@
+// @ts-check
 /** Which OAuth clients may ask a person for access to `/mcp`, and what Pages
  * calls them.
  *
@@ -18,6 +19,19 @@
  * There is no dynamic registration and no client secret. */
 
 import { BodyTooLargeError, isLoopbackHost, readBoundedText } from "./http-safety.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {{
+ *   id: string;
+ *   name: string;
+ *   host: string;
+ *   declaredName?: string;
+ *   redirectUris: string[];
+ *   named: boolean;
+ *   known: boolean;
+ * }} OAuthClient
+ */
 
 export const CHATGPT_CLIENT = "https://chatgpt.com/oauth/client.json";
 // Codex publishes a distinct client metadata document with its loopback callback.
@@ -75,6 +89,11 @@ const CLIENT_NAMES = new Map([
 
 /** A refusal an OAuth endpoint answers with: `error` is the OAuth error code. */
 export class OAuthError extends Error {
+  /**
+   * @param {string} error
+   * @param {string} message
+   * @param {number} [status]
+   */
   constructor(error, message, status = 400) {
     super(message);
     this.error = error;
@@ -82,17 +101,23 @@ export class OAuthError extends Error {
   }
 }
 
+/**
+ * @param {string} hostname
+ * @returns {boolean}
+ */
 function publicHostname(hostname) {
   if (hostname.length > 253) return false;
   const labels = hostname.split(".");
+  const last = labels.at(-1);
   // The URL parser has already lowercased the host, encoded it as punycode and
   // rewritten every numeric form of an IPv4 address as dotted decimal, so an
   // alphabetic last label rules out IP literals. IPv6 literals have brackets.
   return (
     labels.length >= 2 &&
+    last !== undefined &&
     labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) &&
-    /[a-z]/.test(labels.at(-1)) &&
-    !PRIVATE_SUFFIXES.has(labels.at(-1))
+    /[a-z]/.test(last) &&
+    !PRIVATE_SUFFIXES.has(last)
   );
 }
 
@@ -101,9 +126,14 @@ function publicHostname(hostname) {
  * is compared as a string with the document's own `client_id`: `https`, the
  * default port, a path, and no credentials, query, fragment or dot segments.
  * The host must be a public DNS name. `origin` is this deployment's public
- * origin: a document on the Pages host itself would pass as Pages. */
+ * origin: a document on the Pages host itself would pass as Pages.
+ * @param {unknown} clientId
+ * @param {string} [origin]
+ * @returns {URL | null}
+ */
 export function metadataClientUrl(clientId, origin) {
   if (typeof clientId !== "string" || clientId.length > MAX_CLIENT_ID_LENGTH) return null;
+  /** @type {URL} */
   let url;
   try {
     url = new URL(clientId);
@@ -128,7 +158,10 @@ export function metadataClientUrl(clientId, origin) {
 /** The Cloudflare package sets this alongside global_fetch_strictly_public
  * as required deployment configuration. On another runtime, the operator must
  * establish equivalent public-only HTTPS fetching first. It is not a client
- * policy or a DNS preflight, and the string alone cannot provide a boundary. */
+ * policy or a DNS preflight, and the string alone cannot provide a boundary.
+ * @param {PagesEnv | null | undefined} env
+ * @returns {boolean}
+ */
 export function metadataEgressConfigured(env) {
   return env?.PAGES_OAUTH_METADATA_EGRESS === "public-https";
 }
@@ -136,13 +169,19 @@ export function metadataEgressConfigured(env) {
 /** The name a person knows a client by, in the account's "Connected agents"
  * list and wherever a stored grant is described. A metadata-document client
  * Pages has no name for is called by the host of its id, never by the name it
- * gives itself. */
+ * gives itself.
+ * @param {string} clientId
+ * @returns {string}
+ */
 export function oauthClientName(clientId) {
   return CLIENT_NAMES.get(clientId) ?? metadataClientUrl(clientId)?.hostname ?? "Unknown client";
 }
 
 /** The driver label for requests made with a grant, when the client sends
- * none of its own. */
+ * none of its own.
+ * @param {string} clientId
+ * @returns {string}
+ */
 export function oauthDriverName(clientId) {
   const name = clientId === LOCAL_TEST_CLIENT ? null : oauthClientName(clientId);
   return name && name !== "Unknown client" && name.length <= MAX_DRIVER_LENGTH ? name : "MCP";
@@ -150,18 +189,31 @@ export function oauthDriverName(clientId) {
 
 /** The client id an auth event records: a recognized id in full, the host of
  * any other metadata-document id, or "unknown". A stranger chooses the rest of
- * such a URL, so it stays out of the log. */
+ * such a URL, so it stays out of the log.
+ * @param {unknown} clientId
+ * @returns {string | undefined}
+ */
 export function loggedClientId(clientId) {
   if (clientId === undefined) return undefined;
-  if (CLIENT_NAMES.has(clientId)) return clientId;
+  if (typeof clientId === "string" && CLIENT_NAMES.has(clientId)) return clientId;
   return metadataClientUrl(clientId)?.hostname ?? "unknown";
 }
 
-/** A client Pages names itself, with its one exact callback, or null. */
+/** A client Pages names itself, with its one exact callback, or null.
+ * @param {string} clientId
+ * @param {string} origin
+ * @param {PagesEnv} env
+ * @returns {OAuthClient | null}
+ */
 export function namedClient(clientId, origin, env) {
+  /**
+   * @param {string} site
+   * @param {string} redirectUri
+   * @returns {OAuthClient}
+   */
   const named = (site, redirectUri) => ({
     id: clientId,
-    name: CLIENT_NAMES.get(clientId),
+    name: CLIENT_NAMES.get(clientId) ?? clientId,
     host: new URL(site).host,
     redirectUris: [redirectUri],
     named: true,
@@ -179,9 +231,14 @@ export function namedClient(clientId, origin, env) {
   return null;
 }
 
+/**
+ * @param {unknown} value
+ * @returns {URL | null}
+ */
 function redirectUrl(value) {
   if (typeof value !== "string" || !value || value.length > 2048 || value.includes("#"))
     return null;
+  /** @type {URL} */
   let url;
   try {
     url = new URL(value);
@@ -195,7 +252,10 @@ function redirectUrl(value) {
 }
 
 /** Whether a callback is on the person's own computer, where any local
- * program can listen for it. */
+ * program can listen for it.
+ * @param {string} redirectUri
+ * @returns {boolean}
+ */
 export function loopbackRedirect(redirectUri) {
   return redirectUrl(redirectUri)?.protocol === "http:";
 }
@@ -210,7 +270,12 @@ export function loopbackRedirect(redirectUri) {
  * show a destination the person already trusts, and the browser would send
  * the Pages session cookie there: a cookie belongs to a hostname, not to a
  * port. That holds on a loopback origin too, where the callback would be
- * another program on the same computer (`loopbackNameClash`). */
+ * another program on the same computer (`loopbackNameClash`).
+ * @param {Pick<OAuthClient, "named" | "redirectUris">} client
+ * @param {string} redirectUri
+ * @param {string} origin
+ * @returns {boolean}
+ */
 export function redirectAllowed(client, redirectUri, origin) {
   if (client.named) return client.redirectUris.includes(redirectUri);
   const url = redirectUrl(redirectUri);
@@ -231,7 +296,11 @@ export function redirectAllowed(client, redirectUri, origin) {
 /** The loopback name Pages is not using, when Pages runs on a loopback origin
  * and `redirectUri` is a callback on that origin's hostname; otherwise null.
  * `redirectAllowed` refuses such a callback. A local server reaches that
- * client by running under the other name, so the two do not share cookies. */
+ * client by running under the other name, so the two do not share cookies.
+ * @param {string} redirectUri
+ * @param {string} origin
+ * @returns {"127.0.0.1" | "localhost" | null}
+ */
 export function loopbackNameClash(redirectUri, origin) {
   const url = redirectUrl(redirectUri);
   const pages = new URL(origin);
@@ -240,6 +309,10 @@ export function loopbackNameClash(redirectUri, origin) {
   return pages.hostname === "localhost" ? "127.0.0.1" : "localhost";
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 function displayName(value) {
   // Control and format characters (bidirectional overrides, zero-width
   // joiners) could reorder or hide text beside the name on the consent screen.
@@ -250,30 +323,41 @@ function displayName(value) {
 /** The client a fetched metadata document describes, or an `invalid_client`
  * refusal. The document must name the URL it was fetched from, list its
  * callbacks, and describe a public client using the authorization code flow.
- * `grant_types` and `response_types` default as RFC 7591 says when absent. */
+ * `grant_types` and `response_types` default as RFC 7591 says when absent.
+ * @param {URL} url
+ * @param {unknown} metadata
+ * @returns {OAuthClient}
+ */
 export function clientFromMetadata(url, metadata) {
-  const methods = metadata?.token_endpoint_auth_methods_supported;
-  const declaredName = displayName(metadata?.client_name);
+  const record =
+    metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)
+      ? /** @type {Record<string, unknown>} */ (metadata)
+      : null;
+  const methods = record?.token_endpoint_auth_methods_supported;
+  const declaredName = displayName(record?.client_name);
+  /**
+   * @param {unknown} value
+   * @param {string} required
+   * @returns {boolean}
+   */
   const lists = (value, required) =>
     value === undefined || (Array.isArray(value) && value.includes(required));
   if (
-    metadata === null ||
-    typeof metadata !== "object" ||
-    Array.isArray(metadata) ||
-    metadata.client_id !== url.href ||
+    record === null ||
+    record.client_id !== url.href ||
     !declaredName ||
-    "client_secret" in metadata ||
-    !Array.isArray(metadata.redirect_uris) ||
-    !metadata.redirect_uris.length ||
-    metadata.redirect_uris.length > MAX_REDIRECT_URIS ||
-    metadata.redirect_uris.some((uri) => typeof uri !== "string") ||
-    !lists(metadata.grant_types, "authorization_code") ||
-    !lists(metadata.response_types, "code") ||
+    "client_secret" in record ||
+    !Array.isArray(record.redirect_uris) ||
+    !record.redirect_uris.length ||
+    record.redirect_uris.length > MAX_REDIRECT_URIS ||
+    record.redirect_uris.some((uri) => typeof uri !== "string") ||
+    !lists(record.grant_types, "authorization_code") ||
+    !lists(record.response_types, "code") ||
     // ChatGPT's document names a signed-assertion method first and lists
     // "none" among the methods it supports. Either form declares a client
     // that works without a secret.
     !(
-      metadata.token_endpoint_auth_method === "none" ||
+      record.token_endpoint_auth_method === "none" ||
       (Array.isArray(methods) && methods.includes("none"))
     )
   )
@@ -289,7 +373,7 @@ export function clientFromMetadata(url, metadata) {
     // The document's own name for the client. The consent screen shows it as
     // a claim, and only for a client Pages has no name for.
     declaredName,
-    redirectUris: metadata.redirect_uris,
+    redirectUris: /** @type {string[]} */ (record.redirect_uris),
     named: false,
     known: name !== undefined,
   };
@@ -298,7 +382,12 @@ export function clientFromMetadata(url, metadata) {
 /** A body's text, read up to `limit` bytes. A longer body is a RangeError.
  * When `signal` aborts, the read stops with the signal's reason, whether or
  * not the runtime ties the body to the signal that fetched it, and without
- * waiting for the body's cancellation to finish. */
+ * waiting for the body's cancellation to finish.
+ * @param {ReadableStream<Uint8Array> | null} body
+ * @param {number} limit
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<string>}
+ */
 export async function boundedText(body, limit, signal) {
   try {
     return await readBoundedText(body, limit, { signal, fatal: true });
@@ -310,7 +399,10 @@ export async function boundedText(body, limit, signal) {
 
 /** When a fetched document stops being fresh, in milliseconds: its max-age
  * less its age, capped at five minutes, or one minute when it names none.
- * Zero means do not keep it. */
+ * Zero means do not keep it.
+ * @param {Headers} headers
+ * @returns {number}
+ */
 function metadataFreshUntil(headers) {
   const directives = (headers.get("cache-control") ?? "")
     .split(",")
@@ -331,8 +423,15 @@ function metadataFreshUntil(headers) {
   return Date.now() + Math.max(0, lifetime - age) * 1000;
 }
 
+/**
+ * @param {URL} url
+ * @returns {Promise<{ client: OAuthClient; freshUntil: number }>}
+ */
 async function fetchClient(url) {
-  let metadata, freshUntil;
+  /** @type {unknown} */
+  let metadata;
+  /** @type {number} */
+  let freshUntil;
   try {
     // The URL is one a stranger chose. Redirects are not followed, so the
     // request goes only to the host that was checked, and nothing but the
@@ -367,21 +466,32 @@ async function fetchClient(url) {
 // Validated documents, shared by every request in an isolate and keyed by
 // client id. Only a document that passed validation is kept, and only while
 // it is fresh. Both maps are bounded: a stranger chooses the keys.
+/** @type {Map<string, { client: OAuthClient; freshUntil: number }>} */
 const cachedClients = new Map();
 // Client ids being fetched, each with the time its fetch stops holding it.
 // This holds no promise: see `metadataClient`.
+/** @type {Map<string, { until: number }>} */
 const fetchingClients = new Map();
 
+/** @param {number} ms */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** @param {string} message */
 const busy = (message) => new OAuthError("temporarily_unavailable", message, 503);
 
+/**
+ * @param {string} id
+ * @param {OAuthClient} client
+ * @param {number} freshUntil
+ */
 function keepClient(id, client, freshUntil) {
   const now = Date.now();
   if (freshUntil <= now) return;
   for (const [key, entry] of cachedClients) if (entry.freshUntil <= now) cachedClients.delete(key);
   // A Map keeps insertion order, so the first key is the oldest entry.
-  if (cachedClients.size >= MAX_CACHED_CLIENTS)
-    cachedClients.delete(cachedClients.keys().next().value);
+  if (cachedClients.size >= MAX_CACHED_CLIENTS) {
+    const oldest = cachedClients.keys().next().value;
+    if (oldest !== undefined) cachedClients.delete(oldest);
+  }
   cachedClients.set(id, { client, freshUntil });
 }
 
@@ -394,7 +504,11 @@ function keepClient(id, client, freshUntil) {
  * (isolate-setup.mjs). The request that starts a fetch awaits it. Another
  * request for the same id waits on its own timer until that fetch is over,
  * then reads the cache, or fetches for itself when nothing was kept (a failed
- * fetch, or a document that says not to store it). */
+ * fetch, or a document that says not to store it).
+ * @param {URL} url
+ * @param {PagesEnv | null | undefined} env
+ * @returns {Promise<OAuthClient>}
+ */
 export async function metadataClient(url, env) {
   // Check before consulting the shared cache too. A differently configured
   // request must never borrow a previous deployment's successful fetch.
@@ -409,7 +523,7 @@ export async function metadataClient(url, env) {
   for (;;) {
     const now = Date.now();
     const cached = cachedClients.get(id);
-    if (cached?.freshUntil > now) return cached.client;
+    if (cached && cached.freshUntil > now) return cached.client;
     cachedClients.delete(id);
     const held = fetchingClients.get(id);
     if (held === undefined || now >= held.until) break;

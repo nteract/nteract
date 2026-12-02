@@ -1,3 +1,4 @@
+// @ts-check
 import { dataframeValue } from "../shared/dataset-assets.mjs";
 // Read-only projection of stored spans. Ordinary nodes are Wordgard nodes;
 // unknown containers retain their logical children in a reader-only Plot.
@@ -51,91 +52,207 @@ import {
   markerType,
 } from "./node-registry.mjs";
 
+/**
+ * @typedef {import("wordgard/doc").Node} WordgardNode
+ * @typedef {import("wordgard/doc").Node.Type<unknown>} WordgardNodeType
+ * @typedef {Record<string, unknown>} ReadAttrs
+ * @typedef {(
+ *   | "paragraph"
+ *   | "heading"
+ *   | "code-block"
+ *   | "blockquote"
+ *   | "aside"
+ *   | "bullet-list"
+ *   | "ordered-list"
+ *   | "task-list"
+ *   | "list-item"
+ *   | "table"
+ *   | "table-row"
+ *   | "table-cell"
+ *   | "table-header"
+ *   | "horizontal-rule"
+ *   | "hard-break"
+ *   | "image"
+ *   | "dataframe"
+ *   | "view"
+ *   | "unknown-inline"
+ *   | "unknown"
+ *   | "text"
+ * )} ReadKind
+ * @typedef {{ tag: Plot.Tag<unknown>; outer?: Plot.Tag<unknown> }} ReadDescriptor
+ * @typedef {{
+ *   tag: Plot.Tag<unknown>;
+ *   outer?: Plot.Tag<unknown>;
+ *   offset: number | null;
+ *   attrs?: ReadAttrs;
+ *   children: WordgardNode[];
+ * }} ReadFrame
+ * @typedef {{
+ *   value: unknown;
+ *   stored: ReadAttrs;
+ *   children: ReadFingerprint[];
+ * }} ReadFingerprint
+ * @typedef {{
+ *   nodes: WordgardNode[];
+ *   source: WeakMap<WordgardNode, number | null>;
+ *   metadata: WeakMap<WordgardNode, ReadAttrs>;
+ * }} NativeReadResult
+ */
+
 // Never installed in the editor schema: a stored unknown container is readable,
 // but constructing this projection does not make it editable or admissible.
-const ReadUnknown = Plot.define("ReadUnknown", {
-  blockContent: true,
-  shape: { element: "div" },
-}).type;
-export const readChildren = (node) => node.content ?? [];
-const READ_KINDS = new Map([
-  [Paragraph.type, "paragraph"],
-  [Heading, "heading"],
-  [CodeBlock.type, "code-block"],
-  [Blockquote.type, "blockquote"],
-  [Aside.type, "aside"],
-  [BulletList.type, "bullet-list"],
-  [OrderedList, "ordered-list"],
-  [TaskList.type, "task-list"],
-  [ListItem.type, "list-item"],
-  [Table.type, "table"],
-  [TableRow.type, "table-row"],
-  [Cell.type, "table-cell"],
-  [HeaderCell.type, "table-header"],
-  [HorizontalRule.type, "horizontal-rule"],
-  [LineBreak.type, "hard-break"],
-  [PagesImage, "image"],
-  [PagesDataframe, "dataframe"],
-  [PagesView, "view"],
-  [PagesUnknownEmbed, "unknown-inline"],
-]);
+const ReadUnknown = /** @type {Plot.Type<string>} */ (
+  /** @type {unknown} */ (
+    Plot.define(
+      "ReadUnknown",
+      /** @type {Plot.Spec<null>} */ (
+        /** @type {unknown} */ ({
+          blockContent: true,
+          shape: { element: "div" },
+        })
+      ),
+    ).type
+  )
+);
+
+/**
+ * @template {WordgardNode | { readonly content?: readonly unknown[] }} T
+ * @param {T} node
+ * @returns {T extends WordgardNode ? readonly WordgardNode[] : readonly T[]}
+ */
+export const readChildren = (node) =>
+  /** @type {T extends WordgardNode ? readonly WordgardNode[] : readonly T[]} */ (
+    /** @type {{ readonly content?: readonly unknown[] }} */ (node).content ?? []
+  );
+/** @type {Map<unknown, ReadKind>} */
+const READ_KINDS = new Map(
+  /** @type {[unknown, ReadKind][]} */ ([
+    [Paragraph.type, "paragraph"],
+    [Heading, "heading"],
+    [CodeBlock.type, "code-block"],
+    [Blockquote.type, "blockquote"],
+    [Aside.type, "aside"],
+    [BulletList.type, "bullet-list"],
+    [OrderedList, "ordered-list"],
+    [TaskList.type, "task-list"],
+    [ListItem.type, "list-item"],
+    [Table.type, "table"],
+    [TableRow.type, "table-row"],
+    [Cell.type, "table-cell"],
+    [HeaderCell.type, "table-header"],
+    [HorizontalRule.type, "horizontal-rule"],
+    [LineBreak.type, "hard-break"],
+    [PagesImage, "image"],
+    [PagesDataframe, "dataframe"],
+    [PagesView, "view"],
+    [PagesUnknownEmbed, "unknown-inline"],
+  ]),
+);
+/**
+ * @param {unknown} node
+ * @returns {ReadKind | undefined}
+ */
 export function readKind(node) {
-  if (node.type === ReadUnknown || node.type === PagesUnknownBlock) return "unknown";
-  if (node.isText) return "text";
-  return READ_KINDS.get(node.type);
+  const n = /** @type {{ type?: unknown; isText?: boolean }} */ (node);
+  if (n.type === ReadUnknown || n.type === PagesUnknownBlock) return "unknown";
+  if (n.isText) return "text";
+  return READ_KINDS.get(n.type);
 }
+/**
+ * @param {WordgardNode} node
+ * @returns {string}
+ */
 export function readText(node) {
-  if (node.isText) return node.param;
+  if (node.isText) return /** @type {string} */ (node.param);
   return readChildren(node).map(readText).join("");
 }
+/**
+ * @param {WordgardNode} node
+ * @returns {string}
+ */
 export function readVisibleText(node) {
-  if (readKind(node) === "image") return node.param.alt ?? "";
+  if (readKind(node) === "image")
+    return String(/** @type {{ alt?: unknown }} */ (/** @type {Leaf} */ (node).param).alt ?? "");
   if (readKind(node) === "hard-break") return "\n";
-  if (node.isText) return node.param;
+  if (node.isText) return /** @type {string} */ (node.param);
   return readChildren(node)
     .map(readVisibleText)
-    .join(node.type?.spec.inlineContent ? "" : "\n");
+    .join(node.isPlot && node.type?.spec.inlineContent ? "" : "\n");
 }
+/**
+ * @param {WordgardNode} node
+ * @param {WeakMap<WordgardNode, ReadAttrs>} metadata
+ * @returns {ReadFingerprint}
+ */
 export const readFingerprint = (node, metadata) => ({
   value: node.tag.toJSON(),
   stored: fingerprintAttrs(node, metadata.get(node)),
   children: readChildren(node).map((child) => readFingerprint(child, metadata)),
 });
+/**
+ * @template [T=WordgardNode]
+ * @param {T} node
+ * @param {(child: T) => boolean | void} visit
+ * @returns {void}
+ */
 export function readDescendants(node, visit) {
-  for (const child of readChildren(node)) {
+  for (const child of /** @type {readonly T[]} */ (
+    /** @type {{ readonly content?: readonly unknown[] }} */ (node)?.content ?? []
+  )) {
     if (visit(child) !== false) readDescendants(child, visit);
   }
 }
+/**
+ * @param {WordgardNode} node
+ * @returns {WordgardNode[]}
+ */
 function serialNodes(node) {
-  if (node.type === ReadUnknown)
+  if (node.isPlot && node.type === ReadUnknown)
     return [
       PagesUnknownBlock.of({ type: node.tag.param }),
       ...node.content.flatMap((child) =>
         readKind(child) === "paragraph" && !readChildren(child).length ? [] : serialNodes(child),
       ),
     ];
-  if (node.type === CodeBlock.type && !node.mark(CodeBlockLanguage))
+  if (node.isPlot && node.type === CodeBlock.type && !node.mark(CodeBlockLanguage))
     return [CodeBlock.create(node.content)];
   return node.isPlot ? [node.tag.create(node.content.flatMap(serialNodes))] : [node];
 }
+/**
+ * @param {readonly WordgardNode[]} nodes
+ * @returns {string}
+ */
 export const readMarkdown = (nodes) => treeMarkdown({ content: nodes.flatMap(serialNodes) });
+/**
+ * @param {unknown} [attrs]
+ * @returns {ReadAttrs}
+ */
 const strings = (attrs = {}) =>
   Object.fromEntries(
-    Object.entries(attrMap(attrs) ?? {}).map(([key, value]) => [
-      key,
-      A.isImmutableString(value) ? String(value) : value,
-    ]),
+    Object.entries(
+      /** @type {Record<string, unknown>} */ (
+        attrMap(/** @type {Record<string, unknown>} */ (attrs ?? {})) ?? {}
+      ),
+    ).map(([key, value]) => [key, A.isImmutableString(value) ? String(value) : value]),
   );
 
+/** @type {Partial<Record<ReadKind, ReadAttrs>>} */
+const FINGERPRINT_DEFAULTS = {
+  heading: { level: 1 },
+  "code-block": { params: "" },
+  "table-cell": { align: null },
+  "table-header": { align: null },
+};
+
+/**
+ * @param {WordgardNode} node
+ * @param {ReadAttrs} [attrs]
+ * @returns {ReadAttrs}
+ */
 function fingerprintAttrs(node, attrs = {}) {
   const result = { ...attrs };
-  const defaults =
-    {
-      heading: { level: 1 },
-      "code-block": { params: "" },
-      "table-cell": { align: null },
-      "table-header": { align: null },
-    }[readKind(node)] ?? {};
+  const kind = readKind(node);
+  const defaults = (kind ? FINGERPRINT_DEFAULTS[kind] : undefined) ?? {};
   for (const [key, value] of Object.entries(defaults))
     if (result[key] === value) delete result[key];
   return result;
@@ -144,8 +261,13 @@ function fingerprintAttrs(node, attrs = {}) {
 // A mark whose name or value this build can't read, or must not render,
 // reads as a name it doesn't know (readMark): drawn as nothing, so an unsafe
 // link or highlight never reaches Markdown, an outline, a card or HTML.
+/**
+ * @param {Record<string, unknown>} [marks]
+ * @returns {Mark.Set}
+ */
 function readMarks(marks = {}) {
   let result = Mark.none;
+  /** @type {Record<string, unknown>} */
   const foreign = Object.create(null);
   for (const [name, value] of Object.entries(marks)) {
     let mark = readMark(name, value);
@@ -159,17 +281,24 @@ function readMarks(marks = {}) {
   return result;
 }
 
+/**
+ * @param {string} type
+ * @param {ReadAttrs} [attrs]
+ * @returns {ReadDescriptor}
+ */
 function descriptor(type, attrs = {}) {
   switch (type) {
     case "paragraph":
       return { tag: Paragraph };
     case "heading":
-      return { tag: Heading.of(attrs.level === undefined ? 1 : attrs.level) };
+      return {
+        tag: Heading.of(attrs.level === undefined ? 1 : /** @type {number} */ (attrs.level)),
+      };
     case "code-block":
       return {
         tag:
           attrs.params != null && attrs.params !== ""
-            ? CodeBlock.withMarks([CodeBlockLanguage.of(attrs.params)])
+            ? CodeBlock.withMarks([CodeBlockLanguage.of(/** @type {string} */ (attrs.params))])
             : CodeBlock,
       };
     case "blockquote":
@@ -181,7 +310,10 @@ function descriptor(type, attrs = {}) {
     case "ordered-list-item":
       return { tag: ListItem, outer: OrderedList.of(1) };
     case "task-list-item":
-      return { tag: ListItem.withMarks([TaskChecked.of(attrs.checked ?? false)]), outer: TaskList };
+      return {
+        tag: ListItem.withMarks([TaskChecked.of(/** @type {boolean} */ (attrs.checked ?? false))]),
+        outer: TaskList,
+      };
     case "table":
       return { tag: Table };
     case "table-row":
@@ -197,31 +329,61 @@ function descriptor(type, attrs = {}) {
 }
 
 // The read node type of each leaf that draws stored data.
+/** @type {Readonly<Record<string, Leaf.Type<unknown>>>} */
 const LEAVES = Object.freeze({ dataframe: PagesDataframe, view: PagesView });
 
+const createLeaf =
+  /** @type {{ new: (type: Leaf.Type<unknown>, param: unknown, marks: Mark.Set) => Leaf }} */ (
+    /** @type {unknown} */ (Leaf)
+  );
+
+/**
+ * @param {A.Doc<{ richText: string }>} block
+ * @param {string} [pageId]
+ * @returns {NativeReadResult}
+ */
 export function nativeRead(block, pageId) {
   return nativeReadSpans(A.spans(block, ["richText"]), pageId);
 }
 
-/** A read-only projection of stored spans. */
+/** A read-only projection of stored spans.
+ * @param {readonly A.Span[]} input
+ * @param {string} [pageId]
+ * @returns {NativeReadResult}
+ */
 export function nativeReadSpans(input, pageId) {
   const spans = codeTextUnmarked(input);
-  const nodes = [],
-    stack = [],
-    source = new WeakMap(),
-    metadata = new WeakMap();
+  /** @type {WordgardNode[]} */
+  const nodes = [];
+  /** @type {ReadFrame[]} */
+  const stack = [];
+  /** @type {WeakMap<WordgardNode, number | null>} */
+  const source = new WeakMap();
+  /** @type {WeakMap<WordgardNode, ReadAttrs>} */
+  const metadata = new WeakMap();
   let at = 0;
+  /**
+   * @param {WordgardNode} node
+   * @param {number | null} [offset]
+   * @param {ReadAttrs} [attrs]
+   */
   const append = (node, offset = null, attrs) => {
     // Wordgard interns leaves. Source positions belong to occurrences, not
     // shared values (two identical rules or images have different markers).
-    if (node.isLeaf) node = Leaf.new(node.type, node.param, node.marks);
+    if (node.isLeaf) node = createLeaf.new(node.type, node.param, node.marks);
     source.set(node, offset);
     if (attrs) metadata.set(node, attrs);
     (stack.at(-1)?.children ?? nodes).push(node);
   };
+  /**
+   * @param {ReadDescriptor} desc
+   * @param {number | null} [offset]
+   * @param {ReadAttrs} [attrs]
+   */
   const open = (desc, offset = null, attrs) => stack.push({ ...desc, offset, attrs, children: [] });
   const close = () => {
     const frame = stack.pop();
+    if (!frame) return;
     if (!frame.children.length && !frame.tag?.type.spec.inlineContent)
       frame.children.push(
         frame.tag.type === Table.type
@@ -252,6 +414,7 @@ export function nativeReadSpans(input, pageId) {
   const code = () => stack.at(-1)?.tag?.type === CodeBlock.type;
   // A node this reader can't show reads as notice text where it is stored:
   // inline in a text container, or as a paragraph of its own.
+  /** @param {string} type */
   const notice = (type) => {
     const own = !inline();
     if (own) open({ tag: Paragraph });
@@ -270,10 +433,12 @@ export function nativeReadSpans(input, pageId) {
     // value that isn't a map reads as an inline one.
     const stored = span.value && typeof span.value === "object" && !Array.isArray(span.value);
     // A type that isn't a name reads as "", which no notice quotes.
-    const value = stored ? span.value : { type: markerName(span.value) ?? "", isEmbed: true },
-      type = markerType(value) ?? "",
-      attrs = strings(value.attrs),
-      unreadable = unreadableMarker(span.value);
+    const value = /** @type {Record<string, unknown>} */ (
+      stored ? span.value : { type: markerName(span.value) ?? "", isEmbed: true }
+    );
+    const type = markerType(value) ?? "";
+    const attrs = strings(value.attrs);
+    const unreadable = unreadableMarker(span.value);
     const parents = storedParents(value);
     if (value.isEmbed) {
       // An embed a code block can't hold opens a paragraph after it.
@@ -296,8 +461,14 @@ export function nativeReadSpans(input, pageId) {
     // skipped too. Where it holds nodes, this reader's top-level nodes can
     // differ from decode's, and readableNodeIds gives the block's nodes no
     // ids (node-ids.mjs).
+    /** @type {ReadDescriptor[]} */
     const outer = [];
+    /**
+     * @param {unknown} tag
+     * @returns {number | null}
+     */
     const depthFor = (tag) => {
+      /** @type {number[]} */
       const known = [];
       outer.forEach((entry, index) => {
         if (entry.tag.type !== ReadUnknown) known.push(index);
@@ -310,12 +481,14 @@ export function nativeReadSpans(input, pageId) {
       if (depth === known.length) return outer.length;
       return depth ? known[depth - 1] + 1 : 0;
     };
+    /** @param {unknown} tag */
     const fits = (tag) => {
       const depth = depthFor(tag);
       if (depth === null) return false;
       outer.length = depth;
       return true;
     };
+    /** @param {ReadDescriptor} entry */
     const place = (entry) => {
       if (entry.tag.type === ReadUnknown) {
         if (depthFor(PagesUnknownBlock) !== outer.length) return false;
@@ -329,11 +502,15 @@ export function nativeReadSpans(input, pageId) {
       if (desc.tag.type === ReadUnknown && isKnownBlock(parent)) continue;
       if (!desc.outer || place({ tag: desc.outer })) place(desc);
     }
+    /** @type {ReadDescriptor} */
     let desc = unreadable ? { tag: ReadUnknown.of(type) } : descriptor(type, attrs);
     // A table part no container holds is drawn inside the table containers
     // it needs, as decode draws it (TABLE_PART_OUTER).
+    /** @param {unknown} tag */
     const wrapped = (tag) => {
-      const names = TABLE_PART_OUTER[type];
+      const names = /** @type {Record<string, readonly string[] | undefined>} */ (TABLE_PART_OUTER)[
+        type
+      ];
       if (!names) return false;
       for (let from = names.length - 1; from >= 0; from--) {
         if (depthFor(descriptor(names[from]).tag) === null) continue;

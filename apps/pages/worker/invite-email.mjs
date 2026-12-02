@@ -1,3 +1,4 @@
+// @ts-check
 /** The one check of an address an invitation can name. Inviting by email
  * (sharing.mjs) and the address a sign-in provider vouches for
  * (kilo-exchange.mjs) both go through it, so a provider's address is usable
@@ -16,7 +17,10 @@ export const MAX_INVITE_EMAIL_LENGTH = 254;
  * Invariant: whatever this returns passes it again unchanged, so
  * `inviteEmail(inviteEmail(x)) === inviteEmail(x)`. A stored invitation
  * address, or an address a provider vouched for, is always one this accepts.
- * Never throws. */
+ * Never throws.
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 export function inviteEmail(value) {
   if (typeof value !== "string" || value.length > MAX_INVITE_EMAIL_LENGTH) return null;
   let email;

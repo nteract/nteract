@@ -1,6 +1,17 @@
+// @ts-check
 import { LIBRARY_CATALOG_REVISION, LIBRARY_PATH } from "../shared/library-catalog.mjs";
 import { LIBRARY_MANIFEST, archiveKey, catalogArchive } from "./library-archive.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("./library-archive.mjs").AssetsBinding} AssetsBinding
+ * @typedef {import("./image-assets.mjs").AssetR2Bucket} AssetR2Bucket
+ * @typedef {PagesEnv & { ASSETS: AssetsBinding; PAGES_ASSETS?: AssetR2Bucket }} LibraryCatalogEnv
+ * @typedef {{ waitUntil?: (promise: Promise<unknown>) => void }} LibraryExecutionContext
+ * @typedef {{ body: ReadableStream<Uint8Array> | null; etag: string | null; length: string | null }} CatalogFileResult
+ */
+
+/** @type {Readonly<Record<string, string>>} */
 const CONTENT_TYPES = Object.freeze({
   js: "text/javascript; charset=utf-8",
   css: "text/css; charset=utf-8",
@@ -8,6 +19,10 @@ const CONTENT_TYPES = Object.freeze({
   json: "application/json; charset=utf-8",
 });
 
+/**
+ * @param {string} method
+ * @returns {Response}
+ */
 const notFound = (method) =>
   new Response(method === "HEAD" ? null : "No such library file\n", {
     status: 404,
@@ -20,10 +35,15 @@ const notFound = (method) =>
     },
   });
 
-/** The file from the build's assets as {body, etag, length}, or null when
+/**
+ * The file from the build's assets as {body, etag, length}, or null when
  * the build does not carry it. The asset binding answers a missing path with
  * the app's HTML shell (single-page-application handling), so an HTML answer
- * counts as missing. */
+ * counts as missing.
+ * @param {LibraryCatalogEnv} env
+ * @param {URL} url
+ * @returns {Promise<CatalogFileResult | null>}
+ */
 async function fromAssets(env, url) {
   let found;
   try {
@@ -44,9 +64,15 @@ async function fromAssets(env, url) {
   };
 }
 
-/** The file from the archive in `env.PAGES_ASSETS` (library-archive.mjs) as
+/**
+ * The file from the archive in `env.PAGES_ASSETS` (library-archive.mjs) as
  * {body, etag, length}, or null when the host has no bucket or the bucket
- * lacks it. `key` is the matched path behind the fixed catalog/ prefix. */
+ * lacks it. `key` is the matched path behind the fixed catalog/ prefix.
+ * @param {LibraryCatalogEnv} env
+ * @param {string} key
+ * @param {string} method
+ * @returns {Promise<CatalogFileResult | null>}
+ */
 async function fromArchive(env, key, method) {
   const bucket = env.PAGES_ASSETS;
   if (!bucket) return null;
@@ -85,6 +111,11 @@ async function fromArchive(env, key, method) {
  * this build's revision under `ctx.waitUntil`. The response never waits on
  * it and never fails because of it. `options.revision` and `options.archive`
  * stand in for this build's revision and the isolate's archive in tests.
+ * @param {Request} request
+ * @param {LibraryCatalogEnv} env
+ * @param {LibraryExecutionContext} [ctx]
+ * @param {{ revision?: string; archive?: typeof catalogArchive }} [options]
+ * @returns {Promise<Response | null>}
  */
 export async function libraryCatalogResponse(
   request,

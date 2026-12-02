@@ -1,3 +1,4 @@
+// @ts-check
 // Agent presence: where an API agent last wrote or is reading. It is derived
 // from tool calls the host already authorized, held in memory, and broadcast as
 // part of page-activity. It is never stored in the document or a receipt.
@@ -5,6 +6,32 @@ import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.mjs";
 import { textSegments } from "./replace-match.mjs";
 import { addressIndex, resolveAddress } from "./addresses.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {A.Doc<PageDoc> | PageDoc} AgentPresenceDoc
+ * @typedef {"reading" | "active" | "idle"} AgentPresenceState
+ * @typedef {(
+ *   | { kind: "block"; block_id: string }
+ *   | { kind: "text" | "hit" | "passage"; block_id: string; start: A.Cursor; end: A.Cursor }
+ * )} AgentPresenceTarget
+ * @typedef {{
+ *   state: AgentPresenceState;
+ *   seq: number;
+ *   targets: AgentPresenceTarget[];
+ *   since: number;
+ *   lastCall: number;
+ * }} AgentPresenceRecord
+ * @typedef {(
+ *   | { type: "read"; at: number; targets?: AgentPresenceTarget[] }
+ *   | { type: "write"; at: number; targets?: AgentPresenceTarget[] }
+ *   | { type: "tick"; at: number }
+ * )} AgentPresenceEvent
+ * @typedef {(
+ *   | { type: "block"; block_id: string }
+ *   | { type: "text"; block_id: string; start: number; end: number }
+ * )} EditTraceEntry
+ */
 
 export const AGENT_PRESENCE = Object.freeze({
   // A targeted read shows for this long without another call.
@@ -22,7 +49,9 @@ export const AGENT_PRESENCE = Object.freeze({
   sessionsPerPrincipal: 8,
 });
 
-/** Lifetime states. Hidden is the absence of a record. */
+/** Lifetime states. Hidden is the absence of a record.
+ * @type {readonly AgentPresenceState[]}
+ */
 export const STATES = Object.freeze(["reading", "active", "idle"]);
 
 /**
@@ -31,6 +60,9 @@ export const STATES = Object.freeze(["reading", "active", "idle"]);
  * - `{ type: "write", at, targets }` from a committed write batch
  * - `{ type: "tick", at }` from the host, before it reads or publishes the roster
  * Returns the next record, or null for hidden. Records are plain data.
+ * @param {AgentPresenceRecord | null | undefined} record
+ * @param {AgentPresenceEvent} event
+ * @returns {AgentPresenceRecord | null}
  */
 export function transition(record, event) {
   const { at } = event;
@@ -63,10 +95,13 @@ export function transition(record, event) {
       return { ...record, state: "idle" };
     return record;
   }
-  throw Error(`Unknown agent presence event: ${event.type}`);
+  throw Error(`Unknown agent presence event: ${/** @type {{ type?: unknown }} */ (event).type}`);
 }
 
-/** When the record leaves the roster on its own. */
+/** When the record leaves the roster on its own.
+ * @param {AgentPresenceRecord | null | undefined} record
+ * @returns {number}
+ */
 export function expiry(record) {
   if (!record) return Infinity;
   if (record.state === "reading") return record.since + AGENT_PRESENCE.readingMs;
@@ -74,14 +109,21 @@ export function expiry(record) {
 }
 
 /** When a caret fades: the active record becomes idle. A reading marker never
- * fades, and an idle record already has. */
+ * fades, and an idle record already has.
+ * @param {AgentPresenceRecord | null | undefined} record
+ * @returns {number | null}
+ */
 export function idleAt(record) {
   if (!record || record.state === "reading") return null;
   return record.lastCall + AGENT_PRESENCE.activeMs;
 }
 
 /** The state a published record shows at `at`, applying its own fade and
- * expiry. For readers that hold a snapshot and no host timer. */
+ * expiry. For readers that hold a snapshot and no host timer.
+ * @param {AgentPresenceRecord | null | undefined} record
+ * @param {number} at
+ * @returns {AgentPresenceState | null}
+ */
 export function stateAt(record, at) {
   if (!record || at >= expiry(record)) return null;
   const fades = idleAt(record);
@@ -89,6 +131,14 @@ export function stateAt(record, at) {
 }
 
 // Same endpoint affinity a browser uses for its own selection.
+/**
+ * @param {AgentPresenceDoc} doc
+ * @param {"text" | "hit" | "passage"} kind
+ * @param {string} id
+ * @param {number} start
+ * @param {number} end
+ * @returns {Extract<AgentPresenceTarget, { start: A.Cursor }>}
+ */
 function textTarget(doc, kind, id, start, end) {
   const path = textPath(id);
   return {
@@ -103,6 +153,9 @@ function textTarget(doc, kind, id, start, end) {
  * The caret for a committed batch, from the edit trace of its operations. The
  * last operation wins; the edit underline already shows the others. Run inside
  * the change, so cursors name the characters this batch wrote.
+ * @param {AgentPresenceDoc} doc
+ * @param {readonly EditTraceEntry[] | null | undefined} trace
+ * @returns {AgentPresenceTarget[]}
  */
 export function writeTargets(doc, trace) {
   const last = trace?.at(-1);
@@ -117,10 +170,22 @@ export function writeTargets(doc, trace) {
  * return none. A search with 1–3 literal hits returns each hit; a section or
  * a node_ids selection returns the passages it returned. The read names
  * blocks and nodes by id; targets name blocks by key, as browsers do.
+ * @param {AgentPresenceDoc} doc
+ * @param {{ include_content?: boolean; search?: unknown; section?: unknown; node_ids?: unknown }} [args]
+ * @param {{
+ *   include_content?: boolean;
+ *   blocks?: Array<{ node_id?: unknown; partial?: boolean; nodes?: unknown }>;
+ *   nodes?: Array<{ node_id?: unknown }>;
+ * }} [body]
+ * @returns {AgentPresenceTarget[]}
  */
 export function readTargets(doc, args = {}, body = {}) {
   if (!args || body?.include_content === false || args.include_content === false) return [];
   const index = addressIndex(doc);
+  /**
+   * @param {unknown} address
+   * @returns {ReturnType<typeof resolveAddress> | null}
+   */
   const range = (address) => {
     try {
       return typeof address === "string" ? resolveAddress(index, address) : null;
@@ -129,11 +194,21 @@ export function readTargets(doc, args = {}, body = {}) {
     }
   };
   const blocks = (Array.isArray(body?.blocks) ? body.blocks : [])
-    .map((block) => ({ block, key: range(block?.node_id)?.key }))
-    .filter(({ key }) => key !== undefined);
+    .map((block) => ({
+      block,
+      key: /** @type {string | undefined} */ (range(block?.node_id)?.key),
+    }))
+    .filter(
+      /** @returns {item is { block: { node_id?: unknown; partial?: boolean; nodes?: unknown }; key: string }} */
+      (item) => item.key !== undefined,
+    );
   const ids = [...new Set(blocks.map(({ key }) => key))];
   if (Array.isArray(args.search) && args.search.length) {
-    const terms = args.search.filter((term) => typeof term === "string" && term.length);
+    const terms = args.search.filter(
+      /** @returns {term is string} */
+      (term) => typeof term === "string" && term.length > 0,
+    );
+    /** @type {[string, number, number][]} */
     const hits = [];
     for (const id of ids)
       for (const segment of textSegments(doc.blocks[id]))
@@ -150,19 +225,36 @@ export function readTargets(doc, args = {}, body = {}) {
   }
   if (args.section === undefined && args.node_ids === undefined) return [];
   // Each passage: a whole block, the nodes of a partial one, or one node.
+  /** @type {{ key: string; start: number; end: number }[]} */
   const passages = [
     ...blocks.map(({ block, key }) => {
       if (!block.partial) return { key, start: 0, end: doc.blocks[key].richText.length };
-      const nodes = (Array.isArray(block.nodes) ? block.nodes : [])
-        .map(range)
-        .filter((node) => node?.kind === "node" && node.key === key);
-      return nodes.length ? { key, start: nodes[0].start, end: nodes.at(-1).end } : null;
+      const nodes =
+        /** @type {{ kind: "node"; key: string; start: number; end: number }[]} */ (
+          (Array.isArray(block.nodes) ? block.nodes : [])
+            .map(range)
+            .filter(
+              (node) =>
+                !!node &&
+                typeof node === "object" &&
+                /** @type {{ kind?: unknown; key?: unknown }} */ (node).kind === "node" &&
+                /** @type {{ kind?: unknown; key?: unknown }} */ (node).key === key,
+            )
+        );
+      const last = nodes.at(-1);
+      return nodes.length && last ? { key, start: nodes[0].start, end: last.end } : null;
     }),
     ...(Array.isArray(body?.nodes) ? body.nodes : []).map((node) => {
       const found = range(node?.node_id);
-      return found?.kind === "node" ? found : null;
+      return found?.kind === "node"
+        ? /** @type {{ key: string; start: number; end: number }} */ (found)
+        : null;
     }),
-  ].filter(Boolean);
+  ].filter(
+    /** @returns {entry is { key: string; start: number; end: number }} */
+    (entry) => Boolean(entry),
+  );
+  /** @type {AgentPresenceTarget[]} */
   const targets = [];
   for (const { key, start: from, end } of passages) {
     if (targets.length >= AGENT_PRESENCE.maxTargets) break;

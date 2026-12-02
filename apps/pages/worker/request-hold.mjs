@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * @typedef {{ waitUntil?: (promise: Promise<unknown>) => void }} WaitUntilContext
+ */
+
 /**
  * Keep a Durable Object request running until `work` settles.
  *
@@ -18,6 +23,9 @@
  * before settling the current hold. Holding only the producer is not enough:
  * celld also drops work started after that request's final hold settles.
  * Partial objects without a `ctx`, as unit tests build them, hold nothing.
+ * @param {WaitUntilContext | null | undefined} ctx
+ * @param {Promise<unknown>} work
+ * @returns {void}
  */
 export function holdUntilSettled(ctx, work) {
   ctx?.waitUntil?.(work.then(noop, noop));

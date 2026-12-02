@@ -1,3 +1,4 @@
+// @ts-check
 // Per-connection bound on the sync frames the Page host has taken from a
 // socket but not finished. A frame counts from arrival until its admission
 // run settles (stored and acked, or refused), so the bound covers frames
@@ -16,19 +17,42 @@
 // "release" reports that the closed connection has nothing left running, so
 // anything it reported (a refusal, a round) has been reported.
 
+/** @typedef {Readonly<{ maxFrames: number; maxBytes: number }>} ReceiveLimits */
+/** @typedef {"open" | "overflowed" | "closing" | "closed"} ReceivePhase */
+/** @typedef {Readonly<{ phase: ReceivePhase; frames: number; bytes: number }>} ReceiveState */
+/**
+ * @typedef {{ type: "arrive"; bytes: number }
+ *   | { type: "settle"; bytes: number }
+ *   | { type: "close" }} ReceiveEvent
+ */
+/** @typedef {"admit" | "refuse" | "drop" | "release" | null} ReceiveEffect */
+/** @typedef {{ state: ReceiveState; effect: ReceiveEffect }} ReceiveTransition */
+
+/** @type {ReceiveLimits} */
 export const RECEIVE_LIMITS = Object.freeze({
   maxFrames: 256,
   maxBytes: 32 * 1024 * 1024,
 });
 
+/** @type {Readonly<{ phase: "open"; frames: 0; bytes: 0 }>} */
 export const RECEIVE_OPEN = Object.freeze({ phase: "open", frames: 0, bytes: 0 });
+/** @type {Readonly<{ phase: "closed"; frames: 0; bytes: 0 }>} */
 const CLOSED = Object.freeze({ phase: "closed", frames: 0, bytes: 0 });
 
+/**
+ * @param {ReceiveState} state
+ * @param {number} bytes
+ * @returns {ReceiveState}
+ */
 const settled = (state, bytes) => ({
   phase: state.phase,
   frames: Math.max(0, state.frames - 1),
   bytes: Math.max(0, state.bytes - bytes),
 });
+/**
+ * @param {ReceiveState} state
+ * @returns {ReceiveTransition}
+ */
 const closing = (state) =>
   state.frames === 0
     ? { state: CLOSED, effect: "release" }
@@ -39,6 +63,10 @@ const closing = (state) =>
  * bytes }` (the bytes its arrival counted) and `{ type: "close" }`.
  * Returns `{ state, effect }`; effect is "admit", "refuse", "drop",
  * "release" or null.
+ * @param {ReceiveState} state
+ * @param {ReceiveEvent} event
+ * @param {ReceiveLimits} [limits]
+ * @returns {ReceiveTransition}
  */
 export function receiveStep(state, event, limits = RECEIVE_LIMITS) {
   switch (state.phase) {
@@ -73,5 +101,7 @@ export function receiveStep(state, event, limits = RECEIVE_LIMITS) {
       if (event.type === "settle" || event.type === "close") return { state, effect: null };
       break;
   }
-  throw new TypeError(`No receive transition for ${event.type} in ${state.phase}`);
+  throw new TypeError(
+    `No receive transition for ${/** @type {{ type?: unknown }} */ (event).type} in ${state.phase}`,
+  );
 }

@@ -1,21 +1,38 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
 import { nativeReadSpans } from "./native-read.mjs";
 import { codeTextUnmarked, markerParents } from "./richtext-format.mjs";
 import { DATA_LEAVES, nodeType, TEXT_CONTAINERS, markerType } from "./node-registry.mjs";
 import { unknownNodeNotice } from "./richtext-notices.mjs";
 
+/**
+ * @typedef {import("./native-read.mjs").NativeReadResult} NativeReadResult
+ * @typedef {{ type: "block"; value: { type: unknown; parents: unknown[]; attrs: Record<string, unknown>; isEmbed: boolean } }} SurfaceBlockSpan
+ */
+
 const MAX_SPANS = 65536;
 const MAX_PARENTS = 64;
 const MAX_TEXT = 4 * 1024 * 1024;
-const marker = (type, parents = [], attrs = {}, isEmbed = false) => ({
+/**
+ * @param {unknown} type
+ * @param {unknown[]} [parents]
+ * @param {Record<string, unknown>} [attrs]
+ * @param {boolean} [isEmbed]
+ * @returns {A.Span}
+ */
+const marker = (type, parents = [], attrs = {}, isEmbed = false) => /** @type {A.Span} */ ({
   type: "block",
   value: { type, parents, attrs, isEmbed },
 });
-const container = (type) => !type || !nodeType(type) || nodeType(type).kind === "container";
+/** @param {string | undefined} type */
+const container = (type) => !type || !nodeType(type) || nodeType(type)?.kind === "container";
 const unknownWrapper = new A.ImmutableString("pages-preview-unknown");
 
 /** Surface reads are bounded by size, span and depth budgets that the API
- * Markdown projection does not apply. */
+ * Markdown projection does not apply.
+ * @param {A.Doc<{ richText: string }>} block
+ * @returns {NativeReadResult}
+ */
 export function surfaceRead(block) {
   if (block.richText.length > MAX_TEXT) throw Error("Surface text budget exceeded");
   const input = codeTextUnmarked(A.spans(block, ["richText"]));
@@ -27,13 +44,16 @@ export function surfaceRead(block) {
     return surfaceNodes(input, false);
   } catch (error) {
     if (
-      !input.some(
-        ({ type, value }) =>
-          type === "block" &&
-          ([markerType(value), ...markerParents(value)].some((type) => !nodeType(type)) ||
-            (DATA_LEAVES.has(markerType(value)) &&
-              markerParents(value).some((type) => TEXT_CONTAINERS.has(type)))),
-      )
+      !input.some((span) => {
+        if (span.type !== "block") return false;
+        const name = markerType(span.value);
+        return (
+          [name, ...markerParents(span.value)].some((type) => !nodeType(type)) ||
+          (name !== null &&
+            DATA_LEAVES.has(name) &&
+            markerParents(span.value).some((type) => TEXT_CONTAINERS.has(type)))
+        );
+      })
     )
       throw error;
     return surfaceNodes(input, true);
@@ -42,10 +62,17 @@ export function surfaceRead(block) {
 
 // A refused placement retries once with unknown markers rendered as notices.
 // Notices belong to the active text block, not their unplaceable parent hints.
-function surfaceNodes(input, all) {
+/**
+ * @param {readonly A.Span[]} rawInput
+ * @param {boolean} all
+ * @returns {NativeReadResult}
+ */
+function surfaceNodes(rawInput, all) {
+  /** @type {A.Span[]} */
   const readable = [];
-  for (const span of input) {
-    const leaf = readable.at(-1)?.type === "block" ? readable.at(-1).value : null;
+  for (const span of rawInput) {
+    const prev = readable.at(-1);
+    const leaf = prev?.type === "block" ? prev.value : null;
     if (
       (span.type !== "block" || span.value.isEmbed) &&
       leaf &&
@@ -54,7 +81,9 @@ function surfaceNodes(input, all) {
       markerType(leaf) !== "pages-opaque" &&
       !markerParents(leaf).some((p) => TEXT_CONTAINERS.has(p))
     )
-      readable.push(marker(new A.ImmutableString("paragraph"), leaf.parents));
+      readable.push(
+        marker(new A.ImmutableString("paragraph"), Array.isArray(leaf.parents) ? leaf.parents : []),
+      );
     if (span.type !== "block") {
       readable.push(span);
       continue;
@@ -80,9 +109,12 @@ function surfaceNodes(input, all) {
       { type: "text", value: unknownNodeNotice(name), marks: {} },
     );
   }
-  input = readable;
+  const input = readable;
+  /** @type {A.Span[]} */
   const spans = [];
+  /** @type {string[]} */
   let context = [];
+  /** @type {SurfaceBlockSpan | null} */
   let following = null;
   for (let index = 0; index < input.length; index++) {
     const span = input[index];
@@ -90,20 +122,21 @@ function surfaceNodes(input, all) {
       const raw = span.value,
         name = markerType(raw),
         parents = markerParents(raw);
+      const next = input[index + 1];
       if (
         !raw.isEmbed &&
-        !DATA_LEAVES.has(name) &&
+        !(name !== null && DATA_LEAVES.has(name)) &&
         nodeType(name)?.kind === "leaf" &&
         parents.some((p) => TEXT_CONTAINERS.has(p)) &&
-        input[index + 1] &&
-        (input[index + 1].type === "text" || input[index + 1].value.isEmbed)
+        next &&
+        (next.type === "text" || next.value.isEmbed)
       )
         throw Error("Unreadable text after a nested leaf");
     }
     if (span.type === "text") {
       if (following) {
-        spans.push(following);
-        context = [...following.value.parents, following.value.type];
+        spans.push(/** @type {A.Span} */ (/** @type {unknown} */ (following)));
+        context = [...following.value.parents.map(String), String(following.value.type)];
       }
       following = null;
       if (container(context.at(-1))) context = [...context, "paragraph"];
@@ -117,13 +150,16 @@ function surfaceNodes(input, all) {
     // These copies are projection inputs only; no Automerge bytes or IDs are
     // rewritten.
     const value = span.value;
+    /** @param {unknown} raw */
     const legacy = (raw) => typeof raw === "string";
+    /** @type {A.ImmutableString} */
     let type =
       value.type instanceof A.ImmutableString
         ? value.type
         : legacy(value.type)
           ? new A.ImmutableString("paragraph")
           : unknownWrapper;
+    /** @type {unknown[]} */
     let parents = !Array.isArray(value.parents)
       ? []
       : value.parents.every((p) => p instanceof A.ImmutableString)
@@ -131,12 +167,20 @@ function surfaceNodes(input, all) {
         : value.parents.some((p) => !legacy(p) && !(p instanceof A.ImmutableString))
           ? value.parents.map((p) => (p instanceof A.ImmutableString ? p : unknownWrapper))
           : [];
-    if (all && markerParents(value).some((parent) => !nodeType(parent)))
+    if (
+      all &&
+      Array.isArray(value.parents) &&
+      markerParents(value).some((parent) => !nodeType(parent))
+    )
       parents = value.parents
         .filter((parent) => nodeType(parent))
         .map((parent) => new A.ImmutableString(String(parent)));
     if (parents.length > MAX_PARENTS) throw Error("Surface depth budget exceeded");
-    const attrs = { ...value.attrs },
+    const attrs = {
+        ...(value.attrs && typeof value.attrs === "object"
+          ? /** @type {Record<string, unknown>} */ (value.attrs)
+          : {}),
+      },
       name = String(type),
       def = nodeType(name);
     let isEmbed = !!value.isEmbed;
@@ -149,47 +193,54 @@ function surfaceNodes(input, all) {
             context = [...context, "table-row"];
           }
           spans.push(marker(name, context, attrs));
-          following = marker("table-cell", context);
+          following = /** @type {SurfaceBlockSpan} */ (
+            /** @type {unknown} */ (marker("table-cell", context))
+          );
           continue;
         }
+        const top = context.at(-1);
         if (
-          ["table", "table-row"].includes(context.at(-1)) ||
+          (top !== undefined && ["table", "table-row"].includes(top)) ||
           !(def.kind === "text" || def.kind === "leaf" || name === "code-block")
         )
           throw Error("Unreadable embedded block");
         // An empty standalone block cannot absorb the following inline text.
         spans.push(marker(name, context, attrs));
-        following = marker("paragraph", context);
+        following = /** @type {SurfaceBlockSpan} */ (
+          /** @type {unknown} */ (marker("paragraph", context))
+        );
         continue;
       } else {
         if (context.at(-1) === "code-block" && (name === "hard-break" || !def))
           throw Error("Unreadable code embed");
         if (following) {
-          spans.push(following);
-          context = [...following.value.parents, following.value.type];
+          spans.push(/** @type {A.Span} */ (/** @type {unknown} */ (following)));
+          context = [...following.value.parents.map(String), String(following.value.type)];
         }
         following = null;
         if (container(context.at(-1))) context = [...context, "paragraph"];
       }
     } else {
+      const next = input[index + 1];
       if (
         ((!def || DATA_LEAVES.has(name)) && parents.some((p) => TEXT_CONTAINERS.has(String(p)))) ||
         (DATA_LEAVES.has(name) &&
           markerParents(value).some((p) => TEXT_CONTAINERS.has(p)) &&
-          input[index + 1] &&
-          (input[index + 1].type === "text" || input[index + 1].value.isEmbed))
+          next &&
+          (next.type === "text" || next.value.isEmbed))
       )
         throw Error("Unreadable native notice placement");
       if (def?.kind === "embed") {
-        const next = input[index + 1];
         const path = parents.map(String);
+        const lastPath = path.at(-1);
         if (
           (next && (next.type === "text" || next.value.isEmbed)) ||
-          !["paragraph", "heading", "table-cell", "table-header"].includes(path.at(-1))
+          lastPath === undefined ||
+          !["paragraph", "heading", "table-cell", "table-header"].includes(lastPath)
         )
           throw Error("Unreadable block-form inline node");
-        if (path.length !== context.length || path.some((type, index) => context[index] !== type))
-          spans.push(marker(path.at(-1), path.slice(0, -1)));
+        if (path.length !== context.length || path.some((t, i) => context[i] !== t))
+          spans.push(marker(lastPath, path.slice(0, -1)));
         spans.push(marker(name, path, attrs, true));
         context = path;
         following = null;
@@ -223,7 +274,12 @@ function surfaceNodes(input, all) {
       if (!def) type = unknownWrapper;
       context = [...parents.map(String), ...(def?.kind === "leaf" ? [] : [String(type)])];
     }
-    spans.push({ ...span, value: { type, parents, attrs, isEmbed } });
+    spans.push(
+      /** @type {A.Span} */ ({
+        ...span,
+        value: { type, parents, attrs, isEmbed },
+      }),
+    );
   }
   return nativeReadSpans(spans);
 }

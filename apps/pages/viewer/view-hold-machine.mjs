@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Who holds one view replica, and whether it has one of the Page's slots, as
  * a state machine. view-replicas.mjs runs one per view id and decides which
@@ -37,26 +38,61 @@
  */
 import { defineMachine, reject } from "../shared/machine.mjs";
 
+/**
+ * @typedef {"fresh" | "missing"} ViewWaitRank
+ * @typedef {
+ *   | { name: "closed" }
+ *   | { name: "waiting"; holders: number; rank: ViewWaitRank }
+ *   | { name: "held"; holders: number }
+ *   | { name: "closing" }
+ *   | { name: "retired"; holders: number }
+ * } ViewHoldState
+ * @typedef {"hold" | "release" | "admit" | "evict" | "closeTimer" | "close" | "retire"} ViewHoldEventType
+ * @typedef {{ type: ViewHoldEventType }} ViewHoldEvent
+ * @typedef {"open" | "demand" | "undemand" | "arm" | "disarm" | "shut" | "closeReplica" | "retireReplica"} ViewHoldEffectType
+ * @typedef {{ type: ViewHoldEffectType }} ViewHoldEffect
+ */
+
 const RANKS = ["fresh", "missing"];
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const only = (value, keys) => {
   for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
 };
-const holders = (min) => (value) =>
+/** @param {number} min */
+const holders = (min) => /** @param {Record<string, unknown>} value */ (value) =>
   check(
-    Number.isSafeInteger(value.holders) && value.holders >= min,
+    typeof value.holders === "number" &&
+      Number.isSafeInteger(value.holders) &&
+      value.holders >= min,
     `holders must be at least ${min}`,
   );
-const rank = (value) => check(RANKS.includes(value.rank), "rank is fresh or missing");
+/** @param {Record<string, unknown>} value */
+const rank = (value) =>
+  check(typeof value.rank === "string" && RANKS.includes(value.rank), "rank is fresh or missing");
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ * @param {...((value: Record<string, unknown>) => void)} checks
+ */
 const shape =
   (head, keys, ...checks) =>
+  /** @param {Record<string, unknown>} value */
   (value) => {
     only(value, [head, ...keys]);
     for (const fn of checks) fn(value);
   };
+/** @param {string} head */
 const bare = (head) => shape(head, []);
 
 const EVENTS = ["hold", "release", "admit", "evict", "closeTimer", "close", "retire"];
@@ -102,8 +138,18 @@ export const REJECT = Object.freeze({
   retired: "The view was retired",
 });
 
+/**
+ * @param {ViewHoldState} state
+ * @param {...ViewHoldEffectType} effects
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewHoldState, ViewHoldEffect>}
+ */
 const ok = (state, ...effects) => ({ state, effects: effects.map((type) => ({ type })) });
 
+/**
+ * @param {ViewHoldState} state
+ * @param {ViewHoldEvent} event
+ * @returns {import("../shared/machine.mjs").TransitionResult<ViewHoldState, ViewHoldEffect>}
+ */
 function transition(state, event) {
   switch (state.name) {
     case "closed":
@@ -154,14 +200,16 @@ function transition(state, event) {
           : reject(state, REJECT.unheld);
       return reject(state, REJECT.retired);
   }
-  throw new Error(`unknown state ${state.name}`);
+  throw new Error(`unknown state ${/** @type {{ name?: unknown }} */ (state).name}`);
 }
 
 export const viewHoldMachine = defineMachine({
   ...viewHoldSpec,
-  initial: { name: "closed" },
+  initial: /** @type {ViewHoldState} */ ({ name: "closed" }),
   transition,
 });
 
-/** Whether a view in `state` has one of the Page's slots. */
+/** Whether a view in `state` has one of the Page's slots.
+ * @param {ViewHoldState} state
+ * @returns {boolean} */
 export const slotted = (state) => state.name === "held" || state.name === "closing";

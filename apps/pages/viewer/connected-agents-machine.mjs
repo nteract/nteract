@@ -1,3 +1,4 @@
+// @ts-check
 // The Connected agents dialog (ConnectedAgents.jsx): the account's agent
 // connections, Disconnect for each, and Sign out everywhere.
 //
@@ -39,6 +40,41 @@
 //   { type: "finish" }           forget account data and leave
 //   { type: "dismiss" }          close the dialog
 
+/**
+ * @typedef {{ id: string; [key: string]: unknown }} ConnectedAgentGrant
+ * @typedef {"loading" | "ready" | "failed" | "unavailable"} AgentListStatus
+ * @typedef {{ status: AgentListStatus; agents: ConnectedAgentGrant[]; message: string }} AgentListState
+ * @typedef {"browsing" | "confirming" | "signing_out" | "done"} ConnectedAgentsStateName
+ * @typedef {{
+ *   name: ConnectedAgentsStateName;
+ *   list: AgentListState;
+ *   revoking: string | null;
+ *   error: string;
+ * }} ConnectedAgentsState
+ * @typedef {
+ *   | { type: "loaded"; agents?: ConnectedAgentGrant[] }
+ *   | { type: "loadFailed"; message?: string; unavailable?: boolean }
+ *   | { type: "retry" }
+ *   | { type: "revoke"; id: string }
+ *   | { type: "revoked"; id: string }
+ *   | { type: "revokeFailed"; id: string; message?: string }
+ *   | { type: "confirm" }
+ *   | { type: "cancel" }
+ *   | { type: "signOut" }
+ *   | { type: "signedOut" }
+ *   | { type: "signOutFailed"; message?: string }
+ *   | { type: "close" }
+ * } ConnectedAgentsEvent
+ * @typedef {
+ *   | { type: "load" }
+ *   | { type: "unavailable" }
+ *   | { type: "revoke"; id: string }
+ *   | { type: "signOut" }
+ *   | { type: "finish" }
+ *   | { type: "dismiss" }
+ * } ConnectedAgentsEffect
+ */
+
 export const STATES = Object.freeze(["browsing", "confirming", "signing_out", "done"]);
 export const EVENTS = Object.freeze([
   "loaded",
@@ -55,8 +91,10 @@ export const EVENTS = Object.freeze([
   "close",
 ]);
 
+/** @param {string | undefined} message */
 const failure = (message) => message || "Something went wrong. Try again.";
 
+/** @returns {ConnectedAgentsState} */
 export const initialAgents = () => ({
   name: "browsing",
   list: { status: "loading", agents: [], message: "" },
@@ -64,16 +102,25 @@ export const initialAgents = () => ({
   error: "",
 });
 
-/** The effects that start the dialog: the list loads. */
+/** The effects that start the dialog: the list loads.
+ * @returns {ConnectedAgentsEffect[]} */
 export const openingEffects = () => [{ type: "load" }];
 
-/** Whether a write is in flight, so the dialog must stay open. */
+/** Whether a write is in flight, so the dialog must stay open.
+ * @param {ConnectedAgentsState} state */
 export const agentsBusy = (state) => state.revoking !== null || state.name === "signing_out";
 
+/**
+ * @param {ConnectedAgentsState} state
+ * @returns {{ state: ConnectedAgentsState; effects: ConnectedAgentsEffect[] }}
+ */
 const stay = (state) => ({ state, effects: [] });
 
 /** The next state and its effects. Pure: an event that changes nothing
- * returns the same state object and no effects. */
+ * returns the same state object and no effects.
+ * @param {ConnectedAgentsState} state
+ * @param {ConnectedAgentsEvent | null | undefined} event
+ * @returns {{ state: ConnectedAgentsState; effects: ConnectedAgentsEffect[] }} */
 export function transition(state, event) {
   switch (event?.type) {
     case "loaded":
@@ -84,6 +131,7 @@ export function transition(state, event) {
           state: { ...state, list: { status: "unavailable", agents: [], message: "" } },
           effects: [{ type: "unavailable" }],
         };
+      /** @type {AgentListState} */
       const list =
         event.type === "loaded"
           ? { status: "ready", agents: [...(event.agents ?? [])], message: "" }

@@ -1,4 +1,43 @@
+// @ts-check
 import { defineMachine, reject } from "../shared/machine.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {{
+ *   latest: string | null;
+ *   durable: string | null;
+ *   flushedAt: number | null;
+ *   attempt: number;
+ * }} ContentActivityFields
+ * @typedef {(ContentActivityFields & { name: "idle" })
+ *   | (ContentActivityFields & { name: "waiting"; dueAt: number })
+ *   | (ContentActivityFields & { name: "flushQueued" })
+ *   | (ContentActivityFields & { name: "flushing"; value: string })
+ *   | (ContentActivityFields & { name: "stopped" })
+ * } ContentActivityState
+ * @typedef {{ type: "restored"; value: string; now: number }
+ *   | { type: "changed"; now: number }
+ *   | { type: "start" }
+ *   | { type: "due"; now: number }
+ *   | { type: "flushed"; now: number }
+ *   | { type: "failed"; now: number }
+ *   | { type: "stop" }
+ * } ContentActivityEvent
+ * @typedef {{ type: "arm"; at: number }
+ *   | { type: "flush"; value: string }
+ *   | { type: "cancel" }
+ * } ContentActivityEffect
+ * @typedef {ReturnType<typeof setTimeout> | number | { unref?: () => void }} TimerHandle
+ * @typedef {{
+ *   storage: PagesDurableObjectStorage;
+ *   report: (value: string) => Promise<void> | void;
+ *   hold?: (work: Promise<unknown>) => void;
+ *   onError?: (error: unknown) => void;
+ *   now?: () => number;
+ *   setTimer?: (fn: () => void, ms: number) => TimerHandle;
+ *   clearTimer?: (timer: TimerHandle) => void;
+ * }} ContentActivityOptions
+ */
 
 /**
  * When a Page's content last changed, as its host records and reports it.
@@ -63,55 +102,103 @@ export const CONTENT_ACTIVITY_MAX_SKEW_MS = 5 * 60_000;
 // Exactly `Date#toISOString`'s format: listings compare these as strings, so
 // the latest is the lexical max only while every value has the same shape.
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-/** A timestamp as listings store and compare it. */
+/** A timestamp as listings store and compare it.
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 export const validTime = (value) =>
   typeof value === "string" && isoTime.test(value) && Number.isFinite(Date.parse(value));
-/** The later of two timestamps; null when neither is one. */
+/** The later of two timestamps; null when neither is one.
+ * @param {unknown} a
+ * @param {unknown} b
+ * @returns {string | null}
+ */
 export const laterTime = (a, b) => {
   const x = validTime(a) ? a : null;
   const y = validTime(b) ? b : null;
   return x === null ? y : y === null ? x : x < y ? y : x;
 };
-/** True when `value` is further ahead of `now` (ms) than clocks may skew. */
+/** True when `value` is further ahead of `now` (ms) than clocks may skew.
+ * @param {unknown} value
+ * @param {number} now
+ * @returns {boolean}
+ */
 export const aheadOfClock = (value, now) =>
   validTime(value) && Date.parse(value) > now + CONTENT_ACTIVITY_MAX_SKEW_MS;
 /** `value` when it's a timestamp a writer whose clock reads `now` may store,
  * otherwise null: a time from a clock running ahead would pin the Page to the
- * top of activity listings until real time caught up. */
+ * top of activity listings until real time caught up.
+ * @param {unknown} value
+ * @param {number} [now]
+ * @returns {string | null}
+ */
 export const acceptedTime = (value, now = Date.now()) =>
   validTime(value) && !aheadOfClock(value, now) ? value : null;
 
-/** Delay before retry `attempt` (1 for the first failure). */
+/** Delay before retry `attempt` (1 for the first failure).
+ * @param {number} attempt
+ * @returns {number}
+ */
 export const retryDelay = (attempt) =>
   Math.min(CONTENT_ACTIVITY_INTERVAL_MS * 2 ** (attempt - 1), CONTENT_ACTIVITY_MAX_BACKOFF_MS);
 
-/** True when `patches` touch the Page's title or blocks. */
+/** True when `patches` touch the Page's title or blocks.
+ * @param {unknown} patches
+ * @returns {boolean}
+ */
 export const changesContent = (patches) =>
   Array.isArray(patches) &&
   patches.some((patch) => patch?.path?.[0] === "title" || patch?.path?.[0] === "blocks");
 
+/** @param {number} now */
 const iso = (now) => new Date(now).toISOString();
+/**
+ * @param {ContentActivityFields} state
+ * @returns {ContentActivityFields}
+ */
 const base = ({ latest, durable, flushedAt, attempt }) => ({ latest, durable, flushedAt, attempt });
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const time = (value, label) => {
   if (value !== null && !validTime(value)) throw Error(`${label} must be an ISO time or null`);
 };
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const ms = (value, label) => {
-  if (!Number.isSafeInteger(value) || value < 0) throw Error(`${label} must be a time in ms`);
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw Error(`${label} must be a time in ms`);
 };
+/** @param {Record<string, unknown>} state */
 const fields = (state) => {
   time(state.latest, "latest");
   time(state.durable, "durable");
   if (state.flushedAt !== null) ms(state.flushedAt, "flushedAt");
-  if (!Number.isSafeInteger(state.attempt) || state.attempt < 0)
+  if (
+    typeof state.attempt !== "number" ||
+    !Number.isSafeInteger(state.attempt) ||
+    state.attempt < 0
+  )
     throw Error("attempt must be a count");
 };
+/** @param {Record<string, unknown>} event */
 const at = (event) => ms(event.now, "now");
 
+/** @type {import("../shared/machine.mjs").Machine<ContentActivityState, ContentActivityEvent, ContentActivityEffect>} */
 export const contentActivityMachine = defineMachine({
   name: "content-activity",
   states: ["idle", "waiting", "flushQueued", "flushing", "stopped"],
   events: ["restored", "changed", "start", "due", "flushed", "failed", "stop"],
-  initial: { name: "idle", latest: null, durable: null, flushedAt: null, attempt: 0 },
+  initial: /** @type {ContentActivityState} */ ({
+    name: "idle",
+    latest: null,
+    durable: null,
+    flushedAt: null,
+    attempt: 0,
+  }),
   unreachable: [
     ["waiting", "restored", "the host restores before it observes a change"],
     ["flushQueued", "restored", "the host restores before it observes a change"],
@@ -166,12 +253,28 @@ export const contentActivityMachine = defineMachine({
   },
   transition(state, event) {
     if (state.name === "stopped") return reject(state, "the Page host stopped");
-    const flush = (fieldsNow) => ({
-      state: { name: "flushing", ...fieldsNow, value: fieldsNow.latest },
-      effects: [{ type: "flush", value: fieldsNow.latest }],
-    });
+    /**
+     * @param {ContentActivityFields} fieldsNow
+     * @returns {import("../shared/machine.mjs").TransitionResult<ContentActivityState, ContentActivityEffect>}
+     */
+    const flush = (fieldsNow) => {
+      const value = /** @type {string} */ (fieldsNow.latest);
+      return {
+        state: { name: "flushing", ...fieldsNow, value },
+        effects: [{ type: "flush", value }],
+      };
+    };
     // A change may come from a context that can't run work (see above).
+    /**
+     * @param {ContentActivityFields} fieldsNow
+     * @returns {import("../shared/machine.mjs").TransitionResult<ContentActivityState, ContentActivityEffect>}
+     */
     const queue = (fieldsNow) => ({ state: { name: "flushQueued", ...fieldsNow }, effects: [] });
+    /**
+     * @param {ContentActivityFields} fieldsNow
+     * @param {number} dueAt
+     * @returns {import("../shared/machine.mjs").TransitionResult<ContentActivityState, ContentActivityEffect>}
+     */
     const wait = (fieldsNow, dueAt) => ({
       state: { name: "waiting", ...fieldsNow, dueAt },
       effects: [{ type: "arm", at: dueAt }],
@@ -220,9 +323,11 @@ export const contentActivityMachine = defineMachine({
         return flush(base(state));
       }
       case "flushed": {
+        const flushing =
+          /** @type {ContentActivityFields & { name: "flushing"; value: string }} */ (state);
         const next = {
-          ...base(state),
-          durable: laterTime(state.durable, state.value),
+          ...base(flushing),
+          durable: laterTime(flushing.durable, flushing.value),
           flushedAt: event.now,
           attempt: 0,
         };
@@ -246,15 +351,24 @@ export const contentActivityMachine = defineMachine({
  * tests pass their own to lose a timer as celld does.
  */
 export class ContentActivity {
+  /** @type {ContentActivityState} */
   #state = contentActivityMachine.initial;
+  /** @type {TimerHandle | undefined} */
   #timer;
+  /** @type {(() => void) | undefined} */
   #timerDone;
+  /** @type {Promise<void> | undefined} */
   #restored;
   /** Effects `changed()` stepped to but didn't run, at most one per type:
-   * only `arm`, since a change queues a flush in the machine instead. */
+   * only `arm`, since a change queues a flush in the machine instead.
+   * @type {ContentActivityEffect[]}
+   */
   #deferred = [];
-  /** Resolvers for `serve()` loops waiting for deferred effects. */
+  /** Resolvers for `serve()` loops waiting for deferred effects.
+   * @type {Set<() => void>}
+   */
   #waiters = new Set();
+  /** @param {ContentActivityOptions} options */
   constructor({
     storage,
     report,
@@ -262,7 +376,7 @@ export class ContentActivity {
     onError = () => {},
     now = () => Date.now(),
     setTimer = (fn, ms) => setTimeout(fn, ms),
-    clearTimer = (timer) => clearTimeout(timer),
+    clearTimer = (timer) => clearTimeout(/** @type {ReturnType<typeof setTimeout>} */ (timer)),
   }) {
     this.storage = storage;
     this.report = report;
@@ -292,7 +406,9 @@ export class ContentActivity {
   /** Read the stored time once. Call before observing changes. */
   restore() {
     this.#restored ??= (async () => {
-      const stored = await this.storage.get(CONTENT_ACTIVITY_KEY);
+      const stored = /** @type {{ content_updated_at?: unknown } | undefined} */ (
+        await this.storage.get(CONTENT_ACTIVITY_KEY)
+      );
       if (validTime(stored?.content_updated_at) && this.#state.name === "idle")
         this.#step({ type: "restored", value: stored.content_updated_at, now: this.now() });
     })();
@@ -320,7 +436,9 @@ export class ContentActivity {
 
   /** From a live request that stays open, such as a resident socket's: pump
    * whenever `changed()` defers effects, until `until` settles or the host
-   * stops. Its continuations run in the caller's request. */
+   * stops. Its continuations run in the caller's request.
+   * @param {Promise<unknown>} until
+   */
   async serve(until) {
     let open = true;
     const close = () => {
@@ -330,7 +448,7 @@ export class ContentActivity {
     until.then(close, close);
     while (open && this.#state.name !== "stopped") {
       if (this.pending) this.pump();
-      await new Promise((resolve) => this.#waiters.add(resolve));
+      await new Promise((resolve) => this.#waiters.add(/** @type {() => void} */ (resolve)));
     }
   }
 
@@ -346,6 +464,10 @@ export class ContentActivity {
     for (const resolve of waiters) resolve();
   }
 
+  /**
+   * @param {ContentActivityEvent} event
+   * @param {{ defer?: boolean }} [options]
+   */
   #step(event, { defer = false } = {}) {
     const result = contentActivityMachine.step(this.#state, event);
     this.#state = result.state;
@@ -357,6 +479,7 @@ export class ContentActivity {
     if (result.effects.length || result.state.name === "flushQueued") this.#wake();
   }
 
+  /** @param {readonly ContentActivityEffect[]} effects */
   #run(effects) {
     for (const effect of effects) {
       if (effect.type === "arm") this.#arm(effect.at);
@@ -369,12 +492,14 @@ export class ContentActivity {
     }
   }
 
+  /** @param {number} at */
   #arm(at) {
     this.#clearTimer();
     const delay = Math.max(0, at - this.now());
-    let done;
+    /** @type {() => void} */
+    let done = () => {};
     const fired = new Promise((resolve) => {
-      done = resolve;
+      done = /** @type {() => void} */ (resolve);
     });
     this.#timerDone = done;
     this.#timer = this.setTimer(() => {
@@ -390,7 +515,7 @@ export class ContentActivity {
     }, delay);
     // A Durable Object stays resident while it serves; Node and tests don't
     // stay up for it.
-    this.#timer?.unref?.();
+    /** @type {{ unref?: () => void } | undefined} */ (this.#timer)?.unref?.();
     // The window's end flushes in this live request. A retry backoff can be
     // fifteen minutes, longer than a request should stay open.
     if (delay <= CONTENT_ACTIVITY_INTERVAL_MS) this.hold(fired);
@@ -403,19 +528,24 @@ export class ContentActivity {
     this.#timerDone = undefined;
   }
 
+  get #stopped() {
+    return this.#state.name === "stopped";
+  }
+
+  /** @param {string} value */
   async #flush(value) {
     try {
       await this.storage.put(CONTENT_ACTIVITY_KEY, { content_updated_at: value });
       // Stopped while storing: the host deletes the key after this put.
-      if (this.#state.name === "stopped") return;
+      if (this.#stopped) return;
       await this.report(value);
     } catch (error) {
-      if (this.#state.name === "stopped") return;
+      if (this.#stopped) return;
       this.onError(error);
       this.#step({ type: "failed", now: this.now() });
       return;
     }
-    if (this.#state.name === "stopped") return;
+    if (this.#stopped) return;
     this.#step({ type: "flushed", now: this.now() });
   }
 }

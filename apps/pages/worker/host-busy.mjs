@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * celld's per-cell request limit, made legible.
  *
@@ -25,21 +26,34 @@
  * thrown error is rethrown unchanged.
  */
 
+/**
+ * @typedef {boolean | "lease" | undefined} RepeatSafety
+ */
+
 export const HOST_BUSY_TEXT = "cell request limit reached";
 
 /** What a refusal names, by the namespace the gateway called. */
+/** @type {Readonly<Record<string, string>>} */
 const SUBJECTS = Object.freeze({
   PAGES: "This Page",
   CATALOGS: "Your account's Catalog",
   PROJECTS: "This Project",
 });
-const subjectOf = (binding) => SUBJECTS[binding] ?? "This Pages object";
+/**
+ * @param {string | undefined} binding
+ * @returns {string}
+ */
+const subjectOf = (binding) => (binding && SUBJECTS[binding]) || "This Pages object";
 
+/**
+ * @param {string} subject
+ * @returns {string}
+ */
 const busyMessage = (subject) =>
   `${subject} is answering as many requests as it can right now; it did not run this one. Retry after retry_after_ms with the same nonce and arguments, and back off exponentially if it repeats.`;
 
 export const PAGE_BUSY = Object.freeze({
-  code: "page_busy",
+  code: /** @type {const} */ ("page_busy"),
   status: 503,
   // celld's refusal: its in-flight count drops as soon as requests finish.
   retryAfterMs: 1000,
@@ -52,15 +66,22 @@ export const PAGE_BUSY = Object.freeze({
  * says overloaded calls should not be retried, because a retry adds to the
  * overload. A caller that does retry waits longer than after celld's refusal,
  * and the jitter spreads callers that were refused together.
+ * @param {() => number} [random]
+ * @returns {number}
  */
 export function overloadRetryAfterMs(random = Math.random) {
   return (2 + Math.min(3, Math.floor(random() * 4))) * 1000;
 }
 
-/** How a request may be repeated after a lost answer, as `withinToolDeadline`
+/**
+ * How a request may be repeated after a lost answer, as `withinToolDeadline`
  * and `safeToRepeat` say it: `true` (a read, or a write whose receipt
  * replays), `false` (a write without a valid nonce) or `"lease"` (a progress
- * creation). `undefined` is a request outside the tool API. */
+ * creation). `undefined` is a request outside the tool API.
+ * @param {string} subject
+ * @param {RepeatSafety} [safe]
+ * @returns {string}
+ */
 const transientMessage = (subject, safe) => {
   const failed = `${subject} failed before it answered, for example while it restarted.`;
   if (safe === true)
@@ -76,7 +97,7 @@ const transientMessage = (subject, safe) => {
  * overload, the object may have started the request, so only a retry that
  * replays its receipt is blind. */
 export const PAGE_TRANSIENT_FAILURE = Object.freeze({
-  code: "page_transient_failure",
+  code: /** @type {const} */ ("page_transient_failure"),
   status: 503,
   retryAfterMs: 1000,
   message: transientMessage(SUBJECTS.PAGES),
@@ -85,7 +106,11 @@ export const PAGE_TRANSIENT_FAILURE = Object.freeze({
 /** Every code the gateway answers a saturated or failed object with. */
 export const HOST_REFUSAL_CODES = Object.freeze([PAGE_BUSY.code, PAGE_TRANSIENT_FAILURE.code]);
 
-/** Only a short plain-text 503 can be celld's refusal; a JSON body is ours. */
+/**
+ * Only a short plain-text 503 can be celld's refusal; a JSON body is ours.
+ * @param {Response} response
+ * @returns {boolean}
+ */
 function mayBeHostRefusal(response) {
   if (response.status !== PAGE_BUSY.status || response.body === null) return false;
   const type = (response.headers.get("content-type") ?? "").toLowerCase();
@@ -94,6 +119,11 @@ function mayBeHostRefusal(response) {
   return length === null || Number(length) <= 128;
 }
 
+/**
+ * @param {{ code: string; status: number; message: string; retryable?: boolean }} spec
+ * @param {number} retryAfterMs
+ * @returns {Response}
+ */
 function refusalResponse({ code, status, message, retryable = true }, retryAfterMs) {
   return new Response(
     JSON.stringify({
@@ -113,18 +143,27 @@ function refusalResponse({ code, status, message, retryable = true }, retryAfter
   );
 }
 
-/** The JSON refusal for a Page, Catalog or Project at its request limit. */
+/**
+ * The JSON refusal for a Page, Catalog or Project at its request limit.
+ * @param {{ retryAfterMs?: number; binding?: string }} [options]
+ * @returns {Response}
+ */
 export function pageBusyResponse({ retryAfterMs = PAGE_BUSY.retryAfterMs, binding } = {}) {
   return refusalResponse({ ...PAGE_BUSY, message: busyMessage(subjectOf(binding)) }, retryAfterMs);
 }
 
 // The transient refusals this module made, by the binding they name, so the
 // tool API can restate one for the request's repeat safety.
+/** @type {WeakMap<Response, string | undefined>} */
 const transientRefusals = new WeakMap();
 
-/** The JSON refusal for a transient failure between the gateway and an
+/**
+ * The JSON refusal for a transient failure between the gateway and an
  * object. Only a request that is safe to repeat (or one outside the tool
- * API) is `retryable`. */
+ * API) is `retryable`.
+ * @param {{ retryAfterMs?: number; binding?: string; safe?: RepeatSafety }} [options]
+ * @returns {Response}
+ */
 export function pageTransientFailureResponse({
   retryAfterMs = PAGE_TRANSIENT_FAILURE.retryAfterMs,
   binding,
@@ -142,24 +181,38 @@ export function pageTransientFailureResponse({
   return response;
 }
 
-/** `response`, or for a transient refusal, the same refusal stated for a
+/**
+ * `response`, or for a transient refusal, the same refusal stated for a
  * tool request's repeat safety (`safeToRepeat`): a write without a nonce is told to
  * reconcile and is not retryable. `signal` is unused; the tool deadline
- * passes it. */
+ * passes it.
+ * @param {Response} response
+ * @param {RepeatSafety} safe
+ * @param {AbortSignal} [_signal]
+ * @returns {Promise<Response>}
+ */
 export async function withRepeatSafety(response, safe, _signal) {
   if (transientRefusals.has(response))
     return pageTransientFailureResponse({ binding: transientRefusals.get(response), safe });
   return response;
 }
 
-/** The refusal for an error a stub fetch threw, or the error rethrown.
+/**
+ * The refusal for an error a stub fetch threw, or the error rethrown.
  * `overloaded` wins over `retryable`: an overloaded object did not run the
  * request, and its refusal asks for a longer, jittered wait
  * (`overloadRetryAfterMs`). `binding` names the namespace in the message and
- * the log line; nothing from the error's message is logged. */
+ * the log line; nothing from the error's message is logged.
+ * @param {unknown} error
+ * @param {string} [binding]
+ * @returns {Response}
+ */
 export function legibleHostError(error, binding) {
-  const overloaded = error?.overloaded === true;
-  if (!overloaded && error?.retryable !== true) throw error;
+  const err = /** @type {{ overloaded?: unknown; retryable?: unknown } | null | undefined} */ (
+    error
+  );
+  const overloaded = err?.overloaded === true;
+  if (!overloaded && err?.retryable !== true) throw error;
   console.warn(
     JSON.stringify({
       service: "nteract-pages-native",
@@ -178,6 +231,9 @@ export function legibleHostError(error, binding) {
  * returned untouched, body unread. The refusal body is tiny, so reading it
  * costs nothing; a 503 with another short text body passes through with its
  * bytes intact.
+ * @param {Response} response
+ * @param {string} [binding]
+ * @returns {Promise<Response>}
  */
 export async function legibleHostRefusal(response, binding) {
   if (!mayBeHostRefusal(response)) return response;
@@ -186,9 +242,15 @@ export async function legibleHostRefusal(response, binding) {
   return pageBusyResponse({ binding });
 }
 
-/** Wrap a Durable Object namespace so every stub fetch through it answers
+/**
+ * Wrap a Durable Object namespace so every stub fetch through it answers
  * celld's refusal, and Cloudflare's thrown overload and transient errors,
- * legibly. Other methods and properties pass through. */
+ * legibly. Other methods and properties pass through.
+ * @template T
+ * @param {T} namespace
+ * @param {string} [binding]
+ * @returns {T}
+ */
 export function legibleNamespace(namespace, binding) {
   if (!namespace || typeof namespace !== "object") return namespace;
   return new Proxy(namespace, {
@@ -196,16 +258,25 @@ export function legibleNamespace(namespace, binding) {
       const value = Reflect.get(target, property, target);
       if (typeof value !== "function") return value;
       if (property === "getByName" || property === "get")
-        return (...args) => legibleStub(value.apply(target, args), binding);
+        return (/** @type {unknown[]} */ ...args) =>
+          legibleStub(value.apply(target, args), binding);
       return value.bind(target);
     },
   });
 }
 
+/**
+ * @template T
+ * @param {T} stub
+ * @param {string} [binding]
+ * @returns {T}
+ */
 function legibleStub(stub, binding) {
   if (!stub || typeof stub !== "object") return stub;
+  /** @param {Response} response */
   const legible = (response) =>
     mayBeHostRefusal(response) ? legibleHostRefusal(response, binding) : response;
+  /** @param {unknown} error */
   const thrown = (error) => legibleHostError(error, binding);
   return new Proxy(stub, {
     get(target, property) {
@@ -214,14 +285,18 @@ function legibleStub(stub, binding) {
       if (property !== "fetch") return value.bind(target);
       // No extra turn for an answer that isn't the refusal: the caller's
       // deadline and body reader see the response as soon as the stub has it.
-      return (...args) => {
+      return (/** @type {unknown[]} */ ...args) => {
+        /** @type {unknown} */
         let result;
         try {
           result = value.apply(target, args);
         } catch (error) {
           return Promise.resolve().then(() => thrown(error));
         }
-        return typeof result?.then === "function" ? result.then(legible, thrown) : legible(result);
+        const thenable = /** @type {{ then?: unknown } | null | undefined} */ (result);
+        return typeof thenable?.then === "function"
+          ? /** @type {Promise<Response>} */ (result).then(legible, thrown)
+          : legible(/** @type {Response} */ (result));
       };
     },
   });
@@ -229,16 +304,26 @@ function legibleStub(stub, binding) {
 
 const LEGIBLE_NAMESPACES = new Set(["PAGES", "CATALOGS", "PROJECTS"]);
 
-/** The gateway's bindings, with every object namespace made legible. Other
- * bindings are read from `env` only when the gateway asks for them. */
+/**
+ * The gateway's bindings, with every object namespace made legible. Other
+ * bindings are read from `env` only when the gateway asks for them.
+ * @template T
+ * @param {T} env
+ * @returns {T}
+ */
 export function legibleEnv(env) {
   if (!env || typeof env !== "object") return env;
+  /** @type {Map<string, unknown>} */
   const wrapped = new Map();
   return new Proxy(env, {
     get(target, property, receiver) {
-      if (!LEGIBLE_NAMESPACES.has(property)) return Reflect.get(target, property, receiver);
+      if (typeof property !== "string" || !LEGIBLE_NAMESPACES.has(property))
+        return Reflect.get(target, property, receiver);
       if (!wrapped.has(property))
-        wrapped.set(property, legibleNamespace(target[property], property));
+        wrapped.set(
+          property,
+          legibleNamespace(/** @type {Record<string, unknown>} */ (target)[property], property),
+        );
       return wrapped.get(property);
     },
   });

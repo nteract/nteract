@@ -1,6 +1,26 @@
+// @ts-check
 import React from "react";
 import { Download } from "lucide-react";
 import { retiredCopies } from "./retired-copies.mjs";
+
+/**
+ * @typedef {{
+ *   deleted?: boolean;
+ *   revoked?: boolean;
+ *   retireFailed?: boolean;
+ *   retireProblem?: string;
+ *   recoveryArchived?: boolean;
+ *   closedRecovery?: unknown;
+ *   unarchivedCopy?: unknown;
+ * }} RetiredPageSession
+ * @typedef {{
+ *   session: RetiredPageSession;
+ *   recoveries: unknown[];
+ *   onDownload: (record: undefined, options: { bundle: boolean }) => void;
+ *   onRetry: () => void;
+ *   onHome: () => void;
+ * }} RetiredPageProps
+ */
 
 export const RETIRED_COPY =
   "The copy this browser kept is no longer shown. It was moved to this device's recovery archive.";
@@ -13,7 +33,8 @@ export const RETIRE_FAILED =
  * deleted (`session.deleted`). Nothing from the Page renders here, its title
  * included. The download bundles every copy this browser holds for the Page
  * (session.exportRecoveries): the stored checkpoint, other tabs' replicas,
- * earlier archives, and this tab's replica with its unsent comment drafts. */
+ * earlier archives, and this tab's replica with its unsent comment drafts.
+ * @param {RetiredPageProps} props */
 export function RetiredPage({ session, recoveries, onDownload, onRetry, onHome }) {
   const copies = retiredCopies(session, recoveries);
   const failed = session.retireFailed;

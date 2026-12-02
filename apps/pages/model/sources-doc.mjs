@@ -1,3 +1,4 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
 import { WRITER_LIMITS, boundedWriter } from "./author.mjs";
 import { validAssetId } from "../shared/image-assets.mjs";
@@ -15,6 +16,56 @@ import {
 } from "../shared/sources.mjs";
 
 export { MAX_SOURCE_NAME, MAX_SOURCES, MAX_SOURCE_IDS };
+
+/**
+ * @typedef {import("../types/pages.d.ts").SourcesDoc} SourcesDoc
+ * @typedef {import("./author.mjs").StoredAuthor} StoredAuthor
+ * @typedef {keyof typeof STATUS} SourceErrorCode
+ * @typedef {{
+ *   revision: string;
+ *   name: string;
+ *   media_type: string;
+ *   asset_id: string;
+ *   at: string;
+ *   by: StoredAuthor;
+ * }} SourceHistoryState
+ * @typedef {{
+ *   source_id: string;
+ *   name: string;
+ *   source_revision: string;
+ *   asset_id: string;
+ *   media_type: string;
+ * }} SourceSummary
+ * @typedef {SourceSummary & {
+ *   producer: { kind: string; at: string; by: StoredAuthor };
+ *   history: SourceHistoryState[];
+ *   history_truncated: boolean;
+ * }} SourceRecord
+ * @typedef {{
+ *   source_id: string;
+ *   at: string | null;
+ *   by: StoredAuthor | null;
+ * }} DeletedSourceRecord
+ * @typedef {{
+ *   op: "set_source";
+ *   source_id: string;
+ *   name: string;
+ *   asset_id?: string;
+ *   text?: string;
+ *   media_type?: string;
+ *   source_revision: string | null;
+ * }} SetSourceOperation
+ * @typedef {{
+ *   op: "delete_source";
+ *   source_id: string;
+ *   source_revision: string;
+ * }} DeleteSourceOperation
+ * @typedef {SetSourceOperation | DeleteSourceOperation} SourceOperation
+ * @typedef {(
+ *   | { op: "set_source"; source_id: string; source_revision: string }
+ *   | { op: "delete_source"; source_id: string }
+ * )} SourceEditReceipt
+ */
 
 /** A Page's named sources live in their own Automerge document, the
  * `pages.sources` type, which only the Page's host writes. Its shape:
@@ -74,19 +125,39 @@ const FIELDS = ["op", "source_id", "name", "asset_id", "text", "media_type", "so
 const DELETE_FIELDS = ["op", "source_id", "source_revision"];
 
 const STATUS = { invalid_source: 400, source_not_found: 404, stale_source: 409 };
+/**
+ * @param {SourceErrorCode} code
+ * @param {string} message
+ * @param {Record<string, unknown>} [details]
+ * @returns {never}
+ */
 function fail(code, message, details) {
   throw Object.assign(Error(message), { status: STATUS[code], code, ...(details && { details }) });
 }
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isMap = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 const validRevision = (value) =>
   typeof value === "string" && REVISION.test(value) && Number.isSafeInteger(Number(value));
-/** Whether `id` is a well-formed source id. */
+/** Whether `id` is a well-formed source id.
+ * @param {unknown} id
+ * @returns {id is string}
+ */
 export const validSourceId = (id) =>
   typeof id === "string" && SOURCE_ID.test(id) && !RESERVED.has(id);
 // The reserved ids an agent could otherwise write: the rest fail the pattern.
 const RESERVED_NAMED = [...RESERVED].filter((id) => SOURCE_ID.test(id)).join(" or ");
 
-/** Hex of 16 bytes: the genesis actor for a sources document. */
+/** Hex of 16 bytes: the genesis actor for a sources document.
+ * @param {string} uuid
+ * @returns {string}
+ */
 function genesisActor(uuid) {
   const hex = String(uuid).replaceAll("-", "").toLowerCase();
   if (!/^[0-9a-f]{32}$/.test(hex)) throw Error("Invalid sources document id");
@@ -96,10 +167,13 @@ function genesisActor(uuid) {
 /** The sources document's first change. A pure function of the document's
  * id, so writing it twice stores the same change: a host that stored the
  * document and crashed before recording it in the Page record imports the
- * identical genesis again. Nothing else writes with this actor. */
+ * identical genesis again. Nothing else writes with this actor.
+ * @param {string} uuid
+ * @returns {A.Doc<SourcesDoc>}
+ */
 export function sourcesGenesis(uuid) {
   return A.change(
-    A.init({ actor: genesisActor(uuid) }),
+    /** @type {A.Doc<SourcesDoc>} */ (A.init({ actor: genesisActor(uuid) })),
     { time: 0, message: "sources document" },
     (doc) => {
       doc.sources = {};
@@ -107,19 +181,35 @@ export function sourcesGenesis(uuid) {
   );
 }
 
-/** The source map of a sources document, or an empty object. */
-const sourceMap = (doc) => (isMap(doc?.sources) ? doc.sources : {});
+/** The source map of a sources document, or an empty object.
+ * @param {SourcesDoc | A.Doc<SourcesDoc> | null | undefined} doc
+ * @returns {Record<string, Record<string, unknown>>}
+ */
+const sourceMap = (doc) =>
+  isMap(doc?.sources) ? /** @type {Record<string, Record<string, unknown>>} */ (doc.sources) : {};
 
 const AUTHOR_FIELDS = ["principal", "displayName", "driver", "agent"];
 const AGENT_FIELDS = ["name", "model"];
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 const validTime = (value) =>
   typeof value === "string" && value.length <= 64 && !Number.isNaN(Date.parse(value));
 // A writer's labels are stored within WRITER_LIMITS (model/author.mjs). Each
 // of a source's 50 history states repeats its writer, so the limits keep a
 // single-source read inside read_page's default byte budget.
 export { WRITER_LIMITS };
+/**
+ * @param {unknown} value
+ * @param {number} max
+ * @returns {value is string}
+ */
 const within = (value, max) => typeof value === "string" && value.length <= max;
-/** Whether `by` is a writer author.mjs builds, within WRITER_LIMITS. */
+/** Whether `by` is a writer author.mjs builds, within WRITER_LIMITS.
+ * @param {unknown} by
+ * @returns {by is StoredAuthor}
+ */
 const validWriter = (by) =>
   isMap(by) &&
   Object.keys(by).every((key) => AUTHOR_FIELDS.includes(key)) &&
@@ -132,7 +222,10 @@ const validWriter = (by) =>
       (by.agent.name === undefined || within(by.agent.name, WRITER_LIMITS.agentName)) &&
       (by.agent.model === undefined || within(by.agent.model, WRITER_LIMITS.agentModel))));
 
-/** A plain copy of a stored writer. */
+/** A plain copy of a stored writer.
+ * @param {StoredAuthor} by
+ * @returns {StoredAuthor}
+ */
 const writerCopy = (by) => ({
   principal: by.principal,
   displayName: by.displayName,
@@ -145,7 +238,10 @@ export const SOURCE_HISTORY_LIMIT = 50;
 
 const STATE_FIELDS = ["revision", "name", "media_type", "asset_id", "at", "by"];
 /** A history state as a plain object, or undefined for one no host write
- * stores. */
+ * stores.
+ * @param {unknown} state
+ * @returns {SourceHistoryState | undefined}
+ */
 function stateOf(state) {
   if (
     !isMap(state) ||
@@ -167,7 +263,11 @@ function stateOf(state) {
     by: writerCopy(state.by),
   };
 }
-/** Whether two states record the same write, field for field. */
+/** Whether two states record the same write, field for field.
+ * @param {SourceHistoryState} a
+ * @param {SourceHistoryState} b
+ * @returns {boolean}
+ */
 const sameState = (a, b) =>
   a.revision === b.revision &&
   a.name === b.name &&
@@ -184,24 +284,34 @@ const sameState = (a, b) =>
  * queue, so no two writes share a base and one write's state is never split
  * across fields; an entry that doesn't hold this reads as invalid_source
  * rather than as a state no writer stored.
+ * @param {unknown} list
+ * @param {SourceHistoryState} present
+ * @returns {SourceHistoryState[] | undefined}
  */
 function historyOf(list, present) {
   if (!Array.isArray(list) || !list.length) return undefined;
+  /** @type {SourceHistoryState[]} */
   const states = [];
   for (const stored of list) {
     const state = stateOf(stored);
     if (!state) return undefined;
-    if (states.length && Number(state.revision) <= Number(states.at(-1).revision)) return undefined;
+    const prev = states.at(-1);
+    if (prev && Number(state.revision) <= Number(prev.revision)) return undefined;
     states.push(state);
   }
-  return sameState(states.at(-1), present) ? states : undefined;
+  const last = states.at(-1);
+  return last && sameState(last, present) ? states : undefined;
 }
 
 /** One stored source as an agent reads it, or an invalid_source refusal for
- * a record no host write produces. */
+ * a record no host write produces.
+ * @param {string} id
+ * @param {unknown} entry
+ * @returns {SourceRecord}
+ */
 function project(id, entry) {
-  const current = entry?.current;
-  const producer = entry?.producer;
+  const current = isMap(entry) ? entry.current : undefined;
+  const producer = isMap(entry) ? entry.producer : undefined;
   if (
     !isMap(entry) ||
     !validSourceName(entry.name) ||
@@ -242,7 +352,11 @@ function project(id, entry) {
 
 /** One source, with its producer and history. A malformed id is
  * invalid_source and an unknown one source_not_found. `doc` may be
- * undefined: a Page with no sources document holds no source. */
+ * undefined: a Page with no sources document holds no source.
+ * @param {SourcesDoc | A.Doc<SourcesDoc> | null | undefined} doc
+ * @param {unknown} sourceId
+ * @returns {SourceRecord}
+ */
 export function readSource(doc, sourceId) {
   if (!validSourceId(sourceId)) fail("invalid_source", "Invalid source ID");
   const sources = sourceMap(doc);
@@ -253,7 +367,11 @@ export function readSource(doc, sourceId) {
 
 /** A retired source id's tombstone: `{ source_id, at, by }`, with `at` and
  * `by` null for a tombstone that holds no valid time and writer. Null for an
- * id that names an active source or none. */
+ * id that names an active source or none.
+ * @param {SourcesDoc | A.Doc<SourcesDoc> | null | undefined} doc
+ * @param {unknown} sourceId
+ * @returns {DeletedSourceRecord | null}
+ */
 export function deletedSource(doc, sourceId) {
   const sources = sourceMap(doc);
   if (!validSourceId(sourceId) || !Object.hasOwn(sources, sourceId)) return null;
@@ -265,7 +383,10 @@ export function deletedSource(doc, sourceId) {
 }
 
 /** Every source, ordered by id, without producers or history. Empty for a
- * Page with no sources document. */
+ * Page with no sources document.
+ * @param {SourcesDoc | A.Doc<SourcesDoc> | null | undefined} doc
+ * @returns {SourceSummary[]}
+ */
 export function listSources(doc) {
   const sources = sourceMap(doc);
   return Object.keys(sources)
@@ -282,12 +403,18 @@ export function listSources(doc) {
     });
 }
 
-/** The UTF-8 bytes of a set_source operation's inline `text`. */
+/** The UTF-8 bytes of a set_source operation's inline `text`.
+ * @param {{ text: string }} op
+ * @returns {Uint8Array}
+ */
 export const inlineTextBytes = (op) => new TextEncoder().encode(op.text);
 
 /** The UTF-8 length of `text`, counted without encoding it, or -1 when it
  * holds a lone surrogate: a string TextEncoder would store as other bytes
- * (U+FFFD) than the ones the caller wrote. */
+ * (U+FFFD) than the ones the caller wrote.
+ * @param {string} text
+ * @returns {number}
+ */
 function utf8Length(text) {
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {
@@ -309,7 +436,10 @@ function utf8Length(text) {
  * quotes and escapes included: a control character takes six bytes, a quote,
  * backslash or newline two. A batch's inline text is capped in these bytes,
  * so a batch within INLINE_SOURCE_BATCH_MAX_BYTES fits the host's 1 MiB tool
- * request when it is sent as JSON.stringify writes it. */
+ * request when it is sent as JSON.stringify writes it.
+ * @param {string} text
+ * @returns {number}
+ */
 export const inlineTextJsonBytes = (text) => utf8Length(JSON.stringify(text));
 
 const UPLOAD_INSTEAD = "Upload a larger file with create_page_asset_upload and pass its asset_id.";
@@ -317,10 +447,13 @@ const UPLOAD_INSTEAD = "Upload a larger file with create_page_asset_upload and p
 /** Refuse inline `text` that isn't a well-formed, non-empty string within
  * INLINE_SOURCE_MAX_BYTES of UTF-8, or a `media_type` set_source can't take
  * inline. The content checks an upload of the same bytes gets come when the
- * host stores them. */
+ * host stores them.
+ * @param {Record<string, unknown>} op
+ * @returns {void}
+ */
 function checkInlineText(op) {
   if (typeof op.text !== "string") fail("invalid_source", "text is the source's content, a string");
-  if (!INLINE_SOURCE_MEDIA_TYPES.includes(op.media_type))
+  if (typeof op.media_type !== "string" || !INLINE_SOURCE_MEDIA_TYPES.includes(op.media_type))
     fail(
       "invalid_source",
       `media_type with text is exactly one of ${INLINE_SOURCE_MEDIA_TYPES.join(", ")}, with no parameters. Upload other files with create_page_asset_upload.`,
@@ -343,7 +476,10 @@ function checkInlineText(op) {
  * INLINE_SOURCE_BATCH_MAX_BYTES as JSON (inlineTextJsonBytes). Operations
  * whose text isn't a string are left to validateSourceOperation. The gateway
  * checks this before it forwards a batch, so a batch the host would read past
- * its request limit is refused with this message, not a bare 413. */
+ * its request limit is refused with this message, not a bare 413.
+ * @param {unknown} operations
+ * @returns {void}
+ */
 export function checkInlineBatchSize(operations) {
   if (!Array.isArray(operations)) return;
   let bytes = 0;
@@ -359,9 +495,12 @@ export function checkInlineBatchSize(operations) {
 
 /** Refuse a source operation with an unknown or malformed field. A
  * set_source names its content by `asset_id`, or carries it as `text` with
- * its `media_type`. */
+ * its `media_type`.
+ * @param {unknown} op
+ * @returns {SourceOperation}
+ */
 export function validateSourceOperation(op) {
-  if (!isMap(op) || !["set_source", "delete_source"].includes(op.op))
+  if (!isMap(op) || (op.op !== "set_source" && op.op !== "delete_source"))
     fail("invalid_source", "Not a source operation");
   const fields = op.op === "delete_source" ? DELETE_FIELDS : FIELDS;
   const unknown = Object.keys(op).find((field) => !fields.includes(field));
@@ -371,7 +510,7 @@ export function validateSourceOperation(op) {
   if (op.op === "delete_source") {
     if (!validRevision(op.source_revision))
       fail("invalid_source", "delete_source requires the source_revision you read");
-    return op;
+    return /** @type {DeleteSourceOperation} */ (op);
   }
   if (!validSourceName(op.name))
     fail("invalid_source", `name must be 1 to ${MAX_SOURCE_NAME} characters, not only spaces`);
@@ -398,28 +537,40 @@ export function validateSourceOperation(op) {
       "invalid_source",
       "source_revision is the source's revision from read_page, or null to create the source",
     );
-  return op;
+  return /** @type {SetSourceOperation} */ (op);
 }
 
 /** Validate a batch of set_source operations: each well-formed, no source
  * named twice, and inline text within INLINE_SOURCE_BATCH_MAX_BYTES as JSON.
- * Returns the asset ids the batch names by asset_id. */
+ * Returns the asset ids the batch names by asset_id.
+ * @param {unknown} operations
+ * @returns {string[]}
+ */
 export function validateSourceBatch(operations) {
   if (!Array.isArray(operations) || !operations.length)
     fail("invalid_source", "Provide at least one set_source operation");
+  /** @type {Set<string>} */
   const ids = new Set();
+  /** @type {SourceOperation[]} */
+  const validated = [];
   for (const op of operations) {
-    validateSourceOperation(op);
-    if (ids.has(op.source_id))
+    const valid = validateSourceOperation(op);
+    if (ids.has(valid.source_id))
       fail("invalid_source", "A batch cannot change the same source twice");
-    ids.add(op.source_id);
+    ids.add(valid.source_id);
+    validated.push(valid);
   }
-  checkInlineBatchSize(operations);
+  checkInlineBatchSize(validated);
   return [
     ...new Set(
-      operations
-        .filter((op) => op.op === "set_source" && Object.hasOwn(op, "asset_id"))
-        .map((op) => op.asset_id),
+      validated
+        .filter(
+          (op) =>
+            op.op === "set_source" &&
+            Object.hasOwn(op, "asset_id") &&
+            typeof op.asset_id === "string",
+        )
+        .map((op) => /** @type {string} */ (/** @type {SetSourceOperation} */ (op).asset_id)),
     ),
   ];
 }
@@ -433,6 +584,10 @@ export function validateSourceBatch(operations) {
  * the revision its caller saw (null creates), then mints the next revision
  * and appends the new state to the source's history. Returns the receipt's
  * per-operation edits.
+ * @param {SourcesDoc} doc
+ * @param {readonly SourceOperation[]} operations
+ * @param {{ mediaTypes: ReadonlyMap<string, string>; by: StoredAuthor; at?: string }} options
+ * @returns {SourceEditReceipt[]}
  */
 export function setSources(
   doc,
@@ -452,11 +607,13 @@ export function setSources(
       sources[id] = { deleted: true, at, by: writerCopy(by) };
       return { op: "delete_source", source_id: id };
     }
-    const mediaType = mediaTypes.get(op.asset_id);
-    if (typeof mediaType !== "string") throw Error("A source's asset has no checked media type");
+    const assetId = op.asset_id;
+    const mediaType = assetId !== undefined ? mediaTypes.get(assetId) : undefined;
+    if (typeof mediaType !== "string" || typeof assetId !== "string")
+      throw Error("A source's asset has no checked media type");
     const revision = String(previous ? Number(previous.source_revision) + 1 : 1);
     const name = op.name.trim();
-    const current = { media_type: mediaType, asset_id: op.asset_id };
+    const current = { media_type: mediaType, asset_id: assetId };
     const producer = { kind: "upload", at, by: writerCopy(by) };
     const state = { revision, name, ...current, at, by: writerCopy(by) };
     if (!previous) sources[id] = { name, revision, current, producer, history: [state] };
@@ -467,9 +624,10 @@ export function setSources(
       if (previous.asset_id !== current.asset_id || previous.media_type !== current.media_type)
         entry.current = current;
       entry.producer = producer;
-      entry.history.push(state);
-      const excess = entry.history.length - SOURCE_HISTORY_LIMIT;
-      if (excess > 0) entry.history.splice(0, excess);
+      const history = /** @type {SourceHistoryState[]} */ (entry.history);
+      history.push(state);
+      const excess = history.length - SOURCE_HISTORY_LIMIT;
+      if (excess > 0) history.splice(0, excess);
     }
     return { op: "set_source", source_id: id, source_revision: revision };
   });
@@ -481,14 +639,18 @@ export function setSources(
  * source_revision against the source it names. `doc` may be a sources
  * document's genesis, for a Page that has none yet. Returns each operation's
  * current source, or null for one it creates.
+ * @param {SourcesDoc | A.Doc<SourcesDoc> | null | undefined} doc
+ * @param {unknown} operations
+ * @returns {(SourceRecord | null)[]}
  */
 export function checkSources(doc, operations) {
   validateSourceBatch(operations);
+  const ops = /** @type {SourceOperation[]} */ (operations);
   const sources = sourceMap(doc);
-  const created = operations.filter(
+  const created = ops.filter(
     (op) => op.op === "set_source" && !Object.hasOwn(sources, op.source_id),
   ).length;
-  const removed = operations.filter((op) => op.op === "delete_source").length;
+  const removed = ops.filter((op) => op.op === "delete_source").length;
   if (created && Object.keys(sources).length + created > MAX_SOURCE_IDS)
     fail(
       "invalid_source",
@@ -500,7 +662,7 @@ export function checkSources(doc, operations) {
       MAX_SOURCES
   )
     fail("invalid_source", `A Page holds up to ${MAX_SOURCES} sources`);
-  return operations.map((op) => {
+  return ops.map((op) => {
     const id = op.source_id;
     if (sources[id]?.deleted === true)
       fail("source_not_found", "This source was deleted; create a source with a new ID", {

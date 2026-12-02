@@ -1,3 +1,4 @@
+// @ts-check
 /** Checking an agent's API key with the deployment's identity provider.
  *
  * Anaconda is the only provider (identity-provider.mjs), so this asks its
@@ -5,6 +6,12 @@
  * with keys of its own is chosen here; auth.mjs only sees `verifyApiKey`. */
 import { authenticateAnacondaApiKeyRequest } from "@nteract/session";
 import { isolateSingleFlight } from "./isolate-setup.mjs";
+
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/identity").AuthenticatedConnection} AuthenticatedConnection
+ * @typedef {import("@nteract/session").IdentityEnvironment} IdentityEnvironment
+ */
 
 // One lookup per token at a time in this isolate (isolate-setup.mjs). The hold
 // outlasts the verifier's own cache of a lookup, which it keeps for 60 s
@@ -19,9 +26,15 @@ const SCOPE_REFUSED = "Anaconda API key scopes do not allow requested scope";
  * it and as a viewer otherwise. `authorization` is the request's header as
  * sent and `token` the key inside it. Throws the verifier's error unchanged.
  * Its status tells a refused key (401) from a provider that is down or rate
- * limiting (503); auth.mjs turns each into its own refusal. */
+ * limiting (503); auth.mjs turns each into its own refusal.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {{ token: string; authorization: string }} credentials
+ * @returns {Promise<AuthenticatedConnection>}
+ */
 export async function verifyApiKey(request, env, { token, authorization }) {
   // Caller identity/scope/operator headers are never forwarded to the verifier.
+  /** @param {"editor" | "viewer"} scope @returns {Promise<AuthenticatedConnection>} */
   const verify = (scope) =>
     // The provider cache keys on the token, whatever the scheme's case.
     apiKeyLookup(token, () =>
@@ -34,13 +47,15 @@ export async function verifyApiKey(request, env, { token, authorization }) {
             "x-operator": "pages-api",
           },
         }),
-        env,
+        /** @type {IdentityEnvironment} */ (/** @type {unknown} */ (env)),
       ),
     );
   try {
     return await verify("editor");
   } catch (error) {
-    if (error.message !== SCOPE_REFUSED) throw error;
+    const message =
+      error && typeof error === "object" && "message" in error ? error.message : undefined;
+    if (message !== SCOPE_REFUSED) throw error;
     return verify("viewer");
   }
 }

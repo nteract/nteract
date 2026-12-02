@@ -1,3 +1,4 @@
+// @ts-check
 // Page tags: the alphabet a tag may use, and the boolean expression a listing
 // filters by. Tags live in D1 (`page_tags`), never in a Page's Automerge
 // document, and mean nothing to Pages: they grant no access.
@@ -21,6 +22,15 @@
 // relies on a precedence rule it may misremember. Operators are exactly
 // uppercase; every other word is a tag, lowercased before it matches.
 
+/**
+ * @typedef {{ text: string; position: number }} TagToken
+ * @typedef {{ type: "tag"; tag: string }
+ *   | { type: "not"; operand: TagAst }
+ *   | { type: "and" | "or"; operands: TagAst[] }
+ * } TagAst
+ * @typedef {{ ast: TagAst; canonical: string; tags: string[] }} ParsedTagExpression
+ */
+
 /** A tag: lowercase letters, digits and `. _ : / -`, starting with a letter
  * or digit, 1 to 64 characters. Every character is legal unescaped in a URL
  * query, and none is a space, a parenthesis or an operator character. */
@@ -39,16 +49,24 @@ export const MAX_EXPRESSION_TAGS = 16;
 export const MAX_EXPRESSION_DEPTH = 4;
 
 export class TagError extends Error {
-  /** `position` is the zero-based character offset of the problem, when the
-   * problem is in an expression. */
+  /**
+   * `position` is the zero-based character offset of the problem, when the
+   * problem is in an expression.
+   * @param {string} message
+   * @param {number} [position]
+   */
   constructor(message, position) {
     super(position === undefined ? message : `${message} (at character ${position})`);
     this.position = position;
   }
 }
 
-/** A tag as stored and matched: trimmed and lowercased. Throws a TagError for
- * anything outside the alphabet, a reserved word or a non-string. */
+/**
+ * A tag as stored and matched: trimmed and lowercased. Throws a TagError for
+ * anything outside the alphabet, a reserved word or a non-string.
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function normalizeTag(value) {
   if (typeof value !== "string") throw new TagError("A tag must be a string");
   const tag = value.trim().toLowerCase();
@@ -62,8 +80,12 @@ export function normalizeTag(value) {
     );
   return tag;
 }
-/** `value` as a refusal quotes it: JSON-escaped, so a control character
- * shows as an escape, and cut to a tag's length. */
+/**
+ * `value` as a refusal quotes it: JSON-escaped, so a control character
+ * shows as an escape, and cut to a tag's length.
+ * @param {string} value
+ * @returns {string}
+ */
 const quoted = (value) =>
   value.length > 64
     ? `${JSON.stringify(value.slice(0, 64)).slice(0, -1)}…"`
@@ -71,8 +93,13 @@ const quoted = (value) =>
 
 const OPERATORS = new Set(["AND", "OR", "NOT"]);
 
-/** Split an expression into `{ text, position }` tokens: `(`, `)` and words. */
+/**
+ * Split an expression into `{ text, position }` tokens: `(`, `)` and words.
+ * @param {string} input
+ * @returns {TagToken[]}
+ */
 function tokenize(input) {
+  /** @type {TagToken[]} */
   const tokens = [];
   let index = 0;
   while (index < input.length) {
@@ -99,6 +126,8 @@ function tokenize(input) {
  * expression written back with normalized case and spacing, so two spellings
  * of one request seal one cursor scope. `tags` lists each distinct tag.
  * Throws a TagError with the offending character position.
+ * @param {unknown} input
+ * @returns {ParsedTagExpression}
  */
 export function parseTagExpression(input) {
   if (typeof input !== "string") throw new TagError("tags must be a string");
@@ -108,11 +137,25 @@ export function parseTagExpression(input) {
   if (!tokens.length) throw new TagError("tags is empty");
   let cursor = 0;
   let references = 0;
+  /** @returns {TagToken | undefined} */
   const peek = () => tokens[cursor];
   const end = input.length;
+  /**
+   * @param {TagToken | undefined} token
+   * @returns {number}
+   */
   const at = (token) => token?.position ?? end;
+  /**
+   * @param {TagToken | undefined} token
+   * @param {string} text
+   * @returns {boolean}
+   */
   const isOperator = (token, text) => token?.text === text;
 
+  /**
+   * @param {number} depth
+   * @returns {TagAst}
+   */
   const operand = (depth) => {
     if (depth > MAX_EXPRESSION_DEPTH)
       throw new TagError(`Expressions nest at most ${MAX_EXPRESSION_DEPTH} levels`, at(peek()));
@@ -137,7 +180,7 @@ export function parseTagExpression(input) {
     try {
       tag = normalizeTag(token.text);
     } catch (error) {
-      throw new TagError(error.message, token.position);
+      throw new TagError(error instanceof Error ? error.message : String(error), token.position);
     }
     references += 1;
     if (references > MAX_EXPRESSION_TAGS)
@@ -146,9 +189,15 @@ export function parseTagExpression(input) {
     return { type: "tag", tag };
   };
 
+  /**
+   * @param {number} depth
+   * @returns {TagAst}
+   */
   const expression = (depth) => {
     const first = operand(depth);
+    /** @type {TagAst[]} */
     const operands = [first];
+    /** @type {"AND" | "OR" | null} */
     let operator = null;
     for (;;) {
       const token = peek();
@@ -169,7 +218,9 @@ export function parseTagExpression(input) {
       cursor += 1;
       operands.push(operand(depth));
     }
-    return operator ? { type: operator.toLowerCase(), operands } : first;
+    return operator
+      ? { type: /** @type {"and" | "or"} */ (operator.toLowerCase()), operands }
+      : first;
   };
 
   const ast = expression(0);
@@ -192,14 +243,23 @@ export function parseTagExpression(input) {
   return { ast, canonical, tags: [...new Set(collectTags(ast))] };
 }
 
+/**
+ * @param {TagAst} node
+ * @returns {string[]}
+ */
 function collectTags(node) {
   if (node.type === "tag") return [node.tag];
   if (node.type === "not") return collectTags(node.operand);
   return node.operands.flatMap(collectTags);
 }
 
-/** An AST written back as an expression. A group nested in another is always
- * parenthesized; a NOT of a group keeps its parentheses. */
+/**
+ * An AST written back as an expression. A group nested in another is always
+ * parenthesized; a NOT of a group keeps its parentheses.
+ * @param {TagAst} node
+ * @param {boolean} [nested]
+ * @returns {string}
+ */
 export function writeTagExpression(node, nested = false) {
   if (node.type === "tag") return node.tag;
   if (node.type === "not") return `NOT ${writeTagExpression(node.operand, true)}`;
@@ -209,7 +269,12 @@ export function writeTagExpression(node, nested = false) {
   return nested ? `(${text})` : text;
 }
 
-/** Whether a Page holding exactly the tags in `tags` (a Set) satisfies `ast`. */
+/**
+ * Whether a Page holding exactly the tags in `tags` (a Set) satisfies `ast`.
+ * @param {TagAst} ast
+ * @param {Set<string>} tags
+ * @returns {boolean}
+ */
 export function matchesTags(ast, tags) {
   switch (ast.type) {
     case "tag":
@@ -228,9 +293,17 @@ export function matchesTags(ast, tags) {
  * is the outer query's Page ID column, for example `a.page_id`. Each tag is
  * one `EXISTS` on the table's primary key, combined by the expression's own
  * AND, OR and NOT. Tags are bound parameters, never interpolated.
+ * @param {TagAst} ast
+ * @param {string} pageIdColumn
+ * @returns {{ sql: string; params: string[] }}
  */
 export function tagPredicate(ast, pageIdColumn) {
+  /** @type {string[]} */
   const params = [];
+  /**
+   * @param {TagAst} node
+   * @returns {string}
+   */
   const build = (node) => {
     if (node.type === "tag") {
       params.push(node.tag);

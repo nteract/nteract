@@ -1,3 +1,4 @@
+// @ts-check
 import {
   createProgressTargets,
   resolveProgressTargets,
@@ -8,6 +9,52 @@ import { HttpError } from "./auth.mjs";
 import { blockAddress } from "../model/addresses.mjs";
 import { AGENT_PRESENCE, expiry, idleAt, transition } from "../model/agent-presence.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {import("../model/presence.mjs").ProgressAnchor} ProgressAnchor
+ * @typedef {import("../model/presence.mjs").ResolvedProgressTarget} ResolvedProgressTarget
+ * @typedef {import("../model/presence.mjs").PeerSelectionPayload} PeerSelectionPayload
+ * @typedef {import("../model/presence.mjs").ResolvedPeerSelection} ResolvedPeerSelection
+ * @typedef {import("../model/agent-presence.mjs").AgentPresenceRecord} AgentPresenceRecord
+ * @typedef {import("../model/agent-presence.mjs").AgentPresenceTarget} AgentPresenceTarget
+ * @typedef {{
+ *   principal: string;
+ *   displayName: string;
+ *   driver: string;
+ *   credentialKind?: string;
+ *   namespace?: string;
+ *   agent?: string;
+ *   session?: string;
+ *   expiresAt?: number;
+ *   [key: string]: unknown;
+ * }} ActivityIdentity
+ * @typedef {{ canWrite?: boolean; canRead?: boolean; generation: number }} ActivityAccessDecision
+ * @typedef {{
+ *   progress_id: string;
+ *   lease: string;
+ *   identity: ActivityIdentity;
+ *   generation: number;
+ *   message: string;
+ *   targets: ProgressAnchor[];
+ *   updatedAt: number;
+ *   expiresAt: number;
+ * }} ProgressRecord
+ * @typedef {{
+ *   agent_id: string;
+ *   identity: ActivityIdentity;
+ *   generation: number;
+ *   record: AgentPresenceRecord;
+ * }} AgentEntry
+ * @typedef {{
+ *   value: PeerSelectionPayload;
+ *   principal: string;
+ *   driver: string;
+ *   observedAt: number;
+ *   expiresAt: number;
+ * }} PeerSelectionRecord
+ * @typedef {{ principal: string; displayName: string; driver: string }} PeerProfile
+ */
+
 export const ACTIVITY_LIMITS = Object.freeze({
   ttl: 60_000,
   selectionTtl: 30_000,
@@ -17,17 +64,38 @@ export const ACTIVITY_LIMITS = Object.freeze({
   snapshotBytes: 48 * 1024,
   readBytes: 128 * 1024,
 });
+/**
+ * @param {number} time
+ * @returns {string}
+ */
 const iso = (time) => new Date(time).toISOString();
-/** A resolved presence target or selection as an agent reads it: its block
+/**
+ * A resolved presence target or selection as an agent reads it: its block
  * named by the block's id (model/addresses.mjs), null once the block is gone.
- * Browsers and the stored records name the block by its key. */
+ * Browsers and the stored records name the block by its key.
+ * @param {PageDoc} doc
+ * @param {{ block_id: string | undefined; [key: string]: unknown }} target
+ */
 const agentView = (doc, { block_id, ...rest }) => ({
-  node_id: Object.hasOwn(doc.blocks ?? {}, block_id) ? blockAddress(doc, block_id) : null,
+  node_id:
+    typeof block_id === "string" && Object.hasOwn(doc.blocks ?? {}, block_id)
+      ? blockAddress(doc, block_id)
+      : null,
   ...rest,
 });
+/**
+ * @param {PageDoc} doc
+ * @param {readonly ProgressAnchor[]} targets
+ */
 const agentTargets = (doc, targets) =>
   resolveProgressTargets(doc, targets).map((target) => agentView(doc, target));
+/**
+ * @param {PeerProfile} identity
+ */
 const identityView = ({ principal, displayName, driver }) => ({ principal, displayName, driver });
+/**
+ * @param {ProgressRecord} record
+ */
 const publicProgress = ({ progress_id, identity, message, targets, updatedAt, expiresAt }) => ({
   progress_id,
   ...identityView(identity),
@@ -38,11 +106,18 @@ const publicProgress = ({ progress_id, identity, message, targets, updatedAt, ex
   updated_at: iso(updatedAt),
   expires_at: iso(expiresAt),
 });
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
 const byteSize = (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 // A record's time-based transitions travel with it: `idle_at` is when an
 // active caret fades (null for a reading marker) and `expires_at` when the
 // entry disappears. Readers apply them on their own clocks, so the host runs
 // no timer to announce them.
+/**
+ * @param {AgentEntry} entry
+ */
 const publicAgent = ({ agent_id, identity, record }) => {
   const fades = idleAt(record);
   return {
@@ -60,6 +135,11 @@ const publicAgent = ({ agent_id, identity, record }) => {
     expires_at: iso(expiry(record)),
   };
 };
+/**
+ * @param {unknown} value
+ * @param {number} [limit]
+ * @returns {void}
+ */
 const assertSize = (value, limit = ACTIVITY_LIMITS.snapshotBytes) => {
   if (byteSize(value) > limit)
     throw Object.assign(
@@ -69,8 +149,13 @@ const assertSize = (value, limit = ACTIVITY_LIMITS.snapshotBytes) => {
       },
     );
 };
+/**
+ * @param {ActivityIdentity | null | undefined} identity
+ * @returns {string | null}
+ */
 const agentKey = (identity) =>
-  ["oauth", "api-key", "kilo-token"].includes(identity?.credentialKind) &&
+  typeof identity?.credentialKind === "string" &&
+  ["oauth", "api-key", "kilo-token"].includes(identity.credentialKind) &&
   typeof identity.principal === "string" &&
   identity.principal &&
   typeof identity.driver === "string" &&
@@ -100,6 +185,18 @@ const keys = new Set([
  * hold a slot of the Page's per-cell request limit for a minute per edit.
  */
 export class PageActivity {
+  /**
+   * @param {{
+   *   pageId: string;
+   *   access: (identity: ActivityIdentity) => ActivityAccessDecision;
+   *   readAccess?: (identity: ActivityIdentity) => ActivityAccessDecision;
+   *   profiles: () => Record<string, PeerProfile>;
+   *   onChange?: (snapshot: ReturnType<PageActivity["snapshotOf"]>) => void;
+   *   now?: () => number;
+   *   epoch?: string;
+   *   revision?: number;
+   * }} options
+   */
   constructor({
     pageId,
     access,
@@ -118,22 +215,36 @@ export class PageActivity {
     this.now = now;
     this.epoch = epoch;
     this.revision = revision;
+    /** @type {Map<string, ProgressRecord>} */
     this.progress = new Map();
+    /** @type {Map<string, PeerSelectionRecord>} */
     this.selections = new Map();
     // API agents by principal and driver. Records follow agent-presence.mjs.
+    /** @type {Map<string, AgentEntry>} */
     this.agents = new Map();
   }
 
+  /**
+   * @param {ProgressRecord} record
+   * @param {number} now
+   * @returns {boolean}
+   */
   permitted(record, now) {
     if (record.expiresAt <= now) return false;
     try {
       const access = this.access(record.identity);
-      return access.canWrite && access.generation === record.generation;
+      return Boolean(access.canWrite) && access.generation === record.generation;
     } catch {
       return false;
     }
   }
 
+  /**
+   * @param {Map<string, ProgressRecord>} [progress]
+   * @param {number} [revision]
+   * @param {number} [now]
+   * @param {Map<string, AgentEntry>} [agents]
+   */
   snapshotOf(
     progress = this.progress,
     revision = this.revision,
@@ -141,7 +252,7 @@ export class PageActivity {
     agents = this.agents,
   ) {
     return {
-      kind: "page-activity",
+      kind: /** @type {const} */ ("page-activity"),
       epoch: this.epoch,
       revision,
       observed_at: iso(now),
@@ -150,8 +261,13 @@ export class PageActivity {
     };
   }
 
+  /**
+   * @param {AgentEntry} entry
+   * @param {number} now
+   * @returns {boolean}
+   */
   agentVisible(entry, now) {
-    if (!(entry.identity.expiresAt > now)) return false;
+    if (!((entry.identity.expiresAt ?? 0) > now)) return false;
     try {
       const access = this.readAccess(entry.identity);
       return access.canRead !== false && access.generation === entry.generation;
@@ -160,22 +276,32 @@ export class PageActivity {
     }
   }
 
-  /** Record a targeted read or a committed write from an API agent. Presence
+  /**
+   * Record a targeted read or a committed write from an API agent. Presence
    * never fails the call it describes: an invalid identity or an oversized
-   * snapshot leaves the roster unchanged. */
+   * snapshot leaves the roster unchanged.
+   * @param {ActivityIdentity | null | undefined} identity
+   * @param {"read" | "write"} type
+   * @param {AgentPresenceTarget[]} targets
+   * @returns {boolean}
+   */
   agentEvent(identity, type, targets) {
     // Only API credentials get agent presence: a person's browser session
     // already shows their caret. Labels sit under the authenticated account.
     if (
-      !["oauth", "api-key", "kilo-token"].includes(identity?.credentialKind) ||
+      !identity ||
+      typeof identity.credentialKind !== "string" ||
+      !["oauth", "api-key", "kilo-token"].includes(identity.credentialKind) ||
       !Array.isArray(targets)
     )
       return false;
-    for (const [value, max] of [
+    /** @type {Array<[unknown, number]>} */
+    const fields = [
       [identity.principal, 512],
       [identity.displayName, 256],
       [identity.driver, 128],
-    ])
+    ];
+    for (const [value, max] of fields)
       if (typeof value !== "string" || !value || value.length > max) return false;
     if (
       identity.agent !== undefined &&
@@ -195,13 +321,15 @@ export class PageActivity {
     const now = this.now();
     // One record per account, harness, session label and MCP session, so two
     // sessions on one credential keep separate carets.
-    const key = agentKey(identity);
+    const key = /** @type {string} */ (agentKey(identity));
     const previous = this.agents.get(key);
-    const record = transition(previous?.record ?? null, {
-      type,
-      at: now,
-      targets: targets.slice(0, AGENT_PRESENCE.maxTargets),
-    });
+    const record = /** @type {AgentPresenceRecord | null} */ (
+      transition(previous?.record ?? null, {
+        type,
+        at: now,
+        targets: targets.slice(0, AGENT_PRESENCE.maxTargets),
+      })
+    );
     if (!record || record === previous?.record) return false;
     const candidate = new Map(this.agents);
     candidate.set(key, {
@@ -210,6 +338,10 @@ export class PageActivity {
       generation,
       record,
     });
+    /**
+     * @param {Array<[string, AgentEntry]>} entries
+     * @returns {[string, AgentEntry]}
+     */
     const oldest = (entries) =>
       entries.reduce((a, b) => (b[1].record.lastCall < a[1].record.lastCall ? b : a));
     // Per account first, so one account varying its session id evicts only
@@ -252,7 +384,9 @@ export class PageActivity {
     }
     for (const [key, entry] of this.agents) {
       const record = this.agentVisible(entry, now)
-        ? transition(entry.record, { type: "tick", at: now })
+        ? /** @type {AgentPresenceRecord | null} */ (
+            transition(entry.record, { type: "tick", at: now })
+          )
         : null;
       if (record === entry.record) continue;
       if (record) this.agents.set(key, { ...entry, record });
@@ -261,7 +395,7 @@ export class PageActivity {
     }
     const profiles = this.profiles();
     for (const [senderId, record] of this.selections) {
-      const profile = Object.hasOwn(profiles, senderId) && profiles[senderId];
+      const profile = Object.hasOwn(profiles, senderId) ? profiles[senderId] : null;
       if (
         record.expiresAt <= now ||
         !profile ||
@@ -281,54 +415,69 @@ export class PageActivity {
     return this.snapshotOf();
   }
 
+  /**
+   * @param {PageDoc} doc
+   * @param {ActivityIdentity} identity
+   * @param {unknown} args
+   * @param {string[] | null | undefined} [revisionHeads]
+   */
   report(doc, identity, args, revisionHeads) {
-    if (
-      !args ||
-      typeof args !== "object" ||
-      Array.isArray(args) ||
-      Object.keys(args).some((key) => !keys.has(key)) ||
-      args.page_id !== this.pageId
-    )
+    const input = /** @type {Record<string, unknown> | null} */ (
+      args && typeof args === "object" && !Array.isArray(args) ? args : null
+    );
+    if (!input || Object.keys(input).some((key) => !keys.has(key)) || input.page_id !== this.pageId)
       throw new HttpError(400, "Invalid progress arguments");
-    if (args.clear !== undefined && typeof args.clear !== "boolean")
+    if (input.clear !== undefined && typeof input.clear !== "boolean")
       throw new HttpError(400, "clear must be a boolean");
-    const renewing = args.progress_id !== undefined || args.lease_token !== undefined;
+    const renewing = input.progress_id !== undefined || input.lease_token !== undefined;
     if (
       renewing &&
-      (typeof args.progress_id !== "string" ||
-        !/^[\da-f-]{36}$/.test(args.progress_id) ||
-        typeof args.lease_token !== "string" ||
-        !/^[\da-f-]{36}$/.test(args.lease_token))
+      (typeof input.progress_id !== "string" ||
+        !/^[\da-f-]{36}$/.test(input.progress_id) ||
+        typeof input.lease_token !== "string" ||
+        !/^[\da-f-]{36}$/.test(input.lease_token))
     )
       throw new HttpError(400, "progress_id and lease_token are required together");
-    if (args.clear && (!renewing || ["message", "targets", "revision"].some((key) => key in args)))
+    if (
+      input.clear &&
+      (!renewing || ["message", "targets", "revision"].some((key) => key in input))
+    )
       throw new HttpError(400, "Clear requires only progress_id and lease_token");
     if (
-      args.message !== undefined &&
-      (typeof args.message !== "string" ||
-        !args.message.trim() ||
-        args.message.length > 240 ||
+      input.message !== undefined &&
+      (typeof input.message !== "string" ||
+        !input.message.trim() ||
+        input.message.length > 240 ||
         // eslint-disable-next-line no-control-regex
-        /[\x00-\x1f\x7f]/u.test(args.message))
+        /[\x00-\x1f\x7f]/u.test(input.message))
     )
       throw new HttpError(400, "message must be plain text between 1 and 240 characters");
-    if (!renewing && args.message === undefined)
+    if (!renewing && input.message === undefined)
       throw new HttpError(400, "message is required to start progress");
-    if (args.revision !== undefined && args.targets === undefined)
+    if (input.revision !== undefined && input.targets === undefined)
       throw new HttpError(400, "revision requires targets");
     const access = this.access(identity);
     if (!access.canWrite) throw new HttpError(403, "Page is read-only");
-    if (!Number.isFinite(identity.expiresAt) || identity.expiresAt <= this.now())
+    if (
+      typeof identity.expiresAt !== "number" ||
+      !Number.isFinite(identity.expiresAt) ||
+      identity.expiresAt <= this.now()
+    )
       throw new HttpError(403, "Progress credential has expired");
-    for (const [field, max] of [
+    /** @type {Array<[string, number]>} */
+    const identityLimits = [
       ["principal", 512],
       ["displayName", 256],
       ["driver", 128],
-    ])
-      if (typeof identity[field] !== "string" || !identity[field] || identity[field].length > max)
+    ];
+    for (const [field, max] of identityLimits) {
+      const value = identity[field];
+      if (typeof value !== "string" || !value || value.length > max)
         throw new HttpError(400, `Progress identity ${field} exceeds its display limit`);
+    }
     this.prune();
-    const previous = renewing ? this.progress.get(args.progress_id) : undefined;
+    const progressId = /** @type {string | undefined} */ (input.progress_id);
+    const previous = renewing && progressId ? this.progress.get(progressId) : undefined;
     if (renewing && !previous)
       throw Object.assign(new HttpError(404, "Progress session expired or was cleared"), {
         code: "progress_session_expired",
@@ -337,14 +486,14 @@ export class PageActivity {
       previous &&
       (previous.identity.principal !== identity.principal ||
         previous.identity.namespace !== identity.namespace ||
-        previous.lease !== args.lease_token)
+        previous.lease !== input.lease_token)
     )
       throw new HttpError(403, "Progress session access denied");
-    if (args.clear) {
-      this.progress.delete(args.progress_id);
+    if (input.clear) {
+      this.progress.delete(/** @type {string} */ (progressId));
       this.revision++;
       this.onChange(this.snapshotOf());
-      return { page_id: this.pageId, progress_id: args.progress_id, cleared: true };
+      return { page_id: this.pageId, progress_id: progressId, cleared: true };
     }
     if (
       !previous &&
@@ -358,15 +507,20 @@ export class PageActivity {
       });
     const now = this.now();
     const targets =
-      args.targets === undefined
+      input.targets === undefined
         ? (previous?.targets ?? [])
-        : createProgressTargets(doc, args.targets, revisionHeads);
+        : createProgressTargets(doc, input.targets, revisionHeads);
+    const message =
+      typeof input.message === "string"
+        ? input.message.trim()
+        : /** @type {ProgressRecord} */ (previous).message;
+    /** @type {ProgressRecord} */
     const record = {
       progress_id: previous?.progress_id ?? crypto.randomUUID(),
       lease: previous?.lease ?? crypto.randomUUID(),
       identity: { ...identity },
       generation: access.generation,
-      message: args.message?.trim() ?? previous.message,
+      message,
       targets,
       updatedAt: now,
       expiresAt: Math.min(now + ACTIVITY_LIMITS.ttl, identity.expiresAt),
@@ -386,6 +540,10 @@ export class PageActivity {
     };
   }
 
+  /**
+   * @param {{ senderId: string; message?: { kind?: unknown; value?: unknown } | null }} event
+   * @returns {void}
+   */
   receive({ senderId, message }) {
     if (message?.kind !== "selection") return;
     this.prune();
@@ -409,6 +567,10 @@ export class PageActivity {
     });
   }
 
+  /**
+   * @param {PageDoc} doc
+   * @param {{ excludeAgent?: ActivityIdentity | null }} [options]
+   */
   read(doc, { excludeAgent } = {}) {
     this.prune();
     const excluded = excludeAgent ? agentKey(excludeAgent) : null;
@@ -424,7 +586,7 @@ export class PageActivity {
           return {
             peer_id,
             ...identityView(profile),
-            ...(selection && { last_seen: iso(record.observedAt), selection }),
+            ...(selection && record && { last_seen: iso(record.observedAt), selection }),
           };
         }),
       progress: [...this.progress.values()].map((record) => ({
@@ -437,8 +599,17 @@ export class PageActivity {
           ...publicAgent(entry),
           targets: entry.record.targets.map((target) =>
             target.kind === "block"
-              ? { kind: "block", ...agentView(doc, { block_id: target.block_id }) }
-              : { kind: target.kind, ...agentView(doc, resolvePeerSelection(doc, target)) },
+              ? {
+                  kind: "block",
+                  ...agentView(doc, { block_id: target.block_id }),
+                }
+              : {
+                  kind: target.kind,
+                  ...agentView(
+                    doc,
+                    /** @type {ResolvedPeerSelection} */ (resolvePeerSelection(doc, target)),
+                  ),
+                },
           ),
         })),
     };

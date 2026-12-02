@@ -1,11 +1,22 @@
+// @ts-check
 import React, { useEffect, useId, useRef } from "react";
 import { NO_ACCESS_HEADING, noAccessMessage } from "./no-access.mjs";
+
+/**
+ * @typedef {{
+ *   kind: "page" | "project";
+ *   accountName: string | null;
+ *   onHome: import("react").MouseEventHandler<HTMLAnchorElement>;
+ * }} NoAccessProps
+ */
 
 /** Shown in place of a Page or Project this account can't read
  * (no-access.mjs). Its one action goes to the library. Focus moves to the
  * heading when it mounts, and the message is the heading's description, so a
- * screen reader announces both once; mount one per refusal. */
+ * screen reader announces both once; mount one per refusal.
+ * @param {NoAccessProps} props */
 export function NoAccess({ kind, accountName, onHome }) {
+  /** @type {import("react").RefObject<HTMLHeadingElement | null>} */
   const heading = useRef(null);
   const message = useId();
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);

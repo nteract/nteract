@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The Page sessions this tab owns, in one Store.
  *
@@ -11,23 +12,50 @@
 import { filter, take } from "rxjs";
 import { Store } from "./store.mjs";
 
+/**
+ * @typedef {{ name: string; archived?: boolean; held?: boolean }} SessionPhaseSnapshot
+ * @typedef {{
+ *   pageId?: string;
+ *   identity?: { principal?: string } | null;
+ *   alive?: boolean;
+ *   phase$?: { state$: import("rxjs").Observable<SessionPhaseSnapshot> };
+ *   publishPresence?: (presence: null) => void;
+ *   leave: () => unknown;
+ *   restore?: () => unknown;
+ *   close: () => unknown;
+ *   closeSettled?: () => Promise<unknown>;
+ *   reloadForAccess: () => Promise<HostedSession>;
+ * }} HostedSession
+ * @typedef {{ session: HostedSession; held: boolean }} OwnedSessionEntry
+ * @typedef {{ current: HostedSession | null; owned: OwnedSessionEntry[]; generation: number }} SessionHostState
+ * @typedef {{ abort: () => void }} AbortableRequest
+ */
+
+/** @param {HostedSession} session */
 const keyOf = (session) => `${session.identity?.principal}:${session.pageId}`;
 
-/** Settles once a session's whole close has, whatever its outcome. */
+/** Settles once a session's whole close has, whatever its outcome.
+ * @param {HostedSession} session */
 const closeSettled = (session) => session.closeSettled?.().catch(() => {});
 // The release has started: the checkpoint settled, or a retired copy's
 // archive write settled, whatever its result. A failed capture holds its
 // backend until the session is left.
+/** @param {SessionPhaseSnapshot} phase */
 const releasing = (phase) =>
   (phase.name === "closed" && !phase.archived) ||
   phase.name === "retired" ||
   (phase.name === "retireFailed" && !phase.held);
 
 export class SessionHost {
-  store = new Store({ current: null, owned: [], generation: 0 });
+  /** @type {Store<SessionHostState>} */
+  store = new Store(/** @type {SessionHostState} */ ({ current: null, owned: [], generation: 0 }));
+  /** @type {AbortableRequest | null} */
   #request = null;
+  /** @type {Map<string, Promise<void>>} */
   #closing = new Map();
+  /** @type {HostedSession | null} */
   #reloading = null;
+  /** @type {WeakSet<HostedSession>} */
   #watched = new WeakSet();
 
   get current() {
@@ -36,12 +64,15 @@ export class SessionHost {
   get generation() {
     return this.store.snapshot().generation;
   }
+  /** @param {number} generation */
   isCurrent(generation) {
     return generation === this.generation;
   }
 
   /** Start a navigation: abort the previous opening request and make any
-   * open still in flight stale. `request` is this navigation's own. */
+   * open still in flight stale. `request` is this navigation's own.
+   * @param {AbortableRequest | null} [request]
+   * @returns {number} */
   navigate(request = null) {
     this.#request?.abort();
     this.#request = request;
@@ -49,12 +80,17 @@ export class SessionHost {
     this.store.update((state) => ({ ...state, generation }));
     return generation;
   }
+  /** @param {AbortableRequest | null} request */
   finishRequest(request) {
     if (this.#request === request) this.#request = null;
   }
 
   /** Install a session opened under `generation` for `principal`. Returns
-   * false when the navigation or account moved on; the caller closes it. */
+   * false when the navigation or account moved on; the caller closes it.
+   * @param {HostedSession} session
+   * @param {number} generation
+   * @param {string | undefined} principal
+   * @returns {boolean} */
   install(session, generation, principal) {
     if (generation !== this.generation || session.identity?.principal !== principal) return false;
     this.store.update((state) => ({
@@ -74,23 +110,29 @@ export class SessionHost {
   }
 
   /** Leave the installed session through its drain. `restore` says the owner
-   * restored its previewed Page. */
+   * restored its previewed Page.
+   * @param {{ restore?: boolean; onError?: (error: unknown) => void }} [options]
+   * @returns {Promise<void> | undefined} */
   release({ restore = false, onError } = {}) {
     const session = this.detach();
     if (!session) return undefined;
     return this.leave(session, {
       onError,
-      leaving: restore ? (left) => left.restore() ?? left.leave() : undefined,
+      leaving: restore ? (left) => left.restore?.() ?? left.leave() : undefined,
     });
   }
 
   /** Leave a session through its drain, and track the close by Page until
    * the backend is released. The returned promise never rejects; `onError`
-   * hears a failed close. */
+   * hears a failed close.
+   * @param {HostedSession} session
+   * @param {{ leaving?: (left: HostedSession) => unknown; onError?: (error: unknown) => void }} [options]
+   * @returns {Promise<void>} */
   leave(session, { leaving = (left) => left.leave(), onError } = {}) {
     session.publishPresence?.(null);
     this.#own(session, false);
     const key = keyOf(session);
+    /** @type {Promise<unknown>} */
     let left;
     try {
       left = Promise.resolve(leaving(session));
@@ -113,14 +155,19 @@ export class SessionHost {
 
   /** Close a session at once, without the drain (sign-out, unmount). It is
    * tracked like any leave, so Reload waits for its checkpoint and keeps a
-   * record if its edits never reached the server. */
+   * record if its edits never reached the server.
+   * @param {HostedSession | null | undefined} session
+   * @param {{ onError?: (error: unknown) => void }} [options]
+   * @returns {Promise<void>} */
   close(session, { onError } = {}) {
     if (!session) return Promise.resolve();
     return this.leave(session, { onError, leaving: (left) => left.close() });
   }
 
   /** The close of a Page this tab is leaving, if any. A quick Back waits for
-   * it before opening the same Page again. */
+   * it before opening the same Page again.
+   * @param {string | undefined} principal
+   * @param {string} pageId */
   closingFor(principal, pageId) {
     return this.#closing.get(`${principal}:${pageId}`);
   }
@@ -132,7 +179,9 @@ export class SessionHost {
    * it, open the replacement, and install that. A failed archive returns the
    * session to the held set so its unsent edits keep blocking Reload. A failed
    * open leaves the archived session installed, so Reload current Page can
-   * retry the open without archiving again. */
+   * retry the open without archiving again.
+   * @param {HostedSession | null | undefined} previous
+   * @param {{ install: (next: HostedSession, generation: number) => unknown; onError?: (error: unknown) => void }} options */
   async reloadAccess(previous, { install, onError }) {
     if (!previous || this.current !== previous || this.#reloading === previous) return;
     this.#reloading = previous;
@@ -150,6 +199,10 @@ export class SessionHost {
     }
   }
 
+  /**
+   * @param {HostedSession} session
+   * @param {boolean} held
+   */
   #own(session, held) {
     this.store.update((state) => {
       const entry = state.owned.find((item) => item.session === session);
@@ -164,6 +217,7 @@ export class SessionHost {
     this.#watch(session);
   }
 
+  /** @param {HostedSession} session */
   #drop(session) {
     this.store.update((state) =>
       state.owned.some((entry) => entry.session === session)
@@ -175,7 +229,8 @@ export class SessionHost {
   /** A held session can close on its own: deletion, sign-out, unmount. Drop
    * it once its backend is released. A deleted session first forgets its
    * local copy and only then starts closing, so `deleted` alone is not
-   * released. An access reload drops its own. */
+   * released. An access reload drops its own.
+   * @param {HostedSession} session */
   #watch(session) {
     if (this.#watched.has(session) || !session.phase$) return;
     this.#watched.add(session);

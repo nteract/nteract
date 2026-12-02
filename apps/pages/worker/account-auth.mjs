@@ -1,3 +1,4 @@
+// @ts-check
 /** A person's own sign-ins and agent connections, from the Pages web app:
  *
  * - `POST /api/auth/logout-all` signs the account out of every browser and
@@ -23,19 +24,36 @@ import { oauthClientName } from "./oauth-clients.mjs";
 import { listGrantsFor, revokeGrantFor, revokeGrantsFor } from "./oauth-store.mjs";
 import { forgetPrincipalSessions } from "./session-memo.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/session").ServerSessionEnvironment} ServerSessionEnvironment
+ */
+
 const LOGOUT_ALL = "/api/auth/logout-all";
 const GRANTS = "/api/auth/grants";
 const GRANT_REVOKE = /^\/api\/auth\/grants\/([A-Za-z0-9_-]{43})\/revoke$/;
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+/** @param {keyof typeof import("./admission-reasons.mjs").ADMISSION_REASONS} reason */
 const signInAgain = (reason) =>
   withAdmissionReason(new HttpError(401, "Sign in to Pages", "auth_required"), reason);
+/**
+ * @param {number | null} secondsValue
+ * @returns {string | null}
+ */
 const iso = (secondsValue) =>
-  Number.isSafeInteger(secondsValue) ? new Date(secondsValue * 1000).toISOString() : null;
+  typeof secondsValue === "number" && Number.isSafeInteger(secondsValue)
+    ? new Date(secondsValue * 1000).toISOString()
+    : null;
 
 /** The caller's principal from a browser session cookie. `fresh` also needs
  * the session's access window, as `authenticate` does; signing out
- * everywhere only needs a live session row, as signing out does. */
+ * everywhere only needs a live session row, as signing out does.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {{ fresh: boolean }} options
+ * @returns {Promise<string>}
+ */
 async function sessionPrincipal(request, env, { fresh }) {
   if (request.headers.has("authorization"))
     throw withAdmissionReason(
@@ -45,29 +63,47 @@ async function sessionPrincipal(request, env, { fresh }) {
   requireSameOrigin(request, env);
   if (!request.headers.has("cookie")) throw signInAgain("credential_missing");
   const now = nowSeconds();
+  const sessionEnv = /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env));
   if (fresh) {
-    const session = await readServerAppSession(env, request, now);
+    const session = await readServerAppSession(sessionEnv, request, now);
     if (typeof session?.principal !== "string") throw signInAgain("credential_expired");
     return session.principal;
   }
-  const principal = sessionRowPrincipal(await loadServerSession(env, request, now));
+  const principal = sessionRowPrincipal(await loadServerSession(sessionEnv, request, now));
   if (!principal) throw signInAgain("credential_expired");
   return principal;
 }
 
+/**
+ * @param {string} method
+ * @returns {Response}
+ */
 function methodNotAllowed(method) {
   const response = json({ error: `Use ${method}` }, 405);
   response.headers.set("allow", method);
   return response;
 }
 
+/**
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<Response>}
+ */
 async function signOutEverywhere(request, env) {
   const principal = await sessionPrincipal(request, env, { fresh: false });
-  const origin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN?.trim() || new URL(request.url).origin;
+  const publicOrigin =
+    typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string"
+      ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN.trim()
+      : "";
+  const origin = publicOrigin || new URL(request.url).origin;
   // Agents first: if this fails, the browser is still signed in and can try
   // again. The sessions go next, this one included.
   let agents = await revokeGrantsFor(env, principal);
-  const sessions = await revokeServerSessionsFor(env, principal, origin);
+  const sessions = await revokeServerSessionsFor(
+    /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env)),
+    principal,
+    origin,
+  );
   forgetPrincipalSessions(env, principal);
   // A browser signed in elsewhere could approve an agent between those two
   // steps; a second pass revokes that grant. The sign-out stands if it fails.
@@ -82,6 +118,11 @@ async function signOutEverywhere(request, env) {
   return response;
 }
 
+/**
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<Response>}
+ */
 async function connectedAgents(request, env) {
   const principal = await sessionPrincipal(request, env, { fresh: true });
   const grants = await listGrantsFor(env, principal);
@@ -96,12 +137,22 @@ async function connectedAgents(request, env) {
   });
 }
 
+/**
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {string} handle
+ * @returns {Promise<Response>}
+ */
 async function disconnectAgent(request, env, handle) {
   const principal = await sessionPrincipal(request, env, { fresh: true });
   return json({ revoked: await revokeGrantFor(env, principal, handle) });
 }
 
-/** The response for one of these routes, or null for any other path. */
+/** The response for one of these routes, or null for any other path.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<Response | null>}
+ */
 export async function handleAccountAuth(request, env) {
   const { pathname } = new URL(request.url);
   if (pathname === LOGOUT_ALL)

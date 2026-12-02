@@ -1,3 +1,4 @@
+// @ts-check
 // The local Page catalog in IndexedDB: one JSON record per Page this browser
 // holds for an account. Listing and retiring Pages read and write JSON only,
 // so the viewer shell imports this module without loading Automerge WASM.
@@ -6,23 +7,86 @@
 import { LocalStore } from "./local-store.mjs";
 import { compareGrantGenerations, replicaGrantGeneration } from "../shared/grant-generation.mjs";
 
+/**
+ * @typedef {{ principal: string }} LocalIdentity
+ * @typedef {{
+ *   role?: string;
+ *   canRead?: boolean;
+ *   revision?: number;
+ *   generation?: unknown;
+ *   trashed?: boolean;
+ *   [key: string]: unknown;
+ * }} LocalAccessRecord
+ * @typedef {{
+ *   principal: string;
+ *   page_id: string;
+ *   document_id?: string;
+ *   title?: string;
+ *   created_at?: string;
+ *   updated_at?: string;
+ *   pending?: boolean;
+ *   registered?: boolean;
+ *   registration?: { nonce?: string; [key: string]: unknown };
+ *   registrationSupersedes?: string;
+ *   owned?: boolean;
+ *   access?: LocalAccessRecord;
+ *   replicaKey?: string;
+ *   resetReplica?: boolean;
+ *   canWrite?: boolean;
+ *   grant_revision?: number;
+ *   recovery_sequence?: number;
+ *   snapshot?: string;
+ *   comments_snapshot?: string;
+ *   comments_document_id?: string;
+ *   comment_saved_heads?: unknown;
+ *   comment_drafts?: unknown[];
+ *   localEdits?: unknown;
+ *   deleted?: boolean;
+ *   revoked?: boolean;
+ *   retired?: "access" | "deleted";
+ *   archived_at?: string;
+ *   [key: string]: unknown;
+ * }} LocalCatalogRecord
+ * @typedef {{
+ *   page_id: string;
+ *   title?: string;
+ *   created_at?: string;
+ *   updated_at: string;
+ *   pending?: boolean;
+ *   registered?: boolean;
+ *   owned?: boolean;
+ * }} LocalPageListEntry
+ * @typedef {{ grant?: string; revision?: number }} LocalGrantRef
+ */
+
 export const store = new LocalStore({ database: "pages-local-catalog-v1" });
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder();
+/** @param {LocalIdentity} identity */
 const prefix = (identity) => `account/${encodeURIComponent(identity.principal)}/`;
+/**
+ * @param {LocalIdentity} identity
+ * @param {string} pageId
+ */
 export const key = (identity, pageId) => `${prefix(identity)}${pageId}`;
 
+/**
+ * @param {LocalIdentity | null | undefined} identity
+ * @param {{ pendingOnly?: boolean }} [options]
+ * @returns {Promise<LocalPageListEntry[]>}
+ */
 export async function listLocalPages(identity, { pendingOnly = false } = {}) {
   if (!identity?.principal) return [];
   const keys = await store.list(prefix(identity));
   const pages = await Promise.all(
     keys.map(async (key) => {
       const value = await store.load(key);
-      return value ? JSON.parse(decoder.decode(value)) : null;
+      return value ? /** @type {LocalCatalogRecord} */ (JSON.parse(decoder.decode(value))) : null;
     }),
   );
   return pages
     .filter(
+      /** @returns {page is LocalCatalogRecord} */
       (page) =>
         page?.principal === identity.principal &&
         !page.deleted &&
@@ -30,7 +94,7 @@ export async function listLocalPages(identity, { pendingOnly = false } = {}) {
         !page.revoked &&
         // A local replica of a trashed Page is kept for restore; Trash lists it.
         !page.access?.trashed &&
-        (!pendingOnly || page.pending),
+        (!pendingOnly || Boolean(page.pending)),
     )
     .map(({ page_id, title, created_at, updated_at, pending, registered, owned, access }) => {
       // An entry written before `owned` existed answers from its stored grant.
@@ -39,7 +103,7 @@ export async function listLocalPages(identity, { pendingOnly = false } = {}) {
         page_id,
         title,
         created_at,
-        updated_at,
+        updated_at: updated_at ?? "",
         pending,
         registered,
         ...(own !== undefined && { owned: own }),
@@ -51,13 +115,23 @@ export async function listLocalPages(identity, { pendingOnly = false } = {}) {
 const MEMBER_ROLES = new Set(["editor", "commenter", "viewer"]);
 /** What a grant says about whether this account owns the Page: true for
  * `owner`, false for a member role, and undefined for `none` or no grant. A
- * refused or paused grant (`none`) says nothing about whose Page it is. */
+ * refused or paused grant (`none`) says nothing about whose Page it is.
+ * @param {LocalAccessRecord | null | undefined} access
+ * @returns {boolean | undefined} */
 export const ownershipOf = (access) =>
-  access?.role === "owner" ? true : MEMBER_ROLES.has(access?.role) ? false : undefined;
+  access?.role === "owner"
+    ? true
+    : typeof access?.role === "string" && MEMBER_ROLES.has(access.role)
+      ? false
+      : undefined;
 /** `next` with `owned`: whether this account owns the Page, as the latest
  * grant that named a role said. A write whose grant is `none` keeps what the
  * stored entry recorded. With no such grant anywhere, `owned` is absent and
- * the copy lists as any local copy does (listing.mjs deviceRows). */
+ * the copy lists as any local copy does (listing.mjs deviceRows).
+ * @template {Record<string, unknown>} T
+ * @param {T & { access?: LocalAccessRecord; owned?: boolean }} next
+ * @param {{ access?: LocalAccessRecord; owned?: boolean } | null | undefined} stored
+ * @returns {Omit<T, "owned"> & { owned?: boolean }} */
 export function withOwnership(next, stored) {
   const owned = [
     ownershipOf(next.access),
@@ -69,11 +143,15 @@ export function withOwnership(next, stored) {
   return owned === undefined ? rest : { ...rest, owned };
 }
 /** The grant of this account's stored checkpoint, `{ grant, revision }`
- * (its replica key and grant revision), or undefined. */
+ * (its replica key and grant revision), or undefined.
+ * @param {LocalIdentity | null | undefined} identity
+ * @param {string} pageId
+ * @returns {Promise<LocalGrantRef | undefined>} */
 export async function readLocalGrant(identity, pageId) {
   if (!identity?.principal) return undefined;
   const value = await store.load(key(identity, pageId));
   if (!value) return undefined;
+  /** @type {LocalCatalogRecord} */
   const page = JSON.parse(decoder.decode(value));
   if (page.principal !== identity.principal) return undefined;
   return { grant: page.replicaKey, revision: page.grant_revision };
@@ -83,7 +161,10 @@ export async function readLocalGrant(identity, pageId) {
  * revision): `missing`, `deleted` or `revoked` (a retirement marker),
  * `replaced` (another grant's entry: a different replica key, or a greater
  * `grant_revision`, as when company sharing comes back on `0:reader`), or
- * `current`. A field either side lacks never makes the entry another grant's. */
+ * `current`. A field either side lacks never makes the entry another grant's.
+ * @param {LocalCatalogRecord | null | undefined} entry
+ * @param {LocalGrantRef} [ref]
+ * @returns {"missing" | "deleted" | "revoked" | "replaced" | "current"} */
 export function entryStanding(entry, { grant, revision } = {}) {
   if (!entry) return "missing";
   if (entry.deleted) return "deleted";
@@ -95,22 +176,35 @@ export function entryStanding(entry, { grant, revision } = {}) {
   )
     return "replaced";
   if (
+    typeof entry.grant_revision === "number" &&
     Number.isSafeInteger(entry.grant_revision) &&
+    typeof revision === "number" &&
     Number.isSafeInteger(revision) &&
     entry.grant_revision > revision
   )
     return "replaced";
   return "current";
 }
-/** The host access revision a readable grant carries, or undefined. */
+/** The host access revision a readable grant carries, or undefined.
+ * @param {LocalAccessRecord | null | undefined} access
+ * @returns {number | undefined} */
 export const grantRevisionOf = (access) =>
-  access?.canRead && Number.isSafeInteger(access.revision) ? access.revision : undefined;
+  access?.canRead && typeof access.revision === "number" && Number.isSafeInteger(access.revision)
+    ? access.revision
+    : undefined;
 /** `next` with `grant_revision`: the highest readable grant revision any
- * writer of this entry held, or none when no writer reported one. */
+ * writer of this entry held, or none when no writer reported one.
+ * @template {Record<string, unknown>} T
+ * @param {T & { grant_revision?: number }} next
+ * @param {...({ grant_revision?: number; access?: LocalAccessRecord } | null | undefined)} sources
+ * @returns {Omit<T, "grant_revision"> & { grant_revision?: number }} */
 export function withGrantRevision(next, ...sources) {
   const revisions = sources
     .flatMap((source) => [source?.grant_revision, grantRevisionOf(source?.access)])
-    .filter(Number.isSafeInteger);
+    .filter(
+      /** @returns {value is number} */
+      (value) => typeof value === "number" && Number.isSafeInteger(value),
+    );
   const { grant_revision: _, ...rest } = next;
   return revisions.length ? { ...rest, grant_revision: Math.max(...revisions) } : rest;
 }
@@ -128,6 +222,10 @@ export function withGrantRevision(next, ...sources) {
  * held (entryStanding). Nothing is written for a missing entry, another
  * account's entry, a deletion or access marker, or a newer grant's entry.
  * Resolves with the stored entry, or null when nothing was written.
+ * @param {LocalIdentity | null | undefined} identity
+ * @param {string} pageId
+ * @param {LocalGrantRef} [ref]
+ * @returns {Promise<LocalCatalogRecord | null>}
  */
 export async function markLocalPageTrashed(identity, pageId, { grant, revision } = {}) {
   if (!identity?.principal) return null;
@@ -135,6 +233,7 @@ export async function markLocalPageTrashed(identity, pageId, { grant, revision }
     const request = records.get(key(identity, pageId));
     request.onsuccess = () => {
       try {
+        /** @type {LocalCatalogRecord | null} */
         const previous = request.result ? JSON.parse(decoder.decode(request.result)) : null;
         if (
           !previous ||
@@ -145,6 +244,7 @@ export async function markLocalPageTrashed(identity, pageId, { grant, revision }
           done(null);
           return;
         }
+        /** @type {LocalCatalogRecord} */
         const next = { ...previous, access: { ...previous.access, trashed: true } };
         records.put(encoder.encode(JSON.stringify(next)), key(identity, pageId));
         done(next);
@@ -155,10 +255,18 @@ export async function markLocalPageTrashed(identity, pageId, { grant, revision }
     return request;
   });
 }
+/**
+ * @param {LocalIdentity} identity
+ * @param {string} pageId
+ */
 const recoveryKey = (identity, pageId) =>
   `recovery/${encodeURIComponent(identity.principal)}/${pageId}/${crypto.randomUUID()}`;
 /** Add one recovery record for `page` inside a readwrite transaction.
- * `sequence` orders records written across tabs. */
+ * `sequence` orders records written across tabs.
+ * @param {IDBObjectStore} records
+ * @param {LocalIdentity} identity
+ * @param {LocalCatalogRecord} page
+ * @param {number} sequence */
 export function archiveSnapshot(records, identity, page, sequence) {
   records.put(
     encoder.encode(
@@ -174,7 +282,14 @@ export function archiveSnapshot(records, identity, page, sequence) {
 
 /** Persist a capture once, without reading or changing the active checkpoint.
  * The caller retains this exact payload on retry, including after a lost ack.
- * An archive survives reload; it is not a receipt from the Page host. */
+ * An archive survives reload; it is not a receipt from the Page host.
+ * @param {LocalIdentity | null | undefined} identity
+ * @param {LocalCatalogRecord & {
+ *   capture_id: string;
+ *   heads: unknown[];
+ *   comment_heads: unknown[];
+ * }} copy
+ * @returns {Promise<LocalCatalogRecord>} */
 export async function saveRecoveryCopy(identity, copy) {
   if (!identity?.principal || copy.principal !== identity.principal)
     throw Error("Local Page account does not match");
@@ -240,6 +355,19 @@ export async function saveRecoveryCopy(identity, copy) {
  * Everything lands in one transaction, the entry's advanced
  * `recovery_sequence` included, so later archives sort after these. Resolves
  * with the marker, `{ superseded: true }` for a newer grant's entry, or null.
+ * @param {LocalIdentity | null | undefined} identity
+ * @param {string} pageId
+ * @param {{
+ *   reason?: "access" | "deleted";
+ *   snapshot?: string;
+ *   title?: string;
+ *   drafts?: unknown[];
+ *   grant?: string;
+ *   revision?: number;
+ *   comments_snapshot?: string;
+ *   comments_document_id?: string;
+ * }} [options]
+ * @returns {Promise<LocalCatalogRecord | { superseded: true } | null>}
  */
 export async function retireLocalPage(
   identity,
@@ -261,10 +389,12 @@ export async function retireLocalPage(
     const request = records.get(key(identity, pageId));
     request.onsuccess = () => {
       try {
+        /** @type {LocalCatalogRecord | null} */
         const previous = request.result ? JSON.parse(decoder.decode(request.result)) : null;
         if (previous && (previous.principal !== identity.principal || previous.page_id !== pageId))
           throw Error("Local Page account does not match");
         let sequence = previous?.recovery_sequence ?? 0;
+        /** @type {LocalCatalogRecord} */
         const base = previous ?? { principal: identity.principal, page_id: pageId };
         // A marker names no grant. A newer grant's entry can be its reset
         // marker, before that grant's first checkpoint.
@@ -277,10 +407,16 @@ export async function retireLocalPage(
           !previous.deleted &&
           !previous.revoked &&
           (order === 1 ||
-            (order === null && previous.replicaKey && grant && previous.replicaKey !== grant) ||
-            (Number.isSafeInteger(previous.grant_revision) &&
+            (order === null &&
+              Boolean(previous.replicaKey) &&
+              Boolean(grant) &&
+              previous.replicaKey !== grant) ||
+            (typeof previous.grant_revision === "number" &&
+              Number.isSafeInteger(previous.grant_revision) &&
+              typeof revision === "number" &&
               Number.isSafeInteger(revision) &&
               previous.grant_revision > revision));
+        /** @type {LocalCatalogRecord[]} */
         const copies = [];
         if (previous?.snapshot && !superseded) copies.push({ ...previous, retired: reason });
         // The live copy's comments are its own. Without them, it keeps the
@@ -332,6 +468,7 @@ export async function retireLocalPage(
           done({ superseded: true });
           return;
         }
+        /** @type {LocalCatalogRecord | undefined} */
         let marker;
         if (previous?.deleted || reason === "deleted")
           marker = {

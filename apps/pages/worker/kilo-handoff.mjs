@@ -1,3 +1,4 @@
+// @ts-check
 /** Browser sign-in with a Kilo account, by a redirect through Kilo's web app.
  *
  * `GET /api/auth/login` stores where the person was going under a one-time
@@ -64,6 +65,16 @@ import {
 import { html } from "./oauth.mjs";
 import { safeReturnTo } from "./http-safety.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesD1Database} PagesD1Database
+ * @typedef {import("@nteract/session").ProviderSessionEnvironment} ProviderSessionEnvironment
+ * @typedef {import("@nteract/session").ServerSessionEnvironment} ServerSessionEnvironment
+ * @typedef {import("@nteract/session").ServerSessionProvider} ServerSessionProvider
+ * @typedef {import("./kilo-config.mjs").KiloSignInConfig} KiloSignInConfig
+ * @typedef {{ binding_hash: string; return_to: string; expires_at: number }} KiloHandoffRow
+ */
+
 const BINDING_COOKIE = "__Host-pages_kilo_handoff";
 const LOGIN_PATH = "/api/auth/login";
 // How long a person has to get through Kilo's page, sign-in included.
@@ -96,30 +107,41 @@ const MIGRATIONS = Object.freeze([
     ]),
   }),
 ]);
-const ready = isolateSetup((db) =>
-  migrateSchema(db, { table: "kilo_handoff_schema", migrations: MIGRATIONS }),
+const ready = isolateSetup(
+  /** @param {PagesD1Database} db */
+  (db) => migrateSchema(db, { table: "kilo_handoff_schema", migrations: MIGRATIONS }),
 );
 
-/** Deletes at most `limit` expired handoff rows. `now` is in seconds, like expires_at. */
+/** Deletes at most `limit` expired handoff rows. `now` is in seconds, like expires_at.
+ * @param {PagesEnv} env
+ * @param {{ now: number; limit: number }} options
+ * @returns {Promise<number>}
+ */
 export async function deleteExpiredKiloHandoffs(env, { now, limit }) {
   if (!Number.isSafeInteger(now) || now < 0) throw new Error("Invalid handoff cleanup time");
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
     throw new Error("Invalid handoff cleanup limit");
-  if (!env.DB) throw new Error("Kilo handoff cleanup requires database storage");
-  await ready(env.DB);
-  const result = await env.DB.prepare(
-    `DELETE FROM kilo_handoffs WHERE state_hash IN
+  const db = /** @type {PagesD1Database | undefined} */ (env.DB);
+  if (!db) throw new Error("Kilo handoff cleanup requires database storage");
+  await ready(db);
+  const result = await db
+    .prepare(
+      `DELETE FROM kilo_handoffs WHERE state_hash IN
     (SELECT state_hash FROM kilo_handoffs WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)`,
-  )
+    )
     .bind(now, limit)
     .run();
-  return result.meta?.changes ?? 0;
+  return typeof result.meta?.changes === "number" ? result.meta.changes : 0;
 }
 
 /** The provider `serverOidcSessionStatus` needs for a deployment that signs
  * in with Kilo, or undefined when this one doesn't. A Kilo session can't be
  * renewed: the status check ends it as it reaches its expiry, and the browser
- * signs in again through Kilo. */
+ * signs in again through Kilo.
+ * @param {PagesEnv} env
+ * @param {Request} request
+ * @returns {ServerSessionProvider | undefined}
+ */
 export function kiloSessionProvider(env, request) {
   if (!kiloSignIn(env, request)) return undefined;
   return {
@@ -129,13 +151,17 @@ export function kiloSessionProvider(env, request) {
   };
 }
 
+/** @param {Response} response */
 const noStore = (response) => {
   response.headers.set("Cache-Control", "no-store");
   return response;
 };
 
 /** The secret this browser's binding cookie holds, or null. Two cookies of
- * the name, or a value that isn't a binding, hold nothing. */
+ * the name, or a value that isn't a binding, hold nothing.
+ * @param {Request} request
+ * @returns {string | null}
+ */
 function bindingOf(request) {
   const value = cookieValue(request, BINDING_COOKIE);
   return value && SECRET.test(value) ? value : null;
@@ -143,7 +169,12 @@ function bindingOf(request) {
 
 /** `GET /api/auth/login`: stores the landing path under a new `state` and
  * sends the browser to Kilo. A browser that already has a binding keeps it,
- * so a sign-in started in a second tab doesn't break the one in the first. */
+ * so a sign-in started in a second tab doesn't break the one in the first.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {KiloSignInConfig} config
+ * @returns {Promise<Response>}
+ */
 async function beginHandoff(request, env, config) {
   const supplied = request.headers.get("origin");
   if (
@@ -155,14 +186,21 @@ async function beginHandoff(request, env, config) {
   const state = randomSecret();
   const binding = bindingOf(request) ?? randomSecret();
   const now = Math.floor(Date.now() / 1000);
-  await env.DB.batch([
-    env.DB.prepare(
-      `DELETE FROM kilo_handoffs WHERE state_hash IN
+  const db = /** @type {PagesD1Database & { batch: NonNullable<PagesD1Database["batch"]> }} */ (
+    env.DB
+  );
+  await db.batch([
+    db
+      .prepare(
+        `DELETE FROM kilo_handoffs WHERE state_hash IN
       (SELECT state_hash FROM kilo_handoffs WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)`,
-    ).bind(now, INLINE_CLEANUP_LIMIT),
-    env.DB.prepare(
-      "INSERT INTO kilo_handoffs (state_hash, binding_hash, return_to, expires_at) VALUES (?, ?, ?, ?)",
-    ).bind(await secretHash(state), await secretHash(binding), returnTo, now + HANDOFF_SECONDS),
+      )
+      .bind(now, INLINE_CLEANUP_LIMIT),
+    db
+      .prepare(
+        "INSERT INTO kilo_handoffs (state_hash, binding_hash, return_to, expires_at) VALUES (?, ?, ?, ?)",
+      )
+      .bind(await secretHash(state), await secretHash(binding), returnTo, now + HANDOFF_SECONDS),
   ]);
   return noStore(
     new Response(null, {
@@ -176,7 +214,12 @@ async function beginHandoff(request, env, config) {
 }
 
 /** Tells the person a sign-in didn't finish and offers another. The audit log
- * gets the coded reason; the page says nothing about the account. */
+ * gets the coded reason; the page says nothing about the account.
+ * @param {number} status
+ * @param {string} reason
+ * @param {string} [returnTo]
+ * @returns {Response}
+ */
 function signInFailed(status, reason, returnTo = "/") {
   recordOidcEvent({
     type: "sign_in_failed",
@@ -196,7 +239,12 @@ function signInFailed(status, reason, returnTo = "/") {
   return noStore(response);
 }
 
-/** `GET` on the callback: finishes the sign-in Kilo sent back. */
+/** `GET` on the callback: finishes the sign-in Kilo sent back.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @param {KiloSignInConfig} config
+ * @returns {Promise<Response>}
+ */
 async function completeHandoff(request, env, config) {
   const params = new URL(request.url).searchParams;
   const state = params.get("state");
@@ -212,19 +260,27 @@ async function completeHandoff(request, env, config) {
   )
     return signInFailed(400, "callback_malformed");
   const now = Math.floor(Date.now() / 1000);
+  const db = /** @type {PagesD1Database} */ (env.DB);
   // One statement takes the row, whichever browser the callback reached, so a
   // state is good for one callback and of two that carry it one goes on.
-  const row = await env.DB.prepare(
-    "DELETE FROM kilo_handoffs WHERE state_hash = ? RETURNING binding_hash, return_to, expires_at",
-  )
-    .bind(await secretHash(state))
-    .first();
+  const row = /** @type {KiloHandoffRow | null} */ (
+    await db
+      .prepare(
+        "DELETE FROM kilo_handoffs WHERE state_hash = ? RETURNING binding_hash, return_to, expires_at",
+      )
+      .bind(await secretHash(state))
+      .first()
+  );
   if (!row) {
     // A repeated redirect or a restored tab delivers a callback whose sign-in
     // already finished. If this browser has a session, that sign-in worked.
     let session = null;
     try {
-      session = await readServerAppSession(env, request, now);
+      session = await readServerAppSession(
+        /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env)),
+        request,
+        now,
+      );
     } catch {}
     if (session) return noStore(new Response(null, { status: 303, headers: { Location: "/" } }));
     return signInFailed(400, "handoff_missing");
@@ -258,8 +314,9 @@ async function completeHandoff(request, env, config) {
   // write would read an older listing, one this answer may have removed
   // organizations from.
   try {
-    const { organizations, credential, capabilities } =
-      organizationDirectory(env).memberships(account);
+    const directory = organizationDirectory(env);
+    if (!directory) throw new Error("Kilo organization directory unavailable");
+    const { organizations, credential, capabilities } = directory.memberships(account);
     await recordOrganizationMemberships(
       env,
       identity.principal,
@@ -273,7 +330,7 @@ async function completeHandoff(request, env, config) {
   }
   const sessionCookie = await createServerSession(
     request,
-    env,
+    /** @type {ProviderSessionEnvironment} */ (/** @type {unknown} */ (env)),
     {
       identity,
       expiresAt: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
@@ -290,14 +347,18 @@ async function completeHandoff(request, env, config) {
 }
 
 /** Kilo sign-in's routes. Returns null for any other path, and for every path
- * when this deployment doesn't use Kilo, so the caller's own routes answer. */
+ * when this deployment doesn't use Kilo, so the caller's own routes answer.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<Response | null>}
+ */
 export async function handleKiloSignIn(request, env) {
   const { pathname } = new URL(request.url);
   if (pathname !== LOGIN_PATH && pathname !== KILO_CALLBACK_PATH) return null;
   const config = kiloSignIn(env, request);
   if (!config) return null;
   if (request.method !== "GET") return noStore(new Response(null, { status: 405 }));
-  await ready(env.DB);
+  await ready(/** @type {PagesD1Database} */ (env.DB));
   return pathname === LOGIN_PATH
     ? beginHandoff(request, env, config)
     : completeHandoff(request, env, config);

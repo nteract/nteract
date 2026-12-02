@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * create_page in a Project another account owns.
  *
@@ -45,6 +46,15 @@ import { HttpError } from "./auth.mjs";
 import { NO_ACTOR_CHAIN, decide, heldRelation, principalOf, projectObject } from "./authz.mjs";
 import { pageCount } from "./page-quota.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesCompactIdentity} PagesCompactIdentity
+ * @typedef {import("./authz.mjs").ProjectRecord} ProjectRecord
+ * @typedef {import("./authz.mjs").HeldRelation} HeldRelation
+ * @typedef {"absent" | "authorizing" | "forwarding" | "completed"} ForwardedCreationState
+ * @typedef {"request" | "authorized" | "denied" | "reserved" | "fenced" | "created" | "refused" | "fence_moved" | "fence_exhausted" | "failed"} ForwardedCreationEvent
+ * @typedef {"resolve" | "reserve" | "reply" | "fence" | "forward" | "complete" | "release" | "replay"} ForwardedCreationEffect
+ */
+
 /** The owner Catalog's host-only route for a forwarded create_page. */
 export const PROJECT_CREATE_PATH = "/internal/project-create";
 
@@ -55,12 +65,14 @@ export const FORWARD_REJECTED_HEADER = "x-pages-forward-rejected";
 /** How many times one request re-reads a moved ACL revision before it gives up. */
 export const FENCE_ATTEMPTS = 3;
 
+/** @type {readonly ForwardedCreationState[]} */
 export const FORWARDED_CREATION_STATES = Object.freeze([
   "absent",
   "authorizing",
   "forwarding",
   "completed",
 ]);
+/** @type {readonly ForwardedCreationEvent[]} */
 export const FORWARDED_CREATION_EVENTS = Object.freeze([
   "request",
   "authorized",
@@ -74,6 +86,7 @@ export const FORWARDED_CREATION_EVENTS = Object.freeze([
   "failed",
 ]);
 
+/** @type {Readonly<Record<ForwardedCreationState, Partial<Record<ForwardedCreationEvent, readonly [ForwardedCreationState, ForwardedCreationEffect]>>>>} */
 const table = Object.freeze({
   absent: { request: ["authorizing", "resolve"] },
   authorizing: { authorized: ["forwarding", "reserve"], denied: ["absent", "reply"] },
@@ -91,25 +104,44 @@ const table = Object.freeze({
 });
 
 /** `(state, event) -> { state, effect }`. An event that does not apply to the
- * state is a programming error, never a silent no-op. */
+ * state is a programming error, never a silent no-op.
+ * @param {ForwardedCreationState} state
+ * @param {ForwardedCreationEvent} event
+ * @returns {{ state: ForwardedCreationState; effect: ForwardedCreationEffect }}
+ */
 export function forwardedCreationTransition(state, event) {
   const next = table[state]?.[event];
   if (!next) throw new Error(`A forwarded creation cannot take ${event} in ${state}`);
   return { state: next[0], effect: next[1] };
 }
 
-/** The state a stored forwarding record is in. */
+/** The state a stored forwarding record is in.
+ * @param {{ pending?: boolean } | null | undefined} record
+ * @returns {"absent" | "forwarding" | "completed"}
+ */
 export const forwardedCreationState = (record) =>
   !record ? "absent" : record.pending ? "forwarding" : "completed";
 
-/** The owner Catalog's journal key for a forward. Client keys never hold `:`. */
+/** The owner Catalog's journal key for a forward. Client keys never hold `:`.
+ * @param {string} forwardId
+ * @returns {string}
+ */
 export const forwardKey = (forwardId) => `host/operation/forward:${forwardId}`;
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 export const validForwardId = (value) => typeof value === "string" && uuidPattern.test(value);
 
 /** Whether `identity` may add Pages to the Project `record` (a Project
- * policy snapshot), and the role it holds there. */
+ * policy snapshot), and the role it holds there.
+ * @param {ProjectRecord | null | undefined} record
+ * @param {Partial<PagesCompactIdentity>} identity
+ * @param {number} [now]
+ * @returns {{ allowed: boolean; role: HeldRelation }}
+ */
 export function createItemsDecision(record, identity, now = Date.now()) {
   const object = projectObject(record);
   return {
@@ -122,7 +154,12 @@ export function createItemsDecision(record, identity, now = Date.now()) {
 
 /** Refuse a caller who may not add Pages to the Project. A member without
  * create_items learns why; anyone else sees `notFound()`, as for a Project
- * they can't open. */
+ * they can't open.
+ * @param {ProjectRecord | null | undefined} record
+ * @param {Partial<PagesCompactIdentity>} identity
+ * @param {() => Error} notFound
+ * @param {number} [now]
+ */
 export function requireCreateItems(record, identity, notFound, now = Date.now()) {
   const { allowed, role } = createItemsDecision(record, identity, now);
   if (allowed) return;
@@ -136,7 +173,10 @@ export function requireCreateItems(record, identity, notFound, now = Date.now())
 }
 
 /** The refusal when the Project owner's Catalog is at its Page limit. A Page
- * added to a Project counts against its owner's limit, never the creator's. */
+ * added to a Project counts against its owner's limit, never the creator's.
+ * @param {number} limit
+ * @returns {HttpError & { details: { limit: number } }}
+ */
 export function projectOwnerQuotaError(limit) {
   return Object.assign(
     new HttpError(
@@ -159,7 +199,12 @@ export const fenceMoved = () =>
   );
 
 /** How the caller's Catalog reads the owner Catalog's answer: the event it
- * feeds the machine. `fences` counts the revisions this request has sent. */
+ * feeds the machine. `fences` counts the revisions this request has sent.
+ * @param {Response} response
+ * @param {Record<string, unknown> | null | undefined} body
+ * @param {number} [fences]
+ * @returns {{ type: "created"; receipt: Record<string, unknown> | null | undefined } | { type: "fence_exhausted" | "fence_moved" | "refused" | "failed" }}
+ */
 export function forwardAnswer(response, body, fences = 1) {
   if (response.ok) return { type: "created", receipt: body };
   const before =

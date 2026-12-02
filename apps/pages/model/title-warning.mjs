@@ -1,7 +1,23 @@
+// @ts-check
 import { orderedBlockIds } from "./order.mjs";
 import { readChildren, readKind } from "./native-read.mjs";
 import { surfaceRead } from "./page-surface-read.mjs";
 import { nodeAddresses } from "./addresses.mjs";
+
+/**
+ * @typedef {import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>} PageAutomergeDoc
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {import("./native-read.mjs").WordgardNode} WordgardNode
+ * @typedef {"normalized_exact" | "near_match"} TitleMatchKind
+ * @typedef {{
+ *   code: "opening_heading_repeats_title";
+ *   node_id: string | null;
+ *   heading: string;
+ *   match_kind: TitleMatchKind;
+ *   suggested_action: string;
+ *   heading_truncated?: true;
+ * }} OpeningTitleWarning
+ */
 
 const MAX_HEADING = 1024;
 const MAX_COMPARE = 8192;
@@ -10,6 +26,10 @@ const word = /^[\p{L}\p{M}]+$/u;
 
 // Keep accents, apostrophes inside words, numeric separators and meaningful
 // symbols. This is typography normalization, not semantic similarity.
+/**
+ * @param {string} value
+ * @returns {string}
+ */
 function normalized(value) {
   return value
     .normalize("NFKC")
@@ -28,6 +48,11 @@ function normalized(value) {
     .trim();
 }
 
+/**
+ * @param {string} title
+ * @param {string} heading
+ * @returns {TitleMatchKind | null}
+ */
 function matchKind(title, heading) {
   const a = normalized(title),
     b = normalized(heading);
@@ -55,41 +80,57 @@ function matchKind(title, heading) {
 
 // Only an empty text paragraph/heading is skippable. Images, opaque source,
 // rules and even empty containers occupy the opening position in the document.
+/**
+ * @param {WordgardNode} node
+ * @returns {string | null}
+ */
 function plainText(node) {
   let text = "",
     plain = true;
   for (const child of readChildren(node)) {
-    if (child.isText) text += child.param;
+    if (child.isText) text += /** @type {string} */ (child.param);
     else if (readKind(child) === "hard-break") text += "\n";
     else plain = false;
   }
   return plain ? text : null;
 }
 
-/** Best-effort authoring feedback from the captured, post-edit document. Never
- * changes content or promotes Markdown import provenance over native rich text.
- * Callers persist the returned plain JSON with the successful operation receipt.
+/**
+ * @param {PageAutomergeDoc | PageDoc} doc
+ * @param {string} blockId
+ * @param {number} count
+ * @param {number} index
+ * @returns {string | null}
  */
 function nodeIdAt(doc, blockId, count, index) {
   const ids = nodeAddresses(doc, blockId);
   return ids.length === count ? ids[index] : null;
 }
+
+/** Best-effort authoring feedback from the captured, post-edit document. Never
+ * changes content or promotes Markdown import provenance over native rich text.
+ * Callers persist the returned plain JSON with the successful operation receipt.
+ * @param {PageAutomergeDoc | PageDoc | import("@automerge/automerge/slim").Doc<Record<string, unknown>> | null | undefined} doc
+ * @returns {OpeningTitleWarning | null}
+ */
 export function openingTitleWarning(doc) {
-  if (typeof doc?.title !== "string" || !doc.title.trim() || doc.title.length > MAX_COMPARE)
+  const page = /** @type {PageAutomergeDoc | PageDoc | null | undefined} */ (doc);
+  if (typeof page?.title !== "string" || !page.title.trim() || page.title.length > MAX_COMPARE)
     return null;
   try {
-    for (const blockId of orderedBlockIds(doc)) {
+    for (const blockId of orderedBlockIds(page)) {
       if (blockId.length > 128) return null;
-      const block = doc.blocks[blockId];
+      const block = page.blocks[blockId];
       if (!block) return null;
       const { nodes } = surfaceRead(block);
       for (const [index, node] of nodes.entries()) {
-        if (!["paragraph", "heading"].includes(readKind(node))) return null;
+        const nodeKind = readKind(node);
+        if (nodeKind !== "paragraph" && nodeKind !== "heading") return null;
         const heading = plainText(node);
         if (heading === null) return null;
         if (!heading.trim()) continue;
-        if (readKind(node) !== "heading" || heading.length > MAX_COMPARE) return null;
-        const kind = matchKind(doc.title, heading);
+        if (nodeKind !== "heading" || heading.length > MAX_COMPARE) return null;
+        const kind = matchKind(page.title, heading);
         if (!kind) return null;
         const truncated = heading.length > MAX_HEADING;
         const end =
@@ -99,7 +140,7 @@ export function openingTitleWarning(doc) {
         return {
           code: "opening_heading_repeats_title",
           // The heading's id, when the stored markers line up with this read.
-          node_id: nodeIdAt(doc, blockId, nodes.length, index),
+          node_id: nodeIdAt(page, blockId, nodes.length, index),
           heading: heading.slice(0, end),
           match_kind: kind,
           suggested_action:

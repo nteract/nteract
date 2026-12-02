@@ -1,3 +1,4 @@
+// @ts-check
 import * as A from "@automerge/automerge";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.mjs";
 import { openingTitleWarning } from "../model/title-warning.mjs";
@@ -18,32 +19,85 @@ import { documentModule } from "./document-modules.mjs";
 import { fencedHeads, parseRevision, revisionPlan } from "./revisions.mjs";
 import { hostWriter, recordWriter } from "./host-writers.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {import("../types/pages.d.ts").PagesCompactIdentity} PagesCompactIdentity
+ * @typedef {import("../types/pages.d.ts").PagesAgentAssertion} PagesAgentAssertion
+ * @typedef {import("./operation-journal.mjs").OperationEntry} OperationEntry
+ * @typedef {import("./revisions.mjs").RevisionPlan} RevisionPlan
+ * @typedef {{
+ *   doc: () => A.Doc<Record<string, unknown>>;
+ *   update: (
+ *     fn: (doc: A.Doc<Record<string, unknown>>) => A.Doc<Record<string, unknown>>,
+ *     options?: { internal?: boolean },
+ *   ) => Promise<unknown>;
+ * }} DocumentHandle
+ * @typedef {OperationEntry & {
+ *   doc?: string;
+ *   writer?: string;
+ *   heads?: string[];
+ *   changes?: Uint8Array[];
+ *   receipt?: Record<string, unknown>;
+ * }} MutationEntry
+ * @typedef {{
+ *   nonce?: unknown;
+ *   revision?: unknown;
+ *   conflict_scope?: unknown;
+ *   operations?: unknown;
+ *   [key: string]: unknown;
+ * }} MutationArgs
+ */
+
 /** The document a journal entry writes. */
 export const PAGE_DOC = "page";
 export const COMMENTS_DOC = "comments";
 export const SOURCES_DOC = "sources";
 // A view's entries name its document `view:<view_id>` (document-modules.mjs
 // keyedDoc).
+/** @param {MutationEntry | undefined} entry */
 const entryDoc = (entry) => entry?.doc ?? PAGE_DOC;
 /** The receipt lane of the comment anchors an edit_page move rewrites. That
  * write goes to the comments document under edit_page's nonce, and a comment
  * call may carry the same nonce in the `comments` lane. */
 export const REANCHOR_LANE = "reanchor";
 
+/**
+ * @param {PagesDurableObjectStorage} storage
+ * @returns {Promise<void>}
+ */
+function syncStorage(storage) {
+  if (typeof storage.sync !== "function") throw new TypeError("Storage does not support sync()");
+  return storage.sync();
+}
+
+/**
+ * @param {number} status
+ * @param {string} message
+ * @param {string} code
+ * @param {Record<string, unknown>} [details]
+ * @returns {never}
+ */
 function reject(status, message, code, details) {
-  const error = new Error(message);
-  error.status = status;
-  error.code = code;
-  if (details) error.details = details;
-  throw error;
+  throw Object.assign(new Error(message), {
+    status,
+    code,
+    ...(details && { details }),
+  });
 }
 /** The journal key of a client write: the caller's nonce, scoped by the
  * host to the authenticated account and the receipt lane (`page`,
- * `comments`, `catalog`, `project`, `lifecycle`). */
+ * `comments`, `catalog`, `project`, `lifecycle`).
+ * @param {{ nonce?: unknown } | null | undefined} args
+ * @param {Partial<PagesCompactIdentity> | null | undefined} identity
+ * @param {string} lane
+ * @returns {Promise<string>}
+ */
 export function operationKey(args, identity, lane) {
   return receiptKey({ principal: identity?.principal, lane, nonce: args?.nonce });
 }
-/** Refuse a write without a well-formed nonce, before any other work. */
+/** Refuse a write without a well-formed nonce, before any other work.
+ * @param {{ nonce?: unknown } | null | undefined} args
+ */
 export function requireNonce(args) {
   if (!validNonce(args?.nonce))
     reject(
@@ -53,7 +107,13 @@ export function requireNonce(args) {
     );
 }
 /** `agent` is the client's resolved `{ name?, model? }` assertion, for a write
- * that stores it. Without one the digest covers the request alone. */
+ * that stores it. Without one the digest covers the request alone.
+ * @param {string} operation
+ * @param {unknown} args
+ * @param {Partial<PagesCompactIdentity>} identity
+ * @param {PagesAgentAssertion | null | undefined} [agent]
+ * @returns {Promise<string>}
+ */
 export async function fingerprint(operation, args, identity, agent) {
   const bytes = new TextEncoder().encode(
     JSON.stringify({
@@ -69,20 +129,30 @@ export async function fingerprint(operation, args, identity, agent) {
     .join("");
 }
 /** The warnings a batch's edits carry (`result.edits[i].warnings`), each with
- * the index of the edit that raised it and the id it named. */
+ * the index of the edit that raised it and the id it named.
+ * @param {unknown} result
+ * @returns {Array<Record<string, unknown>>}
+ */
 function editWarnings(result) {
-  if (!Array.isArray(result?.edits)) return [];
-  return result.edits.flatMap((edit, edit_index) =>
-    (edit?.warnings ?? []).map((warning) => ({
-      ...warning,
+  if (!result || typeof result !== "object" || !("edits" in result) || !Array.isArray(result.edits))
+    return [];
+  return result.edits.flatMap((edit, edit_index) => {
+    const record =
+      edit && typeof edit === "object" ? /** @type {Record<string, unknown>} */ (edit) : null;
+    const warnings = Array.isArray(record?.warnings) ? record.warnings : [];
+    return warnings.map((warning) => ({
+      ...(warning && typeof warning === "object" ? warning : {}),
       edit_index,
-      node_id: edit.node_id ?? edit.block,
-    })),
-  );
+      node_id: record?.node_id ?? record?.block,
+    }));
+  });
 }
 /** Refuse unless `heads` are exactly `doc`'s heads. The refusal carries the
  * live heads in `details.current_heads`; the host names them as a revision
- * handle before the caller sees them. */
+ * handle before the caller sees them.
+ * @param {A.Doc<unknown>} doc
+ * @param {unknown} heads
+ */
 export function requireHeads(doc, heads) {
   if (
     !Array.isArray(heads) ||
@@ -104,7 +174,10 @@ export function requireHeads(doc, heads) {
       },
     );
 }
-/** edit_page's base revision: always required. */
+/** edit_page's base revision: always required.
+ * @param {MutationArgs} args
+ * @returns {unknown}
+ */
 const requiredRevision = (args) => {
   if (args.revision === undefined)
     reject(400, "revision from read_page is required", "invalid_revision");
@@ -144,6 +217,30 @@ const requiredRevision = (args) => {
  * bytes. A retry replays those bytes, so it keeps its first attempt's
  * writer. An edit that changes nothing, and an `internal` mutation, record
  * no writer.
+ * @param {{
+ *   storage: PagesDurableObjectStorage;
+ *   handle: DocumentHandle;
+ *   operation: string;
+ *   args: MutationArgs;
+ *   identity: Partial<PagesCompactIdentity>;
+ *   prepare?: () => Promise<void> | void;
+ *   apply: (doc: Record<string, unknown>, args: MutationArgs) => unknown;
+ *   flush: () => Promise<void>;
+ *   hostActorPrefix?: string;
+ *   internal?: boolean;
+ *   doc?: string;
+ *   lane?: string;
+ *   pageId?: unknown;
+ *   baseRevision?: (args: MutationArgs) => unknown;
+ *   guard?: (args: MutationArgs, baseHeads: string[] | undefined) => MutationArgs | null | undefined;
+ *   receiptFields?: (plan: RevisionPlan) => Promise<Record<string, unknown>> | Record<string, unknown>;
+ *   onHeads?: (heads: string[] | undefined) => void;
+ *   pageHeads?: () => string[] | undefined;
+ *   agent?: PagesAgentAssertion | null;
+ *   writerAgent?: PagesAgentAssertion | null;
+ *   schemaDoc?: () => A.Doc<unknown>;
+ * }} options
+ * @returns {Promise<Record<string, unknown> | undefined>}
  */
 export async function documentMutation({
   storage,
@@ -181,7 +278,8 @@ export async function documentMutation({
   const inspected = await inspectOperation(storage, { key, digest });
   const module = documentModule(doc);
   if (!module) throw new TypeError(`Unknown journal document ${doc}`);
-  let entry = inspected.entry;
+  /** @type {MutationEntry | undefined} */
+  let entry = /** @type {MutationEntry | undefined} */ (inspected.entry);
   if (entry && entryDoc(entry) !== doc)
     throw new Error("A journal entry names another document than its lane");
   let recorded = false;
@@ -196,7 +294,10 @@ export async function documentMutation({
     // Check external prerequisites only for new intents. A retry must replay
     // its original bytes/receipt even if an external service is unavailable.
     const targetScope = args.conflict_scope === "target";
-    if (args.conflict_scope !== undefined && !["page", "target"].includes(args.conflict_scope))
+    if (
+      args.conflict_scope !== undefined &&
+      (typeof args.conflict_scope !== "string" || !["page", "target"].includes(args.conflict_scope))
+    )
       throw Object.assign(Error("conflict_scope must be page or target"), {
         status: 400,
         code: "invalid_edit_selector",
@@ -206,7 +307,9 @@ export async function documentMutation({
       targetScope &&
       (!Array.isArray(args.operations) ||
         !args.operations.length ||
-        !args.operations.every((item) => PASSAGE_OPS.has(item?.op)))
+        !args.operations.every(
+          (item) => item && typeof item === "object" && PASSAGE_OPS.has(item.op),
+        ))
     )
       throw Object.assign(
         Error(
@@ -228,8 +331,15 @@ export async function documentMutation({
         ? undefined
         : await fencedHeads(storage, PAGE_DOC, base, (await revisionClock(storage)).horizon).catch(
             (error) => {
-              const current_heads = error?.code === "resync_required" && pageHeads();
-              if (current_heads) error.details = { current_heads };
+              const current_heads =
+                error &&
+                typeof error === "object" &&
+                "code" in error &&
+                error.code === "resync_required"
+                  ? pageHeads()
+                  : undefined;
+              if (current_heads)
+                /** @type {Record<string, unknown>} */ (error).details = { current_heads };
               throw error;
             },
           );
@@ -250,7 +360,10 @@ export async function documentMutation({
     const effectiveArgs = guarded
       ? { ...args, operations: guarded.operations }
       : (guardedArgs ?? args);
-    let result, after;
+    /** @type {unknown} */
+    let result;
+    /** @type {A.Doc<Record<string, unknown>> | undefined} */
+    let after;
     // Each host mutation has a fresh actor so concurrent producers can build
     // candidates from the same heads without reusing an (actor, seq). SyncHost
     // refuses host-prefixed actors from browsers, without a per-edit claim.
@@ -265,7 +378,11 @@ export async function documentMutation({
     // Automerge's setAuthor mints a fresh random actor, so the author is set
     // first and the host actor is set by the clone after it, which keeps the
     // author.
-    const authored = actor && writer ? A.clone(before, { author: writer.id }) : null;
+    const authored =
+      actor && writer
+        ? A.clone(before, /** @type {Record<string, unknown>} */ ({ author: writer.id }))
+        : null;
+    /** @type {A.Doc<Record<string, unknown>>} */
     let candidate;
     try {
       candidate = A.clone(authored ?? before, actor ? { actor } : undefined);
@@ -274,8 +391,8 @@ export async function documentMutation({
     }
     // No await between the head guard and immutable edit construction.
     try {
-      after = A.change(candidate, (doc) => {
-        result = apply(doc, effectiveArgs);
+      after = A.change(candidate, (draft) => {
+        result = apply(draft, effectiveArgs);
       });
       assertDocumentLimits(after);
       // Warnings describe this exact result, including on retries after later edits.
@@ -299,7 +416,7 @@ export async function documentMutation({
         changes,
         receipt: { page_id: pageId, result: result ?? null },
       };
-      assertIntentSize(key, entry.changes, {
+      assertIntentSize(key, changes, {
         fingerprint: entry.fingerprint,
         pending: entry.pending,
         heads,
@@ -334,7 +451,7 @@ export async function documentMutation({
         ...(receiptFields && (await receiptFields(plan))),
       };
       await storage.put({ [key]: entry, ...plan.writes, ...named?.writes });
-      await storage.sync();
+      await syncStorage(storage);
       await plan.settle();
       recorded = true;
     } finally {
@@ -349,47 +466,56 @@ export async function documentMutation({
     // replace these bytes with a newly authored edit if storage.get was empty.
     if (!recorded) {
       await storage.put(key, entry);
-      await storage.sync();
+      await syncStorage(storage);
     }
-    await handle.update((doc) => A.applyChanges(doc, entry.changes)[0], { internal });
-    if (!A.hasHeads(handle.doc(), entry.heads))
+    const entryChanges = entry.changes ?? [];
+    await handle.update((current) => A.applyChanges(current, entryChanges)[0], { internal });
+    if (!entry.heads || !A.hasHeads(handle.doc(), entry.heads))
       throw new Error("Recorded edit dependencies are unavailable");
     await flush();
     entry = { ...entry, pending: false };
     delete entry.changes;
     await storage.put(key, entry);
-    await storage.sync();
+    await syncStorage(storage);
   } else {
     // A prior attempt may have written the receipt before its barrier failed.
-    await storage.sync();
+    await syncStorage(storage);
   }
   onHeads?.(entry.heads);
   return entry.receipt;
 }
 
-/** Replay every pending entry for document `doc` into `handle`. */
+/** Replay every pending entry for document `doc` into `handle`.
+ * @param {PagesDurableObjectStorage} storage
+ * @param {DocumentHandle} handle
+ * @param {() => Promise<void>} flush
+ * @param {string} [doc]
+ * @returns {Promise<void>}
+ */
 export async function recoverDocumentMutations(storage, handle, flush, doc = PAGE_DOC) {
-  const pending = [...(await listOperationEntries(storage))].filter(
-    ([, entry]) => entry.pending && entry.changes && entryDoc(entry) === doc,
-  );
+  const pending = [...(await listOperationEntries(storage))]
+    .map(([key, value]) => /** @type {[string, MutationEntry]} */ ([key, value]))
+    .filter(
+      ([, entry]) => entry.pending && Array.isArray(entry.changes) && entryDoc(entry) === doc,
+    );
   if (!pending.length) return;
   // Journal order is not causal order. Validate the entire dependency closure
   // on a disposable clone before exposing any pending edit in the live handle.
-  const changes = pending.flatMap(([, entry]) => entry.changes);
+  const changes = pending.flatMap(([, entry]) => entry.changes ?? []);
   const base = handle.doc();
   const candidate = A.applyChanges(A.clone(base), changes)[0];
   try {
-    if (pending.some(([, entry]) => !A.hasHeads(candidate, entry.heads)))
+    if (pending.some(([, entry]) => !entry.heads || !A.hasHeads(candidate, entry.heads)))
       throw new Error("Recorded edit dependencies are unavailable");
     // Apply the validated closure in causal order, preserving the capability
     // of each journal entry rather than exempting a mixed recovery batch.
     const internalHashes = new Set(
       pending
         .filter(([key]) => key.startsWith(INTERNAL_PREFIX))
-        .flatMap(([, entry]) => entry.changes.map((bytes) => A.decodeChange(bytes).hash)),
+        .flatMap(([, entry]) => (entry.changes ?? []).map((bytes) => A.decodeChange(bytes).hash)),
     );
     for (const bytes of A.getChanges(base, candidate))
-      await handle.update((doc) => A.applyChanges(doc, [bytes])[0], {
+      await handle.update((current) => A.applyChanges(current, [bytes])[0], {
         internal: internalHashes.has(A.decodeChange(bytes).hash),
       });
   } finally {
@@ -401,5 +527,5 @@ export async function recoverDocumentMutations(storage, handle, flush, doc = PAG
     delete completed.changes;
     await storage.put(key, completed);
   }
-  await storage.sync();
+  await syncStorage(storage);
 }

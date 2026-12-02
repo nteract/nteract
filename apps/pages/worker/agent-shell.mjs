@@ -1,3 +1,4 @@
+// @ts-check
 // What a reader that never runs the app learns from the app shell's HTTP
 // answer. Every route the app owns answers with one shell (site-tags.mjs,
 // page-shell.mjs, published-preview.mjs); this adds the same headers to all
@@ -20,9 +21,17 @@ export const DESCRIBED_BY = '</llms.txt>; rel="describedby"; type="text/plain"';
  * shell. */
 const FILE_EXTENSION = /\.(?:txt|md|markdown|xml|json|ya?ml|csv)$/i;
 
-/** Whether `pathname` names a file by one of FILE_EXTENSION's extensions. */
+/**
+ * Whether `pathname` names a file by one of FILE_EXTENSION's extensions.
+ * @param {string} pathname
+ * @returns {boolean}
+ */
 export const readsAsFile = (pathname) => FILE_EXTENSION.test(pathname);
 
+/**
+ * @param {Response} response
+ * @returns {boolean}
+ */
 const isShell = (response) =>
   response.status === 200 && (response.headers.get("content-type") ?? "").startsWith("text/html");
 
@@ -30,6 +39,9 @@ const isShell = (response) =>
  * `response` with the agent-discovery headers when it is the app shell for a
  * GET or HEAD of `request`, or a 404 when the path reads as a file. Any other
  * answer (a redirect, a 304, a built file, a refusal) is returned untouched.
+ * @param {Request} request
+ * @param {Response} response
+ * @returns {Response}
  */
 export function agentShellResponse(request, response) {
   if (!["GET", "HEAD"].includes(request.method) || !isShell(response)) return response;

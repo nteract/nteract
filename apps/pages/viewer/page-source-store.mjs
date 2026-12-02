@@ -1,3 +1,4 @@
+// @ts-check
 // A Page's named sources, outside React: one store per Page session. Its
 // input is the sources document alone (host-doc-replica.mjs), so a prose edit
 // never reaches it.
@@ -31,6 +32,53 @@ import { normalizedBytes, normalizedForm } from "./normalized-bytes.mjs";
 import { CSV_UNREADABLE, DATAFRAME_LIMITS, fetchDataset } from "./sift-dataset.mjs";
 import { Store } from "./store.mjs";
 
+/**
+ * @typedef {Readonly<{ asset_id: string; media_type: string }>} ProjectedPin
+ * @typedef {Readonly<{
+ *   source_id: string;
+ *   name: string;
+ *   asset_id: string;
+ *   media_type: string;
+ *   revision: string;
+ *   set_at: string;
+ *   pins: Readonly<Record<string, ProjectedPin>>;
+ * }>} ProjectedSource
+ * @typedef {Readonly<Record<string, ProjectedSource>>} ProjectedSourcesMap
+ * @typedef {{
+ *   source_id?: string;
+ *   asset_id: string;
+ *   media_type: string;
+ *   revision: string | null;
+ *   name?: string;
+ * }} SourceVersion
+ * @typedef {{
+ *   source_id?: string;
+ *   revision?: string;
+ *   asset_id?: string;
+ *   media_type?: string;
+ * }} SourceBindingInput
+ * @typedef {{ name?: string; checked?: boolean } | null | undefined} SourcesDocLookupState
+ * @typedef {"known" | "unreachable" | "unknown"} SourcesAnswerState
+ * @typedef {"parquet" | "csv"} SharedTableFormat
+ * @typedef {{ dispose?: () => void }} DisposableTable
+ * @typedef {<T>(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => T | Promise<T>} TableDecoder
+ * @typedef {{
+ *   signal: AbortSignal;
+ *   bytesOf: (version: SourceVersion, options?: { asCsv?: boolean }) => Promise<Uint8Array>;
+ *   cached: () => string[];
+ *   destroy: () => void;
+ * }} ByteCache
+ * @typedef {{
+ *   load: (version: SourceVersion, options?: { signal?: AbortSignal }) => Promise<SourceVersion & { table: any }>;
+ *   cached: () => string[];
+ * }} SourceResolver
+ * @typedef {{
+ *   load: (version: SourceVersion, options?: { signal?: AbortSignal }) => Promise<SourceVersion & { table: any }>;
+ *   decoded: () => string[];
+ * }} SharedSourceResolver
+ */
+
+/** @type {ProjectedSourcesMap} */
 const NO_SOURCES = Object.freeze({});
 
 // A shared resolver's table formats: csv() reads a file of any media type as
@@ -45,10 +93,13 @@ const SHARED_FORMATS = Object.freeze({ parquet: false, csv: true });
  * host would refuse to read
  * (model/sources-doc.mjs) reads here as missing, so one broken entry hides
  * only itself. `doc` undefined is a Page with no sources document.
+ * @param {import("../types/pages.d.ts").SourcesDoc | null | undefined} doc
+ * @returns {ProjectedSourcesMap}
  */
 export function projectSources(doc) {
   const ids = doc?.sources && typeof doc.sources === "object" ? Object.keys(doc.sources) : [];
   if (!ids.length) return NO_SOURCES;
+  /** @type {Record<string, ProjectedSource>} */
   const sources = {};
   for (const id of ids.sort()) {
     let source;
@@ -66,7 +117,7 @@ export function projectSources(doc) {
       set_at: source.producer.at,
       pins: Object.freeze(
         Object.fromEntries(
-          source.history.map((state) => [
+          (source.history ?? []).map((state) => [
             state.revision,
             Object.freeze({ asset_id: state.asset_id, media_type: state.media_type }),
           ]),
@@ -88,6 +139,9 @@ export function projectSources(doc) {
  *   Only a connection reads it now.
  * - `unknown`: not looked up yet, a lookup is running, or a stored miss
  *   while the connection is still being made.
+ * @param {SourcesDocLookupState} state
+ * @param {string | undefined} link
+ * @returns {SourcesAnswerState}
  */
 export function sourcesAnswer(state, link) {
   switch (state?.name) {
@@ -105,7 +159,10 @@ export function sourcesAnswer(state, link) {
 
 /** `sourcesAnswer` for the sources replica's `state$` and the session's
  * sync-status `sync$` states, on change only: what view-draw.mjs reads as
- * `sourcesAnswer$`. */
+ * `sourcesAnswer$`.
+ * @param {import("rxjs").Observable<SourcesDocLookupState>} state$
+ * @param {import("rxjs").Observable<{ link?: string } | null | undefined>} sync$
+ * @returns {import("rxjs").Observable<SourcesAnswerState>} */
 export const sourcesAnswer$ = (state$, sync$) =>
   combineLatest([state$, sync$]).pipe(
     map(([state, sync]) => sourcesAnswer(state, sync?.link)),
@@ -113,7 +170,10 @@ export const sourcesAnswer$ = (state$, sync$) =>
   );
 
 /** Two projections hold the same sources: same ids, and each id's name,
- * asset, media type and revision alike. */
+ * asset, media type and revision alike.
+ * @param {SourceVersion | ProjectedSource | null | undefined} a
+ * @param {SourceVersion | ProjectedSource | null | undefined} b
+ * @returns {boolean} */
 export const sameVersion = (a, b) =>
   a === b ||
   (!!a &&
@@ -122,6 +182,11 @@ export const sameVersion = (a, b) =>
     a.revision === b.revision &&
     a.media_type === b.media_type &&
     a.name === b.name);
+/**
+ * @param {ProjectedSourcesMap} a
+ * @param {ProjectedSourcesMap} b
+ * @returns {boolean}
+ */
 const sameSources = (a, b) => {
   const keys = Object.keys(a);
   return (
@@ -135,6 +200,11 @@ const sameSources = (a, b) => {
  * history holds no such revision), `invalid` (the binding names nothing) or
  * `closed`. */
 export class SourceUnavailable extends Error {
+  /**
+   * @param {string} message
+   * @param {unknown} binding
+   * @param {"missing" | "revision" | "invalid" | "closed"} [reason]
+   */
   constructor(message, binding, reason = "invalid") {
     super(message);
     this.name = "SourceUnavailable";
@@ -144,12 +214,19 @@ export class SourceUnavailable extends Error {
 }
 
 export class PageSourceStore {
+  /** @type {Store<ProjectedSourcesMap>} */
   #sources = new Store(NO_SOURCES);
+  /** @type {import("rxjs").Subscription} */
   #subscription;
+  /** @type {ByteCache | undefined} */
   #bytes;
+  /** @type {Map<Function, SourceResolver>} */
   #resolvers = new Map();
+  /** @type {Map<SharedTableFormat, Map<Function, SharedSourceResolver>>} */
   #sharedResolvers = new Map();
+  /** @type {(() => () => void) | undefined} */
   #demand;
+  /** @type {(() => Promise<(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => Promise<Uint8Array>>) | undefined} */
   #csvArrow;
   #destroyed = false;
   /** The sources by id, deduplicated per source. */
@@ -159,7 +236,15 @@ export class PageSourceStore {
    * `demand()` starts asking for it and returns the function that stops:
    * the store asks while a reader waits on a source it doesn't hold.
    * `csvArrow()`, when given, resolves with the CSV converter
-   * (normalized-bytes.mjs); by default its chunk loads on first use. */
+   * (normalized-bytes.mjs); by default its chunk loads on first use.
+   * @param {{
+   *   pageId: string;
+   *   doc$: import("rxjs").Observable<import("../types/pages.d.ts").SourcesDoc | undefined>;
+   *   request?: typeof fetch;
+   *   maxEntries?: number;
+   *   demand?: () => () => void;
+   *   csvArrow?: () => Promise<(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => Promise<Uint8Array>>;
+   * }} options */
   constructor({ pageId, doc$, request, maxEntries = 4, demand, csvArrow }) {
     if (typeof pageId !== "string" || !pageId) throw Error("A source store needs its Page id");
     this.pageId = pageId;
@@ -182,7 +267,9 @@ export class PageSourceStore {
    * them. Other sources changing, or the document changing without a source
    * changing, emits nothing. While the last emission holds a null, the
    * subscriber asks for the sources document (`demand`); it stops when every
-   * source is there or it unsubscribes. */
+   * source is there or it unsubscribes.
+   * @param {Iterable<string>} ids
+   * @returns {Observable<Record<string, ProjectedSource | null>>} */
   versions(ids) {
     const list = [...new Set(ids)];
     const versions$ = this.#sources.state$.pipe(
@@ -192,7 +279,9 @@ export class PageSourceStore {
       distinctUntilChanged((a, b) => list.every((id) => sameVersion(a[id], b[id]))),
     );
     return new Observable((subscriber) => {
+      /** @type {(() => void) | null} */
       let stop = null;
+      /** @param {boolean} waiting */
       const settle = (waiting) => {
         if (waiting && !stop && !this.#destroyed && this.#demand) stop = this.#demand();
         else if (!waiting && stop) {
@@ -217,7 +306,9 @@ export class PageSourceStore {
 
   /** The version a binding reads now. Throws SourceUnavailable for a source
    * the Page doesn't hold, a pinned revision its history doesn't hold, and
-   * an invalid binding. */
+   * an invalid binding.
+   * @param {SourceBindingInput | null | undefined} binding
+   * @returns {SourceVersion} */
   resolve(binding) {
     if (this.#destroyed)
       throw new SourceUnavailable("This Page's sources are closed.", binding, "closed");
@@ -250,7 +341,7 @@ export class PageSourceStore {
       const { source_id, asset_id, media_type, revision } = source;
       return { source_id, asset_id, media_type, revision };
     }
-    if (binding && validAssetId(binding.asset_id))
+    if (binding && typeof binding.asset_id === "string" && validAssetId(binding.asset_id))
       return {
         asset_id: binding.asset_id,
         media_type: binding.media_type ?? PARQUET_MEDIA_TYPE,
@@ -271,6 +362,8 @@ export class PageSourceStore {
    * it (`table.dispose?.()`), as Sift does when the table unmounts or a
    * newer version replaces it. A table decoded for a load whose signal
    * aborted first is freed here.
+   * @param {(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => unknown} decode
+   * @returns {SourceResolver}
    */
   resolver(decode) {
     if (this.#destroyed) throw Error("This Page's sources are closed");
@@ -296,6 +389,9 @@ export class PageSourceStore {
    * bytes fail the same way. A failed fetch, a refused version or an abort is
    * not kept, so the next reader tries again. One reader's abort leaves the
    * decode running for the others.
+   * @param {(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => unknown} decode
+   * @param {{ format?: SharedTableFormat }} [options]
+   * @returns {SharedSourceResolver}
    */
   sharedResolver(decode, { format = "parquet" } = {}) {
     if (this.#destroyed) throw Error("This Page's sources are closed");
@@ -304,10 +400,15 @@ export class PageSourceStore {
     if (!byDecode) this.#sharedResolvers.set(format, (byDecode = new Map()));
     let shared = byDecode.get(decode);
     if (!shared) {
+      /** @type {WeakSet<Error>} */
       const failures = new WeakSet();
-      const marked = async (...args) => {
+      /**
+       * @param {Uint8Array} bytes
+       * @param {typeof DATAFRAME_LIMITS} limits
+       */
+      const marked = async (bytes, limits) => {
         try {
-          return await decode(...args);
+          return await decode(bytes, limits);
         } catch (error) {
           const failure = error instanceof Error ? error : Error(String(error));
           failures.add(failure);
@@ -355,10 +456,18 @@ export class PageSourceStore {
  * Bytes by asset id, shared by every table and chart on the Page: a
  * dataset's bytes never change for its id. At most `maxEntries` are kept,
  * least recently used first out.
+ * @param {{
+ *   pageId: string;
+ *   request?: typeof fetch;
+ *   maxEntries: number;
+ *   csvArrow?: () => Promise<(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => Promise<Uint8Array>>;
+ * }} options
+ * @returns {ByteCache}
  */
 function createByteCache({ pageId, request, maxEntries, csvArrow }) {
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > 16)
     throw Error("Invalid source cache size");
+  /** @type {Map<string, Promise<Uint8Array>>} */
   const cache = new Map();
   const stop = new AbortController();
   return {
@@ -376,12 +485,13 @@ function createByteCache({ pageId, request, maxEntries, csvArrow }) {
         cache.set(key, pending);
         return pending;
       }
-      pending = fetchDataset(imageAssetUrl(pageId, version.asset_id), {
+      const fetchOptions = {
         pageId,
         signal: stop.signal,
         mediaType: version.media_type,
         ...(request && { request }),
-      }).then((bytes) =>
+      };
+      pending = fetchDataset(imageAssetUrl(pageId, version.asset_id), fetchOptions).then((bytes) =>
         normalizedBytes(version, bytes, DATAFRAME_LIMITS, {
           asCsv,
           ...(csvArrow && { csvArrow }),
@@ -391,7 +501,10 @@ function createByteCache({ pageId, request, maxEntries, csvArrow }) {
       pending.catch((error) => {
         if (error?.name !== CSV_UNREADABLE && cache.get(key) === pending) cache.delete(key);
       });
-      while (cache.size > maxEntries) cache.delete(cache.keys().next().value);
+      while (cache.size > maxEntries) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
       return pending;
     },
     cached: () => [...cache.keys()],
@@ -405,10 +518,18 @@ function createByteCache({ pageId, request, maxEntries, csvArrow }) {
 /** A resolver over `bytes` (createByteCache) that decodes the normalized
  * bytes of each version with `decode`; with `asCsv`, every version is read
  * as CSV. Each load decodes its own table, because a Sift table owns a
- * mutable WASM store. */
+ * mutable WASM store.
+ * @param {ByteCache} bytes
+ * @param {(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => unknown} decode
+ * @param {boolean} asCsv
+ * @returns {SourceResolver} */
 function createResolver(bytes, decode, asCsv) {
   const stopped = () => new DOMException("Source load stopped", "AbortError");
 
+  /**
+   * @param {SourceVersion} version
+   * @param {{ signal?: AbortSignal }} [options]
+   */
   async function load(version, { signal } = {}) {
     if (bytes.signal.aborted) throw stopped();
     signal?.throwIfAborted();
@@ -421,7 +542,7 @@ function createResolver(bytes, decode, asCsv) {
     if (signal?.aborted || bytes.signal.aborted) throw stopped();
     const table = await decode(held.slice(), DATAFRAME_LIMITS);
     if (signal?.aborted || bytes.signal.aborted) {
-      table?.dispose?.();
+      /** @type {DisposableTable | null | undefined} */ (table)?.dispose?.();
       throw stopped();
     }
     return { table, ...version };
@@ -437,8 +558,13 @@ function createResolver(bytes, decode, asCsv) {
 /** `resolver`'s loads, decoded once per asset id and shared. At most
  * `maxEntries` results are kept, least recently used first out. A load that
  * rejects with one of `decodeFailures` is kept like a result; any other
- * rejection is dropped. */
+ * rejection is dropped.
+ * @param {SourceResolver} resolver
+ * @param {number} maxEntries
+ * @param {WeakSet<Error>} decodeFailures
+ * @returns {SharedSourceResolver} */
 function createSharedResolver(resolver, maxEntries, decodeFailures) {
+  /** @type {Map<string, Promise<SourceVersion & { table: any }>>} */
   const decoded = new Map();
   return {
     async load(version, { signal } = {}) {
@@ -449,11 +575,15 @@ function createSharedResolver(resolver, maxEntries, decodeFailures) {
       else {
         pending = resolver.load(version);
         pending.catch((error) => {
-          if (!decodeFailures.has(error) && decoded.get(id) === pending) decoded.delete(id);
+          if (!(error instanceof Error && decodeFailures.has(error)) && decoded.get(id) === pending)
+            decoded.delete(id);
         });
       }
       decoded.set(id, pending);
-      while (decoded.size > maxEntries) decoded.delete(decoded.keys().next().value);
+      while (decoded.size > maxEntries) {
+        const oldest = decoded.keys().next().value;
+        if (oldest !== undefined) decoded.delete(oldest);
+      }
       const { table } = await forReader(pending, signal);
       return { table, ...version };
     },
@@ -462,6 +592,12 @@ function createSharedResolver(resolver, maxEntries, decodeFailures) {
   };
 }
 
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<T>}
+ */
 function forReader(promise, signal) {
   if (!signal) return promise;
   return new Promise((resolve, reject) => {

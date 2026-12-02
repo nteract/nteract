@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The Page host's side of the per-user search index: who receives a Page's
  * search rows, and what one push carries. Pure; no I/O. The index side is
@@ -27,6 +28,70 @@
 import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
 import { memberRow, pageState } from "./authz.mjs";
 
+/**
+ * @typedef {"owned" | "shared"} SearchRecipientSource
+ * @typedef {{ principal: string; source: SearchRecipientSource }} SearchRecipient
+ * @typedef {{
+ *   hash: string;
+ *   anchor: string | null;
+ *   node_id: string | null;
+ *   heading: string | null;
+ *   heading_path: string[];
+ *   text: string;
+ * }} SearchSection
+ * @typedef {{
+ *   key: string;
+ *   anchor: string | null;
+ *   node_id: string | null;
+ *   heading: string | null;
+ *   heading_path: string[];
+ *   text: string;
+ * }} SearchPushRow
+ * @typedef {{
+ *   revision: number;
+ *   snapshot: string;
+ *   contentUpdatedAt: string | null;
+ * }} PushState
+ * @typedef {{
+ *   revision: number;
+ *   snapshot: string;
+ *   contentUpdatedAt: string | null;
+ *   heads: string[] | null;
+ *   held: Record<string, number>;
+ *   [key: string]: unknown;
+ * }} PushRecord
+ * @typedef {{
+ *   pageId: string;
+ *   title: string;
+ *   sections: readonly SearchSection[];
+ *   truncated?: boolean;
+ *   contentUpdatedAt: string | null;
+ *   aclRevision: number;
+ *   lifecycleRevision: number;
+ *   state: PushState;
+ * }} SearchPushInputs
+ * @typedef {{
+ *   page_id: string;
+ *   title: string;
+ *   content_updated_at: string | null;
+ *   acl_revision: number;
+ *   lifecycle_revision: number;
+ *   revision: number;
+ *   snapshot: string;
+ *   builder_version: number;
+ *   truncated: boolean;
+ *   order: string[];
+ *   rows: SearchPushRow[];
+ * }} SearchPushPayload
+ * @typedef {{
+ *   owner?: string;
+ *   pageId?: string;
+ *   lifecycleRevision?: number;
+ *   acl?: { revision?: number; members?: Record<string, unknown> };
+ *   [key: string]: unknown;
+ * }} PageMetadataLike
+ */
+
 const READER_ROLES = new Set(["viewer", "commenter", "editor"]);
 
 /**
@@ -42,21 +107,30 @@ const READER_ROLES = new Set(["viewer", "commenter", "editor"]);
  *
  * None while the Page is not active (trashed or deleted), the same check
  * the title projection makes before it delivers.
+ * @param {PageMetadataLike | null | undefined} metadata
+ * @returns {SearchRecipient[]}
  */
 export function searchRecipients(metadata) {
-  if (pageState(metadata) !== "active") return [];
+  if (!metadata || pageState(metadata) !== "active") return [];
   const members = metadata.acl?.members;
-  const recipients = [{ principal: metadata.owner, source: "owned" }];
-  for (const principal of Object.keys(members ?? {}))
-    if (principal !== metadata.owner && READER_ROLES.has(memberRow(members, principal)?.role))
+  /** @type {SearchRecipient[]} */
+  const recipients = [{ principal: /** @type {string} */ (metadata.owner), source: "owned" }];
+  for (const principal of Object.keys(members ?? {})) {
+    const role = memberRow(members, principal)?.role;
+    if (principal !== metadata.owner && typeof role === "string" && READER_ROLES.has(role))
       recipients.push({ principal, source: "shared" });
+  }
   return recipients;
 }
 
 /** One key per section, in order: the section's hash, and for the n-th
  * repeat of a hash (n from 1) `${hash}:${n}`. Hashes are hex, so a suffixed
- * key never equals another section's hash. */
+ * key never equals another section's hash.
+ * @param {readonly { hash: string }[]} sections
+ * @returns {string[]}
+ */
 export function pushKeys(sections) {
+  /** @type {Map<string, number>} */
   const seen = new Map();
   return sections.map(({ hash }) => {
     const repeats = seen.get(hash) ?? 0;
@@ -65,6 +139,11 @@ export function pushKeys(sections) {
   });
 }
 
+/**
+ * @param {string} key
+ * @param {SearchSection} section
+ * @returns {SearchPushRow}
+ */
 const pushRow = (key, section) => ({
   key,
   anchor: section.anchor,
@@ -75,7 +154,10 @@ const pushRow = (key, section) => ({
 });
 
 /** The host's ACL and lifecycle revisions for a push, read from Page
- * metadata as catalog-index.mjs reads them: an absent field is 0. */
+ * metadata as catalog-index.mjs reads them: an absent field is 0.
+ * @param {PageMetadataLike | null | undefined} metadata
+ * @returns {{ aclRevision: number; lifecycleRevision: number }}
+ */
 export function pushRevisions(metadata) {
   return {
     aclRevision: metadata?.acl?.revision ?? 0,
@@ -88,6 +170,13 @@ export function pushRevisions(metadata) {
  * builder's version, the title, whether the builder truncated, and the
  * section keys in order. It identifies a replay; it does not order two
  * contents (nextPushState does).
+ * @param {{
+ *   title: string;
+ *   sections: readonly { hash: string }[];
+ *   truncated?: boolean;
+ *   builderVersion?: number;
+ * }} inputs
+ * @returns {Promise<string>}
  */
 export async function pushSnapshot({
   title,
@@ -114,6 +203,10 @@ export async function pushSnapshot({
  * every recipient is behind and its index takes the later time. The host
  * stores this state with the Page and reads it before each push, so the
  * revision never decreases and orders two contents for every recipient.
+ * @param {{ revision: number; snapshot: string; contentUpdatedAt?: string | null } | null | undefined} previous
+ * @param {string} snapshot
+ * @param {string | null} [contentUpdatedAt]
+ * @returns {PushState}
  */
 export function nextPushState(previous, snapshot, contentUpdatedAt = null) {
   if (!previous) return { revision: 1, snapshot, contentUpdatedAt };
@@ -122,7 +215,11 @@ export function nextPushState(previous, snapshot, contentUpdatedAt = null) {
   return { revision: previous.revision + 1, snapshot, contentUpdatedAt };
 }
 
-/** The push for `sections` carrying the rows whose key `include` accepts. */
+/** The push for `sections` carrying the rows whose key `include` accepts.
+ * @param {SearchPushInputs} inputs
+ * @param {(key: string) => boolean} include
+ * @returns {SearchPushPayload}
+ */
 function push(
   { pageId, title, sections, truncated, contentUpdatedAt, aclRevision, lifecycleRevision, state },
   include,
@@ -154,6 +251,8 @@ function push(
  * the host's nextPushState for this content, and `known` the Set of keys
  * this host last pushed, or null when it does not know. With `known`, the
  * push carries the rows outside it; with null, it carries none.
+ * @param {SearchPushInputs & { known?: ReadonlySet<string> | null }} params
+ * @returns {SearchPushPayload}
  */
 export function planPush({ known, ...inputs }) {
   return push(inputs, known ? (key) => !known.has(key) : () => false);
@@ -161,7 +260,11 @@ export function planPush({ known, ...inputs }) {
 
 /** The follow-up to a push the recipient answered with `missing`: the same
  * order, revisions, push state and content time, carrying exactly those
- * rows. */
+ * rows.
+ * @param {SearchPushInputs} inputs
+ * @param {Iterable<string>} missing
+ * @returns {SearchPushPayload}
+ */
 export function rowsForMissing(inputs, missing) {
   const wanted = new Set(missing);
   return push(inputs, (key) => wanted.has(key));
@@ -192,10 +295,15 @@ export function rowsForMissing(inputs, missing) {
  */
 export const SEARCH_PUSH_KEY = "host/search-push";
 
-const isRevision = (value) => Number.isSafeInteger(value) && value >= 0;
+/** @param {unknown} value */
+const isRevision = (value) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 /** The stored search push record (`SEARCH_PUSH_KEY`), as pushRecord reads
- * it. */
+ * it.
+ * @param {unknown} value
+ * @returns {PushRecord | null}
+ */
 export function searchPushRecord(value) {
   return pushRecord(value, "search push");
 }
@@ -204,26 +312,37 @@ export function searchPushRecord(value) {
  * search push record, and the comment inbox's (comment-inbox-push.mjs),
  * which `label` names in the error. A record without `contentUpdatedAt`
  * reads with it null. Throws for a malformed one: reading it as absent would
- * restart its revision. */
+ * restart its revision.
+ * @param {unknown} value
+ * @param {string} label
+ * @returns {PushRecord | null}
+ */
 export function pushRecord(value, label) {
   if (value === undefined || value === null) return null;
+  const candidate = /** @type {Record<string, unknown>} */ (value);
   const valid =
     typeof value === "object" &&
-    Number.isSafeInteger(value.revision) &&
-    value.revision >= 1 &&
-    typeof value.snapshot === "string" &&
-    (value.contentUpdatedAt === undefined ||
-      value.contentUpdatedAt === null ||
-      typeof value.contentUpdatedAt === "string") &&
-    (value.heads === null || Array.isArray(value.heads)) &&
-    value.held !== null &&
-    typeof value.held === "object" &&
-    Object.values(value.held).every(isRevision);
+    typeof candidate.revision === "number" &&
+    Number.isSafeInteger(candidate.revision) &&
+    candidate.revision >= 1 &&
+    typeof candidate.snapshot === "string" &&
+    (candidate.contentUpdatedAt === undefined ||
+      candidate.contentUpdatedAt === null ||
+      typeof candidate.contentUpdatedAt === "string") &&
+    (candidate.heads === null || Array.isArray(candidate.heads)) &&
+    candidate.held !== null &&
+    typeof candidate.held === "object" &&
+    Object.values(candidate.held).every(isRevision);
   if (!valid) throw Error(`The ${label} record is malformed`);
-  return value.contentUpdatedAt === undefined ? { ...value, contentUpdatedAt: null } : value;
+  const record = /** @type {PushRecord} */ (value);
+  return record.contentUpdatedAt === undefined ? { ...record, contentUpdatedAt: null } : record;
 }
 
-/** Whether two head lists name the same document state, in any order. */
+/** Whether two head lists name the same document state, in any order.
+ * @param {readonly string[] | null | undefined} a
+ * @param {readonly string[] | null | undefined} b
+ * @returns {boolean}
+ */
 function sameHeads(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
   const sorted = [...b].sort();
@@ -239,6 +358,14 @@ function sameHeads(a, b) {
  * whose Catalog asked for the Page, whatever `held` says), and only when
  * something was built. Removals go to every principal in `held` that is not
  * a recipient.
+ * @param {PushRecord | null} record
+ * @param {{
+ *   recipients: readonly SearchRecipient[];
+ *   revision: number | null;
+ *   built: boolean;
+ *   refresh?: ReadonlySet<string>;
+ * }} plan
+ * @returns {{ pushes: SearchRecipient[]; removals: string[] }}
  */
 export function planSync(record, { recipients, revision, built, refresh = new Set() }) {
   const held = record?.held ?? {};
@@ -258,6 +385,13 @@ export function planSync(record, { recipients, revision, built, refresh = new Se
  * compared; an undefined `contentUpdatedAt` is not compared), a
  * recipient's `held` value is not the record's revision, or a principal in
  * `held` is no longer a recipient.
+ * @param {PushRecord | null} record
+ * @param {{
+ *   heads: readonly string[] | null;
+ *   recipients: readonly SearchRecipient[];
+ *   contentUpdatedAt?: string | null;
+ * }} current
+ * @returns {boolean}
  */
 export function syncPending(record, { heads, recipients, contentUpdatedAt }) {
   if (!record) return true;
@@ -273,7 +407,11 @@ export function syncPending(record, { heads, recipients, contentUpdatedAt }) {
   );
 }
 
-/** Whether two `held` maps name the same principals at the same values. */
+/** Whether two `held` maps name the same principals at the same values.
+ * @param {Record<string, number>} a
+ * @param {Record<string, number>} b
+ * @returns {boolean}
+ */
 function sameHeld(a, b) {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
@@ -287,12 +425,22 @@ function sameHeld(a, b) {
  * gets a push if the principal becomes a recipient again. With `state` (the
  * pass built content) it takes that push state and `heads`; without it,
  * the record keeps its own. Returns `record` itself when nothing changes.
+ * @param {PushRecord | null} record
+ * @param {{
+ *   state: PushState | null;
+ *   heads: string[] | null;
+ *   pushes: readonly SearchRecipient[];
+ *   removals?: readonly string[];
+ * }} nextPlan
+ * @returns {PushRecord | null}
  */
 export function aheadRecord(record, { state, heads, pushes, removals = [] }) {
   if (!state && !record) return record;
+  /** @type {Record<string, number>} */
   const held = { ...record?.held };
   if (state) for (const { principal } of pushes) held[principal] ??= 0;
   for (const principal of removals) held[principal] = 0;
+  /** @type {PushRecord} */
   const next = state
     ? {
         revision: state.revision,
@@ -301,7 +449,7 @@ export function aheadRecord(record, { state, heads, pushes, removals = [] }) {
         heads,
         held,
       }
-    : { ...record, held };
+    : { .../** @type {PushRecord} */ (record), held };
   return record &&
     record.revision === next.revision &&
     record.snapshot === next.snapshot &&
@@ -316,6 +464,10 @@ export function aheadRecord(record, { state, heads, pushes, removals = [] }) {
  * The record after a pass's acknowledgements: `held[p]` is the record's
  * revision for each principal in `pushed`, and each principal in `removed`
  * leaves `held`. Returns `record` itself when nothing changes.
+ * @template {PushRecord} T
+ * @param {T} record
+ * @param {{ pushed: readonly string[]; removed: readonly string[] }} settled
+ * @returns {T}
  */
 export function settledRecord(record, { pushed, removed }) {
   if (!pushed.length && !removed.length) return record;
@@ -327,7 +479,11 @@ export function settledRecord(record, { pushed, removed }) {
 
 /** The principals whose index must remove the Page when its metadata moves
  * from `previous` to `next`: recipients of `previous` that `next` no longer
- * lists. Trashing a Page names every recipient. */
+ * lists. Trashing a Page names every recipient.
+ * @param {PageMetadataLike | null | undefined} previous
+ * @param {PageMetadataLike | null | undefined} next
+ * @returns {string[]}
+ */
 export function removedRecipients(previous, next) {
   const kept = new Set(searchRecipients(next).map((recipient) => recipient.principal));
   return searchRecipients(previous)

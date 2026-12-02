@@ -1,3 +1,69 @@
+// @ts-check
+/**
+ * @typedef {"activity" | "title"} LibrarySort
+ * @typedef {{ readonly value: LibrarySort; readonly label: string; readonly dated: boolean }} LibrarySortEntry
+ * @typedef {null | "owned" | "shared"} LibraryAccess
+ * @typedef {null | "project" | "date"} LibraryGroup
+ * @typedef {{
+ *   readonly query: string;
+ *   readonly access: LibraryAccess;
+ *   readonly sort: LibrarySort;
+ *   readonly projectId: string | null;
+ *   readonly group: LibraryGroup;
+ * }} LibraryView
+ * @typedef {{
+ *   query?: unknown;
+ *   access?: unknown;
+ *   sort?: unknown;
+ *   projectId?: unknown;
+ *   group?: unknown;
+ * }} LibraryViewInput
+ * @typedef {{
+ *   readonly query: string;
+ *   readonly access: LibraryAccess;
+ *   readonly sort: LibrarySort;
+ *   readonly projectId: string | null;
+ * }} LibraryRequest
+ * @typedef {"waiting" | "unread" | "open" | "resolved"} InboxView
+ * @typedef {| { kind: "projects"; path: string }
+ *   | { kind: "inbox"; inbox: InboxView; path: string }
+ *   | { kind: "pages"; library: LibraryView; path: string }
+ *   | { kind: "project"; projectId: string; path: string }
+ *   | { kind: "page"; pageId: string; path: string; slug: string | null }
+ *   | { kind: "home"; library: LibraryView; path: string }
+ *   | { kind: "missing" }} PageRoute
+ * @typedef {{
+ *   readonly state?: unknown;
+ *   replaceState(data: unknown, unused: string, url?: string | URL | null): void;
+ *   pushState(data: unknown, unused: string, url?: string | URL | null): void;
+ * }} HistoryLike
+ * @typedef {{
+ *   readonly pathname: string;
+ *   readonly search: string;
+ *   readonly hash?: string;
+ *   readonly href?: string;
+ * }} LocationLike
+ * @typedef {{ path: string; y: number }} ScrollEntry
+ * @typedef {{
+ *   replace?: boolean;
+ *   state?: Record<string, unknown> | null;
+ *   history?: HistoryLike;
+ *   location?: LocationLike;
+ *   scrollY?: number;
+ * }} WriteRouteOptions
+ * @typedef {WriteRouteOptions & {
+ *   anchor?: string | null;
+ *   slug?: string | null;
+ *   thread?: string | null;
+ * }} WritePageRouteOptions
+ * @typedef {{
+ *   page_id: string;
+ *   pending?: boolean;
+ *   registered?: boolean;
+ *   owned?: boolean;
+ * }} PageListingLike
+ */
+
 const pageIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /**
@@ -15,6 +81,10 @@ const pageIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
  */
 const pageSlugPattern = /^[A-Za-z0-9_-]{1,80}$/;
 const RESERVED_SLUGS = new Set(["view"]);
+/**
+ * @param {unknown} slug
+ * @returns {slug is string}
+ */
 export const isPageSlug = (slug) =>
   typeof slug === "string" &&
   pageSlugPattern.test(slug) &&
@@ -22,7 +92,10 @@ export const isPageSlug = (slug) =>
   !RESERVED_SLUGS.has(slug.toLowerCase());
 
 /** A slug as words: `-` and `_` become spaces, runs of spaces collapse to
- * one, and the ends are trimmed. "My-Dashboard" reads "My Dashboard". */
+ * one, and the ends are trimmed. "My-Dashboard" reads "My Dashboard".
+ * @param {string} slug
+ * @returns {string}
+ */
 export const pageSlugWords = (slug) => slug.replace(/[-_]+/g, " ").trim();
 
 const PAGE_SLUG_MAX = 80;
@@ -38,6 +111,8 @@ const PAGE_SLUG_BOUNDARY_WINDOW = 24;
  * or at the cap when there is none. A title with no Latin letter or digit,
  * an empty one and one that reads `view` give null (isPageSlug). There is no
  * transliteration: a title in another script gives null.
+ * @param {unknown} title
+ * @returns {string | null}
  */
 export function pageTitleSlug(title) {
   if (typeof title !== "string") return null;
@@ -60,7 +135,11 @@ export function pageTitleSlug(title) {
   return isPageSlug(slug) ? slug : null;
 }
 
-/** A Page's address, with `slug` after its id when one is given. */
+/** A Page's address, with `slug` after its id when one is given.
+ * @param {string | null | undefined} id
+ * @param {string | null} [slug]
+ * @returns {string}
+ */
 export function pagePath(id, slug = null) {
   if (!pageIdPattern.test(id ?? "")) throw Error("Invalid Page ID");
   if (slug === null) return `/p/${id}`;
@@ -69,18 +148,33 @@ export function pagePath(id, slug = null) {
 }
 
 /** The address a link to `page` (`{ page_id, title }`) carries: its title's
- * slug after the id when the title gives one, else `/p/<id>`. */
+ * slug after the id when the title gives one, else `/p/<id>`.
+ * @param {{ page_id: string; title?: string | null }} page
+ * @returns {string}
+ */
 export const pageLinkPath = (page) => pagePath(page.page_id, pageTitleSlug(page.title));
 
 /** The full URL of a link to `page` (`{ page_id, title }`) at `origin`. A
- * caller without the title passes none and gets `/p/<id>`. */
+ * caller without the title passes none and gets `/p/<id>`.
+ * @param {string | URL} origin
+ * @param {{ page_id: string; title?: string | null }} page
+ * @returns {string}
+ */
 export const pageUrl = (origin, page) => new URL(pageLinkPath(page), origin).href;
 
 // New Projects get prj_ IDs; sp_ IDs predate the Project name and stay valid.
 export const projectIdPattern =
   /^(prj|sp)_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-export const isProjectId = (id) => projectIdPattern.test(id ?? "");
+/**
+ * @param {unknown} id
+ * @returns {id is string}
+ */
+export const isProjectId = (id) => typeof id === "string" && projectIdPattern.test(id);
 
+/**
+ * @param {string} id
+ * @returns {string}
+ */
 export function projectPath(id) {
   if (!isProjectId(id)) throw Error("Invalid Project ID");
   return `/project/${id}`;
@@ -97,7 +191,10 @@ export const PAGES_QUERY_MAX = 200;
 /** Cut `value` to at most PAGES_QUERY_MAX UTF-16 code units, by code point:
  * a cut never keeps half of a surrogate pair, and a lone high surrogate at
  * the end (a pair something else already split) is dropped. The search box
- * stores this, so what it shows is what a search sends. */
+ * stores this, so what it shows is what a search sends.
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function clampPagesQuery(value) {
   const text = typeof value === "string" ? value : "";
   let end = Math.min(text.length, PAGES_QUERY_MAX);
@@ -108,25 +205,38 @@ export function clampPagesQuery(value) {
   return end === text.length ? text : text.slice(0, end);
 }
 /** The one rule for a /pages search, wherever it comes from (the search box,
- * the address, a request): trimmed, then clamped by clampPagesQuery. */
+ * the address, a request): trimmed, then clamped by clampPagesQuery.
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function normalizePagesQuery(value) {
   return clampPagesQuery(typeof value === "string" ? value.trim() : "").trimEnd();
 }
 /** Whether a query carries at least one searchable letter or digit (matching
- * FTS5's tokenizer so punctuation-only input like `"` doesn't run as empty). */
+ * FTS5's tokenizer so punctuation-only input like `"` doesn't run as empty).
+ * @param {unknown} text
+ * @returns {boolean}
+ */
 export const hasSearchableChar = (text) => typeof text === "string" && /[\p{L}\p{N}]/u.test(text);
 /** The library's sort orders, list_pages' `sort` values. The first is the
  * default. `dated` orders rows newest first by the time the date groups read
  * (list_pages' activity key, activityAt in viewer/listing.mjs), which
- * grouping by date needs. A new order is one entry here. */
+ * grouping by date needs. A new order is one entry here.
+ * @type {readonly LibrarySortEntry[]}
+ */
 export const LIBRARY_SORTS = Object.freeze([
-  Object.freeze({ value: "activity", label: "Last activity", dated: true }),
-  Object.freeze({ value: "title", label: "Title", dated: false }),
+  Object.freeze({ value: /** @type {const} */ ("activity"), label: "Last activity", dated: true }),
+  Object.freeze({ value: /** @type {const} */ ("title"), label: "Title", dated: false }),
 ]);
-/** The library's tabs: list_pages' `access`, null for everything. */
+/** The library's tabs: list_pages' `access`, null for everything.
+ * @type {readonly LibraryAccess[]}
+ */
 export const LIBRARY_ACCESS = Object.freeze([null, "owned", "shared"]);
-/** How the library groups the rows it has loaded; null shows one list. */
+/** How the library groups the rows it has loaded; null shows one list.
+ * @type {readonly LibraryGroup[]}
+ */
 export const LIBRARY_GROUPS = Object.freeze([null, "project", "date"]);
+/** @type {LibraryView} */
 export const LIBRARY_DEFAULTS = Object.freeze({
   query: "",
   access: null,
@@ -134,10 +244,17 @@ export const LIBRARY_DEFAULTS = Object.freeze({
   projectId: null,
   group: "date",
 });
-/** Whether `group` applies under `sort`: date groups need a dated order. */
+/** Whether `group` applies under `sort`: date groups need a dated order.
+ * @param {unknown} group
+ * @param {unknown} sort
+ * @returns {boolean}
+ */
 export const groupApplies = (group, sort) =>
   group !== "date" || LIBRARY_SORTS.some((entry) => entry.value === sort && entry.dated);
-/** The library's default grouping under `sort` (omitted from the address). */
+/** The library's default grouping under `sort` (omitted from the address).
+ * @param {unknown} sort
+ * @returns {LibraryGroup}
+ */
 export const defaultLibraryGroup = (sort) =>
   groupApplies(LIBRARY_DEFAULTS.group, sort) ? LIBRARY_DEFAULTS.group : null;
 
@@ -148,19 +265,21 @@ export const defaultLibraryGroup = (sort) =>
  *   items (`access: "owned"`), and the shared tab takes no Project:
  *   list_pages refuses `access: "shared"` with `project_id`.
  * - Date groups need a dated sort; under any other the rows show ungrouped.
+ * @param {LibraryViewInput | null} [input]
+ * @returns {LibraryView}
  */
 export function normalizeLibraryView(input = {}) {
   const value = input ?? {};
-  const sort = LIBRARY_SORTS.some((entry) => entry.value === value.sort)
-    ? value.sort
-    : LIBRARY_DEFAULTS.sort;
-  const access = LIBRARY_ACCESS.includes(value.access) ? value.access : null;
+  const sort =
+    LIBRARY_SORTS.find((entry) => entry.value === value.sort)?.value ?? LIBRARY_DEFAULTS.sort;
+  const access = LIBRARY_ACCESS.find((entry) => entry === value.access) ?? null;
   const projectId = access !== "shared" && isProjectId(value.projectId) ? value.projectId : null;
+  const matchedGroup = LIBRARY_GROUPS.find((entry) => entry === value.group);
   const requested =
     value.group === null || value.group === "none"
       ? null
-      : LIBRARY_GROUPS.includes(value.group)
-        ? value.group
+      : matchedGroup !== undefined
+        ? matchedGroup
         : LIBRARY_DEFAULTS.group;
   const group = groupApplies(requested, sort) ? requested : null;
   return Object.freeze({
@@ -171,12 +290,19 @@ export function normalizeLibraryView(input = {}) {
     group,
   });
 }
-/** The part of a library view a list_pages request reads. */
+/** The part of a library view a list_pages request reads.
+ * @param {LibraryViewInput | null} [view]
+ * @returns {LibraryRequest}
+ */
 export function libraryRequest(view) {
   const { query, access, sort, projectId } = normalizeLibraryView(view);
   return Object.freeze({ query, access, sort, projectId });
 }
-/** Whether two library requests list the same rows. */
+/** Whether two library requests list the same rows.
+ * @param {Partial<LibraryRequest> | null | undefined} a
+ * @param {Partial<LibraryRequest> | null | undefined} b
+ * @returns {boolean}
+ */
 export const sameLibraryRequest = (a, b) =>
   a?.query === b?.query &&
   a?.access === b?.access &&
@@ -184,7 +310,11 @@ export const sameLibraryRequest = (a, b) =>
   a?.projectId === b?.projectId;
 
 /** Whether two library views show the same thing: the same request and the
- * same grouping. */
+ * same grouping.
+ * @param {LibraryViewInput | null | undefined} a
+ * @param {LibraryViewInput | null | undefined} b
+ * @returns {boolean}
+ */
 export const sameLibraryView = (a, b) => {
   const left = normalizeLibraryView(a);
   const right = normalizeLibraryView(b);
@@ -192,7 +322,10 @@ export const sameLibraryView = (a, b) => {
 };
 
 /** A library view read from an address's search: `q`, `show` (owned or
- * shared), `sort` (title), `group` (none, project or date) and `project`. */
+ * shared), `sort` (title), `group` (none, project or date) and `project`.
+ * @param {URLSearchParams} search
+ * @returns {LibraryView}
+ */
 export const readLibraryView = (search) =>
   normalizeLibraryView({
     query: search.get("q"),
@@ -203,7 +336,11 @@ export const readLibraryView = (search) =>
   });
 
 /** `base` (/ or /pages) with `view` in its search. Defaults are left out, so
- * the plain library is its bare path. */
+ * the plain library is its bare path.
+ * @param {string} base
+ * @param {LibraryViewInput | null} [view]
+ * @returns {string}
+ */
 export function libraryPath(base, view = LIBRARY_DEFAULTS) {
   const current = normalizeLibraryView(view);
   // Built on URL alone: the head script (theme.js) reads routes before
@@ -218,6 +355,10 @@ export function libraryPath(base, view = LIBRARY_DEFAULTS) {
   if (current.projectId) search.set("project", current.projectId);
   return `${base}${url.search}`;
 }
+/**
+ * @param {string} [query]
+ * @returns {string}
+ */
 export const pagesPath = (query = "") => libraryPath(PAGES_PATH, { query });
 
 // The comment inbox (viewer/Inbox.jsx): the account's comment threads across
@@ -225,25 +366,47 @@ export const pagesPath = (query = "") => libraryPath(PAGES_PATH, { query });
 // `view`; the default, waiting (the threads the library's Inbox badge
 // counts), is the bare path.
 export const INBOX_PATH = "/inbox";
-/** The inbox's views. The first is the default. */
+/** The inbox's views. The first is the default.
+ * @type {readonly InboxView[]}
+ */
 export const INBOX_VIEWS = Object.freeze(["waiting", "unread", "open", "resolved"]);
-/** The one rule for the inbox's view: unknown values fall back to waiting. */
-export const normalizeInboxView = (value) => (INBOX_VIEWS.includes(value) ? value : INBOX_VIEWS[0]);
-/** /inbox with `view` in its search, or bare for the default. */
+/** The one rule for the inbox's view: unknown values fall back to waiting.
+ * @param {unknown} value
+ * @returns {InboxView}
+ */
+export const normalizeInboxView = (value) =>
+  INBOX_VIEWS.find((entry) => entry === value) ?? INBOX_VIEWS[0];
+/** /inbox with `view` in its search, or bare for the default.
+ * @param {unknown} [view]
+ * @returns {string}
+ */
 export const inboxPath = (view = INBOX_VIEWS[0]) => {
   const current = normalizeInboxView(view);
   return current === INBOX_VIEWS[0] ? INBOX_PATH : `${INBOX_PATH}?view=${current}`;
 };
 /** Index routes render from the shell alone; the editor chunk waits until a
  * Page opens. Home (/) is the library too but starts the editor at boot,
- * since a Page usually opens next. */
+ * since a Page usually opens next.
+ * @param {PageRoute | null | undefined} route
+ * @returns {boolean}
+ */
 export const isIndexRoute = (route) =>
   route?.kind === "projects" || route?.kind === "pages" || route?.kind === "inbox";
-/** Both addresses of the Pages library. */
+/** Both addresses of the Pages library.
+ * @param {PageRoute | null | undefined} route
+ * @returns {boolean}
+ */
 export const isLibraryRoute = (route) => route?.kind === "home" || route?.kind === "pages";
-/** The path a library route keeps its view on. */
+/** The path a library route keeps its view on.
+ * @param {PageRoute | null | undefined} route
+ * @returns {string}
+ */
 export const libraryBase = (route) => (route?.kind === "pages" ? PAGES_PATH : "/");
 
+/**
+ * @param {string | URL} input
+ * @returns {PageRoute}
+ */
 export function readPageRoute(input) {
   const url = new URL(input, "https://pages.invalid");
   if (/^\/projects\/?$/.test(url.pathname)) return { kind: "projects", path: PROJECTS_PATH };
@@ -283,6 +446,10 @@ export function readPageRoute(input) {
  * gives none, or no title is passed, it keeps the slug the address shows for
  * that same Page, read through readPageRoute; with neither it is `/p/<id>`.
  * Either way the slug is one isPageSlug admits.
+ * @param {string} id
+ * @param {string} [href]
+ * @param {string | null} [title]
+ * @returns {string}
  */
 export function copyLinkPath(id, href = globalThis.location?.href, title = null) {
   if (isProjectId(id)) return projectPath(id);
@@ -291,7 +458,11 @@ export function copyLinkPath(id, href = globalThis.location?.href, title = null)
 
 /** The thread `href` opens on Page `id` (`?thread=`), or null when it names
  * none or shows something else. Like a heading fragment, it names what the
- * visit opened; a Page's canonical path and its copied link never carry it. */
+ * visit opened; a Page's canonical path and its copied link never carry it.
+ * @param {string} id
+ * @param {string} [href]
+ * @returns {string | null}
+ */
 export function shownThread(id, href = globalThis.location?.href) {
   if (!href) return null;
   const url = new URL(href, "https://pages.invalid");
@@ -301,13 +472,28 @@ export function shownThread(id, href = globalThis.location?.href) {
 }
 
 /** The slug address `href` shows for Page `id`, or null when it shows none
- * or shows something else. */
+ * or shows something else.
+ * @param {string} id
+ * @param {string | undefined} href
+ * @returns {string | null}
+ */
 function shownSlug(id, href) {
   const shown = href ? readPageRoute(href) : null;
   return shown?.kind === "page" && shown.pageId === id ? shown.slug : null;
 }
 
 // Modified and auxiliary clicks retain normal browser link behavior.
+/**
+ * @param {{
+ *   defaultPrevented: boolean;
+ *   button: number;
+ *   metaKey: boolean;
+ *   ctrlKey: boolean;
+ *   altKey: boolean;
+ *   shiftKey: boolean;
+ * }} event
+ * @returns {boolean}
+ */
 export function isPlainNavigation(event) {
   return (
     !event.defaultPrevented &&
@@ -319,7 +505,10 @@ export function isPlainNavigation(event) {
   );
 }
 
-/** The fragment that names heading anchor `anchor`. */
+/** The fragment that names heading anchor `anchor`.
+ * @param {string | null | undefined} anchor
+ * @returns {string}
+ */
 export const anchorFragment = (anchor) => (anchor ? `#${encodeURIComponent(anchor)}` : "");
 
 /**
@@ -334,6 +523,8 @@ export const anchorFragment = (anchor) => (anchor ? `#${encodeURIComponent(ancho
  * until the open Page's title gives its own (viewer/address-slug.mjs). A push
  * is a new visit and starts with no fragment, thread or shown slug unless
  * given.
+ * @param {string | null | undefined} id
+ * @param {WritePageRouteOptions} [options]
  */
 export function writePageRoute(id, options = {}) {
   const {
@@ -374,33 +565,63 @@ export function writePageRoute(id, options = {}) {
 // address, or changing with a rename, keeps the position.
 export const SCROLL_STATE_KEY = "scroll";
 
+/**
+ * @param {unknown} state
+ * @returns {ScrollEntry | null}
+ */
+function readScrollState(state) {
+  if (!state || typeof state !== "object") return null;
+  const saved = /** @type {Record<string, unknown>} */ (state)[SCROLL_STATE_KEY];
+  if (!saved || typeof saved !== "object") return null;
+  const entry = /** @type {{ path?: unknown; y?: unknown }} */ (saved);
+  return typeof entry.path === "string" && typeof entry.y === "number" && Number.isFinite(entry.y)
+    ? { path: entry.path, y: entry.y }
+    : null;
+}
+
 /** The part of `path` (pathname and search) a scroll position belongs to: a
- * Page route's canonical path, or `path` itself for any other route. */
+ * Page route's canonical path, or `path` itself for any other route.
+ * @param {string} path
+ * @returns {string}
+ */
 const scrollAddress = (path) => {
   const route = readPageRoute(path);
   return route.kind === "page" ? route.path : path;
 };
-/** Whether a position measured at `a` counts at `b`. */
+/** Whether a position measured at `a` counts at `b`.
+ * @param {unknown} a
+ * @param {unknown} b
+ * @returns {boolean}
+ */
 export const sameScrollAddress = (a, b) =>
   typeof a === "string" && typeof b === "string" && scrollAddress(a) === scrollAddress(b);
 
-/** Record scroll position `y` in the current history entry. */
+/** Record scroll position `y` in the current history entry.
+ * @param {unknown} y
+ * @param {{ history?: HistoryLike; location?: LocationLike }} [options]
+ */
 export function rememberScroll(
   y,
   { history = globalThis.history, location = globalThis.location } = {},
 ) {
-  if (!Number.isFinite(y)) return;
+  if (typeof y !== "number" || !Number.isFinite(y)) return;
   const path = `${location.pathname}${location.search}`;
-  const saved = history.state?.[SCROLL_STATE_KEY];
+  const saved = readScrollState(history.state);
   if (saved?.path === path && saved.y === y) return;
-  history.replaceState({ ...history.state, [SCROLL_STATE_KEY]: { path, y } }, "");
+  const currentState =
+    history.state && typeof history.state === "object"
+      ? /** @type {Record<string, unknown>} */ (history.state)
+      : null;
+  history.replaceState({ ...currentState, [SCROLL_STATE_KEY]: { path, y } }, "");
 }
 
-/** The scroll position recorded for the current history entry, or null. */
+/** The scroll position recorded for the current history entry, or null.
+ * @param {{ history?: HistoryLike; location?: LocationLike }} [options]
+ * @returns {number | null}
+ */
 export function savedScroll({ history = globalThis.history, location = globalThis.location } = {}) {
-  const saved = history.state?.[SCROLL_STATE_KEY];
-  return sameScrollAddress(saved?.path, `${location.pathname}${location.search}`) &&
-    Number.isFinite(saved.y)
+  const saved = readScrollState(history.state);
+  return saved && sameScrollAddress(saved.path, `${location.pathname}${location.search}`)
     ? saved.y
     : null;
 }
@@ -411,6 +632,8 @@ export function savedScroll({ history = globalThis.history, location = globalThi
  * return to it, and starts the new entry without one. A replace keeps the
  * entry's position while the address (without fragment) stays the same, by
  * sameScrollAddress.
+ * @param {string} path
+ * @param {WriteRouteOptions} [options]
  */
 export function writeRoute(
   path,
@@ -422,8 +645,9 @@ export function writeRoute(
     scrollY = globalThis.scrollY,
   } = {},
 ) {
-  if (`${location.pathname}${location.search}${location.hash}` === path) return;
-  const saved = history.state?.[SCROLL_STATE_KEY];
+  if (`${location.pathname}${location.search}${location.hash ?? ""}` === path) return;
+  const saved = readScrollState(history.state);
+  /** @type {Record<string, unknown> | null} */
   let next = state;
   if (next && SCROLL_STATE_KEY in next) {
     next = { ...next };
@@ -445,14 +669,23 @@ export function writeRoute(
  * copy lists where the server lists it. A draft that never reached the server
  * (`registered: false`) and a copy whose ownership is unknown (`owned`
  * absent) list as their pending edits say.
+ * @param {{ pending?: unknown; registered?: unknown; owned?: unknown }} page
+ * @returns {boolean}
  */
 export const unlistedCopyShows = (page) =>
   !!page.pending && (page.registered === false || page.owned !== false);
 
 /** The picker's Pages: the server's, then the local copies that list beside
  * them (unlistedCopyShows), or every local copy when the server's list
- * failed (`remote` null). */
+ * failed (`remote` null).
+ * @template {{ page_id: string }} R
+ * @template {PageListingLike} L
+ * @param {readonly R[] | null} remote
+ * @param {readonly L[]} local
+ * @returns {(R | L)[]}
+ */
 export function mergePageListings(remote, local) {
+  /** @type {Map<string, R | L>} */
   const pages = new Map((remote ?? []).map((page) => [page.page_id, page]));
   for (const page of local) {
     if ((remote === null || unlistedCopyShows(page)) && !pages.has(page.page_id))

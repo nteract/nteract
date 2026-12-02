@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * A Durable Object's storage that refuses writes once its object is retired.
  *
@@ -15,6 +16,8 @@
  * run several statements).
  */
 
+/** @typedef {() => Error | null | undefined} WriteRefusal */
+
 /** Durable Object storage takes at most 128 keys per put or delete call. */
 export const STORAGE_KEYS_PER_CALL = 128;
 
@@ -29,23 +32,32 @@ export const STORAGE_WRITES = Object.freeze([
   "setAlarm",
   "deleteAlarm",
 ]);
+/** @type {Set<PropertyKey>} */
 const WRITES = new Set(STORAGE_WRITES);
 /** `storage.kv` methods that write. They are synchronous, so they throw. */
 export const KV_WRITES = Object.freeze(["put", "delete"]);
 
 /** `target` with the synchronous methods named in `writes` throwing while
- * `refusal()` returns an error. Everything else passes, bound to `target`. */
+ * `refusal()` returns an error. Everything else passes, bound to `target`.
+ * @template {object} T
+ * @param {T} target
+ * @param {readonly PropertyKey[]} writes
+ * @param {WriteRefusal} refusal
+ * @returns {T}
+ */
 function guardSync(target, writes, refusal) {
   return new Proxy(target, {
     get(object, prop) {
       const value = Reflect.get(object, prop, object);
       if (typeof value !== "function") return value;
       if (!writes.includes(prop)) return value.bind(object);
-      return (...args) => {
-        const error = refusal();
-        if (error) throw error;
-        return value.apply(object, args);
-      };
+      return /** @type {(...args: unknown[]) => unknown} */ (
+        (...args) => {
+          const error = refusal();
+          if (error) throw error;
+          return value.apply(object, args);
+        }
+      );
     },
   });
 }
@@ -54,38 +66,61 @@ function guardSync(target, writes, refusal) {
  * transaction's own storage is guarded too, so a write inside one that
  * started earlier is refused. The transaction rolls back only if the closure
  * lets that refusal propagate; a closure that catches it and returns commits
- * whatever it wrote before the gate closed. */
+ * whatever it wrote before the gate closed.
+ * @template {object} T
+ * @param {T} storage
+ * @param {WriteRefusal} refusal
+ * @returns {T}
+ */
 export function guardStorage(storage, refusal) {
   return new Proxy(storage, {
     get(target, prop) {
       const value = Reflect.get(target, prop, target);
-      if (prop === "sql" && value) return guardSync(value, ["exec"], refusal);
-      if (prop === "kv" && value) return guardSync(value, KV_WRITES, refusal);
+      if (prop === "sql" && value && typeof value === "object")
+        return guardSync(value, ["exec"], refusal);
+      if (prop === "kv" && value && typeof value === "object")
+        return guardSync(value, KV_WRITES, refusal);
       if (typeof value !== "function") return value;
       if (!WRITES.has(prop)) return value.bind(target);
       if (prop === "transactionSync")
-        return (...args) => {
+        return /** @type {(...args: unknown[]) => unknown} */ (
+          (...args) => {
+            const error = refusal();
+            if (error) throw error;
+            return value.apply(target, args);
+          }
+        );
+      return /** @type {(...args: unknown[]) => unknown} */ (
+        (...args) => {
           const error = refusal();
-          if (error) throw error;
+          if (error) return Promise.reject(error);
+          if (prop === "transaction") {
+            const [closure, ...rest] = args;
+            return value.call(
+              target,
+              /** @param {object} txn */ (txn) =>
+                /** @type {(txn: object) => unknown} */ (closure)(guardStorage(txn, refusal)),
+              ...rest,
+            );
+          }
           return value.apply(target, args);
-        };
-      return (...args) => {
-        const error = refusal();
-        if (error) return Promise.reject(error);
-        if (prop === "transaction") {
-          const [closure, ...rest] = args;
-          return value.call(target, (txn) => closure(guardStorage(txn, refusal)), ...rest);
         }
-        return value.apply(target, args);
-      };
+      );
     },
   });
 }
 
 /** `ctx` with its `storage` guarded. Everything else is the context's own,
- * with methods bound to it. A storage object assigned later is guarded too. */
+ * with methods bound to it. A storage object assigned later is guarded too.
+ * @template {{ storage?: object }} T
+ * @param {T} ctx
+ * @param {WriteRefusal} refusal
+ * @returns {T}
+ */
 export function guardContext(ctx, refusal) {
+  /** @type {object | undefined} */
   let raw;
+  /** @type {object | undefined} */
   let guarded;
   return new Proxy(ctx, {
     get(target, prop) {
