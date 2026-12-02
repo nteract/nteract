@@ -572,13 +572,18 @@ const rowLine = (cells) => `| ${cells.map((cell) => cell.replace(/\|/g, "\\|")).
 const literalCell = (cell) => cell.split("<br>").map(escapeLiteralSyntax).join("<br>");
 
 /** Row `rowIndex` of `table` (a serializer node) read alone: `markdown`, its
- * line as the table's Markdown writes it, and `cells`, each cell's inline
- * Markdown in column order, without the line's pipe escaping and padded with
- * "" to the table's width. insert_markdown after a row takes the line;
- * replace_match with column takes a cell as replacement_markdown. */
+ * line of the table's own Markdown, and `cells`, each cell's inline Markdown
+ * in column order, without the line's pipe escaping and padded with "" to the
+ * table's width. insert_markdown after a row takes the line; replace_match
+ * with column takes a cell as replacement_markdown. The line is escaped as
+ * one line and a cell alone, so text that reads as math across two cells is
+ * escaped in the line and not in either cell. */
 export function tableRowMarkdown(table, rowIndex) {
+  // The table's Markdown holds a line for each row, with the alignment line
+  // after the header's.
+  const markdown = nodesMarkdown([table]).split("\n")[rowIndex === 0 ? 0 : rowIndex + 1];
   const cells = rowCells(table.content[rowIndex], tableWidth(table)).map(literalCell);
-  return { markdown: rowLine(cells), cells };
+  return { markdown, cells };
 }
 
 const alignmentRow = (cell) => {

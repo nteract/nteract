@@ -707,10 +707,21 @@ test("a row read alone gives each cell as the serializer writes it", () => {
       "| a \\| x | `p \\| q` |",
       "| \\:- | \\:--: |",
       "|  | only |",
+      "| \\$x | y\\$ |",
     ].join("\n"),
   );
-  const { rowIds } = tableInfo(doc);
+  const { tableId, rowIds } = tableInfo(doc);
   const read = (id, at = doc) => projectReadContent(at, { node_ids: [id] }).nodes[0];
+  // Each row's line is its line of the table's own Markdown.
+  const tableLines = read(tableId).markdown.split("\n");
+  rowIds.forEach((id, row) =>
+    assert.equal(read(id).markdown, tableLines[row === 0 ? 0 : row + 1], `row ${row}`),
+  );
+  // Dollars in two cells read as math across the line, so the line escapes
+  // them; neither cell holds a pair, so the cells do not.
+  const dollars = read(rowIds[5]);
+  assert.equal(dollars.markdown, "| \\$x | y\\$ |");
+  assert.deepEqual(dollars.cells, ["$x", "y$"]);
   const backtick = read(rowIds[1]);
   assert.deepEqual(backtick.cells, ["use \\`foo", "bar"]);
   assert.equal(backtick.markdown, "| use \\`foo | bar |");
