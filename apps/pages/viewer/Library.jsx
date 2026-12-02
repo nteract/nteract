@@ -659,16 +659,11 @@ export function Library({
         <div className="library-actions">
           <button
             className="primary library-create-button"
-            onClick={() => {
-              if (canCreateInActiveProject) onCreateInProject(activeProject.project_id);
-              else onCreate?.();
-            }}
+            onClick={() => onCreate?.()}
             disabled={creating}
           >
             <Plus size={18} aria-hidden="true" />
-            <span className="library-create-label">
-              {canCreateInActiveProject ? `New Page in ${activeProjectTitle}` : "New Page"}
-            </span>
+            <span className="library-create-label">New Page</span>
           </button>
         </div>
       </div>
@@ -678,13 +673,25 @@ export function Library({
           data-accent={groupAccent({ key: `project:${activeProject.project_id}` }).accent}
         >
           <div className="library-project-banner-info">
-            <span className="project-chit-dot" aria-hidden="true" />
-            <strong className="library-project-banner-title">{activeProjectTitle}</strong>
+            <div className="library-project-banner-head">
+              <span className="project-chit-dot" aria-hidden="true" />
+              <strong className="library-project-banner-title">{activeProjectTitle}</strong>
+            </div>
             {activeProject.description && (
               <span className="library-project-banner-desc">{activeProject.description}</span>
             )}
           </div>
           <div className="library-project-banner-actions">
+            {canCreateInActiveProject && (
+              <button
+                type="button"
+                className="subtle-button library-project-add"
+                disabled={creating}
+                onClick={() => onCreateInProject?.(activeProject.project_id)}
+              >
+                <Plus size={15} aria-hidden="true" /> Add Page
+              </button>
+            )}
             {onOpenProject && (
               <a
                 className="subtle-button library-project-open"
@@ -696,11 +703,12 @@ export function Library({
             )}
             <button
               type="button"
-              className="subtle-button"
+              className="icon-button library-project-clear"
               aria-label="Clear Project filter"
+              title="Clear Project filter"
               onClick={() => choose({ projectId: null })}
             >
-              <X size={14} aria-hidden="true" /> Clear
+              <X size={15} aria-hidden="true" />
             </button>
           </div>
         </div>

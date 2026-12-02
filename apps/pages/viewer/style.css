@@ -3015,8 +3015,8 @@ html:has(main.workspace.document) {
   align-items: center;
   gap: 0.45rem;
   min-height: 36px;
-  max-width: 15rem;
-  padding: 0 0.75rem;
+  max-width: 13.5rem;
+  padding: 0 0.65rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--card);
@@ -3259,12 +3259,12 @@ html:has(main.workspace.document) {
 }
 .library-project-banner {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-wrap: nowrap;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 0.5rem 1rem;
+  gap: 0.75rem 1.25rem;
   margin: 0 0 0.9rem;
-  padding: 0.6rem 0.85rem;
+  padding: 0.7rem 0.9rem;
   border: 1px solid color-mix(in srgb, var(--project-accent) 38%, var(--border));
   border-radius: 0.65rem;
   background: color-mix(in srgb, var(--project-accent) 7%, var(--surface));
@@ -3272,33 +3272,62 @@ html:has(main.workspace.document) {
 }
 .library-project-banner-info {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.library-project-banner-head {
+  display: flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.5rem;
   min-width: 0;
 }
 .library-project-banner-title {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .library-project-banner-desc {
   color: var(--muted-foreground);
+  font-size: 0.84rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .library-project-banner-actions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 0.4rem;
 }
-.library-project-open {
+.library-project-banner-actions .library-project-add,
+.library-project-banner-actions .library-project-open {
   min-height: 34px;
   padding: 0.3rem 0.65rem;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  font-size: 0.85rem;
+  background: var(--card);
+  font-size: 0.84rem;
+  font-weight: 500;
+  white-space: nowrap;
   text-decoration: none;
 }
-.library-project-open:hover {
+.library-project-banner-actions .library-project-add:hover:not(:disabled),
+.library-project-banner-actions .library-project-open:hover {
   background: var(--accent);
+}
+.library-project-clear {
+  width: 34px;
+  height: 34px;
+  border-radius: 0.5rem;
+  color: var(--muted-foreground);
+}
+.library-project-clear:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.library-project-clear svg {
+  width: 15px;
+  height: 15px;
 }
 .library-matching-projects {
   margin: 0 0 1.25rem;
@@ -4134,6 +4163,24 @@ a.library-matching-project-link:hover {
   .library-group-switch-button {
     flex: 1 1 0;
     min-height: 40px;
+  }
+  .library-project-banner {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  .library-project-banner-info {
+    flex: 1 1 100%;
+  }
+  .library-project-banner-actions {
+    flex-wrap: wrap;
+  }
+  .library-project-banner-actions .library-project-add,
+  .library-project-banner-actions .library-project-open {
+    min-height: 40px;
+  }
+  .library-project-clear {
+    width: 40px;
+    height: 40px;
   }
   .library-controls {
     flex-direction: column;
