@@ -305,3 +305,38 @@ test("conflict_scope target: concurrent list item inserts, adjacent deletes, edi
       e.details?.conflicts?.[0]?.reason === "target_structure_changed",
   );
 });
+
+test("deleting every item of a sole list keeps a marked empty paragraph, and refuses joining flanking lists", () => {
+  const sole = makePage("- Only one");
+  const soleList = listInfo(sole, "bullet-list");
+  const { doc: emptied } = edit(sole, [{ op: "delete_node", node_id: soleList.itemIds[0] }]);
+  const readEmpty = projectReadContent(emptied);
+  assert.equal(readEmpty.outline.length, 1);
+  assert.equal(readEmpty.outline[0].type, "paragraph");
+  assert.ok(readEmpty.outline[0].node_id, "sole emptied block keeps a marked paragraph node_id");
+
+  const sandwiched = makePage("- Top\n\n- [ ] Middle\n\n- Bottom");
+  const middle = listInfo(sandwiched, "task-list");
+  assert.throws(() => edit(sandwiched, [{ op: "delete_node", node_id: middle.itemIds[0] }]), {
+    status: 400,
+    code: "nodes_would_join",
+  });
+});
+
+test("nested-list-first items get valid item node_ids and can be inserted via insert_markdown", () => {
+  const doc = makePage("- Parent\n- - Nested first");
+  const bullet = listInfo(doc, "bullet-list");
+  assert.equal(bullet.itemIds.length, 2);
+  assert.ok(
+    bullet.itemIds[0] && bullet.itemIds[1],
+    "nested-list-first item gets a non-null node_id",
+  );
+
+  const { doc: next, result } = edit(doc, [
+    { op: "insert_markdown", after_node_id: bullet.itemIds[0], markdown: "- - Inserted nested" },
+  ]);
+  const after = listInfo(next, "bullet-list");
+  assert.equal(after.itemIds.length, 3);
+  assert.deepEqual(result.edits[0].nodes, [after.itemIds[1]]);
+  assert.ok(after.itemIds[1], "inserted nested-list-first item has non-null node_id");
+});

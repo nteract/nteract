@@ -3,7 +3,7 @@ import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.mjs";
 import { readKind } from "./native-read.mjs";
 import { blockAddresses } from "./node-addresses.mjs";
-import { markdownSpans } from "./richtext-page.mjs";
+import { markdownSpans, setRichEmpty } from "./richtext-page.mjs";
 import { markExpand } from "./marks.mjs";
 import { stampSpans } from "./schema-features.mjs";
 import { newerContent } from "./richtext-spans.mjs";
@@ -83,9 +83,9 @@ export function listItemsInBlock(doc, blockId, addresses) {
       const innerStart = addr.map.wgToAm[itemWg + 1];
       const hasInner =
         item.content.length > 0 &&
-        addr.map.wgToAm[itemWg + 2] > innerStart &&
-        addr.opening.has(innerStart) &&
-        innerStart !== is;
+        innerStart > is &&
+        innerStart < ie &&
+        addr.opening.has(innerStart);
       const at = hasInner ? innerStart : null;
       const id = at === null ? null : A.getCursor(doc, path, at);
       /** @type {ListItemInfo} */
@@ -276,13 +276,24 @@ export function deleteListItems(doc, op, { first, last }, trace, reads) {
     });
 
   const count = last.itemIndex - first.itemIndex + 1;
+  const removesWholeList = count === beforeItems.length;
+  const beforeTree = removesWholeList ? r.tree(key) : null;
   A.splice(
     doc,
     textPath(key),
     beforeItems[first.itemIndex].start,
     beforeItems[last.itemIndex].end - beforeItems[first.itemIndex].start,
   );
+  if (!doc.blocks[key].richText.length) setRichEmpty(doc, key);
   r.wrote(key);
+  if (removesWholeList && beforeTree && beforeTree.nodes.length > 1) {
+    const afterTree = r.tree(key);
+    if (afterTree.nodes.length < beforeTree.nodes.length - 1)
+      throw Object.assign(
+        Error("Deleting every item of this list would join the two lists on either side of it"),
+        { status: 400, code: "nodes_would_join", editField: "node_id" },
+      );
+  }
   trace?.push({ type: "block", block_id: key });
   return { count };
 }
