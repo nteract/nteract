@@ -86,6 +86,8 @@ test("served check-view.mjs runs a complete module view with data, imports, canv
     path.join(dir, "entry.js"),
     `import { readTitle } from "my-helper";
      import * as Plot from "@observablehq/plot";
+     import { SankeyDiagram } from "semiotic/network";
+     import { BoxPlot } from "semiotic/ordinal";
      export async function render({ model, el, signal, host }) {
        const title = await readTitle();
        const rows = await model.get("rows").csv({ typed: true });
@@ -104,6 +106,8 @@ test("served check-view.mjs runs a complete module view with data, imports, canv
        const img = ctx.createImageData(2, 1);
        ctx.putImageData(img, 0, 0);
        Plot.plot({ marks: [] });
+       const { LineChart } = await import("semiotic/xy");
+       if (!SankeyDiagram || !BoxPlot || !LineChart) throw new Error("Missing chart export");
        el.replaceChildren(root);
        let themes = [host.getContext().theme];
        const unsub = host.onContextChange((next) => themes.push(next.theme));

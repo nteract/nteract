@@ -8,6 +8,9 @@ export const standardImports = Object.freeze([
   "d3",
   "@observablehq/plot",
   "@nteract/sift/parquet",
+  "semiotic/network",
+  "semiotic/xy",
+  "semiotic/ordinal",
 ]);
 /** Built-in Vega-Lite renderer entry carried in the library catalog for
  * vega-lite views inside @nteract/output-frame. */

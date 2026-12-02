@@ -39,6 +39,9 @@ function stubModule(specifier) {
     "react-dom/client": ["createRoot", "hydrateRoot"],
     "react/jsx-runtime": ["jsx", "jsxs", "Fragment"],
     "@observablehq/plot": ["plot", "dot", "line", "barY", "barX", "areaY", "areaX", "ruleY", "ruleX", "rectY", "rectX", "text", "tip", "cell", "axisX", "axisY", "frame", "groupX", "groupY", "binX", "binY", "windowY", "pointer", "pointerX", "pointerY"],
+    "semiotic/network": ["ChordDiagram", "CirclePack", "ForceDirectedGraph", "NetworkCustomChart", "OrbitDiagram", "ProcessSankey", "SankeyDiagram", "StreamNetworkFrame", "TreeDiagram", "Treemap"],
+    "semiotic/xy": ["AreaChart", "BubbleChart", "BumpChart", "CandlestickChart", "ConnectedScatterplot", "DifferenceChart", "Heatmap", "LineChart", "MinimapChart", "MultiAxisLineChart", "QuadrantChart", "Scatterplot", "ScatterplotMatrix", "StackedAreaChart", "StreamXYFrame", "WaterfallChart", "XYCustomChart"],
+    "semiotic/ordinal": ["BarChart", "BoxPlot", "DonutChart", "DotPlot", "FunnelChart", "GaugeChart", "GroupedBarChart", "Histogram", "LikertChart", "OrdinalCustomChart", "PieChart", "RadarChart", "RidgelinePlot", "StackedBarChart", "StreamOrdinalFrame", "SwarmPlot", "SwimlaneChart", "ViolinPlot"],
     d3: ["select", "selectAll", "scaleLinear", "scaleBand", "scaleTime", "scaleOrdinal", "scaleLog", "scaleSqrt", "extent", "min", "max", "mean", "median", "sum", "group", "rollup", "format", "timeFormat", "csvParse", "arc", "pie", "line", "area", "axisBottom", "axisLeft", "axisTop", "axisRight", "schemeCategory10", "schemeTableau10", "interpolateViridis"],
     "@nteract/sift/parquet": ["loadTableFile", "readParquetMetadata"],
   };

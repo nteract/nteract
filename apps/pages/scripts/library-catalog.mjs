@@ -46,6 +46,8 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
     entryPoints: entries.map((id) => ({ in: `catalog:${id}`, out: nameOf(id) })),
     bundle: true,
     splitting: true,
+    // Lazy chunks from dependencies can have dots in their source basename.
+    chunkNames: "chunk-[hash]",
     format: "esm",
     platform: "browser",
     target: "es2022",

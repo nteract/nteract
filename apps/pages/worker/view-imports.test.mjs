@@ -7,6 +7,7 @@ import { createAuthFixture } from "../auth-fixtures.mjs";
 import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.ts";
 import { lexModuleImports } from "../shared/module-imports.ts";
 import { validateViewOperation } from "../model/view-doc.ts";
+import { standardImports } from "../shared/widget-imports.ts";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.ts";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
@@ -16,8 +17,7 @@ const ENTRY = "e".repeat(64),
   NEXT_HELPER = "c".repeat(64),
   DATA = "d".repeat(64);
 // What every host's views can import from its library catalog.
-const LIBRARIES =
-  "one of the host's libraries (react, react-dom, react-dom/client, react/jsx-runtime, d3, @observablehq/plot, @nteract/sift/parquet)";
+const LIBRARIES = `one of the host's libraries (${standardImports.join(", ")})`;
 
 /** A Page with three sources: `main` (asset ENTRY) and `helper` (HELPER),
  * both JavaScript, and `sales` (DATA), a dataset. `code` maps an asset id to
@@ -179,14 +179,18 @@ test("react is accepted on a host with no catalog configuration, and the save pi
     "d3",
     "@observablehq/plot",
     "@nteract/sift/parquet",
+    "semiotic/network",
+    "semiotic/xy",
+    "semiotic/ordinal",
   ]);
   // A subpath the catalog doesn't list is still refused.
   h.code.set(ENTRY, `import { renderToString } from "react-dom/server";\n${render}`);
   const subpath = await h.edit([moduleView({ view_revision: "1" })]);
   assert.equal(subpath.status, 400);
-  assert.match(
-    subpath.body.error,
-    /"react-dom\/server" in the module\. A view can import one of the host's libraries \(react, react-dom, react-dom\/client, react\/jsx-runtime, d3, @observablehq\/plot, @nteract\/sift\/parquet\), /,
+  assert.ok(
+    subpath.body.error.includes(
+      `"react-dom/server" in the module. A view can import ${LIBRARIES},`,
+    ),
   );
 });
 

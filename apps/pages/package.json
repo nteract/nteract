@@ -50,6 +50,7 @@
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "rxjs": "^7.8.2",
+    "semiotic": "3.15.1",
     "use-sync-external-store": "1.6.0",
     "vega": "6.4.0",
     "vega-interpreter": "2.3.2",
