@@ -14,7 +14,8 @@ import { atContinuation, continueAtEnd } from "./wordgard-leave-block.mjs";
  *   alive: boolean;
  *   canWrite: boolean;
  *   doc: PageDoc;
- *   change: (fn: (doc: PageDoc) => void) => void;
+ *   change: import("./wordgard-binding.mjs").BindingReplica["change"];
+ *   observeChange: import("./wordgard-binding.mjs").BindingReplica["observeChange"];
  * }} ContinuationSessionLike
  * @typedef {{
  *   state: GardState;

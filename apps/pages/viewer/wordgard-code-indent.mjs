@@ -1,9 +1,18 @@
+// @ts-check
 import { Leaf, Plot } from "wordgard/doc";
 import { Command, enter } from "wordgard/command";
 import { KeyBinding } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
 import { CodeBlock, CodeBlockLanguage } from "./wordgard-model.mjs";
 import { languageFor } from "./code-highlight.mjs";
+
+/**
+ * @typedef {import("wordgard/doc").Pos.Plot} PosPlot
+ * @typedef {import("wordgard/state").GardState} GardState
+ * @typedef {import("wordgard/state").Transaction.Spec} TransactionSpec
+ * @typedef {{ block: PosPlot; start: number; source: string; from: number; to: number }} SelectedCode
+ * @typedef {{ at: number; removed: number; inserted: number }} SourceEdit
+ */
 
 // Indentation inside a code block. Tab indents, Shift-Tab removes one level,
 // and Enter starts the new line at the indentation of the line it leaves.
@@ -14,19 +23,34 @@ import { languageFor } from "./code-highlight.mjs";
 // position long, so an offset into the source text is an offset from the
 // block's start.
 
-/** A code block's source text. */
+/** A code block's source text.
+ * @param {Plot} node
+ * @returns {string} */
 export const sourceOf = (node) =>
   node.content.map((child) => (child.isText ? String(child.param) : "\n")).join("");
 
 // At offset 0 the line starts there. `lastIndexOf` clamps a negative start to
 // 0, so it would find a line break that sits at 0 and answer 1.
+/**
+ * @param {string} source
+ * @param {number} offset
+ * @returns {number}
+ */
 export const lineStart = (source, offset) => offset && source.lastIndexOf("\n", offset - 1) + 1;
+
+/**
+ * @param {string} source
+ * @param {number} offset
+ * @returns {number}
+ */
 export const lineEnd = (source, offset) => {
   const end = source.indexOf("\n", offset);
   return end < 0 ? source.length : end;
 };
 
-/** The code block a text selection lies inside, both ends, or null. */
+/** The code block a text selection lies inside, both ends, or null.
+ * @param {GardState} state
+ * @returns {PosPlot | null} */
 export function selectedCodeBlock(state) {
   if (!(state.selection instanceof GardSelection.Text)) return null;
   const block = state.sel.head.textblockParent;
@@ -35,7 +59,9 @@ export function selectedCodeBlock(state) {
 }
 
 /** The editable code block that holds the selection, with the selection as
- * offsets into its source. */
+ * offsets into its source.
+ * @param {GardState} state
+ * @returns {SelectedCode | null} */
 export function selectedCode(state) {
   const block = state.readOnly ? null : selectedCodeBlock(state);
   if (!block) return null;
@@ -51,17 +77,29 @@ export function selectedCode(state) {
 
 // Four columns where the language's own formatter uses four; two elsewhere.
 const FOUR_COLUMNS = new Set(["Python", "Rust"]);
-const indentWidth = (language) => (FOUR_COLUMNS.has(languageFor(language)?.name) ? 4 : 2);
+/**
+ * @param {unknown} language
+ * @returns {number}
+ */
+const indentWidth = (language) => (FOUR_COLUMNS.has(languageFor(language)?.name ?? "") ? 4 : 2);
 
 /** One level of indentation: a tab when a line of the block already starts
- * with one, otherwise spaces. */
+ * with one, otherwise spaces.
+ * @param {string} source
+ * @param {unknown} language
+ * @returns {string} */
 export function indentUnit(source, language) {
   return /^\t/m.test(source) ? "\t" : " ".repeat(indentWidth(language));
 }
 
 /** Where each line the selection touches starts. A selection that ends at the
- * start of a line doesn't touch that line. */
+ * start of a line doesn't touch that line.
+ * @param {string} source
+ * @param {number} from
+ * @param {number} to
+ * @returns {number[]} */
 export function touchedLines(source, from, to) {
+  /** @type {number[]} */
   const starts = [];
   for (let start = lineStart(source, from); ; ) {
     if (start < to || !starts.length) starts.push(start);
@@ -74,8 +112,14 @@ export function touchedLines(source, from, to) {
 /** The selection after `edits`, keeping its direction. Each edit is
  * `{ at, removed, inserted }` in source offsets, in ascending order. An edit
  * at the selection's own boundary stays outside it; with `assoc` 1, text
- * inserted there goes before it. */
+ * inserted there goes before it.
+ * @param {GardState} state
+ * @param {number} start
+ * @param {readonly SourceEdit[]} edits
+ * @param {-1 | 1} [assoc]
+ * @returns {GardSelection.Text} */
 export function selectionAfter(state, start, edits, assoc = -1) {
+  /** @param {number} pos */
   const map = (pos) => {
     const offset = pos - start;
     let moved = offset;
@@ -91,7 +135,9 @@ export function selectionAfter(state, start, edits, assoc = -1) {
 
 /** Tab. With a caret, add spaces up to the next indentation column, or a tab
  * in a block that uses tabs. With a selection, indent every line it touches
- * that has text. */
+ * that has text.
+ * @param {{ state: GardState }} target
+ * @returns {boolean | TransactionSpec} */
 export function indentCode({ state }) {
   const code = selectedCode(state);
   if (!code) return false;
@@ -123,7 +169,9 @@ export function indentCode({ state }) {
 
 /** Shift-Tab. Remove one level from the start of every line the selection
  * touches: a tab, or up to one level of spaces. The key stays in the code
- * block when there's nothing to remove. */
+ * block when there's nothing to remove.
+ * @param {{ state: GardState }} target
+ * @returns {boolean | TransactionSpec} */
 export function dedentCode({ state }) {
   const code = selectedCode(state);
   if (!code) return false;
@@ -151,13 +199,15 @@ export function dedentCode({ state }) {
  * both lines go, and the caret lands in a new paragraph after the code.
  *
  * Returns false for a line with no indentation before the caret, which is
- * Wordgard's own Enter. */
+ * Wordgard's own Enter.
+ * @param {{ state: GardState }} target
+ * @returns {false | TransactionSpec} */
 export function enterIndentedCode({ state }) {
   const code = selectedCode(state);
   if (!code) return false;
   const { block, start, source, from, to } = code;
   const first = lineStart(source, from);
-  const indent = /^[ \t]*/.exec(source.slice(first, from))[0];
+  const indent = /^[ \t]*/.exec(source.slice(first, from))?.[0] ?? "";
   const brk = state.doc.schema.lineBreak;
   if (!indent || !brk) return false;
   const end = lineEnd(source, to);

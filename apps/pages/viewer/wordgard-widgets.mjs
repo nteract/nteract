@@ -1,3 +1,4 @@
+// @ts-check
 import { Decoration, Widget, KeyBinding } from "wordgard/editor";
 import { GardState, GardSelection, Transaction } from "wordgard/state";
 import { Elt } from "wordgard/doc";
@@ -7,14 +8,33 @@ import { diagramButton, diagramIcon, maximizeButton } from "./diagram-icons.mjs"
 import { isDiagramLanguage } from "../shared/code-languages.mjs";
 import { openDiagramViewer } from "./diagram-viewer.mjs";
 
+/**
+ * @typedef {import("wordgard/doc").Node} WGNode
+ * @typedef {import("wordgard/doc").Plot} Plot
+ * @typedef {import("wordgard/editor").Wordgard} Wordgard
+ * @typedef {{ pos: number; editing: boolean }} DiagramModeValue
+ * @typedef {{
+ *   alive: boolean;
+ *   source: string;
+ *   canvas: HTMLDivElement;
+ *   status: HTMLParagraphElement;
+ *   maximize: HTMLButtonElement;
+ *   instance: { destroy(): void } | null;
+ *   timer: ReturnType<typeof setTimeout> | null;
+ *   viewer: { close(): void } | null;
+ * }} DiagramMountState
+ */
+
 // The renderer is a separate content-hashed file (scripts/browser-mermaid.mjs).
 // A deploy retires this tab's copy, so a failed import usually means the
 // server moved on; main.jsx points onRendererUnavailable at the build check,
 // which raises the reload banner when that's the cause.
 const loadMermaid = () => import("@nteract/mermaid-renderer");
+/** @type {() => void} */
 let rendererUnavailable = () => {};
 /** `listener` runs each time a lazily loaded renderer (Mermaid, or a
- * dataframe's table) fails to load. */
+ * dataframe's table) fails to load.
+ * @param {() => void} listener */
 export function onRendererUnavailable(listener) {
   rendererUnavailable = listener;
 }
@@ -24,24 +44,39 @@ export function reportRendererUnavailable() {
     rendererUnavailable();
   } catch {}
 }
+/** @type {WeakMap<Node, DiagramMountState>} */
 const mounted = new WeakMap();
 let diagramId = 0;
+/**
+ * @param {WGNode | null | undefined} node
+ * @returns {node is Plot}
+ */
 const isMermaid = (node) =>
-  node?.type === CodeBlock.type && isDiagramLanguage(node.mark(CodeBlockLanguage));
+  !!node &&
+  node.isPlot &&
+  node.type === CodeBlock.type &&
+  isDiagramLanguage(node.mark(CodeBlockLanguage));
+/** @param {Plot} node */
 const codeSource = (node) =>
   node.content.map((child) => (child.isText ? String(child.param) : "\n")).join("");
 
 // Preview is an editor decoration, never a replacement of the shared source.
 // Position mapping keeps local edit mode attached to the same native block.
+/** @type {Transaction.Effect.Type<DiagramModeValue>} */
 const diagramMode = Transaction.Effect.define({
-  map(value, mapping) {
+  map(/** @type {DiagramModeValue} */ value, mapping) {
     const pos = mapping.mapPos(value.pos, 1, "after");
     return pos == null ? undefined : { ...value, pos };
   },
 });
+/** @type {GardState.Field<Set<number>>} */
 const editingDiagrams = GardState.Field.define({
-  create: () => new Set(),
+  /** @returns {Set<number>} */
+  create() {
+    return new Set();
+  },
   update(previous, transaction) {
+    /** @type {Set<number>} */
     const next = new Set();
     for (const position of previous) {
       const pos = transaction.changes.mapPos(position, 1, "after");
@@ -81,6 +116,11 @@ const editingDiagrams = GardState.Field.define({
       : next;
   },
 });
+/**
+ * @param {GardState} state
+ * @param {Plot} node
+ * @param {number} pos
+ */
 const showCode = (state, node, pos) =>
   !codeSource(node).trim() || (!state.readOnly && state.field(editingDiagrams, false)?.has(pos));
 
@@ -97,6 +137,10 @@ const visibleDiagramSelection = Transaction.extender.of((transaction) => {
     return null;
   const state = transaction.state;
   const selection = state.selection;
+  /**
+   * @param {number} position
+   * @param {-1 | 1} side
+   */
   const visibleEndpoint = (position, side) => {
     const block = state.doc.resolve(position).textblockParent;
     return block && isMermaid(block.node) && !showCode(state, block.node, block.before)
@@ -117,6 +161,10 @@ const visibleDiagramSelection = Transaction.extender.of((transaction) => {
   };
 });
 
+/**
+ * @param {Wordgard} editor
+ * @param {HTMLElement} dom
+ */
 function openDiagram(editor, dom) {
   if (!editor.editable) return;
   const block = editor.nodeFromDOM(dom);
@@ -129,6 +177,13 @@ function openDiagram(editor, dom) {
   editor.focus();
 }
 
+/**
+ * @param {Wordgard} editor
+ * @param {HTMLElement} dom
+ * @param {HTMLElement} [toggle]
+ * @param {HTMLElement} [extra]
+ * @returns {HTMLDivElement}
+ */
 function diagramActions(editor, dom, toggle, extra) {
   const actions = document.createElement("div");
   actions.className = "wordgard-diagram-actions";
@@ -183,8 +238,13 @@ function diagramActions(editor, dom, toggle, extra) {
 
 export { maximizeButton };
 
-/** The SVG Pele rendered into `canvas`, if it has rendered one. */
-export const renderedSvg = (canvas) => canvas.querySelector(":scope > svg");
+/** The SVG Pele rendered into `canvas`, if it has rendered one.
+ * @param {Element} canvas
+ * @returns {SVGSVGElement | null} */
+export const renderedSvg = (canvas) => {
+  const svg = /** @type {SVGSVGElement | null} */ (canvas.querySelector(":scope > svg"));
+  return svg;
+};
 
 /**
  * The rendered diagram's container and header. The header holds only the
@@ -192,6 +252,8 @@ export const renderedSvg = (canvas) => canvas.querySelector(":scope > svg");
  * and the source view's language menu is where a reader sees that the block is
  * Mermaid. The title, when the source has one, names the region for assistive
  * technology.
+ * @param {string} source
+ * @returns {{ dom: HTMLElement; header: HTMLDivElement }}
  */
 export function diagramFrame(source) {
   const dom = document.createElement("section");
@@ -203,6 +265,7 @@ export function diagramFrame(source) {
   return { dom, header };
 }
 
+/** @type {Widget.Type<{ source: string; editable: boolean }>} */
 const diagram = Widget.define({
   eq: (a, b) => a.source === b.source && a.editable === b.editable,
   render({ source, editable }, editor) {
@@ -219,6 +282,7 @@ const diagram = Widget.define({
     status.setAttribute("role", "status");
     const canvas = dom.appendChild(document.createElement("div"));
     canvas.className = "wordgard-diagram-canvas";
+    /** @type {DiagramMountState} */
     const state = {
       alive: false,
       source,
@@ -286,7 +350,7 @@ const diagram = Widget.define({
     const state = mounted.get(dom);
     if (!state) return;
     state.alive = false;
-    clearTimeout(state.timer);
+    if (state.timer !== null) clearTimeout(state.timer);
     state.instance?.destroy();
     state.instance = null;
     // The Page moved on (navigation, or a peer replaced this diagram): an
@@ -315,7 +379,8 @@ const previewDiagram = Widget.create({
     host.append(actions);
     button.onclick = () => {
       if (!editor.editable) return;
-      const block = editor.nodeFromDOM(button.closest("pre"));
+      const pre = button.closest("pre");
+      const block = pre ? editor.nodeFromDOM(pre) : null;
       if (!block || !isMermaid(block.node) || !codeSource(block.node).trim()) return;
       editor.dispatch({
         effects: diagramMode.of({ pos: block.pos, editing: false }),
@@ -324,7 +389,10 @@ const previewDiagram = Widget.create({
       });
       // The code widget (including this button) disappears. Give keyboard
       // focus to its replacement instead of leaving a hidden source caret.
-      editor.nodeDOM(block.pos)?.querySelector(".wordgard-diagram-edit")?.focus();
+      const editButton = /** @type {HTMLElement | null | undefined} */ (
+        editor.nodeDOM(block.pos)?.querySelector(".wordgard-diagram-edit")
+      );
+      editButton?.focus();
     };
     return host;
   },
@@ -332,8 +400,15 @@ const previewDiagram = Widget.create({
   inFlow: false,
 });
 
+/**
+ * @param {Wordgard} editor
+ * @param {{ pos: number; node: WGNode } | null | undefined} block
+ * @param {string} language
+ * @returns {boolean}
+ */
 export function selectCodeLanguage(editor, block, language) {
-  if (!editor.editable || block?.node.type !== CodeBlock.type) return false;
+  if (!editor.editable || !block || !block.node.isPlot || block.node.type !== CodeBlock.type)
+    return false;
   const existing = CodeBlockLanguage.isInSet(block.node.tag.marks);
   const preview = language === "mermaid" && !!codeSource(block.node).trim();
   editor.dispatch({
@@ -349,8 +424,12 @@ export function selectCodeLanguage(editor, block, language) {
       selection: GardSelection.cursor(block.pos),
     }),
   });
-  if (preview) editor.nodeDOM(block.pos)?.querySelector(".wordgard-diagram-edit")?.focus();
-  else editor.focus();
+  if (preview) {
+    const editButton = /** @type {HTMLElement | null | undefined} */ (
+      editor.nodeDOM(block.pos)?.querySelector(".wordgard-diagram-edit")
+    );
+    editButton?.focus();
+  } else editor.focus();
   return true;
 }
 
@@ -359,6 +438,7 @@ export function wordgardWidgets() {
     editingDiagrams,
     visibleDiagramSelection,
     Decoration.Point.source.of((state) => {
+      /** @type {[Decoration.Point, number][]} */
       const entries = [];
       state.doc.iterate((node, pos) => {
         if (!isMermaid(node)) return;
@@ -389,6 +469,7 @@ export function wordgardWidgets() {
 // caret, so it never sits where Chromium sends a native paste. It appears
 // only once source exists; a ```language fence still chooses the language
 // before any text.
+/** @type {Widget.Type<{ value: string; languages: readonly string[] }>} */
 const languageMenu = Widget.define({
   eq: (a, b) => a.value === b.value && a.languages === b.languages,
   render({ value, languages }, editor) {
@@ -406,7 +487,8 @@ const languageMenu = Widget.define({
       select.append(option);
     }
     select.onchange = () => {
-      const block = editor.nodeFromDOM(select.closest("pre"));
+      const pre = select.closest("pre");
+      const block = pre ? editor.nodeFromDOM(pre) : null;
       selectCodeLanguage(editor, block, select.value);
     };
     return select;
@@ -414,19 +496,26 @@ const languageMenu = Widget.define({
   propagateEvent: false,
   inFlow: false,
 });
+
+/** @param {readonly string[]} languages */
 export function wordgardCodeLanguages(languages) {
   return [
     Decoration.Point.source.of((state) => {
+      /** @type {[Decoration.Point, number][]} */
       const entries = [];
       state.doc.iterate((node, pos) => {
         if (
+          node.isPlot &&
           node.type === CodeBlock.type &&
           node.content.length &&
           (!isMermaid(node) || showCode(state, node, pos))
         )
           entries.push([
             Decoration.Point.widget(
-              languageMenu.of({ languages, value: node.mark(CodeBlockLanguage) ?? "" }),
+              languageMenu.of({
+                languages,
+                value: String(node.mark(CodeBlockLanguage) ?? ""),
+              }),
               CODE_CONTROL,
             ),
             pos + 1,
@@ -439,7 +528,9 @@ export function wordgardCodeLanguages(languages) {
       run: (editor) => {
         const block = editor.state.sel.head.textblockParent;
         if (!block || block.node.type !== CodeBlock.type) return false;
-        const select = editor.nodeDOM(block.before)?.querySelector("select.wg-code-language");
+        const select = /** @type {HTMLSelectElement | null | undefined} */ (
+          editor.nodeDOM(block.before)?.querySelector("select.wg-code-language")
+        );
         if (select) {
           select.focus();
           // Some browsers do not expose showPicker; native keyboard selection

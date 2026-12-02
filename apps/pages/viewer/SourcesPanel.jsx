@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Observable, distinctUntilChanged, map } from "rxjs";
 import { sourceSchemaStore } from "./source-schema-store.mjs";
@@ -14,6 +15,40 @@ import { SourceIcon } from "./SourceIcon.jsx";
 import { CodeHighlight } from "./CodeHighlight.jsx";
 import "./sources-panel.css";
 
+/**
+ * @typedef {import("./relative-time.mjs").TimeInput} TimeInput
+ * @typedef {import("./sources-panel-store.mjs").SourcesPanelSession} SourcesPanelStoreSession
+ * @typedef {import("./sources-panel-store.mjs").SourcesPanelItem} BaseSourcesPanelItem
+ * @typedef {import("./sources-panel-store.mjs").SourceUse} SourceUse
+ * @typedef {import("./sources-panel-store.mjs").LibraryPinEntry} LibraryPinEntry
+ * @typedef {import("./source-schema-store.mjs").SchemaSessionLike} SchemaSessionLike
+ * @typedef {import("./source-preview-store.mjs").SourcePreviewSession} SourcePreviewSession
+ * @typedef {SourcesPanelStoreSession & SchemaSessionLike & SourcePreviewSession} SourcesPanelSession
+ * @typedef {{ displayName?: string | null; agent?: { name?: string | null } | null }} SourceWriterValue
+ * @typedef {{ at?: TimeInput; by?: SourceWriterValue | null }} SourceProducerValue
+ * @typedef {{
+ *   revision: string;
+ *   at?: TimeInput;
+ *   media_type?: string;
+ *   name?: string;
+ *   by?: SourceWriterValue | null;
+ * }} SourceHistoryEntry
+ * @typedef {BaseSourcesPanelItem & { history_truncated?: boolean }} SourcesPanelItem
+ * @typedef {{
+ *   rows: number;
+ *   column_count: number;
+ *   columns: readonly { name: string; type: string }[];
+ *   columns_truncated?: boolean;
+ * }} SourceSchemaSummary
+ * @typedef {{
+ *   session: SourcesPanelSession;
+ *   selection?: { id?: string | null } | null;
+ *   onClose: () => void;
+ *   onReveal: (target: SourceUse | LibraryPinEntry, options?: { close?: boolean }) => void;
+ * }} SourcesPanelProps
+ */
+
+/** @type {Record<string, string>} */
 const sourceNotices = {
   unknown: "Looking for sources…",
   unreachable: "Sources couldn't be reached. Reconnect to load them.",
@@ -22,11 +57,13 @@ const sourceNotices = {
   unserved: "This host doesn't support sources inspection for this version of Pages.",
 };
 
+/** @param {{ value: TimeInput }} props */
 function Timestamp({ value }) {
   const time = sourceTime(value, Date.now());
   return <time dateTime={time.dateTime ?? undefined}>{time.exact}</time>;
 }
 
+/** @param {{ value?: SourceWriterValue | null }} props */
 function Writer({ value }) {
   return (
     <>
@@ -41,13 +78,18 @@ function Writer({ value }) {
 }
 
 /** Reuse the document table renderer and its cancellable lifecycle. Only the
- * selected Parquet source is held; filters and sorting remain local to Sift. */
+ * selected Parquet source is held; filters and sorting remain local to Sift.
+ * @param {{ session: SourcesPanelSession; source: SourcesPanelItem }} props
+ */
 function SourceTable({ session, source }) {
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
   const container = useRef(null);
   useEffect(() => {
+    const host = container.current;
+    if (!host) return;
     const frame = dataframeFrame({ title: "Source preview", media_type: PARQUET_MEDIA_TYPE });
     frame.header.remove();
-    container.current.replaceChildren(frame.dom);
+    host.replaceChildren(frame.dom);
     const lifecycle = dataframeLifecycle({
       ...frame,
       attrs: {
@@ -65,6 +107,7 @@ function SourceTable({ session, source }) {
   return <div className="source-table-preview" ref={container} />;
 }
 
+/** @param {{ session: SchemaSessionLike; source: SourcesPanelItem }} props */
 function SourceSchema({ session, source }) {
   const resource = useMemo(
     () => sourceSchemaStore(session, source.source_id),
@@ -80,7 +123,7 @@ function SourceSchema({ session, source }) {
           : value.message || "Schema isn't available for this source."}
       </p>
     );
-  const { summary } = value;
+  const summary = /** @type {SourceSchemaSummary} */ (value.summary);
   return (
     <section
       className="source-schema"
@@ -108,11 +151,15 @@ function SourceSchema({ session, source }) {
   );
 }
 
+/** @param {{ bytes: Uint8Array }} props */
 function SourceAudio({ bytes }) {
+  /** @type {import("react").RefObject<HTMLAudioElement | null>} */
   const audio = useRef(null);
   useEffect(() => {
     const player = audio.current;
-    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+    if (!player) return;
+    const part = /** @type {BlobPart} */ (bytes);
+    const url = URL.createObjectURL(new Blob([part], { type: "audio/wav" }));
     player.src = url;
     return () => {
       player.pause();
@@ -124,6 +171,7 @@ function SourceAudio({ bytes }) {
   return <audio ref={audio} controls preload="metadata" aria-label="Source audio preview" />;
 }
 
+/** @param {{ session: SourcePreviewSession; source: SourcesPanelItem }} props */
 function SourceFilePreview({ session, source }) {
   const resource = useMemo(
     () => sourcePreviewStore(session, source.source_id),
@@ -134,7 +182,11 @@ function SourceFilePreview({ session, source }) {
   if (value.name !== "ready")
     return (
       <p role="status" className="source-schema-status">
-        {value.name === "loading" ? "Loading preview…" : value.message || "Preview unavailable."}
+        {value.name === "loading"
+          ? "Loading preview…"
+          : value.name === "failed" && value.message
+            ? value.message
+            : "Preview unavailable."}
       </p>
     );
   const { preview } = value;
@@ -244,7 +296,7 @@ function SourceFilePreview({ session, source }) {
       )}
       <small>
         {preview.size.toLocaleString()} bytes
-        {preview.truncated
+        {preview.kind !== "audio" && preview.truncated
           ? preview.kind === "text"
             ? " · preview truncated"
             : " · first 64 bytes shown"
@@ -256,19 +308,25 @@ function SourceFilePreview({ session, source }) {
 
 // Use the available pane width, including phone sheets and constrained expanded
 // docks, rather than assuming the Expand button always creates enough room.
+/** @param {{ session: SourcesPanelSession; source: SourcesPanelItem }} props */
 function SourcePreview({ session, source }) {
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
   const container = useRef(null);
-  const [wide, setWide] = useState(null);
+  const [wide, setWide] = useState(/** @type {boolean | null} */ (null));
   useEffect(() => {
-    const subscription = new Observable((subscriber) => {
-      const element = container.current;
-      subscriber.next(element.getBoundingClientRect().width);
-      const observer = new ResizeObserver((entries) =>
-        subscriber.next(entries[0].contentRect.width),
-      );
-      observer.observe(element);
-      return () => observer.disconnect();
-    })
+    const subscription = new Observable(
+      /** @param {import("rxjs").Subscriber<number>} subscriber */
+      (subscriber) => {
+        const element = container.current;
+        if (!element) return;
+        subscriber.next(element.getBoundingClientRect().width);
+        const observer = new ResizeObserver((entries) =>
+          subscriber.next(entries[0].contentRect.width),
+        );
+        observer.observe(element);
+        return () => observer.disconnect();
+      },
+    )
       .pipe(
         map((width) => width >= 520),
         distinctUntilChanged(),
@@ -293,7 +351,17 @@ function SourcePreview({ session, source }) {
   );
 }
 
+/**
+ * @param {{
+ *   pins: readonly LibraryPinEntry[];
+ *   onReveal: (placement: LibraryPinEntry) => void;
+ * }} props
+ */
 function LibraryRevisions({ pins, onReveal }) {
+  const groupBy =
+    /** @type {<T>(items: Iterable<T>, key: (item: T) => string) => Partial<Record<string, T[]>>} */ (
+      /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (Object)).groupBy
+    );
   return (
     <details className="library-revisions">
       <summary className="source-row">
@@ -303,12 +371,12 @@ function LibraryRevisions({ pins, onReveal }) {
         </span>
         <ChevronRight size={15} aria-hidden="true" />
       </summary>
-      {Object.entries(Object.groupBy(pins, (pin) => pin.digest)).map(([digest, placements]) => (
+      {Object.entries(groupBy(pins, (pin) => pin.digest)).map(([digest, placements]) => (
         <div className="library-revision" key={digest}>
           <small>
             Revision <code title={digest}>{digest.slice(0, 12)}</code>
           </small>
-          {placements.map((placement) => (
+          {(placements ?? []).map((placement) => (
             <button className="source-use" key={placement.key} onClick={() => onReveal(placement)}>
               <span>{placement.title}</span>
               <ArrowUpRight size={15} aria-hidden="true" />
@@ -321,17 +389,22 @@ function LibraryRevisions({ pins, onReveal }) {
 }
 
 /** Same dock/sheet geometry as comments; mounted only during inspection.
- * This component owns selection and search, never a second document copy. */
+ * This component owns selection and search, never a second document copy.
+ * @param {SourcesPanelProps} props
+ */
 export function SourcesPanel({ session, selection, onClose, onReveal }) {
   const inspector = useMemo(() => sourcesPanelStore(session), [session]);
   const value = useStore(inspector.store);
   useEffect(() => inspector.start(), [inspector]);
-  const [selected, setSelected] = useState(selection?.id ?? null);
+  const [selected, setSelected] = useState(/** @type {string | null} */ (selection?.id ?? null));
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState("uses");
+  const [tab, setTab] = useState(/** @type {"uses" | "history"} */ ("uses"));
   const [expanded, setExpanded] = useState(false);
+  /** @type {import("react").RefObject<HTMLDialogElement | null>} */
   const dialog = useRef(null);
+  /** @type {import("react").RefObject<HTMLElement | null>} */
   const inventory = useRef(null);
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
   const backButton = useRef(null);
   const previousSelection = useRef(selected);
   useEffect(() => {
@@ -341,10 +414,13 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
     )
       backButton.current?.focus({ preventScroll: true });
     else if (previousSelection.current) {
-      const row = inventory.current?.querySelector(
-        `[data-source-id="${CSS.escape(previousSelection.current)}"]`,
+      const row = /** @type {HTMLElement | null} */ (
+        inventory.current?.querySelector(
+          `[data-source-id="${CSS.escape(previousSelection.current)}"]`,
+        ) ?? null
       );
-      (row ?? inventory.current?.querySelector("button"))?.focus({ preventScroll: true });
+      const target = row ?? inventory.current?.querySelector("button");
+      target?.focus({ preventScroll: true });
     }
     previousSelection.current = selected;
   }, [selected]);
@@ -362,19 +438,24 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
   }, []);
   useEffect(() => {
     const element = dialog.current;
-    const focused = element.contains(document.activeElement) ? document.activeElement : null;
+    if (!element) return;
+    const active = /** @type {HTMLElement | null} */ (document.activeElement);
+    const focused = element.contains(active) ? active : null;
     if (element.open) element.close();
     if (mobile) element.showModal();
     else element.show();
-    (focused?.isConnected ? focused : element.querySelector("button"))?.focus({
-      preventScroll: true,
-    });
+    const initial = focused?.isConnected ? focused : element.querySelector("button");
+    initial?.focus({ preventScroll: true });
     return () => element.close();
   }, [mobile]);
 
-  const source = value.sources.find((item) => item.source_id === selected);
+  const source = /** @type {SourcesPanelItem | undefined} */ (
+    value.sources.find((item) => item.source_id === selected)
+  );
+  const producer = /** @type {SourceProducerValue | undefined} */ (source?.producer);
+  const history = /** @type {readonly SourceHistoryEntry[]} */ (source?.history ?? []);
   const attached = source?.kind === "attachment";
-  const unavailable = source && source.availability !== "available";
+  const unavailable = Boolean(source && source.availability !== "available");
   const incomplete = value.unresolvedViews.length > 0 || value.unreadableBlocks > 0;
   const searchable = value.sources.length + Number(value.libraryPins.length > 0) > 1;
   const libraryPins = value.libraryPins.filter((pin) =>
@@ -383,6 +464,7 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
       .includes(query.toLocaleLowerCase()),
   );
   const results = value.sources.filter((item) => !searchable || sourceMatchesQuery(item, query));
+  /** @param {LibraryPinEntry} pin */
   const revealLibraryUse = (pin) => onReveal(pin, { close: mobile });
   const index = results.findIndex((item) => item.source_id === selected);
   const position = index >= 0 ? { index: index + 1, total: results.length } : null;
@@ -390,6 +472,7 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
     setSelected(null);
     setTab("uses");
   }
+  /** @param {string} id */
   function choose(id) {
     setSelected(id);
     setTab("uses");
@@ -471,7 +554,7 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
                     data-source-id={item.source_id}
                     onClick={() => choose(item.source_id)}
                   >
-                    <SourceIcon mediaType={item.media_type} />
+                    <SourceIcon mediaType={item.media_type ?? ""} />
                     <span>
                       <strong>{item.name}</strong>
                       <small>
@@ -552,13 +635,13 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
                   <div>
                     <dt>{source.source_revision === "1" ? "Added" : "Refreshed"}</dt>
                     <dd>
-                      <Timestamp value={source.producer.at} />
+                      <Timestamp value={producer?.at} />
                     </dd>
                   </div>
                   <div>
                     <dt>Set by</dt>
                     <dd>
-                      <Writer value={source.producer.by} />
+                      <Writer value={producer?.by} />
                     </dd>
                   </div>
                 </dl>
@@ -567,9 +650,11 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
             {!unavailable && source.media_type === PARQUET_MEDIA_TYPE && (
               <SourcePreview key={source.source_id} session={session} source={source} />
             )}
-            {!unavailable && SOURCE_PREVIEW_TYPES.includes(source.media_type) && (
-              <SourceFilePreview key={source.source_id} session={session} source={source} />
-            )}
+            {!unavailable &&
+              Boolean(source.media_type) &&
+              SOURCE_PREVIEW_TYPES.includes(source.media_type ?? "") && (
+                <SourceFilePreview key={source.source_id} session={session} source={source} />
+              )}
             <div className="source-sections" role="group" aria-label="Source sections">
               <button aria-pressed={tab === "uses"} onClick={() => setTab("uses")}>
                 Connections
@@ -612,7 +697,7 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
                             : "Follows latest"}
                         {use.revision &&
                         !unavailable &&
-                        !source.history.some((version) => version.revision === use.revision)
+                        !history.some((version) => version.revision === use.revision)
                           ? " · no longer retained"
                           : ""}
                       </small>
@@ -628,7 +713,7 @@ export function SourcesPanel({ session, selection, onClose, onReveal }) {
                   <p className="muted">Older revisions are no longer retained.</p>
                 )}
                 <ol className="source-history">
-                  {[...source.history].reverse().map((version) => (
+                  {[...history].reverse().map((version) => (
                     <li key={version.revision}>
                       <strong>
                         Revision {version.revision}

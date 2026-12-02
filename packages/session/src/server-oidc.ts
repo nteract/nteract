@@ -117,8 +117,11 @@ interface ProviderMetadata {
   token_endpoint: string;
 }
 class ProviderUnavailable extends Error {
-  constructor(readonly status?: number) {
+  readonly status?: number;
+
+  constructor(status?: number) {
     super("Provider unavailable");
+    this.status = status;
   }
 }
 /**
@@ -139,8 +142,11 @@ type CallbackRejection =
   | "login_binding_missing"
   | "login_transaction_missing";
 class CallbackRejected extends Error {
-  constructor(readonly reason: CallbackRejection) {
+  readonly reason: CallbackRejection;
+
+  constructor(reason: CallbackRejection) {
     super("Sign-in callback rejected");
+    this.reason = reason;
   }
 }
 

@@ -28,6 +28,6 @@ The token exchange and refresh flow that drives the store, including the
 renewal that calls a `ServerSessionProvider`, lives in
 `apps/notebook-cloud/src/server-oidc.ts`.
 
-Pages is not in the pnpm workspace. It resolves `@nteract/session` through the
-`paths` entry in `apps/pages/tsconfig.json`, which its esbuild build and `tsx`
-test runner both read.
+Pages imports `@nteract/session` as a workspace dependency. Its editor,
+typecheck, build, and tests resolve the same package source through the
+[Pages TypeScript configs](../../apps/pages/AGENTS.md#shared-source).

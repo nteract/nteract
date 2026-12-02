@@ -116,7 +116,7 @@ and Revisions, and search appears when a Page has multiple sources. Run
 
 ## Run locally
 
-Use Node 22.13 or newer, Git, pnpm, and `celld` 0.6.3 on `PATH`. Pages is a
+Use Node 22.18 or newer, Git, pnpm, and `celld` 0.6.3 on `PATH`. Pages is a
 package in the root pnpm workspace, so install from the repository root, then
 work from `apps/pages`:
 

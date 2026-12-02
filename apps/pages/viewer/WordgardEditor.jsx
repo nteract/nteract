@@ -1,3 +1,4 @@
+// @ts-check
 // Native transaction/selection approach adapted from rgbkrk/wordgard-automerge
 // c9c6ea8 (BSD-3-Clause). See WORDGARD-NOTICE for attribution.
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -19,6 +20,7 @@ import { insertTable, tablePresentation, tableKeys, selectedTable } from "./word
 import { TableMenu } from "./TableMenu.jsx";
 
 // The phone bar's table actions, by MobileBar TABLE_ACTIONS name.
+/** @type {Record<string, [import("wordgard/command").Command<"before" | "after">, "before" | "after"] | [import("wordgard/command").Command<null>]>} */
 const TABLE_COMMANDS = {
   "row-after": [addRow, "after"],
   "row-before": [addRow, "before"],
@@ -140,6 +142,115 @@ import { glideSettings } from "./feature-flags.mjs";
 import { passageReveal } from "./comment-reveal.mjs";
 import "./wordgard.css";
 
+/**
+ * @typedef {[string, string, import("lucide-react").LucideIcon]} ToolbarControl
+ * @typedef {import("react").CSSProperties & Record<string, string | number | undefined>} CustomStyle
+ * @typedef {{ href: string; title?: string | null }} LinkAttrs
+ * @typedef {{
+ *   first: A.Cursor;
+ *   last: A.Cursor;
+ *   width: number;
+ *   object: string;
+ *   attrs: LinkAttrs;
+ *   existing: boolean;
+ * }} PendingLinkState
+ * @typedef {{ from: number; to: number; attrs: LinkAttrs }} ActiveLinkState
+ * @typedef {{
+ *   pending: boolean;
+ *   message?: string;
+ *   retryable?: boolean;
+ *   target?: unknown;
+ *   preview?: string | null;
+ *   name?: string;
+ * }} ImageUploadStatus
+ * @typedef {(
+ *   | { confirming: true; token: number; pending: true; message: string | null }
+ *   | { confirming?: false; pending: boolean; message: string }
+ * )} CopyStatusState
+ * @typedef {{
+ *   image: boolean;
+ *   imageAlign: string;
+ *   atom: "dataframe" | "chart" | "image" | null;
+ *   table: boolean;
+ *   codeBlock: boolean;
+ *   nodeSelected: boolean;
+ *   style: string;
+ *   undo: boolean;
+ *   redo: boolean;
+ *   comment: boolean;
+ *   commentScope: import("./mobile-comment.mjs").MobileCommentScope;
+ *   link: boolean;
+ *   bullet: boolean;
+ *   ordered: boolean;
+ *   task: boolean;
+ *   highlight?: string | null;
+ *   highlightPresent?: boolean;
+ *   uploadPreview?: boolean;
+ *   focused?: boolean;
+ *   bold?: boolean;
+ *   italic?: boolean;
+ *   strike?: boolean;
+ *   code?: boolean;
+ *   [key: string]: unknown;
+ * }} EditorFormatSnapshot
+ * @typedef {{
+ *   session: string;
+ *   type?: "bar" | "dot" | "caret" | string;
+ *   color?: { background?: string; foreground?: string } | null;
+ *   title?: string;
+ *   label?: string;
+ *   idle?: boolean;
+ *   displayName?: string;
+ *   tag?: string;
+ *   message?: string;
+ *   anchor?: string;
+ *   left: number;
+ *   top: number;
+ *   height?: number;
+ *   labelOnLeft?: boolean;
+ *   labelWidth?: number;
+ * }} RemoteCaretDisplay
+ * @typedef {{
+ *   doc: import("../types/pages.d.ts").PageDoc;
+ *   canWrite?: boolean;
+ *   sources?: {
+ *     state$?: { state$: import("rxjs").Observable<import("./page-source-store.mjs").SourcesDocLookupState> };
+ *   } | null;
+ *   sync$?: {
+ *     state$: import("rxjs").Observable<{ link?: string } | null | undefined>;
+ *   } | null;
+ *   pageSources?: import("./page-source-store.mjs").PageSourceStore | null;
+ *   views?: import("./wordgard-views.mjs").ViewReplicasLike | null;
+ *   identity?: { principal?: string | null } | null;
+ *   presenceValue?: { block_id?: string } | null;
+ *   publishPresence: (value: unknown) => void;
+ *   watchPresence: (fn: () => void) => () => void;
+ *   change: import("./wordgard-binding.mjs").BindingReplica["change"];
+ *   observeChange: import("./wordgard-binding.mjs").BindingReplica["observeChange"];
+ *   [key: string]: unknown;
+ * }} WordgardReplica
+ * @typedef {{
+ *   replica: WordgardReplica;
+ *   id: string;
+ *   editable: boolean;
+ *   commentable?: boolean;
+ *   pickingParagraph?: boolean;
+ *   toolbarHost?: Element | DocumentFragment | null;
+ *   toolbarOpen?: boolean;
+ *   threads?: readonly import("./wordgard-collaboration.mjs").CommentThreadLike[];
+ *   commentTarget?: import("./comment-reveal.mjs").RevealTarget | null;
+ *   commentDraft?: { target?: import("./wordgard-collaboration.mjs").CommentAnchor | null } | null;
+ *   onError: (message: string) => void;
+ *   onComment?: (selected: unknown, fromPicker?: boolean) => void;
+ *   onRevealComment?: (thread: unknown, source: string) => void;
+ *   onActivate?: () => void;
+ *   onSelection?: (selected: unknown) => void;
+ * }} WordgardEditorProps
+ * @typedef {import("./embed-discussion.mjs").EmbedComments} EmbedComments
+ * @typedef {import("./wordgard-binding.mjs").BindingChangeEvent} WordgardBindingEvent
+ */
+
+/** @type {readonly [string, string][]} */
 const styles = [
   ["p", "Paragraph"],
   ["h1", "Heading 1"],
@@ -150,10 +261,12 @@ const styles = [
 // Toolbar order, by how often each is reached for: history, the text style,
 // marks (the highlight menu follows inline code), lists, then the insert
 // actions (table, image) at the far end. Comment always ends the bar.
+/** @type {readonly ToolbarControl[]} */
 const historyControls = [
   ["undo", "Undo", Undo2],
   ["redo", "Redo", Redo2],
 ];
+/** @type {readonly ToolbarControl[]} */
 const markControls = [
   ["bold", "Bold", Bold],
   ["italic", "Italic", Italic],
@@ -161,6 +274,7 @@ const markControls = [
   ["link", "Link", LinkIcon],
   ["code", "Inline code", CodeIcon],
 ];
+/** @type {readonly ToolbarControl[]} */
 const listControls = [
   ["bullet", "Bulleted list", List],
   ["ordered", "Numbered list", ListOrdered],
@@ -168,14 +282,17 @@ const listControls = [
 ];
 // The plus marks an action that adds a comment. The header's Comments button,
 // which shows the comments, keeps the plain bubble.
+/** @type {ToolbarControl} */
 const commentControl = ["comment", "Comment on selection", MessageSquarePlus];
 // Link and Comment act on a selection; they aren't toggles.
 const actions = new Set(["link", "comment"]);
+/** @type {Record<string, import("wordgard/doc").Mark>} */
 const marks = { bold: Strong, italic: Emphasis, strike: Strikethrough, code: Code };
 // One rule for every block's editor, so a linked thread's passage comes
 // into view once per visit (comment-reveal.mjs).
 const revealPassage = passageReveal();
 const remoteAnnotations = () => [Transaction.remote.of(true), Transaction.addToHistory.of(false)];
+/** @param {boolean} editable */
 const editConfig = (editable) => [
   GardState.readOnly.of(!editable),
   Wordgard.editable.of(editable),
@@ -186,7 +303,17 @@ const editConfig = (editable) => [
 // A pending upload is on screen when the editor draws its inline preview.
 // The preview clears itself when its insertion point is deleted; the status
 // row, with Cancel, then shows again.
+/** @param {import("wordgard/editor").Wordgard | null | undefined} editor @returns {boolean} */
 const previewShown = (editor) => !!editor?.state.field(uploadPreview, false);
+
+/** @param {unknown} error @returns {string} */
+const errorMessage = (error) => {
+  if (error && typeof error === "object" && "message" in error) {
+    const message = /** @type {{ message?: unknown }} */ (error).message;
+    return message === undefined ? "" : String(message);
+  }
+  return error === undefined || error === null ? "" : String(error);
+};
 
 /** Wordgard's text-formatting keys: marks and Ctrl-Shift-0..6 headings. */
 const NODE_TEXT_KEYS = [
@@ -196,6 +323,7 @@ const NODE_TEXT_KEYS = [
   "Mod-`",
   ...Array.from({ length: 7 }, (_, level) => `Ctrl-Shift-${level}`),
 ];
+/** @param {WordgardEditorProps} props */
 export function WordgardEditor(props) {
   const {
     replica,
@@ -213,46 +341,70 @@ export function WordgardEditor(props) {
   // The toolbar shows for an editor, or with only Comment for a commenter.
   const toolbarUsable = editable || commentable;
   const latest = useRef(props);
+  const uploadReplica = /** @type {import("./image-upload.mjs").ImageUploadReplica} */ (
+    /** @type {unknown} */ (replica)
+  );
   latest.current = props;
   // The Project whose content this is, if it is one (current-page.mjs).
+  /** @type {import("react").RefObject<string | null>} */
   const currentProject = useRef(null);
   currentProject.current = useContext(CurrentProject);
-  const mount = useRef(null),
-    caretLayer = useRef(null),
-    ghostLayer = useRef(null),
-    view = useRef(null),
-    binding = useRef(null),
-    collaboration = useRef(null),
-    toolbar = useRef(null),
-    imageInput = useRef(null),
-    imageUploader = useRef(null),
-    dataframeCopier = useRef(null),
-    imageTarget = useRef(null);
-  const permissions = useRef(new GardState.Compartment());
-  const [format, setFormat] = useState(null),
-    [floating, setFloating] = useState(null),
-    [contextualToolbar, setContextualToolbar] = useState(false),
-    [remoteCarets, setRemoteCarets] = useState([]),
-    [link, setLink] = useState(null),
-    [editingLink, setEditingLink] = useState(false),
-    [imageStatus, setImageStatus] = useState(null),
-    [copyStatus, setCopyStatus] = useState(null),
-    [mobile, setMobile] = useState(() => matchMedia(MOBILE_EDITOR_QUERY).matches),
-    [barFocus, setBarFocus] = useState(false);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const mount = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const caretLayer = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const ghostLayer = useRef(null);
+  /** @type {import("react").RefObject<import("wordgard/editor").Wordgard | null>} */
+  const view = useRef(null);
+  /** @type {import("react").RefObject<ReturnType<typeof createWordgardBinding> | null>} */
+  const binding = useRef(null);
+  /** @type {import("react").RefObject<ReturnType<typeof createWordgardCollaboration> | null>} */
+  const collaboration = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const toolbar = useRef(null);
+  /** @type {import("react").RefObject<HTMLInputElement | null>} */
+  const imageInput = useRef(null);
+  /** @type {import("react").RefObject<ReturnType<typeof createImageUploader> | null>} */
+  const imageUploader = useRef(null);
+  /** @type {import("react").RefObject<ReturnType<typeof createDataframeCopier> | null>} */
+  const dataframeCopier = useRef(null);
+  /** @type {import("react").RefObject<ReturnType<typeof captureImageInsertion> | null>} */
+  const imageTarget = useRef(null);
+  const permissions = useRef(GardState.Compartment.define());
+  const [format, setFormat] = useState(/** @type {EditorFormatSnapshot | null} */ (null));
+  const [floating, setFloating] = useState(
+    /** @type {import("./selection-toolbar.mjs").ToolbarPosition | null} */ (null),
+  );
+  const [contextualToolbar, setContextualToolbar] = useState(false);
+  const [remoteCarets, setRemoteCarets] = useState(/** @type {RemoteCaretDisplay[]} */ ([]));
+  const [link, setLink] = useState(/** @type {ActiveLinkState | null} */ (null));
+  const [editingLink, setEditingLink] = useState(false);
+  const [imageStatus, setImageStatus] = useState(/** @type {ImageUploadStatus | null} */ (null));
+  const [copyStatus, setCopyStatus] = useState(/** @type {CopyStatusState | null} */ (null));
+  const [mobile, setMobile] = useState(() => matchMedia(MOBILE_EDITOR_QUERY).matches);
+  const [barFocus, setBarFocus] = useState(false);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
   const mobileBar = useRef(null);
   // Agent caret glide is an experiment; with it off the caret layer is unchanged.
   const glide = glideSettings();
   const flushGlide = useRef(() => {});
   const [generation, reset] = useState(0);
-  const pendingLink = useRef(null),
-    refresh = useRef(() => {}),
-    positionToolbar = useRef(() => {});
+  /** @type {import("react").RefObject<PendingLinkState | null>} */
+  const pendingLink = useRef(null);
+  const refresh = useRef(() => {});
+  const positionToolbar = useRef(() => {});
+  /** @param {unknown} error */
   const report = (error) =>
     latest.current.onError(error instanceof Error ? error.message : String(error));
   // Answer a held paste's question for the token it was shown with. The
   // answer buttons go away with the question; if one of them still has
   // focus then, focus returns to the editor, so typing continues after the
   // paste. Focus the person moved elsewhere stays there.
+  /**
+   * @param {import("react").MouseEvent<HTMLButtonElement>} event
+   * @param {(copier: ReturnType<typeof createDataframeCopier>) => unknown} answer
+   */
   function answerCopy(event, answer) {
     const button = event.currentTarget;
     const copier = dataframeCopier.current;
@@ -264,7 +416,7 @@ export function WordgardEditor(props) {
   function comment() {
     const editor = view.current;
     const { editable: canEdit, commentable: canComment = canEdit } = latest.current;
-    if (!editor || !(canEdit || canComment)) return false;
+    if (!editor || !(canEdit || canComment) || !binding.current) return false;
     const selected = wordgardCommentSelection(replica, id, editor, binding.current.current.map);
     if (!selected) return false;
     latest.current.onComment?.(selected);
@@ -272,28 +424,35 @@ export function WordgardEditor(props) {
   }
   // Add Comment always starts a new thread; the separate chart count opens
   // an existing discussion. Both use the same node's native comment anchors.
+  /**
+   * @param {unknown} type
+   * @returns {EmbedComments}
+   */
   function embedComments(type) {
     const allowed = () => !!(latest.current.commentable ?? latest.current.editable);
     return {
       allowed,
       count(dom) {
         const editor = view.current;
-        if (!editor || !editor.dom.contains(dom)) return 0;
-        return collaboration.current?.commentsAtPosition(editor.posAtDOM(dom, 0)).length ?? 0;
+        const node = /** @type {Node | null | undefined} */ (dom);
+        if (!editor || !node || !editor.dom.contains(node)) return 0;
+        return collaboration.current?.commentsAtPosition(editor.posAtDOM(node, 0)).length ?? 0;
       },
       show(dom) {
         const editor = view.current;
-        if (!editor || !editor.dom.contains(dom) || !allowed()) return;
-        const thread = collaboration.current?.commentAtPosition(editor.posAtDOM(dom, 0));
+        const node = /** @type {Node | null | undefined} */ (dom);
+        if (!editor || !node || !editor.dom.contains(node) || !allowed()) return;
+        const thread = collaboration.current?.commentAtPosition(editor.posAtDOM(node, 0));
         if (thread) latest.current.onRevealComment?.(thread, "passage");
       },
       open(dom) {
         const editor = view.current;
-        if (!editor || !editor.dom.contains(dom) || !allowed()) return;
-        const position = editor.posAtDOM(dom, 0);
-        const node = editor.state.doc.nodeAt(position);
-        if (node?.type !== type) return;
-        editor.dispatch({ selection: GardSelection.node(position, node) });
+        const node = /** @type {Node | null | undefined} */ (dom);
+        if (!editor || !node || !editor.dom.contains(node) || !allowed()) return;
+        const position = editor.posAtDOM(node, 0);
+        const docNode = editor.state.doc.nodeAt(position);
+        if (!docNode || docNode.type !== type) return;
+        editor.dispatch({ selection: GardSelection.node(position, docNode) });
         editor.focus();
         comment();
       },
@@ -313,26 +472,36 @@ export function WordgardEditor(props) {
     editor.dispatch({ selection: { anchor, head } });
     return false;
   }
+  /** @param {import("react").SyntheticEvent<HTMLDivElement>} event */
   function pickParagraph(event) {
-    if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
-    const paragraph = event.target.closest?.("[data-comment-paragraph]");
+    if (event.type === "keydown") {
+      const keyEvent = /** @type {import("react").KeyboardEvent} */ (
+        /** @type {unknown} */ (event)
+      );
+      if (!["Enter", " "].includes(keyEvent.key)) return;
+    }
+    const targetEl = /** @type {{ closest?: (selector: string) => Element | null } | null} */ (
+      event.target
+    );
+    const paragraph = targetEl?.closest?.("[data-comment-paragraph]");
     if (!paragraph) return;
     event.preventDefault();
     event.stopPropagation();
     const editor = view.current;
     const hit = editor?.nodeFromDOM(paragraph);
-    if (!hit?.node.isTextblock) return;
+    if (!editor || !hit || !hit.node.isPlot || !hit.node.isTextblock || !binding.current) return;
     const selected = wordgardCommentSelection(replica, id, editor, binding.current.current.map, {
       anchor: hit.pos + 1,
       head: hit.pos + hit.node.length - 1,
     });
     if (selected) latest.current.onComment?.(selected, true);
   }
+  /** @param {number} [position] */
   function openLink(position) {
     const editor = view.current,
-      current = binding.current.current,
+      current = binding.current?.current,
       native = replica.doc;
-    if (!editor) return;
+    if (!editor || !current) return;
     const path = ["blocks", id, "richText"],
       selection = editor.state.selection;
     let from = current.map.wgToAm[selection.from],
@@ -349,27 +518,31 @@ export function WordgardEditor(props) {
     const text = native.blocks[id].richText.slice(from, to),
       width = [...text].at(-1)?.length;
     if (!width) return;
+    /** @type {LinkAttrs} */
     let attrs = { href: "", title: null };
     if (existing) {
       try {
-        attrs = JSON.parse(existing.value);
+        attrs = JSON.parse(/** @type {string} */ (existing.value));
       } catch {
         return;
       }
     }
+    const objectId = A.getObjectId(native.blocks[id], "richText");
+    if (!objectId) return;
     pendingLink.current = {
       first: A.getCursor(native, path, from, "after"),
       last: A.getCursor(native, path, to - width, "before"),
       width,
-      object: A.getObjectId(native.blocks[id], "richText"),
+      object: objectId,
       attrs,
       existing: !!existing,
     };
     setLink({ from: current.map.amToWg[from], to: current.map.amToWg[to], attrs });
     setEditingLink(!existing);
   }
+  /** @param {string | null} href @returns {boolean} */
   function changeLink(href) {
-    if (!latest.current.editable || !pendingLink.current) return false;
+    if (!latest.current.editable || !pendingLink.current || !binding.current) return false;
     const saved = pendingLink.current,
       native = replica.doc,
       path = ["blocks", id, "richText"];
@@ -430,6 +603,7 @@ export function WordgardEditor(props) {
       getDraft: () => latest.current.commentDraft,
     });
     collaboration.current = collab;
+    /** @param {File[]} files @param {number} [position] */
     const acceptImages = (files, position) => {
       if (!files.length) return false;
       if (!latest.current.editable || replica.canWrite === false) {
@@ -441,10 +615,16 @@ export function WordgardEditor(props) {
         return true;
       }
       try {
-        const target = captureImageInsertion(replica, id, editor, bound.current.map, position);
+        const target = captureImageInsertion(
+          uploadReplica,
+          id,
+          editor,
+          bound.current.map,
+          position,
+        );
         imageUploader.current?.start(files, target);
       } catch (error) {
-        setImageStatus({ pending: false, message: error.message, retryable: false });
+        setImageStatus({ pending: false, message: errorMessage(error), retryable: false });
       }
       return true;
     };
@@ -455,11 +635,16 @@ export function WordgardEditor(props) {
     // A paste replaces the selection (`from` to `to`); a drop lands at one
     // point. `at` is where Wordgard reads the paste's context: in a code
     // block, or for paste-as-plain-text, it reads text and this stays out.
+    /**
+     * @param {DataTransfer | null} transfer
+     * @param {{ from: number; to?: number; at?: number; plain?: boolean }} options
+     */
     const acceptDataframes = (transfer, { from, to = from, at = from, plain = false }) => {
-      if (!latest.current.editable || replica.canWrite === false) return false;
+      if (!transfer || !latest.current.editable || replica.canWrite === false) return false;
       if (!readsPastedHTML(editor.state, transfer, { at, plain })) return false;
+      /** @param {number} position */
       const capture = (position) =>
-        captureImageInsertion(replica, id, editor, bound.current.map, position);
+        captureImageInsertion(uploadReplica, id, editor, bound.current.map, position);
       return (
         dataframeCopier.current?.accept(transfer.getData("text/html"), () => {
           const end = capture(to);
@@ -486,12 +671,12 @@ export function WordgardEditor(props) {
         // card's hooks; this Page's own links are section links, and a
         // Project's content leaves links to its Project plain.
         pagesLinkShape({
-          currentPageId: () => replica.doc.page_id,
+          currentPageId: () => replica.doc.page_id ?? null,
           currentProjectId: () => currentProject.current,
         }),
         // A bare link to another Page or a Project draws as a chit.
         pageChits({
-          currentPageId: () => replica.doc.page_id,
+          currentPageId: () => replica.doc.page_id ?? null,
           currentProjectId: () => currentProject.current,
         }),
         wordgardWidgets(),
@@ -536,7 +721,7 @@ export function WordgardEditor(props) {
         // clipboard says so, so a paste into another Page can bring their
         // data (copy-registry.mjs).
         Wordgard.clipboardOutputHTMLFilter.of((html) =>
-          markCopiedHTML(html, replica.doc.page_id, { title: replica.doc.title }),
+          markCopiedHTML(html, replica.doc.page_id ?? "", { title: replica.doc.title }),
         ),
         // A pasted URL becomes a bare link.
         bareLinkPaste(),
@@ -550,12 +735,17 @@ export function WordgardEditor(props) {
             acceptDataframes(event.clipboardData, {
               from: editor.state.selection.replacementRange.from,
               to: editor.state.selection.replacementRange.to,
-              plain: editor.inputState?.shiftKey === true,
+              plain:
+                /** @type {{ inputState?: { shiftKey?: boolean } }} */ (
+                  /** @type {unknown} */ (editor)
+                ).inputState?.shiftKey === true,
             }),
         ),
         Wordgard.domEventHandler("drop", (event) => {
           const files = uploadFiles(event.dataTransfer);
-          const position = () => editor.posAtCoords({ x: event.clientX, y: event.clientY }).pos;
+          const position = () =>
+            editor.posAtCoords({ x: event.clientX, y: event.clientY })?.pos ??
+            editor.state.selection.head;
           // Wordgard's own drop reads HTML through clipboardInputHTMLFilter,
           // so a dataframe from another Page that doesn't copy drops as its
           // title.
@@ -628,18 +818,33 @@ export function WordgardEditor(props) {
         // and only handles horizontal scrolling. This handler can go once
         // Wordgard grows the rect by the margins.
         Wordgard.scrollHandler.of((wg, target) => {
-          if (target.spec.y !== "nearest" || !matchMedia(MOBILE_EDITOR_QUERY).matches) return false;
-          const start = wg.coordsAtPos(target.from, target.from === target.to ? target.assoc : 1);
-          const end = target.from === target.to ? start : wg.coordsAtPos(target.to, -1);
+          const scrollTarget =
+            /** @type {{ from: number; to: number; assoc: 1 | -1 | undefined; spec: import("wordgard/editor").Wordgard.ScrollSpec }} */ (
+              /** @type {unknown} */ (target)
+            );
+          const scrollView =
+            /** @type {import("wordgard/editor").Wordgard & { getScrollMargins: () => { top: number; bottom: number } }} */ (
+              /** @type {unknown} */ (wg)
+            );
+          if (scrollTarget.spec.y !== "nearest" || !matchMedia(MOBILE_EDITOR_QUERY).matches)
+            return false;
+          const start = scrollView.coordsAtPos(
+            scrollTarget.from,
+            scrollTarget.from === scrollTarget.to ? scrollTarget.assoc : 1,
+          );
+          const end =
+            scrollTarget.from === scrollTarget.to
+              ? start
+              : scrollView.coordsAtPos(scrollTarget.to, -1);
           if (!start || !end) return false;
-          const margins = wg.getScrollMargins();
+          const margins = scrollView.getScrollMargins();
           const viewport = window.visualViewport;
           const visibleTop = (viewport?.offsetTop ?? 0) + margins.top;
           const visibleBottom =
             (viewport ? viewport.offsetTop + viewport.height : innerHeight) - margins.bottom;
           const top = Math.min(start.top, end.top),
             bottom = Math.max(start.bottom, end.bottom),
-            margin = target.spec.yMargin ?? 5;
+            margin = scrollTarget.spec.yMargin ?? 5;
           if (top < visibleTop) window.scrollBy(0, top - visibleTop - margin);
           else if (bottom > visibleBottom) window.scrollBy(0, bottom - visibleBottom + margin);
           return false;
@@ -681,7 +886,7 @@ export function WordgardEditor(props) {
     setImageStatus(null);
     imageTarget.current = null;
     const uploader = createImageUploader({
-      replica,
+      replica: uploadReplica,
       getEditor: () => editor,
       getMap: () => bound.current.map,
       isCurrent: () =>
@@ -691,17 +896,20 @@ export function WordgardEditor(props) {
         latest.current.replica === replica &&
         latest.current.id === id &&
         latest.current.editable,
-      onState: (state) => {
+      onState: (/** @type {ImageUploadStatus | null} */ state) => {
         setImageStatus(state);
         if (view.current !== editor) return;
         // Draw the pending upload inline where the image will land. If the
         // insertion point can't be resolved, the status row stays as the fallback.
+        /** @type {import("./upload-preview.mjs").UploadPreviewInput | null} */
         let preview = null;
         if (state?.pending && state.target) {
-          const target = state.target;
+          const target = /** @type {import("./image-upload.mjs").ImageInsertionTarget} */ (
+            state.target
+          );
           preview = {
             // The binding updates its map before the editor sees a change.
-            resolve: () => resolveImageInsertion(replica, target, bound.current.map),
+            resolve: () => resolveImageInsertion(uploadReplica, target, bound.current.map),
             src: state.preview ?? "",
             name: state.name ?? "",
             message: state.message ?? "",
@@ -722,9 +930,10 @@ export function WordgardEditor(props) {
     });
     imageUploader.current = uploader;
     setCopyStatus(null);
+    /** @type {Document | null} */
     let detached = null;
     const copier = createDataframeCopier({
-      pageId: replica.doc.page_id,
+      pageId: replica.doc.page_id ?? "",
       insert: (html, target, copied) => {
         const pageId = replica.doc.page_id;
         if (
@@ -736,13 +945,14 @@ export function WordgardEditor(props) {
         )
           throw Error("The Page changed before the paste landed. Paste again.");
         detached ??= document.implementation.createHTMLDocument("");
+        const filters = editor.state.facet(Wordgard.clipboardInputFilter.reader);
         const slice = pastedSlice(editor.state, pastedPageHTML(html, pageId, undefined, copied), {
           document: detached,
-          filters: editor.state.facet(Wordgard.clipboardInputFilter),
+          filters,
         });
         landHeldPaste({
           replica,
-          target,
+          target: /** @type {import("./dataframe-copy.mjs").HeldPasteTarget} */ (target),
           map: bound.current.map,
           slice,
           selection: editor.state.selection,
@@ -767,10 +977,12 @@ export function WordgardEditor(props) {
         ),
     });
     dataframeCopier.current = copier;
-    let caretFrame = null,
-      beatTimer;
-    const reducedMotion = glide.enabled && matchMedia("(prefers-reduced-motion: reduce)");
-    const motion = glide.enabled
+    /** @type {number | null} */
+    let caretFrame = null;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let beatTimer;
+    const reducedMotion = glide.enabled ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+    const motion = reducedMotion
       ? caretGlideFor(replica, {
           settings: glide,
           now: monotonicNow,
@@ -787,9 +999,10 @@ export function WordgardEditor(props) {
         isCurrent: (effect) => motion.current(effect),
       });
     // Turning on reduced motion snaps every caret to its anchor.
-    const glideCancels = motion?.cancels$.subscribe((effects) => glideRunner.run(effects));
+    const glideCancels = motion?.cancels$.subscribe((effects) => glideRunner?.run(effects));
     // Glide effects wait in the runner for React to draw each caret at its
     // new position.
+    /** @type {RemoteCaretDisplay[] | null} */
     let measuredCarets = null;
     flushGlide.current = () => {
       if (alive) glideRunner?.flush();
@@ -813,18 +1026,25 @@ export function WordgardEditor(props) {
         const visibleTop = Math.max(0, bounds.top),
           visibleBottom = Math.min(innerHeight, bounds.bottom);
         // Glide positions are article-relative, so they hold across blocks and scrolling.
-        const article =
-          motion &&
-          (mount.current?.closest("article")?.getBoundingClientRect() ?? { left: 0, top: 0 });
+        const article = motion
+          ? (mount.current?.closest("article")?.getBoundingClientRect() ?? { left: 0, top: 0 })
+          : null;
+        /** @type {import("./caret-glide.mjs").ObservedCaret[]} */
         const agentCarets = [];
-        const next = collab.carets().flatMap((peer) => {
+        /** @type {RemoteCaretDisplay[]} */
+        const next = collab.carets().flatMap((/** @type {Record<string, unknown>} */ rawPeer) => {
+          const peer =
+            /** @type {{ session: string; type?: string; from?: number; to?: number; position?: number; tag?: string; anchor?: string; color?: { background?: string; foreground?: string } | null; title?: string; label?: string; idle?: boolean; displayName?: string; message?: string }} */ (
+              rawPeer
+            );
           try {
             if (peer.type === "dot")
               return [{ ...peer, left: bounds.right - origin.left, top: bounds.top - origin.top }];
             if (peer.type === "bar") {
-              const first = editor.coordsAtPos(peer.from),
-                last = editor.coordsAtPos(peer.to);
-              if (last.bottom < visibleTop || first.top > visibleBottom) return [];
+              const first = editor.coordsAtPos(peer.from ?? 0),
+                last = editor.coordsAtPos(peer.to ?? 0);
+              if (!first || !last || last.bottom < visibleTop || first.top > visibleBottom)
+                return [];
               return [
                 {
                   ...peer,
@@ -834,8 +1054,9 @@ export function WordgardEditor(props) {
                 },
               ];
             }
-            const rect = editor.coordsAtPos(peer.position);
-            if (motion && peer.tag === "agent" && peer.anchor && rect && rect.bottom > rect.top)
+            const rect = editor.coordsAtPos(peer.position ?? 0);
+            if (!rect) return [];
+            if (motion && article && peer.tag === "agent" && peer.anchor && rect.bottom > rect.top)
               agentCarets.push({
                 session: peer.session,
                 anchor: peer.anchor,
@@ -874,7 +1095,7 @@ export function WordgardEditor(props) {
         setRemoteCarets((previous) =>
           JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
         );
-        if (motion) {
+        if (motion && glideRunner && article) {
           const effects = motion.observe(id, agentCarets);
           glideRunner.queue(effects, {
             x: origin.left - article.left,
@@ -895,10 +1116,11 @@ export function WordgardEditor(props) {
       if (alive && !editor.composing) editor.dispatch({ annotations: remoteAnnotations() });
       measureCarets();
     };
-    const stop = bound.observe((event) => {
+    const stop = bound.observe((/** @type {WordgardBindingEvent} */ event) => {
       if (writing || !alive) return;
       try {
         collab.observeChange(event);
+        /** @type {((cx: import("wordgard/state").GardSelection.Context) => GardSelection) | undefined} */
         let selection;
         const { anchor, head } = editor.state.selection;
         // Let Wordgard map a selected node (an image, a dataframe, a rule) through the
@@ -971,7 +1193,8 @@ export function WordgardEditor(props) {
             );
             if (
               !currentMark ||
-              JSON.stringify(JSON.parse(currentMark.value)) !== JSON.stringify(saved.attrs)
+              JSON.stringify(JSON.parse(/** @type {string} */ (currentMark.value))) !==
+                JSON.stringify(saved.attrs)
             )
               throw Error("Link changed");
           }
@@ -1007,9 +1230,13 @@ export function WordgardEditor(props) {
       }
       const block = state.sel.head.textblockParent?.node;
       const image = selectedImage(state);
+      const imageParam = image?.node.isLeaf
+        ? /** @type {{ align?: unknown } | null | undefined} */ (image.node.param)
+        : null;
+      /** @type {EditorFormatSnapshot} */
       const snapshot = {
         image: !!image,
-        imageAlign: validAlignment(image?.node.param.align) ? image.node.param.align : "inline",
+        imageAlign: validAlignment(imageParam?.align) ? String(imageParam?.align) : "inline",
         // A selected image or dataframe: text style, marks and lists don't apply.
         atom:
           selectedAtom(state)?.node.type === PagesDataframe
@@ -1078,17 +1305,23 @@ export function WordgardEditor(props) {
           replica.publishPresence(null);
       });
     };
+    /** @type {{ x: number; y: number } | null} */
     let pointerStart = null;
+    /** @param {PointerEvent} event */
     const pointerdown = (event) => {
       pointerStart = { x: event.clientX, y: event.clientY };
     };
+    /** @param {MouseEvent} event */
     const click = (event) => {
-      const anchor = event.target.closest?.("a");
+      const targetEl = /** @type {{ closest?: (selector: string) => Element | null } | null} */ (
+        event.target
+      );
+      const anchor = targetEl?.closest?.("a");
       if (anchor && !anchor.closest(".wordgard-widget")) {
         const href = linkDestination(anchor.getAttribute("href"), location.href);
         if (editor.editable && wantsNewTab(event)) {
           event.preventDefault();
-          openInNewTab(href);
+          if (href) openInNewTab(href);
           return;
         }
         if (!editor.editable || event.metaKey || event.ctrlKey) {
@@ -1102,12 +1335,12 @@ export function WordgardEditor(props) {
           ? editor.posAtDOM(anchor, 0) + 1
           : event.detail === 0
             ? editor.posAtDOM(anchor, 0)
-            : editor.posAtCoords({ x: event.clientX, y: event.clientY }).pos;
-        if (Number.isSafeInteger(position)) openLink(position);
+            : editor.posAtCoords({ x: event.clientX, y: event.clientY })?.pos;
+        if (position !== undefined && Number.isSafeInteger(position)) openLink(position);
         return;
       }
       if (
-        event.target.closest?.(".wordgard-widget,button,select") ||
+        targetEl?.closest?.(".wordgard-widget,button,select") ||
         event.button !== 0 ||
         event.detail > 1 ||
         event.metaKey ||
@@ -1119,18 +1352,22 @@ export function WordgardEditor(props) {
           Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) > 4)
       )
         return;
-      const thread = collab.commentAtPosition(
-        editor.posAtCoords({ x: event.clientX, y: event.clientY }).pos,
-      );
+      const coords = editor.posAtCoords({ x: event.clientX, y: event.clientY });
+      const thread = coords ? collab.commentAtPosition(coords.pos) : null;
       if (thread) latest.current.onRevealComment?.(thread, "passage");
     };
     // A middle click fires auxclick, not click.
+    /** @param {MouseEvent} event */
     const auxclick = (event) => {
       if (!editor.editable || !wantsNewTab(event)) return;
-      const anchor = event.target.closest?.("a");
+      const targetEl = /** @type {{ closest?: (selector: string) => Element | null } | null} */ (
+        event.target
+      );
+      const anchor = targetEl?.closest?.("a");
       if (!anchor || anchor.closest(".wordgard-widget")) return;
       event.preventDefault();
-      openInNewTab(linkDestination(anchor.getAttribute("href"), location.href));
+      const href = linkDestination(anchor.getAttribute("href"), location.href);
+      if (href) openInNewTab(href);
     };
     // Wordgard maps composition input through incoming transactions. Holding
     // notifications while the canonical document advances would stale that view.
@@ -1183,8 +1420,9 @@ export function WordgardEditor(props) {
     if (!editor) return;
     if (!editable) {
       imageUploader.current?.cancel();
-      if (["confirming", "copying"].includes(dataframeCopier.current?.state.name))
-        dataframeCopier.current.cancel();
+      const copier = dataframeCopier.current;
+      if (copier && (copier.state.name === "confirming" || copier.state.name === "copying"))
+        copier.cancel();
     }
     editor.dispatch({
       effects: permissions.current.reconfigure([
@@ -1239,13 +1477,15 @@ export function WordgardEditor(props) {
       setContextualToolbar(false);
       return;
     }
-    let frame = null,
-      dragging = false;
+    /** @type {number | null} */
+    let frame = null;
+    let dragging = false;
     const position = () => {
       frame = null;
       // Freeze the overlay while the pointer is choosing a new range. Moving it
       // into a dock here shifts the text underneath the selection gesture.
       if (dragging) return;
+      /** @type {import("./selection-toolbar.mjs").ToolbarPosition | null} */
       let next = null;
       const selection = editor.state.selection;
       // A read-only editor may not take focus; its selection lives in the DOM.
@@ -1269,15 +1509,18 @@ export function WordgardEditor(props) {
       setContextualToolbar(contextual);
       if (contextual && !toolbarOpen) {
         const box = element.getBoundingClientRect(),
-          code = selectedCodeBlock(editor.state);
-        next = selectionToolbarPosition({
-          start: editor.coordsAtPos(selection.from),
-          end: editor.coordsAtPos(selection.to),
-          width: box.width,
-          height: box.height,
-          block: code ? editor.nodeDOM(code.before)?.getBoundingClientRect() : undefined,
-          viewport: visibleViewport(),
-        });
+          code = selectedCodeBlock(editor.state),
+          start = editor.coordsAtPos(selection.from),
+          end = editor.coordsAtPos(selection.to);
+        if (start && end)
+          next = selectionToolbarPosition({
+            start,
+            end,
+            width: box.width,
+            height: box.height,
+            block: code ? editor.nodeDOM(code.before)?.getBoundingClientRect() : undefined,
+            viewport: visibleViewport(),
+          });
       }
       setFloating((previous) =>
         previous?.left === next?.left && previous?.top === next?.top ? previous : next,
@@ -1286,8 +1529,10 @@ export function WordgardEditor(props) {
     const schedule = () => {
       if (frame === null) frame = requestAnimationFrame(position);
     };
+    /** @param {PointerEvent} event */
     const down = (event) => {
-      if (editor.dom.contains(event.target) && event.button === 0) {
+      const targetNode = /** @type {Node | null} */ (event.target);
+      if (editor.dom.contains(targetNode) && event.button === 0) {
         dragging = true;
         schedule();
       }
@@ -1299,11 +1544,12 @@ export function WordgardEditor(props) {
     positionToolbar.current = schedule;
     const observer = new ResizeObserver(schedule);
     observer.observe(element);
+    /** @type {Array<[EventTarget | null | undefined, string, EventListener]>} */
     const listeners = [
       [window, "resize", schedule],
       [window, "scroll", schedule],
       [document, "focusin", schedule],
-      [document, "pointerdown", down],
+      [document, "pointerdown", /** @type {EventListener} */ (down)],
       [document, "pointerup", up],
       [document, "pointercancel", up],
       [window.visualViewport, "resize", schedule],
@@ -1318,6 +1564,7 @@ export function WordgardEditor(props) {
       positionToolbar.current = () => {};
     };
   }, [toolbarHost, toolbarOpen, toolbarUsable, editable, generation, mobile]);
+  /** @param {string} name */
   function run(name) {
     const editor = view.current;
     if (editor && name === "comment" && commentable) return comment();
@@ -1328,11 +1575,13 @@ export function WordgardEditor(props) {
       return;
     try {
       if (name === "link") return openLink();
+      const tableCommand = TABLE_COMMANDS[name];
       if (name === "highlight") Command.dispatch(editor, toggleHighlight);
       else if (name === "table") insertTable(editor);
-      else if (TABLE_COMMANDS[name]) {
+      else if (tableCommand) {
         if (!selectedTable(editor.state)) return;
-        Command.dispatch(editor, ...TABLE_COMMANDS[name]);
+        if (tableCommand.length === 2) Command.dispatch(editor, tableCommand[0], tableCommand[1]);
+        else Command.dispatch(editor, tableCommand[0]);
       } else if (marks[name]) Command.dispatch(editor, toggleMark, marks[name]);
       else if (name === "undo" || name === "redo")
         Command.dispatch(editor, name === "undo" ? undo : redo);
@@ -1364,29 +1613,36 @@ export function WordgardEditor(props) {
   }
   function chooseImage() {
     const editor = view.current;
-    if (!editor || !editable || imageStatus?.pending) return;
+    if (!editor || !editable || imageStatus?.pending || !binding.current) return;
     try {
-      imageTarget.current = captureImageInsertion(replica, id, editor, binding.current.current.map);
+      imageTarget.current = captureImageInsertion(
+        uploadReplica,
+        id,
+        editor,
+        binding.current.current.map,
+      );
       imageInput.current?.click();
     } catch (error) {
-      setImageStatus({ pending: false, message: error.message, retryable: false });
+      setImageStatus({ pending: false, message: errorMessage(error), retryable: false });
     }
   }
+  /** @param {import("react").KeyboardEvent<HTMLDivElement>} event */
   function toolbarKeys(event) {
     if (event.key === "Escape") {
       event.preventDefault();
       view.current?.focus();
       return;
     }
+    const targetEl = /** @type {HTMLElement | null} */ (event.target);
     if (
       !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
-      event.target.tagName === "SELECT"
+      targetEl?.tagName === "SELECT"
     )
       return;
-    const controls = [
-        ...event.currentTarget.querySelectorAll("button:not(:disabled),select:not(:disabled)"),
-      ],
-      index = controls.indexOf(event.target);
+    const controls = /** @type {HTMLElement[]} */ ([
+      ...event.currentTarget.querySelectorAll("button:not(:disabled),select:not(:disabled)"),
+    ]);
+    const index = targetEl ? controls.indexOf(targetEl) : -1;
     if (!controls.length) return;
     event.preventDefault();
     controls[
@@ -1406,9 +1662,10 @@ export function WordgardEditor(props) {
       onChange={(event) => {
         const editor = view.current;
         const selection = editor && selectedImage(editor.state);
-        if (!editor?.editable || !selection) return;
+        if (!editor?.editable || !selection || !selection.node.isLeaf) return;
         const align = event.target.value;
-        const attrs = { ...selection.node.param };
+        const currentParam = /** @type {Record<string, unknown>} */ (selection.node.param);
+        const attrs = { ...currentParam };
         if (align === "inline") delete attrs.align;
         else attrs.align = align;
         const node = PagesImage.of(attrs, selection.node.marks);
@@ -1441,6 +1698,7 @@ export function WordgardEditor(props) {
       <ImagePlus size={18} aria-hidden="true" />
     </button>
   );
+  /** @param {ToolbarControl} control */
   function formatButton([name, label, Icon]) {
     const action = actions.has(name);
     return (
@@ -1458,6 +1716,9 @@ export function WordgardEditor(props) {
       </button>
     );
   }
+  const mobileFormat = /** @type {import("./MobileBar.jsx").MobileFormatState | null} */ (
+    /** @type {unknown} */ (format)
+  );
   return (
     <div
       className="rich-editor wordgard-editor"
@@ -1488,8 +1749,11 @@ export function WordgardEditor(props) {
             // A press on the bar itself, between its controls, would start a
             // native selection behind it and take focus from the editor.
             onPointerDown={(event) => {
-              if (!event.target.closest("button,select,input,[role='menu']"))
-                event.preventDefault();
+              const targetEl =
+                /** @type {{ closest?: (selector: string) => Element | null } | null} */ (
+                  event.target
+                );
+              if (!targetEl?.closest?.("button,select,input,[role='menu']")) event.preventDefault();
             }}
             onKeyDown={toolbarKeys}
           >
@@ -1636,7 +1900,7 @@ export function WordgardEditor(props) {
         <MobileBar
           imageAlignmentControl={imageAlignmentControl}
           barRef={mobileBar}
-          format={format}
+          format={mobileFormat}
           editable={editable}
           styles={styles}
           editorDom={view.current?.dom}
@@ -1651,28 +1915,36 @@ export function WordgardEditor(props) {
       <div ref={caretLayer} className="wordgard-caret-layer" aria-hidden="true">
         {glide.enabled && <div ref={ghostLayer} className="agent-caret-ghosts" />}
         {remoteCarets.map((peer) => {
-          const color = peer.color && {
-            "--peer-color": peer.color.background,
-            "--peer-foreground": peer.color.foreground,
-          };
-          if (peer.type === "bar")
+          /** @type {CustomStyle | undefined} */
+          const color = peer.color
+            ? {
+                "--peer-color": peer.color.background,
+                "--peer-foreground": peer.color.foreground,
+              }
+            : undefined;
+          if (peer.type === "bar") {
+            /** @type {CustomStyle} */
+            const barStyle = { ...color, left: peer.left, top: peer.top, height: peer.height };
             return (
               <span
                 key={peer.session}
                 className="agent-reading"
                 title={peer.title}
-                style={{ ...color, left: peer.left, top: peer.top, height: peer.height }}
+                style={barStyle}
               >
                 {peer.label && <span>{peer.label}</span>}
               </span>
             );
-          if (peer.type === "dot")
+          }
+          if (peer.type === "dot") {
+            /** @type {CustomStyle} */
+            const dotStyle = { ...color, left: peer.left, top: peer.top };
             return (
               <span
                 key={peer.session}
                 className={`agent-dot${peer.idle ? " is-idle" : ""}`}
                 title={peer.title}
-                style={{ ...color, left: peer.left, top: peer.top }}
+                style={dotStyle}
               >
                 {!peer.idle && (
                   <span>
@@ -1683,6 +1955,9 @@ export function WordgardEditor(props) {
                 )}
               </span>
             );
+          }
+          /** @type {CustomStyle} */
+          const caretStyle = { ...color, left: peer.left, top: peer.top, height: peer.height };
           return (
             <span
               key={peer.session}
@@ -1690,7 +1965,7 @@ export function WordgardEditor(props) {
               data-label-side={peer.labelOnLeft ? "left" : "right"}
               {...(glide.enabled && peer.tag === "agent" && { "data-glide": peer.session })}
               title={peer.title}
-              style={{ ...color, left: peer.left, top: peer.top, height: peer.height }}
+              style={caretStyle}
             >
               {!peer.idle && (
                 <span style={{ maxWidth: peer.labelWidth }}>

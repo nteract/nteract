@@ -48,7 +48,7 @@ try {
     format: "esm",
     platform: "browser",
     target: "es2022",
-    tsconfig: path.join(app, "tsconfig.json"),
+    tsconfig: path.join(app, "tsconfig.runtime.json"),
     outfile: path.join(site, "fixture.js"),
     define: {
       __PAGES_LIBRARY_CATALOG__: JSON.stringify(catalog.revision),

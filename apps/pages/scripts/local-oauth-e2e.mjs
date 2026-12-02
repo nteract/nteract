@@ -93,7 +93,7 @@ try {
     platform: "browser",
     target: "es2022",
     conditions: ["workerd"],
-    tsconfig: path.join(app, "tsconfig.json"),
+    tsconfig: path.join(app, "tsconfig.runtime.json"),
     external: ["node:*"],
     outfile: path.join(runtime, "index.js"),
     define: {

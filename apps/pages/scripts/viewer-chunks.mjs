@@ -106,7 +106,7 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
     platform: "browser",
     target: "es2022",
     minify: true,
-    tsconfig: path.join(app, "tsconfig.json"),
+    tsconfig: path.join(app, "tsconfig.runtime.json"),
     splitting: true,
     outdir: path.join(dist, "public"),
     chunkNames: "chunks/[hash]",

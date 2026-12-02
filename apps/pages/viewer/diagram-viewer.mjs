@@ -1,3 +1,4 @@
+// @ts-check
 // The expanded viewer: a full-viewport modal dialog showing a copy of a
 // rendered diagram's SVG or of a Page image, with pan and zoom. Read-only: the
 // source stays in the Page and nothing here writes to it.
@@ -13,22 +14,42 @@ import {
   zoomAvailability,
 } from "./diagram-viewer-machine.mjs";
 
+/**
+ * @typedef {import("./diagram-icons.mjs").DiagramIconKind} DiagramIconKind
+ * @typedef {import("./diagram-viewer-machine.mjs").DiagramViewerState} DiagramViewerState
+ * @typedef {import("./diagram-viewer-machine.mjs").DiagramViewerEvent} DiagramViewerEvent
+ * @typedef {import("./diagram-viewer-machine.mjs").DiagramViewerEffect} DiagramViewerEffect
+ * @typedef {{
+ *   dialog: HTMLDialogElement;
+ *   readonly state: DiagramViewerState;
+ *   close: () => void;
+ * }} DiagramViewerHandle
+ */
+
 const PAN_STEP = 48;
 const DOUBLE_CLICK_ZOOM = 2;
 // Space kept around a fitted diagram. Phones have less of it to spare.
+/** @param {HTMLElement} stage */
 const padding = (stage) => (stage.clientWidth < 600 ? 12 : 32);
 let viewerCount = 0;
+/** @type {DiagramViewerHandle | null} */
 let active = null;
 const nextViewerId = () => `diagram-viewer-${++viewerCount}`;
 
+/**
+ * @param {string | number | null | undefined} value
+ * @returns {number}
+ */
 const number = (value) => {
-  const parsed = Number.parseFloat(value);
+  const parsed = Number.parseFloat(String(value ?? ""));
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 };
 
 /**
  * An SVG's natural size: its width and height attributes, else its viewBox,
  * else its laid-out box.
+ * @param {Element} svg
+ * @returns {{ width: number; height: number }}
  */
 export function svgSize(svg) {
   let width = number(svg.getAttribute("width"));
@@ -54,8 +75,13 @@ const ID_LISTS = new Set(["aria-labelledby", "aria-describedby"]);
  * (`url(#id)` in attributes and styles, and ARIA id lists). The inline diagram
  * keeps its ids, so a copy beside it never resolves markers or labels to the
  * original's elements.
+ * @template {Element} T
+ * @param {T} root
+ * @param {string} suffix
+ * @returns {T}
  */
 export function isolateIds(root, suffix) {
+  /** @type {Map<string, string>} */
   const ids = new Map();
   for (const element of [root, ...root.querySelectorAll("[id]")]) {
     if (!element.id) continue;
@@ -97,16 +123,27 @@ const INLINE_ZOOM_STYLES = [
   "outline",
 ];
 
-/** A copy of a rendered diagram SVG, reset to its natural frame. */
+/** A copy of a rendered diagram SVG, reset to its natural frame.
+ * @param {SVGSVGElement} svg
+ * @param {string} suffix
+ * @returns {{ svg: SVGSVGElement; width: number; height: number }} */
 export function cloneDiagram(svg, suffix) {
   const { width, height } = svgSize(svg);
-  const clone = svg.cloneNode(true);
+  const clone = /** @type {SVGSVGElement} */ (svg.cloneNode(true));
   for (const property of INLINE_ZOOM_STYLES) clone.style.removeProperty(property);
   clone.removeAttribute("tabindex");
   if (width && height) clone.setAttribute("viewBox", `0 0 ${width} ${height}`);
   return { svg: isolateIds(clone, suffix), width, height };
 }
 
+/**
+ * @template {keyof HTMLElementTagNameMap} K
+ * @param {Document} doc
+ * @param {K} tag
+ * @param {string} [className]
+ * @param {Record<string, string>} [attributes]
+ * @returns {HTMLElementTagNameMap[K]}
+ */
 function element(doc, tag, className, attributes = {}) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -114,6 +151,13 @@ function element(doc, tag, className, attributes = {}) {
   return node;
 }
 
+/**
+ * @param {Document} doc
+ * @param {string} label
+ * @param {DiagramIconKind} icon
+ * @param {string} className
+ * @returns {HTMLButtonElement}
+ */
 function iconButton(doc, label, icon, className) {
   const button = element(doc, "button", `diagram-viewer-button ${className}`, {
     type: "button",
@@ -124,15 +168,27 @@ function iconButton(doc, label, icon, className) {
   return button;
 }
 
-const focusable = (dialog) =>
-  Array.from(dialog.querySelectorAll("button, [tabindex='0']")).filter(
-    (node) => !node.hidden && !node.closest("[hidden]"),
+/**
+ * @param {HTMLDialogElement} dialog
+ * @returns {HTMLElement[]}
+ */
+const focusable = (dialog) => {
+  const nodes = /** @type {NodeListOf<HTMLElement>} */ (
+    dialog.querySelectorAll("button, [tabindex='0']")
   );
+  return Array.from(nodes).filter((node) => !node.hidden && !node.closest("[hidden]"));
+};
 
 /**
  * Open `svg` (a rendered diagram) in the expanded viewer. `label` titles the
  * dialog; focus returns to `opener` when the viewer closes. Opening a second
  * viewer closes the first. Returns `{ close, dialog, state }`.
+ * @param {{
+ *   svg: SVGSVGElement;
+ *   label?: string;
+ *   opener?: HTMLElement | null;
+ * }} options
+ * @returns {DiagramViewerHandle}
  */
 export function openDiagramViewer({ svg, label = "Diagram", opener = null }) {
   const id = nextViewerId();
@@ -145,6 +201,12 @@ export function openDiagramViewer({ svg, label = "Diagram", opener = null }) {
  * openDiagramViewer does a diagram. The copy draws from the same source the
  * Page chose (the dark variant in a dark theme). A photo fits at no more than
  * its natural size; zooming past it is the reader's choice.
+ * @param {{
+ *   image: HTMLImageElement;
+ *   label?: string;
+ *   opener?: HTMLElement | null;
+ * }} options
+ * @returns {DiagramViewerHandle}
  */
 export function openImageViewer({ image, label = "Image", opener = null }) {
   const doc = image.ownerDocument;
@@ -170,6 +232,18 @@ export function openImageViewer({ image, label = "Image", opener = null }) {
  * Show `node`, whose natural size is `width` × `height`, in the expanded
  * viewer. The viewer sizes the node at each scale; anything that draws to its
  * box (an SVG, an img) can be shown.
+ * @param {{
+ *   id: string;
+ *   node: HTMLElement | SVGElement;
+ *   width: number;
+ *   height: number;
+ *   label: string;
+ *   opener: HTMLElement | null;
+ *   maxFit?: number;
+ *   fitLabel?: string;
+ *   stageLabel?: string;
+ * }} options
+ * @returns {DiagramViewerHandle}
  */
 function openViewer({
   id,
@@ -221,8 +295,10 @@ function openViewer({
   hint.textContent =
     "Drag to pan. Scroll, pinch, or press plus and minus to zoom. Press 0 to fit. Escape closes.";
 
+  /** @type {DiagramViewerState} */
   let state = initialViewer;
   let frame = 0;
+  /** @type {ResizeObserver | undefined} */
   let observer;
 
   const render = () => {
@@ -240,13 +316,14 @@ function openViewer({
   };
   const scheduleRender = () => {
     if (frame) return;
-    if (!win.requestAnimationFrame) return render();
+    if (!win?.requestAnimationFrame) return render();
     frame = win.requestAnimationFrame(() => {
       frame = 0;
       render();
     });
   };
 
+  /** @type {Record<DiagramViewerEffect, () => void>} */
   const effects = {
     show() {
       if (!dialog.isConnected) doc.body.append(dialog);
@@ -267,10 +344,10 @@ function openViewer({
       else scheduleRender();
     },
     hide() {
-      if (frame) win.cancelAnimationFrame?.(frame);
+      if (frame) win?.cancelAnimationFrame?.(frame);
       frame = 0;
       observer?.disconnect();
-      win.removeEventListener("resize", resized);
+      win?.removeEventListener("resize", resized);
       if (dialog.open) {
         try {
           dialog.close();
@@ -286,12 +363,14 @@ function openViewer({
     },
   };
 
+  /** @param {DiagramViewerEvent} event */
   const dispatch = (event) => {
     const previous = state;
     state = transition(state, event);
     for (const effect of viewerEffects(previous, state)) effects[effect]();
   };
 
+  /** @param {{ clientX: number; clientY: number }} event */
   const local = (event) => {
     const rect = stage.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -312,7 +391,7 @@ function openViewer({
   stage.addEventListener("pointermove", (event) =>
     dispatch({ type: "pointerMove", id: event.pointerId, ...local(event) }),
   );
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
+  for (const type of /** @type {const} */ (["pointerup", "pointercancel", "lostpointercapture"]))
     stage.addEventListener(type, (event) => dispatch({ type: "pointerUp", id: event.pointerId }));
   stage.addEventListener("dblclick", (event) =>
     dispatch({ type: "zoom", factor: DOUBLE_CLICK_ZOOM, ...local(event) }),
@@ -322,7 +401,8 @@ function openViewer({
     (event) => {
       // Nothing in the dialog scrolls; the Page behind it must not either.
       event.preventDefault();
-      if (!stage.contains(event.target)) return;
+      const target = /** @type {Node | null} */ (event.target);
+      if (!stage.contains(target)) return;
       dispatch({
         type: "wheel",
         deltaY: event.deltaY,
@@ -337,6 +417,18 @@ function openViewer({
   for (const type of ["gesturestart", "gesturechange"])
     dialog.addEventListener(type, (event) => event.preventDefault(), { passive: false });
 
+  /** @type {Record<string, DiagramViewerEvent>} */
+  const keyActions = {
+    "+": { type: "zoom", factor: ZOOM_STEP },
+    "=": { type: "zoom", factor: ZOOM_STEP },
+    "-": { type: "zoom", factor: 1 / ZOOM_STEP },
+    _: { type: "zoom", factor: 1 / ZOOM_STEP },
+    0: { type: "fit" },
+    ArrowLeft: { type: "pan", dx: PAN_STEP, dy: 0 },
+    ArrowRight: { type: "pan", dx: -PAN_STEP, dy: 0 },
+    ArrowUp: { type: "pan", dx: 0, dy: PAN_STEP },
+    ArrowDown: { type: "pan", dx: 0, dy: -PAN_STEP },
+  };
   dialog.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -356,17 +448,7 @@ function openViewer({
       return;
     }
     if (event.target !== stage || event.ctrlKey || event.metaKey || event.altKey) return;
-    const action = {
-      "+": { type: "zoom", factor: ZOOM_STEP },
-      "=": { type: "zoom", factor: ZOOM_STEP },
-      "-": { type: "zoom", factor: 1 / ZOOM_STEP },
-      _: { type: "zoom", factor: 1 / ZOOM_STEP },
-      0: { type: "fit" },
-      ArrowLeft: { type: "pan", dx: PAN_STEP, dy: 0 },
-      ArrowRight: { type: "pan", dx: -PAN_STEP, dy: 0 },
-      ArrowUp: { type: "pan", dx: 0, dy: PAN_STEP },
-      ArrowDown: { type: "pan", dx: 0, dy: -PAN_STEP },
-    }[event.key];
+    const action = keyActions[event.key];
     if (!action) return;
     event.preventDefault();
     dispatch(action);
@@ -379,6 +461,10 @@ function openViewer({
   });
   dialog.addEventListener("close", () => dispatch({ type: "close" }));
 
+  /**
+   * @param {HTMLButtonElement} button
+   * @param {DiagramViewerEvent} event
+   */
   const unlessDisabled = (button, event) => () => {
     if (button.getAttribute("aria-disabled") !== "true") dispatch(event);
   };
@@ -390,6 +476,7 @@ function openViewer({
   fit.addEventListener("click", () => dispatch({ type: "fit" }));
   close.addEventListener("click", () => dispatch({ type: "close" }));
 
+  /** @type {DiagramViewerHandle} */
   const handle = {
     dialog,
     get state() {
@@ -408,9 +495,9 @@ function openViewer({
     padding: padding(stage),
     ...(maxFit && { maxFit }),
   });
-  if (win.ResizeObserver) {
+  if (win?.ResizeObserver) {
     observer = new win.ResizeObserver(resized);
     observer.observe(stage);
-  } else win.addEventListener("resize", resized);
+  } else win?.addEventListener("resize", resized);
   return handle;
 }

@@ -1,3 +1,4 @@
+// @ts-check
 // The hover card for a link to another Page or to a Project
 // (page-link-card.mjs runs it; page-refs.mjs holds what it shows). It draws
 // the card's four faces:
@@ -37,11 +38,77 @@ import { useStore } from "./store.mjs";
 import { toDate } from "./relative-time.mjs";
 import "./page-link-card.css";
 
-/** "Edited 2 hours ago", or null for a missing time. */
+/**
+ * @template T
+ * @typedef {{ name: "readable"; value: T } | { name: "unavailable" }} SettledRef
+ */
+
+/**
+ * @template T
+ * @typedef {
+ *   | { name: "idle" }
+ *   | { name: "requested"; last?: SettledRef<T> | null; attempts?: number }
+ *   | { name: "readable"; value: T; stale?: boolean }
+ *   | { name: "unavailable"; stale?: boolean }
+ *   | { name: "failed"; last?: SettledRef<T> | null; attempts?: number; ready?: boolean }
+ * } PageRefState
+ */
+
+/**
+ * @typedef {import("./PageCardPreview.jsx").PageCardData} PageCardData
+ * @typedef {import("./relative-time.mjs").TimeInput} TimeInput
+ * @typedef {{
+ *   title: string;
+ *   state?: string;
+ *   role?: string | null;
+ *   content_updated_at?: string | null;
+ *   description?: string;
+ * }} PageLinkMetaValue
+ * @typedef {{ card: PageCardData | null }} PageLinkCardValue
+ * @typedef {
+ *   | { face: "unavailable" }
+ *   | { face: "readable"; meta: PageLinkMetaValue; card: PageCardData | null; cardLoading: boolean }
+ *   | { face: "failed" }
+ *   | { face: "loading" }
+ * } CardFaceView
+ * @typedef {{
+ *   key: string;
+ *   kind: "page" | "project";
+ *   id: string;
+ *   anchor: string | null;
+ *   href: string;
+ *   comment: boolean;
+ * }} PageLinkTarget
+ * @typedef {
+ *   | { kind: "project"; projectId: string }
+ *   | { kind: "page"; pageId: string }
+ * } PageLinkRoute
+ * @typedef {
+ *   | { name: "closed" }
+ *   | { name: "pending"; target: PageLinkTarget }
+ *   | { name: "open"; target: PageLinkTarget; via: "pointer" | "focus"; held: boolean }
+ *   | { name: "closing"; target: PageLinkTarget; via: "pointer"; held: false }
+ * } PageLinkCardState
+ * @typedef {import("./page-refs.mjs").PageRefs} PageRefs
+ * @typedef {{
+ *   refs: PageRefs;
+ *   currentPageId?: string | null;
+ *   currentProjectId?: string | null;
+ *   onOpenRoute: (route: PageLinkRoute, anchor: string | null) => void;
+ * }} PageLinkCardProps
+ */
+
+/** "Edited 2 hours ago", or null for a missing time.
+ * @param {TimeInput} value
+ * @param {number} [now]
+ * @param {Intl.LocalesArgument} [locale]
+ * @returns {string | null}
+ */
 export function editedLabel(value, now = Date.now(), locale) {
   const date = toDate(value);
   if (!date) return null;
   const elapsed = now - date.getTime();
+  /** @type {readonly [Intl.RelativeTimeFormatUnit, number][]} */
   const units = [
     ["year", 365.25 * 24 * 3600_000],
     ["month", 30.44 * 24 * 3600_000],
@@ -51,16 +118,22 @@ export function editedLabel(value, now = Date.now(), locale) {
     ["minute", 60_000],
   ];
   if (elapsed < 60_000) return "Edited just now";
-  const [unit, size] = units.find(([, size]) => elapsed >= size);
+  const [unit, size] = units.find(([, size]) => elapsed >= size) ?? units[units.length - 1];
   const format = new Intl.RelativeTimeFormat(locale, { numeric: "always" });
   return `Edited ${format.format(-Math.floor(elapsed / size), unit)}`;
 }
 
-/** What the card shows for a Page: its face and the answers behind it. */
+/** What the card shows for a Page: its face and the answers behind it.
+ * @param {PageRefState<PageLinkMetaValue>} meta
+ * @param {PageRefState<PageLinkCardValue>} card
+ * @returns {CardFaceView}
+ */
 export function cardFace(meta, card) {
+  /** @type {SettledRef<PageLinkMetaValue> | null} */
   const settledMeta = settledOf(meta);
   if (settledMeta?.name === "unavailable") return { face: "unavailable" };
   if (settledMeta?.name === "readable") {
+    /** @type {SettledRef<PageLinkCardValue> | null} */
     const settledCard = settledOf(card);
     return {
       face: "readable",
@@ -73,7 +146,10 @@ export function cardFace(meta, card) {
   return { face: "loading" };
 }
 
-/** The route a target opens: a Page's or a Project's. */
+/** The route a target opens: a Page's or a Project's.
+ * @param {{ kind: "page" | "project"; id: string }} target
+ * @returns {PageLinkRoute}
+ */
 export const targetRoute = (target) =>
   target.kind === "project"
     ? { kind: "project", projectId: target.id }
@@ -88,9 +164,10 @@ export const targetRoute = (target) =>
  *   links get no card.
  * - `onOpenRoute(route, anchor)`: open a Page or a Project in place, as an
  *   in-app link does (main.jsx openRoute).
+ * @param {PageLinkCardProps} props
  */
 export function PageLinkCard({ refs, currentPageId = null, currentProjectId = null, onOpenRoute }) {
-  const latest = useRef(null);
+  const latest = useRef({ currentPageId, currentProjectId, onOpenRoute });
   latest.current = { currentPageId, currentProjectId, onOpenRoute };
   const [cards] = useState(
     () =>
@@ -101,27 +178,44 @@ export function PageLinkCard({ refs, currentPageId = null, currentProjectId = nu
       }),
   );
   useEffect(() => cards.attach(document), [cards]);
+  /** @type {PageLinkCardState} */
   const state = useStore(cards.store);
   if (state.name !== "open" && state.name !== "closing") return null;
+  const target = state.target;
   return (
     <CardBody
       cards={cards}
       refs={refs}
-      target={state.target}
+      target={target}
       onOpen={() => {
         cards.acted();
-        latest.current.onOpenRoute(targetRoute(state.target), state.target.anchor);
+        latest.current.onOpenRoute(targetRoute(target), target.anchor);
       }}
     />
   );
 }
 
+/**
+ * @param {{
+ *   cards: PageLinkCards;
+ *   refs: PageRefs;
+ *   target: PageLinkTarget;
+ *   onOpen: () => void;
+ * }} props
+ */
 function CardBody({ cards, refs, target, onOpen }) {
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
   const element = useRef(null);
-  const [position, setPosition] = useState({ left: 12, top: 12, visibility: "hidden" });
+  /** @type {import("react").CSSProperties} */
+  const initialPosition = { left: 12, top: 12, visibility: "hidden" };
+  const [position, setPosition] = useState(initialPosition);
   const ref = { kind: target.kind, id: target.id };
-  const meta = useStore(refs.store, (state) => state.refs.get(refKey(ref, "meta")));
-  const card = useStore(refs.store, (state) => state.refs.get(refKey(ref, "card")));
+  const meta = /** @type {PageRefState<PageLinkMetaValue> | undefined} */ (
+    useStore(refs.store, (state) => state.refs.get(refKey(ref, "meta")))
+  );
+  const card = /** @type {PageRefState<PageLinkCardValue> | undefined} */ (
+    useStore(refs.store, (state) => state.refs.get(refKey(ref, "card")))
+  );
   const project = target.kind === "project";
   const view = cardFace(meta ?? { name: "idle" }, card ?? { name: "idle" });
   const labelId = `page-link-card-${target.key}`;
@@ -135,8 +229,9 @@ function CardBody({ cards, refs, target, onOpen }) {
   // by the card while it shows. Never a link inside editable content: that
   // markup belongs to the editor, which would read the change as an edit.
   useLayoutEffect(() => {
+    /** @type {HTMLElement | null} */
     const link = cards.link;
-    if (!takesFocus(link) || link.closest("[contenteditable='true']")) return;
+    if (!link || !takesFocus(link) || link.closest("[contenteditable='true']")) return;
     // Other tokens (an unavailable link's description, page-chits.mjs) may
     // change while the card shows, so closing removes only the card's own.
     const before = link.getAttribute("aria-describedby");
@@ -150,8 +245,12 @@ function CardBody({ cards, refs, target, onOpen }) {
     };
   }, [cards, labelId]);
   useLayoutEffect(() => {
+    const node = element.current;
+    if (!node) return;
     const place = () => {
-      const links = cards.linkElements.filter((link) => link.isConnected);
+      /** @type {HTMLElement[]} */
+      const linkElements = cards.linkElements;
+      const links = linkElements.filter((link) => link.isConnected);
       if (!element.current || !links.length) return;
       const viewport = window.visualViewport;
       const left = (viewport?.offsetLeft ?? 0) + 12;
@@ -173,7 +272,7 @@ function CardBody({ cards, refs, target, onOpen }) {
       });
     };
     const observer = new ResizeObserver(place);
-    observer.observe(element.current);
+    observer.observe(node);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     window.visualViewport?.addEventListener("resize", place);
@@ -235,6 +334,15 @@ function CardBody({ cards, refs, target, onOpen }) {
   );
 }
 
+/**
+ * @param {{
+ *   view: Extract<CardFaceView, { face: "readable" }>;
+ *   labelId: string;
+ *   target: PageLinkTarget;
+ *   onOpen: () => void;
+ *   onActed: () => void;
+ * }} props
+ */
 function Readable({ view, labelId, target, onOpen, onActed }) {
   const project = target.kind === "project";
   const edited = project ? null : editedLabel(view.meta.content_updated_at);

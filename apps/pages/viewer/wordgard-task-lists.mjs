@@ -1,3 +1,4 @@
+// @ts-check
 import { Elt, Node, Plot } from "wordgard/doc";
 import { Correction } from "wordgard/state";
 import { Decoration, InputRule, KeyBinding, Widget } from "wordgard/editor";
@@ -12,15 +13,25 @@ import {
   TaskChecked,
 } from "./wordgard-model.mjs";
 
+/**
+ * @typedef {import("wordgard/doc").ChangeSet.Spec} ChangeSpec
+ * @typedef {import("wordgard/doc").Plot.Tag} PlotTag
+ * @typedef {import("wordgard/doc").Pos.Plot} PosPlot
+ * @typedef {import("wordgard/state").GardState} GardState
+ * @typedef {import("wordgard/state").Transaction.Spec} TransactionSpec
+ * @typedef {import("wordgard/editor").Wordgard} Wordgard
+ */
+
 // Enter intentionally drops the checked mark. Normalize only local transactions
 // so new items start unchecked and converting to prose/bullets removes task state.
 export const normalizeTaskItems = Correction.onContent(
   [TaskList, BulletList, OrderedList],
   (position) => {
+    /** @type {ChangeSpec[]} */
     const changes = [];
     let at = position.start;
     for (const item of position.node.content) {
-      const checked = TaskChecked.isInSet(item.tag.marks);
+      const checked = item.isPlot ? TaskChecked.isInSet(item.tag.marks) : null;
       if (position.node.type === TaskList.type && !checked)
         changes.push({ from: at, add: TaskChecked.of(false) });
       else if (position.node.type !== TaskList.type && checked)
@@ -31,6 +42,11 @@ export const normalizeTaskItems = Correction.onContent(
   },
 );
 
+/**
+ * @param {Wordgard} editor
+ * @param {number} position
+ * @returns {boolean}
+ */
 export function toggleTaskItem(editor, position) {
   if (!editor.editable || editor.state.readOnly) return false;
   const node = editor.state.doc.nodeAt(position);
@@ -44,6 +60,7 @@ export function toggleTaskItem(editor, position) {
   return true;
 }
 
+/** @type {Widget.Type<{ checked: boolean; readOnly: boolean }>} */
 const checkbox = Widget.define({
   eq: (a, b) => a.checked === b.checked && a.readOnly === b.readOnly,
   render(value, editor) {
@@ -60,12 +77,16 @@ const checkbox = Widget.define({
     input.addEventListener("change", () => {
       // Re-resolve after peer edits; neither a cached position nor widget value
       // is authoritative when this event runs.
-      const current = editor.nodeFromDOM(label.closest("li"));
+      const li = label.closest("li");
+      const current = li ? editor.nodeFromDOM(li) : null;
       if (!current || !toggleTaskItem(editor, current.pos)) {
         input.checked = value.checked;
         return;
       }
-      editor.nodeDOM(current.pos)?.querySelector('input[type="checkbox"]')?.focus();
+      const nextInput = /** @type {HTMLInputElement | null | undefined} */ (
+        editor.nodeDOM(current.pos)?.querySelector('input[type="checkbox"]')
+      );
+      nextInput?.focus();
     });
     return label;
   },
@@ -78,7 +99,7 @@ const taskPresentation = Decoration.Tag.shape.derived(ListItem.type, (state) => 
     const checked = TaskChecked.isInSet(tag.marks);
     return checked
       ? Elt.mk("li", { class: "wordgard-task-item", "data-checked": String(checked.value) }, [
-          checkbox.of({ checked: checked.value, readOnly }),
+          checkbox.of({ checked: Boolean(checked.value), readOnly }),
           Elt.mk("div", { class: "wordgard-task-content" }, [0]),
         ])
       : Elt.mk("li", [0]);
@@ -104,7 +125,10 @@ export const taskListInputRule = InputRule.define({
     const item = next.sel.head.matchingParent((node) => node.type === ListItem.type);
     if (!item || item.parent?.node.type !== TaskList.type) return null;
     const marked = next.update({
-      changes: { from: item.before, add: TaskChecked.of(match[1].text.toLowerCase() === "x") },
+      changes: {
+        from: item.before,
+        add: TaskChecked.of(match[1]?.text.toLowerCase() === "x"),
+      },
     });
     return {
       changes: changes.compose(marked.changes),
@@ -117,6 +141,10 @@ export const taskListInputRule = InputRule.define({
 
 // A list item’s label is its first paragraph. Checkboxes retain native Tab/Space,
 // and other blocks inside the item keep their own keyboard behavior.
+/**
+ * @param {GardState} state
+ * @returns {PosPlot | null}
+ */
 function listItemAtCaret(state) {
   if (state.readOnly || !state.selection.isCursor) return null;
   const label = state.sel.head.textblockParent;
@@ -127,18 +155,30 @@ function listItemAtCaret(state) {
 
 // Extend a trailing list of the same kind if it exists, otherwise open one before the
 // item's closing tag. All label text and task markers stay in the document.
+/**
+ * @param {Plot} item
+ * @param {number} after
+ * @param {PlotTag} tag
+ * @returns {ChangeSpec}
+ */
 function openChildList(item, after, tag) {
   return item.content.at(-1)?.type === tag.type
     ? { from: after - 2, to: after }
     : { from: after - 1, to: after, insert: [tag] };
 }
 
+/**
+ * @param {{ state: GardState }} target
+ * @returns {false | TransactionSpec}
+ */
 export function indentListItem({ state }) {
   const item = listItemAtCaret(state);
-  if (!item?.previousSibling) return false;
+  if (!item?.previousSibling || !item.previousSibling.isPlot || !item.parent) return false;
+  const listTag = item.parent.node.type.default;
+  if (!listTag) return false;
   return {
     changes: [
-      openChildList(item.previousSibling, item.before, item.parent.node.type.default),
+      openChildList(item.previousSibling, item.before, listTag),
       { from: item.after, insert: [Plot.End, Plot.End] },
     ],
     scrollIntoView: true,
@@ -146,16 +186,26 @@ export function indentListItem({ state }) {
   };
 }
 
+/**
+ * @param {{ state: GardState }} target
+ * @returns {false | TransactionSpec}
+ */
 export function outdentListItem({ state }) {
   const item = listItemAtCaret(state);
   const list = item?.parent;
-  if (list?.parent?.node.type !== ListItem.type || list.parent.parent?.node.type !== list.node.type)
+  if (
+    !item ||
+    !list ||
+    list.parent?.node.type !== ListItem.type ||
+    list.parent.parent?.node.type !== list.node.type
+  )
     return false;
   // Moving an item past its parent's later blocks would reorder native text
   // and detach passage comments. Leave Shift+Tab to the browser there.
   if (!list.isLast) return false;
   // Close the parent before this item. Later siblings become this item's
   // children, preserving the reading order of the outline.
+  /** @type {ChangeSpec} */
   let before = { from: item.before, insert: [Plot.End, Plot.End] };
   if (item.isFirst) {
     // A list may be its parent item's only content. Remove that empty
@@ -164,9 +214,12 @@ export function outdentListItem({ state }) {
       ? { from: list.parent.before, to: item.before }
       : { from: list.before, to: item.before, insert: [Plot.End] };
   }
-  const after = item.nextSibling
-    ? openChildList(item.node, item.after, list.node.type.default)
-    : { from: item.after, to: list.parent.after };
+  const listTag = list.node.type.default;
+  if (item.nextSibling && !listTag) return false;
+  const after =
+    item.nextSibling && listTag
+      ? openChildList(item.node, item.after, listTag)
+      : { from: item.after, to: list.parent.after };
   return { changes: [before, after], scrollIntoView: true, userEvent: "input.outdent" };
 }
 
