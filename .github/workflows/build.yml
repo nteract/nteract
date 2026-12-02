@@ -184,14 +184,17 @@ jobs:
               - "python/**"
               - "scripts/**/*.py"
               - "pyproject.toml"
-            # What `apps/pages` typechecks: its own tree, the workspace
-            # packages it resolves through `tsconfig.typecheck.json` `paths`,
-            # and the lockfile and workspace manifest that decide those
-            # versions. Mirrors the `paths:` filter on
+            # What `apps/pages` typechecks and builds: its own tree, the
+            # workspace packages it resolves through `tsconfig.typecheck.json`
+            # `paths`, and the lockfile and workspace manifest that decide
+            # those versions. Mirrors the `paths:` filter on
             # authenticated-automerge-spike.yml, plus this workflow so a change
-            # to the lane below runs it.
+            # to the lane below runs it, and the root `package.json`, which
+            # pins the pnpm the lane installs and is part of the build's
+            # source fingerprint.
             pages:
               - ".github/workflows/build.yml"
+              - "package.json"
               - ".github/workflows/authenticated-automerge-spike.yml"
               - "apps/pages/**"
               - "packages/identity/**"
