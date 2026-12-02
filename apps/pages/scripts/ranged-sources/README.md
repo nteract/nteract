@@ -29,28 +29,3 @@ parent fetch and decode the file once and transfer a copy of the columns,
 file. Each HTTP request goes through the existing Page access check. Replacing
 the view closes its ports and aborts pending requests. The existing Page upload
 limit is 5 MiB.
-
-### Page12 on lab2
-
-The editor at `page12.runtimed.run` uses the Page12 celld profile, Anaconda sign-in
-and its own storage prefix. Its frame at `page12-output.runtimed.run` runs a
-separate loopback-only Node service, `page12-output.service`, with a dynamic
-user and no Pages credentials. The same dedicated tunnel routes both names.
-
-Build the output service from `apps/pages` after the Pages build:
-
-```sh
-node scripts/widget-catalog/serve.mjs --build-only
-node_modules/.bin/esbuild scripts/widget-catalog/hosted.mjs --platform=node --target=node20 --format=esm --bundle --outfile=.output-dist/hosted.mjs
-```
-
-Copy `.output-dist/hosted.mjs` and the printed revision's directory under
-`.output-dist/catalog` to the same layout in `/opt/nteract-page12-output` on
-lab2. Run the bundled
-entry with `/usr/bin/node` and the arguments
-`/opt/nteract-page12-output/catalog REVISION https://page12-output.runtimed.run 9485`.
-The editor serves its own view libraries at `/catalog/<revision>/`; frames load
-them from there, not from this service. The editor installer checks that this
-service serves the release's frame bootstrap before installing.
-Use the standard `prepare`, `upload`, `install`, `provision`, `publish` sequence
-in the Pages deployment guide with `--target page12`.

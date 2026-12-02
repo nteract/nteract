@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { outputWorkerFor, stageArtifacts } from "./stage-artifacts.mjs";
 import { sourceFingerprint } from "./source-fingerprint.mjs";
-import { AUTH_D1, USAGE_D1 } from "./deployment/profiles.mjs";
+import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
 import { WORKER_MODULES } from "./worker-modules.mjs";
 

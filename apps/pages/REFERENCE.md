@@ -662,7 +662,7 @@ blob binding. See [upstream integration contracts](UPSTREAM.md) and celld's
 ## Usage history
 
 `PAGES_USAGE` is a separate D1 database, created on first use by celld. Local
-builds and every deployment profile carry the binding and
+builds and the release package carry the binding and
 the `00:05 UTC` daily cron. Each deployment's fleet prefix isolates its store;
 accounts and hosts are never merged. celld 0.6.3 supports
 [cron triggers](https://github.com/denoland/celld/blob/v0.6.3/docs/services/cron-triggers.md).
@@ -4138,14 +4138,9 @@ invitee. A host error or busy answer, an answer for another target, and a
 timeout (the shared-Page check's bound) answer the same, so that answer
 can't say why.
 
-On a deployment behind a tunnel, these paths reach the Worker, `/project/<id>`
-forms included: the tunnel refuses only `refusedPaths` in
-[routes.mjs](scripts/deployment/routes.mjs) (see
-[Gateway routes and the allowlist](DEPLOYMENT.md#gateway-routes-and-the-allowlist)).
-An installation still on the earlier allowlist form admits them only when its
-ingress lists them; otherwise the edge answers an empty 404 without that code,
-and the hover card reads it as a failure: "Couldn't load a preview", retried
-with backoff.
+These paths reach the Worker, `/project/<id>` forms included. A proxy in front
+of the Worker that refuses them answers without that code, and the hover card
+reads it as a failure: "Couldn't load a preview", retried with backoff.
 
 Every answer is `Cache-Control: private, no-store`, so a title or first
 screen never stays in the browser's disk cache after sign-out.
@@ -5148,13 +5143,9 @@ Card image reads, fallback pointer, and deletion:
   and up to 4 prefix-listing pages of orphans (uploads whose post-check finds
   the Page purged delete the same set; orphans past 4 pages may remain).
 
-On a deployment behind a tunnel, `GET` and `PUT /api/pages/:id/card-image` and
-the image paths reach the Worker: the tunnel refuses only `refusedPaths` in
-[routes.mjs](scripts/deployment/routes.mjs), and the gateway answers file names
-exactly as `CARD_IMAGE_FILE` names them (see
-[Gateway routes and the allowlist](DEPLOYMENT.md#gateway-routes-and-the-allowlist)).
-An installation still on the earlier allowlist form admits them only when its
-ingress lists them (`cardImagePaths`); otherwise the edge answers an empty 404:
+`GET` and `PUT /api/pages/:id/card-image` and the image paths reach the
+Worker, and the gateway answers file names exactly as `CARD_IMAGE_FILE` names
+them. A proxy in front of the Worker that refuses them answers an empty 404:
 the owner's tab stops at the stored hash read and uploads nothing, and the grid
 keeps showing JSON cards.
 
@@ -5281,9 +5272,8 @@ Pages:
   brings them back. Only permanent deletion removes rows via `deletePageTags` in
   the Page host (after the catalog tombstone is written, whether or not
   `PAGES_CATALOG_INDEX` is set); if D1 fails the delete, the purge step fails
-  and retries. On celld targets, 14-day
-  [restore points](DEPLOYMENT.md#restore-points) cover D1 and Page storage under
-  the same fleet prefix; past that, tags cannot be rebuilt.
+  and retries. Only a backup that covers D1 brings deleted tags back; nothing
+  rebuilds them.
 - **D1 availability:** if `PAGES_CATALOG_INDEX` is unset (which also gates the
   D1 binding) or D1 is unreachable, tag writes and `tags`-filtered listings
   return `503 tags_unavailable` (retryable) with no Catalog fallback.

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -218,4 +227,164 @@ test("staging refuses a viewer digest that disagrees with files", (t) => {
     () => stageArtifacts(dist, path.join(root, "release")),
     /lists two digests for public[/]chunks[/]ABCDEFGH[.]js/,
   );
+});
+
+test("release staging copies only built artifacts, never development credentials/state", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "pages-artifacts-"));
+  const dist = path.join(root, "dist"),
+    destination = path.join(root, "release");
+  function write(relative, value) {
+    const file = path.join(dist, relative);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, value);
+  }
+  function files(directory, prefix = "") {
+    return readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory()
+        ? files(path.join(directory, entry.name), prefix + entry.name + "/")
+        : [prefix + entry.name],
+    );
+  }
+  const chunks = ["public/chunks/ABCDEFGH.js", "public/chunks/IJKLMN23.js"];
+  const certified = Object.fromEntries(chunks.map((file) => [file, sha256("artifact:" + file)]));
+  // Each shell asset's name carries the hash of its bytes.
+  const assetBytes = Object.fromEntries(
+    VIEWER_ASSETS.map((name) => [hashedAssetPath(name, "asset:" + name), "asset:" + name]),
+  );
+  const assets = Object.keys(assetBytes);
+  const certifiedAssets = Object.fromEntries(
+    Object.entries(assetBytes).map(([file, bytes]) => [file, sha256(bytes)]),
+  );
+  const contents = (artifact) =>
+    artifact === "build-receipt.json"
+      ? receipt
+      : (assetBytes[artifact] ?? libraryCatalogContents[artifact] ?? "artifact:" + artifact);
+  const releaseFiles = Object.fromEntries(
+    releaseFilesOf(chunks, assets, libraryCatalogFiles).map((file) => [
+      file,
+      sha256(contents(file)),
+    ]),
+  );
+  const receipt = JSON.stringify({
+    viewer_chunks: certified,
+    viewer_assets: certifiedAssets,
+    library_catalog: libraryCatalogReceipt(),
+    files: releaseFiles,
+  });
+  const hashed = [...chunks, ...assets, ...libraryCatalogFiles];
+  const theme = assets.find((file) => file.startsWith("public/theme-"));
+  try {
+    for (const artifact of [...releaseArtifacts, ...hashed]) write(artifact, contents(artifact));
+    for (const secret of [
+      ".dev.vars",
+      ".env",
+      ".celld/dev/account.sqlite",
+      "node_modules/extra.js",
+      "public/.env",
+      "unreviewed-worker.js",
+    ])
+      write(secret, "DO NOT SHIP");
+    stageArtifacts(dist, destination);
+    assert.deepEqual(files(destination).sort(), [...releaseArtifacts, ...hashed].sort());
+    for (const artifact of [...releaseArtifacts, ...hashed])
+      assert.equal(readFileSync(path.join(destination, artifact), "utf8"), contents(artifact));
+    // public/chunks must match the receipt exactly: a stale chunk from an
+    // earlier build, a missing chunk, or a receipt without the list all fail.
+    write("public/chunks/STALE234.js", "artifact:stale");
+    assert.throws(
+      () => stageArtifacts(dist, path.join(root, "stale-chunk")),
+      /differs from the viewer chunks/,
+    );
+    rmSync(path.join(dist, "public/chunks/STALE234.js"));
+    rmSync(path.join(dist, chunks[1]));
+    assert.throws(
+      () => stageArtifacts(dist, path.join(root, "missing-chunk")),
+      /differs from the viewer chunks/,
+    );
+    write(chunks[1], contents(chunks[1]));
+    // A listed chunk whose bytes changed after the build keeps its name, so
+    // only its digest gives it away. Nothing is staged.
+    write(chunks[0], "artifact:tampered");
+    assert.throws(
+      () => stageArtifacts(dist, path.join(root, "tampered-chunk")),
+      /Viewer chunk changed since the build: public[/]chunks[/]ABCDEFGH[.]js/,
+    );
+    assert.throws(() => readdirSync(path.join(root, "tampered-chunk")));
+    write(chunks[0], contents(chunks[0]));
+    for (const listed of [
+      undefined,
+      {},
+      chunks,
+      { "public/chunks/../index.js": certified[chunks[0]] },
+      { "public/app.js": certified[chunks[0]] },
+      { ...certified, [chunks[1]]: "not-a-digest" },
+      { ...certified, [chunks[1]]: certified[chunks[1]].toUpperCase() },
+    ]) {
+      write(
+        "build-receipt.json",
+        JSON.stringify({ viewer_chunks: listed, viewer_assets: certifiedAssets }),
+      );
+      assert.throws(
+        () => stageArtifacts(dist, path.join(root, "unlisted-chunks")),
+        /must list the viewer chunks with their sha256/,
+      );
+    }
+    assert.throws(() => readdirSync(path.join(root, "stale-chunk")));
+    assert.throws(() => readdirSync(path.join(root, "unlisted-chunks")));
+    // The shell assets follow the same rules, and each name must carry the
+    // hash of the digest it is listed with.
+    const { [theme]: themeDigest, ...withoutTheme } = certifiedAssets;
+    const otherTheme = hashedAssetPath("theme.js", "other theme");
+    for (const listed of [
+      undefined,
+      {},
+      assets,
+      withoutTheme,
+      { ...withoutTheme, [otherTheme]: themeDigest },
+      { ...certifiedAssets, "public/app-ABCDEFGH.js": certifiedAssets[assets[0]] },
+      { ...certifiedAssets, "public/theme.js": themeDigest },
+      { ...certifiedAssets, [theme]: themeDigest.toUpperCase() },
+    ]) {
+      write(
+        "build-receipt.json",
+        JSON.stringify({ viewer_chunks: certified, viewer_assets: listed }),
+      );
+      assert.throws(
+        () => stageArtifacts(dist, path.join(root, "unlisted-assets")),
+        /must list the viewer assets with their sha256/,
+        JSON.stringify(listed),
+      );
+    }
+    assert.throws(() => readdirSync(path.join(root, "unlisted-assets")));
+    write("build-receipt.json", receipt);
+    write(otherTheme, "other theme");
+    assert.throws(
+      () => stageArtifacts(dist, path.join(root, "stale-asset")),
+      /public differs from the viewer assets/,
+    );
+    rmSync(path.join(dist, otherTheme));
+    rmSync(path.join(dist, theme));
+    assert.throws(
+      () => stageArtifacts(dist, path.join(root, "missing-theme")),
+      /public differs from the viewer assets/,
+    );
+    assert.throws(() => readdirSync(path.join(root, "missing-theme")));
+    write(theme, "asset:tampered");
+    assert.throws(
+      () => stageArtifacts(dist, path.join(root, "tampered-theme")),
+      /Viewer asset changed since the build: public[/]theme-[A-Z2-7]{8}[.]js/,
+    );
+    assert.throws(() => readdirSync(path.join(root, "tampered-theme")));
+    write(theme, contents(theme));
+    rmSync(path.join(dist, "public/connect.js"));
+    assert.throws(() => stageArtifacts(dist, path.join(root, "missing-connect")), /connect[.]js/);
+    assert.throws(() => readdirSync(path.join(root, "missing-connect")));
+    write("public/connect.js", contents("public/connect.js"));
+    rmSync(path.join(dist, "index.js"));
+    symlinkSync(path.join(dist, ".dev.vars"), path.join(dist, "index.js"));
+    assert.throws(() => stageArtifacts(dist, path.join(root, "rejected")), /regular file/);
+    assert.throws(() => readdirSync(path.join(root, "rejected")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

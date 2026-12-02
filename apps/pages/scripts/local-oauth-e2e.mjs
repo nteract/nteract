@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { publicShellAssetDefine } from "./viewer-chunks.mjs";
-import { CELLD_RELEASE, parseRuntimeVersion } from "./deployment/profiles.mjs";
+import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
 import { runOAuthSmoke } from "./oauth-smoke.mjs";
 import { WORKER_MODULES, workerWasmPlugin } from "./worker-modules.mjs";
