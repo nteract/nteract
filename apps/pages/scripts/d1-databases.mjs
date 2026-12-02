@@ -1,7 +1,7 @@
 // The two D1 databases the Worker binds. A local build names them in
-// dist/wrangler.json (scripts/build.mjs); a Cloudflare stage keeps the
-// bindings and takes each database's name and UUID from its profile
-// (scripts/cloudflare-stage.mjs).
+// dist/wrangler.json (scripts/build.mjs). The release package lists their
+// binding names (scripts/cloudflare-stage.mjs), and a Cloudflare operator's own
+// Wrangler file binds each name to a database name and UUID.
 
 /** Auth, catalog and quota storage, bound as DB. */
 export const AUTH_D1 = Object.freeze({

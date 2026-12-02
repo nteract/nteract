@@ -358,7 +358,7 @@ record storage](#rollback-and-page-record-storage).
 ## D1 projection and rollback rules
 
 - **`PAGES_CATALOG_INDEX` gate.** Local development and the E2E harness set
-  `PAGES_CATALOG_INDEX=1`; a Cloudflare deployment sets it in its profile's `vars`.
+  `PAGES_CATALOG_INDEX=1`; a Cloudflare deployment sets it in its own Wrangler file's `vars`.
   Changing this epoch label starts account reconciliation on the next listing
   (which may span several listings). Unsetting it disables the index so listings
   read Catalog entries directly, and also removes the D1 binding that tags use:
@@ -1373,10 +1373,9 @@ Metadata uses global `fetch`, never a service or VPC binding. Public sites
 remain reachable; a site's authentication must still protect it from public
 Internet callers.
 
-`cloudflare-stage.mjs` generates these together, including for existing
-profiles that have neither setting. A profile cannot override them. The
-release package carries the same pair in `wrangler.json` and its manifest.
-When updating the release pin for **pages-dev**, mirror both in
+The release package carries the pair in `wrangler.json`, and its manifest
+lists them in `structural_fields` and `structural_vars`. When updating the
+release pin for **pages-dev**, mirror both in
 `Kilo-Org/cloud/services/pages/wrangler.jsonc` in that same PR. Its predeploy
 build compares structural fields and variables before deploying, so an old
 config refuses the new package at build time while the previous Worker keeps
@@ -1630,77 +1629,15 @@ wrangler secret put NOTEBOOK_CLOUD_APP_SESSION_KEYS --config WRANGLER_JSON < KEY
   and delete the local copy.
 - **Rollback guard:** before running `wrangler rollback` across a rotation,
   verify which `NOTEBOOK_CLOUD_APP_SESSION_KEYS` the target version runs with (a
-  pre-keyring version reads only the single secret). `cloudflare-stage.mjs`
-  refuses either variable in a profile's `vars`.
+  pre-keyring version reads only the single secret).
 
 ## Cloudflare Workers package
 
-[cloudflare-stage.mjs](scripts/cloudflare-stage.mjs) packages a build for one
-Cloudflare Workers deployment. It is a tested packaging path, **not a qualified
-deployment**: no Workers deployment has run this release with people on it.
-
-The Worker's classes, migrations, cron triggers and asset handling come from
-[worker-shape.mjs](scripts/worker-shape.mjs), which the celld build also uses.
-Everything a deployment decides comes from a profile, a JSON file kept outside
-the repository:
-
-```json
-{
-  "name": "pages-example",
-  "account_id": "0123456789abcdef0123456789abcdef",
-  "workers_dev": true,
-  "d1": {
-    "auth": { "database_name": "pages-example-auth", "database_id": "D1_UUID" },
-    "usage": { "database_name": "pages-example-usage", "database_id": "D1_UUID" }
-  },
-  "r2_bucket": "pages-example-assets",
-  "vars": {
-    "NOTEBOOK_CLOUD_PUBLIC_ORIGIN": "https://pages-example.example.workers.dev"
-  }
-}
-```
-
-`account_id` is optional; without it Wrangler uses `CLOUDFLARE_ACCOUNT_ID` or
-asks. `vars` holds the deployment's plain variables: the public origin
-(required, an `https` origin), the identity provider's settings and any
-`PAGES_*` setting such as `PAGES_CATALOG_INDEX`. The helper refuses a profile
-with an unknown field, a D1 id that is not a UUID, or a variable that is a
-secret or a test switch.
-
-A deployment served from its own hostname names it, with the zone that holds
-it, and turns `workers_dev` off:
-
-```json
-{
-  "workers_dev": false,
-  "custom_domain": { "hostname": "pages.example.com", "zone_name": "example.com" },
-  "vars": { "NOTEBOOK_CLOUD_PUBLIC_ORIGIN": "https://pages.example.com" }
-}
-```
-
-The package then carries one route, `{ pattern, zone_name, custom_domain:
-true }`, and `wrangler deploy` attaches the domain and creates its DNS record.
-The zone must be in the same Cloudflare account as the Worker. The helper
-refuses a custom domain that is not the public origin, and one beside
-`workers_dev: true`: the Worker checks requests against one origin, so a
-second address would serve pages a browser cannot use. Name the zone here and
-do not use `wrangler deploy --domain`, which cannot name it: the API then
-answers "Can't infer zone from route" for a zone it would find by name.
-Without `custom_domain` the package sets no route.
-
-Create the two D1 databases and the R2 bucket first, then put their names and
-ids in the profile. From `apps/pages`, with clean committed source and a
-matching Pages build:
-
-```sh
-node scripts/cloudflare-stage.mjs /tmp/pages-cloudflare-release PROFILE.json
-node_modules/.bin/wrangler deploy --config /tmp/pages-cloudflare-release/wrangler.json --dry-run
-```
-
-Use a new destination directory each time. The session keyring goes in with
-`wrangler secret put` ([On Cloudflare](#on-cloudflare)), never in the profile. A
-Worker with people on it also needs the memory, recovery and overload behaviour
-qualified on Workers; the limits in this release are sized for the celld hosts.
+A Cloudflare deployment runs the
+[release package](#deployment-neutral-release-package) with the operator's own
+Wrangler file. The package fixes what the code decides. The operator's file
+mirrors those fields and supplies everything the deployment decides; see
+[The operator's Wrangler file](#the-operators-wrangler-file).
 
 ### Deployment-neutral release package
 
@@ -1724,10 +1661,10 @@ structural, fixed by the code: `main`, `no_bundle`, `compatibility_date`,
 `assets`, `durable_objects`, `migrations`, `triggers`, `preview_urls`,
 `observability`, and the variables `NOTEBOOK_CLOUD_OIDC_FLOW` and
 `PAGES_OAUTH_METADATA_EGRESS`. These are
-profile-bound and absent from the package: `name`, `account_id`, `workers_dev`,
-`routes`, `d1_databases`, `r2_buckets`, and every other variable. A change to
-`worker-shape.mjs` or `structuralConfig()` changes what an operator must
-mirror in their own file.
+absent from the package, and the operator's own Wrangler file supplies them:
+`name`, `account_id`, `workers_dev`, `routes`, `d1_databases`, `r2_buckets`,
+and every other variable. A change to `worker-shape.mjs` or
+`structuralConfig()` changes what an operator must mirror in their own file.
 
 The archive also carries the [output Worker](#interactive-output-host), so
 one pin and one digest cover the Pages Worker and the frame shell it embeds.
@@ -1770,6 +1707,50 @@ the shell deploys before the viewer that mounts the new path.
 A consumer whose archive check refuses unknown top-level entries must accept
 `output/` in the same change that pins the first release carrying it.
 
+### The operator's Wrangler file
+
+The operator's file deploys the Pages Worker from the extracted archive. Copy
+every field in the manifest's `structural_fields` from the package's
+`wrangler.json`, and every variable in `structural_vars`. `main` and
+`assets.directory` are paths inside the archive. Then add what the deployment
+decides:
+
+- **Bindings.** The manifest's `bindings` names them: the D1 bindings `DB`
+  (auth, catalog and quota storage) and `PAGES_USAGE` (usage history), and the
+  R2 binding `PAGES_ASSETS`. Create the two databases and the bucket first,
+  then bind each name to its `database_name` and `database_id` or
+  `bucket_name`. Nothing in the package creates a resource.
+- **Variables.** `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, the identity provider's
+  settings and any other `PAGES_*` setting, such as `PAGES_CATALOG_INDEX`.
+  `NOTEBOOK_CLOUD_LOCAL_OIDC` and `PAGES_E2E_ONLY` are for local development
+  and tests; leave them unset.
+- **Secrets.** The session keyring or single session secret and the identity
+  provider's client secret go in with `wrangler secret put`
+  ([On Cloudflare](#on-cloudflare)), never as plain variables.
+- **Address.** A deployment has one address. Where the Worker authenticates a
+  request, it refuses an `Origin` other than `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`
+  (`requireSameOrigin` in `worker/auth.mjs`), so a second address would serve
+  pages whose own requests it refuses. A deployment on its own hostname sets `workers_dev: false`, sets
+  `NOTEBOOK_CLOUD_PUBLIC_ORIGIN` to that hostname's `https` origin, and
+  attaches the hostname with one route that names its zone:
+
+  ```json
+  {
+    "workers_dev": false,
+    "routes": [{ "pattern": "pages.example.com", "zone_name": "example.com", "custom_domain": true }]
+  }
+  ```
+
+  Name the zone in the route. `wrangler deploy --domain` sends only the
+  hostname, and Cloudflare's API can then answer "Can't infer zone from
+  route".
+
+Check the file with a dry run before the first deploy:
+
+```sh
+wrangler deploy --config WRANGLER_FILE --dry-run
+```
+
 ## Brand card
 
 A link to `/`, `/connect` or a Page with no published preview unfurls with the
@@ -1791,15 +1772,15 @@ sha256. An image drawn some other way gets the same key from
 `shasum -a 256 card.png | cut -c1-12`.
 
 Upload it, set the variable, then deploy. On Cloudflare, with the bucket the
-deployment's profile names:
+deployment binds as `PAGES_ASSETS`:
 
 ```sh
 node_modules/.bin/wrangler r2 object put <bucket>/brand/social-card-<v>.png \
   --file card.png --content-type image/png --remote
 ```
 
-Add `"PAGES_SOCIAL_CARD": "brand/social-card-<v>.png"` to the profile's
-`vars` (or the deployment's own Wrangler file), and deploy. The variable
+Add `"PAGES_SOCIAL_CARD": "brand/social-card-<v>.png"` to the `vars` of the
+deployment's own Wrangler file, and deploy. The variable
 belongs to the deployment: it is not one of the package's `structural_vars`,
 so a release package needs no change to carry it.
 
@@ -2048,9 +2029,9 @@ The gateway puts the configured URL in the delivered app shell and sets its
 `frame-src` CSP to the same origin. Root, Page links and published-preview
 shells all use this configuration. These configured HTML responses are
 `no-store`; hashed application assets keep their normal caching. The build
-artifact does not need rebuilding for a different output host. Cloudflare
-profiles can set the variable in `vars`; other hosts pass it to the Worker
-environment. Changing this setting does not grant widgets credentials, Page
+artifact does not need rebuilding for a different output host. A Cloudflare
+deployment sets the variable in its own Wrangler file's `vars`; other hosts
+pass it to the Worker environment. Changing this setting does not grant widgets credentials, Page
 write access, or microphone access.
 
 The output shell is its own Worker, `output/worker.mjs`, on its own domain.
