@@ -299,60 +299,65 @@ export function parseStoredRows(text) {
   return rules;
 }
 
-/** What the preflight must show before the write runs. */
-function preflightConditions(rule) {
+/** What the preflight must show before the write runs. Only a `set` can add a
+ * row, so only a `set` depends on the rule count. */
+function preflightConditions({ command, rule }) {
+  const oldest = rule.kind === "principal" ? 2 : 1;
+  const version =
+    oldest === QUOTA_SCHEMA_VERSION
+      ? `schema version ${oldest}`
+      : `a schema version from ${oldest} to ${QUOTA_SCHEMA_VERSION}`;
   return [
     "Run the write only if the preflight shows:",
     "  - both pages_quota_rules and pages_quota_schema;",
-    `  - a schema version from ${rule.kind === "principal" ? 2 : 1} to ${QUOTA_SCHEMA_VERSION};`,
-    `  - fewer than ${QUOTA_RULE_LIMIT} rules, or a stored row for this rule.`,
+    `  - ${version}${command === "set" ? ";" : "."}`,
+    ...(command === "set"
+      ? [`  - fewer than ${QUOTA_RULE_LIMIT} rules, or a stored row for this rule.`]
+      : []),
   ];
 }
 
-/** The statements for one command, as text. A delete removes exactly the
- * stored rows its preflight found, so its write needs those `stored` rows;
- * without them it prints the preflight only. */
+/** The statements for one command, as text: each under a `-- name` line, then
+ * what the operator needs to know before running a write. A delete removes
+ * exactly the stored rows its preflight found, so its write needs those
+ * `stored` rows; without them it prints the preflight only. */
 export function plan(args, now, stored) {
+  const { command, rule } = args;
   const sections = [];
-  const lines = [];
-  if (args.command === "check") sections.push(["check", checkSql()]);
-  if (args.command === "list") sections.push(["list", listSql()]);
-  if (args.command === "get") sections.push(["get", getSql(args.rule)]);
-  if (args.command === "set")
+  const notes = [];
+  if (command === "check") sections.push(["check", checkSql()]);
+  if (command === "list") sections.push(["list", listSql()]);
+  if (command === "get") sections.push(["get", getSql(rule)]);
+  if (command === "set") {
+    const { limit, note, createOnly } = args;
     sections.push(
-      ["preflight", checkSql(args.rule)],
-      [
-        "write",
-        setSql({
-          rule: args.rule,
-          limit: args.limit,
-          note: args.note,
-          now,
-          createOnly: args.createOnly,
-        }),
-      ],
+      ["preflight", checkSql(rule)],
+      ["write", setSql({ rule, limit, note, now, createOnly })],
     );
-  if (args.command === "delete") {
-    sections.push(["preflight", checkSql(args.rule)]);
-    const matches = stored ? matchingRows(stored, args.rule) : undefined;
-    if (matches?.length) sections.push(["write", deleteSql(args.rule, matches)]);
-    for (const [name, sql] of sections) lines.push(`-- ${name}`, sql.trimEnd(), "");
+    notes.push(...preflightConditions(args));
+  }
+  if (command === "delete") {
+    sections.push(["preflight", checkSql(rule)]);
+    const matches = stored && matchingRows(stored, rule);
     if (!matches)
-      lines.push(
+      notes.push(
         "Run the preflight, save its rows as JSON, and pass them with --rows FILE to print the delete.",
       );
     else if (!matches.length)
-      lines.push(`No ${describe(args.rule)} is in the rows. The delete has nothing to remove.`);
+      notes.push(`No ${describe(rule)} is in the rows. The delete has nothing to remove.`);
     else {
-      lines.push("The delete removes these stored rows:");
-      for (const line of formatMatches(matches)) lines.push(`  ${line}`);
-      lines.push("", ...preflightConditions(args.rule));
+      sections.push(["write", deleteSql(rule, matches)]);
+      notes.push(
+        "The delete removes these stored rows:",
+        ...formatMatches(matches).map((line) => `  ${line}`),
+        "",
+        ...preflightConditions(args),
+      );
     }
-    return lines.join("\n");
   }
-  for (const [name, sql] of sections) lines.push(`-- ${name}`, sql.trimEnd(), "");
-  if (args.command === "set") lines.push(...preflightConditions(args.rule));
-  return lines.join("\n").trimEnd();
+  return [...sections.flatMap(([name, sql]) => [`-- ${name}`, sql.trimEnd(), ""]), ...notes]
+    .join("\n")
+    .trimEnd();
 }
 
 function readRows(file, readFile) {

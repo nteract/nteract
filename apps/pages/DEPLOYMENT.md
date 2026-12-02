@@ -232,7 +232,7 @@ chunk or a `public/chunks` directory that holds any other file.
 
 The shell's own files are hashed the same way: `app-<hash>.js`,
 `app-<hash>.css`, `theme-<hash>.js`, `mermaid-<hash>.js`,
-`automerge-<hash>.wasm`, `subduction-<hash>.wasm` and `sift-<hash>.wasm`.
+`automerge-<hash>.wasm`, `sift-<hash>.wasm` and `sift-csv-<hash>.wasm`.
 `viewer_assets` in the receipt maps each to its sha256, and the name's hash
 must be the first 40 bits of that digest. Staging copies exactly those seven
 files, checks their bytes first, and refuses any other file of that shape in
@@ -729,9 +729,10 @@ node scripts/quota-rules.mjs delete domain example.com --rows preflight.json
 `check`, `list` and `get` print one read-only statement each. `set` and
 `delete` print a `-- preflight` statement and a `-- write` statement apart.
 Run the preflight first and run the write only if the preflight shows both
-`pages_quota_rules` and `pages_quota_schema`, a schema version the script
-knows (1 or 2; principal rules need 2), and fewer than 1,000 rules or a stored
-row for the rule. The script prints these conditions under the write.
+`pages_quota_rules` and `pages_quota_schema` and a schema version the script
+knows (1 or 2; principal rules need 2). A `set` also needs fewer than 1,000
+rules or a stored row for the rule. The script prints these conditions under
+the write.
 
 - **Values.** The script never accepts SQL. The kind is `principal`, `email`,
   or `domain`. Values are normalized as the Worker normalizes them

@@ -128,8 +128,8 @@ records the node addresses agents use.
 
 ## Rules for the work
 
-- **Format 3 is the format production starts on.** Before production, a demo
-  target changes format by deleting its old Pages and Projects (Trash and
+- **Format 3 is the format production starts on.** Before production, a
+  deployment changes format by deleting its old Pages and Projects (Trash and
   purge, then `delete_project`; sign-ins, grants and secrets stay). Once
   people's documents are in format 3, no target that holds them is emptied: a
   later stored change is additive under a schema feature, or a new format

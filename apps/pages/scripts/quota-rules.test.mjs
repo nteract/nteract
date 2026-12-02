@@ -374,10 +374,7 @@ test("set prints the preflight and the write apart, with the conditions between 
     ].join("\n"),
   );
   assert.ok(!text.includes("o'brien") && !text.includes("it's"));
-  assert.match(
-    run(["set", "principal", "user:example:42", "1"]).text,
-    /schema version from 2 to 2/,
-  );
+  assert.match(run(["set", "principal", "user:example:42", "1"]).text, /- schema version 2;/);
   assert.match(
     section(run(["set", "email", "a@example.com", "1", "--create-only"]).text, "write"),
     /DO NOTHING;\n/,
@@ -431,6 +428,8 @@ test("delete prints its preflight, and the fenced write once it has the prefligh
       /The delete removes these stored rows:\n {2}domain\t" example\.com "\t7\t.*\(not canonical: the Worker reads it as example\.com; shadowed by a newer row\)\n {2}domain\t"Example\.COM"\t0\t[^\n]*not canonical[^\n]*\n\nRun the write only if the preflight shows:/,
     );
     assert.doesNotMatch(second.text, /example\.org/);
+    // Only a set can add a row, so a delete's conditions leave the rule count out.
+    assert.ok(second.text.endsWith("  - a schema version from 1 to 2."), second.text);
   }
   const write = section(
     run(["delete", "domain", "example.com", "--rows", "rows.json"], {
