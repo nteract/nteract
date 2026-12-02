@@ -66,7 +66,9 @@ function stsBinding(env: object): BundleBinding | null {
 /** Fails closed: `sts` without the binding or an unknown selector refuses
  * every read instead of guessing a source. */
 function secretsSource(env: object): Source {
-  const selector: unknown = Object.hasOwn(env, SOURCE_VAR) ? Reflect.get(env, SOURCE_VAR) : undefined;
+  const selector: unknown = Object.hasOwn(env, SOURCE_VAR)
+    ? Reflect.get(env, SOURCE_VAR)
+    : undefined;
   if (selector === undefined) return { kind: "local" };
   if (selector === "sts") {
     const binding = stsBinding(env);

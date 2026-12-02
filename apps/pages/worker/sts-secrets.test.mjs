@@ -259,7 +259,11 @@ test("the serving entrypoint reads the keyring from STS, not from the Worker var
 test("a Durable Object request reads the bundle before doing its work", async () => {
   const space = new Space(
     { id: { name: "space" }, storage: { get: async () => null, put: async () => {} } },
-    { STS: binding(denied()), PAGES_SECRETS_SOURCE: "sts", NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING },
+    {
+      STS: binding(denied()),
+      PAGES_SECRETS_SOURCE: "sts",
+      NOTEBOOK_CLOUD_APP_SESSION_KEYS: KEYRING,
+    },
   );
   await assert.rejects(
     space.fetch(new Request("https://pages.invalid/internal/space/policy")),

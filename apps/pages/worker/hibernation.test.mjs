@@ -668,7 +668,10 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   assert.equal(storage.alarmAt, firstRetryAt, "broker failure arms a retry");
   const serverSocket2 = clientSocket2.other;
   page = new Page(makeCtx(), stsEnv);
-  await page.webSocketMessage(serverSocket2, encodeFrame({ t: "sync", doc: docHex, m: null, r: 3 }));
+  await page.webSocketMessage(
+    serverSocket2,
+    encodeFrame({ t: "sync", doc: docHex, m: null, r: 3 }),
+  );
   assert.equal(storage.alarmAt, firstRetryAt, "a sync frame cannot replace the broker retry");
   t.mock.timers.tick(firstDelay);
   await page.alarm();
@@ -750,17 +753,32 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   assert.deepEqual(clientSocket2.closed, { code: 4503, reason: "temporarily_unavailable" });
   assert.ok(page.ctx.getWebSockets().includes(serverSocket2), "closing socket is still listed");
   const sentBeforeLateFrame = clientSocket2.sent.length;
-  await page.webSocketMessage(serverSocket2, encodeFrame({ t: "sync", doc: docHex, m: null, r: 4 }));
+  await page.webSocketMessage(
+    serverSocket2,
+    encodeFrame({ t: "sync", doc: docHex, m: null, r: 4 }),
+  );
   assert.equal(
     page.hibernated.has(serverSocket2),
     false,
     "closing socket never restores its old permissions",
   );
-  assert.equal(clientSocket2.sent.length, sentBeforeLateFrame, "late sync frame received no response");
+  assert.equal(
+    clientSocket2.sent.length,
+    sentBeforeLateFrame,
+    "late sync frame received no response",
+  );
   t.mock.timers.tick(READER_MS);
   const usageBeforeLateClose = usageLines.length;
-  await new Page(makeCtx(), stsEnv).webSocketClose(coldShortServer, 4503, "temporarily_unavailable");
-  assert.equal(usageLines.length, usageBeforeLateClose, "late handshake earns no extra dwell or close");
+  await new Page(makeCtx(), stsEnv).webSocketClose(
+    coldShortServer,
+    4503,
+    "temporarily_unavailable",
+  );
+  assert.equal(
+    usageLines.length,
+    usageBeforeLateClose,
+    "late handshake earns no extra dwell or close",
+  );
 
   // 5. Push to a cold DO with zero open sockets returns 204 without booting Automerge.
   const idlePage = new Page(makeCtx(), env);
