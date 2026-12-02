@@ -1,5 +1,5 @@
 import { dataframeValue } from "../shared/dataset-assets.ts";
-import { InlineMath, DisplayMath, DisplayMathLegacy, validEquation } from "./math-nodes.ts";
+import { InlineMath, DisplayMath, validEquation } from "./math-nodes.ts";
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause); see
 // viewer/WORDGARD-NOTICE.
 // The Pages document model: the Wordgard schema (node and mark types), the
@@ -471,7 +471,6 @@ export const elements = [
   HorizontalRule,
   InlineMath,
   DisplayMath,
-  DisplayMathLegacy,
   PagesImage,
   PagesDataframe,
   PagesView,
@@ -647,13 +646,7 @@ export function unreadableMarker(raw: unknown) {
   try {
     if (type === "inline-math")
       return !value.isEmbed || !validEquation(attrs.tex, true) || Object.keys(attrs).length !== 1;
-    if (type === "display-math") {
-      if (value.isEmbed) return true;
-      // Legacy display-math leaf carries `{ tex }`; textblock display-math carries no attrs.
-      if (Object.hasOwn(attrs, "tex"))
-        return !validEquation(attrs.tex, false) || Object.keys(attrs).length !== 1;
-      return Object.keys(attrs).length !== 0;
-    }
+    if (type === "display-math") return !!value.isEmbed || Object.keys(attrs).length !== 0;
     if (value.isEmbed) {
       if (type === "image") {
         if (!imageAttrs(value.attrs)) return true;
@@ -979,16 +972,13 @@ export function decode(spans: readonly A.Span[]) {
       type === VIEW_BLOCK && !inText && readViewNode(attrs) && Object.values(attrs).every(scalar)
         ? attrs
         : null;
-    const legacyMath =
-      type === "display-math" && Object.hasOwn(attrs, "tex") && !unreadable && !inText;
-    const builtIn = legacyMath || type === "horizontal-rule" || !!dataframe || !!view;
+    const builtIn = type === "horizontal-rule" || !!dataframe || !!view;
     let desc = builtIn || unreadable ? null : descriptor(type, attrs);
     // The node itself nests the same way. A table part no container in its
     // chain holds is drawn inside the table containers it needs
     // (TABLE_PART_OUTER), which have no marker of their own.
-    const own = legacyMath
-      ? DisplayMathLegacy
-      : type === "horizontal-rule"
+    const own =
+      type === "horizontal-rule"
         ? HorizontalRule
         : dataframe
           ? PagesDataframe
@@ -1067,7 +1057,6 @@ export function decode(spans: readonly A.Span[]) {
         unknownInline(value);
       } else leaf(PagesUnknownBlock.of(unknownValue(value)));
     } else if (type === "horizontal-rule") leaf(HorizontalRule);
-    else if (legacyMath) leaf(DisplayMathLegacy.of(String(attrs.tex)));
     else if (dataframe) leaf(PagesDataframe.of(dataframe as Dataframe));
     else if (view) leaf(PagesView.of(view as View));
     else open(desc!.tag, true, type);
@@ -1148,10 +1137,6 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     }
     if (node.type === PagesDataframe) {
       marker(DATAFRAME_BLOCK, parents, node.tag.param as Attributes);
-      return;
-    }
-    if (node.type === DisplayMathLegacy) {
-      marker("display-math", parents, { tex: String(node.tag.param) });
       return;
     }
     if (node.type === PagesView) {

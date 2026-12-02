@@ -108,9 +108,6 @@ export function searchText(node: ReadableNode): string {
   switch (readKind(node)) {
     case "inline-math":
       return String(node.param);
-    case "display-math":
-      if (typeof node.param === "string") return node.param;
-      break;
     case "image":
       return String(param?.alt ?? "");
     case "hard-break":

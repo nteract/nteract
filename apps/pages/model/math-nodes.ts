@@ -42,30 +42,6 @@ export const DisplayMath = Plot.define("PagesDisplayMath", {
   parseRules: [{ selector: "pre.pages-equation-source" }],
 });
 
-/**
- * Legacy atomic display-math leaf (`attrs.tex` marker), kept strictly for
- * lossless read/round-trip decoding of existing pages written before
- * `DisplayMath` became a textblock. Editing a legacy leaf promotes it to a
- * `DisplayMath` textblock.
- */
-export const DisplayMathLegacy = Leaf.Type.define<string>("PagesDisplayMathLegacy", {
-  group: Node.Group.Content,
-  selectable: true,
-  validate(tex) {
-    if (!validEquation(tex, false)) throw Error("Expected LaTeX source");
-  },
-  parseRules: [
-    {
-      selector: "div[data-pages-tex]",
-      readElement(dom) {
-        const tex = dom.getAttribute("data-pages-tex");
-        return validEquation(tex, false) ? tex : parse.Reject;
-      },
-    },
-  ],
-  shape: { structure: (tex) => Elt.mk("div", { "data-pages-tex": tex }, [tex]) },
-});
-
 /** Split plain LaTeX text into Wordgard `DisplayMath` textblock children. */
 export function mathTextChildren(tex: string): Node[] {
   if (!tex) return [];
@@ -74,9 +50,8 @@ export function mathTextChildren(tex: string): Node[] {
     .flatMap((line, index) => [...(index ? [LineBreak] : []), ...(line ? [Leaf.text(line)] : [])]);
 }
 
-/** Extract the raw LaTeX string from either a `DisplayMath` textblock or a legacy leaf. */
-export function displayMathSource(node: Node): string {
-  if (node.isLeaf) return String(node.param ?? "");
+/** Extract the raw LaTeX string from a `DisplayMath` textblock. */
+export function displayMathSource(node: Plot): string {
   let out = "";
   for (const child of node.content) {
     if (child.isText) out += String(child.param);

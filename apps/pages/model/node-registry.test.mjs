@@ -145,30 +145,6 @@ test("the Wordgard model draws every block type as a known node", () => {
   }
 });
 
-test("legacy display-math leaf markers decode and round-trip without shifting addresses", () => {
-  const legacy = [
-    {
-      type: "block",
-      value: {
-        type: new A.RawString("display-math"),
-        parents: [],
-        attrs: { tex: new A.RawString("E = mc^2") },
-        isEmbed: false,
-      },
-    },
-  ];
-  const decoded = decode(legacy);
-  assert.equal(decoded.newer, false);
-  assert.equal(decoded.lossy, false);
-  assert.equal(decoded.doc.content.length, 1);
-  assert.equal(decoded.doc.content[0].isLeaf, true);
-  assert.equal(decoded.doc.content[0].param, "E = mc^2");
-  const reencoded = encode(decoded.doc);
-  assert.equal(reencoded.length, 1);
-  assert.equal(reencoded[0].type, "block");
-  assert.equal(String(reencoded[0].value.attrs.tex), "E = mc^2");
-});
-
 test("helpers read the registry", () => {
   assert.deepEqual([...TEXT_CONTAINERS].sort(), [
     "code-block",
