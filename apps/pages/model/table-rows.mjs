@@ -1,6 +1,7 @@
 // @ts-check
 import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.mjs";
+import { splitGfmRow } from "./table-row-markdown.ts";
 import { Table, Alignment } from "./wordgard-doc.mjs";
 import { blockAddresses } from "./node-addresses.mjs";
 import { parseInlineMarkdown } from "./markdown-inline.mjs";
@@ -263,71 +264,6 @@ export function padShortRow(doc, blockId, row, header, reads) {
   for (const name of present) A.unmark(doc, path, { start: row.end, end, expand: "after" }, name);
   stampSpans(doc, spans);
   reads?.wrote(blockId);
-}
-
-/**
- * Split one GFM table row line into raw cell strings, respecting escaped pipes
- * (`\|`) and backtick code spans (`` `a | b` ``). Returns `null` when the line
- * is not a valid GFM table row (missing pipes or a header separator line).
- * @param {string} line
- * @returns {string[] | null}
- */
-function splitGfmRow(line) {
-  const trimmed = line.trim();
-  if (!trimmed.includes("|")) return null;
-  // Strip one optional leading and trailing unescaped pipe.
-  let inner = trimmed;
-  if (inner.startsWith("|")) inner = inner.slice(1);
-  if (inner.endsWith("|") && !isEscaped(inner, inner.length - 1)) inner = inner.slice(0, -1);
-  if (!inner.length) return null;
-
-  /** @type {string[]} */
-  const cells = [];
-  let current = "";
-  let inCode = 0;
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (ch === "\\") {
-      if (i + 1 < inner.length && inner[i + 1] === "|") {
-        // Unescape `\|` outside code spans (inside code spans keep as literal or unescape per GFM).
-        current += "|";
-        i++;
-        continue;
-      }
-      current += ch;
-      continue;
-    }
-    if (ch === "`") {
-      let ticks = 1;
-      while (i + ticks < inner.length && inner[i + ticks] === "`") ticks++;
-      const run = "`".repeat(ticks);
-      if (inCode === 0) inCode = ticks;
-      else if (inCode === ticks) inCode = 0;
-      current += run;
-      i += ticks - 1;
-      continue;
-    }
-    if (ch === "|" && inCode === 0) {
-      cells.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  cells.push(current.trim());
-  // Reject GFM alignment separator rows (e.g. | --- | :---: | ---: |).
-  if (cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell))) return null;
-  return cells;
-}
-
-/**
- * @param {string} text
- * @param {number} index
- */
-function isEscaped(text, index) {
-  let slashes = 0;
-  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) slashes++;
-  return slashes % 2 === 1;
 }
 
 /**
