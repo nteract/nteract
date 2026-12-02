@@ -114,7 +114,7 @@ try {
   page = await context.newPage();
   page.on("pageerror", (error) => report.errors.push(error.stack ?? error.message));
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 60_000,
   });
   const cookie = (await context.cookies(origin)).map((c) => `${c.name}=${c.value}`).join("; ");

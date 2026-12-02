@@ -48,7 +48,7 @@ const capture = async (name) => {
 try {
   const login = await page.request.get(origin + "/api/auth/login", { maxRedirects: 0 });
   await page.goto(login.headers().location);
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(page.locator(".account-actions")).toBeVisible();
   id = (await tool("create_page", { title: "Events by surface", nonce: crypto.randomUUID() }))
     .page_id;
   const data = await page.evaluate(

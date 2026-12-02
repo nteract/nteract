@@ -146,7 +146,7 @@ async function expectProseEntry(field, name, spellcheck = "true") {
 try {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(page.locator(".account-actions")).toBeVisible();
   const created = await mutate("create_page", {
     title: "Rich comments QA",
     markdown: "A passage for discussion.",

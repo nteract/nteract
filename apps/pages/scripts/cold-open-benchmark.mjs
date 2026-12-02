@@ -90,7 +90,7 @@ ownerPage.on("pageerror", (error) => report.errors.push(`owner: ${error.message}
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", "cold-open@example.com");
   await ownerPage.goto(authorize.href, { waitUntil: "domcontentloaded" });
-  await expect(ownerPage.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(ownerPage.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
 }

@@ -87,7 +87,7 @@ try {
   const login = await context.request.get(origin + "/api/auth/login", { maxRedirects: 0 });
   assert.equal(login.status(), 302);
   await page.goto(login.headers().location);
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 30000,
   });
   const made = await tool("create_page", {
