@@ -5575,13 +5575,16 @@ Project; a newer query aborts the request in flight
 ([body-search.mjs](viewer/body-search.mjs)). Body search is bound to the
 account the library shows: it asks nothing while the account is unknown, and
 an answer whose `principal` is another account, or none, is discarded before
-any of its text is kept. Results with a section match
-show as an "In the text" section above the rows: the Page title, a "Shared
-with you" chip, the content time, and up to three matches, each with its
-heading trail and the matched words marked. A match opens the Page at its
-heading ([BodySearchSection.jsx](viewer/BodySearchSection.jsx)). The Your
-items and Shared with you tabs send `access`, so the server filters before
-it ranks, and a tab change is a new request; the section also drops any
+any of its text is kept. Results with a section match show as an "In the text" section above the rows:
+the Page title, a "Shared with you" chip, the content time, and up to three
+matches, each with its heading trail and the matched words marked. A match opens
+the Page at its heading ([BodySearchSection.jsx](viewer/BodySearchSection.jsx)).
+Matching Projects appear in a "Projects" list above "In the text" when no
+Project filter is active. Server rows already shown in a fresh "In the text"
+result set are deduplicated from the rows below (unsynced local device rows stay
+visible), and any remaining title-only hits render under an "In titles" heading.
+The Your items and Shared with you tabs send `access`, so the server filters
+before it ranks, and a tab change is a new request; the section also drops any
 result from another source.
 Status lines say when Pages are still indexing or shared Pages could not be
 checked. When neither search finds anything, the empty message adds what

@@ -512,17 +512,46 @@ export function Library({
     ],
     [local, items, titles],
   );
+  const normalizedQuery = normalizePagesQuery(text);
+  // The section shows only while the box holds a query, so clearing it
+  // takes the section away before the listing lists the empty query, and
+  // only for the account shown, so another account's render before the
+  // rebind shows none of it.
+  const body =
+    textSearch && textModule && bodyState && textSearch.principal === (principal || null)
+      ? textModule.bodySearchView(bodyState, params.access)
+      : NO_BODY_SEARCH;
+  const textSection = normalizedQuery
+    ? /** @type {import("./BodySearchSection.jsx").BodySearchView | null} */ (
+        /** @type {unknown} */ (body.section)
+      )
+    : null;
+  // Pages already shown with snippets in "In the text" don't repeat below in
+  // the title-match rows; stale results from an earlier query never hide rows,
+  // and unsynced local device rows stay visible since they carry local state.
+  const textHitIds = useMemo(
+    () =>
+      textSection && !textSection.stale && textSection.results.length > 0
+        ? new Set(textSection.results.map((hit) => hit.page_id))
+        : null,
+    [textSection],
+  );
+  const visibleRows = useMemo(
+    () => (textHitIds ? rows.filter((row) => row.local || !textHitIds.has(row.id)) : rows),
+    [rows, textHitIds],
+  );
+  const projectsHeadingId = useId();
   const shownGroup = groupApplies(group, params.sort) ? group : null;
   const sections = useMemo(() => {
     const grouped = groupRows(
       /** @type {readonly import("./library-groups.mjs").LibraryRowLike[]} */ (
-        /** @type {unknown} */ (rows)
+        /** @type {unknown} */ (visibleRows)
       ),
       shownGroup,
       { now },
     );
     return /** @type {LibrarySection[]} */ (/** @type {unknown} */ (grouped));
-  }, [rows, shownGroup, now]);
+  }, [visibleRows, shownGroup, now]);
   // Folds for the grouping that shows. The account this library listed for
   // owns them; one it doesn't know folds for this visit only.
   const [folds, setFolds] = useState(() => readFolds(browser(), principal));
@@ -553,7 +582,6 @@ export function Library({
     [projects, chosen.projectId, unknownProject],
   );
   const dateGroupAvailable = groupApplies("date", chosen.sort);
-  const normalizedQuery = normalizePagesQuery(text);
   const matchingProjects = useMemo(() => {
     if (!normalizedQuery || chosen.projectId || chosen.access === "shared") return EMPTY;
     const needle = normalizedQuery.toLowerCase();
@@ -562,19 +590,6 @@ export function Library({
       .slice(0, 5);
   }, [projects, normalizedQuery, chosen.projectId, chosen.access]);
   const Rows = display === "grid" ? PageGrid : PageList;
-  // The section shows only while the box holds a query, so clearing it
-  // takes the section away before the listing lists the empty query, and
-  // only for the account shown, so another account's render before the
-  // rebind shows none of it.
-  const body =
-    textSearch && textModule && bodyState && textSearch.principal === (principal || null)
-      ? textModule.bodySearchView(bodyState, params.access)
-      : NO_BODY_SEARCH;
-  const textSection = normalizedQuery
-    ? /** @type {import("./BodySearchSection.jsx").BodySearchView | null} */ (
-        /** @type {unknown} */ (body.section)
-      )
-    : null;
   const empty = view.empty && rows.length === 0 && !unknownProject && !textSection?.results.length;
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
@@ -780,44 +795,48 @@ export function Library({
           </p>
         )}
         {matchingProjects.length > 0 && (
-          <section className="library-matching-projects" aria-label="Matching Projects">
-            <h2 className="library-matching-projects-heading">
+          <section className="library-matching-projects" aria-labelledby={projectsHeadingId}>
+            <h2 className="library-text-heading" id={projectsHeadingId}>
               Projects
-              <span className="library-group-count">{matchingProjects.length}</span>
             </h2>
-            <div className="library-matching-projects-list">
+            <ul className="library-matching-projects-list" aria-labelledby={projectsHeadingId}>
               {matchingProjects.map((project) => {
                 const title = project.title || "Untitled";
                 const accent = groupAccent({ key: `project:${project.project_id}` }).accent;
                 return (
-                  <div
+                  <li
                     key={project.project_id}
                     className="library-matching-project"
                     data-accent={accent}
                   >
+                    <Boxes className="library-matching-project-icon" size={18} aria-hidden="true" />
+                    <div className="library-matching-project-main">
+                      {onOpenProject ? (
+                        <a
+                          className="library-matching-project-link"
+                          href={projectPath(project.project_id)}
+                          onClick={follow(() => onOpenProject(project.project_id))}
+                        >
+                          {title}
+                        </a>
+                      ) : (
+                        <span className="library-matching-project-link">{title}</span>
+                      )}
+                      {project.description && (
+                        <span className="library-matching-project-desc">{project.description}</span>
+                      )}
+                    </div>
                     <button
                       type="button"
-                      className="library-matching-project-filter"
+                      className="subtle-button library-matching-project-filter"
                       onClick={() => choose({ projectId: project.project_id })}
                     >
-                      <span className="project-chit-dot" aria-hidden="true" />
-                      <span>{title}</span>
+                      Filter Pages
                     </button>
-                    {onOpenProject && (
-                      <a
-                        className="icon-button library-matching-project-open"
-                        href={projectPath(project.project_id)}
-                        aria-label={`Open Project ${title}`}
-                        title="Open Project"
-                        onClick={follow(() => onOpenProject(project.project_id))}
-                      >
-                        <ArrowUpRight size={14} aria-hidden="true" />
-                      </a>
-                    )}
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           </section>
         )}
         {/* Matches in Page text, above the title matches. */}
@@ -861,20 +880,25 @@ export function Library({
           ) : (
             <p className="muted index-status library-empty library-state">{emptyMessage(params)}</p>
           ))}
-        {rows.length > 0 && (
-          <Rows
-            sections={sections}
-            grouping={shownGroup}
-            folded={folded}
-            onToggle={toggleGroup}
-            busy={view.searching || view.refreshing}
-            now={now}
-            onOpen={onOpen}
-            onOpenProject={onOpenProject}
-            onWarm={onWarm}
-            cards={cards}
-            shrink={shrink}
-          />
+        {visibleRows.length > 0 && (
+          <>
+            {textSection && textSection.results.length > 0 && (
+              <h2 className="library-text-heading library-titles-heading">In titles</h2>
+            )}
+            <Rows
+              sections={sections}
+              grouping={shownGroup}
+              folded={folded}
+              onToggle={toggleGroup}
+              busy={view.searching || view.refreshing}
+              now={now}
+              onOpen={onOpen}
+              onOpenProject={onOpenProject}
+              onWarm={onWarm}
+              cards={cards}
+              shrink={shrink}
+            />
+          </>
         )}
         {!view.failed && (
           <ListingFooter view={view} listing={listing} label="Pages" onRetry={onRetry} />
