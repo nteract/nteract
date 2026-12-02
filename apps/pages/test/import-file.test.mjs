@@ -202,6 +202,7 @@ test("validates the file descriptor and exact HTTPS download host before network
 
 test("attachment refusals identify the recovery path without disclosing the URL", async (t) => {
   const f = setup(t);
+  const warnings = t.mock.method(console, "warn", () => {});
   for (const [download_url, code] of [
     ["https://tenant.example/private?sig=temporary-secret", "unsupported_file_download_host"],
     [
@@ -217,7 +218,19 @@ test("attachment refusals identify the recovery path without disclosing the URL"
     assert.match(refusal.error, /without file and POST the bytes/);
     assert.match(refusal.error, /Insert image/);
     assert.doesNotMatch(JSON.stringify(refusal), /tenant|private|temporary-secret|file-fixture/);
+    if (code === "unsupported_file_download_host") {
+      const requestId = refusal.error.match(/\(request ([a-f0-9-]{36})\)/)?.[1];
+      assert.ok(requestId);
+      assert.deepEqual(warnings.mock.calls[0].arguments, [
+        {
+          event: code,
+          request_id: requestId,
+          download_host: "tenant.example",
+        },
+      ]);
+    }
   }
+  assert.equal(warnings.mock.callCount(), 1);
   assert.equal(f.calls.fetch.length, 0);
   assert.equal(f.env.PAGES_ASSETS.objects.size, 0);
 });
