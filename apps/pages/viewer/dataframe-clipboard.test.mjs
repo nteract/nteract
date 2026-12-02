@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { parse, serialize } from "wordgard/doc";
-import { schema, PagesDataframe, filterPastedDataframes } from "./wordgard-model.mjs";
+import { schema, PagesDataframe, filterPastedDataframes } from "./wordgard-model.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
@@ -74,7 +74,7 @@ test("with no Page (the comment editor), every pasted dataframe becomes text", (
 });
 
 test("a source-bound table keeps its binding only when pasted into its original Page", async (t) => {
-  const { markCopiedHTML } = await import("./copy-registry.mjs");
+  const { markCopiedHTML } = await import("./copy-registry.ts");
   const dom = new JSDOM();
   t.after(() => dom.window.close());
   const parser = new dom.window.DOMParser();

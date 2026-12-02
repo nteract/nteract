@@ -10,8 +10,8 @@ const {
   dataframeFrame,
   dataframeLifecycle,
   viewportWatcher,
-} = await import("./wordgard-dataframes.mjs");
-const { dataframeTableMachine } = await import("./dataframe-table-machine.mjs");
+} = await import("./wordgard-dataframes.ts");
+const { dataframeTableMachine } = await import("./dataframe-table-machine.ts");
 const { loadTable, runTable } = await import("../shared/machine-test.mjs");
 const { VirtualTimeScheduler } = await import("rxjs");
 const src = `/api/pages/33333333-3333-4333-8333-333333333333/assets/${"e".repeat(64)}`;

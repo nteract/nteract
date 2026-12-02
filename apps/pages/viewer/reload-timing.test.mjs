@@ -10,10 +10,10 @@ import assert from "node:assert/strict";
 import { filter, map } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
 import * as A from "@automerge/automerge";
-import { CLOSE_DRAIN_MS, PageSession } from "./session.mjs";
-import { ReloadGate } from "./build-freshness.mjs";
-import { SessionHost } from "./session-host.mjs";
-import { FakeSession } from "./session-fixture.mjs";
+import { CLOSE_DRAIN_MS, PageSession } from "./session.ts";
+import { ReloadGate } from "./build-freshness.ts";
+import { SessionHost } from "./session-host.ts";
+import { FakeSession } from "./session-fixture.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
 
 const SAVE_TIMEOUT =

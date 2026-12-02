@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { maintainBrowserSession } from "./browser-session.mjs";
+import { maintainBrowserSession } from "./browser-session.ts";
 import {
   EARLY_CONNECT,
   EARLY_CONNECT_MAX_AGE_MS,
@@ -14,8 +14,8 @@ import {
   startEarlyConnect,
   startEarlySession,
   takeEarlySession,
-} from "./early-session.mjs";
-import { observeResponses, request } from "./request.mjs";
+} from "./early-session.ts";
+import { observeResponses, request } from "./request.ts";
 
 const identity = { principal: "one", displayName: "Kyle" };
 const sessionResponse = (body, { status = 200, build = "early" } = {}) =>
@@ -55,7 +55,7 @@ function browser(pathname, response) {
   return { win, calls, listening };
 }
 
-/** Session maintenance as main.jsx wires it, with fake timers. Pass
+/** Session maintenance as main.tsx wires it, with fake timers. Pass
  * `document` to enable its visibility listener. */
 function maintain(win, now, { document = null } = {}) {
   const timers = [],
@@ -347,7 +347,7 @@ test("an early 401 is the first refresh's answer, through normal error handling"
   assert.equal(fetched.length, 0);
   assert.deepEqual(f.sessions, [{ identity: null, canWrite: false }]);
   assert.deepEqual(f.errors, []);
-  // browser-session.mjs stops renewing after an authentication refusal.
+  // browser-session.ts stops renewing after an authentication refusal.
   assert.equal(f.timers.length, 0);
 });
 

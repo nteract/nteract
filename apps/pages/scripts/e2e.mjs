@@ -132,7 +132,7 @@ const SUITES = Object.freeze([
     timeout: 2 * minute,
   },
   { name: "smoke", script: "scripts/smoke.mjs", timeout: 2 * minute },
-  // Draws viewer/vega-chart.mjs from a fixture page; needs no celld.
+  // Draws viewer/vega-chart.ts from a fixture page; needs no celld.
   { name: "chart", harness: ["scripts/chart-smoke.mjs"], timeout: 2 * minute },
   { name: "output-frame", harness: ["scripts/output-smoke.mjs"], timeout: 2 * minute },
   // Firefox applies an import map only while no module has loaded in the frame.

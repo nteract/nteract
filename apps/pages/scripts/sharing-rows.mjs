@@ -3,7 +3,7 @@
 // focused. The row's Remove action keeps the full email in its accessible
 // name, which makes it the stable handle for one person's row.
 import { expect } from "@playwright/test";
-import { ROLE_LABELS } from "../viewer/sharing-roles.mjs";
+import { ROLE_LABELS } from "../viewer/sharing-roles.ts";
 
 /**
  * `alice@localhost` → `a•••@localhost`. Mirrors `concealEmail` in

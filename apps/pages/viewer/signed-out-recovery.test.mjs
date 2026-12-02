@@ -10,8 +10,8 @@ import {
   SignedOutRecovery,
   recoveryMachine,
   recoverySpec,
-} from "./signed-out-recovery.mjs";
-import { ProjectList } from "./project-list.mjs";
+} from "./signed-out-recovery.ts";
+import { ProjectList } from "./project-list.ts";
 
 const idle = (generation = 0) => ({ name: "idle", generation });
 const recovering = (rearm = false, reruns = 0, generation = 1) => ({

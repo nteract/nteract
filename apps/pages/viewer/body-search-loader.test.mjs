@@ -6,8 +6,8 @@ import { runTable } from "../shared/machine-test.mjs";
 import {
   BODY_SEARCH_LOAD_REJECT as NO,
   bodySearchLoadMachine,
-} from "./body-search-load-machine.mjs";
-import { BodySearchLoader } from "./body-search-loader.mjs";
+} from "./body-search-load-machine.ts";
+import { BodySearchLoader } from "./body-search-loader.ts";
 
 const heron = { query: "heron", access: null, sort: "activity", projectId: null };
 const egret = { ...heron, query: "egret" };

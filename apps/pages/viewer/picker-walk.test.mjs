@@ -13,9 +13,9 @@ import {
   SIGNED_OUT_MESSAGE,
   pickerWalkMachine,
   pickerWalkSpec,
-} from "./picker-walk.mjs";
-import { ACCOUNT_CHANGED, listAllPages } from "./page-list.mjs";
-import { RECOVERY_RERUNS, SignedOutRecovery } from "./signed-out-recovery.mjs";
+} from "./picker-walk.ts";
+import { ACCOUNT_CHANGED, listAllPages } from "./page-list.ts";
+import { RECOVERY_RERUNS, SignedOutRecovery } from "./signed-out-recovery.ts";
 
 const closed = { name: "closed" };
 const loading = (key = "k1") => ({ name: "loading", principal: "alice", key });

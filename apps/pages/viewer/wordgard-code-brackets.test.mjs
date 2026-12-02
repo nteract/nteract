@@ -5,7 +5,7 @@ import { GardSelection } from "wordgard/state";
 import { deleteUnit, insertText } from "wordgard/command";
 import { undo } from "wordgard/history";
 import * as fixtures from "../test/code-block-fixture.mjs";
-import { bracketConfig, codeBrackets } from "./wordgard-code-brackets.mjs";
+import { bracketConfig, codeBrackets } from "./wordgard-code-brackets.ts";
 
 const fixture = (markdown) => fixtures.fixture(markdown, codeBrackets);
 const codeFixture = (language, drawn) => fixtures.codeFixture(language, drawn, codeBrackets);

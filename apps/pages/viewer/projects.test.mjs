@@ -15,10 +15,10 @@ import {
   pageLocation,
   projectTree,
   watchPageLocation,
-} from "./projects.mjs";
-import { runPageCreation } from "./page-create-machine.mjs";
-import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.jsx";
-import { PagePicker } from "./PagePicker.jsx";
+} from "./projects.ts";
+import { runPageCreation } from "./page-create-machine.ts";
+import { Breadcrumbs, ProjectChip, ProjectPages } from "./ProjectView.tsx";
+import { PagePicker } from "./PagePicker.tsx";
 
 const projectId = "prj_1a160b47-6df1-4983-81eb-489ca5a26812";
 const page = (n) => `0000000${n}-0000-4000-8000-000000000000`;

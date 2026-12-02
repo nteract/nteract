@@ -12,7 +12,7 @@ import {
   titleSnapshot,
   titleSplice,
   writeTitle,
-} from "./title-selection.mjs";
+} from "./title-selection.ts";
 
 const type = (doc, at, text) => A.change(doc, (d) => A.splice(d, ["title"], at, 0, text));
 const remove = (doc, at, count) => A.change(doc, (d) => A.splice(d, ["title"], at, count));
@@ -32,7 +32,7 @@ const peerType = (doc, actor, at, text) =>
 const peerRemove = (doc, actor, at, count) =>
   peerEdit(doc, actor, (d) => A.splice(d, ["title"], at, count));
 
-// What main.jsx's commitTitle does: the edit read at the input's revision
+// What main.tsx's commitTitle does: the edit read at the input's revision
 // and written to the current document. The result must read the same after
 // a save and load.
 function commit(doc, base, value, caret) {

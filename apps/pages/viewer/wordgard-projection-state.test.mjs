@@ -8,7 +8,7 @@ import {
   synced,
   unknown,
   writing,
-} from "./wordgard-projection-state.mjs";
+} from "./wordgard-projection-state.ts";
 
 const H0 = ["h0"],
   H1 = ["h1"],

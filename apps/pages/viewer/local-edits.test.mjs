@@ -14,8 +14,8 @@ import {
   readLocalEdits,
   retireReplica,
   withActor,
-} from "./local-edits.mjs";
-import { encodeSnapshot, readLocalPage, writeLocalPage } from "./local-pages.mjs";
+} from "./local-edits.ts";
+import { encodeSnapshot, readLocalPage, writeLocalPage } from "./local-pages.ts";
 
 const LOCAL = "aa".repeat(16);
 const REMOTE = "bb".repeat(16);

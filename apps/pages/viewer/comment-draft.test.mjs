@@ -11,7 +11,7 @@ import { positionForInsertion } from "../model/order.mjs";
 import { projectComments } from "../model/comments.mjs";
 import { blockAddress } from "../model/addresses.mjs";
 import { comment as addComment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { captureCommentDraft, resolveCommentDraft, sendCommentDraft } from "./comment-draft.mjs";
+import { captureCommentDraft, resolveCommentDraft, sendCommentDraft } from "./comment-draft.ts";
 
 function page(markdown = "echo first / echo last") {
   const doc = A.from(createPageData({ pageId: "draft_fixture", title: "Draft fixture" }));

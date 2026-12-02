@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Leaf } from "wordgard/doc";
 import { GardState, GardSelection, Transaction } from "wordgard/state";
-import { schema, Paragraph, Strong, PagesLink, PagesImage } from "./wordgard-model.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
+import { schema, Paragraph, Strong, PagesLink, PagesImage } from "./wordgard-model.ts";
+import { projectChanges } from "./wordgard-projection.ts";
 const doc = (...nodes) => schema.doc([Paragraph.create(nodes)]);
 test("reordered image attrs beside remote text preserve the image and its node selection", () => {
   for (const opaque of [{}, { future: "opaque", count: 2, enabled: false, empty: null }]) {

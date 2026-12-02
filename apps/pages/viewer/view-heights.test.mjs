@@ -8,7 +8,7 @@ import {
   VIEW_HEIGHTS_KEY,
   viewHeight,
   viewHeights,
-} from "./view-heights.mjs";
+} from "./view-heights.ts";
 
 function memoryBrowser(initial = {}) {
   const values = new Map(Object.entries(initial));

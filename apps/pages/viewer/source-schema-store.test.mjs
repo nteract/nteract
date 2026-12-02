@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BehaviorSubject } from "rxjs";
-import { initialSchema, schemaTransition, sourceSchemaStore } from "./source-schema-store.mjs";
+import { initialSchema, schemaTransition, sourceSchemaStore } from "./source-schema-store.ts";
 
 const version = { asset_id: "a", revision: "1", media_type: "application/vnd.apache.parquet" };
 const summary = { rows: 300, column_count: 5, columns: [{ name: "account_id", type: "Int32" }] };

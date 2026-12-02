@@ -9,7 +9,7 @@ import {
   glideTransition,
   createGlideRunner,
   mediaMatches$,
-} from "./caret-glide.mjs";
+} from "./caret-glide.ts";
 
 const on = { enabled: true, reducedMotion: false, maxJumpPx: 900 };
 const at = (anchor, x, y, extra = {}) => ({

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compactAge, NO_TIME, NO_TIME_SPOKEN, timeCell, toDate } from "./relative-time.mjs";
+import { compactAge, NO_TIME, NO_TIME_SPOKEN, timeCell, toDate } from "./relative-time.ts";
 
 const now = Date.parse("2026-11-03T18:00:00.000Z");
 const ago = (ms) => new Date(now - ms).toISOString();

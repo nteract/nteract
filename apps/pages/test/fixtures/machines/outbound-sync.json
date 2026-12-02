@@ -1,6 +1,6 @@
 {
   "machine": "outbound-sync",
-  "description": "When a viewer PageSession's local sync rounds and caret go out: a 30 ms debounce, a send every 100 ms during continuous typing, an immediate send on flush, no batching while the tab is hidden, and none once closed. Runs against viewer/outbound-sync-machine.mjs in viewer/outbound-sync.test.mjs.",
+  "description": "When a viewer PageSession's local sync rounds and caret go out: a 30 ms debounce, a send every 100 ms during continuous typing, an immediate send on flush, no batching while the tab is hidden, and none once closed. Runs against viewer/outbound-sync-machine.ts in viewer/outbound-sync.test.mjs.",
   "states": [
     "idle",
     "waiting",

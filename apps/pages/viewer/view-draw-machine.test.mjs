@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runTable } from "../shared/machine-test.mjs";
-import { REJECT, viewDrawMachine } from "./view-draw-machine.mjs";
+import { REJECT, viewDrawMachine } from "./view-draw-machine.ts";
 
 const waiting = (generation = 2) => ({ name: "waiting", generation });
 const unreachable = (generation = 2) => ({ name: "unreachable", generation });

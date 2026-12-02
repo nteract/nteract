@@ -3,9 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { editorLoadMachine } from "./editor-load-machine.mjs";
-import { EDITOR_UNAVAILABLE, EditorLoader } from "./editor-loader.mjs";
-import { SessionHost } from "./session-host.mjs";
+import { editorLoadMachine } from "./editor-load-machine.ts";
+import { EDITOR_UNAVAILABLE, EditorLoader } from "./editor-loader.ts";
+import { SessionHost } from "./session-host.ts";
 
 const TABLE = new URL("../test/fixtures/machines/editor-load.json", import.meta.url);
 
@@ -101,7 +101,7 @@ test("a failing build check does not escape the loader", async () => {
   await assert.rejects(throwing.ready(), { code: "EDITOR_UNAVAILABLE" });
 });
 
-// main.jsx's create(): navigate, wait for the editor while the navigation and
+// main.tsx's create(): navigate, wait for the editor while the navigation and
 // account still hold, then create. Anything that moves either during the
 // download must stop creation before a draft is written.
 async function createAfterEditor(host, loader, account) {

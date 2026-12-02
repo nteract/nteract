@@ -1,10 +1,10 @@
 // @ts-check
 // Grid card images: a raster of a Page's first screen, one per theme, drawn
-// by the owner's own browser (viewer/card-capture.mjs) and shown in the
+// by the owner's own browser (viewer/card-capture.ts) and shown in the
 // library grid in place of the JSON card (model/page-card.mjs) when both
 // were built from the same `card_hash`. The owner's library also redraws a
 // stored image larger than a capture and uploads it through the same route,
-// hash and theme (viewer/card-shrink.mjs).
+// hash and theme (viewer/card-shrink.ts).
 //
 // Storage, in the Page assets bucket:
 //
@@ -83,8 +83,8 @@ export { CARD_IMAGE_MAX_BYTES };
  */
 
 /** The largest side an upload may have. Captures are 640×480
- * (viewer/card-raster.mjs); stored 1280×960 images stay readable until the
- * owner's library redraws them at 640×480 (viewer/card-shrink.mjs). */
+ * (viewer/card-raster.ts); stored 1280×960 images stay readable until the
+ * owner's library redraws them at 640×480 (viewer/card-shrink.ts). */
 export const CARD_IMAGE_MAX_DIMENSION = 1600;
 /** @type {readonly CardImageTheme[]} */
 export const CARD_IMAGE_THEMES = Object.freeze([

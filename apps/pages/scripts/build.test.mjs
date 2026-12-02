@@ -230,8 +230,8 @@ for (const fails of [true, false])
             return {metafile: {outputs: {
               'public/app.js': {inputs: {}, imports: [], bytes: 14},
               'public/app.css': {inputs: {}, imports: [], bytes: 14},
-              'public/chunks/ABCDEFGH.js': {inputs: {'../viewer/WordgardEditor.jsx': {}}, imports: [], bytes: 14},
-              'public/chunks/CHARTAAA.js': {inputs: {'../viewer/view-chart.mjs': {}}, imports: [], bytes: 14}
+              'public/chunks/ABCDEFGH.js': {inputs: {'../viewer/WordgardEditor.tsx': {}}, imports: [], bytes: 14},
+              'public/chunks/CHARTAAA.js': {inputs: {'../viewer/view-chart.ts': {}}, imports: [], bytes: 14}
             }}};
           }
           writeFileSync(options.outfile, 'fixture worker ' + (options.define?.__PAGES_LIBRARY_CATALOG__ ?? ''));
@@ -429,7 +429,7 @@ test("an eager Mermaid source import fails the browser build instead of growing 
 
 test("the blocking theme asset applies preferences without loading the editor", async () => {
   const result = await build({
-    entryPoints: [path.join(app, "viewer/theme-bootstrap.mjs")],
+    entryPoints: [path.join(app, "viewer/theme-bootstrap.ts")],
     bundle: true,
     write: false,
     platform: "browser",
@@ -444,7 +444,7 @@ test("the blocking theme asset applies preferences without loading the editor", 
     Object.keys(result.metafile.inputs)
       .map((file) => path.basename(file))
       .sort(),
-    ["early-session.mjs", "routes.mjs", "theme-bootstrap.mjs", "theme.mjs", "wasm-preload.mjs"],
+    ["early-session.ts", "routes.mjs", "theme-bootstrap.ts", "theme.ts", "wasm-preload.ts"],
   );
   const classes = new Set();
   const root = {
@@ -569,14 +569,14 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   const shell = inputsOf(["public/app.js", ...preloads]);
   for (const editorOnly of [
     "wasm-ready:pages-wasm-ready",
-    "viewer/session.mjs",
-    "viewer/local-pages.mjs",
-    "viewer/WordgardEditor.jsx",
-    "viewer/MarginThreads.jsx",
-    "viewer/SourcesLine.jsx",
-    "viewer/comment-composer.mjs",
-    "viewer/CommentRichText.jsx",
-    "viewer/comment-thread-mark.mjs",
+    "viewer/session.ts",
+    "viewer/local-pages.ts",
+    "viewer/WordgardEditor.tsx",
+    "viewer/MarginThreads.tsx",
+    "viewer/SourcesLine.tsx",
+    "viewer/comment-composer.ts",
+    "viewer/CommentRichText.tsx",
+    "viewer/comment-thread-mark.ts",
   ])
     assert.equal(shell.includes(editorOnly), false, editorOnly);
   for (const input of shell) {
@@ -587,39 +587,39 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
       `the home shell statically pulls in ${input}`,
     );
   }
-  for (const shellInput of ["viewer/main.jsx", "viewer/local-catalog.mjs"])
+  for (const shellInput of ["viewer/main.tsx", "viewer/local-catalog.ts"])
     assert.ok(shell.includes(shellInput), shellInput);
   const [editor] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/page-editor.mjs",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/page-editor.ts",
   );
   assert.ok(editor, "page-editor.mjs is its own chunk");
   assert.ok(inputsOf([editor]).includes("wasm-ready:pages-wasm-ready"));
   // The card image shrink pass loads on the library's first large image.
   const [shrink] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/card-shrink.mjs",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/card-shrink.ts",
   );
   assert.ok(shrink, "card-shrink.mjs is its own chunk");
-  assert.equal(shell.includes("viewer/card-shrink.mjs"), false);
+  assert.equal(shell.includes("viewer/card-shrink.ts"), false);
   // Body search loads on the library's first listed query.
   const [bodySearch] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.mjs",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.ts",
   );
   assert.ok(bodySearch, "body-search-chunk.mjs is its own chunk");
   for (const textOnly of [
-    "viewer/body-search.mjs",
-    "viewer/body-search-machine.mjs",
-    "viewer/BodySearchSection.jsx",
-    "viewer/search-snippet.mjs",
+    "viewer/body-search.ts",
+    "viewer/body-search-machine.ts",
+    "viewer/BodySearchSection.tsx",
+    "viewer/search-snippet.ts",
   ]) {
     assert.equal(shell.includes(textOnly), false, textOnly);
     assert.ok(inputsOf([bodySearch]).includes(textOnly), textOnly);
   }
   // The comment inbox screen loads when /inbox shows.
   const [inbox] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/Inbox.jsx",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/Inbox.tsx",
   );
   assert.ok(inbox, "Inbox.jsx is its own chunk");
-  for (const inboxOnly of ["viewer/Inbox.jsx", "viewer/comment-inbox-machine.mjs"])
+  for (const inboxOnly of ["viewer/Inbox.tsx", "viewer/comment-inbox-machine.ts"])
     assert.equal(shell.includes(inboxOnly), false, inboxOnly);
   // /inbox is an index route: what it loads leaves the editor out.
   const staticClosure = (file, seen = new Set()) => {
@@ -636,13 +636,13 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   // The Comments panel's Next waiting thread control loads when the panel
   // shows a thread while threads wait, and brings nothing of the editor.
   const [nextWaiting] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/NextWaiting.jsx",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/NextWaiting.tsx",
   );
   assert.ok(nextWaiting, "NextWaiting.jsx is its own chunk");
   for (const nextOnly of [
-    "viewer/NextWaiting.jsx",
-    "viewer/comment-inbox-next.mjs",
-    "viewer/comment-inbox-next-machine.mjs",
+    "viewer/NextWaiting.tsx",
+    "viewer/comment-inbox-next.ts",
+    "viewer/comment-inbox-next-machine.ts",
   ]) {
     assert.equal(shell.includes(nextOnly), false, nextOnly);
     assert.ok(inputsOf([nextWaiting]).includes(nextOnly), nextOnly);
@@ -670,6 +670,10 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   const critical = criticalPath(result.metafile);
   assert.deepEqual(critical.files.sort(), ["public/app.js", ...preloads].sort());
   assert.equal(critical.files.includes(editor), false);
+  const shellInputs = new Set(critical.files.flatMap((file) => Object.keys(outputs[file].inputs)));
+  for (const name of ["session-machine", "reconnect-machine"]) {
+    assert.ok(!shellInputs.has(`../viewer/${name}.ts`), `The home route loaded the Page's ${name}`);
+  }
   assert.ok(critical.bytes <= CRITICAL_PATH_CEILING);
   // CSS from the editor chunk is already in app.css, in the shell's import order.
   const css = (file) => result.outputFiles.find((output) => output.path === path.join(dist, file));
@@ -682,11 +686,11 @@ test("the viewer split check refuses a shell that waits for WASM or an unexpecte
   const lazy = { path: "public/chunks/EDITOR23.js", kind: "dynamic-import" };
   assert.deepEqual(
     split({
-      "public/app.js": output({ "../viewer/main.jsx": {} }, [
+      "public/app.js": output({ "../viewer/main.tsx": {} }, [
         { path: "public/chunks/SHARED23.js", kind: "import-statement" },
         lazy,
       ]),
-      "public/chunks/SHARED23.js": output({ "../viewer/store.mjs": {} }),
+      "public/chunks/SHARED23.js": output({ "../viewer/store.ts": {} }),
       "public/chunks/EDITOR23.js": output({ "wasm-ready:pages-wasm-ready": {} }, [
         { path: "public/chunks/SHARED23.js", kind: "import-statement" },
       ]),
@@ -731,15 +735,15 @@ test("the critical path check refuses the editor, body search, a WASM runtime, o
   const metafile = (shared) => ({
     inputs: {},
     outputs: {
-      "public/app.js": output({ "../viewer/main.jsx": {} }, [
+      "public/app.js": output({ "../viewer/main.tsx": {} }, [
         statically("public/chunks/SHARED23.js"),
         lazy,
       ]),
       "public/chunks/SHARED23.js": output(shared, [], 250),
-      "public/chunks/EDITOR23.js": output({ "../viewer/page-editor.mjs": {} }, [], 10_000),
+      "public/chunks/EDITOR23.js": output({ "../viewer/page-editor.ts": {} }, [], 10_000),
     },
   });
-  const plain = metafile({ "../viewer/store.mjs": {} });
+  const plain = metafile({ "../viewer/store.ts": {} });
   assert.deepEqual(criticalPath(plain, 350), {
     files: ["public/app.js", "public/chunks/SHARED23.js"],
     bytes: 350,
@@ -749,11 +753,11 @@ test("the critical path check refuses the editor, body search, a WASM runtime, o
     /critical path .* is 350 bytes, past its ceiling of 349.*raise CRITICAL_PATH_CEILING .* on purpose/,
   );
   assert.throws(
-    () => criticalPath(metafile({ "../viewer/page-editor.mjs": {} }), 1e9),
+    () => criticalPath(metafile({ "../viewer/page-editor.ts": {} }), 1e9),
     /must load page-editor[.]mjs lazily/,
   );
   assert.throws(
-    () => criticalPath(metafile({ "../viewer/body-search-chunk.mjs": {} }), 1e9),
+    () => criticalPath(metafile({ "../viewer/body-search-chunk.ts": {} }), 1e9),
     /must load body-search-chunk[.]mjs lazily/,
   );
   for (const runtime of ["wasm-ready:pages-wasm-ready", "../node_modules/x/runtime.wasm"])

@@ -37,16 +37,16 @@ dom.window.document.elementFromPoint = () => null;
 const { Wordgard } = await import("wordgard/editor");
 const { GardState, GardSelection } = await import("wordgard/state");
 const { Leaf } = await import("wordgard/doc");
-const { schema, Paragraph, PagesDataframe, HorizontalRule } = await import("./wordgard-model.mjs");
-const { insertTable } = await import("./wordgard-tables.mjs");
+const { schema, Paragraph, PagesDataframe, HorizontalRule } = await import("./wordgard-model.ts");
+const { insertTable } = await import("./wordgard-tables.ts");
 const { wordgardDataframes, dataframeEventReachesEditor, enterDataframeGrid, GRID_ARROW_STEP } =
-  await import("./wordgard-dataframes.mjs");
-const { collapseAtomOnLeave } = await import("./image-selection.mjs");
+  await import("./wordgard-dataframes.ts");
+const { collapseAtomOnLeave } = await import("./image-selection.ts");
 const { PARQUET_MEDIA_TYPE } = await import("../shared/dataset-assets.mjs");
 
 test("image widget selects its native image", async () => {
-  const { PagesImage } = await import("./wordgard-model.mjs");
-  const { wordgardImages } = await import("./wordgard-images.mjs");
+  const { PagesImage } = await import("./wordgard-model.ts");
+  const { wordgardImages } = await import("./wordgard-images.ts");
   const state = GardState.create({
     doc: schema.doc([
       Paragraph.create([PagesImage.of({ src: "https://example.com/image.png", alt: "x" })]),
@@ -70,8 +70,8 @@ test("image widget selects its native image", async () => {
 for (const direction of ["insert", "delete"])
   for (const count of [1, 2])
     test(`remote ${direction} before ${count} changed Mermaid shapes updates the view`, async () => {
-      const { CodeBlock, CodeBlockLanguage } = await import("./wordgard-model.mjs");
-      const { wordgardWidgets } = await import("./wordgard-widgets.mjs");
+      const { CodeBlock, CodeBlockLanguage } = await import("./wordgard-model.ts");
+      const { wordgardWidgets } = await import("./wordgard-widgets.ts");
       const { Transaction } = await import("wordgard/state");
       const paragraph = Paragraph.create([Leaf.text("Weekly usage review")]);
       const diagrams = Array.from({ length: count }, (_, i) =>
@@ -201,7 +201,7 @@ test("wordgardDataframes refuses to run without the Page it shows", () => {
 });
 
 test("Escape on a selected dataframe moves the caret off it; elsewhere it passes through", async () => {
-  const { deselectDataframe } = await import("./wordgard-dataframes.mjs");
+  const { deselectDataframe } = await import("./wordgard-dataframes.ts");
   for (const doc of [
     schema.doc([Paragraph.create([Leaf.text("hello")]), PagesDataframe.of(attrs)]),
     schema.doc([
@@ -484,8 +484,8 @@ test("a tap on an already-selected table, or a modified click, dispatches nothin
 });
 
 test("selecting and deselecting a view never reparents its live iframe", async () => {
-  const { PagesView } = await import("./wordgard-model.mjs");
-  const { wordgardViews } = await import("./wordgard-views.mjs");
+  const { PagesView } = await import("./wordgard-model.ts");
+  const { wordgardViews } = await import("./wordgard-views.ts");
   const state = GardState.create({
     doc: schema.doc([
       PagesView.of({ view_id: "interactive" }),

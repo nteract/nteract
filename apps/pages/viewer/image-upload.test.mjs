@@ -6,9 +6,9 @@ import { Leaf, parse, serialize } from "wordgard/doc";
 import { GardState, Transaction } from "wordgard/state";
 import { history, undo, redo } from "wordgard/history";
 import { Command } from "wordgard/command";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
-import { schema, encode, decode, PagesImage, Paragraph } from "./wordgard-model.mjs";
+import { createWordgardBinding } from "./wordgard-binding.ts";
+import { projectChanges } from "./wordgard-projection.ts";
+import { schema, encode, decode, PagesImage, Paragraph } from "./wordgard-model.ts";
 import { blockMarkdown, textPath, validateRich } from "../model/richtext.mjs";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import { IMAGE_MAX_BYTES, imageAssetUrl } from "../shared/image-assets.mjs";
@@ -20,7 +20,7 @@ import {
   imageFiles,
   uploadFiles,
   uploadPageImage,
-} from "./image-upload.mjs";
+} from "./image-upload.ts";
 
 const assetId = "a".repeat(64),
   pageId = "33333333-3333-4333-8333-333333333333",

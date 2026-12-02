@@ -5,8 +5,8 @@ import { createPageData, initializePage, projectPage } from "../model/page.mjs";
 import { orderedBlockIds } from "../model/order.mjs";
 import { blockMarkdown, setRichMarkdown, textPath } from "../model/richtext.mjs";
 import { nodeAddresses } from "../model/addresses.mjs";
-import { decode } from "./wordgard-model.mjs";
-import { isEmptyPage, writingContinuation } from "./writing-continuation.mjs";
+import { decode } from "./wordgard-model.ts";
+import { isEmptyPage, writingContinuation } from "./writing-continuation.ts";
 
 function session(markdown = "") {
   let doc = A.from(createPageData({ pageId: "continuation_fixture", title: "Test" }));

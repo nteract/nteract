@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import * as machine from "./delete-project-machine.mjs";
-import { DeleteProjectDialog } from "./DeleteProjectDialog.jsx";
+import * as machine from "./delete-project-machine.ts";
+import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx";
 
 const PROJECT_ID = "prj_11111111-1111-4111-8111-111111111111";
 

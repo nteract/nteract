@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openPageWithRetry } from "./page-open.mjs";
+import { openPageWithRetry } from "./page-open.ts";
 
 function clock() {
   const timers = new Map(),

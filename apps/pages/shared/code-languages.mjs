@@ -1,7 +1,7 @@
 // @ts-check
 // Code block languages, shared by the editor's language menu and the agent
 // guidance. A code block stores its language as the marker's `params` string.
-// The editor highlights each language through viewer/code-highlight.mjs,
+// The editor highlights each language through viewer/code-highlight.ts,
 // except Mermaid (rendered as a diagram) and Markdown, which stay plain.
 
 /** The language a code block names to render as a Mermaid diagram. The whole

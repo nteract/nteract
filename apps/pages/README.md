@@ -76,12 +76,12 @@ fails on a release without them.
 
 ### Charts
 
-`viewer/vega-chart.mjs` renders Vega-Lite specs over caller-supplied datasets
+`viewer/vega-chart.ts` renders Vega-Lite specs over caller-supplied datasets
 (decoded `ColumnSet` tables or plain row arrays) inside `@nteract/output-frame`.
 Each `view` node references a `pages.view` entry containing the spec and source
-bindings ([viewer/wordgard-views.mjs](viewer/wordgard-views.mjs)). The chart
-chunk (`viewer/view-chart.mjs`) lazy-loads near the viewport, and Vega /
-Vega-Lite (`viewer/vega-frame.mjs`) load lazily from the library catalog
+bindings ([viewer/wordgard-views.ts](viewer/wordgard-views.ts)). The chart
+chunk (`viewer/view-chart.ts`) lazy-loads near the viewport, and Vega /
+Vega-Lite (`viewer/vega-frame.ts`) load lazily from the library catalog
 (`/catalog/<revision>/`) inside the cross-origin frame so no Vega code ships in
 the main viewer or Worker bundles.
 

@@ -88,7 +88,7 @@ import { cbor } from "../shared/cbor.mjs";
  * @typedef {{
  *   binaryType: string;
  *   readyState?: number;
- *   send(data: Uint8Array | ArrayBuffer): void;
+ *   send(data: Uint8Array<ArrayBuffer> | ArrayBuffer): void;
  *   close(code?: number, reason?: string): void;
  *   addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
  *   addEventListener(type: "close", listener: (event: { code?: number; reason?: string }) => void): void;
@@ -146,7 +146,7 @@ const DOC = /^(?:[0-9a-f]{32}|[0-9a-f]{64})$/;
 
 /**
  * @param {WireFrame | Record<string, unknown>} frame
- * @returns {Uint8Array}
+ * @returns {Uint8Array<ArrayBuffer>}
  */
 export const encodeFrame = (frame) => new Uint8Array(cbor.encode(frame));
 

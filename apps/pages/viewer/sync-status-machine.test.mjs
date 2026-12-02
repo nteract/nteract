@@ -14,7 +14,7 @@ import {
   syncStatus,
   syncStatusLabel,
   viewerSyncStatusMachine,
-} from "./sync-status-machine.mjs";
+} from "./sync-status-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/viewer-sync-status.json", import.meta.url);
 
@@ -272,7 +272,7 @@ test("only a stalled receipt offers Retry, whatever the presentation key", () =>
 
 test("the header's Retry reads the retry projection, never a label or id list", async () => {
   const { readFile } = await import("node:fs/promises");
-  const main = await readFile(new URL("./main.jsx", import.meta.url), "utf8");
+  const main = await readFile(new URL("./main.tsx", import.meta.url), "utf8");
   assert.match(main, /\{session\.statusRetry && \(/);
   assert.doesNotMatch(main, /session\.status\)|includes\(session\.status(Id)?\)/);
 });

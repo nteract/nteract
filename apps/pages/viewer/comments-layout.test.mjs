@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { COMMENTS_SHEET_QUERY } from "./comments-layout.mjs";
+import { COMMENTS_SHEET_QUERY } from "./comments-layout.ts";
 
 test("docked comments use the exact complement of the sheet query", async () => {
   // A gap between the two queries (for example 900.5px under browser zoom)

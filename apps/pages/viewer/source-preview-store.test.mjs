@@ -10,8 +10,8 @@ import {
   CSV_PREVIEW_ROWS,
   SOURCE_PREVIEW_TYPES,
   TEXT_PREVIEW_LIMIT,
-} from "./source-preview-store.mjs";
-import { sourceMediaLabel } from "./sources-panel-store.mjs";
+} from "./source-preview-store.ts";
+import { sourceMediaLabel } from "./sources-panel-store.ts";
 
 test("a CSV source is labelled CSV and previewed", () => {
   assert.equal(sourceMediaLabel("text/csv"), "CSV");

@@ -1,6 +1,6 @@
 // Browser fixture for scripts/chart-smoke.mjs: mounts static and interactive
-// Vega-Lite charts via viewer/vega-chart.mjs inside @nteract/output-frame.
-import { chartSnapshot, mount } from "../../viewer/vega-chart.mjs";
+// Vega-Lite charts via viewer/vega-chart.ts inside @nteract/output-frame.
+import { chartSnapshot, mount } from "../../viewer/vega-chart.ts";
 
 const rows = [
   { region: "east", total: 12 },

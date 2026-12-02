@@ -11,8 +11,8 @@ import { createPageData, initializePage, orderedBlockIds } from "../model/page.m
 import { blockMarkdown, parseAgentMarkdown, textPath, validateRich } from "../model/richtext.mjs";
 import { markdownCommentSpans } from "../model/comment-content.mjs";
 import { markdownlessNode } from "../model/richtext-spans.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
-import { pasteStrikethroughTags } from "./wordgard-shortcuts.mjs";
+import { createWordgardBinding } from "./wordgard-binding.ts";
+import { pasteStrikethroughTags } from "./wordgard-shortcuts.ts";
 import { Wordgard } from "wordgard/editor";
 import {
   decode,
@@ -28,7 +28,7 @@ import {
   PagesView,
   pastedCommentHTML,
   pastedPageHTML,
-} from "./wordgard-model.mjs";
+} from "./wordgard-model.ts";
 
 const hasOpaque = (doc) => {
   let found = false;

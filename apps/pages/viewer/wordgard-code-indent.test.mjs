@@ -4,7 +4,7 @@ import { GardSelection } from "wordgard/state";
 import { enter } from "wordgard/command";
 import { undo } from "wordgard/history";
 import * as fixtures from "../test/code-block-fixture.mjs";
-import { codeIndentation, dedentCode, indentCode, indentUnit } from "./wordgard-code-indent.mjs";
+import { codeIndentation, dedentCode, indentCode, indentUnit } from "./wordgard-code-indent.ts";
 
 const fixture = (markdown) => fixtures.fixture(markdown, codeIndentation);
 const codeFixture = (language, drawn) => fixtures.codeFixture(language, drawn, codeIndentation);

@@ -16,7 +16,7 @@ import {
   relativeTime,
   threadLocation,
   threadTitle,
-} from "./comment-thread-display.mjs";
+} from "./comment-thread-display.ts";
 
 test("a bold lead-in becomes the title; otherwise the first sentence does", () => {
   assert.deepEqual(threadTitle("**CI handoff:** #4821 is pushed at `458706f86`."), {
@@ -174,7 +174,7 @@ test("a block comment names the block; a removed block reads as detached", () =>
 });
 
 test("threadPreview continues after a lead-in or first sentence", async () => {
-  const { threadPreview } = await import("./comment-thread-display.mjs");
+  const { threadPreview } = await import("./comment-thread-display.ts");
   assert.equal(threadPreview("**CI handoff:** #4821 is pushed."), "#4821 is pushed.");
   assert.equal(
     threadPreview("Is March realistic? The queue has 40 items."),
@@ -184,7 +184,7 @@ test("threadPreview continues after a lead-in or first sentence", async () => {
 });
 
 test("passageExcerpt keeps the paragraph around a passage and clips at words", async () => {
-  const { passageExcerpt } = await import("./comment-thread-display.mjs");
+  const { passageExcerpt } = await import("./comment-thread-display.ts");
   const text = "Heading\ufffcThe plan moves the launch to March and keeps the beta open.\ufffcNext";
   const from = text.indexOf("launch"),
     to = from + "launch to March".length;
@@ -232,7 +232,7 @@ test("passageExcerpt keeps the paragraph around a passage and clips at words", a
 });
 
 test("replyAuthors lists distinct repliers, newest first", async () => {
-  const { replyAuthors } = await import("./comment-thread-display.mjs");
+  const { replyAuthors } = await import("./comment-thread-display.ts");
   const a = { principal: "a", displayName: "Ada", driver: "Browser" };
   const k = { principal: "k", displayName: "Kyle", driver: "Kilo" };
   const msgs = [{ author: a }, { author: k }, { author: a }, { author: k }];

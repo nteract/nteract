@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FORMAT_GATE_INITIAL, FORMAT_UNSUPPORTED_CODE, formatGateStep } from "./format-gate.mjs";
+import { FORMAT_GATE_INITIAL, FORMAT_UNSUPPORTED_CODE, formatGateStep } from "./format-gate.ts";
 
 // Every state × event of the format gate.
 test("the format gate stops on document_format_unsupported and never reopens", () => {

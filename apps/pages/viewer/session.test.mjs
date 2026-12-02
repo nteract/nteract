@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { socketTransport } from "../sync/wire.mjs";
-import { PageSession, pageSyncAddress } from "./session.mjs";
+import { PageSession, pageSyncAddress } from "./session.ts";
 
 const activityMessage = (revision = 1, epoch = "epoch-one") => ({
   kind: "page-activity",

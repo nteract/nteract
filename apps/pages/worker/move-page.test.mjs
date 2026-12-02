@@ -21,7 +21,7 @@ import { CrashStorage } from "./operation-intent-fixture.mjs";
 import { Storage, ids, world } from "./projects-fixture.mjs";
 import { tools } from "../mcp.mjs";
 import { agentGuide } from "../agent-guide.mjs";
-import { runPageCreation } from "../viewer/page-create-machine.mjs";
+import { runPageCreation } from "../viewer/page-create-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/move-page.json", import.meta.url);
 

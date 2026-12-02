@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
-import { PAGE_FORMAT_UNSUPPORTED, PageSession, connectionFailureRetries } from "./session.mjs";
+import { PAGE_FORMAT_UNSUPPORTED, PageSession, connectionFailureRetries } from "./session.ts";
 import { documentFormatsUnsupported } from "../model/document-types.mjs";
-import { sessionFormatStopped } from "./unopened-page.mjs";
+import { sessionFormatStopped } from "./unopened-page.ts";
 import {
   HANDSHAKE_TIMEOUT_MS,
   MAX_STEP_MS,
@@ -13,10 +13,10 @@ import {
   PARK_AFTER_MS,
   REFUSAL_LIMIT,
   backoffStep,
-} from "./reconnect-machine.mjs";
-import { SERVER_UNREACHABLE } from "./alerts.mjs";
-import { SLOW_SAVE_MS } from "./sync-status-machine.mjs";
-import { CATCH_UP_LIMIT_MS, CATCH_UP_SHOW_MS } from "./catch-up-machine.mjs";
+} from "./reconnect-machine.ts";
+import { SERVER_UNREACHABLE } from "./alerts.ts";
+import { SLOW_SAVE_MS } from "./sync-status-machine.ts";
+import { CATCH_UP_LIMIT_MS, CATCH_UP_SHOW_MS } from "./catch-up-machine.ts";
 import { VirtualTimeScheduler } from "rxjs";
 
 const drain = () => new Promise((resolve) => setImmediate(resolve));
@@ -2137,7 +2137,7 @@ test("a quiet save that goes offline shows Offline, then stays quiet when it lan
   assert.ok(!f.keys.includes("saving"), f.keys.join(", "));
 });
 
-// Parking a hidden tab (reconnect-machine.mjs `parked`). The countdown runs
+// Parking a hidden tab (reconnect-machine.ts `parked`). The countdown runs
 // on virtual time; the session's other timers stay on mocked setTimeout.
 async function parkFixture(t) {
   const scheduler = new VirtualTimeScheduler();

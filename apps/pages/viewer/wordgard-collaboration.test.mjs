@@ -11,15 +11,15 @@ import { blockAddress } from "../model/addresses.mjs";
 import { textPath } from "../model/richtext.mjs";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import { stampFeatures } from "../model/schema-features.mjs";
-import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.mjs";
-import { decode } from "./wordgard-model.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
+import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.ts";
+import { decode } from "./wordgard-model.ts";
+import { projectChanges } from "./wordgard-projection.ts";
 import {
   createWordgardCollaboration,
   publishWordgardSelection,
   wordgardCommentRanges,
   wordgardCommentSelection,
-} from "./wordgard-collaboration.mjs";
+} from "./wordgard-collaboration.ts";
 
 // One document plays both roles here: it holds the blocks anchors resolve
 // against and the comments document's `threads`.
@@ -711,7 +711,7 @@ const marks = (h) =>
   });
 
 test("the edit underline takes the editor's caret color only from a host-attested change", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const h = harness(fixture("Hello world"));
   const at = h.replica.doc.blocks.first.richText.indexOf("world");
   const [hash] = batch(h, [["a1".repeat(16), (d, path) => A.splice(d, path, at, 0, "new ")]]);
@@ -731,7 +731,7 @@ test("the edit underline takes the editor's caret color only from a host-atteste
 });
 
 test("a person's edit is named only for a change hash the host attested to its actor", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const h = harness(fixture("Hello world"));
   const actor = "d1".repeat(16);
   const [hash] = batch(h, [[actor, (d, path) => A.splice(d, path, 0, 0, "Ana says ")]]);
@@ -759,7 +759,7 @@ test("a person's edit is named only for a change hash the host attested to its a
 });
 
 test("typing into text that just arrived takes those characters out of the earlier mark", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const h = harness(fixture("x"));
   // The host's whole paragraph reaches this editor as one remote change, as
   // when an editor mounts before its first sync. Within its mark's lifetime,
@@ -799,7 +799,7 @@ test("typing into text that just arrived takes those characters out of the earli
 });
 
 test("a tool edit's change identity wins over an actor profile; the host actor stays neutral", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const host = "e1".repeat(16);
   const person = "e2".repeat(16);
   const h = harness(fixture("one two"));
@@ -836,7 +836,7 @@ test("a tool edit's change identity wins over an actor profile; the host actor s
 });
 
 test("adjacent and interleaved inserts from two agents in one batch keep their own colors", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const ALPHA = { principal: "user:kyle", driver: "Kilo", agent: "release agent" };
   const OMEGA = { principal: "user:kyle", driver: "Kilo", agent: "rich text" };
   const color = (who) =>
@@ -892,7 +892,7 @@ test("formatting-only changes and unknown changes stay neutral", () => {
 });
 
 test("many changes from one actor in one batch each find their own author", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const h = harness(fixture("x"));
   const host = "c5".repeat(16);
   const agents = Array.from({ length: 24 }, (_, i) => ({
@@ -920,7 +920,7 @@ test("many changes from one actor in one batch each find their own author", asyn
 });
 
 test("two unlabeled MCP sessions get different colors", async () => {
-  const { presenceColor } = await import("./presence-color.mjs");
+  const { presenceColor } = await import("./presence-color.ts");
   const a = presenceColor("user:kyle", "Kilo", null, "aaaaaaaaaaaaaaaa").background;
   const b = presenceColor("user:kyle", "Kilo", null, "bbbbbbbbbbbbbbbb").background;
   assert.notEqual(a, b);

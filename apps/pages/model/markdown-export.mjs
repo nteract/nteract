@@ -31,7 +31,7 @@ import { unknownNodeNotice } from "./richtext-notices.mjs";
  * @typedef {{
  *   id: string;
  *   messages: readonly ProjectedCommentMessage[];
- *   target?: { blockId?: string | null } | null;
+ *   target?: { kind?: string; blockId?: string | null } | null;
  *   selectionContext?: { status?: string; text?: string } | null;
  * }} ProjectedCommentThread
  * @typedef {{

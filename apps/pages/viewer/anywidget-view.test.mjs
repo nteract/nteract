@@ -9,13 +9,13 @@ import { BehaviorSubject, of } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { readView, setView, viewGenesis } from "../model/view-doc.mjs";
 import { imageAssetUrl } from "../shared/image-assets.mjs";
-import { anywidgetPlan, mount, planChange } from "./anywidget-view.mjs";
-import { forgetLibraryMaps, libraryMap$, sha256Integrity } from "./library-catalog.mjs";
-import { PageSourceStore } from "./page-source-store.mjs";
-import { projectSourcesPanel } from "./sources-panel-store.mjs";
-import { sourceLine } from "./source-line.mjs";
-import { parquetColumns } from "./parquet-columns.mjs";
-import { csvArrow as convertCsv } from "./csv-arrow.mjs";
+import { anywidgetPlan, mount, planChange } from "./anywidget-view.ts";
+import { forgetLibraryMaps, libraryMap$, sha256Integrity } from "./library-catalog.ts";
+import { PageSourceStore } from "./page-source-store.ts";
+import { projectSourcesPanel } from "./sources-panel-store.ts";
+import { sourceLine } from "./source-line.ts";
+import { parquetColumns } from "./parquet-columns.ts";
+import { csvArrow as convertCsv } from "./csv-arrow.ts";
 import { parquetFixture } from "../test/parquet-fixture.mjs";
 
 // The CSV converter, as a source store loads it.

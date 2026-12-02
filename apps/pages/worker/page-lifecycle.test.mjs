@@ -412,7 +412,7 @@ test(
 );
 
 // The browser counts this answer as the Page being in Trash
-// (viewer/trash.mjs inTrash), so a second Move to Trash clears its copy.
+// (viewer/trash.ts inTrash), so a second Move to Trash clears its copy.
 test("the owner moving a Page already in Trash gets the receipt the first move did", async (t) => {
   const s = await suite(t);
   const h = await host(s);

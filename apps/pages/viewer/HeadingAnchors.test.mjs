@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import * as A from "@automerge/automerge";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import { SCROLL_STATE_KEY } from "../shared/routes.mjs";
-import { HeadingScroll } from "./heading-scroll.mjs";
+import { HeadingScroll } from "./heading-scroll.ts";
 
 const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";
 const otherId = "2b160b47-6df1-4983-81eb-489ca5a26812";
@@ -56,7 +56,7 @@ after(() => {
 });
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./HeadingAnchors.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./HeadingAnchors.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

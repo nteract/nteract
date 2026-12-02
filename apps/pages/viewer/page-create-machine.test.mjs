@@ -12,7 +12,7 @@ import {
   runPageCreation,
   start,
   transition,
-} from "./page-create-machine.mjs";
+} from "./page-create-machine.ts";
 
 const PRJ = "prj_one";
 const attempt = { nonce: "nonce1234" };

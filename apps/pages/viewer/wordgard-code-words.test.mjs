@@ -4,8 +4,8 @@ import * as A from "@automerge/automerge";
 import { GardState, GardSelection } from "wordgard/state";
 import { codeBlock } from "wordgard/schema";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { schema, CodeBlock } from "./wordgard-model.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
+import { schema, CodeBlock } from "./wordgard-model.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
 import {
   codeWordAt,
   codeWordBoundary,
@@ -14,7 +14,7 @@ import {
   codeWordSelection,
   deleteCodeWord,
   moveByCodeWord,
-} from "./wordgard-code-words.mjs";
+} from "./wordgard-code-words.ts";
 
 /** The word at ▮ in `marked`, or null. */
 function word(marked, options) {

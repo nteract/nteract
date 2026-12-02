@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Decoration } from "wordgard/editor";
 import { Leaf } from "wordgard/doc";
-import { schema, Paragraph, PagesView, Blockquote } from "./wordgard-model.mjs";
-import { rangeHighlights } from "./range-highlights.mjs";
+import { schema, Paragraph, PagesView, Blockquote } from "./wordgard-model.ts";
+import { rangeHighlights } from "./range-highlights.ts";
 
 test("mixed selections preserve prose wrappers but apply attributes directly to views", () => {
   const doc = schema.doc([

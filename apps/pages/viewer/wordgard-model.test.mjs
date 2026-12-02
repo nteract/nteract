@@ -21,7 +21,7 @@ import {
   ListItem,
   PagesUnknownBlock,
   PagesUnknownEmbed,
-} from "./wordgard-model.mjs";
+} from "./wordgard-model.ts";
 // The marker a writer puts before a top-level paragraph.
 const opening = () => ({
   type: "block",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { VIEWS, initialPageMenu, pageMenuEffects, transition } from "./page-menu-machine.mjs";
+import { VIEWS, initialPageMenu, pageMenuEffects, transition } from "./page-menu-machine.ts";
 
 const EVENTS = {
   toggle: { type: "toggle" },

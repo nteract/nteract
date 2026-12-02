@@ -10,7 +10,7 @@ import {
   moveUnchanged,
   openingEffects,
   transition,
-} from "./container-dialog-machine.mjs";
+} from "./container-dialog-machine.ts";
 
 const attempt = { nonce: "nonce1234" };
 const PRJ = "prj_one";

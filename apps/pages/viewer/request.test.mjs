@@ -8,7 +8,7 @@ import {
   REQUEST_TIMEOUT_MS,
   retryAfterOf,
   tool,
-} from "./request.mjs";
+} from "./request.ts";
 
 function deferred() {
   let resolve, reject;
@@ -507,6 +507,20 @@ test("a tool call the server refuses as signed out tells the observers once", as
   assert.deepEqual(seen, ["unauthenticated"], "only a JSON 401 means signed out");
   stop();
   stopThrowing();
+});
+
+test("tool envelopes preserve old listing rows and reject missing write fences", async (t) => {
+  const answers = [
+    { pages: [{ page_id: "a" }], principal: "alice" },
+    { pages: "offline" },
+    { revision: "1" },
+    {},
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json(answers.shift()));
+  assert.deepEqual(await tool("list_pages"), { pages: [{ page_id: "a" }], principal: "alice" });
+  await assert.rejects(tool("list_pages"), /Invalid listing/);
+  await assert.rejects(tool("get_project_access"), /Invalid Project access revision/);
+  await assert.rejects(tool("create_page"), /Missing created Page ID/);
 });
 
 test("a tool call its caller cancelled never counts as signed out", async (t) => {

@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-// viewer/sift-table.jsx imports `pages-sift-assets` for two build-time values:
+// viewer/sift-table.tsx imports `pages-sift-assets` for two build-time values:
 // Sift's compiled stylesheet as text, and the URL of its WASM. The table chunk
 // loads only when a Page shows a Parquet dataframe, and adds the stylesheet then as
 // a <style> element. app.css never carries Sift's rules, and the build's
 // chunk-CSS check never sees them. Every Sift rule is keyed on .sift-root.
-// viewer/module-csv.mjs imports `pages-sift-csv-assets` for the URL of
+// viewer/module-csv.ts imports `pages-sift-csv-assets` for the URL of
 // @nteract/sift-csv's WASM alone, so the CSV chunk carries no stylesheet.
 export const SIFT_ASSETS_MODULE = "pages-sift-assets";
 export const SIFT_CSV_ASSETS_MODULE = "pages-sift-csv-assets";

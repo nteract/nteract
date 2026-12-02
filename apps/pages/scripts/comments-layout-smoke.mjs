@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import { COMMENTS_SHEET_QUERY } from "../viewer/comments-layout.mjs";
+import { COMMENTS_SHEET_QUERY } from "../viewer/comments-layout.ts";
 
 const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
 assert.equal(new URL(origin).hostname, "localhost");

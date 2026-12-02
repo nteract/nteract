@@ -20,7 +20,7 @@ assert.equal(new URL(origin).hostname, "localhost");
 const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-hidden-tab";
 await mkdir(output, { recursive: true });
 
-// viewer/reconnect-machine.mjs PARK_AFTER_MS, which the fake clock steps over.
+// viewer/reconnect-machine.ts PARK_AFTER_MS, which the fake clock steps over.
 const PARK_AFTER_MS = 5 * 60_000;
 const SAVED = "**/api/saved?**";
 

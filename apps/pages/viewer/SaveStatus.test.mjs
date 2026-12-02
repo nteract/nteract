@@ -13,11 +13,11 @@ import {
   overlayStatus,
   syncStatus,
   viewerSyncStatusMachine,
-} from "./sync-status-machine.mjs";
+} from "./sync-status-machine.ts";
 
 const require = createRequire(import.meta.url);
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("./SaveStatus.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./SaveStatus.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",
@@ -236,7 +236,7 @@ test("the pulse is a still dot under reduced motion, and nothing spins", async (
   assert.ok(pulsing);
   assert.ok(reduced[1].includes(`${pulsing[1].trim()} {\n    animation: none;`), reduced[1]);
   assert.doesNotMatch(css, /spin/);
-  const source = await readFile(new URL("./SaveStatus.jsx", import.meta.url), "utf8");
+  const source = await readFile(new URL("./SaveStatus.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /LoaderCircle/);
 });
 

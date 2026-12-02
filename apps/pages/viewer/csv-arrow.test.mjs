@@ -1,15 +1,15 @@
-// CSV text through the Page's one conversion (csv-arrow.mjs, @nteract/sift-csv)
+// CSV text through the Page's one conversion (csv-arrow.ts, @nteract/sift-csv)
 // to the rows a module view's csv() gives: each value type, quoting, empty
 // fields, a header-only file, malformed files, and the behaviours the agent
 // guide states.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { columnRows } from "@nteract/output-frame/table";
-import { csvArrow } from "./csv-arrow.mjs";
-import { parquetColumns } from "./parquet-columns.mjs";
-import { normalizedBytes, normalizedForm } from "./normalized-bytes.mjs";
-import { CSV_UNREADABLE, DATAFRAME_LIMITS } from "./sift-dataset.mjs";
-import { isParquet } from "./view-arrow.mjs";
+import { csvArrow } from "./csv-arrow.ts";
+import { parquetColumns } from "./parquet-columns.ts";
+import { normalizedBytes, normalizedForm } from "./normalized-bytes.ts";
+import { CSV_UNREADABLE, DATAFRAME_LIMITS } from "./sift-dataset.ts";
+import { isParquet } from "./view-arrow.ts";
 
 const encode = (value) => new TextEncoder().encode(value);
 const rowsOf = async (source, limits = DATAFRAME_LIMITS) =>

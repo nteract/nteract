@@ -211,7 +211,7 @@ test("strikethrough round trips through Markdown and native spans", () => {
 
 test("a bare link round trips as an autolink", () => {
   // A bare link is a link whose href is its text, with no title: what a
-  // pasted URL becomes (viewer/bare-links.mjs) and what draws as a chit.
+  // pasted URL becomes (viewer/bare-links.ts) and what draws as a chit.
   // Agents read it as `<url>` and may write it back unchanged.
   const page = "https://pages.example/p/0b6f6a8e-5d2c-4c7b-9a7e-2f1d3c4b5a69";
   for (const url of [page, `${page}#a-heading`, "https://example.com/a?b=c"]) {

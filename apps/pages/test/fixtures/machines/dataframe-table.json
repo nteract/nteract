@@ -1,6 +1,6 @@
 {
   "machine": "dataframe-table",
-  "description": "One dataframe table's renderer lifecycle: viewport-gated loading, parking across selection moves, and generation-guarded timers and loads (viewer/dataframe-table-machine.mjs).",
+  "description": "One dataframe table's renderer lifecycle: viewport-gated loading, parking across selection moves, and generation-guarded timers and loads (viewer/dataframe-table-machine.ts).",
   "states": [
     "idle",
     "waiting",

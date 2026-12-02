@@ -397,7 +397,7 @@ export function setView(
   // Every save of an executable view records the host's catalog: the catalog
   // the view was last saved against, which the viewer uses while the host
   // still serves it, and otherwise the host's current one
-  // (viewer/library-catalog.mjs). A view that isn't executable holds none.
+  // (viewer/library-catalog.ts). A view that isn't executable holds none.
   if (!isExecutableView(op.media_type)) {
     if (doc.catalog_revision !== undefined) delete doc.catalog_revision;
   } else if (catalogRevision && doc.catalog_revision !== catalogRevision) {

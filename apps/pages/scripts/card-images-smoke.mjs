@@ -1,5 +1,5 @@
 // Grid card images on a real local host (worker/card-images.mjs,
-// viewer/card-capture.mjs). The owner opens a Page whose first screen has a
+// viewer/card-capture.ts). The owner opens a Page whose first screen has a
 // heading, a Mermaid diagram, a dataframe and code; their tab draws the card
 // shell in light and dark and uploads both. The owner's grid then shows the
 // image from the card-image route instead of the JSON card. A member sees
@@ -8,7 +8,7 @@
 // draws it from the Page's view and source before it rasterizes. Captures
 // are 640×480. A third Page's stored images are 1280×960: a viewer's library
 // uploads nothing, and the owner's library redraws them at 640×480 without
-// opening the Page, once (viewer/card-shrink.mjs).
+// opening the Page, once (viewer/card-shrink.ts).
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -436,7 +436,7 @@ try {
 
   // A Page whose stored images are 1280×960, as a capture at two device
   // pixels per CSS pixel stored them. The owner never opens it: the library
-  // alone redraws them at 640×480 (viewer/card-shrink.mjs).
+  // alone redraws them at 640×480 (viewer/card-shrink.ts).
   const large = await tool(owner, "create_page", {
     title: "Large card",
     markdown: "# Release notes\n\nWhat shipped this week, and what is next.",

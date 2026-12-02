@@ -4,7 +4,7 @@ import { standardImports } from "./widget-imports.mjs";
 import { ESM_MEDIA_TYPE } from "./anywidget-view.mjs";
 
 // A file binding names a Page source, whatever its format. The viewer
-// decides how its bytes reach the view (viewer/anywidget-view.mjs dataShape).
+// decides how its bytes reach the view (viewer/anywidget-view.ts dataShape).
 // Each alias is local to a single view's iframe.
 /**
  * @param {{ module?: unknown; files?: unknown; imports?: unknown }} spec

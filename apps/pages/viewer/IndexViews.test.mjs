@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { PAGE_CARDS_GATHER_MS } from "./page-cards.mjs";
+import { PAGE_CARDS_GATHER_MS } from "./page-cards.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", {
   url: "http://localhost/pages",
@@ -45,7 +45,7 @@ const require = createRequire(import.meta.url);
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.jsx"; export * from "./Library.jsx"; export * from "./ProjectFilterBar.jsx"; export { SubPages } from "./ProjectView.jsx"; export * from "./Inbox.jsx"; export * as bodySearchChunk from "./body-search-chunk.mjs";',
+      'export * from "./IndexViews.tsx"; export * from "./Library.tsx"; export * from "./ProjectFilterBar.tsx"; export { SubPages } from "./ProjectView.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -84,9 +84,9 @@ const {
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement, act, StrictMode } = await import("react");
-const { ListingCache } = await import("./listing-cache.mjs");
+const { ListingCache } = await import("./listing-cache.ts");
 const { VirtualTimeScheduler } = await import("rxjs");
-const { CLOCK_PERIOD_MS, Clock } = await import("./clock.mjs");
+const { CLOCK_PERIOD_MS, Clock } = await import("./clock.ts");
 const { createRoot } = await import("react-dom/client");
 
 const id = (n) => `1a160b47-6df1-4983-81eb-${String(n).padStart(12, "0")}`;
@@ -2533,7 +2533,7 @@ test("Try again and Enter resubmit both retry a failed body search for the same 
   await app.unmount();
 });
 
-const { InboxCount } = await import("./comment-inbox-count.mjs");
+const { InboxCount } = await import("./comment-inbox-count.ts");
 
 test("the library refreshes the Inbox count after it paints and on focus, and InboxLink formats the waiting badge", async () => {
   const calls = [];

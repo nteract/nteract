@@ -8,16 +8,16 @@ import {
   VISIBLE_RECHECK_MS,
   ReloadGate,
   UNSENT_COMMENT,
-} from "./build-freshness.mjs";
+} from "./build-freshness.ts";
 import * as Automerge from "@automerge/automerge";
-import { observeResponses, request } from "./request.mjs";
-import { CLOSE_DRAIN_MS, PageSession } from "./session.mjs";
+import { observeResponses, request } from "./request.ts";
+import { CLOSE_DRAIN_MS, PageSession } from "./session.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
-import { SessionHost } from "./session-host.mjs";
-import { FakeSession, deferred, manualTimers } from "./session-fixture.mjs";
+import { SessionHost } from "./session-host.ts";
+import { FakeSession, deferred, manualTimers } from "./session-fixture.ts";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { closeTrashedSessions } from "./trash.mjs";
+import { closeTrashedSessions } from "./trash.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc");

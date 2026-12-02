@@ -24,7 +24,7 @@ after(() => {
 });
 const require = createRequire(import.meta.url);
 const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("./BlockBoundary.jsx", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("./BlockBoundary.tsx", import.meta.url))],
   bundle: true,
   write: false,
   platform: "node",

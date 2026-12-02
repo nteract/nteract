@@ -89,7 +89,7 @@ export function headingLinks() {
   return "Link to a heading with [text](#anchor), using the anchor read_page's outline reports for it, or [text](/p/<page_id>#anchor) for a heading on another Page; people go straight to it.";
 }
 
-/** How to link another Page or a Project (viewer/page-chits.mjs), in a few
+/** How to link another Page or a Project (viewer/page-chits.ts), in a few
  * sentences. A bare link, whose text is its URL, draws for each person as a
  * chit with the target's current title; a label freezes one title for
  * everyone. */

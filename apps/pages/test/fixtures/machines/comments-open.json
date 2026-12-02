@@ -1,6 +1,6 @@
 {
   "machine": "comments-open",
-  "description": "Opening a Page's comments document on a replica: lookups with a timeout, bounded retries, a visible failure, and restarts on reconnect or replica replacement (viewer/comments-open-machine.mjs).",
+  "description": "Opening a Page's comments document on a replica: lookups with a timeout, bounded retries, a visible failure, and restarts on reconnect or replica replacement (viewer/comments-open-machine.ts).",
   "states": [
     "closed",
     "opening",

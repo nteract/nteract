@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { quotaNotice } from "./quota.mjs";
+import { quotaNotice } from "./quota.ts";
 
 test("Home shows usage only from 90% of the limit", () => {
   assert.equal(quotaNotice({ limit: 250, count: 224 }), null);

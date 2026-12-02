@@ -37,9 +37,9 @@ dom.window.Range.prototype.getBoundingClientRect = empty;
 const { Wordgard } = await import("wordgard/editor");
 const { GardState, GardSelection } = await import("wordgard/state");
 const { Leaf } = await import("wordgard/doc");
-const { schema, Paragraph, PagesImage } = await import("./wordgard-model.mjs");
-const { COMMENT_ACCESS_EVENT } = await import("./embed-discussion.mjs");
-const { wordgardImages } = await import("./wordgard-images.mjs");
+const { schema, Paragraph, PagesImage } = await import("./wordgard-model.ts");
+const { COMMENT_ACCESS_EVENT } = await import("./embed-discussion.ts");
+const { wordgardImages } = await import("./wordgard-images.ts");
 
 function mount({ editable = true, ...options } = {}) {
   const doc = schema.doc([

@@ -1,4 +1,4 @@
-// Chits (page-chits.mjs): which links draw as one, and when the URL shows.
+// Chits (page-chits.ts): which links draw as one, and when the URL shows.
 // The browser smoke (scripts/page-links-smoke.mjs) checks the drawing.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -43,7 +43,7 @@ const { Leaf } = await import("wordgard/doc");
 const { GardState, GardSelection, Transaction } = await import("wordgard/state");
 const { textPath } = await import("../model/richtext.mjs");
 const { richFromSource } = await import("../model/richtext-test-support.mjs");
-const { decode, schema } = await import("./wordgard-model.mjs");
+const { decode, schema } = await import("./wordgard-model.ts");
 const {
   bareLinkRanges,
   chitField,
@@ -54,12 +54,12 @@ const {
   unavailableLabel,
   labeledLinkAsks,
   UNAVAILABLE_DESCRIPTION_IDS,
-} = await import("./page-chits.mjs");
-const { PagesLink } = await import("./wordgard-model.mjs");
-const { pagesLinkShape } = await import("./page-link-shape.mjs");
+} = await import("./page-chits.ts");
+const { PagesLink } = await import("./wordgard-model.ts");
+const { pagesLinkShape } = await import("./page-link-shape.ts");
 const { linkedTarget } = await import("../shared/page-links.mjs");
-const { provideChitRefs } = await import("./chit-refs.mjs");
-const { PageRefs } = await import("./page-refs.mjs");
+const { provideChitRefs } = await import("./chit-refs.ts");
+const { PageRefs } = await import("./page-refs.ts");
 
 const BASE = "https://pages.example/p/11111111-1111-4111-8111-111111111111";
 const OTHER = "https://pages.example/p/22222222-2222-4222-8222-222222222222";

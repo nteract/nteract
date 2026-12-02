@@ -9,8 +9,8 @@ import {
   CardCapture,
   captureCards,
   cardCaptureMachine,
-} from "./card-capture.mjs";
-import { captureAllowed } from "./card-raster.mjs";
+} from "./card-capture.ts";
+import { captureAllowed } from "./card-raster.ts";
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);

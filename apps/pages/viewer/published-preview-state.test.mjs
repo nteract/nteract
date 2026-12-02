@@ -4,7 +4,7 @@ import {
   PREVIEW_STATES,
   PREVIEW_EVENTS,
   previewEditorTransition as step,
-} from "./published-preview-state.mjs";
+} from "./published-preview-state.ts";
 
 test("every preview state/event pair rejects invalid transitions", () => {
   const allowed = {

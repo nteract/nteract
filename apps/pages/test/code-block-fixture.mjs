@@ -12,8 +12,8 @@ import { history } from "wordgard/history";
 import { codeBlock } from "wordgard/schema";
 import { textPath, blockMarkdown, validateRich } from "../model/richtext.mjs";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { schema, decode, CodeBlockLanguage } from "../viewer/wordgard-model.mjs";
-import { createWordgardBinding, wordgardCodeNewlines } from "../viewer/wordgard-binding.mjs";
+import { schema, decode, CodeBlockLanguage } from "../viewer/wordgard-model.ts";
+import { createWordgardBinding, wordgardCodeNewlines } from "../viewer/wordgard-binding.ts";
 
 const MARKS = /[▮«»]/g;
 

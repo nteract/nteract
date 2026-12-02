@@ -9,8 +9,8 @@ import {
   connectionFailureRetries,
   listLocalPages,
   retireLocalPage,
-} from "./session.mjs";
-import { readLocalPage, decodeSnapshot, writeLocalPage, encodeSnapshot } from "./local-pages.mjs";
+} from "./session.ts";
+import { readLocalPage, decodeSnapshot, writeLocalPage, encodeSnapshot } from "./local-pages.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
 import {
   documentIdToBinary,

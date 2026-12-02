@@ -6,7 +6,7 @@ import { viewDependencies } from "../shared/view-dependencies.mjs";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { checkView, readView, setView, viewGenesis, viewSummary } from "../model/view-doc.mjs";
-import { anywidgetPlan } from "../viewer/anywidget-view.mjs";
+import { anywidgetPlan } from "../viewer/anywidget-view.ts";
 const { preparePayload } = await import(
   new URL("./payload.mjs", import.meta.resolve("@nteract/output-frame"))
 );

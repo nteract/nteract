@@ -23,8 +23,8 @@ import {
   Alignment,
   Strong,
   Strikethrough,
-} from "./wordgard-model.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
+} from "./wordgard-model.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
 
 const path = textPath("one");
 const nativeTableSpans = (markdown) => encode(parseMarkdown(markdown));

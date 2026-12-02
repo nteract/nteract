@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CODE_LANGUAGES, languageFor, tokenClass } from "./code-highlight.mjs";
+import { CODE_LANGUAGES, languageFor, tokenClass } from "./code-highlight.ts";
 import { StringStream } from "@codemirror/streamparser";
 
 test("a stored language finds its highlighter by first word, any case", () => {
@@ -50,9 +50,9 @@ test("highlighting writes nothing: code spans stay unmarked and comments stay at
   const { projectComments } = await import("../model/comments.mjs");
   const { comment, newCommentsDoc } = await import("../model/comments-test-support.mjs");
   const { textPath } = await import("../model/richtext.mjs");
-  const { schema } = await import("./wordgard-model.mjs");
-  const { createWordgardBinding, wordgardCodeNewlines } = await import("./wordgard-binding.mjs");
-  const { codeHighlighting } = await import("./code-highlight.mjs");
+  const { schema } = await import("./wordgard-model.ts");
+  const { createWordgardBinding, wordgardCodeNewlines } = await import("./wordgard-binding.ts");
+  const { codeHighlighting } = await import("./code-highlight.ts");
 
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Code" }));
   doc = A.change(doc, (d) =>
@@ -111,10 +111,10 @@ test("highlighting writes nothing: code spans stay unmarked and comments stay at
 // from reaching the editor, which breaks Mermaid source sync between peers.
 test("a remote edit with several changed ranges in one code block applies", async () => {
   const { GardState } = await import("wordgard/state");
-  const { schema, decode } = await import("./wordgard-model.mjs");
-  const { wordgardCodeNewlines } = await import("./wordgard-binding.mjs");
-  const { projectChanges } = await import("./wordgard-projection.mjs");
-  const { codeHighlighting } = await import("./code-highlight.mjs");
+  const { schema, decode } = await import("./wordgard-model.ts");
+  const { wordgardCodeNewlines } = await import("./wordgard-binding.ts");
+  const { projectChanges } = await import("./wordgard-projection.ts");
+  const { codeHighlighting } = await import("./code-highlight.ts");
   const block = (params) => ({
     type: "block",
     value: { type: "code-block", parents: [], attrs: { params }, isEmbed: false },
@@ -142,10 +142,10 @@ test("a remote edit with several changed ranges in one code block applies", asyn
 
 async function harness() {
   const { GardState } = await import("wordgard/state");
-  const { schema, decode } = await import("./wordgard-model.mjs");
-  const { wordgardCodeNewlines } = await import("./wordgard-binding.mjs");
-  const { projectChanges } = await import("./wordgard-projection.mjs");
-  const { codeHighlighting } = await import("./code-highlight.mjs");
+  const { schema, decode } = await import("./wordgard-model.ts");
+  const { wordgardCodeNewlines } = await import("./wordgard-binding.ts");
+  const { projectChanges } = await import("./wordgard-projection.ts");
+  const { codeHighlighting } = await import("./code-highlight.ts");
   const config = [
     GardState.schemaElement.of(schema.elements),
     wordgardCodeNewlines,

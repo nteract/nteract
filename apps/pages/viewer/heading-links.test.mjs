@@ -8,7 +8,7 @@ import {
   headingScrollTransition,
   inAppLink,
   initialHeadingScroll,
-} from "./heading-links.mjs";
+} from "./heading-links.ts";
 
 const id = "1a160b47-6df1-4983-81eb-489ca5a26812";
 const other = "2b160b47-6df1-4983-81eb-489ca5a26812";

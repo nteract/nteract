@@ -4,14 +4,14 @@ import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
-import { Store } from "./store.mjs";
+import { Store } from "./store.ts";
 import {
   projectSourcesPanel,
   sourceMatchesQuery,
   sourceMediaLabel,
   sourcesPanelStore,
   sourcePlacements,
-} from "./sources-panel-store.mjs";
+} from "./sources-panel-store.ts";
 import {
   createPageData,
   initializePage,

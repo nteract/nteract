@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSharingAccess, SHARING_FRESH_MS, sharingAvailable } from "./sharing-access.mjs";
+import { createSharingAccess, SHARING_FRESH_MS, sharingAvailable } from "./sharing-access.ts";
 
 const session = (pageId = "page-a", principal = "account-a") => ({
   pageId,

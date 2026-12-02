@@ -1,6 +1,6 @@
 {
   "machine": "editor-load",
-  "description": "The viewer's one dynamic import of the Page editor chunk (and the WASM runtimes behind it). It starts at boot on Page routes and on first use from the index routes. A failed import stays failed until the tab reloads. Runs against viewer/editor-load-machine.mjs in viewer/editor-loader.test.mjs.",
+  "description": "The viewer's one dynamic import of the Page editor chunk (and the WASM runtimes behind it). It starts at boot on Page routes and on first use from the index routes. A failed import stays failed until the tab reloads. Runs against viewer/editor-load-machine.ts in viewer/editor-loader.test.mjs.",
   "states": [
     "idle",
     "loading",

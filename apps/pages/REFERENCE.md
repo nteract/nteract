@@ -138,7 +138,7 @@ an ordinary edit, so opening a Page writes nothing.
 
 "Continue writing", the blank space below the last block, puts the caret in an
 empty paragraph at the end of the last block, inside that block
-([viewer/writing-continuation.mjs](viewer/writing-continuation.mjs)). It adds
+([viewer/writing-continuation.ts](viewer/writing-continuation.ts)). It adds
 that paragraph through the last block's editor, the same edit ArrowDown makes,
 unless the block already ends in an empty paragraph or is blank; then it writes
 nothing. Existing nodes keep their IDs and comment anchors. It merges as Enter
@@ -173,7 +173,7 @@ references; it does not publish the Page or change asset access. It runs the
 Markdown projection when clicked (`session.markdownProjection()`). Drawing the
 Page never does: `session.snapshot()` carries each block's id and order, and
 the editor decodes the block's spans itself. A throw while drawing one block
-shows a notice in its place (`viewer/BlockBoundary.jsx`); a throw anywhere
+shows a notice in its place (`viewer/BlockBoundary.tsx`); a throw anywhere
 else replaces the screen with a Reload notice and leaves the Page unchanged.
 
 - **Comments:**
@@ -290,9 +290,9 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     during the loading preview). History entries record scroll position: Back
     and Forward restore it once drawn (falling back to the entry's heading),
     reload scrolls to the heading, and browser scroll restoration stays on for
-    other screens ([`viewer/HeadingAnchors.jsx`](viewer/HeadingAnchors.jsx),
-    [`viewer/heading-scroll.mjs`](viewer/heading-scroll.mjs),
-    [`viewer/heading-links.mjs`](viewer/heading-links.mjs)). The editor DOM has
+    other screens ([`viewer/HeadingAnchors.tsx`](viewer/HeadingAnchors.tsx),
+    [`viewer/heading-scroll.ts`](viewer/heading-scroll.ts),
+    [`viewer/heading-links.ts`](viewer/heading-links.ts)). The editor DOM has
     no `id` attributes; headings resolve by block and ordinal.
 - **Links between Pages and to Projects:**
   - *Target matching (`shared/page-links.mjs`):* links store only `href`; target
@@ -310,17 +310,17 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     a muted `FileText` glyph; Project links get `project-link`,
     `data-project-id`, and a `Boxes` glyph (matching library, picker, and
     Project chip), across Page blocks, loading previews, and comments
-    ([`viewer/link-destination.mjs`](viewer/link-destination.mjs),
-    [`viewer/page-link-shape.mjs`](viewer/page-link-shape.mjs)). Open
+    ([`viewer/link-destination.ts`](viewer/link-destination.ts),
+    [`viewer/page-link-shape.ts`](viewer/page-link-shape.ts)). Open
     Page/Project context reaches blocks and comments through `CurrentPage` and
-    `CurrentProject` ([`viewer/current-page.mjs`](viewer/current-page.mjs)).
+    `CurrentProject` ([`viewer/current-page.ts`](viewer/current-page.ts)).
     CSS draws glyphs (`::after` mask, empty alt, RTL-flipped), keeping widgets
     out of the editor so caret, selection, end-typing, and copy behave normally.
     `PagesLink` uses Wordgard's link rank and nests outside bold, italic,
     strike, code, and highlight (`model/wordgard-doc.mjs`; stored spans keep
     their mark order), and `PagePreview.jsx` (`joinLinks`) joins host-rendered
     fragments so each link draws as one element with one glyph.
-  - *Hover card (`viewer/PageLinkCard.jsx`, `viewer/page-link-card.mjs`):*
+  - *Hover card (`viewer/PageLinkCard.tsx`, `viewer/page-link-card.ts`):*
     opens after 300 ms hover, with 200 ms to cross from the link into the card.
     Page cards show reader-resolved title (max 2 lines, direction-isolated),
     last-edited time, first-screen library preview, plus **Open** (in place) and
@@ -344,7 +344,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     `"Project: <title>"`, or `"Project unavailable"`). Escape closes the card
     (marked handled so a comments panel doesn't close) and returns focus to the
     link or editable selection.
-  - *Per-tab ref cache & 401 hold (`viewer/page-refs.mjs`):* one in-memory store
+  - *Per-tab ref cache & 401 hold (`viewer/page-refs.ts`):* one in-memory store
     per tab keyed by `(account, kind, id, file)` so Pages and Projects never
     collide. Refs stay fresh for 60 s (15 s when unavailable), failures retry
     with doubling backoff from 2 s, concurrent asks share one request, and at
@@ -374,7 +374,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   draws a lock in place of the kind's glyph, in the muted colour of an
   unavailable chit, and is described as "Page unavailable" or "Project
   unavailable" (`markLabeledLinks` in
-  [`viewer/page-chits.mjs`](viewer/page-chits.mjs)). The description is an
+  [`viewer/page-chits.ts`](viewer/page-chits.ts)). The description is an
   `aria-describedby` token naming one of two hidden elements the viewer
   adds once to the document body, outside every editor. Only a settled
   unavailable answer marks a link; loading and a failed read draw it as
@@ -389,7 +389,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
 - **Bare links and chits:** a plain-text paste of exactly one absolute
   http(s) URL, into a Page block or a comment, inserts a bare link: the URL
   as text with a link mark whose href is that text and no title
-  ([`viewer/bare-links.mjs`](viewer/bare-links.mjs)). Paste as plain text,
+  ([`viewer/bare-links.ts`](viewer/bare-links.ts)). Paste as plain text,
   a paste into code or an existing link, and anything else on the clipboard
   stay text; HTML takes the HTML path. Undo first takes the link off, then
   the text. Markdown reads a bare link as an autolink, `<url>`, and agents are
@@ -397,7 +397,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   [`model/rich-content-guide.mjs`](model/rich-content-guide.mjs)). A bare
   link that `linkedTarget` accepts draws as a chit: the glyph, then the
   title this reader's session resolves, "Page unavailable" or "Project
-  unavailable" ([`viewer/page-chits.mjs`](viewer/page-chits.mjs)). Nothing is
+  unavailable" ([`viewer/page-chits.ts`](viewer/page-chits.ts)). Nothing is
   stored: a range wrapper hides the URL and a point widget draws the chit,
   an `<a>` with the link's class and data attribute, so a click opens the
   link menu in an editable block and the hover card treats it like any other
@@ -420,16 +420,16 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     either `src` (a Page asset path) or `binding` (`{source_id, revision?}`),
     plus `media_type` and optional `title`
     ([`shared/dataset-assets.mjs`](shared/dataset-assets.mjs)).
-    [`viewer/wordgard-dataframes.mjs`](viewer/wordgard-dataframes.mjs) picks a
+    [`viewer/wordgard-dataframes.ts`](viewer/wordgard-dataframes.ts) picks a
     renderer by media type. `application/vnd.apache.parquet` renders as a Sift
-    table ([`viewer/sift-table.jsx`](viewer/sift-table.jsx)), lazy-loading its
+    table ([`viewer/sift-table.tsx`](viewer/sift-table.tsx)), lazy-loading its
     stylesheet and WASM only when a Page has one and the table comes within
     600 px of the viewport (showing an overlaid "loads when you scroll to it"
     status line until then so layout stays still). Printing triggers loading for
     all tables asynchronously (an immediate print can still show placeholder text
     for tables not yet drawn). Enter on a selected table focuses its grid once
     loaded. Loaded tables stay loaded offscreen, preserving sort and filters.
-    Lifecycle: [`viewer/dataframe-table-machine.mjs`](viewer/dataframe-table-machine.mjs).
+    Lifecycle: [`viewer/dataframe-table-machine.ts`](viewer/dataframe-table-machine.ts).
   - *Insertion, Markdown & schema gating:* dropping or pasting a `.parquet` file
     uploads and inserts it undoably; agents use `edit_page` `insert_node`.
     Dataframes have no Markdown creation syntax; reads project
@@ -441,9 +441,9 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     write back unchanged), while writers (`insert_node`, upload) validate
     strictly. Dataframes with unreadable attrs decode as unknown nodes and
     refuse `replace_nodes` with `markdownless_node`. Each block
-    editor sits in `viewer/BlockBoundary.jsx`, so draw failures cannot unmount
+    editor sits in `viewer/BlockBoundary.tsx`, so draw failures cannot unmount
     the viewer.
-  - *Same-Page & cross-Page copy/paste (`viewer/copy-registry.mjs`, `viewer/dataframe-copy-machine.mjs`):*
+  - *Same-Page & cross-Page copy/paste (`viewer/copy-registry.ts`, `viewer/dataframe-copy-machine.ts`):*
     copy writes `figure[data-pages-dataframe]` (attrs as JSON) and pastes back
     directly when `src` belongs to the same Page. Because clipboard HTML is
     untrusted, cross-Page data copies only when this browser created the copy:
@@ -525,7 +525,7 @@ reads a title just to build a link. MCP resource URIs stay `/p/<page_id>`, and
 `resources/read` also takes the slugged form. While a Page is open, the address
 follows its title in place, rename included (`history.replaceState` about a
 second after the last title change, keeping the fragment and history state;
-[viewer/address-slug.mjs](viewer/address-slug.mjs)). A title with no slug
+[viewer/address-slug.ts](viewer/address-slug.ts)). A title with no slug
 leaves the address as it is. Both "Copy link" actions (the document menu and
 Share) copy `copyLinkPath`: the current title's slug, else the slug the
 address shows for that Page, else `/p/<page_id>`. The slug is the title, so
@@ -613,7 +613,7 @@ write; a retirement, release or replacement in between stores nothing.
 A deletion marker is permanent. Trash, a refusal without a code, sign-in and
 transient failures keep the copy. Discovery, reconnects, the open and save
 receipts classify a refusal in one place (`classifyRefusal` in
-[viewer/session.mjs](viewer/session.mjs)), so `page_trashed` shows the Trash
+[viewer/session.ts](viewer/session.ts)), so `page_trashed` shows the Trash
 notice whichever request sees it first.
 
 A browser that never held the Page has no copy to retire. When its open is
@@ -630,7 +630,7 @@ notices. So does a readable Project whose content Page refuses: it keeps the
 banner and its retry screen. A refusal that lands after the person navigated
 away shows nothing. Navigation, a session that installs and a change of
 account clear the screen (`noAccessRefusal` and `noAccessStep` in
-[viewer/no-access.mjs](viewer/no-access.mjs)).
+[viewer/no-access.ts](viewer/no-access.ts)).
 
 ```text
 Browser Repo + Wordgard                 Authorized HTTP / MCP operations
@@ -1528,7 +1528,7 @@ actor strings inside imported history.
 Browser sessions renew while open and on return to the tab. A return to the tab
 or an explicit check that lands while a session request is in flight queues one
 fresh request after it, and only the fresh answer applies (the
-[session-refresh machine](viewer/session-refresh-machine.mjs)). Browser OIDC sync
+[session-refresh machine](viewer/session-refresh-machine.ts)). Browser OIDC sync
 sockets whose attachment fits within 1,900 bytes use Durable Object WebSocket
 hibernation (`ctx.acceptWebSocket` and `alarm()`) when supported by the host
 runtime, keeping only non-secret policy fields and HMAC-derived `{ kid, id }`
@@ -1599,7 +1599,7 @@ session before it closes, so nothing counts it as a failure, and the host
 runs its ordinary close: the usage session's last flush, the socket's lease
 and renewal timers cleared, the sender's presence and profile removed for the
 other tabs, and the `sync.close` usage line. Parking is the `parked` state of
-[reconnect-machine.mjs](viewer/reconnect-machine.mjs); its `online` and
+[reconnect-machine.ts](viewer/reconnect-machine.ts); its `online` and
 renewal-driven resumes are ignored until the tab shows. Listing routes hold no
 socket, and a tab hidden before its Page first opened starts the countdown
 once it opens.
@@ -1652,13 +1652,13 @@ capped step. Six other admission closes in a row on sockets that never proved
 stable pause automatic reconnects with "Sync paused" and the Retry control,
 since discovery keeps answering while the socket keeps being refused. Retry, the `online` event and signing in again clear both counters and
 reconnect at once; a stable connection clears them too.
-[reconnect-machine.mjs](viewer/reconnect-machine.mjs) holds these transitions.
+[reconnect-machine.ts](viewer/reconnect-machine.ts) holds these transitions.
 
 A host restart is not an error the person can act on:
 
 - **Transient & unanswered failures:** HTTP `502`, `503`, or `504` (JSON or
   gateway HTML), JSON errors marked `retryable`, and failed fetches are
-  transient (`isTransientFailure` in [request.mjs](viewer/request.mjs)): the
+  transient (`isTransientFailure` in [request.ts](viewer/request.ts)): the
   Page shows Offline or Saved locally and retries without a red banner. Session
   checks and connection attempts that exceed the request deadline receive the
   same treatment (`isUnansweredFailure`); timed-out receipts still report an
@@ -1672,12 +1672,12 @@ A host restart is not an error the person can act on:
   across edits, and the session-refresh machine tracks unreachable streaks so
   library screens show the same message until a session request succeeds (a tab
   with no account yet shows the raw check error instead). Both use one monotonic
-  clock (`performance.now()`, [monotonic.mjs](viewer/monotonic.mjs)) so system
+  clock (`performance.now()`, [monotonic.ts](viewer/monotonic.ts)) so system
   clock changes cannot hide or hasten the notice.
 - **Auth refusals & deduplication:** server-refused renewals (`401` or `403`)
   sign the tab out and show `"Your session ended. Sign in again."`, the `403`
   message, or the open Page's sign-in prompt. Each screen renders banners from
-  one deduplicated list ([alerts.mjs](viewer/alerts.mjs)).
+  one deduplicated list ([alerts.ts](viewer/alerts.ts)).
 
 The status line separates syncing from saving. Every head change asks the host
 for a receipt, but only a local edit marks the replica as holding unacknowledged
@@ -1713,8 +1713,8 @@ only that replica's session drops it: earlier actors once a receipt covers the
 whole replica, its own when it closes with nothing unconfirmed. Another tab's
 actor is never dropped, by count or otherwise, because that tab may be live or
 may be restored later with its database.
-[local-edits.mjs](viewer/local-edits.mjs) holds these rules.
-[sync-status-machine.mjs](viewer/sync-status-machine.mjs) holds these
+[local-edits.ts](viewer/local-edits.ts) holds these rules.
+[sync-status-machine.ts](viewer/sync-status-machine.ts) holds these
 transitions and the label each state renders; a phase pause (sign-in, access,
 deletion) or a failed local save outranks it.
 
@@ -1808,7 +1808,7 @@ it, `comments` lists every current thread (`change: "snapshot"`) and
 from before the comments document keeps seeing comments.
 
 The browser opens the comments document with its own lifecycle
-([viewer/comments-open-machine.mjs](viewer/comments-open-machine.mjs)): a
+([viewer/comments-open-machine.ts](viewer/comments-open-machine.ts)): a
 lookup with a 15 s timeout, retries after 1, 2, 4 and 8 s, then a visible
 "Comments couldn't load" with Try again. A reconnect starts over, and a
 replaced replica cancels its lookup. Offline, the local record's comments
@@ -1825,7 +1825,7 @@ viewer shows no comments.
 ## Sources document
 
 The Page title has a read-only sources line outside the content document
-([viewer/SourcesLine.jsx](viewer/SourcesLine.jsx)). It reads the session's
+([viewer/SourcesLine.tsx](viewer/SourcesLine.tsx)). It reads the session's
 source store, including unused sources, and uses the existing host-document
 lookup machine to discover the first source while a Page is already open.
 On a visible, connected Page without sources, this holds lookup demand:
@@ -1939,8 +1939,8 @@ reader that syncs it sees each source's `producer.by` and every earlier
 writer in its changes, as comment authors are visible to comment readers.
 
 The viewer declares `pages.sources:1` and syncs the document read-only
-([viewer/host-doc-replica.mjs](viewer/host-doc-replica.mjs), with its states in
-[viewer/host-doc-open-machine.mjs](viewer/host-doc-open-machine.mjs)). Each
+([viewer/host-doc-replica.ts](viewer/host-doc-replica.ts), with its states in
+[viewer/host-doc-open-machine.ts](viewer/host-doc-open-machine.ts)). Each
 connection the host admits brings its discovery, which moves the machine:
 no `documents.sources` is `absent` and looks nothing up; a descriptor at a
 format this build doesn't read is `unreadable`; a discovery without a
@@ -1979,7 +1979,7 @@ eviction runs only while the repo still holds that answer and no replica has
 the document installed. A Page with no sources and nothing asking looks
 nothing up.
 
-The Page's source store ([viewer/page-source-store.mjs](viewer/page-source-store.mjs))
+The Page's source store ([viewer/page-source-store.ts](viewer/page-source-store.ts))
 projects the document's readable sources by id, skipping an entry the host
 would refuse as `invalid_source`. `versions(ids)` emits only when one of
 those sources changes. `resolve` turns `{ source_id }`, `{ source_id,
@@ -2290,7 +2290,7 @@ bytes and sets that key, so the listener fires and local state is kept. A
 widget with no such listener is mounted again with the new bytes. A title change
 relabels the view in place, and a rewrite that changes only the view's
 revision or writer does nothing visible
-([viewer/anywidget-view.mjs](viewer/anywidget-view.mjs) `planChange`). A data
+([viewer/anywidget-view.ts](viewer/anywidget-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
 says so beside the view. Local
 interactions are neither shared nor persisted; agents cannot observe them.
@@ -2353,7 +2353,7 @@ is a bare HTTPS origin; any other value answers 500 for app shells. To mount an
 executable view, the viewer fetches a manifest from the library origin (that
 one, or its own), checks its sha256, and sends the frame a library map of
 absolute URLs on that origin, with each catalog module's integrity from the
-manifest ([viewer/library-catalog.mjs](viewer/library-catalog.mjs)). The frame
+manifest ([viewer/library-catalog.ts](viewer/library-catalog.ts)). The frame
 host accepts a map only on the library origin it is given
 (`@nteract/output-frame` `libraryOrigin`). The catalog's
 `@nteract/sift/parquet` entry carries `sift.wasm`'s sha256 and fetches the wasm
@@ -2502,13 +2502,13 @@ overlap. Nothing else on a file object is part of the interface.
 
 A table comes from the page: it fetches the file through the Page's byte
 cache, which gives each version's normalized bytes
-([viewer/normalized-bytes.mjs](viewer/normalized-bytes.mjs)): a Parquet file
+([viewer/normalized-bytes.ts](viewer/normalized-bytes.ts)): a Parquet file
 as it is, and a CSV converted once to Arrow IPC by `@nteract/sift-csv`
-([viewer/csv-arrow.mjs](viewer/csv-arrow.mjs)). `csv()` converts a file of any
+([viewer/csv-arrow.ts](viewer/csv-arrow.ts)). `csv()` converts a file of any
 media type that way. Parquet is decoded with Sift's `parquetToArrowStream`;
 both stay within the limits charts use (250,000 rows, 256 columns, 128 MiB
 decoded, 5 MiB of input). The Arrow stream becomes a ColumnSet
-([viewer/parquet-columns.mjs](viewer/parquet-columns.mjs)). It keeps the
+([viewer/parquet-columns.ts](viewer/parquet-columns.ts)). It keeps the
 newest 4 per asset id and format, so views of one file decode it once, and
 sends each frame its own copy.
 
@@ -2592,16 +2592,16 @@ from Arrow JS on purpose:
 ### Drawing a view
 
 The editor, editable or read-only, draws each `view` node as its chart
-([viewer/wordgard-views.mjs](viewer/wordgard-views.mjs)). Cards and previews
+([viewer/wordgard-views.ts](viewer/wordgard-views.ts)). Cards and previews
 draw the node's own figure naming its view id, and load no chart code. Near
 the viewport an embed loads the chart embed chunk
-([viewer/view-chart.mjs](viewer/view-chart.mjs): the `@nteract/output-frame`
+([viewer/view-chart.ts](viewer/view-chart.ts): the `@nteract/output-frame`
 host adapter and `ColumnSet` decoder) and holds its view while the chart is mounted.
 
 The viewer opens each held view's document read-only by its derived id on the
-live connection ([viewer/view-replicas.mjs](viewer/view-replicas.mjs)), with
+live connection ([viewer/view-replicas.ts](viewer/view-replicas.ts)), with
 the sources document's lookup machine
-([viewer/host-doc-open-machine.mjs](viewer/host-doc-open-machine.mjs)): a view
+([viewer/host-doc-open-machine.ts](viewer/host-doc-open-machine.ts)): a view
 whose document doesn't exist yet, such as one written while the tab is open,
 is looked up again once per look-again window while its embed holds it. The
 document is read with the host's reader
@@ -2615,9 +2615,9 @@ draws.
 Each data name resolves through the Page's source store: `{ source_id }`
 follows the source, and `{ source_id, revision }` reads that revision's
 history state. Each source version is fetched and decoded once
-([viewer/view-arrow.mjs](viewer/view-arrow.mjs)) and passed into the
+([viewer/view-arrow.ts](viewer/view-arrow.ts)) and passed into the
 cross-origin `@nteract/output-frame` sandbox as a `ColumnSet` file, where the
-`@nteract/vega-chart` catalog module ([viewer/vega-frame.mjs](viewer/vega-frame.mjs))
+`@nteract/vega-chart` catalog module ([viewer/vega-frame.ts](viewer/vega-frame.ts))
 renders the interactive Vega-Lite chart with `vega-interpreter` and per-item
 SVG sanitization. The chart sits in the text column with no card around it.
 A single or layered spec with no width, or `width: "container"`, fills the
@@ -3083,7 +3083,7 @@ budget, and allows concurrent reads to succeed.
 Every editor transaction is one Automerge change, and the browser stores it in
 IndexedDB at once. Sending is grouped: the backend's `scheduleLocalSync` hook
 hands each local store's sync round
-to [outbound-sync-machine.mjs](viewer/outbound-sync-machine.mjs). A round and
+to [outbound-sync-machine.ts](viewer/outbound-sync-machine.ts). A round and
 the newest caret go out 30 ms after typing pauses, and every 100 ms while it
 doesn't. The window losing focus, `beforeunload`, a save receipt and leaving
 the Page send at once. A hidden tab or `pagehide` sends what waits and stops
@@ -3298,7 +3298,7 @@ agent read and edit, comments, presence, image uploads and card uploads
 answer `409 document_format_unsupported`, and the viewer shows "This Page is
 stored in a format this version of Pages doesn't open. Its owner can delete
 it." with no reload. A tab that holds a cached copy keeps showing it read-only
-(the format gate, [viewer/format-gate.mjs](viewer/format-gate.mjs)): no
+(the format gate, [viewer/format-gate.ts](viewer/format-gate.ts)): no
 typing, formatting, paste, image, title or comment writes reach it, and the
 status reads "Read-only" with no Retry. A device with no cached copy shows
 the message and no Page. A retained creation intent for such a record installs
@@ -3319,7 +3319,7 @@ before every Page was plain. Its checkpoint is plain Automerge, so the tab
 restores it into a plain replica, unconfirmed edits included, and sends the
 host what it lacks. A local copy with no checkpoint this build can read is
 discarded; the Page opens from the host with a short notice
-(`LOCAL_COPY_DISCARDED` in [viewer/session.mjs](viewer/session.mjs)).
+(`LOCAL_COPY_DISCARDED` in [viewer/session.ts](viewer/session.ts)).
 
 A tab keeps its `sender` across reconnects, so a socket asking for an id an
 open connection holds for the same principal and driver is that tab
@@ -3490,7 +3490,7 @@ pinned, so it stays in view while the Page scrolls. It names the app, not
 The viewer splits into `app.js` (shell: header, account, sign-in, Page list)
 and content-hashed chunks under `/chunks/`:
 
-- **Boot & preloading (`viewer/editor-load-machine.mjs`, `viewer/wasm-preload.mjs`):**
+- **Boot & preloading (`viewer/editor-load-machine.ts`, `viewer/wasm-preload.ts`):**
   document routes (Pages, Project content) start the editor chunk and WASM
   preload in `<head>` at boot. Home (`/`) also starts at boot, with `theme.js`
   preloading Automerge WASM at `fetchpriority="low"` so library card images keep
@@ -3543,17 +3543,17 @@ write. It clears only when a host receipt includes all of its heads, or when the
 person confirms Discard unsaved edits. Records are keyed by account and Page id.
 
 Each Page session moves through the
-[viewer-session machine](viewer/session-machine.mjs): opening, open, paused
+[viewer-session machine](viewer/session-machine.ts): opening, open, paused
 (sign-in, access, Trash or access reload), draining while it is left, then
 checkpointing or closed. A refusal retires it instead: retiring while the
 archive writes, then retired or retireFailed; Try again moves a failed archive
 back to retiring. A failed capture is retireFailed with `held`: the backend
 stays until Try again or a leave. `PageSession.phase$` is that state in a
-[Store](viewer/store.mjs), and every lifecycle flag derives from it. A close
+[Store](viewer/store.ts), and every lifecycle flag derives from it. A close
 can grow while it runs (a late refusal adds its archive), so the close itself
 is private and `closeSettled()` is the only way to wait for it. The
-[SessionHost](viewer/session-host.mjs) owns the installed session and every
-session still closing. The [reload gate](viewer/reload-gate-machine.mjs) follows
+[SessionHost](viewer/session-host.ts) owns the installed session and every
+session still closing. The [reload gate](viewer/reload-gate-machine.ts) follows
 the host and each owned session's phase, so no caller registers a session with
 it, and keeps its records as plain data. Their tables,
 [viewer-session](test/fixtures/machines/viewer-session.json) and
@@ -3666,7 +3666,7 @@ and returns the same result twice. The JSON file is the contract a port to Rust
 would replay. [machine.test.mjs](test/machine.test.mjs) runs one table against
 both a machine and flag-style code.
 
-Viewer state lives in a [Store](viewer/store.mjs): one private
+Viewer state lives in a [Store](viewer/store.ts): one private
 `BehaviorSubject`, `snapshot()`, `update(fn)`, and `select(project, equals)`,
 which emits synchronously and then only on change. Components read
 `useStore(store, project, equals)`, built on React's
@@ -3954,7 +3954,7 @@ every read draws it as nothing, so its value never reaches Markdown, an
 outline, a card or HTML. A readable mark replaces a stored value of the
 same name: bold applied over a stored `strong: "yes"` stores `strong:
 true`, in the editor (`wordgardForeignMarks` in
-[viewer/wordgard-binding.mjs](viewer/wordgard-binding.mjs)) and through
+[viewer/wordgard-binding.ts](viewer/wordgard-binding.ts)) and through
 `format_match`. The foreign mark keeps its other entries, and removing
 the readable mark brings nothing back.
 
@@ -4013,7 +4013,7 @@ An aside (`PagesAside`) is a known container with no Markdown form. Any
 synced client can store one; no agent tool or Markdown import writes one.
 Pasted HTML from outside Pages makes none: the Page editor and the comment
 composer replace each `<aside>` by its content (`unwrapPastedAsides` in
-[viewer/clipboard-html.mjs](viewer/clipboard-html.mjs)), so its paragraphs
+[viewer/clipboard-html.ts](viewer/clipboard-html.ts)), so its paragraphs
 and lists land as ordinary blocks. An aside copied inside Pages carries
 `data-pages-aside` and pastes back as an aside. A stored aside reads and
 draws as before. Its Markdown is the
@@ -4585,12 +4585,12 @@ Library navigation, grouping, drafts, and view modes:
   non-canonical addresses. Back and Forward between library URLs update the
   mounted library directly (changing grouping alone sends no network request and
   preserves focus).
-- **Grouping & folding (`viewer/library-groups.mjs`, `viewer/library-folds.mjs`):**
+- **Grouping & folding (`viewer/library-groups.ts`, `viewer/library-folds.ts`):**
   groups organize loaded rows by Project (each Project, Your items, Shared with
   you; hides the Source column) or by last activity (Today, Yesterday, Previous
   7 days, Previous 30 days, each month of the last year, then each year, in
   order of first appearance, using `activityAt` = `content_updated_at ??
-  updated_at` from [listing.mjs](viewer/listing.mjs)). Each group heading is a
+  updated_at` from [listing.ts](viewer/listing.ts)). Each group heading is a
   disclosure button showing row count, with a `By date` / `By Project` switch in
   the toolbar. Folds persist per browser/account/grouping by group key in
   `localStorage["nteract.pages.folds"]` (max 4 accounts, 100 folds each), so
@@ -4975,7 +4975,7 @@ fetches up to 24 `page_ids` ([page-cards.mjs](worker/page-cards.mjs)):
   from "no card". The response carries `principal`.
 
 In grid mode, cards fetch lazily as they approach the viewport
-([page-cards.mjs](viewer/page-cards.mjs)):
+([page-cards.ts](viewer/page-cards.ts)):
 
 - **Batching & prioritization:** cards request within 400 px of the viewport.
   The initial paint dispatches immediately with no gather window; subsequent
@@ -4996,7 +4996,7 @@ In grid mode, cards fetch lazily as they approach the viewport
 
 The default library view (All, Last activity, no search, no Project) also paints
 from a browser-local device cache
-([library-device-cache.mjs](viewer/library-device-cache.mjs)):
+([library-device-cache.ts](viewer/library-device-cache.ts)):
 
 - **Storage & privacy:** stored in IndexedDB `pages-library-cache` at
   `library/v1/<principal>` (versioned key so format changes read nothing old).
@@ -5009,7 +5009,7 @@ from a browser-local device cache
   bound).
 - **Paint, revalidation & expiry:** once the session names the account, the
   library reads the cache alongside `list_pages`. If cached rows arrive first
-  ([listing-machine.mjs](viewer/listing-machine.mjs) `revalidating`), the live
+  ([listing-machine.ts](viewer/listing-machine.ts) `revalidating`), the live
   answer replaces them in place by Page ID (dropping unlisted rows and updating
   titles/times). Failed, stalled, or late cache reads change nothing; a failed
   first-page fetch over cached rows keeps owned rows with **Try again**
@@ -5019,14 +5019,14 @@ from a browser-local device cache
   fresh first-page responses, never extended by card answers, Trash, or renames);
   expired, missing, non-numeric, or > 5-minute-future `saved_at` records are
   discarded on read.
-- **Card rendering:** [PageCardPreview.jsx](viewer/PageCardPreview.jsx) renders
+- **Card rendering:** [PageCardPreview.tsx](viewer/PageCardPreview.tsx) renders
   through PagePreview's inert allowlist (no links, controls, or images) at
   reading width, scaled with `transform: scale()`, `aria-hidden`, and pointer
   events disabled (the card's link carries the title).
 
 In-tab caches, picker walks, and `401` recovery:
 
-- **Shared `list_projects` & in-memory listing cache (`viewer/project-list.mjs`, `viewer/listing-cache.mjs`):**
+- **Shared `list_projects` & in-memory listing cache (`viewer/project-list.ts`, `viewer/listing-cache.ts`):**
   a library visit sends one `list_pages` for its view. `list_projects` shares
   one in-flight request per account across the Project filter, Browse picker,
   Move to…, and `/projects` page 1. The first page of each viewed library filter
@@ -5038,13 +5038,13 @@ In-tab caches, picker walks, and `401` recovery:
   patches local renames, drops trashed/hidden Pages, invalidates owned views on
   create/move/restore, and guards write-backs with a cache revision so in-flight
   listings cannot restore dropped rows.
-- **`401` & cross-account recovery (`viewer/signed-out-recovery.mjs`):**
+- **`401` & cross-account recovery (`viewer/signed-out-recovery.ts`):**
   sign-out, account switch, and any `401` clear the listing cache and Projects.
   A `401` rechecks the session and, if the same account answers, refetches
   Projects; a wrong-account answer runs the same recovery without clearing
   state. Recoveries serialize and retry at most twice consecutively on repeated
   `401` or wrong-account answers to prevent loops.
-- **Browse picker (`viewer/picker-walk.mjs`):** walks all Pages via `list_pages`
+- **Browse picker (`viewer/picker-walk.ts`):** walks all Pages via `list_pages`
   cursors (max 10 requests) fresh on each open for the signed-in account.
   Closing aborts in-flight requests (ignoring their replies, including `401`).
   Sign-out or account change closes the picker; a `401` clears rows and keeps it
@@ -5061,17 +5061,17 @@ In-tab caches, picker walks, and `401` recovery:
 
 The JSON card can't draw a diagram, a table's rows or highlighted code. The
 Page owner's own browser can, so it draws them. Other tabs do nothing:
-[card-capture.mjs](viewer/card-capture.mjs) starts only once the session
+[card-capture.ts](viewer/card-capture.ts) starts only once the session
 shows the owner's write access. While the owner's tab is visible, it rebuilds
 the card's `card_hash` from its local document with the host's code. When
 that hash differs from the stored image's, it waits for 3 s with no edit or
 input (pointer, key, wheel or scroll), then renders the card's blocks
 read-only. The renderer
-([card-shell.mjs](viewer/card-shell.mjs)) uses the editor's own widgets in a
+([card-shell.ts](viewer/card-shell.ts)) uses the editor's own widgets in a
 hidden same-origin iframe, light and dark. It rasterizes them with
 `modern-screenshot`, a lazy chunk loaded on the first capture, at
 640×480 CSS px and one device pixel per CSS pixel
-([card-raster.mjs](viewer/card-raster.mjs)): the grid draws a card at most
+([card-raster.ts](viewer/card-raster.ts)): the grid draws a card at most
 about 300 CSS px wide, so 640×480 covers it at 2x. It uploads WebP at quality
 0.86, or PNG where the browser has no WebP encoder (Safari). A capture starts at most once every two minutes, never on
 Save-Data or under 2 GB of device memory, and never runs beside another one. A
@@ -5082,7 +5082,7 @@ learns the stored hash from one `GET /api/pages/:id/card-image` when the Page
 opens, then from each upload's answer.
 
 The owner's library also redraws stored images larger than 640×480, such as
-1280×960 ones drawn at 2x ([card-shrink.mjs](viewer/card-shrink.mjs)). A grid
+1280×960 ones drawn at 2x ([card-shrink.ts](viewer/card-shrink.ts)). A grid
 card whose row is one of the account's own Pages reports each card image it
 loaded; one wider or taller than a capture offers its Page to a pass that
 loads as a lazy chunk on the first offer. The pass works one Page at a time,
@@ -5572,13 +5572,13 @@ their hosts load.
 **In the library.** A non-empty query in the library's search box also asks
 `search_pages` for ten results, on the title search's debounce and in its
 Project; a newer query aborts the request in flight
-([body-search.mjs](viewer/body-search.mjs)). Body search is bound to the
+([body-search.ts](viewer/body-search.ts)). Body search is bound to the
 account the library shows: it asks nothing while the account is unknown, and
 an answer whose `principal` is another account, or none, is discarded before
 any of its text is kept. Results with a section match show as an "In the text" section above the rows:
 the Page title, a "Shared with you" chip, the content time, and up to three
 matches, each with its heading trail and the matched words marked. A match opens
-the Page at its heading ([BodySearchSection.jsx](viewer/BodySearchSection.jsx)).
+the Page at its heading ([BodySearchSection.tsx](viewer/BodySearchSection.tsx)).
 Matching Projects appear in a "Projects" list above "In the text" when no
 Project filter is active. Server rows already shown in a fresh "In the text"
 result set are deduplicated from the rows below (unsynced local device rows stay
@@ -5597,7 +5597,7 @@ looks and requests as it does without body search.
 The body-search code is its own chunk, not on the home route's critical
 path: the library imports it on the first listed query, for an account the
 tab does not remember as having no body search, and asks `search_pages` once
-it has loaded ([body-search-loader.mjs](viewer/body-search-loader.mjs)).
+it has loaded ([body-search-loader.ts](viewer/body-search-loader.ts)).
 
 ### Progress and presence
 
@@ -5856,7 +5856,7 @@ keeps no marks.
 - **The count.** The library's **Inbox** control shows `unread.waiting`,
   the unread threads waiting on the person, from one `list_comment_inbox`
   call with `limit: 1`
-  ([comment-inbox-count.mjs](viewer/comment-inbox-count.mjs)). The call
+  ([comment-inbox-count.ts](viewer/comment-inbox-count.ts)). The call
   goes out after the library paints, beside its own listing, and again
   when the tab regains focus or becomes visible and on each return to the
   library. Nothing polls. A failed call shows the control without a
@@ -5875,7 +5875,7 @@ keeps no marks.
   sends `expected_principal`, the account whose rows or Page session it
   read, and a mark with no known account isn't sent. A 403
   `inbox_other_account` takes the same path.
-- **The screen.** `/inbox` ([Inbox.jsx](viewer/Inbox.jsx)) lists the
+- **The screen.** `/inbox` ([Inbox.tsx](viewer/Inbox.tsx)) lists the
   threads newest arrival first, grouped by Page where each Page first
   appears, with the Comments panel's rows. The view is the address's
   `view`: **For you** (`waiting`, the default and the bare `/inbox`) lists
@@ -5920,7 +5920,7 @@ keeps no marks.
   that arrives while the tab is hidden is marked when the tab shows again,
   if its thread still shows. A message the person wrote from the browser
   needs none. Marks for one Page within half a second share a request
-  ([comment-inbox-marks.mjs](viewer/comment-inbox-marks.mjs)). The
+  ([comment-inbox-marks.ts](viewer/comment-inbox-marks.ts)). The
   navigation never waits for one.
 - **Once each.** A mark the server kept (`held: true`) isn't sent again
   while the tab remembers it: the newest three per thread. A newer mark

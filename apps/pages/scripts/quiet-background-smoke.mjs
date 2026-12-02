@@ -19,7 +19,7 @@ assert.equal(new URL(origin).hostname, "localhost");
 const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-quiet-background";
 await mkdir(output, { recursive: true });
 
-// viewer/session-refresh-machine.mjs RENEW_MS and viewer/request.mjs
+// viewer/session-refresh-machine.ts RENEW_MS and viewer/request.ts
 // REQUEST_TIMEOUT_MS, which the fake clock steps through.
 const RENEW_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;

@@ -8,7 +8,7 @@ import {
   interpretAsDocumentId,
   stringifyAutomergeUrl,
 } from "../shared/automerge-url.mjs";
-import { PageSession } from "./session.mjs";
+import { PageSession } from "./session.ts";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
 import { orderedBlockIds } from "../model/order.mjs";
 import { blockAddress } from "../model/addresses.mjs";
@@ -17,9 +17,9 @@ import { commentThreads } from "../model/comments-doc.mjs";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { browser as syncBrowser, host as syncHost, until } from "../sync/test-helpers.mjs";
 import { framePipe } from "../sync/wire.mjs";
-import { createWordgardBinding } from "./wordgard-binding.mjs";
-import { createWordgardCollaboration } from "./wordgard-collaboration.mjs";
-import { threadLocation } from "./comment-thread-display.mjs";
+import { createWordgardBinding } from "./wordgard-binding.ts";
+import { createWordgardCollaboration } from "./wordgard-collaboration.ts";
+import { threadLocation } from "./comment-thread-display.ts";
 
 // What one remote change costs the browser, in work rather than time: a
 // Page shaped like a long working document receives edits from another
@@ -227,8 +227,8 @@ test("a remote change costs work in the blocks it touched, never a whole-documen
   t.after(() => editors.forEach(({ binding }) => binding.destroy()));
   // Every editor update recomputes its decorations; a selection change is
   // an update with no document change. The pointer over the Page looks up
-  // its heading anchors (HeadingAnchors.jsx), and the open comments panel
-  // places each thread under its headings (CommentsPanel.jsx).
+  // its heading anchors (HeadingAnchors.tsx), and the open comments panel
+  // places each thread under its headings (CommentsPanel.tsx).
   const update = () => {
     pageHeadingAnchors(session.doc);
     for (const thread of threads) threadLocation(session.doc, thread);

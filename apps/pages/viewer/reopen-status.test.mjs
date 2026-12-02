@@ -8,9 +8,9 @@ import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { SyncClient } from "../sync/client.mjs";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
-import { PageSession } from "./session.mjs";
-import { encodeSnapshot, listLocalPages, readLocalPage, writeLocalPage } from "./local-pages.mjs";
-import { store } from "./local-catalog.mjs";
+import { PageSession } from "./session.ts";
+import { encodeSnapshot, listLocalPages, readLocalPage, writeLocalPage } from "./local-pages.ts";
+import { store } from "./local-catalog.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -25,7 +25,7 @@ const roleAccess = (role) => ({
   canWrite: role === "owner" || role === "editor",
   canComment: role !== "viewer",
 });
-/** The replica a session opens for `role`: session.mjs replicaKey. */
+/** The replica a session opens for `role`: session.ts replicaKey. */
 const roleReplica = (role) =>
   `0:${role === "owner" || role === "editor" ? "writer" : role === "commenter" ? "commenter" : "reader"}`;
 

@@ -287,7 +287,7 @@ function breakable(db) {
   return broken;
 }
 
-/** Walk as the viewer's listing machine does (viewer/listing-machine.mjs): a
+/** Walk as the viewer's listing machine does (viewer/listing-machine.ts): a
  * next page that fails with `invalid_cursor` restarts the listing from its
  * first page, whose rows replace the ones shown. */
 async function viewerWalk(f, args, between, onCursor = () => {}) {

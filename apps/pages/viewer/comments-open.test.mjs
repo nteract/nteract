@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
-import { PageSession } from "./session.mjs";
+import { PageSession } from "./session.ts";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import { stampFeatures } from "../model/schema-features.mjs";
 import { VirtualTimeScheduler } from "rxjs";
-import { CATCH_UP_SHOW_MS } from "./catch-up-machine.mjs";
+import { CATCH_UP_SHOW_MS } from "./catch-up-machine.ts";
 
 // PageSession's interpreter for the comments-open machine: lookups with a
 // timeout, retries, a visible failure, and restarts on reconnect or replica

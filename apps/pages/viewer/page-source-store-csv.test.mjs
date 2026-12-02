@@ -1,5 +1,5 @@
 // CSV sources in the Page's source store: the byte cache converts each to
-// Arrow IPC once (normalized-bytes.mjs), and every reader, a table, a chart
+// Arrow IPC once (normalized-bytes.ts), and every reader, a table, a chart
 // or a module view, decodes those bytes.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -8,10 +8,10 @@ import { BehaviorSubject } from "rxjs";
 import { tableFromIPC } from "apache-arrow";
 import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
 import { CSV_MEDIA_TYPE } from "../shared/dataset-assets.mjs";
-import { PageSourceStore } from "./page-source-store.mjs";
-import { followSource } from "./source-follow.mjs";
-import { csvArrow as convertCsv } from "./csv-arrow.mjs";
-import { isParquet } from "./view-arrow.mjs";
+import { PageSourceStore } from "./page-source-store.ts";
+import { followSource } from "./source-follow.ts";
+import { csvArrow as convertCsv } from "./csv-arrow.ts";
+import { isParquet } from "./view-arrow.ts";
 
 const PAGE = "0b9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const asset = (char) => char.repeat(64);

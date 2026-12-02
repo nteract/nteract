@@ -1,6 +1,6 @@
 // @ts-check
 // A Page's card: the first screen of its content as a small JSON bundle the
-// library grid draws in a scaled box (viewer/PageCardPreview.jsx). The Page
+// library grid draws in a scaled box (viewer/PageCardPreview.tsx). The Page
 // host builds it from its document and stores it beside the Page's images
 // (worker/page-card-writer.mjs); `page_cards` serves it to readers the
 // Catalog has checked.
@@ -58,7 +58,7 @@ export const CARD_VERSION = 1;
  * The builder's own version, hashed into `card_hash`. Bump it whenever this
  * module renders the same document differently (an override, a placeholder,
  * the budget), so each Page's next flush rewrites its stored card. Bump it
- * too when the card shell (viewer/card-shell.mjs) draws the same card
+ * too when the card shell (viewer/card-shell.ts) draws the same card
  * differently: the owner's tab redraws an image only for a new hash. It
  * isn't the bundle's `v`: readers don't need to know it.
  */

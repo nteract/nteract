@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { VirtualTimeScheduler } from "rxjs";
-import { CLOCK_PERIOD_MS, Clock } from "./clock.mjs";
+import { CLOCK_PERIOD_MS, Clock } from "./clock.ts";
 
 /** A scheduler whose clock is also the Clock's `now`. flush() runs every
  * action due up to maxFrames; raising maxFrames advances virtual time. */

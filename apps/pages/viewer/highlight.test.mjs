@@ -9,13 +9,13 @@ import { richFromSource } from "../model/richtext-test-support.mjs";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
 import { projectComments } from "../model/comments.mjs";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { schema, decode, Strong } from "./wordgard-model.mjs";
+import { schema, decode, Strong } from "./wordgard-model.ts";
 import {
   createWordgardBinding,
   insertPlainLineBreak,
   wordgardCodeNewlines,
-} from "./wordgard-binding.mjs";
-import { clearHighlight, selectionHighlight, setHighlight, toggleHighlight } from "./highlight.mjs";
+} from "./wordgard-binding.ts";
+import { clearHighlight, selectionHighlight, setHighlight, toggleHighlight } from "./highlight.ts";
 
 function setup(markdown) {
   let doc = A.change(A.from({ blocks: { one: { markdown } } }), (d) => richFromSource(d, "one"));
@@ -277,7 +277,7 @@ test("unformatting code text keeps its Automerge characters, cursors and comment
 // text replacement creates new Automerge characters, so comments and cursors
 // anchored there detach. Every formatting-only command must keep every one.
 test("every formatting-only command keeps every Automerge cursor in prose and code", async () => {
-  const { Emphasis, Code, PagesLink } = await import("./wordgard-model.mjs");
+  const { Emphasis, Code, PagesLink } = await import("./wordgard-model.ts");
   // Each command must actually dispatch. Recolor and clear start from a
   // highlighted selection, and the expected marks are checked afterwards.
   const dispatched = (editor, command, value) =>

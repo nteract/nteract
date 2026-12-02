@@ -1,6 +1,6 @@
 {
   "machine": "viewer-sync-status",
-  "description": "What one viewer PageSession's status line says about receipts and the native connection. Remote changes sync; only local edits save. A save stays quiet for its first 2 s and shows Saving only after that, or at once after a failed receipt. Runs against viewer/sync-status-machine.mjs in viewer/sync-status-machine.test.mjs.",
+  "description": "What one viewer PageSession's status line says about receipts and the native connection. Remote changes sync; only local edits save. A save stays quiet for its first 2 s and shows Saving only after that, or at once after a failed receipt. Runs against viewer/sync-status-machine.ts in viewer/sync-status-machine.test.mjs.",
   "states": [
     "idle",
     "syncing",

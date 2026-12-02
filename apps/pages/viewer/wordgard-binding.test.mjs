@@ -47,7 +47,7 @@ import {
   PagesHighlight,
   decode,
   encode,
-} from "./wordgard-model.mjs";
+} from "./wordgard-model.ts";
 import { MARK_REGISTRY } from "../model/marks.mjs";
 import FEATURE_FILE from "../model/features.json" with { type: "json" };
 import {
@@ -63,8 +63,8 @@ import {
   wordgardForeignMarks,
   wordgardHistory,
   wordgardListStarts,
-} from "./wordgard-binding.mjs";
-import { projectChanges } from "./wordgard-projection.mjs";
+} from "./wordgard-binding.ts";
+import { projectChanges } from "./wordgard-projection.ts";
 const fixture = (markdown = "hello 🌊 world") =>
   replicaOf(A.change(A.from({ blocks: { one: { markdown } } }), (d) => richFromSource(d, "one")));
 /** A replica of `doc` that publishes its own and received changes. */

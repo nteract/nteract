@@ -4,7 +4,7 @@ import { readFile, mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.mjs";
-import { resolveCommentDraft } from "../viewer/comment-draft.mjs";
+import { resolveCommentDraft } from "../viewer/comment-draft.ts";
 
 const origin = process.env.PAGES_ORIGIN;
 assert.equal(new URL(origin).hostname, "localhost");

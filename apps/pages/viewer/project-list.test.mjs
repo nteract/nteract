@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runTable } from "../shared/machine-test.mjs";
-import { ProjectList, REJECT, projectListMachine } from "./project-list.mjs";
+import { ProjectList, REJECT, projectListMachine } from "./project-list.ts";
 
 const idle = { name: "idle" };
 const loading = (principal = "alice", key = "k1") => ({ name: "loading", principal, key });

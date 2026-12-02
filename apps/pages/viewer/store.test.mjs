@@ -16,7 +16,7 @@ import {
 } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
 import { reconnect } from "../test/example-reconnect.mjs";
-import { Store, useStore } from "./store.mjs";
+import { Store, useStore } from "./store.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>");
 const saved = new Map();

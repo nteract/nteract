@@ -1,6 +1,6 @@
 // Unit tests for the @nteract/output-frame Vega-Lite chart host adapter
-// (viewer/vega-chart.mjs) and the frame-side interactive Vega-Lite renderer
-// (viewer/vega-frame.mjs).
+// (viewer/vega-chart.ts) and the frame-side interactive Vega-Lite renderer
+// (viewer/vega-frame.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -8,7 +8,7 @@ import { of } from "rxjs";
 import { checkColumnSet } from "@nteract/output-frame/column-set";
 import { CHART_MAX_CELLS, CHART_MAX_ROWS } from "../shared/chart-spec.mjs";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.mjs";
-import { chartSnapshot, mount, toColumnSet } from "./vega-chart.mjs";
+import { chartSnapshot, mount, toColumnSet } from "./vega-chart.ts";
 import {
   cleanItem,
   compileChart,
@@ -21,7 +21,7 @@ import {
   sizedSpec,
   textLimits,
   themeConfig,
-} from "./vega-frame.mjs";
+} from "./vega-frame.ts";
 
 const SPEC = {
   data: { name: "Sales_2026" },

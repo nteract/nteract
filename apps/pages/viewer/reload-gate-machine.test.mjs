@@ -6,9 +6,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
-import { ReloadGate } from "./build-freshness.mjs";
-import { SessionHost } from "./session-host.mjs";
-import { FakeSession, deferred, manualTimers } from "./session-fixture.mjs";
+import { ReloadGate } from "./build-freshness.ts";
+import { SessionHost } from "./session-host.ts";
+import { FakeSession, deferred, manualTimers } from "./session-fixture.ts";
 import { reject } from "../shared/machine.mjs";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
 import {
@@ -16,7 +16,7 @@ import {
   SAVE_BEFORE_RELOAD_MS,
   reloadGateMachine,
   reloadGateSpec,
-} from "./reload-gate-machine.mjs";
+} from "./reload-gate-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/reload-gate.json", import.meta.url);
 

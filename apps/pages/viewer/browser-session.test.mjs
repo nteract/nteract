@@ -2,17 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { filter, firstValueFrom } from "rxjs";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
-import { maintainBrowserSession } from "./browser-session.mjs";
-import { sessionRefreshMachine } from "./session-refresh-machine.mjs";
-import { OUTAGE_MS } from "./reconnect-machine.mjs";
+import { maintainBrowserSession } from "./browser-session.ts";
+import { sessionRefreshMachine } from "./session-refresh-machine.ts";
+import { OUTAGE_MS } from "./reconnect-machine.ts";
 import {
   SERVER_UNREACHABLE,
   SESSION_ENDED,
   screenBanners,
   sessionAnswerNotice,
   sessionCheckBanner,
-} from "./alerts.mjs";
-import { REQUEST_TIMEOUT_MS, request as pagesRequest } from "./request.mjs";
+} from "./alerts.ts";
+import { REQUEST_TIMEOUT_MS, request as pagesRequest } from "./request.ts";
 
 const TABLE = new URL("../test/fixtures/machines/session-refresh.json", import.meta.url);
 const identity = { principal: "one", displayName: "Kyle" };
@@ -294,7 +294,7 @@ test("a transient failure while signed out waits for a retry", async (t) => {
 });
 
 /**
- * A tab's session check as main.jsx shows it: the notice sessionCheckBanner
+ * A tab's session check as main.tsx shows it: the notice sessionCheckBanner
  * or sessionAnswerNotice picks, set by each answer. The server answers
  * through request(), so gateway pages and refusals classify as they do live.
  * `at` is the fake monotonic clock.
@@ -480,7 +480,7 @@ test("a wall-clock jump during a session-check outage neither hides nor hastens 
 });
 
 test("the default outage clock ignores wall-clock jumps", async (t) => {
-  const { monotonicNow } = await import("./monotonic.mjs");
+  const { monotonicNow } = await import("./monotonic.ts");
   t.mock.timers.enable({ apis: ["Date"], now: 86_400_000 });
   const before = monotonicNow();
   t.mock.timers.setTime(Date.now() + 3_600_000);

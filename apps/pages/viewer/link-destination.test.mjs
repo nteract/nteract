@@ -7,7 +7,7 @@ import {
   linkDestination,
   openInNewTab,
   wantsNewTab,
-} from "./link-destination.mjs";
+} from "./link-destination.ts";
 
 const base = "https://pages.example/p/example";
 

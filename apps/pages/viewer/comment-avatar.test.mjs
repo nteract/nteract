@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const bundled = await build({
   stdin: {
     contents:
-      'export { Avatar, MessageAuthor } from "./CommentThreadParts.jsx"; export { ViewerProfile, CommentAuthorPictures } from "./ProfilePicture.jsx";',
+      'export { Avatar, MessageAuthor } from "./CommentThreadParts.tsx"; export { ViewerProfile, CommentAuthorPictures } from "./ProfilePicture.tsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
   },
   bundle: true,

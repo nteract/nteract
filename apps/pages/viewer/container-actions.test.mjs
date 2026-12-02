@@ -7,7 +7,7 @@ import {
   moveDestinations,
   movePage,
   parentChoices,
-} from "./container-actions.mjs";
+} from "./container-actions.ts";
 
 /** A fake tool caller that records calls and answers from `answers`. */
 function caller(answers) {
