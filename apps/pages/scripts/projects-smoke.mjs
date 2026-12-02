@@ -1309,16 +1309,23 @@ try {
   await narrow.setViewportSize({ width: 320, height: 844 });
   const createButton = narrow.getByRole("button", { name: "New Page", exact: true });
   const createBox = await createButton.boundingBox();
-  assert.ok(createBox.x >= 0 && createBox.x + createBox.width <= 320);
+  assert.ok(createBox && createBox.x >= 0 && createBox.x + createBox.width <= 320, "New Page fits");
   assert.ok(await narrow.evaluate(() => document.documentElement.scrollWidth <= 320));
   const trashTab = narrow.getByRole("button", { name: "Trash", exact: true });
   await trashTab.scrollIntoViewIfNeeded();
   const trashBox = await trashTab.boundingBox();
-  assert.ok(trashBox.x >= 0 && trashBox.x + trashBox.width <= 320);
+  assert.ok(
+    trashBox && trashBox.x >= 0 && trashBox.x + trashBox.width <= 320,
+    "Trash scrolls into view",
+  );
   await narrow.setViewportSize({ width: 641, height: 844 });
   const searchBox = await narrow.getByRole("search").boundingBox();
   const inboxBox = await narrow.getByRole("link", { name: /^Inbox/ }).boundingBox();
-  assert.ok(searchBox.x + searchBox.width <= inboxBox.x, "Inbox clears the search field");
+  assert.ok(searchBox && searchBox.width >= 120, "Search remains wide enough to type");
+  assert.ok(
+    inboxBox && searchBox.x + searchBox.width <= inboxBox.x,
+    "Inbox clears the search field",
+  );
   await narrow.setViewportSize({ width: 390, height: 844 });
   const width = await narrow.evaluate(() => [
     document.documentElement.scrollWidth,
@@ -1467,7 +1474,7 @@ try {
     const { memberContext, tab, teamList } = await memberTab("bob@localhost");
     await expect(teamList.getByRole("button", { name: "New Page" })).toHaveCount(0);
     await tab.goto(`${origin}/?show=owned&project=${team.project_id}`);
-    await expect(tab.getByRole("link", { name: "Open Project" })).toBeVisible();
+    await expect(tab.getByRole("link", { name: "Open Project", exact: true })).toBeVisible();
     await tab.getByRole("button", { name: "New Page", exact: true }).click();
     await expect(tab.getByLabel("Page title")).toBeFocused({ timeout: 30000 });
     const created = pageIdOf(tab.url());
