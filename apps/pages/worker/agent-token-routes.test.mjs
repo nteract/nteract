@@ -59,7 +59,8 @@ async function mcp(env, token, name, args) {
 
 /** create_project, delete_project preview, then confirm, all as `token`. */
 async function createAndDelete(env, token) {
-  const created = await mcp(env, token, "create_project", {
+  const created = await mcp(env, token, "manage_project", {
+    action: "create",
     title: "Retiring",
     nonce: crypto.randomUUID(),
   });
@@ -116,13 +117,14 @@ test("a Kilo agent token previews and confirms delete_project", async (t) => {
 /** A Project member adds a Page to the owner's Project: the member's Catalog
  * forwards the creation to the owner's. */
 async function memberCreates(env, { ownerToken, memberToken, member }) {
-  const created = await mcp(env, ownerToken, "create_project", {
+  const created = await mcp(env, ownerToken, "manage_project", {
+    action: "create",
     title: "Shared",
     nonce: crypto.randomUUID(),
   });
   assert.equal(created.isError, false, JSON.stringify(created.body));
   const projectId = created.body.project_id;
-  const shared = await mcp(env, ownerToken, "manage_project_access", {
+  const shared = await mcp(env, ownerToken, "manage_access", {
     project_id: projectId,
     action: "set_role",
     principal: member,

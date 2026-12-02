@@ -17,12 +17,50 @@ import { HttpError } from "./auth.mjs";
 
 // SEARCH_TOOL is listed only where search is on; its operation
 // takes the same arguments wherever it is called.
-const SCHEMA_ARGUMENTS = new Map(
-  [...tools, SEARCH_TOOL].map((tool) => [
+const SCHEMA_ARGUMENTS = new Map([
+  ...[...tools, SEARCH_TOOL].map((tool) => [
     tool.name,
     Object.keys(tool.inputSchema.properties ?? {}),
   ]),
-);
+  // Internal operations fronted by consolidated MCP tools (get_access,
+  // manage_access, list_projects, manage_project) and still called directly
+  // over /api/tools and REST routes.
+  ["get_page_access", ["page_id"]],
+  [
+    "manage_page_access",
+    [
+      "page_id",
+      "action",
+      "email",
+      "principal",
+      "role",
+      "invite_id",
+      "domain",
+      "organization_id",
+      "expected_revision",
+      "nonce",
+    ],
+  ],
+  ["get_project_access", ["project_id"]],
+  [
+    "manage_project_access",
+    [
+      "project_id",
+      "action",
+      "email",
+      "invite_id",
+      "principal",
+      "role",
+      "organization_id",
+      "expected_revision",
+      "nonce",
+    ],
+  ],
+  ["create_project", ["title", "description", "nonce"]],
+  ["get_project", ["project_id"]],
+  ["list_projects", ["cursor", "limit"]],
+  ["update_project", ["project_id", "title", "description", "expected_revision", "nonce"]],
+]);
 
 /**
  * delete_page's browser guard. A browser holds Automerge heads, never a

@@ -226,7 +226,7 @@ async function waitingThread(pageId, alice, { passage, body, reply }) {
     nonce: crypto.randomUUID(),
     operations: [{ op: "insert_markdown", markdown: `${FILLER}\n\n${passage}` }],
   });
-  await mcp("manage_page_access", {
+  await mcp("manage_access", {
     page_id: pageId,
     action: "set_role",
     principal: alice,

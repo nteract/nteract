@@ -132,7 +132,7 @@ test("CLEAR reaches the Page as null, over MCP, the tools route and REST, and nu
       g.env,
     );
   for (const role of [CLEAR, null]) {
-    assert.equal((await sent(() => g.mcp("manage_page_access", access(role)))).role, null);
+    assert.equal((await sent(() => g.mcp("manage_access", access(role)))).role, null);
     assert.equal(
       (await sent(() => g.tool("bearer", "manage_page_access", access(role)))).role,
       null,
@@ -140,7 +140,7 @@ test("CLEAR reaches the Page as null, over MCP, the tools route and REST, and nu
     assert.equal((await sent(() => rest(access(role)))).role, null);
   }
   assert.equal((await sent(() => rest(access("viewer")))).role, "viewer");
-  assert.equal((await sent(() => g.mcp("manage_page_access", access("editor")))).role, "editor");
+  assert.equal((await sent(() => g.mcp("manage_access", access("editor")))).role, "editor");
 
   const setNode = (align) => ({
     op: "set_node",
@@ -219,6 +219,7 @@ test("every /api/tools operation declares the arguments it takes", () => {
   );
   assert.deepEqual(schemaless.sort(), [
     "list_comment_inbox",
+    "manage_project_access",
     "mark_comment_inbox_read",
     "page_cards",
     "read_page_presence",
@@ -226,11 +227,39 @@ test("every /api/tools operation declares the arguments it takes", () => {
     "report_page_progress",
   ]);
   for (const name of schemaless) assert.ok(allowedArguments(name, "http-tools").size > 0, name);
-  // Over MCP an operation takes exactly its schema.
-  for (const tool of tools)
+  // Over MCP an operation takes its schema (list_projects routes project_id to
+  // get_project at the MCP edge, so the underlying host operation takes only cursor/limit).
+  for (const tool of tools) {
+    const expected = Object.keys(tool.inputSchema.properties ?? {})
+      .filter((key) => !(tool.name === "list_projects" && key === "project_id"))
+      .sort();
     assert.deepEqual(
       [...allowedArguments(tool.name, "mcp", { credentialKind: "oidc" })].sort(),
-      Object.keys(tool.inputSchema.properties ?? {}).sort(),
+      expected,
       tool.name,
     );
+  }
+
+  // Consolidated MCP schemas stay in lockstep with the union of their underlying
+  // host operation allowlists, so adding a field to one can never silently drift.
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  const union = (ops, extra = []) =>
+    [
+      ...new Set([
+        ...extra,
+        ...ops.flatMap((op) => [...allowedArguments(op, "mcp", { credentialKind: "oidc" })]),
+      ]),
+    ].sort();
+  for (const [mcpName, hostOps, extra] of [
+    ["get_access", ["get_page_access", "get_project_access"], []],
+    ["manage_access", ["manage_page_access", "manage_project_access"], []],
+    ["list_projects", ["list_projects", "get_project"], []],
+    ["manage_project", ["create_project", "update_project"], ["action"]],
+  ]) {
+    assert.deepEqual(
+      Object.keys(byName.get(mcpName).inputSchema.properties ?? {}).sort(),
+      union(hostOps, extra),
+      `${mcpName} schema properties must equal union of ${hostOps.join(" + ")}`,
+    );
+  }
 });

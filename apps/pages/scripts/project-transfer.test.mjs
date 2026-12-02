@@ -39,7 +39,7 @@ const KEY = "pages-test-key-0123456789";
 const quick = { sleep: async () => {}, now: () => Date.parse("2026-11-01T00:00:00Z") };
 // A rerun once the target may have collected the first run's receipts.
 const expired = { ...quick, now: () => quick.now() + RECEIPT_WINDOW_MS };
-const MUTATIONS = new Set(["create_project", "create_page", "edit_page"]);
+const MUTATIONS = new Set(["manage_project", "create_page", "edit_page"]);
 test("theme body lifecycle transition table persists batch progress and rejects invalid events", () => {
   const operations = Array(EDIT_BATCH + 1).fill({ op: "set_image" });
   const installing = themeBodyTransition(null, { type: "plan", operations, revision: "r1" });
@@ -272,28 +272,29 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
         },
       };
     },
-    async list_projects() {
+    async list_projects(args = {}) {
+      if (args.project_id !== undefined) {
+        const project = projects.get(args.project_id);
+        return project
+          ? { ok: true, body: { ...project, revision: 0, role: "owner", owner: "anaconda:owner" } }
+          : fail("project_not_found");
+      }
       return {
         ok: true,
         body: {
-          projects: [...projects.values()].map(({ project_id, title, document_id }) => ({
-            project_id,
-            title,
-            document_id,
+          projects: [...projects.values()].map((project) => ({
+            ...project,
+            revision: 0,
             role: "owner",
+            owner: "anaconda:owner",
           })),
           next_cursor: null,
         },
       };
     },
-    async get_project(args) {
-      const project = projects.get(args.project_id);
-      return project
-        ? { ok: true, body: { ...project, revision: 0, role: "owner", owner: "anaconda:owner" } }
-        : fail("project_not_found");
-    },
-    create_project: (args) =>
-      idempotent("create_project", args, () => {
+    manage_project: (args) =>
+      idempotent("manage_project", args, () => {
+        if (args.action !== "create") return fail("invalid_arguments");
         const { project_id, content } = seedProject(args);
         return {
           ok: true,
@@ -1191,7 +1192,7 @@ test("a lost Project creation resumes the same Project", async () => {
   const { bundle } = await exportGuide();
   const target = fakePages(TARGET);
   const store = memoryStore();
-  target.hooks.dropResponse = (name) => name === "create_project";
+  target.hooks.dropResponse = (name) => name === "manage_project";
   await assert.rejects(
     importBundle(client(target, TARGET), bundle, { store, attempts: 1, ...quick }),
     (error) => error.uncertain,
@@ -1798,7 +1799,7 @@ test("an expired Project create is adopted only by explicit ID", async () => {
   const { bundle } = linkBundle();
   const target = fakePages(TARGET);
   const store = memoryStore();
-  target.hooks.dropResponse = (name) => name === "create_project";
+  target.hooks.dropResponse = (name) => name === "manage_project";
   await assert.rejects(
     importBundle(client(target, TARGET), bundle, { store, attempts: 1, ...quick }),
     (error) => error.uncertain,
@@ -2421,7 +2422,7 @@ test("a source or target whose Projects carry no document_id is refused before a
   const { bundle } = linkBundle();
   const target = fakePages(TARGET);
   target.hooks.before = (name) =>
-    name === "create_project"
+    name === "manage_project"
       ? { ok: true, body: { project_id: "prj_11111111-1111-4111-8111-111111111111", revision: 0 } }
       : undefined;
   await assert.rejects(
