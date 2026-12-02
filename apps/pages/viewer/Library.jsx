@@ -541,6 +541,8 @@ export function Library({
     [rows, textHitIds],
   );
   const projectsHeadingId = useId();
+  const titlesHeadingId = useId();
+  const showTitlesHeading = !!textSection?.results.length;
   const shownGroup = groupApplies(group, params.sort) ? group : null;
   const sections = useMemo(() => {
     const grouped = groupRows(
@@ -829,6 +831,7 @@ export function Library({
                     <button
                       type="button"
                       className="subtle-button library-matching-project-filter"
+                      aria-label={`Filter Pages in ${title}`}
                       onClick={() => choose({ projectId: project.project_id })}
                     >
                       Filter Pages
@@ -881,9 +884,11 @@ export function Library({
             <p className="muted index-status library-empty library-state">{emptyMessage(params)}</p>
           ))}
         {visibleRows.length > 0 && (
-          <>
-            {textSection && textSection.results.length > 0 && (
-              <h2 className="library-text-heading library-titles-heading">In titles</h2>
+          <section aria-labelledby={showTitlesHeading ? titlesHeadingId : undefined}>
+            {showTitlesHeading && (
+              <h2 id={titlesHeadingId} className="library-text-heading library-titles-heading">
+                In titles
+              </h2>
             )}
             <Rows
               sections={sections}
@@ -898,7 +903,7 @@ export function Library({
               cards={cards}
               shrink={shrink}
             />
-          </>
+          </section>
         )}
         {!view.failed && (
           <ListingFooter view={view} listing={listing} label="Pages" onRetry={onRetry} />
