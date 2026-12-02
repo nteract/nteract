@@ -1,22 +1,37 @@
+// @ts-check
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, Plus, Search, X } from "lucide-react";
 import { isPlainNavigation, projectPath } from "../shared/routes.mjs";
 import { groupAccent } from "./library-groups.mjs";
 
+/**
+ * @typedef {{
+ *   project_id: string;
+ *   title?: string | null;
+ *   description?: string | null;
+ *   role?: string | null;
+ *   synthetic?: boolean;
+ * }} ProjectSummary
+ */
+
 /** Inline chit cap before collapsing the rest into the searchable Projects menu. */
 export const PROJECT_INLINE_LIMIT = 5;
-/** Inline chits shown beside the "All projects" overflow menu. */
+/** Inline chits shown beside the "All Projects" overflow menu. */
 export const PROJECT_OVERFLOW_INLINE = 4;
 
 /** Split `projects` into inline chits and overflow count. When the active
  * filter lies past the cap, promote it into the first slot so the active
- * selection stays visible in the bar. */
+ * selection stays visible in the bar.
+ * @param {readonly ProjectSummary[] | null | undefined} projects
+ * @param {string | null | undefined} selectedProjectId
+ * @param {{ inlineLimit?: number; overflowInline?: number }} [options]
+ * @returns {{ inline: ProjectSummary[]; overflow: number }} */
 export function visibleProjects(
   projects,
   selectedProjectId,
   { inlineLimit = PROJECT_INLINE_LIMIT, overflowInline = PROJECT_OVERFLOW_INLINE } = {},
 ) {
-  const list = projects ?? [];
+  const list = projects ? [...projects] : [];
   if (list.length <= inlineLimit) return { inline: list, overflow: 0 };
   const top = list.slice(0, overflowInline);
   if (selectedProjectId && !top.some((project) => project.project_id === selectedProjectId)) {
@@ -29,12 +44,22 @@ export function visibleProjects(
   return { inline: top, overflow: list.length - top.length };
 }
 
+/** @param {string} projectId */
 function accentOf(projectId) {
   return groupAccent({ key: `project:${projectId}` }).accent;
 }
 
 /** Sift-style Project filter bar: inline chits up to PROJECT_INLINE_LIMIT,
- * and top chits + a searchable popover menu past that threshold. */
+ * and top chits + a searchable popover menu past that threshold.
+ * @param {{
+ *   projects?: readonly ProjectSummary[] | null;
+ *   selectedProjectId: string | null;
+ *   unknownProject?: boolean;
+ *   unavailable?: string | null;
+ *   onSelect: (projectId: string | null) => void;
+ *   onOpenProject?: (projectId: string) => void;
+ *   onCreateProject?: () => void;
+ * }} props */
 export function ProjectFilterBar({
   projects,
   selectedProjectId,
@@ -46,9 +71,9 @@ export function ProjectFilterBar({
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  const rootRef = useRef(null);
-  const triggerRef = useRef(null);
-  const inputRef = useRef(null);
+  const rootRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const triggerRef = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const inputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const noteId = useId();
   const popoverId = useId();
   const disabled = Boolean(unavailable);
@@ -87,9 +112,13 @@ export function ProjectFilterBar({
   useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
+    /** @param {PointerEvent} event */
     const onPointerDown = (event) => {
-      if (!rootRef.current?.contains(event.target)) setOpen(false);
+      if (!rootRef.current?.contains(/** @type {Node | null} */ (event.target))) {
+        setOpen(false);
+      }
     };
+    /** @param {KeyboardEvent} event */
     const onKeyDown = (event) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -104,16 +133,24 @@ export function ProjectFilterBar({
     };
   }, [open]);
 
+  /** @param {string} projectId */
   const toggleProject = (projectId) => {
     if (disabled) return;
     onSelect(selectedProjectId === projectId ? null : projectId);
   };
 
+  /** @param {string | null} projectId */
   const pickFromMenu = (projectId) => {
     setOpen(false);
     setFilter("");
     onSelect(projectId);
     triggerRef.current?.focus();
+  };
+
+  const togglePopover = () => {
+    if (disabled) return;
+    if (!open) setFilter("");
+    setOpen((was) => !was);
   };
 
   return (
@@ -157,15 +194,9 @@ export function ProjectFilterBar({
             aria-disabled={disabled || undefined}
             aria-describedby={unavailable ? noteId : undefined}
             title={unavailable ?? `Browse all ${list.length} Projects`}
-            onClick={() => {
-              if (disabled) return;
-              setOpen((was) => {
-                if (!was) setFilter("");
-                return !was;
-              });
-            }}
+            onClick={togglePopover}
           >
-            <span>All projects</span>
+            <span>All Projects</span>
             <span className="project-chit-count">{list.length}</span>
             <ChevronDown size={14} className="project-chit-chevron" aria-hidden="true" />
           </button>
@@ -182,7 +213,7 @@ export function ProjectFilterBar({
                   ref={inputRef}
                   type="search"
                   aria-label="Filter Projects"
-                  placeholder={`Filter ${list.length} projects…`}
+                  placeholder={`Filter ${list.length} Projects…`}
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
                 />

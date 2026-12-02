@@ -212,6 +212,17 @@ summary svg {
   justify-content: center;
   gap: 0.45rem;
 }
+a.subtle-button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.5rem;
+  text-decoration: none;
+}
+a.subtle-button:hover {
+  background: var(--accent);
+}
 .sr-only {
   position: absolute;
   width: 1px;
@@ -241,6 +252,7 @@ summary svg {
   grid-template-columns: minmax(0, 1fr) minmax(14rem, 28rem) minmax(0, 1fr);
   align-items: center;
   gap: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
 }
 .app-header.dashboard-header .header-navigation {
   justify-self: start;
@@ -256,6 +268,15 @@ summary svg {
   margin: 0;
   min-height: 40px;
   padding: 0.35rem 0.75rem;
+}
+.header-search input[type="search"]::-webkit-search-cancel-button,
+.project-popover-search input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.header-search input[type="search"]::-moz-search-clear-button,
+.project-popover-search input[type="search"]::-moz-search-clear-button {
+  display: none;
 }
 .header-search-clear {
   width: 26px;
@@ -2050,11 +2071,22 @@ span.unknown-node {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.inbox-heading-actions {
-  display: flex;
+.index-back-link {
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+.index-back-link:hover {
+  color: var(--foreground);
+}
+.index-back-link svg {
+  width: 15px;
+  height: 15px;
 }
 .trash-intro {
   margin: 0.5rem 0 1rem;
@@ -2355,7 +2387,7 @@ details.account-actions > div a:hover {
   text-decoration: underline;
 }
 
-/* Index routes (/pages, /projects) and the Home · All Pages · Projects nav.
+/* Index routes (/pages, /projects).
    Each row is one link the full width of the list, at least 56px tall. On
    /pages a row's Project chip is its own 28px link above the row link, in
    the Source column; phones hide that column and keep Name and Updated. */
@@ -2477,26 +2509,29 @@ details.account-actions > div a:hover {
 }
 .index-display {
   display: inline-flex;
-  gap: 0.15rem;
+  align-items: center;
+  gap: 2px;
   margin-inline-start: auto;
-  padding: 0.2rem;
-  border-radius: 0.65rem;
-  background: var(--accent);
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--card);
 }
 .index-display .index-display-button {
-  width: 34px;
-  height: 34px;
-  border-radius: 0.5rem;
+  width: 32px;
+  height: 30px;
+  border: 0;
+  border-radius: 0.35rem;
   color: var(--muted-foreground);
 }
-.index-display .index-display-button:hover:not(:disabled) {
-  background: transparent;
+.index-display .index-display-button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
   color: var(--foreground);
 }
-.index-display .index-display-button[aria-pressed="true"] {
-  background: var(--surface);
+.index-display .index-display-button[aria-pressed="true"],
+.index-display .index-display-button[aria-pressed="true"]:hover {
+  background: var(--accent);
   color: var(--foreground);
-  box-shadow: 0 1px 2px #0000001f;
 }
 .index-display .index-display-button:focus-visible {
   outline-offset: 1px;
@@ -2895,13 +2930,19 @@ details.account-actions > div a:hover {
     padding: 20px 22px;
   }
 }
-/* Dashboard views (/, /pages, /projects, /inbox, Trash) share one 1200px
-   column and scrollbar gutter so moving between them never shifts sideways. */
+/* Pages and Trash share one 1200px dashboard column and scrollbar gutter so
+   switching tabs never shifts sideways. Inbox and /projects keep the narrower
+   840px reading width so comment rows and Project descriptions stay scannable. */
 .page-library.index-view,
 .page-library.trash-view {
   box-sizing: border-box;
   width: 100%;
   max-width: 1200px;
+  padding: 2rem 2rem 4rem;
+}
+.page-library.inbox-view,
+.page-library.projects-view {
+  max-width: 840px;
 }
 html:has(:is(.index-view, .trash-view)) {
   scrollbar-gutter: stable;
@@ -2975,7 +3016,7 @@ html:has(main.workspace.document) {
   padding: 0 0.75rem;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--card);
   color: var(--foreground);
   font-size: 0.85rem;
   font-weight: 500;
@@ -3380,10 +3421,11 @@ html:has(main.workspace.document) {
 .library-group-switch {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  background: var(--surface);
+  background: var(--card);
 }
 .library-group-switch-button {
   min-height: 30px;
@@ -3395,31 +3437,18 @@ html:has(main.workspace.document) {
   font-weight: 500;
   white-space: nowrap;
 }
-.library-group-switch-button:hover:not([aria-disabled="true"]) {
+.library-group-switch-button:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
   color: var(--foreground);
-  background: transparent;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
 }
-.library-group-switch-button[aria-pressed="true"] {
+.library-group-switch-button[aria-pressed="true"],
+.library-group-switch-button[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
   background: var(--accent);
   color: var(--foreground);
 }
 .library-group-switch-button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
-}
-.library-fold-button {
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  color: var(--muted-foreground);
-}
-.library-fold-button:hover {
-  color: var(--foreground);
-}
-.library-fold-button svg {
-  width: 16px;
-  height: 16px;
 }
 .library-tabs::-webkit-scrollbar {
   display: none;
@@ -3458,7 +3487,7 @@ html:has(main.workspace.document) {
 .library-options .index-display {
   margin-inline-start: 0.25rem;
 }
-/* Project, Sort and Group (ChoiceMenu.jsx). */
+/* Library choice menus (ChoiceMenu.jsx, e.g. Sort). */
 .library-menu-root {
   position: relative;
 }
@@ -3823,15 +3852,14 @@ html:has(main.workspace.document) {
 .library-results > div > .index-grid {
   margin-top: 0;
 }
-/* List rows gain a Copy link column; the action shows on hover or focus and
-   always on touch screens. Grouped by Project there is no Source column. */
+/* Grouped by Project there is no Source column. */
 .library-view .index-columns,
 .library-view .index-page-row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 12rem) 6.5rem 2.5rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 12rem) 6.5rem;
 }
 .library-view .index-table-no-source .index-columns,
 .library-view .index-table-no-source .index-page-row {
-  grid-template-columns: minmax(0, 1fr) 6.5rem 2.5rem;
+  grid-template-columns: minmax(0, 1fr) 6.5rem;
 }
 /* A Project filter the account can't name, and the way out of it. */
 .library-filter-notice {
@@ -3966,26 +3994,6 @@ html:has(main.workspace.document) {
   border: 1px solid var(--border);
   color: var(--foreground);
 }
-.index-cell-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-.index-row-action {
-  position: relative;
-  z-index: 1;
-  width: 36px;
-  height: 36px;
-  color: var(--muted-foreground);
-  opacity: 0;
-}
-.index-row:hover .index-row-action,
-.index-row:focus-within .index-row-action {
-  opacity: 1;
-}
-.index-row-action:hover:not(:disabled) {
-  background: var(--surface);
-  color: var(--foreground);
-}
 .index-row-local {
   display: inline-flex;
   align-items: center;
@@ -4002,11 +4010,6 @@ html:has(main.workspace.document) {
     position: sticky;
     top: var(--page-header-height);
     z-index: 2;
-  }
-}
-@media (hover: none) {
-  .index-row-action {
-    opacity: 1;
   }
 }
 @media (max-width: 900px) {
@@ -4032,10 +4035,9 @@ html:has(main.workspace.document) {
     min-height: 44px;
   }
 }
-/* Phones: the tabs take a row that scrolls sideways when it doesn't fit, the
-   menus share the next row and wrap rather than clip, every control is 44px
-   tall, and a menu opens as a sheet along the bottom of the screen. The nav
-   above already says Pages, so the heading is for screen readers only. */
+/* Phones: the Project chits and tabs each scroll sideways when they don't fit,
+   the options share the next row and wrap rather than clip, every control is
+   at least 40-44px tall, and menus open as a bottom sheet. */
 @media (max-width: 640px) {
   .app-header.dashboard-header {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -4052,7 +4054,33 @@ html:has(main.workspace.document) {
   .app-header.dashboard-header .header-search {
     grid-area: search;
   }
+  .page-library.index-view,
+  .page-library.trash-view {
+    padding: 1.25rem 1rem 3rem;
+  }
+  .library-workspace-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+  }
+  .library-workspace-bar .library-actions {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .library-create-button {
+    width: 100%;
+    max-width: none;
+  }
+  .project-filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .project-filter-bar::-webkit-scrollbar {
+    display: none;
+  }
   .project-chit {
+    flex: none;
     min-height: 40px;
   }
   .project-popover {
@@ -4065,12 +4093,12 @@ html:has(main.workspace.document) {
     max-height: 65dvh;
     border-radius: 0.9rem;
   }
-  .library-group-switch-button {
-    min-height: 40px;
+  .library-group-switch {
+    flex: 1 1 100%;
   }
-  .library-fold-button {
-    width: 44px;
-    height: 44px;
+  .library-group-switch-button {
+    flex: 1 1 0;
+    min-height: 40px;
   }
   .library-controls {
     flex-direction: column;
@@ -4080,18 +4108,34 @@ html:has(main.workspace.document) {
   }
   .library-tabs {
     contain: inline-size;
+    gap: 0.1rem;
     margin-bottom: 0;
     border-bottom: 1px solid var(--border);
   }
-  /* The menus fill their row and wrap to another when they don't fit, so
-     every label shows whole. Each menu opens as a fixed sheet. */
+  .library-tabs .library-tab {
+    padding: 0 0.5rem;
+  }
+  .library-tabs-sep {
+    margin: 0 0.15rem 0.1rem;
+  }
+  /* On phones: Row 1 is the full-width By date | By Project switch; Row 2
+     pairs the flexible Sort button with the Grid/List toggle flush right. */
   .library-options {
     flex-wrap: wrap;
+    gap: 0.5rem;
     margin-inline-start: 0;
     padding-bottom: 0;
   }
   .library-options > .library-menu-root {
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .library-options > .index-display {
+    margin-inline-start: 0;
+  }
+  .index-display .index-display-button {
+    width: 44px;
+    height: 44px;
   }
   .library-menu-button {
     width: 100%;
@@ -4126,11 +4170,7 @@ html:has(main.workspace.document) {
   }
   .library-view .index-columns,
   .library-view .index-page-row {
-    grid-template-columns: minmax(0, 1fr) auto 2.75rem;
-  }
-  .index-row-action {
-    width: 44px;
-    height: 44px;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .library-group-heading,
   .library-group-toggle {
