@@ -1,3 +1,4 @@
+// @ts-check
 // The view library catalog: the libraries in shared/widget-imports.ts,
 // bundled as ES modules that share one split graph, and their manifest.
 //
@@ -22,13 +23,16 @@ export const LIBRARY_CATALOG_DIRECTORY = "public/catalog";
 export const LIBRARY_FILE = /^[\w-]+\.(?:js|css|wasm|json)$/;
 export const LIBRARY_MANIFEST = "manifest.json";
 
+/** @param {string | Uint8Array} data */
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+/** @param {string} id */
 const nameOf = (id) => id.replace(/^@/, "").replaceAll("/", "-");
 
 /**
  * Bundle the catalog for the app at `app`. Returns {revision, manifest, files}:
  * the manifest's text and every file by name, manifest.json included. The
  * same sources give the same bytes, so the same revision.
+ * @param {string} app
  */
 export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}) {
   const requireFromApp = createRequire(path.join(app, "package.json"));
@@ -118,7 +122,10 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
 }
 
 /** Write `catalog` into `directory`/<revision>/. Returns each file's path
- * relative to `directory`, sorted. */
+ * relative to `directory`, sorted.
+ * @param {string} directory
+ * @param {Pick<Awaited<ReturnType<typeof buildLibraryCatalog>>, "revision" | "files">} catalog
+ */
 export async function writeLibraryCatalog(directory, { revision, files }) {
   const into = path.join(directory, revision);
   await mkdir(into, { recursive: true });

@@ -1,3 +1,4 @@
+// @ts-check
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -77,7 +78,8 @@ const child = spawn(
   ["dev", "dist", "--host", "127.0.0.1", "--port", String(port), "--no-watch", "--logs"],
   { cwd: app, stdio: "inherit" },
 );
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
+for (const signal of /** @type {const} */ (["SIGINT", "SIGTERM"]))
+  process.on(signal, () => child.kill(signal));
 child.on("exit", async (code) => {
   await localOutputFrame?.close();
   process.exit(code ?? 1);

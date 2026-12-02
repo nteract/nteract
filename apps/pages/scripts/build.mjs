@@ -1,3 +1,4 @@
+// @ts-check
 import { celldCborPlugin } from "./celld-cbor.mjs";
 import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
@@ -59,11 +60,15 @@ for (const name of await readdir(path.join(dist, "public")))
     await rm(path.join(dist, "public", name));
 
 // Source name → hashed dist path for each shell asset (VIEWER_ASSETS).
+/** @type {Record<string, string>} */
 const assets = {};
+/** @param {string} name
+ * @param {string | Uint8Array} bytes */
 async function writeAsset(name, bytes) {
   assets[name] = hashedAssetPath(name, bytes);
   await writeFile(path.join(dist, assets[name]), bytes);
 }
+/** @param {{outputFiles: import("esbuild").OutputFile[]}} result */
 const firstOutput = ({ outputFiles }) => outputFiles[0].contents;
 
 // Hashed before theme.js, which preloads it on routes that open a document.
@@ -154,6 +159,7 @@ const { preloads, styles } = split;
 // A view's chart code loads only when a chart nears the viewport, and Vega
 // itself lives only in the output-frame library catalog.
 const chart = chartChunk(viewer.metafile);
+/** @param {string} file */
 const kib = (file) => `${(viewer.metafile.outputs[file].bytes / 1024).toFixed(1)} KiB`;
 console.log(
   `Viewer: app.js ${kib("public/app.js")}, editor ${kib(chart.editor)}, chart ${chart.chunk} ${kib(chart.chunk)}`,

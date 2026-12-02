@@ -1,3 +1,4 @@
+// @ts-check
 // The two D1 databases the Worker binds. A local build names them in
 // dist/wrangler.json (scripts/build.mjs). The release package lists their
 // binding names (scripts/cloudflare-stage.mjs), and a Cloudflare operator's own

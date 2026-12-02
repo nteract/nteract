@@ -1,3 +1,4 @@
+// @ts-check
 import { copyFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -6,6 +7,7 @@ import path from "node:path";
 // Automerge's workerd entry imports its binary; Pages' `#sift-wasm` imports
 // Sift's (worker/sift-wasm.workerd.ts). The browser copies of both are
 // separate hashed assets under public/ (scripts/build.mjs).
+/** @type {Readonly<Record<string, string>>} */
 const MODULE_SOURCES = Object.freeze({
   "automerge.wasm": "@automerge/automerge/",
   "sift.wasm": "@nteract/sift/",
@@ -14,7 +16,9 @@ const MODULE_SOURCES = Object.freeze({
 /** Every Worker module, by its file name in a build, a release and a stage. */
 export const WORKER_MODULES = Object.freeze(Object.keys(MODULE_SOURCES));
 
-/** The module a resolved `.wasm` path ships as: the one its package owns. */
+/** The module a resolved `.wasm` path ships as: the one its package owns.
+ * @param {string} resolved
+ */
 export function workerModuleName(resolved) {
   const normalized = resolved.split(path.sep).join("/");
   const name = WORKER_MODULES.find((file) =>
@@ -25,7 +29,10 @@ export function workerModuleName(resolved) {
 }
 
 /** esbuild plugin: copy each `.wasm` the Worker imports to `outdir` under its
- * module name, and leave the import to the runtime as a compiled module. */
+ * module name, and leave the import to the runtime as a compiled module.
+ * @param {string} outdir
+ * @returns {import("esbuild").Plugin}
+ */
 export function workerWasmPlugin(outdir) {
   return {
     name: "worker-wasm",
