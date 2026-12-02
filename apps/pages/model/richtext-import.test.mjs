@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { decode, Code } from "./wordgard-doc.ts";
-import { readKind, readDescendants, readText } from "./native-read.ts";
+import { readKind, readDescendants, readText, readVisibleText } from "./native-read.ts";
 import {
   MATH_SYNTAX,
   exportMarkdown,
@@ -210,6 +210,27 @@ test("GFM/Jupyter display math rules handle blank lines, unclosed fences, and mi
   const emptyMath = parseAgentMarkdown("```math\n```");
   assert.ok(kinds(emptyMath).includes("display-math"));
   assert.equal(exportMarkdown(emptyMath), "```math\n```");
+});
+
+test("display math finds its closing delimiter in the current Markdown block", () => {
+  const quoted = parseAgentMarkdown("$$\nx\n$$\n\n> $$\n> y\n> $$");
+  assert.deepEqual(quoted.content.map(readKind), ["display-math", "blockquote"]);
+  assert.deepEqual(quoted.content[1].content.map(readKind), ["display-math"]);
+  assert.equal(readText(quoted.content[1].content[0]), "y");
+
+  const afterCode = parseMarkdown("    ~~~\n\n$$\nx\n$$");
+  assert.deepEqual(afterCode.content.map(readKind), ["code-block", "display-math"]);
+  assert.equal(readText(afterCode.content[1]), "x");
+});
+
+test("TeX lines that resemble Markdown fences survive export and import", () => {
+  for (const line of ["~~~", "```"]) {
+    const tex = "x\n" + line + "\ny";
+    const exported = exportMarkdown(parseAgentMarkdown("````math\n" + tex + "\n````"));
+    const imported = parseAgentMarkdown(exported);
+    assert.deepEqual(imported.content.map(readKind), ["display-math"]);
+    assert.equal(readVisibleText(imported.content[0]), tex);
+  }
 });
 
 // The math gate runs on every agent write. Unclosed delimiters followed by

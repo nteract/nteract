@@ -11,7 +11,7 @@ import { dataframeLine } from "../shared/dataset-assets.ts";
 import { MARK_REGISTRY } from "./marks.ts";
 import { readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode, viewLine } from "../shared/views.ts";
-import { inlineEquation, inlineEquationMarkdown } from "./markdown-math.ts";
+import { inlineEquation, inlineEquationMarkdown, needsMathCodeFence } from "./markdown-math.ts";
 import { DisplayMath, DisplayMathLegacy, InlineMath } from "./math-nodes.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.ts";
@@ -824,7 +824,7 @@ const BLOCK_NODES: Record<string, BlockRenderer> = {
   },
   display_math(state, node) {
     const tex = node.isLeaf ? String(node.param) : textContent(node);
-    if (!tex.trim() || /^\s*\${2,}\s*$/m.test(tex)) {
+    if (needsMathCodeFence(tex)) {
       let width = 3;
       for (const run of tex.matchAll(/`+/g)) width = Math.max(width, run[0].length + 1);
       const fence = "`".repeat(width);
