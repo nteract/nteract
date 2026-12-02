@@ -2,7 +2,7 @@ import { validAlignment } from "./node-registry.mjs";
 import { orderedBlockIds } from "./order.mjs";
 import { readableNodeIds } from "./node-ids.mjs";
 import { readableImageIds } from "./image-ids.mjs";
-import { splitGfmRow, tableRowsInBlock } from "./table-rows.mjs";
+import { tableRowsInBlock } from "./table-rows.mjs";
 import { listItemsInBlock } from "./list-items.mjs";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.mjs";
 import { readViewNode } from "../shared/views.mjs";
@@ -12,6 +12,7 @@ import {
   nativeRead,
   readMarkdown,
   readKind,
+  readTableRow,
   readChildren,
   readDescendants,
   readVisibleText,
@@ -147,7 +148,10 @@ export function* readNodeEntries(doc, trees) {
       anchors = blockAnchors(tree, anchorsByBlock.get(blockId) ?? []);
     let tableRowsByIndex;
     let listItemsByIndex;
-    if (ids.some((entry) => entry.id !== null)) {
+    // A placed block has a marker for each node but an unmarked paragraph;
+    // a list whose first item lost its outer marker has no id of its own
+    // but still holds item ids.
+    if (ids.some((entry) => entry.at !== null)) {
       if (tree.nodes.some((n) => readKind(n) === "table")) {
         try {
           tableRowsByIndex = tableRowsInBlock(doc, blockId).byTable;
@@ -533,15 +537,9 @@ const namedNode = (entry, pageId, viewSummary) => ({
 
 /** A table row node_ids names, read alone: its line of the table's
  * Markdown, which insert_markdown after a row takes, and each cell's inline
- * Markdown in header order, which replace_match with `column` and no
- * match_text takes as replacement_markdown for the whole cell. Both are null
- * when the table's Markdown doesn't hold one line per row. */
+ * Markdown in column order, which replace_match with `column` and no
+ * match_text takes as replacement_markdown for the whole cell. */
 function namedTableRow(entry, id, rowIndex) {
-  const lines = markdownFor([entry.node]).split("\n");
-  const line =
-    lines.length === entry.node.content.length + 1
-      ? lines[rowIndex === 0 ? 0 : rowIndex + 1]
-      : undefined;
   return {
     node_id: id,
     block: entry.block,
@@ -549,8 +547,7 @@ function namedTableRow(entry, id, rowIndex) {
     heading_path: entry.headingPath,
     table: entry.nodeId,
     row: rowIndex,
-    markdown: line ?? null,
-    cells: (line !== undefined && splitGfmRow(line)) || null,
+    ...readTableRow(entry.node, rowIndex),
   };
 }
 

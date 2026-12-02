@@ -697,3 +697,72 @@ test("a row holding an image reads alone, and the write side refuses its markdow
     { code: "invalid_edit_selector" },
   );
 });
+
+test("a row read alone gives each cell as the serializer writes it", () => {
+  const doc = makePage(
+    [
+      "| Text | Code |",
+      "| --- | --- |",
+      "| use \\`foo | bar |",
+      "| a \\| x | `p \\| q` |",
+      "| \\:- | \\:--: |",
+      "|  | only |",
+    ].join("\n"),
+  );
+  const { rowIds } = tableInfo(doc);
+  const read = (id, at = doc) => projectReadContent(at, { node_ids: [id] }).nodes[0];
+  const backtick = read(rowIds[1]);
+  assert.deepEqual(backtick.cells, ["use \\`foo", "bar"]);
+  assert.equal(backtick.markdown, "| use \\`foo | bar |");
+  const pipes = read(rowIds[2]);
+  assert.deepEqual(pipes.cells, ["a | x", "`p | q`"]);
+  assert.equal(pipes.markdown, "| a \\| x | `p \\| q` |");
+  const dashes = read(rowIds[3]);
+  assert.deepEqual(dashes.cells, [":-", ":--:"]);
+  assert.equal(dashes.markdown, "| :- | :--: |");
+  const empty = read(rowIds[4]);
+  assert.deepEqual(empty.cells, ["", "only"]);
+  // insert_markdown after a row splits its line itself, and reads a literal
+  // backtick as opening a code span and a row of delimiter-like cells as a
+  // separator line, so it refuses those two rows.
+  assert.throws(
+    () =>
+      edit(doc, [{ op: "insert_markdown", after_node_id: rowIds[1], markdown: backtick.markdown }]),
+    { code: "table_column_mismatch" },
+  );
+  assert.throws(
+    () =>
+      edit(doc, [{ op: "insert_markdown", after_node_id: rowIds[3], markdown: dashes.markdown }]),
+    (error) => error.editReason === "field_invalid",
+  );
+  // Every other row writes back unchanged, and every cell by its column.
+  for (const id of rowIds.slice(1)) {
+    const before = read(id);
+    if (id !== rowIds[1] && id !== rowIds[3]) {
+      const { doc: next, result } = edit(doc, [
+        { op: "insert_markdown", after_node_id: id, markdown: before.markdown },
+      ]);
+      const [fresh] = result.edits[0].nodes;
+      assert.deepEqual({ ...read(fresh, next), node_id: id, row: before.row }, before);
+    }
+    let rewritten = doc;
+    for (const [index, column] of ["Text", "Code"].entries())
+      rewritten = edit(rewritten, [
+        { op: "replace_match", node_id: id, column, replacement_markdown: before.cells[index] },
+      ]).doc;
+    assert.deepEqual(read(id, rewritten), before);
+  }
+});
+
+test("a short ragged row reads padded to the table's width", () => {
+  const doc = makePage("| A | B | C |\n| --- | --- | --- |\n| a1 | b1 |  |\n| a2 | b2 | c2 |");
+  const key = Object.keys(doc.blocks)[0];
+  const { rowIds } = tableInfo(doc);
+  const row = doc.blocks[key].richText.indexOf("b1") + 2;
+  // Row 1's last cell is empty: its marker is the character after "b1".
+  const shortDoc = A.change(A.clone(doc), (draft) => A.splice(draft, textPath(key), row, 1));
+  const [short] = projectReadContent(shortDoc, { node_ids: [rowIds[1]] }).nodes;
+  assert.deepEqual(short.cells, ["a1", "b1", ""]);
+  assert.equal(short.markdown, "| a1 | b1 |  |");
+  assert.equal(tableInfo(shortDoc).entry.summary.columns, 3);
+});

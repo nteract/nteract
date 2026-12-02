@@ -472,3 +472,24 @@ test("an item read alone writes back unchanged with insert_markdown after it, ne
     "1. Fourth step",
   );
 });
+
+test("a list with no id of its own, alone in its block, still reads its items", () => {
+  const doc = makePage("- one\n- two\n- three");
+  const before = listInfo(doc, "bullet-list");
+  const key = Object.keys(doc.blocks)[0];
+  // Remove only the first item's outer marker: the list loses its own id.
+  const damaged = A.change(A.clone(doc), (draft) => {
+    A.splice(draft, ["blocks", key, "richText"], 0, 1);
+  });
+  const entry = projectReadContent(damaged).outline.find((e) => e.type === "bullet-list");
+  assert.equal(entry.node_id, null);
+  assert.deepEqual(
+    entry.items.map((item) => item.node_id),
+    before.itemIds,
+  );
+  const [item] = projectReadContent(damaged, { node_ids: [before.itemIds[1]] }).nodes;
+  assert.equal(item.type, "list-item");
+  assert.equal(item.list, null);
+  assert.equal(item.index, 1);
+  assert.equal(item.markdown, "- two");
+});

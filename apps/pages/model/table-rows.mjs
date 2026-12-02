@@ -269,12 +269,10 @@ export function padShortRow(doc, blockId, row, header, reads) {
  * Split one GFM table row line into raw cell strings, respecting escaped pipes
  * (`\|`) and backtick code spans (`` `a | b` ``). Returns `null` when the line
  * is not a valid GFM table row (missing pipes or a header separator line).
- * Each string is the inline Markdown insert_markdown writes into that cell,
- * and what replace_match's replacement_markdown takes for the whole cell.
  * @param {string} line
  * @returns {string[] | null}
  */
-export function splitGfmRow(line) {
+function splitGfmRow(line) {
   const trimmed = line.trim();
   if (!trimmed.includes("|")) return null;
   // Strip one optional leading and trailing unescaped pipe.

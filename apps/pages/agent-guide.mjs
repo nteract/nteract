@@ -1652,7 +1652,10 @@ rewriting it:
   line, which insert_markdown after a row takes) and cells (each cell's inline
   Markdown, 0-based in header order, which replace_match with column and no
   match_text takes as replacement_markdown). A row holding an image or line
-  break reads, but those writes refuse it.
+  break, or a cell starting with spaces then -, *, + or >, reads, but those
+  writes refuse it. insert_markdown also refuses a row line with a literal
+  backtick or with only delimiter-like cells such as :-; write those cells
+  by column.
 
 List nodes (bullet-list, ordered-list, task-list) report items: [{ node_id }]
 for top-level items in item order (distinct from the list's own node_id, so
