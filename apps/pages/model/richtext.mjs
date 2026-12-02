@@ -36,6 +36,5 @@ export {
   setRichMarkdown,
   setRichImage,
   setRichNode,
-  setRichMarkdownKeepingNodes,
   projectedBlock,
 } from "./richtext-page.mjs";

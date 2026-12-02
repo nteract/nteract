@@ -11,7 +11,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({ defaultOutput: "/tmp/pages-trash-browser" });
 const browser = await launchSmokeBrowser();

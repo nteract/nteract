@@ -17,7 +17,7 @@ import {
   createStepLogger,
   launchSmokeBrowser,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 import { pageUrl } from "../shared/routes.mjs";
 
 const { origin, output, keys } = await smokeEnv({

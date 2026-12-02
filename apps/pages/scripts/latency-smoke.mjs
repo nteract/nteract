@@ -1,16 +1,16 @@
+import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 // Generated local OIDC fixtures only; native frames are observed, never changed.
 // Run against scripts/dev.mjs: node scripts/latency-smoke.mjs
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const reportPath = process.env.PAGES_LATENCY_REPORT || "/tmp/pages-latency-smoke.json";
 const historyChanges = Number(process.env.PAGES_HISTORY_CHANGES || 500);
 assert.ok(Number.isSafeInteger(historyChanges) && historyChanges >= 100 && historyChanges <= 900);
 const epoch = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const frames = [],
   errors = [],
   receipts = [],

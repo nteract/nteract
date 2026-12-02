@@ -8,18 +8,18 @@
 // controls open above review and change the theme without ending it. Exiting
 // review leaves the Page at that same position. Measurements are written to
 // review-report.json before any assertion fails.
+import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-comments-review";
 // 1440 shows the navigator and conversation docked; 800 is the bottom sheet.
 const WIDTHS = [1440, 800];
 const HEIGHT = 900;
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: HEIGHT } });
 const page = await context.newPage();
 const report = { origin, widths: {}, failures: [], errors: [] };

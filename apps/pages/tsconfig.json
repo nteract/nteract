@@ -36,7 +36,6 @@
     "output/**/*.mjs",
     "viewer/**/*.mjs",
     "viewer/**/*.jsx",
-    "scripts/smoke-harness.mjs",
     "scripts/local-sharing-suites.mjs",
     "mcp.mjs"
   ],

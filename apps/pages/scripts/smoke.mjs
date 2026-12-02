@@ -1,9 +1,9 @@
 // Real local celld + OIDC exercise over plain Automerge sync. No production credentials.
+import { localSmokeOrigin } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
-const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost", "Generated fixture requires local OIDC");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9894");
 export async function login(user) {
   const cookies = new Map();
   let url = `${origin}/api/auth/login`;

@@ -9,7 +9,7 @@ import { Leaf, Mark } from "wordgard/doc";
 import * as A from "@automerge/automerge";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
 import { projectReadContent } from "./read-content.mjs";
-import { setRichMarkdownKeepingNodes, textPath } from "./richtext.mjs";
+import { textPath } from "./richtext.mjs";
 import { blockAddress } from "./addresses.mjs";
 import { updateSpansConfig } from "./marks.mjs";
 import { stampFeatures, stampSpans } from "./schema-features.mjs";
@@ -23,9 +23,6 @@ import { commentSpansMeasure } from "./comment-text.mjs";
 
 const maxDepth = fuzzDepth;
 const trees = pageTreeArbitrary({ maxDepth });
-// Markdown cannot preserve empty paragraphs or separate adjacent quotes with
-// blank lines. Native properties retain both; this profile separates quotes.
-const markdownTrees = pageTreeArbitrary({ maxDepth, emptyParagraphs: false, separateQuotes: true });
 // JSON data carries semantic attributes, not a JavaScript object's prototype.
 const snapshot = (tree) => JSON.parse(JSON.stringify(tree.toJSON()));
 // Spans as stored: plain data, marks always set, and adjacent text runs with
@@ -115,31 +112,6 @@ test("independent editor trees survive Automerge storage and have distinct outli
         const ids = read.outline.map((entry) => entry.node_id);
         for (const nodeId of ids) assert.equal(typeof nodeId, "string");
         assert.equal(new Set(ids).size, ids.length);
-      }),
-    ),
-    parameters,
-  );
-});
-
-test("agent read-back replacement preserves independently generated editor trees", () => {
-  fc.assert(
-    fc.property(markdownTrees, (description) =>
-      freeing((keep) => {
-        const expected = toWordgardTree(description);
-        const { doc, id } = pageWith(expected);
-        keep(doc);
-        const read = projectReadContent(doc, {});
-        const markdown = read.blocks[0].markdown;
-        const after = keep(
-          A.change(A.clone(doc), (draft) => setRichMarkdownKeepingNodes(draft, id, markdown)),
-        );
-        const decoded = decode(A.spans(after, textPath(id)));
-        assert.equal(decoded.lossy, false);
-        assert.deepEqual(snapshot(decoded.doc), snapshot(expected), markdown);
-        assert.deepEqual(
-          projectReadContent(after, {}).outline.map((node) => node.node_id),
-          read.outline.map((node) => node.node_id),
-        );
       }),
     ),
     parameters,

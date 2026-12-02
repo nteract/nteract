@@ -10,14 +10,13 @@
 //   check still says so.
 // It also records which code asked for each /api/auth/session request on a
 // reload of an open Page (report.reloadSessionRequests).
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-quiet-background";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-quiet-background");
 
 // viewer/session-refresh-machine.mjs RENEW_MS and viewer/request.mjs
 // REQUEST_TIMEOUT_MS, which the fake clock steps through.
@@ -26,7 +25,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const TIMED_OUT = "The request timed out. Please try again.";
 const SESSION = "**/api/auth/session";
 
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const report = { origin, completed: [], errors: [] };
 const contexts = [];
 let pageId;

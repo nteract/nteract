@@ -1,27 +1,35 @@
-// @ts-check
 // Shared Playwright + local-OIDC + JSON-RPC MCP + celld IPC helpers for
 // local-sharing-e2e smoke scripts.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 
+import type { Browser, BrowserContextOptions, BrowserType, Page } from "@playwright/test";
+
+export function localSmokeOrigin(origin: string | undefined) {
+  assert.ok(origin, "PAGES_ORIGIN must be set");
+  const parsed = new URL(origin);
+  assert.equal(parsed.origin, origin);
+  assert.equal(parsed.hostname, "localhost");
+  assert.equal(parsed.protocol, "http:");
+  return origin;
+}
+
 export const LOCAL_ONLY_BROWSER_ARGS = Object.freeze([
   "--no-proxy-server",
   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
 ]);
 
+export async function smokeOutput(defaultOutput?: string) {
+  const output = process.env.PAGES_SCREENSHOTS || defaultOutput;
+  assert.ok(output, "PAGES_SCREENSHOTS must be set");
+  await mkdir(output, { recursive: true });
+  return output;
+}
+
 /**
  * Parse and validate `PAGES_ORIGIN`, `PAGES_SCREENSHOTS`, and optional
  * `PAGES_E2E_KEY_FILE` for a local smoke script.
- *
- * @param {{
- *   defaultOrigin?: string,
- *   defaultOutput?: string,
- *   requireOrigin?: boolean,
- *   requireKeys?: boolean,
- *   keyHint?: string,
- * }} [options]
- * @returns {Promise<{ origin: string, output: string, keys: Record<string, string> | null }>}
  */
 export async function smokeEnv({
   defaultOrigin = "http://localhost:9894",
@@ -29,35 +37,41 @@ export async function smokeEnv({
   requireOrigin = false,
   requireKeys = false,
   keyHint = "Run through local-sharing-e2e.mjs for fixture API keys",
+}: {
+  defaultOrigin?: string;
+  defaultOutput?: string;
+  requireOrigin?: boolean;
+  requireKeys?: boolean;
+  keyHint?: string;
 } = {}) {
   const origin = requireOrigin
     ? process.env.PAGES_ORIGIN
     : process.env.PAGES_ORIGIN || defaultOrigin;
-  assert.ok(origin, "PAGES_ORIGIN must be set");
-  const parsed = new URL(origin);
-  assert.equal(parsed.origin, origin);
-  assert.equal(parsed.hostname, "localhost");
-  assert.equal(parsed.protocol, "http:");
+  const localOrigin = localSmokeOrigin(origin);
 
-  const output = process.env.PAGES_SCREENSHOTS || defaultOutput;
-  assert.ok(output, "PAGES_SCREENSHOTS must be set");
-  await mkdir(output, { recursive: true });
+  const output = await smokeOutput(defaultOutput);
 
   const keyFile = process.env.PAGES_E2E_KEY_FILE;
   if (requireKeys) assert.ok(keyFile, keyHint);
   const keys = keyFile ? JSON.parse(await readFile(keyFile, "utf8")) : null;
 
-  return { origin, output, keys };
+  return { origin: localOrigin, output, keys };
 }
 
 /**
  * Launch headless Chromium, optionally pinning DNS to loopback only so a missed
  * route can never reach the public network.
- *
- * @param {{ isolateNetwork?: boolean }} [options]
  */
-export function launchSmokeBrowser({ isolateNetwork = false } = {}) {
-  return chromium.launch({
+export function launchSmokeBrowser({
+  isolateNetwork = false,
+  engine = chromium,
+  ...options
+}: {
+  isolateNetwork?: boolean;
+  engine?: BrowserType;
+} & NonNullable<Parameters<BrowserType["launch"]>[0]> = {}) {
+  return engine.launch({
+    ...options,
     headless: true,
     ...(isolateNetwork ? { args: [...LOCAL_ONLY_BROWSER_ARGS] } : {}),
   });
@@ -65,14 +79,13 @@ export function launchSmokeBrowser({ isolateNetwork = false } = {}) {
 
 /**
  * Issue a same-origin JSON request from inside a signed-in browser tab.
- *
- * @param {import("@playwright/test").Page} page
- * @param {string} urlPath
- * @param {unknown} [body]
- * @param {{ headers?: Record<string, string> }} [options]
- * @returns {Promise<{ status: number, body: any }>}
  */
-export async function api(page, urlPath, body, { headers = {} } = {}) {
+export async function api(
+  page: Page,
+  urlPath: string,
+  body?: unknown,
+  { headers = {} }: { headers?: Record<string, string> } = {},
+) {
   return page.evaluate(
     async ({ path, body: payload, headers: extra }) => {
       const response = await fetch(path, {
@@ -88,34 +101,27 @@ export async function api(page, urlPath, body, { headers = {} } = {}) {
 
 /**
  * Invoke one `/api/tools` operation with a signed-in browser tab's session.
- *
- * @param {import("@playwright/test").Page} page
- * @param {string} operation
- * @param {Record<string, unknown>} [args]
  */
-export function tool(page, operation, args = {}) {
+export function tool(page: Page, operation: string, args: Record<string, unknown> = {}) {
   return api(page, "/api/tools", { operation, arguments: args });
 }
 
 /**
  * Create a JSON-RPC `tools/call` caller over `POST ${origin}/mcp` using the
  * local fixture API keys.
- *
- * @param {{
- *   origin: string,
- *   keys: Record<string, string> | null,
- *   driver?: string,
- *   timeout?: number,
- * }} options
  */
-export function createMcpClient({ origin, keys, driver = "E2E agent", timeout = 30000 }) {
-  /**
-   * @param {string} who
-   * @param {string} operation
-   * @param {Record<string, unknown>} [args]
-   * @returns {Promise<{ isError: boolean, body: any }>}
-   */
-  return async function mcp(who, operation, args = {}) {
+export function createMcpClient({
+  origin,
+  keys,
+  driver = "E2E agent",
+  timeout = 30000,
+}: {
+  origin: string;
+  keys: Record<string, string> | null;
+  driver?: string;
+  timeout?: number;
+}) {
+  return async function mcp(who: string, operation: string, args: Record<string, unknown> = {}) {
     assert.ok(keys?.[who], `Missing fixture API key for ${who}`);
     const response = await fetch(`${origin}/mcp`, {
       method: "POST",
@@ -146,24 +152,11 @@ export function createMcpClient({ origin, keys, driver = "E2E agent", timeout = 
 /**
  * Sign a fresh browser context into the local OIDC issuer as `email` and wait
  * until the Pages library shell is ready.
- *
- * @param {import("@playwright/test").Browser} browser
- * @param {string} origin
- * @param {string} email
- * @param {{
- *   viewport?: { width: number, height: number } | null,
- *   contextOptions?: import("@playwright/test").BrowserContextOptions,
- *   initScripts?: Array<(...args: any[]) => unknown>,
- *   onPage?: (page: import("@playwright/test").Page) => void,
- *   onError?: (error: Error) => void,
- *   acceptDialogs?: boolean,
- *   timeout?: number,
- * }} [options]
  */
 export async function signIn(
-  browser,
-  origin,
-  email,
+  browser: Browser,
+  origin: string,
+  email: string,
   {
     viewport = { width: 1280, height: 900 },
     contextOptions = {},
@@ -172,6 +165,14 @@ export async function signIn(
     onError,
     acceptDialogs = false,
     timeout = 60000,
+  }: {
+    viewport?: BrowserContextOptions["viewport"];
+    contextOptions?: BrowserContextOptions;
+    initScripts?: Array<() => unknown>;
+    onPage?: (page: Page) => void;
+    onError?: (error: Error) => void;
+    acceptDialogs?: boolean;
+    timeout?: number;
   } = {},
 ) {
   const context = await browser.newContext({
@@ -195,15 +196,13 @@ export async function signIn(
 /**
  * Ask the parent `local-sharing-e2e.mjs` harness to restart `celld` over IPC,
  * optionally swapping build id or `.dev.vars` overrides.
- *
- * @param {{ build?: string, vars?: Record<string, string> }} [payload]
- * @returns {Promise<void>}
  */
-export function restartCelld(payload = {}) {
+export function restartCelld(
+  payload: { build?: string; vars?: Record<string, string> } = {},
+): Promise<void> {
   assert.equal(typeof process.send, "function", "restartCelld requires local-sharing-e2e IPC");
   return new Promise((resolve, reject) => {
-    /** @param {any} message */
-    const listener = (message) => {
+    const listener = (message: { type?: string; message?: string } | null) => {
       if (message?.type === "celld-restarted") resolve();
       else if (message?.type === "celld-restart-failed") reject(new Error(message.message));
       else return;
@@ -217,13 +216,9 @@ export function restartCelld(payload = {}) {
 /**
  * Create a step logger that pushes step names onto `report.completed` and
  * prints `[prefix] name`.
- *
- * @param {string} prefix
- * @param {{ completed: string[] }} report
  */
-export function createStepLogger(prefix, report) {
-  /** @param {string} name */
-  return (name) => {
+export function createStepLogger(prefix: string, report: { completed: string[] }) {
+  return (name: string) => {
     report.completed.push(name);
     console.log(`[${prefix}] ${name}`);
   };
