@@ -733,35 +733,35 @@ test("a row read alone gives each cell as the serializer writes it", () => {
   assert.equal(dashes.markdown, "| :- | :--: |");
   const empty = read(rowIds[4]);
   assert.deepEqual(empty.cells, ["", "only"]);
-  // insert_markdown after a row splits its line itself, and reads a literal
-  // backtick as opening a code span and a row of delimiter-like cells as a
-  // separator line, so it refuses those two rows.
-  assert.throws(
-    () =>
-      edit(doc, [{ op: "insert_markdown", after_node_id: rowIds[1], markdown: backtick.markdown }]),
-    { code: "table_column_mismatch" },
-  );
-  assert.throws(
-    () =>
-      edit(doc, [{ op: "insert_markdown", after_node_id: rowIds[3], markdown: dashes.markdown }]),
-    (error) => error.editReason === "field_invalid",
-  );
-  // Every other row writes back unchanged, and every cell by its column.
+  // Every body row writes back unchanged, and every cell by its column.
   for (const id of rowIds.slice(1)) {
     const before = read(id);
-    if (id !== rowIds[1] && id !== rowIds[3]) {
-      const { doc: next, result } = edit(doc, [
-        { op: "insert_markdown", after_node_id: id, markdown: before.markdown },
-      ]);
-      const [fresh] = result.edits[0].nodes;
-      assert.deepEqual({ ...read(fresh, next), node_id: id, row: before.row }, before);
-    }
+
+    const { doc: next, result } = edit(doc, [
+      { op: "insert_markdown", after_node_id: id, markdown: before.markdown },
+    ]);
+    const [fresh] = result.edits[0].nodes;
+    assert.deepEqual({ ...read(fresh, next), node_id: id, row: before.row }, before);
     let rewritten = doc;
     for (const [index, column] of ["Text", "Code"].entries())
       rewritten = edit(rewritten, [
         { op: "replace_match", node_id: id, column, replacement_markdown: before.cells[index] },
       ]).doc;
     assert.deepEqual(read(id, rewritten), before);
+  }
+});
+
+test("row insertion treats unmatched backticks as text and keeps pipes inside matched code spans", () => {
+  const doc = makePage("| First | Second |\n| --- | --- |");
+  const [after_node_id] = tableInfo(doc).rowIds;
+  for (const [markdown, expected] of [
+    ["| use `foo | value |", ["use \\`foo", "value"]],
+    ["| `x | y` | value |", ["`x | y`", "value"]],
+    ["| ``x ` | y`` | value |", ["`` x ` | y ``", "value"]],
+  ]) {
+    const { doc: next, result } = edit(doc, [{ op: "insert_markdown", after_node_id, markdown }]);
+    const [row] = projectReadContent(next, { node_ids: result.edits[0].nodes }).nodes;
+    assert.deepEqual(row.cells, expected);
   }
 });
 
