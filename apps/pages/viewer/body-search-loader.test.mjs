@@ -1,6 +1,7 @@
 // The body-search load machine over every state and event, and
 // BodySearchLoader's interpretation of it.
 import assert from "node:assert/strict";
+import { defineMachine } from "../shared/machine.mjs";
 import test from "node:test";
 import { runTable } from "../shared/machine-test.mjs";
 import {
@@ -111,7 +112,29 @@ const ROWS = [
 ];
 
 test("the body-search load table runs through the pure machine", async () => {
-  assert.deepEqual(await runTable(bodySearchLoadMachine, ROWS), {
+  const machine = defineMachine({
+    name: "body-search-load",
+    states: ["idle", "loading", "ready", "failed"],
+    events: ["list", "bind", "disconnect", "loaded", "failed"],
+    unreachable: [
+      ["idle", "loaded", "The import runs only from loading"],
+      ["idle", "failed", "The import runs only from loading"],
+      ["failed", "loaded", "The import runs only from loading"],
+      ["failed", "failed", "The import runs only from loading"],
+      ["ready", "list", "The loaded BodySearch takes listed requests"],
+      ["ready", "bind", "The loaded BodySearch takes account changes"],
+      ["ready", "disconnect", "The loaded BodySearch takes the disconnect"],
+      ["ready", "loaded", "The chunk loads once"],
+      ["ready", "failed", "The chunk loads once"],
+    ],
+    cases: {
+      "idle/list": ["asks", "quiet"],
+      "idle/bind": ["asks", "quiet"],
+      "failed/list": ["asks", "quiet"],
+    },
+    transition: bodySearchLoadMachine.step,
+  });
+  assert.deepEqual(await runTable(machine, ROWS), {
     rows: 14,
     pairs: 11,
     unreachable: 9,

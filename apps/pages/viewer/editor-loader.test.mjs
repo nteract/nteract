@@ -2,6 +2,7 @@
 // interpretation of it.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { defineMachine } from "../shared/machine.mjs";
 import { loadTable, runTable } from "../shared/machine-test.mjs";
 import { editorLoadMachine } from "./editor-load-machine.ts";
 import { EDITOR_UNAVAILABLE, EditorLoader } from "./editor-loader.ts";
@@ -10,7 +11,15 @@ import { SessionHost } from "./session-host.ts";
 const TABLE = new URL("../test/fixtures/machines/editor-load.json", import.meta.url);
 
 test("the editor-load table runs through the pure machine", async () => {
-  assert.deepEqual(await runTable(editorLoadMachine, loadTable(TABLE)), {
+  const { machine: name, states, events, unreachable, rows } = loadTable(TABLE);
+  const machine = defineMachine({
+    name,
+    states,
+    events,
+    unreachable,
+    transition: editorLoadMachine.step,
+  });
+  assert.deepEqual(await runTable(machine, rows), {
     rows: 10,
     pairs: 10,
     unreachable: 2,

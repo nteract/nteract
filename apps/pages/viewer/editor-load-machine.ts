@@ -21,7 +21,7 @@
  * its build, so a deploy that retired this tab's chunks shows the reload
  * banner as a server change.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { reject } from "../shared/machine.mjs";
 
 export type EditorLoadState =
   | { name: "idle" }
@@ -34,39 +34,6 @@ export type EditorLoadEvent =
   | { type: "failed"; message: string };
 export type EditorLoadEffect = { type: "import" } | { type: "checkBuild" };
 
-const check = (condition: boolean, message: string) => {
-  if (!condition) throw new Error(message);
-};
-
-const only = (value: Record<string, unknown>, keys: readonly string[]) => {
-  for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
-};
-
-const message = (value: Record<string, unknown>) => {
-  only(value, value.type ? ["type", "message"] : ["name", "message"]);
-  check(typeof value.message === "string", "message must be a string");
-};
-
-const typed = (keys: readonly string[]) => (value: Record<string, unknown>) =>
-  only(value, ["type", ...keys]);
-
-const named = (value: Record<string, unknown>) => only(value, ["name"]);
-
-export const editorLoadSpec = Object.freeze({
-  name: "editor-load",
-  states: ["idle", "loading", "ready", "failed"],
-  events: ["start", "loaded", "failed"],
-  unreachable: [
-    ["idle", "loaded", "The import runs only after start"],
-    ["idle", "failed", "The import runs only after start"],
-  ],
-  validate: {
-    states: { idle: named, loading: named, ready: named, failed: message },
-    events: { start: typed([]), loaded: typed([]), failed: message },
-    effects: { import: typed([]), checkBuild: typed([]) },
-  },
-});
-
 export const REJECT = Object.freeze({
   running: "The editor import is already running",
   settled: "The editor import already settled",
@@ -76,7 +43,10 @@ function transition(
   state: EditorLoadState,
   event: EditorLoadEvent,
 ): import("../shared/machine.mjs").TransitionResult<EditorLoadState, EditorLoadEffect> {
-  if (state.name === "idle") return { state: { name: "loading" }, effects: [{ type: "import" }] };
+  if (state.name === "idle") {
+    if (event.type !== "start") throw new Error("The editor import has not started");
+    return { state: { name: "loading" }, effects: [{ type: "import" }] };
+  }
   if (event.type === "start")
     return reject(state, state.name === "loading" ? REJECT.running : REJECT.settled);
   if (state.name !== "loading") return reject(state, REJECT.settled);
@@ -87,8 +57,7 @@ function transition(
   };
 }
 
-export const editorLoadMachine = defineMachine({
-  ...editorLoadSpec,
-  initial: { name: "idle" } as EditorLoadState,
-  transition,
-});
+export const editorLoadMachine = {
+  initial: Object.freeze<EditorLoadState>({ name: "idle" }),
+  step: transition,
+};

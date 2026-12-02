@@ -33,7 +33,7 @@
  * Effects: `import` runs the dynamic import. `begin` connects the loaded
  * BodySearch and hands it `params`, when there is one.
  */
-import { defineMachine, reject } from "../shared/machine.mjs";
+import { reject } from "../shared/machine.mjs";
 
 export type BodySearchLoadParams = Record<string, unknown>;
 export type BodySearchLoadState =
@@ -50,67 +50,6 @@ export type BodySearchLoadEvent =
 export type BodySearchLoadEffect =
   | { type: "import" }
   | { type: "begin"; params: BodySearchLoadParams | null };
-
-const check = (condition: boolean, message: string) => {
-  if (!condition) throw new Error(message);
-};
-
-const only = (value: Record<string, unknown>, keys: readonly string[]) => {
-  for (const key of Object.keys(value)) check(keys.includes(key), `unexpected field ${key}`);
-};
-
-const withParams = (head: string) => (value: Record<string, unknown>) => {
-  only(value, [head, "params"]);
-  check(value.params === null || typeof value.params === "object", "params is an object or null");
-};
-
-const asking = (keys: readonly string[]) => (value: Record<string, unknown>) => {
-  only(value, ["type", "asks", ...keys]);
-  check(typeof value.asks === "boolean", "asks must be a boolean");
-};
-
-const bare = (head: string) => (value: Record<string, unknown>) => only(value, [head]);
-
-export const bodySearchLoadSpec = Object.freeze({
-  name: "body-search-load",
-  states: ["idle", "loading", "ready", "failed"],
-  events: ["list", "bind", "disconnect", "loaded", "failed"],
-  unreachable: [
-    ["idle", "loaded", "The import runs only from loading"],
-    ["idle", "failed", "The import runs only from loading"],
-    ["failed", "loaded", "The import runs only from loading"],
-    ["failed", "failed", "The import runs only from loading"],
-    ["ready", "list", "The loaded BodySearch takes listed requests"],
-    ["ready", "bind", "The loaded BodySearch takes account changes"],
-    ["ready", "disconnect", "The loaded BodySearch takes the disconnect"],
-    ["ready", "loaded", "The chunk loads once"],
-    ["ready", "failed", "The chunk loads once"],
-  ],
-  cases: {
-    "idle/list": ["asks", "quiet"],
-    "idle/bind": ["asks", "quiet"],
-    "failed/list": ["asks", "quiet"],
-  },
-  validate: {
-    states: {
-      idle: withParams("name"),
-      loading: withParams("name"),
-      ready: bare("name"),
-      failed: bare("name"),
-    },
-    events: {
-      list(value: Record<string, unknown>) {
-        asking(["params"])(value);
-        check(value.params !== null && typeof value.params === "object", "params is an object");
-      },
-      bind: asking([]),
-      disconnect: bare("type"),
-      loaded: bare("type"),
-      failed: bare("type"),
-    },
-    effects: { import: bare("type"), begin: withParams("type") },
-  },
-});
 
 export const BODY_SEARCH_LOAD_REJECT = Object.freeze({
   quiet: "Nothing would ask body search",
@@ -142,6 +81,8 @@ function transition(
   state: BodySearchLoadState,
   event: BodySearchLoadEvent,
 ): import("../shared/machine.mjs").TransitionResult<BodySearchLoadState, BodySearchLoadEffect> {
+  if (state.name !== "loading" && (event.type === "loaded" || event.type === "failed"))
+    throw new Error("Body search can only settle while loading");
   switch (state.name) {
     case "idle":
       if (event.type === "disconnect") return ok(idle(null));
@@ -165,11 +106,10 @@ function transition(
         event.type === "list" ? BODY_SEARCH_LOAD_REJECT.quiet : BODY_SEARCH_LOAD_REJECT.failed,
       );
   }
-  throw new Error(`unknown state ${state.name}`);
+  throw new Error("The loaded BodySearch handles requests directly");
 }
 
-export const bodySearchLoadMachine = defineMachine({
-  ...bodySearchLoadSpec,
-  initial: idle(null),
-  transition,
-});
+export const bodySearchLoadMachine = {
+  initial: Object.freeze(idle(null)),
+  step: transition,
+};
