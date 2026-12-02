@@ -1952,8 +1952,8 @@ most 30 seconds after the exchange that wrote it, and an open sync socket
 on a resident socket) sees it within at most 90 seconds (45 seconds on resident).
 
 A Project's owner can share it with one organization the same way
-(`acl.organizationAccess` on the Project record, set through
-`manage_project_access`):
+(`acl.organizationAccess` on the Project record, set through MCP `manage_access`
+/ host `manage_project_access`):
 
 - **Inherited access.** Organization members hold that role on the Project and
   every Page in it while both their org lease and the Page host's 60-second

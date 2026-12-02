@@ -670,8 +670,13 @@ function translateMcpToolCall(name, rawArgs) {
   if (name === "get_access" || name === "manage_access") {
     const hasPage = args.page_id !== undefined;
     const hasProject = args.project_id !== undefined;
-    if (hasPage === hasProject) {
-      throw Object.assign(new Error(`${name} requires page_id or project_id, never both`), {
+    if (!hasPage && !hasProject) {
+      throw Object.assign(new Error(`${name} requires page_id or project_id`), {
+        code: "invalid_arguments",
+      });
+    }
+    if (hasPage && hasProject) {
+      throw Object.assign(new Error(`${name} takes page_id or project_id, never both`), {
         code: "invalid_arguments",
       });
     }
@@ -707,7 +712,15 @@ function translateMcpToolCall(name, rawArgs) {
       }
       return { operation: "create_project", args: rest };
     }
-    if (action === "update") return { operation: "update_project", args: rest };
+    if (action === "update") {
+      if (rest.project_id === undefined || rest.expected_revision === undefined) {
+        throw Object.assign(
+          new Error("manage_project action 'update' requires project_id and expected_revision"),
+          { code: "invalid_arguments" },
+        );
+      }
+      return { operation: "update_project", args: rest };
+    }
     throw Object.assign(new Error("manage_project requires action 'create' or 'update'"), {
       code: "invalid_arguments",
     });
@@ -873,9 +886,14 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
           withClient(agent ? { agent } : undefined, ctx),
         );
         const received = await result.json();
-        const body = result.ok
+        const rawBody = result.ok
           ? withBrowserLinks(received, origin)
           : refusal(result.status, received);
+        // Never leak a retired internal host operation name back into an MCP refusal.
+        const body =
+          !result.ok && dispatched.operation !== params.name && typeof rawBody?.error === "string"
+            ? { ...rawBody, error: rawBody.error.replaceAll(dispatched.operation, params.name) }
+            : rawBody;
         // Only our credential errors can request account reauthorization. A Page
         // ACL denial cannot be repaired by granting broader OAuth scopes.
         const oauthError =

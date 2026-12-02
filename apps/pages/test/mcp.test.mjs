@@ -1560,14 +1560,27 @@ test("consolidated access and project tools route cleanly and retired names retu
     assert.deepEqual(seen, [{ operation: expectedOp, args: expectedArgs }]);
   }
 
-  // Invalid combinations fail cleanly before invoke().
-  for (const [name, args] of [
-    ["get_access", {}],
-    ["get_access", { page_id: pageId, project_id: "prj_1" }],
-    ["manage_access", { action: "invite", expected_revision: 1, nonce: "n" }],
-    ["list_projects", { project_id: "prj_1", limit: 5 }],
-    ["manage_project", { action: "delete", nonce: "n" }],
-    ["manage_project", { action: "create", project_id: "prj_1", title: "x", nonce: "n" }],
+  // Invalid combinations fail cleanly before invoke(), distinguishing missing vs both IDs.
+  for (const [name, args, pattern] of [
+    ["get_access", {}, /requires page_id or project_id$/],
+    ["get_access", { page_id: pageId, project_id: "prj_1" }, /never both$/],
+    [
+      "manage_access",
+      { action: "invite", expected_revision: 1, nonce: "n" },
+      /requires page_id or project_id$/,
+    ],
+    ["list_projects", { project_id: "prj_1", limit: 5 }, /does not take cursor or limit/],
+    ["manage_project", { action: "delete", nonce: "n" }, /requires action 'create' or 'update'/],
+    [
+      "manage_project",
+      { action: "create", project_id: "prj_1", title: "x", nonce: "n" },
+      /does not take project_id or expected_revision/,
+    ],
+    [
+      "manage_project",
+      { action: "update", title: "x", nonce: "n" },
+      /requires project_id and expected_revision/,
+    ],
   ]) {
     const res = await (
       await handleMcp(request("tools/call", { name, arguments: args }), async () =>
@@ -1576,7 +1589,32 @@ test("consolidated access and project tools route cleanly and retired names retu
     ).json();
     assert.equal(res.result.isError, true);
     assert.equal(res.result.structuredContent.code, "invalid_arguments");
+    assert.match(res.result.structuredContent.error, pattern);
   }
+
+  // Host refusals naming the internal operation are rewritten to the MCP tool name.
+  const pendingRes = await (
+    await handleMcp(
+      request("tools/call", {
+        name: "manage_project",
+        arguments: { action: "create", title: "Demo", nonce: "n1" },
+      }),
+      async (operation) => {
+        assert.equal(operation, "create_project");
+        return Response.json(
+          {
+            code: "project_pending",
+            error:
+              "This Project is still being created. Retry create_project with the same nonce and arguments.",
+          },
+          { status: 409 },
+        );
+      },
+    )
+  ).json();
+  assert.equal(pendingRes.result.isError, true);
+  assert.match(pendingRes.result.structuredContent.error, /Retry manage_project/);
+  assert.doesNotMatch(pendingRes.result.structuredContent.error, /create_project/);
 
   // Retired names return tool_renamed naming the consolidated replacement.
   for (const [oldName, replacement] of [

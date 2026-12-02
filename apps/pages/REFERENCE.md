@@ -4519,7 +4519,7 @@ anything runs. Projects created before the rename keep their `sp_<uuid>` IDs,
 and `/s/<id>` links open `/project/<id>`. See
 [DEPLOYMENT.md](DEPLOYMENT.md#projects-and-their-storage-identity).
 
-The owner shares a Project with `manage_project_access`. Members inherit access
+The owner shares a Project with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access
 to every Page in it by role:
 
 | Role | Pages in the Project | Add Pages | Share, move, Trash |
@@ -4627,13 +4627,13 @@ Library navigation, grouping, drafts, and view modes:
   strips the query param. Grid cards show first-screen previews (see
   [Card previews](#card-previews)).
 
-| Tool | Arguments | Result |
+| Tool (MCP) | Arguments | Result |
 | --- | --- | --- |
-| `create_project` | `title`, `description?`, `nonce` | `project_id`, `title`, `description`, `revision`, `role`, `owner`, `url`, `document_id` |
-| `list_projects` | `cursor?`, `limit?` | Projects with the same fields as `get_project`, `next_cursor` |
-| `get_project` | `project_id` | `project_id`, `title`, `description`, `revision`, `role`, `owner`, `url`, `document_id` |
-| `update_project` | `project_id`, `title?`, `description?`, `expected_revision`, `nonce` | the updated Project, or `superseded` |
+| `list_projects` | `project_id?`, `cursor?`, `limit?` | Without `project_id`: Projects + `next_cursor`; with `project_id` (host `get_project`): `project_id`, `title`, `description`, `revision`, `role`, `owner`, `url`, `document_id` |
+| `manage_project` | `action` (`create` or `update`), `project_id` & `expected_revision` (update), `title?`, `description?`, `nonce` | `create` (host `create_project`): new Project + `document_id`; `update` (host `update_project`): updated Project or `superseded` |
 | `delete_project` | `project_id`, `action` (`preview` or `confirm`), `preview_token` (confirm), `nonce` (confirm) | preview: `title`, `collaborators`, `pending_invitations`, `comment_count`, `preview_token`; confirm: `{ project_id, deleted: true }` |
+| `get_access` | `page_id` or `project_id` (never both; `pages:share`) | effective access, `revision`, `members`, `invites`, domain/org options (host `get_page_access` / `get_project_access`) |
+| `manage_access` | `page_id` or `project_id` (never both), `action`, `expected_revision`, `nonce`, action fields (`pages:share`) | updated sharing roster (host `manage_page_access` / `manage_project_access`) |
 | `create_page` | adds `project_id?`, `parent_id?` | adds `project_id`, `parent_id` (`null` at the top level) |
 | `list_pages` | adds `project_id?`, `parent_id?` (`null` = top level), `kind?` | owned rows add `project_id`, `parent_id`, `position`; never the content document |
 | `read_page` and every other tool taking `page_id` | `project_id` in place of `page_id` addresses the Project's content (exactly one; both is `invalid_arguments`) | adds `kind` (`page` or `project`), `project_id`, `parent_id`, `breadcrumbs`; content reads carry its `page_id` (= `document_id`) |

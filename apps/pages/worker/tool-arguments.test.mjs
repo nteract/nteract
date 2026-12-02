@@ -239,4 +239,27 @@ test("every /api/tools operation declares the arguments it takes", () => {
       tool.name,
     );
   }
+
+  // Consolidated MCP schemas stay in lockstep with the union of their underlying
+  // host operation allowlists, so adding a field to one can never silently drift.
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  const union = (ops, extra = []) =>
+    [
+      ...new Set([
+        ...extra,
+        ...ops.flatMap((op) => [...allowedArguments(op, "mcp", { credentialKind: "oidc" })]),
+      ]),
+    ].sort();
+  for (const [mcpName, hostOps, extra] of [
+    ["get_access", ["get_page_access", "get_project_access"], []],
+    ["manage_access", ["manage_page_access", "manage_project_access"], []],
+    ["list_projects", ["list_projects", "get_project"], []],
+    ["manage_project", ["create_project", "update_project"], ["action"]],
+  ]) {
+    assert.deepEqual(
+      Object.keys(byName.get(mcpName).inputSchema.properties ?? {}).sort(),
+      union(hostOps, extra),
+      `${mcpName} schema properties must equal union of ${hostOps.join(" + ")}`,
+    );
+  }
 });
