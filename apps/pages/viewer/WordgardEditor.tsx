@@ -1,8 +1,26 @@
 import { editorErrorMessage, exceptionMessage } from "./error-message.ts";
 // Native transaction/selection approach adapted from rgbkrk/wordgard-automerge
 // c9c6ea8 (BSD-3-Clause). See WORDGARD-NOTICE for attribution.
-import { mathInputRule } from "./wordgard-math.ts";
-import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  activeInlineMathTarget,
+  closeMathEditor,
+  commitMathEditor,
+  deleteMathEditorNode,
+  mathEditorField,
+  mathInputRule,
+  updateMathDraft,
+  wordgardMathEditing,
+  type ActiveMathEditorState,
+} from "./wordgard-math.ts";
+import {
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import * as A from "@automerge/automerge/slim";
 import { Wordgard, Decoration, KeyBinding } from "wordgard/editor";
@@ -125,6 +143,7 @@ import { linkAnchorRect, pageChits } from "./page-chits.ts";
 import { registerEditor } from "./editor-focus.ts";
 import { CurrentProject } from "./current-page.ts";
 import { LinkPopover } from "./LinkPopover.tsx";
+import { MathPopover } from "./MathPopover.tsx";
 import { collapseAtomOnLeave, selectedAtom, selectedImage } from "./image-selection.ts";
 import { bareLinkPaste } from "./bare-links.ts";
 import {
@@ -390,6 +409,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
   const [remoteCarets, setRemoteCarets] = useState([] as RemoteCaretDisplay[]);
   const [link, setLink] = useState(null as ActiveLinkState | null);
   const [editingLink, setEditingLink] = useState(false);
+  const [mathEdit, setMathEdit] = useState(null as ActiveMathEditorState | null);
   const [imageStatus, setImageStatus] = useState(null as ImageUploadStatus | null);
   const [copyStatus, setCopyStatus] = useState(null as CopyStatusState | null);
   const [mobile, setMobile] = useState(() => matchMedia(MOBILE_EDITOR_QUERY).matches);
@@ -658,6 +678,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       config: [
         ...pageNodes(),
         mathInputRule,
+        ...wordgardMathEditing(),
         markdownShortcuts(),
         tables({ cellContent: "inline", cellSpanning: false }),
         tablePresentation,
@@ -1191,6 +1212,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
       if (!alive) return;
       const state = editor.state,
         selection = state.selection;
+      const nextMath = state.field(mathEditorField, false);
+      const popoverMath =
+        nextMath &&
+        nextMath.name !== "idle" &&
+        (!nextMath.display || (nextMath.name === "conflict" && nextMath.pos === null))
+          ? nextMath
+          : null;
+      setMathEdit((previous) => (previous === popoverMath ? previous : popoverMath));
       const saved = pendingLink.current;
       if (saved) {
         try {
@@ -1395,6 +1424,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     reset((n) => n + 1);
     return () => {
       alive = false;
+      setMathEdit(null);
       uploader.destroy();
       imageUploader.current = null;
       copier.destroy();
@@ -1726,6 +1756,38 @@ export function WordgardEditor(props: WordgardEditorProps) {
       </button>
     );
   }
+  const getMathAnchorRect = useCallback(() => {
+    const editor = view.current;
+    if (!editor) return null;
+    const target = activeInlineMathTarget(editor);
+    if (target) return target.anchorEl.getBoundingClientRect();
+    const current = editor.state.field(mathEditorField, false);
+    if (!current || current.name === "idle" || current.pos === null) return null;
+    const dom = editor.nodeDOM(current.pos);
+    return dom instanceof Element ? dom.getBoundingClientRect() : null;
+  }, []);
+
+  const handleMathDraftChange = useCallback(
+    (draft: string, onAsyncError?: (error: string | null) => void) =>
+      view.current ? updateMathDraft(view.current, draft, onAsyncError) : null,
+    [],
+  );
+
+  const handleMathCommit = useCallback(
+    (options: { allowEmptyRevert: boolean; forceOverwrite: boolean; returnFocus: boolean }) => {
+      if (view.current) commitMathEditor(view.current, options);
+    },
+    [],
+  );
+
+  const handleMathDelete = useCallback(() => {
+    if (view.current) deleteMathEditorNode(view.current);
+  }, []);
+
+  const handleMathCancel = useCallback((returnFocus: boolean) => {
+    if (view.current) closeMathEditor(view.current, { returnFocus });
+  }, []);
+
   return (
     <div
       className="rich-editor wordgard-editor"
@@ -2004,6 +2066,16 @@ export function WordgardEditor(props: WordgardEditorProps) {
             pendingLink.current = null;
             if (focus) view.current?.focus();
           }}
+        />
+      )}
+      {mathEdit && view.current && (
+        <MathPopover
+          state={mathEdit}
+          getAnchorRect={getMathAnchorRect}
+          onDraftChange={handleMathDraftChange}
+          onCommit={handleMathCommit}
+          onDelete={handleMathDelete}
+          onCancel={handleMathCancel}
         />
       )}
     </div>
