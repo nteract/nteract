@@ -558,7 +558,7 @@ async function exclusiveIdentity(scope: string, { fresh = false } = {}) {
       const acquired = new Promise<boolean>((resolve) => (ready = resolve));
       void navigator.locks.request(`pages-native:${seed}`, { ifAvailable: true }, (lock) => {
         ready(!!lock);
-        if (lock) return new Promise<void>((resolve) => (release = resolve));
+        return lock ? new Promise<void>((resolve) => (release = resolve)) : undefined;
       });
       if (await acquired) break;
       // Duplicated tabs inherit sessionStorage; give each backend exclusive

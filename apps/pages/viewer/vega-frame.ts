@@ -384,17 +384,17 @@ const vegaRender = vega as typeof vega & VegaRendererExports;
 
 /** Vega's SVG renderer with per-item sanitization before DOM writes. */
 class PagesSVGRenderer extends vegaRender.SVGRenderer {
-  _update(mdef: unknown, el: unknown, item: Record<string, unknown> | null | undefined) {
+  override _update(mdef: unknown, el: unknown, item: Record<string, unknown> | null | undefined) {
     if (item) cleanItem(item);
     return super._update(mdef, el, item);
   }
 
-  style(el: unknown, item: Record<string, unknown> | null | undefined) {
+  override style(el: unknown, item: Record<string, unknown> | null | undefined) {
     if (item) cleanItem(item);
     return super.style(el, item);
   }
 
-  background(color?: unknown) {
+  override background(color?: unknown) {
     if (!arguments.length) return super.background();
     return super.background(safeColor(color));
   }

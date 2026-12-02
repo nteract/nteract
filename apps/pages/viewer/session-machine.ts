@@ -683,18 +683,19 @@ function transition(
       return reject(state, reason === "deleted" ? REJECT.deleted : REJECT.revoked);
     }
     case "retireFailed":
-      // A held backend captures again and releases after the archive;
-      // otherwise it is already released and only the archive runs again.
-      if (event.type === "retireRetry")
-        return state.held
-          ? ok({ name: "retiring", reason: state.reason }, "retire")
-          : ok({ name: "retiring", reason: state.reason, released: true }, "retire");
-      // Leaving a held copy releases its backend; the notice and the reload
-      // gate keep its best-effort copy.
-      if (event.type === "leave" && state.held)
-        return ok({ name: "retireFailed", reason: state.reason }, "release");
-    // falls through
     case "retired":
+      if (state.name === "retireFailed") {
+        // A held backend captures again and releases after the archive;
+        // otherwise it is already released and only the archive runs again.
+        if (event.type === "retireRetry")
+          return state.held
+            ? ok({ name: "retiring", reason: state.reason }, "retire")
+            : ok({ name: "retiring", reason: state.reason, released: true }, "retire");
+        // Leaving a held copy releases its backend; the notice and the reload
+        // gate keep its best-effort copy.
+        if (event.type === "leave" && state.held)
+          return ok({ name: "retireFailed", reason: state.reason }, "release");
+      }
       if (event.type === "leave") return reject(state, REJECT.alreadyClosing);
       return reject(state, state.reason === "deleted" ? REJECT.deleted : REJECT.revoked);
   }

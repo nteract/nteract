@@ -111,10 +111,12 @@ run setup and the Pages build from `apps/pages`
 issuer; `cargo xtask dev` doesn't start it.
 
 1. Run the narrow tests for the contract you changed.
-2. Run `pnpm run typecheck`, `pnpm test`, and `pnpm run build`. New
-   `.ts`/`.tsx` files and `.mjs` files marked `// @ts-check` are strictly
-   checked by `tsconfig.json`; add `// @ts-check` or migrate to `.ts`
-   when touching boundary modules. The required `Pages typecheck` check runs the
+2. Run `pnpm run typecheck`, `pnpm test`, and `pnpm run build`. TypeScript checks Pages runtime
+   sources, browser assets and build/release entrypoints with `strict` and
+   `checkJs`. New runtime modules and browser assets are checked automatically.
+   Add a standalone production CLI in `scripts/` to the `files` list, alongside
+   the existing CLIs and the separately bundled browser frame. Their imports
+   are checked transitively. The required `Pages typecheck` check runs the
    same `pnpm run typecheck` and `pnpm run build`, so a type error or a failed
    build fails the pull request.
 3. Browser changes: run the relevant E2E suites and check wide and narrow

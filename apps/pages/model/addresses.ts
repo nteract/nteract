@@ -149,6 +149,7 @@ export function addressIndex(doc: A.Doc<PageDoc>, reads?: BlockReads) {
         const entry = byId.get(address);
         if (entry) return { key, entry, nodes };
       }
+      return undefined;
     },
     /** Whether block `key`'s node and image addresses are read. */
     isIndexed(key: string) {

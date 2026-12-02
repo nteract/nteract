@@ -2172,6 +2172,7 @@ export class Catalog {
     if (current.state !== "active" || (current.revision ?? 0) !== state.expectedRevision) return;
     try {
       await this.requireLeafPage(pageId);
+      return undefined;
     } catch (error) {
       const refusal = leafRefusalOf(error);
       if (!refusal) throw error;
@@ -9841,6 +9842,7 @@ export class Page {
       ).length >= 20
     )
       return full("Member connection capacity reached");
+    return undefined;
   }
 
   connect(request: Request, identity: PageIdentity) {
