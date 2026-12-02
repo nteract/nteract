@@ -2019,6 +2019,55 @@ test("Project content documents offer neither Move nor Trash", async (t) => {
   assert.equal(!!pageAction("Move to Trash"), false);
 });
 
+test("an owned Project offers Delete Project… in its document menu, previews, and navigates home on confirm", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const calls = [];
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Launch");
+  await boot(signedIn, {
+    ...catalog,
+    get_project: () => ({
+      project_id: PROJECT,
+      document_id: PLAN,
+      title: "Launch",
+      role: "owner",
+      revision: 1,
+    }),
+    read_page: () => ({ page_id: PLAN, project_id: PROJECT, kind: "project", breadcrumbs: [] }),
+    delete_project: (args) => {
+      calls.push(args);
+      if (args.action === "preview") {
+        return {
+          project_id: PROJECT,
+          title: "Launch",
+          preview_token: "pp1.launch",
+          collaborators: [],
+          pending_invitations: 0,
+          comment_count: 0,
+        };
+      }
+      return { project_id: PROJECT, deleted: true };
+    },
+  });
+  const deleteAction = await until(() => pageAction("Delete Project…"));
+  assert.ok(deleteAction, "Project owner sees Delete Project… in document menu");
+  assert.equal(!!pageAction("Move to Trash"), false);
+  await click(deleteAction);
+  const confirmButton = await until(() =>
+    [...document.querySelectorAll(".delete-project-dialog button")].find((b) =>
+      b.textContent.includes("Delete permanently"),
+    ),
+  );
+  assert.ok(confirmButton, "preview loaded confirmation dialog");
+  await click(confirmButton);
+  await until(() => location.pathname === "/");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].action, "preview");
+  assert.equal(calls[1].action, "confirm");
+  assert.equal(calls[1].preview_token, "pp1.launch");
+});
+
 test("an ordinary remote Page offers Trash only once its placement is known", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;
