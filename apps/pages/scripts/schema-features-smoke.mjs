@@ -14,19 +14,18 @@
 // from an older build is refused at registration and registers nothing.
 //
 //   PAGES_ORIGIN=http://localhost:9894 node scripts/schema-features-smoke.mjs
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.mjs";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
 import { textPath } from "../model/richtext.mjs";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { eventually, plainPeer } from "./plain-peer.mjs";
 
-const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost", "Generated fixture requires local OIDC");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-schema-features-browser";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-schema-features-browser");
 const FUTURE = "e2e-future-feature";
 // What every current Page carries: its comments live in their own document.
 const CURRENT = ["comments-doc"];
@@ -34,7 +33,7 @@ const CURRENT = ["comments-doc"];
 const SCHEMA_UNSUPPORTED =
   "This Page uses features this version doesn't support. Reload to update.";
 const report = { origin, completed: [], errors: [] };
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 let page,
   stage = "sign in";
 

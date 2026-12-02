@@ -1,29 +1,19 @@
 // Local OIDC, real browser typing, and real MCP. No live origins or API keys.
 // Run against the built local Pages fixture; this script never starts a server.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9896";
-const url = new URL(origin);
-assert.equal(url.origin, origin);
-assert.equal(url.hostname, "localhost");
-assert.equal(url.protocol, "http:");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-passages-changes-browser";
-await mkdir(output, { recursive: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9896");
+const output = await smokeOutput("/tmp/pages-passages-changes-browser");
 const started = Date.now();
 const budget = { requests: 0, mainLimit: 60, totalLimit: 70, mainMs: 210000, totalMs: 240000 };
 const report = { origin, completed: [], errors: [], screenshots: [] };
 const secrets = new Set();
 const driver = "Passage changes QA agent";
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    "--no-proxy-server",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-  ],
-});
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
 let page,
   pageId,
   cleaning = false,

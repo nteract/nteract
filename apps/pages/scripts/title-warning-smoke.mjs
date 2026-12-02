@@ -1,16 +1,11 @@
 // One disposable Page through real HTTP and MCP using local OIDC.
 // This script never starts servers or deploys.
+import { localSmokeOrigin } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import { pageUrl } from "../shared/routes.mjs";
 
-const origin = process.env.PAGES_ORIGIN ?? "http://localhost:9896";
-const target = new URL(origin);
-assert.equal(target.origin, origin, "PAGES_ORIGIN must be an origin without a trailing slash");
-assert.ok(
-  target.hostname === "localhost" && target.protocol === "http:",
-  "Only local OIDC over http://localhost is supported",
-);
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN ?? "http://localhost:9896");
 const secrets = new Set();
 const report = { origin, completed: [], cleanedUp: false };
 const started = performance.now();

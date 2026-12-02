@@ -2,16 +2,15 @@
 // view while a Page scrolls, a person in the browser is labeled by name, a
 // final code block can be left from the keyboard, and task-list checkboxes sit
 // in the list indent. Real local OIDC; no public Pages mutations.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-editor-chrome-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const output = await smokeOutput("/tmp/pages-editor-chrome-browser");
+const browser = await launchSmokeBrowser();
 const report = { origin, completed: [], errors: [], screenshots: [] };
 const fixtures = [];
 let stage = "local OIDC sign-in",

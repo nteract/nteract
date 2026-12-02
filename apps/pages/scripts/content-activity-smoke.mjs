@@ -34,7 +34,7 @@ import {
   launchSmokeBrowser,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({
   defaultOutput: "/tmp/pages-content-activity",

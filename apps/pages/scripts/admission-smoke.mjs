@@ -10,7 +10,7 @@ import {
   restartCelld,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 import { BUILD_FORMATS } from "../model/document-types.mjs";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-admission-browser" });

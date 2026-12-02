@@ -5,13 +5,13 @@
 // when the right gutter cannot hold the panel. A zoomed iframe produces a
 // 900.5px viewport to cover the boundary between the sheet and docked queries.
 // Measurements are written to <label>-report.json before any assertion fails.
+import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { COMMENTS_SHEET_QUERY } from "../viewer/comments-layout.ts";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-comments-layout";
 const label = process.env.PAGES_LAYOUT_LABEL || "layout";
 const WIDTHS = [2560, 1920, 1536, 1440, 1366, 1280, 1180, 1100, 901, 800];
@@ -22,7 +22,7 @@ const PAGE_WIDTH = 1056,
   PANEL_MARGIN = 24;
 const TOLERANCE = 1;
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const browser = await launchSmokeBrowser();
 const page = await browser.newPage({ viewport: { width: 1920, height: 1000 } });
 const report = { origin, label, widths: {}, failures: [], errors: [] };
 page.on("pageerror", (error) => report.errors.push(error.message));

@@ -1,4 +1,5 @@
 // Browser checks of the real frame boundary and Pages' source adapter.
+import { launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -537,7 +538,7 @@ assert.ok(
   Object.hasOwn(engines, engine),
   `PAGES_OUTPUT_BROWSER must be one of chromium, firefox or webkit`,
 );
-const browser = await engines[engine].launch({ headless: true });
+const browser = await launchSmokeBrowser({ engine: engines[engine] });
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 850 }, hasTouch: true });
   await page.emulateMedia({ colorScheme: "dark" });

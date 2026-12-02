@@ -1,15 +1,14 @@
 // Disposable local OIDC fixture: native comment tables from agents, pasted images,
 // drafts, modal menus and read-back.
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9916";
-assert.equal(new URL(origin).hostname, "localhost");
-const output = process.env.PAGES_SCREENSHOTS || "/tmp/pages-rich-comments-browser";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9916");
+const output = await smokeOutput("/tmp/pages-rich-comments-browser");
+const browser = await launchSmokeBrowser();
 const page = await browser.newPage({ viewport: { width: 1320, height: 1000 } });
 const report = { origin, completed: [], errors: [] };
 page.on("pageerror", (error) => report.errors.push(error.message));

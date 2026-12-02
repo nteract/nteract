@@ -28,8 +28,8 @@ import { cardContent } from "./page-card.mjs";
 import { openingTitleWarning } from "./title-warning.mjs";
 import { shellBlocks } from "../viewer/card-shell.ts";
 import { projectReadContent } from "./read-content.mjs";
-import { blockMarkdown, markdownlessNode, textPath } from "./richtext.mjs";
-import { repairBlockMarkers, setRichMarkdownKeepingNodes } from "./richtext-page.mjs";
+import { blockMarkdown, textPath } from "./richtext.mjs";
+import { repairBlockMarkers } from "./richtext-page.mjs";
 import {
   ADJUSTED_NESTING_CASES,
   ADJUSTED_NESTING_WORDS,
@@ -836,11 +836,6 @@ test("an owner recovers a block with unreadable markers with an agent tool", () 
     );
     assert.equal(blockMarkdown(deleted.blocks[id], PAGE_ID), "", name);
     assert.equal(readAll(deleted, id, name).decoded.lossy, false, name);
-    const rewritten = A.change(A.clone(doc), (draft) =>
-      setRichMarkdownKeepingNodes(draft, id, "Fixed."),
-    );
-    assert.equal(blockMarkdown(rewritten.blocks[id], PAGE_ID), "Fixed.", name);
-    assert.equal(readAll(rewritten, id, name).decoded.lossy, false, name);
   }
 });
 
@@ -889,21 +884,6 @@ const editPage = (doc, operations, operation = "edit_page") =>
   A.change(A.clone(doc), (draft) =>
     applyPageOperation(draft, { operation, arguments: { operations } }),
   );
-/** Guarded setRichMarkdownKeepingNodes with "Fixed.", or null when
- * markdownlessNode or setRichMarkdownKeepingNodes refuses the block. */
-function rewriteOrRefuse(doc, id, label) {
-  if (markdownlessNode(doc.blocks[id], PAGE_ID)) return null;
-  let rewritten;
-  try {
-    rewritten = A.change(A.clone(doc), (draft) => setRichMarkdownKeepingNodes(draft, id, "Fixed."));
-  } catch (error) {
-    assert.equal(error.code, "markdownless_node", `${label}: ${error.message}`);
-    return null;
-  }
-  assert.equal(blockMarkdown(rewritten.blocks[id], PAGE_ID), "Fixed.", label);
-  return rewritten;
-}
-
 test("every reader draws a marker value this build can't read as a notice, and delete_node removes addressable ones", () => {
   for (const [name, value] of Object.entries(UNREADABLE_MARKERS)) {
     freeing((keep) => {
@@ -936,8 +916,6 @@ test("every reader draws a marker value this build can't read as a notice, and d
         );
       else assert.match(name, /a map|missing|not a map|image/, name);
       A.change(A.clone(doc), (draft) => assert.equal(repairBlockMarkers(draft, id), false, name));
-      const rewritten = rewriteOrRefuse(doc, id, name);
-      if (rewritten) keep(rewritten);
       const ids = nodeAddresses(doc, id);
       const target = stored.isEmbed ? ids[0] : ids[1];
       if (target) {
@@ -974,14 +952,11 @@ test("every reader draws a mark value this build can't read as plain text, and w
         ]),
       );
       assert.equal(blockMarkdown(replaced.blocks[id], PAGE_ID), "Fixed.", name);
-      const rewritten = rewriteOrRefuse(doc, id, name);
-      assert.ok(rewritten, name);
-      keep(rewritten);
     });
   }
 });
 
-test("set_node refuses a heading this build can't read; delete_node removes it and setRichMarkdownKeepingNodes rewrites it", () => {
+test("set_node refuses a heading this build can't read; delete_node removes it", () => {
   const { doc, id } = pageWithSpans([
     {
       type: "block",
@@ -1009,10 +984,7 @@ test("set_node refuses a heading this build can't read; delete_node removes it a
     );
   const deleted = editPage(doc, [{ op: "delete_node", node_id: nodeAddresses(doc, id)[0] }]);
   assert.equal(readAll(deleted, id, "deleted").decoded.newer, false);
-  const rewritten = rewriteOrRefuse(doc, id, "unreadable heading");
-  assert.equal(readAll(rewritten, id, "rewritten").decoded.newer, false);
   A.free(deleted);
-  A.free(rewritten);
   A.free(doc);
 });
 

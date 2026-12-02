@@ -15,7 +15,7 @@ import {
   launchSmokeBrowser,
   signIn as signInLocal,
   smokeEnv,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-home-boot" });
 const report = { completed: [], errors: [], timings: {} };

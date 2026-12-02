@@ -37,7 +37,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
   tool as browserTool,
-} from "./smoke-harness.mjs";
+} from "./smoke-harness.ts";
 
 const { origin, output, keys } = await smokeEnv({
   defaultOutput: "/tmp/pages-search",

@@ -1,11 +1,11 @@
 // Run against the loopback OIDC fixture only. Intentionally hold registration
 // to prove that editing and navigation do not wait for the host to create a Page.
+import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { PRODUCT_NAME } from "../shared/product.mjs";
-const origin = process.env.PAGES_ORIGIN || "http://localhost:9894";
-assert.equal(new URL(origin).hostname, "localhost");
-const browser = await chromium.launch({ headless: true });
+const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
+const browser = await launchSmokeBrowser();
 const errors = [];
 const editor = (page) => page.locator("wg-content").first();
 const titleInput = (page) => page.getByRole("textbox", { name: "Page title", exact: true });
