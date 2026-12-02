@@ -17,8 +17,9 @@ Pages is a product.
 
 The required `Pages typecheck` check runs in the root `build.yml`, gated on the
 `pages` path filter there. That lane is install, `setup`, typecheck and build,
-with no tests. It is the one Pages lane the merge queue runs, so the build's own
-rules, such as the home route's size ceiling, gate the merge there.
+with no tests. It is the one lane that compiles Pages in the merge queue, so the
+build's own rules, such as the home route's size ceiling, gate the merge there.
+The required `Lint & Format` check runs `vp check` for a Pages change as well.
 The native suite and the release package check stay in the gate workflow. The
 browser E2E runs in `pages-browser-e2e.yml`.
 
