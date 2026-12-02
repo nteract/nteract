@@ -29,7 +29,7 @@ export const USAGE = `Usage:
   node scripts/quota-rules.mjs check
   node scripts/quota-rules.mjs list
   node scripts/quota-rules.mjs get    principal|email|domain VALUE
-  node scripts/quota-rules.mjs set    principal|email|domain VALUE LIMIT [--note TEXT] [--create-only]
+  node scripts/quota-rules.mjs set    principal|email|domain VALUE LIMIT [--note TEXT]
   node scripts/quota-rules.mjs delete principal|email|domain VALUE [--rows FILE]
 
 Prints SQL for the deployment's auth D1 (the Worker's DB binding). Nothing
@@ -37,7 +37,6 @@ runs: execute it with the deployment's own D1 tooling.
 
 Options:
   --note TEXT       set: a note stored with the rule (at most ${NOTE_LIMIT} characters)
-  --create-only     set: leave an existing rule for the same value unchanged
   --rows FILE       delete: the rows the preflight returned, as JSON. Without
                     it, delete prints only the preflight
 
@@ -52,7 +51,7 @@ export class QuotaRulesError extends Error {
 }
 
 const COMMANDS = Object.freeze({ check: 0, list: 0, get: 2, set: 3, delete: 2 });
-const FLAGS = new Set(["--create-only", "--help", "-h"]);
+const FLAGS = new Set(["--help", "-h"]);
 const VALUED = new Set(["--note", "--rows"]);
 
 /** A rule match from the command line, normalized as the Worker compares it. */
@@ -92,7 +91,6 @@ export function parseNote(text) {
 export function parseArgs(argv) {
   let note;
   let rows;
-  let createOnly = false;
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -117,7 +115,6 @@ export function parseArgs(argv) {
     if (name === "--help" || name === "-h") return { command: "help" };
     if (name === "--note") note = value;
     else if (name === "--rows") rows = value;
-    else if (name === "--create-only") createOnly = true;
   }
   const [command, ...rest] = positional;
   if (!command) throw new UsageError("Name a command: check, list, get, set or delete");
@@ -128,8 +125,7 @@ export function parseArgs(argv) {
         ? `${command} takes principal|email|domain VALUE${command === "set" ? " LIMIT" : ""}`
         : `${command} takes no arguments`,
     );
-  if (command !== "set" && (note !== undefined || createOnly))
-    throw new UsageError("--note and --create-only apply only to set");
+  if (command !== "set" && note !== undefined) throw new UsageError("--note applies only to set");
   if (command !== "delete" && rows !== undefined)
     throw new UsageError("--rows applies only to delete");
   const args = { command };
@@ -137,7 +133,6 @@ export function parseArgs(argv) {
   if (command === "set") {
     args.limit = parseLimit(rest[2]);
     args.note = parseNote(note);
-    args.createOnly = createOnly;
   }
   if (command === "delete" && rows !== undefined) {
     if (!rows) throw new UsageError("--rows needs a file");
@@ -196,19 +191,15 @@ export const getSql = (rule) => statements(selectKind(rule.kind));
 
 /** Upsert one rule and read it back in the same transaction. A new rule is
  * added only while the table holds fewer than QUOTA_RULE_LIMIT rows, because
- * the Worker ignores every rule past that. With `createOnly`, a stored row
- * with the same canonical value is left unchanged. */
-export function setSql({ rule, limit, note = null, now, createOnly = false }) {
+ * the Worker ignores every rule past that. */
+export function setSql({ rule, limit, note = null, now }) {
   if (!validPageLimit(limit)) throw new TypeError("Invalid page limit");
   if (!Number.isSafeInteger(now) || now <= 0) throw new TypeError("Invalid timestamp");
-  const conflict = createOnly
-    ? "ON CONFLICT (match_kind, match_value) DO NOTHING;"
-    : "ON CONFLICT (match_kind, match_value) DO UPDATE SET page_limit = excluded.page_limit, note = excluded.note, updated_at = excluded.updated_at;";
   return statements(
     `INSERT INTO pages_quota_rules (${COLUMNS})`,
     `SELECT ${kindLiteral(rule.kind)}, ${hexText(rule.value)}, ${limit}, ${note === null ? "NULL" : hexText(note)}, ${now}`,
     `WHERE (SELECT count(*) FROM pages_quota_rules) < ${QUOTA_RULE_LIMIT} OR EXISTS (SELECT 1 FROM pages_quota_rules WHERE ${whereRule(rule)})`,
-    conflict,
+    "ON CONFLICT (match_kind, match_value) DO UPDATE SET page_limit = excluded.page_limit, note = excluded.note, updated_at = excluded.updated_at;",
     selectKind(rule.kind),
   );
 }
@@ -329,11 +320,8 @@ export function plan(args, now, stored) {
   if (command === "list") sections.push(["list", listSql()]);
   if (command === "get") sections.push(["get", getSql(rule)]);
   if (command === "set") {
-    const { limit, note, createOnly } = args;
-    sections.push(
-      ["preflight", checkSql(rule)],
-      ["write", setSql({ rule, limit, note, now, createOnly })],
-    );
+    const { limit, note } = args;
+    sections.push(["preflight", checkSql(rule)], ["write", setSql({ rule, limit, note, now })]);
     notes.push(...preflightConditions(args));
   }
   if (command === "delete") {

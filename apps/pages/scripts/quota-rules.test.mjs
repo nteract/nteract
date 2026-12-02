@@ -187,7 +187,7 @@ test("statements carry only fixed literals, digits and hex", () => {
     listSql(),
     getSql(rule),
     setSql({ rule, limit: 251, note, now: NOW }),
-    setSql({ rule, limit: 0, note: null, now: NOW, createOnly: true }),
+    setSql({ rule, limit: 0, note: null, now: NOW }),
     deleteSql(rule, [
       { match_kind: "email", match_value: rule.value, updated_at: NOW },
       { match_kind: "email", match_value: " O'Brien+X@Example.com", updated_at: 1 },
@@ -221,8 +221,6 @@ test("statements carry only fixed literals, digits and hex", () => {
     /no integer updated_at/,
   );
   assert.match(set, /DO UPDATE SET page_limit = excluded.page_limit/);
-  assert.match(setSql({ rule, limit: 1, now: NOW, createOnly: true }), /DO NOTHING;/);
-  assert.doesNotMatch(setSql({ rule, limit: 1, now: NOW, createOnly: true }), /DO UPDATE/);
   assert.match(set, new RegExp(`, 251, CAST\\(X'[0-9a-f]+' AS TEXT\\), ${NOW}\n`));
   for (const limit of [-1, 1.5, 10_001, "5", NaN])
     assert.throws(() => setSql({ rule, limit, now: NOW }), TypeError, String(limit));
@@ -230,7 +228,7 @@ test("statements carry only fixed literals, digits and hex", () => {
   assert.throws(() => getSql({ kind: "phone", value: "x" }), TypeError);
 });
 
-test("the SQL runs on the real schema: upsert, create-only, the rule cap and delete", async (t) => {
+test("the SQL runs on the real schema: upsert, the rule cap and delete", async (t) => {
   const db = await quotaDb(t);
   const rows = (sql) => execute(db, sql);
   const rule = { kind: "email", value: "o'brien@example.com" };
@@ -250,9 +248,6 @@ test("the SQL runs on the real schema: upsert, create-only, the rule cap and del
     updated_at: updated,
   });
   assert.deepEqual(rows(setSql({ rule, limit: 251, note, now: NOW })), [row(251, note, NOW)]);
-  assert.deepEqual(rows(setSql({ rule, limit: 5, now: NOW + 1, createOnly: true })), [
-    row(251, note, NOW),
-  ]);
   assert.deepEqual(rows(setSql({ rule, limit: 0, now: NOW + 2 })), [row(0, null, NOW + 2)]);
   assert.deepEqual(rows(getSql(rule)), [row(0, null, NOW + 2)]);
   assert.deepEqual(rows(listSql()), [row(0, null, NOW + 2)]);
@@ -283,7 +278,6 @@ test("arguments are validated before anything is built", () => {
     rule: { kind: "email", value: "a@example.com" },
     limit: 251,
     note: "hi",
-    createOnly: false,
   });
   assert.deepEqual(parseArgs(["delete", "domain", "X.io", "--rows=rows.json"]), {
     command: "delete",
@@ -317,7 +311,7 @@ test("arguments are validated before anything is built", () => {
     ["set", "email", "a@example.com", "1", "--note", "nul\0"],
     ["set", "email", "a@example.com", "1", "--rows", "rows.json"],
     ["get", "email", "a@example.com", "--note", "x"],
-    ["delete", "email", "a@example.com", "--create-only"],
+    ["set", "email", "a@example.com", "1", "--create-only"],
     ["delete", "email", "a@example.com", "--rows="],
     ["delete", "email", "a@example.com", "--rows"],
     ["list", "--sql", "SELECT 1"],
@@ -375,10 +369,6 @@ test("set prints the preflight and the write apart, with the conditions between 
   );
   assert.ok(!text.includes("o'brien") && !text.includes("it's"));
   assert.match(run(["set", "principal", "user:example:42", "1"]).text, /- schema version 2;/);
-  assert.match(
-    section(run(["set", "email", "a@example.com", "1", "--create-only"]).text, "write"),
-    /DO NOTHING;\n/,
-  );
 });
 
 test("delete prints its preflight, and the fenced write once it has the preflight's rows", async (t) => {

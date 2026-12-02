@@ -723,7 +723,6 @@ node scripts/quota-rules.mjs delete domain example.com --rows preflight.json
 | Option | Meaning |
 | --- | --- |
 | `--note TEXT` | `set` only: a note of at most 200 characters. |
-| `--create-only` | `set` only: the write leaves an existing rule for the same canonical value unchanged. |
 | `--rows FILE` | `delete` only: the rows the preflight returned, as JSON. |
 
 `check`, `list` and `get` print one read-only statement each. `set` and
@@ -1611,12 +1610,15 @@ same helper:
 
 ```sh
 node scripts/session-keys.mjs rotate --file KEYRING.json --secret-file SECRET   # plan
-node scripts/session-keys.mjs rotate --file KEYRING.json --apply --from k1
+node scripts/session-keys.mjs rotate --file KEYRING.json --secret-file SECRET --apply --from k1
 wrangler secret put NOTEBOOK_CLOUD_APP_SESSION_KEYS --config WRANGLER_JSON < KEYRING.json
 ```
 
-- **First rotation:** pass `--secret-file` to seed `k1` from the current single
-  secret. Once the keyring secret is active, remove the single secret with
+- **First rotation:** there is no keyring file yet, so `--secret-file` seeds
+  `k1` from the current single secret, on the plan and on the apply. A later
+  rotation reads the keyring file and needs no `--secret-file`; pass the
+  active kid the plan shows as `--from`. Once the keyring secret is active,
+  remove the single secret with
   `wrangler secret delete NOTEBOOK_CLOUD_APP_SESSION_SECRET`.
 - **Overlap timing:** `retire` measures the overlap (30 days by default) from
   `activated_at`, which `rotate` sets at rotation time. Run
