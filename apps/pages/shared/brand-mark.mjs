@@ -8,53 +8,48 @@
 // scripts/build.test.mjs checks that each copy matches its file: edit the file,
 // then paste it here.
 export const BRAND_MARK_SVG = `<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
-<title>nteract Pages</title>
-<!-- The nteract notebook's back panel, cover and spine, with a sparkle on the
-     cover's top-left corner. The cover outline stops short of the sparkle. -->
-<defs>
-  <clipPath id="back-panel">
-    <rect x="37" y="28" width="454" height="437" rx="80"/>
-  </clipPath>
-</defs>
-<g clip-path="url(#back-panel)">
-  <rect x="37" y="28" width="219" height="218" fill="#009966" fill-opacity="0.67"/>
-  <rect x="256" y="28" width="235" height="218" fill="#0084D1" fill-opacity="0.67"/>
-  <rect x="37" y="246" width="219" height="219" fill="#6E0099" fill-opacity="0.67"/>
-  <rect x="256" y="246" width="235" height="219" fill="#D1CE00" fill-opacity="0.67"/>
+<title>nteract studio</title>
+<!-- A reversed pilcrow, read as a P, on a slate tile, with three collaborators' text cursors in
+     the notebook colors. -->
+<rect x="48" y="48" width="416" height="416" rx="96" fill="#1B1D23"/>
+<g transform="matrix(-1 0 0 1 512 0)" fill="#FFFFFF">
+<path fill-rule="evenodd" d="M262 132H234A81 81 0 0 0 234 294H262ZM231 172A41 41 0 0 0 231 254Z"/>
+<rect x="234" y="132" width="124" height="36"/>
+<rect x="245" y="132" width="34" height="248"/>
+<rect x="305" y="132" width="34" height="248"/>
 </g>
-<path d="M122.5 40A28 28 0 0 1 146.5 26.5H424.5A50 50 0 0 1 474.5 76.5V383.5A50 50 0 0 1 424.5 433.5H146.5A28 28 0 0 1 118.5 405.5V122" stroke="black" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M220 26.5V483" stroke="black" stroke-width="32" stroke-linecap="round"/>
-<path d="M70 22Q74 76 127 80Q74 84 70 138Q66 84 13 80Q66 76 70 22Z" fill="#54BA98" stroke="black" stroke-width="18" stroke-linejoin="round"/>
+<path d="M389 150.0Q404 150.0 404 161.0Q404 150.0 419 150.0M404 161.0V191.0M389 202.0Q404 202.0 404 191.0Q404 202.0 419 202.0" stroke="#00B386" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M125 218.0Q140 218.0 140 229.0Q140 218.0 155 218.0M140 229.0V271.0M125 282.0Q140 282.0 140 271.0Q140 282.0 155 282.0" stroke="#1E9BEA" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M285 313.0Q300 313.0 300 324.0Q300 313.0 315 313.0M300 324.0V366.0M285 377.0Q300 377.0 300 366.0Q300 377.0 315 377.0" stroke="#E5DD1C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 `;
 
 export const BRAND_MARK_DARK_SVG = `<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
-<title>nteract Pages — dark mode</title>
-<!-- pages-logo.svg for dark surfaces: the same shapes, off-white strokes, and
-     deeper opaque fields so the panel doesn't glare beside dark UI. -->
-<defs>
-  <clipPath id="back-panel-dark">
-    <rect x="37" y="28" width="454" height="437" rx="80"/>
-  </clipPath>
-</defs>
-<g clip-path="url(#back-panel-dark)">
-  <rect x="37" y="28" width="219" height="218" fill="#0A7468"/>
-  <rect x="256" y="28" width="235" height="218" fill="#095B8D"/>
-  <rect x="37" y="246" width="219" height="219" fill="#5E1F70"/>
-  <rect x="256" y="246" width="235" height="219" fill="#B5AA03"/>
+<title>nteract studio — dark mode</title>
+<!-- pages-logo.svg with a faint edge, so the tile keeps its shape on a dark surface. -->
+<rect x="48" y="48" width="416" height="416" rx="96" fill="#1B1D23" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="6"/>
+<g transform="matrix(-1 0 0 1 512 0)" fill="#FFFFFF">
+<path fill-rule="evenodd" d="M262 132H234A81 81 0 0 0 234 294H262ZM231 172A41 41 0 0 0 231 254Z"/>
+<rect x="234" y="132" width="124" height="36"/>
+<rect x="245" y="132" width="34" height="248"/>
+<rect x="305" y="132" width="34" height="248"/>
 </g>
-<path d="M122.5 40A28 28 0 0 1 146.5 26.5H424.5A50 50 0 0 1 474.5 76.5V383.5A50 50 0 0 1 424.5 433.5H146.5A28 28 0 0 1 118.5 405.5V122" stroke="#E8EEE9" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M220 26.5V483" stroke="#E8EEE9" stroke-width="32" stroke-linecap="round"/>
-<path d="M70 22Q74 76 127 80Q74 84 70 138Q66 84 13 80Q66 76 70 22Z" fill="#0A7468" stroke="#E8EEE9" stroke-width="18" stroke-linejoin="round"/>
+<path d="M389 150.0Q404 150.0 404 161.0Q404 150.0 419 150.0M404 161.0V191.0M389 202.0Q404 202.0 404 191.0Q404 202.0 419 202.0" stroke="#00B386" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M125 218.0Q140 218.0 140 229.0Q140 218.0 155 218.0M140 229.0V271.0M125 282.0Q140 282.0 140 271.0Q140 282.0 155 282.0" stroke="#1E9BEA" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M285 313.0Q300 313.0 300 324.0Q300 313.0 315 313.0M300 324.0V366.0M285 377.0Q300 377.0 300 366.0Q300 377.0 315 377.0" stroke="#E5DD1C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 `;
 
+/** @param {string} svg */
 const svgDataUrl = (svg) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 
 export const BRAND_MARK_HREF = svgDataUrl(BRAND_MARK_SVG);
 export const BRAND_MARK_DARK_HREF = svgDataUrl(BRAND_MARK_DARK_SVG);
 
-/** An SVG's children, without its root element or title. */
+/**
+ * An SVG's children, without its root element or title.
+ * @param {string} svg
+ */
 const svgBody = (svg) =>
   svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>")).replace(/<title>[^<]*<\/title>/, "");
 
@@ -74,7 +69,7 @@ export const TAB_ICON_HREF = svgDataUrl(TAB_ICON_SVG);
 // `rsvg-convert -w 32 -h 32 brand/pages-logo.svg | base64 | tr -d '\n'`.
 // scripts/build.test.mjs checks that it decodes to a complete 32x32 PNG.
 export const FAVICON_HREF =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAADYUlEQVRYhe2XXWhTZxjHf+85JydJ07SnMbVra+ZHprXUWTa22W0thcHsKgjqGBvodiMIK8MJCruYg8EuvBheebG5wUTRi33AQIUVN2Su0nWwUkWqzk2brXZxpilJY0xOcz52sSRLqsWjxG4X/cMD5zzn/57nd573fTnnCO5UIxDNHwugDWid5WkDrgPJu4yfSwYwCvwK2HOZ1iFEClB4/7Vl+Dzf5s2VjAFgRaGgMgugG9uupq/nc8ZuLCad7cSrZgkFJ4uOtO5mIl6PV9UJBWPkmp09v2UI/rqqkZ3uBE4CTwJZUWJplTzqcF045ElMJxNm34tn+eFSiKfCUZoD6aJreKyeT7/rZsmiGHu3nCH2ljMAgExS4eC2buJ/1AHbgc8kZHmrq8ozICny+ZZX1ru79u0UwcZHaqQPvu6VI5MNJG+rzivcQ95ag7W9YwB4/N0AEgACG0kI27QEdn6FCAAx52J5cIiaHAC+wGMACqZ5LJc2j9H30r4rh0/vjp27rCRuTSetPRuHuHqjllVNiYpDAKheLxQ6AND+6JTVsfJy/OI1YW5+eoT+c2GODjzP96OhhwIghCgHAGhtjqEqBi1NCfScC4DMzOydUlGVA6wJTfHey/1IUuXn3hEAQH1Ndr6K3x1gnrUA8J8DFLfYho/DKWXGniicD/1+puUmEB6qTrRFwsX8eCIpRoDqmKS/cCA80bP/zfsq2P/bhO8E0Oi+bkRLAcIjmh/s4qttlCrfTSAQ92tL41oxn6M2CODR3e6lo1pz5+LB+wKIBAmcADRPSonyP5iCBYAFgAWAUgB9Pgr+GaUKwO9nqgzAxoyUGhVUAyDLLXelig/+SN3x46wEWL6cs5D/9ATYwcFaN9YBEF6AX/ip4RSHugTCVlBz/4JakkFOEUiWgstQvM4aZ9uIbBYXwONrGP/yK9pWryYlFwzDnNSfYeO4gHWAHGRJWidjTjK+yGDGZWHK/4SV75otLEzZMHAcmkamZz1X3t3Lto4OrpV1oKBdfLTMRLxqY68VCNXCEhlSrsL1CBeCpzn6XICmyU28Pbj11DuOOiDL6AGNn80ZvnjiWSKF/B0ApdrDhz5oKMt9wq6uaaa+EcgDuznU+/r5NxwBtLeTvrfLmVYBOeBIpW74IGoAKvLL9jdPjTVQV7jhbAAAAABJRU5ErkJggg==";
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAADO0lEQVRYhe2WS2gTaxiGn78JTWJrx8S6MfFSDWJbPRWp1aKIOzcuSosuFC0oImd3EKUoLvTsPHAUFEEL4sa6EKwoCuKq1lsaL9RLr6ZGbXMKHrQlMbW5zPwu1Jop08wYEtz4Lob5/v/73vfl+y8z8Bu/GMJo0O/3OyaTcp+UcjuwAkRJbvQyDrwUUrQ5naI1FAolTA34fMu8Umg3QdbkJjoDhOwWmn3LyMhgZEYDfr/f8TlBV97FM0y4iovWZXaiKHN+Min3FUwcQIpVE5Nyb+aQzoCUYkfBxL9BCHQadv20rDIq2rRpIwf2/8WSJRVomkp//yAejwefbz42m43BVyGeP3/B9es3uf/goZmHFTpDmYF3wVJpVLFtaxMn/j1uRgxAe/s19h9oIZ1OAxDdshq1fDYld3opDv8PQGR4aErXlllcpniOGrKKr4+aP1aSSCQ5dfoMiWSCxYsXATA2Pk46lcLhcFBZuRyXy0Vn5z0AisPvSS2cy6xAaIouFh079v1dtwdmQk9PHxfbLgGQTCY4cfIUHR13p+avXLlKbd16bt26DcCe3c3MKy+3Qm3NgBXE4xMcbDmMpmnY7Xbq69cCENtcg6qUkKyYZ1hnNxz9BuGrRlTUIZHwscvUxNjYOLFYDEVRUBQFgLIbT7PWZO2AHOkB12wIXjYVB6hbUzslHA6/sVRjvgRqCqmms6a43W6aGhs4d/Y0AJHIf3QFH1kykHUJABCG3ysdmhobaGpsAEBVVVoOHSGVSlkykL0D3iooLUdsaLZE9vbtO3bu2kNHR6elfDDrQKQXLfL31/fqSsOU3t4+zrWe53U4zLNnL9A0zbI45OEYDo9EGBhop772Kbt3Wmt7Xg0AvOwpwm6TtF3+ebq8XUSqBqpqvmELZkAISwfG1MCnmRLj8QkCgSDBR48BGB0dJRAIMjAwSHWVRmkpNG/Pfl8ACIhOi3/Au8DfBbLOsv3cEIgMD9V/D3QdEFJeLLA4UtKWGesMOJ2iFSG7C6YuZLdbcbbqhqbn+HzLvLIofQMpVuVb3Oi33DY9Lxr9EFvom3/h82T6vRB4gDlAcY6ynxA8kZJ/3GWuP4eG+sdz5PmNwuELZ/4gmQ3QsW0AAAAASUVORK5CYII=";
 
 /** The tab icon links for a page's head: the PNG, then the SVG that browsers
  * with SVG tab icons prefer. */

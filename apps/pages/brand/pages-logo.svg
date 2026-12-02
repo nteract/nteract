@@ -1,19 +1,15 @@
 <svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
-<title>nteract Pages</title>
-<!-- The nteract notebook's back panel, cover and spine, with a sparkle on the
-     cover's top-left corner. The cover outline stops short of the sparkle. -->
-<defs>
-  <clipPath id="back-panel">
-    <rect x="37" y="28" width="454" height="437" rx="80"/>
-  </clipPath>
-</defs>
-<g clip-path="url(#back-panel)">
-  <rect x="37" y="28" width="219" height="218" fill="#009966" fill-opacity="0.67"/>
-  <rect x="256" y="28" width="235" height="218" fill="#0084D1" fill-opacity="0.67"/>
-  <rect x="37" y="246" width="219" height="219" fill="#6E0099" fill-opacity="0.67"/>
-  <rect x="256" y="246" width="235" height="219" fill="#D1CE00" fill-opacity="0.67"/>
+<title>nteract studio</title>
+<!-- A reversed pilcrow, read as a P, on a slate tile, with three collaborators' text cursors in
+     the notebook colors. -->
+<rect x="48" y="48" width="416" height="416" rx="96" fill="#1B1D23"/>
+<g transform="matrix(-1 0 0 1 512 0)" fill="#FFFFFF">
+<path fill-rule="evenodd" d="M262 132H234A81 81 0 0 0 234 294H262ZM231 172A41 41 0 0 0 231 254Z"/>
+<rect x="234" y="132" width="124" height="36"/>
+<rect x="245" y="132" width="34" height="248"/>
+<rect x="305" y="132" width="34" height="248"/>
 </g>
-<path d="M122.5 40A28 28 0 0 1 146.5 26.5H424.5A50 50 0 0 1 474.5 76.5V383.5A50 50 0 0 1 424.5 433.5H146.5A28 28 0 0 1 118.5 405.5V122" stroke="black" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M220 26.5V483" stroke="black" stroke-width="32" stroke-linecap="round"/>
-<path d="M70 22Q74 76 127 80Q74 84 70 138Q66 84 13 80Q66 76 70 22Z" fill="#54BA98" stroke="black" stroke-width="18" stroke-linejoin="round"/>
+<path d="M389 150.0Q404 150.0 404 161.0Q404 150.0 419 150.0M404 161.0V191.0M389 202.0Q404 202.0 404 191.0Q404 202.0 419 202.0" stroke="#00B386" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M125 218.0Q140 218.0 140 229.0Q140 218.0 155 218.0M140 229.0V271.0M125 282.0Q140 282.0 140 271.0Q140 282.0 155 282.0" stroke="#1E9BEA" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M285 313.0Q300 313.0 300 324.0Q300 313.0 315 313.0M300 324.0V366.0M285 377.0Q300 377.0 300 366.0Q300 377.0 315 377.0" stroke="#E5DD1C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
