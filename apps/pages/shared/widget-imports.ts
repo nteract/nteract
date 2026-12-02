@@ -6,6 +6,7 @@ export const standardImports = Object.freeze([
   "react-dom/client",
   "react/jsx-runtime",
   "d3",
+  "plotly.js",
   "@observablehq/plot",
   "@nteract/sift/parquet",
 ]);

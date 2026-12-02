@@ -26,7 +26,7 @@ export const LIBRARY_MANIFEST = "manifest.json";
 /** @param {string | Uint8Array} data */
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 /** @param {string} id */
-const nameOf = (id) => id.replace(/^@/, "").replaceAll("/", "-");
+const nameOf = (id) => id.replace(/^@/, "").replaceAll(/[./]/g, "-");
 
 /**
  * Bundle the catalog for the app at `app`. Returns {revision, manifest, files}:
@@ -65,7 +65,7 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
             path: path.slice(8),
             namespace: "catalog",
           }));
-          plugin.onLoad({ filter: /.*/, namespace: "catalog" }, ({ path: id }) => {
+          plugin.onLoad({ filter: /.*/, namespace: "catalog" }, async ({ path: id }) => {
             let contents;
             if (id === "@nteract/sift/parquet") {
               // The wasm loads from the library origin, outside import map
@@ -83,6 +83,15 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
               ].join("\n");
             } else if (id === VEGA_CHART_LIBRARY) {
               contents = `export * from ${JSON.stringify(vegaFrame)};`;
+            } else if (id === "plotly.js") {
+              const license = await readFile(
+                requireFromApp.resolve("plotly.js-dist-min/LICENSE"),
+                "utf8",
+              );
+              contents = `/*!
+${license}
+*/
+export { default } from "plotly.js-dist-min";`;
             } else if (id.startsWith("react")) {
               // Publish CJS React entry points as real named ESM exports. All
               // importers resolve the same React module within the split graph.
