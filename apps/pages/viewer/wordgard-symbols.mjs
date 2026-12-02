@@ -1,3 +1,4 @@
+// @ts-check
 import { Node } from "wordgard/doc";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { Decoration } from "wordgard/editor";
@@ -17,6 +18,12 @@ import { Code } from "./wordgard-model.mjs";
 export const SYMBOLS = { "!=": "\u2260", "->": "\u2192", "<-": "\u2190" };
 const PAIR = /!=|->|<-/g;
 
+/**
+ * @typedef {import("wordgard/doc").Plot.Doc} WGDoc
+ * @typedef {[number, number, string]} SymbolRange
+ */
+
+/** @type {Map<string, Decoration.Range>} */
 const decos = new Map(
   Object.entries(SYMBOLS).map(([pair, symbol]) => [
     pair,
@@ -30,19 +37,25 @@ const decos = new Map(
 // Every drawn pair as [from, to, pair], in document order. A pair is drawn
 // only when both characters are plain text outside code: not in a code block,
 // not under the inline code mark.
+/**
+ * @param {WGDoc} doc
+ * @returns {SymbolRange[]}
+ */
 export function symbolRanges(doc) {
+  /** @type {SymbolRange[]} */
   const ranges = [];
   // Text nodes can split a pair (a mark boundary between `!` and `=`), so
   // scan each textblock's text rather than single text nodes.
   doc.iterate((node, pos) => {
     if (node.type.hasRole(Node.Role.Code)) return false;
-    if (!node.isTextblock) return true;
+    if (!node.isPlot || !node.isTextblock) return true;
     let text = "";
+    /** @type {number[]} */
     const starts = [];
     let at = pos + 1;
     for (const child of node.content) {
       const plain = child.isText && !Code.isInSet(child.marks);
-      const piece = child.isText ? child.param : "\ufffc".repeat(child.length);
+      const piece = child.isText ? String(child.param) : "\ufffc".repeat(child.length);
       for (let i = 0; i < piece.length; i++) {
         starts.push(plain ? at + i : -1);
       }
@@ -59,16 +72,28 @@ export function symbolRanges(doc) {
   return ranges;
 }
 
+/** @type {GardState.Field<SymbolRange[]>} */
 const symbols = GardState.Field.define({
   create: (state) => symbolRanges(state.doc),
   update: (ranges, tr) => (tr.docChanged ? symbolRanges(tr.newDoc) : ranges),
 });
 
+/**
+ * @param {readonly SymbolRange[]} ranges
+ * @param {number} pos
+ * @returns {SymbolRange | undefined}
+ */
 function inside(ranges, pos) {
   return ranges.find(([from, to]) => from < pos && pos < to);
 }
 
 // Where a selection end at `pos` should go when it moved there from `before`.
+/**
+ * @param {readonly SymbolRange[]} ranges
+ * @param {number} pos
+ * @param {number} before
+ * @returns {number}
+ */
 function skip(ranges, pos, before) {
   const range = inside(ranges, pos);
   if (!range) return pos;
@@ -96,9 +121,13 @@ const caretSkip = Transaction.appender.of((trs, state) => {
 export const displaySymbols = [
   symbols,
   caretSkip,
-  Decoration.Range.source.of((state) =>
-    Decoration.Range.set(
-      state.field(symbols).map(([from, to, pair]) => [decos.get(pair), from, to]),
-    ),
-  ),
+  Decoration.Range.source.of((state) => {
+    /** @type {[Decoration.Range, number, number][]} */
+    const entries = [];
+    for (const [from, to, pair] of state.field(symbols)) {
+      const deco = decos.get(pair);
+      if (deco) entries.push([deco, from, to]);
+    }
+    return Decoration.Range.set(entries);
+  }),
 ];

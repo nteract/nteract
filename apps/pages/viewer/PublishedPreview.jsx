@@ -1,3 +1,4 @@
+// @ts-check
 import React, { useEffect, useId, useMemo, useReducer } from "react";
 import { defer } from "rxjs";
 import {
@@ -19,22 +20,48 @@ import { previewEditorTransition } from "./published-preview-state.mjs";
 import { previewVisuals, renderPublishedPreview } from "./published-preview-image.mjs";
 import "./published-preview.css";
 
+/**
+ * @typedef {import("./published-preview-state.mjs").PreviewDraft} PreviewDraft
+ * @typedef {import("./published-preview-state.mjs").PreviewEditorState} PreviewEditorState
+ * @typedef {import("./published-preview-state.mjs").PreviewEditorEvent} PreviewEditorEvent
+ * @typedef {import("./published-preview-state.mjs").PreviewLayout} PreviewLayout
+ * @typedef {{
+ *   pageId: string;
+ *   snapshot?: () => { title?: string } | null | undefined;
+ * }} PublishedPreviewSession
+ * @typedef {{
+ *   session: PublishedPreviewSession;
+ *   onBack?: () => void;
+ * }} PublishedPreviewProps
+ */
+
+/** @type {readonly [PreviewLayout, string][]} */
+const COVER_LAYOUTS = [
+  ["fill", "Fill the card"],
+  ["caption", "Title below"],
+];
+
+/** @param {PublishedPreviewProps} props */
 export function PublishedPreview({ session, onBack }) {
   const id = useId();
   const visuals = useMemo(() => previewVisuals(), []);
-  const [state, dispatch] = useReducer(previewEditorTransition, null, () => ({
-    name: "loading",
-    draft: {
-      title: session.snapshot()?.title || "Untitled Page",
-      author: "",
-      description: "",
-      visual: "text",
-      layout: "caption",
-    },
-    value: null,
-    prepared: null,
-    error: null,
-  }));
+  const [state, dispatch] = useReducer(
+    previewEditorTransition,
+    null,
+    /** @returns {PreviewEditorState} */ () => ({
+      name: "loading",
+      draft: {
+        title: session.snapshot?.()?.title || "Untitled Page",
+        author: "",
+        description: "",
+        visual: "text",
+        layout: "caption",
+      },
+      value: null,
+      prepared: null,
+      error: null,
+    }),
+  );
   const endpoint = `/api/link-preview?page=${encodeURIComponent(session.pageId)}`;
   useEffect(() => {
     const controller = new AbortController();
@@ -50,59 +77,69 @@ export function PublishedPreview({ session, onBack }) {
       ].includes(state.name)
     )
       return;
-    const subscription = defer(async () => {
-      if (state.name === "loading")
-        return { type: "loaded", value: await request(endpoint, { signal }) };
-      if (state.name === "rendering") {
-        const { blob, sourceFile } = await renderPublishedPreview(
-          state.draft,
-          visuals,
+    const subscription = defer(
+      /** @returns {Promise<PreviewEditorEvent>} */ async () => {
+        if (state.name === "loading")
+          return { type: "loaded", value: await request(endpoint, { signal }) };
+        if (state.name === "rendering") {
+          const { blob, sourceFile } = await renderPublishedPreview(
+            state.draft,
+            visuals,
+            signal,
+            session.pageId,
+          );
+          // The viewer CSP permits data images, not blob URLs. Display the same
+          // PNG bytes that uploadPageImage will send after approval.
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          signal.throwIfAborted();
+          const url = `data:image/png;base64,${btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))}`;
+          return { type: "prepared", draft: state.draft, prepared: { blob, url, sourceFile } };
+        }
+        if (state.name === "uploading_cover") {
+          const file = state.draft.file ?? state.prepared?.sourceFile;
+          validateImageFile(file);
+          if (!file) throw Error("Choose a PNG, JPEG, or WebP image.");
+          const asset = await uploadPageImage(session.pageId, file, signal);
+          return {
+            type: "cover_uploaded",
+            cover: { asset_id: asset.asset_id, name: file.name.slice(0, 1024) },
+          };
+        }
+        if (state.name === "uploading") {
+          if (!state.prepared) throw Error("Prepare a preview first.");
+          const blob = /** @type {File} */ (state.prepared.blob);
+          return {
+            type: "uploaded",
+            asset: await uploadPageImage(session.pageId, blob, signal),
+          };
+        }
+        const asset = /** @type {{ asset_id?: string } | null | undefined} */ (state.asset);
+        const value = await request(endpoint, {
+          method: "POST",
           signal,
-          session.pageId,
-        );
-        // The viewer CSP permits data images, not blob URLs. Display the same
-        // PNG bytes that uploadPageImage will send after approval.
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        signal.throwIfAborted();
-        const url = `data:image/png;base64,${btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))}`;
-        return { type: "prepared", draft: state.draft, prepared: { blob, url, sourceFile } };
-      }
-      if (state.name === "uploading_cover") {
-        const file = state.draft.file ?? state.prepared.sourceFile;
-        validateImageFile(file);
-        const asset = await uploadPageImage(session.pageId, file, signal);
-        return {
-          type: "cover_uploaded",
-          cover: { asset_id: asset.asset_id, name: file.name.slice(0, 1024) },
-        };
-      }
-      if (state.name === "uploading")
-        return {
-          type: "uploaded",
-          asset: await uploadPageImage(session.pageId, state.prepared.blob, signal),
-        };
-      const value = await request(endpoint, {
-        method: "POST",
-        signal,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          action: state.name === "publishing" ? "publish" : "unpublish",
-          expected_revision: state.value.revision,
-          nonce: state.nonce,
-          ...(state.name === "publishing" && {
-            title: state.draft.title,
-            description: state.draft.description,
-            author: state.draft.author,
-            asset_id: state.asset.asset_id,
-            cover: state.draft.cover ?? null,
-            layout: state.draft.cover ? (state.draft.layout ?? "caption") : "caption",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: state.name === "publishing" ? "publish" : "unpublish",
+            expected_revision: state.value?.revision,
+            nonce: state.nonce,
+            ...(state.name === "publishing" && {
+              title: state.draft.title,
+              description: state.draft.description,
+              author: state.draft.author,
+              asset_id: asset?.asset_id,
+              cover: state.draft.cover ?? null,
+              layout: state.draft.cover ? (state.draft.layout ?? "caption") : "caption",
+            }),
           }),
-        }),
-      });
-      return { type: "saved", value };
-    }).subscribe({
+        });
+        return { type: "saved", value };
+      },
+    ).subscribe({
       next: (event) => dispatch(event),
-      error: (error) => dispatch({ type: "failed", error: error.message, draft: state.draft }),
+      error: (error) => {
+        const message = error instanceof Error ? error.message : String(error ?? "");
+        dispatch({ type: "failed", error: message, draft: state.draft });
+      },
     });
     return () => {
       controller.abort();
@@ -113,10 +150,17 @@ export function PublishedPreview({ session, onBack }) {
   const editable = ready || ["rendering", "render_failed"].includes(state.name);
   const canPrepare = ready || state.name === "render_failed";
   const coverName = state.draft.file?.name || state.draft.cover?.name;
+  /** @param {Partial<PreviewDraft>} patch */
   const edit = (patch) => dispatch({ type: "edit", patch });
   const published = state.value?.snapshot;
-  const showPublished = published && !state.edited && !state.prepared;
+  const showPublished = Boolean(published && !state.edited && !state.prepared);
   const busy = !["ready", "failed", "render_failed", "loading"].includes(state.name);
+  const publishedRevision =
+    typeof state.value?.revision === "string" || typeof state.value?.revision === "number"
+      ? String(state.value.revision)
+      : "";
+  const errorText =
+    typeof state.error === "string" ? state.error : state.error ? String(state.error) : "";
   return (
     <section className="published-preview" aria-labelledby={`${id}-title`}>
       <header className="published-preview-header">
@@ -162,7 +206,7 @@ export function PublishedPreview({ session, onBack }) {
               ) : showPublished ? (
                 <img
                   className="published-preview-image"
-                  src={`/p/${session.pageId}/preview.png?v=${state.value.revision}`}
+                  src={`/p/${session.pageId}/preview.png?v=${publishedRevision}`}
                   alt="Currently published preview"
                 />
               ) : (
@@ -207,7 +251,7 @@ export function PublishedPreview({ session, onBack }) {
                     <a
                       target="_blank"
                       rel="noreferrer"
-                      href={`/p/${session.pageId}/preview.png?v=${state.value.revision}`}
+                      href={`/p/${session.pageId}/preview.png?v=${publishedRevision}`}
                       aria-label="Open published image"
                     >
                       <ArrowUpRight size={15} />
@@ -238,7 +282,7 @@ export function PublishedPreview({ session, onBack }) {
               </div>
               <input
                 id={`${id}-author`}
-                value={state.draft.author}
+                value={state.draft.author ?? ""}
                 maxLength={120}
                 placeholder="Name shown in the byline"
                 disabled={!editable}
@@ -297,10 +341,7 @@ export function PublishedPreview({ session, onBack }) {
               {state.draft.visual === "upload" && (
                 <fieldset className="preview-layout" disabled={!editable}>
                   <legend className="sr-only">Cover layout</legend>
-                  {[
-                    ["fill", "Fill the card"],
-                    ["caption", "Title below"],
-                  ].map(([layout, label]) => (
+                  {COVER_LAYOUTS.map(([layout, label]) => (
                     <label key={layout}>
                       <input
                         type="radio"
@@ -333,9 +374,9 @@ export function PublishedPreview({ session, onBack }) {
             </div>
           </div>
           <footer className="published-preview-footer">
-            {state.error && (
+            {errorText && (
               <p role="alert">
-                {state.error}{" "}
+                {errorText}{" "}
                 <button
                   className="preview-text-button"
                   type="button"

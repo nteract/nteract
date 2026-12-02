@@ -1,3 +1,4 @@
+// @ts-check
 import { markerType } from "../model/node-registry.mjs";
 import * as A from "@automerge/automerge/slim";
 import { history } from "wordgard/history";
@@ -18,11 +19,82 @@ import {
   titleFromFile,
 } from "../shared/dataset-assets.mjs";
 
+/**
+ * @typedef {{
+ *   files?: ArrayLike<File> | Iterable<File> | null;
+ *   items?: ArrayLike<{ kind: string; getAsFile(): File | null }> | Iterable<{ kind: string; getAsFile(): File | null }> | null;
+ * } | null | undefined} FileTransferLike
+ * @typedef {{
+ *   page_id?: string;
+ *   blocks?: Record<string, { richText: string; [key: string]: unknown }>;
+ *   [key: string]: unknown;
+ * }} ImageUploadDoc
+ * @typedef {{
+ *   doc: A.Doc<ImageUploadDoc>;
+ *   pageId?: string;
+ *   alive?: boolean;
+ *   canWrite?: boolean;
+ * }} ImageUploadReplica
+ * @typedef {{
+ *   wgToAm: Record<number, number>;
+ *   amToWg: Record<number, number>;
+ * }} OffsetMapLike
+ * @typedef {{
+ *   anchor: number;
+ *   head: number;
+ *   to: number;
+ * }} SelectionLike
+ * @typedef {{
+ *   state: { readOnly?: boolean; selection: SelectionLike };
+ *   dispatch: (spec: Record<string, unknown>) => unknown;
+ * }} EditorLike
+ * @typedef {{
+ *   pageId: string;
+ *   id: string;
+ *   object: A.ObjID;
+ *   anchor: A.Cursor | null;
+ *   selection: { anchor: A.Cursor | null | undefined; head: A.Cursor | null | undefined };
+ * }} ImageInsertionTarget
+ * @typedef {{
+ *   asset_id: string;
+ *   url: string;
+ *   mime_type: string;
+ *   [key: string]: unknown;
+ * }} UploadedPageAsset
+ * @typedef {{
+ *   pending: true;
+ *   message: string;
+ *   retryable: false;
+ *   target: ImageInsertionTarget;
+ *   preview: string | null;
+ *   name: string;
+ * }} ImageUploadPendingState
+ * @typedef {(
+ *   | ImageUploadPendingState
+ *   | { pending: false; message: string; retryable: boolean }
+ *   | null
+ * )} ImageUploadState
+ * @typedef {{
+ *   file: File;
+ *   target: ImageInsertionTarget;
+ *   preview: string | null;
+ *   asset?: UploadedPageAsset;
+ * }} ImageUploadJob
+ */
+
 export const IMAGE_ACCEPT = IMAGE_MEDIA_TYPES.join(",");
+/**
+ * @param {string} id
+ * @returns {["blocks", string, "richText"]}
+ */
 const pathFor = (id) => ["blocks", id, "richText"];
 const unavailable = () =>
   Error("The insertion point changed. Choose where to add the image again.");
 
+/**
+ * @param {FileTransferLike} transfer
+ * @returns {File[]}
+ */
 export function imageFiles(transfer) {
   const files = Array.from(transfer?.files ?? []);
   if (!files.length)
@@ -37,7 +109,9 @@ export function imageFiles(transfer) {
 }
 
 /** Files a Page body accepts from paste or drop: images, and Parquet
- * datasets, which land as a dataframe node. Comments take images only. */
+ * datasets, which land as a dataframe node. Comments take images only.
+ * @param {FileTransferLike} transfer
+ * @returns {File[]} */
 export function uploadFiles(transfer) {
   const files = Array.from(transfer?.files ?? []);
   if (!files.length)
@@ -49,15 +123,17 @@ export function uploadFiles(transfer) {
   return files.filter((file) => images.has(file) || isParquetFile(file));
 }
 
-/** validateImageFile, or for a Parquet file, the dataset size limit. */
+/** validateImageFile, or for a Parquet file, the dataset size limit.
+ * @param {{ type: string; name: string; size: number } | null | undefined} file */
 export function validateUploadFile(file) {
   if (!isParquetFile(file)) return validateImageFile(file);
-  if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > DATASET_MAX_BYTES)
+  if (!file || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > DATASET_MAX_BYTES)
     throw Error("Choose a Parquet file smaller than 5 MiB.");
 }
 
 /** The checks the asset endpoint applies, run before uploading: a PNG, JPEG
- * or WebP under IMAGE_MAX_BYTES. Throws a message for people. */
+ * or WebP under IMAGE_MAX_BYTES. Throws a message for people.
+ * @param {{ type: string; name: string; size: number } | null | undefined} file */
 export function validateImageFile(file) {
   if (
     !file ||
@@ -77,17 +153,25 @@ export function validateImageFile(file) {
  * where it was chosen. `null` stands for the start of the text.
  *
  * Offsets are UTF-16 units. The anchor is the first unit of the character
- * before, so an astral character (a surrogate pair) is never split. */
+ * before, so an astral character (a surrogate pair) is never split.
+ * @param {A.Doc<ImageUploadDoc>} doc
+ * @param {["blocks", string, "richText"]} path
+ * @param {number} offset
+ * @returns {A.Cursor | null} */
 function anchorBefore(doc, path, offset) {
   if (offset <= 0) return null;
   const text = textAt(doc, path);
   const low = text.charCodeAt(offset - 1);
   const pair =
-    offset >= 2 && low >= 0xdc00 && low <= 0xdfff && text.codePointAt(offset - 2) > 0xffff;
+    offset >= 2 && low >= 0xdc00 && low <= 0xdfff && (text.codePointAt(offset - 2) ?? 0) > 0xffff;
   return A.getCursor(doc, path, offset - (pair ? 2 : 1), "after");
 }
 /** The current offset just after an `anchorBefore` anchor's character, or
- * null once that character is gone. */
+ * null once that character is gone.
+ * @param {A.Doc<ImageUploadDoc>} doc
+ * @param {["blocks", string, "richText"]} path
+ * @param {A.Cursor | null} anchor
+ * @returns {number | null} */
 function resolveAnchor(doc, path, anchor) {
   if (anchor === null) return 0;
   try {
@@ -99,9 +183,16 @@ function resolveAnchor(doc, path, anchor) {
     return null;
   }
 }
-const textAt = (doc, path) => doc.blocks[path[1]].richText;
+/**
+ * @param {A.Doc<ImageUploadDoc>} doc
+ * @param {["blocks", string, "richText"]} path
+ * @returns {string}
+ */
+const textAt = (doc, path) => doc.blocks?.[path[1]]?.richText ?? "";
 
-/** Alt text for an uploaded file: its name without the extension. */
+/** Alt text for an uploaded file: its name without the extension.
+ * @param {{ name?: unknown } | null | undefined} file
+ * @returns {string} */
 export const imageAlt = (file) =>
   String(file?.name ?? "Image")
     .replace(/\.[^.]+$/, "")
@@ -113,6 +204,14 @@ export const imageAlt = (file) =>
 // The insertion point and the person's selection are both anchored to the
 // character before them. Typing at the paste point then goes after the pending
 // image, and the uploader can tell whether the selection moved while it waited.
+/**
+ * @param {ImageUploadReplica} replica
+ * @param {string} id
+ * @param {EditorLike} editor
+ * @param {OffsetMapLike | null | undefined} map
+ * @param {number} [position]
+ * @returns {ImageInsertionTarget}
+ */
 export function captureImageInsertion(
   replica,
   id,
@@ -123,25 +222,30 @@ export function captureImageInsertion(
   const doc = replica.doc,
     pageId = replica.pageId ?? doc?.page_id,
     offset = map?.wgToAm[position],
-    object = doc?.blocks?.[id] && A.getObjectId(doc.blocks[id], "richText");
+    block = doc?.blocks?.[id],
+    object = block && A.getObjectId(block, "richText");
   if (
     !pageId ||
+    !doc ||
     doc.page_id !== pageId ||
     replica.alive === false ||
     replica.canWrite === false ||
     editor.state.readOnly ||
+    !block ||
     !object ||
     !Number.isSafeInteger(offset) ||
+    offset === undefined ||
     offset < 0 ||
-    offset > doc.blocks[id].richText.length
+    offset > block.richText.length
   )
     throw unavailable();
   const path = pathFor(id),
-    { anchor, head } = editor.state.selection,
-    native = (pos) => {
-      const at = map.wgToAm[pos];
-      return Number.isSafeInteger(at) ? anchorBefore(doc, path, at) : undefined;
-    };
+    { anchor, head } = editor.state.selection;
+  /** @param {number} pos */
+  const native = (pos) => {
+    const at = map?.wgToAm[pos];
+    return at !== undefined && Number.isSafeInteger(at) ? anchorBefore(doc, path, at) : undefined;
+  };
   return {
     pageId,
     id,
@@ -151,14 +255,31 @@ export function captureImageInsertion(
   };
 }
 
+/**
+ * @param {A.Doc<ImageUploadDoc>} doc
+ * @param {ImageInsertionTarget} target
+ * @param {A.Cursor | null} anchor
+ * @param {OffsetMapLike | null | undefined} map
+ * @returns {number | null}
+ */
 function resolvePosition(doc, target, anchor, map) {
   const offset = resolveAnchor(doc, pathFor(target.id), anchor);
   if (offset === null) return null;
   const position = map?.amToWg[offset];
-  return Number.isSafeInteger(position) ? position : null;
+  return position !== undefined && Number.isSafeInteger(position) ? position : null;
 }
 
-export function resolveImageInsertion(replica, target, map) {
+/**
+ * @param {unknown} rawReplica
+ * @param {unknown} rawTarget
+ * @param {unknown} rawMap
+ * @returns {number}
+ */
+export function resolveImageInsertion(rawReplica, rawTarget, rawMap) {
+  const replica = /** @type {ImageUploadReplica | null | undefined} */ (rawReplica);
+  const target = /** @type {ImageInsertionTarget | null | undefined} */ (rawTarget);
+  const map = /** @type {OffsetMapLike | null | undefined} */ (rawMap);
+  if (!replica || !target) throw unavailable();
   const doc = replica.doc,
     block = doc?.blocks?.[target.id];
   if (
@@ -181,15 +302,33 @@ export function resolveImageInsertion(replica, target, map) {
  * picked the image, the caret moves to just after the image, so the next
  * keystroke follows it. If they typed or moved the caret while it uploaded,
  * the selection is theirs: return null and let the editor map it through the
- * insertion. */
+ * insertion.
+ * @param {unknown} replica
+ * @param {unknown} target
+ * @param {unknown} map
+ * @param {unknown} selection
+ * @param {number} position
+ * @returns {((_cx: import("wordgard/state").GardSelection.Context, changes: import("wordgard/doc").ChangeSet) => GardSelection) | null} */
 export function caretAfterImage(replica, target, map, selection, position) {
   if (!selectionUnmoved(replica, target, map, selection)) return null;
   return (_cx, changes) => GardSelection.cursor(changes.mapPos(position, 1));
 }
 
 /** Whether `selection` is still the one captured with `target`
- * (captureImageInsertion): the person hasn't typed or moved it since. */
-export function selectionUnmoved(replica, target, map, selection) {
+ * (captureImageInsertion): the person hasn't typed or moved it since.
+ * @param {unknown} rawReplica
+ * @param {unknown} rawTarget
+ * @param {unknown} rawMap
+ * @param {unknown} rawSelection
+ * @returns {boolean} */
+export function selectionUnmoved(rawReplica, rawTarget, rawMap, rawSelection) {
+  const replica = /** @type {ImageUploadReplica | null | undefined} */ (rawReplica);
+  const target = /** @type {ImageInsertionTarget | null | undefined} */ (rawTarget);
+  const map = /** @type {OffsetMapLike | null | undefined} */ (rawMap);
+  const selection = /** @type {{ anchor: number; head: number } | null | undefined} */ (
+    rawSelection
+  );
+  if (!replica || !target || !selection) return false;
   const captured = target.selection;
   if (captured?.anchor === undefined || captured?.head === undefined) return false;
   const doc = replica.doc,
@@ -198,6 +337,13 @@ export function selectionUnmoved(replica, target, map, selection) {
   return anchor !== null && anchor === selection.anchor && head === selection.head;
 }
 
+/**
+ * @param {string} pageId
+ * @param {File} file
+ * @param {AbortSignal} [signal]
+ * @param {(input: string, init?: RequestInit) => Promise<Response>} [request]
+ * @returns {Promise<UploadedPageAsset>}
+ */
 export async function uploadPageImage(pageId, file, signal, request = fetch) {
   const dataset = isParquetFile(file);
   const response = await request(`/api/pages/${encodeURIComponent(pageId)}/assets`, {
@@ -209,11 +355,18 @@ export async function uploadPageImage(pageId, file, signal, request = fetch) {
     body: file,
     signal,
   });
-  const result = await response.json();
-  if (!response.ok)
+  const result = /** @type {UploadedPageAsset & { error?: { message?: unknown } | string }} */ (
+    await response.json()
+  );
+  if (!response.ok) {
+    const errObj =
+      result.error && typeof result.error === "object"
+        ? /** @type {{ message?: unknown }} */ (result.error)
+        : null;
     throw Error(
-      result.error?.message ?? result.error ?? `Image upload failed (${response.status}).`,
+      String(errObj?.message ?? result.error ?? `Image upload failed (${response.status}).`),
     );
+  }
   const assetId = result.asset_id;
   if (
     !validAssetId(assetId) ||
@@ -228,45 +381,67 @@ export async function uploadPageImage(pageId, file, signal, request = fetch) {
 
 /** The image leaf an uploaded image inserts at the captured cursor.
  * `count(replica, id)` reports how many copies the block holds, so the
- * uploader can confirm its one insertion landed. */
+ * uploader can confirm its one insertion landed.
+ * @param {File} file
+ * @param {UploadedPageAsset} asset */
 function imageInsertion(file, asset) {
   const alt = imageAlt(file);
   return {
     node: PagesImage.of({ src: asset.url, alt, title: null }),
+    /**
+     * @param {ImageUploadReplica} replica
+     * @param {string} id
+     */
     count: (replica, id) =>
-      A.spans(replica.doc, pathFor(id)).filter(
-        (span) =>
-          span.type === "block" &&
-          markerType(span.value) === "image" &&
-          String(span.value.attrs.src) === asset.url,
-      ).length,
+      A.spans(replica.doc, pathFor(id)).filter((span) => {
+        if (span.type !== "block" || markerType(span.value) !== "image") return false;
+        const attrs = /** @type {{ src?: unknown } | undefined} */ (span.value.attrs);
+        return String(attrs?.src) === asset.url;
+      }).length,
   };
 }
 
-/** The dataframe node a dataset upload inserts at the captured cursor. */
+/** The dataframe node a dataset upload inserts at the captured cursor.
+ * @param {File} file
+ * @param {UploadedPageAsset} asset */
 function dataframeInsertion(file, asset) {
   const { title, ...attrs } = dataframeAttrs({
     src: asset.url,
     media_type: PARQUET_MEDIA_TYPE,
     title: titleFromFile(file),
   });
+  /** @type {Record<string, unknown>} */
+  const nodeAttrs = { ...attrs };
   // An absent title is no attr at all, as insert_node writes it.
-  if (title) attrs.title = title;
+  if (title) nodeAttrs.title = title;
   return {
-    node: PagesDataframe.of(attrs),
+    node: PagesDataframe.of(nodeAttrs),
+    /**
+     * @param {ImageUploadReplica} replica
+     * @param {string} id
+     */
     count: (replica, id) =>
-      A.spans(replica.doc, pathFor(id)).filter(
-        (span) =>
-          span.type === "block" &&
-          markerType(span.value) === DATAFRAME_BLOCK &&
-          String(span.value.attrs.src) === asset.url,
-      ).length,
+      A.spans(replica.doc, pathFor(id)).filter((span) => {
+        if (span.type !== "block" || markerType(span.value) !== DATAFRAME_BLOCK) return false;
+        const spanAttrs = /** @type {{ src?: unknown } | undefined} */ (span.value.attrs);
+        return String(spanAttrs?.src) === asset.url;
+      }).length,
   };
 }
 
 // The pending File and retry state stay local. Only the completed, stable asset
 // reference enters the document, through the same undoable transaction as
 // typing: an image leaf, or a dataframe node for a dataset.
+/**
+ * @param {{
+ *   replica: ImageUploadReplica;
+ *   getEditor: () => EditorLike | null | undefined;
+ *   getMap: () => OffsetMapLike | null | undefined;
+ *   isCurrent: () => boolean;
+ *   onState: (state: ImageUploadState) => void;
+ *   upload?: (pageId: string, file: File, signal: AbortSignal) => Promise<UploadedPageAsset>;
+ * }} options
+ */
 export function createImageUploader({
   replica,
   getEditor,
@@ -275,18 +450,23 @@ export function createImageUploader({
   onState,
   upload = uploadPageImage,
 }) {
-  let alive = true,
-    job = null,
-    abort = null;
+  let alive = true;
+  /** @type {ImageUploadJob | null} */
+  let job = null;
+  /** @type {AbortController | null} */
+  let abort = null;
   const current = () =>
     alive && isCurrent() && replica.alive !== false && replica.canWrite !== false;
   // A data: URL of the chosen file shows it at the insertion point while it
   // uploads (the page CSP allows data: images, not blob:). Dropped when the
   // job ends; the page then shows the stored asset.
+  /** @param {ImageUploadJob | null} attempt */
   const release = (attempt) => {
     if (attempt) attempt.preview = null;
   };
+  /** @param {File} file */
   const uploading = (file) => (isParquetFile(file) ? "Uploading dataset…" : "Uploading image…");
+  /** @param {ImageUploadJob} attempt */
   const readPreview = (attempt) => {
     if (typeof FileReader !== "function" || isParquetFile(attempt.file)) return;
     const reader = new FileReader();
@@ -311,6 +491,7 @@ export function createImageUploader({
     job = null;
     if (alive) onState(null);
   };
+  /** @param {ImageUploadJob} attempt */
   async function run(attempt) {
     if (!current() || job !== attempt) return;
     const controller = new AbortController();
@@ -370,14 +551,19 @@ export function createImageUploader({
         retryable = false;
       }
       abort = null;
+      const err = /** @type {{ message?: unknown } | null | undefined} */ (error);
       onState({
         pending: false,
-        message: String(error?.message ?? "Image upload failed.").slice(0, 240),
+        message: String(err?.message ?? "Image upload failed.").slice(0, 240),
         retryable,
       });
     }
   }
   return {
+    /**
+     * @param {readonly File[]} files
+     * @param {ImageInsertionTarget} target
+     */
     start(files, target) {
       if (!current()) return;
       if (abort) return;

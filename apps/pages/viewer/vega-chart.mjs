@@ -1,3 +1,4 @@
+// @ts-check
 // Interactive Vega-Lite charts inside @nteract/output-frame.
 // The host validates structural admission (checkChartSpec), bounds row/cell
 // counts, passes named Page datasets as ColumnSet files, and mounts Vega-Lite
@@ -14,8 +15,31 @@ import { registerChartSnapshot, unregisterChartSnapshot } from "./chart-snapshot
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.mjs";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.mjs";
 
+/**
+ * @typedef {import("@nteract/output-frame").ColumnSet} ColumnSet
+ * @typedef {import("@nteract/output-frame").ColumnSetColumn} ColumnSetColumn
+ * @typedef {import("@nteract/output-frame").FileInput} FileInput
+ * @typedef {import("@nteract/output-frame").OutputHandle} OutputHandle
+ * @typedef {import("./embed-discussion.mjs").EmbedComments} EmbedComments
+ * @typedef {import("./library-catalog.mjs").ResolvedLibraryDecision} ResolvedLibraryDecision
+ * @typedef {{ ok: true; table: ColumnSet } | { ok: false; error: string }} ColumnSetResult
+ * @typedef {{
+ *   spec: unknown;
+ *   datasets?: Record<string, unknown>;
+ *   title?: string;
+ *   comments?: EmbedComments | null;
+ *   card?: boolean;
+ *   frameUrl?: string;
+ *   frameRuntime?: string | (() => string | Promise<string>);
+ *   libraryOrigin?: string;
+ *   libraryMap?: (pin: string | null | undefined) => import("rxjs").Observable<ResolvedLibraryDecision>;
+ *   mountOutput?: typeof mountModuleOutput;
+ * }} VegaChartMountOptions
+ */
+
 const utf8 = new TextEncoder();
 
+/** @type {Promise<string> | undefined} */
 let frameRuntimeText;
 const loadFrameRuntime = () =>
   (frameRuntimeText ??= import("../.output-dist/frame-runtime.mjs").then(
@@ -26,17 +50,30 @@ const loadFrameRuntime = () =>
     },
   ));
 
+/**
+ * @param {Document} doc
+ * @param {string} name
+ * @returns {string | null}
+ */
 function readMeta(doc, name) {
   const selector = `meta[name="${name}"]`;
-  const local = doc.querySelector(selector)?.content;
+  const localMeta = /** @type {HTMLMetaElement | null} */ (doc.querySelector(selector));
+  const local = localMeta?.content;
   if (local != null) return local;
   try {
-    return doc.defaultView?.parent?.document?.querySelector?.(selector)?.content ?? null;
+    const parentMeta = /** @type {HTMLMetaElement | null | undefined} */ (
+      doc.defaultView?.parent?.document?.querySelector?.(selector)
+    );
+    return parentMeta?.content ?? null;
   } catch {
     return null;
   }
 }
 
+/**
+ * @param {Document} doc
+ * @returns {string}
+ */
 function resolveLibraryOrigin(doc) {
   const configured = readMeta(doc, "pages-library-origin");
   if (configured) return configured;
@@ -50,8 +87,16 @@ function resolveLibraryOrigin(doc) {
   return doc.location?.origin ?? "";
 }
 
+/**
+ * @param {Document} doc
+ * @returns {"dark" | "light"}
+ */
 const pageTheme = (doc) => (doc.documentElement?.classList?.contains("dark") ? "dark" : "light");
 
+/**
+ * @param {Uint8Array} bytes
+ * @returns {string}
+ */
 function pngDataUrl(bytes) {
   let binary = "";
   const chunk = 0x8000;
@@ -60,23 +105,46 @@ function pngDataUrl(bytes) {
   return `data:image/png;base64,${btoa(binary)}`;
 }
 
-const isColumnSet = (value) =>
-  value !== null &&
-  typeof value === "object" &&
-  Number.isSafeInteger(value.numRows) &&
-  value.numRows >= 0 &&
-  Array.isArray(value.columns);
+/**
+ * @param {unknown} value
+ * @returns {value is ColumnSet}
+ */
+const isColumnSet = (value) => {
+  if (value === null || typeof value !== "object") return false;
+  const record = /** @type {Record<string, unknown>} */ (value);
+  return (
+    typeof record.numRows === "number" &&
+    Number.isSafeInteger(record.numRows) &&
+    record.numRows >= 0 &&
+    Array.isArray(record.columns)
+  );
+};
 
 const MAX_COLUMNS = 256;
 
-const ownValue = (row, key) =>
-  row !== null && typeof row === "object" && Object.hasOwn(row, key) ? row[key] : undefined;
+/**
+ * @param {unknown} row
+ * @param {string} key
+ * @returns {unknown}
+ */
+const ownValue = (row, key) => {
+  if (row === null || typeof row !== "object" || !Object.hasOwn(row, key)) return undefined;
+  const record = /** @type {Record<string, unknown>} */ (row);
+  return record[key];
+};
 
+/**
+ * @param {readonly unknown[]} rows
+ * @param {string} name
+ * @returns {"number" | "date" | "string" | "boolean" | "other"}
+ */
 function inferColumnType(rows, name) {
+  /** @type {"number" | "date" | "string" | "boolean" | null} */
   let seen = null;
   for (const row of rows) {
     const value = ownValue(row, name);
     if (value == null) continue;
+    /** @type {"number" | "date" | "string" | "boolean"} */
     let kind;
     if (typeof value === "number" || typeof value === "bigint") kind = "number";
     else if (value instanceof Date) kind = "date";
@@ -93,6 +161,9 @@ function inferColumnType(rows, name) {
  * Normalize a dataset (a decoded ColumnSet or an array of plain row objects)
  * into a ColumnSet, enforcing CHART_MAX_ROWS and CHART_MAX_CELLS.
  * Returns `{ ok: true, table }` or `{ ok: false, error }`.
+ * @param {unknown} dataset
+ * @param {string} [name]
+ * @returns {ColumnSetResult}
  */
 export function toColumnSet(dataset, name = "data") {
   if (isColumnSet(dataset)) {
@@ -129,7 +200,9 @@ export function toColumnSet(dataset, name = "data") {
     };
   }
   if (numRows === 0) return { ok: true, table: { numRows: 0, columns: [] } };
+  /** @type {string[]} */
   const names = [];
+  /** @type {Set<string>} */
   const seen = new Set();
   for (const row of dataset) {
     if (!row || typeof row !== "object") continue;
@@ -151,6 +224,7 @@ export function toColumnSet(dataset, name = "data") {
       error: `The dataset "${name}" has too many cells for a chart (at most ${CHART_MAX_CELLS.toLocaleString("en-US")}).`,
     };
   }
+  /** @type {ColumnSetColumn[]} */
   const columns = names.map((col) => {
     const type = inferColumnType(dataset, col);
     const nulls = new Uint8Array(numRows);
@@ -164,12 +238,17 @@ export function toColumnSet(dataset, name = "data") {
           values[i] = 0;
         } else {
           nulls[i] = 1;
-          values[i] =
-            type === "date" ? value.getTime() : typeof value === "bigint" ? Number(value) : value;
+          if (type === "date") {
+            const date = /** @type {Date} */ (value);
+            values[i] = date.getTime();
+          } else {
+            values[i] = typeof value === "bigint" ? Number(value) : /** @type {number} */ (value);
+          }
         }
       }
       return hasNull ? { name: col, type, values, nulls } : { name: col, type, values };
     }
+    /** @type {unknown[]} */
     const values = Array.from({ length: numRows });
     for (let i = 0; i < numRows; i++) {
       const value = ownValue(dataset[i], col);
@@ -186,6 +265,10 @@ export function toColumnSet(dataset, name = "data") {
   return { ok: true, table: { numRows, columns } };
 }
 
+/**
+ * @param {ColumnSet} table
+ * @returns {FileInput}
+ */
 function columnSetFile(table) {
   return {
     mimeType: PARQUET_MEDIA_TYPE,
@@ -196,12 +279,24 @@ function columnSetFile(table) {
   };
 }
 
+/**
+ * @param {unknown} error
+ * @returns {string}
+ */
+const errorMessage = (error) =>
+  error && typeof error === "object" && "message" in error && typeof error.message === "string"
+    ? error.message
+    : "";
+
 export { chartSnapshot } from "./chart-snapshots.mjs";
 
 /**
  * Mount a Vega-Lite chart in `container` inside `@nteract/output-frame`.
  * `datasets` maps each data name the spec reads to a decoded `ColumnSet` or
  * plain row array. Returns `{ destroy }`.
+ * @param {HTMLElement} container
+ * @param {VegaChartMountOptions} options
+ * @returns {{ destroy(): void }}
  */
 export function mount(
   container,
@@ -253,8 +348,11 @@ export function mount(
   comment?.addEventListener(COMMENT_ACCESS_EVENT, showHeader);
   showHeader();
 
+  /** @type {{ close(): void } | null} */
   let viewer = null;
+  /** @type {OutputHandle | null} */
   let outputHandle = null;
+  /** @type {HTMLDivElement | null} */
   let snapshotHost = null;
   let mountSeq = 0;
   let maximizing = false;
@@ -272,6 +370,10 @@ export function mount(
     hostEl?.remove();
   };
 
+  /**
+   * @param {"drawing" | "rendered" | "error"} status
+   * @param {string} [sentence]
+   */
   const show = (status, sentence = "") => {
     figure.dataset.chartStatus = status;
     message.hidden = status !== "error";
@@ -315,6 +417,7 @@ export function mount(
   };
 
   // Plain JSON: functions, cycles and prototypes never reach the frame.
+  /** @type {unknown} */
   let plain;
   try {
     plain = JSON.parse(JSON.stringify(spec));
@@ -327,7 +430,9 @@ export function mount(
     return { destroy: cleanup };
   }
 
+  /** @type {[string, string][]} */
   const bindings = [];
+  /** @type {Record<string, FileInput>} */
   const files = {};
   for (let i = 0; i < checked.names.length; i++) {
     const name = checked.names[i];
@@ -364,6 +469,10 @@ export function mount(
         show("error", outcome.message || "Chart library is unavailable.");
         return;
       }
+      if (outcome.kind !== "ready") {
+        show("error", "Chart library is unavailable.");
+        return;
+      }
       const vegaUrl = outcome.libraries?.[VEGA_CHART_LIBRARY];
       if (!vegaUrl) {
         show("error", "Chart library is unavailable.");
@@ -376,6 +485,7 @@ export function mount(
         // not the caller's window. Mount the temporary snapshot frame in the
         // caller's own document at the card canvas's width so the bootstrap's
         // `event.source === parent` check holds, then destroy it once captured.
+        /** @type {HTMLElement} */
         let mountTarget = canvas;
         if (card && typeof document !== "undefined" && doc !== document) {
           const width = Math.max(200, Math.round(canvas.getBoundingClientRect().width || 580));
@@ -455,11 +565,11 @@ export function mount(
         );
       } catch (error) {
         teardownOutput();
-        show("error", error?.message || "Could not draw this chart.");
+        show("error", errorMessage(error) || "Could not draw this chart.");
       }
     },
     error(error) {
-      if (!destroyed) show("error", error?.message || "Chart library is unavailable.");
+      if (!destroyed) show("error", errorMessage(error) || "Chart library is unavailable.");
     },
   });
 

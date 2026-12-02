@@ -1,3 +1,4 @@
+// @ts-check
 // The owner's tab draws its Page's grid card images (worker/card-images.mjs).
 //
 // When the `card_hash` of the local document (model/page-card.mjs, the same
@@ -31,6 +32,59 @@ import {
 import { defineMachine, reject } from "../shared/machine.mjs";
 import { captureAllowed } from "./card-raster.mjs";
 
+/**
+ * @typedef {import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>} PageAutomergeDoc
+ * @typedef {{
+ *   hash: string | null;
+ *   stored: string | null;
+ *   known: boolean;
+ *   visible: boolean;
+ *   resting: boolean;
+ * }} CardCaptureContext
+ * @typedef {
+ *   | (CardCaptureContext & { name: "idle" })
+ *   | (CardCaptureContext & { name: "waiting"; hash: string })
+ *   | (CardCaptureContext & { name: "capturing"; target: string })
+ *   | (CardCaptureContext & { name: "stopped" })
+ * } CardCaptureState
+ * @typedef {
+ *   | { type: "changed"; hash: string | null }
+ *   | { type: "stored"; hash: string | null }
+ *   | { type: "visible" }
+ *   | { type: "hidden" }
+ *   | { type: "input" }
+ *   | { type: "elapsed" }
+ *   | { type: "captured"; target: string; stored: string | null }
+ *   | { type: "failed"; target: string }
+ *   | { type: "rested" }
+ *   | { type: "stop" }
+ * } CardCaptureEvent
+ * @typedef {
+ *   | { type: "arm" }
+ *   | { type: "disarm" }
+ *   | { type: "capture"; hash: string }
+ *   | { type: "cancel" }
+ *   | { type: "rest" }
+ *   | { type: "unrest" }
+ * } CardCaptureEffect
+ * @typedef {{
+ *   pageId: string;
+ *   doc: PageAutomergeDoc | null | undefined;
+ *   access?: { role?: string } | null;
+ *   canWrite?: boolean;
+ *   hidden?: boolean;
+ *   views?: unknown;
+ *   pageSources?: unknown;
+ *   subscribe: (listener: () => void) => () => void;
+ * }} CardCaptureSessionLike
+ * @typedef {{
+ *   document?: Document | null;
+ *   navigator?: import("./card-raster.mjs").NavigatorCapabilities;
+ *   addEventListener?: (type: string, listener: (event: PageTransitionEvent) => void) => void;
+ *   removeEventListener?: (type: string, listener: (event: PageTransitionEvent) => void) => void;
+ * }} CardCaptureBrowserLike
+ */
+
 /** Quiet time after the last change before a capture starts. */
 export const CARD_CAPTURE_IDLE_MS = 3_000;
 /** The shortest gap between two captures' starts. */
@@ -39,23 +93,31 @@ export const CARD_CAPTURE_REST_MS = 120_000;
 export const CARD_HASH_DEBOUNCE_MS = 1_000;
 
 const HASH = /^[0-9a-f]{64}$/;
+/**
+ * @param {unknown} value
+ * @param {string} label
+ */
 const hashOrNull = (value, label) => {
   if (value !== null && !(typeof value === "string" && HASH.test(value)))
     throw Error(`${label} must be a card hash or null`);
 };
+/** @param {Record<string, unknown>} state */
 const context = (state) => {
   hashOrNull(state.hash, "hash");
   hashOrNull(state.stored, "stored");
   for (const flag of ["known", "visible", "resting"])
     if (typeof state[flag] !== "boolean") throw Error(`${flag} must be a boolean`);
 };
+/** @param {Record<string, unknown>} state */
 const quiet = (state) => {
   context(state);
   if ("target" in state) throw Error(`${state.name} has no capture target`);
 };
 
 /** Whether a capture should wait for quiet: there is something new to draw
- * and nothing holds it back. */
+ * and nothing holds it back.
+ * @param {CardCaptureContext} state
+ * @returns {boolean} */
 export const wantsCapture = (state) =>
   state.visible &&
   !state.resting &&
@@ -64,16 +126,30 @@ export const wantsCapture = (state) =>
   state.hash !== state.stored;
 
 /** Settle an idle or waiting state (no capture running) after its context
- * changed. `rearm` restarts a running quiet timer: something changed. */
+ * changed. `rearm` restarts a running quiet timer: something changed.
+ * @param {CardCaptureContext & { name: "idle" | "waiting"; target?: string }} state
+ * @param {CardCaptureEffect[]} effects
+ * @param {{ rearm?: boolean }} [options]
+ * @returns {Extract<CardCaptureState, { name: "idle" | "waiting" }>} */
 function settle(state, effects, { rearm = false } = {}) {
   const { target: _target, ...rest } = state;
-  if (wantsCapture(rest)) {
+  if (wantsCapture(rest) && rest.hash !== null) {
     if (rest.name !== "waiting" || rearm) effects.push({ type: "arm" });
-    return { ...rest, name: "waiting" };
+    return { ...rest, hash: rest.hash, name: "waiting" };
   }
   if (rest.name === "waiting") effects.push({ type: "disarm" });
   return { ...rest, name: "idle" };
 }
+
+/** @type {CardCaptureState} */
+const INITIAL_CAPTURE_STATE = {
+  name: "idle",
+  hash: null,
+  stored: null,
+  known: false,
+  visible: false,
+  resting: false,
+};
 
 /**
  * One Page's capture schedule.
@@ -113,14 +189,7 @@ export const cardCaptureMachine = defineMachine({
     "rested",
     "stop",
   ],
-  initial: {
-    name: "idle",
-    hash: null,
-    stored: null,
-    known: false,
-    visible: false,
-    resting: false,
-  },
+  initial: INITIAL_CAPTURE_STATE,
   cases: {
     "idle/changed": ["holds", "wants"],
     "waiting/changed": ["rearm", "settles"],
@@ -135,10 +204,13 @@ export const cardCaptureMachine = defineMachine({
   validate: {
     states: {
       idle: quiet,
+      /** @param {Record<string, unknown>} state */
       waiting: (state) => {
         quiet(state);
-        if (!wantsCapture(state)) throw Error("waiting needs something to capture");
+        if (!wantsCapture(/** @type {CardCaptureContext} */ (state)))
+          throw Error("waiting needs something to capture");
       },
+      /** @param {Record<string, unknown>} state */
       capturing: (state) => {
         context(state);
         hashOrNull(state.target, "target");
@@ -147,24 +219,35 @@ export const cardCaptureMachine = defineMachine({
       stopped: quiet,
     },
     events: {
+      /** @param {Record<string, unknown>} event */
       changed: (event) => hashOrNull(event.hash, "hash"),
+      /** @param {Record<string, unknown>} event */
       stored: (event) => hashOrNull(event.hash, "hash"),
+      /** @param {Record<string, unknown>} event */
       captured: (event) => {
         hashOrNull(event.target, "target");
         hashOrNull(event.stored, "stored");
       },
+      /** @param {Record<string, unknown>} event */
       failed: (event) => hashOrNull(event.target, "target"),
     },
     effects: {
       arm: () => {},
       disarm: () => {},
+      /** @param {Record<string, unknown>} effect */
       capture: (effect) => hashOrNull(effect.hash, "hash"),
       cancel: () => {},
       rest: () => {},
       unrest: () => {},
     },
   },
+  /**
+   * @param {CardCaptureState} state
+   * @param {CardCaptureEvent} event
+   * @returns {import("../shared/machine.mjs").TransitionResult<CardCaptureState, CardCaptureEffect>}
+   */
   transition(state, event) {
+    /** @type {CardCaptureEffect[]} */
     const effects = [];
     if (state.name === "stopped") return reject(state, "stopped");
     switch (event.type) {
@@ -180,7 +263,7 @@ export const cardCaptureMachine = defineMachine({
       }
       case "stored": {
         const next = { ...state, stored: event.hash, known: true };
-        if (state.name === "capturing") return { state: next, effects };
+        if (next.name === "capturing") return { state: next, effects };
         return { state: settle(next, effects), effects };
       }
       case "visible":
@@ -205,7 +288,14 @@ export const cardCaptureMachine = defineMachine({
         if (state.name === "capturing") {
           effects.push({ type: "cancel" }, { type: "unrest" });
           const next = { ...state, name: "idle", resting: false };
-          return { state: settle(next, effects, { rearm: true }), effects };
+          return {
+            state: settle(
+              /** @type {CardCaptureContext & { name: "idle"; target?: string }} */ (next),
+              effects,
+              { rearm: true },
+            ),
+            effects,
+          };
         }
         return reject(state, "nothing waits for quiet");
       case "elapsed":
@@ -220,6 +310,7 @@ export const cardCaptureMachine = defineMachine({
       case "failed": {
         if (state.name !== "capturing" || event.target !== state.target)
           return reject(state, "not this capture");
+        /** @type {CardCaptureContext & { name: "idle"; target?: string }} */
         const next =
           event.type === "captured"
             ? { ...state, name: "idle", stored: event.stored, known: true }
@@ -246,6 +337,8 @@ export const cardCaptureMachine = defineMachine({
           effects,
         };
     }
+    const unknownEvent = /** @type {{ type?: unknown }} */ (event);
+    throw new Error(`unknown event ${unknownEvent.type}`);
   },
 });
 
@@ -261,13 +354,32 @@ export const cardCaptureMachine = defineMachine({
  * - `scheduler`: the RxJS scheduler for both timers.
  */
 export class CardCapture {
+  /** @type {CardCaptureState} */
   state = cardCaptureMachine.initial;
+  /** @type {Subject<boolean>} */
   #idle = new Subject();
+  /** @type {Subject<boolean>} */
   #rest = new Subject();
   #subscription = new Subscription();
+  /** @type {AbortController | null} */
   #abort = null;
-  /** The running or last capture, so a new one starts only after it ends. */
+  /** The running or last capture, so a new one starts only after it ends.
+   * @type {Promise<void>} */
   #running = Promise.resolve();
+
+  /**
+   * @param {{
+   *   hashes$: import("rxjs").Observable<string | null>;
+   *   visible$: import("rxjs").Observable<boolean>;
+   *   input$?: import("rxjs").Observable<unknown>;
+   *   readStored: () => Promise<string | null | undefined> | string | null | undefined;
+   *   capture: (hash: string, signal: AbortSignal) => Promise<string | null | undefined>;
+   *   scheduler?: import("rxjs").SchedulerLike;
+   *   idleMs?: number;
+   *   restMs?: number;
+   *   onError?: (error: unknown) => void;
+   * }} options
+   */
   constructor({
     hashes$,
     visible$,
@@ -299,11 +411,16 @@ export class CardCapture {
     Promise.resolve()
       .then(readStored)
       .then(
-        (hash) => this.dispatch({ type: "stored", hash: HASH.test(hash ?? "") ? hash : null }),
+        (hash) =>
+          this.dispatch({
+            type: "stored",
+            hash: typeof hash === "string" && HASH.test(hash) ? hash : null,
+          }),
         (error) => this.onError(error),
       );
   }
 
+  /** @param {CardCaptureEvent} event */
   dispatch(event) {
     const result = cardCaptureMachine.step(this.state, event);
     if (result.rejected) return result;
@@ -318,6 +435,7 @@ export class CardCapture {
     this.#subscription.unsubscribe();
   }
 
+  /** @param {CardCaptureEffect} effect */
   #run(effect) {
     switch (effect.type) {
       case "arm":
@@ -345,7 +463,7 @@ export class CardCapture {
             this.dispatch({
               type: "captured",
               target,
-              stored: HASH.test(stored ?? "") ? stored : null,
+              stored: typeof stored === "string" && HASH.test(stored) ? stored : null,
             });
           } catch (error) {
             if (abort.signal.aborted) return;
@@ -373,6 +491,15 @@ const INPUT_THROTTLE_MS = 250;
  * Until the session first shows the owner's write access, this only watches
  * for it: a reader's or editor's tab never hashes, reads the stored image's
  * hash or loads the shell.
+ * @param {CardCaptureSessionLike} session
+ * @param {{
+ *   browser?: CardCaptureBrowserLike;
+ *   fetch?: typeof globalThis.fetch;
+ *   scheduler?: import("rxjs").SchedulerLike;
+ *   loadShell?: () => Promise<{ renderCardImages: typeof import("./card-shell.mjs").renderCardImages }>;
+ *   loadModel?: () => Promise<{ pageCard: typeof import("../model/page-card.mjs").pageCard }>;
+ * }} [options]
+ * @returns {() => void}
  */
 export function captureCards(
   session,
@@ -389,19 +516,30 @@ export function captureCards(
   const pageId = session.pageId;
   const eligible = () =>
     session.access?.role === "owner" && session.canWrite !== false && !session.hidden;
+  /** @type {Subject<PageAutomergeDoc>} */
   const docs = new Subject();
+  /** @type {Subject<boolean>} */
   const visible = new Subject();
   const subscription = new Subscription();
+  /** @type {CardCapture | null} */
   let capture = null;
+  /** @type {PageAutomergeDoc | null} */
   let lastDoc = null;
+  /** @type {boolean | null} */
   let lastVisible = null;
+  /** @type {{ pageCard: typeof import("../model/page-card.mjs").pageCard } | undefined} */
   let model;
+  /**
+   * @param {PageAutomergeDoc} doc
+   * @returns {Promise<string | null>}
+   */
   const hashOf = async (doc) => {
     model ??= await loadModel();
     const card = await model.pageCard(doc);
     return card.blocks.length ? card.card_hash : null;
   };
   const start = () => {
+    /** @type {Subject<string | null>} */
     const hashes = new Subject();
     subscription.add(
       docs
@@ -422,7 +560,8 @@ export function captureCards(
       readStored: async () => {
         const response = await fetch(`/api/pages/${pageId}/card-image`);
         if (!response.ok) throw Error(`card image state answered ${response.status}`);
-        return (await response.json()).card_hash ?? null;
+        const body = /** @type {{ card_hash?: string | null }} */ (await response.json());
+        return body.card_hash ?? null;
       },
       capture: async (hash, signal) => {
         const shell = await loadShell();
@@ -438,6 +577,7 @@ export function captureCards(
           views: session.views ?? null,
           sources: session.pageSources ?? null,
         });
+        /** @type {string | null} */
         let stored = null;
         for (const image of images) {
           signal.throwIfAborted();
@@ -451,13 +591,18 @@ export function captureCards(
             },
           );
           if (!response.ok) throw Error(`card image upload answered ${response.status}`);
-          stored = (await response.json()).card_hash ?? null;
+          const body = /** @type {{ card_hash?: string | null }} */ (await response.json());
+          stored = body.card_hash ?? null;
         }
         return stored;
       },
       onError: (error) => {
         if (globalThis.process?.env?.NODE_TEST_CONTEXT) return;
-        console.info(`Pages card image: ${error?.message ?? error}`);
+        const record =
+          error && typeof error === "object" && "message" in error
+            ? /** @type {{ message?: unknown }} */ (error)
+            : null;
+        console.info(`Pages card image: ${record?.message ?? error}`);
       },
     });
   };
@@ -481,6 +626,7 @@ export function captureCards(
   subscription.add(fromEvent(document, "visibilitychange").subscribe(report));
   // A Page kept in the back/forward cache comes back with its capture: its
   // tab is hidden meanwhile, which already holds or cancels the capture.
+  /** @param {PageTransitionEvent} event */
   const leave = (event) => {
     if (!event?.persisted) capture?.stop();
   };

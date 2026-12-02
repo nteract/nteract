@@ -1,9 +1,43 @@
+// @ts-check
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { MoreHorizontal, Share2, UsersRound } from "lucide-react";
 import { SharingControls } from "./SharingControls.jsx";
 import { ProjectSharing } from "./ProjectSharing.jsx";
 import { ActivityList, PageActivity, activitySessions, usePageActivity } from "./PageActivity.jsx";
 import { initialPageMenu, pageMenuEffects, transition } from "./page-menu-machine.mjs";
+
+/**
+ * @typedef {import("./PageActivity.jsx").ActivitySession} ActivitySession
+ * @typedef {import("./PageActivity.jsx").ActivityPassage} ActivityPassage
+ * @typedef {import("./page-menu-machine.mjs").PageMenuEvent} PageMenuEvent
+ * @typedef {import("./page-menu-machine.mjs").PageMenuEffect} PageMenuEffect
+ * @typedef {import("./page-menu-machine.mjs").PageMenuView} PageMenuView
+ * @typedef {import("./ProjectSharing.jsx").ProjectSharingProject} ProjectSharingProject
+ * @typedef {import("./ProjectSharing.jsx").ProjectSharingTool} ProjectSharingTool
+ * @typedef {import("./SharingControls.jsx").SharingControlsSession} SharingControlsSession
+ * @typedef {ActivitySession & SharingControlsSession} PageControlsSession
+ * @typedef {{
+ *   key: string;
+ *   label: string;
+ *   icon?: import("react").ComponentType<{ size?: number; "aria-hidden"?: boolean | "true" | "false" }>;
+ *   run: () => void;
+ *   danger?: boolean;
+ *   kbd?: string;
+ *   attributes?: import("react").ButtonHTMLAttributes<HTMLButtonElement>;
+ * }} PageMenuAction
+ * @typedef {{
+ *   phone: boolean;
+ *   session: PageControlsSession;
+ *   project?: ProjectSharingProject | null;
+ *   tool?: ProjectSharingTool;
+ *   inheritedProject?: string | null;
+ *   actions: readonly PageMenuAction[];
+ *   onReveal?: (passage: ActivityPassage) => void;
+ *   activityDisclosure?: import("react").Ref<HTMLDetailsElement>;
+ *   actionsDisclosure?: import("react").Ref<HTMLDetailsElement>;
+ *   children?: import("react").ReactNode;
+ * }} PageControlsProps
+ */
 
 /**
  * The Page's header controls. `children` is the Comments button, which both
@@ -15,6 +49,7 @@ import { initialPageMenu, pageMenuEffects, transition } from "./page-menu-machin
  *
  * `actions` are the page menu entries: `{ key, label, icon, run, danger,
  * kbd, attributes }`. `kbd` and `attributes` belong to the desktop menu.
+ * @param {PageControlsProps} props
  */
 export function PageControls(props) {
   return <Controls key={props.session.pageId} {...props} />;
@@ -27,6 +62,7 @@ export function PageControls(props) {
  * Both layouts render one keyed list with Share first, so crossing the
  * breakpoint keeps the same SharingControls instance in place: an open
  * Share panel keeps its draft, its role and the focused field.
+ * @param {PageControlsProps} props
  */
 function Controls({
   phone,
@@ -41,12 +77,21 @@ function Controls({
   children,
 }) {
   const [state, setState] = useState(() => initialPageMenu(phone));
-  const current = useRef(state),
-    button = useRef(null),
-    sharePanel = useRef(null),
-    shareTrigger = useRef(null),
-    pendingAction = useRef(null),
-    committedEffects = useRef([]);
+  const current = useRef(state);
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
+  const button = useRef(null);
+  /** @type {import("react").RefObject<HTMLElement | null>} */
+  const sharePanel = useRef(null);
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
+  const shareTrigger = useRef(null);
+  /** @type {import("react").RefObject<PageMenuAction | null>} */
+  const pendingAction = useRef(null);
+  /** @type {import("react").RefObject<PageMenuEffect[]>} */
+  const committedEffects = useRef([]);
+  /**
+   * @param {readonly PageMenuEffect[]} effects
+   * @param {{ preventDefault(): void }} [domEvent]
+   */
   const run = (effects, domEvent) => {
     for (const effect of effects) {
       if (effect === "focusButton") button.current?.focus({ preventScroll: true });
@@ -62,6 +107,7 @@ function Controls({
   let shown = state;
   if (state.phone !== !!phone) {
     const trigger = shareTrigger.current;
+    /** @type {PageMenuEvent} */
     const event = {
       type: "breakpoint",
       phone,
@@ -78,6 +124,10 @@ function Controls({
     committedEffects.current = [];
     run(effects);
   });
+  /**
+   * @param {PageMenuEvent} event
+   * @param {{ preventDefault(): void }} [domEvent]
+   */
   const dispatch = (event, domEvent) => {
     const previous = current.current;
     const next = transition(previous, event);
@@ -85,16 +135,23 @@ function Controls({
     if (next !== previous) setState(next);
     run(pageMenuEffects(previous, next, event), domEvent);
   };
-  const Sharing = project ? ProjectSharing : SharingControls;
-  const sharing = (
-    <Sharing
-      key={
-        project
-          ? `project:${project.project_id}:${session.identity?.principal}:${!!session.authRequired}`
-          : "sharing"
-      }
+  const projectTool = /** @type {ProjectSharingTool} */ (tool);
+  const sharing = project ? (
+    <ProjectSharing
+      key={`project:${project.project_id}:${session.identity?.principal}:${!!session.authRequired}`}
       project={project}
-      tool={tool}
+      tool={projectTool}
+      session={session}
+      trigger={!shown.phone}
+      open={shown.view === "share"}
+      onOpenChange={(open) => dispatch({ type: "share", open })}
+      returnFocus={button}
+      panelRef={sharePanel}
+      triggerRef={shareTrigger}
+    />
+  ) : (
+    <SharingControls
+      key="sharing"
       inheritedProject={inheritedProject}
       session={session}
       trigger={!shown.phone}
@@ -153,14 +210,26 @@ function Controls({
  * focus moves outside the control; Tab leaves the menu. Menu items are not
  * Tab stops: arrow keys, Home and End move between them. A dot on ⋯ stands in
  * for the desktop activity count while anyone is here.
+ * @param {{
+ *   session: ActivitySession;
+ *   actions: readonly PageMenuAction[];
+ *   onReveal?: (passage: ActivityPassage) => void;
+ *   view: PageMenuView;
+ *   dispatch: (event: PageMenuEvent, domEvent?: { preventDefault(): void }) => void;
+ *   button: import("react").RefObject<HTMLButtonElement | null>;
+ *   pendingAction: import("react").RefObject<PageMenuAction | null>;
+ * }} props
  */
 function PageMenu({ session, actions, onReveal, view, dispatch, button, pendingAction }) {
   const activity = usePageActivity(session, view === "activity");
   const { count } = activity;
-  const root = useRef(null),
-    menu = useRef(null),
-    panel = useRef(null),
-    send = useRef(dispatch);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const root = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const menu = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const panel = useRef(null);
+  const send = useRef(dispatch);
   send.current = dispatch;
   const menuId = useId(),
     countId = useId();
@@ -170,13 +239,18 @@ function PageMenu({ session, actions, onReveal, view, dispatch, button, pendingA
   useEffect(() => {
     if (view !== "menu" && view !== "activity") return;
     const surface = view === "menu" ? menu : panel;
+    /** @param {PointerEvent} event */
     const outside = (event) => {
-      if (!surface.current?.contains(event.target) && !button.current?.contains(event.target))
+      const target = /** @type {Node | null} */ (event.target);
+      if (!surface.current?.contains(target) && !button.current?.contains(target))
         send.current({ type: "outside" });
     };
+    /** @param {FocusEvent} event */
     const away = (event) => {
-      if (!root.current?.contains(event.target)) send.current({ type: "focusAway" });
+      const target = /** @type {Node | null} */ (event.target);
+      if (!root.current?.contains(target)) send.current({ type: "focusAway" });
     };
+    /** @param {KeyboardEvent} event */
     const escape = (event) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -193,27 +267,42 @@ function PageMenu({ session, actions, onReveal, view, dispatch, button, pendingA
   }, [view, button]);
   // Opening moves focus into the surface.
   useEffect(() => {
-    if (view === "menu") menu.current?.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
-    else if (view === "activity") panel.current?.focus({ preventScroll: true });
+    if (view === "menu") {
+      const first = /** @type {HTMLElement | null} */ (
+        menu.current?.querySelector('[role="menuitem"]:not(:disabled)') ?? null
+      );
+      first?.focus();
+    } else if (view === "activity") panel.current?.focus({ preventScroll: true });
   }, [view]);
+  /**
+   * @param {"share" | "activity" | "action"} item
+   * @param {PageMenuAction} [action]
+   */
   const choose = (item, action) => {
     pendingAction.current = action ?? null;
     dispatch({ type: "choose", item, activity: count });
     pendingAction.current = null;
   };
+  /** @param {import("react").KeyboardEvent<HTMLDivElement>} event */
   const keyDown = (event) => {
     if (event.key === "Tab") {
       dispatch({ type: "tab", shift: event.shiftKey }, event);
       return;
     }
-    const items = [...menu.current.querySelectorAll('[role="menuitem"]:not(:disabled)')];
-    const index = items.indexOf(document.activeElement);
-    const next = {
+    if (!menu.current) return;
+    const items = /** @type {HTMLElement[]} */ ([
+      ...menu.current.querySelectorAll('[role="menuitem"]:not(:disabled)'),
+    ]);
+    const active = /** @type {HTMLElement | null} */ (document.activeElement);
+    const index = active ? items.indexOf(active) : -1;
+    /** @type {Record<string, HTMLElement | undefined>} */
+    const targets = {
       ArrowDown: items[(index + 1) % items.length],
       ArrowUp: items[(index - 1 + items.length) % items.length],
       Home: items[0],
       End: items.at(-1),
-    }[event.key];
+    };
+    const next = targets[event.key];
     if (!next) return;
     event.preventDefault();
     next.focus();

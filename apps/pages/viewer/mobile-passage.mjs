@@ -6,11 +6,11 @@ import { wordgardCommentSelection } from "./wordgard-collaboration.mjs";
 
 /**
  * @typedef {{ anchor: number; head: number }} MobileSelectionPositions
- * @typedef {{ wgToAm?: readonly number[] }} ProjectionPositionMap
+ * @typedef {import("./wordgard-collaboration.mjs").ProjectionMap} ProjectionPositionMap
  * @typedef {{
  *   contentDOM: Element;
  *   posAtDOM: (node: Node, offset: number) => number;
- *   state?: unknown;
+ *   state: import("wordgard/state").GardState;
  * }} MobilePassageEditorLike
  * @typedef {{ doc?: import("../types/pages.d.ts").PageDoc | null }} MobilePassageReplicaLike
  * @typedef {{ draft: import("./comment-draft.mjs").CommentDraft; quote: string }} CapturedMobilePassage
