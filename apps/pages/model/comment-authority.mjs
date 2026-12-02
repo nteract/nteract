@@ -640,18 +640,21 @@ function finalize(after, plan, ctx) {
   for (const threadId of plan.status) {
     if (!own(threads, threadId)) continue;
     const thread = threads[threadId];
-    if (!isMap(thread)) continue;
     // Any commenter may write status, so every stored value must be valid:
-    // a losing value could surface later under someone else's change.
-    const values = conflictValues(thread, "status");
+    // a losing value could surface later under someone else's change. A
+    // thread that is not a map holds no status, which is refused like any
+    // other missing one.
+    const values = isMap(thread) ? conflictValues(thread, "status") : [];
     if (!values.length || values.some((value) => !validateStatus(value)))
       reject(REJECTION.INVALID_VALUE, "Thread status must be open or resolved", {
         thread: threadId,
       });
   }
   for (const threadId of plan.anchors) {
-    const thread = own(threads, threadId) ? threads[threadId] : undefined;
-    if (isMap(thread) && !validateAnchor(thread.target, quotes))
+    if (!own(threads, threadId)) continue;
+    const thread = threads[threadId];
+    // A thread that is not a map has no anchor to validate, so it is refused.
+    if (!validateAnchor(isMap(thread) ? thread.target : undefined, quotes))
       reject(REJECTION.INVALID_VALUE, "Invalid thread anchor", { thread: threadId });
   }
   if (plan.schema) {
