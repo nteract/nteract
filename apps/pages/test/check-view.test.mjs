@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import worker from "../worker/index.ts";
-import { CHECK_VIEW_PATH } from "../agent-check-view.mjs";
+import { CHECK_VIEW_PATH } from "../agent-check-view.ts";
 
 const execFileAsync = promisify(execFile);
 const origin = "https://pages.example";

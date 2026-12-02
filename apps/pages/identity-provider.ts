@@ -24,6 +24,23 @@
  * provider about it. A reader that needs a key's name or path reads it from
  * `apiKey` only after checking it is not null. */
 
+import type { IdentityEnvironment } from "@nteract/session";
+import type { PagesEnv } from "./types/pages.d.ts";
+
+export type IdentityProviderEnvironment = PagesEnv &
+  Pick<
+    IdentityEnvironment,
+    "NOTEBOOK_CLOUD_OIDC_ISSUER" | "NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL"
+  >;
+export type KeyedProvider = ReturnType<typeof anacondaProvider>;
+export type IdentityProvider = (
+  | typeof KILO
+  | typeof AUTHSU
+  | typeof TAILSCALE
+  | typeof OIDC
+  | KeyedProvider
+) & { accountLabel?: string };
+
 // The production Anaconda account service. A deployment that verifies keys
 // anywhere else has no known page where a person creates one.
 const ANACONDA_PRODUCTION_USERINFO = [
@@ -67,7 +84,7 @@ a production key will not work. If the client already has ANACONDA_AUTH_API_KEY,
 it can use that value as the bearer key; ANACONDA_API_KEY is the variable name in
 these examples. The service receives the header, not the environment variable.`;
 
-const anacondaConnectInstructions = (createUrl) =>
+const anacondaConnectInstructions = (createUrl: string | null) =>
   createUrl
     ? `<p>Sign in to Anaconda with the account you use for Pages, then create a key named for your client.</p>
       <dl class="setup-permissions">
@@ -91,20 +108,20 @@ const NUMERIC_LABEL = /^(?:[0-9]+|0x[0-9a-f]*)$/;
  * two or more labels and at most 253 characters, each label valid, with no
  * wildcard, trailing dot, whitespace or upper case, and not an IP address.
  * It says nothing about whether the domain was reviewed. */
-export function companyDomainValid(value) {
+export function companyDomainValid(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 253) return false;
   const labels = value.split(".");
   return (
     labels.length >= 2 &&
     labels.every((label) => DOMAIN_LABEL.test(label)) &&
-    !NUMERIC_LABEL.test(labels.at(-1))
+    !NUMERIC_LABEL.test(labels.at(-1) ?? "")
   );
 }
 
 /** A provider's reviewed company domains. Each entry is checked with
  * `companyDomainValid` when this module loads, so a bad entry fails every
  * test that imports the module instead of reaching a deployment. */
-function reviewedDomains(domains) {
+function reviewedDomains(domains: readonly string[]) {
   for (const domain of domains)
     if (!companyDomainValid(domain))
       throw new Error(`Reviewed company domain ${JSON.stringify(domain)} is not a valid hostname`);
@@ -176,21 +193,25 @@ const OIDC = Object.freeze({
   emailInvitationsClaimable: true,
   verifiedEmail: false,
   // Existing OIDC deployments can explicitly enable this reviewed domain.
-  // domain-access.mjs also requires the deployment namespace and domain setting.
+  // domain-access.ts also requires the deployment namespace and domain setting.
   companyDomains: ANACONDA_COMPANY_DOMAINS,
   organizations: false,
   apiKey: null,
 });
 
 /** The description of the provider this deployment signs in with. */
-export function identityProvider(env) {
-  if (env?.PAGES_AUTHSU_URL) {
-    if (env.PAGES_KILO_APP_URL || env.PAGES_TAILSCALE_LOGINS)
+export function identityProvider(): KeyedProvider;
+export function identityProvider(
+  env: IdentityProviderEnvironment | null | undefined,
+): IdentityProvider;
+export function identityProvider(env?: IdentityProviderEnvironment | null): IdentityProvider {
+  if (env?.["PAGES_AUTHSU_URL"]) {
+    if (env["PAGES_KILO_APP_URL"] || env["PAGES_TAILSCALE_LOGINS"])
       throw new Error("Choose one Pages sign-in provider when setting PAGES_AUTHSU_URL");
     return AUTHSU;
   }
-  if (env?.PAGES_TAILSCALE_LOGINS) return TAILSCALE;
-  if (env?.PAGES_KILO_APP_URL) return KILO;
+  if (env?.["PAGES_TAILSCALE_LOGINS"]) return TAILSCALE;
+  if (env?.["PAGES_KILO_APP_URL"]) return KILO;
   if (
     env?.NOTEBOOK_CLOUD_OIDC_ISSUER?.trim() &&
     !env.NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL?.trim()
@@ -199,14 +220,14 @@ export function identityProvider(env) {
   return anacondaProvider(env ?? {});
 }
 
-function anacondaProvider(env) {
+function anacondaProvider(env: IdentityProviderEnvironment) {
   const createUrl = ANACONDA_PRODUCTION_USERINFO.includes(
-    env.NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL,
+    env.NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL ?? "",
   )
     ? "https://anaconda.com/app/profile/api-keys"
     : null;
   return {
-    id: "anaconda",
+    id: "anaconda" as const,
     /** What people call the provider, in running text. */
     label: "Anaconda",
     emailInvitationsClaimable: true,

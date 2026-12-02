@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { listedTools } from "../mcp.mjs";
+import { listedTools } from "../mcp.ts";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import worker from "./index.ts";
 import {

@@ -6,12 +6,12 @@
  * turns into a write without its guard. Arguments the hosts add after the
  * boundary (host-to-host calls) are not checked here.
  *
- * An MCP tool takes the properties of its input schema (mcp.mjs). /api/tools
+ * An MCP tool takes the properties of its input schema (mcp.ts). /api/tools
  * takes the same, plus API_ARGUMENTS for the operations the viewer and
  * scripts call there. The REST routes take the same schema, plus REST_ARGUMENTS
  * for the operations only they call. An operation with none takes no arguments.
  */
-import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, SEARCH_TOOL, tools } from "../mcp.mjs";
+import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, SEARCH_TOOL, tools } from "../mcp.ts";
 import { SETTABLE_ATTRS } from "../model/node-registry.ts";
 import { HttpError } from "./auth.ts";
 
@@ -30,7 +30,7 @@ const SCHEMA_ARGUMENTS: Map<string, string[]> = new Map([
     ),
   ]),
   // The comment inbox read (comment-inbox-read.ts). list_page_comments
-  // without a Page runs it with view "agents" (mcp.mjs); the viewer calls
+  // without a Page runs it with view "agents" (mcp.ts); the viewer calls
   // it over /api/tools with any view.
   [QUEUE_OPERATION, ["view", ...QUEUE_ARGUMENTS]],
   // Internal operations fronted by consolidated MCP tools (get_access,
@@ -156,7 +156,7 @@ export function allowedArguments(
   return names;
 }
 
-/** set_node attrs whose schema is a clearable enum (mcp.mjs CLEAR). */
+/** set_node attrs whose schema is a clearable enum (mcp.ts CLEAR). */
 const CLEARABLE_ATTRS = Object.entries(SETTABLE_ATTRS)
   .filter(([, { spec }]) => spec.type === "enum" && spec.nullable)
   .map(([name]) => name);
@@ -177,7 +177,7 @@ function clearedOperation(operation: unknown): unknown {
 /**
  * `args` as the hosts take them: a clearable enum's CLEAR becomes null, the
  * value the hosts store for "cleared". The schemas advertise CLEAR in place
- * of null (see mcp.mjs CLEAR); null is accepted as well. Any other argument
+ * of null (see mcp.ts CLEAR); null is accepted as well. Any other argument
  * is returned as sent.
  */
 export function hostArguments<T>(operation: string, args: T): T {

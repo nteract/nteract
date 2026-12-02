@@ -1,4 +1,4 @@
-// The frame paths. The output Worker (output/worker.mjs) serves every path in
+// The frame paths. The output Worker (output/worker.ts) serves every path in
 // OUTPUT_FRAME_PATHS; this viewer mounts OUTPUT_FRAME_PATH, which must be one
 // of them. The build receipt records OUTPUT_FRAME_PATHS as
 // `output_frame_paths` and OUTPUT_FRAME_PATH as `output_frame_path`.

@@ -5,7 +5,7 @@ import { oauthDriverName } from "./oauth-clients.ts";
 import { domainAccessForIdentity } from "./domain-access.ts";
 import { withAdmissionReason } from "./admission-reasons.ts";
 import { verifyApiKey } from "./api-key-verifier.ts";
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import { firstApiKeyUse, logAuthEvent } from "./auth-events.ts";
 import { clientProvenance } from "./client-provenance.ts";
 import { REVISION_PATTERN } from "./revisions.ts";

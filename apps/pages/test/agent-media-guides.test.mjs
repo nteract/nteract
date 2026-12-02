@@ -7,8 +7,8 @@ import {
   MEDIA_GUIDES,
   VISUAL_CHOICE_ADVICE,
   mediaGuide,
-} from "../agent-media-guides.mjs";
-import { agentGuide } from "../agent-guide.mjs";
+} from "../agent-media-guides.ts";
+import { agentGuide } from "../agent-guide.ts";
 import { validateSourceOperation } from "../model/sources-doc.ts";
 import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
@@ -17,7 +17,7 @@ import { validateEditFields, validateNodeInsertion } from "../model/page.ts";
 import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
 import { widgetState } from "@nteract/output-frame/schema";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
-import { tools } from "../mcp.mjs";
+import { tools } from "../mcp.ts";
 
 const origin = "https://pages.example";
 const env = {

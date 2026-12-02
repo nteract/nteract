@@ -1,4 +1,4 @@
-// Starts a loopback output-frame HTTP server (output/worker.mjs) on
+// Starts a loopback output-frame HTTP server (output/worker.ts) on
 // 127.0.0.1:0 with localFrameCsp(pageOrigin), so local dev and E2E suites
 // render interactive Vega-Lite, module, and anywidget views across origins
 // without touching the network.
@@ -9,7 +9,7 @@ export async function startLocalOutputFrame(pageOrigin) {
   // Imported lazily because scripts/e2e.mjs and scripts/dev.mjs run
   // scripts/build.mjs (which generates .output-dist/frame-html.mjs) after
   // top-level module evaluation.
-  const { default: outputWorker } = await import("../output/worker.mjs");
+  const { default: outputWorker } = await import("../output/worker.ts");
   const server = createServer(async (req, res) => {
     const response = await outputWorker.fetch(
       new Request(`http://127.0.0.1${req.url}`, { method: req.method, headers: req.headers }),

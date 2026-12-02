@@ -11,7 +11,7 @@
  *
  * A Page has at most one link audience: a company domain (`acl.domainView`)
  * or an organization, never both. */
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import { MEMBER_ROLES } from "./access.ts";
 import { configuredDomainView } from "./domain-access.ts";
 import { organizationDirectory } from "./organization-memberships.ts";

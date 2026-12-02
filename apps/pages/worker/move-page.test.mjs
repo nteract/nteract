@@ -19,8 +19,8 @@ import { STORAGE_KEYS_PER_CALL } from "./storage-guard.ts";
 import { LOCATION_REVISION_KEY, MOVE_STATUS, movePage, movePageSpec } from "./move-page.ts";
 import { CrashStorage } from "./operation-intent-fixture.mjs";
 import { Storage, ids, world } from "./projects-fixture.mjs";
-import { tools } from "../mcp.mjs";
-import { agentGuide } from "../agent-guide.mjs";
+import { tools } from "../mcp.ts";
+import { agentGuide } from "../agent-guide.ts";
 import { runPageCreation } from "../viewer/page-create-machine.ts";
 
 const TABLE = new URL("../test/fixtures/machines/move-page.json", import.meta.url);

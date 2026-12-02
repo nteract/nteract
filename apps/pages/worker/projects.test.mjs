@@ -13,7 +13,7 @@ import {
 import { validSpaceId } from "./spaces.ts";
 import { MAX_DEPTH, deriveLocation } from "../model/location.ts";
 import { locationEntries } from "./catalog-location.ts";
-import { tools } from "../mcp.mjs";
+import { tools } from "../mcp.ts";
 import { invokeProjectApi, withBrowserLinks } from "./project-api.ts";
 import { readPageRoute } from "../shared/routes.ts";
 import { ids, locationOf, world } from "./projects-fixture.mjs";

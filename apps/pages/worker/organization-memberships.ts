@@ -53,7 +53,7 @@
  *
  * No organization id or name, and no credential, reaches a log line from
  * here. */
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import { migrateSchema } from "./d1-schema.ts";
 import { isolateSetup } from "./isolate-setup.ts";
 import { authsuDirectory } from "./authsu-directory.ts";

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import worker from "../worker/index.ts";
-import { agentConnectionSetup } from "../connect-agent.mjs";
-import { identityProvider } from "../identity-provider.mjs";
+import { agentConnectionSetup } from "../connect-agent.ts";
+import { identityProvider } from "../identity-provider.ts";
 import { COMMITTED_CARD, socialCardUrl } from "../worker/site-tags.ts";
 import {
   checkAccountCommand,
@@ -14,7 +14,7 @@ import {
   kiloConfig,
   pagesAgentEnvrc,
   setupPrompt,
-} from "../agent-client-setup.mjs";
+} from "../agent-client-setup.ts";
 const origin = "https://page10.runtimed.run";
 const env = {
   NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,

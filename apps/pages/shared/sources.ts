@@ -1,5 +1,5 @@
 // The limits of a Page's named sources, shared by the sources document
-// (model/sources-doc.ts) and the tool schemas (mcp.mjs).
+// (model/sources-doc.ts) and the tool schemas (mcp.ts).
 import { JSON_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./anywidget-view.ts";
 
 /** The source media types set_source takes as inline `text`: the text types

@@ -1,5 +1,5 @@
 name = "nteract-pages-outputs"
-# pnpm run build bundles output/worker.mjs into dist/output/worker.js, the same
+# pnpm run build bundles output/worker.ts into dist/output/worker.js, the same
 # module the release package ships as output/worker.js, carrying the build id
 # that /health reports. main, no_bundle and compatibility_date match
 # outputStructuralConfig() in scripts/cloudflare-stage.mjs.

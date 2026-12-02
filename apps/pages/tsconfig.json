@@ -16,6 +16,7 @@
     "types": ["node"],
     "typeRoots": ["./node_modules/@types"],
     "paths": {
+      "activity-controls": ["./scripts/widget-catalog/activity-controls.mjs"],
       "@nteract/identity": ["../../packages/identity/src/index.ts"],
       "@nteract/local-oidc": ["../../packages/local-oidc/src/index.ts"],
       "@nteract/session": ["../../packages/session/src/index.ts"],
@@ -37,7 +38,8 @@
     "viewer/**/*.mjs",
     "viewer/connect-agent.js",
     "scripts/local-sharing-suites.mjs",
-    "mcp.mjs"
+    "scripts/ranged-sources/*.mjs",
+    "scripts/widget-catalog/*.mjs"
   ],
   "exclude": [
     "node_modules",

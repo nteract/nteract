@@ -1,6 +1,6 @@
 /** Checking an agent's API key with the deployment's identity provider.
  *
- * Anaconda is the only provider (identity-provider.mjs), so this asks its
+ * Anaconda is the only provider (identity-provider.ts), so this asks its
  * account service through the notebook cloud's verifier. A second provider
  * with keys of its own is chosen here; auth.ts only sees `verifyApiKey`. */
 import { authenticateAnacondaApiKeyRequest } from "@nteract/session";

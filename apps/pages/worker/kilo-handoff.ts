@@ -36,7 +36,7 @@
  * them. After that they sign in again to claim one. Without an address from
  * Kilo they can't claim an invitation by email. Company-domain view stays off
  * for Kilo deployments whatever Kilo sends: the Kilo provider reviews no
- * company domains (identity-provider.mjs). */
+ * company domains (identity-provider.ts). */
 import {
   cookieValue,
   createServerSession,

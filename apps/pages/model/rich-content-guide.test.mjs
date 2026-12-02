@@ -14,8 +14,8 @@ import {
   richContentInstructions,
 } from "./rich-content-guide.ts";
 import { CODE_LANGUAGES } from "../shared/code-languages.ts";
-import { tools } from "../mcp.mjs";
-import { agentGuide } from "../agent-guide.mjs";
+import { tools } from "../mcp.ts";
+import { agentGuide } from "../agent-guide.ts";
 
 test("a new mark or feature block can't ship without an agent write path", () => {
   assert.doesNotThrow(() => checkCoverage());

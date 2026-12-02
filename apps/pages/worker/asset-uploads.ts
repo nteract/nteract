@@ -55,7 +55,7 @@ import {
 import { audienceEditUntil } from "./access.ts";
 import { HttpError, withDomainAccess } from "./auth.ts";
 import { openCapability, signCapability } from "./operation-journal.ts";
-import { ASSET_UPLOAD_SCHEME, assetUploadCommand } from "../agent-client-setup.mjs";
+import { ASSET_UPLOAD_SCHEME, assetUploadCommand } from "../agent-client-setup.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MEDIA_TYPES } from "../shared/image-assets.ts";
 import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 

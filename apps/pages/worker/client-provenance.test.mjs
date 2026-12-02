@@ -4,7 +4,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { normalizeAgentAssertions } from "../shared/client-provenance.ts";
-import { handleMcp, tools } from "../mcp.mjs";
+import { handleMcp, tools } from "../mcp.ts";
 import { authenticate } from "./auth.ts";
 import { clientProvenance, forwardClientProvenance, withMcpAgent } from "./client-provenance.ts";
 import { mcpSessionId } from "./usage.ts";

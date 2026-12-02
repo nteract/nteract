@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { tools } from "../mcp.mjs";
+import { tools } from "../mcp.ts";
 import { proposeAccessUpdate } from "./access.ts";
 import { SqlStorage } from "./catalog-fixture.mjs";
 import { CATALOG_LANE_HEADER, INBOX_LANE } from "./catalog-lanes.ts";

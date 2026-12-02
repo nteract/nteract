@@ -1,7 +1,7 @@
 /**
  * The agent guide for body-text search, at /llms/search.txt.
  *
- * search_pages' description (mcp.mjs SEARCH_TOOL) is short and points here.
+ * search_pages' description (mcp.ts SEARCH_TOOL) is short and points here.
  * The guide exists where search is on, the default (worker/search-gate.ts):
  * /llms.txt links it there, and a deployment with search off neither links
  * it nor serves it, answering its path as an unknown guide. Every statement describes what
@@ -18,13 +18,13 @@ import {
 export const SEARCH_GUIDE_PATH = "/llms/search.txt";
 const TITLE = "Search";
 
-const json = (value) => `\n\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\`\n`;
+const json = (value: unknown) => `\n\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\`\n`;
 
 /** The guide's line in /llms.txt. */
-export const searchGuideIndex = (origin) =>
+export const searchGuideIndex = (origin: string) =>
   `- [${TITLE}](${origin}${SEARCH_GUIDE_PATH}): Find Pages by words in their text with search_pages.`;
 
-export function searchGuide(origin) {
+export function searchGuide(origin: string) {
   return `# Pages: ${TITLE}
 
 search_pages finds Pages by words in their titles and bodies. list_pages with query matches titles only. Examples use the HTTP tool envelope; in MCP, call search_pages with the arguments object.

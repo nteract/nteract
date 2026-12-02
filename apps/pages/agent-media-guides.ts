@@ -1,4 +1,4 @@
-import { CHECK_VIEW_PATH } from "./agent-check-view.mjs";
+import { CHECK_VIEW_PATH } from "./agent-check-view.ts";
 import { ANYWIDGET_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./shared/anywidget-view.ts";
 import { CHART_MAX_ROWS } from "./shared/chart-spec.ts";
 import { VIEW_SPEC_MAX_BYTES } from "./shared/view-spec.ts";
@@ -13,16 +13,17 @@ import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 
 // Public, deployment-local documentation. Keep proposed schemas out of these
 // guides: examples must pass the validators shipped with the same deployment.
-const json = (value) => `\n\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\`\n`;
-const call = (operation, args) => json({ operation, arguments: args });
-const edit = (nonce, operations) =>
+const json = (value: unknown) => `\n\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\`\n`;
+const call = (operation: string, args: Record<string, unknown>) =>
+  json({ operation, arguments: args });
+const edit = (nonce: string, operations: readonly Record<string, unknown>[]) =>
   call("edit_page", {
     page_id: "<page_id>",
     revision: "<revision from read or receipt>",
     nonce,
     operations,
   });
-const source = (source_id, name) => ({
+const source = (source_id: string, name: string) => ({
   op: "set_source",
   source_id,
   name,
@@ -30,7 +31,13 @@ const source = (source_id, name) => ({
   source_revision: null,
 });
 /** A set_source that carries its content inline. */
-const textSource = (source_id, name, media_type, text, source_revision = null) => ({
+const textSource = (
+  source_id: string,
+  name: string,
+  media_type: string,
+  text: string,
+  source_revision: string | null = null,
+) => ({
   op: "set_source",
   source_id,
   name,
@@ -39,13 +46,13 @@ const textSource = (source_id, name, media_type, text, source_revision = null) =
   source_revision,
 });
 const INLINE_LIMITS = `text holds up to ${INLINE_SOURCE_MAX_BYTES / 1024} KiB of UTF-8, and one batch up to ${INLINE_SOURCE_BATCH_MAX_BYTES / 1024} KiB of text in all, counted as JSON with its escapes (a control character takes six bytes)`;
-const place = (view_id, after_node_id = "<node_id of the paragraph the view follows>") => ({
+const place = (view_id: string, after_node_id = "<node_id of the paragraph the view follows>") => ({
   op: "insert_node",
   type: "view",
   attrs: { view_id },
   after_node_id,
 });
-const link = (origin, path, title) => `[${title}](${origin}${path})`;
+const link = (origin: string, path: string, title: string) => `[${title}](${origin}${path})`;
 
 /** Which file format to upload for data, said wherever uploads and view
  * data are described. Each CSV statement is what viewer/csv-arrow.test.mjs
@@ -89,19 +96,19 @@ export const MEDIA_GUIDES = Object.freeze([
   },
 ]);
 
-export function mediaGuideIndex(origin) {
+export function mediaGuideIndex(origin: string) {
   return MEDIA_GUIDES.map(
     ({ path, title, description }) => `- ${link(origin, path, title)}: ${description}`,
   ).join("\n");
 }
 
-export function mediaGuide(path, origin) {
+export function mediaGuide(path: string, origin: string) {
   const guide = MEDIA_GUIDES.find((entry) => entry.path === path);
   if (!guide) return null;
   return `# Pages: ${guide.title}\n\nThese instructions describe the API supported by this deployment. Code examples use the HTTP tool envelope; in MCP, call the named tool with its arguments object. Replace angle-bracket placeholders with returned values. Do not send example placeholders literally.\n\n${guide.body(origin)}\n\n## Related guides\n\n${link(origin, "/llms.txt", "Pages entry point and authentication")}\n\n${mediaGuideIndex(origin)}\n`;
 }
 
-function assetsGuide(origin) {
+function assetsGuide(origin: string) {
   const counter = 'export default { render({ el }) { el.textContent = "Count: 0"; } };';
   return `An asset is immutable, content-addressed bytes stored on this Page. A source is a Page-scoped name whose revisioned record points to an asset, with the asset's media type. Neither storing nor naming an asset places anything in the document.
 
@@ -157,7 +164,7 @@ Images can be inserted directly from an asset. A Parquet or CSV dataframe can us
 `;
 }
 
-function viewsGuide(origin) {
+function viewsGuide(origin: string) {
   const example = {
     op: "set_view",
     view_id: "activity",
@@ -300,7 +307,7 @@ unknown_source means a binding names a source not registered on this Page. unkno
 `;
 }
 
-function anywidgetGuide(origin) {
+function anywidgetGuide(origin: string) {
   const counter = {
     op: "set_view",
     view_id: "counter",
@@ -393,7 +400,7 @@ For pinning, updating and retrying, see ${link(origin, "/llms/views.txt", "Rende
 `;
 }
 
-function vegaGuide(origin) {
+function vegaGuide(origin: string) {
   const view = {
     op: "set_view",
     view_id: "daily-chart",

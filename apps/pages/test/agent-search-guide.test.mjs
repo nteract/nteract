@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "../worker/index.ts";
-import { SEARCH_TOOL } from "../mcp.mjs";
-import { SEARCH_GUIDE_PATH } from "../agent-search-guide.mjs";
+import { SEARCH_TOOL } from "../mcp.ts";
+import { SEARCH_GUIDE_PATH } from "../agent-search-guide.ts";
 
 const origin = "https://pages.example";
 const config = (extra = {}) => ({

@@ -1,4 +1,3 @@
-// @ts-check
 // The credential-free output Worker: it serves the output frame's bootstrap
 // document (@nteract/output-frame/bootstrap) on its own origin. The page
 // sends the frame runtime at boot, so a runtime change needs no deploy here.
@@ -8,17 +7,13 @@
 //
 // This is the Worker's entry module: its only export is `default`. workerd
 // refuses an entry module with any other export, so shared values live in
-// output/policy.mjs.
+// output/policy.ts.
 import { FRAME_HTML } from "../.output-dist/frame-html.mjs";
 import { OUTPUT_FRAME_PATHS } from "../shared/output-frame-paths.ts";
-import { FRAME_CSP, HEALTH_TEXT } from "./policy.mjs";
+import { FRAME_CSP, HEALTH_TEXT } from "./policy.ts";
 
 export default {
-  /**
-   * @param {Request} request
-   * @returns {Response}
-   */
-  fetch(request) {
+  fetch(request: Request): Response {
     const path = new URL(request.url).pathname;
     const frame = OUTPUT_FRAME_PATHS.includes(path);
     const valid = frame || path === "/health";

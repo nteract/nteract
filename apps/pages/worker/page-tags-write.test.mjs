@@ -11,7 +11,7 @@ import { fixture, pageId } from "./trash-fixture.mjs";
 import { pageState } from "./access.ts";
 import { projectObject } from "./authz.ts";
 import { DocumentPolicy } from "./policy.ts";
-import { tools } from "../mcp.mjs";
+import { tools } from "../mcp.ts";
 
 async function tagged(t, options = {}) {
   const db = sqliteD1(t).open();

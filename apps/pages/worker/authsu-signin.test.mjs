@@ -10,7 +10,7 @@ import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import worker from "./index.ts";
 import { ServerSessionGrantRejected } from "@nteract/session";
 import { startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import {
   authsuClientDocument,
   authsuConfigFailure,

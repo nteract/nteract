@@ -509,7 +509,7 @@ Made 2026-11-30.
    definitions. The tool is listed only where search is on. Its
    description is short, like the other tools'; the detail an agent needs is
    in a guide at `/llms/search.txt`
-   ([agent-search-guide.mjs](../../apps/pages/agent-search-guide.mjs)),
+   ([agent-search-guide.ts](../../apps/pages/agent-search-guide.ts)),
    which `/llms.txt` links only where search is on.
 8. **Body-text search is on by default.** A deployment that does not set
    `PAGES_SEARCH_INDEX` runs search under the label `1`. An explicit

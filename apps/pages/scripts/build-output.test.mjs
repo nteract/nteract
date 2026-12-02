@@ -52,7 +52,7 @@ const headersOf = (response) => Object.fromEntries(response.headers);
 
 test("the output Worker serves the bootstrap at the frame path and nothing at others", async () => {
   await writeFrameHtml(app);
-  const { default: worker } = await import("../output/worker.mjs");
+  const { default: worker } = await import("../output/worker.ts");
   for (const method of ["GET", "HEAD"]) {
     const frame = await worker.fetch(
       new Request(`https://outputs.example${OUTPUT_FRAME_PATH}`, { method }),
@@ -157,7 +157,7 @@ test("the frame runtime the viewer sends is one strict classic script with its s
 });
 
 test("the output Worker run unbundled reports the bare version, with no build id", async () => {
-  const { default: worker } = await import("../output/worker.mjs");
+  const { default: worker } = await import("../output/worker.ts");
   const health = await worker.fetch(new Request("https://outputs.example/health"));
   assert.equal(await health.text(), "pages-output-v2");
 });

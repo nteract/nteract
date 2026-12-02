@@ -2942,7 +2942,7 @@ transferable file. The importer does not provide image-reading capability or
 imply pixel access from a Markdown reference.
 
 The agent guide's Images section (`/llms.txt`, from
-[agent-guide.mjs](agent-guide.mjs)) is the agent-facing workflow: which path to
+[agent-guide.ts](agent-guide.ts)) is the agent-facing workflow: which path to
 use, sizing for the ~960 CSS px desktop column and ~350 px phone column (images
 render at natural width, capped at the column), light and dark uploads,
 placing an image after the paragraph it follows by that paragraph's `node_id`,
@@ -2960,7 +2960,7 @@ session is refused, since the browser uploads to the same route with its
 cookie. The Page host answers with `upload_url` (the ordinary
 `POST /api/pages/:pageId/assets` route), `method`, `headers`, `expires_at`,
 `max_bytes`, `accepted_types` and `example`, a ready curl command built by
-`assetUploadCommand` ([agent-client-setup.mjs](agent-client-setup.mjs)), which
+`assetUploadCommand` ([agent-client-setup.ts](agent-client-setup.ts)), which
 also builds the `/llms.txt` line. Optional `content_type` and `size`
 arguments bind the capability to one type and byte count; the gateway checks the bytes against
 them before storing anything (`upload_mismatch`), and a bound size refuses a
@@ -3743,8 +3743,8 @@ scopes and current Page permissions apply on every call. The public `/llms.txt`
 is the tool usage and authentication reference. Its media-authoring index links to
 `/llms/assets-and-sources.txt`, `/llms/views.txt`, `/llms/anywidget.txt`, and
 `/llms/vega-lite.txt`, plus the standalone zero-dependency Node dry-runner at
-`/llms/check-view.mjs` (`agent-check-view.mjs`, served as `text/javascript`). These focused guides contain deployment-supported examples,
-not proposed schemas. They are served from `agent-media-guides.mjs` before session
+`/llms/check-view.mjs` (`agent-check-view.ts`, served as `text/javascript`). These focused guides contain deployment-supported examples,
+not proposed schemas. They are served from `agent-media-guides.ts` before session
 lookup, as public plain text with GET/HEAD support; unknown `/llms/` paths return
 404 instead of the editor shell. Links use the configured public origin, not
 request headers. MCP server instructions and the upload/edit tool descriptions
@@ -3752,7 +3752,7 @@ advertise the relevant guides. The guide tests validate the source/view examples
 against the current admission validators and follow the documentation links.
 
 `/mcp` serves two protocol eras on the one endpoint, both statelessly
-([mcp.mjs](mcp.mjs), on `@modelcontextprotocol/server`):
+([mcp.ts](mcp.ts), on `@modelcontextprotocol/server`):
 
 - A request that declares `io.modelcontextprotocol/protocolVersion` in
   `params._meta`, or names a 2026-07-28 or later revision in
@@ -4199,7 +4199,7 @@ address-shaped id). A refusal of the batch as a whole names no operation.
 
 MCP vs. HTTP error mapping:
 
-- Because MCP has no HTTP status, [mcp.mjs](mcp.mjs) maps any uncoded Worker
+- Because MCP has no HTTP status, [mcp.ts](mcp.ts) maps any uncoded Worker
   refusal from its HTTP status (`access_denied`, `not_found`, `conflict`, etc.).
 - HTTP reserves `retryable` for transient failures only (browsers treat those as
   an outage).
@@ -5504,10 +5504,10 @@ removals the record still names before it answers.
 
 **`search_pages`.** An MCP tool and an `/api/tools` operation. With search
 on, the MCP tool is listed after `list_pages` (`listedTools` in
-[mcp.mjs](mcp.mjs)), and `list_pages`' `query` description points to it.
+[mcp.ts](mcp.ts)), and `list_pages`' `query` description points to it.
 With search off, the tool list is `tools` alone and a call answers
 `unknown_tool`. The tool's description points to an agent guide,
-`/llms/search.txt` ([agent-search-guide.mjs](agent-search-guide.mjs)): query
+`/llms/search.txt` ([agent-search-guide.ts](agent-search-guide.ts)): query
 syntax, what is searched, the answer's fields and when a miss does not prove
 absence. With search on, `/llms.txt` links the guide. With search off,
 `/llms.txt` has no search section and the guide's path answers 404.
@@ -5654,7 +5654,7 @@ An agent that needs the text of a passage it was not given reads that block by
 caller's queue: open threads across Pages where a person wrote the newest
 message. It is the [comment inbox](#comment-inbox-read)'s `agents` view,
 read from the caller's own Catalog: the MCP edge runs it as
-`list_comment_inbox` with `view: "agents"` ([mcp.mjs](mcp.mjs)), and a
+`list_comment_inbox` with `view: "agents"` ([mcp.ts](mcp.ts)), and a
 refusal names `list_page_comments`. A person's message from the browser
 puts a thread in the queue, and an agent's reply in the same account takes
 it out. The read keeps no marks and changes nothing, so it needs only

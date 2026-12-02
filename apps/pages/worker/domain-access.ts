@@ -3,7 +3,7 @@ import {
   NOTEBOOK_CLOUD_IDENTITY_PROOF_MAX_AGE_SECONDS,
 } from "@nteract/session";
 import { normalizeInviteEmail } from "@nteract/identity";
-import { companyDomainValid, identityProvider } from "../identity-provider.mjs";
+import { companyDomainValid, identityProvider } from "../identity-provider.ts";
 import { domainViewRole } from "./authz.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;

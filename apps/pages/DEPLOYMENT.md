@@ -778,7 +778,7 @@ The standard Pages deployment uses Anaconda. Other deployments can use one of th
 - `PAGES_TAILSCALE_LOGINS` enables [Tailscale sign-in](#tailscale-sign-in) on a tailnet.
 
 The [provider registry](worker/custom-providers.ts) connects these sign-ins
-to the gateway. The [identity profile](identity-provider.mjs) describes the
+to the gateway. The [identity profile](identity-provider.ts) describes the
 credentials and sharing capabilities available to people and agents.
 
 With any provider, each isolate remembers a browser session it read from
@@ -1320,7 +1320,7 @@ a company domain, as Can view, Can comment or Can edit. Two things allow a
 domain, and a deployment needs both:
 
 1. A reviewed entry in the identity provider's `companyDomains` list in
-   [identity-provider.mjs](identity-provider.mjs). Adding one is a code change
+   [identity-provider.ts](identity-provider.ts). Adding one is a code change
    with its own review. Anaconda's list holds `anaconda.com`; Kilo's is empty,
    so a Kilo deployment has no company sharing whatever it sets.
 2. `PAGES_COMPANY_VIEW_DOMAINS`, a plain variable: the comma-separated domains
@@ -1336,7 +1336,7 @@ whitespace inside a value, a single label, a port or path, and an IP address
 or that the reviewed list doesn't name, turns company sharing off for the
 whole deployment: Pages offers no domain and grants nothing through a stored
 one until the setting is fixed. A bad reviewed entry fails when
-`identity-provider.mjs` loads, so it fails the tests, not a deployment
+`identity-provider.ts` loads, so it fails the tests, not a deployment
 ([worker/domain-access.ts](worker/domain-access.ts) `companyViewDomains`).
 
 A reader proves a domain with a verified email: a browser or OAuth sign-in
@@ -1673,7 +1673,7 @@ one pin and one digest cover the Pages Worker and the frame shell it embeds.
 
 | File | Contents |
 | --- | --- |
-| `output/worker.js` | One ES module with no imports, the frame bootstrap document inlined. `pnpm run build` bundles it from `output/worker.mjs` |
+| `output/worker.js` | One ES module with no imports, the frame bootstrap document inlined. `pnpm run build` bundles it from `output/worker.ts` |
 | `output/wrangler.json` | `outputStructuralConfig()` in [cloudflare-stage.mjs](scripts/cloudflare-stage.mjs): `main`, `no_bundle`, `compatibility_date`. No name, route, account, `workers_dev`, binding or variable |
 
 The manifest lists both files in `entries` and their structural fields as
@@ -2035,7 +2035,7 @@ deployment sets the variable in its own Wrangler file's `vars`; other hosts
 pass it to the Worker environment. Changing this setting does not grant widgets credentials, Page
 write access, or microphone access.
 
-The output shell is its own Worker, `output/worker.mjs`, on its own domain.
+The output shell is its own Worker, `output/worker.ts`, on its own domain.
 `pnpm run build` bundles it into `dist/output/worker.js`, and the
 [release package](#deployment-neutral-release-package) ships that module as
 `output/worker.js`. `wrangler.output.toml` deploys the same module by hand

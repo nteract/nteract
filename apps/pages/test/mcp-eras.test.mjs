@@ -3,7 +3,7 @@
 // open with initialize. These tests drive handleMcp directly.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleMcp, listedTools } from "../mcp.mjs";
+import { handleMcp, listedTools } from "../mcp.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 
 const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" };

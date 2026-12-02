@@ -1,5 +1,5 @@
 import { appSessionHasFreshVerifiedEmail } from "@nteract/session";
-import { identityProvider } from "../identity-provider.mjs";
+import { identityProvider } from "../identity-provider.ts";
 import { MEMBER_ROLES, pageAccess, proposeAccessUpdate } from "./access.ts";
 import { HttpError } from "./auth.ts";
 import { domainViewRole } from "./authz.ts";

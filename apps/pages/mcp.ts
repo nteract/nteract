@@ -1,4 +1,3 @@
-// @ts-check
 import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
 import { hasNonce } from "./model/nonce.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
@@ -25,52 +24,60 @@ import {
   isLegacyRequest,
 } from "@modelcontextprotocol/server";
 
-/**
- * @typedef {import("./model/node-registry.ts").SettableAttrEntry} SettableAttrEntry
- * @typedef {import("@modelcontextprotocol/server").Tool} McpTool
- * @typedef {Extract<NonNullable<McpTool["inputSchema"]["properties"]>[string], Record<string, unknown>>} JsonSchema
- * @typedef {{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string; PAGES_SEARCH_INDEX?: string; [key: string]: unknown }} McpEnv
- * @typedef {{
- *   readOnlyHint: boolean;
- *   destructiveHint: boolean;
- *   idempotentHint: boolean;
- *   openWorldHint: boolean;
- * }} ToolAnnotations
- * @typedef {{
- *   name: string;
- *   description: string;
- *   inputSchema: {
- *     type: "object";
- *     properties: Record<string, JsonSchema>;
- *     required: string[];
- *   };
- *   annotations: ToolAnnotations;
- *   securitySchemes: { type: "oauth2"; scopes: string[] }[];
- *   _meta?: Record<string, unknown>;
- * }} McpToolDescriptor
- * @typedef {{
- *   kind?: "tool" | "resource";
- *   agent?: ReturnType<typeof normalizeAgentAssertions>;
- *   client?: Record<string, unknown> | null;
- * }} McpInvokeOptions
- * @typedef {(
- *   operation: string,
- *   args: Record<string, unknown>,
- *   options?: McpInvokeOptions,
- * ) => Promise<Response>} McpInvokeFn
- * @typedef {{ clientInfo?: { name?: unknown; version?: unknown }; [key: string]: unknown }} InitializeParams
- * @typedef {{
- *   onInitialize?: (params: InitializeParams) => void;
- *   canShare?: boolean;
- * }} HandleMcpOptions
- */
+export type SettableAttrEntry = import("./model/node-registry.ts").SettableAttrEntry;
+export type McpTool = import("@modelcontextprotocol/server").Tool;
+export type JsonSchema = Extract<
+  NonNullable<McpTool["inputSchema"]["properties"]>[string],
+  Record<string, unknown>
+>;
+export type McpEnv = {
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string;
+  PAGES_SEARCH_INDEX?: string;
+  [key: string]: unknown;
+};
+export type ToolAnnotations = {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+};
+export type McpToolDescriptor = {
+  name: string;
+  description: string;
+  inputSchema: {
+    type: "object";
+    properties: Record<string, JsonSchema>;
+    required: string[];
+  };
+  annotations: ToolAnnotations;
+  securitySchemes: [{ type: "oauth2"; scopes: string[] }];
+  _meta?: Record<string, unknown>;
+};
+export type McpInvokeOptions = {
+  kind?: "tool" | "resource";
+  agent?: ReturnType<typeof normalizeAgentAssertions>;
+  client?: Record<string, unknown> | null;
+};
+export type McpInvokeFn = (
+  operation: string,
+  args: Record<string, unknown>,
+  options?: McpInvokeOptions,
+) => Promise<Response>;
+export type InitializeParams = {
+  clientInfo?: { name?: unknown; version?: unknown };
+  [key: string]: unknown;
+};
+export type HandleMcpOptions = {
+  onInitialize?: (params: InitializeParams) => void;
+  canShare?: boolean;
+};
 
 const string = { type: "string" };
 const nullableString = { type: ["string", "null"] };
 const integer = { type: "integer" };
 const boolean = { type: "boolean" };
-/** @param {...string} values */
-const choice = (...values) => ({ type: "string", enum: values });
+
+const choice = (...values: string[]) => ({ type: "string", enum: values });
 const page = { ...string };
 const project = { ...string };
 /**
@@ -131,10 +138,10 @@ const locator = {
  * go back to null and CLEAR can be dropped.
  */
 export const CLEAR = "none";
-/** @param {readonly string[]} values */
-const clearable = (values) => ({ type: "string", enum: [...values, CLEAR] });
-/** @param {SettableAttrEntry} entry */
-const attrSchema = ({ spec }) => {
+
+const clearable = (values: readonly string[]) => ({ type: "string", enum: [...values, CLEAR] });
+
+const attrSchema = ({ spec }: SettableAttrEntry) => {
   const enumValues = spec.values ?? [];
   return spec.type === "boolean"
     ? boolean
@@ -151,7 +158,7 @@ const sourceBinding = {
   properties: { source_id: string, revision: string },
   required: ["source_id"],
 };
-const addSchema = /** @type {JsonSchema} */ (/** @type {unknown} */ (formatAddSchema()));
+const addSchema = formatAddSchema() as JsonSchema;
 const editOperation = {
   type: "object",
   properties: {
@@ -240,10 +247,15 @@ const editOperation = {
 };
 /** MCP clients treat an absent hint as its default: a write that is
  * destructive, non-idempotent and open-world. Every tool states all four. */
-/** @type {readonly (keyof ToolAnnotations)[]} */
-const HINTS = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
-/** @type {ToolAnnotations} */
-const READ = {
+
+const HINTS: readonly (keyof ToolAnnotations)[] = [
+  "readOnlyHint",
+  "destructiveHint",
+  "idempotentHint",
+  "openWorldHint",
+];
+
+const READ: ToolAnnotations = {
   readOnlyHint: true,
   destructiveHint: false,
   idempotentHint: true,
@@ -253,32 +265,31 @@ const READ = {
  * Automerge history, so they don't destroy data. delete_page is reversible
  * but revokes every collaborator's access until restored, so it is marked
  * destructive with purge_page and clients confirm both. */
-/** @type {ToolAnnotations} */
-const WRITE = {
+
+const WRITE: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: true,
   openWorldHint: false,
 };
-/** @type {ToolAnnotations} */
-const DESTRUCTIVE = { ...WRITE, destructiveHint: true };
+
+const DESTRUCTIVE: ToolAnnotations = { ...WRITE, destructiveHint: true };
 const accessRevision = { ...integer, description: "From get_access." };
 const accessPrincipal = { ...string, description: "From access read; never guess." };
 const accessRole = clearable(["viewer", "commenter", "editor"]);
-/**
- * @param {string} name
- * @param {string} description
- * @param {Record<string, JsonSchema>} properties
- * @param {string[]} required
- * @param {ToolAnnotations} annotations
- * @param {boolean} [share]
- * @returns {McpToolDescriptor}
- */
-const tool = (name, description, properties, required, annotations, share = false) => {
+
+const tool = (
+  name: string,
+  description: string,
+  properties: Record<string, JsonSchema>,
+  required: string[],
+  annotations: ToolAnnotations,
+  share: boolean = false,
+): McpToolDescriptor => {
   if (!annotations || HINTS.some((hint) => typeof annotations[hint] !== "boolean"))
     throw Error(`${name} must declare ${HINTS.join(", ")}`);
   const content = PROJECT_CONTENT_TOOLS.has(name);
-  if (content && (properties.page_id !== page || properties.project_id !== undefined))
+  if (content && (properties["page_id"] !== page || properties["project_id"] !== undefined))
     throw Error(`${name} takes page_id, and project_id only as the content selector`);
   return {
     name,
@@ -300,8 +311,8 @@ const tool = (name, description, properties, required, annotations, share = fals
     ],
   };
 };
-/** @type {McpToolDescriptor[]} */
-export const tools = [
+
+export const tools: McpToolDescriptor[] = [
   tool(
     "get_access",
     "Read Page or Project access, sharing revision, members, invites, and domain/org options (pages:share). Pass page_id or project_id, never both.",
@@ -572,20 +583,21 @@ export const MCP_ERROR_CODES = Object.freeze([
   "outcome_unknown",
 ]);
 
-/** The body of a failed tool result, in its text and structured content. Every
+/**
+ * The body of a failed tool result, in its text and structured content. Every
  * refusal has a stable code, so agents never branch on message text. An MCP
  * result carries no HTTP status, so a refusal without a code gets one from its
  * status. retryable:true means a retry can succeed; for stale_revision that
  * retry is a new request built on the refusal's current_revision (or a fresh
  * read), with a new nonce.
- * @param {number} status
- * @param {unknown} body
- * @returns {Record<string, unknown> & { code: string; retryable?: boolean }}
  */
-function refusal(status, body) {
+function refusal(
+  status: number,
+  body: unknown,
+): Record<string, unknown> & { code: string; retryable?: boolean } {
   const fields =
     body && typeof body === "object" && !Array.isArray(body)
-      ? /** @type {Record<string, unknown>} */ (body)
+      ? (body as Record<string, unknown>)
       : {};
   const code = refusalCode(status, fields);
   return {
@@ -595,21 +607,20 @@ function refusal(status, body) {
   };
 }
 
-/** @param {Record<string, unknown>} body */
-const failed = (body) => ({
-  isError: /** @type {const} */ (true),
+const failed = (body: Record<string, unknown>) => ({
+  isError: true as const,
   structuredContent: body,
-  content: [{ type: /** @type {const} */ ("text"), text: JSON.stringify(body) }],
+  content: [{ type: "text" as const, text: JSON.stringify(body) }],
 });
 
 /** Freshness hints for cacheable results under protocol revision 2026-07-28.
  * The tool catalog and discovery are the same for every caller; resources are
  * account data and are never reused. */
 const CACHE_HINTS = Object.freeze({
-  "server/discover": { ttlMs: 60_000, cacheScope: /** @type {const} */ ("public") },
-  "tools/list": { ttlMs: 60_000, cacheScope: /** @type {const} */ ("public") },
-  "resources/list": { ttlMs: 0, cacheScope: /** @type {const} */ ("private") },
-  "resources/read": { ttlMs: 0, cacheScope: /** @type {const} */ ("private") },
+  "server/discover": { ttlMs: 60_000, cacheScope: "public" as const },
+  "tools/list": { ttlMs: 60_000, cacheScope: "public" as const },
+  "resources/list": { ttlMs: 0, cacheScope: "private" as const },
+  "resources/read": { ttlMs: 0, cacheScope: "private" as const },
 });
 
 /**
@@ -638,21 +649,22 @@ export const SEARCH_TOOL = tool(
 /** list_pages' `query` description where search_pages is listed beside it. */
 const SEARCHED_QUERY_DESCRIPTION = "Title substring (body: search_pages).";
 
-/** @param {McpToolDescriptor} entry */
-const isShareTool = (entry) => entry.securitySchemes?.[0]?.scopes?.includes("pages:share") === true;
+const isShareTool = (entry: McpToolDescriptor) =>
+  entry.securitySchemes?.[0]?.scopes?.includes("pages:share") === true;
 
-/** The tools a deployment lists and calls. With search off it is `tools`
+/**
+ * The tools a deployment lists and calls. With search off it is `tools`
  * itself. With search on, the default, SEARCH_TOOL follows list_pages, and
  * list_pages is a new descriptor whose `query` description points to it;
  * the shared `tools` entry is never changed. When `canShare` is false (an
  * OAuth token without `pages:share`), sharing tools are omitted from
  * `tools/list` while remaining callable so direct calls still receive the
  * `WWW-Authenticate` `pages:share` scope challenge.
- * @param {Record<string, unknown> | undefined} env
- * @param {{ canShare?: boolean }} [options]
- * @returns {McpToolDescriptor[]}
  */
-export function listedTools(env, { canShare = true } = {}) {
+export function listedTools(
+  env: Record<string, unknown> | undefined,
+  { canShare = true }: { canShare?: boolean } = {},
+): McpToolDescriptor[] {
   const base = !searchIndexEnabled(env)
     ? tools
     : tools.flatMap((entry) => {
@@ -664,7 +676,7 @@ export function listedTools(env, { canShare = true } = {}) {
             ...entry.inputSchema,
             properties: {
               ...properties,
-              query: { ...properties.query, description: SEARCHED_QUERY_DESCRIPTION },
+              query: { ...properties["query"], description: SEARCHED_QUERY_DESCRIPTION },
             },
           },
         };
@@ -675,11 +687,7 @@ export function listedTools(env, { canShare = true } = {}) {
 
 const SERVER_INFO = Object.freeze({ name: PRODUCT_NAME, version: "0.1.0" });
 
-/**
- * @param {Response} response
- * @returns {Response}
- */
-const securityHeaders = (response) => {
+const securityHeaders = (response: Response): Response => {
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("X-Content-Type-Options", "nosniff");
   return response;
@@ -702,8 +710,8 @@ const securityHeaders = (response) => {
 /** Retired MCP tool names mapped to their consolidated replacements. Internal
  * /api/operations keeps the granular names so storage, receipts, and REST
  * routes stay unchanged. */
-/** @type {Readonly<Record<string, string>>} */
-export const MCP_RENAMED_TOOLS = Object.freeze({
+
+export const MCP_RENAMED_TOOLS: Readonly<Record<string, string>> = Object.freeze({
   ...RENAMED_TOOLS,
   create_space: "manage_project",
   get_space: "list_projects",
@@ -727,13 +735,15 @@ export const MCP_RENAMED_TOOLS = Object.freeze({
 export const QUEUE_OPERATION = "list_comment_inbox";
 export const QUEUE_ARGUMENTS = Object.freeze(["after", "before", "limit"]);
 
-/** A list_page_comments call as the host operation it runs as.
- * @param {Record<string, unknown>} args
- * @returns {{ operation: string; args: Record<string, unknown> }}
+/**
+ * A list_page_comments call as the host operation it runs as.
  */
-function listPageComments(args) {
+function listPageComments(args: Record<string, unknown>): {
+  operation: string;
+  args: Record<string, unknown>;
+} {
   const named = Object.keys(args);
-  if (args.page_id !== undefined || args.project_id !== undefined) {
+  if (args["page_id"] !== undefined || args["project_id"] !== undefined) {
     const queued = named.filter((key) => QUEUE_ARGUMENTS.includes(key));
     if (queued.length)
       throw Object.assign(
@@ -763,28 +773,23 @@ function listPageComments(args) {
  * named here, so nothing else the inbox answers reaches an agent.
  *
  * A partial read left out the threads of a Page whose host did not answer,
- * and its cursor already counts them (comment-inbox-read.mjs). It gives no
+ * and its cursor already counts them (comment-inbox-read.ts). It gives no
  * cursor, so a reader keeps the one it has and reads those threads again.
  * An answer with no thread list reads as partial and empty.
- * @param {unknown} body
- * @param {string} origin
- * @returns {Record<string, unknown>}
  */
-function agentQueue(body, origin) {
-  const answer = /** @type {Record<string, unknown>} */ (
-    body && typeof body === "object" ? body : {}
-  );
-  const listed = Array.isArray(answer.threads);
-  const rows = /** @type {Record<string, unknown>[]} */ (listed ? answer.threads : []);
-  const partial = !listed || answer.partial === true;
+function agentQueue(body: unknown, origin: string): Record<string, unknown> {
+  const answer = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const listed = Array.isArray(answer["threads"]);
+  const rows = (listed ? answer["threads"] : []) as Record<string, unknown>[];
+  const partial = !listed || answer["partial"] === true;
   // A row whose page_id is not a Page id gets no link. The rest of the queue
   // still reads.
-  const threadUrl = (/** @type {Record<string, unknown>} */ row) => {
+  const threadUrl = (row: Record<string, unknown>) => {
     try {
       return pageThreadUrl(
         origin,
-        /** @type {{ page_id: string; title?: string | null }} */ (row),
-        String(row.thread_id),
+        row as { page_id: string; title?: string | null },
+        String(row["thread_id"]),
       );
     } catch {
       return undefined;
@@ -792,31 +797,32 @@ function agentQueue(body, origin) {
   };
   return {
     threads: rows.map((row) => ({
-      page_id: row.page_id,
-      title: row.title,
+      page_id: row["page_id"],
+      title: row["title"],
       url: threadUrl(row),
-      thread_id: row.thread_id,
-      status: row.status,
-      quote: row.quote,
-      opening: row.opening,
-      message_count: row.message_count,
-      actors: row.actors,
-      last: row.last,
-      activity_seq: row.activity_seq,
+      thread_id: row["thread_id"],
+      status: row["status"],
+      quote: row["quote"],
+      opening: row["opening"],
+      message_count: row["message_count"],
+      actors: row["actors"],
+      last: row["last"],
+      activity_seq: row["activity_seq"],
     })),
-    cursor: partial ? null : answer.cursor,
-    next_before: listed ? (answer.next_before ?? null) : null,
+    cursor: partial ? null : answer["cursor"],
+    next_before: listed ? (answer["next_before"] ?? null) : null,
     partial,
   };
 }
 
-/** Translate a consolidated MCP tool call into the underlying host operation
+/**
+ * Translate a consolidated MCP tool call into the underlying host operation
  * and arguments, or throw a 400 invalid_arguments refusal.
- * @param {string} name
- * @param {unknown} rawArgs
- * @returns {{ operation: string; args: Record<string, unknown> }}
  */
-function translateMcpToolCall(name, rawArgs) {
+function translateMcpToolCall(
+  name: string,
+  rawArgs: unknown,
+): { operation: string; args: Record<string, unknown> } {
   if (
     rawArgs !== undefined &&
     (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs))
@@ -825,11 +831,11 @@ function translateMcpToolCall(name, rawArgs) {
       code: "invalid_arguments",
     });
   }
-  const args = /** @type {Record<string, unknown>} */ (rawArgs ?? {});
+  const args = (rawArgs ?? {}) as Record<string, unknown>;
   if (name === "list_page_comments") return listPageComments(args);
   if (name === "get_access" || name === "manage_access") {
-    const hasPage = args.page_id !== undefined;
-    const hasProject = args.project_id !== undefined;
+    const hasPage = args["page_id"] !== undefined;
+    const hasProject = args["project_id"] !== undefined;
     if (!hasPage && !hasProject) {
       throw Object.assign(new Error(`${name} requires page_id or project_id`), {
         code: "invalid_arguments",
@@ -850,8 +856,8 @@ function translateMcpToolCall(name, rawArgs) {
     return { operation: target, args };
   }
   if (name === "list_projects") {
-    if (args.project_id !== undefined) {
-      if (args.cursor !== undefined || args.limit !== undefined) {
+    if (args["project_id"] !== undefined) {
+      if (args["cursor"] !== undefined || args["limit"] !== undefined) {
         throw Object.assign(
           new Error("list_projects with project_id does not take cursor or limit"),
           { code: "invalid_arguments" },
@@ -864,7 +870,7 @@ function translateMcpToolCall(name, rawArgs) {
   if (name === "manage_project") {
     const { action, ...rest } = args;
     if (action === "create") {
-      if (rest.project_id !== undefined || rest.expected_revision !== undefined) {
+      if (rest["project_id"] !== undefined || rest["expected_revision"] !== undefined) {
         throw Object.assign(
           new Error("manage_project action 'create' does not take project_id or expected_revision"),
           { code: "invalid_arguments" },
@@ -873,7 +879,7 @@ function translateMcpToolCall(name, rawArgs) {
       return { operation: "create_project", args: rest };
     }
     if (action === "update") {
-      if (rest.project_id === undefined || rest.expected_revision === undefined) {
+      if (rest["project_id"] === undefined || rest["expected_revision"] === undefined) {
         throw Object.assign(
           new Error("manage_project action 'update' requires project_id and expected_revision"),
           { code: "invalid_arguments" },
@@ -888,14 +894,12 @@ function translateMcpToolCall(name, rawArgs) {
   return { operation: name, args };
 }
 
-/**
- * @param {Request} request
- * @param {McpInvokeFn} invoke
- * @param {McpEnv} env
- * @param {HandleMcpOptions} [options]
- * @returns {Promise<Response>}
- */
-export async function handleMcp(request, invoke, env, { onInitialize, canShare } = {}) {
+export async function handleMcp(
+  request: Request,
+  invoke: McpInvokeFn,
+  env: McpEnv,
+  { onInitialize, canShare }: HandleMcpOptions = {},
+): Promise<Response> {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   // A tunnel may terminate TLS before this request reaches the runtime. Only
@@ -912,8 +916,8 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
         { status: 413 },
       ),
     );
-  /** @type {boolean} */
-  let legacy;
+
+  let legacy: boolean;
   try {
     legacy = await isLegacyRequest(request);
   } catch {
@@ -941,8 +945,8 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
     enableJsonResponse: true,
   });
   await server.connect(transport);
-  /** @type {InitializeParams | undefined} */
-  let initialize;
+
+  let initialize: InitializeParams | undefined;
   try {
     initialize = initializeParams(await request.clone().json());
   } catch {
@@ -974,30 +978,29 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
     await server.close();
   }
 
-  /** A request-local server. For `modern` requests, invoke() options carry
-   * `client`: the declared clientInfo object, or null when there is none.
-   * @param {boolean} modern
-   * @returns {Server}
+  /**
+   * A request-local server. For `modern` requests, invoke() options carry
+   *  `client`: the declared clientInfo object, or null when there is none.
    */
-  function createServer(modern) {
-    /**
-     * @param {McpInvokeOptions | undefined} options
-     * @param {{ mcpReq: { envelope?: Record<string, unknown> } }} ctx
-     * @returns {McpInvokeOptions | undefined}
-     */
-    const withClient = (options, ctx) => {
+  function createServer(modern: boolean): Server {
+    const withClient = (
+      options: McpInvokeOptions | undefined,
+      ctx: { mcpReq: { envelope?: Record<string, unknown> } },
+    ): McpInvokeOptions | undefined => {
       if (!modern) return options;
       const clientInfo = ctx.mcpReq.envelope?.[CLIENT_INFO_META_KEY];
       const client =
         clientInfo && typeof clientInfo === "object" && !Array.isArray(clientInfo)
-          ? /** @type {Record<string, unknown>} */ (clientInfo)
+          ? (clientInfo as Record<string, unknown>)
           : null;
       return { ...options, client };
     };
     // The SDK stamps these on every 2026-07-28 result; a response budget
     // counts them too.
-    /** @type {(result: Record<string, unknown> & { _meta?: Record<string, unknown> }) => Record<string, unknown>} */
-    const served = modern
+
+    const served: (
+      result: Record<string, unknown> & { _meta?: Record<string, unknown> },
+    ) => Record<string, unknown> = modern
       ? (result) => ({
           ...result,
           resultType: "complete",
@@ -1019,7 +1022,7 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
         canShare === false
           ? {
               ...CACHE_HINTS,
-              "tools/list": { ttlMs: 60_000, cacheScope: /** @type {const} */ ("private") },
+              "tools/list": { ttlMs: 60_000, cacheScope: "private" as const },
             }
           : CACHE_HINTS,
     });
@@ -1039,16 +1042,16 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
         });
       }
       if (!descriptor) return failed({ error: "Unknown tool", code: "unknown_tool" });
-      /** @type {ReturnType<typeof normalizeAgentAssertions>} */
-      let agent;
+
+      let agent: ReturnType<typeof normalizeAgentAssertions>;
       try {
-        agent = normalizeAgentAssertions(params._meta?.agent);
+        agent = normalizeAgentAssertions(params._meta?.["agent"]);
       } catch (error) {
-        const err = /** @type {Error & { code?: string }} */ (error);
+        const err = error as Error & { code?: string };
         return failed({ error: err.message, code: err.code });
       }
-      /** @type {{ operation: string; args: Record<string, unknown> }} */
-      let dispatched;
+
+      let dispatched: { operation: string; args: Record<string, unknown> };
       if (canShare === false && isShareTool(descriptor)) {
         // Scope checks always run before argument validation so a token lacking
         // pages:share receives the WWW-Authenticate challenge even on malformed args.
@@ -1060,7 +1063,7 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
         try {
           dispatched = translateMcpToolCall(params.name, params.arguments);
         } catch (error) {
-          const err = /** @type {Error & { code?: string }} */ (error);
+          const err = error as Error & { code?: string };
           return failed({ error: err.message, code: err.code ?? "invalid_arguments" });
         }
       }
@@ -1075,19 +1078,21 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
           ? refusal(result.status, received)
           : dispatched.operation === QUEUE_OPERATION
             ? agentQueue(received, origin)
-            : /** @type {Record<string, unknown>} */ (withBrowserLinks(received, origin));
+            : (withBrowserLinks(received, origin) as Record<string, unknown>);
         // Never leak a retired internal host operation name back into an MCP refusal.
         const body =
-          !result.ok && dispatched.operation !== params.name && typeof rawBody?.error === "string"
-            ? { ...rawBody, error: rawBody.error.replaceAll(dispatched.operation, params.name) }
+          !result.ok &&
+          dispatched.operation !== params.name &&
+          typeof rawBody?.["error"] === "string"
+            ? { ...rawBody, error: rawBody["error"].replaceAll(dispatched.operation, params.name) }
             : rawBody;
         // Only our credential errors can request account reauthorization. A Page
         // ACL denial cannot be repaired by granting broader OAuth scopes.
         const oauthError =
           /^Bearer pages_\S+$/i.test(request.headers.get("authorization") ?? "") &&
-          (result.status === 401 && body.code === "oauth_invalid_token"
+          (result.status === 401 && body["code"] === "oauth_invalid_token"
             ? "invalid_token"
-            : result.status === 403 && body.code === "oauth_insufficient_scope"
+            : result.status === 403 && body["code"] === "oauth_insufficient_scope"
               ? "insufficient_scope"
               : null);
         const authMeta = oauthError
@@ -1101,10 +1106,10 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
           ...(result.ok ? {} : { isError: true }),
           ...(authMeta && { _meta: authMeta }),
           structuredContent: body,
-          content: [{ type: /** @type {const} */ ("text"), text: JSON.stringify(body) }],
+          content: [{ type: "text" as const, text: JSON.stringify(body) }],
         };
         if (params.name !== "read_page_changes") return toolResult;
-        const requestedBudget = params.arguments?.max_bytes;
+        const requestedBudget = params.arguments?.["max_bytes"];
         const maxBytes =
           typeof requestedBudget === "number" &&
           Number.isSafeInteger(requestedBudget) &&
@@ -1114,8 +1119,8 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
             : 131072;
         // MCP carries every result twice, and JSON text is escaped again.
         // Measure the actual JSON-RPC envelope, not just the projected Page body.
-        /** @param {Record<string, unknown> & { _meta?: Record<string, unknown> }} value */
-        const fits = (value) =>
+
+        const fits = (value: Record<string, unknown> & { _meta?: Record<string, unknown> }) =>
           new TextEncoder().encode(
             JSON.stringify({
               jsonrpc: "2.0",
@@ -1129,9 +1134,9 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
           error:
             "Changes exceed the complete MCP response budget. Increase max_bytes, use comments:none, or resynchronize with focused read_page calls. No partial delta was returned.",
           max_bytes: maxBytes,
-          page_id: body.page_id,
-          revision: body.revision,
-          comment_revision: body.comment_revision,
+          page_id: body["page_id"],
+          revision: body["revision"],
+          comment_revision: body["comment_revision"],
         });
         if (fits(failure)) return failure;
         const minimal = failed({
@@ -1190,10 +1195,10 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
         withClient({ kind: "resource" }, ctx),
       );
       if (!result.ok) throw Error("Page listing failed");
-      const listed =
-        /** @type {{ pages: { page_id: string; title: string }[]; next_cursor?: unknown }} */ (
-          await result.json()
-        );
+      const listed = (await result.json()) as {
+        pages: { page_id: string; title: string }[];
+        next_cursor?: unknown;
+      };
       const { pages, next_cursor } = listed;
       return {
         resources: pages.map((page) => ({
@@ -1238,20 +1243,19 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
   }
 }
 
-/** The params of an initialize request in a JSON-RPC body (single or batch),
+/**
+ * The params of an initialize request in a JSON-RPC body (single or batch),
  * or undefined when it has none.
- * @param {unknown} body
- * @returns {InitializeParams | undefined}
  */
-function initializeParams(body) {
+function initializeParams(body: unknown): InitializeParams | undefined {
   const messages = Array.isArray(body) ? body : [body];
   const message = messages.find(
     (candidate) =>
       candidate &&
       typeof candidate === "object" &&
-      /** @type {{ method?: unknown }} */ (candidate).method === "initialize",
+      (candidate as { method?: unknown }).method === "initialize",
   );
   if (!message) return undefined;
-  const params = /** @type {{ params?: unknown }} */ (message).params;
-  return params && typeof params === "object" ? /** @type {InitializeParams} */ (params) : {};
+  const params = (message as { params?: unknown }).params;
+  return params && typeof params === "object" ? (params as InitializeParams) : {};
 }
