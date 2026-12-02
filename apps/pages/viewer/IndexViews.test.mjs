@@ -2563,7 +2563,7 @@ test("ProjectFilterBar caps inline chits above 5, promotes the active Project, a
     "Project 4",
   ]);
   const more = host.querySelector(".project-chit-more");
-  assert.match(more.textContent, /All projects.*12/);
+  assert.match(more.textContent, /All Projects.*12/);
   await click(more);
   const input = host.querySelector('.project-popover input[type="search"]');
   assert.ok(input);
@@ -2592,6 +2592,46 @@ test("ProjectFilterBar caps inline chits above 5, promotes the active Project, a
   await click(host.querySelector(".project-popover-create"));
   assert.equal(created, 1);
   await app.unmount();
+});
+
+test("New Page in <Project> only offers Project creation for owner and editor roles", async () => {
+  for (const [role, expectsProjectCreate] of [
+    ["owner", true],
+    ["editor", true],
+    ["commenter", false],
+    ["viewer", false],
+  ]) {
+    const created = [];
+    const createdIn = [];
+    const app = await mount(
+      createElement(
+        Library,
+        libraryProps({
+          tool: catalogTool(),
+          view: { projectId },
+          projects: [{ project_id: projectId, title: "Launch", role }],
+          clock: fixedClock(),
+          onCreate: () => created.push("plain"),
+          onCreateInProject: (id) => createdIn.push(id),
+        }),
+      ),
+    );
+    const btn = app.host.querySelector(".library-create-button");
+    assert.equal(
+      btn.textContent.trim(),
+      expectsProjectCreate ? "New Page in Launch" : "New Page",
+      `role ${role}`,
+    );
+    await click(btn);
+    if (expectsProjectCreate) {
+      assert.deepEqual(createdIn, [projectId], `role ${role} creates in Project`);
+      assert.deepEqual(created, []);
+    } else {
+      assert.deepEqual(created, ["plain"], `role ${role} falls back to plain New Page`);
+      assert.deepEqual(createdIn, []);
+    }
+    await app.unmount();
+  }
 });
 
 test("a library without an InboxCount shows no Inbox and asks nothing of it", async () => {

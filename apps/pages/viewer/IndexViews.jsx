@@ -168,9 +168,9 @@ export function ProjectsIndex({
         <h1>Projects</h1>
         <div className="inbox-heading-actions">
           {onNavigate && (
-            <button type="button" className="subtle-button" onClick={() => onNavigate("pages")}>
+            <a href="/" className="subtle-button" onClick={follow(() => onNavigate("pages"))}>
               <ArrowLeft size={16} aria-hidden="true" /> Back to Pages
-            </button>
+            </a>
           )}
           <button className="primary" onClick={() => setCreating(true)}>
             <Plus size={18} aria-hidden="true" /> New Project

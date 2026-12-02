@@ -123,7 +123,7 @@ export const LIBRARY_TABS = Object.freeze([
 /** Why the Project filter is unavailable on the shared tab. */
 export const SHARED_PROJECT_REASON =
   "Projects hold only your own Pages. Switch to All or Your items to filter by Project.";
-/** The Group menu's actions over every shown group. */
+/** Fold/unfold labels for the toolbar toggle button. */
 export const FOLD_ALL = "Fold all";
 export const UNFOLD_ALL = "Unfold all";
 /** Why date groups are unavailable under the title sort. */
@@ -456,6 +456,11 @@ export function Library({
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
   const activeProjectTitle = activeProject ? activeProject.title || "Untitled" : null;
+  // The host allows only the Project owner and editors to add Pages to a Project.
+  const canCreateInActiveProject =
+    !!activeProject &&
+    !!onCreateInProject &&
+    (activeProject.role === "owner" || activeProject.role === "editor");
   return (
     <main className="page-library index-view library-view">
       <h1 className="sr-only">Pages</h1>
@@ -511,16 +516,14 @@ export function Library({
           <button
             className="primary library-create-button"
             onClick={() => {
-              if (activeProject && onCreateInProject) onCreateInProject(activeProject.project_id);
+              if (canCreateInActiveProject) onCreateInProject(activeProject.project_id);
               else onCreate?.();
             }}
             disabled={creating}
           >
             <Plus size={18} aria-hidden="true" />
             <span className="library-create-label">
-              {activeProjectTitle && onCreateInProject
-                ? `New Page in ${activeProjectTitle}`
-                : "New Page"}
+              {canCreateInActiveProject ? `New Page in ${activeProjectTitle}` : "New Page"}
             </span>
           </button>
         </div>

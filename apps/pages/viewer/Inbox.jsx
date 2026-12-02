@@ -139,9 +139,9 @@ export function Inbox({
         <h1>Inbox</h1>
         <div className="inbox-heading-actions">
           {onNavigate && (
-            <button type="button" className="subtle-button" onClick={() => onNavigate("pages")}>
+            <a href="/" className="subtle-button" onClick={follow(() => onNavigate("pages"))}>
               <ArrowLeft size={16} aria-hidden="true" /> Back to Pages
-            </button>
+            </a>
           )}
           {!view.unavailable && canWrite && (
             <button

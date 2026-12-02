@@ -1,6 +1,6 @@
 // @ts-check
-// A button that opens a menu of choices, one of them checked: the library's
-// Project, Sort and Group controls. The menu follows the ARIA menu-button
+// A button that opens a menu of choices, one of them checked (such as the
+// library's Sort control). The menu follows the ARIA menu-button
 // pattern: it opens on click, Enter, Space or ArrowDown with focus on the
 // checked choice; arrows, Home and End move between choices; Escape closes it
 // and returns focus to the button; Tab or a pointer outside closes it.
@@ -13,10 +13,9 @@
 // choosing it does nothing. A control that is `unavailable` stays focusable
 // too, opens nothing, and names its reason as its description and tooltip.
 //
-// `actions` follow the choices under a separator, as plain menu items that do
-// something rather than pick a value (the Group menu's Fold all and Unfold
-// all). Arrows move through choices and actions alike; an action with
-// `disabled` stays focusable and does nothing.
+// Optional `actions` follow the choices under a separator, as plain menu items
+// that run an action rather than pick a value. Arrows move through choices and
+// actions alike; an action with `disabled` stays focusable and does nothing.
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
