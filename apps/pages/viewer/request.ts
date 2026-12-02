@@ -1,5 +1,5 @@
 import type { ToolResponses } from "./tool-responses.ts";
-import { isResponseObject } from "./response-values.ts";
+import { invalidPayload, isResponseObject } from "./response-values.ts";
 // Include authentication and the response body in one deadline. The server's
 // authentication lookup can take 10 seconds; a normal rollout takes longer.
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -271,23 +271,23 @@ export async function tool(
     switch (operation) {
       case "list_pages":
       case "list_projects": {
-        if (!isResponseObject(result)) throw Error("Invalid listing");
+        if (!isResponseObject(result)) throw invalidPayload("Invalid listing");
         const rows = operation === "list_pages" ? result.pages : result.projects;
-        if (rows !== undefined && !Array.isArray(rows)) throw Error("Invalid listing");
+        if (rows !== undefined && !Array.isArray(rows)) throw invalidPayload("Invalid listing");
         break;
       }
       case "create_page":
         if (!isResponseObject(result) || typeof result.page_id !== "string")
-          throw Error("Missing created Page ID");
+          throw invalidPayload("Missing created Page ID");
         break;
       case "get_project_access":
       case "manage_project_access":
         if (!isResponseObject(result) || !Number.isSafeInteger(result.revision))
-          throw Error("Invalid Project access revision");
+          throw invalidPayload("Invalid Project access revision");
         break;
       case "get_project":
       case "delete_page":
-        if (!isResponseObject(result)) throw Error("Invalid tool response");
+        if (!isResponseObject(result)) throw invalidPayload("Invalid tool response");
         break;
     }
     return result;

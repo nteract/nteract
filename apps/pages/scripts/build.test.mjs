@@ -592,7 +592,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   const [editor] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/page-editor.ts",
   );
-  assert.ok(editor, "page-editor.mjs is its own chunk");
+  assert.ok(editor, "page-editor.ts is its own chunk");
   assert.ok(inputsOf([editor]).includes("wasm-ready:pages-wasm-ready"));
   // The card image shrink pass loads on the library's first large image.
   const [shrink] = chunks.filter(
@@ -604,7 +604,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   const [bodySearch] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/body-search-chunk.ts",
   );
-  assert.ok(bodySearch, "body-search-chunk.mjs is its own chunk");
+  assert.ok(bodySearch, "body-search-chunk.ts is its own chunk");
   for (const textOnly of [
     "viewer/body-search.ts",
     "viewer/body-search-machine.ts",

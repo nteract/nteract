@@ -11,20 +11,31 @@ import { SessionHost } from "./session-host.ts";
 const TABLE = new URL("../test/fixtures/machines/editor-load.json", import.meta.url);
 
 test("the editor-load table runs through the pure machine", async () => {
-  const { machine: name, states, events, unreachable, rows } = loadTable(TABLE);
   const machine = defineMachine({
-    name,
-    states,
-    events,
-    unreachable,
+    name: "editor-load",
+    states: ["idle", "loading", "ready", "failed"],
+    events: ["start", "loaded", "failed"],
+    unreachable: [
+      ["idle", "loaded", "The import runs only after start"],
+      ["idle", "failed", "The import runs only after start"],
+    ],
     transition: editorLoadMachine.step,
   });
-  assert.deepEqual(await runTable(machine, rows), {
+  assert.deepEqual(await runTable(machine, loadTable(TABLE)), {
     rows: 10,
     pairs: 10,
     unreachable: 2,
     cases: 0,
   });
+});
+
+test("the editor import can only settle after start", () => {
+  for (const event of [{ type: "loaded" }, { type: "failed", message: "offline" }]) {
+    assert.throws(
+      () => editorLoadMachine.step(editorLoadMachine.initial, event),
+      /has not started/,
+    );
+  }
 });
 
 function deferred() {

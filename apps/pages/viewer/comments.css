@@ -885,7 +885,7 @@ button.anchor-chip:hover {
   font-weight: 500;
   color: var(--foreground);
 }
-/* The comment inbox (/inbox, Inbox.jsx): matches the Pages dashboard's
+/* The comment inbox (/inbox, Inbox.tsx): matches the Pages dashboard's
    editorial underline tabs and clean row rhythm across Pages, with a fixed
    left unread-dot gutter and right-aligned time/reply stack. */
 .inbox-view .inbox-heading {

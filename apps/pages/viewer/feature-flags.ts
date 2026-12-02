@@ -102,7 +102,7 @@ export function readGlideSettings(
 
 /**
  * Whether the page's own address asks for grid cards (`?grid=1`). Without
- * this shortcut, the library uses the preference in display-mode.mjs.
+ * this shortcut, the library uses the preference in display-mode.ts.
  */
 export function readGridRequest(
   browser: FeatureFlagBrowserLike | null | undefined = globalThis,

@@ -161,7 +161,7 @@ export function viewerSplit(metafile) {
   );
   if (runtime.length)
     throw new Error(
-      `app.js must not import the WASM runtimes statically; load them through page-editor.mjs (${runtime.join(", ")})`,
+      `app.js must not import the WASM runtimes statically; load them through page-editor.ts (${runtime.join(", ")})`,
     );
   const chunks = [],
     styles = [];
@@ -184,8 +184,8 @@ const BODY_SEARCH_ENTRY_INPUT = "../viewer/body-search-chunk.ts";
 /**
  * The ceiling on the home route's critical path: app.js plus every chunk it
  * imports statically, in raw (uncompressed) bytes. The library at / can't
- * draw until all of it has downloaded and run. A deliberate number, not a
- * measurement: the home shell holds React, RxJS, routing, the Pages mark,
+ * draw until all of it has downloaded and run. Separating editor-only state machines and loader
+ * checks brought this route to 565.2 KiB, with a 569.3 KiB limit. The shell holds React, RxJS, routing, the Pages mark,
  * header omni search, the Project filter bar and popover
  * (ProjectFilterBar.tsx), the library's device cache, Inbox count/read-mark
  * sender, profile pictures, and boot preview. The shell reads the session's
@@ -209,10 +209,10 @@ export function criticalPath(metafile, ceiling = CRITICAL_PATH_CEILING) {
   for (const file of files)
     for (const input of Object.keys(metafile.outputs[file].inputs)) {
       if (input === EDITOR_ENTRY_INPUT)
-        throw new Error(`app.js must load page-editor.mjs lazily; ${file} holds it statically`);
+        throw new Error(`app.js must load page-editor.ts lazily; ${file} holds it statically`);
       if (input === BODY_SEARCH_ENTRY_INPUT)
         throw new Error(
-          `app.js must load body-search-chunk.mjs lazily; ${file} holds it statically`,
+          `app.js must load body-search-chunk.ts lazily; ${file} holds it statically`,
         );
       if (WASM_RUNTIME_INPUT.test(input) || input.endsWith(".wasm"))
         throw new Error(`app.js must not reach a WASM runtime statically; ${file} holds ${input}`);
@@ -244,7 +244,7 @@ export function chartChunk(metafile) {
       (file) => !file.endsWith(".map") && Object.hasOwn(metafile.outputs[file].inputs, input),
     );
   const [chart, ...others] = holding(CHART_INPUT);
-  if (!chart || others.length) throw new Error("view-chart.mjs must build into one chunk");
+  if (!chart || others.length) throw new Error("view-chart.ts must build into one chunk");
   const [editor] = holding(EDITOR_INPUT);
   if (!editor) throw new Error("The viewer build has no editor chunk");
   for (const entry of [VIEWER_ENTRY, editor])

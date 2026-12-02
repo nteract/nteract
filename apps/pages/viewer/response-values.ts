@@ -11,9 +11,13 @@ const optionalArray = (value: unknown, matches: (item: unknown) => boolean) =>
   value === undefined || (Array.isArray(value) && value.every(matches));
 const optionalFlag = (value: unknown) => value === undefined || typeof value === "boolean";
 
+export function invalidPayload(message: string) {
+  return Object.assign(new Error(message), { code: "INVALID_RESPONSE" });
+}
+
 function checked<T>(matches: (value: unknown) => value is T) {
   return (value: unknown): T => {
-    if (!matches(value)) throw Error("Invalid Pages response");
+    if (!matches(value)) throw invalidPayload("Invalid Pages response");
     return value;
   };
 }

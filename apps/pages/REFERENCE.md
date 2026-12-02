@@ -318,7 +318,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     out of the editor so caret, selection, end-typing, and copy behave normally.
     `PagesLink` uses Wordgard's link rank and nests outside bold, italic,
     strike, code, and highlight (`model/wordgard-doc.mjs`; stored spans keep
-    their mark order), and `PagePreview.jsx` (`joinLinks`) joins host-rendered
+    their mark order), and `PagePreview.tsx` (`joinLinks`) joins host-rendered
     fragments so each link draws as one element with one glyph.
   - *Hover card (`viewer/PageLinkCard.tsx`, `viewer/page-link-card.ts`):*
     opens after 300 ms hover, with 200 ms to cross from the link into the card.

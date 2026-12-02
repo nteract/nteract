@@ -142,6 +142,20 @@ test("the body-search load table runs through the pure machine", async () => {
   });
 });
 
+test("only a loading search can settle, and the loaded search owns subsequent requests", () => {
+  for (const state of [bodySearchLoadMachine.initial, { name: "ready" }, { name: "failed" }]) {
+    for (const event of [{ type: "loaded" }, { type: "failed" }]) {
+      assert.throws(() => bodySearchLoadMachine.step(state, event), /only settle while loading/);
+    }
+  }
+  for (const type of ["list", "bind", "disconnect"]) {
+    assert.throws(
+      () => bodySearchLoadMachine.step({ name: "ready" }, { type }),
+      /loaded BodySearch/,
+    );
+  }
+});
+
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => ((resolve = yes), (reject = no)));

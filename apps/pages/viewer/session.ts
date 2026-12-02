@@ -227,8 +227,19 @@ type Connection = {
 function connectionResponse(
   value: Record<string, unknown>,
   identity: Connection["identity"],
-  access: LocalAccessRecord,
 ): Connection {
+  if (!plainObject(value.access)) throw Error("Invalid Page connection");
+  const access = value.access;
+  if (
+    [
+      access.canRead,
+      access.canWrite,
+      access.canComment,
+      access.canManageAccess,
+      access.trashed,
+    ].some((flag) => flag !== undefined && typeof flag !== "boolean")
+  )
+    throw Error("Invalid Page capabilities");
   if (typeof value.serverSenderId !== "string") throw Error("Missing host sender ID");
   const recovery = value.recovery;
   return {
@@ -2799,31 +2810,22 @@ export class PageSession {
       // (early-session.ts), which started beside the session check.
       const answer = await requestConnect(this.pageId, request);
       if (!this.alive) return;
-      if (!plainObject(answer) || !publicIdentity(answer.identity) || !plainObject(answer.access))
+      if (!plainObject(answer) || (answer.identity !== null && !publicIdentity(answer.identity)))
         throw Error("Invalid Page connection");
-      const access = answer.access;
-      if (
-        [
-          access.canRead,
-          access.canWrite,
-          access.canComment,
-          access.canManageAccess,
-          access.trashed,
-        ].some((flag) => flag !== undefined && typeof flag !== "boolean")
-      )
-        throw Error("Invalid Page capabilities");
+      const connection =
+        answer.identity === null ? null : connectionResponse(answer, answer.identity);
       if (
         !this.acceptAuthentication({
           identity: answer.identity,
           canWrite: this.credentialCanWrite,
-        })
+        }) ||
+        !connection
       )
         throw Object.assign(Error(this.authProblem), { status: 401 });
       if (this.localPage && answer.documentId !== this.localPage.document_id)
         throw Error("Connected Page identity does not match its local document");
-      await this.acceptPageAccess(access);
+      await this.acceptPageAccess(connection.access);
       if (!this.alive) return;
-      const connection = connectionResponse(answer, answer.identity, access);
       this.connection = connection;
       // Counts accepted connections, so a reader can tell a reconnect from
       // the connection it already saw (projects.ts watchPageLocation).

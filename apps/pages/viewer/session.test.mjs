@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "../model/page.mjs";
 import { socketTransport } from "../sync/wire.mjs";
-import { PageSession, pageSyncAddress } from "./session.ts";
+import { connectionFailureRetries, PageSession, pageSyncAddress } from "./session.ts";
 
 const activityMessage = (revision = 1, epoch = "epoch-one") => ({
   kind: "page-activity",
@@ -38,6 +38,54 @@ test("the sync address pins the freshly discovered activity epoch, and names pla
   assert.equal(legacy.protocol, "ws:");
   assert.equal(legacy.searchParams.has("activity_epoch"), false);
 });
+
+const discoveryAccess = {
+  role: "owner",
+  generation: 0,
+  revision: 0,
+  canRead: true,
+  canWrite: true,
+};
+
+test("signed-out discovery pauses the session until sign-in", async (t) => {
+  const session = new PageSession("fixture");
+  t.mock.method(session, "registerDraft", async () => {});
+  t.mock.method(globalThis, "fetch", async () => Response.json({ identity: null }));
+  await assert.rejects(session.openConnection(false), (error) => {
+    assert.equal(error.status, 401);
+    assert.equal(connectionFailureRetries(error), false);
+    return true;
+  });
+  assert.equal(session.authRequired, true);
+  assert.equal(session.connection, undefined);
+});
+
+for (const [description, answer, error] of [
+  [
+    "malformed identity",
+    { identity: { principal: 42 }, serverSenderId: "host" },
+    /Invalid Page connection/,
+  ],
+  [
+    "missing host sender",
+    { identity: { principal: "account", displayName: "Reader" } },
+    /Missing host sender ID/,
+  ],
+]) {
+  test(`discovery with a ${description} leaves access untouched`, async (t) => {
+    const session = new PageSession("fixture");
+    t.mock.method(session, "registerDraft", async () => {});
+    const accept = t.mock.method(session, "acceptPageAccess");
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ ...answer, access: discoveryAccess }),
+    );
+    await assert.rejects(session.openConnection(false), error);
+    assert.equal(accept.mock.callCount(), 0);
+    assert.equal(session.authRequired, false);
+    assert.equal(session.connection, undefined);
+    assert.equal(session.identity, undefined);
+  });
+}
 
 test("a rejected stale-epoch upgrade retires the discovered activity before retry", async (t) => {
   const session = new PageSession("fixture");

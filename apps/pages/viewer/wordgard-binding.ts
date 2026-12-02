@@ -492,7 +492,7 @@ export function applyTextPatches(
 // The editor always uses the current `encode`.
 //
 // The binding carries the decoded block forward through the projection
-// lifecycle in wordgard-projection-state.mjs. A whole-block read (A.spans +
+// lifecycle in wordgard-projection-state.ts. A whole-block read (A.spans +
 // decode) happens when the projection can't be carried: on creation, when the
 // heads moved without this binding seeing the change, for structural or
 // formatting writes (once, as their check), and for remote patches
