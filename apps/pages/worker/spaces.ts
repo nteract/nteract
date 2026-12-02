@@ -384,9 +384,9 @@ export class Space {
   async run(
     request: Request,
     prepared?: PreparedSpaceRequest,
-    secrets?: Promise<PagesEnv>,
+    secrets?: () => Promise<PagesEnv>,
   ): Promise<Response | AfterQueue<Response>> {
-    this.env = await (secrets ?? withPagesSecrets(this.env));
+    this.env = await (secrets?.() ?? withPagesSecrets(this.env));
     try {
       const path = new URL(request.url).pathname;
       if (path === "/internal/space/content") {

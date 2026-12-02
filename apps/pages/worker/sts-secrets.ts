@@ -155,9 +155,9 @@ function parseAttempt(binding: BundleBinding): Promise<Parsed> {
     );
 }
 
-function readBundle(binding: BundleBinding): Promise<Map<PagesSecretName, string>> {
+function readBundle(binding: BundleBinding): Promise<Cached> {
   const cached = loaded.get(binding);
-  if (cached !== undefined && Date.now() < cached.expiresAt) return Promise.resolve(cached.values);
+  if (cached !== undefined && Date.now() < cached.expiresAt) return Promise.resolve(cached);
   return withTimeout(parseAttempt(binding)).then(({ values, stale }) => {
     if (stale) throw new PagesSecretsError("bundle is stale");
     const keyring = values.get(SESSION_KEYS_NAME);
@@ -167,17 +167,13 @@ function readBundle(binding: BundleBinding): Promise<Map<PagesSecretName, string
     } catch {
       throw new PagesSecretsError("bundle session keyring is invalid");
     }
-    loaded.set(binding, { values, expiresAt: Date.now() + CACHE_TTL_MS });
-    return values;
+    const snapshot = { values, expiresAt: Date.now() + CACHE_TTL_MS };
+    loaded.set(binding, snapshot);
+    return snapshot;
   });
 }
 
-/** Replaces the named secrets with the broker's values, removing missing
- * optional values and the legacy single signing secret. Local mode keeps `env`. */
-export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
-  const source = secretsSource(env);
-  if (source.kind === "local") return env;
-  const values = await readBundle(source.binding);
+function applyBundle<T extends object>(env: T, { values }: Cached): T {
   const secured: T = Object.assign({}, env);
   Reflect.deleteProperty(secured, "NOTEBOOK_CLOUD_APP_SESSION_SECRET");
   for (const name of PAGES_SECRET_NAMES) {
@@ -193,11 +189,30 @@ export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
   return secured;
 }
 
+/** Replaces the named secrets with the broker's values, removing missing
+ * optional values and the legacy single signing secret. Local mode keeps `env`. */
+export async function withPagesSecrets<T extends object>(env: T): Promise<T> {
+  const source = secretsSource(env);
+  if (source.kind === "local") return env;
+  return applyBundle(env, await readBundle(source.binding));
+}
+
 /** Start the request-owned read at admission; its queue slot consumes the result. */
-export function prepareQueuedPagesSecrets<T extends object>(env: T): Promise<T> | undefined {
+export function prepareQueuedPagesSecrets<T extends object>(
+  env: T,
+): (() => Promise<T>) | undefined {
   if (!Object.hasOwn(env, SOURCE_VAR)) return undefined;
-  const pending = withPagesSecrets(env);
+  const pending = (async () => {
+    const source = secretsSource(env);
+    if (source.kind === "local") return null;
+    return { binding: source.binding, bundle: await readBundle(source.binding) };
+  })();
   // Refusal can arrive before the queued handler starts.
   void pending.catch(() => {});
-  return pending;
+  return async () => {
+    const prepared = await pending;
+    if (prepared === null) return env;
+    const { binding, bundle } = prepared;
+    return applyBundle(env, Date.now() < bundle.expiresAt ? bundle : await readBundle(binding));
+  };
 }

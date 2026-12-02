@@ -1002,8 +1002,8 @@ export class Catalog {
    * `cards` request may only name `page_cards`, a `search` one only
    * `search_pages` or a search route, and an `inbox` one is always an inbox
    * route. */
-  async run(request: Request, { lane = "queued" } = {}, secrets?: Promise<CatalogHostEnv>) {
-    this.env = await (secrets ?? withPagesSecrets(this.env));
+  async run(request: Request, { lane = "queued" } = {}, secrets?: () => Promise<CatalogHostEnv>) {
+    this.env = await (secrets?.() ?? withPagesSecrets(this.env));
     try {
       const pathname = new URL(request.url).pathname;
       if (pathname === "/internal/space/access-changed") {
@@ -7489,9 +7489,9 @@ export class Page {
   async run(
     request: Request,
     prepared?: PreparedAccess,
-    secrets?: Promise<HostEnv>,
+    secrets?: () => Promise<HostEnv>,
   ): Promise<Response | AfterQueue<Response>> {
-    this.env = await (secrets ?? withPagesSecrets(this.env));
+    this.env = await (secrets?.() ?? withPagesSecrets(this.env));
     const url = new URL(request.url);
     const admissionRoute = ADMISSION_ROUTES.includes(url.pathname);
     let admissionIdentity: PageIdentity | undefined;
