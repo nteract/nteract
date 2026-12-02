@@ -14,7 +14,7 @@ import { CLOSE_DRAIN_MS, PageSession } from "./session.ts";
 import { ReloadGate } from "./build-freshness.ts";
 import { SessionHost } from "./session-host.ts";
 import { FakeSession } from "./session-fixture.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 
 const SAVE_TIMEOUT =
   "Your latest edits haven't saved yet, so this tab won't reload. Check your connection and try again.";

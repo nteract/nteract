@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 import { Page } from "./index.mjs";
 import { DocumentPolicy } from "./policy.mjs";
 import { pageAccess, pageGrant, pageState } from "./access.mjs";

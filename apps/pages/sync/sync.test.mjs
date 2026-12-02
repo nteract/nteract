@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { assertDocumentLimits } from "../model/limits.mjs";
+import { assertDocumentLimits } from "../model/limits.ts";
 import { documentIdToBinary } from "../shared/automerge-url.ts";
 import { SyncClient } from "./client.ts";
 import { DocStore, MemoryByteStore, OBJECT_PART_BYTES } from "./doc-store.ts";

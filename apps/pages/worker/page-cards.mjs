@@ -1,5 +1,5 @@
 // @ts-check
-// `page_cards`: the cards (model/page-card.mjs) of up to 24 Pages, for the
+// `page_cards`: the cards (model/page-card.ts) of up to 24 Pages, for the
 // library grid. It runs in two steps, and neither waits in the account's
 // Catalog queue:
 //
@@ -40,7 +40,7 @@
 // metadata, so a card costs one read; only a legacy card object, written
 // before the record moved there, also reads the legacy pointer.
 import { HttpError } from "./auth.mjs";
-import { cardKey, readStoredCard } from "../model/page-card.mjs";
+import { cardKey, readStoredCard } from "../model/page-card.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage

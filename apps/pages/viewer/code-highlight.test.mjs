@@ -46,10 +46,10 @@ test("highlighting writes nothing: code spans stay unmarked and comments stay at
   const A = await import("@automerge/automerge");
   const { GardState, GardSelection } = await import("wordgard/state");
   const { Command, insertText } = await import("wordgard/command");
-  const { createPageData, initializePage, orderedBlockIds } = await import("../model/page.mjs");
-  const { projectComments } = await import("../model/comments.mjs");
+  const { createPageData, initializePage, orderedBlockIds } = await import("../model/page.ts");
+  const { projectComments } = await import("../model/comments.ts");
   const { comment, newCommentsDoc } = await import("../model/comments-test-support.mjs");
-  const { textPath } = await import("../model/richtext.mjs");
+  const { textPath } = await import("../model/richtext.ts");
   const { schema } = await import("./wordgard-model.ts");
   const { createWordgardBinding, wordgardCodeNewlines } = await import("./wordgard-binding.ts");
   const { codeHighlighting } = await import("./code-highlight.ts");

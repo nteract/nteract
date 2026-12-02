@@ -1,6 +1,6 @@
 // @ts-check
 import { defineMachine, reject } from "../shared/machine.ts";
-import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
+import { SEARCH_BUILDER_VERSION } from "../model/search-sections.ts";
 import { boundedMap } from "./bounded-map.mjs";
 import { retryDelay } from "./content-activity.mjs";
 import {

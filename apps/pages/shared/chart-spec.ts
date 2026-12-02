@@ -2,7 +2,7 @@
 // Charts run inside the cross-origin @nteract/output-frame sandbox, so this
 // module enforces Page admission rules (size, depth, Vega-Lite schema, and
 // named Page-source datasets) rather than expression or transform restrictions.
-// Both the Page host (model/view-doc.mjs) and viewer call checkChartSpec so
+// Both the Page host (model/view-doc.ts) and viewer call checkChartSpec so
 // every stored spec names the Page sources it reads.
 
 export const CHART_SPEC_LIMITS = Object.freeze({

@@ -59,7 +59,7 @@ export const ADMISSION_REASONS = Object.freeze({
   // build lacks a feature the Page is stamped with.
   schema_unsupported: /** @type {const} */ ("schema_unsupported"),
   // The Page's host record names document formats this build doesn't write
-  // (documentFormatsUnsupported in model/document-types.mjs).
+  // (documentFormatsUnsupported in model/document-types.ts).
   document_format_unsupported: /** @type {const} */ ("document_format_unsupported"),
   // Access changed under a live plain-sync connection.
   native_access_changed: /** @type {const} */ ("access_changed"),

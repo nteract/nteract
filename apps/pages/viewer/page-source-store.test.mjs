@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import {
   PageSourceStore,

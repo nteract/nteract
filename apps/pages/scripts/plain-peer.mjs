@@ -4,7 +4,7 @@
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { socketTransport } from "../sync/wire.ts";
-import { BUILD_FORMATS } from "../model/document-types.mjs";
+import { BUILD_FORMATS } from "../model/document-types.ts";
 
 /** `discovery` is the /api/connect body for `pageId`. */
 export async function plainPeer({ origin, pageId, cookie, discovery, features = [] }) {

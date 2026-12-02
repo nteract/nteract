@@ -61,7 +61,7 @@ import {
  * @typedef {import("./user-search-index.mjs").SearchPushSource} SearchPushSource
  * @typedef {import("./user-search-index.mjs").SearchSort} SearchSort
  * @typedef {import("./user-search-index.mjs").SearchPagePush} SearchPagePush
- * @typedef {import("../model/location.mjs").LocationEntry} LocationEntry
+ * @typedef {import("../model/location.ts").LocationEntry} LocationEntry
  * @typedef {{ status: "ok"; title: string; contentUpdatedAt?: string | null }
  *   | { status: "denied" }
  *   | { status: "unavailable" }} SearchConfirmResult

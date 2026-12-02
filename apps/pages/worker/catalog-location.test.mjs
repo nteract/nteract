@@ -19,7 +19,7 @@ import {
   shapeState,
 } from "./location-shape.mjs";
 import { STORAGE_KEYS_PER_CALL } from "./storage-guard.mjs";
-import { checkInvariants } from "../model/location.mjs";
+import { checkInvariants } from "../model/location.ts";
 
 /** Durable Object storage in memory. `puts` records the key count of every
  * multi-key put; `transactions` counts transaction runs. A put over the

@@ -67,14 +67,14 @@ import {
   COMMENT_MAX_LENGTH,
   commentDraftText,
   commentSpansMeasure,
-} from "../model/comment-text.mjs";
+} from "../model/comment-text.ts";
 import "./wordgard.css";
 
 export type WordgardEditor = import("wordgard/editor").Wordgard;
 export type GardStateInstance = import("wordgard/state").GardState;
 export type LucideIcon = import("lucide-react").LucideIcon;
 export type CommentDraftBody = import("./comment-composer.ts").CommentDraftBody;
-export type CommentSpan = import("../model/comment-text.mjs").CommentSpan;
+export type CommentSpan = import("../model/comment-text.ts").CommentSpan;
 export type CommentRichTextDraft = { text: string; spans: CommentSpan[] };
 export type CommentRichTextImages = { pageId?: string | null; canUpload?: boolean };
 export type ToolbarControl =

@@ -11,7 +11,7 @@
  * Page grants remain independent and never propagate to descendants.
  *
  * The owner's Catalog records where each Page is (catalog-location.mjs), with
- * the nesting limit from model/location.mjs. Page records carry no location.
+ * the nesting limit from model/location.ts. Page records carry no location.
  *
  * Callers see Projects; project-api.mjs maps the API onto this module.
  * Storage keeps the Space name so a rollback build reads the same records.

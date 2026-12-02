@@ -1,6 +1,6 @@
 import { isResponseObject as isMap } from "./response-values.ts";
 import { useEffect, useMemo, useState } from "react";
-import { isAgentAuthor } from "../model/comment-actor.mjs";
+import { isAgentAuthor } from "../model/comment-actor.ts";
 import { isUnansweredFailure, request } from "./request.ts";
 
 function otherAuthors(

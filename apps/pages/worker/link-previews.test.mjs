@@ -33,7 +33,7 @@ import {
   readLinkRoute,
 } from "./link-previews.mjs";
 import { invitedProjects } from "./project-invitations.mjs";
-import { cardKey, pageCard } from "../model/page-card.mjs";
+import { cardKey, pageCard } from "../model/page-card.ts";
 
 const origin = "https://pages.invalid";
 const namespace = "user:anaconda-fixture";

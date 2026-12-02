@@ -36,7 +36,7 @@ import {
   vectorFromArray,
 } from "apache-arrow";
 import { BehaviorSubject, of } from "rxjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { checkChartSpec } from "../shared/chart-spec.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";

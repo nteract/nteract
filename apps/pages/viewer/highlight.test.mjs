@@ -4,10 +4,10 @@ import * as A from "@automerge/automerge";
 import { GardState, GardSelection } from "wordgard/state";
 import { history, undo } from "wordgard/history";
 import { Command, insertLineBreak, insertText, toggleMark } from "wordgard/command";
-import { textPath, blockMarkdown } from "../model/richtext.mjs";
+import { textPath, blockMarkdown } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { projectComments } from "../model/comments.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
+import { projectComments } from "../model/comments.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { schema, decode, Strong } from "./wordgard-model.ts";
 import {

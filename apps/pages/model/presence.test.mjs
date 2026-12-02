@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { textPath } from "./richtext.mjs";
+import { textPath } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
 import {
   createProgressTargets,
   resolveProgressTargets,
   resolvePeerSelection,
   validatePeerSelection,
-} from "./presence.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+} from "./presence.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 function fixture(markdown = "Before **🌊 passage** and after.") {
   return A.change(A.from({ blocks: {}, comments: {} }), (doc) => {

@@ -1,7 +1,7 @@
-// One edit_page batch through applyPageOperation (model/page.mjs), in Node:
+// One edit_page batch through applyPageOperation (model/page.ts), in Node:
 // the host's model work only, with no Durable Object, storage, sync or
 // receipt. A target-scoped case runs guardPassageEdits
-// (model/passage-edits.mjs) first, as the host does for conflict_scope
+// (model/passage-edits.ts) first, as the host does for conflict_scope
 // target. Records timings on this machine, which is faster than the Workers
 // host; compare cases and revisions, not absolute times. Gates on nothing.
 //
@@ -32,12 +32,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, orderedBlockIds } from "../model/page.mjs";
-import { setRichMarkdown } from "../model/richtext-page.mjs";
-import { nodeAddresses } from "../model/addresses.mjs";
-import { nativeRead, readKind } from "../model/native-read.mjs";
-import { guardPassageEdits } from "../model/passage-edits.mjs";
-import { textPath } from "../model/richtext-format.mjs";
+import { applyPageOperation, createPageData, orderedBlockIds } from "../model/page.ts";
+import { setRichMarkdown } from "../model/richtext-page.ts";
+import { nodeAddresses } from "../model/addresses.ts";
+import { nativeRead, readKind } from "../model/native-read.ts";
+import { guardPassageEdits } from "../model/passage-edits.ts";
+import { textPath } from "../model/richtext-format.ts";
 
 const pages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SAMPLES = Number(process.env.PAGES_EDIT_SAMPLES || 5);

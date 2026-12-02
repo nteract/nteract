@@ -4,8 +4,8 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createServerAppSession } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { WRITTEN_FORMATS } from "../model/document-types.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { WRITTEN_FORMATS } from "../model/document-types.ts";
+import { createPageData, initializePage } from "../model/page.ts";
 import { companyViewDomains, domainAccessForIdentity } from "./domain-access.mjs";
 import {
   audienceEditUntil,

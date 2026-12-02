@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyComment } from "../model/comments.mjs";
-import { commentsGenesis } from "../model/comments-doc.mjs";
+import { applyComment } from "../model/comments.ts";
+import { commentsGenesis } from "../model/comments-doc.ts";
 import { proseNewlineSpans } from "../model/richtext-test-support.mjs";
 import { commentAdmission } from "./comments.ts";
 import { Refusal, defaultPolicy } from "./host.ts";

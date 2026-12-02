@@ -1,6 +1,6 @@
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause).
 import * as A from "@automerge/automerge/slim";
-import { stickyCaret, stickyCaretPosition } from "../model/sticky-caret.mjs";
+import { stickyCaret, stickyCaretPosition } from "../model/sticky-caret.ts";
 import { ChangeSet, Leaf, Mark, Token } from "wordgard/doc";
 import { Correction, GardSelection, GardState, Transaction } from "wordgard/state";
 import { insertLineBreak } from "wordgard/command";
@@ -24,9 +24,9 @@ import {
   publishedProjection,
   synced,
 } from "./wordgard-projection-state.ts";
-import { MARK_NAMES, markExpand } from "../model/marks.mjs";
-import { updateSpansExactly } from "../model/richtext-format.mjs";
-import { stampMarks, stampSpans } from "../model/schema-features.mjs";
+import { MARK_NAMES, markExpand } from "../model/marks.ts";
+import { updateSpansExactly } from "../model/richtext-format.ts";
+import { stampMarks, stampSpans } from "../model/schema-features.ts";
 
 export type ChangeSpec = import("wordgard/doc").ChangeSet.Spec;
 export type WGDoc = import("wordgard/doc").Plot.Doc;
@@ -71,7 +71,7 @@ export type ReplicaChangeEvent = {
 export type BindingReplica = {
   readonly doc: A.Doc<PageDoc> | PageDoc;
   observeChange(listener: (event: ReplicaChangeEvent) => void): () => void;
-  change(fn: (doc: Record<string, unknown>) => void): void | Promise<void>;
+  change(fn: A.ChangeFn<PageDoc>): void | Promise<void>;
 };
 
 // Enter inserts LineBreak leaves, while Wordgard's code clipboard parser can
@@ -141,9 +141,9 @@ const namesOf = (mark: Mark): string[] => {
 
 export const wordgardForeignMarks = Correction.onMarks(Leaf.Text, (position) => {
   const { marks } = position.node;
-  const foreign = marks.find((mark) => mark.type === PagesForeignMarks);
+  const foreign = PagesForeignMarks.isInSet(marks);
   if (!foreign) return null;
-  const foreignValue = foreign.value as Record<string, unknown>;
+  const foreignValue = foreign.value;
   const named = new Set(marks.filter((mark) => mark !== foreign).flatMap(namesOf));
   const kept = Object.entries(foreignValue).filter(([name]) => !named.has(name));
   if (kept.length === Object.keys(foreignValue).length) return null;
@@ -192,7 +192,7 @@ export const wordgardListStarts = Correction.onContent(OrderedList, (position) =
 // Where an editor position lands after a binding change event. Positions are
 // carried through native Automerge cursors, so they follow characters rather
 // than a projection diff. A caret sticks to the code point before it (see
-// model/sticky-caret.mjs). Selection ends, and a caret with no character
+// model/sticky-caret.ts). Selection ends, and a caret with no character
 // before it, stick to the character after them.
 
 export function remoteEditorPosition(

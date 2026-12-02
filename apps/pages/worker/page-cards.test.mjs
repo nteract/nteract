@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { proposeAccessUpdate } from "./access.mjs";
-import { cardKey, pageCard } from "../model/page-card.mjs";
+import { cardKey, pageCard } from "../model/page-card.ts";
 import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
 import {
   PAGE_CARDS_MAX,

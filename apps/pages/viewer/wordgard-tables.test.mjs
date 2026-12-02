@@ -10,7 +10,7 @@ import {
   blockMarkdown,
   parseMarkdown,
   exportMarkdown,
-} from "../model/richtext.mjs";
+} from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import {
   decode,

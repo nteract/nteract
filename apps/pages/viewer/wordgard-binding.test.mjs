@@ -20,18 +20,18 @@ async function eventually(check, timeout = 4000) {
     }
   }
 }
-import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.mjs";
-import { orderedBlockIds } from "../model/order.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
+import { applyPageOperation, createPageData, initializePage, projectPage } from "../model/page.ts";
+import { orderedBlockIds } from "../model/order.ts";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
 import { Leaf, Slice } from "wordgard/doc";
-import { textPath, blockMarkdown } from "../model/richtext.mjs";
+import { textPath, blockMarkdown } from "../model/richtext.ts";
 import {
   ADJUSTED_NESTING_CASES,
   ADJUSTED_NESTING_WORDS,
   richFromSource,
 } from "../model/richtext-test-support.mjs";
-import { updateSpansExactly } from "../model/richtext-format.mjs";
-import { repairBlockMarkers } from "../model/richtext-page.mjs";
+import { updateSpansExactly } from "../model/richtext-format.ts";
+import { repairBlockMarkers } from "../model/richtext-page.ts";
 import {
   schema,
   Paragraph,
@@ -48,13 +48,13 @@ import {
   decode,
   encode,
 } from "./wordgard-model.ts";
-import { MARK_REGISTRY } from "../model/marks.mjs";
+import { MARK_REGISTRY } from "../model/marks.ts";
 import FEATURE_FILE from "../model/features.json" with { type: "json" };
 import {
   documentFeatures,
   featureRegistry,
   installFeatureRegistryForTests,
-} from "../model/schema-features.mjs";
+} from "../model/schema-features.ts";
 import {
   commitEditorTransactions,
   createWordgardBinding,

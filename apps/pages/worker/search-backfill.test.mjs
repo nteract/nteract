@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runTable } from "../shared/machine-test.ts";
-import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
+import { SEARCH_BUILDER_VERSION } from "../model/search-sections.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { CATALOG_LANE_HEADER, SEARCH_LANE } from "./catalog-lanes.mjs";
 import { at, catalogFixture, id, owner } from "./catalog-fixture.mjs";

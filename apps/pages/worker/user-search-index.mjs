@@ -88,7 +88,7 @@ import {
   SEARCH_HEADING_MAX_BYTES,
   SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
-} from "../model/search-sections.mjs";
+} from "../model/search-sections.ts";
 import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 
 /**

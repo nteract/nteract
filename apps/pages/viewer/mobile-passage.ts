@@ -1,5 +1,5 @@
 import { Decoration } from "wordgard/editor";
-import { selectedEmbedLabel } from "../model/comments.mjs";
+import { selectedEmbedLabel } from "../model/comments.ts";
 import { captureCommentDraft } from "./comment-draft.ts";
 import { wordgardCommentSelection } from "./wordgard-collaboration.ts";
 

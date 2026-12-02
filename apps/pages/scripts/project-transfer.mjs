@@ -16,8 +16,8 @@
 import { open, readFile, rename } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { isProjectId } from "../shared/routes.ts";
-import { exportMarkdown, parseMarkdown, unsupportedMarkdown } from "../model/richtext.mjs";
-import { PagesImage, schema } from "../model/wordgard-doc.mjs";
+import { exportMarkdown, parseMarkdown, unsupportedMarkdown } from "../model/richtext.ts";
+import { PagesImage, schema } from "../model/wordgard-doc.ts";
 import { DATASET_MAX_BYTES } from "../shared/dataset-assets.ts";
 import { IMAGE_MAX_BYTES, IMAGE_MEDIA_TYPES, imageAssetUrl } from "../shared/image-assets.ts";
 import { inspectImage } from "../shared/inspect-image.ts";

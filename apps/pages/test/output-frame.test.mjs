@@ -7,7 +7,7 @@ import { outputTransition, OUTPUT_STATES } from "@nteract/output-frame/lifecycle
 import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { checkViewSpec } from "../shared/view-spec.ts";
 import { fetchOutputAsset } from "../viewer/output-assets.ts";
-import { validateViewOperation } from "../model/view-doc.mjs";
+import { validateViewOperation } from "../model/view-doc.ts";
 
 test("JSON uploads accept any JSON root and reject malformed JSON and UTF-8", () => {
   const encode = (text) => new TextEncoder().encode(text);

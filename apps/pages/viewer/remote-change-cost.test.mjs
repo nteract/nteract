@@ -9,11 +9,11 @@ import {
   stringifyAutomergeUrl,
 } from "../shared/automerge-url.ts";
 import { PageSession } from "./session.ts";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
-import { orderedBlockIds } from "../model/order.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { pageHeadingAnchors } from "../model/heading-anchors.mjs";
-import { commentThreads } from "../model/comments-doc.mjs";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { orderedBlockIds } from "../model/order.ts";
+import { blockAddress } from "../model/addresses.ts";
+import { pageHeadingAnchors } from "../model/heading-anchors.ts";
+import { commentThreads } from "../model/comments-doc.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { browser as syncBrowser, host as syncHost, until } from "../sync/test-helpers.mjs";
 import { framePipe } from "../sync/wire.ts";
@@ -30,7 +30,7 @@ import { threadLocation } from "./comment-thread-display.ts";
 // Scope: sync, the local checkpoint, each block's binding and its comment
 // decorations, heading anchors and the comments panel's thread locations.
 // The App's render is not driven here. Its session.snapshot() projects the
-// comments (model/page.mjs projectComments), which resolves every selection
+// comments (model/page.ts projectComments), which resolves every selection
 // thread's cursors on each render, in every block; that work is outside
 // these bounds.
 

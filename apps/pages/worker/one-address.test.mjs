@@ -7,7 +7,7 @@ import { test } from "node:test";
 import worker from "./index.mjs";
 import { tools } from "../mcp.mjs";
 import { fixture, pageId } from "./trash-fixture.mjs";
-import { ADDRESS_PATTERN } from "../model/addresses.mjs";
+import { ADDRESS_PATTERN } from "../model/addresses.ts";
 
 const OLD_KEYS = new Set([
   "block_id",

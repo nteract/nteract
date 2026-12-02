@@ -7,8 +7,8 @@ import { Command } from "wordgard/command";
 import { history, undo } from "wordgard/history";
 import { codeBlock } from "wordgard/schema";
 import { tables } from "wordgard/table";
-import { textPath, blockMarkdown, validateRich } from "../model/richtext.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
+import { textPath, blockMarkdown, validateRich } from "../model/richtext.ts";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import {
   schema,
   decode,

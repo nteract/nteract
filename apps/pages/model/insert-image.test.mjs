@@ -7,13 +7,13 @@ import {
   applyPageOperation,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
-import { richDoc, parseMarkdown } from "./richtext.mjs";
-import { PagesImage } from "./wordgard-doc.mjs";
-import { assertDocumentLimits } from "./limits.mjs";
-import { imageIds } from "./image-ids.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { documentFeatures } from "./schema-features.mjs";
+} from "./page.ts";
+import { richDoc, parseMarkdown } from "./richtext.ts";
+import { PagesImage } from "./wordgard-doc.ts";
+import { assertDocumentLimits } from "./limits.ts";
+import { imageIds } from "./image-ids.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { documentFeatures } from "./schema-features.ts";
 
 const asset_id = "a".repeat(64);
 const pageId = "33333333-3333-4333-8333-333333333333";

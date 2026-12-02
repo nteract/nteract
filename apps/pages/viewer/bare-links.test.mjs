@@ -40,10 +40,10 @@ const { Wordgard } = await import("wordgard/editor");
 const { GardState, GardSelection } = await import("wordgard/state");
 const { history, undo } = await import("wordgard/history");
 const { Command } = await import("wordgard/command");
-const { textPath } = await import("../model/richtext.mjs");
+const { textPath } = await import("../model/richtext.ts");
 const { richFromSource } = await import("../model/richtext-test-support.mjs");
-const { createPageData, initializePage, orderedBlockIds } = await import("../model/page.mjs");
-const { blockMarkdown } = await import("../model/richtext.mjs");
+const { createPageData, initializePage, orderedBlockIds } = await import("../model/page.ts");
+const { blockMarkdown } = await import("../model/richtext.ts");
 const { decode, encode, schema, PagesLink, Strong } = await import("./wordgard-model.ts");
 const { bareLinkPaste, bareUrl } = await import("./bare-links.ts");
 

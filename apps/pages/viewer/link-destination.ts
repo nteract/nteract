@@ -1,6 +1,6 @@
 // No Automerge here: the shell's boot preview (PagePreview.tsx) draws links
 // with linkAttributes' class before the editor chunk loads.
-import { safeUrl } from "../model/marks.mjs";
+import { safeUrl } from "../model/marks.ts";
 import { linkedTarget } from "../shared/page-links.ts";
 
 export type LinkTargetLike =

@@ -2,7 +2,7 @@ import { CHECK_VIEW_PATH } from "./agent-check-view.mjs";
 import { ANYWIDGET_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./shared/anywidget-view.ts";
 import { CHART_MAX_ROWS } from "./shared/chart-spec.ts";
 import { VIEW_SPEC_MAX_BYTES } from "./shared/view-spec.ts";
-import { SOURCE_HISTORY_LIMIT } from "./model/sources-doc.mjs";
+import { SOURCE_HISTORY_LIMIT } from "./model/sources-doc.ts";
 import { MAX_VIEWS } from "./shared/views.ts";
 import {
   INLINE_SOURCE_BATCH_MAX_BYTES,

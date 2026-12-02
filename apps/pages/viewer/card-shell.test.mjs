@@ -5,7 +5,7 @@ import { BehaviorSubject } from "rxjs";
 import { mount } from "./view-output.ts";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { JSDOM } from "jsdom";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { firstScreenSpans, shellBlocks, viewSettled } from "./card-shell.ts";
 import { VIEW_EMBED_STATUS, VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
 

@@ -28,7 +28,7 @@
  */
 import { HttpError } from "./auth.mjs";
 import { assetIdOf, imageAssetKey, persistPageAsset } from "./image-assets.mjs";
-import { inlineTextBytes, validateSourceBatch } from "../model/sources-doc.mjs";
+import { inlineTextBytes, validateSourceBatch } from "../model/sources-doc.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 
 /**
@@ -66,7 +66,7 @@ const isInline = (op) =>
  * INLINE_FIELD set, and the bytes to store: `{ args, inline }`, where
  * `inline` maps an asset id to `{ bytes, mediaType, sourceId }`. A batch with
  * no inline operation comes back as it was. Throws a sources document
- * refusal (model/sources-doc.mjs) for a malformed batch.
+ * refusal (model/sources-doc.ts) for a malformed batch.
  * @template {Record<string, unknown> | null | undefined} T
  * @param {T} args
  * @returns {Promise<{ args: T; inline: Map<string, InlineSourceEntry> }>}

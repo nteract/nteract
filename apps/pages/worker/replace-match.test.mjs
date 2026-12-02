@@ -8,10 +8,10 @@ import {
   orderedBlockIds,
   applyPageOperation,
   projectPage,
-} from "../model/page.mjs";
+} from "../model/page.ts";
 import { documentMutation, recoverDocumentMutations } from "./mutations.mjs";
 import { headsFor } from "./revisions.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+import { blockAddress } from "../model/addresses.ts";
 
 async function fixture() {
   let doc = A.from(createPageData({ pageId: "page_test", title: "Test" }));

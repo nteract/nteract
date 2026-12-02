@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { generateNKeysBetween } from "fractional-indexing";
-import { INVALID_BLOCK, blockChangeRefusal } from "./block-shape.mjs";
+import { INVALID_BLOCK, blockChangeRefusal } from "./block-shape.ts";
 
 const actor = (n) => n.toString(16).padStart(32, "0");
 const id = (n) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;

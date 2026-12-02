@@ -6,7 +6,7 @@ import { Leaf } from "wordgard/doc";
 import { createWordgardBinding } from "./wordgard-binding.ts";
 import { projectChanges } from "./wordgard-projection.ts";
 import { schema } from "./wordgard-model.ts";
-import { textPath } from "../model/richtext.mjs";
+import { textPath } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import { captureImageInsertion, resolveImageInsertion } from "./image-upload.ts";
 import {

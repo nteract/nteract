@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyComment as applyCommentTo } from "./comments.mjs";
-import { projectReadComments as projectReadCommentsOf } from "./read-comments.mjs";
+import { applyComment as applyCommentTo } from "./comments.ts";
+import { projectReadComments as projectReadCommentsOf } from "./read-comments.ts";
 import { currentForm } from "./richtext-test-support.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 // One document plays both roles here: it holds the blocks anchors resolve
 // against and the comments document's `threads`.
@@ -318,8 +318,8 @@ test("message order is chronological and full quotes/bodies are never silently s
 });
 
 test("a replica that hasn't synced yet projects no comments; legacy threads fail closed", async () => {
-  const { projectPage } = await import("./page.mjs");
-  const { threadsOf } = await import("./comments.mjs");
+  const { projectPage } = await import("./page.ts");
+  const { threadsOf } = await import("./comments.ts");
   // A browser replica opens empty and fills when the Page syncs.
   for (const empty of [A.init(), A.from({ blocks: {} })]) {
     assert.deepEqual(threadsOf(empty, undefined), {});

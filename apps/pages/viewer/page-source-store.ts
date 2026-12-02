@@ -24,7 +24,7 @@
 // open yet keeps looking for it (host-doc-replica.ts demand). Nothing asks
 // while every source read is there.
 import { Observable, combineLatest, distinctUntilChanged, map } from "rxjs";
-import { readSource } from "../model/sources-doc.mjs";
+import { readSource } from "../model/sources-doc.ts";
 import { imageAssetUrl, validAssetId } from "../shared/image-assets.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { normalizedBytes, normalizedForm } from "./normalized-bytes.ts";
@@ -96,7 +96,7 @@ const SHARED_FORMATS = Object.freeze({ parquet: false, csv: true });
  * host's last-set instant and `pins` maps each revision
  * the source's history holds to `{ asset_id, media_type }`. An entry the
  * host would refuse to read
- * (model/sources-doc.mjs) reads here as missing, so one broken entry hides
+ * (model/sources-doc.ts) reads here as missing, so one broken entry hides
  * only itself. `doc` undefined is a Page with no sources document.
  */
 export function projectSources(

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { retryDelay } from "./content-activity.mjs";
 import { COMMENT_INBOX_PUSH_KEY, inboxThreads } from "./comment-inbox-push.mjs";

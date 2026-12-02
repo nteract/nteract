@@ -4,11 +4,11 @@
 import * as A from "@automerge/automerge";
 import { readRevision } from "./operation-journal.mjs";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { applyComment } from "../model/comments.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { commentsGenesis } from "../model/comments-doc.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { applyComment } from "../model/comments.ts";
+import { blockAddress } from "../model/addresses.ts";
+import { commentsGenesis } from "../model/comments-doc.ts";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 import { Catalog, Page } from "./index.mjs";
 import { DocumentPolicy } from "./policy.mjs";
 import { plainStub } from "./plain-stub.mjs";

@@ -17,7 +17,7 @@ import {
   subtreeSpaceIds,
   validPositionKey,
   validateEntry,
-} from "./location.mjs";
+} from "./location.ts";
 
 const PRJ = "prj_launch";
 const OTHER = "prj_archive";

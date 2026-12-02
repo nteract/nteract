@@ -6,7 +6,7 @@
  * docs/memos/pages-comment-notifications.md has the design.
  *
  * A row is one thread, read from the comments document
- * (model/comments-doc.mjs): its status, the passage it quotes, its first
+ * (model/comments-doc.ts): its status, the passage it quotes, its first
  * message, who wrote in it and its newest message. A push is every row one
  * recipient should hold for one Page, each marked with whether the
  * recipient takes part in it, newest activity first, and the
@@ -26,11 +26,11 @@
  * number for the Page, so a change to any thread sends each recipient its
  * rows again, changed or not.
  */
-import { WRITER_LIMITS } from "../model/author.mjs";
-import { actorKey } from "../model/comment-actor.mjs";
-import { byCreated, createdOrder } from "../model/comment-order.mjs";
-import { commentBodyProjection } from "../model/comment-read.mjs";
-import { commentThreads } from "../model/comments-doc.mjs";
+import { WRITER_LIMITS } from "../model/author.ts";
+import { actorKey } from "../model/comment-actor.ts";
+import { byCreated, createdOrder } from "../model/comment-order.ts";
+import { commentBodyProjection } from "../model/comment-read.ts";
+import { commentThreads } from "../model/comments-doc.ts";
 import { memberRow, pageState } from "./authz.mjs";
 
 /**
@@ -131,7 +131,7 @@ function line(value, max) {
 
 /**
  * A message's author within WRITER_LIMITS, holding only the fields an
- * author has (model/author.mjs). Its labels are what the writer supplied.
+ * author has (model/author.ts). Its labels are what the writer supplied.
  *
  * @param {any} author
  * @returns {InboxAuthor}
@@ -170,7 +170,7 @@ const preview = (message) => line(commentBodyProjection(message).body, COMMENT_I
  *
  * Text is on one line and cut to BOUNDS.text. A thread's first and newest
  * messages, and the rows themselves, are in the order the messages were
- * written (model/comment-order.mjs), so a reply is the newest message even
+ * written (model/comment-order.ts), so a reply is the newest message even
  * when its author's clock runs behind. `created_at` is that clock, for
  * display.
  *

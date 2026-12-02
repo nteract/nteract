@@ -4,7 +4,7 @@
 // defines __PAGES_LIBRARY_CATALOG__ as that revision in both the Worker and
 // the viewer bundle, beside the build id (shared/build-identity.ts). A view
 // that becomes or stays executable records it as catalog_revision when it is
-// saved (model/view-doc.mjs setView). The viewer loads a view's pinned
+// saved (model/view-doc.ts setView). The viewer loads a view's pinned
 // revision from this origin, and this one when the host doesn't serve the pin
 // (viewer/library-catalog.ts).
 //

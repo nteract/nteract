@@ -1,5 +1,5 @@
 import { GardSelection } from "wordgard/state";
-import { DEFAULT_HIGHLIGHT, normalizeHighlight } from "../model/marks.mjs";
+import { DEFAULT_HIGHLIGHT, normalizeHighlight } from "../model/marks.ts";
 import { PagesHighlight } from "./wordgard-model.ts";
 
 export type GardState = import("wordgard/state").GardState;

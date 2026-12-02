@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { EntitySet, REJECTION, admitCommentChanges } from "./comment-authority.mjs";
-import { applyComment } from "./comments.mjs";
-import { commentDecision } from "./comment-rules.mjs";
-import { commentsGenesis } from "./comments-doc.mjs";
-import { editorCommentSpans, markdownCommentSpans } from "./comment-content.mjs";
+import { EntitySet, REJECTION, admitCommentChanges } from "./comment-authority.ts";
+import { applyComment } from "./comments.ts";
+import { commentDecision } from "./comment-rules.ts";
+import { commentsGenesis } from "./comments-doc.ts";
+import { editorCommentSpans, markdownCommentSpans } from "./comment-content.ts";
 import {
   MISSING_ANCESTOR_CASES,
   addInside,
@@ -14,7 +14,7 @@ import {
   UNREADABLE_MARKS,
   proseNewlineSpans,
 } from "./richtext-test-support.mjs";
-import { decode } from "./wordgard-doc.mjs";
+import { decode } from "./wordgard-doc.ts";
 import { BLOCKING } from "../sync/comments.ts";
 
 const ALICE = "account:alice";

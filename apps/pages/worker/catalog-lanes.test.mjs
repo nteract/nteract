@@ -11,7 +11,7 @@ import {
   catalogLane,
 } from "./catalog-lanes.mjs";
 import { gatewayFixture } from "./gateway-fixture.mjs";
-import { cardKey, pageCard } from "../model/page-card.mjs";
+import { cardKey, pageCard } from "../model/page-card.ts";
 import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 import { world } from "./projects-fixture.mjs";

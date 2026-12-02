@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, projectPage } from "./page.mjs";
-import { setRichMarkdown, textPath } from "./richtext.mjs";
+import { applyPageOperation, projectPage } from "./page.ts";
+import { setRichMarkdown, textPath } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { openingTitleWarning } from "./title-warning.mjs";
-import { stampFeatures } from "./schema-features.mjs";
-import { nodeAddresses } from "./addresses.mjs";
+import { openingTitleWarning } from "./title-warning.ts";
+import { stampFeatures } from "./schema-features.ts";
+import { nodeAddresses } from "./addresses.ts";
 
 function page(title, blocks) {
   return A.change(A.from({ title, blocks: {} }), (doc) => {

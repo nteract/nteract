@@ -74,7 +74,7 @@ are deleted. What it shared with the per-user index stays:
 
 | File | What it does |
 | --- | --- |
-| [search-sections.mjs](../../apps/pages/model/search-sections.mjs) | Projects a loaded Page into search rows, one per heading-to-heading section, with the anchors and node ids `read_page` reports. |
+| [search-sections.ts](../../apps/pages/model/search-sections.ts) | Projects a loaded Page into search rows, one per heading-to-heading section, with the anchors and node ids `read_page` reports. |
 | [search-text.mjs](../../apps/pages/worker/search-text.mjs) | The query parser, the text cleaner, the limits, weights and snippet marks. |
 
 User text never reaches `MATCH` raw: the parser turns it into quoted FTS5

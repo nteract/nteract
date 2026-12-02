@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import featureFile from "./features.json" with { type: "json" };
-import { MARK_REGISTRY } from "./marks.mjs";
+import { MARK_REGISTRY } from "./marks.ts";
 import {
   BLOCK_SYNTAX,
   MARK_SYNTAX,
@@ -12,7 +12,7 @@ import {
   pageLinks,
   richContentGuide,
   richContentInstructions,
-} from "./rich-content-guide.mjs";
+} from "./rich-content-guide.ts";
 import { CODE_LANGUAGES } from "../shared/code-languages.ts";
 import { tools } from "../mcp.mjs";
 import { agentGuide } from "../agent-guide.mjs";
@@ -78,7 +78,7 @@ test("edit_page advertises set_node, occurrence, all and replacement_markdown", 
 test("edit_page takes delete_node by node_id, and the guides say where the id comes from", async () => {
   const editPage = tools.find((tool) => tool.name === "edit_page");
   assert.ok(editPage.inputSchema.properties.operations.items.properties.node_id);
-  const { typedReadFields } = await import("./rich-content-guide.mjs");
+  const { typedReadFields } = await import("./rich-content-guide.ts");
   assert.match(typedReadFields(), /node_id names a top-level node/);
   const guide = agentGuide({ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: "https://pages.example" });
   assert.match(guide, /- node_not_found:/);
@@ -87,7 +87,7 @@ test("edit_page takes delete_node by node_id, and the guides say where the id co
 });
 
 test("the typed-field guide names every agent type a read can report", async () => {
-  const { typedReadFields } = await import("./rich-content-guide.mjs");
+  const { typedReadFields } = await import("./rich-content-guide.ts");
   const text = typedReadFields();
   const names = [
     "bullet-list",

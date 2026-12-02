@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { cardKey, pageCard } from "../model/page-card.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { cardKey, pageCard } from "../model/page-card.ts";
+import { createPageData, initializePage } from "../model/page.ts";
 import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
 import { CONTENT_ACTIVITY_KEY } from "./content-activity.mjs";
 import { fixture, pageId, trashArgs } from "./trash-fixture.mjs";

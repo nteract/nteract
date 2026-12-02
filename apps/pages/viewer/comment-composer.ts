@@ -7,9 +7,9 @@
 // reaches the shared document only through `send`.
 import { commentComposerMachine } from "./comment-composer-machine.ts";
 import { Store } from "./store.ts";
-import { commentSpansMeasure } from "../model/comment-text.mjs";
+import { commentSpansMeasure } from "../model/comment-text.ts";
 
-export type CommentSpan = import("../model/comment-text.mjs").CommentSpan;
+export type CommentSpan = import("../model/comment-text.ts").CommentSpan;
 export type RichCommentDraft = { text?: string; spans?: readonly CommentSpan[] };
 export type CommentDraftBody = string | RichCommentDraft | null | undefined;
 export type ComposerCapture = Readonly<{

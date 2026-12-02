@@ -6,7 +6,7 @@ import {
   codePointWidth,
   stickyCaret,
   stickyCaretPosition,
-} from "./sticky-caret.mjs";
+} from "./sticky-caret.ts";
 
 test("code point boundaries count an emoji once", () => {
   const text = "a🌊b";

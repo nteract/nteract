@@ -15,21 +15,21 @@ import {
   initializePage,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
-import { surfaceRead } from "./page-surface-read.mjs";
-import { readMarkdown } from "./native-read.mjs";
-import { imageIds } from "./image-ids.mjs";
-import { commentBodyProjection } from "./comment-read.mjs";
-import { commentDraftsMarkdown, pageMarkdown } from "./markdown-export.mjs";
-import { blockPreview } from "./page-preview.mjs";
-import { cardContent } from "./page-card.mjs";
-import { openingTitleWarning } from "./title-warning.mjs";
+} from "./page.ts";
+import { projectReadChanges } from "./read-changes.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
+import { surfaceRead } from "./page-surface-read.ts";
+import { readMarkdown } from "./native-read.ts";
+import { imageIds } from "./image-ids.ts";
+import { commentBodyProjection } from "./comment-read.ts";
+import { commentDraftsMarkdown, pageMarkdown } from "./markdown-export.ts";
+import { blockPreview } from "./page-preview.ts";
+import { cardContent } from "./page-card.ts";
+import { openingTitleWarning } from "./title-warning.ts";
 import { shellBlocks } from "../viewer/card-shell.ts";
-import { projectReadContent } from "./read-content.mjs";
-import { blockMarkdown, textPath } from "./richtext.mjs";
-import { repairBlockMarkers } from "./richtext-page.mjs";
+import { projectReadContent } from "./read-content.ts";
+import { blockMarkdown, textPath } from "./richtext.ts";
+import { repairBlockMarkers } from "./richtext-page.ts";
 import {
   ADJUSTED_NESTING_CASES,
   ADJUSTED_NESTING_WORDS,
@@ -41,14 +41,14 @@ import {
   deleteContainer,
   nestedTable,
 } from "./richtext-test-support.mjs";
-import { updateSpansConfig } from "./marks.mjs";
-import { stampSpans } from "./schema-features.mjs";
-import { nativeRead, nativeReadSpans } from "./native-read.mjs";
-import { blockAddresses, nodeIndexAt } from "./node-addresses.mjs";
-import { isKnownBlock, NODE_TYPES } from "./node-registry.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { updateSpansExactly } from "./richtext-format.mjs";
-import { nodeIds } from "./node-ids.mjs";
+import { updateSpansConfig } from "./marks.ts";
+import { stampSpans } from "./schema-features.ts";
+import { nativeRead, nativeReadSpans } from "./native-read.ts";
+import { blockAddresses, nodeIndexAt } from "./node-addresses.ts";
+import { isKnownBlock, NODE_TYPES } from "./node-registry.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { updateSpansExactly } from "./richtext-format.ts";
+import { nodeIds } from "./node-ids.ts";
 import {
   storedParents,
   Blockquote,
@@ -62,7 +62,7 @@ import {
   PagesUnknownEmbed,
   Paragraph,
   schema,
-} from "./wordgard-doc.mjs";
+} from "./wordgard-doc.ts";
 import { PAGE_ID, pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 import { fuzzParameters } from "../test/fuzz-parameters.mjs";
 import { plainSpans } from "../test/plain-spans.mjs";

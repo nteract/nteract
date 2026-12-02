@@ -2,16 +2,16 @@ import {
   resolveProgressTargets,
   resolvePeerSelection,
   validatePeerSelection,
-} from "../model/presence.mjs";
-import { AGENT_PRESENCE, STATES } from "../model/agent-presence.mjs";
+} from "../model/presence.ts";
+import { AGENT_PRESENCE, STATES } from "../model/agent-presence.ts";
 import { monotonicNow } from "./monotonic.ts";
 
-export type CommentEndpoint = import("../model/presence.mjs").CommentEndpoint;
-export type ProgressAnchor = import("../model/presence.mjs").ProgressAnchor;
-export type PeerSelectionPayload = import("../model/presence.mjs").PeerSelectionPayload;
-export type ResolvedPeerSelection = import("../model/presence.mjs").ResolvedPeerSelection;
-export type PresencePageDoc = import("../model/presence.mjs").PresencePageDoc;
-export type AgentPresenceState = import("../model/agent-presence.mjs").AgentPresenceState;
+export type CommentEndpoint = import("../model/presence.ts").CommentEndpoint;
+export type ProgressAnchor = import("../model/presence.ts").ProgressAnchor;
+export type PeerSelectionPayload = import("../model/presence.ts").PeerSelectionPayload;
+export type ResolvedPeerSelection = import("../model/presence.ts").ResolvedPeerSelection;
+export type PresencePageDoc = import("../model/presence.ts").PresencePageDoc;
+export type AgentPresenceState = import("../model/agent-presence.ts").AgentPresenceState;
 export type AgentTextTargetKind = "text" | "hit" | "passage";
 export type ActivityAgentTarget =
   | { kind: "block"; block_id: string }

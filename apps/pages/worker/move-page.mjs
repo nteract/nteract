@@ -19,7 +19,7 @@
  *   reservations are reconciled with their Pages (a bounded pass), so the
  *   plan sees a parent that is really leaving for Trash as unavailable.
  * - planning: the location entries are read and `planMove`
- *   (model/location.mjs) decides.
+ *   (model/location.ts) decides.
  * - writing: the receipt is in storage, its durability not yet confirmed. A
  *   new request put the moved entry, the rekeyed siblings, the location
  *   revision and the completed journal row here in one transaction; a replay

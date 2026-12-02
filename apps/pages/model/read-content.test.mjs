@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { nodeFields, projectReadContent } from "./read-content.mjs";
-import { projectPage } from "./page.mjs";
-import { exportMarkdown, parseMarkdown, richDoc, setRichMarkdown } from "./richtext.mjs";
+import { nodeFields, projectReadContent } from "./read-content.ts";
+import { projectPage } from "./page.ts";
+import { exportMarkdown, parseMarkdown, richDoc, setRichMarkdown } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { stampFeatures } from "./schema-features.mjs";
-import { nativeRead } from "./native-read.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { stampFeatures } from "./schema-features.ts";
+import { nativeRead } from "./native-read.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 function page(blocks) {
   return A.change(A.from({ page_id: "read-fixture", title: "A title", blocks: {} }), (doc) => {
@@ -418,8 +418,8 @@ test("a large selected node is returned intact for the wrapper to budget, never 
 
 test("outline entries and changed nodes carry attrs, summary and node_type", async () => {
   const { createPageData, initializePage, orderedBlockIds, applyPageOperation } =
-    await import("./page.mjs");
-  const { projectReadChanges } = await import("./read-changes.mjs");
+    await import("./page.ts");
+  const { projectReadChanges } = await import("./read-changes.ts");
   let doc = A.from(createPageData({ pageId: "outline_attrs", title: "Attrs" }));
   doc = A.change(doc, (draft) =>
     initializePage(
@@ -487,9 +487,9 @@ test("outline entries and changed nodes carry attrs, summary and node_type", asy
 });
 
 test("outline fields bound per-item values, cover ragged tables and name unknown parents", async () => {
-  const { createPageData, initializePage, orderedBlockIds } = await import("./page.mjs");
-  const { textPath } = await import("./richtext.mjs");
-  const { OUTLINE_MAX_ITEMS } = await import("./read-content.mjs");
+  const { createPageData, initializePage, orderedBlockIds } = await import("./page.ts");
+  const { textPath } = await import("./richtext.ts");
+  const { OUTLINE_MAX_ITEMS } = await import("./read-content.ts");
   const S = (value) => new A.ImmutableString(value);
   const tasks = Array.from(
     { length: OUTLINE_MAX_ITEMS + 5 },
@@ -540,8 +540,8 @@ test("outline fields bound per-item values, cover ragged tables and name unknown
 });
 
 test("a stored pages-opaque marker an older build wrote reads as an unknown node", async () => {
-  const { createPageData, initializePage, orderedBlockIds } = await import("./page.mjs");
-  const { textPath } = await import("./richtext.mjs");
+  const { createPageData, initializePage, orderedBlockIds } = await import("./page.ts");
+  const { textPath } = await import("./richtext.ts");
   let doc = A.change(A.from(createPageData({ pageId: "opaque", title: "Opaque" })), (draft) =>
     initializePage(draft, "After"),
   );
@@ -562,10 +562,10 @@ test("a stored pages-opaque marker an older build wrote reads as an unknown node
 });
 
 test("a list item that opens with a block other than a paragraph reads back with its node id", async () => {
-  const { createPageData, initializePage, orderedBlockIds } = await import("./page.mjs");
-  const { textPath } = await import("./richtext.mjs");
-  const { updateSpansConfig } = await import("./marks.mjs");
-  const { stampSpans } = await import("./schema-features.mjs");
+  const { createPageData, initializePage, orderedBlockIds } = await import("./page.ts");
+  const { textPath } = await import("./richtext.ts");
+  const { updateSpansConfig } = await import("./marks.ts");
+  const { stampSpans } = await import("./schema-features.ts");
   const pageId = "44444444-4444-4444-8444-444444444444";
   const src = `/api/pages/${pageId}/assets/${"e".repeat(64)}`;
   const S = (value) => new A.ImmutableString(value);
@@ -686,7 +686,7 @@ test("a list item that opens with a block other than a paragraph reads back with
 });
 
 test("node_ids select a block whole or a node with its uncapped fields", async () => {
-  const { OUTLINE_MAX_ITEMS } = await import("./read-content.mjs");
+  const { OUTLINE_MAX_ITEMS } = await import("./read-content.ts");
   const tasks = Array.from({ length: OUTLINE_MAX_ITEMS + 3 }, (_, i) => `- [x] t${i}`).join("\n");
   const src = `/api/pages/read-fixture/assets/${"b".repeat(64)}`;
   const doc = page([

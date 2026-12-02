@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge";
 import zlib from "node:zlib";
 import worker, { Page } from "./index.mjs";
 import { proposeAccessUpdate } from "./access.mjs";
-import { cardKey, pageCard } from "../model/page-card.mjs";
+import { cardKey, pageCard } from "../model/page-card.ts";
 import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 import { world } from "./projects-fixture.mjs";

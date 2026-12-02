@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { listStartWarning } from "./list-start-warning.mjs";
+import { listStartWarning } from "./list-start-warning.ts";
 import {
   applyPageOperation,
   createPageData,
   initializePage,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { pageMarkdown } from "./markdown-export.mjs";
+} from "./page.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { pageMarkdown } from "./markdown-export.ts";
 
 test("lists that start at 1, bullets and plain prose raise no warning", () => {
   for (const markdown of [

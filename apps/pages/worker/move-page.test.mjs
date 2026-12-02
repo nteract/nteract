@@ -10,7 +10,7 @@ import {
   deriveLocation,
   planMove,
   siblingsOf,
-} from "../model/location.mjs";
+} from "../model/location.ts";
 import { Catalog } from "./index.mjs";
 import { locationEntries } from "./catalog-location.mjs";
 import { projectLifecycle } from "./catalog.mjs";

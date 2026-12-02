@@ -8,12 +8,12 @@ import {
   orderedBlockIds,
   projectPage,
   validateNodeInsertion,
-} from "./page.mjs";
-import { textPath, validateRich } from "./richtext.mjs";
-import { documentFeatures } from "./schema-features.mjs";
-import { decode, encode, PagesDataframe } from "./wordgard-doc.mjs";
+} from "./page.ts";
+import { textPath, validateRich } from "./richtext.ts";
+import { documentFeatures } from "./schema-features.ts";
+import { decode, encode, PagesDataframe } from "./wordgard-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const assetId = "d".repeat(64);
@@ -363,15 +363,15 @@ test("a synced dataframe naming another Page's asset reads as a notice", () => {
 });
 
 test("a dataframe's outline entry carries its attrs in insert_node's receipt shape", async () => {
-  const { projectReadContent } = await import("./read-content.mjs");
+  const { projectReadContent } = await import("./read-content.ts");
   const { doc, result } = edit(fresh(), [dataframe()]);
   const entry = projectReadContent(doc, {}).outline.find((item) => item.type === "dataframe");
   assert.deepEqual(entry.attrs, result.edits[0].attrs);
 });
 
 test("an unreadable dataframe exposes none of its stored attrs in typed reads", async () => {
-  const { projectReadContent, nodeFields } = await import("./read-content.mjs");
-  const { projectReadChanges } = await import("./read-changes.mjs");
+  const { projectReadContent, nodeFields } = await import("./read-content.ts");
+  const { projectReadChanges } = await import("./read-changes.ts");
   const base = fresh();
   const id = orderedBlockIds(base)[0];
   const heads = A.getHeads(base);
@@ -399,14 +399,14 @@ test("an unreadable dataframe exposes none of its stored attrs in typed reads", 
     const changes = projectReadChanges(next, { since_heads: heads, comments: "none" }).changes;
     assert.ok(!JSON.stringify(changes).includes(stored), stored);
     // The backstop, if such a node ever reaches nodeFields.
-    const { PagesDataframe } = await import("./wordgard-doc.mjs");
+    const { PagesDataframe } = await import("./wordgard-doc.ts");
     const node = PagesDataframe.of({ src: stored, media_type: PARQUET_MEDIA_TYPE });
     assert.deepEqual(nodeFields(node, { pageId }), { readable: false }, stored);
   }
 });
 
 test("a peer-written dataframe's title reads back normalized and bounded", async () => {
-  const { projectReadContent } = await import("./read-content.mjs");
+  const { projectReadContent } = await import("./read-content.ts");
   const { DATAFRAME_TITLE_MAX } = await import("../shared/dataset-assets.ts");
   const base = fresh();
   const id = orderedBlockIds(base)[0];

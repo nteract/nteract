@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { decode, Code } from "./wordgard-doc.mjs";
-import { readKind, readDescendants, readText } from "./native-read.mjs";
+import { decode, Code } from "./wordgard-doc.ts";
+import { readKind, readDescendants, readText } from "./native-read.ts";
 import {
   MATH_SYNTAX,
   exportMarkdown,
@@ -12,17 +12,17 @@ import {
   richDoc,
   setRichMarkdown,
   unsupportedMarkdown,
-} from "./richtext.mjs";
+} from "./richtext.ts";
 import { comment } from "./comments-test-support.mjs";
-import { commentMarkdown, markdownCommentSpans } from "./comment-content.mjs";
+import { commentMarkdown, markdownCommentSpans } from "./comment-content.ts";
 import {
   applyPageOperation,
   createPageData,
   initializePage,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
-import { nodeAddresses } from "./addresses.mjs";
+} from "./page.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { currentForm } from "./richtext-test-support.mjs";
 
 // An agent comment that rendered as one opaque monospace block. Its prose

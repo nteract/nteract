@@ -24,17 +24,17 @@ import { SyncClient } from "../sync/client.ts";
 import { DocStore } from "../sync/doc-store.ts";
 import { IdbByteStore } from "../sync/idb-byte-store.ts";
 import { socketTransport } from "../sync/wire.ts";
-import { applyComment, commentsMigrated } from "../model/comments.mjs";
-import { commentThreads } from "../model/comments-doc.mjs";
-import { createPageData, initializePage, projectPage, projectPageView } from "../model/page.mjs";
-import { commentDraftsMarkdown, unsentCommentsMarkdown } from "../model/markdown-export.mjs";
+import { applyComment, commentsMigrated } from "../model/comments.ts";
+import { commentThreads } from "../model/comments-doc.ts";
+import { createPageData, initializePage, projectPage, projectPageView } from "../model/page.ts";
+import { commentDraftsMarkdown, unsentCommentsMarkdown } from "../model/markdown-export.ts";
 import {
   BUILD_FEATURES,
   SCHEMA_GATE_INITIAL,
   schemaGateStep,
   schemaUnsupported,
   stampFeatures,
-} from "../model/schema-features.mjs";
+} from "../model/schema-features.ts";
 import {
   decodeSnapshot,
   encodeSnapshot,
@@ -49,8 +49,8 @@ import { entryStanding, saveRecoveryCopy } from "./local-catalog.ts";
 import { RecoveryCapture } from "./recovery-capture.ts";
 import { CatchUp } from "./catch-up.ts";
 import { CATCH_UP_LIMIT_MS } from "./catch-up-machine.ts";
-import { BACKEND_LIMITS } from "../model/limits.mjs";
-import { BUILD_FORMATS } from "../model/document-types.mjs";
+import { BACKEND_LIMITS } from "../model/limits.ts";
+import { BUILD_FORMATS } from "../model/document-types.ts";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { isTransientFailure, isUnansweredFailure, request } from "./request.ts";
@@ -80,7 +80,7 @@ import {
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { fullStatus, overlayStatus, viewerSyncStatusMachine } from "./sync-status-machine.ts";
 import { FORMAT_GATE_INITIAL, PAGE_FORMAT_UNSUPPORTED, formatGateStep } from "./format-gate.ts";
-import { validNonce } from "../model/nonce.mjs";
+import { validNonce } from "../model/nonce.ts";
 import {
   acknowledgedHeads,
   afterAcknowledgement,
@@ -116,7 +116,7 @@ type CopyProjection = {
   degraded?: boolean;
 };
 type ProjectionBytes = { snapshot?: string; comments_snapshot?: string };
-type ReadDraft = import("../model/markdown-export.mjs").CommentDraftRecord;
+type ReadDraft = import("../model/markdown-export.ts").CommentDraftRecord;
 type SessionDoc = import("../types/pages.d.ts").PageDoc;
 type DispatchResult = ReturnType<typeof viewerSessionMachine.step> & {
   done?: Promise<void | PageSession>;
@@ -731,7 +731,7 @@ export class PageSession {
   // Reasons edits are held while the session keeps syncing: the reload gate's
   // "reload" and the build floor's "protocol". They are not lifecycle phases.
   editPauses = new Set<string>();
-  /** The schema gate (schemaGateStep in model/schema-features.mjs):
+  /** The schema gate (schemaGateStep in model/schema-features.ts):
    * `editable: false` when the Page is stamped with a feature this build
    * lacks, or the host refused this tab's edits for that reason. Content is
    * then read-only while sync continues; access and Trash actions are
@@ -906,7 +906,7 @@ export class PageSession {
     // The session installs its Page handle after creating the Page or discovering its ID.
     return this.handle?.doc() as A.Doc<SessionDoc> | undefined;
   }
-  /** The Page's comments document (model/comments-doc.mjs), once open. */
+  /** The Page's comments document (model/comments-doc.ts), once open. */
   get commentsDoc() {
     return this.commentsHandle?.doc();
   }
@@ -2133,7 +2133,7 @@ export class PageSession {
           );
         } catch {}
       return {
-        title: page.title,
+        title: page.title ?? "",
         markdown: `# ${page.title}\n\n${page.blocks.map((block) => block.markdown).join("\n\n")}\n${unsentCommentsMarkdown(page, saved)}${commentDraftsMarkdown(commentDrafts)}`,
         heads: headsOf(doc),
         ...(commentsSource && { comment_heads: headsOf(commentsSource) }),
@@ -3100,10 +3100,10 @@ export class PageSession {
       }
     };
   }
-  change(fn: Parameters<ClientHandle["change"]>[0]) {
+  change(fn: A.ChangeFn<SessionDoc>) {
     if (!this.alive) throw Error("Page closed");
     if (!this.canWrite) throw Error("This Page is read only");
-    return this.#write(this.handle, fn);
+    return this.#write(this.handle, (doc) => fn(doc as SessionDoc));
   }
   /** One local change to `handle`, with its receipt. */
   #write(handle: ClientHandle | undefined, fn: Parameters<ClientHandle["change"]>[0]) {
@@ -3147,7 +3147,7 @@ export class PageSession {
     return this.#write(this.commentsHandle, (doc) =>
       // Only the comments handle supplies this draft. SyncClient itself is document agnostic.
       applyComment(
-        doc as import("../model/comments-doc.mjs").CommentsDoc,
+        doc as import("../model/comments-doc.ts").CommentsDoc,
         input,
         this.identity,
         nativeSpans,

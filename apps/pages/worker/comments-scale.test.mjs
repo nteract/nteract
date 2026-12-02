@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyComment } from "../model/comments.mjs";
+import { applyComment } from "../model/comments.ts";
 import { fixture } from "./trash-fixture.mjs";
 
 // A heavily commented Page under tool writes (#4654). celld counts a request

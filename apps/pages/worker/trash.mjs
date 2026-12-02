@@ -1,6 +1,6 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { threadsOf } from "../model/comments.mjs";
+import { threadsOf } from "../model/comments.ts";
 import { domainViewRole } from "./authz.mjs";
 
 /**

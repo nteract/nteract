@@ -4,13 +4,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
-import { visibleRangeAddress } from "./replace-match.mjs";
-import { addressIndex, blockAddress, nodeAddresses, resolveAddress } from "./addresses.mjs";
-import { readableNodeIds } from "./node-ids.mjs";
-import { nativeRead } from "./native-read.mjs";
-import { encode } from "./wordgard-doc.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
+import { visibleRangeAddress } from "./replace-match.ts";
+import { addressIndex, blockAddress, nodeAddresses, resolveAddress } from "./addresses.ts";
+import { readableNodeIds } from "./node-ids.ts";
+import { nativeRead } from "./native-read.ts";
+import { encode } from "./wordgard-doc.ts";
 import { PAGE_ID, pageWithSpans } from "../test/address-inputs.mjs";
 import { toWordgardTree } from "../test/random-page-tree.mjs";
 

@@ -2,9 +2,9 @@
 // wrote each message, when, and where the thread points in the Page. Nothing
 // here writes to a document; stored Markdown stays exactly as written.
 import * as A from "@automerge/automerge/slim";
-import { isAgentAuthor } from "../model/comment-actor.mjs";
-import { orderedBlockIds } from "../model/order.mjs";
-import { markerParents } from "../model/richtext-format.mjs";
+import { isAgentAuthor } from "../model/comment-actor.ts";
+import { orderedBlockIds } from "../model/order.ts";
+import { markerParents } from "../model/richtext-format.ts";
 import { presenceColor } from "./presence-color.ts";
 
 export type CommentAuthor =

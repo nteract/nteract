@@ -13,7 +13,7 @@ import {
   timingFor,
   withServerTiming,
 } from "./server-timing.mjs";
-import { cardKey, pageCard } from "../model/page-card.mjs";
+import { cardKey, pageCard } from "../model/page-card.ts";
 import { PAGE_CARD_KEY } from "./page-card-writer.mjs";
 import { cardBucket } from "./card-bucket-fixture.mjs";
 import { storeCardImage } from "./card-images.mjs";

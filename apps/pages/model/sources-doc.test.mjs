@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
-import { authorOf } from "./author.mjs";
+import { authorOf } from "./author.ts";
 import {
   MAX_SOURCES,
   MAX_SOURCE_IDS,
@@ -17,7 +17,7 @@ import {
   checkSources,
   checkInlineBatchSize,
   inlineTextJsonBytes,
-} from "./sources-doc.mjs";
+} from "./sources-doc.ts";
 import {
   INLINE_SOURCE_BATCH_MAX_BYTES,
   INLINE_SOURCE_MAX_BYTES,

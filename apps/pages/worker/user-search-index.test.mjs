@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 import {
   SEARCH_BUILDER_VERSION,
@@ -12,7 +12,7 @@ import {
   SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
   pageSearchSections,
-} from "../model/search-sections.mjs";
+} from "../model/search-sections.ts";
 import { SEARCH_MAX_LIMIT, SNIPPET_CLOSE, SNIPPET_OPEN, SearchError } from "./search-text.mjs";
 import {
   nextPushState,

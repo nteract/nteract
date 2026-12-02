@@ -9,10 +9,10 @@ import {
   shareReplay,
   switchMap,
 } from "rxjs";
-import { nativeRead, readChildren, readKind } from "../model/native-read.mjs";
+import { nativeRead, readChildren, readKind } from "../model/native-read.ts";
 import * as A from "@automerge/automerge/slim";
-import { orderedBlockIds } from "../model/order.mjs";
-import { readSource } from "../model/sources-doc.mjs";
+import { orderedBlockIds } from "../model/order.ts";
+import { readSource } from "../model/sources-doc.ts";
 import {
   isExecutableView,
   ANYWIDGET_MEDIA_TYPE,

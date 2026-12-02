@@ -19,7 +19,7 @@
 // blocked, or a throwing accessor) nothing is recorded or found, so nothing
 // is copied.
 import { validAssetId } from "../shared/image-assets.ts";
-import { DATAFRAME_ATTR, plainAttrs } from "../model/wordgard-doc.mjs";
+import { DATAFRAME_ATTR, plainAttrs } from "../model/wordgard-doc.ts";
 import {
   assetPageId as validPageId,
   parseAssetPath,

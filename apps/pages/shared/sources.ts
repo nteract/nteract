@@ -1,5 +1,5 @@
 // The limits of a Page's named sources, shared by the sources document
-// (model/sources-doc.mjs) and the tool schemas (mcp.mjs).
+// (model/sources-doc.ts) and the tool schemas (mcp.mjs).
 import { JSON_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./anywidget-view.ts";
 
 /** The source media types set_source takes as inline `text`: the text types
@@ -14,7 +14,7 @@ export const INLINE_SOURCE_MEDIA_TYPES = Object.freeze(
 export const INLINE_SOURCE_MAX_BYTES = 256 * 1024;
 /** The most bytes one edit_page batch's inline text takes as JSON, all its
  * set_source texts together, quotes and escapes included as JSON.stringify
- * writes them (model/sources-doc.mjs inlineTextJsonBytes). The Page host
+ * writes them (model/sources-doc.ts inlineTextJsonBytes). The Page host
  * reads at most 1 MiB of JSON for one tool call (worker/auth.mjs readJson),
  * so a batch of source operations within this cap fits the request the
  * gateway forwards. The cap counts inline text only: a request that also

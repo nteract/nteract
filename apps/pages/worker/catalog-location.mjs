@@ -24,15 +24,15 @@
  * `document_id`.
  *
  * A Page's Project is derived by walking parents to the root with
- * model/location.mjs. Nothing else stores it. Every location write runs in
+ * model/location.ts. Nothing else stores it. Every location write runs in
  * the Catalog's serial queue; these helpers read storage and never write.
  */
-import { deriveLocation, positionAmong, siblingsOf, validPositionKey } from "../model/location.mjs";
+import { deriveLocation, positionAmong, siblingsOf, validPositionKey } from "../model/location.ts";
 import { listAll } from "./catalog.mjs";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
- * @typedef {import("../model/location.mjs").LocationEntry} LocationEntry
+ * @typedef {import("../model/location.ts").LocationEntry} LocationEntry
  * @typedef {"active" | "pending" | "trashed"} LocationEntryState
  * @typedef {{ space_id: string; state: LocationEntryState }} ProjectContentInfo
  * @typedef {{
@@ -63,7 +63,7 @@ import { listAll } from "./catalog.mjs";
  * }} LocationScanResult
  */
 
-/** Location entries by Page ID, for model/location.mjs. Reservation slots
+/** Location entries by Page ID, for model/location.ts. Reservation slots
  * are placeholders for a pending Trash or restore and are skipped: the Page's
  * real entry stays where it is until the Page applies the request.
  * @param {PagesDurableObjectStorage} storage

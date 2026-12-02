@@ -1,4 +1,4 @@
-// A view's own document (model/view-doc.mjs) and the spec check its write
+// A view's own document (model/view-doc.ts) and the spec check its write
 // runs (shared/view-spec.ts). The host contract is worker/views.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -10,8 +10,8 @@ import {
   validateViewOperation,
   viewGenesis,
   viewSummary,
-} from "./view-doc.mjs";
-import { setSources, sourcesGenesis } from "./sources-doc.mjs";
+} from "./view-doc.ts";
+import { setSources, sourcesGenesis } from "./sources-doc.ts";
 import { checkChartSpec } from "../shared/chart-spec.ts";
 import { VIEW_SPEC_MAX_BYTES, checkViewSpec } from "../shared/view-spec.ts";
 

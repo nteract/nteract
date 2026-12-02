@@ -1,9 +1,9 @@
 // Tests only. Fixtures that start from a block's Markdown `markdown` field.
-import { COMMENTS_FEATURE } from "./comments-doc.mjs";
-import { setRichMarkdown } from "./richtext-page.mjs";
-import { stampFeatures } from "./schema-features.mjs";
+import { COMMENTS_FEATURE } from "./comments-doc.ts";
+import { setRichMarkdown } from "./richtext-page.ts";
+import { stampFeatures } from "./schema-features.ts";
 import * as A from "@automerge/automerge/slim";
-import { encode } from "./wordgard-doc.mjs";
+import { encode } from "./wordgard-doc.ts";
 
 /** Spans out of the editor's form, for refusal fixtures: one paragraph whose
  * newline is stored as text, where the editor writes a hard break. */

@@ -5,8 +5,8 @@ import * as A from "@automerge/automerge";
 import { PageSession, classifyRefusal } from "./session.ts";
 import { projectGrantGeneration } from "../shared/grant-generation.ts";
 import { SessionHost } from "./session-host.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { applyComment } from "../model/comments.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { applyComment } from "../model/comments.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import {
   decodeSnapshot,

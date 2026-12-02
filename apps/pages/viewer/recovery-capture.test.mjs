@@ -14,8 +14,8 @@ import {
   listLocalRecoveries,
   writeLocalPage,
 } from "./local-pages.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { captureSelectionTarget, selectionContext } from "../model/comments.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { captureSelectionTarget, selectionContext } from "../model/comments.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.ts";
 

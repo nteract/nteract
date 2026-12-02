@@ -6,8 +6,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { Leaf } from "wordgard/doc";
+import { parseTokens } from "./markdown-native.ts";
 import markdownCorpus from "./markdown-corpus.json" with { type: "json" };
-import { createPageData, initializePage, orderedBlockIds } from "./page.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import {
   exportMarkdown,
   pageSpans,
@@ -17,7 +18,7 @@ import {
   setRichMarkdown,
   textPath,
   unsupportedMarkdown,
-} from "./richtext.mjs";
+} from "./richtext.ts";
 import {
   Blockquote,
   BulletList,
@@ -32,10 +33,16 @@ import {
   decode,
   encode,
   schema as wordgardSchema,
-} from "./wordgard-doc.mjs";
-import { updateSpansConfig } from "./marks.mjs";
-import { stampSpans } from "./schema-features.mjs";
-import { richDoc } from "./richtext.mjs";
+} from "./wordgard-doc.ts";
+import { updateSpansConfig } from "./marks.ts";
+import { stampSpans } from "./schema-features.ts";
+import { richDoc } from "./richtext.ts";
+
+test("a Markdown token missing its link or image URL is refused", () => {
+  const token = { content: "", children: null, attrGet: () => null };
+  assert.throws(() => parseTokens([{ ...token, type: "link_open" }]), /Invalid Pages link/);
+  assert.throws(() => parseTokens([{ ...token, type: "image" }]), /Invalid Pages image/);
+});
 
 test("lists read back tight with - bullets, loose only when an item holds several blocks", () => {
   for (const [source, expected] of [

@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openServerSecret, readServerAppSession, SERVER_SESSION_COOKIE } from "@nteract/session";
 import { world } from "./projects-fixture.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+import { blockAddress } from "../model/addresses.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import worker from "./index.mjs";
 import { ServerSessionGrantRejected } from "@nteract/session";

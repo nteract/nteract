@@ -4,9 +4,9 @@ import * as A from "@automerge/automerge";
 import {
   applyComment as applyCommentTo,
   projectComments as projectCommentsOf,
-} from "./comments.mjs";
-import { projectReadComments as projectReadCommentsOf } from "./read-comments.mjs";
-import { projectReadChanges as projectReadChangesOf } from "./read-changes.mjs";
+} from "./comments.ts";
+import { projectReadComments as projectReadCommentsOf } from "./read-comments.ts";
+import { projectReadChanges as projectReadChangesOf } from "./read-changes.ts";
 import { currentForm } from "./richtext-test-support.mjs";
 
 // Comment content, isolated from document separation: one document plays
@@ -22,11 +22,11 @@ import {
   validateCommentSpans,
   markdownCommentSpans,
   plainCommentSpans,
-} from "./comment-content.mjs";
-import { pageSpans } from "./richtext-spans.mjs";
+} from "./comment-content.ts";
+import { pageSpans } from "./richtext-spans.ts";
 import { unmarkedSpans } from "./richtext-test-support.mjs";
-import { parseAgentMarkdown } from "./markdown-import.mjs";
-import { schema, Paragraph, PagesImage } from "./wordgard-doc.mjs";
+import { parseAgentMarkdown } from "./markdown-import.ts";
+import { schema, Paragraph, PagesImage } from "./wordgard-doc.ts";
 import { Leaf } from "wordgard/doc";
 
 const identity = { principal: "fixture", displayName: "Writer", driver: "Test" };

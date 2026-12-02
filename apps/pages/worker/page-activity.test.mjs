@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { blockAddress } from "../model/addresses.ts";
 import { PageActivity, ACTIVITY_LIMITS } from "./page-activity.mjs";
 import { pageAccess } from "./access.mjs";
 

@@ -10,7 +10,7 @@ import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { PageSession } from "./session.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { encodeSnapshot, writeLocalPage } from "./local-pages.ts";
 import { reject } from "../shared/machine.ts";
 import { loadTable, runTable } from "../shared/machine-test.ts";

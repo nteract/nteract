@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import "fake-indexeddb/auto";
 import { VirtualTimeScheduler } from "rxjs";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.ts";
-import { WRITER_LIMITS } from "../model/author.mjs";
+import { WRITER_LIMITS } from "../model/author.ts";
 import { MemoryByteStore } from "../sync/doc-store.ts";
 import { SyncHost } from "../sync/host.ts";
 import {

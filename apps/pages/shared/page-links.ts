@@ -6,7 +6,7 @@
 // public origin as `base`.
 //
 // A link counts only when all of these hold:
-// - `safeUrl(href)` (model/marks.mjs): no spaces or control characters, and no
+// - `safeUrl(href)` (model/marks.ts): no spaces or control characters, and no
 //   scheme other than http(s), mailto or tel. A script URL never counts.
 // - Resolved against `base`, its origin is exactly `base`'s. URL parsing
 //   lowercases the scheme and host and drops a default port, so
@@ -23,7 +23,7 @@
 //   `/p/<id>/meta.json` or `/project/<id>/meta.json`, reads as missing.
 //
 // This module has no DOM or editor dependencies; the Worker can import it.
-import { safeUrl } from "../model/marks.mjs";
+import { safeUrl } from "../model/marks.ts";
 import { readPageRoute } from "./routes.ts";
 
 /**

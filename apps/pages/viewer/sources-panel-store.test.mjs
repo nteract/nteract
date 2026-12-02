@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { Store } from "./store.ts";
 import {
@@ -17,8 +17,8 @@ import {
   initializePage,
   applyPageOperation,
   orderedBlockIds,
-} from "../model/page.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+} from "../model/page.ts";
+import { blockAddress } from "../model/addresses.ts";
 
 /** Each insert in `operations` in a block of its own, after the last block. */
 function appendBlocks(draft, operations) {

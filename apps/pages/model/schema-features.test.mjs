@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import featureFile from "./features.json" with { type: "json" };
-import { MARK_REGISTRY } from "./marks.mjs";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { applyComment } from "./comments.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { MARK_REGISTRY } from "./marks.ts";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { applyComment } from "./comments.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 import { newCommentsDoc } from "./comments-test-support.mjs";
 import {
   BUILD_FEATURES,
@@ -24,7 +24,7 @@ import {
   spanFeatures,
   stampFeatures,
   unsupportedFeatures,
-} from "./schema-features.mjs";
+} from "./schema-features.ts";
 
 // A test-only registry: highlight and native tables become non-baseline, on
 // top of the real features.

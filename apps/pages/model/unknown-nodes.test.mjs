@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import {
   blockMarkdown,
   markdownlessNode,
@@ -11,10 +11,10 @@ import {
   textPath,
   unknownNodeNotice,
   validateRichSpans,
-} from "./richtext.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { pagePreview } from "./page-preview.mjs";
+} from "./richtext.ts";
+import { projectReadContent } from "./read-content.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { pagePreview } from "./page-preview.ts";
 
 const S = (value) => new A.ImmutableString(value);
 function withUnknown(source, marker, at) {

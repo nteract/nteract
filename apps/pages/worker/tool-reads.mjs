@@ -1,19 +1,19 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { orderedBlockIds } from "../model/order.mjs";
-import { agentBlock, projectReadContent } from "../model/read-content.mjs";
-import { projectReadComments } from "../model/read-comments.mjs";
-import { documentFeatures } from "../model/schema-features.mjs";
-import { listSources, readSource } from "../model/sources-doc.mjs";
+import { orderedBlockIds } from "../model/order.ts";
+import { agentBlock, projectReadContent } from "../model/read-content.ts";
+import { projectReadComments } from "../model/read-comments.ts";
+import { documentFeatures } from "../model/schema-features.ts";
+import { listSources, readSource } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
-import { readView, viewSummary } from "../model/view-doc.mjs";
+import { readView, viewSummary } from "../model/view-doc.ts";
 import { validViewId, viewType } from "../shared/views.ts";
 import { presenceFor } from "./read-presence.mjs";
 
 /**
  * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
  * @typedef {import("../types/pages.d.ts").SourcesDoc} SourcesDoc
- * @typedef {import("../model/view-doc.mjs").ViewRecordDoc} ViewRecordDoc
+ * @typedef {import("../model/view-doc.ts").ViewRecordDoc} ViewRecordDoc
  * @typedef {import("./read-presence.mjs").Roster} PresenceSnapshot
  * @typedef {{
  *   heads: (doc: string, handle: unknown, name?: string) => Promise<string[]>;

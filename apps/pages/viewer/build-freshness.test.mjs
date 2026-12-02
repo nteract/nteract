@@ -12,7 +12,7 @@ import {
 import * as Automerge from "@automerge/automerge";
 import { observeResponses, request } from "./request.ts";
 import { CLOSE_DRAIN_MS, PageSession } from "./session.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { SessionHost } from "./session-host.ts";
 import { FakeSession, deferred, manualTimers } from "./session-fixture.ts";
 import { setFlagsFromString } from "node:v8";

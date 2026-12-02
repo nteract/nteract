@@ -4,8 +4,8 @@ import * as A from "@automerge/automerge";
 import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { checkView, readView, setView, viewGenesis, viewSummary } from "../model/view-doc.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { checkView, readView, setView, viewGenesis, viewSummary } from "../model/view-doc.ts";
 import { anywidgetPlan } from "../viewer/anywidget-view.ts";
 const { preparePayload } = await import(
   new URL("./payload.mjs", import.meta.resolve("@nteract/output-frame"))

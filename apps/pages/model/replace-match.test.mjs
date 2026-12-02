@@ -7,12 +7,12 @@ import {
   applyPageOperation,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
-import { projectComments } from "./comments.mjs";
+} from "./page.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { richDoc, textPath } from "./richtext.mjs";
-import { MAX_PASSAGE_BLOCK_LENGTH, textSplices } from "./replace-match.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { richDoc, textPath } from "./richtext.ts";
+import { MAX_PASSAGE_BLOCK_LENGTH, textSplices } from "./replace-match.ts";
+import { blockAddress } from "./addresses.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Original" }));

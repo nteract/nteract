@@ -5,9 +5,9 @@ import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.ts";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { BUILD_FORMATS } from "../model/document-types.mjs";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { BUILD_FORMATS } from "../model/document-types.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { framePipe } from "../sync/wire.ts";
@@ -15,8 +15,8 @@ import { Page } from "./index.mjs";
 import { HOST_SENDER_ID, PlainByteStore } from "./plain-sync.mjs";
 import { documentMutation, operationKey } from "./mutations.mjs";
 import { headsFor } from "./revisions.mjs";
-import { applyComment } from "../model/comments.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+import { applyComment } from "../model/comments.ts";
+import { blockAddress } from "../model/addresses.ts";
 
 class Storage {
   values = new Map();

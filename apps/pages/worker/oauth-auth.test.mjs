@@ -6,9 +6,9 @@ import { secretHash, createServerAppSession } from "@nteract/session";
 import worker, { Page, Catalog } from "./index.mjs";
 import { authenticate } from "./auth.mjs";
 import { DocumentPolicy } from "./policy.mjs";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+import { blockAddress } from "../model/addresses.ts";
 import {
   exchangeAuthorizationCode,
   issueAuthorizationCode,
@@ -18,7 +18,7 @@ import {
 } from "./oauth-store.mjs";
 import { plainStub } from "./plain-stub.mjs";
 import { headsFor } from "./revisions.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 
 const origin = "https://page10.example";
 const resource = `${origin}/mcp`;

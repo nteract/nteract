@@ -1,4 +1,4 @@
-import { REJECTION, admitCommentChanges } from "../model/comment-authority.mjs";
+import { REJECTION, admitCommentChanges } from "../model/comment-authority.ts";
 import { Refusal } from "./host.ts";
 
 export type HostConnection = import("./host.ts").HostConnection;
@@ -22,7 +22,7 @@ export const BLOCKING: Set<string> = new Set(
 
 /**
  * Admission for a comments document, with SyncHost's `admit` signature: the
- * comment rules (model/comment-authority.mjs), run on the changes a sync
+ * comment rules (model/comment-authority.ts), run on the changes a sync
  * message would add, before anything is stored. The caller routes only
  * comments documents here; the worker's comments type module does
  * (worker/document-modules.mjs). A blocking refusal is fatal; the host's

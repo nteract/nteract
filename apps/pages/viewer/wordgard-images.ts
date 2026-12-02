@@ -1,7 +1,7 @@
 import { Elt } from "wordgard/doc";
 import { Decoration, Widget } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
-import { validAlignment } from "../model/node-registry.mjs";
+import { validAlignment } from "../model/node-registry.ts";
 import { COMMENT_ACCESS_EVENT, embedDiscussion } from "./embed-discussion.ts";
 import { PagesImage } from "./wordgard-model.ts";
 import { imageLifecycle } from "./image-lifecycle.ts";

@@ -4,19 +4,19 @@ import {
   resolveProgressTargets,
   validatePeerSelection,
   resolvePeerSelection,
-} from "../model/presence.mjs";
+} from "../model/presence.ts";
 import { HttpError } from "./auth.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { AGENT_PRESENCE, expiry, idleAt, transition } from "../model/agent-presence.mjs";
+import { blockAddress } from "../model/addresses.ts";
+import { AGENT_PRESENCE, expiry, idleAt, transition } from "../model/agent-presence.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
- * @typedef {import("../model/presence.mjs").ProgressAnchor} ProgressAnchor
- * @typedef {import("../model/presence.mjs").ResolvedProgressTarget} ResolvedProgressTarget
- * @typedef {import("../model/presence.mjs").PeerSelectionPayload} PeerSelectionPayload
- * @typedef {import("../model/presence.mjs").ResolvedPeerSelection} ResolvedPeerSelection
- * @typedef {import("../model/agent-presence.mjs").AgentPresenceRecord} AgentPresenceRecord
- * @typedef {import("../model/agent-presence.mjs").AgentPresenceTarget} AgentPresenceTarget
+ * @typedef {import("../model/presence.ts").ProgressAnchor} ProgressAnchor
+ * @typedef {import("../model/presence.ts").ResolvedProgressTarget} ResolvedProgressTarget
+ * @typedef {import("../model/presence.ts").PeerSelectionPayload} PeerSelectionPayload
+ * @typedef {import("../model/presence.ts").ResolvedPeerSelection} ResolvedPeerSelection
+ * @typedef {import("../model/agent-presence.ts").AgentPresenceRecord} AgentPresenceRecord
+ * @typedef {import("../model/agent-presence.ts").AgentPresenceTarget} AgentPresenceTarget
  * @typedef {{
  *   principal: string;
  *   displayName: string;
@@ -71,7 +71,7 @@ export const ACTIVITY_LIMITS = Object.freeze({
 const iso = (time) => new Date(time).toISOString();
 /**
  * A resolved presence target or selection as an agent reads it: its block
- * named by the block's id (model/addresses.mjs), null once the block is gone.
+ * named by the block's id (model/addresses.ts), null once the block is gone.
  * Browsers and the stored records name the block by its key.
  * @param {PageDoc} doc
  * @param {{ block_id: string | undefined; [key: string]: unknown }} target

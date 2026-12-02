@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import * as A from "@automerge/automerge";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { plainPeer } from "./plain-peer.mjs";
 import { mobileCommentWalkthrough } from "./mobile-comment-walkthrough.mjs";
 import { expectPendingInvite } from "./sharing-rows.mjs";

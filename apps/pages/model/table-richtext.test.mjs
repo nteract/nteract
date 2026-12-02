@@ -7,9 +7,9 @@ import {
   textPath,
   validateRich,
   blockMarkdown,
-} from "./richtext.mjs";
+} from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { decode, encode } from "./wordgard-doc.mjs";
+import { decode, encode } from "./wordgard-doc.ts";
 
 test("tables nested in quotes and lists retain every row inside their container", () => {
   for (const source of [

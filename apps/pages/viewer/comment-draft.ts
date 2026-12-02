@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge/slim";
-import { selectionContext } from "../model/comments.mjs";
+import { selectionContext } from "../model/comments.ts";
 import { draftComment, hasDraftText } from "./comment-composer.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;

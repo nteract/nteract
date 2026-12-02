@@ -10,8 +10,8 @@ import { interpretAsDocumentId } from "./automerge-url.ts";
  * origin: these documents belong to the deployment that holds the Page. The
  * UUID is derived from the Page ID and the document's label, so a host that
  * creates the document, crashes, and creates it again gets the same document,
- * and its deterministic genesis (model/comments-doc.mjs,
- * model/sources-doc.mjs, model/view-doc.mjs) stores the same first change.
+ * and its deterministic genesis (model/comments-doc.ts,
+ * model/sources-doc.ts, model/view-doc.ts) stores the same first change.
  *
  * The Page record names the comments document's UUID as `comments_doc`. A
  * Page record written without the field by a racing update still finds the

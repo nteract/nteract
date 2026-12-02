@@ -3,15 +3,15 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { resolvePeerSelection } from "../model/presence.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
+import { resolvePeerSelection } from "../model/presence.ts";
+import { blockAddress } from "../model/addresses.ts";
 import worker, { Page } from "./index.mjs";
 import { DocumentPolicy } from "./policy.mjs";
 import { authenticate } from "./auth.mjs";
 import { plainStub } from "./plain-stub.mjs";
 import { headsFor } from "./revisions.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 class Storage {

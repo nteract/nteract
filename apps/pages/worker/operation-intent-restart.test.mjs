@@ -8,7 +8,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { readRevision } from "./operation-journal.mjs";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { proposeAccessUpdate, pageState } from "./access.mjs";
 import { countCapacity, lifecycleSlot, projectLifecycle } from "./catalog.mjs";
 import { Catalog, Page, lifecycleBounds } from "./index.mjs";

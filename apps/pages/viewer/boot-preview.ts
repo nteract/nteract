@@ -13,7 +13,7 @@ export type EarlyConnectPreview = {
 };
 
 /**
- * Whether a value has the shape model/page-preview.mjs produces.
+ * Whether a value has the shape model/page-preview.ts produces.
  */
 export function isPagePreview(value: unknown): value is BootPreviewData {
   if (!value || typeof value !== "object") return false;

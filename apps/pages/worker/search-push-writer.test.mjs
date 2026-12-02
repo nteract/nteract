@@ -3,8 +3,8 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { runTable } from "../shared/machine-test.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
-import { pageSearchSections } from "../model/search-sections.mjs";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { pageSearchSections } from "../model/search-sections.ts";
 import { retryDelay } from "./content-activity.mjs";
 import { SEARCH_PUSH_KEY } from "./search-push.mjs";
 import {
