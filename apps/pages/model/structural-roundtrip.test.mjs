@@ -118,6 +118,57 @@ test("independent editor trees survive Automerge storage and have distinct outli
   );
 });
 
+test("replacing generated nodes with their read-back Markdown preserves their tree and neighbors", () => {
+  const representable = pageTreeArbitrary({
+    maxDepth,
+    emptyParagraphs: false,
+    separateQuotes: true,
+  });
+  fc.assert(
+    fc.property(representable, (description) =>
+      freeing((keep) => {
+        const generated = toWordgardTree(description);
+        const lead = Paragraph.create([Leaf.text("Before", Mark.none)]);
+        const tail = Paragraph.create([Leaf.text("After", Mark.none)]);
+        const tree = schema.doc([lead, ...generated.content, tail]);
+        const { doc, id } = pageWith(tree);
+        keep(doc);
+        const outline = projectReadContent(doc).outline;
+        const targets = outline.slice(1, -1).map((node) => node.node_id);
+        const markdown = projectReadContent(doc, { node_ids: targets })
+          .nodes.map((node) => node.markdown)
+          .join("\n\n");
+        const replace = () =>
+          A.change(A.clone(doc), (draft) =>
+            applyPageOperation(draft, {
+              operation: "edit_page",
+              arguments: {
+                operations: [
+                  {
+                    op: "replace_nodes",
+                    node_id: targets[0],
+                    through_node_id: targets.at(-1),
+                    markdown,
+                  },
+                ],
+              },
+            }),
+          );
+        if (JSON.stringify(description).includes('"kind":"dataframe"')) {
+          assert.throws(replace, { code: "markdownless_node" });
+          return;
+        }
+        const after = keep(replace());
+        assert.deepEqual(snapshot(decode(A.spans(after, textPath(id))).doc), snapshot(tree));
+        const updated = projectReadContent(after).outline;
+        assert.equal(updated[0].node_id, outline[0].node_id);
+        assert.equal(updated.at(-1).node_id, outline.at(-1).node_id);
+      }),
+    ),
+    parameters,
+  );
+});
+
 test("targeted edits preserve unrelated node ids and comment anchors across generated structures", () => {
   fc.assert(
     fc.property(trees, (description) =>

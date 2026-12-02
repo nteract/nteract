@@ -41,12 +41,13 @@ export async function tool(cookie, operation, args, status = 200) {
   assert.equal(response.status, status, JSON.stringify(body));
   return body;
 }
+const finalMarkdown = "A second paragraph.\n\nThe **otter** crossed the garden.";
 if (process.argv.includes("--verify-restart")) {
   const { page_id } = JSON.parse(
     await readFile(new URL("../test-results/page.json", import.meta.url)),
   );
   const recovered = await tool(await login(), "read_page", { page_id });
-  assert.equal(recovered.blocks[0].markdown, "The **otter** crossed the garden.");
+  assert.equal(recovered.blocks[0].markdown, finalMarkdown);
   assert.equal(recovered.comments.length, 1);
   assert.equal(recovered.comments[0].selectionContext.status, "attached");
   console.log(JSON.stringify({ processRestartRecovery: true, page_id }));
@@ -178,7 +179,7 @@ const movedResult = await moveResponse.json();
 assert.equal(movedResult.result?.isError, undefined, JSON.stringify(movedResult));
 const moved = await tool(cookie, "read_page", { page_id: page.page_id });
 assert.equal(moved.blocks[0].node_id, current.blocks[0].node_id);
-assert.equal(moved.blocks[0].markdown, "A second paragraph.\n\nThe **otter** crossed the garden.");
+assert.equal(moved.blocks[0].markdown, finalMarkdown);
 assert.equal(moved.comments[0].selectionContext.status, "attached");
 
 console.log(

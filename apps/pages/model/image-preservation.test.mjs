@@ -21,21 +21,21 @@ const attrs = (doc) =>
     .filter((s) => s.type === "block" && String(s.value.type) === "image")
     .map((s) => s.value.attrs);
 const image = '![Diagram](https://example.com/image.png "Title")';
-function append(doc) {
+function append(doc, markdown = "After") {
   const after_node_id = nodeAddresses(doc, "one").at(-1);
   return A.change(doc, (draft) =>
     applyPageOperation(draft, {
       operation: "edit_page",
-      arguments: { operations: [{ op: "insert_markdown", after_node_id, markdown: "After" }] },
+      arguments: { operations: [{ op: "insert_markdown", after_node_id, markdown }] },
     }),
   );
 }
 test("opaque images do not turn ordinary dataframe-like links into dataframe nodes", () => {
   const link = `[Dataframe: report](/api/pages/11111111-1111-4111-8111-111111111111/assets/${"a".repeat(64)})`;
   for (const extra of [{}, { future: "x" }]) {
-    const doc = fixture(`${image}\n\n${link}`, extra);
-    const markdown = `${blockMarkdown(doc.blocks.one)}\n\nAfter`;
-    const changed = append(doc);
+    const doc = fixture(image, extra);
+    const markdown = `${blockMarkdown(doc.blocks.one)}\n\n${link}`;
+    const changed = append(doc, link);
     assert.equal(blockMarkdown(changed.blocks.one), markdown);
     assert.deepEqual(attrs(changed), attrs(doc));
     assert.ok(

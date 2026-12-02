@@ -2,7 +2,6 @@
 // local-sharing-e2e smoke scripts.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
 
 import type { Browser, BrowserContextOptions, BrowserType, Page } from "@playwright/test";
 
@@ -49,31 +48,30 @@ export async function smokeEnv({
     : process.env.PAGES_ORIGIN || defaultOrigin;
   const localOrigin = localSmokeOrigin(origin);
 
-  const output = await smokeOutput(defaultOutput);
-
   const keyFile = process.env.PAGES_E2E_KEY_FILE;
   if (requireKeys) assert.ok(keyFile, keyHint);
   const keys = keyFile ? JSON.parse(await readFile(keyFile, "utf8")) : null;
 
-  return { origin: localOrigin, output, keys };
+  return { origin: localOrigin, output: await smokeOutput(defaultOutput), keys };
 }
 
 /**
  * Launch headless Chromium, optionally pinning DNS to loopback only so a missed
  * route can never reach the public network.
  */
-export function launchSmokeBrowser({
+export async function launchSmokeBrowser({
   isolateNetwork = false,
-  engine = chromium,
+  engine,
   ...options
 }: {
   isolateNetwork?: boolean;
   engine?: BrowserType;
 } & NonNullable<Parameters<BrowserType["launch"]>[0]> = {}) {
-  return engine.launch({
-    ...options,
+  const browserType = engine ?? (await import("@playwright/test")).chromium;
+  return browserType.launch({
     headless: true,
-    ...(isolateNetwork ? { args: [...LOCAL_ONLY_BROWSER_ARGS] } : {}),
+    ...options,
+    ...(isolateNetwork ? { args: [...(options.args ?? []), ...LOCAL_ONLY_BROWSER_ARGS] } : {}),
   });
 }
 
@@ -189,6 +187,7 @@ export async function signIn(
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", email);
   await page.goto(authorize.href, { waitUntil: "domcontentloaded", timeout });
+  const { expect } = await import("@playwright/test");
   await expect(page.locator(".account-actions")).toBeVisible({ timeout });
   return page;
 }
