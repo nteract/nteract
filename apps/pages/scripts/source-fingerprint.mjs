@@ -164,7 +164,12 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
   // The walk covers these. Naming them fails the fingerprint when one is missing.
   for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
     add(path.join(app, name));
-  for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"])
+  for (const name of [
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "scripts/licenses/katex-fonts.txt",
+  ])
     if (existsSync(path.join(root, name))) add(path.join(root, name));
   const files = Object.fromEntries(
     [...inputs]

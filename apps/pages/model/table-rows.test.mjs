@@ -776,3 +776,29 @@ test("a short ragged row reads padded to the table's width", () => {
   assert.equal(short.markdown, "| a1 | b1 |  |");
   assert.equal(tableInfo(shortDoc).entry.summary.columns, 3);
 });
+
+test("replace_match and format_match with column on a table node_id name the table's row IDs", () => {
+  const doc = makePage(SAMPLE_TABLE);
+  const { tableId, rowIds } = tableInfo(doc);
+  for (const op of [
+    { op: "replace_match", node_id: tableId, column: "Status", replacement: "Done" },
+    {
+      op: "format_match",
+      node_id: tableId,
+      column: "Status",
+      match_text: "Open",
+      add: { strong: true },
+    },
+  ]) {
+    assert.throws(
+      () => edit(doc, [op]),
+      (error) => {
+        assert.equal(error.editReason, "field_invalid");
+        assert.match(error.message, /outline\.entries\[i\]\.rows\[\]\.node_id/);
+        assert.match(error.message, /not the table's node_id/);
+        for (const rowId of rowIds) assert.ok(error.message.includes(rowId), rowId);
+        return true;
+      },
+    );
+  }
+});

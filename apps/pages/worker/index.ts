@@ -1,5 +1,6 @@
 import type { LifecycleOperation as CatalogLifecycleOperation } from "./operation-intent.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
+import { PagesSecretsError, prepareQueuedPagesSecrets, withPagesSecrets } from "./sts-secrets.ts";
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import type { LocationEntry } from "../model/location.ts";
 import { pageDocument, commentsDocument, viewDocument } from "./page-document.ts";
@@ -50,6 +51,7 @@ import {
 import { checkViewBindings, readView, setView, validateViewOperation } from "../model/view-doc.ts";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
 import { inlineSourceArguments, storeInlineSources } from "./inline-sources.ts";
+import { SourceBytesCache } from "./source-bytes.ts";
 import { MAX_VIEWS, validViewId } from "../shared/views.ts";
 import { viewDocUuid } from "../shared/document-ids.ts";
 import {
@@ -299,7 +301,7 @@ import {
   withTimeout,
 } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
-import { deleteUploadedAssets, imageAssetKey, requireStoredDatasetAsset } from "./image-assets.ts";
+import { deleteUploadedAssets, requireStoredDatasetAsset } from "./image-assets.ts";
 import { DatasetCopyRequired, checkHintedAssets, copyRequiredResponse } from "./dataset-copies.ts";
 import {
   appendPosition,
@@ -747,11 +749,14 @@ export class Catalog {
       },
     }));
   }
-  fetch(request: Request) {
+  async fetch(request: Request) {
     // catalog-lanes.ts says which requests skip the serial queue and why.
     const lane = catalogLane(request);
-    if (lane === "location") return this.location(request);
-    if (lane === "discovery") return this.run(request);
+    if (lane === "location" || lane === "discovery") {
+      const answer = lane === "location" ? this.location(request) : this.run(request);
+      holdUntilSettled(this.ctx, answer);
+      return answer;
+    }
     // A gateway forward that asks for phase timings gets them back in an
     // internal header (server-timing.ts). `queue` is the wait for this
     // Catalog's serial queue; a `cards`, `search` or `inbox` request never
@@ -765,8 +770,9 @@ export class Catalog {
       const endQueue = timing.start("queue");
       started = this.queue(() => {
         endQueue();
-        return this.run(request);
+        return this.run(request, undefined, secrets);
       });
+      const secrets = prepareQueuedPagesSecrets(this.env);
     }
     // A request whose `run` returns `AfterQueue` finishes after the queue has
     // released it, and holds itself open until then (request-hold.ts). Every
@@ -785,6 +791,7 @@ export class Catalog {
    * own account, like every other Catalog route.
    */
   async location(request: Request) {
+    this.env = await withPagesSecrets(this.env);
     try {
       if (request.headers.has("authorization") || request.headers.has("cookie")) {
         const identity = await authenticate(request, this.env);
@@ -996,7 +1003,8 @@ export class Catalog {
    * `cards` request may only name `page_cards`, a `search` one only
    * `search_pages` or a search route, and an `inbox` one is always an inbox
    * route. */
-  async run(request: Request, { lane = "queued" } = {}) {
+  async run(request: Request, { lane = "queued" } = {}, secrets?: () => Promise<CatalogHostEnv>) {
+    this.env = await (secrets?.() ?? withPagesSecrets(this.env));
     try {
       const pathname = new URL(request.url).pathname;
       if (pathname === "/internal/space/access-changed") {
@@ -4589,6 +4597,8 @@ function restoredUsage(
     return { name: "open", nextAt: state.nextAt };
   return { name: state?.name === "waiting" ? "waiting" : "closed" };
 }
+const PAGE_ALARM_BACKOFF_KEY = "host/alarm-backoff";
+
 type HibernatedAttach = {
   ws: WorkerSocket;
   att: Attachment;
@@ -4629,6 +4639,7 @@ export class Page {
   declare browserWrites?: BrowserWrites;
   declare cardImageGuard?: CardImageGuard;
   declare datasetSummaries?: DatasetSummaries;
+  declare sourceBytes?: SourceBytesCache;
   declare pageCard?: PageCardWriter | null;
   declare searchPush?: SearchPushWriter | null;
   declare commentInbox?: CommentInboxWriter | null;
@@ -4641,11 +4652,14 @@ export class Page {
   declare wires: Set<SocketWire>;
   declare wirePrincipals: Map<SocketWire, string>;
   declare hibernated: Map<WorkerSocket, HibernatedEntry>;
+  declare recordedHibernatedCloses?: WeakSet<WorkerSocket>;
+  declare sweepingAlarmDeadlines?: boolean;
   declare hibernatedByConn: Map<PlainConnection, HibernatedEntry>;
   declare oidcSessionChecks: WeakMap<object, NonNullable<Attachment["sessionCheck"]>>;
   declare rehydrated: boolean;
   declare rehydrating: Promise<void> | null;
   declare scheduledAlarmAt: number | null | undefined;
+  declare alarmRetryAt: number | undefined;
   declare storedActivity: { epoch: string; revision: number } | null;
   declare tail: Promise<unknown>;
   declare startupState: import("./page-startup.ts").PageStartupState;
@@ -4682,6 +4696,7 @@ export class Page {
   declare policyMetadata: PageHostRecord | undefined;
   declare pendingLifecycle?: PendingLifecycle;
   declare datasetSummariesClosed: boolean | undefined;
+  declare sourceBytesClosed: boolean | undefined;
   declare deletionFinished: boolean | undefined;
 
   constructor(ctx: DurableObjectState, env: HostEnv) {
@@ -4705,8 +4720,13 @@ export class Page {
     // document is page-startup's `boot`: here for a record that needs it at
     // once, otherwise on the first request that needs the document.
     this.ready = this.ctx.blockConcurrencyWhile(async () => {
-      const metadata = await this.ctx.storage.get<PageHostRecord>("host/document");
-      const creation = await this.ctx.storage.get<PageCreationIntent>("host/creation");
+      const [metadata, creation, retry] = await Promise.all([
+        this.ctx.storage.get<PageHostRecord>("host/document"),
+        this.ctx.storage.get<PageCreationIntent>("host/creation"),
+        this.ctx.storage.get<{ at: number; failures: number }>(PAGE_ALARM_BACKOFF_KEY),
+      ]);
+      this.alarmRetryAt = retry?.at;
+      this.alarmFailures = retry?.failures;
       this.metadata = metadata;
       this.stepStartup({ type: "loaded", start: startupOf(metadata, creation) }, creation);
       if (this.booting) await this.booting;
@@ -5246,7 +5266,8 @@ export class Page {
   hasOpenSyncSockets() {
     return (
       (this.wires?.size ?? 0) > 0 ||
-      (typeof this.ctx?.getWebSockets === "function" && this.ctx.getWebSockets().length > 0)
+      (typeof this.ctx?.getWebSockets === "function" &&
+        this.ctx.getWebSockets().some((ws) => ws.readyState === WebSocket.OPEN))
     );
   }
 
@@ -5325,6 +5346,10 @@ export class Page {
 
   async scheduleNextAlarm({ throwOnError = false } = {}) {
     if (!this.supportsHibernation() || this.storageRefusal()) return;
+    if (this.alarmRetryAt !== undefined) {
+      await this.scheduleAlarmAt(this.nextAlarmDuringBackoff(this.alarmRetryAt), throwOnError);
+      return;
+    }
     const sockets = [];
     for (const entry of this.hibernated.values()) {
       if (entry.conn.closed) continue;
@@ -5341,6 +5366,10 @@ export class Page {
       projectLeaseState: this.projectLease?.state ?? null,
       now: Date.now(),
     });
+    await this.scheduleAlarmAt(target, throwOnError);
+  }
+
+  async scheduleAlarmAt(target: number | null, throwOnError: boolean) {
     if (target === null) {
       if (this.scheduledAlarmAt !== null) {
         this.scheduledAlarmAt = null;
@@ -5429,7 +5458,7 @@ export class Page {
       const parsed = [];
       let needsProject = false;
       for (const ws of sockets) {
-        if (this.hibernated.has(ws)) continue;
+        if (ws.readyState !== WebSocket.OPEN || this.hibernated.has(ws)) continue;
         let raw = null;
         try {
           raw = ws.deserializeAttachment?.();
@@ -5466,6 +5495,7 @@ export class Page {
       }
       let restored = 0;
       for (const { ws, att } of parsed) {
+        if (ws.readyState !== WebSocket.OPEN) continue;
         if (projectFailed && att.projectBound) {
           try {
             ws.close(4503, "project_lease_expired");
@@ -5568,6 +5598,7 @@ export class Page {
     this.hibernated.set(ws, entry);
     this.hibernatedByConn.set(conn, entry);
     conn.transport.onClose((detail) => {
+      this.markHibernatedCloseRecorded(ws);
       usageSession.event("close");
       flushUsage(this.env, this.ctx);
       this.hibernated.delete(ws);
@@ -5604,7 +5635,7 @@ export class Page {
         },
         this.env,
       );
-      void this.scheduleNextAlarm();
+      if (!this.sweepingAlarmDeadlines) void this.scheduleNextAlarm();
     });
     return entry;
   }
@@ -5622,6 +5653,7 @@ export class Page {
       }
       return;
     }
+    if (ws.readyState !== WebSocket.OPEN) return;
     const frame = entry.controller.deliverMessage(message);
     this.contentActivity?.pump();
     this.searchPush?.pump();
@@ -5652,52 +5684,73 @@ export class Page {
     this.commentInbox?.pump();
   }
 
+  markHibernatedCloseRecorded(ws: WorkerSocket) {
+    (this.recordedHibernatedCloses ??= new WeakSet()).add(ws);
+    try {
+      ws.serializeAttachment(null);
+    } catch {
+      /* The socket is already detached. */
+    }
+  }
+
   async webSocketClose(ws: WorkerSocket, code: number, reason: string) {
     await this.ready;
-    if (!this.rehydrated && this.hibernated.size === 0 && this.ctx.getWebSockets?.().length === 0) {
-      let raw = null;
-      try {
-        raw = ws.deserializeAttachment?.();
-      } catch {
-        raw = null;
-      }
-      const att = parseSocketAttachment(raw);
-      if (att) {
-        const syncUsage = {
-          surface: "browser-sync",
-          identity: att.identity,
-          labels: {},
-          pageId: this.metadata?.pageId ?? att.pageId,
-        };
-        const usageSession = new UsageSession({
-          ...syncUsage,
-          owner: this.metadata?.owner,
-          env: this.env,
-          ctx: this.ctx,
-        });
-        usageSession.state = restoredUsage(att.usageState);
-        usageSession.event("close");
-        logUsage(
-          {
-            action: "sync.close",
-            ...syncUsage,
-            latencyMs: Date.now() - att.started,
-            closeReason: "client_close",
-            outcome: "client_close",
-          },
-          this.env,
-        );
-        flushUsage(this.env, this.ctx);
-        if (att.joinedStored && !this.storageRefusal())
-          await this.ctx.storage.delete(socketJoinedKey(att.senderId)).catch(() => {});
-      }
-      this.scheduledAlarmAt = undefined;
-      await this.scheduleNextAlarm();
+    const entry = this.hibernated.get(ws);
+    if (entry) {
+      entry.controller.deliverClose(code, reason);
       return;
     }
-    await this.documentReady();
-    await this.ensureRehydrated();
-    this.hibernated.get(ws)?.controller.deliverClose(code, reason);
+    if (this.recordedHibernatedCloses?.has(ws)) return;
+    let att = null;
+    try {
+      att = parseSocketAttachment(ws.deserializeAttachment?.());
+    } catch {
+      /* The socket is already detached. */
+    }
+    if (att) this.recordUnattachedSocketClose(ws, att, Date.now(), "client_close");
+    if (!this.hasOpenSyncSockets()) {
+      this.scheduledAlarmAt = undefined;
+      await this.scheduleNextAlarm();
+    }
+  }
+
+  recordUnattachedSocketClose(
+    ws: WorkerSocket,
+    att: Attachment,
+    at: number,
+    closeReason: string,
+    closeCode?: number,
+  ) {
+    if (this.recordedHibernatedCloses?.has(ws)) return;
+    this.markHibernatedCloseRecorded(ws);
+    const syncUsage = {
+      surface: "browser-sync",
+      identity: att.identity,
+      labels: {},
+      pageId: this.metadata?.pageId ?? att.pageId,
+    };
+    const usageSession = new UsageSession({
+      ...syncUsage,
+      owner: this.metadata?.owner,
+      env: this.env,
+      ctx: this.ctx,
+      now: () => at,
+    });
+    usageSession.state = restoredUsage(att.usageState);
+    usageSession.event("close");
+    logUsage(
+      {
+        action: "sync.close",
+        ...syncUsage,
+        latencyMs: at - att.started,
+        closeCode,
+        closeReason,
+        outcome: closeReason,
+        now: new Date(at),
+      },
+      this.env,
+    );
+    flushUsage(this.env, this.ctx);
   }
 
   async webSocketError(ws: WorkerSocket) {
@@ -5712,14 +5765,78 @@ export class Page {
     this.hibernated.get(ws)?.controller.deliverError();
   }
 
+  /** During backoff only authorization deadlines may wake the host before the retry. */
+  nextAlarmDuringBackoff(retryAt: number, closeBy?: number) {
+    const now = Date.now();
+    let nextAt = retryAt;
+    const due = (reauthAt = Infinity, expiresAt = Infinity) => {
+      const deadline = Math.min(reauthAt, expiresAt);
+      if (closeBy !== undefined && deadline <= closeBy) return true;
+      nextAt = Math.min(nextAt, deadline);
+      return false;
+    };
+    for (const entry of this.hibernated.values()) {
+      if (
+        !entry.conn.closed &&
+        entry.ws.readyState === WebSocket.OPEN &&
+        due(entry.reauthAt, entry.conn.expiresAt)
+      ) {
+        void entry.wire.disconnect(4503, "temporarily_unavailable");
+      }
+    }
+    // A cold object has not restored its sockets. Use the persisted deadlines
+    // without rehydrating (which would resume sync without a valid keyring).
+    for (const ws of this.ctx.getWebSockets?.() ?? []) {
+      if (ws.readyState !== WebSocket.OPEN || this.hibernated.has(ws)) continue;
+      let attachment = null;
+      try {
+        attachment = parseSocketAttachment(ws.deserializeAttachment?.());
+      } catch {
+        // An unreadable attachment cannot establish an authorization deadline.
+      }
+      if (attachment ? !due(attachment.reauthAt, attachment.expiresAt) : closeBy === undefined)
+        continue;
+      if (attachment)
+        this.recordUnattachedSocketClose(ws, attachment, now, "temporarily_unavailable", 4503);
+      try {
+        ws.close(4503, "temporarily_unavailable");
+      } catch {
+        /* Already closed. */
+      }
+    }
+    return Math.max(now, nextAt);
+  }
+
+  sweepAlarmDeadlines(retryAt: number, closeBy: number) {
+    this.sweepingAlarmDeadlines = true;
+    try {
+      return this.nextAlarmDuringBackoff(retryAt, closeBy);
+    } finally {
+      this.sweepingAlarmDeadlines = false;
+    }
+  }
+
   /** Unified Durable Object alarm driving dwell ticks (`page.read`/`page.visit`),
    * Project safety-net lease renewal, periodic 60 s OIDC and organization
    * membership re-checks, and fail-closed expiry without resident timers. */
   async alarm() {
     this.scheduledAlarmAt = undefined;
     await this.ready;
-    if (!this.hasOpenSyncSockets()) return;
+    if (this.alarmRetryAt !== undefined) {
+      const now = Date.now();
+      if (now < this.alarmRetryAt) {
+        await this.scheduleAlarmAt(this.sweepAlarmDeadlines(this.alarmRetryAt, now), true);
+        return;
+      }
+      await this.ctx.storage.delete(PAGE_ALARM_BACKOFF_KEY);
+      this.alarmRetryAt = undefined;
+    }
+    if (!this.hasOpenSyncSockets()) {
+      this.alarmFailures = 0;
+      return;
+    }
     try {
+      this.env = await withPagesSecrets(this.env);
       await this.alarmPass();
       this.alarmFailures = 0;
     } catch (error) {
@@ -5728,13 +5845,20 @@ export class Page {
       // runtime stops retrying a failing one after a few tries. Arm the next
       // try here, backing off, for as long as sockets stay open. If arming
       // fails too, throw, so the runtime's own retries are left.
-      this.alarmFailures = (this.alarmFailures ?? 0) + 1;
-      const retryAt = Date.now() + alarmRetryDelay(this.alarmFailures);
+      const failures = (this.alarmFailures ?? 0) + 1;
+      this.alarmFailures = failures;
+      const retryAt = Date.now() + alarmRetryDelay(failures);
+      this.alarmRetryAt = retryAt;
+      if (error instanceof PagesSecretsError) this.sweepAlarmDeadlines(retryAt, retryAt);
       this.scheduledAlarmAt = retryAt;
       try {
-        await this.ctx.storage.setAlarm(retryAt);
+        await this.ctx.storage.transaction(async (txn) => {
+          await txn.put(PAGE_ALARM_BACKOFF_KEY, { at: retryAt, failures });
+          await txn.setAlarm(retryAt);
+        });
       } catch {
         this.scheduledAlarmAt = undefined;
+        this.alarmRetryAt = undefined;
         throw error;
       }
     }
@@ -6302,6 +6426,41 @@ export class Page {
       );
     } catch (error) {
       logFailure(error, "dataset-summary");
+      return null;
+    }
+  }
+
+  /** This Page host's byte-capped in-memory LRU of immutable text/module
+   * source bytes (source-bytes.ts), or null without a bucket or after purge. */
+  sourceBytesCache(): SourceBytesCache | null {
+    const bucket = this.env.PAGES_ASSETS;
+    if (!bucket || this.sourceBytesClosed) return null;
+    this.sourceBytes ??= new SourceBytesCache({
+      bucket,
+      pageId: loadedPageValue(this.metadata, "metadata").pageId,
+    });
+    return this.sourceBytes;
+  }
+
+  /** The UTF-8 text of one of this Page's text sources, served from the
+   * host's in-memory LRU when warm or fetched via a bounded R2 range read
+   * (at most `maxBytes` bytes). Advisory like datasetSummary: a missing
+   * bucket, missing object, failure or timeout leaves it out rather than
+   * failing the read. */
+  async sourceText(
+    assetId: string,
+    maxBytes: number,
+  ): Promise<{ text: string; truncated: boolean } | null> {
+    const cache = this.sourceBytesCache();
+    if (!cache) return null;
+    try {
+      return await withTimeout(
+        cache.readText(assetId, maxBytes),
+        DATASET_SUMMARY_TIMEOUT_MS,
+        "Source text read timed out",
+      );
+    } catch (error) {
+      logFailure(error, "source-text");
       return null;
     }
   }
@@ -7295,7 +7454,7 @@ export class Page {
     await this.ctx.storage.sync();
   }
 
-  fetch(request: Request) {
+  async fetch(request: Request) {
     // Permission changes/claims and HTTP mutations share one admission order.
     // Sync frames run directly through SyncHost's own queue. Both paths hold
     // the request until it settles (request-hold.ts): a save waits for heads
@@ -7319,7 +7478,7 @@ export class Page {
     // first (asset-uploads.ts), so it is screened before it may queue.
     const capability = hostUploadCapability(request);
     if (capability !== undefined) return settle(this.screenUpload(request, capability));
-    return settle(this.enqueue(request));
+    return this.enqueue(request);
   }
 
   /** Run `request` in admission order. A request that returns `AfterQueue`
@@ -7328,9 +7487,12 @@ export class Page {
    * `prepared` is what an earlier pass of the same request settled outside
    * the queue (`run` says what). */
   enqueue(request: Request, prepared?: PreparedAccess): Promise<Response> {
-    const next = this.tail.then(() => this.run(request, prepared));
+    const next = this.tail.then(() => this.run(request, prepared, secrets));
     this.tail = next.catch(() => {});
-    return next.then(finishPageRequest);
+    const answer = next.then(finishPageRequest);
+    holdUntilSettled(this.ctx, answer);
+    const secrets = prepareQueuedPagesSecrets(this.env);
+    return answer;
   }
 
   /** An upload capability's screen (asset-uploads.ts uploadScreen): only the
@@ -7362,7 +7524,12 @@ export class Page {
     await this.ctx.storage.delete("host/signer");
   }
 
-  async run(request: Request, prepared?: PreparedAccess): Promise<Response | AfterQueue<Response>> {
+  async run(
+    request: Request,
+    prepared?: PreparedAccess,
+    secrets?: () => Promise<HostEnv>,
+  ): Promise<Response | AfterQueue<Response>> {
+    this.env = await (secrets?.() ?? withPagesSecrets(this.env));
     const url = new URL(request.url);
     const admissionRoute = ADMISSION_ROUTES.includes(url.pathname);
     let admissionIdentity: PageIdentity | undefined;
@@ -7985,6 +8152,7 @@ export class Page {
             commentsDoc: this.commentsView(),
             sourcesDoc: this.sourcesView(),
             datasetSummary: (assetId) => this.datasetSummary(assetId),
+            sourceText: (assetId, maxBytes) => this.sourceText(assetId, maxBytes),
             views: this.viewReads(),
             revisions: this.revisionTable(),
             writers: (changes) =>
@@ -8755,6 +8923,8 @@ export class Page {
               loadedPageValue(this.metadata, "metadata").pageId,
               inline,
             );
+            const cache = this.sourceBytesCache();
+            if (cache) for (const [assetId, { bytes }] of inline) cache.put(assetId, bytes);
             for (const assetId of inline.keys()) await checkAsset({ assetId });
           }
           // Each loaded view that follows a module this batch changes is
@@ -8885,15 +9055,11 @@ export class Page {
   }
 
   /** A reader of module imports for one write's import check, over this
-   * Page's stored assets (view-imports.ts createModuleReader). */
+   * Page's warm source-bytes LRU with R2 fallback (view-imports.ts). */
   moduleReader() {
-    const bucket = this.env.PAGES_ASSETS;
+    const cache = this.sourceBytesCache();
     return createModuleReader({
-      get:
-        typeof bucket?.get === "function"
-          ? (assetId) =>
-              bucket.get(imageAssetKey(loadedPageValue(this.metadata, "metadata").pageId, assetId))
-          : undefined,
+      get: cache ? (assetId) => cache.readModuleObject(assetId) : undefined,
       onError: (error) => logFailure(error, "view-module-read"),
     });
   }
@@ -9479,9 +9645,11 @@ export class Page {
           await loadedPageValue(this.repo, "document repository").delete(documentId);
         this.dropSources();
         this.dropViews();
-        // Before the asset prefix goes, so no summary lands after it.
+        // Before the asset prefix goes, so no summary or cached bytes land after it.
         this.datasetSummariesClosed = true;
         this.datasetSummaries?.close();
+        this.sourceBytesClosed = true;
+        this.sourceBytes?.close();
         await this.deleteAssets();
         await loadedPageValue(this.plain, "sync host").forget(
           [

@@ -349,7 +349,7 @@ ${part.authErrorItems}
   the file instead.
   Fix the request.
 - source_not_found (404): no source has that source_id on this Page. To
-  create it, send set_source with source_revision null.
+  create it, send set_source with source_revision null (or omit source_revision).
 - stale_source (409): the source changed since you read it, or exists
   already. The refusal carries source_id and its current source_revision.
 - invalid_view, unknown_source, unknown_source_revision, view_limit (400),
@@ -773,7 +773,7 @@ the tool call itself. Pass page_id and the file descriptor the client supplied:
 file has download_url and file_id, with optional mime_type and file_name. The
 tool advertises openai/fileParams, which is how ChatGPT attaches a file today;
 do not invent a download URL from its file ID.
-The current importer accepts only HTTPS files.oaiusercontent.com downloads and
+The current importer accepts direct HTTPS downloads from subdomains of oaiusercontent.com and
 does not follow redirects or accept arbitrary remote URLs. Do not pass base64
 image data, a local/sandbox path, or a temporary ChatGPT link as the document's
 image reference.
@@ -903,8 +903,10 @@ file and name its asset_id instead:
 \`\`\`
 
 source_id is 1 to 64 lowercase letters, digits, - and _, starting with a
-letter; a few names are reserved, and their refusal lists them. name is 1 to
-200 characters with no control characters such as a newline. source_revision is null to create the source, or the source_revision
+letter; a few names are reserved, and their refusal lists them. name is optional
+(1 to 200 characters with no control characters such as a newline; defaults to
+source_id on create or keeps the existing name on update). source_revision is
+null or omitted to create the source, or the source_revision
 you last read to change it; anything else is stale_source with the current
 one. Pages counts revisions per source: "1", then one more per write. An
 asset_id names an asset uploaded to this Page, and Pages records its media type.
@@ -924,7 +926,9 @@ in UTC, and an infinite bound "Infinity" or "-Infinity". bounds_exact is
 false when the writer cut a text bound short. columns stops early, with
 columns_truncated true, after 200 columns, 32 KiB, or what max_bytes
 leaves; column_count counts them all. summary is null for other asset types or when the footer can't
-be read. It also has producer: kind, at (when it was set) and by (who set it: principal,
+be read. For text sources (text/csv, application/json, text/javascript,
+text/css), source_id also returns inline text bounded by max_bytes (with
+truncated: true if larger). It also has producer: kind, at (when it was set) and by (who set it: principal,
 displayName, driver, and agent {name, model} when the writing client asserted
 one). Its history lists the source's newest 50 revisions, oldest first, each
 {revision, name, media_type, asset_id, at, by}; history_truncated is true
@@ -981,7 +985,9 @@ view_id follows the source_id rules. The spec reads data only by name,
 {"name": "<data name>"}, and data maps exactly those names to sources:
 {source_id} follows the source's current revision, {source_id, revision} pins
 one its history still holds. A data name is 1 to 64 letters, digits, _ and -,
-starting with a letter or _; a view binds at most 32. view_revision is null to create, or the
+starting with a letter or _; a view binds at most 32. title is optional
+(defaults to view_id on create or keeps the existing title on update).
+view_revision is null or omitted to create, or the
 view_revision you read to rewrite the view; the receipt names the new
 view_revision. A Page holds up to 10 views.
 
@@ -1381,7 +1387,10 @@ are body-free tombstones; message_count includes them. Comment author labels are
 editable document content, not a verified audit trail.
 
 Explicit read options use a default response budget of 131072 JSON bytes;
-max_bytes can be 4096–262144. A plain read_page({page_id}) keeps its original
+max_bytes can be 4096–262144. On a mixed read it covers the text payload and
+image references. Image attachments have a separate combined limit of 5 MiB
+before base64 encoding. Outline-only reads list references. To receive image
+bytes, omit include_content:false. A plain read_page({page_id}) keeps its original
 unbounded response for clients with cached tool definitions. The outline page may
 contain fewer than outline_limit entries to fit the budget; follow next_offset.
 An oversized read returns read_budget_exceeded plus a bounded, explicitly paginated
@@ -1799,9 +1808,14 @@ For example, a 2025-11-25 tools/call uses this JSON-RPC shape:
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_pages","arguments":{}}}
 \`\`\`
 
-The same operations and guards apply. Results contain JSON in content[].text
-and the same object in structuredContent; check result.isError even when HTTP
-succeeds. Error codes are listed under "Error codes" near the top.
+The same operations and guards apply. To inspect an image, call read_page_image
+with its asset_id from the read_page outline and the same page_id or project_id.
+A successful call returns an MCP image content block. For a mixed response, use
+read_page with include_images:true. Its text block comes first, followed by
+the selected Page's distinct light images in image_asset_ids order (up to four,
+5 MiB combined). Use section or node_ids to narrow the passage. Other results contain JSON
+in content[].text and the same object in structuredContent. Always check result.isError
+even when HTTP succeeds. Error codes are listed under "Error codes" near the top.
 
 ${part.toolAnnotationsParagraph}
 

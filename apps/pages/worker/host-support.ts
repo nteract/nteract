@@ -244,8 +244,22 @@ export const PAGE_CARD_STORE_TIMEOUT_MS = 10_000;
 export const PAGE_CARD_DELETE_TIMEOUT_MS = 2_000;
 /** How long a permanent deletion waits for its uploaded assets to go. */
 export const ASSET_DELETE_TIMEOUT_MS = 10_000;
-/** How long a read waits on a dataset's summary before leaving it out. */
+/** How long a read waits on a dataset summary or inline source text before leaving it out. */
 export const DATASET_SUMMARY_TIMEOUT_MS = 5_000;
+/** Longest valid UTF-8 prefix of `bytes` within `limit` bytes (never cuts
+ * through a multi-byte sequence, including when `bytes` itself was already
+ * sliced to `limit` bytes). */
+export function utf8Prefix(bytes: Uint8Array, limit: number): Uint8Array {
+  let end = Math.min(bytes.byteLength, Math.max(0, Math.trunc(limit)));
+  let start = end;
+  while (start > 0 && start > end - 4 && (bytes[start - 1] & 0xc0) === 0x80) start--;
+  if (start > 0 && start > end - 4) {
+    const lead = bytes[start - 1];
+    const needed = lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : 4;
+    if (end - (start - 1) < needed) end = start - 1;
+  }
+  return bytes.subarray(0, end);
+}
 /** Budgets for reading Page lifecycles while the Catalog queue waits. */
 export const lifecycleBounds = { readMs: 2000, passMs: 5000, concurrency: 4 };
 export const lifecycleUnsettled = () =>

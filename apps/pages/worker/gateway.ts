@@ -1,3 +1,4 @@
+import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { isMap } from "../model/view-record.ts";
 import {
   anonymousToolList,
@@ -21,6 +22,8 @@ import {
   serverOidcSessionStatus,
 } from "@nteract/session";
 import { sessionKeysFailure } from "./session-keys.ts";
+import { PagesSecretsError, withPagesSecrets } from "./sts-secrets.ts";
+import type { BundleBinding } from "./sts-secrets.ts";
 import { authsuConfigFailure } from "./authsu-config.ts";
 import { httpsRedirect, withTransportSecurity } from "./transport-security.ts";
 import {
@@ -114,7 +117,12 @@ import {
 import { listArguments, tagFromSegment } from "./rest-api.ts";
 import { catalogIndexTimeouts } from "./catalog-index.ts";
 import { validPageId } from "./registration.ts";
-import { authenticateAssets, handleImageAssets, privateImageResponse } from "./image-assets.ts";
+import {
+  readPageImage,
+  authenticateAssets,
+  handleImageAssets,
+  privateImageResponse,
+} from "./image-assets.ts";
 import {
   COPY_REQUIRED_HEADER,
   copyHintedDatasets,
@@ -163,6 +171,12 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string;
     PAGES_LIBRARY_ORIGIN?: string;
     PAGES_OUTPUT_FRAME_URL?: string;
+    STS?: BundleBinding;
+    PAGES_SECRETS_SOURCE?: string;
+    NOTEBOOK_CLOUD_APP_SESSION_KEYS?: string;
+    PAGES_KILO_EXCHANGE_SECRET?: string;
+    PAGES_SLACK_BOT_TOKEN?: string;
+    PAGES_SLACK_SIGNING_SECRET?: string;
   };
 function strings(value: unknown): string[] {
   return Array.isArray(value)
@@ -187,6 +201,7 @@ const operations = new Set([
   ...INBOX_OPERATIONS,
   "create_page",
   "read_page",
+  "read_page_image",
   "read_page_changes",
   "list_page_comments",
   "read_page_presence",
@@ -301,6 +316,7 @@ const READ_OPERATIONS = [
   "search_pages",
   "list_comment_inbox",
   "read_page",
+  "read_page_image",
   "read_page_changes",
   "list_page_comments",
   "read_page_presence",
@@ -432,6 +448,12 @@ async function invoke(
         args = await resolveProjectContent(env, { ...args, project_id: projectId }, signal);
       }
       const pageId = directPageId ?? requirePageIdArgument(args.page_id);
+      if (operation === "read_page_image") {
+        const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);
+        if (!access.ok) return bufferedResponse(access, signal);
+        const image = await readPageImage(env.PAGES_ASSETS, pageId, args.asset_id, signal);
+        return json(image);
+      }
       if (operation === ASSET_UPLOAD_OPERATION && Object.hasOwn(args, "file")) {
         if (Object.keys(args).some((key) => !["page_id", "file", "source"].includes(key)))
           throw new HttpError(
@@ -525,6 +547,30 @@ async function invoke(
         body.kind = "project";
         body.project_id = projectId;
       } else await locationView(request, env, body, signal);
+      if (
+        operation === "read_page" &&
+        args.include_images === true &&
+        Array.isArray(body.image_asset_ids)
+      ) {
+        if (body.image_asset_ids.length) {
+          const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);
+          if (!access.ok) return bufferedResponse(access, signal);
+        }
+        let remaining = IMAGE_MAX_BYTES;
+        const images = [];
+        for (const assetId of body.image_asset_ids) {
+          const { size, ...image } = await readPageImage(
+            env.PAGES_ASSETS,
+            pageId,
+            assetId,
+            signal,
+            remaining,
+          );
+          remaining -= size;
+          images.push(image);
+        }
+        body.image_content = images;
+      }
       return json(body, response.status);
     },
     { safe },
@@ -894,21 +940,44 @@ export default {
       // build's revision past the response.
       const library = await libraryCatalogResponse(request, env, ctx);
       if (library) return withTransportSecurity(request, library);
-      const misconfigured = sessionKeysFailure(env);
+      // The four runtime secrets come from the STS bundle on a deployment
+      // that binds it; a bundle this build cannot read fails the request
+      // instead of falling back to a Worker secret.
+      let secured: GatewayEnv;
+      try {
+        secured = await withPagesSecrets(env);
+      } catch (error) {
+        if (!(error instanceof PagesSecretsError)) throw error;
+        console.error("[pages-native]", {
+          service: "nteract-pages-native",
+          event: "config.secrets_unavailable",
+          reason: error.message,
+          timestamp: new Date().toISOString(),
+        });
+        return withTransportSecurity(
+          request,
+          Response.json(
+            { error: "Pages is misconfigured", code: "server_misconfigured" },
+            { status: 500, headers: { "cache-control": "no-store" } },
+          ),
+        );
+      }
+      const misconfigured = sessionKeysFailure(secured);
       if (misconfigured) return withTransportSecurity(request, misconfigured);
-      const authsuMisconfigured = authsuConfigFailure(env);
+      const authsuMisconfigured = authsuConfigFailure(secured);
       if (authsuMisconfigured) return withTransportSecurity(request, authsuMisconfigured);
       return withTransportSecurity(
         request,
-        advertiseBuild(request, await gateway.fetch(request, legibleEnv(env), ctx)),
+        advertiseBuild(request, await gateway.fetch(request, legibleEnv(secured), ctx)),
       );
     } finally {
       flushUsage(env, ctx);
     }
   },
   async scheduled(controller: Parameters<typeof runScheduled>[0], env: GatewayEnv) {
-    assertSessionKeyring(env);
-    await runScheduled(controller, env);
+    const secured = await withPagesSecrets(env);
+    assertSessionKeyring(secured);
+    await runScheduled(controller, secured);
   },
 };
 

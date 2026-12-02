@@ -5,6 +5,7 @@ import { projectReadComments } from "../model/read-comments.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { readView, viewSummary } from "../model/view-doc.ts";
 import { validViewId, viewType } from "../shared/views.ts";
 import { presenceFor } from "./read-presence.ts";
@@ -26,6 +27,10 @@ export type DatasetSummary = {
   columns_truncated?: boolean;
   [key: string]: unknown;
 };
+export type SourceText = {
+  text: string;
+  truncated: boolean;
+};
 export type OutlinePage = {
   entries: unknown[];
   total: number;
@@ -44,6 +49,7 @@ export type ReadToolOptions = {
   sourcesDoc?: A.Doc<SourcesDoc> | null;
   views?: ViewReads | null;
   datasetSummary?: (assetId: string) => Promise<DatasetSummary | null>;
+  sourceText?: (assetId: string, maxBytes: number) => Promise<SourceText | null>;
 };
 
 export const DEFAULT_READ_BYTES = 128 * 1024;
@@ -68,6 +74,7 @@ const selectorKeys = [
   "search",
   "context_nodes",
   "include_content",
+  "include_images",
   "comments",
   "outline_offset",
   "outline_limit",
@@ -176,28 +183,39 @@ function outlinePage(entries: unknown[], offset: number, limit: number): Outline
   };
 }
 
+/** Prefix length in UTF-16 code units that never splits a surrogate pair. */
+function safeUtf16Prefix(text: string, length: number): number {
+  if (length <= 0 || length >= text.length) return Math.max(0, Math.min(length, text.length));
+  const last = text.charCodeAt(length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? length - 1 : length;
+}
+
 /**
  * The sources a read_page asks for: `{ sources }` listing every source
- * for `sources: true`, `{ source }` with its dataset's summary, producer and
- * history for `source_id`, or both. A Page with no sources document lists
- * none. `datasetSummary(assetId)` is the host's: it resolves to the agent
- * summary (worker/dataset-summary.ts) or null, and never rejects.
+ * for `sources: true`, `{ source }` with its dataset's summary (or inline
+ * text for text sources), producer and history for `source_id`, or both. A
+ * Page with no sources document lists none. `datasetSummary(assetId)` and
+ * `sourceText(assetId, maxBytes)` are the host's: each resolves to the
+ * advisory payload or null, and never rejects.
  */
 async function sourcesRead(
   sourcesDoc: A.Doc<SourcesDoc> | null | undefined,
   { sources, source_id }: { sources?: unknown; source_id?: unknown },
   datasetSummary: ((assetId: string) => Promise<DatasetSummary | null>) | undefined,
+  sourceText: ((assetId: string, maxBytes: number) => Promise<SourceText | null>) | undefined,
+  maxBytes: number,
 ) {
   const source = source_id === undefined ? undefined : readSource(sourcesDoc, source_id as string);
   return {
     ...(sources === true && { sources: listSources(sourcesDoc) }),
-    ...(source && { source: await withSummary(source, datasetSummary) }),
+    ...(source && { source: await withSummary(source, datasetSummary, sourceText, maxBytes) }),
   };
 }
 
 /**
- * `source` with `summary` after its media type: the summary of the asset
- * it names now, or null without one.
+ * `source` with `summary` (and `text` for text sources) after its media type:
+ * the summary of the Parquet asset it names now, or null without one; inline
+ * text for `INLINE_SOURCE_MEDIA_TYPES` when available.
  */
 async function withSummary(
   source: {
@@ -209,16 +227,23 @@ async function withSummary(
     [key: string]: unknown;
   },
   datasetSummary: ((assetId: string) => Promise<DatasetSummary | null>) | undefined,
+  sourceText: ((assetId: string, maxBytes: number) => Promise<SourceText | null>) | undefined,
+  maxBytes: number,
 ) {
   const { producer, history, history_truncated, ...current } = source;
   const summary =
     datasetSummary && source.media_type === PARQUET_MEDIA_TYPE
       ? await datasetSummary(source.asset_id)
       : null;
-  // A copy: the read budget may trim its columns, and the host keeps the original.
+  const content =
+    sourceText && (INLINE_SOURCE_MEDIA_TYPES as readonly string[]).includes(source.media_type)
+      ? await sourceText(source.asset_id, maxBytes)
+      : null;
+  // A copy: the read budget may trim its columns or text, and the host keeps the original.
   return {
     ...current,
     summary: summary && { ...summary },
+    ...(content && { text: content.text, ...(content.truncated && { truncated: true }) }),
     producer,
     history,
     history_truncated,
@@ -309,6 +334,7 @@ export async function readTool(
     sourcesDoc,
     views,
     datasetSummary,
+    sourceText,
   }: ReadToolOptions = {} as ReadToolOptions,
 ): Promise<{ status: number; body: Record<string, unknown>; heads: string[] }> {
   const heads = A.getHeads(doc);
@@ -317,15 +343,23 @@ export async function readTool(
   // validate() refuses arguments that aren't an object.
   const argObj =
     args && typeof args === "object" && !Array.isArray(args)
-      ? (args as Record<string, unknown>)
+      ? { ...(args as Record<string, unknown>) }
       : {};
+  if (argObj.include_images === false) delete argObj.include_images;
   const { sources, source_id, views: listViews, view_id, ...contentArgs } = argObj;
   const sourceSelector = { sources, source_id };
   const viewSelector = { views: listViews, view_id };
   const readsSources = sources === true || source_id !== undefined;
   const readsViews = listViews === true || view_id !== undefined;
   const reads = async () => ({
-    ...(readsSources && (await sourcesRead(sourcesDoc, sourceSelector, datasetSummary))),
+    ...(readsSources &&
+      (await sourcesRead(
+        sourcesDoc,
+        sourceSelector,
+        datasetSummary,
+        sourceText,
+        settings.maxBytes,
+      ))),
     ...(readsViews && viewsRead(views, viewSelector)),
   });
   const summaries = {
@@ -398,6 +432,7 @@ export async function readTool(
         page_id: doc.page_id,
         title: doc.title,
         blocks: content.blocks,
+        ...(content.image_asset_ids && { image_asset_ids: content.image_asset_ids }),
         ...(content.nodes ? { nodes: content.nodes } : {}),
         outline: outline(),
         comments_mode: mode,
@@ -477,15 +512,16 @@ export async function readTool(
       bodyOutline.next_offset = bodyOutline.offset + bodyOutline.entries.length;
     }
   }
-  // A source's dataset summary is advisory: it gives up columns, from the
-  // end, before the read is refused.
+  // A source's dataset summary and inline text are bounded to fit max_bytes
+  // before the read is refused.
   const bodySource =
     body.source && typeof body.source === "object"
-      ? (body.source as { summary?: DatasetSummary | null })
+      ? (body.source as { summary?: DatasetSummary | null; text?: string; truncated?: boolean })
       : null;
   const summary = bodySource?.summary ?? null;
   if (!fits(body) && summary?.columns.length) {
     const columns = summary.columns;
+    summary.columns_truncated = true;
     let [low, high] = [0, columns.length];
     while (low < high) {
       const keep = Math.ceil((low + high) / 2);
@@ -494,13 +530,31 @@ export async function readTool(
       else high = keep - 1;
     }
     summary.columns = columns.slice(0, low);
-    summary.columns_truncated = true;
+  }
+  if (!fits(body) && typeof bodySource?.text === "string" && bodySource.text.length) {
+    const full = bodySource.text;
+    bodySource.truncated = true;
+    let [low, high] = [0, full.length];
+    while (low < high) {
+      const keep = Math.ceil((low + high) / 2);
+      bodySource.text = full.slice(0, safeUtf16Prefix(full, keep));
+      if (fits(body)) low = keep;
+      else high = keep - 1;
+    }
+    bodySource.text = full.slice(0, safeUtf16Prefix(full, low));
   }
   if (!fits(body) && sourcesOnly) {
     status = 413;
+    const advice =
+      sources === true
+        ? budgetAdvice(
+            settings.maxBytes,
+            "read one source with source_id rather than listing them with sources:true.",
+          )
+        : "Retry with a larger max_bytes.";
     body = {
       page_id: doc.page_id,
-      error: `Sources exceed max_bytes (${settings.maxBytes}). ${budgetAdvice(settings.maxBytes, "read one source with source_id rather than listing them with sources:true.")}`,
+      error: `Sources exceed max_bytes (${settings.maxBytes}). ${advice}`,
       code: "read_budget_exceeded",
       max_bytes: settings.maxBytes,
       ...common,

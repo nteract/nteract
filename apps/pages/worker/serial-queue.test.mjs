@@ -167,8 +167,16 @@ test("a Catalog stuck on a Page fetch resets, and listings queued behind it do n
       assert.fail(`create returned HTTP ${response.status} before the Page fetch`),
     ),
   ]);
+  const queued = Promise.withResolvers();
+  const queue = catalog.queue;
+  t.mock.method(catalog, "queue", (work) => {
+    const result = queue(work);
+    queued.resolve();
+    return result;
+  });
   let listed = false;
-  catalog.fetch(request("list_pages", {})).then(() => (listed = true));
+  const listing = catalog.fetch(request("list_pages", {})).then(() => (listed = true));
+  await Promise.race([queued.promise, listing]);
   t.mock.timers.tick(serialQueueBounds.runMs);
   assert.equal(ctx.aborts.length, 1);
   await turns();

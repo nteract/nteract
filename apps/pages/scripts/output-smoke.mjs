@@ -16,6 +16,8 @@ const { default: worker } = await import("../output/worker.ts");
 import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
 import { OUTPUT_FRAME_PATH } from "../shared/output-frame-paths.ts";
 import { BOOT_FAILURE } from "@nteract/output-frame/lifecycle";
+import { buildLibraryCatalog } from "./library-catalog.mjs";
+import { mediaGuide } from "../agent-media-guides.ts";
 import { libraryCatalogResponse } from "../worker/library-catalog.ts";
 import { localFrameCsp } from "./local-frame-csp.mjs";
 // The page's origin, once its server listens below.
@@ -94,6 +96,10 @@ const baseStyle = await readFile(
   "utf8",
 );
 const editorStyle = await readFile(new URL("../viewer/wordgard.css", import.meta.url), "utf8");
+const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").match(
+  /```js\n(import Plotly [\s\S]*?)\n```/,
+);
+assert.ok(plotlyExample, "The views guide must contain its runnable Plotly example.");
 const entries = {
   counter: [
     await readFile(new URL("../test/fixtures/anywidget-counter/index.mjs", import.meta.url)),
@@ -227,6 +233,7 @@ export async function render({ el }) {
     Buffer.from('export default {initialize(){throw Error("intentional failure")},render(){}}'),
     "text/javascript",
   ],
+  "plotly-example": [Buffer.from(plotlyExample[1]), "text/javascript"],
   // A module view that imports a library from this origin's catalog.
   libview: [
     Buffer.from(`import { shout } from 'catalog-shout';
@@ -250,8 +257,14 @@ const libraryManifest =
     2,
   ) + "\n";
 const libraryRevision = sha256Hex(libraryManifest);
+const plotlyCatalog = await buildLibraryCatalog(process.cwd(), { entries: ["plotly.js"] });
 const libraryAssets = {
   async fetch(request) {
+    const pathname = new URL(request.url).pathname;
+    if (pathname.startsWith(`/catalog/${plotlyCatalog.revision}/`)) {
+      const bytes = plotlyCatalog.files.get(pathname.split("/").at(-1));
+      if (bytes) return new Response(bytes);
+    }
     const file = {
       [`/catalog/${libraryRevision}/shout.js`]: [libraryModule, "text/javascript"],
       [`/catalog/${libraryRevision}/manifest.json`]: [libraryManifest, "application/json"],
@@ -420,9 +433,9 @@ window.fixture={editor(){
   const csvView$=new BehaviorSubject({status:'ready',view:{view_id:'csv',title:'Plot from a CSV',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'csvview'},imports:{plot:{source_id:'plotlib'}},files:{cities:{source_id:'cities'}}},revision:'1'}});
   const csvHandle=mount(el,{view$:csvView$,sources,sourcesAnswer$:null});
   window.fixture.endCsvView=()=>{csvHandle.destroy();el.remove()};
-},libraryView(pin){
+},libraryView(pin, sourceId="libview"){
   const el=document.createElement('div');el.id='library-view';document.body.append(el);
-  const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'libview'}},catalog_revision:pin,revision:'1'}});
+  const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:sourceId}},catalog_revision:pin,revision:'1'}});
   const libraryHandle=mount(el,{view$:libraryView$,sources,sourcesAnswer$:null});
   window.fixture.endLibraryView=()=>{libraryHandle.destroy();el.remove()};
 },example(){versions.code=versions.example;view$.next({status:'ready',view:{...view,spec:{module:{source_id:'code'},buffers:[{source:{source_id:'recording'},path:['recording']},{source:{source_id:'dmel'},path:['dmel']}],state:{description:${JSON.stringify(description)}}}}})},module(integrity){
@@ -591,6 +604,30 @@ try {
       "",
     );
     await page.evaluate(() => window.fixture.endLibraryView());
+    await page.evaluate(
+      (pin) => window.fixture.libraryView(pin, "plotly-example"),
+      plotlyCatalog.revision,
+    );
+    const chart = page.frameLocator("#library-view iframe").locator(".js-plotly-plot");
+    await expect(chart.locator(".barlayer .point")).toHaveCount(3);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(async () => {
+        const width = await chart
+          .locator(".main-svg")
+          .first()
+          .evaluate((svg) => svg.getBoundingClientRect().width);
+        return width > 0 && width <= 390;
+      })
+      .toBe(true);
+    const ticks = chart.locator(".ytick text").first();
+    const light = await ticks.evaluate((el) => getComputedStyle(el).fill);
+    await page.selectOption("#appearance", "dark");
+    await expect.poll(() => ticks.evaluate((el) => getComputedStyle(el).fill)).not.toBe(light);
+    await page.selectOption("#appearance", "light");
+    await expect.poll(() => ticks.evaluate((el) => getComputedStyle(el).fill)).toBe(light);
+    await page.evaluate(() => window.fixture.endLibraryView());
+    await page.setViewportSize({ width: 1200, height: 850 });
     // A pin this origin does not serve: the view loads the host's current
     // catalog, which its bundle carries, and still draws with its library.
     await page.evaluate(() => window.fixture.libraryView("f".repeat(64)));

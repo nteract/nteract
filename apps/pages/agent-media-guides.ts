@@ -79,7 +79,8 @@ export const MEDIA_GUIDES = Object.freeze([
   {
     path: "/llms/views.txt",
     title: "Rendering and views",
-    description: "Choose direct rendering or a configured view; place, update and retry it.",
+    description:
+      "Choose how to display data and build theme-aware JavaScript views with hosted libraries.",
     body: viewsGuide,
   },
   {
@@ -116,11 +117,13 @@ function assetsGuide(origin: string) {
 
 For JavaScript, CSS, JSON or a small CSV you hold as text, send the content in set_source as text, with its media_type: ${INLINE_SOURCE_MEDIA_TYPES.map((type) => `\`${type}\``).join(", ")}. No upload is needed:
 ${edit("create-counter-module", [textSource("counter-module", "Counter module", "text/javascript", counter)])}
-${INLINE_LIMITS}. Pages stores the text as it would store an upload of the same UTF-8 bytes, with the same checks: JavaScript, CSS and CSV must be non-empty UTF-8 without NUL bytes, and JSON must parse. The same bytes get the same asset_id, which read_page with source_id returns. One batch can write several sources, such as a module entry and its imports. Use an upload, below, for Parquet, images, audio, binary data and text over the limit.
+${INLINE_LIMITS}. Pages stores the text as it would store an upload of the same UTF-8 bytes, with the same checks: JavaScript, CSS and CSV must be non-empty UTF-8 without NUL bytes, and JSON must parse. The same bytes get the same asset_id, which read_page with source_id returns along with the inline text (bounded by max_bytes, with truncated: true if larger). On set_source, name defaults to source_id (or keeps the existing name on update) and omitting source_revision creates like null (refused with stale_source if the source already exists). One batch can write several sources, such as a module entry and its imports. Use an upload, below, for Parquet, images, audio, binary data and text over the limit.
 
 ## Upload a file
 
-For an image, choose the path available in this session:
+To inspect an existing image, take its asset_id from read_page's image outline and pass it with the same page_id or project_id to read_page_image. The MCP result contains the image itself.
+
+For an image upload, choose the path available in this session:
 
 ${IMAGE_TRANSFER_PATHS}
 
@@ -211,7 +214,7 @@ For plain rows, read (await model.get("activity").parquet()).toArray(), or await
 
 Every save of a view pins the host's current libraries. read_page.libraries lists the exact names available here. Import them directly, as this entry imports @observablehq/plot. The receipt and read_page.view.catalog_revision identify that library build. A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names read_page.libraries lists.
 
-Write the entry, and any data you hold as text, in one batch. ${INLINE_LIMITS}.
+Write the entry, and any data you hold as text, in one batch. ${INLINE_LIMITS}. On set_source, name defaults to source_id (or keeps the existing name on update) and omitting source_revision creates like null (refused with stale_source if the source exists). On set_view, title defaults to view_id (or keeps the existing title on update) and omitting view_revision creates like null (refused with stale_view if the view exists). Keep the Page revision (r…) for every edit_page call — never pass a receipt's sources_revision (s…).
 ${edit("write-activity-sources", [textSource("activity-module", "Activity chart", "text/javascript", 'import * as Plot from "@observablehq/plot";\nexport async function render({ model, el }) {\n  const rows = await model.get("activity").csv();\n  el.append(Plot.barY(rows, { x: "day", y: "people" }).plot());\n}\n'), textSource("project-activity", "Activity by day", "text/csv", "day,people\n2026-11-01,3\n2026-11-02,5\n")])}
 The receipt's result.edits gives each source's source_revision. Then save the view in its own request:
 ${edit("save-activity", [{ ...example, data: { activity: { source_id: "project-activity" } } }])}
@@ -223,6 +226,8 @@ To share a component, write its JavaScript once as a source. Each view chooses a
 ${edit("save-shared-control", [{ ...example, view_revision: "1", imports: { "activity-controls": { source_id: "controls" } }, data: { activity: { source_id: "project-activity" } } }])}
 
 A view's modules can import the names in read_page.libraries, a name bound in imports, data/<alias> for a file bound in data, or an https: URL. Names match exactly, so a subpath such as d3/array and any relative path fail. set_view reads the entry and each import and refuses the view with invalid_view when a static import can't load, naming each one. An import("…") that can't load, a module it can't parse, or a module it couldn't read is saved with a warning in the receipt. A set_source that gives a followed module new code warns for each view it breaks among the views the host has open; save a view again with set_view to check it.
+
+Import \`katex\` to render math, for example \`import {render} from "katex"\` followed by \`render("x^2", el)\`. The module installs its matching stylesheet in the frame. Import \`pele\` for Mermaid diagrams.
 
 ## Semiotic charts
 
@@ -259,6 +264,8 @@ export function render({ el, model, signal }) {
 }
 \`\`\`
 
+For an interactive Plotly chart, import the catalog's default export from \`plotly.js\`. The complete module below uses the Page theme for axes, labels and hover text.
+
 ## Match the Page appearance
 
 Pages sends its selected light or dark theme into the frame and updates the CSS variables when the reader switches. Let labels and axes inherit currentColor. Pair surfaces with their text color, including hover details. A custom tooltip can use these frame tokens.
@@ -271,13 +278,26 @@ Pages sends its selected light or dark theme into the frame and updates the CSS 
 }
 \`\`\`
 
-Observable Plot uses --plot-background behind its tips and currentColor for their text. If you give a plot a custom background, pass a CSS string in the plot options, such as \`style: "--plot-background: var(--card); color: var(--card-foreground)"\`. Use the Page's appearance control to try Light and Dark while the chart is open. Hover a point in each mode and read its values. Check axis labels, legend entries and the selected control too.
+Observable Plot uses --plot-background behind its tips and currentColor for their text. If you give a plot a custom background, pass a CSS string in the plot options, such as \`style: "--plot-background: var(--card); color: var(--card-foreground)"\`.
+
+\`\`\`js
+el.append(
+  Plot.plot({
+    marks: [Plot.barY(rows, { x: "day", y: "people", tip: true })],
+    style: "--plot-background: var(--card); color: var(--card-foreground)",
+  }),
+);
+\`\`\`
+
+Use the Page's appearance control to try Light and Dark while the chart is open. Hover a point in each mode and read its values. Check axis labels, legend entries and the selected control too.
 
 Before the view first runs, and again on every switch, the frame sets data-theme, a dark or light class and color-scheme on <html>, and sets each token there as a CSS variable. CSS that uses the variables follows the theme with no code. The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}. --radius is a length and the three --output-*-font tokens are font stacks; the rest are colors, and arrive as oklch() strings. There are no chart, success, warning or info colors: a view that needs categorical colors brings its own for both themes.
 
 host.getContext() returns { theme: "light" or "dark", styles: { variables } } with the current token values. host.onContextChange(listener) calls the listener after each switch, once the CSS has changed, and returns an unsubscribe function. A view that draws to canvas or WebGL redraws there. A library that can't parse oklch() needs each color converted first; a one-pixel canvas does it, and gives the comma form every color parser reads. Pass it a color token only: a value a canvas can't read as a color comes back black.
 
 \`\`\`js
+import Plotly from "plotly.js";
+
 function rgb(color) {
   const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 })
     .getContext("2d", { willReadFrequently: true });
@@ -286,7 +306,25 @@ function rgb(color) {
   const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
   return \`rgba(\${r}, \${g}, \${b}, \${a / 255})\`;
 }
-const primary = rgb(host.getContext().styles.variables["--primary"]);
+export async function render({ el, host }) {
+  const trace = { type: "bar", x: ["Mon", "Tue", "Wed"], y: [4, 7, 5] };
+  function layout({ styles }) {
+    const color = (token) => rgb(styles.variables[token]);
+    return {
+      height: 300,
+      paper_bgcolor: "transparent",
+      plot_bgcolor: "transparent",
+      font: { color: color("--foreground") },
+      colorway: [color("--primary")],
+      xaxis: { gridcolor: color("--border") },
+      yaxis: { gridcolor: color("--border"), zerolinecolor: color("--border") },
+      hoverlabel: { bgcolor: color("--card"), font: { color: color("--card-foreground") } }
+    };
+  }
+  await Plotly.newPlot(el, [trace], layout(host.getContext()), { responsive: true });
+  const unsubscribe = host.onContextChange(context => Plotly.relayout(el, layout(context)));
+  return () => { unsubscribe(); Plotly.purge(el); };
+}
 \`\`\`
 
 ## Requests and placement

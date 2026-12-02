@@ -1466,3 +1466,140 @@ test("inline text exactly at the JSON cap fits the host's request and is stored"
   assert.match(over.body.error, /at most 524288 bytes as JSON.*create_page_asset_upload/);
   assert.equal(h.assets.puts, 1);
 });
+
+test("read_page(source_id) returns inline text for text sources, bounded by max_bytes with truncated flag", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async () => null;
+  const csv = "region,latency_ms\nus-east,12\neu-west,28\n";
+  // Create omitting name and source_revision: name defaults to source_id, revision creates like null.
+  const created = await h.setSource(h.host, [
+    { source_id: "metrics-v1", media_type: "text/csv", text: csv },
+  ]);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const read = await h.tool(h.host, "read_page", { source_id: "metrics-v1" });
+  assert.equal(read.status, 200);
+  assert.equal(read.body.source.name, "metrics-v1");
+  assert.equal(read.body.source.text, csv);
+  assert.equal(read.body.source.truncated, undefined);
+
+  // Oversized CSV truncates cleanly to fit max_bytes without splitting UTF-8 characters.
+  const large = `k,v\n${"é,1\n".repeat(3000)}`;
+  const updated = await h.setSource(h.host, [
+    { source_id: "metrics-v1", media_type: "text/csv", text: large, source_revision: "1" },
+  ]);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  const bounded = await h.tool(h.host, "read_page", { source_id: "metrics-v1", max_bytes: 4096 });
+  assert.equal(bounded.status, 200, JSON.stringify(bounded.body));
+  assert.equal(bounded.body.source.truncated, true);
+  assert.ok(bounded.body.source.text.startsWith("k,v\n"));
+  assert.ok(bounded.body.source.text.length < large.length);
+  assert.equal(bounded.body.source.text.includes("\ufffd"), false);
+
+  // Warm DO serves cached text from memory even if R2 get fails; a cold miss degrades cleanly.
+  h.host.env.PAGES_ASSETS.get = async () => {
+    throw Error("storage temporarily down");
+  };
+  const warmRead = await h.tool(h.host, "read_page", { source_id: "metrics-v1" });
+  assert.equal(warmRead.status, 200);
+  assert.equal(warmRead.body.source.text, large);
+
+  h.host.sourceBytes?.clear();
+  const degraded = await h.tool(h.host, "read_page", { source_id: "metrics-v1" });
+  assert.equal(degraded.status, 200);
+  assert.equal(degraded.body.source.text, undefined);
+});
+
+test("Page.sourceText serves warm inline writes with 0 R2 reads, and uses bounded R2 range reads on cold miss", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async () => null;
+  const ranges = [];
+  h.host.env.PAGES_ASSETS.get = async (key, options) => {
+    ranges.push(options?.range);
+    const stored = h.assets.objects.get(key);
+    if (!stored) return null;
+    const { offset = 0, length = stored.bytes.byteLength } = options?.range ?? {};
+    const slice = stored.bytes.subarray(offset, offset + length);
+    return {
+      size: stored.bytes.byteLength,
+      arrayBuffer: async () =>
+        slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength),
+    };
+  };
+
+  // Inline write warms the DO cache: read_page and sourceText make 0 R2 get calls.
+  const exactText = "a,b\n1,2\n3\n";
+  const exactRes = await h.setSource(h.host, [
+    { source_id: "exact", media_type: "text/csv", text: exactText },
+  ]);
+  assert.equal(exactRes.status, 200);
+  const exactRead = await h.tool(h.host, "read_page", { source_id: "exact" });
+  assert.equal(exactRead.body.source.text, exactText);
+  assert.equal(ranges.length, 0);
+  const exactAsset = exactRead.body.source.asset_id;
+
+  // Cold miss: exact-fit 10 bytes with limit 10 -> not truncated, range requested 11 bytes.
+  h.host.sourceBytes?.clear();
+  const exact = await h.host.sourceText(exactAsset, 10);
+  assert.deepEqual(ranges, [{ offset: 0, length: 11 }]);
+  assert.deepEqual(exact, { text: exactText, truncated: false });
+
+  // 3-byte '€' straddling limit (1 byte before limit, 2 bytes after) -> drops incomplete char, no U+FFFD.
+  const euroText = "ab€cd"; // bytes: [61, 62, e2, 82, ac, 63, 64]
+  await h.setSource(h.host, [{ source_id: "euro", media_type: "text/csv", text: euroText }]);
+  const euroAsset = (await h.tool(h.host, "read_page", { source_id: "euro" })).body.source.asset_id;
+  for (const [cut, expected] of [
+    [3, "ab"],
+    [4, "ab"],
+    [5, "ab€"],
+  ]) {
+    h.host.sourceBytes?.clear();
+    assert.deepEqual(await h.host.sourceText(euroAsset, cut), { text: expected, truncated: true });
+  }
+
+  // 4-byte emoji straddling limit at every cut offset.
+  const emojiText = "a😀b"; // bytes: [61, f0, 9f, 98, 80, 62]
+  await h.setSource(h.host, [{ source_id: "emoji", media_type: "text/csv", text: emojiText }]);
+  const emojiAsset = (await h.tool(h.host, "read_page", { source_id: "emoji" })).body.source
+    .asset_id;
+  for (const cut of [2, 3, 4]) {
+    h.host.sourceBytes?.clear();
+    assert.deepEqual(await h.host.sourceText(emojiAsset, cut), { text: "a", truncated: true });
+  }
+  h.host.sourceBytes?.clear();
+  assert.deepEqual(await h.host.sourceText(emojiAsset, 5), { text: "a😀", truncated: true });
+});
+
+test("inline module set_source warms DO cache so set_view import checks make 0 R2 get calls", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async () => null;
+  let getCalls = 0;
+  const origGet = h.host.env.PAGES_ASSETS.get;
+  h.host.env.PAGES_ASSETS.get = async (...args) => {
+    getCalls++;
+    return origGet(...args);
+  };
+  const write = await h.setSource(h.host, [
+    {
+      source_id: "chart",
+      media_type: "text/javascript",
+      text: "export function render({ el }) { el.textContent = 'ok'; }",
+    },
+  ]);
+  assert.equal(write.status, 200, JSON.stringify(write.body));
+  const read = await h.tool(h.host, "read_page", { source_id: "chart" });
+  assert.equal(read.status, 200);
+  const view = await h.tool(h.host, "edit_page", {
+    revision: read.body.revision,
+    nonce: "warm-module-view-1",
+    operations: [
+      {
+        op: "set_view",
+        view_id: "chart",
+        view_type: "module",
+        module: { source_id: "chart" },
+      },
+    ],
+  });
+  assert.equal(view.status, 200, JSON.stringify(view.body));
+  assert.equal(getCalls, 0);
+});

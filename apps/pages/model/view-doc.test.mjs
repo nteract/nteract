@@ -463,3 +463,42 @@ test("a source named widget-imports has no say in the catalog an executable view
   });
   assert.equal(readView(doc, "daily").catalog_revision, catalog);
 });
+
+test("set_view defaults omitted title, treats omitted view_revision as create-only, and hints on name/type", () => {
+  assert.throws(() => validateViewOperation(op({ name: "Daily" })), {
+    code: "invalid_view",
+    message: "set_view uses title, not name",
+  });
+  assert.throws(() => validateViewOperation(op({ type: "module" })), {
+    code: "invalid_view",
+    message: "set_view uses view_type (module, anywidget, or vega-lite), not type",
+  });
+  const sourcesDoc = sources();
+  const minimal = {
+    op: "set_view",
+    view_id: "daily",
+    view_type: "vega-lite",
+    spec: SPEC,
+    data: { usage: { source_id: "usage" } },
+  };
+  let doc = A.change(viewGenesis(uuid), (draft) => {
+    setView(draft, minimal, { sourcesDoc, by });
+  });
+  assert.equal(readView(doc, "daily").title, "daily");
+  assert.equal(readView(doc, "daily").revision, "1");
+  // Omitting view_revision on an existing view refuses with stale_view.
+  assert.throws(
+    () => checkView(doc, minimal, { sourcesDoc }),
+    (error) =>
+      error.code === "stale_view" && error.status === 409 && error.details.view_revision === "1",
+  );
+  // Updating with a title, then updating again omitting title preserves the title.
+  doc = A.change(doc, (draft) => {
+    setView(draft, { ...minimal, title: "Daily usage", view_revision: "1" }, { sourcesDoc, by });
+  });
+  doc = A.change(doc, (draft) => {
+    setView(draft, { ...minimal, view_revision: "2" }, { sourcesDoc, by });
+  });
+  assert.equal(readView(doc, "daily").title, "Daily usage");
+  assert.equal(readView(doc, "daily").revision, "3");
+});

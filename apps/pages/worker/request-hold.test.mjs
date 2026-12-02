@@ -6,6 +6,7 @@ import { Catalog, Page } from "./index.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { serialQueue } from "./serial-queue.ts";
 import { plainStub } from "./plain-stub.mjs";
+import { PagesSecretsError } from "./sts-secrets.ts";
 
 const turns = async (n = 20) => {
   for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -71,6 +72,7 @@ function page() {
   const value = Object.assign(Object.create(Page.prototype), {
     plain: plainStub(),
     ctx,
+    env: {},
     tail: Promise.resolve(),
     run: () => {
       const run = deferred();
@@ -109,6 +111,77 @@ for (const [path, method] of [
     });
   });
 }
+
+test("queued Pages requests hold their own broker reads and time out in the same window", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { ctx, held } = holding();
+  const bundle = deferred();
+  const host = new Page(
+    { ...ctx, storage: { get: async () => undefined }, blockConcurrencyWhile: (fn) => fn() },
+    { PAGES_SECRETS_SOURCE: "sts", STS: { getBundle: () => bundle.promise } },
+  );
+  const request = () => new Request("https://pages.test/internal/tool", { method: "POST" });
+  const responses = [host.fetch(request()), host.fetch(request())];
+  const refused = Promise.all(
+    responses.map((response) => assert.rejects(response, PagesSecretsError)),
+  );
+  assert.equal(held.length, 2, "both requests are held before awaiting STS");
+  assert.deepEqual(await Promise.all(held.map(state)), ["pending", "pending"]);
+  t.mock.timers.tick(5000);
+  assert.equal(await state(refused), "settled", "both requests refuse within one timeout");
+  assert.deepEqual(await Promise.all(held.map(state)), ["settled", "settled"]);
+});
+
+test("a request queued past bundle expiry uses the rotated keyring", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const { ctx } = holding();
+  const entered = deferred();
+  const release = deferred();
+  let active = "k1";
+  const host = new Page(
+    { ...ctx, storage: { get: async () => undefined }, blockConcurrencyWhile: (fn) => fn() },
+    {
+      PAGES_SECRETS_SOURCE: "sts",
+      STS: {
+        async getBundle() {
+          return {
+            status: "ok",
+            stale: false,
+            secrets: {
+              NOTEBOOK_CLOUD_APP_SESSION_KEYS: {
+                value: JSON.stringify({
+                  active,
+                  keys: { [active]: (active === "k1" ? "A" : "B").repeat(64) },
+                }),
+              },
+            },
+          };
+        },
+      },
+    },
+  );
+  t.mock.method(host, "linkPreviewResponse", async () => {
+    const { active: kid } = JSON.parse(host.env.NOTEBOOK_CLOUD_APP_SESSION_KEYS);
+    if (kid === "k1") {
+      entered.resolve();
+      await release.promise;
+    }
+    return new Response(kid);
+  });
+  const request = () => new Request("https://pages.test/internal/link-preview", { method: "POST" });
+  const first = host.fetch(request());
+  await Promise.race([
+    entered.promise,
+    first.then(() => assert.fail("first request did not enter")),
+  ]);
+  const queued = host.fetch(request());
+  assert.equal(await state(queued), "pending");
+  active = "k2";
+  t.mock.timers.tick(5 * 60 * 1000);
+  release.resolve();
+  assert.equal(await (await first).text(), "k1");
+  assert.equal(await (await queued).text(), "k2");
+});
 
 test("a Catalog holds a shared lifecycle read after its caller stops waiting", async () => {
   const { held, ctx } = holding();

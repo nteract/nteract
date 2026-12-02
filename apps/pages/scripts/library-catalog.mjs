@@ -1,6 +1,6 @@
 // @ts-check
 // The view library catalog: the libraries in shared/widget-imports.ts,
-// bundled as ES modules that share one split graph, and their manifest.
+// bundled as independently split groups, and their manifest.
 //
 // manifest.json is {imports: id → file name, files: file name → sha256 of its
 // bytes}. The catalog's revision is the sha256 of the manifest's text, so the
@@ -20,13 +20,17 @@ const defaultEntries = Object.freeze([...standardImports, VEGA_CHART_LIBRARY]);
 /** The catalog's directory in a build's dist, and its URL path prefix. */
 export const LIBRARY_CATALOG_DIRECTORY = "public/catalog";
 /** A catalog file name: the only names a catalog directory holds. */
-export const LIBRARY_FILE = /^[\w-]+\.(?:js|css|wasm|json)$/;
+export const LIBRARY_FILE = /^[\w-]+\.(?:js|css|wasm|json|woff2?|ttf)$/;
+/** The managed CDN keeps this stylesheet and its hashed fonts across catalog revisions.
+ * @param {string} cssHash */
+export const katexAssetDirectory = (cssHash) => `assets/katex/${cssHash}`;
+const managedLibraryOrigin = "https://libraries.kilousercontent.com";
 export const LIBRARY_MANIFEST = "manifest.json";
 
 /** @param {string | Uint8Array} data */
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 /** @param {string} id */
-const nameOf = (id) => id.replace(/^@/, "").replaceAll("/", "-");
+const nameOf = (id) => id.replace(/^@/, "").replaceAll(/[./]/g, "-");
 
 /**
  * Bundle the catalog for the app at `app`. Returns {revision, manifest, files}:
@@ -41,67 +45,154 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
   const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
   const verifiedWasm = path.join(scriptsDir, "../shared/verified-wasm.ts");
   const vegaFrame = path.join(scriptsDir, "../viewer/vega-frame.ts");
-  const result = await build({
-    absWorkingDir: app,
-    entryPoints: entries.map((id) => ({ in: `catalog:${id}`, out: nameOf(id) })),
-    bundle: true,
-    splitting: true,
-    // Lazy chunks from dependencies can have dots in their source basename.
-    chunkNames: "chunk-[hash]",
-    format: "esm",
-    platform: "browser",
-    target: "es2022",
-    minify: true,
-    write: false,
-    outdir: path.join(app, ".output-dist/catalog-build"),
-    define: { "process.env.NODE_ENV": '"production"' },
-    alias: {
-      react: path.join(app, "node_modules/react"),
-      "react-dom": path.join(app, "node_modules/react-dom"),
-    },
-    plugins: [
-      {
-        name: "catalog-entries",
-        setup(plugin) {
-          plugin.onResolve({ filter: /^catalog:/ }, ({ path }) => ({
-            path: path.slice(8),
-            namespace: "catalog",
-          }));
-          plugin.onLoad({ filter: /.*/, namespace: "catalog" }, ({ path: id }) => {
-            let contents;
-            if (id === "@nteract/sift/parquet") {
-              // The wasm loads from the library origin, outside import map
-              // integrity, so the entry checks it against the hash it
-              // carries before Sift sees it (shared/verified-wasm.ts).
-              contents = [
-                "import {setWasmUrl, loadTableFile as load} from '@nteract/sift';",
-                `import {verifiedWasmUrl} from ${JSON.stringify(verifiedWasm)};`,
-                "let ready;",
-                "export async function loadTableFile(...args) {",
-                `  ready ??= verifiedWasmUrl(new URL('./sift.wasm', import.meta.url).href, ${JSON.stringify(siftWasmIntegrity)}).then(setWasmUrl, (error) => { ready = undefined; throw error; });`,
-                "  await ready;",
-                "  return load(...args);",
-                "}",
-              ].join("\n");
-            } else if (id === VEGA_CHART_LIBRARY) {
-              contents = `export * from ${JSON.stringify(vegaFrame)};`;
-            } else if (id.startsWith("react")) {
-              // Publish CJS React entry points as real named ESM exports. All
-              // importers resolve the same React module within the split graph.
-              const names = Object.keys(requireFromApp(id)).filter((name) =>
-                /^[a-zA-Z_$][\w$]*$/.test(name),
-              );
-              contents = `import api from '${id}'; export default api; export const {${names.join(",")}} = api;`;
-            } else {
-              contents = `export * from '${id}';`;
-            }
-            return { contents, resolveDir: app };
-          });
-        },
+  // Preserve the established shared graph. New packages build on their own;
+  // subpaths from Semiotic share code with one another.
+  const core = new Set([
+    "react",
+    "react-dom",
+    "react-dom/client",
+    "react/jsx-runtime",
+    "d3",
+    "@observablehq/plot",
+    "plotly.js",
+    "@nteract/sift/parquet",
+    VEGA_CHART_LIBRARY,
+  ]);
+  const groups = Map.groupBy(entries, (id) =>
+    core.has(id) ? "core" : id.startsWith("semiotic/") ? "semiotic" : id,
+  );
+  const files = new Map();
+  if (entries.includes("katex")) {
+    const style = await build({
+      entryPoints: { katex: requireFromApp.resolve("katex/dist/katex.min.css") },
+      bundle: true,
+      minify: true,
+      write: false,
+      outdir: app,
+      assetNames: "[name]-[hash]",
+      loader: { ".woff2": "file", ".woff": "file", ".ttf": "file" },
+    });
+    for (const asset of style.outputFiles) files.set(path.basename(asset.path), asset.contents);
+    // Keep the font license with the redistributed styles and fonts.
+    const license = await readFile(
+      path.join(scriptsDir, "../../../scripts/licenses/katex-fonts.txt"),
+      "utf8",
+    );
+    files.set(
+      "katex.css",
+      Buffer.concat([Buffer.from("/*" + license + "*/\n"), files.get("katex.css")]),
+    );
+  }
+  for (const [group, groupEntries] of groups) {
+    const result = await build({
+      absWorkingDir: app,
+      entryPoints: groupEntries.map((id) => ({ in: `catalog:${id}`, out: nameOf(id) })),
+      bundle: true,
+      splitting: true,
+      // Lazy chunks from dependencies can have dots in their source basename.
+      chunkNames: group === "core" ? undefined : "chunk-[hash]",
+      format: "esm",
+      platform: "browser",
+      target: "es2022",
+      minify: true,
+      write: false,
+      outdir: path.join(app, ".output-dist/catalog-build"),
+      define: { "process.env.NODE_ENV": '"production"' },
+      alias: {
+        react: path.join(app, "node_modules/react"),
+        "react-dom": path.join(app, "node_modules/react-dom"),
       },
-    ],
-  });
-  const files = new Map(result.outputFiles.map((f) => [path.basename(f.path), f.contents]));
+      plugins: [
+        {
+          name: "catalog-entries",
+          setup(plugin) {
+            if (group !== "core") {
+              // Route ESM imports and CommonJS requires through the same React
+              // instance that a view gets from the catalog.
+              plugin.onResolve(
+                { filter: /^(react|react-dom|react-dom\/client|react\/jsx-runtime)$/ },
+                ({ path: id }) => ({ path: id, namespace: "shared-react" }),
+              );
+              plugin.onLoad({ filter: /.*/, namespace: "shared-react" }, ({ path: id }) => ({
+                contents: `export * from "./${nameOf(id)}.js"; export {default} from "./${nameOf(id)}.js";`,
+              }));
+              plugin.onResolve({ filter: /.*/, namespace: "shared-react" }, ({ path }) => ({
+                path,
+                external: true,
+              }));
+            }
+            plugin.onResolve({ filter: /^catalog:/ }, ({ path }) => ({
+              path: path.slice(8),
+              namespace: "catalog",
+            }));
+            plugin.onLoad({ filter: /.*/, namespace: "catalog" }, async ({ path: id }) => {
+              let contents;
+              if (id === "@nteract/sift/parquet") {
+                // The wasm loads from the library origin, outside import map
+                // integrity, so the entry checks it against the hash it
+                // carries before Sift sees it (shared/verified-wasm.ts).
+                contents = [
+                  "import {setWasmUrl, loadTableFile as load} from '@nteract/sift';",
+                  `import {verifiedWasmUrl} from ${JSON.stringify(verifiedWasm)};`,
+                  "let ready;",
+                  "export async function loadTableFile(...args) {",
+                  `  ready ??= verifiedWasmUrl(new URL('./sift.wasm', import.meta.url).href, ${JSON.stringify(siftWasmIntegrity)}).then(setWasmUrl, (error) => { ready = undefined; throw error; });`,
+                  "  await ready;",
+                  "  return load(...args);",
+                  "}",
+                ].join("\n");
+              } else if (id === "katex") {
+                const integrity =
+                  "sha256-" + createHash("sha256").update(files.get("katex.css")).digest("base64");
+                const hostedStyle =
+                  managedLibraryOrigin +
+                  "/" +
+                  katexAssetDirectory(sha256(files.get("katex.css"))) +
+                  "/katex.css";
+                contents = `
+export * from "katex";
+export {default} from "katex";
+const link = document.createElement("link");
+link.rel = "stylesheet";
+link.crossOrigin = "anonymous";
+link.integrity = ${JSON.stringify(integrity)};
+const local = new URL("./katex.css", import.meta.url);
+link.href = local.origin === ${JSON.stringify(managedLibraryOrigin)} ? ${JSON.stringify(hostedStyle)} : local.href;
+document.head.append(link);`;
+              } else if (id === VEGA_CHART_LIBRARY) {
+                contents = `export * from ${JSON.stringify(vegaFrame)};`;
+              } else if (id === "plotly.js") {
+                const license = await readFile(
+                  requireFromApp.resolve("plotly.js-dist-min/LICENSE"),
+                  "utf8",
+                );
+                contents = `/*!
+${license}
+*/
+export { default } from "plotly.js-dist-min";`;
+              } else if (id.startsWith("react")) {
+                // Publish CJS React entry points as real named ESM exports. All
+                // importers resolve the same React module within the split graph.
+                const names = Object.keys(requireFromApp(id)).filter((name) =>
+                  /^[a-zA-Z_$][\w$]*$/.test(name),
+                );
+                contents = `import api from '${id}'; export default api; export const {${names.join(",")}} = api;`;
+              } else {
+                contents = `export * from '${id}';`;
+              }
+              return { contents, resolveDir: app };
+            });
+          },
+        },
+      ],
+    });
+    for (const file of result.outputFiles) {
+      const name = path.basename(file.path);
+      if (files.has(name) && !Buffer.from(files.get(name)).equals(file.contents))
+        throw Error("Conflicting catalog file: " + name);
+      files.set(name, file.contents);
+    }
+  }
   files.set("sift.wasm", siftWasm);
   for (const name of files.keys())
     if (!LIBRARY_FILE.test(name) || name === LIBRARY_MANIFEST)

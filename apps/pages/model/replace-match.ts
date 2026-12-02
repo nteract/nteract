@@ -8,7 +8,7 @@ import { encodeMarkValue, isKnownMark, markExpand, markSpec, normalizeHighlight 
 import { stampMarks } from "./schema-features.ts";
 import { refuseUnreadableText } from "./richtext-spans.ts";
 import { refused } from "./edit-refusals.ts";
-import { padShortRow, resolveTableCell } from "./table-rows.ts";
+import { padShortRow, resolveTableCell, tableRowsInBlock } from "./table-rows.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
 export type PageBlock = import("../types/pages.d.ts").PageBlock;
@@ -158,7 +158,28 @@ export function resolveColumnScope(
   | null {
   if (input.column === undefined) return null;
   const rowTarget = input[withinRow];
-  if (!rowTarget) throw refused("field_invalid", "column requires a table row's node_id", "column");
+  if (!rowTarget) {
+    const within = input[withinNode];
+    let hint = "column requires a table row's node_id (from outline.entries[i].rows[].node_id)";
+    if (within) {
+      const addresses = reads ? reads.addresses(id) : blockAddresses(A.spans(doc, textPath(id)));
+      const tableIndex = addresses.nodes.findIndex(
+        (node) => node.start === within.start && node.end === within.end,
+      );
+      if (tableIndex >= 0) {
+        const { rows } = tableRowsInBlock(doc, id, addresses);
+        const rowIds = rows
+          .filter((row) => row.tableIndex === tableIndex && row.id !== null)
+          .map((row) => row.id as string);
+        if (rowIds.length) {
+          const shown = rowIds.slice(0, 8).join(", ");
+          const suffix = rowIds.length > 8 ? `, … (${rowIds.length} rows total)` : "";
+          hint = `column requires a table row's node_id (from outline.entries[i].rows[].node_id), not the table's node_id; row IDs in this table: ${shown}${suffix}`;
+        }
+      }
+    }
+    throw refused("field_invalid", hint, "column");
+  }
   let resolved = resolveTableCell(doc, id, rowTarget, input.column, reads);
   if (input.match_text === undefined) {
     for (const field of ["context_before", "context_after", "occurrence", "all"]) {

@@ -1,3 +1,5 @@
+import { base64 } from "./base64.ts";
+
 // Sift's wasm for the library catalog's @nteract/sift/parquet entry
 // (scripts/library-catalog.mjs). A view's frame loads it from the library
 // origin, which import map integrity doesn't cover: integrity applies to
@@ -19,13 +21,4 @@ export async function verifiedWasmUrl(
   if (!response.ok) throw Error(`Sift's wasm didn't load (HTTP ${response.status}).`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   return "data:application/wasm;base64," + base64(bytes);
-}
-
-function base64(bytes: Uint8Array) {
-  const withToBase64 = bytes as Uint8Array & { toBase64?: () => string };
-  if (typeof withToBase64.toBase64 === "function") return withToBase64.toBase64();
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
 }

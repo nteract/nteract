@@ -22,6 +22,24 @@ test("the Parquet entry carries the integrity of the catalog's sift.wasm", async
 test("each Semiotic family has browser code that stays unloaded by the other families and Plot", async () => {
   const { files, manifest } = await buildLibraryCatalog(app);
   const { imports } = JSON.parse(manifest);
+  // Adding optional libraries must leave every existing artifact byte-identical,
+  // including split chunks and assets reached by dynamic imports.
+  const established = Object.keys(imports).filter(
+    (id) => !id.startsWith("semiotic/") && id !== "pele" && id !== "katex",
+  );
+  const baseline = await buildLibraryCatalog(app, { entries: established });
+  for (const [name, bytes] of baseline.files) {
+    if (name !== "manifest.json") assert.deepEqual(files.get(name), bytes, name);
+  }
+  const css = new TextDecoder().decode(files.get("katex.css"));
+  const fonts = [...css.matchAll(/url\((?:["']?)([^)'"]+)["']?\)/g)].map((match) =>
+    match[1].replace(/^\.\//, ""),
+  );
+  assert.ok(fonts.some((name) => name.endsWith(".woff2")));
+  for (const name of fonts) assert.ok(files.has(name), name);
+  const integrity =
+    "sha256-" + createHash("sha256").update(files.get("katex.css")).digest("base64");
+  assert.ok(new TextDecoder().decode(files.get(imports.katex)).includes(integrity));
   function staticFiles(entry) {
     const loaded = new Set([imports[entry]]);
     for (const name of loaded) {

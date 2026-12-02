@@ -371,4 +371,12 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
   const darkAssetDesc = tools.find(({ name }) => name === "edit_page").inputSchema.properties
     .operations.items.properties.dark_asset_id.description;
   assert.match(darkAssetDesc, /transparent backgrounds on diagrams/);
+  const editDesc = tools.find(({ name }) => name === "edit_page").description;
+  for (const snippet of ["set_source:", "set_view:", "insert_node:"])
+    assert.ok(editDesc.includes(snippet), snippet);
+  assert.ok(
+    views.includes(
+      'Plot.plot({\n    marks: [Plot.barY(rows, { x: "day", y: "people", tip: true })],\n    style: "--plot-background: var(--card); color: var(--card-foreground)",\n  })',
+    ),
+  );
 });

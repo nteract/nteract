@@ -802,6 +802,9 @@ importers:
       pele:
         specifier: 1.8.0
         version: 1.8.0
+      plotly.js-dist-min:
+        specifier: 3.4.0
+        version: 3.4.0
       react:
         specifier: 19.2.7
         version: 19.2.7

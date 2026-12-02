@@ -17,32 +17,342 @@ export function initialize(data) {
   cfg = data;
 }
 
+const PLOT_EXPORTS = "Area Arrow BarX BarY Cell Contour Density Dot Frame Geo Hexgrid Image Line Link Mark Raster Rect RuleX RuleY Text TickX TickY Tip Vector WaffleX WaffleY area areaX areaY arrow auto autoSpec axisFx axisFy axisX axisY barX barY bin binX binY bollinger bollingerX bollingerY boxX boxY cell cellX cellY centroid circle cluster column contour crosshair crosshairX crosshairY delaunayLink delaunayMesh density differenceX differenceY dodgeX dodgeY dot dotX dotY filter find formatIsoDate formatMonth formatNumber formatWeekday frame geo geoCentroid graticule gridFx gridFy gridX gridY group groupX groupY groupZ hexagon hexbin hexgrid hull identity image indexOf initializer interpolateNearest interpolateNone interpolatorBarycentric interpolatorRandomWalk legend line lineX lineY linearRegressionX linearRegressionY link map mapX mapY marks normalize normalizeX normalizeY numberInterval plot pointer pointerX pointerY raster rect rectX rectY reverse ruleX ruleY scale select selectFirst selectLast selectMaxX selectMaxY selectMinX selectMinY shiftX shiftY shuffle sort sphere spike stackX stackX1 stackX2 stackY stackY1 stackY2 text textX textY tickX tickY timeInterval tip transform tree treeLink treeNode utcInterval valueof vector vectorX vectorY voronoi voronoiMesh waffleX waffleY window windowX windowY".split(" ");
+const D3_EXPORTS = "Adder Delaunay FormatSpecifier InternMap InternSet Node Path Voronoi ZoomTransform active arc area areaRadial ascending autoType axisBottom axisLeft axisRight axisTop bin bisect bisectCenter bisectLeft bisectRight bisector blob blur blur2 blurImage brush brushSelection brushX brushY buffer chord chordDirected chordTranspose cluster color contourDensity contours count create creator cross csv csvFormat csvFormatBody csvFormatRow csvFormatRows csvFormatValue csvParse csvParseRows cubehelix cumsum curveBasis curveBasisClosed curveBasisOpen curveBumpX curveBumpY curveBundle curveCardinal curveCardinalClosed curveCardinalOpen curveCatmullRom curveCatmullRomClosed curveCatmullRomOpen curveLinear curveLinearClosed curveMonotoneX curveMonotoneY curveNatural curveStep curveStepAfter curveStepBefore descending deviation difference disjoint dispatch drag dragDisable dragEnable dsv dsvFormat easeBack easeBackIn easeBackInOut easeBackOut easeBounce easeBounceIn easeBounceInOut easeBounceOut easeCircle easeCircleIn easeCircleInOut easeCircleOut easeCubic easeCubicIn easeCubicInOut easeCubicOut easeElastic easeElasticIn easeElasticInOut easeElasticOut easeExp easeExpIn easeExpInOut easeExpOut easeLinear easePoly easePolyIn easePolyInOut easePolyOut easeQuad easeQuadIn easeQuadInOut easeQuadOut easeSin easeSinIn easeSinInOut easeSinOut every extent fcumsum filter flatGroup flatRollup forceCenter forceCollide forceLink forceManyBody forceRadial forceSimulation forceX forceY format formatDefaultLocale formatLocale formatPrefix formatSpecifier fsum geoAlbers geoAlbersUsa geoArea geoAzimuthalEqualArea geoAzimuthalEqualAreaRaw geoAzimuthalEquidistant geoAzimuthalEquidistantRaw geoBounds geoCentroid geoCircle geoClipAntimeridian geoClipCircle geoClipExtent geoClipRectangle geoConicConformal geoConicConformalRaw geoConicEqualArea geoConicEqualAreaRaw geoConicEquidistant geoConicEquidistantRaw geoContains geoDistance geoEqualEarth geoEqualEarthRaw geoEquirectangular geoEquirectangularRaw geoGnomonic geoGnomonicRaw geoGraticule geoGraticule10 geoIdentity geoInterpolate geoLength geoMercator geoMercatorRaw geoNaturalEarth1 geoNaturalEarth1Raw geoOrthographic geoOrthographicRaw geoPath geoProjection geoProjectionMutator geoRotation geoStereographic geoStereographicRaw geoStream geoTransform geoTransverseMercator geoTransverseMercatorRaw gray greatest greatestIndex group groupSort groups hcl hierarchy histogram hsl html image index indexes interpolate interpolateArray interpolateBasis interpolateBasisClosed interpolateBlues interpolateBrBG interpolateBuGn interpolateBuPu interpolateCividis interpolateCool interpolateCubehelix interpolateCubehelixDefault interpolateCubehelixLong interpolateDate interpolateDiscrete interpolateGnBu interpolateGreens interpolateGreys interpolateHcl interpolateHclLong interpolateHsl interpolateHslLong interpolateHue interpolateInferno interpolateLab interpolateMagma interpolateNumber interpolateNumberArray interpolateObject interpolateOrRd interpolateOranges interpolatePRGn interpolatePiYG interpolatePlasma interpolatePuBu interpolatePuBuGn interpolatePuOr interpolatePuRd interpolatePurples interpolateRainbow interpolateRdBu interpolateRdGy interpolateRdPu interpolateRdYlBu interpolateRdYlGn interpolateReds interpolateRgb interpolateRgbBasis interpolateRgbBasisClosed interpolateRound interpolateSinebow interpolateSpectral interpolateString interpolateTransformCss interpolateTransformSvg interpolateTurbo interpolateViridis interpolateWarm interpolateYlGn interpolateYlGnBu interpolateYlOrBr interpolateYlOrRd interpolateZoom interrupt intersection interval isoFormat isoParse json lab lch least leastIndex line lineRadial link linkHorizontal linkRadial linkVertical local map matcher max maxIndex mean median medianIndex merge min minIndex mode namespace namespaces nice now pack packEnclose packSiblings pairs partition path pathRound permute pie piecewise pointRadial pointer pointers polygonArea polygonCentroid polygonContains polygonHull polygonLength precisionFixed precisionPrefix precisionRound quadtree quantile quantileIndex quantileSorted quantize quickselect radialArea radialLine randomBates randomBernoulli randomBeta randomBinomial randomCauchy randomExponential randomGamma randomGeometric randomInt randomIrwinHall randomLcg randomLogNormal randomLogistic randomNormal randomPareto randomPoisson randomUniform randomWeibull range rank reduce reverse rgb ribbon ribbonArrow rollup rollups scaleBand scaleDiverging scaleDivergingLog scaleDivergingPow scaleDivergingSqrt scaleDivergingSymlog scaleIdentity scaleImplicit scaleLinear scaleLog scaleOrdinal scalePoint scalePow scaleQuantile scaleQuantize scaleRadial scaleSequential scaleSequentialLog scaleSequentialPow scaleSequentialQuantile scaleSequentialSqrt scaleSequentialSymlog scaleSqrt scaleSymlog scaleThreshold scaleTime scaleUtc scan schemeAccent schemeBlues schemeBrBG schemeBuGn schemeBuPu schemeCategory10 schemeDark2 schemeGnBu schemeGreens schemeGreys schemeObservable10 schemeOrRd schemeOranges schemePRGn schemePaired schemePastel1 schemePastel2 schemePiYG schemePuBu schemePuBuGn schemePuOr schemePuRd schemePurples schemeRdBu schemeRdGy schemeRdPu schemeRdYlBu schemeRdYlGn schemeReds schemeSet1 schemeSet2 schemeSet3 schemeSpectral schemeTableau10 schemeYlGn schemeYlGnBu schemeYlOrBr schemeYlOrRd select selectAll selection selector selectorAll shuffle shuffler some sort stack stackOffsetDiverging stackOffsetExpand stackOffsetNone stackOffsetSilhouette stackOffsetWiggle stackOrderAppearance stackOrderAscending stackOrderDescending stackOrderInsideOut stackOrderNone stackOrderReverse stratify style subset sum superset svg symbol symbolAsterisk symbolCircle symbolCross symbolDiamond symbolDiamond2 symbolPlus symbolSquare symbolSquare2 symbolStar symbolTimes symbolTriangle symbolTriangle2 symbolWye symbolX symbols symbolsFill symbolsStroke text thresholdFreedmanDiaconis thresholdScott thresholdSturges tickFormat tickIncrement tickStep ticks timeDay timeDays timeFormat timeFormatDefaultLocale timeFormatLocale timeFriday timeFridays timeHour timeHours timeInterval timeMillisecond timeMilliseconds timeMinute timeMinutes timeMonday timeMondays timeMonth timeMonths timeParse timeSaturday timeSaturdays timeSecond timeSeconds timeSunday timeSundays timeThursday timeThursdays timeTickInterval timeTicks timeTuesday timeTuesdays timeWednesday timeWednesdays timeWeek timeWeeks timeYear timeYears timeout timer timerFlush transition transpose tree treemap treemapBinary treemapDice treemapResquarify treemapSlice treemapSliceDice treemapSquarify tsv tsvFormat tsvFormatBody tsvFormatRow tsvFormatRows tsvFormatValue tsvParse tsvParseRows union unixDay unixDays utcDay utcDays utcFormat utcFriday utcFridays utcHour utcHours utcMillisecond utcMilliseconds utcMinute utcMinutes utcMonday utcMondays utcMonth utcMonths utcParse utcSaturday utcSaturdays utcSecond utcSeconds utcSunday utcSundays utcThursday utcThursdays utcTickInterval utcTicks utcTuesday utcTuesdays utcWednesday utcWednesdays utcWeek utcWeeks utcYear utcYears variance window xml zip zoom zoomIdentity zoomTransform".split(" ");
+
+const D3_STUB_RUNTIME = [
+  "function makeSelection(nodes, parent, enterData) {",
+  "  const list = (nodes || []).filter(Boolean);",
+  "  const api = {",
+  "    _nodes: list,",
+  "    _parent: parent || list[0] || null,",
+  "    _enterData: enterData || null,",
+  "    _nextEnter: [],",
+  "    _exitNodes: [],",
+  "    node() { return list[0] ?? null; },",
+  "    nodes() { return [...list]; },",
+  "    empty() { return list.length === 0; },",
+  "    size() { return list.length; },",
+  "    append(tag) {",
+  "      const doc = globalThis.document;",
+  "      if (!doc) return makeSelection([]);",
+  "      if (enterData) {",
+  "        const created = [];",
+  "        for (let i = 0; i < enterData.length; i++) {",
+  "          const d = enterData[i];",
+  "          const name = typeof tag === 'function' ? tag.call(parent, d, i) : tag;",
+  "          const el = typeof name === 'string' ? doc.createElement(name) : name;",
+  "          if (el) { el.__data__ = d; parent?.appendChild?.(el); created.push(el); }",
+  "        }",
+  "        return makeSelection(created, parent);",
+  "      }",
+  "      const created = [];",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const name = typeof tag === 'function' ? tag.call(n, n.__data__, i) : tag;",
+  "        const el = typeof name === 'string' ? doc.createElement(name) : name;",
+  "        if (el) { if ('__data__' in n) el.__data__ = n.__data__; n.appendChild?.(el); created.push(el); }",
+  "      }",
+  "      return makeSelection(created, parent);",
+  "    },",
+  "    insert(tag) { return api.append(tag); },",
+  "    select(sel) {",
+  "      const out = [];",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const found = typeof sel === 'string' ? n.querySelector?.(sel) : typeof sel === 'function' ? sel.call(n, n.__data__, i) : sel;",
+  "        if (found) { if ('__data__' in n) found.__data__ = n.__data__; out.push(found); }",
+  "      }",
+  "      return makeSelection(out, list[0] || parent);",
+  "    },",
+  "    selectAll(sel) {",
+  "      const out = [];",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const found = typeof sel === 'string' ? (n.querySelectorAll?.(sel) || []) : typeof sel === 'function' ? (sel.call(n, n.__data__, i) || []) : [];",
+  "        for (const c of found) out.push(c);",
+  "      }",
+  "      return makeSelection(out, list[0] || parent);",
+  "    },",
+  "    data(values) {",
+  "      if (arguments.length === 0) return list.map((n) => n.__data__);",
+  "      const raw = typeof values === 'function' ? values.call(parent, parent?.__data__) : values;",
+  "      const arr = Array.from(raw ?? []);",
+  "      const kept = [];",
+  "      const exit = [];",
+  "      for (let i = 0; i < Math.min(list.length, arr.length); i++) { list[i].__data__ = arr[i]; kept.push(list[i]); }",
+  "      for (let i = arr.length; i < list.length; i++) exit.push(list[i]);",
+  "      const nextEnter = arr.slice(kept.length);",
+  "      const sel = makeSelection(kept, parent);",
+  "      sel._nextEnter = nextEnter;",
+  "      sel._exitNodes = exit;",
+  "      return sel;",
+  "    },",
+  "    enter() { return makeSelection([], parent, selProxy._nextEnter || []); },",
+  "    exit() { return makeSelection(selProxy._exitNodes || [], parent); },",
+  "    join(onenter, onupdate, onexit) {",
+  "      const enterSel = makeSelection([], parent, selProxy._nextEnter || []);",
+  "      const exitSel = makeSelection(selProxy._exitNodes || [], parent);",
+  "      const entered = typeof onenter === 'function' ? onenter(enterSel) : enterSel.append(onenter);",
+  "      const updated = typeof onupdate === 'function' ? onupdate(selProxy) : selProxy;",
+  "      if (typeof onexit === 'function') onexit(exitSel); else exitSel.remove();",
+  "      const merged = [...(updated?.nodes?.() || list), ...(entered?.nodes?.() || [])];",
+  "      return makeSelection(merged, parent);",
+  "    },",
+  "    attr(name, value) {",
+  "      if (arguments.length < 2) return list[0]?.getAttribute?.(name) ?? null;",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const v = typeof value === 'function' ? value.call(n, n.__data__, i) : value;",
+  "        if (v == null) n.removeAttribute?.(name); else n.setAttribute?.(name, String(v));",
+  "      }",
+  "      return selProxy;",
+  "    },",
+  "    style(name, value) {",
+  "      if (arguments.length < 2) return list[0]?.style?.getPropertyValue?.(name) ?? '';",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const v = typeof value === 'function' ? value.call(n, n.__data__, i) : value;",
+  "        if (v == null) n.style?.removeProperty?.(name); else n.style?.setProperty?.(name, String(v));",
+  "      }",
+  "      return selProxy;",
+  "    },",
+  "    property(name, value) {",
+  "      if (arguments.length < 2) return list[0]?.[name];",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const v = typeof value === 'function' ? value.call(n, n.__data__, i) : value;",
+  "        n[name] = v;",
+  "      }",
+  "      return selProxy;",
+  "    },",
+  "    text(value) {",
+  "      if (arguments.length === 0) return list[0]?.textContent ?? '';",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const v = typeof value === 'function' ? value.call(n, n.__data__, i) : value;",
+  "        n.textContent = v == null ? '' : String(v);",
+  "      }",
+  "      return selProxy;",
+  "    },",
+  "    html(value) {",
+  "      if (arguments.length === 0) return list[0]?.innerHTML ?? '';",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const v = typeof value === 'function' ? value.call(n, n.__data__, i) : value;",
+  "        n.innerHTML = v == null ? '' : String(v);",
+  "      }",
+  "      return selProxy;",
+  "    },",
+  "    classed(names, value) {",
+  "      const parts = String(names).trim().split(/\\\\s+/).filter(Boolean);",
+  "      if (arguments.length < 2) return parts.every((c) => list[0]?.classList?.contains?.(c));",
+  "      for (let i = 0; i < list.length; i++) {",
+  "        const n = list[i];",
+  "        const on = Boolean(typeof value === 'function' ? value.call(n, n.__data__, i) : value);",
+  "        for (const c of parts) n.classList?.toggle?.(c, on);",
+  "      }",
+  "      return selProxy;",
+  "    },",
+  "    on(type, fn, options) {",
+  "      const key = String(type);",
+  "      const ev = key.split('.')[0];",
+  "      if (!ev) return selProxy;",
+  "      if (arguments.length < 2) return list[0]?.__d3Listeners?.get(key)?.fn;",
+  "      for (const n of list) {",
+  "        n.__d3Listeners ??= new Map();",
+  "        const prev = n.__d3Listeners.get(key);",
+  "        if (prev) { n.removeEventListener?.(ev, prev.wrap, prev.options); n.__d3Listeners.delete(key); }",
+  "        if (typeof fn === 'function') {",
+  "          const wrap = (e) => fn.call(n, e, n.__data__);",
+  "          n.addEventListener?.(ev, wrap, options);",
+  "          n.__d3Listeners.set(key, { fn, wrap, options });",
+  "        }",
+  "      }",
+  "      return selProxy;",
+  "    },",
+  "    each(fn) { for (let i = 0; i < list.length; i++) fn.call(list[i], list[i].__data__, i, list); return selProxy; },",
+  "    call(fn, ...args) { if (typeof fn === 'function') fn(selProxy, ...args); return selProxy; },",
+  "    remove() { for (const n of list) n.remove?.(); return selProxy; },",
+  "    datum(value) {",
+  "      if (arguments.length === 0) return list[0]?.__data__;",
+  "      for (let i = 0; i < list.length; i++) list[i].__data__ = typeof value === 'function' ? value.call(list[i], list[i].__data__, i) : value;",
+  "      return selProxy;",
+  "    },",
+  "    filter(fn) {",
+  "      const kept = typeof fn === 'function' ? list.filter((n, i) => fn.call(n, n.__data__, i)) : list.filter((n) => n.matches?.(fn));",
+  "      return makeSelection(kept, parent);",
+  "    },",
+  "    merge(other) { return makeSelection([...list, ...(other?.nodes?.() || [])], parent); },",
+  "    transition() { return selProxy; },",
+  "    duration() { return selProxy; },",
+  "    delay() { return selProxy; },",
+  "    ease() { return selProxy; },",
+  "    lower() { return selProxy; },",
+  "    raise() { return selProxy; },",
+  "    order() { return selProxy; },",
+  "    sort() { return selProxy; },",
+  "    [Symbol.iterator]() { return list[Symbol.iterator](); },",
+  "  };",
+  "  const selProxy = new Proxy(api, {",
+  "    get(target, prop) {",
+  "      if (prop in target) return target[prop];",
+  "      if (prop === 'then' || typeof prop === 'symbol') return undefined;",
+  "      return () => selProxy;",
+  "    },",
+  "  });",
+  "  return selProxy;",
+  "}",
+  "const _values = (iter, acc) => { const out = []; let i = 0; for (const d of iter ?? []) { const v = acc ? acc(d, i++) : d; if (v != null && v === v) out.push(v); } return out; };",
+  "const _d3Overrides = {",
+  "  select(target) {",
+  "    if (typeof target === 'string') { const el = globalThis.document?.querySelector(target); return makeSelection(el ? [el] : []); }",
+  "    return makeSelection(target ? [target] : []);",
+  "  },",
+  "  selectAll(target) {",
+  "    if (typeof target === 'string') return makeSelection(globalThis.document?.querySelectorAll(target) ?? []);",
+  "    return makeSelection(Array.isArray(target) ? target : target ? [target] : []);",
+  "  },",
+  "  create(tag) { const el = globalThis.document?.createElement(tag); return makeSelection(el ? [el] : []); },",
+  "  ascending(a, b) { return a == null || b == null ? NaN : a < b ? -1 : a > b ? 1 : a >= b ? 0 : NaN; },",
+  "  descending(a, b) { return a == null || b == null ? NaN : b < a ? -1 : b > a ? 1 : b >= a ? 0 : NaN; },",
+  "  range(start, stop, step) {",
+  "    if (stop === undefined) { stop = +start; start = 0; step = 1; }",
+  "    else { start = +start; stop = +stop; step = step === undefined ? 1 : +step; }",
+  "    const n = Math.max(0, Math.ceil((stop - start) / step)) | 0;",
+  "    return Array.from({ length: n }, (_, i) => start + i * step);",
+  "  },",
+  "  min(iter, acc) { const v = _values(iter, acc); return v.length ? v.reduce((a, b) => (b < a ? b : a)) : undefined; },",
+  "  max(iter, acc) { const v = _values(iter, acc); return v.length ? v.reduce((a, b) => (b > a ? b : a)) : undefined; },",
+  "  extent(iter, acc) { const v = _values(iter, acc); if (!v.length) return [undefined, undefined]; let lo = v[0], hi = v[0]; for (const x of v) { if (x < lo) lo = x; if (x > hi) hi = x; } return [lo, hi]; },",
+  "  sum(iter, acc) { let s = 0; for (const x of _values(iter, acc)) s += +x; return s; },",
+  "  mean(iter, acc) { const v = _values(iter, acc); return v.length ? v.reduce((a, b) => a + +b, 0) / v.length : undefined; },",
+  "  median(iter, acc) { const v = _values(iter, acc).map(Number).sort((a, b) => a - b); if (!v.length) return undefined; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; },",
+  "  group(iter, ...keys) {",
+  "    const build = (items, depth) => {",
+  "      const m = new Map();",
+  "      const fn = keys[depth];",
+  "      for (const d of items) { const k = fn(d); if (!m.has(k)) m.set(k, []); m.get(k).push(d); }",
+  "      if (depth + 1 < keys.length) for (const [k, v] of m) m.set(k, build(v, depth + 1));",
+  "      return m;",
+  "    };",
+  "    return keys.length ? build(Array.from(iter ?? []), 0) : new Map();",
+  "  },",
+  "  groups(iter, ...keys) {",
+  "    const toArr = (m) => [...m].map(([k, v]) => [k, v instanceof Map ? toArr(v) : v]);",
+  "    return toArr(_d3Overrides.group(iter, ...keys));",
+  "  },",
+  "  flatGroup(iter, ...keys) {",
+  "    const out = [];",
+  "    const walk = (map, prefix) => { for (const [k, v] of map) { if (v instanceof Map) walk(v, [...prefix, k]); else out.push([...prefix, k, v]); } };",
+  "    walk(_d3Overrides.group(iter, ...keys), []);",
+  "    return out;",
+  "  },",
+  "  rollup(iter, reduce, ...keys) {",
+  "    const map = _d3Overrides.group(iter, ...keys);",
+  "    const fold = (m) => { const out = new Map(); for (const [k, v] of m) out.set(k, v instanceof Map ? fold(v) : reduce(v)); return out; };",
+  "    return fold(map);",
+  "  },",
+  "  rollups(iter, reduce, ...keys) {",
+  "    const toArr = (m) => [...m].map(([k, v]) => [k, v instanceof Map ? toArr(v) : v]);",
+  "    return toArr(_d3Overrides.rollup(iter, reduce, ...keys));",
+  "  },",
+  "  ticks(start, stop, count) {",
+  "    const n = Math.max(1, Math.round(count ?? 5));",
+  "    if (start === stop) return [start];",
+  "    const step = (stop - start) / n;",
+  "    return Array.from({ length: n + 1 }, (_, i) => start + i * step);",
+  "  },",
+  "  bisector(f) {",
+  "    const acc = typeof f === 'function' ? f : (d) => d;",
+  "    const left = (a, x, lo = 0, hi = a.length) => { while (lo < hi) { const mid = (lo + hi) >>> 1; if (acc(a[mid]) < x) lo = mid + 1; else hi = mid; } return lo; };",
+  "    const right = (a, x, lo = 0, hi = a.length) => { while (lo < hi) { const mid = (lo + hi) >>> 1; if (acc(a[mid]) <= x) lo = mid + 1; else hi = mid; } return lo; };",
+  "    return { left, right, center: left };",
+  "  },",
+  "  stack() {",
+  "    let ks = []; let valFn = (d, k) => Number(d?.[k]) || 0;",
+  "    const gen = (data) => {",
+  "      const rows = Array.from(data ?? []);",
+  "      const list = typeof ks === 'function' ? ks(rows) : ks;",
+  "      const totals = rows.map(() => 0);",
+  "      return list.map((k, idx) => {",
+  "        const series = rows.map((d, i) => { const y0 = totals[i]; const y1 = y0 + valFn(d, k, i, rows); totals[i] = y1; return Object.assign([y0, y1], { data: d }); });",
+  "        return Object.assign(series, { key: k, index: idx });",
+  "      });",
+  "    };",
+  "    gen.keys = (k) => (k === undefined ? ks : ((ks = k), gen));",
+  "    gen.value = (v) => (v === undefined ? valFn : ((valFn = v), gen));",
+  "    gen.order = () => gen; gen.offset = () => gen;",
+  "    return gen;",
+  "  },",
+  "  color(s) {",
+  "    const base = { r: 0, g: 0, b: 0, opacity: 1, displayable: () => true, formatHex: () => '#000000', formatHex8: () => '#000000ff', formatRgb: () => 'rgb(0, 0, 0)', formatHsl: () => 'hsl(0, 0%, 0%)', toString: () => String(s ?? '#000000') };",
+  "    const self = new Proxy(base, {",
+  "      get(t, prop) {",
+  "        if (prop in t) return t[prop];",
+  "        if (prop === 'then' || typeof prop === 'symbol') return undefined;",
+  "        if (prop === 'copy') return (values) => Object.assign(_d3Overrides.color(s), values);",
+  "        return () => self;",
+  "      },",
+  "    });",
+  "    return self;",
+  "  },",
+  "  rgb(r, g, b, opacity = 1) { const s = typeof r === 'string' ? r : 'rgb(' + [r ?? 0, g ?? 0, b ?? 0].join(', ') + ')'; const c = _d3Overrides.color(s); c.opacity = opacity; return c; },",
+  "};",
+];
+
 function stubModule(specifier) {
+  const isPlot = specifier === "@observablehq/plot";
+  const isD3 = specifier === "d3";
   const lines = [
+    "function makePlotFigure() {",
+    "  if (!globalThis.document) return makeProxy('@observablehq/plot.figure');",
+    "  const fig = globalThis.document.createElement('figure');",
+    "  fig.legend = () => globalThis.document.createElement('div');",
+    "  fig.scale = () => makeProxy('@observablehq/plot.scale');",
+    "  return fig;",
+    "}",
     "function makeProxy(label) {",
     "  const target = function (...args) { return makeProxy(label); };",
     "  return new Proxy(target, {",
     "    get(_, prop) {",
-    '      if (prop === Symbol.toPrimitive) return () => "";',
+    '      if (prop === Symbol.toPrimitive) return (hint) => (hint === "number" ? 0 : "");',
+    "      if (prop === Symbol.iterator) return function* () {};",
     '      if (prop === "then") return undefined;',
     '      if (prop === "__esModule") return true;',
+    ...(isPlot ? ['      if (prop === "plot") return () => makePlotFigure();'] : []),
     '      return makeProxy(label + "." + String(prop));',
     "    },",
     "  });",
     "}",
-    "const p = makeProxy(" + JSON.stringify(specifier) + ");",
-    "export default p;",
+    "const baseProxy = makeProxy(" + JSON.stringify(specifier) + ");",
   ];
+  if (isD3) {
+    lines.push(...D3_STUB_RUNTIME);
+    lines.push(
+      "const p = new Proxy(baseProxy, { get(t, prop) { return Object.prototype.hasOwnProperty.call(_d3Overrides, prop) ? _d3Overrides[prop] : t[prop]; } });",
+    );
+  } else if (isPlot) {
+    lines.push(
+      "const _plotOverrides = { plot: () => makePlotFigure() };",
+      "const p = new Proxy(baseProxy, { get(t, prop) { return Object.prototype.hasOwnProperty.call(_plotOverrides, prop) ? _plotOverrides[prop] : t[prop]; } });",
+    );
+  } else {
+    lines.push("const p = baseProxy;");
+  }
+  lines.push("export default p;");
   const namedByLib = {
-    react: ["createElement", "Fragment", "useState", "useEffect", "useMemo", "useRef", "useCallback", "createContext", "useContext", "StrictMode", "memo", "forwardRef"],
+    react: ["createElement", "Fragment", "useState", "useEffect", "useLayoutEffect", "useMemo", "useRef", "useCallback", "useReducer", "useId", "useImperativeHandle", "useSyncExternalStore", "createContext", "useContext", "StrictMode", "Suspense", "Component", "createRef", "cloneElement", "isValidElement", "Children", "memo", "forwardRef"],
     "react-dom": ["createPortal", "flushSync"],
     "react-dom/client": ["createRoot", "hydrateRoot"],
     "react/jsx-runtime": ["jsx", "jsxs", "Fragment"],
-    "@observablehq/plot": ["plot", "dot", "line", "barY", "barX", "areaY", "areaX", "ruleY", "ruleX", "rectY", "rectX", "text", "tip", "cell", "axisX", "axisY", "frame", "groupX", "groupY", "binX", "binY", "windowY", "pointer", "pointerX", "pointerY"],
+    "@observablehq/plot": PLOT_EXPORTS,
+    d3: D3_EXPORTS,
+    pele: ["PeleError","detectType","enableZoom","forgetTextWidths","mount","parse","register","registered","render","supports"],
+    katex: ["ParseError","render","renderToString","version"],
     "semiotic/network": ["ChordDiagram", "CirclePack", "ForceDirectedGraph", "NetworkCustomChart", "OrbitDiagram", "ProcessSankey", "SankeyDiagram", "StreamNetworkFrame", "TreeDiagram", "Treemap"],
     "semiotic/xy": ["AreaChart", "BubbleChart", "BumpChart", "CandlestickChart", "ConnectedScatterplot", "DifferenceChart", "Heatmap", "LineChart", "MinimapChart", "MultiAxisLineChart", "QuadrantChart", "Scatterplot", "ScatterplotMatrix", "StackedAreaChart", "StreamXYFrame", "WaterfallChart", "XYCustomChart"],
     "semiotic/ordinal": ["BarChart", "BoxPlot", "DonutChart", "DotPlot", "FunnelChart", "GaugeChart", "GroupedBarChart", "Histogram", "LikertChart", "OrdinalCustomChart", "PieChart", "RadarChart", "RidgelinePlot", "StackedBarChart", "StreamOrdinalFrame", "SwarmPlot", "SwimlaneChart", "ViolinPlot"],
-    d3: ["select", "selectAll", "scaleLinear", "scaleBand", "scaleTime", "scaleOrdinal", "scaleLog", "scaleSqrt", "extent", "min", "max", "mean", "median", "sum", "group", "rollup", "format", "timeFormat", "csvParse", "arc", "pie", "line", "area", "axisBottom", "axisLeft", "axisTop", "axisRight", "schemeCategory10", "schemeTableau10", "interpolateViridis"],
     "@nteract/sift/parquet": ["loadTableFile", "readParquetMetadata"],
   };
   for (const name of namedByLib[specifier] || [])
@@ -863,7 +1173,9 @@ class ShimElement extends ShimNode {
     this._classes = new Set();
     this._ctx2d = null;
     this.style = makeStyleBag();
-    this.value = "";
+    this._value = "";
+    this._valueSet = false;
+    this._selectedIndex = null;
     this.checked = false;
     this.disabled = false;
     this.width = this.tagName === "CANVAS" ? 300 : 0;
@@ -902,6 +1214,42 @@ class ShimElement extends ShimNode {
   }
   get id() { return this._attrs.get("id") ?? ""; }
   set id(v) { this._attrs.set("id", String(v)); }
+  get selectedIndex() {
+    if (this.tagName !== "SELECT") return -1;
+    if (this._selectedIndex === -1) return -1;
+    const options = this.querySelectorAll("option");
+    if (!options.length) return -1;
+    const idx = options.findIndex(
+      (opt) => opt.selected === true || (opt.selected === undefined && opt.hasAttribute("selected")),
+    );
+    return idx >= 0 ? idx : 0;
+  }
+  get value() {
+    if (this.tagName === "SELECT") {
+      if (this._selectedIndex === -1) return "";
+      const options = this.querySelectorAll("option");
+      const chosen =
+        options.find(
+          (opt) =>
+            opt.selected === true || (opt.selected === undefined && opt.hasAttribute("selected")),
+        ) ?? options[0];
+      return chosen ? chosen.value : "";
+    }
+    if (this.tagName === "OPTION" && !this._valueSet) return this.textContent;
+    return this._value;
+  }
+  set value(v) {
+    const str = String(v ?? "");
+    if (this.tagName === "SELECT") {
+      const options = this.querySelectorAll("option");
+      const idx = options.findIndex((opt) => opt.value === str);
+      for (let i = 0; i < options.length; i++) options[i].selected = i === idx;
+      this._selectedIndex = idx;
+      return;
+    }
+    this._value = str;
+    this._valueSet = true;
+  }
   get className() { return [...this._classes].join(" "); }
   set className(v) {
     this._classes = new Set(String(v ?? "").split(/\\s+/).filter(Boolean));
@@ -912,7 +1260,7 @@ class ShimElement extends ShimNode {
     const v = String(value);
     this._attrs.set(k, v);
     if (k === "class") this._classes = new Set(v.split(/\\s+/).filter(Boolean));
-    else if (k === "value") this.value = v;
+    else if (k === "value" && this.tagName !== "SELECT") this.value = v;
     else if (k === "width") this.width = Number(v) || 0;
     else if (k === "height") this.height = Number(v) || 0;
     else if (k === "style") this.style.cssText = v;
