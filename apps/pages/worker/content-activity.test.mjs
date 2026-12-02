@@ -166,13 +166,12 @@ test("the content activity machine covers every state and event", async () => {
     },
     {
       case: "early",
-      label: "a nudge before the window ends changes nothing",
+      label: "an early timer arms the remaining window",
       state: waiting(T0 + WINDOW, { latest: known, flushedAt: T0 }),
       event: { type: "due", now: T0 + WINDOW - 1 },
       expect: {
         state: waiting(T0 + WINDOW, { latest: known, flushedAt: T0 }),
-        effects: [],
-        rejected: "not due yet",
+        effects: [{ type: "arm", at: T0 + WINDOW }],
       },
     },
     {
