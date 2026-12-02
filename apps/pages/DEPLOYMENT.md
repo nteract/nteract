@@ -1374,7 +1374,8 @@ remain reachable; a site's authentication must still protect it from public
 Internet callers.
 
 The release package carries the pair in `wrangler.json`, and its manifest
-lists them in `structural_fields` and `structural_vars`. When updating the release pin for **pages-dev**, mirror both in
+lists them in `structural_fields` and `structural_vars`. When updating the
+release pin for **pages-dev**, mirror both in
 `Kilo-Org/cloud/services/pages/wrangler.jsonc` in that same PR. Its predeploy
 build compares structural fields and variables before deploying, so an old
 config refuses the new package at build time while the previous Worker keeps
@@ -1721,8 +1722,8 @@ decides:
   `bucket_name`. Nothing in the package creates a resource.
 - **Variables.** `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, the identity provider's
   settings and any other `PAGES_*` setting, such as `PAGES_CATALOG_INDEX`.
-  `NOTEBOOK_CLOUD_LOCAL_OIDC` and `PAGES_E2E_ONLY` switch on local test
-  fixtures; leave them unset.
+  `NOTEBOOK_CLOUD_LOCAL_OIDC`, `NOTEBOOK_CLOUD_DEV_TOKEN` and
+  `PAGES_E2E_ONLY` are for local development and tests; leave them unset.
 - **Secrets.** The session keyring or single session secret and the identity
   provider's client secret go in with `wrangler secret put`
   ([On Cloudflare](#on-cloudflare)), never as plain variables.
@@ -1741,12 +1742,13 @@ decides:
   ```
 
   Name the zone in the route. `wrangler deploy --domain` sends only the
-  hostname, with no zone.
+  hostname, and Cloudflare's API can then answer "Can't infer zone from
+  route".
 
 Check the file with a dry run before the first deploy:
 
 ```sh
-node_modules/.bin/wrangler deploy --config WRANGLER_FILE --dry-run
+wrangler deploy --config WRANGLER_FILE --dry-run
 ```
 
 ## Brand card
