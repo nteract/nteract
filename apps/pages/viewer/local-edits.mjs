@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Which edits in a local Page checkpoint are this browser's own and still
  * unconfirmed by the host.
@@ -36,26 +37,48 @@
  */
 import * as A from "@automerge/automerge";
 
+/**
+ * @typedef {{ actor: string; replica: string }} LocalActorEntry
+ * @typedef {{ actors: LocalActorEntry[]; ackedHeads: string[]; unattributed: boolean }} LocalEdits
+ */
+
 const HASH = /^[0-9a-f]{64}$/;
 const HEX = /^[0-9a-f]{2,128}$/;
 
+/** @returns {LocalEdits} */
 export const emptyLocalEdits = () => ({ actors: [], ackedHeads: [], unattributed: false });
 
-const isEntry = (entry) =>
-  !!entry &&
-  typeof entry === "object" &&
-  Object.keys(entry).length === 2 &&
-  HEX.test(entry.actor) &&
-  HEX.test(entry.replica);
+/**
+ * @param {unknown} entry
+ * @returns {entry is LocalActorEntry}
+ */
+const isEntry = (entry) => {
+  if (!entry || typeof entry !== "object") return false;
+  const record = /** @type {Record<string, unknown>} */ (entry);
+  return (
+    Object.keys(record).length === 2 &&
+    typeof record.actor === "string" &&
+    HEX.test(record.actor) &&
+    typeof record.replica === "string" &&
+    HEX.test(record.replica)
+  );
+};
 
 /** A stored value as valid `localEdits`, or undefined when absent or
  * malformed. A malformed record reads as absent, so PageSession falls back to
- * the checkpoint's `pending`. */
+ * the checkpoint's `pending`.
+ * @param {unknown} value
+ * @returns {LocalEdits | undefined} */
 export function readLocalEdits(value) {
   if (!value || typeof value !== "object") return undefined;
-  const { actors, ackedHeads, unattributed } = value;
+  const record = /** @type {Record<string, unknown>} */ (value);
+  const { actors, ackedHeads, unattributed } = record;
   if (!Array.isArray(actors) || !actors.every(isEntry)) return undefined;
-  if (!Array.isArray(ackedHeads) || !ackedHeads.every((head) => HASH.test(head))) return undefined;
+  if (
+    !Array.isArray(ackedHeads) ||
+    !ackedHeads.every((head) => typeof head === "string" && HASH.test(head))
+  )
+    return undefined;
   if (typeof unattributed !== "boolean") return undefined;
   return {
     actors: actors.map(({ actor, replica }) => ({ actor, replica })),
@@ -64,10 +87,20 @@ export function readLocalEdits(value) {
   };
 }
 
+/**
+ * @template T
+ * @param {readonly T[]} left
+ * @param {readonly T[]} right
+ * @returns {T[]}
+ */
 const union = (left, right) => [...new Set([...left, ...right])];
-/** Entries in order, one per actor; the first occurrence wins. */
+/** Entries in order, one per actor; the first occurrence wins.
+ * @param {...readonly LocalActorEntry[]} lists
+ * @returns {LocalActorEntry[]} */
 function entries(...lists) {
+  /** @type {Set<string>} */
   const seen = new Set();
+  /** @type {LocalActorEntry[]} */
   const result = [];
   for (const list of lists)
     for (const entry of list)
@@ -79,18 +112,30 @@ function entries(...lists) {
 }
 
 /** `edits` with `actor`, which writes into `replica`, recorded. Returns
- * `edits` itself when it already holds the actor. */
+ * `edits` itself when it already holds the actor.
+ * @param {LocalEdits} edits
+ * @param {string} actor
+ * @param {string} replica
+ * @returns {LocalEdits} */
 export function withActor(edits, actor, replica) {
   if (edits.actors.some((entry) => entry.actor === actor)) return edits;
   return { ...edits, actors: [...edits.actors, { actor, replica }] };
 }
 
 /** The acknowledged heads this document holds. Heads from another tab's
- * replica may be missing; they cover nothing here. */
+ * replica may be missing; they cover nothing here.
+ * @param {A.Doc<unknown>} doc
+ * @param {LocalEdits} edits
+ * @returns {string[]} */
 export function acknowledgedHeads(doc, edits) {
   return edits.ackedHeads.filter((head) => A.hasHeads(doc, [head]));
 }
 
+/**
+ * @param {A.Doc<unknown>} doc
+ * @param {LocalEdits} edits
+ * @returns {boolean}
+ */
 export function hasUnconfirmedLocalEdits(doc, edits) {
   if (edits.unattributed) return true;
   if (!edits.actors.length) return false;
@@ -108,6 +153,11 @@ export function hasUnconfirmedLocalEdits(doc, edits) {
  * earlier actors are confirmed and their entries go; the live actor stays
  * because it can still edit. Acknowledged heads the document doesn't hold
  * came from another tab and stay.
+ * @param {A.Doc<unknown>} doc
+ * @param {LocalEdits} edits
+ * @param {readonly string[]} heads
+ * @param {{ replica: string; actor: string }} session
+ * @returns {LocalEdits}
  */
 export function afterAcknowledgement(doc, edits, heads, { replica, actor }) {
   const foreign = edits.ackedHeads.filter((head) => !A.hasHeads(doc, [head]));
@@ -119,7 +169,10 @@ export function afterAcknowledgement(doc, edits, heads, { replica, actor }) {
 }
 
 /** `edits` once `replica`'s session closes with no unconfirmed edit: none of
- * its actors can author or hold anything unacknowledged again. */
+ * its actors can author or hold anything unacknowledged again.
+ * @param {LocalEdits} edits
+ * @param {string} replica
+ * @returns {LocalEdits} */
 export function retireReplica(edits, replica) {
   return { ...edits, actors: edits.actors.filter((entry) => entry.replica !== replica) };
 }
@@ -136,6 +189,10 @@ export function retireReplica(edits, replica) {
  * history, and its writer's acknowledgements replace the stored ones; losing
  * another tab's acknowledgement only reads as unconfirmed until the next
  * receipt.
+ * @param {unknown} stored
+ * @param {unknown} incoming
+ * @param {{ diverged?: boolean; replica?: string }} [options]
+ * @returns {LocalEdits | undefined}
  */
 export function mergeLocalEdits(stored, incoming, { diverged = false, replica } = {}) {
   const previous = readLocalEdits(stored);

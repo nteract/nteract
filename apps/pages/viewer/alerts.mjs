@@ -1,3 +1,4 @@
+// @ts-check
 // What the viewer's red banners say, and which of them a screen shows.
 //
 // A banner is for a failure the person can act on, or one that has lasted
@@ -7,6 +8,18 @@
 // so in a plain sentence, never with a status code.
 import { isTransientFailure } from "./request.mjs";
 
+/**
+ * @typedef {"quiet" | "outage" | "failure"} SessionCheckNoticeKind
+ * @typedef {{ status?: number; message?: unknown }} SessionRefusalLike
+ * @typedef {{ message: string; signIn: boolean }} SessionNotice
+ * @typedef {{
+ *   problem?: string;
+ *   authRequired?: boolean;
+ *   authProblem?: string;
+ *   accessProblem?: string;
+ * }} ScreenBannerPage
+ */
+
 /** An open Page could not reach the server for longer than its retries. */
 export const SERVER_UNREACHABLE =
   "Pages can't reach the server. Your changes are saved on this device.";
@@ -15,11 +28,14 @@ export const SERVER_UNREACHABLE_ACTION = "Pages can't reach the server. Try agai
 /** The server refused this tab's session (401) while it was signed in. */
 export const SESSION_ENDED = "Your session ended. Sign in again.";
 
-/** The banner sentence for a failed action the person asked for. */
+/** The banner sentence for a failed action the person asked for.
+ * @param {unknown} error
+ * @returns {string} */
 export function failureMessage(error) {
   if (isTransientFailure(error)) return SERVER_UNREACHABLE_ACTION;
   if (error instanceof Error) return error.message;
-  return typeof error?.message === "string" ? error.message : String(error);
+  const record = /** @type {{ message?: unknown } | null | undefined} */ (error);
+  return typeof record?.message === "string" ? record.message : String(error);
 }
 
 /**
@@ -29,6 +45,9 @@ export function failureMessage(error) {
  * says nothing, since the tab keeps its account and the next check may be
  * answered; `outage` is the one outage sentence; `failure` is the error's own
  * sentence. A successful session answer clears the banner.
+ * @param {unknown} error
+ * @param {{ notice?: SessionCheckNoticeKind }} [options]
+ * @returns {string | undefined}
  */
 export function sessionCheckBanner(error, { notice = "failure" } = {}) {
   if (notice === "quiet") return undefined;
@@ -42,6 +61,9 @@ export function sessionCheckBanner(error, { notice = "failure" } = {}) {
  * in says why the account left: the server's message for a 403, which names
  * the rule, or SESSION_ENDED. `signIn` marks it as a sign-in notice. A first
  * check that finds no session is not news.
+ * @param {SessionRefusalLike | null | undefined} refusal
+ * @param {{ signedIn?: boolean }} [options]
+ * @returns {SessionNotice | null}
  */
 export function sessionAnswerNotice(refusal, { signedIn = false } = {}) {
   if (!refusal || !signedIn) return null;
@@ -59,6 +81,12 @@ export function sessionAnswerNotice(refusal, { signedIn = false } = {}) {
  * accessProblem }` or null. A Page that asks for sign-in shows its own prompt
  * with its actions, so a sign-in notice and the prompt's message don't
  * repeat it, and a sync problem from before sign-in isn't shown beside it.
+ * @param {{
+ *   error?: string;
+ *   sessionNotice?: SessionNotice | null;
+ *   page?: ScreenBannerPage | null;
+ * }} [options]
+ * @returns {string[]}
  */
 export function screenBanners({ error = "", sessionNotice = null, page = null } = {}) {
   const signInPrompt = !!page?.authRequired;
@@ -75,11 +103,15 @@ export function screenBanners({ error = "", sessionNotice = null, page = null } 
 /**
  * The banners one screen shows, in order: each message once, without empty
  * ones or those another notice on the screen already shows (`shown`).
+ * @param {Iterable<unknown>} messages
+ * @param {{ shown?: readonly unknown[] }} [options]
+ * @returns {string[]}
  */
 export function bannerMessages(messages, { shown = [] } = {}) {
   const seen = new Set(
     shown.filter((message) => typeof message === "string").map((message) => message.trim()),
   );
+  /** @type {string[]} */
   const banners = [];
   for (const message of messages) {
     if (typeof message !== "string") continue;

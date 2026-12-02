@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Highlighter, Eraser } from "lucide-react";
@@ -5,15 +6,31 @@ import { Command } from "wordgard/command";
 import { HIGHLIGHT_COLORS } from "../model/marks.mjs";
 import { clearHighlight, setHighlight } from "./highlight.mjs";
 
+/**
+ * @typedef {{ left: number; top: number }} MenuPosition
+ * @typedef {import("react").CSSProperties & Record<string, string | undefined>} CustomStyle
+ * @typedef {{
+ *   editor: import("wordgard/editor").Wordgard | null | undefined;
+ *   current: string | null | undefined;
+ *   present: boolean;
+ *   editable: boolean;
+ *   onError: (error: unknown) => void;
+ * }} HighlightMenuProps
+ */
+
+/** @param {string} color */
 const label = (color) => `${color[0].toUpperCase()}${color.slice(1)} highlight`;
 
 // The palette lives in marks.json. Custom #rrggbb colors are available to the
 // API and render here, but the menu offers only the palette.
+/** @param {HighlightMenuProps} props */
 export function HighlightMenu({ editor, current, present, editable, onError }) {
-  const button = useRef(null),
-    menu = useRef(null);
-  const [open, setOpen] = useState(false),
-    [position, setPosition] = useState(null);
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
+  const button = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const menu = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState(/** @type {MenuPosition | null} */ (null));
   const close = (focus = false) => {
     setOpen(false);
     if (focus) button.current?.focus();
@@ -32,8 +49,10 @@ export function HighlightMenu({ editor, current, present, editable, onError }) {
         });
     };
     place();
+    /** @param {PointerEvent} event */
     const outside = (event) => {
-      if (!menu.current?.contains(event.target) && !button.current?.contains(event.target)) close();
+      const target = /** @type {Node | null} */ (event.target);
+      if (!menu.current?.contains(target) && !button.current?.contains(target)) close();
     };
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("resize", place);
@@ -47,14 +66,20 @@ export function HighlightMenu({ editor, current, present, editable, onError }) {
   const visible = open && position !== null;
   useEffect(() => {
     if (!visible) return;
-    const frame = requestAnimationFrame(() =>
-      (
+    const frame = requestAnimationFrame(() => {
+      const target = /** @type {HTMLElement | null | undefined} */ (
         menu.current?.querySelector('[aria-checked="true"]') ??
         menu.current?.querySelector("button")
-      )?.focus(),
-    );
+      );
+      target?.focus();
+    });
     return () => cancelAnimationFrame(frame);
   }, [visible]);
+  /**
+   * @template P
+   * @param {import("wordgard/command").Command<P>} command
+   * @param {P} value
+   */
   function run(command, value) {
     try {
       if (!editor?.editable) return close();
@@ -65,6 +90,7 @@ export function HighlightMenu({ editor, current, present, editable, onError }) {
       onError(error);
     }
   }
+  /** @param {import("react").KeyboardEvent<HTMLDivElement>} event */
   function keys(event) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -75,18 +101,25 @@ export function HighlightMenu({ editor, current, present, editable, onError }) {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
       return;
     event.preventDefault();
-    const items = [...menu.current.querySelectorAll("button:not(:disabled)")];
-    const index = items.indexOf(document.activeElement);
+    const items = menu.current ? [...menu.current.querySelectorAll("button:not(:disabled)")] : [];
+    const index = document.activeElement ? items.indexOf(document.activeElement) : -1;
     const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
-    items[
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? items.length - 1
-          : (index + (forward ? 1 : -1) + items.length) % items.length
-    ]?.focus();
+    const next = /** @type {HTMLElement | undefined} */ (
+      items[
+        event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? items.length - 1
+            : (index + (forward ? 1 : -1) + items.length) % items.length
+      ]
+    );
+    next?.focus();
   }
   const swatch = current && !current.startsWith("#") ? current : null;
+  /** @type {CustomStyle | undefined} */
+  const customStyle = current?.startsWith("#")
+    ? { "--pages-highlight-custom": current }
+    : undefined;
   return (
     <>
       <button
@@ -99,7 +132,7 @@ export function HighlightMenu({ editor, current, present, editable, onError }) {
         aria-expanded={open}
         disabled={!editable}
         data-highlight={swatch ?? (current ? "custom" : undefined)}
-        style={current?.startsWith("#") ? { "--pages-highlight-custom": current } : undefined}
+        style={customStyle}
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => setOpen(!open)}
       >
@@ -138,7 +171,7 @@ export function HighlightMenu({ editor, current, present, editable, onError }) {
               className="highlight-remove"
               disabled={!present}
               onPointerDown={(event) => event.preventDefault()}
-              onClick={() => run(clearHighlight)}
+              onClick={() => run(clearHighlight, null)}
             >
               <Eraser size={16} aria-hidden="true" />
             </button>

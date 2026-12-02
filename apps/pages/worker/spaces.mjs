@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Spaces: containers for Pages.
  *
@@ -43,15 +44,90 @@ import {
   pendingInvitations,
 } from "./trash.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
+ * @typedef {import("../types/pages.d.ts").PagesDurableObjectStub} PagesDurableObjectStub
+ * @typedef {import("../types/pages.d.ts").PagesCompactIdentity} PagesCompactIdentity
+ * @typedef {import("./access.mjs").PageAcl} PageAcl
+ * @typedef {import("./access.mjs").StoredInvite} StoredInvite
+ * @typedef {import("./authz.mjs").Capability} Capability
+ * @typedef {import("./authz.mjs").LinkRole} LinkRole
+ * @typedef {import("./auth.mjs").AuthenticatedPagesIdentity} AuthenticatedPagesIdentity
+ * @typedef {import("./sharing.mjs").SharingIdentity} SharingIdentity
+ * @typedef {import("./sharing.mjs").PickedOrganizationMember} PickedOrganizationMember
+ * @typedef {import("./project-invitations.mjs").ProjectInvitationsEnv} ProjectInvitationsEnv
+ * @typedef {{ getByName: (name: string) => PagesDurableObjectStub }} NamedNamespace
+ * @typedef {PagesDurableObjectStorage & { sync: () => Promise<void> }} SyncDurableObjectStorage
+ * @typedef {{
+ *   storage: SyncDurableObjectStorage;
+ *   id?: { name?: string };
+ *   waitUntil?: (promise: Promise<unknown>) => void;
+ *   blockConcurrencyWhile?: <T>(fn: () => Promise<T>) => Promise<T>;
+ * }} SpaceDurableObjectState
+ * @typedef {{
+ *   id: string;
+ *   content_revision: number;
+ *   heads: string[] | null;
+ *   comment_heads: string[] | null;
+ *   at: string;
+ * }} SpaceDeletionRecord
+ * @typedef {{
+ *   space_id: string;
+ *   title: string;
+ *   description?: string;
+ *   owner: string;
+ *   owner_name?: string;
+ *   acl?: PageAcl | null;
+ *   document_id: string;
+ *   revision: number;
+ *   created_at: string;
+ *   updated_at: string;
+ *   pending?: boolean;
+ *   deletion?: SpaceDeletionRecord;
+ * }} SpaceRecord
+ * @typedef {{
+ *   space_id?: string;
+ *   acl?: PageAcl | null;
+ *   revision?: number;
+ *   members?: Record<string, { role: string; displayName?: string; email?: string }>;
+ *   invites?:
+ *     | Record<string, { id: string; email: string; role: LinkRole; expiresAt: number }>
+ *     | readonly { id: string; email: string; role: LinkRole; expiresAt: number }[];
+ *   organizationAccess?: { id?: string; name?: string; role?: unknown } | null;
+ * }} ProjectAccessInput
+ * @typedef {{
+ *   fingerprint: string;
+ *   receipt: ProjectAccessInput;
+ *   at: number;
+ * }} SpaceReceiptEntry
+ * @typedef {{
+ *   identity?: AuthenticatedPagesIdentity;
+ *   args?: Record<string, unknown>;
+ *   picked?: PickedOrganizationMember;
+ *   pickError?: unknown;
+ * }} PreparedSpaceRequest
+ */
+
 export const SPACE_LIMIT = 50;
 export const SPACE_TITLE_LIMIT = 200;
 export const SPACE_DESCRIPTION_LIMIT = 2000;
 const RECEIPT_LIMIT = 64;
 const RECEIPT_DELETE_BATCH = 128;
 const RECORD = "space/record";
-const receiptKey = (operationKey) => `host/receipt/${operationKey.slice("host/operation/".length)}`;
+/**
+ * @param {string} key
+ * @returns {string}
+ */
+const receiptKey = (key) => `host/receipt/${key.slice("host/operation/".length)}`;
+/**
+ * @param {PagesDurableObjectStorage} storage
+ * @returns {Promise<void>}
+ */
 async function pruneReceipts(storage) {
-  const receipts = await storage.list({ prefix: "host/receipt/" });
+  const receipts = /** @type {Map<string, SpaceReceiptEntry>} */ (
+    await storage.list({ prefix: "host/receipt/" })
+  );
   if (receipts.size <= RECEIPT_LIMIT) return;
   const excess = [...receipts]
     .sort(([, a], [, b]) => a.at - b.at)
@@ -60,25 +136,38 @@ async function pruneReceipts(storage) {
   for (let i = 0; i < excess.length; i += RECEIPT_DELETE_BATCH)
     await storage.delete(excess.slice(i, i + RECEIPT_DELETE_BATCH));
 }
-/** Invitations in `after` that `before` lacks, as [id, invite] pairs. */
+/** Invitations in `after` that `before` lacks, as [id, invite] pairs.
+ * @param {{ acl?: PageAcl | null } | null | undefined} before
+ * @param {{ acl?: PageAcl | null } | null | undefined} after
+ * @returns {[string, StoredInvite][]}
+ */
 const addedInvites = (before, after) =>
   Object.entries(after?.acl?.invites ?? {}).filter(([id]) => !before?.acl?.invites?.[id]);
 
-/** Sharing actions that add or remove pending invitations. */
+/** Sharing actions that add or remove pending invitations.
+ * @param {unknown} action
+ * @returns {boolean}
+ */
 const indexedAction = (action) => action === "invite" || action === "revoke_invite";
 
 /** New Projects get `prj_` IDs. `sp_` IDs were minted before Projects had
  * their name and stay valid. IDs are not storage keys' names, so either shape
- * is stored under `space/<id>`. */
+ * is stored under `space/<id>`.
+ * @param {unknown} id
+ * @returns {id is string}
+ */
 export const validSpaceId = (id) => typeof id === "string" && projectIdPattern.test(id);
 export const newSpaceId = () => `prj_${crypto.randomUUID()}`;
 
 /** Space and Page IDs have different shapes, so a mix-up is a structural
  * error that reveals nothing about either resource. The message names the
  * argument and tool that take the ID the caller actually has.
+ * @param {unknown} value
+ * @param {string} [argument]
+ * @returns {string}
  */
 export function requirePageIdArgument(value, argument = "page_id") {
-  if (validPageId(value)) return value;
+  if (typeof value === "string" && validPageId(value)) return value;
   if (validSpaceId(value))
     throw new HttpError(
       400,
@@ -89,9 +178,14 @@ export function requirePageIdArgument(value, argument = "page_id") {
     );
   throw new HttpError(400, `Invalid ${argument}`, "invalid_page_id");
 }
+/**
+ * @param {unknown} value
+ * @param {string} [argument]
+ * @returns {string}
+ */
 export function requireSpaceIdArgument(value, argument = "project_id") {
   if (validSpaceId(value)) return value;
-  if (validPageId(value))
+  if (typeof value === "string" && validPageId(value))
     throw new HttpError(
       400,
       `${argument} expects a Project ID (prj_…), but this is a Page ID. Use read_page with page_id, or pass it as parent_id to nest a Page under it.`,
@@ -101,6 +195,13 @@ export function requireSpaceIdArgument(value, argument = "project_id") {
 }
 export const spaceNotFound = () => new HttpError(404, "Project not found", "project_not_found");
 
+/**
+ * @param {unknown} value
+ * @param {string} name
+ * @param {number} limit
+ * @param {{ required?: boolean }} [options]
+ * @returns {string | undefined}
+ */
 function optionalText(value, name, limit, { required = false } = {}) {
   if (value === undefined && !required) return undefined;
   if (typeof value !== "string" || value.length > limit)
@@ -110,44 +211,61 @@ function optionalText(value, name, limit, { required = false } = {}) {
     throw new HttpError(400, `${name} contains control characters`);
   return value;
 }
+/**
+ * @param {unknown} args
+ * @param {{ creating: boolean }} options
+ * @returns {{ title: string | undefined; description: string | undefined }}
+ */
 export function validateSpaceInput(args, { creating }) {
   if (!args || typeof args !== "object" || Array.isArray(args))
     throw new HttpError(400, "Invalid Project arguments");
-  const title = optionalText(args.title, "title", SPACE_TITLE_LIMIT, { required: creating });
+  const record = /** @type {Record<string, unknown>} */ (args);
+  const title = optionalText(record.title, "title", SPACE_TITLE_LIMIT, { required: creating });
   if (title !== undefined && !title.trim()) throw new HttpError(400, "title is required");
-  const description = optionalText(args.description, "description", SPACE_DESCRIPTION_LIMIT);
+  const description = optionalText(record.description, "description", SPACE_DESCRIPTION_LIMIT);
   if (!creating) {
-    requireSpaceIdArgument(args.space_id);
+    requireSpaceIdArgument(record.space_id);
     if (title === undefined && description === undefined)
       throw new HttpError(400, "Provide title or description to update");
-    if (!Number.isSafeInteger(args.expected_revision) || args.expected_revision < 0)
+    if (
+      typeof record.expected_revision !== "number" ||
+      !Number.isSafeInteger(record.expected_revision) ||
+      record.expected_revision < 0
+    )
       throw new HttpError(400, "expected_revision is required: pass revision from get_project");
   }
   return { title: title?.trim(), description };
 }
 
 /** delete_project's arguments: a preview reads; a confirm needs the
- * preview's unchanged token. Deterministic input errors consume no key. */
+ * preview's unchanged token. Deterministic input errors consume no key.
+ * @param {unknown} args
+ * @returns {"preview" | "confirm"}
+ */
 export function validateSpaceDeletion(args) {
   if (!args || typeof args !== "object" || Array.isArray(args))
     throw new HttpError(400, "Invalid Project arguments");
-  requireSpaceIdArgument(args.space_id);
+  const record = /** @type {Record<string, unknown>} */ (args);
+  requireSpaceIdArgument(record.space_id);
   const allowed = ["space_id", "action", "preview_token", "nonce"];
-  if (Object.keys(args).some((key) => !allowed.includes(key)))
+  if (Object.keys(record).some((key) => !allowed.includes(key)))
     throw new HttpError(400, "Unsupported delete_project argument", "invalid_arguments");
-  if (!["preview", "confirm"].includes(args.action))
+  if (record.action !== "preview" && record.action !== "confirm")
     throw new HttpError(400, "action must be preview or confirm");
-  if (args.action === "confirm" && typeof args.preview_token !== "string")
+  if (record.action === "confirm" && typeof record.preview_token !== "string")
     throw new HttpError(
       400,
       "Call delete_project with action preview, then confirm with its unchanged preview_token",
       "purge_preview_required",
     );
-  return args.action;
+  return record.action;
 }
 
 /** Body of a new Project's content document. It is ordinary Page content:
- * guidance for people and agents, never authority to widen a task. */
+ * guidance for people and agents, never authority to widen a task.
+ * @param {string | undefined} description
+ * @returns {string}
+ */
 export function projectContentMarkdown(description) {
   const lead = description?.trim() ? description.trim() : "Describe what this Project is for.";
   return `${lead}\n\n## Guidance\n\nKeep current priorities and notes for people and agents working in this Project here.`;
@@ -155,10 +273,19 @@ export function projectContentMarkdown(description) {
 
 /** Public sharing roster, never durable signing identities or ACL bookkeeping.
  * Accept receipts too so older stored replies cannot expose removed members.
- * `organizationAccess` is the organization grant without its namespace. */
+ * `organizationAccess` is the organization grant without its namespace.
+ * @param {ProjectAccessInput} value
+ */
 export function publicProjectAccess(value) {
   const acl = value.acl ?? value;
   const organization = acl.organizationAccess;
+  const orgRole =
+    typeof organization?.role === "string" &&
+    (organization.role === "viewer" ||
+      organization.role === "commenter" ||
+      organization.role === "editor")
+      ? /** @type {LinkRole} */ (organization.role)
+      : null;
   return {
     space_id: value.space_id,
     revision: acl.revision ?? 0,
@@ -181,15 +308,18 @@ export function publicProjectAccess(value) {
       expiresAt,
     })),
     organizationAccess:
-      organization && ["viewer", "commenter", "editor"].includes(organization.role)
-        ? { id: organization.id, name: organization.name, role: organization.role }
+      organization && orgRole
+        ? { id: organization.id, name: organization.name, role: orgRole }
         : null,
   };
 }
 
 /** The Project as its reader sees it. `role` is the relation the reader's
  * decision rests on, so a role held through the organization grant, which no
- * member row records, is reported too. */
+ * member row records, is reported too.
+ * @param {SpaceRecord} record
+ * @param {Partial<PagesCompactIdentity> | null | undefined} [identity]
+ */
 export function publicSpace(record, identity) {
   return {
     space_id: record.space_id,
@@ -204,11 +334,20 @@ export function publicSpace(record, identity) {
   };
 }
 
+/**
+ * @param {SpaceRecord} record
+ * @param {Partial<PagesCompactIdentity> | null | undefined} identity
+ */
 const projectDecision = (record, identity) =>
   decide(principalOf(identity), NO_ACTOR_CHAIN, projectObject(record), Date.now());
 
 /** Capability checks include current Project members and the organization
- * grant's current members. */
+ * grant's current members.
+ * @param {Capability} capability
+ * @param {SpaceRecord} record
+ * @param {Partial<PagesCompactIdentity> | null | undefined} identity
+ * @returns {boolean}
+ */
 function can(capability, record, identity) {
   return projectDecision(record, identity).capabilities.includes(capability);
 }
@@ -222,34 +361,65 @@ function can(capability, record, identity) {
  * Object storage by class name and refuses `renamed_classes` migrations, so
  * the class stays `Space` behind the `PROJECTS` binding. */
 export class Space {
+  /** @type {SpaceDurableObjectState} */
+  ctx;
+  /** @type {PagesEnv} */
+  env;
+  /** @type {ReturnType<typeof serialQueue>} */
+  queue;
+
+  /**
+   * @param {SpaceDurableObjectState} ctx
+   * @param {PagesEnv} env
+   */
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
     this.queue = serialQueue(ctx, "space-queue");
   }
+  /**
+   * @param {Request} request
+   * @returns {Promise<Response>}
+   */
   fetch(request) {
     // Read-only host snapshots cannot wait behind a membership operation
     // repairing a recipient's discovery hints (which may check this Project).
-    if (new URL(request.url).pathname === "/internal/space/policy") return this.run(request);
+    if (new URL(request.url).pathname === "/internal/space/policy") {
+      const response = /** @type {Promise<Response>} */ (this.run(request));
+      return response;
+    }
     return this.enqueue(request);
   }
   /** Run `request` in the queue. A request that returns `AfterQueue` finishes
    * its work after the queue releases it. `prepared` is what an earlier pass
-   * of the same request settled outside the queue (`run` says what). */
+   * of the same request settled outside the queue (`run` says what).
+   * @param {Request} request
+   * @param {PreparedSpaceRequest} [prepared]
+   * @returns {Promise<Response>}
+   */
   enqueue(request, prepared) {
     return this.queue(() => this.run(request, prepared)).then((result) =>
-      result instanceof AfterQueue ? result.finish() : result,
+      result instanceof AfterQueue ? /** @type {Promise<Response>} */ (result.finish()) : result,
     );
   }
+  /**
+   * @param {Request} request
+   * @param {PreparedSpaceRequest} [prepared]
+   * @returns {Promise<Response | AfterQueue<Response>>}
+   */
   async run(request, prepared) {
     try {
       const path = new URL(request.url).pathname;
       if (path === "/internal/space/content") {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw spaceNotFound();
-        const args = await readJson(request);
+        const rawArgs = await readJson(request);
+        const args =
+          rawArgs && typeof rawArgs === "object"
+            ? /** @type {Record<string, unknown>} */ (rawArgs)
+            : {};
         requireSpaceIdArgument(args?.space_id);
-        const record = await this.ctx.storage.get(RECORD);
+        const record = /** @type {SpaceRecord | undefined} */ (await this.ctx.storage.get(RECORD));
         if (
           !record ||
           record.pending ||
@@ -265,8 +435,12 @@ export class Space {
       if (path === "/internal/space/policy") {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw spaceNotFound();
-        const args = await readJson(request);
-        const record = await this.ctx.storage.get(RECORD);
+        const rawArgs = await readJson(request);
+        const args =
+          rawArgs && typeof rawArgs === "object"
+            ? /** @type {Record<string, unknown>} */ (rawArgs)
+            : {};
+        const record = /** @type {SpaceRecord | undefined} */ (await this.ctx.storage.get(RECORD));
         if (
           !record ||
           record.deletion ||
@@ -283,10 +457,14 @@ export class Space {
         });
       }
       const identity = prepared?.identity ?? (await authenticate(request, this.env));
-      const args = prepared?.args ?? (await readJson(request));
+      const rawArgs = prepared?.args ?? (await readJson(request));
+      const args =
+        rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+          ? /** @type {Record<string, unknown>} */ (rawArgs)
+          : {};
       requireSpaceIdArgument(args?.space_id);
       if (this.ctx.id?.name && this.ctx.id.name !== args.space_id) throw spaceNotFound();
-      let record = await this.ctx.storage.get(RECORD);
+      let record = /** @type {SpaceRecord | undefined} */ (await this.ctx.storage.get(RECORD));
       // Reads and exact retries confirm the previous output barrier too. A
       // failed ACL write cannot expose or acknowledge an unconfirmed record.
       await this.ctx.storage.sync();
@@ -295,16 +473,19 @@ export class Space {
       // A Project whose deletion has started answers like a missing one on
       // every other route, and its invitations can no longer be claimed.
       if (record?.deletion) record = undefined;
+      const catalogs = /** @type {NamedNamespace} */ (this.env.CATALOGS);
+      const sharingIdentity = /** @type {SharingIdentity} */ (/** @type {unknown} */ (identity));
+      const inviteEnv = /** @type {ProjectInvitationsEnv} */ (this.env);
       // A content-selector check (`claim: false`) only asks whether the
       // caller already reads the Project; it never claims an invitation.
       if (path === "/internal/space/read" && record && args.claim !== false) {
         const claimed = await claimInvitation(
           { ...record, pageId: record.space_id },
-          identity,
+          sharingIdentity,
           this.env,
         );
         if (claimed) {
-          const discovered = await this.env.CATALOGS.getByName(identity.principal).fetch(
+          const discovered = await catalogs.getByName(identity.principal).fetch(
             new Request("https://pages.internal/internal/project-discovery", {
               method: "POST",
               body: JSON.stringify({ space_id: record.space_id, owner: record.owner }),
@@ -312,20 +493,21 @@ export class Space {
           );
           if (!discovered.ok) throw new HttpError(503, "Project discovery unavailable; retry");
           const accepted = addedInvites(claimed, record);
-          record = { ...record, acl: claimed.acl };
-          await this.ctx.storage.put(RECORD, record);
+          const updated = { ...record, acl: claimed.acl };
+          record = updated;
+          await this.ctx.storage.put(RECORD, updated);
           await this.ctx.storage.sync();
           for (const [inviteId] of accepted)
             await logAuthEvent({
               action: "invitation.accepted",
               principal: identity.principal,
-              projectId: record.space_id,
+              projectId: updated.space_id,
               inviteId,
-              role: record.acl.members?.[identity.principal]?.role,
+              role: updated.acl?.members?.[identity.principal]?.role,
             });
           // The claim is committed; a stale hint only names a Project whose
           // invite is gone, and the scheduled sweep drops it at expiry.
-          await pruneProjectInvitations(this.env, record).catch(() => {});
+          await pruneProjectInvitations(inviteEnv, updated).catch(() => {});
         }
       }
       // A Space the caller cannot read looks exactly like a missing one.
@@ -334,7 +516,9 @@ export class Space {
         // get_project opens a specific Project. Listing discovery candidates and
         // checking inherited Page access must never disclose a profile name.
         if (args.opened === true)
-          record = await rememberDirectMemberName(this.ctx.storage, RECORD, record, identity);
+          record = /** @type {SpaceRecord} */ (
+            await rememberDirectMemberName(this.ctx.storage, RECORD, record, sharingIdentity)
+          );
         // An organization has no member list to fan out to, so a person who
         // opens the Project through its organization grant records an opened
         // hint (project-opened.mjs) in their own Catalog. Like every hint it
@@ -346,7 +530,7 @@ export class Space {
           projectDecision(record, identity).basis.via === "organization"
         ) {
           try {
-            const discovered = await this.env.CATALOGS.getByName(identity.principal).fetch(
+            const discovered = await catalogs.getByName(identity.principal).fetch(
               new Request("https://pages.internal/internal/project-discovery", {
                 method: "POST",
                 body: JSON.stringify({
@@ -374,17 +558,22 @@ export class Space {
         // the record `value` describes. They follow the owner's leases now;
         // the roster, revision and grant are `value`'s, so a replay answers
         // as its receipt did.
+        /**
+         * @param {Parameters<typeof publicProjectAccess>[0]} value
+         * @param {SpaceRecord} holder
+         */
         const answer = async (value, holder) => {
           const roster = publicProjectAccess(value);
           return json({
             ...roster,
-            ...(await organizationSharing(holder, identity, this.env)),
+            ...(await organizationSharing(holder, sharingIdentity, this.env)),
             organizationAccess: roster.organizationAccess,
           });
         };
         if (!args.read) {
           requireWrite(identity);
           if (
+            typeof args.action !== "string" ||
             ![
               "set_role",
               "invite",
@@ -432,7 +621,9 @@ export class Space {
             },
             identity,
           );
-          const previous = await this.ctx.storage.get(receiptKey(key));
+          const previous = /** @type {SpaceReceiptEntry | undefined} */ (
+            await this.ctx.storage.get(receiptKey(key))
+          );
           // A pick the Project holds no receipt for is resolved with the
           // organization directory after the queue releases this request, so
           // a slow directory holds no other request on this Project. The
@@ -443,9 +634,12 @@ export class Space {
           if (!previous && !picked && args.action === GRANT_ORGANIZATION_MEMBER) {
             checkPick(args);
             return new AfterQueue(async () => {
+              /** @type {{ picked?: PickedOrganizationMember; pickError?: unknown }} */
               let pick;
               try {
-                pick = { picked: await resolveOrganizationMember(this.env, identity, args) };
+                pick = {
+                  picked: await resolveOrganizationMember(this.env, identity, args),
+                };
               } catch (error) {
                 pick = { pickError: error };
               }
@@ -461,12 +655,12 @@ export class Space {
               );
             await this.ctx.storage.sync();
             // Repeats a hint removal that failed after the ACL committed.
-            if (indexedAction(args.action)) await pruneProjectInvitations(this.env, record);
+            if (indexedAction(args.action)) await pruneProjectInvitations(inviteEnv, record);
             return answer(previous.receipt, record);
           }
           const proposed = await proposeSharingMutation(
             { ...record, pageId: record.space_id },
-            identity,
+            sharingIdentity,
             args,
             Date.now(),
             this.env,
@@ -476,15 +670,17 @@ export class Space {
           const receipt = publicProjectAccess(next);
           // Discovery is only a candidate hint. Publish before the atomic ACL
           // and receipt; a failed grant may leave a hint but never access.
-          if (args.action === "invite") await indexProjectInvitations(this.env, next);
+          if (args.action === "invite") await indexProjectInvitations(inviteEnv, next);
           const granted =
             args.action === GRANT_ORGANIZATION_MEMBER
-              ? picked.principal
-              : args.action === "set_role" && args.role !== null
+              ? (picked?.principal ?? null)
+              : args.action === "set_role" &&
+                  args.role !== null &&
+                  typeof args.principal === "string"
                 ? args.principal
                 : null;
           if (granted) {
-            const discovered = await this.env.CATALOGS.getByName(granted).fetch(
+            const discovered = await catalogs.getByName(granted).fetch(
               new Request("https://pages.internal/internal/project-discovery", {
                 method: "POST",
                 body: JSON.stringify({ space_id: record.space_id, owner: record.owner }),
@@ -507,7 +703,11 @@ export class Space {
                   inviteId,
                   role: invite.role,
                 });
-            if (args.action === "revoke_invite" && record.acl?.invites?.[args.invite_id])
+            if (
+              args.action === "revoke_invite" &&
+              typeof args.invite_id === "string" &&
+              record.acl?.invites?.[args.invite_id]
+            )
               await logAuthEvent({
                 action: "invitation.revoked",
                 ...audit,
@@ -517,7 +717,7 @@ export class Space {
           // Hints for invites the committed ACL no longer holds (revoked or
           // replaced) go after the audit line, so a failure here leaves the
           // retry, which replays the receipt above, to finish the removal.
-          if (indexedAction(args.action)) await pruneProjectInvitations(this.env, next);
+          if (indexedAction(args.action)) await pruneProjectInvitations(inviteEnv, next);
           // The removed person's member hint goes. While the Project has an
           // organization grant they may still read it through the
           // organization, so the same request records an opened hint: the
@@ -532,13 +732,17 @@ export class Space {
             if (typeof this.ctx.waitUntil === "function") this.ctx.waitUntil(push);
             else void push;
           }
-          if (args.action === "set_role" && args.role === null) {
+          if (
+            args.action === "set_role" &&
+            args.role === null &&
+            typeof args.principal === "string"
+          ) {
             try {
-              const removed = await this.env.CATALOGS.getByName(args.principal).fetch(
+              const removed = await catalogs.getByName(args.principal).fetch(
                 new Request("https://pages.internal/internal/project-discovery", {
                   method: "POST",
                   body: JSON.stringify(
-                    next.acl.organizationAccess
+                    next.acl?.organizationAccess
                       ? {
                           space_id: record.space_id,
                           owner: record.owner,
@@ -566,18 +770,27 @@ export class Space {
     } catch (error) {
       // Shared invitation validation uses Page wording internally. Keep this
       // Project endpoint's actionable errors in its own product vocabulary.
-      if (error instanceof Error && error.status >= 400 && error.status < 500)
-        error.message = error.message.replace(/\bPage\b/g, "Project");
+      if (error instanceof Error) {
+        const status = /** @type {{ status?: unknown }} */ (/** @type {unknown} */ (error)).status;
+        if (typeof status === "number" && status >= 400 && status < 500)
+          error.message = error.message.replace(/\bPage\b/g, "Project");
+      }
       return errorResponse(error, "space");
     }
   }
 
   /** Idempotent: the owner's Catalog repeats this after a lost response or a
-   * crash, with the same Space ID and content document ID. */
+   * crash, with the same Space ID and content document ID.
+   * @param {AuthenticatedPagesIdentity} identity
+   * @param {Record<string, unknown>} args
+   * @param {SpaceRecord | undefined} record
+   * @returns {Promise<Response>}
+   */
   async create(identity, args, record) {
     requireWrite(identity);
     const { title, description } = validateSpaceInput(args, { creating: true });
-    if (!validPageId(args.document_id)) throw new HttpError(400, "Invalid document_id");
+    if (typeof args.document_id !== "string" || !validPageId(args.document_id))
+      throw new HttpError(400, "Invalid document_id");
     if (record) {
       if (heldRelation(projectObject(record), identity.principal) !== "owner")
         throw spaceNotFound();
@@ -586,9 +799,10 @@ export class Space {
       return json(publicSpace(record));
     }
     const now = new Date().toISOString();
+    /** @type {SpaceRecord} */
     const created = {
-      space_id: args.space_id,
-      title,
+      space_id: /** @type {string} */ (args.space_id),
+      title: /** @type {string} */ (title),
       description: description ?? "",
       owner: identity.principal,
       owner_name: identity.displayName,
@@ -622,11 +836,15 @@ export class Space {
    *
    * A repeated close, reopen or delete for the same `deletion_id` answers as
    * the first did, so the Catalog can resume after a lost response.
+   * @param {AuthenticatedPagesIdentity} identity
+   * @param {Record<string, unknown>} args
+   * @param {SpaceRecord | undefined} record
+   * @returns {Promise<Response>}
    */
   async remove(identity, args, record) {
     requireWrite(identity);
     const step = args.step;
-    if (!["preview", "close", "reopen", "delete"].includes(step))
+    if (typeof step !== "string" || !["preview", "close", "reopen", "delete"].includes(step))
       throw new HttpError(400, "Invalid Project deletion step");
     const ours = typeof args.deletion_id === "string" && record?.deletion?.id === args.deletion_id;
     if (step === "delete" && !record) return json({ space_id: args.space_id, deleted: true });
@@ -636,6 +854,9 @@ export class Space {
       throw spaceNotFound();
     if (identity.principal !== record.owner)
       throw new HttpError(403, "Only the Project owner can delete it");
+    /**
+     * @param {{ content_revision: number; heads: string[] | null; comment_heads: string[] | null }} content
+     */
     const binding = ({ content_revision, heads, comment_heads }) =>
       bindingOf({
         project: record.space_id,
@@ -651,11 +872,16 @@ export class Space {
     // revision, and the heads of the content and its comments document. Both
     // heads are null for a record whose documents that host doesn't open;
     // nothing can change those documents, so its revision binds the content.
+    /**
+     * @returns {{ content_revision: number; heads: string[] | null; comment_heads: string[] | null }}
+     */
     const contentHeads = () => {
+      /** @param {string} name */
       const heads = (name) =>
         Array.isArray(args[name]) && args[name].every((head) => typeof head === "string");
       const unopened = args.heads === null && args.comment_heads === null;
       if (
+        typeof args.content_revision !== "number" ||
         !Number.isSafeInteger(args.content_revision) ||
         args.content_revision < 0 ||
         !(unopened || (heads("heads") && heads("comment_heads")))
@@ -663,8 +889,8 @@ export class Space {
         throw new HttpError(400, "content_revision, heads and comment_heads describe the content");
       return {
         content_revision: args.content_revision,
-        heads: args.heads,
-        comment_heads: args.comment_heads,
+        heads: /** @type {string[] | null} */ (args.heads),
+        comment_heads: /** @type {string[] | null} */ (args.comment_heads),
       };
     };
     if (step === "preview") {
@@ -680,7 +906,7 @@ export class Space {
       });
     }
     if (step === "close") {
-      if (ours)
+      if (ours && record.deletion)
         return json({
           space_id: record.space_id,
           closed: true,
@@ -705,7 +931,11 @@ export class Space {
         );
       await this.ctx.storage.put(RECORD, {
         ...record,
-        deletion: { id: args.deletion_id, ...read, at: new Date().toISOString() },
+        deletion: {
+          id: /** @type {string} */ (args.deletion_id),
+          ...read,
+          at: new Date().toISOString(),
+        },
       });
       await this.ctx.storage.sync();
       return json({ space_id: record.space_id, closed: true, ...read });
@@ -719,8 +949,9 @@ export class Space {
     }
     // Hints and invitation rows go first: once the record is gone, nothing
     // names the members whose hints a retry would still have to remove.
+    const catalogs = /** @type {NamedNamespace} */ (this.env.CATALOGS);
     for (const principal of Object.keys(record.acl?.members ?? {})) {
-      const removed = await this.env.CATALOGS.getByName(principal).fetch(
+      const removed = await catalogs.getByName(principal).fetch(
         new Request("https://pages.internal/internal/project-discovery", {
           method: "POST",
           body: JSON.stringify({ space_id: record.space_id, remove: true }),
@@ -728,7 +959,10 @@ export class Space {
       );
       if (!removed.ok) throw new HttpError(503, "Project discovery unavailable; retry");
     }
-    if (this.env.DB) await pruneProjectInvitations(this.env, { space_id: record.space_id });
+    if (this.env.DB)
+      await pruneProjectInvitations(/** @type {ProjectInvitationsEnv} */ (this.env), {
+        space_id: record.space_id,
+      });
     for (const key of (await this.ctx.storage.list()).keys())
       if (key !== RECORD) await this.ctx.storage.delete(key);
     await this.ctx.storage.delete(RECORD);
@@ -736,6 +970,12 @@ export class Space {
     return json({ space_id: record.space_id, deleted: true });
   }
 
+  /**
+   * @param {AuthenticatedPagesIdentity} identity
+   * @param {Record<string, unknown>} args
+   * @param {SpaceRecord} record
+   * @returns {Promise<Response>}
+   */
   async update(identity, args, record) {
     requireWrite(identity);
     if (identity.principal !== record.owner)
@@ -747,7 +987,9 @@ export class Space {
       { space_id: args.space_id, title, description, expected_revision: args.expected_revision },
       identity,
     );
-    const recorded = await this.ctx.storage.get(receiptKey(key));
+    const recorded = /** @type {SpaceReceiptEntry | undefined} */ (
+      await this.ctx.storage.get(receiptKey(key))
+    );
     if (recorded) {
       if (recorded.fingerprint !== digest)
         throw new HttpError(409, "This nonce was used for a different request", "nonce_conflict");
@@ -785,20 +1027,27 @@ export class Space {
 /** Best-effort push telling the Project's content Page and the owner's Catalog
  * (which fans out to child Pages) that this Project's ACL changed. Open sync
  * sockets re-evaluate immediately; the periodic lease remains the fail-closed
- * backstop if a push is dropped. */
+ * backstop if a push is dropped.
+ * @param {PagesEnv} env
+ * @param {SpaceRecord} record
+ * @returns {Promise<void>}
+ */
 async function notifyProjectAccessChanged(env, record) {
+  /** @type {Promise<Response>[]} */
   const notifications = [];
   const init = { method: "POST", signal: AbortSignal.timeout(5_000) };
-  if (env.PAGES && record.document_id) {
+  const pages = /** @type {NamedNamespace | undefined} */ (env.PAGES);
+  if (pages && record.document_id) {
     notifications.push(
-      env.PAGES.getByName(record.document_id).fetch(
-        new Request("https://pages.internal/internal/project-access-changed", init),
-      ),
+      pages
+        .getByName(record.document_id)
+        .fetch(new Request("https://pages.internal/internal/project-access-changed", init)),
     );
   }
-  if (env.CATALOGS && record.owner && record.space_id) {
+  const catalogs = /** @type {NamedNamespace | undefined} */ (env.CATALOGS);
+  if (catalogs && record.owner && record.space_id) {
     notifications.push(
-      env.CATALOGS.getByName(record.owner).fetch(
+      catalogs.getByName(record.owner).fetch(
         new Request("https://pages.internal/internal/space/access-changed", {
           ...init,
           body: JSON.stringify({ space_id: record.space_id }),

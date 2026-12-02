@@ -1,3 +1,4 @@
+// @ts-check
 // Read a Mermaid diagram's title from its source text without loading the
 // renderer. Two forms are recognized:
 //
@@ -18,8 +19,11 @@
 // explicit loops, never a regex with repeats that can both match whitespace.
 // Line separators such as U+2028 survive the line split and are ordinary
 // characters here; String.prototype.trim treats them as whitespace.
+/** @param {string | undefined} char */
 const isSpace = (char) => char === " " || char === "\t";
+/** @param {string} line */
 const ignorable = (line) => !line.trim() || line.trimStart().startsWith("%%");
+/** @param {string} line */
 const isFence = (line) => line.startsWith("---") && !line.slice(3).trim();
 const titledTypes = new Set([
   "pie",
@@ -31,19 +35,30 @@ const titledTypes = new Set([
   "xychart-beta",
 ]);
 
-/** The index after one or more spaces or tabs at `index`, or -1 without any. */
+/** The index after one or more spaces or tabs at `index`, or -1 without any.
+ * @param {string} text
+ * @param {number} index
+ * @returns {number} */
 function afterSpaces(text, index) {
   if (!isSpace(text[index])) return -1;
   while (isSpace(text[index])) index++;
   return index;
 }
 
-/** The index after `word` and its trailing spaces at `index`, or -1. */
+/** The index after `word` and its trailing spaces at `index`, or -1.
+ * @param {string} text
+ * @param {number} index
+ * @param {string} word
+ * @returns {number} */
 function afterKeyword(text, index, word) {
   return index >= 0 && text.startsWith(word, index) ? afterSpaces(text, index + word.length) : -1;
 }
 
 // A YAML plain scalar ends at the first `#` that follows whitespace.
+/**
+ * @param {string} value
+ * @returns {string}
+ */
 function stripComment(value) {
   for (let index = 1; index < value.length; index++)
     if (value[index] === "#" && isSpace(value[index - 1])) return value.slice(0, index).trimEnd();
@@ -52,6 +67,12 @@ function stripComment(value) {
 
 // The text of a value wrapped in `quote`, or null when it is not one. Double
 // quotes take backslash escapes; single quotes escape themselves as `''`.
+/**
+ * @param {string} value
+ * @param {'"' | "'"} quote
+ * @param {boolean} comments
+ * @returns {string | null}
+ */
 function quoted(value, quote, comments) {
   let text = "";
   for (let index = 1; index < value.length; index++) {
@@ -73,13 +94,22 @@ function quoted(value, quote, comments) {
 
 // A quoted value may be followed by a YAML comment; an unquoted one ends at
 // ` #`. Mermaid statement values have no comments, so `comments` is opt-in.
-function unquote(value, comments) {
+/**
+ * @param {string} value
+ * @param {boolean} [comments]
+ * @returns {string}
+ */
+function unquote(value, comments = false) {
   const quote = value[0];
   const text = quote === '"' || quote === "'" ? quoted(value, quote, comments) : null;
   if (text !== null) return text;
   return comments ? stripComment(value) : value;
 }
 
+/**
+ * @param {readonly string[]} lines
+ * @returns {string | null}
+ */
 function frontmatterTitle(lines) {
   for (const line of lines) {
     // Top-level key only; nested `title:` under `config:` is something else.
@@ -96,7 +126,10 @@ function frontmatterTitle(lines) {
   return null;
 }
 
-/** The text after a title statement in `header` or the `next` line, or null. */
+/** The text after a title statement in `header` or the `next` line, or null.
+ * @param {string} header
+ * @param {string} next
+ * @returns {string | null} */
 function statementTitle(header, next) {
   let typeEnd = 0;
   while (typeEnd < header.length && !isSpace(header[typeEnd])) typeEnd++;
@@ -111,7 +144,9 @@ function statementTitle(header, next) {
   return statement >= 0 ? next.slice(statement) : null;
 }
 
-/** The diagram title from `source`, or null when it has none. */
+/** The diagram title from `source`, or null when it has none.
+ * @param {unknown} source
+ * @returns {string | null} */
 export function mermaidTitle(source) {
   let text = String(source ?? "");
   if (text.startsWith("\uFEFF")) text = text.slice(1);

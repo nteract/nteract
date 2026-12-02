@@ -1,15 +1,36 @@
+// @ts-check
 // New Project: a title and an optional description, then create_project.
 // On success the caller opens the new Project.
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.jsx";
 import { formReady, initialCreate } from "./container-dialog-machine.mjs";
 import { createProject } from "./container-actions.mjs";
 
+/**
+ * @typedef {(name: string, args?: Record<string, unknown>) => Promise<unknown>} ToolCaller
+ * @typedef {{
+ *   tool: ToolCaller;
+ *   onClose: () => void;
+ *   onCreated: (result: unknown) => void;
+ * }} ProjectCreatorProps
+ */
+
+/** @param {ProjectCreatorProps} props */
 export function ProjectCreator({ tool, onClose, onCreated }) {
   const [state, dispatch] = useContainerDialog(initialCreate(), (effect, send) => {
     if (effect.type === "write")
       createProject(tool, effect.form, effect.attempt).then(
         (result) => send({ type: "succeeded", result }),
-        (error) => send({ type: "failed", message: error.message, attempt: error.attempt }),
+        (error) =>
+          send({
+            type: "failed",
+            message: error instanceof Error ? error.message : String(error),
+            attempt:
+              error && typeof error === "object" && "attempt" in error
+                ? /** @type {import("./container-dialog-machine.mjs").DialogAttempt | null} */ (
+                    error.attempt
+                  )
+                : null,
+          }),
       );
     else if (effect.type === "finish") onCreated(effect.result);
     else if (effect.type === "dismiss") onClose();

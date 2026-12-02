@@ -1,3 +1,4 @@
+// @ts-check
 // The pieces every comments layout shares: avatars, the author line, the
 // anchor chip, a message body and runs of replies. Display only.
 import { ListChecks, Table, Text, Unlink } from "lucide-react";
@@ -13,11 +14,30 @@ import {
   relativeTime,
 } from "./comment-thread-display.mjs";
 
+/**
+ * @typedef {import("./CommentAvatar.jsx").CommentAuthor} CommentAuthor
+ * @typedef {import("react").CSSProperties & Record<string, string | undefined>} AuthorColorStyle
+ * @typedef {{
+ *   id: string;
+ *   author?: CommentAuthor | null;
+ *   createdAt?: string | null;
+ *   body?: string;
+ *   deletedAt?: string | null;
+ *   [key: string]: unknown;
+ * }} ThreadMessage
+ * @typedef {
+ *   | { kind: "selection"; text: string }
+ *   | { kind: "block"; label: string }
+ *   | { kind: "detached"; blockSurvives?: boolean }
+ * } ThreadAnchor
+ */
+
 export { Avatar, useNow };
 
 /** Name, "via Kilo for Kyle" when an agent wrote it, and when. The full
  * attribution, the model the client reported and the exact time are the
- * tooltip. Agent and model are client assertions, drawn as text. */
+ * tooltip. Agent and model are client assertions, drawn as text.
+ * @param {{ message: ThreadMessage; now?: number }} props */
 export function MessageAuthor({ message, now }) {
   const who = attribution(message.author);
   const byline = bylineParts(who);
@@ -44,9 +64,11 @@ export function MessageAuthor({ message, now }) {
   );
 }
 
+/** @type {Record<string, import("lucide-react").LucideIcon>} */
 const BLOCK_ICONS = { Table, Checklist: ListChecks };
 
-/** Where the thread points. A button when it can scroll the Page there. */
+/** Where the thread points. A button when it can scroll the Page there.
+ * @param {{ anchor: ThreadAnchor; onReveal?: () => void; className?: string }} props */
 export function AnchorChip({ anchor, onReveal, className = "" }) {
   if (anchor.kind === "selection")
     return (
@@ -87,14 +109,20 @@ export function AnchorChip({ anchor, onReveal, className = "" }) {
 }
 
 /** One message with its avatar column. `continued` hides the avatar and
- * author line for a message in the same author's run. */
+ * author line for a message in the same author's run.
+ * @param {{
+ *   message: ThreadMessage;
+ *   source?: unknown;
+ *   now?: number;
+ *   continued?: boolean;
+ *   editFor?: (message: ThreadMessage, source: unknown) => import("react").ReactNode;
+ * }} props */
 export function Message({ message, source, now, continued = false, editFor }) {
   const who = attribution(message.author);
+  /** @type {AuthorColorStyle} */
+  const style = { "--author-color": who.color };
   return (
-    <div
-      className={"message" + (continued ? " message-continued" : "")}
-      style={{ "--author-color": who.color }}
-    >
+    <div className={"message" + (continued ? " message-continued" : "")} style={style}>
       <div className="message-gutter">
         {continued ? (
           message.createdAt && (
@@ -119,26 +147,37 @@ export function Message({ message, source, now, continued = false, editFor }) {
 }
 
 /** Messages grouped into same-author runs, joined by a thin line in each
- * author's color. `sourceOf(message)` gives each message's stored source. */
+ * author's color. `sourceOf(message)` gives each message's stored source.
+ * @param {{
+ *   messages: ThreadMessage[];
+ *   sourceOf: (message: ThreadMessage) => unknown;
+ *   now?: number;
+ *   editFor?: (message: ThreadMessage, source: unknown) => import("react").ReactNode;
+ * }} props */
 export function MessageRuns({ messages, sourceOf, now, editFor }) {
+  /** @type {Array<{ key: string; author?: CommentAuthor | null; messages: ThreadMessage[] }>} */
   const runs = messageRuns(messages);
-  return runs.map((run, index) => (
-    <div
-      className="message-run"
-      key={run.messages[0].id}
-      data-last={index === runs.length - 1 || undefined}
-      style={{ "--author-color": attribution(run.author).color }}
-    >
-      {run.messages.map((message, position) => (
-        <Message
-          key={message.id}
-          message={message}
-          source={sourceOf(message)}
-          now={now}
-          continued={position > 0}
-          editFor={editFor}
-        />
-      ))}
-    </div>
-  ));
+  return runs.map((run, index) => {
+    /** @type {AuthorColorStyle} */
+    const style = { "--author-color": attribution(run.author).color };
+    return (
+      <div
+        className="message-run"
+        key={run.messages[0].id}
+        data-last={index === runs.length - 1 || undefined}
+        style={style}
+      >
+        {run.messages.map((message, position) => (
+          <Message
+            key={message.id}
+            message={message}
+            source={sourceOf(message)}
+            now={now}
+            continued={position > 0}
+            editFor={editFor}
+          />
+        ))}
+      </div>
+    );
+  });
 }

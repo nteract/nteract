@@ -1,3 +1,4 @@
+// @ts-check
 // The viewer's first session check and, on a Page route, its first connection
 // discovery, both started by theme.js in <head> so they overlap the app bundle
 // and WASM downloads instead of waiting for them.
@@ -16,6 +17,34 @@
 // on a back/forward cache restore, or when it is older than its bound
 // (EARLY_SESSION_MAX_AGE_MS, EARLY_CONNECT_MAX_AGE_MS).
 import { readPageRoute } from "../shared/routes.mjs";
+
+/**
+ * @typedef {(
+ *   | { ok: true; principal: string; preview: Record<string, unknown> }
+ *   | { ok: false; status: number }
+ * )} EarlyPreviewAnswer
+ * @typedef {{
+ *   key: string;
+ *   response: Promise<Response>;
+ *   controller: AbortController;
+ *   startedAt: number;
+ *   dropped: Set<() => void>;
+ *   release: () => void;
+ *   answer?: Promise<EarlyPreviewAnswer>;
+ * }} EarlySlot
+ * @typedef {{
+ *   location: { href: string };
+ *   fetch: typeof globalThis.fetch;
+ *   document?: {
+ *     visibilityState?: string;
+ *     addEventListener?: (type: string, listener: () => void) => void;
+ *     removeEventListener?: (type: string, listener: () => void) => void;
+ *   };
+ *   addEventListener?: (type: string, listener: (event: PageTransitionEvent) => void) => void;
+ *   removeEventListener?: (type: string, listener: (event: PageTransitionEvent) => void) => void;
+ * }} EarlyWindowLike
+ * @typedef {Window | typeof globalThis | Record<string, unknown>} EarlySlotHost
+ */
 
 export const SESSION_URL = "/api/auth/session";
 export const EARLY_SESSION = "__pagesEarlySession";
@@ -40,15 +69,31 @@ export const EARLY_CONNECT_MAX_AGE_MS = 20_000;
 const VIEWER_ROUTES = new Set(["home", "page", "project", "projects", "pages", "inbox"]);
 
 /** The discovery request PageSession.openConnection makes for a Page.
- * `sync=automerge` says this build also speaks plain Automerge sync. */
+ * `sync=automerge` says this build also speaks plain Automerge sync.
+ * @param {string} pageId
+ * @returns {string} */
 export const connectUrl = (pageId) =>
   `/api/connect?page=${encodeURIComponent(pageId)}&sync=automerge`;
 
 const monotonic = () => globalThis.performance.now();
 
+/**
+ * @param {EarlyWindowLike | EarlySlotHost} win
+ * @returns {Record<string, unknown>}
+ */
+const slotMap = (win) => /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (win));
+
 /** Put one request in `win[slotName]` with the invalidation listeners.
- * `key` names what a consumer must ask for to adopt it. */
+ * `key` names what a consumer must ask for to adopt it.
+ * @param {EarlyWindowLike} win
+ * @param {string} slotName
+ * @param {string} key
+ * @param {string} url
+ * @param {RequestInit} init
+ * @param {() => number} now
+ * @returns {EarlySlot} */
 function startEarly(win, slotName, key, url, init, now) {
+  const slots = slotMap(win);
   const controller = new AbortController();
   const response = win.fetch(url, { ...init, signal: controller.signal });
   // The consumer handles failures; a request nobody takes must not report an
@@ -56,11 +101,13 @@ function startEarly(win, slotName, key, url, init, now) {
   response.catch(() => {});
   const page = win.document;
   const onVisibility = () => {
-    if (page.visibilityState === "visible") drop();
+    if (page?.visibilityState === "visible") drop();
   };
+  /** @param {PageTransitionEvent} event */
   const onPageShow = (event) => {
     if (event.persisted) drop();
   };
+  /** @type {EarlySlot} */
   const slot = {
     key,
     response,
@@ -74,8 +121,8 @@ function startEarly(win, slotName, key, url, init, now) {
     },
   };
   function drop() {
-    if (win[slotName] !== slot) return;
-    delete win[slotName];
+    if (slots[slotName] !== slot) return;
+    delete slots[slotName];
     slot.release();
     controller.abort();
     // A listener may unsubscribe while this runs; call the ones held now.
@@ -85,24 +132,33 @@ function startEarly(win, slotName, key, url, init, now) {
   }
   page?.addEventListener?.("visibilitychange", onVisibility);
   win.addEventListener?.("pageshow", onPageShow);
-  win[slotName] = slot;
+  slots[slotName] = slot;
   return slot;
 }
 
 /** Take `win[slotName]`, at most once. Returns undefined when there is none,
  * it was started for another key, or it is too old to describe the current
- * cookie. */
+ * cookie.
+ * @param {EarlySlotHost} win
+ * @param {string} slotName
+ * @param {string} key
+ * @param {() => number} now
+ * @param {number} maxAge
+ * @returns {EarlySlot | undefined} */
 function takeEarly(win, slotName, key, now, maxAge) {
-  const early = win[slotName];
+  const slots = slotMap(win);
+  const early = /** @type {EarlySlot | undefined} */ (slots[slotName]);
   if (!early) return undefined;
-  delete win[slotName];
+  delete slots[slotName];
   early.release();
   if (early.key === key && now() - early.startedAt <= maxAge) return early;
   early.controller.abort();
   return undefined;
 }
 
-/** Start the session check from the head script, on viewer routes only. */
+/** Start the session check from the head script, on viewer routes only.
+ * @param {EarlyWindowLike} win
+ * @param {() => number} [now] */
 export function startEarlySession(win, now = monotonic) {
   if (!VIEWER_ROUTES.has(readPageRoute(win.location.href).kind)) return;
   // Must stay identical to request(SESSION_URL): a GET with default
@@ -115,7 +171,9 @@ export function startEarlySession(win, now = monotonic) {
  * never opened doesn't wait for the session answer before it asks. It also
  * asks for the Page's read-only preview (model/page-preview.mjs), which the
  * shell may show while the editor loads (boot-preview.mjs); openConnection
- * ignores that field. */
+ * ignores that field.
+ * @param {EarlyWindowLike} win
+ * @param {() => number} [now] */
 export function startEarlyConnect(win, now = monotonic) {
   const route = readPageRoute(win.location.href);
   if (route.kind !== "page") return;
@@ -139,9 +197,9 @@ export function startEarlyConnect(win, now = monotonic) {
             .clone()
             .json()
             .then((body) => previewAnswer(body, response.status))
-        : { ok: false, status: response.status },
+        : /** @type {EarlyPreviewAnswer} */ ({ ok: false, status: response.status }),
     )
-    .catch(() => ({ ok: false, status: 0 }));
+    .catch(() => /** @type {EarlyPreviewAnswer} */ ({ ok: false, status: 0 }));
 }
 
 /**
@@ -150,30 +208,49 @@ export function startEarlyConnect(win, now = monotonic) {
  * that can read the Page and sent a preview, otherwise `{ ok: false, status }`.
  * A Page in Trash is refused here too: its preview would hide the Trash
  * notice the live Page shows.
+ * @param {unknown} body
+ * @param {number} [status]
+ * @returns {EarlyPreviewAnswer}
  */
 export function previewAnswer(body, status = 200) {
-  const principal = body?.identity?.principal;
+  const record =
+    body !== null && typeof body === "object"
+      ? /** @type {{
+         *   identity?: { principal?: unknown };
+         *   access?: { canRead?: unknown };
+         *   trash?: unknown;
+         *   preview?: unknown;
+         * }} */ (body)
+      : null;
+  const principal = record?.identity?.principal;
   if (
     status < 200 ||
     status >= 300 ||
     typeof principal !== "string" ||
     principal === "" ||
-    body.access?.canRead === false ||
-    body.trash ||
-    !body.preview ||
-    typeof body.preview !== "object"
+    record?.access?.canRead === false ||
+    record?.trash ||
+    !record?.preview ||
+    typeof record.preview !== "object"
   )
     return { ok: false, status };
-  return { ok: true, principal, preview: body.preview };
+  return {
+    ok: true,
+    principal,
+    preview: /** @type {Record<string, unknown>} */ (record.preview),
+  };
 }
 
 /** The head script's discovery of `pageId` for the boot preview, without
  * taking it: `{ answer, onInvalidate }`, or null when there is none for that
  * Page. `answer` resolves with previewAnswer's result. `onInvalidate(fn)`
  * calls `fn` if the tab drops the request (visibility or a back/forward
- * cache restore) and returns its unsubscribe. */
+ * cache restore) and returns its unsubscribe.
+ * @param {string} pageId
+ * @param {EarlySlotHost} [win]
+ * @returns {{ answer: Promise<EarlyPreviewAnswer>; onInvalidate: (listener: () => void) => () => boolean } | null} */
 export function earlyConnectAnswer(pageId, win = globalThis) {
-  const early = win[EARLY_CONNECT];
+  const early = /** @type {EarlySlot | undefined} */ (slotMap(win)[EARLY_CONNECT]);
   if (early?.key !== pageId || !early.answer) return null;
   return {
     answer: early.answer,
@@ -184,7 +261,10 @@ export function earlyConnectAnswer(pageId, win = globalThis) {
   };
 }
 
-/** Take the head script's session request, at most once. */
+/** Take the head script's session request, at most once.
+ * @param {EarlySlotHost} [win]
+ * @param {() => number} [now]
+ * @returns {EarlySlot | undefined} */
 export function takeEarlySession(win = globalThis, now = monotonic) {
   return takeEarly(win, EARLY_SESSION, SESSION_URL, now, EARLY_SESSION_MAX_AGE_MS);
 }
@@ -192,7 +272,11 @@ export function takeEarlySession(win = globalThis, now = monotonic) {
 /** One session check through `request`. The first call adopts the head
  * script's request when one is still current; a transport failure or 5xx
  * there falls back to a normal request instead of surfacing the early error.
- * Any other status, 401 included, is the answer. */
+ * Any other status, 401 included, is the answer.
+ * @template T
+ * @param {(url: string, options?: RequestInit, runtime?: import("./request.mjs").RequestRuntimeOptions) => Promise<T>} request
+ * @param {{ win?: EarlySlotHost; now?: () => number }} [options]
+ * @returns {Promise<T>} */
 export function requestSession(request, { win = globalThis, now = monotonic } = {}) {
   const early = takeEarlySession(win, now);
   if (!early) return request(SESSION_URL);
@@ -208,7 +292,12 @@ export function requestSession(request, { win = globalThis, now = monotonic } = 
 /** One connection discovery for `pageId` through `request`. The first call
  * adopts the head script's request for the same Page when it succeeded. Any
  * refusal asks again: a Page this tab created is unknown to the host until its
- * registration lands, which can be after the head script asked. */
+ * registration lands, which can be after the head script asked.
+ * @template T
+ * @param {string} pageId
+ * @param {(url: string, options?: RequestInit, runtime?: import("./request.mjs").RequestRuntimeOptions) => Promise<T>} request
+ * @param {{ win?: EarlySlotHost; now?: () => number }} [options]
+ * @returns {Promise<T>} */
 export function requestConnect(pageId, request, { win = globalThis, now = monotonic } = {}) {
   const url = connectUrl(pageId);
   const early = takeEarly(win, EARLY_CONNECT, pageId, now, EARLY_CONNECT_MAX_AGE_MS);
@@ -222,9 +311,14 @@ export function requestConnect(pageId, request, { win = globalThis, now = monoto
   );
 }
 
-/** The early response when `usable(status)`, else the request it stood in for. */
+/** The early response when `usable(status)`, else the request it stood in for.
+ * @param {EarlySlot} early
+ * @param {RequestInfo | URL} url
+ * @param {RequestInit | undefined} init
+ * @param {(status: number) => boolean} usable
+ * @returns {Promise<Response>} */
 async function adopt(early, url, init, usable) {
-  const signal = init.signal;
+  const signal = init?.signal;
   // request()'s deadline or caller abort also cancels the early fetch and its body.
   signal?.addEventListener("abort", () => early.controller.abort(signal.reason), { once: true });
   try {

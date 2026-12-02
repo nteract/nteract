@@ -391,8 +391,9 @@ jobs:
   # Pages-only change and no lane here typechecks it: `vp check` in `lint` is
   # format and lint only, and `apps/pages` is not in the root tsconfig. This
   # lane is the fast half of that gap — tsc over the modules carrying
-  # `// @ts-check`, with no build and no tests. The native suite, the browser
-  # E2E and the release bundle stay in authenticated-automerge-spike.yml.
+  # `// @ts-check`, with no build and no tests. The native suite and the
+  # release package check stay in authenticated-automerge-spike.yml, and the
+  # browser E2E in pages-browser-e2e.yml.
   pages-typecheck:
     name: Pages typecheck
     needs: [changes]

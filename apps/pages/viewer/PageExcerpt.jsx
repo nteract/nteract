@@ -1,12 +1,32 @@
+// @ts-check
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+/**
+ * @typedef {{
+ *   id: string;
+ *   selectionContext?: {
+ *     status?: string;
+ *     start?: { blockId: string; offsetUtf16?: number };
+ *     end?: { blockId: string; offsetUtf16?: number };
+ *     text?: string;
+ *   } | null;
+ *   target?: {
+ *     kind?: string;
+ *     blockId?: string;
+ *     anchor?: { blockId?: string } | null;
+ *   } | null;
+ * }} ExcerptThread
+ */
 
 /**
  * The block a thread points at, shown as the Page renders it: tables stay
  * tables, task lists keep their boxes. It's a read-only copy of the live
  * editor's DOM, refreshed when that block changes, with this thread's
  * passage lit and scrolled into view. Nothing here can edit the Page.
+ * @param {{ thread: ExcerptThread }} props
  */
 export function PageExcerpt({ thread }) {
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
   const host = useRef(null);
   const blockId = blockOf(thread);
   useEffect(() => {
@@ -55,16 +75,23 @@ export function PageExcerpt({ thread }) {
   return <div ref={host} className="page-excerpt document-copy" inert />;
 }
 
+/**
+ * @param {ExcerptThread | null | undefined} thread
+ * @returns {string | null}
+ */
 function blockOf(thread) {
   const context = thread?.selectionContext;
   if (context?.status === "attached" && context.start) return context.start.blockId;
   const target = thread?.target ?? {};
-  return target.kind === "block" ? target.blockId : (target.anchor?.blockId ?? null);
+  return target.kind === "block" ? (target.blockId ?? null) : (target.anchor?.blockId ?? null);
 }
 
-/** A copy of `block` that can't take focus or edits, lighting `threadId`. */
+/** A copy of `block` that can't take focus or edits, lighting `threadId`.
+ * @param {Element} block
+ * @param {string} threadId
+ * @returns {Element} */
 export function readOnlyCopy(block, threadId) {
-  const copy = block.cloneNode(true);
+  const copy = /** @type {Element} */ (block.cloneNode(true));
   for (const element of [copy, ...copy.querySelectorAll("*")]) {
     element.removeAttribute("id");
     element.removeAttribute("contenteditable");
@@ -75,7 +102,7 @@ export function readOnlyCopy(block, threadId) {
   // Copies get their own passage classes and attribute, so nothing that
   // looks for the Page's passages (scrolling, hover, tests) finds a copy.
   for (const passage of copy.querySelectorAll(".comment-passage")) {
-    const id = passage.dataset.commentThread;
+    const id = passage.getAttribute("data-comment-thread");
     passage.removeAttribute("data-comment-thread");
     passage.classList.remove(
       "comment-passage",
@@ -102,8 +129,10 @@ const PARAGRAPH = "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote, pre, figca
  * links and code keep their formatting. Read-only, clipped to a few lines
  * around the passage. Falls back to `children` (a plain-text excerpt) when
  * the passage isn't rendered, such as a block comment or a detached thread.
+ * @param {{ thread: ExcerptThread; children?: import("react").ReactNode }} props
  */
 export function PassageSnippet({ thread, children }) {
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
   const host = useRef(null);
   const [rendered, setRendered] = useState(false);
   // A layout effect, so a rendered passage shows as the copy from the first
@@ -127,10 +156,11 @@ export function PassageSnippet({ thread, children }) {
       target.replaceChildren(copy);
       setRendered(true);
       // Bring the passage into the clipped window, a line from the top.
-      const lit = target.querySelector(".copy-passage-active");
+      const lit = /** @type {HTMLElement | null} */ (target.querySelector(".copy-passage-active"));
       if (lit) {
+        const copyEl = /** @type {HTMLElement} */ (copy);
         const line = parseFloat(window.getComputedStyle(target).lineHeight) || 20;
-        target.scrollTop = Math.max(0, lit.offsetTop - copy.offsetTop - line);
+        target.scrollTop = Math.max(0, lit.offsetTop - copyEl.offsetTop - line);
       }
     };
     // Edits to the Page repaint once per frame.

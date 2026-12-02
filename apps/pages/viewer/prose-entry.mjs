@@ -1,3 +1,4 @@
+// @ts-check
 // Content attributes for the Wordgard roots people write prose in: the Page
 // body and every comment composer. They mark the field as free text, not a
 // form field Safari should offer AutoFill for, and keep the keyboard's

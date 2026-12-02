@@ -1,3 +1,4 @@
+// @ts-check
 import { readServerAppSessionByLookup, serverSessionLookup } from "@nteract/session";
 import { pagesPublicOrigin } from "../shared/public-origin.mjs";
 import { readAccessToken } from "./oauth-store.mjs";
@@ -22,7 +23,51 @@ import { timingFor } from "./server-timing.mjs";
 import { editRefusalFields } from "./edit-refusal.mjs";
 import { BodyTooLargeError, readBoundedText } from "./http-safety.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("../types/pages.d.ts").PagesIdentity} PagesIdentity
+ * @typedef {import("../types/pages.d.ts").PagesDomainAccess} PagesDomainAccess
+ * @typedef {import("../types/pages.d.ts").PagesOrganizationLease} PagesOrganizationLease
+ * @typedef {import("@nteract/session").ServerSessionEnvironment} ServerSessionEnvironment
+ * @typedef {import("@nteract/session").ServerSessionLookup} ServerSessionLookup
+ * @typedef {import("./domain-access.mjs").DomainIdentity} DomainIdentity
+ * @typedef {import("./domain-access.mjs").EmailProofMetadata} EmailProofMetadata
+ * @typedef {import("./kilo-token.mjs").KiloTokenAccount} KiloTokenAccount
+ * @typedef {PagesIdentity & {
+ *   accountDisplayName?: string | null;
+ *   canShare?: boolean;
+ *   grantId?: string;
+ *   verifiedEmail?: string;
+ *   verifiedEmailUntil?: number;
+ *   emailProof?: EmailProofMetadata;
+ *   clientProvenance?: unknown;
+ * }} AuthenticatedPagesIdentity
+ * @typedef {{
+ *   name?: unknown;
+ *   message?: unknown;
+ *   stack?: unknown;
+ *   status?: unknown;
+ *   code?: unknown;
+ *   retryable?: unknown;
+ *   retryAfterMs?: unknown;
+ *   cause?: unknown;
+ *   errors?: unknown;
+ *   operation?: unknown;
+ *   details?: Record<string, unknown> | null;
+ * }} ErrorLike
+ */
+
 export class HttpError extends Error {
+  /** @type {number} */
+  status;
+  /** @type {string | undefined} */
+  code;
+
+  /**
+   * @param {number} status
+   * @param {string} message
+   * @param {string} [code]
+   */
   constructor(status, message, code) {
     super(message);
     this.status = status;
@@ -30,6 +75,10 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * @param {Request} request
+ * @returns {string}
+ */
 export function driverLabel(request) {
   const value =
     request.headers.get("x-pages-driver") ??
@@ -46,7 +95,10 @@ export function driverLabel(request) {
  * viewers show such a session by name alone (viewer/activity.mjs). A request
  * that carries a bearer credential (API key, Pages OAuth token or Kilo agent
  * token) is a client acting for the account, so a "Browser" label from it reads as "API".
- * Other labels pass through. */
+ * Other labels pass through.
+ * @param {string} driver
+ * @returns {string}
+ */
 export function bearerDriver(driver) {
   return driver.toLowerCase() === "browser" ? "API" : driver;
 }
@@ -58,6 +110,10 @@ export function bearerDriver(driver) {
  * templates such as `{env:PAGES_AGENT}`, which send "" when the variable is
  * unset. */
 const MAX_AGENT_LABEL = 80;
+/**
+ * @param {Request} request
+ * @returns {string | undefined}
+ */
 export function agentLabel(request) {
   const value =
     request.headers.get("x-pages-agent") ?? new URL(request.url).searchParams.get("agent");
@@ -75,7 +131,11 @@ export function agentLabel(request) {
 /** A presence tag for the MCP session a request belongs to. Pages issues the
  * `Mcp-Session-Id` on initialize and clients echo it, so two sessions on one
  * credential show as two agents. The tag is a digest scoped to the account,
- * so the raw session id never reaches other participants. */
+ * so the raw session id never reaches other participants.
+ * @param {Request} request
+ * @param {string} principal
+ * @returns {Promise<string | undefined>}
+ */
 export async function sessionTag(request, principal) {
   // Only the MCP endpoint, and the worker's own forwards from it to internal
   // routes, carry a session. Elsewhere the header is ignored, never rejected.
@@ -90,16 +150,27 @@ export async function sessionTag(request, principal) {
   return Array.from(bytes.slice(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * @param {Request} request
+ * @param {string} principal
+ * @returns {Promise<{ session?: string }>}
+ */
 const mcpSession = async (request, principal) => {
   const session = await sessionTag(request, principal);
   return session ? { session } : {};
 };
 
 /** Where a person connects an agent: absolute from the configured public
- * origin, or the bare path when none is configured. Never the request URL. */
+ * origin, or the bare path when none is configured. Never the request URL.
+ * @param {PagesEnv} env
+ * @returns {string}
+ */
 function connectLink(env) {
   try {
-    return `${pagesPublicOrigin(env)}/connect`;
+    const originEnv = /** @type {{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string }} */ (
+      /** @type {unknown} */ (env)
+    );
+    return `${pagesPublicOrigin(originEnv)}/connect`;
   } catch {
     return "/connect";
   }
@@ -107,7 +178,10 @@ function connectLink(env) {
 
 /** The refusal for a request that presents no credential at all. For a
  * provider with API keys it names the header API clients send and where a
- * person gets a key. For one without, it sends the client to OAuth. */
+ * person gets a key. For one without, it sends the client to OAuth.
+ * @param {PagesEnv} env
+ * @returns {HttpError}
+ */
 export const credentialRequired = (env) => {
   const key = identityProvider(env).apiKey;
   return withAdmissionReason(
@@ -123,7 +197,10 @@ export const credentialRequired = (env) => {
 };
 
 /** The refusal for a bearer that is not a Pages OAuth access token, on a
- * deployment whose provider has no API keys. */
+ * deployment whose provider has no API keys.
+ * @param {PagesEnv} env
+ * @returns {HttpError}
+ */
 const apiKeysUnsupported = (env) =>
   withAdmissionReason(
     new HttpError(
@@ -134,8 +211,15 @@ const apiKeysUnsupported = (env) =>
     "credential_invalid",
   );
 
+/**
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {void}
+ */
 export function requireSameOrigin(request, env) {
-  const origin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
+  const configuredOrigin =
+    typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string" ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN : "";
+  const origin = new URL(configuredOrigin || request.url).origin;
   const supplied = request.headers.get("origin");
   if ((supplied && supplied !== origin) || request.headers.get("sec-fetch-site") === "cross-site")
     throw withAdmissionReason(new HttpError(403, "Use this Pages origin"), "origin_rejected");
@@ -184,6 +268,11 @@ const AGENT_ROUTES = Object.freeze([
   "/internal/space/access",
   "/internal/access",
 ]);
+/**
+ * @param {Request} request
+ * @param {readonly (string | RegExp)[]} [extra]
+ * @returns {boolean}
+ */
 function onAgentRoute(request, extra = []) {
   const { pathname } = new URL(request.url);
   return (
@@ -220,12 +309,20 @@ const KILO_ROUTES = Object.freeze([
  * organization leases instead: that would answer the person's organization
  * Pages with access denials a retry would reverse. Either way no request
  * authenticates with evidence older than the answer it holds. */
+/** @type {WeakSet<KiloTokenAccount>} */
 const recordedAnswers = new WeakSet();
+/**
+ * @param {PagesEnv} env
+ * @param {string} principal
+ * @param {KiloTokenAccount} account
+ * @returns {Promise<void>}
+ */
 async function recordExchange(env, principal, account) {
   if (recordedAnswers.has(account)) return;
   try {
-    const { organizations, credential, capabilities } =
-      organizationDirectory(env).memberships(account);
+    const directory = organizationDirectory(env);
+    if (!directory) throw new Error("Organization directory unavailable");
+    const { organizations, credential, capabilities } = directory.memberships(account);
     await recordOrganizationMemberships(
       env,
       principal,
@@ -251,7 +348,12 @@ async function recordExchange(env, principal, account) {
 /** The identity with the audience leases its evidence supports: a company
  * domain lease and one lease per organization. Each host derives them again
  * from the credential; no identity carries them between hosts. A Page host
- * applies it to an upload capability's identity too (index.mjs `identify`). */
+ * applies it to an upload capability's identity too (index.mjs `identify`).
+ * @template {DomainIdentity} T
+ * @param {T} identity
+ * @param {PagesEnv} env
+ * @returns {Promise<Readonly<T & { domainAccess?: PagesDomainAccess; organizations?: readonly PagesOrganizationLease[] }>>}
+ */
 export async function withDomainAccess(identity, env) {
   const domainAccess = await domainAccessForIdentity(env, identity);
   const organizations = await organizationLeases(env, identity);
@@ -264,20 +366,35 @@ export async function withDomainAccess(identity, env) {
 
 /** The caller's identity from its credential. On a request the gateway
  * times (server-timing.mjs) this is `auth`: checking the credential is
- * `auth_session` and reading its audience leases is `auth_account`. */
+ * `auth_session` and reading its audience leases is `auth_account`.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<AuthenticatedPagesIdentity>}
+ */
 export async function authenticate(request, env) {
   return timingFor(request).measure("auth", () => authenticateRequest(request, env));
 }
 
-/** withDomainAccess for `authenticate`, timed as `auth_account`. */
+/** withDomainAccess for `authenticate`, timed as `auth_account`.
+ * @param {Request} request
+ * @param {AuthenticatedPagesIdentity} identity
+ * @param {PagesEnv} env
+ * @returns {Promise<AuthenticatedPagesIdentity>}
+ */
 const accountAccess = (request, identity, env) =>
   timingFor(request).measure("auth_account", () => withDomainAccess(identity, env));
 
+/**
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<AuthenticatedPagesIdentity>}
+ */
 async function authenticateRequest(request, env) {
   const timing = timingFor(request);
   requireSameOrigin(request, env);
   const driver = driverLabel(request);
   const agent = agentLabel(request);
+  const agentField = /** @type {PagesIdentity["agent"]} */ (/** @type {unknown} */ (agent));
   const provenance = clientProvenance(request, agent);
   const requestAssertions = provenance ? { clientProvenance: provenance } : {};
   const authorization = request.headers.get("authorization");
@@ -301,8 +418,11 @@ async function authenticateRequest(request, env) {
           new HttpError(403, "This credential is limited to Pages MCP"),
           "credential_scope",
         );
+      const originEnv = /** @type {{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string }} */ (
+        /** @type {unknown} */ (env)
+      );
       const grant = await timing.measure("auth_session", () =>
-        readAccessToken(env, token, { resource: pagesPublicOrigin(env) + "/mcp" }),
+        readAccessToken(env, token, { resource: pagesPublicOrigin(originEnv) + "/mcp" }),
       );
       if (!grant) throw new HttpError(401, "Reconnect your Pages client", "oauth_invalid_token");
       // A Tailscale deployment admits a grant only while its login is listed.
@@ -341,7 +461,7 @@ async function authenticateRequest(request, env) {
             request.headers.has("x-pages-driver") || new URL(request.url).searchParams.has("driver")
               ? bearerDriver(driver)
               : oauthDriverName(grant.clientId),
-          ...(agent && { agent }),
+          ...(agentField && { agent: agentField }),
           ...requestAssertions,
           ...(await mcpSession(request, grant.identity.principal)),
           canWrite: scopes.has("pages:write"),
@@ -351,7 +471,7 @@ async function authenticateRequest(request, env) {
           // grant so revoking the connection ends it (asset-uploads.mjs).
           grantId: grant.grantId,
           namespace: grant.identity.namespace,
-          emailProof: grant.identity.emailProof,
+          emailProof: /** @type {EmailProofMetadata | undefined} */ (grant.identity.emailProof),
           expiresAt: grant.expiresAt * 1000,
         },
         env,
@@ -359,7 +479,7 @@ async function authenticateRequest(request, env) {
     }
     // Tested after the prefixes Pages issues, which no JWT carries. A Kilo
     // deployment has no API keys, so no bearer below is shadowed.
-    const kilo = identityProvider(env).id === "kilo" && kiloToken(env, request, token);
+    const kilo = identityProvider(env).id === "kilo" ? kiloToken(env, request, token) : null;
     if (kilo) {
       // The tool routes only, checked before Kilo is asked: no sync socket,
       // browser route or raw asset read.
@@ -381,7 +501,7 @@ async function authenticateRequest(request, env) {
           displayName: metadata.displayName || principal,
           accountDisplayName: metadata.displayName || null,
           driver: bearerDriver(driver),
-          ...(agent && { agent }),
+          ...(agentField && { agent: agentField }),
           ...requestAssertions,
           ...(await mcpSession(request, principal)),
           canWrite: true,
@@ -407,14 +527,15 @@ async function authenticateRequest(request, env) {
       );
     } catch (error) {
       // A provider outage is not a credential verdict.
-      const status = error?.status ?? (error?.name === "AuthError" ? 401 : 500);
-      if (status >= 500 && error && typeof error === "object")
-        withAdmissionReason(error, "credential_unverified");
+      const err = error && typeof error === "object" ? /** @type {ErrorLike} */ (error) : null;
+      const status =
+        typeof err?.status === "number" ? err.status : err?.name === "AuthError" ? 401 : 500;
+      if (status >= 500 && err) withAdmissionReason(err, "credential_unverified");
       if (status === 401)
         throw withAdmissionReason(
           new HttpError(
             401,
-            `${error.message}. Check that the key is current and from this deployment's ${identityProvider(env).label} account, or create a new one at ${connectLink(env)}`,
+            `${String(err?.message ?? "")}. Check that the key is current and from this deployment's ${identityProvider(env).label} account, or create a new one at ${connectLink(env)}`,
             "invalid_api_key",
           ),
           "credential_invalid",
@@ -435,7 +556,7 @@ async function authenticateRequest(request, env) {
         displayName: identity.metadata.displayName || identity.principal,
         accountDisplayName: identity.metadata.displayName || null,
         driver: bearerDriver(driver),
-        ...(agent && { agent }),
+        ...(agentField && { agent: agentField }),
         ...requestAssertions,
         ...(await mcpSession(request, identity.principal)),
         canWrite: identity.scope === "editor",
@@ -471,6 +592,16 @@ async function authenticateRequest(request, env) {
       new HttpError(401, "Sign in to Pages", "auth_required"),
       "credential_expired",
     );
+  // Kept inside the host; publicIdentity never forwards this proof.
+  const emailProof = /** @type {EmailProofMetadata} */ (
+    /** @type {unknown} */ ({
+      provider: "app-session",
+      principalNamespace: session.principalNamespace,
+      identityVerifiedAt: session.identityVerifiedAt,
+      verifiedEmailBinding: session.verifiedEmailBinding,
+      verifiedEmailDomainBinding: session.verifiedEmailDomainBinding,
+    })
+  );
   return accountAccess(
     request,
     {
@@ -483,14 +614,7 @@ async function authenticateRequest(request, env) {
       canWrite: true,
       credentialKind: "oidc",
       namespace: session.principalNamespace,
-      // Kept inside the host; publicIdentity never forwards this proof.
-      emailProof: {
-        provider: "app-session",
-        principalNamespace: session.principalNamespace,
-        identityVerifiedAt: session.identityVerifiedAt,
-        verifiedEmailBinding: session.verifiedEmailBinding,
-        verifiedEmailDomainBinding: session.verifiedEmailDomainBinding,
-      },
+      emailProof,
       expiresAt: session.expiresAt * 1000,
     },
     env,
@@ -500,17 +624,32 @@ async function authenticateRequest(request, env) {
 /** Derive the non-secret D1 lookup entries (`{ kid, id }[]`, `origin`) for an
  * OIDC session cookie so a hibernating WebSocket attachment can re-check
  * revocation on alarm without storing the raw cookie token. Expected keyring
- * kids and context are re-verified from `env` on each 60 s re-check. */
+ * kids and context are re-verified from `env` on each 60 s re-check.
+ * @param {Request} request
+ * @param {PagesEnv} env
+ * @returns {Promise<ServerSessionLookup | null>}
+ */
 export async function extractOidcSessionCheck(request, env) {
-  return serverSessionLookup(env, request);
+  const sessionEnv = /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env));
+  return serverSessionLookup(sessionEnv, request);
 }
 
 /** Re-check an OIDC session directly against `oidc_server_sessions` by its
  * derived lookup entries and current keyring/context. Returns
  * `{ principal, canWrite, expiresAt }` or throws a 401 `credential_expired`
- * refusal if the session was revoked, expired, retired, or no longer matches `env`. */
+ * refusal if the session was revoked, expired, retired, or no longer matches `env`.
+ * @param {ServerSessionLookup} sessionCheck
+ * @param {PagesEnv} env
+ * @param {number} [nowMs]
+ * @returns {Promise<{ principal: string; canWrite: true; expiresAt: number }>}
+ */
 export async function revalidateOidcSession(sessionCheck, env, nowMs = Date.now()) {
-  const session = await readServerAppSessionByLookup(env, sessionCheck, Math.floor(nowMs / 1000));
+  const sessionEnv = /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env));
+  const session = await readServerAppSessionByLookup(
+    sessionEnv,
+    sessionCheck,
+    Math.floor(nowMs / 1000),
+  );
   if (!session)
     throw withAdmissionReason(
       new HttpError(401, "Sign in to Pages", "auth_required"),
@@ -523,7 +662,9 @@ export async function revalidateOidcSession(sessionCheck, env, nowMs = Date.now(
   };
 }
 
-/** Self-account data only; never use this projection for collaborative presence. */
+/** Self-account data only; never use this projection for collaborative presence.
+ * @param {AuthenticatedPagesIdentity} identity
+ */
 export function accountIdentity(identity) {
   return {
     principal: identity.principal,
@@ -533,6 +674,10 @@ export function accountIdentity(identity) {
   };
 }
 
+/**
+ * @param {{ canWrite?: boolean; credentialKind?: string }} identity
+ * @returns {void}
+ */
 export function requireWrite(identity) {
   if (!identity.canWrite)
     throw new HttpError(
@@ -682,15 +827,25 @@ const LOGGED_ERROR_TYPES = [
   "RangeError",
   "BackendError",
 ];
-const errorType = (error) => (LOGGED_ERROR_TYPES.includes(error?.name) ? error.name : "Error");
+/**
+ * @param {ErrorLike | null} error
+ * @returns {string}
+ */
+const errorType = (error) =>
+  typeof error?.name === "string" && LOGGED_ERROR_TYPES.includes(error.name) ? error.name : "Error";
 
 /** Where an error was thrown, as function names from its top stack frames.
- * Names are code identifiers: no message, argument, path or line is kept. */
+ * Names are code identifiers: no message, argument, path or line is kept.
+ * @param {unknown} error
+ * @returns {string[]}
+ */
 export function failureOrigin(error) {
+  const err = error && typeof error === "object" ? /** @type {ErrorLike} */ (error) : null;
+  /** @type {string[]} */
   const frames = [];
   // The stack starts with the message, which may span lines.
-  const header = String(error?.message ?? "").split("\n").length;
-  for (const line of String(error?.stack ?? "")
+  const header = String(err?.message ?? "").split("\n").length;
+  for (const line of String(err?.stack ?? "")
     .split("\n")
     .slice(header, header + 15)) {
     const match = /^\s*at (?:async |new )?([A-Za-z_$][\w$.]{0,63})(?:\s|$)/.exec(line);
@@ -701,22 +856,36 @@ export function failureOrigin(error) {
 }
 
 /** Bounded, content-free description of one error: its type, origin, and the
- * storage backend's operation/code enums when it is a BackendError. */
+ * storage backend's operation/code enums when it is a BackendError.
+ * @param {unknown} error
+ */
 function failureShape(error) {
+  const err = error && typeof error === "object" ? /** @type {ErrorLike} */ (error) : null;
+  const op = typeof err?.operation === "string" ? err.operation : "";
+  const code = typeof err?.code === "string" ? err.code : "";
   return {
-    errorType: errorType(error),
+    errorType: errorType(err),
     origin: failureOrigin(error),
-    ...(error?.name === "BackendError" &&
-      /^[a-z-]{1,32}$/.test(error.operation) &&
-      /^[a-z-]{1,32}$/.test(error.code) && { backend: `${error.operation}/${error.code}` }),
+    ...(err?.name === "BackendError" &&
+      /^[a-z-]{1,32}$/.test(op) &&
+      /^[a-z-]{1,32}$/.test(code) && { backend: `${op}/${code}` }),
   };
 }
 
 // Structured categories only: provider exceptions can contain credentials or bodies.
+/**
+ * @param {unknown} error
+ * @param {string} stage
+ * @returns {void}
+ */
 export function logFailure(error, stage) {
-  const status = error?.status ?? (error?.name === "AuthError" ? 401 : 500);
+  const err = error && typeof error === "object" ? /** @type {ErrorLike} */ (error) : null;
+  const status =
+    typeof err?.status === "number" ? err.status : err?.name === "AuthError" ? 401 : 500;
   const { errorType: name, ...shape } = failureShape(error);
-  const inner = error?.cause ?? (error?.name === "AggregateError" ? error.errors?.[0] : undefined);
+  const errorsList = Array.isArray(err?.errors) ? err.errors : undefined;
+  const inner = err?.cause ?? (err?.name === "AggregateError" ? errorsList?.[0] : undefined);
+  const code = typeof err?.code === "string" ? err.code : "";
   console.error("[pages-native]", {
     service: "nteract-pages-native",
     event: "request.failed",
@@ -725,104 +894,130 @@ export function logFailure(error, stage) {
     errorType: name,
     ...shape,
     ...(inner && typeof inner === "object" && { cause: failureShape(inner) }),
-    ...(RETRYABLE_SERVER_CODES.includes(error?.code) ? { reason: error.code } : {}),
-    ...(error?.code === "native_access_changed" ? { reason: error.code } : {}),
+    ...(RETRYABLE_SERVER_CODES.includes(code) ? { reason: code } : {}),
+    ...(code === "native_access_changed" ? { reason: code } : {}),
     timestamp: new Date().toISOString(),
   });
 }
 
+/**
+ * @param {unknown} error
+ * @param {string} [stage]
+ * @returns {Response}
+ */
 export function errorResponse(error, stage = "request") {
-  const status = error?.status ?? (error?.name === "AuthError" ? 401 : 500);
+  const err = error && typeof error === "object" ? /** @type {ErrorLike} */ (error) : null;
+  const status =
+    typeof err?.status === "number" ? err.status : err?.name === "AuthError" ? 401 : 500;
   if (status >= 500) logFailure(error, stage);
   // A coded server failure keeps its message and code. It is retryable unless
   // the error says otherwise (a tokenless write's timeout: reconcile first).
-  const coded = status >= 500 && RETRYABLE_SERVER_CODES.includes(error?.code);
-  const retryable = coded && error.retryable !== false;
+  const code = typeof err?.code === "string" ? err.code : "";
+  const coded = status >= 500 && RETRYABLE_SERVER_CODES.includes(code);
+  const retryable = coded && err?.retryable !== false;
   // A retryable failure may say how long to wait, in the body and as
   // Retry-After (whole seconds, never less than the body's wait).
+  const rawRetryAfter = err?.retryAfterMs;
   const retryAfterMs =
-    retryable && Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs > 0
-      ? error.retryAfterMs
+    retryable &&
+    typeof rawRetryAfter === "number" &&
+    Number.isSafeInteger(rawRetryAfter) &&
+    rawRetryAfter > 0
+      ? rawRetryAfter
       : undefined;
+  const details = err?.details && typeof err.details === "object" ? err.details : null;
+  const unsupported =
+    details?.unsupported && typeof details.unsupported === "object"
+      ? /** @type {Record<string, unknown>} */ (details.unsupported)
+      : null;
+  const limit = details?.limit;
+  const count = details?.count;
+  const currentRevision =
+    typeof details?.current_revision === "string" ? details.current_revision : "";
+  const commentRevision =
+    typeof details?.comment_revision === "string" ? details.comment_revision : "";
   return Response.json(
     {
-      error: status < 500 || coded ? error.message : "Pages request failed",
-      ...(coded && { code: error.code, retryable }),
+      error: status < 500 || coded ? err?.message : "Pages request failed",
+      ...(coded && { code, retryable }),
       ...(retryAfterMs !== undefined && { retry_after_ms: retryAfterMs }),
-      ...(CLIENT_ERROR_CODES.includes(error?.code) && { code: error.code }),
+      ...(CLIENT_ERROR_CODES.includes(code) && { code }),
       ...editRefusalFields(error),
-      ...(error?.code === "unsupported_markdown" &&
-        error.details?.unsupported && {
+      ...(code === "unsupported_markdown" &&
+        unsupported && {
           unsupported: {
-            construct: String(error.details.unsupported.construct).slice(0, 32),
-            line: Number(error.details.unsupported.line) || 1,
-            column: Number(error.details.unsupported.column) || 1,
-            excerpt: String(error.details.unsupported.excerpt ?? "").slice(0, 80),
+            construct: String(unsupported.construct).slice(0, 32),
+            line: Number(unsupported.line) || 1,
+            column: Number(unsupported.column) || 1,
+            excerpt: String(unsupported.excerpt ?? "").slice(0, 80),
           },
         }),
-      ...(["page_quota_exceeded", "trash_capacity"].includes(error?.code) &&
-        Number.isSafeInteger(error.details?.limit) &&
-        Number.isSafeInteger(error.details?.count) && {
-          limit: error.details.limit,
-          count: error.details.count,
+      ...(["page_quota_exceeded", "trash_capacity"].includes(code) &&
+        typeof limit === "number" &&
+        Number.isSafeInteger(limit) &&
+        typeof count === "number" &&
+        Number.isSafeInteger(count) && {
+          limit,
+          count,
         }),
       // The Project owner's limit, never the owner's Page count.
-      ...(error?.code === "project_owner_quota_exceeded" &&
-        Number.isSafeInteger(error.details?.limit) && { limit: error.details.limit }),
-      ...(error?.code === "unsupported_schema_feature" &&
-        Array.isArray(error.details?.features) && {
-          unsupported_features: error.details.features
-            .slice(0, 32)
-            .map((id) => String(id).slice(0, 64)),
+      ...(code === "project_owner_quota_exceeded" &&
+        typeof limit === "number" &&
+        Number.isSafeInteger(limit) && { limit }),
+      ...(code === "unsupported_schema_feature" &&
+        Array.isArray(details?.features) && {
+          unsupported_features: details.features.slice(0, 32).map((id) => String(id).slice(0, 64)),
         }),
       // A refused source write names the source and its current revision,
       // null when the source doesn't exist.
-      ...(["stale_source", "source_not_found"].includes(error?.code) &&
-        typeof error.details?.source_id === "string" && {
-          source_id: error.details.source_id.slice(0, 64),
+      ...(["stale_source", "source_not_found"].includes(code) &&
+        typeof details?.source_id === "string" && {
+          source_id: details.source_id.slice(0, 64),
           source_revision:
-            typeof error.details.source_revision === "string"
-              ? error.details.source_revision.slice(0, 16)
+            typeof details.source_revision === "string"
+              ? details.source_revision.slice(0, 16)
               : null,
         }),
       // A refused view write names the view and its current revision, null
       // when the view doesn't exist.
-      ...(["stale_view", "view_not_found"].includes(error?.code) &&
-        typeof error.details?.view_id === "string" && {
-          view_id: error.details.view_id.slice(0, 64),
+      ...(["stale_view", "view_not_found"].includes(code) &&
+        typeof details?.view_id === "string" && {
+          view_id: details.view_id.slice(0, 64),
           view_revision:
-            typeof error.details.view_revision === "string"
-              ? error.details.view_revision.slice(0, 16)
-              : null,
+            typeof details.view_revision === "string" ? details.view_revision.slice(0, 16) : null,
         }),
       // The view cap and an unknown view name the Page's views, at most ten.
-      ...(["view_limit", "unknown_view"].includes(error?.code) &&
-        Array.isArray(error.details?.view_ids) && {
-          view_ids: error.details.view_ids.slice(0, 10).map((id) => String(id).slice(0, 64)),
+      ...(["view_limit", "unknown_view"].includes(code) &&
+        Array.isArray(details?.view_ids) && {
+          view_ids: details.view_ids.slice(0, 10).map((id) => String(id).slice(0, 64)),
         }),
       // A thread batch is bounded to 100 IDs of at most 256 bytes each.
-      ...(error?.code === "invalid_comment_selector" &&
-        Array.isArray(error.details?.not_found_thread_ids) && {
-          not_found_thread_ids: error.details.not_found_thread_ids
+      ...(code === "invalid_comment_selector" &&
+        Array.isArray(details?.not_found_thread_ids) && {
+          not_found_thread_ids: details.not_found_thread_ids
             .slice(0, 100)
             .map((id) => String(id).slice(0, 256)),
         }),
       // Revision refusals name the live revision so the caller can rebuild
       // its request without another read: the Page's revision handle, and
       // the comments document's where the host knows it. Heads never leave.
-      ...(["stale_revision", "edit_conflict", "resync_required"].includes(error?.code) && {
-        ...(Array.isArray(error.details?.conflicts) && {
+      ...(["stale_revision", "edit_conflict", "resync_required"].includes(code) && {
+        ...(Array.isArray(details?.conflicts) && {
           // The id the request named, never a block's key.
-          conflicts: error.details.conflicts.slice(0, 10).map((conflict) => ({
-            node_id: String(conflict.node_id ?? "").slice(0, 192),
-            reason: String(conflict.reason ?? "Target changed").slice(0, 240),
-          })),
+          conflicts: details.conflicts.slice(0, 10).map((item) => {
+            const conflict =
+              item && typeof item === "object" ? /** @type {Record<string, unknown>} */ (item) : {};
+            return {
+              node_id: String(conflict.node_id ?? "").slice(0, 192),
+              reason: String(conflict.reason ?? "Target changed").slice(0, 240),
+            };
+          }),
         }),
-        ...(REVISION_PATTERN.test(error.details?.current_revision ?? "") && {
-          current_revision: error.details.current_revision,
+        ...(REVISION_PATTERN.test(currentRevision) && {
+          current_revision: currentRevision,
         }),
-        ...(REVISION_PATTERN.test(error.details?.comment_revision ?? "") && {
-          comment_revision: error.details.comment_revision,
+        ...(REVISION_PATTERN.test(commentRevision) && {
+          comment_revision: commentRevision,
         }),
       }),
     },
@@ -838,10 +1033,19 @@ export function errorResponse(error, stage = "request") {
   );
 }
 
+/**
+ * @param {unknown} value
+ * @param {number} [status]
+ * @returns {Response}
+ */
 export function json(value, status = 200) {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
 
+/**
+ * @param {Request} request
+ * @returns {Promise<unknown>}
+ */
 export async function readJson(request) {
   if (!request.body) throw new HttpError(400, "JSON body required");
   let text;

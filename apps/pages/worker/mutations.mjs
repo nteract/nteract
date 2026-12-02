@@ -344,15 +344,24 @@ export async function documentMutation({
             },
           );
     if (prepare) {
-      if (targetScope) guardPassageEdits(handle.doc(), baseHeads, args.operations);
-      else if (guard) guard(args, baseHeads);
+      if (targetScope) {
+        const currentDoc = /** @type {A.Doc<import("../types/pages.d.ts").PageDoc>} */ (
+          /** @type {unknown} */ (handle.doc())
+        );
+        guardPassageEdits(currentDoc, baseHeads, args.operations);
+      } else if (guard) guard(args, baseHeads);
       else requireHeads(handle.doc(), baseHeads);
       await prepare();
     }
     const before = handle.doc();
     // Browser edits can land while prepare awaits; check the exact base again.
     requireSupportedSchema(before);
-    const guarded = targetScope ? guardPassageEdits(before, baseHeads, args.operations) : null;
+    const beforePageDoc = /** @type {A.Doc<import("../types/pages.d.ts").PageDoc>} */ (
+      /** @type {unknown} */ (before)
+    );
+    const guarded = targetScope
+      ? guardPassageEdits(beforePageDoc, baseHeads, args.operations)
+      : null;
     // A guarded intent (a comment) checks its own preconditions: only a
     // passage comment depends on text the caller read.
     const guardedArgs = !targetScope && guard ? guard(args, baseHeads) : null;

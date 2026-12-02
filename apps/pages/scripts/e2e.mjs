@@ -24,7 +24,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CELLD_RELEASE, parseRuntimeVersion } from "./deployment/profiles.mjs";
+import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { WORKER_MODULES } from "./worker-modules.mjs";
 

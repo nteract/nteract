@@ -1,9 +1,22 @@
+// @ts-check
 // Math and HTML Pages can't represent: the scan that finds them outside code,
 // the refusal agent writes get, and the literal escaping imports and exports
 // use. Works on source text and markdown-it block tokens only.
 import MarkdownIt from "markdown-it";
 import { normalizeHighlight } from "./marks.mjs";
 import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN, splitCells, tokenizer } from "./markdown-tokenizer.mjs";
+
+/**
+ * @typedef {import("./markdown-tokenizer.mjs").LossyConstruct} LossyConstruct
+ * @typedef {import("./markdown-tokenizer.mjs").PagesTokenizerEnv} PagesTokenizerEnv
+ * @typedef {"math" | "html"} ScanConstruct
+ * @typedef {LossyConstruct | "unrepresentable" | ScanConstruct} UnsupportedConstruct
+ * @typedef {{ construct: ScanConstruct; start: number; end: number }} ScanRange
+ * @typedef {{ construct: UnsupportedConstruct; start: number; end: number }} LocateRange
+ * @typedef {{ found: ScanRange[]; masked: Uint8Array }} MarkdownScan
+ * @typedef {{ construct: UnsupportedConstruct; line: number; column: number; excerpt: string }} UnsupportedMarkdownLocation
+ * @typedef {{ type: string; map?: [number, number] | null }} BlockTokenLike
+ */
 
 // Pages has no math node. These rules decide what Markdown counts as math:
 // - A `$$` at a line start, after optional spaces, opens display math.
@@ -56,6 +69,7 @@ const blockTokenizer = new MarkdownIt("commonmark", {
   .enable("table")
   .disable(["inline", "text_join"]);
 const MASKED = "\u0000";
+/** @param {number} code */
 const isAsciiPunctuation = (code) =>
   (code >= 0x21 && code <= 0x2f) ||
   (code >= 0x3a && code <= 0x40) ||
@@ -63,13 +77,24 @@ const isAsciiPunctuation = (code) =>
   (code >= 0x7b && code <= 0x7e);
 // Markdown-it reads CRLF and CR as LF and NUL as U+FFFD before parsing. The
 // scan reads the same text, so its line numbers are Markdown-it's lines.
+/**
+ * @param {unknown} source
+ * @returns {string}
+ */
 export const normalizeSource = (source) =>
   String(source).replace(/\r\n?/g, "\n").replaceAll("\u0000", "\ufffd");
 
 // Mark code spans and backslash escapes in source[start, end). A backtick run
 // opens a span when its first backtick is not escaped; the span closes at the
 // next run of exactly the same length. Inside a span, backslashes are literal.
+/**
+ * @param {string} source
+ * @param {Uint8Array} masked
+ * @param {number} start
+ * @param {number} end
+ */
 function maskInline(source, masked, start, end) {
+  /** @type {Map<number, { at: number; starts: number[] }>} */
   const runs = new Map(); // length -> start offsets of maximal backtick runs
   for (let i = start; i < end; ) {
     if (source.charCodeAt(i) !== 0x60) {
@@ -78,10 +103,18 @@ function maskInline(source, masked, start, end) {
     }
     let j = i;
     while (j < end && source.charCodeAt(j) === 0x60) j++;
-    if (!runs.has(j - i)) runs.set(j - i, { at: 0, starts: [] });
-    runs.get(j - i).starts.push(i);
+    let entry = runs.get(j - i);
+    if (!entry) {
+      entry = { at: 0, starts: [] };
+      runs.set(j - i, entry);
+    }
+    entry.starts.push(i);
     i = j;
   }
+  /**
+   * @param {number} length
+   * @param {number} after
+   */
   const closer = (length, after) => {
     const queue = runs.get(length);
     if (!queue) return -1;
@@ -119,7 +152,15 @@ function maskInline(source, masked, start, end) {
 // Markdown-it keeps literal anyway.
 const LINK_WINDOW = 4096;
 const { parseLinkDestination, parseLinkTitle } = tokenizer.helpers;
+/**
+ * @param {string} source
+ * @param {Uint8Array} masked
+ */
 function maskDestinations(source, masked) {
+  /**
+   * @param {number} at
+   * @param {number} newlines
+   */
   const skipSpace = (at, newlines) => {
     while (at < source.length) {
       const code = source.charCodeAt(at);
@@ -159,16 +200,21 @@ function maskDestinations(source, masked) {
  * Math and HTML outside code in the normalized `source`. Returns `found`, the
  * `{ construct, start, end }` ranges in order and not overlapping, and
  * `masked`, which flags each code or escaped position.
+ * @param {string} source
+ * @param {readonly BlockTokenLike[]} [tokens]
+ * @returns {MarkdownScan}
  */
 export function scanMarkdown(source, tokens = blockTokenizer.parse(source, {})) {
   const lineStarts = [0];
   for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1))
     lineStarts.push(i + 1);
+  /** @param {number} line */
   const offset = (line) => (line < lineStarts.length ? lineStarts[line] : source.length);
   const masked = new Uint8Array(source.length);
   // Inline content, as `[start, end, inTable]`, in order: where code spans
   // pair and where HTML can be. A table cell is its own range, as Markdown-it
   // splits cells before reading their inline content.
+  /** @type {[number, number, boolean][]} */
   const inline = [];
   for (const token of tokens) {
     if (!token.map) continue;
@@ -200,6 +246,7 @@ export function scanMarkdown(source, tokens = blockTokenizer.parse(source, {})) 
     for (let i = 0; i < chars.length; i++) if (masked[i] && chars[i] !== "\n") chars[i] = MASKED;
     text = chars.join("");
   }
+  /** @type {ScanRange[]} */
   const found = [];
   const math = new RegExp(MATH_SYNTAX.source, "g");
   const blank = /\n[ \t]*\n/g;
@@ -207,6 +254,7 @@ export function scanMarkdown(source, tokens = blockTokenizer.parse(source, {})) 
   for (let match = math.exec(text); match; match = math.exec(text)) {
     const first = match.index + match[0].indexOf("$"),
       matched = match.index + match[0].length;
+    /** @type {number} */
     let end;
     if (matched - first === 2) {
       // A line-start `$$` opens display math. It runs to the next `$$` before
@@ -234,7 +282,7 @@ export function scanMarkdown(source, tokens = blockTokenizer.parse(source, {})) 
         at = text.indexOf("<", found[inMath].end);
         continue;
       }
-      const end = tags.match(at, rangeEnd);
+      const end = tags ? tags.match(at, rangeEnd) : -1;
       if (end < 0) {
         at = text.indexOf("<", at + 1);
         continue;
@@ -251,6 +299,7 @@ export function scanMarkdown(source, tokens = blockTokenizer.parse(source, {})) 
   }
   // An HTML comment or instruction can span a math range. Overlapping ranges
   // merge, and the first one names the construct.
+  /** @type {ScanRange[]} */
   const merged = [];
   for (const range of found.sort((a, b) => a.start - b.start)) {
     const last = merged.at(-1);
@@ -273,15 +322,28 @@ export function scanMarkdown(source, tokens = blockTokenizer.parse(source, {})) 
 // value can hold a later `<`, so a re-walk needs a quote pair; past a budget
 // of steps (only adversarial input reaches it) every remaining `<` reads as
 // HTML, which only ever escapes it.
+/**
+ * @param {string} text
+ * @returns {{ match(at: number, end: number): number }}
+ */
 function tagMatcher(text) {
   const length = text.length;
+  /** @param {string} char */
   const nextOf = (char) => {
     const table = new Int32Array(length + 1).fill(-1);
     for (let i = length - 1; i >= 0; i--) table[i] = text[i] === char ? i : table[i + 1];
     return table;
   };
-  let doubleQuote, singleQuote;
+  /** @type {Int32Array | undefined} */
+  let doubleQuote;
+  /** @type {Int32Array | undefined} */
+  let singleQuote;
+  /** @type {Map<string, { from: number; at: number }>} */
   const searches = new Map();
+  /**
+   * @param {string} needle
+   * @param {number} from
+   */
   const after = (needle, from) => {
     let search = searches.get(needle);
     if (!search) searches.set(needle, (search = { from: -1, at: -1 }));
@@ -292,20 +354,42 @@ function tagMatcher(text) {
     return search.at;
   };
   let budget = 16 * length + 4096;
+  /** @param {number} i */
   const code = (i) => text.charCodeAt(i);
+  /** @param {number} c */
   const isSpace = (c) => c === 0x20 || (c >= 0x09 && c <= 0x0d);
+  /** @param {number} c */
   const isLetter = (c) => (c | 0x20) >= 0x61 && (c | 0x20) <= 0x7a;
+  /** @param {number} c */
   const isDigit = (c) => c >= 0x30 && c <= 0x39;
+  /** @param {number} c */
   const nameChar = (c) => isLetter(c) || isDigit(c) || c === 0x2d;
+  /** @param {number} c */
   const attrStart = (c) => isLetter(c) || c === 0x5f || c === 0x3a;
+  /** @param {number} c */
   const attrChar = (c) => attrStart(c) || isDigit(c) || c === 0x2e || c === 0x2d;
   // Not space or a control character, and not one of " ' = < > `.
+  /** @param {number} c */
   const unquoted = (c) =>
     c > 0x20 && c !== 0x22 && c !== 0x27 && c !== 0x3d && c !== 0x3c && c !== 0x3e && c !== 0x60;
+  /**
+   * @param {number} at
+   * @param {string} needle
+   * @param {number} end
+   */
   const bounded = (at, needle, end) =>
     at >= 0 && at + needle.length <= end ? at + needle.length : -1;
+  /**
+   * @param {number} at
+   * @param {number} end
+   * @returns {number}
+   */
   function match(at, end) {
     if (budget < 0) return at + 1;
+    /**
+     * @param {number} i
+     * @param {(c: number) => boolean} test
+     */
     const walk = (i, test) => {
       const start = i;
       while (i < end && test(code(i))) i++;
@@ -358,6 +442,10 @@ function tagMatcher(text) {
   return { match };
 }
 const TABLE_BREAK = /^<br\s*(?:\/\s*)?>/i;
+/**
+ * @param {RegExpExecArray} match
+ * @returns {boolean}
+ */
 function highlightColorValid(match) {
   if (match[1] === undefined && match[2] === undefined) return true;
   try {
@@ -368,6 +456,7 @@ function highlightColorValid(match) {
   }
 }
 
+/** @type {Record<UnsupportedConstruct, { name: string; advice: string }>} */
 const CONSTRUCTS = {
   "table-cells": {
     name: "A table row with more cells than its header",
@@ -407,13 +496,23 @@ const CONSTRUCTS = {
 
 /** The first construct Pages can't represent in `source`, outside code, as
  * `{ construct, line, column, excerpt }`, or null. Line and column are
- * 1-based; the column counts characters (code points) in that line. */
+ * 1-based; the column counts characters (code points) in that line.
+ * @param {string} source
+ * @returns {UnsupportedMarkdownLocation | null}
+ */
 export function unsupportedMarkdown(source) {
   const text = normalizeSource(source);
+  /** @type {PagesTokenizerEnv} */
   const env = {};
   return firstUnsupported(text, tokenizer.parse(text, env), env);
 }
 // The earliest construct, math and HTML or lossy, located.
+/**
+ * @param {string} text
+ * @param {readonly BlockTokenLike[]} tokens
+ * @param {PagesTokenizerEnv} env
+ * @returns {UnsupportedMarkdownLocation | null}
+ */
 export function firstUnsupported(text, tokens, env) {
   const [range] = scanMarkdown(text, tokens).found;
   const [lost] = env.pagesLossy ?? [];
@@ -425,6 +524,11 @@ export function firstUnsupported(text, tokens, env) {
     end: lost.offset + 40,
   });
 }
+/**
+ * @param {string} text
+ * @param {LocateRange} first
+ * @returns {UnsupportedMarkdownLocation}
+ */
 export function locate(text, first) {
   const lineStart = text.lastIndexOf("\n", first.start - 1) + 1;
   const lineEnd = text.indexOf("\n", first.start);
@@ -438,7 +542,10 @@ export function locate(text, first) {
   };
 }
 
-/** The refusal for agent-written Markdown Pages can't represent. */
+/** The refusal for agent-written Markdown Pages can't represent.
+ * @param {UnsupportedMarkdownLocation} found
+ * @returns {Error & { status: 400; code: "unsupported_markdown"; details: { unsupported: UnsupportedMarkdownLocation } }}
+ */
 export function unsupportedMarkdownError(found) {
   const { name, advice } = CONSTRUCTS[found.construct];
   return Object.assign(
@@ -446,8 +553,8 @@ export function unsupportedMarkdownError(found) {
       `${name} at line ${found.line}, column ${found.column} (${JSON.stringify(found.excerpt)}) isn't supported in Pages Markdown. ${advice}`,
     ),
     {
-      status: 400,
-      code: "unsupported_markdown",
+      status: /** @type {const} */ (400),
+      code: /** @type {const} */ ("unsupported_markdown"),
       details: { unsupported: found },
     },
   );
@@ -457,6 +564,11 @@ export function unsupportedMarkdownError(found) {
 // code, so Markdown-it reads the range as its literal characters. A line break
 // between two lines of display math becomes a hard break, so it keeps its
 // lines.
+/**
+ * @param {string} source
+ * @param {MarkdownScan} scan
+ * @returns {string}
+ */
 export function literalize(source, { found, masked }) {
   if (!found.length) return source;
   let result = "",
@@ -491,6 +603,10 @@ export function literalize(source, { found, masked }) {
 // with a later one), so this repeats; a third pass escapes every `$` and `<`
 // outside code, which always ends it. A later import, including an agent's
 // write of what it read, reads the same text.
+/**
+ * @param {string} markdown
+ * @returns {string}
+ */
 export function escapeLiteralSyntax(markdown) {
   if (!markdown.includes("$") && !markdown.includes("<")) return markdown;
   for (let pass = 0; ; pass++) {

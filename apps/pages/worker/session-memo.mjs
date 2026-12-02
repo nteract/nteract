@@ -1,3 +1,4 @@
+// @ts-check
 /** A per-isolate memo of browser session reads, for `authenticate`
  * (auth.mjs).
  *
@@ -43,6 +44,14 @@ import {
   serverSessionIds,
 } from "@nteract/session";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/session").ServerSessionEnvironment} ServerSessionEnvironment
+ * @typedef {import("@nteract/session").CloudAppSession} CloudAppSession
+ * @typedef {{ json: string; principal: string; until: number }} SessionMemoEntry
+ * @typedef {{ entries: Map<string, SessionMemoEntry>; forgets: number }} SessionMemoBucket
+ */
+
 /** How long one read answers for in this isolate. Not configurable. */
 export const SESSION_MEMO_MS = 10_000;
 /** How many sessions one isolate remembers per D1 binding. */
@@ -52,9 +61,15 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 /** D1 binding -> { entries, forgets }. `entries` maps a key to
  * `{ json, principal, until }`, oldest first. `forgets` counts forget calls,
- * so a read that overlapped one is not stored. */
+ * so a read that overlapped one is not stored.
+ * @type {WeakMap<object, SessionMemoBucket>}
+ */
 const memos = new WeakMap();
 
+/**
+ * @param {object} db
+ * @returns {SessionMemoBucket}
+ */
 function memoFor(db) {
   let memo = memos.get(db);
   if (!memo) {
@@ -65,13 +80,22 @@ function memoFor(db) {
 }
 
 /** The entry key for this request's cookie, or null when it has no
- * well-formed session token. Throws when the deployment has no keyring. */
+ * well-formed session token. Throws when the deployment has no keyring.
+ * @param {PagesEnv} env
+ * @param {Request} request
+ * @returns {Promise<string | null>}
+ */
 async function memoKey(env, request) {
   const token = cookieValue(request, SERVER_SESSION_COOKIE);
   if (!token || !TOKEN.test(token)) return null;
-  const origin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN?.trim() || new URL(request.url).origin;
-  const context = serverSessionContext(env, new URL(origin).origin);
-  return JSON.stringify([context, await serverSessionIds(env, token)]);
+  const sessionEnv = /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env));
+  const configuredOrigin =
+    typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string"
+      ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN.trim()
+      : "";
+  const origin = configuredOrigin || new URL(request.url).origin;
+  const context = serverSessionContext(sessionEnv, new URL(origin).origin);
+  return JSON.stringify([context, await serverSessionIds(sessionEnv, token)]);
 }
 
 /**
@@ -79,24 +103,31 @@ async function memoKey(env, request) {
  * isolate's memo when a read of the same session settled less than
  * `SESSION_MEMO_MS` ago and the session hasn't expired. `nowMs` is the
  * caller's clock in milliseconds.
+ * @param {PagesEnv} env
+ * @param {Request} request
+ * @param {number} [nowMs]
+ * @returns {Promise<CloudAppSession | null>}
  */
 export async function rememberedServerAppSession(env, request, nowMs = Date.now()) {
   const nowSeconds = Math.floor(nowMs / 1000);
+  const sessionEnv = /** @type {ServerSessionEnvironment} */ (/** @type {unknown} */ (env));
+  /** @type {string | null} */
   let key = null;
+  const db = env.DB && typeof env.DB === "object" ? env.DB : null;
   try {
-    if (env.DB) key = await memoKey(env, request);
+    if (db) key = await memoKey(env, request);
   } catch {
     // The store reports a missing keyring itself, with its own error.
   }
-  if (key === null) return readServerAppSession(env, request, nowSeconds);
-  const memo = memoFor(env.DB);
+  if (key === null || !db) return readServerAppSession(sessionEnv, request, nowSeconds);
+  const memo = memoFor(db);
   const entry = memo.entries.get(key);
   if (entry) {
-    if (nowMs < entry.until) return JSON.parse(entry.json);
+    if (nowMs < entry.until) return /** @type {CloudAppSession} */ (JSON.parse(entry.json));
     memo.entries.delete(key);
   }
   const forgets = memo.forgets;
-  const session = await readServerAppSession(env, request, nowSeconds);
+  const session = await readServerAppSession(sessionEnv, request, nowSeconds);
   const until = Math.min(nowMs + SESSION_MEMO_MS, (session?.expiresAt ?? 0) * 1000);
   if (session && memo.forgets === forgets && nowMs < until) {
     memo.entries.delete(key);
@@ -105,18 +136,27 @@ export async function rememberedServerAppSession(env, request, nowMs = Date.now(
       principal: session.principal,
       until,
     });
-    while (memo.entries.size > MAX_REMEMBERED)
-      memo.entries.delete(memo.entries.keys().next().value);
+    while (memo.entries.size > MAX_REMEMBERED) {
+      const oldest = memo.entries.keys().next().value;
+      if (oldest === undefined) break;
+      memo.entries.delete(oldest);
+    }
   }
   return session;
 }
 
 /** Forgets this request's cookie session in this isolate. Never throws: if
- * the key can't be derived, it forgets every session of this D1 binding. */
+ * the key can't be derived, it forgets every session of this D1 binding.
+ * @param {PagesEnv} env
+ * @param {Request} request
+ * @returns {Promise<void>}
+ */
 export async function forgetServerAppSession(env, request) {
-  if (!env.DB) return;
-  const memo = memoFor(env.DB);
+  const db = env.DB && typeof env.DB === "object" ? env.DB : null;
+  if (!db) return;
+  const memo = memoFor(db);
   memo.forgets++;
+  /** @type {string | null} */
   let key;
   try {
     key = await memoKey(env, request);
@@ -127,10 +167,15 @@ export async function forgetServerAppSession(env, request) {
   if (key !== null) memo.entries.delete(key);
 }
 
-/** Forgets every session `principal` holds in this isolate. */
+/** Forgets every session `principal` holds in this isolate.
+ * @param {PagesEnv} env
+ * @param {string} principal
+ * @returns {void}
+ */
 export function forgetPrincipalSessions(env, principal) {
-  if (!env.DB) return;
-  const memo = memoFor(env.DB);
+  const db = env.DB && typeof env.DB === "object" ? env.DB : null;
+  if (!db) return;
+  const memo = memoFor(db);
   memo.forgets++;
   for (const [key, entry] of memo.entries)
     if (entry.principal === principal) memo.entries.delete(key);

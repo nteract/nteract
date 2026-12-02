@@ -1,10 +1,26 @@
+// @ts-check
 import { imageAssetUrl, validAssetId } from "../shared/image-assets.mjs";
+
+/**
+ * @typedef {{ asset_id: string; media_type: string }} AssetByteVersion
+ * @typedef {{
+ *   byteLength: number;
+ *   read: (offset: number, length: number, cancel?: AbortSignal) => Promise<Uint8Array>;
+ * }} AssetByteSource
+ */
 
 // Captures the authorized, immutable asset URL once. Neither it nor the
 // caller's cookie crosses the frame boundary.
+/**
+ * @param {string} pageId
+ * @param {AssetByteVersion} version
+ * @param {{ signal?: AbortSignal; request?: typeof fetch }} [options]
+ * @returns {Promise<AssetByteSource>}
+ */
 export async function openAssetByteSource(pageId, version, { signal, request = fetch } = {}) {
   if (!validAssetId(version.asset_id)) throw Error("Invalid file asset.");
   const url = imageAssetUrl(pageId, version.asset_id);
+  /** @type {RequestInit} */
   const options = { credentials: "same-origin", redirect: "error", signal };
   // A cached streamed GET can answer HEAD without the asset size. Ask the
   // host for metadata while leaving byte reads cacheable.
@@ -73,6 +89,10 @@ export async function openAssetByteSource(pageId, version, { signal, request = f
   };
 }
 
+/**
+ * @param {Response} response
+ * @returns {string | null}
+ */
 function identityLength(response) {
   const encoding = response.headers.get("content-encoding");
   return !encoding || encoding === "identity" ? response.headers.get("content-length") : null;

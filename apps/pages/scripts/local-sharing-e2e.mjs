@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { celldCborPlugin } from "./celld-cbor.mjs";
-import { CELLD_RELEASE, parseRuntimeVersion } from "./deployment/profiles.mjs";
+import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { selectSuite } from "./local-sharing-suites.mjs";

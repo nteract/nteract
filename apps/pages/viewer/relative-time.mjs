@@ -1,7 +1,15 @@
+// @ts-check
 // Ages for listing rows: a compact label on screen ("now", "5m", "3h", "2d",
 // "1w", "2mo", "1y") and a spoken form for screen readers ("Last active 2
 // days ago, Nov 1, 2026, 6:00 PM"). Pure: callers pass the clock, locale and time
 // zone, so tests pin every boundary.
+
+/**
+ * @typedef {"minute" | "hour" | "day" | "week" | "month" | "year"} AgeUnit
+ * @typedef {string | number | Date | null | undefined} TimeInput
+ * @typedef {{ locale?: Intl.LocalesArgument; timeZone?: string }} TimeFormatOptions
+ * @typedef {{ label: string; dateTime: string | null; spoken: string }} TimeCell
+ */
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -16,10 +24,13 @@ export const NO_TIME = "—";
 /** What a screen reader hears for a missing or unreadable time. */
 export const NO_TIME_SPOKEN = "Last active unknown";
 
+/** @type {Readonly<Record<AgeUnit, string>>} */
 const SUFFIX = { minute: "m", hour: "h", day: "d", week: "w", month: "mo", year: "y" };
 
 /** `value` (an ISO string, epoch milliseconds or a Date) as a Date, or null
- * when it doesn't name a real instant. */
+ * when it doesn't name a real instant.
+ * @param {TimeInput} value
+ * @returns {Date | null} */
 export function toDate(value) {
   if (value === null || value === undefined || value === "") return null;
   const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
@@ -28,7 +39,10 @@ export function toDate(value) {
 
 /** The age of `date` at `at` in its largest whole unit, or null under a
  * minute. A date after `at` (clock skew between this browser and the
- * server) counts as under a minute. */
+ * server) counts as under a minute.
+ * @param {Date} date
+ * @param {Date} at
+ * @returns {{ value: number; unit: AgeUnit } | null} */
 function age(date, at) {
   const elapsed = at.getTime() - date.getTime();
   if (elapsed < MINUTE) return null;
@@ -41,7 +55,10 @@ function age(date, at) {
   return { value: Math.max(1, Math.floor(elapsed / YEAR)), unit: "year" };
 }
 
-/** How long before `now` the instant `value` was, as a compact label. */
+/** How long before `now` the instant `value` was, as a compact label.
+ * @param {TimeInput} value
+ * @param {TimeInput} [now]
+ * @returns {string} */
 export function compactAge(value, now = Date.now()) {
   const date = toDate(value);
   const at = toDate(now);
@@ -51,7 +68,11 @@ export function compactAge(value, now = Date.now()) {
 }
 
 /** Everything a Last activity cell needs: the compact label, the ISO dateTime,
- * and the spoken form. `locale` and `timeZone` default to the browser's. */
+ * and the spoken form. `locale` and `timeZone` default to the browser's.
+ * @param {TimeInput} value
+ * @param {TimeInput} [now]
+ * @param {TimeFormatOptions} [options]
+ * @returns {TimeCell} */
 export function timeCell(value, now = Date.now(), { locale, timeZone } = {}) {
   const date = toDate(value);
   const at = toDate(now);

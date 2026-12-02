@@ -1,4 +1,52 @@
+// @ts-check
 export const TITLE_STORE_RETRY_MS = 30_000;
+
+/**
+ * @typedef {{
+ *   title: string;
+ *   observed_at: string;
+ *   keep?: boolean;
+ * }} TitleProjectionRecord
+ * @typedef {{ name: "retry"; attemptedAt: number }
+ *   | { name: "marking"; token: object; attemptedAt: number }
+ *   | { name: "storing"; token: object; attemptedAt: number }
+ *   | { name: "stored" }} TitleStorageState
+ * @typedef {{ name: "needed" }
+ *   | { name: "sending"; token: object }
+ *   | { name: "delivered" }} TitleDeliveryState
+ * @typedef {{ name: "empty" }
+ *   | {
+ *       name: "pending";
+ *       record: TitleProjectionRecord;
+ *       storage: TitleStorageState;
+ *       delivery: TitleDeliveryState;
+ *     }
+ *   | {
+ *       name: "clearing";
+ *       token: object;
+ *       record: TitleProjectionRecord;
+ *       storage: TitleStorageState;
+ *       delivery: TitleDeliveryState;
+ *     }
+ *   | {
+ *       name: "settled";
+ *       record: TitleProjectionRecord;
+ *       storage: TitleStorageState;
+ *       delivery: TitleDeliveryState;
+ *     }} TitleProjectionState
+ * @typedef {{ type: "restore"; record?: TitleProjectionRecord | null }
+ *   | { type: "observe"; title: string; now: number; observe?: boolean }
+ *   | { type: "project"; title: string; now: number; observe?: boolean }
+ *   | { type: "markFinished"; token: object; ok: boolean }
+ *   | { type: "storeFinished"; token: object; ok: boolean }
+ *   | { type: "deliverFinished"; token: object; ok: boolean }
+ *   | { type: "clearFinished"; token: object; ok: boolean }} TitleProjectionEvent
+ * @typedef {{ type: "mark"; token: object }
+ *   | { type: "store"; token: object; record: TitleProjectionRecord }
+ *   | { type: "deliver"; token: object }
+ *   | { type: "clear"; token: object }} TitleProjectionEffect
+ * @typedef {{ state: TitleProjectionState; effects: TitleProjectionEffect[] }} TitleProjectionResult
+ */
 
 /** One observation owns two independent lanes: local persistence and Catalog
  * delivery. Either can finish first. Only both succeeding permits a clear.
@@ -10,9 +58,14 @@ export const TITLE_STORE_RETRY_MS = 30_000;
  * Storage: marking -> storing -> stored, or retry until a request is due.
  * Delivery: needed -> sending -> delivered, or needed after failure.
  * Events: restore, observe (index only), project, and each effect's Finished.
+ * @param {TitleProjectionState | undefined} state
+ * @param {TitleProjectionEvent} event
+ * @returns {TitleProjectionResult}
  */
 export function titleProjection(state = { name: "empty" }, event) {
+  /** @type {TitleProjectionEffect[]} */
   const effects = [];
+  /** @returns {TitleProjectionResult} */
   const unchanged = () => ({ state, effects });
   if (event.type === "restore") {
     if (state.name !== "empty" || !event.record) return unchanged();
@@ -53,8 +106,10 @@ export function titleProjection(state = { name: "empty" }, event) {
       effects.push({ type: "deliver", token });
     }
   } else if (event.type === "markFinished" || event.type === "storeFinished") {
+    if (state.name === "empty") return unchanged();
     const expected = event.type === "markFinished" ? "marking" : "storing";
-    if (state.storage?.name !== expected || state.storage.token !== event.token) return unchanged();
+    if (state.storage.name !== expected || state.storage.token !== event.token) return unchanged();
+    /** @type {TitleStorageState} */
     const storage = event.ok
       ? expected === "marking"
         ? { ...state.storage, name: "storing" }
@@ -64,7 +119,8 @@ export function titleProjection(state = { name: "empty" }, event) {
     if (storage.name === "storing")
       effects.push({ type: "store", token: storage.token, record: state.record });
   } else if (event.type === "deliverFinished") {
-    if (state.delivery?.name !== "sending" || state.delivery.token !== event.token)
+    if (state.name === "empty") return unchanged();
+    if (state.delivery.name !== "sending" || state.delivery.token !== event.token)
       return unchanged();
     state = { ...state, delivery: { name: event.ok ? "delivered" : "needed" } };
   } else if (event.type === "clearFinished") {

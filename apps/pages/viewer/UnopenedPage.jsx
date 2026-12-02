@@ -11,7 +11,8 @@ import {
 } from "./unopened-page.mjs";
 
 /**
- * @typedef {{ name: string; nonce?: string; message?: string }} UnopenedPageState
+ * @typedef {import("./unopened-page.mjs").UnopenedPageState} UnopenedPageState
+ * @typedef {import("./unopened-page.mjs").UnopenedPageEvent} UnopenedPageEvent
  * @typedef {{
  *   pageId: string;
  *   principal: string;
@@ -39,7 +40,7 @@ export function UnopenedPage({ pageId, principal, request, tool, onTrashed, onOp
       (answer) => dispatch({ type: "answered", access: answer?.access }),
       () => dispatch({ type: "unanswered" }),
     );
-  /** @param {Record<string, unknown>} event */
+  /** @param {UnopenedPageEvent} event */
   const dispatch = (event) => {
     if (!alive.current) return;
     const { state: next, effects } = unopenedPageStep(current.current, event);
@@ -71,7 +72,7 @@ export function UnopenedPage({ pageId, principal, request, tool, onTrashed, onOp
       <div className="access-notice" role="status">
         <h1>This Page can't be opened</h1>
         <p>{PAGE_FORMAT_UNSUPPORTED}</p>
-        {state.message && (
+        {"message" in state && state.message && (
           <p className="error" role="alert">
             {state.message}
           </p>

@@ -1,3 +1,4 @@
+// @ts-check
 import {
   DATASET_MAX_BYTES,
   PARQUET_MEDIA_TYPE,
@@ -5,10 +6,20 @@ import {
 } from "../shared/dataset-assets.mjs";
 
 /**
+ * @typedef {Readonly<{
+ *   maxBytes: number;
+ *   maxRows: number;
+ *   maxColumns: number;
+ *   maxDecodedBytes: number;
+ * }>} DataframeLimits
+ */
+
+/**
  * Sift's decode limits for a Page dataset (sift-table.jsx). maxBytes is the
  * upload cap; the row, column and memory caps bound what a small, highly
  * compressed file can expand to in the reader's tab. Sift calls these a
  * loading guardrail, not a sandbox.
+ * @type {DataframeLimits}
  */
 export const DATAFRAME_LIMITS = Object.freeze({
   maxBytes: DATASET_MAX_BYTES,
@@ -29,13 +40,22 @@ export const CSV_UNREADABLE = "CsvUnreadable";
  * failing in the decoder. `mediaType` is the type the asset must be stored
  * as: Parquet for a table or chart, or the source's own type for a file a
  * module view reads as CSV.
+ * @param {string | null | undefined} src
+ * @param {{
+ *   pageId?: string;
+ *   signal?: AbortSignal;
+ *   request?: typeof fetch;
+ *   mediaType?: string;
+ * }} [options]
+ * @returns {Promise<Uint8Array>}
  */
 export async function fetchDataset(
   src,
   { pageId, signal, request = fetch, mediaType = PARQUET_MEDIA_TYPE } = {},
 ) {
   const path = parseAssetPath(src);
-  if (!path) throw Error("Table source needs a src that is a Page asset path.");
+  if (!path || typeof src !== "string")
+    throw Error("Table source needs a src that is a Page asset path.");
   // A dataframe only shows this Page's datasets. A src naming another Page
   // (written by an older or modified client) is refused before any request.
   if (path.pageId !== pageId) throw Error("This dataset belongs to another Page.");
@@ -59,7 +79,10 @@ export async function fetchDataset(
   return new Uint8Array(await response.arrayBuffer());
 }
 
-/** Add Sift's stylesheet to `document` once. */
+/** Add Sift's stylesheet to `document` once.
+ * @param {Document} document
+ * @param {string} css
+ */
 export function ensureSiftStyles(document, css) {
   if (document.querySelector("style[data-pages-sift]")) return;
   const style = document.createElement("style");

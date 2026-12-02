@@ -1,12 +1,22 @@
+// @ts-check
 import { Decoration } from "wordgard/editor";
 import { PagesImage, PagesView } from "./wordgard-model.mjs";
 
 // Text needs a wrapper. Images and views carry decorations on their own
 // element, keeping the media in place and letting it style its comment anchor.
+/**
+ * @param {import("wordgard/doc").Plot.Doc} doc
+ * @param {number} from
+ * @param {number} to
+ * @param {Record<string, string>} attributes
+ * @returns {[Decoration.Range, number, number][]}
+ */
 export function rangeHighlights(doc, from, to, attributes) {
   if (from >= to) return [];
+  /** @type {[Decoration.Range, number, number][]} */
   const entries = [];
   let start = from;
+  /** @param {number} end */
   const text = (end) => {
     if (start < end) entries.push([Decoration.Range.wrapper("span", { attributes }), start, end]);
   };

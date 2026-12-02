@@ -1,44 +1,115 @@
+// @ts-check
 import { asyncScheduler, timer } from "rxjs";
 import { defineMachine, reject } from "../shared/machine.mjs";
 import { isTransientFailure } from "./request.mjs";
 
-/** Every Page of one Project, following list_pages cursors. */
+/**
+ * @typedef {(operation: string, args?: Record<string, unknown>) => Promise<unknown>} ProjectToolCaller
+ * @typedef {{
+ *   page_id: string;
+ *   parent_id?: string | null;
+ *   position?: string | null;
+ *   [key: string]: unknown;
+ * }} ProjectPageRow
+ * @typedef {{
+ *   kind: string;
+ *   project_id: string | null;
+ *   parent_id: string | null;
+ *   breadcrumbs: unknown[];
+ * }} PageLocationInfo
+ * @typedef {{
+ *   localPage?: { registration?: unknown; registered?: boolean } | null;
+ *   connectionGeneration?: number;
+ *   connection?: unknown;
+ * }} PageLocationSessionLike
+ * @typedef {(
+ *   | { name: "waiting"; asked: string | null; tries: number }
+ *   | { name: "asking"; asked: string; tries: number }
+ *   | { name: "backoff"; asked: string; tries: number }
+ *   | { name: "found" }
+ *   | { name: "stopped" }
+ * )} PageLocationState
+ * @typedef {(
+ *   | { type: "changed"; reach: string }
+ *   | { type: "located" }
+ *   | { type: "failed"; reach: string; transient: boolean }
+ *   | { type: "retry" }
+ *   | { type: "stop" }
+ * )} PageLocationEvent
+ * @typedef {(
+ *   | { type: "locate" }
+ *   | { type: "schedule"; ms: number }
+ *   | { type: "cancelTimer" }
+ *   | { type: "found" }
+ * )} PageLocationEffect
+ */
+
+/** Every Page of one Project, following list_pages cursors.
+ * @param {ProjectToolCaller} call
+ * @param {string} projectId
+ * @param {{ maxRequests?: number }} [options]
+ * @returns {Promise<ProjectPageRow[]>} */
 export async function listProjectPages(call, projectId, { maxRequests = 10 } = {}) {
+  /** @type {Map<string, ProjectPageRow>} */
   const pages = new Map();
+  /** @type {string | undefined} */
   let cursor;
   for (let request = 0; request < maxRequests; request++) {
-    const result = await call("list_pages", {
+    const raw = await call("list_pages", {
       project_id: projectId,
       limit: 100,
       ...(cursor ? { cursor } : {}),
     });
+    const result =
+      raw !== null && typeof raw === "object"
+        ? /** @type {{ pages?: ProjectPageRow[]; next_cursor?: unknown }} */ (raw)
+        : {};
     for (const page of result.pages ?? [])
       if (!pages.has(page.page_id)) pages.set(page.page_id, page);
-    cursor = result.next_cursor;
-    if (typeof cursor !== "string") break;
+    const nextCursor = result.next_cursor;
+    if (typeof nextCursor !== "string") break;
+    cursor = nextCursor;
   }
   return [...pages.values()];
 }
 
 /** Rows for a Project view: top-level Pages, each followed by its descendants in
  * position order. A Page whose parent is missing (in Trash, or not listed)
- * shows at the top level. */
+ * shows at the top level.
+ * @template {ProjectPageRow} T
+ * @param {readonly T[]} pages
+ * @returns {{ page: T; depth: number }[]} */
 export function projectTree(pages) {
   const ids = new Set(pages.map((page) => page.page_id));
+  /** @type {Map<string | null, T[]>} */
   const children = new Map();
   for (const page of pages) {
     const parent = page.parent_id && ids.has(page.parent_id) ? page.parent_id : null;
-    if (!children.has(parent)) children.set(parent, []);
-    children.get(parent).push(page);
+    let bucket = children.get(parent);
+    if (!bucket) {
+      bucket = [];
+      children.set(parent, bucket);
+    }
+    bucket.push(page);
   }
+  /**
+   * @param {T} a
+   * @param {T} b
+   */
   const order = (a, b) =>
     (a.position ?? "") === (b.position ?? "")
       ? a.page_id.localeCompare(b.page_id)
       : (a.position ?? "") < (b.position ?? "")
         ? -1
         : 1;
+  /** @type {{ page: T; depth: number }[]} */
   const rows = [];
+  /** @type {Set<string>} */
   const seen = new Set();
+  /**
+   * @param {string | null} parent
+   * @param {number} depth
+   */
   const visit = (parent, depth) => {
     for (const page of (children.get(parent) ?? []).sort(order)) {
       if (seen.has(page.page_id)) continue;
@@ -53,18 +124,27 @@ export function projectTree(pages) {
 
 /** An open document's kind and placement from read_page, limited to what this
  * account can open. Project content is not a Page in the tree; top-level
- * Pages have parent_id null. */
+ * Pages have parent_id null.
+ * @param {ProjectToolCaller} call
+ * @param {string} pageId
+ * @returns {Promise<PageLocationInfo>} */
 export async function pageLocation(call, pageId) {
-  const result = await call("read_page", {
+  const raw = await call("read_page", {
     page_id: pageId,
     include_content: false,
     comments: "none",
     outline_limit: 1,
   });
+  const result =
+    raw !== null && typeof raw === "object"
+      ? /** @type {{ kind?: unknown; project_id?: unknown; parent_id?: unknown; breadcrumbs?: unknown }} */ (
+          raw
+        )
+      : {};
   return {
-    kind: result.kind ?? "page",
-    project_id: result.project_id ?? null,
-    parent_id: result.parent_id ?? null,
+    kind: typeof result.kind === "string" ? result.kind : "page",
+    project_id: typeof result.project_id === "string" ? result.project_id : null,
+    parent_id: typeof result.parent_id === "string" ? result.parent_id : null,
     breadcrumbs: Array.isArray(result.breadcrumbs) ? result.breadcrumbs : [],
   };
 }
@@ -72,7 +152,9 @@ export async function pageLocation(call, pageId) {
 /** What decides whether read_page can find a session's Page: a draft made in
  * this tab or offline isn't on the server until it registers, and nothing is
  * reachable until the session connects. `connectionGeneration` counts the
- * session's accepted connections, so each reconnect is a change. */
+ * session's accepted connections, so each reconnect is a change.
+ * @param {PageLocationSessionLike} session
+ * @returns {string} */
 const reachability = (session) =>
   `${session.localPage?.registration ? !!session.localPage.registered : true}:${
     session.connectionGeneration ?? (session.connection ? 1 : 0)
@@ -83,18 +165,32 @@ const reachability = (session) =>
 export const LOCATION_RETRIES = 3;
 export const LOCATION_RETRY_MS = 2000;
 
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const checkField = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/**
+ * @param {Record<string, unknown>} value
+ * @param {readonly string[]} keys
+ */
 const fields = (value, keys) => {
   for (const key of Object.keys(value)) checkField(keys.includes(key), `unexpected field ${key}`);
 };
+/** @param {unknown} value */
 const reachField = (value) => checkField(typeof value === "string", "reach is a string");
+/** @param {unknown} value */
 const triesField = (value) =>
   checkField(
-    Number.isSafeInteger(value) && value >= 0 && value <= LOCATION_RETRIES,
+    typeof value === "number" &&
+      Number.isSafeInteger(value) &&
+      value >= 0 &&
+      value <= LOCATION_RETRIES,
     "tries is a count within the cap",
   );
+/** @param {Record<string, unknown>} value */
 const asking = (value) => {
   fields(value, ["name", "asked", "tries"]);
   reachField(value.asked);
@@ -141,6 +237,7 @@ export const pageLocationSpec = Object.freeze({
   },
   validate: {
     states: {
+      /** @param {Record<string, unknown>} value */
       waiting: (value) => {
         fields(value, ["name", "asked", "tries"]);
         if (value.asked !== null) reachField(value.asked);
@@ -148,30 +245,44 @@ export const pageLocationSpec = Object.freeze({
       },
       asking,
       backoff: asking,
+      /** @param {Record<string, unknown>} value */
       found: (value) => fields(value, ["name"]),
+      /** @param {Record<string, unknown>} value */
       stopped: (value) => fields(value, ["name"]),
     },
     events: {
+      /** @param {Record<string, unknown>} value */
       changed: (value) => {
         fields(value, ["type", "reach"]);
         reachField(value.reach);
       },
+      /** @param {Record<string, unknown>} value */
       located: (value) => fields(value, ["type"]),
+      /** @param {Record<string, unknown>} value */
       failed: (value) => {
         fields(value, ["type", "reach", "transient"]);
         reachField(value.reach);
         checkField(typeof value.transient === "boolean", "transient is a boolean");
       },
+      /** @param {Record<string, unknown>} value */
       retry: (value) => fields(value, ["type"]),
+      /** @param {Record<string, unknown>} value */
       stop: (value) => fields(value, ["type"]),
     },
     effects: {
+      /** @param {Record<string, unknown>} value */
       locate: (value) => fields(value, ["type"]),
+      /** @param {Record<string, unknown>} value */
       schedule: (value) => {
         fields(value, ["type", "ms"]);
-        checkField(Number.isSafeInteger(value.ms) && value.ms > 0, "ms is a positive integer");
+        checkField(
+          typeof value.ms === "number" && Number.isSafeInteger(value.ms) && value.ms > 0,
+          "ms is a positive integer",
+        );
       },
+      /** @param {Record<string, unknown>} value */
       cancelTimer: (value) => fields(value, ["type"]),
+      /** @param {Record<string, unknown>} value */
       found: (value) => fields(value, ["type"]),
     },
   },
@@ -185,11 +296,20 @@ export const LOCATION_REJECT = Object.freeze({
   timer: "No retry is scheduled",
 });
 
+/**
+ * @param {string} reach
+ * @returns {import("../shared/machine.mjs").TransitionResult<PageLocationState, PageLocationEffect>}
+ */
 const ask = (reach) => ({
   state: { name: "asking", asked: reach, tries: 0 },
   effects: [{ type: "locate" }],
 });
 
+/**
+ * @param {PageLocationState} current
+ * @param {PageLocationEvent} input
+ * @returns {import("../shared/machine.mjs").TransitionResult<PageLocationState, PageLocationEffect>}
+ */
 function locationTransition(current, input) {
   if (current.name === "found" || current.name === "stopped")
     return reject(current, LOCATION_REJECT.done);
@@ -235,12 +355,14 @@ function locationTransition(current, input) {
         return { state: next.state, effects: [{ type: "cancelTimer" }, ...next.effects] };
       }
       return reject(current, LOCATION_REJECT.idle);
+    default:
+      return reject(current, LOCATION_REJECT.done);
   }
 }
 
 export const pageLocationMachine = defineMachine({
   ...pageLocationSpec,
-  initial: { name: "waiting", asked: null, tries: 0 },
+  initial: /** @type {PageLocationState} */ ({ name: "waiting", asked: null, tries: 0 }),
   transition: locationTransition,
 });
 
@@ -251,6 +373,16 @@ export const pageLocationMachine = defineMachine({
  * answer once, while `current()` holds. Call `changed()` whenever the session
  * notifies, and `stop()` when the shell leaves the Page. Retry timers run on
  * `scheduler` (an RxJS scheduler; tests pass a VirtualTimeScheduler).
+ * @template T
+ * @param {PageLocationSessionLike} session
+ * @param {{
+ *   locate: () => Promise<T> | T;
+ *   onFound: (location: T) => void;
+ *   current: () => boolean;
+ *   transient?: (error: unknown) => boolean;
+ *   scheduler?: import("rxjs").SchedulerLike;
+ * }} options
+ * @returns {{ changed: () => void; stop: () => void; state: () => PageLocationState }}
  */
 export function watchPageLocation(
   session,
@@ -258,17 +390,22 @@ export function watchPageLocation(
 ) {
   let state = pageLocationMachine.initial;
   // The scheduled retry's subscription while the machine is in backoff.
+  /** @type {import("rxjs").Subscription | null} */
   let retry = null;
+  /** @type {T} */
   let answer;
+  /** @param {PageLocationEvent} input */
   const dispatch = (input) => {
     const result = pageLocationMachine.step(state, input);
     if (result.rejected) return;
     state = result.state;
     for (const effect of result.effects) run(effect);
   };
+  /** @param {PageLocationEffect} effect */
   const run = (effect) => {
     switch (effect.type) {
       case "locate": {
+        /** @type {Promise<T>} */
         let pending;
         try {
           pending = Promise.resolve(locate());

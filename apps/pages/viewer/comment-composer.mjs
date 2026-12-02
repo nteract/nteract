@@ -1,3 +1,4 @@
+// @ts-check
 // Interprets comment-composer-machine.mjs for the viewer.
 //
 // The store holds the machine state, the captured passage (`composer`) and the
@@ -9,45 +10,83 @@ import { commentComposerMachine } from "./comment-composer-machine.mjs";
 import { Store } from "./store.mjs";
 import { commentSpansMeasure } from "../model/comment-text.mjs";
 
+/**
+ * @typedef {import("../model/comment-text.mjs").CommentSpan} CommentSpan
+ * @typedef {{ text?: string; spans?: readonly CommentSpan[] }} RichCommentDraft
+ * @typedef {string | RichCommentDraft | null | undefined} CommentDraftBody
+ * @typedef {Readonly<{ key: string; draft: unknown; quote: string }>} ComposerCapture
+ * @typedef {{
+ *   state: import("./comment-composer-machine.mjs").CommentComposerState;
+ *   composer: ComposerCapture | null;
+ *   body: CommentDraftBody;
+ * }} CommentComposerSnapshot
+ * @typedef {{
+ *   send: (composer: ComposerCapture | null, body: CommentDraftBody) => string | null | undefined | Promise<string | null | undefined>;
+ *   focusComposer?: () => void;
+ *   returnFocus?: (composer: ComposerCapture | null) => void;
+ *   flash?: (threadId: string) => void;
+ * }} CommentComposerAdapters
+ */
+
 /** Whether a draft body has content worth keeping and sending: by the
- * comment content rule, text that isn't whitespace or an image. */
+ * comment content rule, text that isn't whitespace or an image.
+ * @param {CommentDraftBody} value
+ * @returns {boolean} */
 export const hasDraftText = (value) =>
-  Array.isArray(value?.spans)
+  typeof value === "object" && value !== null && Array.isArray(value.spans)
     ? commentSpansMeasure(value.spans).content
     : Boolean((typeof value === "string" ? value : "").trim());
 
-/** A draft body's readable text, for copy, display and recovery. */
+/** A draft body's readable text, for copy, display and recovery.
+ * @param {CommentDraftBody} value
+ * @returns {string} */
 export const draftText = (value) =>
-  typeof value === "string" ? value : typeof value?.text === "string" ? value.text : "";
+  typeof value === "string"
+    ? value
+    : typeof value === "object" && value !== null && typeof value.text === "string"
+      ? value.text
+      : "";
 
 /** The comment write for a draft body, as `[input, spans]` for
  * `session.comment`: a rich draft's spans as the editor wrote them, or a bare
- * string as literal text. */
+ * string as literal text.
+ * @param {CommentDraftBody} value
+ * @returns {[Record<string, unknown>, readonly CommentSpan[] | undefined]} */
 export const draftComment = (value) =>
-  Array.isArray(value?.spans)
+  typeof value === "object" && value !== null && Array.isArray(value.spans)
     ? [{}, value.spans]
     : [{ body: draftText(value), body_format: "plain" }, undefined];
 
+/** @type {Readonly<CommentComposerSnapshot>} */
 const EMPTY = Object.freeze({ state: commentComposerMachine.initial, composer: null, body: "" });
 
 export class CommentComposer {
+  /** @type {Store<CommentComposerSnapshot>} */
   store = new Store(EMPTY);
+  /** @type {CommentComposerAdapters} */
   #adapters;
+  /** @type {() => string} */
   #newKey;
   /**
    * Adapters run the machine's effects:
    * - send(composer, body): write the draft. Returns the new thread id (or a
    *   promise of it). A throw or rejection reports `failed`.
    * - focusComposer(), returnFocus(composer), flash(threadId).
+   * @param {CommentComposerAdapters} adapters
+   * @param {{ newKey?: () => string }} [options]
    */
   constructor(adapters, { newKey = () => crypto.randomUUID() } = {}) {
     this.#adapters = adapters;
     this.#newKey = newKey;
   }
+  /** @returns {CommentComposerSnapshot} */
   snapshot() {
     return this.store.snapshot();
   }
-  /** Comment was chosen on `draft` (from captureCommentDraft). */
+  /** Comment was chosen on `draft` (from captureCommentDraft).
+   * @param {unknown} draft
+   * @param {string} [quote]
+   * @returns {boolean} */
   start(draft, quote = "") {
     const current = this.snapshot();
     if (current.state.name === "sending") return false;
@@ -67,15 +106,21 @@ export class CommentComposer {
       composer: Object.freeze({ key, draft, quote }),
     }));
   }
-  /** Reopen the dismissed draft where it was. */
+  /** Reopen the dismissed draft where it was.
+   * @returns {boolean} */
   reopen() {
     const key = this.snapshot().composer?.key;
     return key ? this.#dispatch({ type: "start", key }) : false;
   }
+  /** @param {CommentDraftBody} body */
   change(body) {
     if (!this.snapshot().composer) return;
     this.store.update((current) => ({ ...current, body }));
   }
+  /**
+   * @param {{ returnFocus?: boolean }} [options]
+   * @returns {boolean}
+   */
   dismiss({ returnFocus = false } = {}) {
     return this.#dispatch({
       type: "dismiss",
@@ -83,13 +128,16 @@ export class CommentComposer {
       returnFocus,
     });
   }
+  /** @returns {boolean} */
   cancel() {
     return this.#dispatch({ type: "cancel" });
   }
+  /** @returns {boolean} */
   submit() {
     if (!hasDraftText(this.snapshot().body)) return false;
     return this.#dispatch({ type: "submit" });
   }
+  /** @returns {boolean} */
   reset() {
     return this.#dispatch({ type: "reset" });
   }
@@ -100,7 +148,10 @@ export class CommentComposer {
     if (name === "open" || name === "sending") this.#adapters.focusComposer?.();
   }
   /** Step the machine; on acceptance apply `update` and the state, then run
-   * the effects. Returns whether the event was accepted. */
+   * the effects. Returns whether the event was accepted.
+   * @param {import("./comment-composer-machine.mjs").CommentComposerEvent} event
+   * @param {(current: CommentComposerSnapshot) => CommentComposerSnapshot} [update]
+   * @returns {boolean} */
   #dispatch(event, update = (current) => current) {
     const before = this.snapshot();
     const result = commentComposerMachine.step(before.state, event);
@@ -109,6 +160,11 @@ export class CommentComposer {
     for (const effect of result.effects) this.#run(effect, next, before);
     return true;
   }
+  /**
+   * @param {import("./comment-composer-machine.mjs").CommentComposerEffect} effect
+   * @param {CommentComposerSnapshot} current
+   * @param {CommentComposerSnapshot} before
+   */
   #run(effect, current, before) {
     const adapters = this.#adapters;
     switch (effect.type) {
@@ -124,15 +180,27 @@ export class CommentComposer {
       case "send":
         return this.#send(effect.key, current);
     }
-    throw new Error(`unknown effect ${effect.type}`);
+    const unknownEffect = /** @type {{ type?: unknown }} */ (effect);
+    throw new Error(`unknown effect ${unknownEffect.type}`);
   }
+  /**
+   * @param {string} key
+   * @param {CommentComposerSnapshot} current
+   */
   #send(key, { composer, body }) {
-    const failed = (error) =>
-      this.#dispatch({
+    /** @param {unknown} error */
+    const failed = (error) => {
+      const errorMessage =
+        error !== null && typeof error === "object" && "message" in error
+          ? /** @type {{ message?: unknown }} */ (error).message
+          : undefined;
+      return this.#dispatch({
         type: "failed",
         key,
-        message: String(error?.message || error || "Couldn't send the comment"),
+        message: String(errorMessage || error || "Couldn't send the comment"),
       });
+    };
+    /** @type {string | null | undefined | Promise<string | null | undefined>} */
     let pending;
     try {
       pending = this.#adapters.send(composer, body);
@@ -150,8 +218,14 @@ export class CommentComposer {
 
 /** What a recovery record keeps of a draft body: its text and, for a rich
  * draft, its spans as plain data (IndexedDB keeps no class instances), so the
- * archive can export its formatting and images. */
+ * archive can export its formatting and images.
+ * @param {CommentDraftBody} value
+ * @returns {{ body: string; spans?: CommentSpan[] }} */
 export const draftRecord = (value) => ({
   body: draftText(value),
-  ...(Array.isArray(value?.spans) && { spans: JSON.parse(JSON.stringify(value.spans)) }),
+  ...(typeof value === "object" &&
+    value !== null &&
+    Array.isArray(value.spans) && {
+      spans: /** @type {CommentSpan[]} */ (JSON.parse(JSON.stringify(value.spans))),
+    }),
 });

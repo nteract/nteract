@@ -1,9 +1,44 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
 import { selectionContext } from "../model/comments.mjs";
 import { draftComment, hasDraftText } from "./comment-composer.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {import("../types/pages.d.ts").PageBlock} PageBlock
+ * @typedef {Readonly<{
+ *   blockId: string;
+ *   textObjectId: string;
+ *   relativePositionBase64: string;
+ * }>} CommentDraftEndpoint
+ * @typedef {
+ *   | Readonly<{ kind: "block"; blockId: string }>
+ *   | Readonly<{ kind: "selection"; anchor: CommentDraftEndpoint; head: CommentDraftEndpoint }>
+ * } CommentDraftTarget
+ * @typedef {Readonly<{
+ *   blockId: string;
+ *   blockObjectId: string;
+ *   target: CommentDraftTarget;
+ * }>} CommentDraft
+ * @typedef {{ text: string; occurrence: number }} CommentDraftSelection
+ * @typedef {
+ *   | { block_id: string }
+ *   | { block_id: string; selected_text: string; occurrence: number }
+ * } ResolvedCommentTarget
+ * @typedef {{
+ *   doc: PageDoc;
+ *   commentThreads?: Record<string, unknown> | null;
+ *   comment: (input: Record<string, unknown>, spans?: unknown) => Promise<unknown>;
+ * }} CommentDraftSessionLike
+ */
+
 const changedPassage = () => Error("Selected passage was removed or replaced; select it again");
 
+/**
+ * @param {PageDoc} doc
+ * @param {string} blockId
+ * @returns {PageBlock}
+ */
 function commentBlock(doc, blockId) {
   if (!Object.hasOwn(doc.blocks, blockId))
     throw Error("Comment block was removed; choose another passage");
@@ -12,10 +47,17 @@ function commentBlock(doc, blockId) {
 
 // This is local composer state. Its anchors use the existing comment target
 // shape; nothing is added to the shared document until the comment is sent.
+/**
+ * @param {PageDoc} doc
+ * @param {string} blockId
+ * @param {CommentDraftSelection | null | undefined} [selection]
+ * @returns {CommentDraft}
+ */
 export function captureCommentDraft(doc, blockId, selection) {
   const block = commentBlock(doc, blockId);
   const blockObjectId = A.getObjectId(block);
   if (!blockObjectId) throw Error("Comment block is unavailable");
+  /** @type {CommentDraftTarget} */
   let target = { kind: "block", blockId };
   if (selection) {
     const { text, occurrence } = selection;
@@ -36,16 +78,21 @@ export function captureCommentDraft(doc, blockId, selection) {
       start = source.indexOf(text, start + 1);
       if (start < 0) throw changedPassage();
     }
+    /**
+     * @param {number} offset
+     * @returns {CommentDraftEndpoint}
+     */
     const endpoint = (offset) =>
       Object.freeze({
         blockId,
         textObjectId,
         relativePositionBase64: btoa(A.getCursor(doc, ["blocks", blockId, field], offset)),
       });
+    const lastChar = Array.from(text).at(-1) ?? "";
     target = {
       kind: "selection",
       anchor: endpoint(start),
-      head: endpoint(start + text.length - Array.from(text).at(-1).length),
+      head: endpoint(start + text.length - lastChar.length),
     };
   }
   return Object.freeze({ blockId, blockObjectId, target: Object.freeze(target) });
@@ -53,6 +100,11 @@ export function captureCommentDraft(doc, blockId, selection) {
 
 // Resolve immediately before session.comment so the semantic operation receives
 // today's occurrence, even when a peer inserted another copy ahead of the draft.
+/**
+ * @param {PageDoc} doc
+ * @param {CommentDraft} draft
+ * @returns {ResolvedCommentTarget}
+ */
 export function resolveCommentDraft(doc, draft) {
   const block = commentBlock(doc, draft.blockId);
   if (A.getObjectId(block) !== draft.blockObjectId)
@@ -65,7 +117,9 @@ export function resolveCommentDraft(doc, draft) {
   // Existing published comments may contract when their first character goes
   // away. A draft must instead ask the writer to choose its passage again.
   for (const endpoint of [draft.target.anchor, draft.target.head]) {
-    const cursor = atob(endpoint.relativePositionBase64);
+    const cursor = /** @type {import("@automerge/automerge/slim").Cursor} */ (
+      atob(endpoint.relativePositionBase64)
+    );
     const offset = A.getCursorPosition(doc, path, cursor);
     if (A.getCursor(doc, path, offset) !== cursor) throw changedPassage();
   }
@@ -87,6 +141,10 @@ export function resolveCommentDraft(doc, draft) {
  * thread's id once the change is stored. Resolving and writing happen without
  * an await between them. The id is read by comparing thread keys around the
  * local change, which applies synchronously.
+ * @param {CommentDraftSessionLike} session
+ * @param {CommentDraft} draft
+ * @param {import("./comment-composer.mjs").CommentDraftBody} body
+ * @returns {Promise<string | null>}
  */
 export async function sendCommentDraft(session, draft, body) {
   if (!hasDraftText(body)) throw Error("Write a comment first");

@@ -13,13 +13,12 @@ Keep the two distinct.
 | Targets and releases | [DEPLOYMENT.md](DEPLOYMENT.md) |
 
 The gate workflow is `authenticated-automerge-spike.yml` ("Pages experiment").
-`scripts/promote-artifact.mjs` pins that name, so it changes with it. Pages is a
-product.
+Pages is a product.
 
 The required `Pages typecheck` check runs in the root `build.yml`, gated on the
 `pages` path filter there. That lane is `tsc` only: install, `setup`, typecheck.
-The native suite, the browser E2E, and the release bundle stay in the gate
-workflow.
+The native suite and the release package check stay in the gate workflow. The
+browser E2E runs in `pages-browser-e2e.yml`.
 
 ## Rules for rich-text work
 
@@ -117,12 +116,11 @@ issuer; `cargo xtask dev` doesn't start it.
    widths ([Verify changes](README.md#verify-changes)).
 4. From the repo root, before committing: `cargo xtask lint --fix`.
 
-The targets the deployment helpers know are demos and can be reset. A
-deployment someone made from the
-[release package](DEPLOYMENT.md#deployment-neutral-release-package) is not in
-that list. It takes builds of `main` and can hold documents people use: don't
-reset it or delete from it, and say so in the PR when a change stops a stored
-document from opening. Confirm which target a command
-addresses before it mutates anything. Read
+A deployment someone made from the
+[release package](DEPLOYMENT.md#deployment-neutral-release-package) takes
+builds of `main` and can hold documents people use: don't reset it or delete
+from it, and say so in the PR when a change stops a stored document from
+opening. Confirm which deployment a command addresses before it mutates
+anything. Read
 [DEPLOYMENT.md](DEPLOYMENT.md) before release work. Local tests don't qualify
 a live identity provider or object-store failover.

@@ -1,10 +1,22 @@
+// @ts-check
 import { imageAssetUrl, validAssetId } from "../shared/image-assets.mjs";
 import { OUTPUT_MAX_BYTES } from "../shared/anywidget-view.mjs";
 
+/**
+ * @typedef {{ asset_id?: unknown; media_type: string }} OutputAssetVersion
+ * @typedef {{ bytes: Uint8Array; mediaType: string; assetId: string }} OutputAssetResult
+ */
+
 // Only the parent uses this function. The frame never receives this URL,
 // the session, or a proxy for arbitrary authenticated requests.
+/**
+ * @param {string} pageId
+ * @param {OutputAssetVersion | null | undefined} version
+ * @param {{ signal?: AbortSignal; request?: typeof fetch }} [options]
+ * @returns {Promise<OutputAssetResult>}
+ */
 export async function fetchOutputAsset(pageId, version, { signal, request = fetch } = {}) {
-  if (!validAssetId(version?.asset_id)) throw Error("Invalid output asset.");
+  if (!version || !validAssetId(version.asset_id)) throw Error("Invalid output asset.");
   const response = await request(imageAssetUrl(pageId, version.asset_id), {
     credentials: "same-origin",
     redirect: "error",
@@ -19,6 +31,7 @@ export async function fetchOutputAsset(pageId, version, { signal, request = fetc
     throw Error("The input's media type changed.");
   const reader = response.body?.getReader();
   if (!reader) throw Error("The input has no bytes.");
+  /** @type {Uint8Array[]} */
   const chunks = [];
   let size = 0;
   try {

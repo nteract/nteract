@@ -1,3 +1,4 @@
+// @ts-check
 // The table decoder a module view (anywidget-view.mjs) loads when it first
 // calls parquet() or csv(), and only then. It decodes Parquet with Sift's
 // WASM from the URL a chart uses, so a Page that shows both loads Sift once;

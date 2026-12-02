@@ -8,7 +8,7 @@ import {
   allowedArguments,
   hostArguments,
 } from "./tool-arguments.mjs";
-import { CLEAR, tools } from "../mcp.mjs";
+import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, tools } from "../mcp.mjs";
 
 /** A gateway whose Catalog records what reaches it and answers 200. */
 async function gateway(t) {
@@ -218,7 +218,6 @@ test("every /api/tools operation declares the arguments it takes", () => {
     (name) => !tools.some((tool) => tool.name === name),
   );
   assert.deepEqual(schemaless.sort(), [
-    "list_comment_inbox",
     "manage_project_access",
     "mark_comment_inbox_read",
     "page_cards",
@@ -228,10 +227,13 @@ test("every /api/tools operation declares the arguments it takes", () => {
   ]);
   for (const name of schemaless) assert.ok(allowedArguments(name, "http-tools").size > 0, name);
   // Over MCP an operation takes its schema (list_projects routes project_id to
-  // get_project at the MCP edge, so the underlying host operation takes only cursor/limit).
+  // get_project at the MCP edge, so the underlying host operation takes only
+  // cursor/limit; list_page_comments routes its queue arguments to the inbox
+  // read).
   for (const tool of tools) {
     const expected = Object.keys(tool.inputSchema.properties ?? {})
       .filter((key) => !(tool.name === "list_projects" && key === "project_id"))
+      .filter((key) => !(tool.name === "list_page_comments" && QUEUE_ARGUMENTS.includes(key)))
       .sort();
     assert.deepEqual(
       [...allowedArguments(tool.name, "mcp", { credentialKind: "oidc" })].sort(),
@@ -262,4 +264,14 @@ test("every /api/tools operation declares the arguments it takes", () => {
       `${mcpName} schema properties must equal union of ${hostOps.join(" + ")}`,
     );
   }
+  // list_page_comments without a Page is the inbox read with view "agents",
+  // which the MCP edge sets.
+  assert.deepEqual(
+    Object.keys(byName.get("list_page_comments").inputSchema.properties).sort(),
+    union([QUEUE_OPERATION, "list_page_comments"]).filter((key) => key !== "view"),
+  );
+  assert.deepEqual(
+    [...allowedArguments(QUEUE_OPERATION, "http-tools", { credentialKind: "oidc" })].sort(),
+    ["after", "before", "limit", "view"],
+  );
 });

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The argument names each public operation takes, checked at the public
  * boundary, /mcp, /api/tools and the REST routes (rest-api.mjs), once the credential may make the call and
@@ -11,17 +12,33 @@
  * scripts call there. The REST routes take the same schema, plus REST_ARGUMENTS
  * for the operations only they call. An operation with none takes no arguments.
  */
-import { CLEAR, SEARCH_TOOL, tools } from "../mcp.mjs";
+import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, SEARCH_TOOL, tools } from "../mcp.mjs";
 import { SETTABLE_ATTRS } from "../model/node-registry.mjs";
 import { HttpError } from "./auth.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesCompactIdentity} PagesCompactIdentity
+ * @typedef {"mcp" | "http-tools" | "http-rest"} ToolTransport
+ */
+
 // SEARCH_TOOL is listed only where search is on; its operation
-// takes the same arguments wherever it is called.
+// takes the same arguments wherever it is called. list_page_comments'
+// queue arguments belong to the inbox read its page-less form runs as.
+/** @type {Map<string, string[]>} */
 const SCHEMA_ARGUMENTS = new Map([
-  ...[...tools, SEARCH_TOOL].map((tool) => [
-    tool.name,
-    Object.keys(tool.inputSchema.properties ?? {}),
-  ]),
+  ...[...tools, SEARCH_TOOL].map(
+    /** @returns {[string, string[]]} */
+    (tool) => [
+      tool.name,
+      Object.keys(tool.inputSchema.properties ?? {}).filter(
+        (name) => tool.name !== "list_page_comments" || !QUEUE_ARGUMENTS.includes(name),
+      ),
+    ],
+  ),
+  // The comment inbox read (comment-inbox-read.mjs). list_page_comments
+  // without a Page runs it with view "agents" (mcp.mjs); the viewer calls
+  // it over /api/tools with any view.
+  [QUEUE_OPERATION, ["view", ...QUEUE_ARGUMENTS]],
   // Internal operations fronted by consolidated MCP tools (get_access,
   // manage_access, list_projects, manage_project) and still called directly
   // over /api/tools and REST routes.
@@ -71,16 +88,21 @@ const SCHEMA_ARGUMENTS = new Map([
  * `invalid_arguments`; an agent names a `revision`.
  */
 export const BROWSER_TRASH_GUARD = "base_heads";
+/**
+ * @param {Partial<PagesCompactIdentity> | null | undefined} identity
+ * @returns {boolean}
+ */
 const browserSession = (identity) => identity?.credentialKind === "oidc";
 
-/** /api/tools arguments beyond the MCP schema, by operation. */
+/** /api/tools arguments beyond the MCP schema, by operation.
+ * @type {Readonly<Record<string, readonly string[]>>}
+ */
 export const API_ARGUMENTS = Object.freeze({
   // The library grid's cards. No MCP tool describes it.
   page_cards: ["page_ids"],
-  // The comment inbox (comment-inbox-read.mjs). No MCP tool describes
-  // either operation. A mark names the account whose rows it read; another
-  // signed-in account is refused before anything is written.
-  list_comment_inbox: ["view", "after", "before", "limit"],
+  // The comment inbox's read marks (comment-inbox-read.mjs). No MCP tool
+  // describes the operation. A mark names the account whose rows it read;
+  // another signed-in account is refused before anything is written.
   mark_comment_inbox_read: ["page_id", "marks", "through", "view", "expected_principal"],
   // A reply by thread_id; manage_page_comment's reply action takes the same.
   reply_page_comment: [
@@ -115,7 +137,9 @@ export const API_ARGUMENTS = Object.freeze({
   ],
 });
 
-/** Arguments of the operations only the REST routes call. */
+/** Arguments of the operations only the REST routes call.
+ * @type {Readonly<Record<string, readonly string[]>>}
+ */
 export const REST_ARGUMENTS = Object.freeze({
   put_page_tag: ["page_id", "tag"],
   delete_page_tag: ["page_id", "tag"],
@@ -123,7 +147,12 @@ export const REST_ARGUMENTS = Object.freeze({
 
 /** The argument names `operation` takes over `transport` ("mcp",
  * "http-tools" or "http-rest") from `identity`. `GET /api/pages` takes
- * `list_pages`' schema, like MCP. */
+ * `list_pages`' schema, like MCP.
+ * @param {string} operation
+ * @param {ToolTransport | string} transport
+ * @param {Partial<PagesCompactIdentity> | null | undefined} [identity]
+ * @returns {Set<string>}
+ */
 export function allowedArguments(operation, transport, identity) {
   const names = new Set(SCHEMA_ARGUMENTS.get(operation) ?? []);
   if (transport === "http-tools")
@@ -138,8 +167,20 @@ export function allowedArguments(operation, transport, identity) {
 const CLEARABLE_ATTRS = Object.entries(SETTABLE_ATTRS)
   .filter(([, { spec }]) => spec.type === "enum" && spec.nullable)
   .map(([name]) => name);
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+/**
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 const cleared = (value) => (value === CLEAR ? null : value);
+/**
+ * @param {unknown} operation
+ * @returns {unknown}
+ */
 function clearedOperation(operation) {
   if (!isRecord(operation) || !isRecord(operation.attrs)) return operation;
   const attrs = { ...operation.attrs };
@@ -153,6 +194,10 @@ function clearedOperation(operation) {
  * value the hosts store for "cleared". The schemas advertise CLEAR in place
  * of null (see mcp.mjs CLEAR); null is accepted as well. Any other argument
  * is returned as sent.
+ * @template T
+ * @param {string} operation
+ * @param {T} args
+ * @returns {T}
  */
 export function hostArguments(operation, args) {
   if (!isRecord(args)) return args;
@@ -160,13 +205,17 @@ export function hostArguments(operation, args) {
     (operation === "manage_page_access" || operation === "manage_project_access") &&
     args.role === CLEAR
   )
-    return { ...args, role: null };
+    return /** @type {T} */ ({ ...args, role: null });
   if (operation === "edit_page" && Array.isArray(args.operations))
-    return { ...args, operations: args.operations.map(clearedOperation) };
+    return /** @type {T} */ ({ ...args, operations: args.operations.map(clearedOperation) });
   return args;
 }
 
-/** Refuse a public call that names an argument its operation doesn't take. */
+/** Refuse a public call that names an argument its operation doesn't take.
+ * @param {{ transport: ToolTransport | string; operation: string; args: unknown }} call
+ * @param {Partial<PagesCompactIdentity> | null | undefined} [identity]
+ * @returns {void}
+ */
 export function checkArguments({ transport, operation, args }, identity) {
   if (!args || typeof args !== "object" || Array.isArray(args)) return;
   const allowed = allowedArguments(operation, transport, identity);

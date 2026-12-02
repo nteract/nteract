@@ -1,15 +1,33 @@
+// @ts-check
 // Move to…: pick Your items or one of your Projects, optionally a parent Page
 // there, then move_page. Native <select>s keep it usable on phones.
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.jsx";
 import { formReady, initialMove } from "./container-dialog-machine.mjs";
 import { loadParentChoices, moveDestinations, movePage } from "./container-actions.mjs";
 
+/**
+ * @typedef {{ project_id: string; title?: string }} ProjectSummary
+ * @typedef {{ page_id: string; title: string; depth: number }} ParentChoiceRow
+ * @typedef {{
+ *   tool: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
+ *   pageId: string;
+ *   title?: string;
+ *   origin?: import("./container-dialog-machine.mjs").MovePageForm | null;
+ *   currentProject?: ProjectSummary | null;
+ *   projects: ProjectSummary[];
+ *   returnFocus?: () => HTMLElement | null | undefined;
+ *   onClose: () => void;
+ *   onMoved: (result: unknown) => void;
+ * }} MoveDialogProps
+ */
+
 const YOUR_ITEMS = "your-items";
 
 /** `origin` is where the Page is (`{ target, parent_id }`, see moveOrigin);
  * the form starts there and Move stays off until it changes. `currentProject`
  * (`{ project_id, title }`) names the Page's Project in case `projects`
- * doesn't list it yet. */
+ * doesn't list it yet.
+ * @param {MoveDialogProps} props */
 export function MoveDialog({
   tool,
   pageId,
@@ -25,12 +43,27 @@ export function MoveDialog({
     if (effect.type === "loadParents")
       loadParentChoices(tool, effect.target, pageId).then(
         (rows) => send({ type: "parentsLoaded", target: effect.target, rows }),
-        (error) => send({ type: "parentsFailed", target: effect.target, message: error.message }),
+        (error) =>
+          send({
+            type: "parentsFailed",
+            target: effect.target,
+            message: error instanceof Error ? error.message : String(error),
+          }),
       );
     else if (effect.type === "write")
       movePage(tool, pageId, effect.form, effect.attempt).then(
         (result) => send({ type: "succeeded", result }),
-        (error) => send({ type: "failed", message: error.message, attempt: error.attempt }),
+        (error) =>
+          send({
+            type: "failed",
+            message: error instanceof Error ? error.message : String(error),
+            attempt:
+              error && typeof error === "object" && "attempt" in error
+                ? /** @type {import("./container-dialog-machine.mjs").DialogAttempt | null} */ (
+                    error.attempt
+                  )
+                : null,
+          }),
       );
     else if (effect.type === "finish") onMoved(effect.result);
     else if (effect.type === "dismiss") onClose();
@@ -38,6 +71,7 @@ export function MoveDialog({
   const submitting = state.name !== "editing";
   const destinations = moveDestinations(projects, currentProject);
   const { parents } = state;
+  const parentRows = /** @type {ParentChoiceRow[]} */ (parents.rows);
   return (
     <ContainerDialog
       id="move-dialog-title"
@@ -89,11 +123,11 @@ export function MoveDialog({
           >
             <option value="">Top level</option>
             {state.form.parent_id &&
-              !parents.rows.some((row) => row.page_id === state.form.parent_id) && (
+              !parentRows.some((row) => row.page_id === state.form.parent_id) && (
                 // The Page's own parent, until its list loads.
                 <option value={state.form.parent_id}>Current parent</option>
               )}
-            {parents.rows.map((row) => (
+            {parentRows.map((row) => (
               <option key={row.page_id} value={row.page_id}>
                 {`${"\u00a0\u00a0".repeat(row.depth)}${row.title}`}
               </option>

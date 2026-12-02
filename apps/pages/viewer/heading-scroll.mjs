@@ -1,3 +1,4 @@
+// @ts-check
 // Runs heading-links.mjs's scroll machine for the shell. It exists from page
 // load, before the editor or a Page session: the address's heading is asked
 // for at boot, and the reader scrolling the loading preview calls it off.
@@ -18,21 +19,56 @@ import {
 } from "./heading-links.mjs";
 import { Store } from "./store.mjs";
 
+/**
+ * @typedef {{ kind: "anchor"; anchor: string } | { kind: "position"; y: number }} HeadingScrollTarget
+ * @typedef {
+ *   | { name: "idle" }
+ *   | { name: "pending"; routeId: string; target: HeadingScrollTarget }
+ *   | { name: "settling"; routeId: string; target: HeadingScrollTarget }
+ *   | { name: "done" }
+ *   | { name: "cancelled" }
+ * } HeadingScrollState
+ * @typedef {
+ *   | { type: "requested"; routeId: string | null; target: HeadingScrollTarget | null }
+ *   | { type: "navigated"; routeId: string | null }
+ *   | { type: "located"; pageId?: string | null; projectId?: string | null }
+ *   | { type: "resized" }
+ *   | { type: "expired" }
+ *   | { type: "settled" }
+ *   | { type: "userIntent" }
+ * } HeadingScrollEvent
+ * @typedef {{
+ *   readonly href: string;
+ *   readonly hash: string;
+ *   readonly pathname: string;
+ *   readonly search: string;
+ * }} HeadingScrollLocationLike
+ */
+
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn"]);
 
 /** The reader taking over: scrolling with a wheel, touch or keys, typing,
- * or pressing a pointer (a click, or a drag on the scrollbar). */
+ * or pressing a pointer (a click, or a drag on the scrollbar).
+ * @param {EventTarget} target
+ * @returns {import("rxjs").Observable<Event>} */
 export function readerIntent(target) {
   const options = { capture: true, passive: true };
   return merge(
     fromEvent(target, "wheel", options),
     fromEvent(target, "touchmove", options),
     fromEvent(target, "pointerdown", options),
-    fromEvent(target, "keydown", options).pipe(filter((event) => !MODIFIERS.has(event.key))),
+    fromEvent(target, "keydown", options).pipe(
+      filter((event) => {
+        const keyEvent = /** @type {KeyboardEvent} */ (event);
+        return !MODIFIERS.has(keyEvent.key);
+      }),
+    ),
   );
 }
 
-/** The Page or Project id an address names, or null. */
+/** The Page or Project id an address names, or null.
+ * @param {string | URL} href
+ * @returns {string | null} */
 export function routeIdOf(href) {
   const route = readPageRoute(href);
   if (route.kind === "page") return route.pageId;
@@ -41,12 +77,24 @@ export function routeIdOf(href) {
 }
 
 export class HeadingScroll {
-  store = new Store(initialHeadingScroll);
+  /** @type {Store<HeadingScrollState>} */
+  store = new Store(/** @type {HeadingScrollState} */ (initialHeadingScroll));
+  /** @type {EventTarget} */
   #window;
+  /** @type {import("../shared/routes.mjs").HistoryLike} */
   #history;
+  /** @type {HeadingScrollLocationLike} */
   #location;
+  /** @type {import("rxjs").Subscription | null} */
   #subscription = null;
 
+  /**
+   * @param {{
+   *   window?: EventTarget;
+   *   history?: import("../shared/routes.mjs").HistoryLike;
+   *   location?: HeadingScrollLocationLike;
+   * }} [options]
+   */
   constructor({
     window = globalThis.window,
     history = globalThis.history,
@@ -77,14 +125,18 @@ export class HeadingScroll {
     this.#subscription = null;
   }
 
-  /** Run one event; returns its effects for the caller to run. */
+  /** Run one event; returns its effects for the caller to run.
+   * @param {HeadingScrollEvent} event
+   * @returns {string[]} */
   dispatch(event) {
     const { state, effects } = headingScrollTransition(this.store.snapshot(), event);
-    this.store.update(() => state);
+    this.store.update(() => /** @type {HeadingScrollState} */ (state));
     return effects;
   }
 
-  /** Show heading `anchor` of route `routeId` (a Page or Project id). */
+  /** Show heading `anchor` of route `routeId` (a Page or Project id).
+   * @param {string | null} routeId
+   * @param {string | null | undefined} anchor */
   request(routeId, anchor) {
     this.dispatch({
       type: "requested",
@@ -110,7 +162,8 @@ export class HeadingScroll {
     });
   }
 
-  /** The app opened `routeId` (null: a screen with no Page). */
+  /** The app opened `routeId` (null: a screen with no Page).
+   * @param {string | null | undefined} routeId */
   navigated(routeId) {
     this.dispatch({ type: "navigated", routeId: routeId ?? null });
   }

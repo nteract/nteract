@@ -1,21 +1,46 @@
+// @ts-check
 import { Observable, distinctUntilChanged, scan, shareReplay, switchMap } from "rxjs";
 import { viewPlaceholder } from "./view-placeholder.mjs";
 import { isExecutableView } from "../shared/anywidget-view.mjs";
 
+/**
+ * @typedef {import("./view-store.mjs").ViewProjection} ViewProjection
+ * @typedef {"placeholder" | "anywidget" | "chart"} ViewRendererKind
+ * @typedef {{
+ *   view$: Observable<ViewProjection>;
+ *   sources: import("./page-source-store.mjs").PageSourceStore;
+ *   sourcesAnswer$?: Observable<import("./page-source-store.mjs").SourcesAnswerState>;
+ *   pageId?: string;
+ *   comments?: unknown;
+ *   card?: boolean;
+ *   [key: string]: unknown;
+ * }} ViewOutputOptions
+ */
+
 // Select a renderer without teaching the chart executor about executable
 // views. A media-type change tears down the previous renderer and its data.
+/**
+ * @param {HTMLElement} container
+ * @param {ViewOutputOptions} options
+ * @returns {{ destroy(): void }}
+ */
 export function mount(container, options) {
   const view$ = options.view$.pipe(shareReplay({ bufferSize: 1, refCount: true }));
   const subscription = view$
     .pipe(
       scan(
+        /**
+         * @param {ViewRendererKind} previous
+         * @param {ViewProjection} p
+         * @returns {ViewRendererKind}
+         */
         (previous, p) =>
           p.status !== "ready"
             ? previous
             : isExecutableView(p.view.media_type)
               ? "anywidget"
               : "chart",
-        "placeholder",
+        /** @type {ViewRendererKind} */ ("placeholder"),
       ),
       distinctUntilChanged(),
       switchMap(
@@ -26,7 +51,8 @@ export function mount(container, options) {
               const status = view$.subscribe((projection) => {
                 placeholder.dataset.viewState =
                   projection.status === "unavailable" ? "blocked" : "waiting";
-                message.textContent = projection.sentence ?? "Loading view…";
+                message.textContent =
+                  projection.status === "unavailable" ? projection.sentence : "Loading view…";
               });
               return () => {
                 status.unsubscribe();
@@ -39,7 +65,8 @@ export function mount(container, options) {
               const caption = container.ownerDocument.createElement("p");
               caption.dataset.widgetCaption = "";
               container.append(caption);
-              const titles = view$.subscribe(({ view }) => {
+              const titles = view$.subscribe((projection) => {
+                const view = projection.status === "ready" ? projection.view : null;
                 caption.textContent = view?.title || "Interactive view";
               });
               return () => {
@@ -47,10 +74,12 @@ export function mount(container, options) {
                 caption.remove();
               };
             }
+            /** @type {{ destroy(): void } | undefined} */
             let mounted;
-            void (
-              kind === "anywidget" ? import("./anywidget-view.mjs") : import("./view-chart.mjs")
-            )
+            /** @type {Promise<{ mount: (container: HTMLElement, options: any) => { destroy(): void } }>} */
+            const loader =
+              kind === "anywidget" ? import("./anywidget-view.mjs") : import("./view-chart.mjs");
+            void loader
               .then((renderer) => {
                 if (subscriber.closed) return;
                 mounted = renderer.mount(container, { ...options, view$ });

@@ -1,3 +1,4 @@
+// @ts-check
 // A button that opens a menu of choices, one of them checked: the library's
 // Project, Sort and Group controls. The menu follows the ARIA menu-button
 // pattern: it opens on click, Enter, Space or ArrowDown with focus on the
@@ -19,6 +20,39 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
+/**
+ * @template {string | null} T
+ * @typedef {{
+ *   value: T;
+ *   label: string;
+ *   short?: string;
+ *   note?: string;
+ *   disabled?: boolean;
+ * }} MenuChoice
+ */
+
+/**
+ * @typedef {{
+ *   label: string;
+ *   icon?: import("lucide-react").LucideIcon;
+ *   disabled?: boolean;
+ *   onSelect: () => void;
+ * }} MenuAction
+ */
+
+/**
+ * @template {string | null} T
+ * @param {{
+ *   label: string;
+ *   icon?: import("lucide-react").LucideIcon;
+ *   choices: ReadonlyArray<MenuChoice<T>>;
+ *   value: T;
+ *   onChoose: (value: T) => void;
+ *   unavailable?: string | null;
+ *   align?: "start" | "end";
+ *   actions?: ReadonlyArray<MenuAction>;
+ * }} props
+ */
 export function ChoiceMenu({
   label,
   icon: Icon,
@@ -30,29 +64,36 @@ export function ChoiceMenu({
   actions = [],
 }) {
   const [open, setOpen] = useState(false);
-  const root = useRef(null),
-    button = useRef(null),
-    menu = useRef(null);
-  const menuId = useId(),
-    reasonId = useId();
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const root = useRef(null);
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
+  const button = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const menu = useRef(null);
+  const menuId = useId();
+  const reasonId = useId();
   const current = choices.find((choice) => choice.value === value) ?? choices[0];
+  /** @param {boolean} focus */
   const close = (focus) => {
     setOpen(false);
     if (focus) button.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
     if (!open) return;
+    /** @param {Event} event */
     const outside = (event) => {
-      if (!root.current?.contains(event.target)) setOpen(false);
+      const target = /** @type {Node | null} */ (event.target);
+      if (!root.current?.contains(target)) setOpen(false);
     };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
-    const frame = requestAnimationFrame(() =>
-      (
+    const frame = requestAnimationFrame(() => {
+      const target = /** @type {HTMLElement | null | undefined} */ (
         menu.current?.querySelector('[aria-checked="true"]') ??
         menu.current?.querySelector('[role="menuitemradio"]')
-      )?.focus({ preventScroll: true }),
-    );
+      );
+      target?.focus({ preventScroll: true });
+    });
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside, true);
@@ -65,6 +106,7 @@ export function ChoiceMenu({
   function toggle() {
     if (!unavailable) setOpen((shown) => !shown);
   }
+  /** @param {import("react").KeyboardEvent<HTMLButtonElement>} event */
   function buttonKeys(event) {
     // Focus moves into the menu a frame after it opens; Escape before then
     // still closes it.
@@ -77,6 +119,7 @@ export function ChoiceMenu({
     event.preventDefault();
     setOpen(true);
   }
+  /** @param {import("react").KeyboardEvent<HTMLDivElement>} event */
   function menuKeys(event) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -90,21 +133,24 @@ export function ChoiceMenu({
     }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const items = [...menu.current.querySelectorAll(MENU_ITEMS)];
-    const index = items.indexOf(document.activeElement);
+    const items = menu.current ? [...menu.current.querySelectorAll(MENU_ITEMS)] : [];
+    const index = document.activeElement ? items.indexOf(document.activeElement) : -1;
     const next =
       event.key === "Home"
         ? 0
         : event.key === "End"
           ? items.length - 1
           : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-    items[next]?.focus({ preventScroll: true });
+    const target = /** @type {HTMLElement | undefined} */ (items[next]);
+    target?.focus({ preventScroll: true });
   }
+  /** @param {MenuChoice<T>} choice */
   function choose(choice) {
     if (choice.disabled) return;
     close(true);
     if (choice.value !== value) onChoose(choice.value);
   }
+  /** @param {MenuAction} action */
   function act(action) {
     if (action.disabled) return;
     close(true);

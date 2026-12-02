@@ -1,3 +1,4 @@
+// @ts-check
 // Everything the viewer needs to open, show and edit a Page. Importing this
 // module waits for the Automerge WASM runtime, so main.jsx
 // loads it with import() (editor-loader.mjs), at boot or on first use from an
@@ -38,5 +39,8 @@ export {
   writeTitle,
 } from "./title-selection.mjs";
 
-/** The heads a Trash move compares with the host's copy. */
+/** The heads a Trash move compares with the host's copy.
+ * @param {A.Doc<unknown>} doc
+ * @returns {A.Heads}
+ */
 export const pageHeads = (doc) => A.getHeads(doc);

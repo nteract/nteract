@@ -1,3 +1,4 @@
+// @ts-check
 // Presentation of the Page's named sources, derived from page-source-store.
 // The host's last-set timestamp means "added" at revision 1 and "refreshed"
 // thereafter, even when a refresh points to the same asset. It is neither
@@ -6,6 +7,26 @@ import { asyncScheduler, map, timer } from "rxjs";
 import { toDate } from "./relative-time.mjs";
 import { ANYWIDGET_MEDIA_TYPE, CSS_MEDIA_TYPE, ESM_MEDIA_TYPE } from "../shared/anywidget-view.mjs";
 
+/**
+ * @typedef {import("./relative-time.mjs").TimeInput} TimeInput
+ * @typedef {{ locale?: string; timeZone?: string }} SourceTimeOptions
+ * @typedef {{ label: string; dateTime: string | null; exact: string }} SourceTimeDisplay
+ * @typedef {import("./page-source-store.mjs").ProjectedSource} ProjectedSource
+ * @typedef {{
+ *   id: string;
+ *   name: string;
+ *   mediaType: string;
+ *   action: "added" | "refreshed";
+ *   time: SourceTimeDisplay;
+ * }} SourceLineEntry
+ * @typedef {{
+ *   count: number;
+ *   entries: SourceLineEntry[];
+ *   newest: SourceLineEntry;
+ *   oldest: SourceLineEntry;
+ * }} SourceLineModel
+ */
+
 // Rendering code stays inspectable in the pane, but isn't a data refresh.
 const renderingTypes = new Set([ANYWIDGET_MEDIA_TYPE, CSS_MEDIA_TYPE, ESM_MEDIA_TYPE]);
 
@@ -13,12 +34,18 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** A cold clock: a visible line subscribes; unmounting stops its timer. */
+/** A cold clock: a visible line subscribes; unmounting stops its timer.
+ * @param {{ now?: () => number; scheduler?: import("rxjs").SchedulerLike }} [options]
+ * @returns {import("rxjs").Observable<number>} */
 export const sourceLineClock = ({ now = Date.now, scheduler = asyncScheduler } = {}) =>
   timer(0, MINUTE, scheduler).pipe(map(() => now()));
 
 /** Relative for seven days, then a local calendar date. Exact time is
- * always available for hover and assistive technology. */
+ * always available for hover and assistive technology.
+ * @param {TimeInput} value
+ * @param {TimeInput} now
+ * @param {SourceTimeOptions} [options]
+ * @returns {SourceTimeDisplay} */
 export function sourceTime(value, now, { locale, timeZone } = {}) {
   const date = toDate(value);
   const at = toDate(now);
@@ -57,7 +84,11 @@ export function sourceTime(value, now, { locale, timeZone } = {}) {
 
 /** The bounded line model. Zero sources produces no placeholder. Named
  * entries keep alphabetical order on refresh; dates summarize data sources,
- * including unused ones and those that have only been added once. */
+ * including unused ones and those that have only been added once.
+ * @param {Readonly<Record<string, ProjectedSource>>} sources
+ * @param {TimeInput} now
+ * @param {SourceTimeOptions} [options]
+ * @returns {SourceLineModel | null} */
 export function sourceLine(sources, now, options = {}) {
   const ordered = Object.values(sources)
     .filter((source) => !renderingTypes.has(source.media_type))
@@ -66,6 +97,10 @@ export function sourceLine(sources, now, options = {}) {
         a.name.localeCompare(b.name, options.locale) || a.source_id.localeCompare(b.source_id),
     );
   if (!ordered.length) return null;
+  /**
+   * @param {ProjectedSource} source
+   * @returns {SourceLineEntry}
+   */
   const describe = (source) => ({
     id: source.source_id,
     name: source.name,
@@ -77,7 +112,7 @@ export function sourceLine(sources, now, options = {}) {
   return {
     count: ordered.length,
     entries: ordered.length <= 3 ? ordered.map(describe) : [],
-    newest: describe(byTime.at(-1)),
+    newest: describe(byTime[byTime.length - 1]),
     oldest: describe(byTime[0]),
   };
 }

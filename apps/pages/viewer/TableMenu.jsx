@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Table2, Rows3, Columns3, Trash2 } from "lucide-react";
@@ -5,6 +6,21 @@ import { Command } from "wordgard/command";
 import { addRow, addColumn, deleteRow, deleteColumn } from "wordgard/table";
 import { insertTable, selectedTable } from "./wordgard-tables.mjs";
 
+/**
+ * @typedef {{ left: number; top: number }} MenuPosition
+ * @typedef {
+ *   | [string, import("lucide-react").LucideIcon, import("wordgard/command").Command<"before" | "after">, "before" | "after"]
+ *   | [string, import("lucide-react").LucideIcon, import("wordgard/command").Command<null>]
+ * } TableAction
+ * @typedef {{
+ *   editor: import("wordgard/editor").Wordgard | null | undefined;
+ *   inTable: boolean;
+ *   editable: boolean;
+ *   onError: (error: unknown) => void;
+ * }} TableMenuProps
+ */
+
+/** @type {TableAction[]} */
 const actions = [
   ["Insert row above", Rows3, addRow, "before"],
   ["Insert row below", Rows3, addRow, "after"],
@@ -14,13 +30,16 @@ const actions = [
   ["Delete column", Trash2, deleteColumn],
 ];
 
+/** @param {TableMenuProps} props */
 export function TableMenu({ editor, inTable, editable, onError }) {
-  const button = useRef(null),
-    menu = useRef(null);
-  const [open, setOpen] = useState(false),
-    [position, setPosition] = useState(null);
-  const [rows, setRows] = useState("3"),
-    [columns, setColumns] = useState("3");
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
+  const button = useRef(null);
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
+  const menu = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState(/** @type {MenuPosition | null} */ (null));
+  const [rows, setRows] = useState("3");
+  const [columns, setColumns] = useState("3");
   const close = (focus = false) => {
     setOpen(false);
     if (focus) button.current?.focus();
@@ -39,8 +58,10 @@ export function TableMenu({ editor, inTable, editable, onError }) {
         });
     };
     place();
+    /** @param {PointerEvent} event */
     const outside = (event) => {
-      if (!menu.current?.contains(event.target) && !button.current?.contains(event.target)) close();
+      const target = /** @type {Node | null} */ (event.target);
+      if (!menu.current?.contains(target) && !button.current?.contains(target)) close();
     };
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("resize", place);
@@ -55,9 +76,19 @@ export function TableMenu({ editor, inTable, editable, onError }) {
   const visible = open && position !== null;
   useEffect(() => {
     if (!visible) return;
-    const frame = requestAnimationFrame(() => menu.current?.querySelector("button,input")?.focus());
+    const frame = requestAnimationFrame(() => {
+      const target = /** @type {HTMLElement | null | undefined} */ (
+        menu.current?.querySelector("button,input")
+      );
+      target?.focus();
+    });
     return () => cancelAnimationFrame(frame);
   }, [visible]);
+  /**
+   * @template P
+   * @param {import("wordgard/command").Command<P>} command
+   * @param {P} value
+   */
   function run(command, value) {
     try {
       // Re-check current permissions and selection after any remote update.
@@ -69,6 +100,7 @@ export function TableMenu({ editor, inTable, editable, onError }) {
       onError(error);
     }
   }
+  /** @param {import("react").KeyboardEvent<HTMLDivElement>} event */
   function keys(event) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -78,15 +110,18 @@ export function TableMenu({ editor, inTable, editable, onError }) {
     if (inTable && event.key === "Tab") close();
     if (!inTable || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const items = [...menu.current.querySelectorAll("button:not(:disabled)")];
-    const index = items.indexOf(document.activeElement);
-    items[
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? items.length - 1
-          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length
-    ]?.focus();
+    const items = menu.current ? [...menu.current.querySelectorAll("button:not(:disabled)")] : [];
+    const index = document.activeElement ? items.indexOf(document.activeElement) : -1;
+    const next = /** @type {HTMLElement | undefined} */ (
+      items[
+        event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? items.length - 1
+            : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length
+      ]
+    );
+    next?.focus();
   }
   return (
     <>
@@ -116,18 +151,23 @@ export function TableMenu({ editor, inTable, editable, onError }) {
             onKeyDown={keys}
           >
             {inTable ? (
-              actions.map(([label, Icon, command, value], index) => (
-                <button
-                  key={label}
-                  type="button"
-                  role="menuitem"
-                  className={`${index === 3 ? "table-menu-divider " : ""}${label.startsWith("Delete") ? "table-menu-delete" : ""}`}
-                  onClick={() => run(command, value)}
-                >
-                  <Icon size={16} aria-hidden="true" />
-                  {label}
-                </button>
-              ))
+              actions.map((action, index) => {
+                const [label, Icon] = action;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    role="menuitem"
+                    className={`${index === 3 ? "table-menu-divider " : ""}${label.startsWith("Delete") ? "table-menu-delete" : ""}`}
+                    onClick={() =>
+                      action.length === 4 ? run(action[2], action[3]) : run(action[2], null)
+                    }
+                  >
+                    <Icon size={16} aria-hidden="true" />
+                    {label}
+                  </button>
+                );
+              })
             ) : (
               <form
                 onSubmit={(event) => {
@@ -136,7 +176,7 @@ export function TableMenu({ editor, inTable, editable, onError }) {
                   // comment composer form. Inserting a table must not send it.
                   event.stopPropagation();
                   try {
-                    if (insertTable(editor, Number(columns), Number(rows))) {
+                    if (editor && insertTable(editor, Number(columns), Number(rows))) {
                       close();
                       editor.focus();
                     }

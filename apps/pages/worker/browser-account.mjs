@@ -71,7 +71,7 @@ export async function browserAccountMenu(request, env, identity) {
   const picture = identity.avatarUrl ? { picture: identity.avatarUrl } : {};
   if (names.length) return { accountMenu: { organizations: names, ...picture } };
   const session = await rememberedServerAppSession(env, request);
-  if (session?.principal !== identity.principal) return {};
+  if (!session || session.principal !== identity.principal) return {};
   const email = await readServerAccountEmail(
     /** @type {AppSessionEnvironment} */ (/** @type {unknown} */ (env)),
     session,

@@ -1,3 +1,4 @@
+// @ts-check
 // The body of a library grid card: a scaled, read-only rendering of the
 // Page's card (model/page-card.mjs), or a muted Page icon while
 // there is none to show. The body is decoration: the card's link text is
@@ -18,7 +19,12 @@ import { previewNodes } from "./PagePreview.jsx";
 import { PageCardImage, cardImageOf } from "./PageCardImage.jsx";
 
 /**
- * @param {{ card?: { blocks: Array<{ id: string, content: unknown[] }> } | null, priority?: boolean, onImageLoaded?: (image: { card_hash: string, light: string, dark: string }, width: number, height: number) => void }} props
+ * @typedef {import("./PageCardImage.jsx").CardImageRef} CardImageRef
+ * @typedef {{ blocks: Array<{ id: string; content: unknown[] }>; image?: unknown }} PageCardData
+ */
+
+/**
+ * @param {{ card?: PageCardData | null; priority?: boolean; onImageLoaded?: (image: CardImageRef, width: number, height: number) => void }} props
  * `priority`: the card is among the first in the grid; `onImageLoaded`
  * hears each card image's natural size (PageCardImage.jsx).
  */

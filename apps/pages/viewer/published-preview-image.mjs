@@ -1,29 +1,43 @@
+// @ts-check
 import { imageAssetUrl, IMAGE_MAX_BYTES } from "../shared/image-assets.mjs";
 import { PRODUCT_NAME } from "../shared/product.mjs";
 import { chartSnapshot } from "./chart-snapshots.mjs";
 
-/** Only visual nodes, never the editor chrome, comments, or full document. */
+/**
+ * @typedef {{ id: string; node: Element; label: string }} PreviewVisualChoice
+ * @typedef {{ x: number; y: number; width: number; height: number }} PreviewRect
+ * @typedef {import("./published-preview-state.mjs").PreviewDraft} PreviewDraft
+ */
+
+/** Only visual nodes, never the editor chrome, comments, or full document.
+ * @param {ParentNode} [root]
+ * @returns {PreviewVisualChoice[]} */
 export function previewVisuals(root = document) {
   return [
     ...root.querySelectorAll(
       '.rich-editor img, .rich-editor .pages-chart[data-chart-status="rendered"] .pages-chart-canvas, .rich-editor .wordgard-diagram-canvas',
     ),
   ]
-    .filter((node) => previewVisualNode({ node })?.getBoundingClientRect().width > 0)
-    .map((node, index) => ({
-      id: String(index),
-      node,
-      label:
-        node.tagName === "IMG"
-          ? node.alt || `Image ${index + 1}`
-          : node.closest(".pages-chart")
-            ? node.closest(".pages-chart").getAttribute("aria-label") || `Chart ${index + 1}`
-            : `Diagram ${index + 1}`,
-    }));
+    .filter((node) => (previewVisualNode({ node })?.getBoundingClientRect().width ?? 0) > 0)
+    .map((node, index) => {
+      const chart = node.closest(".pages-chart");
+      return {
+        id: String(index),
+        node,
+        label:
+          node.tagName === "IMG"
+            ? /** @type {HTMLImageElement} */ (node).alt || `Image ${index + 1}`
+            : chart
+              ? chart.getAttribute("aria-label") || `Chart ${index + 1}`
+              : `Diagram ${index + 1}`,
+      };
+    });
 }
 
 /** Charts draw inside an isolated output frame. Keep the content container as
- * the selection and resolve its current visual node. */
+ * the selection and resolve its current visual node.
+ * @param {{ node?: Element | null } | null | undefined} choice
+ * @returns {Element | null} */
 export function previewVisualNode(choice) {
   const node = choice?.node;
   if (!node?.isConnected) return null;
@@ -34,7 +48,15 @@ export function previewVisualNode(choice) {
   );
 }
 
+/**
+ * @param {{ measureText: (text: string) => { width: number } }} context
+ * @param {string} text
+ * @param {number} width
+ * @param {number} count
+ * @returns {string[]}
+ */
 export function previewTextLines(context, text, width, count) {
+  /** @type {string[]} */
   const result = [];
   let line = "";
   for (const word of text.trim().split(/\s+/u)) {
@@ -63,7 +85,10 @@ export function previewTextLines(context, text, width, count) {
   return visible;
 }
 
-/** Fit the entire visual above the caption, preserving axes and edge labels. */
+/** Fit the entire visual above the caption, preserving axes and edge labels.
+ * @param {number} width
+ * @param {number} height
+ * @returns {PreviewRect} */
 export function previewCoverRect(width, height) {
   const scale = Math.min(1152 / width, 390 / height);
   return {
@@ -74,7 +99,10 @@ export function previewCoverRect(width, height) {
   };
 }
 
-/** Cover the whole 1200×630 card, centred. The canvas crops the overflow. */
+/** Cover the whole 1200×630 card, centred. The canvas crops the overflow.
+ * @param {number} width
+ * @param {number} height
+ * @returns {PreviewRect} */
 export function previewFillRect(width, height) {
   const scale = Math.max(1200 / width, 630 / height);
   return {
@@ -86,7 +114,10 @@ export function previewFillRect(width, height) {
 }
 
 /** The card has only this many visual pixels. Keep private sources within
- * that budget, including tall images whose DOM capture would exceed uploads. */
+ * that budget, including tall images whose DOM capture would exceed uploads.
+ * @param {number} width
+ * @param {number} height
+ * @returns {{ width: number; height: number }} */
 export function previewSourceSize(width, height) {
   const scale = Math.min(1, 1152 / width, 390 / height);
   return {
@@ -96,11 +127,18 @@ export function previewSourceSize(width, height) {
 }
 
 /** Capture rounds dimensions down. Leave a little headroom above one pixel
- * for thin visuals; the retained raster is bounded separately afterward. */
+ * for thin visuals; the retained raster is bounded separately afterward.
+ * @param {number} width
+ * @param {number} height
+ * @returns {number} */
 export function previewCaptureScale(width, height) {
   return Math.max(1.1 / width, 1.1 / height, Math.min(2, 1152 / width, 390 / height));
 }
 
+/**
+ * @param {HTMLCanvasElement} canvas
+ * @returns {Promise<Blob>}
+ */
 const pngBlob = (canvas) =>
   new Promise((resolve, reject) =>
     canvas.toBlob(
@@ -113,7 +151,12 @@ const pngBlob = (canvas) =>
   );
 
 /** Rasterize once, then show and upload the same bytes. No generated content,
- * remote model call, or live-document update can change the approved image. */
+ * remote model call, or live-document update can change the approved image.
+ * @param {PreviewDraft} draft
+ * @param {readonly PreviewVisualChoice[]} visuals
+ * @param {AbortSignal} signal
+ * @param {string} [pageId]
+ * @returns {Promise<{ blob: Blob; sourceFile: File | undefined }>} */
 export async function renderPublishedPreview(draft, visuals, signal, pageId) {
   await document.fonts?.ready;
   signal.throwIfAborted();
@@ -121,6 +164,7 @@ export async function renderPublishedPreview(draft, visuals, signal, pageId) {
   canvas.width = 1200;
   canvas.height = 630;
   const context = canvas.getContext("2d");
+  if (!context) throw Error("Could not draw this preview. Choose a different image.");
   const background = context.createLinearGradient(0, 630, 1200, 0);
   background.addColorStop(0, "#f7f8f5");
   background.addColorStop(0.6, "#f7f8f5");
@@ -131,10 +175,13 @@ export async function renderPublishedPreview(draft, visuals, signal, pageId) {
   // Only a cover may fill the card: an upload, or a visual stored as the
   // cover by an earlier publication. A visual read from the Page keeps its caption.
   const fill = draft.visual === "upload" && draft.layout === "fill";
+  /** @type {File | undefined} */
   let sourceFile;
   if (!textOnly) {
+    /** @type {ImageBitmap | HTMLCanvasElement} */
     let visual;
     if (draft.visual === "upload") {
+      /** @type {Blob | undefined} */
       let source = draft.file;
       if (!source && draft.cover && pageId) {
         const response = await fetch(imageAssetUrl(pageId, draft.cover.asset_id), {
@@ -150,17 +197,22 @@ export async function renderPublishedPreview(draft, visuals, signal, pageId) {
     } else {
       const choice = visuals.find((item) => item.id === draft.visual);
       const node = previewVisualNode(choice);
-      if (!node) throw Error("That visual changed. Reopen Link preview to choose it again.");
+      if (!choice || !node)
+        throw Error("That visual changed. Reopen Link preview to choose it again.");
+      /** @type {ImageBitmap | HTMLCanvasElement} */
       let captured;
       if (node.tagName === "IFRAME" && choice.node?.matches?.(".pages-chart-canvas")) {
         const snap = await chartSnapshot(choice.node, { scale: 2 });
         signal.throwIfAborted();
         if (!snap) throw Error("Could not capture this chart. Choose a different visual.");
-        captured = await createImageBitmap(new Blob([snap.bytes], { type: "image/png" }));
+        captured = await createImageBitmap(
+          new Blob([/** @type {BlobPart} */ (snap.bytes)], { type: "image/png" }),
+        );
       } else if (node.tagName === "IMG") {
         // Read image pixels directly: a wide image may display at a fraction
         // of a CSS pixel high, which cannot survive a DOM/SVG capture.
-        const response = await fetch(node.currentSrc || node.src, {
+        const img = /** @type {HTMLImageElement} */ (node);
+        const response = await fetch(img.currentSrc || img.src, {
           signal,
           credentials: "same-origin",
         });
@@ -182,13 +234,16 @@ export async function renderPublishedPreview(draft, visuals, signal, pageId) {
       // rounding can differ. Compose and retain this same bounded raster.
       try {
         signal.throwIfAborted();
-        visual = document.createElement("canvas");
+        const visualCanvas = document.createElement("canvas");
         const size = previewSourceSize(captured.width, captured.height);
-        visual.width = size.width;
-        visual.height = size.height;
-        visual.getContext("2d").drawImage(captured, 0, 0, size.width, size.height);
+        visualCanvas.width = size.width;
+        visualCanvas.height = size.height;
+        const visualContext = visualCanvas.getContext("2d");
+        if (!visualContext) throw Error("Could not draw this preview. Choose a different image.");
+        visualContext.drawImage(captured, 0, 0, size.width, size.height);
+        visual = visualCanvas;
       } finally {
-        captured.close?.();
+        if ("close" in captured) captured.close();
       }
       // Preserve the exact uncaptioned raster used below. On approval it is
       // uploaded privately, just like an uploaded cover, for later text edits.
@@ -206,7 +261,7 @@ export async function renderPublishedPreview(draft, visuals, signal, pageId) {
       );
       context.drawImage(visual, x, y, width, height);
     } finally {
-      visual.close?.();
+      if ("close" in visual) visual.close();
     }
   }
   // A filled card is the author's finished design. The title and description
@@ -246,6 +301,12 @@ export async function renderPublishedPreview(draft, visuals, signal, pageId) {
   return finish(canvas, signal, sourceFile);
 }
 
+/**
+ * @param {HTMLCanvasElement} canvas
+ * @param {AbortSignal} signal
+ * @param {File | undefined} sourceFile
+ * @returns {Promise<{ blob: Blob; sourceFile: File | undefined }>}
+ */
 async function finish(canvas, signal, sourceFile) {
   signal.throwIfAborted();
   const blob = await pngBlob(canvas);

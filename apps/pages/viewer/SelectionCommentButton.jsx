@@ -1,11 +1,22 @@
+// @ts-check
 import { useLayoutEffect, useRef, useState } from "react";
 import { MessageSquarePlus } from "lucide-react";
 import { animationFrameScheduler, auditTime, filter, fromEvent, merge } from "rxjs";
 import { selectedMobilePassage, selectedMobileRange } from "./mobile-passage.mjs";
 import { selectionToolbarPosition, visibleViewport } from "./selection-toolbar.mjs";
 
+/**
+ * @typedef {{ left: number; top: number }} ButtonPosition
+ * @typedef {{ draft: unknown; quote: string }} MobilePassage
+ */
+
 // Safari owns the edit menu above or below the selection. Prefer the room
 // beside the text, leaving a gap for the handles at either end.
+/**
+ * @param {Range} range
+ * @param {HTMLElement} button
+ * @returns {ButtonPosition | null}
+ */
 function position(range, button) {
   const bounds = range.getBoundingClientRect();
   const viewport = visibleViewport();
@@ -27,14 +38,23 @@ function position(range, button) {
   return selectionToolbarPosition({ start: bounds, end: bounds, width, height, viewport });
 }
 
+/**
+ * @param {{
+ *   article: import("react").RefObject<HTMLElement | null>;
+ *   onComment: (passage: MobilePassage) => void;
+ * }} props
+ */
 export function SelectionCommentButton({ article, onComment }) {
+  /** @type {import("react").RefObject<HTMLButtonElement | null>} */
   const button = useRef(null);
+  /** @type {import("react").RefObject<MobilePassage | null>} */
   const pressed = useRef(null);
-  const [place, setPlace] = useState(null);
+  const [place, setPlace] = useState(/** @type {ButtonPosition | null} */ (null));
   useLayoutEffect(() => {
+    /** @type {Range | undefined} */
     let range;
     const update = () => {
-      const next = range && position(range, button.current);
+      const next = range && button.current ? position(range, button.current) : null;
       setPlace((prev) => (prev?.left === next?.left && prev?.top === next?.top ? prev : next));
     };
     const readSelection = () => {
@@ -56,7 +76,10 @@ export function SelectionCommentButton({ article, onComment }) {
       .subscribe(update);
     const release = merge(
       fromEvent(window, "pointerup", { capture: true }).pipe(
-        filter((event) => !button.current?.contains(event.target)),
+        filter((event) => {
+          const target = /** @type {Node | null} */ (event.target);
+          return !button.current?.contains(target);
+        }),
       ),
       fromEvent(window, "blur"),
     ).subscribe(() => {

@@ -162,6 +162,16 @@ export const pageLinkPath = (page) => pagePath(page.page_id, pageTitleSlug(page.
  */
 export const pageUrl = (origin, page) => new URL(pageLinkPath(page), origin).href;
 
+/** The full URL that opens comment thread `threadId` on `page` (`?thread=`,
+ * which shownThread reads).
+ * @param {string | URL} origin
+ * @param {{ page_id: string; title?: string | null }} page
+ * @param {string} threadId
+ * @returns {string}
+ */
+export const pageThreadUrl = (origin, page, threadId) =>
+  `${pageUrl(origin, page)}?thread=${encodeURIComponent(threadId)}`;
+
 // New Projects get prj_ IDs; sp_ IDs predate the Project name and stay valid.
 export const projectIdPattern =
   /^(prj|sp)_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

@@ -1,3 +1,4 @@
+// @ts-check
 // Marks for the agents that write comments, so an agent's messages show
 // who it is at a glance. SVG paths are from @lobehub/icons-static-svg 1.102.0
 // (https://github.com/lobehub/lobe-icons, MIT License, Copyright (c) 2023
@@ -5,6 +6,15 @@
 // the agent that wrote a message.
 import { useId } from "react";
 
+/**
+ * @typedef {"claude" | "codex" | "kilo" | "openai" | "cursor" | "copilot" | "gemini"} AgentMarkName
+ * @typedef {{ d: string; fill?: string; fillRule?: "nonzero" | "evenodd" | "inherit" }} MarkPath
+ * @typedef {{ offset?: string; "stop-color": string; "stop-opacity"?: string }} MarkStop
+ * @typedef {{ id: string; x1: string; x2: string; y1: string; y2: string; stops: MarkStop[] }} MarkGradient
+ * @typedef {{ label: string; tile: boolean; paths: MarkPath[]; gradients: MarkGradient[] }} MarkDef
+ */
+
+/** @type {Record<string, MarkDef>} */
 const MARKS = {
   claude: {
     label: "Claude",
@@ -150,7 +160,9 @@ const MARKS = {
   },
 };
 
-/** The mark for an agent driver name ("Kilo", "Claude Code", "ChatGPT"…), or null. */
+/** The mark for an agent driver name ("Kilo", "Claude Code", "ChatGPT"…), or null.
+ * @param {string | null | undefined} driver
+ * @returns {AgentMarkName | null} */
 export function agentMarkFor(driver) {
   const name = String(driver ?? "").toLowerCase();
   if (!name || name === "browser") return null;
@@ -166,7 +178,9 @@ export function agentMarkFor(driver) {
 
 /** The mark for the maker of a reported model ("claude-opus-5.5", "gpt-5",
  * "gemini-2.5-pro"…), or null. A model names who trained it, so a Codex
- * model gets OpenAI's mark, not the Codex harness's. */
+ * model gets OpenAI's mark, not the Codex harness's.
+ * @param {string | null | undefined} model
+ * @returns {AgentMarkName | null} */
 export function modelMarkFor(model) {
   const name = String(model ?? "").toLowerCase();
   if (!name) return null;
@@ -176,14 +190,18 @@ export function modelMarkFor(model) {
   return null;
 }
 
-/** Whether a mark draws its own tile (Codex, Kilo) or sits on one. */
-export const markHasTile = (mark) => (MARKS[mark] ? !MARKS[mark].tile : false);
+/** Whether a mark draws its own tile (Codex, Kilo) or sits on one.
+ * @param {string | null | undefined} mark
+ * @returns {boolean} */
+export const markHasTile = (mark) => (mark && MARKS[mark] ? !MARKS[mark].tile : false);
 
-/** An agent's mark as an inline SVG, `size` pixels square. */
+/** An agent's mark as an inline SVG, `size` pixels square.
+ * @param {{ mark: string | null | undefined; size?: number; className?: string }} props */
 export function AgentMark({ mark, size = 16, className = "" }) {
   const prefix = useId().replace(/:/g, "");
-  const data = MARKS[mark];
+  const data = mark ? MARKS[mark] : undefined;
   if (!data) return null;
+  /** @param {string | undefined} fill */
   const ref = (fill) => (fill?.startsWith("url(#") ? `url(#${prefix}-${fill.slice(5, -1)})` : fill);
   return (
     <svg

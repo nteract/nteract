@@ -1,3 +1,4 @@
+// @ts-check
 // Syntax highlighting for code blocks with a known language. It is a view
 // decoration only: Wordgard adds a `wg-t-<kind>` class to each token span and
 // never writes to the document, so code text stays unmarked (#4572). Token
@@ -21,6 +22,11 @@ import { Leaf } from "wordgard/doc";
 import { Decoration, decoratePlots } from "wordgard/editor";
 import { CodeBlock, CodeBlockLanguage, LineBreak } from "wordgard/types";
 
+/**
+ * @typedef {import("wordgard/highlight-code").Language} HighlightLanguage
+ * @typedef {import("@codemirror/streamparser").StreamParser<unknown>} HighlightStreamParser
+ */
+
 // The code block language menu lives in shared/ so agent guidance lists it too.
 export { CODE_LANGUAGES } from "../shared/code-languages.mjs";
 export const HIGHLIGHT_LANGUAGES = Object.freeze([
@@ -41,8 +47,11 @@ export const HIGHLIGHT_LANGUAGES = Object.freeze([
 // Every name a fence may use: Wordgard's aliases plus the ones people type
 // that it misses. A Map, so names like "constructor" never find inherited
 // object properties.
+/** @type {Map<string, HighlightLanguage>} */
 const byName = new Map([
-  ...HIGHLIGHT_LANGUAGES.flatMap((language) => language.alias.map((name) => [name, language])),
+  ...HIGHLIGHT_LANGUAGES.flatMap((language) =>
+    language.alias.map(/** @returns {[string, HighlightLanguage]} */ (name) => [name, language]),
+  ),
   ["py", Python],
   ["python3", Python],
   ["ipython", Python],
@@ -59,7 +68,9 @@ const byName = new Map([
 
 /** The highlighter for a code block's stored language. The stored value can be
  * a menu choice ("python"), a typed fence ("Python") or a Markdown info string
- * ("python title=x"), so only its first word counts, case-insensitively. */
+ * ("python title=x"), so only its first word counts, case-insensitively.
+ * @param {unknown} stored
+ * @returns {HighlightLanguage | null} */
 export function languageFor(stored) {
   if (typeof stored !== "string") return null;
   const name = stored.trim().split(/\s+/)[0]?.toLowerCase();
@@ -68,7 +79,9 @@ export function languageFor(stored) {
 }
 
 /** The CodeMirror language data the language's parser carries, such as
- * `commentTokens` and `closeBrackets`. Empty for an unknown language. */
+ * `commentTokens` and `closeBrackets`. Empty for an unknown language.
+ * @param {unknown} stored
+ * @returns {Record<string, unknown>} */
 export function languageData(stored) {
   return languageFor(stored)?.parser.languageData ?? {};
 }
@@ -79,11 +92,20 @@ export function languageData(stored) {
 // token classes, so it feeds its tokenizer to decoratePlots rather than using
 // highlightCode, which also brings Wordgard's theme and language menu.
 const MAX_HIGHLIGHT = 10_000;
+/** @type {Map<string, string | null>} */
 const tokenClassCache = new Map();
+/**
+ * @param {string} token
+ * @returns {string | null}
+ */
 export function tokenClass(token) {
   if (!tokenClassCache.has(token)) tokenClassCache.set(token, classify(token));
-  return tokenClassCache.get(token);
+  return tokenClassCache.get(token) ?? null;
 }
+/**
+ * @param {string} token
+ * @returns {string | null}
+ */
 function classify(token) {
   if (/\.local/.test(token)) return "local";
   if (token === "variable-2" || token === "variableName.special") return "special";
@@ -108,12 +130,25 @@ function classify(token) {
   if (/comment/i.test(token)) return "comment";
   return null;
 }
+/** @type {Map<string, Decoration.Range>} */
 const tokenDeco = new Map();
+/**
+ * @param {string} cls
+ * @returns {Decoration.Range}
+ */
 const decoFor = (cls) => {
-  if (!tokenDeco.has(cls)) tokenDeco.set(cls, Decoration.Range.attribute("class", `wg-t-${cls}`));
-  return tokenDeco.get(cls);
+  let deco = tokenDeco.get(cls);
+  if (!deco) {
+    deco = Decoration.Range.attribute("class", `wg-t-${cls}`);
+    tokenDeco.set(cls, deco);
+  }
+  return deco;
 };
 
+/**
+ * @param {import("wordgard/doc").Plot} block
+ * @returns {string | null}
+ */
 function blockText(block) {
   let text = "";
   for (const child of block.content) {
@@ -125,6 +160,12 @@ function blockText(block) {
   return text;
 }
 
+/**
+ * @param {(stream: StringStream, state: unknown) => string | null} token
+ * @param {StringStream} stream
+ * @param {unknown} state
+ * @returns {string | null}
+ */
 function readToken(token, stream, state) {
   stream.start = stream.pos;
   for (let i = 0; i < 10; i++) {
@@ -136,11 +177,15 @@ function readToken(token, stream, state) {
 }
 
 /** Whether `probe`, appended to `prefix`, joins a string, quote or comment
- * token as `parser` reads it. */
+ * token as `parser` reads it.
+ * @param {HighlightStreamParser} parser
+ * @param {string} prefix
+ * @param {string} probe
+ * @returns {boolean} */
 function probeJoinsString(parser, prefix, probe) {
   const state = parser.startState ? parser.startState(2) : true;
   const lines = (prefix + probe).split("\n");
-  const last = lines.pop();
+  const last = lines.pop() ?? "";
   for (const line of lines) {
     const stream = new StringStream(line, 4, 2);
     if (stream.eol()) parser.blankLine?.(state, 2);
@@ -165,7 +210,11 @@ function probeJoinsString(parser, prefix, probe) {
  * outside it: a multi-line YAML quoted scalar, an R backtick name, and Shell
  * text right after `$` in a double-quoted string. Past the highlight cap the
  * answer is true, so callers that pair quotes hold back. Null for a language
- * with no highlighter. */
+ * with no highlighter.
+ * @param {unknown} stored
+ * @param {string} text
+ * @param {number} offset
+ * @returns {boolean | null} */
 export function insideStringOrComment(stored, text, offset) {
   const language = languageFor(stored);
   if (!language) return null;
@@ -176,7 +225,9 @@ export function insideStringOrComment(stored, text, offset) {
   );
 }
 
-/** Add token decorations for a code block, relative to the start of its content. */
+/** Add token decorations for a code block, relative to the start of its content.
+ * @param {import("wordgard/doc").Plot} block
+ * @param {(deco: Decoration.Range, from: number, to: number) => void} add */
 function addCodeBlockTokens(block, add) {
   const text = blockText(block);
   if (text)
@@ -184,7 +235,10 @@ function addCodeBlockTokens(block, add) {
 }
 
 /** Shared, bounded tokenizer for document decorations and read-only previews.
- * Offsets refer to the original text; callers keep unstyled text intact. */
+ * Offsets refer to the original text; callers keep unstyled text intact.
+ * @param {string} text
+ * @param {unknown} stored
+ * @param {(cls: string, from: number, to: number) => void} add */
 export function codeTokens(text, stored, add) {
   const language = languageFor(stored);
   if (!language || !text) return;

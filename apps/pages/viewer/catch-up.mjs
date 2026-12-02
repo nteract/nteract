@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The interpreter for catch-up-machine.mjs: it steps the machine, runs its
  * threshold and limit timers on an RxJS scheduler, checks frontiers against
@@ -8,15 +9,31 @@ import { EMPTY, Subject, asyncScheduler, map, merge, switchMap, timer } from "rx
 import { catchingUp, keptFrontier, viewerCatchUpMachine } from "./catch-up-machine.mjs";
 import { Store } from "./store.mjs";
 
+/**
+ * @typedef {import("./catch-up-machine.mjs").CatchUpFrontier} CatchUpFrontier
+ * @typedef {import("./catch-up-machine.mjs").ViewerCatchUpState} ViewerCatchUpState
+ * @typedef {import("./catch-up-machine.mjs").ViewerCatchUpEvent} ViewerCatchUpEvent
+ * @typedef {import("./catch-up-machine.mjs").ViewerCatchUpEffect} ViewerCatchUpEffect
+ * @typedef {{ attempt: number; ms: number }} ArmedCatchUpTimer
+ */
+
+/** @returns {boolean} */
 const NOTHING = () => false;
 
 export class CatchUp {
+  /** @type {Store<ViewerCatchUpState>} */
   store = new Store(viewerCatchUpMachine.initial);
+  /** @type {Subject<ArmedCatchUpTimer | null>} */
   #timer$ = new Subject();
+  /** @type {Subject<ArmedCatchUpTimer | null>} */
   #limit$ = new Subject();
+  /** @type {import("rxjs").Subscription} */
   #timers;
+  /** @type {(frontier: CatchUpFrontier) => boolean} */
   #holds;
+  /** @type {(showing: boolean) => void} */
   #onChange;
+  /** @type {(attempt: number) => void} */
   #onTimeout;
 
   /**
@@ -25,6 +42,12 @@ export class CatchUp {
    * - `onChange(showing)`: each change in whether catch-up shows.
    * - `onTimeout(attempt)`: the limit passed before this replica was proven
    *   current.
+   * @param {{
+   *   scheduler?: import("rxjs").SchedulerLike;
+   *   holds?: (frontier: CatchUpFrontier) => boolean;
+   *   onChange?: (showing: boolean) => void;
+   *   onTimeout?: (attempt: number) => void;
+   * }} [options]
    */
   constructor({
     scheduler = asyncScheduler,
@@ -35,12 +58,19 @@ export class CatchUp {
     this.#holds = holds;
     this.#onChange = onChange;
     this.#onTimeout = onTimeout;
+    /**
+     * @param {Subject<ArmedCatchUpTimer | null>} subject
+     * @param {"elapsed" | "expired"} type
+     * @returns {import("rxjs").Observable<ViewerCatchUpEvent>}
+     */
     const arm = (subject, type) =>
       subject.pipe(
         switchMap((armed) =>
           armed === null
             ? EMPTY
-            : timer(armed.ms, scheduler).pipe(map(() => ({ type, attempt: armed.attempt }))),
+            : timer(armed.ms, scheduler).pipe(
+                map(() => /** @type {ViewerCatchUpEvent} */ ({ type, attempt: armed.attempt })),
+              ),
         ),
       );
     this.#timers = merge(arm(this.#timer$, "elapsed"), arm(this.#limit$, "expired")).subscribe(
@@ -79,11 +109,14 @@ export class CatchUp {
     return this.dispatch({ type: "recheck", held: !!frontier && this.#check(frontier) });
   }
 
-  /** The host answered a request sent during `attempt` with `frontier`. */
+  /** The host answered a request sent during `attempt` with `frontier`.
+   * @param {number} attempt
+   * @param {CatchUpFrontier} frontier */
   answered(attempt, frontier) {
     return this.dispatch({ type: "answered", attempt, frontier, held: this.#check(frontier) });
   }
 
+  /** @param {CatchUpFrontier} frontier */
   #check(frontier) {
     try {
       return !!this.#holds(frontier);
@@ -92,7 +125,8 @@ export class CatchUp {
     }
   }
 
-  /** Step the machine. A rejected event changes nothing. */
+  /** Step the machine. A rejected event changes nothing.
+   * @param {ViewerCatchUpEvent} event */
   dispatch(event) {
     const before = this.showing;
     const result = viewerCatchUpMachine.step(this.store.snapshot(), event);

@@ -1,3 +1,4 @@
+// @ts-check
 // What is open in this tab, for components deep inside its UI that draw
 // links: comments (CommentRichText.jsx) and Page blocks
 // (WordgardEditor.jsx) leave links to what is open without a glyph
@@ -9,5 +10,8 @@
 //   Project, where a link to the Project still gets its glyph.
 import { createContext } from "react";
 
-export const CurrentPage = createContext(null);
-export const CurrentProject = createContext(null);
+/** @type {string | null} */
+const initialId = null;
+
+export const CurrentPage = createContext(initialId);
+export const CurrentProject = createContext(initialId);

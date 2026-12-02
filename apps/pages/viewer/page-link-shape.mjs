@@ -1,3 +1,4 @@
+// @ts-check
 // How a link mark draws in the Wordgard editors: Page blocks
 // (WordgardEditor.jsx) and comments (CommentRichText.jsx). One shape for
 // both, so a link to another Page or to a Project gets the same class, data
@@ -15,7 +16,12 @@ import { linkAttributes } from "./link-destination.mjs";
 /** The link mark's shape. `currentPageId()` names the Page open now, whose
  * links are section links and get no glyph, and `currentProjectId()` the
  * Project whose content is open now, whose own links get none either;
- * without them, what the address shows. */
+ * without them, what the address shows.
+ * @param {{
+ *   currentPageId?: () => string | null;
+ *   currentProjectId?: () => string | null;
+ * }} [options]
+ */
 export function pagesLinkShape({ currentPageId = () => null, currentProjectId = () => null } = {}) {
   return Decoration.Mark.shape(PagesLink, {
     element: "a",

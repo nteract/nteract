@@ -121,7 +121,8 @@ project_id instead of page_id:
 
 Content tools accept exactly one of page_id or project_id: read_page,
 read_page_changes, edit_page, list_page_comments, manage_page_comment,
-reply_page_comment and create_page_asset_upload.
+reply_page_comment and create_page_asset_upload. list_page_comments with
+neither reads your comment queue.
 A project_id address needs read access to the Project and never widens it; the
 content document's own permissions still decide each operation. For retries,
 replace only the selector in the same payload position; keep all other
@@ -190,6 +191,10 @@ ${part.authErrorItems}
   while keeping comment anchors on the words it leaves alone. Split it into
   smaller replace_match operations, or use replace_nodes if the node
   has no comments to keep.
+- comment_inbox_unavailable (404): this deployment keeps no comment queue; read
+  each Page with list_page_comments and page_id. invalid_comment_inbox (400): the
+  queue's after, before or limit isn't one it takes; after and before are numbers a
+  queue read returned, limit is 1 to 100.
 - invalid_comment_selector: the comment's thread, message, block or selected_text
   wasn't found, or thread_id/thread_ids is malformed. A thread_ids batch with
   unknown IDs lists them in not_found_thread_ids.
@@ -1048,9 +1053,15 @@ page_quota_exceeded with limit and count; tell the person rather than retrying.
   comments, outline_offset/outline_limit and max_bytes. Includes presence
   automatically when someone is active on the Page (omitted on idle Pages and
   include_content:false outline reads).
-- list_comment_activity: discover recent messages across library Pages, or pass project_id for a Project’s Pages. Follow next_cursor until null. For a working set, poll up to 8 Pages in one call with watch: [{page_id, comment_revision}, …]. Save each successful revision. Results include up to eight new previews per Page; for omitted_messages, call read_page_changes with the returned revision as since_revision, the previous comment_revision as since_comment_revision, and comments:all. Keep baselines on unavailable; omit an expired baseline on resync_required.
 - list_page_comments: page_id, optional state (open by default), node_id, thread_ids,
   include_messages and max_bytes. Returns revision and comment_revision without document content.
+- list_page_comments with neither page_id nor project_id reads your queue: open threads
+  across Pages where a person spoke last, newest first. Read it when a session starts. Each
+  row is a thread waiting on an agent; skip one whose actors show another agent answers in
+  it. Pass the result's cursor as after to get only what arrived since; page with limit and
+  next_before. partial: true means a Page's host didn't answer and its threads are left out:
+  that read has no cursor, so keep the one you have and read again. Your reply takes the
+  thread out. The read marks nothing read.
 - read_page_changes: complete net changes since an earlier revision, with current passage addresses and the current revision.
 - edit_page: replace_match for visible-text edits (literal replacement or inline
   replacement_markdown), format_match to add or remove formatting over one match, the

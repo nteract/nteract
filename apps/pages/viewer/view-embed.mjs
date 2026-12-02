@@ -1,3 +1,4 @@
+// @ts-check
 // A view embed's DOM: the chart vega-chart.mjs mounts, and, while there is
 // no chart to show, the same bare frame with one sentence in it. The drawing
 // itself is view-draw.mjs; this module only renders what it reports.
@@ -9,11 +10,42 @@ import { viewPlaceholder } from "./view-placeholder.mjs";
 import { createViewDraw } from "./view-draw.mjs";
 
 /**
+ * @typedef {{
+ *   state: string;
+ *   sentence: string | null;
+ *   note: string | null;
+ *   title: string | null;
+ * }} ViewEmbedStatus
+ * @typedef {{
+ *   view$: import("rxjs").Observable<import("./view-store.mjs").ViewProjection>;
+ *   sources: import("./page-source-store.mjs").PageSourceStore;
+ *   sourcesAnswer$?: import("rxjs").Observable<import("./page-source-store.mjs").SourcesAnswerState>;
+ *   decode: (bytes: Uint8Array, limits: typeof import("./sift-dataset.mjs").DATAFRAME_LIMITS) => unknown;
+ *   checkChartSpec: (spec: unknown, options: { datasets: string[] }) => { ok: true; names: string[] } | { ok: false; error: string };
+ *   mount: (
+ *     container: HTMLElement,
+ *     options: {
+ *       spec: unknown;
+ *       datasets: Record<string, unknown>;
+ *       title?: string | null;
+ *       comments?: unknown;
+ *       card?: boolean;
+ *     },
+ *   ) => { destroy(): void };
+ *   comments?: unknown;
+ *   card?: boolean;
+ * }} MountViewEmbedOptions
+ */
+
+/**
  * Mount the view `view$` projects (view-store.mjs) into `container`.
  * `sources` is the Page's source store, and `sourcesAnswer$` what the Page
  * knows about its document (view-draw.mjs); `decode`,
  * `checkChartSpec` and `mount` are the chart chunk's (view-chart.mjs).
  * Returns `{ destroy }`.
+ * @param {HTMLElement} container
+ * @param {MountViewEmbedOptions} options
+ * @returns {{ readonly state: import("./view-draw-machine.mjs").ViewDrawState; destroy(): void }}
  */
 export function mountViewEmbed(
   container,
@@ -36,6 +68,7 @@ export function mountViewEmbed(
     decode,
     checkChartSpec,
     render: {
+      /** @param {{ view: import("./view-store.mjs").ProjectedView; datasets: Record<string, unknown> }} payload */
       draw({ view, datasets }) {
         // The chart measures its container's width as it mounts, so the
         // container is laid out first: a hidden one is 0 wide, and the chart
@@ -47,10 +80,11 @@ export function mountViewEmbed(
           spec: view.spec,
           datasets,
           title: view.title,
-          ...(comments && { comments }),
+          ...(comments ? { comments } : {}),
           ...(card && { card }),
         });
       },
+      /** @param {ViewEmbedStatus} status */
       show(status) {
         root.dataset.viewState = status.state;
         const placing = status.sentence !== null;

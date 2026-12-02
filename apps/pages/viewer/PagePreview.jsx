@@ -1,3 +1,4 @@
+// @ts-check
 // The read-only Page the shell shows while the editor chunk, its WASM
 // runtimes and the first sync are still loading. The content comes from the
 // head script's /api/connect request (early-session.mjs) as JSON built by
@@ -11,6 +12,27 @@ import React, { createElement, useEffect, useRef } from "react";
 import { linkedTarget } from "../shared/page-links.mjs";
 import { imageLifecycle } from "./image-lifecycle.mjs";
 import { targetAttributes } from "./link-destination.mjs";
+
+/**
+ * @typedef {Record<string, unknown>} PreviewAttrs
+ * @typedef {{
+ *   inert?: boolean;
+ *   currentPageId?: string | null;
+ *   currentProjectId?: string | null;
+ * }} PreviewOptions
+ * @typedef {{
+ *   key?: string;
+ *   src: string;
+ *   dark_src?: string;
+ *   alt?: string;
+ *   title?: string;
+ *   "data-image-align"?: string;
+ * }} PreviewImageProps
+ * @typedef {{
+ *   title?: string;
+ *   blocks: Array<{ id: string; content: unknown[] }>;
+ * }} PagePreviewData
+ */
 
 const TAGS = new Set([
   "p",
@@ -57,26 +79,39 @@ const DATA = new Set([
 ]);
 
 // Spaces and control characters, which no stored URL holds (model/marks.mjs).
+/** @param {unknown} value */
 const unsafeText = (value) =>
   typeof value !== "string" ||
   [...value].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127);
 
-/** Same-origin paths and http(s)/mailto links; never a script URL. */
+/** Same-origin paths and http(s)/mailto links; never a script URL.
+ * @param {unknown} value
+ * @returns {string | null} */
 export function previewHref(value) {
-  if (unsafeText(value)) return null;
+  if (typeof value !== "string" || unsafeText(value)) return null;
   if (/^\/(?!\/)/.test(value) || value.startsWith("#")) return value;
   return /^(https?:|mailto:)/i.test(value) ? value : null;
 }
-/** Image sources the Page CSP allows that a Page can hold: its own assets and https. */
+/** Image sources the Page CSP allows that a Page can hold: its own assets and https.
+ * @param {unknown} value
+ * @returns {string | null} */
 export function previewSrc(value) {
-  if (unsafeText(value)) return null;
+  if (typeof value !== "string" || unsafeText(value)) return null;
   return /^\/api\/pages\/[0-9a-f-]{36}\/assets\/[0-9a-f]{64}$/.test(value) ||
     /^https:\/\//i.test(value)
     ? value
     : null;
 }
 
+/**
+ * @param {string} tag
+ * @param {unknown} attrs
+ * @param {string} key
+ * @param {{ currentPageId?: string | null; currentProjectId?: string | null }} [options]
+ * @returns {Record<string, unknown> | null}
+ */
 function props(tag, attrs, key, { currentPageId = null, currentProjectId = null } = {}) {
+  /** @type {Record<string, unknown>} */
   const out = { key };
   if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) return out;
   for (const [name, value] of Object.entries(attrs)) {
@@ -113,16 +148,26 @@ const LINK_WRAPPERS = new Set(["strong", "em", "s", "code", "mark", "span"]);
 
 /** `node`'s link when `node` is one, or a chain of single-child inline marks
  * around one: `{ attrs, unwrap }`, where `unwrap()` is `node` without that
- * link. Otherwise null. */
+ * link. Otherwise null.
+ * @param {unknown} node
+ * @returns {{ attrs: PreviewAttrs; unwrap: () => unknown[] } | null} */
 function linkInside(node) {
   if (!Array.isArray(node) || typeof node[0] !== "string") return null;
   const [tag, attrs, ...children] = node;
-  if (tag === "a") return { attrs: attrs ?? {}, unwrap: () => children };
+  if (tag === "a")
+    return {
+      attrs: attrs && typeof attrs === "object" && !Array.isArray(attrs) ? attrs : {},
+      unwrap: () => children,
+    };
   if (!LINK_WRAPPERS.has(tag) || children.length !== 1) return null;
   const inner = linkInside(children[0]);
   return inner && { attrs: inner.attrs, unwrap: () => [[tag, attrs, ...inner.unwrap()]] };
 }
 
+/**
+ * @param {PreviewAttrs} a
+ * @param {PreviewAttrs} b
+ */
 const sameLink = (a, b) => a.href === b.href && (a.title ?? null) === (b.title ?? null);
 
 /**
@@ -132,13 +177,19 @@ const sameLink = (a, b) => a.href === b.href && (a.title ?? null) === (b.title ?
  * adjacent fragments with one href into one link around the formatting,
  * `<a>the <strong>evening</strong> focus</a>`, as the editor draws it, so
  * the Page glyph appears once and the swap to the editor doesn't move text.
+ * @param {unknown} content
+ * @returns {unknown}
  */
 export function joinLinks(content) {
   if (!Array.isArray(content)) return content;
+  /** @type {unknown[]} */
   const out = [];
+  /** @type {{ attrs: PreviewAttrs; node: unknown[] } | null} */
   let run = null;
   for (const node of content) {
-    const joined = Array.isArray(node) ? [node[0], node[1], ...joinLinks(node.slice(2))] : node;
+    const joined = Array.isArray(node)
+      ? [node[0], node[1], .../** @type {unknown[]} */ (joinLinks(node.slice(2)))]
+      : node;
     const link = linkInside(joined);
     if (link && run && sameLink(run.attrs, link.attrs)) {
       run.node.push(...link.unwrap());
@@ -165,12 +216,23 @@ export function joinLinks(content) {
  * `currentPageId` names the Page open now, whose own links get no glyph, and
  * `currentProjectId` the Project whose content it is, whose own links get
  * none either.
+ * @param {unknown} content
+ * @param {string} [prefix]
+ * @param {PreviewOptions} [options]
+ * @returns {import("react").ReactNode[]}
  */
 export function previewNodes(content, prefix = "n", options = {}) {
   if (!Array.isArray(content)) return [];
-  return drawNodes(joinLinks(content), prefix, options);
+  const joined = joinLinks(content);
+  return Array.isArray(joined) ? drawNodes(joined, prefix, options) : [];
 }
 
+/**
+ * @param {unknown[]} content
+ * @param {string} prefix
+ * @param {PreviewOptions} [options]
+ * @returns {import("react").ReactNode[]}
+ */
 function drawNodes(
   content,
   prefix,
@@ -186,24 +248,35 @@ function drawNodes(
     if (inert && tag === "a")
       return createElement("span", { key, className: "preview-link" }, ...inner);
     if (inert && tag === "img") return null;
-    if (inert && tag === "input")
+    if (inert && tag === "input") {
+      const checkedAttr =
+        attrs && typeof attrs === "object" && !Array.isArray(attrs)
+          ? /** @type {Record<string, unknown>} */ (attrs).checked
+          : undefined;
       return createElement("span", {
         key,
         className: "preview-check",
-        "data-checked": typeof attrs?.checked === "string" ? "true" : "false",
+        "data-checked": typeof checkedAttr === "string" ? "true" : "false",
       });
+    }
     const elementProps = props(tag, attrs, key, { currentPageId, currentProjectId });
     if (!elementProps) return null;
-    if (tag === "img" && elementProps.dark_src) return createElement(PreviewImage, elementProps);
+    if (tag === "img" && typeof elementProps.dark_src === "string") {
+      const imageProps = /** @type {PreviewImageProps} */ (elementProps);
+      return createElement(PreviewImage, imageProps);
+    }
     return VOID.has(tag)
       ? createElement(tag, elementProps)
       : createElement(tag, elementProps, ...inner);
   });
 }
 
+/** @param {PreviewImageProps} props */
 function PreviewImage({ src, dark_src, alt, title, "data-image-align": align }) {
+  /** @type {import("react").RefObject<HTMLSpanElement | null>} */
   const ref = useRef(null);
   useEffect(() => {
+    if (!ref.current) return;
     const lifecycle = imageLifecycle(ref.current, { src, dark_src, alt, title });
     lifecycle.connect();
     return () => lifecycle.disconnect();
@@ -213,7 +286,8 @@ function PreviewImage({ src, dark_src, alt, title, "data-image-align": align }) 
 
 /** The preview of one Page, laid out like the open Page. `pageId` is the
  * Page it previews, whose own links are section links; `projectId` the
- * Project it is the content of, if known, whose own links get no glyph. */
+ * Project it is the content of, if known, whose own links get no glyph.
+ * @param {{ preview: PagePreviewData; pageId?: string | null; projectId?: string | null }} props */
 export function PagePreview({ preview, pageId = null, projectId = null }) {
   return (
     <main className="workspace document page-preview" aria-busy="true">
