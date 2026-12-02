@@ -167,7 +167,8 @@ a fresh fixture and reports a pass on retry as flaky; more flaky suites than
 appended to `results.jsonl` and `summary.json` as it finishes.
 
 The Pages experiment workflow runs pnpm install, setup, typecheck, the unit
-suite in shards, and the Pages build. The separate Pages browser E2E workflow
+suite in shards, and the Pages build, then builds and checks the release
+package without publishing it. The separate Pages browser E2E workflow
 runs on the same changes without holding that gate. It downloads the official
 celld 0.6.3 Linux x86_64 release, checks the archive hash and the executable
 hash in `CELLD_RELEASE`, installs Playwright's Chromium and Firefox with system
