@@ -276,7 +276,7 @@ test("a second tool edit reaches the Catalog even when its window timer fires ea
 test("a hibernated content frame reports an edit admitted after the initial pump", async (t) => {
   const h = await host(t);
   const page = await created(h);
-  const socket = {};
+  const socket = { readyState: WebSocket.OPEN };
   const admission = Promise.withResolvers();
   const storing = Promise.withResolvers();
   const sync = page.plain.host;
@@ -299,7 +299,10 @@ test("a hibernated content frame reports an edit admitted after the initial pump
     },
   });
   const handled = page.webSocketMessage(socket, new ArrayBuffer(0));
-  await storing.promise;
+  await Promise.race([
+    storing.promise,
+    handled.then(() => assert.fail("frame handling finished before the store append")),
+  ]);
   await h.settle();
   assert.equal(h.contentReports().length, 0);
   admission.resolve();
