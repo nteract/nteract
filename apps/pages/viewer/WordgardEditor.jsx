@@ -213,14 +213,14 @@ import "./wordgard.css";
  * @typedef {{
  *   doc: import("../types/pages.d.ts").PageDoc;
  *   canWrite?: boolean;
- *   pageSources?: unknown;
- *   views?: unknown;
  *   sources?: {
  *     state$?: { state$: import("rxjs").Observable<import("./page-source-store.mjs").SourcesDocLookupState> };
  *   } | null;
  *   sync$?: {
  *     state$: import("rxjs").Observable<{ link?: string } | null | undefined>;
  *   } | null;
+ *   pageSources?: import("./page-source-store.mjs").PageSourceStore | null;
+ *   views?: import("./wordgard-views.mjs").ViewReplicasLike | null;
  *   identity?: { principal?: string | null } | null;
  *   presenceValue?: { block_id?: string } | null;
  *   publishPresence: (value: unknown) => void;
@@ -237,9 +237,9 @@ import "./wordgard.css";
  *   pickingParagraph?: boolean;
  *   toolbarHost?: Element | DocumentFragment | null;
  *   toolbarOpen?: boolean;
- *   threads?: readonly import("./comment-reveal.mjs").RevealThread[];
+ *   threads?: readonly import("./wordgard-collaboration.mjs").CommentThreadLike[];
  *   commentTarget?: import("./comment-reveal.mjs").RevealTarget | null;
- *   commentDraft?: unknown;
+ *   commentDraft?: { target?: import("./wordgard-collaboration.mjs").CommentAnchor | null } | null;
  *   onError: (message: string) => void;
  *   onComment?: (selected: unknown, fromPicker?: boolean) => void;
  *   onRevealComment?: (thread: unknown, source: string) => void;
@@ -248,36 +248,6 @@ import "./wordgard.css";
  * }} WordgardEditorProps
  * @typedef {import("./embed-discussion.mjs").EmbedComments} EmbedComments
  * @typedef {import("./wordgard-binding.mjs").BindingChangeEvent} WordgardBindingEvent
- * @typedef {(options: {
- *   replica: WordgardReplica;
- *   id: string;
- *   getMap: () => unknown;
- *   getThreads: () => readonly import("./comment-reveal.mjs").RevealThread[];
- *   getTarget: () => import("./comment-reveal.mjs").RevealTarget | null | undefined;
- *   getDraft: () => unknown;
- * }) => ReturnType<typeof createWordgardCollaboration>} CreateWordgardCollaborationFn
- * @typedef {(options: {
- *   pageId?: string;
- *   sources?: unknown;
- *   binding?: unknown;
- * }) => import("wordgard/state").GardState.Extension} WordgardDataframesFn
- * @typedef {(options: {
- *   pageId?: string;
- *   comments?: EmbedComments | null;
- *   views?: unknown;
- *   sources?: unknown;
- *   sourcesAnswer$?: import("rxjs").Observable<import("./page-source-store.mjs").SourcesAnswerState> | null;
- *   heights?: ReturnType<typeof viewHeights> | null;
- * }) => import("wordgard/state").GardState.Extension} WordgardViewsFn
- * @typedef {(
- *   editor: import("wordgard/editor").Wordgard,
- *   bound: ReturnType<typeof createWordgardBinding>,
- *   transactions: readonly Transaction[],
- *   options: {
- *     annotations: readonly import("wordgard/state").Transaction.Annotation<unknown>[];
- *     undoHistory: ReturnType<typeof wordgardHistory>;
- *   },
- * ) => void} CommitEditorTransactionsFn
  */
 
 /** @type {readonly [string, string][]} */
@@ -623,20 +593,11 @@ export function WordgardEditor(props) {
     const bound = createWordgardBinding(replica, id);
     binding.current = bound;
     const undoHistory = wordgardHistory();
-    const createCollab = /** @type {CreateWordgardCollaborationFn} */ (
-      /** @type {unknown} */ (createWordgardCollaboration)
-    );
-    const createDataframes = /** @type {WordgardDataframesFn} */ (
-      /** @type {unknown} */ (wordgardDataframes)
-    );
-    const createViews = /** @type {WordgardViewsFn} */ (/** @type {unknown} */ (wordgardViews));
-    const commitTransactions = /** @type {CommitEditorTransactionsFn} */ (
-      /** @type {unknown} */ (commitEditorTransactions)
-    );
-    const collab = createCollab({
+    const collab = createWordgardCollaboration({
       replica,
       id,
-      getMap: () => bound.current.map,
+      getEditor: () => editor,
+      getCurrent: () => bound.current,
       getThreads: () => latest.current.threads ?? [],
       getTarget: () => latest.current.commentTarget,
       getDraft: () => latest.current.commentDraft,
@@ -721,7 +682,7 @@ export function WordgardEditor(props) {
         wordgardWidgets(),
         // Every table draws its pinned asset (dataframe-binding.mjs); a
         // source binding draws through the Page's source store.
-        createDataframes({
+        wordgardDataframes({
           pageId: replica.doc.page_id,
           sources: replica.pageSources ?? null,
           binding: storedBinding,
@@ -730,7 +691,7 @@ export function WordgardEditor(props) {
         // documents; the chart chunk loads near the viewport. Each embed
         // reserves the height this browser last drew its chart at, for this
         // account and Page.
-        createViews({
+        wordgardViews({
           comments: embedComments(PagesView),
           views: replica.views ?? null,
           sources: replica.pageSources ?? null,
@@ -893,7 +854,7 @@ export function WordgardEditor(props) {
           if (!alive) return;
           writing = true;
           try {
-            commitTransactions(editor, bound, transactions, {
+            commitEditorTransactions(editor, bound, transactions, {
               annotations: remoteAnnotations(),
               undoHistory,
             });

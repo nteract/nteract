@@ -341,10 +341,13 @@ export function ProjectSharing({
     }
   };
   const request = state.name === "saving" ? state.request : null;
+  // Non-null for every save: the panel disables each row's role menu while
+  // this is set. A save that names no principal or invitation (link access,
+  // an organization grant) reads as its action.
   const busyAction = request
     ? request.action === "invite"
       ? "invite"
-      : (request.principal ?? request.invite_id ?? null)
+      : (request.principal ?? request.invite_id ?? request.action)
     : null;
   const failed = state.name === "failed";
   // Only the owner reads the Project's access, so a loaded value is the
