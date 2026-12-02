@@ -247,6 +247,7 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     list_pages: read,
     search_pages: read,
     read_page: read,
+    read_page_image: read,
     read_page_changes: read,
     list_page_comments: read,
     list_projects: read,
@@ -386,6 +387,7 @@ test("every Page tool takes project_id in place of page_id for Project content",
   assert.doesNotMatch(instructions, /document_id/);
   const addressed = [
     "read_page",
+    "read_page_image",
     "read_page_changes",
     "list_page_comments",
     "create_page_asset_upload",
@@ -983,6 +985,7 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "list_pages",
               "search_pages",
               "read_page",
+              "read_page_image",
               "read_page_changes",
               "list_page_comments",
               "list_projects",

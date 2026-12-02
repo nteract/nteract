@@ -1,3 +1,4 @@
+import { IMAGE_MAX_BYTES } from "../shared/image-assets.ts";
 import { isMap } from "../model/view-record.ts";
 import {
   anonymousToolList,
@@ -114,7 +115,12 @@ import {
 import { listArguments, tagFromSegment } from "./rest-api.ts";
 import { catalogIndexTimeouts } from "./catalog-index.ts";
 import { validPageId } from "./registration.ts";
-import { authenticateAssets, handleImageAssets, privateImageResponse } from "./image-assets.ts";
+import {
+  readPageImage,
+  authenticateAssets,
+  handleImageAssets,
+  privateImageResponse,
+} from "./image-assets.ts";
 import {
   COPY_REQUIRED_HEADER,
   copyHintedDatasets,
@@ -187,6 +193,7 @@ const operations = new Set([
   ...INBOX_OPERATIONS,
   "create_page",
   "read_page",
+  "read_page_image",
   "read_page_changes",
   "list_page_comments",
   "read_page_presence",
@@ -301,6 +308,7 @@ const READ_OPERATIONS = [
   "search_pages",
   "list_comment_inbox",
   "read_page",
+  "read_page_image",
   "read_page_changes",
   "list_page_comments",
   "read_page_presence",
@@ -432,6 +440,12 @@ async function invoke(
         args = await resolveProjectContent(env, { ...args, project_id: projectId }, signal);
       }
       const pageId = directPageId ?? requirePageIdArgument(args.page_id);
+      if (operation === "read_page_image") {
+        const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);
+        if (!access.ok) return bufferedResponse(access, signal);
+        const image = await readPageImage(env.PAGES_ASSETS, pageId, args.asset_id, signal);
+        return json(image);
+      }
       if (operation === ASSET_UPLOAD_OPERATION && Object.hasOwn(args, "file")) {
         if (Object.keys(args).some((key) => !["page_id", "file", "source"].includes(key)))
           throw new HttpError(
@@ -525,6 +539,30 @@ async function invoke(
         body.kind = "project";
         body.project_id = projectId;
       } else await locationView(request, env, body, signal);
+      if (
+        operation === "read_page" &&
+        args.include_images === true &&
+        Array.isArray(body.image_asset_ids)
+      ) {
+        if (body.image_asset_ids.length) {
+          const access = await untilAborted(authorizeImage(request, env, pageId, false), signal);
+          if (!access.ok) return bufferedResponse(access, signal);
+        }
+        let remaining = IMAGE_MAX_BYTES;
+        const images = [];
+        for (const assetId of body.image_asset_ids) {
+          const { size, ...image } = await readPageImage(
+            env.PAGES_ASSETS,
+            pageId,
+            assetId,
+            signal,
+            remaining,
+          );
+          remaining -= size;
+          images.push(image);
+        }
+        body.image_content = images;
+      }
       return json(body, response.status);
     },
     { safe },

@@ -94,6 +94,10 @@ const readBudget = { ...integer, description: "Max bytes (default 131072)." };
  * (worker/revisions.ts parseRevision, invalid_revision). */
 const revision = { ...string, description: "Revision (r…) from read/receipt." };
 const readSelectors = {
+  include_images: {
+    ...boolean,
+    description: "Attach up to four images (5 MiB total outside max_bytes). Requires content.",
+  },
   revision: { ...string, description: "Required for outline_offset > 0." },
   node_ids: {
     type: "array",
@@ -387,6 +391,13 @@ export const tools: McpToolDescriptor[] = [
     "Read Page content, outline (include_content:false), comments, sources, or views (/llms.txt).",
     { page_id: page, ...readSelectors },
     ["page_id"],
+    READ,
+  ),
+  tool(
+    "read_page_image",
+    "View an uploaded image using an asset_id from read_page's image outline.",
+    { page_id: page, asset_id: string },
+    ["page_id", "asset_id"],
     READ,
   ),
   tool(
@@ -1077,6 +1088,16 @@ export async function handleMcp(
           withClient(agent ? { agent } : undefined, ctx),
         );
         const received = await result.json();
+        if (params.name === "read_page_image" && result.ok) {
+          return {
+            content: [{ type: "image" as const, mimeType: received.mimeType, data: received.data }],
+          };
+        }
+        const images =
+          params.name === "read_page" && result.ok && Array.isArray(received.image_content)
+            ? received.image_content
+            : [];
+        if (params.name === "read_page" && result.ok) delete received.image_content;
         const rawBody = !result.ok
           ? refusal(result.status, received)
           : dispatched.operation === QUEUE_OPERATION
@@ -1109,7 +1130,7 @@ export async function handleMcp(
           ...(result.ok ? {} : { isError: true }),
           ...(authMeta && { _meta: authMeta }),
           structuredContent: body,
-          content: [{ type: "text" as const, text: JSON.stringify(body) }],
+          content: [{ type: "text" as const, text: JSON.stringify(body) }, ...images],
         };
         if (params.name !== "read_page_changes") return toolResult;
         const requestedBudget = params.arguments?.["max_bytes"];

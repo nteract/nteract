@@ -1387,7 +1387,10 @@ are body-free tombstones; message_count includes them. Comment author labels are
 editable document content, not a verified audit trail.
 
 Explicit read options use a default response budget of 131072 JSON bytes;
-max_bytes can be 4096–262144. A plain read_page({page_id}) keeps its original
+max_bytes can be 4096–262144. On a mixed read it covers the text payload and
+image references. Image attachments have a separate combined limit of 5 MiB
+before base64 encoding. Outline-only reads list references. To receive image
+bytes, omit include_content:false. A plain read_page({page_id}) keeps its original
 unbounded response for clients with cached tool definitions. The outline page may
 contain fewer than outline_limit entries to fit the budget; follow next_offset.
 An oversized read returns read_budget_exceeded plus a bounded, explicitly paginated
@@ -1805,9 +1808,14 @@ For example, a 2025-11-25 tools/call uses this JSON-RPC shape:
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_pages","arguments":{}}}
 \`\`\`
 
-The same operations and guards apply. Results contain JSON in content[].text
-and the same object in structuredContent; check result.isError even when HTTP
-succeeds. Error codes are listed under "Error codes" near the top.
+The same operations and guards apply. To inspect an image, call read_page_image
+with its asset_id from the read_page outline and the same page_id or project_id.
+A successful call returns an MCP image content block. For a mixed response, use
+read_page with include_images:true. Its text block comes first, followed by
+the selected Page's distinct light images in image_asset_ids order (up to four,
+5 MiB combined). Use section or node_ids to narrow the passage. Other results contain JSON
+in content[].text and the same object in structuredContent. Always check result.isError
+even when HTTP succeeds. Error codes are listed under "Error codes" near the top.
 
 ${part.toolAnnotationsParagraph}
 

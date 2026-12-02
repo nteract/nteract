@@ -74,6 +74,7 @@ const selectorKeys = [
   "search",
   "context_nodes",
   "include_content",
+  "include_images",
   "comments",
   "outline_offset",
   "outline_limit",
@@ -342,8 +343,9 @@ export async function readTool(
   // validate() refuses arguments that aren't an object.
   const argObj =
     args && typeof args === "object" && !Array.isArray(args)
-      ? (args as Record<string, unknown>)
+      ? { ...(args as Record<string, unknown>) }
       : {};
+  if (argObj.include_images === false) delete argObj.include_images;
   const { sources, source_id, views: listViews, view_id, ...contentArgs } = argObj;
   const sourceSelector = { sources, source_id };
   const viewSelector = { views: listViews, view_id };
@@ -430,6 +432,7 @@ export async function readTool(
         page_id: doc.page_id,
         title: doc.title,
         blocks: content.blocks,
+        ...(content.image_asset_ids && { image_asset_ids: content.image_asset_ids }),
         ...(content.nodes ? { nodes: content.nodes } : {}),
         outline: outline(),
         comments_mode: mode,

@@ -1,4 +1,5 @@
 import { ASSET_EXTENSIONS } from "./asset-uploads.ts";
+import { base64 } from "../shared/base64.ts";
 import { byteRange } from "../shared/byte-range.ts";
 import {
   ESM_MEDIA_TYPE,
@@ -123,6 +124,37 @@ export function inspectImage(bytes: Uint8Array): {
     if (error instanceof ImageValidationError) throw new HttpError(error.status, error.message);
     throw error;
   }
+}
+
+/** Read one uploaded raster after the Page host admits the caller. */
+export async function readPageImage(
+  bucket: AssetR2Bucket | undefined,
+  pageId: string,
+  assetId: unknown,
+  signal: AbortSignal,
+  remaining = IMAGE_MAX_BYTES,
+) {
+  if (!validAssetId(assetId))
+    throw new HttpError(400, "Expected an image asset_id", "invalid_arguments");
+  if (!bucket) throw new HttpError(503, "Image storage is unavailable");
+  const object = await bucket.get(imageAssetKey(pageId, assetId));
+  if (!object) throw new HttpError(404, "Image not found in this Page", "image_not_found");
+  if (!IMAGE_MEDIA_TYPES.includes(object.httpMetadata?.contentType ?? ""))
+    throw new HttpError(415, "The selected asset is not an image", "unsupported_media_type");
+  const metadata = storedImageMetadata(object, pageId, assetId);
+  if (metadata.size > remaining)
+    throw new HttpError(
+      413,
+      "Selected images exceed 5 MiB. Read a smaller passage or use read_page_image.",
+    );
+  const bytes = await readImageBody(new Response(object.body), { signal, maxBytes: metadata.size });
+  if (bytes.length !== metadata.size) throw new Error("Stored image size mismatch");
+  return {
+    type: "image" as const,
+    mimeType: metadata.mime_type,
+    data: base64(bytes),
+    size: metadata.size,
+  };
 }
 
 const PARQUET_MAGIC = "PAR1";

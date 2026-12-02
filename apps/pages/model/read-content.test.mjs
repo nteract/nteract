@@ -28,6 +28,40 @@ function read(doc, args) {
 
 const expectedError = (status, code) => (error) => error.status === status && error.code === code;
 
+test("image reads follow the selected passage, deduplicate occurrences, and bound the result", () => {
+  const id = crypto.randomUUID();
+  const ids = ["a", "b", "c", "d", "e"].map((c) => c.repeat(64));
+  const image = (asset, pageId = id) => `![pic](/api/pages/${pageId}/assets/${asset})`;
+  const doc = A.change(
+    page([
+      {
+        id: "one",
+        markdown: [
+          "# First",
+          image(ids[0]),
+          image(ids[0]),
+          image(ids[2], crypto.randomUUID()),
+          "# Second",
+          ...ids.slice(1).map((asset) => image(asset)),
+        ].join("\n\n"),
+      },
+    ]),
+    (draft) => {
+      draft.page_id = id;
+    },
+  );
+  assert.deepEqual(read(doc, { include_images: true, section: "First" }).image_asset_ids, [ids[0]]);
+  assert.deepEqual(
+    read(doc, { include_images: true, section: "Second" }).image_asset_ids,
+    ids.slice(1),
+  );
+  assert.throws(
+    () => read(doc, { include_images: true }),
+    expectedError(400, "invalid_read_selector"),
+  );
+  assert.equal(read(doc).image_asset_ids, undefined);
+});
+
 test("nested images have bounded typed occurrence metadata, not link or code matches", () => {
   const src = `/api/pages/${crypto.randomUUID()}/assets/${"a".repeat(64)}`;
   const doc = page([
