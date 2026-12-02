@@ -114,9 +114,9 @@ issuer; `cargo xtask dev` doesn't start it.
 2. Run `pnpm run typecheck`, `pnpm test`, and `pnpm run build`. TypeScript checks Pages runtime
    sources, browser assets and build/release entrypoints with `strict` and
    `checkJs`. New runtime modules and browser assets are checked automatically.
-   Add a standalone production CLI in `scripts/` to the `files` list, alongside
-   the existing CLIs and the separately bundled browser frame. Their imports
-   are checked transitively. The required `Pages typecheck` check runs the
+   Standalone operator scripts in `scripts/` are included automatically.
+   The separate browser-frame entries are listed in `files`. Browser E2E
+   harnesses, benchmarks, and their dedicated helpers run in their own suites. The required `Pages typecheck` check runs the
    same `pnpm run typecheck` and `pnpm run build`, so a type error or a failed
    build fails the pull request.
 3. Browser changes: run the relevant E2E suites and check wide and narrow
