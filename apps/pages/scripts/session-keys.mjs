@@ -1,3 +1,4 @@
+// @ts-check
 // Session keyring files for key rotation. Plain Node, no imports beyond
 // builtins. An operator edits a local copy of a deployment's keyring with it
 // and stores the result as the Worker's secret (DEPLOYMENT.md, "Session key
@@ -45,13 +46,24 @@ export const SESSION_OVERLAP_DAYS = 7;
 export const OAUTH_OVERLAP_DAYS = 30;
 /** Where the overlap isn't given, assume OAuth grants hold proofs. */
 export const DEFAULT_OVERLAP_DAYS = OAUTH_OVERLAP_DAYS;
+/** The on-disk operator format. The running session package parses its keys into an ordered list.
+ * @typedef {{ active: string; keys: Record<string, string>; activated_at?: Record<string, string> }} StoredKeyring
+ * @typedef {Pick<typeof import("node:fs"), "closeSync" | "existsSync" | "fchmodSync" | "fsyncSync" | "openSync" | "readFileSync" | "renameSync" | "writeSync">} KeyringFs
+ * @typedef {{ verb: string; file?: string; "secret-file"?: string; kid?: string; from?: string; "overlap-days"?: string | number; apply?: boolean; force?: boolean }} RawOptions
+ */
 const KID = /^[A-Za-z0-9_-]{1,32}$/;
 
+/** @param {string} reason */
 const invalid = (reason) => new Error("Session keyring is invalid: " + reason);
+/** @param {unknown} value
+ * @returns {value is Record<string, unknown>} */
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Validates keyring JSON text and returns `{ active, keys, activated_at }`. */
+/** Validates keyring JSON text and returns `{ active, keys, activated_at }`.
+ * @param {string} text
+ */
 export function parseKeyring(text) {
+  /** @type {unknown} */
   let value;
   try {
     value = JSON.parse(text);
@@ -61,6 +73,8 @@ export function parseKeyring(text) {
   return validateKeyring(value);
 }
 
+/** @param {unknown} value
+ * @returns {StoredKeyring} */
 export function validateKeyring(value) {
   if (!isRecord(value)) throw invalid("expected a JSON object");
   for (const field of Object.keys(value))
@@ -88,12 +102,16 @@ export function validateKeyring(value) {
       throw invalid("activated_at must map kids in keys to ISO times");
   return {
     active,
-    keys: { ...keys },
-    ...(Object.keys(activatedAt).length && { activated_at: { ...activatedAt } }),
+    keys: { .../** @type {Record<string, string>} */ (keys) },
+    ...(Object.keys(activatedAt).length && {
+      activated_at: { .../** @type {Record<string, string>} */ (activatedAt) },
+    }),
   };
 }
 
-/** The keyring a single secret stands for, so rotation can start from it. */
+/** The keyring a single secret stands for, so rotation can start from it.
+ * @param {string} secret
+ */
 export function seedKeyring(secret) {
   // The Worker reads the secret var as written; a seed that differs from it
   // by whitespace would be a different key.
@@ -102,6 +120,7 @@ export function seedKeyring(secret) {
   return validateKeyring({ active: LEGACY_KID, keys: { [LEGACY_KID]: secret } });
 }
 
+/** @param {StoredKeyring} keyring */
 function nextKid(keyring) {
   const numbers = Object.keys(keyring.keys)
     .map((kid) => /^k(\d{1,9})$/.exec(kid)?.[1])
@@ -112,7 +131,9 @@ function nextKid(keyring) {
   return "k" + next;
 }
 
-/** A keyring with every secret left out, for plans and receipts. */
+/** A keyring with every secret left out, for plans and receipts.
+ * @param {StoredKeyring} keyring
+ */
 export function describeKeyring(keyring) {
   return {
     active: keyring.active,
@@ -121,6 +142,8 @@ export function describeKeyring(keyring) {
   };
 }
 
+/** @param {StoredKeyring} keyring
+ * @param {string | undefined} from */
 const fenced = (keyring, from) => {
   if (from !== undefined && from !== keyring.active)
     throw new Error(`The active key is ${keyring.active}, not ${from}; plan again before applying`);
@@ -130,6 +153,8 @@ const fenced = (keyring, from) => {
  * Rotate: add a key and make it active. `from` fences the transition to the
  * active kid the operator planned against, so a retried apply after an
  * uncertain result can't add a second key.
+ * @param {StoredKeyring} keyring
+ * @param {{secret: string; now: number; from?: string | undefined}} options
  */
 export function rotateKeyring(keyring, { secret, now, from }) {
   fenced(keyring, from);
@@ -144,7 +169,10 @@ export function rotateKeyring(keyring, { secret, now, from }) {
   return { keyring: next, change: { rotated: { from: keyring.active, to: kid } } };
 }
 
-/** The kids `retire` would remove: `kid`, or every key but the active one. */
+/** The kids `retire` would remove: `kid`, or every key but the active one.
+ * @param {StoredKeyring} keyring
+ * @param {string} [kid]
+ */
 export function retiring(keyring, kid) {
   if (kid !== undefined && !Object.hasOwn(keyring.keys, kid))
     throw new Error(`No key ${kid} in the keyring`);
@@ -156,6 +184,8 @@ export function retiring(keyring, kid) {
  * Retire: remove older keys once the Worker has signed with the active key
  * for `overlapDays` since `activatedAt`. `force` skips that wait and signs
  * out whatever the retired keys still protect.
+ * @param {StoredKeyring} keyring
+ * @param {{kid?: string | undefined; now: number; force?: boolean | undefined; from?: string | undefined; activatedAt?: string | undefined; overlapDays?: number}} options
  */
 export function retireKeyring(
   keyring,
@@ -190,32 +220,51 @@ export function retireKeyring(
 const usage =
   "Usage: session-keys.mjs show|rotate|retire --file KEYS_JSON [--secret-file SECRET] [--overlap-days N] [--kid KID] [--from ACTIVE_KID] [--force] [--apply]";
 
+/** @param {readonly string[]} argv */
 function options(argv) {
-  const [verb, ...rest] = argv;
+  const [verb = "", ...rest] = argv;
+  /** @type {RawOptions} */
   const parsed = { verb };
-  const values = ["--file", "--secret-file", "--kid", "--from", "--overlap-days"];
+
   for (let index = 0; index < rest.length; index++) {
     const flag = rest[index];
-    if (["--apply", "--force"].includes(flag)) parsed[flag.slice(2)] = true;
-    else if (values.includes(flag) && rest[index + 1]) parsed[flag.slice(2)] = rest[++index];
-    else throw new Error(usage);
+    const value = rest[index + 1];
+    if (flag === "--apply") parsed.apply = true;
+    else if (flag === "--force") parsed.force = true;
+    else if (
+      (flag === "--file" ||
+        flag === "--secret-file" ||
+        flag === "--kid" ||
+        flag === "--from" ||
+        flag === "--overlap-days") &&
+      value
+    ) {
+      const key = /** @type {"file" | "secret-file" | "kid" | "from" | "overlap-days"} */ (
+        flag.slice(2)
+      );
+      parsed[key] = value;
+      index++;
+    } else throw new Error(usage);
   }
   if (!["show", "rotate", "retire"].includes(verb) || !parsed.file) throw new Error(usage);
   if (verb !== "retire" && (parsed.kid || parsed.force || parsed["overlap-days"]))
     throw new Error(usage);
   if (verb === "show" && (parsed.apply || parsed.from)) throw new Error(usage);
-  if (parsed["overlap-days"] !== undefined) {
-    const days = Number(parsed["overlap-days"]);
+  const days = parsed["overlap-days"] === undefined ? undefined : Number(parsed["overlap-days"]);
+  if (days !== undefined) {
     if (!Number.isSafeInteger(days) || days < SESSION_OVERLAP_DAYS)
       throw new Error(`--overlap-days must be a whole number of at least ${SESSION_OVERLAP_DAYS}`);
-    parsed["overlap-days"] = days;
   }
   if (parsed.apply && !parsed.from)
     throw new Error("--apply needs --from ACTIVE_KID, the active kid the plan showed");
-  return parsed;
+  return { ...parsed, file: parsed.file, "overlap-days": days };
 }
 
-/** Writes `text` to a 0600 temporary file, syncs it, then renames it into place. */
+/** Writes `text` to a 0600 temporary file, syncs it, then renames it into place.
+ * @param {KeyringFs} fs
+ * @param {string} file
+ * @param {string} text
+ */
 function writeAtomic(fs, file, text) {
   const temporary = file + ".next";
   const fd = fs.openSync(temporary, "w", 0o600);
@@ -247,6 +296,8 @@ const defaultFs = {
  * `--secret-file`, the single secret the deployment runs with. Retire takes
  * the time the Worker began signing with the active key from the keyring's
  * `activated_at`.
+ * @param {readonly string[]} argv
+ * @param {{fs?: KeyringFs; now?: number; random?: () => string}} [options]
  */
 export function main(
   argv,
@@ -307,7 +358,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     console.log(JSON.stringify(main(process.argv.slice(2)), null, 2));
   } catch (error) {
-    console.error(error.message);
+    console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   }
 }

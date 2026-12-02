@@ -5627,25 +5627,25 @@ export class Page {
     this.searchPush?.pump();
     // Starts a pass that waits from before this frame: a retry that is due,
     // or a request no live request has pumped. The pass this frame's own
-    // comment asks for starts in pumpCommentInboxAfter, below.
+    // comment asks for starts after the frame settles, below.
     this.commentInbox?.pump();
     flushUsage(this.env, this.ctx);
     await this.scheduleNextAlarm();
-    await this.pumpCommentInboxAfter(frame);
+    await this.pumpAfterSyncFrame(frame);
   }
 
-  /**
-   * Start the inbox pass a comments frame asks for, from the handler that
-   * received it. The frame's change is applied on the sync host's queue,
-   * after admission and storage, and only then does the comments listener
-   * ask for a pass. A resident socket's `serve()` starts that pass whenever
-   * it is asked for; a socket woken from hibernation has no such loop, and
-   * a pass started after this handler ends would lose its Catalog calls. So
-   * the handler waits for the frame to be applied or refused, and pumps.
-   * Any other frame returns at once.
-   */
-  async pumpCommentInboxAfter(frame?: import("../sync/wire.ts").WireFrame) {
-    if (!this.commentInbox || !this.commentsUuid || frame?.t !== "sync") return;
+  /** A hibernated socket has no resident serve loop. Its change listener
+   * records work when the sync host applies the queued frame. Start that
+   * work on the live message handler after the document queue settles. */
+  async pumpAfterSyncFrame(frame?: import("../sync/wire.ts").WireFrame) {
+    if (frame?.t !== "sync") return;
+    const content = this.metadata?.documentId;
+    if (this.contentActivity && content && frame.doc === treeOf(content)) {
+      await loadedPageValue(this.plain, "sync host").settled(content);
+      this.contentActivity?.pump();
+      return;
+    }
+    if (!this.commentInbox || !this.commentsUuid) return;
     const comments = commentsDocumentId(this.commentsUuid);
     if (frame.doc !== treeOf(comments)) return;
     await loadedPageValue(this.plain, "sync host").settled(comments);

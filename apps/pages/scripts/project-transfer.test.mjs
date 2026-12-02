@@ -24,6 +24,7 @@ import {
   importBundle,
   imageInventory,
   remapImages,
+  freshState,
   memoryStore,
   pagesClient,
   planImport,
@@ -1385,6 +1386,68 @@ test("import refuses the bundle's own source and a state file from another bundl
     importBundle(client(target, TARGET), bundle, { store, ...quick }),
     /different bundle/,
   );
+});
+
+test("corrupt import state stops before any request or state change", async () => {
+  const { bundle } = linkBundle();
+  const pending = {
+    step: "project",
+    operation: "manage_project",
+    requested_at: "2026-01-01T00:00:00Z",
+    args: { action: "create", nonce: "test-create" },
+  };
+  const invalid = [
+    { pending: { ...pending, args: null } },
+    { pending: { ...pending, requested_at: "unreadable" } },
+    { pending: { ...pending, args: {} } },
+    { pending: { ...pending, args: { action: "update", nonce: "test-create" } } },
+    { pending: { ...pending, step: "page:unknown", operation: "create_page" } },
+    { reconciliation_required: { ...pending, recorded_at: null } },
+    { reconciliation_required: { ...pending, recorded_at: "unreadable" } },
+    {
+      reconciliation_required: {
+        ...pending,
+        recorded_at: pending.requested_at,
+        requested_at: "unreadable",
+      },
+    },
+    {
+      reconciliation_required: {
+        ...pending,
+        step: "body:page",
+        operation: "edit_page",
+        recorded_at: pending.requested_at,
+      },
+    },
+    {
+      reconciliation_required: {
+        ...pending,
+        args: { action: "update", nonce: "test-create" },
+        recorded_at: pending.requested_at,
+      },
+    },
+    ...["page:", "page:unknown"].map((step) => ({
+      reconciliation_required: {
+        ...pending,
+        step,
+        operation: "create_page",
+        recorded_at: pending.requested_at,
+      },
+    })),
+    { bodies: { entry: { phase: "installed", revision: 4 } } },
+    { bodies: { entry: { phase: "installing", revision: "r1", next: 10, operations: [] } } },
+  ];
+  for (const patch of invalid) {
+    const target = fakePages(TARGET);
+    const initial = { ...freshState(bundle, TARGET), ...patch };
+    const store = memoryStore(initial);
+    await assert.rejects(
+      importBundle(client(target, TARGET), bundle, { store, ...quick }),
+      /invalid import record/,
+    );
+    assert.deepEqual(store.peek(), initial);
+    assert.equal(target.calls.length, 0);
+  }
 });
 
 test("import refuses a version 1 state file, whose keys carry a retry_key_prefix, before any write", async () => {

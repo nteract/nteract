@@ -319,13 +319,13 @@ test("a comments frame's handler starts the pass only once the frame is applied"
     pump();
   };
 
-  await page.pumpCommentInboxAfter({ t: "sync", doc: "another-document" });
-  await page.pumpCommentInboxAfter({ t: "eph", doc: frame.doc });
-  await page.pumpCommentInboxAfter(undefined);
+  await page.pumpAfterSyncFrame({ t: "sync", doc: "another-document" });
+  await page.pumpAfterSyncFrame({ t: "eph", doc: frame.doc });
+  await page.pumpAfterSyncFrame(undefined);
   assert.equal(pumps, 0, "only a comments sync frame waits and pumps");
 
   const calls = h.inboxCalls().length;
-  const handled = page.pumpCommentInboxAfter(frame);
+  const handled = page.pumpAfterSyncFrame(frame);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(pumps, 0, "the frame is not applied yet");
   // The frame's change is applied on the sync host's queue, under no

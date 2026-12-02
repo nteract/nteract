@@ -311,7 +311,8 @@ export const contentActivityMachine: import("../shared/machine.ts").Machine<
         if (state.name === "idle") return reject(state, "nothing waits");
         if (state.name === "flushQueued") return reject(state, "a flush is queued");
         if (state.name === "flushing") return reject(state, "a flush is running");
-        if (event.now < state.dueAt) return reject(state, "not due yet");
+        // A timer can fire before the wall clock reaches its deadline.
+        if (event.now < state.dueAt) return wait(base(state), state.dueAt);
         return flush(base(state));
       }
       case "flushed": {
