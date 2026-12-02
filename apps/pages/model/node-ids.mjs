@@ -68,7 +68,7 @@ export function nodeIds(doc, blockId, tree, ids) {
     source &&
     tree?.nodes?.some((node, index) => {
       const at = source.get(node);
-      return at != null && at !== resolved[index].at;
+      return at != null && resolved[index].at !== null && at !== resolved[index].at;
     })
   )
     throw Error("The readable nodes do not correspond to the stored markers");

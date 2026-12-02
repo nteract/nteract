@@ -83,7 +83,7 @@ export function listItemsInBlock(doc, blockId, addresses) {
       const innerStart = addr.map.wgToAm[itemWg + 1];
       const hasInner =
         item.content.length > 0 &&
-        innerStart > is &&
+        (hasOuter ? innerStart > is : innerStart === is) &&
         innerStart < ie &&
         addr.opening.has(innerStart);
       const at = hasInner ? innerStart : null;

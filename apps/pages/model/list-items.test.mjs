@@ -340,3 +340,51 @@ test("nested-list-first items get valid item node_ids and can be inserted via in
   assert.deepEqual(result.edits[0].nodes, [after.itemIds[1]]);
   assert.ok(after.itemIds[1], "inserted nested-list-first item has non-null node_id");
 });
+
+test("losing the first list item's outer marker never lets the old item id alias the whole list", () => {
+  const doc = makePage("- one\n- two\n- three\n\nTail");
+  const before = listInfo(doc, "bullet-list");
+  const oldFirstItemId = before.itemIds[0];
+  const key = Object.keys(doc.blocks)[0];
+
+  // Remove only the first item's outer `unordered-list-item` marker (1 char at offset 0).
+  const damaged = A.change(A.clone(doc), (draft) => {
+    A.splice(draft, ["blocks", key, "richText"], 0, 1);
+  });
+
+  // The list gets no top-level id while its first item lacks an outer marker,
+  // so oldFirstItemId still resolves solely as item 0 — never as the whole list.
+  const read = projectReadContent(damaged);
+  const listEntry = read.outline.find((e) => e.type === "bullet-list");
+  assert.equal(listEntry.node_id, null);
+  assert.equal(listEntry.items[0].node_id, oldFirstItemId);
+
+  // delete_node with oldFirstItemId removes only item 0, preserving two and three.
+  const { doc: afterDelete } = edit(damaged, [{ op: "delete_node", node_id: oldFirstItemId }]);
+  const mdAfterDelete = projectReadContent(afterDelete)
+    .blocks.map((b) => b.markdown)
+    .join("\n\n");
+  assert.doesNotMatch(mdAfterDelete, /- one/);
+  assert.match(mdAfterDelete, /- two\n- three/);
+  assert.match(mdAfterDelete, /Tail/);
+
+  // replace_match with oldFirstItemId stays scoped to item 0 and cannot match "two".
+  assert.throws(
+    () =>
+      edit(damaged, [
+        { op: "replace_match", node_id: oldFirstItemId, match_text: "two", replacement: "TWO" },
+      ]),
+    (e) => e.editReason === "match_zero",
+  );
+
+  // insert_markdown after oldFirstItemId inserts inside the list after item 0.
+  const { doc: afterInsert } = edit(damaged, [
+    { op: "insert_markdown", after_node_id: oldFirstItemId, markdown: "- inserted" },
+  ]);
+  assert.match(
+    projectReadContent(afterInsert)
+      .blocks.map((b) => b.markdown)
+      .join("\n\n"),
+    /- one\n- inserted\n- two\n- three/,
+  );
+});
