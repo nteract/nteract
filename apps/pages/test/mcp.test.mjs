@@ -1513,7 +1513,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
 
   // Initialize instructions mention sharing only when the connection lacks
   // pages:share, and then name both ways to share: approve the scope, or use
-  // the Share menu in the browser.
+  // the Share button in the browser.
   const initFull = await (
     await handleMcp(
       request("initialize", {
@@ -1539,7 +1539,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
   assert.doesNotMatch(initFull.result.instructions, /Sharing tools are hidden/);
   assert.match(initGated.result.instructions, /Sharing tools are hidden.*pages:share/);
   assert.match(initGated.result.instructions, /reconnect and approve sharing/);
-  assert.match(initGated.result.instructions, /Share menu in the browser/);
+  assert.match(initGated.result.instructions, /Share button in the browser/);
   assert.ok(
     initGated.result.instructions.length <= INSTRUCTIONS_BUDGET,
     `Gated server instructions are ${initGated.result.instructions.length} characters, over the budget of ${INSTRUCTIONS_BUDGET}.`,

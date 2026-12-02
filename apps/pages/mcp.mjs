@@ -786,7 +786,7 @@ export async function handleMcp(request, invoke, env, { onInitialize, canShare }
         "Every write takes a unique nonce (resend same nonce+args to retry); Page edits take revision (r…) from a read. superseded:true with applied:false means not applied.\n" +
         richContentInstructions(origin) +
         (canShare === false
-          ? "\nSharing tools are hidden: this connection lacks pages:share. The user can reconnect and approve sharing, or share from the Share menu in the browser."
+          ? "\nSharing tools are hidden: this connection lacks pages:share. The user can reconnect and approve sharing, or use the Share button in the browser."
           : ""),
       cacheHints:
         canShare === false
