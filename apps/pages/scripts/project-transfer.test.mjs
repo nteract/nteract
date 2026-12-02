@@ -5,9 +5,9 @@ import path from "node:path";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { generateKeyBetween } from "fractional-indexing";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
-import { projectReadContent } from "../model/read-content.mjs";
-import { orderedBlockIds } from "../model/order.mjs";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
+import { projectReadContent } from "../model/read-content.ts";
+import { orderedBlockIds } from "../model/order.ts";
 import { inspectAsset } from "../worker/image-assets.mjs";
 import { createHash } from "node:crypto";
 import { imageAssetUrl as assetPath } from "../shared/image-assets.ts";
@@ -181,7 +181,7 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
     const { page_id: _selector, ...rest } = args;
     return { page, rest, extra: { kind: "page" } };
   }
-  // Match model/read-content.mjs:327-329: `entry.block` is set only on
+  // Match model/read-content.ts:327-329: `entry.block` is set only on
   // nodeIndex === 0 of each block. Pages created via create_page /
   // create_project carry a single `blockId` across all of their nodes.
   const entriesOf = (page) => {
@@ -395,7 +395,7 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
             place({ id: crypto.randomUUID(), markdown: op.markdown });
           else if (op.op === "insert_node") {
             const { attrs } = op;
-            // validateNodeInsertion's shape (model/page.mjs).
+            // validateNodeInsertion's shape (model/page.ts).
             if (
               op.type !== "dataframe" ||
               Object.keys(attrs).some(

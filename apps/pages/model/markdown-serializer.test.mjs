@@ -3,19 +3,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import markdownCorpus from "./markdown-corpus.json" with { type: "json" };
-import { parseAgentMarkdown, parseMarkdown } from "./markdown-import.mjs";
+import { parseAgentMarkdown, parseMarkdown } from "./markdown-import.ts";
 import fc from "fast-check";
 import { Leaf, Mark, Node, Plot } from "wordgard/doc";
-import { exportMarkdown, noticeNode } from "./markdown-serializer.mjs";
+import { exportMarkdown, noticeNode } from "./markdown-serializer.ts";
 import { pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { textPath } from "./richtext-format.mjs";
-import { blockMarkdown } from "./richtext-page.mjs";
-import { readTree, validateRich } from "./richtext-spans.mjs";
-import { PagesUnknownBlock } from "./wordgard-doc.mjs";
-import { updateSpansConfig } from "./marks.mjs";
-import { nativeRead, readMarkdown } from "./native-read.mjs";
+import { projectReadChanges } from "./read-changes.ts";
+import { projectReadContent } from "./read-content.ts";
+import { textPath } from "./richtext-format.ts";
+import { blockMarkdown } from "./richtext-page.ts";
+import { readTree, validateRich } from "./richtext-spans.ts";
+import { PagesUnknownBlock } from "./wordgard-doc.ts";
+import { updateSpansConfig } from "./marks.ts";
+import { nativeRead, readMarkdown } from "./native-read.ts";
 import {
   decode,
   encode,
@@ -30,7 +30,7 @@ import {
   HorizontalRule,
   ListItem,
   Paragraph,
-} from "./wordgard-doc.mjs";
+} from "./wordgard-doc.ts";
 import { PAGE_ID, pageWithSpans, randomInputs, shapeInputs } from "../test/address-inputs.mjs";
 const S = (value) => new A.ImmutableString(value);
 const block = (type, parents = [], attrs = {}, isEmbed = false) => ({

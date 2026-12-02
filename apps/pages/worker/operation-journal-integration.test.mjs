@@ -4,9 +4,9 @@ import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { Catalog, Page } from "./index.mjs";
 import { DocumentPolicy } from "./policy.mjs";
-import { applyPageOperation, createPageData, initializePage } from "../model/page.mjs";
+import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
 import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.mjs";
 import {
   HORIZON,
@@ -17,7 +17,7 @@ import {
 } from "./operation-journal.mjs";
 import { headsFor } from "./revisions.mjs";
 import { plainStub } from "./plain-stub.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 
 const start = Date.parse("2026-10-25T00:00:00Z");
 /** The key of the block `address` names in `doc`, or undefined. */

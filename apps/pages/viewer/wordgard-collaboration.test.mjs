@@ -5,12 +5,12 @@ import { Decoration } from "wordgard/editor";
 import {
   applyComment as applyCommentTo,
   projectComments as projectCommentsOf,
-} from "../model/comments.mjs";
-import { createProgressTargets } from "../model/presence.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { textPath } from "../model/richtext.mjs";
+} from "../model/comments.ts";
+import { createProgressTargets } from "../model/presence.ts";
+import { blockAddress } from "../model/addresses.ts";
+import { textPath } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
-import { stampFeatures } from "../model/schema-features.mjs";
+import { stampFeatures } from "../model/schema-features.ts";
 import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.ts";
 import { decode } from "./wordgard-model.ts";
 import { projectChanges } from "./wordgard-projection.ts";

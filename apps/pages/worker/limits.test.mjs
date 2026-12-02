@@ -3,7 +3,7 @@ import { readRevision } from "./operation-journal.mjs";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { BACKEND_LIMITS, MAX_STORED_BYTES, assertIntentSize } from "../model/limits.mjs";
+import { BACKEND_LIMITS, MAX_STORED_BYTES, assertIntentSize } from "../model/limits.ts";
 import { documentMutation } from "./mutations.mjs";
 
 class Storage {

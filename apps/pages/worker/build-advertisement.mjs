@@ -20,7 +20,7 @@ const advertised = (pathname) => pathname === "/health" || pathname.startsWith("
  * This is one of two gates that keep an old viewer from editing what it can't
  * express. The minimum viewer protocol is per build: it retires a viewer
  * contract and asks every open tab to reload, and the viewer pauses its own
- * edits. The schema stamp (model/schema-features.mjs) is per document and
+ * edits. The schema stamp (model/schema-features.ts) is per document and
  * enforced here: a Page whose `schema.features` names an id the client's
  * declared build lacks opens read-only, the native policy refuses that
  * client's own edits (`schema_unsupported`), and tool writes are refused with

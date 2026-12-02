@@ -34,7 +34,7 @@ ID. A block stores a fractional `position` and one Automerge text object,
 `richText`. Structure lives in that text as flat markers; formatting lives in
 marks. Every written node opens with its marker, so its `node_id` is the cursor
 on that marker. `decode(spans)` builds the Wordgard tree and `encode(tree)`
-writes spans back ([model/wordgard-doc.mjs](model/wordgard-doc.mjs)). Comments
+writes spans back ([model/wordgard-doc.ts](model/wordgard-doc.ts)). Comments
 live in their own document (`pages.comments` format 2) and anchor to the Page
 with cursors.
 
@@ -66,7 +66,7 @@ Merge invariants every reader follows:
    with newer work, and report the merged result for touched nodes. Because
    requests already name the revision handle, this changes no request shape.
 2. **Editor tree-carry on large single-block Pages.** The host reads each block
-   once per batch ([model/block-reads.mjs](model/block-reads.mjs)), but the
+   once per batch ([model/block-reads.ts](model/block-reads.ts)), but the
    editor still re-reads the whole block for every structural or formatting
    write ([viewer/wordgard-binding.ts](viewer/wordgard-binding.ts)): one
    block of ~115 KB costs ~199 ms per line break (17 ms at 16 KB), with
@@ -77,12 +77,12 @@ Merge invariants every reader follows:
    automatically (splitting detaches comments on the moved tail and drops
    in-flight edits).
    - **Per-Page passage limits:** Passage operations cap block size at 262,144
-     UTF-16 units ([model/replace-match.mjs](model/replace-match.mjs)). Raising
+     UTF-16 units ([model/replace-match.ts](model/replace-match.ts)). Raising
      that waits on a target-scope guard
-     ([model/passage-edits.mjs](model/passage-edits.mjs)) that does not clone
+     ([model/passage-edits.ts](model/passage-edits.ts)) that does not clone
      the whole document. In-place inserts, `replace_nodes` and `move_nodes`
      share a 3,000,000-unit per-batch read budget
-     ([model/insert-in-place.mjs](model/insert-in-place.mjs)).
+     ([model/insert-in-place.ts](model/insert-in-place.ts)).
 3. **Explicit multi-block join.** Writing later blocks into the first deletes
    their text objects, so in-flight edits to them are lost, offline comments
    detach, and their nodes get new ids. The host never joins on its own. Add an
@@ -109,7 +109,7 @@ Merge invariants every reader follows:
 6. **Second document type.** Plain sync already runs on the document-type
    boundary ([worker/document-modules.mjs](worker/document-modules.mjs)), with
    `pages.page`, `pages.comments`, and `pages.sources`
-   ([model/sources-doc.mjs](model/sources-doc.mjs)) as its first modules.
+   ([model/sources-doc.ts](model/sources-doc.ts)) as its first modules.
    Notebook documents (`NotebookDoc`, `RuntimeStateDoc`, `CommsDoc`,
    `CommentsDoc`) are the next types to host on this boundary.
 
@@ -152,7 +152,7 @@ records the node addresses agents use.
   Do not reset it or delete from it. Any change on `main` that stops a stored
   document from opening says so in its PR.
 - **Re-anchoring is a host write.** A peer may move a thread's anchor only if
-  it wrote the thread ([model/comment-authority.mjs](model/comment-authority.mjs)).
+  it wrote the thread ([model/comment-authority.ts](model/comment-authority.ts)).
   A move or join puts the anchor on the same text at its new place as a host
   write for the same request.
 - **A request carries nothing the host already knows.** Count a tool call's

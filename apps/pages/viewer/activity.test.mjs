@@ -8,9 +8,9 @@ import {
   progressPassages,
   pageActivity,
 } from "./activity.ts";
-import { createProgressTargets } from "../model/presence.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { textPath } from "../model/richtext.mjs";
+import { createProgressTargets } from "../model/presence.ts";
+import { blockAddress } from "../model/addresses.ts";
+import { textPath } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 
 const message = () => ({

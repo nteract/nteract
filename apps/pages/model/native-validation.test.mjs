@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { validateRich, validateRichSpans } from "./richtext-spans.mjs";
+import { validateRich, validateRichSpans } from "./richtext-spans.ts";
 import { UNREADABLE_MARKERS, UNREADABLE_MARKS } from "./richtext-test-support.mjs";
-import { updateSpansConfig } from "./marks.mjs";
-import { isEditorForm, editorCommentSpans } from "./comment-content.mjs";
-import { decode, encode, Blockquote, Paragraph, Table, PagesLink } from "./wordgard-doc.mjs";
-import { parseAgentMarkdown } from "./markdown-import.mjs";
-import { exportMarkdown } from "./markdown-serializer.mjs";
+import { updateSpansConfig } from "./marks.ts";
+import { isEditorForm, editorCommentSpans } from "./comment-content.ts";
+import { decode, encode, Blockquote, Paragraph, Table, PagesLink } from "./wordgard-doc.ts";
+import { parseAgentMarkdown } from "./markdown-import.ts";
+import { exportMarkdown } from "./markdown-serializer.ts";
 
 const marker = (type, parents = [], attrs = {}, isEmbed = false) => ({
   type: "block",

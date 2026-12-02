@@ -5,7 +5,7 @@ import { workerWasmPlugin } from "./worker-modules.mjs";
 import { mermaidSource } from "./browser-mermaid.mjs";
 import { wasmUrlDefine } from "./browser-wasm.mjs";
 import { siftCsvWasmPath, siftWasmPath } from "./browser-sift.mjs";
-import { formatsByType } from "../model/document-types.mjs";
+import { formatsByType } from "../model/document-types.ts";
 import { sourceFingerprint, writeBuildReceipt } from "./source-fingerprint.mjs";
 import { OUTPUT_WORKER, releaseFilesOf } from "./stage-artifacts.mjs";
 import { bootstrapSha256, bundleOutputWorker, writeFrameHtml } from "./build-output.mjs";

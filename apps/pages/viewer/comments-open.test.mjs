@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { PageSession } from "./session.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
-import { stampFeatures } from "../model/schema-features.mjs";
+import { stampFeatures } from "../model/schema-features.ts";
 import { VirtualTimeScheduler } from "rxjs";
 import { CATCH_UP_SHOW_MS } from "./catch-up-machine.ts";
 

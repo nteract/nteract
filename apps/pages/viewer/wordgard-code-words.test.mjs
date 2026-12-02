@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { GardState, GardSelection } from "wordgard/state";
 import { codeBlock } from "wordgard/schema";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import { schema, CodeBlock } from "./wordgard-model.ts";
 import { createWordgardBinding } from "./wordgard-binding.ts";
 import {

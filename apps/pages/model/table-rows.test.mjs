@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage } from "./page.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
-import { guardCommentIntent } from "./comment-guard.mjs";
-import { textPath } from "./richtext-format.mjs";
+import { applyPageOperation, createPageData, initializePage } from "./page.ts";
+import { projectReadContent } from "./read-content.ts";
+import { projectReadChanges } from "./read-changes.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
+import { guardCommentIntent } from "./comment-guard.ts";
+import { textPath } from "./richtext-format.ts";
 import { editRefusalFields } from "../worker/edit-refusal.mjs";
 
 const PAGE_ID = "33333333-3333-4333-8333-333333333333";

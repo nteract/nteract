@@ -1,22 +1,22 @@
 // In-place inserts: insert_markdown, insert_image and insert_node with a
 // top-level node's id as after_node_id write into that node's block,
-// directly after it (model/insert-in-place.mjs).
+// directly after it (model/insert-in-place.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown, textPath } from "./richtext.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { imageIds } from "./image-ids.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { projectReadChanges } from "./read-changes.mjs";
-import { nativeRead } from "./native-read.mjs";
-import { documentFeatures } from "./schema-features.mjs";
-import { writeTargets } from "./agent-presence.mjs";
-import { projectComments } from "./comments.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { blockMarkdown, textPath } from "./richtext.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { imageIds } from "./image-ids.ts";
+import { projectReadContent } from "./read-content.ts";
+import { projectReadChanges } from "./read-changes.ts";
+import { nativeRead } from "./native-read.ts";
+import { documentFeatures } from "./schema-features.ts";
+import { writeTargets } from "./agent-presence.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { imageAssetUrl } from "../shared/image-assets.ts";
-import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.mjs";
+import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.ts";
 
 const PAGE = "44444444-4444-4444-8444-444444444444";
 const KEY = "main";

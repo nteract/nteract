@@ -4,8 +4,8 @@ import { randomBytes } from "node:crypto";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { setRichMarkdown } from "../model/richtext-page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { setRichMarkdown } from "../model/richtext-page.ts";
 import {
   MISSING_ANCESTOR_CASES,
   addInside,

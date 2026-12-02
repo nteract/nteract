@@ -7,13 +7,13 @@ import {
   projectPage,
   applyPageOperation,
   orderedBlockIds,
-} from "./page.mjs";
-import { projectComments } from "./comments.mjs";
+} from "./page.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { richDoc } from "./richtext.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { refusalReason } from "./edit-refusals.mjs";
-import { PagesLink, PagesImage } from "./wordgard-doc.mjs";
+import { richDoc } from "./richtext.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { refusalReason } from "./edit-refusals.ts";
+import { PagesLink, PagesImage } from "./wordgard-doc.ts";
 function page(markdown = "Hello 🌊 people") {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Test" }));
   return A.change(doc, (d) => initializePage(d, markdown));

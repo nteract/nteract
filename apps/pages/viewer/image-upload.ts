@@ -1,4 +1,4 @@
-import { markerType } from "../model/node-registry.mjs";
+import { markerType } from "../model/node-registry.ts";
 import * as A from "@automerge/automerge/slim";
 import { history } from "wordgard/history";
 import { GardSelection } from "wordgard/state";
@@ -400,9 +400,8 @@ function dataframeInsertion(file: File, asset: UploadedPageAsset) {
     title: titleFromFile(file),
   });
 
-  const nodeAttrs: Record<string, unknown> = { ...attrs };
   // An absent title is no attr at all, as insert_node writes it.
-  if (title) nodeAttrs.title = title;
+  const nodeAttrs = { ...attrs, ...(title && { title }) };
   return {
     node: PagesDataframe.of(nodeAttrs),
 

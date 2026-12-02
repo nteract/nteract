@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { projectComments } from "../model/comments.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
+import { projectComments } from "../model/comments.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import {
   attribution,

@@ -18,7 +18,7 @@
 // write produces makes the whole view malformed, rather than drawing part
 // of it.
 import { combineLatest, distinctUntilChanged, map } from "rxjs";
-import { readView } from "../model/view-record.mjs";
+import { readView } from "../model/view-record.ts";
 import { VIEW_MEDIA_TYPES } from "../shared/views.ts";
 
 export type ViewUnavailableReason =
@@ -75,7 +75,7 @@ const unavailable = (
 
 /**
  * The projection of view `viewId`'s document value `doc` (the replica's
- * `doc$`), read with the host's own reader (model/view-record.mjs readView): a
+ * `doc$`), read with the host's own reader (model/view-record.ts readView): a
  * record no host write produces is malformed, and a document that holds no
  * view yet (stored, with no revision) reads as not on this Page until its
  * first write lands.

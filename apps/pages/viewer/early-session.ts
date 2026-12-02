@@ -167,7 +167,7 @@ export function startEarlySession(win: EarlyWindowLike, now: () => number = mono
  * Start the Page's connection discovery from the head script, on a Page
  * route only. It runs beside the session check, so a Page this device has
  * never opened doesn't wait for the session answer before it asks. It also
- * asks for the Page's read-only preview (model/page-preview.mjs), which the
+ * asks for the Page's read-only preview (model/page-preview.ts), which the
  * shell may show while the editor loads (boot-preview.ts); openConnection
  * ignores that field.
  */

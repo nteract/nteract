@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import * as A from "@automerge/automerge";
-import { commentsGenesis } from "../model/comments-doc.mjs";
+import { commentsGenesis } from "../model/comments-doc.ts";
 import { changesContent } from "../worker/content-activity.mjs";
 import { commentsDocumentId } from "../worker/comments-store.mjs";
 

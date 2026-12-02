@@ -14,9 +14,9 @@ import {
   serverSessionId,
 } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { BUILD_FORMATS } from "../model/document-types.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
+import { BUILD_FORMATS } from "../model/document-types.ts";
+import { createPageData, initializePage } from "../model/page.ts";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { hostTreeOf } from "../sync/host-handle.ts";
 import { decodeFrame, encodeFrame } from "../sync/wire.ts";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";

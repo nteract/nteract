@@ -1,6 +1,6 @@
 // A pasted URL becomes a bare link: the URL as text, with a link mark whose
 // href is that same text. Markdown projects a bare link as an autolink,
-// `<url>` (model/markdown-serializer.mjs isPlainURL), and a bare link to one
+// `<url>` (model/markdown-serializer.ts isPlainURL), and a bare link to one
 // of this deployment's Pages or Projects draws as a chit (page-chits.ts).
 //
 // Only a plain-text paste converts, and only when the clipboard's text,
@@ -23,7 +23,7 @@ import { Wordgard } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
 import { history } from "wordgard/history";
 import { Code } from "wordgard/types";
-import { safeUrl } from "../model/marks.mjs";
+import { safeUrl } from "../model/marks.ts";
 import { PagesLink } from "./wordgard-model.ts";
 
 /**

@@ -21,12 +21,12 @@ import {
   listLocalPages,
   signingKeyRefused,
 } from "./session.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { applyComment } from "../model/comments.mjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
-import { COMMENTS_FEATURE } from "../model/comments-doc.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { applyComment } from "../model/comments.ts";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
+import { COMMENTS_FEATURE } from "../model/comments-doc.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { stampFeatures } from "../model/schema-features.mjs";
+import { stampFeatures } from "../model/schema-features.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { retiredCopies } from "./retired-copies.ts";
 import { decoder, encoder, entryStanding, key, store } from "./local-catalog.ts";

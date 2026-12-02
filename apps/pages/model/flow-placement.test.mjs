@@ -1,14 +1,14 @@
 // Inserts with no node anchor write into the Page's first or last block, so
-// a Page an agent builds in pieces stays one flow (model/flow-placement.mjs).
+// a Page an agent builds in pieces stays one flow (model/flow-placement.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown } from "./richtext.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { projectComments } from "./comments.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { blockMarkdown } from "./richtext.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { MAX_PASSAGE_BLOCK_LENGTH } from "./replace-match.mjs";
+import { MAX_PASSAGE_BLOCK_LENGTH } from "./replace-match.ts";
 
 const PAGE = "66666666-6666-4666-8666-666666666666";
 const KEY = "main";

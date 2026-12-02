@@ -20,7 +20,7 @@
  * (`resync_required`) rather than guess whether it is a retry; that holds
  * whether or not the write moves the document it names (revisions.mjs).
  */
-import { validNonce } from "../model/nonce.mjs";
+import { validNonce } from "../model/nonce.ts";
 import { latestRevision, REVISION_DOCS, revisionsFor } from "./revisions.mjs";
 
 /**

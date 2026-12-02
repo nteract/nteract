@@ -3,7 +3,7 @@ import { defineMachine, reject } from "../shared/machine.ts";
 import { pageState } from "./access.mjs";
 import { validTime } from "./content-activity.mjs";
 import { RECORD_STORAGE_MODES } from "../shared/record-storage.ts";
-import { storedFormUnsupported } from "../model/stored-form.mjs";
+import { storedFormUnsupported } from "../model/stored-form.ts";
 
 /**
  * @typedef {"loading" | "metadata" | "booting" | "ready" | "failed" | "abandoned"} PageStartupStateName

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { runTable } from "../shared/machine-test.ts";
 import { PAGE_CARD_KEY, PageCardWriter, pageCardWriterMachine } from "./page-card-writer.mjs";
 import { cardBucket } from "./card-bucket-fixture.mjs";
-import { cardKey } from "../model/page-card.mjs";
+import { cardKey } from "../model/page-card.ts";
 import {
   cardImageMetadata,
   cardImagePointerKey,

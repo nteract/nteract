@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown, textPath } from "./richtext.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { validateRichSpans } from "./richtext-spans.mjs";
-import { decode, encode } from "./wordgard-doc.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import { blockMarkdown, textPath } from "./richtext.ts";
+import { projectReadContent } from "./read-content.ts";
+import { validateRichSpans } from "./richtext-spans.ts";
+import { decode, encode } from "./wordgard-doc.ts";
+import { blockAddress } from "./addresses.ts";
 import { readDataframe, dataframeFor, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const pageId = "44444444-4444-4444-8444-444444444444";

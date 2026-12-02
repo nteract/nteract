@@ -4,13 +4,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage } from "./page.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
-import { EDIT_REFUSAL_REASONS, refusalReason } from "./edit-refusals.mjs";
-import { MAX_ADDRESS } from "./address-shape.mjs";
-import { MAX_NODE_ID } from "./node-ids.mjs";
-import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.mjs";
+import { applyPageOperation, createPageData, initializePage } from "./page.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
+import { EDIT_REFUSAL_REASONS, refusalReason } from "./edit-refusals.ts";
+import { MAX_ADDRESS } from "./address-shape.ts";
+import { MAX_NODE_ID } from "./node-ids.ts";
+import { MAX_BATCH_IN_PLACE_UNITS } from "./insert-in-place.ts";
 
 const PAGE = "44444444-4444-4444-8444-444444444444";
 const KEY = "main";
@@ -229,11 +229,13 @@ test("a refusal without a listed reason reads as other", () => {
 // is scanned without being added to a list here.
 const SOURCES = ["./", "../worker/"].flatMap((dir) =>
   readdirSync(new URL(dir, import.meta.url))
-    .filter((name) => name.endsWith(".mjs") && !name.endsWith(".test.mjs"))
+    .filter((name) => /\.(?:mjs|ts)$/.test(name) && !/\.(?:test|d)\.(?:mjs|ts)$/.test(name))
     .map((name) => dir + name)
-    .filter((path) => path !== "./edit-refusals.mjs")
+    .filter((path) => path !== "./edit-refusals.ts")
     .filter((path) =>
-      /edit-refusals\.mjs"|editReason:/.test(readFileSync(new URL(path, import.meta.url), "utf8")),
+      /edit-refusals\.(?:mjs|ts)"|editReason:/.test(
+        readFileSync(new URL(path, import.meta.url), "utf8"),
+      ),
     ),
 );
 test("every reason a throw site names is listed", () => {
@@ -242,7 +244,7 @@ test("every reason a throw site names is listed", () => {
     const source = readFileSync(new URL(path, import.meta.url), "utf8");
     // refused(<reason expression>, ...) and invalid(<reason>, ...): the
     // string literals in the first argument.
-    for (const call of source.matchAll(/\b(?:refused|invalid)\(\s*([^,]*?),/g)) {
+    for (const call of source.matchAll(/(?<!function )\b(?:refused|invalid)\(\s*([^,]*?),/g)) {
       const literals = [...call[1].matchAll(/"([^"]*)"/g)].map((match) => match[1]);
       if (call[1].trim() === "reason") continue;
       assert.ok(literals.length, `${path}: ${call[0]}`);

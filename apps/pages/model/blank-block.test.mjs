@@ -4,10 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockMarkdown, isBlankBlock, textPath } from "./richtext.mjs";
-import { MARK_NAMES, updateSpansConfig } from "./marks.mjs";
-import { stampSpans } from "./schema-features.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { blockMarkdown, isBlankBlock, textPath } from "./richtext.ts";
+import { MARK_NAMES, updateSpansConfig } from "./marks.ts";
+import { stampSpans } from "./schema-features.ts";
 import { encode } from "../viewer/wordgard-model.ts";
 import { PAGE_ID, pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 

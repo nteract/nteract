@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runTable } from "../shared/machine-test.ts";
-import { parseDocumentDescriptor } from "../model/document-types.mjs";
+import { parseDocumentDescriptor } from "../model/document-types.ts";
 import {
   MISSING_ATTEMPTS,
   OPEN_ATTEMPTS,

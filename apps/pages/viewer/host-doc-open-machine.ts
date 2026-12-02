@@ -1,6 +1,6 @@
 /**
  * One host-written document a Page holds, on a replica, as a state machine:
- * the Page's sources document (model/sources-doc.mjs) and each view document
+ * the Page's sources document (model/sources-doc.ts) and each view document
  * (`pages.view`). Both are read-only here: this replica syncs them and never
  * changes them.
  *
@@ -660,7 +660,7 @@ export const hostDocOpenMachine = defineMachine({
 /**
  * The `discovered` event for a discovery answer (/api/connect): what it says
  * about the sources document. `parse` reads a descriptor at a registered
- * format (model/document-types.mjs parseDocumentDescriptor).
+ * format (model/document-types.ts parseDocumentDescriptor).
  */
 export function discoveryEvent(
   connection: { documents?: Record<string, unknown> } | null | undefined,

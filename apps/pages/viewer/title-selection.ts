@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge/slim";
-import { stickyCaret, stickyCaretPosition } from "../model/sticky-caret.mjs";
+import { stickyCaret, stickyCaretPosition } from "../model/sticky-caret.ts";
 
 export type TitleDoc = A.Doc<{ title?: string; [key: string]: unknown }>;
 export type TitleCursor = { cursor: A.Cursor; before: boolean };

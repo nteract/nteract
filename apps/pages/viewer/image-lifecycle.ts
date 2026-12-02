@@ -1,5 +1,5 @@
 import { themeStore } from "./theme.ts";
-import { safeUrl } from "../model/marks.mjs";
+import { safeUrl } from "../model/marks.ts";
 
 export type ImagePhase = "idle" | "preferred" | "fallback" | "ready" | "failed";
 export type ImageRequestToken = Record<string, never>;

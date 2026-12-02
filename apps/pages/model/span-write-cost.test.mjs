@@ -6,8 +6,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage } from "./page.mjs";
-import { projectReadContent } from "./read-content.mjs";
+import { applyPageOperation, createPageData, initializePage } from "./page.ts";
+import { projectReadContent } from "./read-content.ts";
 
 const pageId = "77777777-7777-4777-8777-777777777777";
 const item = (i) =>

@@ -7,7 +7,7 @@ import { Catalog, Page } from "./index.mjs";
 import { documentMutation, operationKey, recoverDocumentMutations } from "./mutations.mjs";
 import { headsFor } from "./revisions.mjs";
 import { plainStub } from "./plain-stub.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 
 class Storage {
   values = new Map();

@@ -9,13 +9,13 @@ import {
   stateAt,
   transition,
   writeTargets,
-} from "./agent-presence.mjs";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.mjs";
-import { textPath } from "./richtext.mjs";
+} from "./agent-presence.ts";
+import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import { textPath } from "./richtext.ts";
 import { readTool } from "../worker/tool-reads.mjs";
 import { revisionTable } from "../worker/revisions-fixture.mjs";
-import { resolvePeerSelection } from "./presence.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
+import { resolvePeerSelection } from "./presence.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
 
 const target = [{ kind: "block", block_id: "b" }];
 const read = (at) => ({ type: "read", at, targets: target });

@@ -1,13 +1,13 @@
 // The editor's view of the Pages document model. The schema, node and mark
-// types and the span codec live in model/wordgard-doc.mjs, which the Worker
+// types and the span codec live in model/wordgard-doc.ts, which the Worker
 // shares; this module re-exports them and adds the editor's DOM-only helpers.
 import { parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
-import { DATAFRAME_ATTR, plainAttrs } from "../model/wordgard-doc.mjs";
+import { DATAFRAME_ATTR, plainAttrs } from "../model/wordgard-doc.ts";
 import { VIEW_ATTR } from "../shared/views.ts";
 import { normalizePastedHTML, unwrapPastedAsides } from "./clipboard-html.ts";
 import { COPY_ATTR, stripCopyMarkers } from "./copy-registry.ts";
 
-export * from "../model/wordgard-doc.mjs";
+export * from "../model/wordgard-doc.ts";
 
 export type ForeignDataframeRef = { src: string; pageId: string; assetId: string };
 

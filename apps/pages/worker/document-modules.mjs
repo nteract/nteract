@@ -1,9 +1,9 @@
 // @ts-check
-import { blockChangeRefusal } from "../model/block-shape.mjs";
-import { commentsGenesis } from "../model/comments-doc.mjs";
-import { documentFeatures } from "../model/schema-features.mjs";
-import { sourcesGenesis } from "../model/sources-doc.mjs";
-import { viewGenesis } from "../model/view-doc.mjs";
+import { blockChangeRefusal } from "../model/block-shape.ts";
+import { commentsGenesis } from "../model/comments-doc.ts";
+import { documentFeatures } from "../model/schema-features.ts";
+import { sourcesGenesis } from "../model/sources-doc.ts";
+import { viewGenesis } from "../model/view-doc.ts";
 import { SOURCES_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
 import { BLOCKING, commentAdmission } from "../sync/comments.ts";
 import { Refusal } from "../sync/host.ts";
@@ -56,11 +56,11 @@ import { COMMENTS_LABEL } from "./comments-store.mjs";
 // source its sources document, and one document per view it holds.
 //
 // A module is host code. The browser bundle reads the type registry
-// (model/document-types.mjs) and never imports this file.
+// (model/document-types.ts) and never imports this file.
 //
 // Members, and who asks:
 //
-//   type            the registered document type (model/document-types.mjs)
+//   type            the registered document type (model/document-types.ts)
 //   kind            the short name PlainSync registers a document under, and
 //                   the name logs, revision storage and journal entries use
 //   revisionLetter  the first letter of the document's revision handles
@@ -124,7 +124,7 @@ export const PAGE_MODULE = Object.freeze({
   writeAction: "page.write",
   hostMessages: true,
   /**
-   * The block shape the changes leave (model/block-shape.mjs). A refusal is
+   * The block shape the changes leave (model/block-shape.ts). A refusal is
    * not fatal: an out-of-shape block is a client bug, so the socket stays
    * open and the principal is not blocked. Host writes produce valid blocks
    * and skip this check.
@@ -169,7 +169,7 @@ export const COMMENTS_MODULE = Object.freeze({
   },
 });
 
-/** The Page's named sources (model/sources-doc.mjs): written by the host
+/** The Page's named sources (model/sources-doc.ts): written by the host
  * alone, from edit_page set_source. A browser reads it; a browser frame that
  * changes it is refused, not stripped, so a client bug shows up as a
  * refusal and leaves nothing behind.
@@ -188,7 +188,7 @@ export const SOURCES_MODULE = Object.freeze({
   derived: Object.freeze({ label: SOURCES_LABEL, genesis: sourcesGenesis }),
 });
 
-/** One of the Page's views (model/view-doc.mjs): written by the host alone,
+/** One of the Page's views (model/view-doc.ts): written by the host alone,
  * from edit_page set_view, and read-only to browsers like the sources
  * document. A view carries its own decimal `revision` in the document, which
  * set_view checks and its receipt returns as `view_revision`, so the agent

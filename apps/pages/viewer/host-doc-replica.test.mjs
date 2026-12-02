@@ -16,9 +16,9 @@ import { until } from "../sync/test-helpers.mjs";
 import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
 import { PAGE_FAMILY_MODULES } from "../worker/document-modules.mjs";
 import { PlainSync, treeOf } from "../worker/plain-sync.mjs";
-import { BUILD_FEATURES } from "../model/schema-features.mjs";
-import { readableFormats } from "../model/document-types.mjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
+import { BUILD_FEATURES } from "../model/schema-features.ts";
+import { readableFormats } from "../model/document-types.ts";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { MISSING_ATTEMPTS, lookAgainDelay, retryDelay } from "./host-doc-open-machine.ts";
 import {
   LOOKUP_TIMEOUT_MS,

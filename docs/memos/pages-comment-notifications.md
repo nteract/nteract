@@ -118,7 +118,7 @@ host before it shows a preview, as `search_pages` does for a shared hit.
 The writer of a message is an **actor**: the account, the driver, and the
 agent name when the client gave one. A person writes from the browser; any
 other driver is an agent acting for the account
-([comment-actor.mjs](../../apps/pages/model/comment-actor.mjs)).
+([comment-actor.ts](../../apps/pages/model/comment-actor.ts)).
 
 A message a person wrote from the browser never notifies that person. For
 every other message:
@@ -183,7 +183,7 @@ The host picks a thread's newest message without a clock too. Automerge
 names each message by the operation that created it, and a writer's next
 operation is numbered above every one it has seen. A reply therefore sorts
 after the message it answers whatever either clock says
-([comment-order.mjs](../../apps/pages/model/comment-order.mjs)). Message
+([comment-order.ts](../../apps/pages/model/comment-order.ts)). Message
 times are for display. An author's clock orders nothing.
 
 ### Fences and removal

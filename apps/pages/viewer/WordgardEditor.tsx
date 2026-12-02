@@ -34,7 +34,7 @@ const TABLE_COMMANDS: Record<
   "column-delete": [deleteColumn],
 };
 import { CODE_LANGUAGES, codeHighlighting } from "./code-highlight.ts";
-import { validAlignment, ALIGNMENTS } from "../model/node-registry.mjs";
+import { validAlignment, ALIGNMENTS } from "../model/node-registry.ts";
 import { MobileBar } from "./MobileBar.tsx";
 import { paragraphTargets, registerMobilePassages } from "./mobile-passage.ts";
 import { mobileCommentScope } from "./mobile-comment.ts";
@@ -1671,10 +1671,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
       onChange={(event) => {
         const editor = view.current;
         const selection = editor && selectedImage(editor.state);
-        if (!editor?.editable || !selection || !selection.node.isLeaf) return;
+        if (!editor?.editable || !selection || !selection.node.is(PagesImage)) return;
         const align = event.target.value;
-        const currentParam = selection.node.param as Record<string, unknown>;
-        const attrs = { ...currentParam };
+        const attrs = { ...selection.node.param };
         if (align === "inline") delete attrs.align;
         else attrs.align = align;
         const node = PagesImage.of(attrs, selection.node.marks);

@@ -6,7 +6,7 @@ import { GardState, Transaction } from "wordgard/state";
 import { Command, enter, toggleList } from "wordgard/command";
 import { bulletList, orderedList } from "wordgard/schema";
 import { history, undo, redo } from "wordgard/history";
-import { textPath, blockMarkdown, validateRich } from "../model/richtext.mjs";
+import { textPath, blockMarkdown, validateRich } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import {
   schema,

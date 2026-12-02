@@ -1,6 +1,6 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { changeHistory, projectReadChanges } from "../model/read-changes.mjs";
+import { changeHistory, projectReadChanges } from "../model/read-changes.ts";
 import { MAX_READ_BYTES, budgetAdvice } from "./tool-reads.mjs";
 
 /**
@@ -105,7 +105,7 @@ export async function readChangesTool(doc, args, options) {
     const history = writers ? changeHistory(doc, since) : undefined;
     const resolve = writers && history?.changes ? await writers(history.changes) : undefined;
     const typedCommentsDoc =
-      /** @type {import("@automerge/automerge").Doc<import("../model/comments.mjs").CommentsDoc> | null | undefined} */ (
+      /** @type {import("@automerge/automerge").Doc<import("../model/comments.ts").CommentsDoc> | null | undefined} */ (
         /** @type {unknown} */ (commentsDoc)
       );
     const {

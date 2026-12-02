@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readRevision } from "./operation-journal.mjs";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { applyComment, projectComments } from "../model/comments.mjs";
-import { commentsGenesis } from "../model/comments-doc.mjs";
-import { guardCommentIntent, passageComment } from "../model/comment-guard.mjs";
-import { textPath } from "../model/richtext.mjs";
-import { blockAddress } from "../model/addresses.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { applyComment, projectComments } from "../model/comments.ts";
+import { commentsGenesis } from "../model/comments-doc.ts";
+import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
+import { textPath } from "../model/richtext.ts";
+import { blockAddress } from "../model/addresses.ts";
 import { COMMENTS_DOC, documentMutation, PAGE_DOC } from "./mutations.mjs";
 import { headsFor } from "./revisions.mjs";
 

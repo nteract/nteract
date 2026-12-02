@@ -1,6 +1,6 @@
 // Links to headings, in the browser: reading a fragment, telling an in-app
 // link from an outside one, finding a heading's element, and the state of a
-// scroll to it. Anchors themselves come from model/heading-anchors.mjs.
+// scroll to it. Anchors themselves come from model/heading-anchors.ts.
 //
 // This module reaches neither Automerge nor the editor, so the shell
 // (main.tsx) can import it before the editor chunk loads.

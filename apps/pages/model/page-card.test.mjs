@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { blockAddress } from "./addresses.ts";
 import {
   CARD_BLOCKS_MAX_BYTES,
   CARD_BUILDER_VERSION,
@@ -16,8 +16,8 @@ import {
   pageCard,
   readStoredCard,
   sizeWithin,
-} from "./page-card.mjs";
-import { pagePreview } from "./page-preview.mjs";
+} from "./page-card.ts";
+import { pagePreview } from "./page-preview.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 const asset = `/api/pages/${pageId}/assets/${"a".repeat(64)}`;

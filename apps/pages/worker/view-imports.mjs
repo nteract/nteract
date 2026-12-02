@@ -9,9 +9,9 @@ import {
   isExecutableView,
 } from "../shared/anywidget-view.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
-import { readSource } from "../model/sources-doc.mjs";
-import { boundVersion } from "../model/view-doc.mjs";
-import { fail } from "../model/view-record.mjs";
+import { readSource } from "../model/sources-doc.ts";
+import { boundVersion } from "../model/view-doc.ts";
+import { fail } from "../model/view-record.ts";
 import { withTimeout } from "./catalog-index.mjs";
 
 /**
@@ -202,10 +202,10 @@ const UNCHECKED = {
 };
 
 /**
- * The import check of a set_view `op` (as model/view-doc.mjs
+ * The import check of a set_view `op` (as model/view-doc.ts
  * validateViewOperation returns it) before it is written. A view can import
  * the host's libraries: every save of an executable view records the host's
- * catalog on it (model/view-doc.mjs setView). `readImports` is a
+ * catalog on it (model/view-doc.ts setView). `readImports` is a
  * createModuleReader reader.
  *
  * A module view with a static import that can't resolve is refused with
@@ -323,7 +323,7 @@ export async function viewImportCheck(
 
 /**
  * The import warnings a set_source batch gives its edits: for each stored
- * executable view in `views` (model/view-record.mjs readView records) whose
+ * executable view in `views` (model/view-record.ts readView records) whose
  * module or import follows a source the batch points at new JavaScript, the
  * view's check with the batch's assets, every finding a warning. Returns one
  * list per operation; a view's warnings go on the first operation that

@@ -13,7 +13,7 @@
  * for the operations only they call. An operation with none takes no arguments.
  */
 import { CLEAR, QUEUE_ARGUMENTS, QUEUE_OPERATION, SEARCH_TOOL, tools } from "../mcp.mjs";
-import { SETTABLE_ATTRS } from "../model/node-registry.mjs";
+import { SETTABLE_ATTRS } from "../model/node-registry.ts";
 import { HttpError } from "./auth.mjs";
 
 /**

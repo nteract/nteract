@@ -97,7 +97,7 @@ export const LIBRARY_DEVICE_VERSION = 1;
 export const LIBRARY_DEVICE_PREFIX = "library/";
 /** The most rows a record keeps: list_pages' first page in the library. */
 export const DEVICE_ROWS_MAX = 50;
-/** The longest title a record keeps, in code points (model/page-card.mjs
+/** The longest title a record keeps, in code points (model/page-card.ts
  * CARD_TITLE_MAX). */
 export const DEVICE_TITLE_MAX = 300;
 /** The largest card a record keeps, as UTF-8 JSON. Stored cards are at most

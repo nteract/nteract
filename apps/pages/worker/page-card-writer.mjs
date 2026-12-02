@@ -46,7 +46,7 @@ import { acceptedTime, validTime } from "./content-activity.mjs";
  */
 
 /**
- * Writing a Page's card (model/page-card.mjs) to the Page assets bucket.
+ * Writing a Page's card (model/page-card.ts) to the Page assets bucket.
  *
  * Only a content-activity flush (content-activity.mjs) asks for a write. It
  * runs at most once a minute per Page, from a live request, after the

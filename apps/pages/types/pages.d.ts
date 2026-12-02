@@ -157,7 +157,7 @@ export interface PageBlock {
 }
 
 export interface PageDoc {
-  schema?: string;
+  schema?: { features?: string[] };
   format?: number;
   page_id?: string;
   title?: string;

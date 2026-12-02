@@ -1,6 +1,6 @@
 import { ANYWIDGET_MEDIA_TYPE, MODULE_MEDIA_TYPE } from "./anywidget-view.ts";
 // A Page's views: charts and anywidgets stored each in its own `pages.view` document
-// (model/view-doc.mjs), placed in the Page body by a `view` node. These are
+// (model/view-doc.ts), placed in the Page body by a `view` node. These are
 // the limits and names the host, the model, the tool schemas (mcp.mjs) and
 // the viewer share.
 

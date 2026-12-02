@@ -14,7 +14,7 @@ import {
 } from "./sharing-projection.ts";
 import { LinkAccess } from "./LinkAccess.tsx";
 import { MemberPicker } from "./MemberPicker.tsx";
-import { pageMarkdown } from "../model/markdown-export.mjs";
+import { pageMarkdown } from "../model/markdown-export.ts";
 import { copyLinkPath, readPageRoute } from "../shared/routes.ts";
 import { sessionTitle } from "./address-slug.ts";
 
@@ -67,7 +67,7 @@ export type SharingControlsSession = import("./sharing-access.ts").SharingSessio
   hidden?: boolean;
   subscribe?: (listener: () => void) => () => void;
   snapshot?: () => { title?: string } | null | undefined;
-  markdownProjection?: () => import("../model/markdown-export.mjs").ProjectedPage | null;
+  markdownProjection?: () => import("../model/markdown-export.ts").ProjectedPage | null;
 };
 export type SharingControlsProps = {
   session: SharingControlsSession;

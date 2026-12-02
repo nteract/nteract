@@ -28,7 +28,7 @@
 import { validPageId } from "./registration.mjs";
 import { validSpaceId } from "./spaces.mjs";
 import { enqueueUsage } from "./usage-store.mjs";
-import { EDIT_REFUSAL_REASONS } from "../model/edit-refusals.mjs";
+import { EDIT_REFUSAL_REASONS } from "../model/edit-refusals.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
@@ -478,7 +478,7 @@ export function usageEvent({
     outcome: outcomeOf(outcome),
     status: typeof status === "number" && Number.isSafeInteger(status) ? status : undefined,
     error_code: outcomeOf(errorCode),
-    // A listed reason only (model/edit-refusals.mjs), never a message.
+    // A listed reason only (model/edit-refusals.ts), never a message.
     error_reason:
       typeof errorReason === "string" && EDIT_REFUSAL_REASONS.includes(errorReason)
         ? errorReason

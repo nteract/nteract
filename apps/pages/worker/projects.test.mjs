@@ -11,7 +11,7 @@ import {
   sealCursor,
 } from "./catalog-index.mjs";
 import { validSpaceId } from "./spaces.mjs";
-import { MAX_DEPTH, deriveLocation } from "../model/location.mjs";
+import { MAX_DEPTH, deriveLocation } from "../model/location.ts";
 import { locationEntries } from "./catalog-location.mjs";
 import { tools } from "../mcp.mjs";
 import { invokeProjectApi, withBrowserLinks } from "./project-api.mjs";

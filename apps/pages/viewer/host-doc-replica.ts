@@ -11,7 +11,7 @@
 // stay in the tab's replica database, the same as the Page's and comments'
 // synced bytes.
 import { BehaviorSubject, asyncScheduler, timer } from "rxjs";
-import { parseDocumentDescriptor } from "../model/document-types.mjs";
+import { parseDocumentDescriptor } from "../model/document-types.ts";
 import { Store } from "./store.ts";
 import { monotonicNow } from "./monotonic.ts";
 import { discoveryEvent, hostDocOpenMachine } from "./host-doc-open-machine.ts";

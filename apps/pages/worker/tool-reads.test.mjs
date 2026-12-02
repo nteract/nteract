@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, projectPage, applyPageOperation } from "../model/page.mjs";
+import { createPageData, initializePage, projectPage, applyPageOperation } from "../model/page.ts";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
-import { projectReadComments } from "../model/read-comments.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
-import { readTargets } from "../model/agent-presence.mjs";
+import { projectReadComments } from "../model/read-comments.ts";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { readTargets } from "../model/agent-presence.ts";
 import { PageActivity } from "./page-activity.mjs";
 import { readTool } from "./tool-reads.mjs";
 import { revisionTable } from "./revisions-fixture.mjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
-import { authorOf } from "../model/author.mjs";
+import { authorOf } from "../model/author.ts";
 function fixture(t, markdown = "# First\n\nKeep this passage.\n\n# Second\n\nOther content.") {
   let doc = A.from(createPageData({ pageId: "read-fixture", title: "Read fixture" }));
   // The heads before the content: a revision the fixture Page has moved past.

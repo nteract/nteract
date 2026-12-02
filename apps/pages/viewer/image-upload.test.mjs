@@ -9,7 +9,7 @@ import { Command } from "wordgard/command";
 import { createWordgardBinding } from "./wordgard-binding.ts";
 import { projectChanges } from "./wordgard-projection.ts";
 import { schema, encode, decode, PagesImage, Paragraph } from "./wordgard-model.ts";
-import { blockMarkdown, textPath, validateRich } from "../model/richtext.mjs";
+import { blockMarkdown, textPath, validateRich } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import { IMAGE_MAX_BYTES, imageAssetUrl } from "../shared/image-assets.ts";
 import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";

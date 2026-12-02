@@ -6,7 +6,7 @@
 import * as A from "@automerge/automerge";
 
 export { PageSession } from "./session.ts";
-export { orderedBlockIds } from "../model/order.mjs";
+export { orderedBlockIds } from "../model/order.ts";
 export { captureCommentDraft, sendCommentDraft } from "./comment-draft.ts";
 export {
   isEmptyPage,

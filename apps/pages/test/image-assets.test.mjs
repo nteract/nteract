@@ -11,7 +11,7 @@ import {
   serverSessionId,
 } from "@nteract/session";
 import { createAuthFixture } from "../auth-fixtures.mjs";
-import { MEMBER_FORMATS } from "../model/document-types.mjs";
+import { MEMBER_FORMATS } from "../model/document-types.ts";
 import worker, { Page } from "../worker/index.mjs";
 import { DocumentPolicy } from "../worker/policy.mjs";
 import {

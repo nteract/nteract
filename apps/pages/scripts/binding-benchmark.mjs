@@ -27,8 +27,8 @@ import { performance } from "node:perf_hooks";
 import * as A from "@automerge/automerge";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
 import { Command, insertLineBreak, insertText } from "wordgard/command";
-import { schema } from "../model/wordgard-doc.mjs";
-import { setRichMarkdown } from "../model/richtext-page.mjs";
+import { schema } from "../model/wordgard-doc.ts";
+import { setRichMarkdown } from "../model/richtext-page.ts";
 import { projectChanges } from "../viewer/wordgard-projection.ts";
 
 const pages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

@@ -7,13 +7,13 @@ import {
   orderedBlockIds,
   projectPage,
   applyPageOperation,
-} from "./page.mjs";
-import { projectComments } from "./comments.mjs";
+} from "./page.ts";
+import { projectComments } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { textPath, richDoc } from "./richtext.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { projectReadContent } from "./read-content.mjs";
+import { textPath, richDoc } from "./richtext.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { projectReadContent } from "./read-content.ts";
 import { SHAPES, pageWithSpans } from "../test/address-inputs.mjs";
 
 function fixture(markdown = "First passage.\n\nKeep **target** unchanged.\n\nLast passage.") {

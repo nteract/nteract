@@ -1,9 +1,9 @@
 // @ts-check
 import * as A from "@automerge/automerge";
-import { assertDocumentLimits, assertIntentSize } from "../model/limits.mjs";
-import { openingTitleWarning } from "../model/title-warning.mjs";
-import { guardPassageEdits, PASSAGE_OPS } from "../model/passage-edits.mjs";
-import { requireSupportedSchema } from "../model/schema-features.mjs";
+import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
+import { openingTitleWarning } from "../model/title-warning.ts";
+import { guardPassageEdits, PASSAGE_OPS } from "../model/passage-edits.ts";
+import { requireSupportedSchema } from "../model/schema-features.ts";
 import {
   INTERNAL_PREFIX,
   inspectOperation,
@@ -201,7 +201,7 @@ const requiredRevision = (args) => {
  * depends on, or undefined for one that depends on none; edit_page requires
  * one. A named revision is fenced by the journal's horizon (fencedHeads),
  * then checked: `guard(args, baseHeads)` replaces the exact-heads check for
- * a guarded intent (comments use model/comment-guard.mjs). `receiptFields
+ * a guarded intent (comments use model/comment-guard.ts). `receiptFields
  * (plan)` adds fields to a new intent's receipt, computed after the guard
  * and minting through `plan`; they're journaled, so an exact retry returns
  * them unchanged. `onHeads(heads)` receives the document heads the receipt

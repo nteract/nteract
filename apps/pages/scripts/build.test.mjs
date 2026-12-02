@@ -172,8 +172,8 @@ for (const fails of [true, false])
         ])
           write(`scripts/${name}`, readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
         write(
-          "model/document-types.mjs",
-          readFileSync(new URL("../model/document-types.mjs", import.meta.url), "utf8"),
+          "model/document-types.ts",
+          readFileSync(new URL("../model/document-types.ts", import.meta.url), "utf8"),
         );
         // The output frame's build is stubbed; the Worker's bytes land in dist.
         write(

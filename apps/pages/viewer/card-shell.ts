@@ -4,7 +4,7 @@
 //
 // The shell never copies the live editor, so no caret, selection, presence,
 // comment highlight or toolbar can reach an image. It renders the blocks the
-// JSON card holds (model/page-card.mjs cardContent), cut to their first
+// JSON card holds (model/page-card.ts cardContent), cut to their first
 // top-level nodes, in a same-origin iframe sized to the card. The iframe has
 // the app's own stylesheets and its own root, so it can draw light and dark
 // whatever this tab shows. It sits fixed at the viewport's corner with
@@ -20,8 +20,8 @@
 import * as A from "@automerge/automerge/slim";
 import { Wordgard } from "wordgard/editor";
 import { filter, firstValueFrom, interval, race, take, timer } from "rxjs";
-import { cardContent } from "../model/page-card.mjs";
-import { textPath } from "../model/richtext-format.mjs";
+import { cardContent } from "../model/page-card.ts";
+import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig } from "./wordgard-page-config.ts";
 import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";

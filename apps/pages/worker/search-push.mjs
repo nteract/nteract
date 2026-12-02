@@ -7,7 +7,7 @@
  * A push names every section row of the Page in document order (`order`) and
  * carries the text of only the rows the host believes the recipient lacks
  * (`rows`). Each row's key is its section hash from
- * model/search-sections.mjs, so an unchanged section, even one that moved,
+ * model/search-sections.ts, so an unchanged section, even one that moved,
  * is never sent again. The host knows what it last pushed only while it
  * stays loaded; without that knowledge it sends the order alone, and the
  * recipient answers with the keys it is missing, which `rowsForMissing`
@@ -25,7 +25,7 @@
  * recipient's index holds; `planSync`, `aheadRecord` and `settledRecord`
  * plan one sync pass over it, which worker/search-push-writer.mjs runs.
  */
-import { SEARCH_BUILDER_VERSION } from "../model/search-sections.mjs";
+import { SEARCH_BUILDER_VERSION } from "../model/search-sections.ts";
 import { memberRow, pageState } from "./authz.mjs";
 
 /**
@@ -245,7 +245,7 @@ function push(
  * contentUpdatedAt, aclRevision, lifecycleRevision, state, known }`, where
  * `title` is the title as listings store it (catalogTitle in
  * worker/catalog.mjs; the index refuses a longer one),
- * `sections` is model/search-sections.mjs's output, `contentUpdatedAt` the
+ * `sections` is model/search-sections.ts's output, `contentUpdatedAt` the
  * host's content time or null when it has none, the revisions are the Page
  * host's `metadata.acl.revision` and `metadata.lifecycleRevision`, `state`
  * the host's nextPushState for this content, and `known` the Set of keys

@@ -73,7 +73,7 @@ const ROWS = [
   ["/projects", null],
   ["/pages", null],
   ["/", null],
-  // Unsafe schemes and malformed text never count (model/marks.mjs safeUrl).
+  // Unsafe schemes and malformed text never count (model/marks.ts safeUrl).
   ["javascript:alert(1)", null],
   ["JaVaScRiPt:alert(1)", null],
   [`javascript:location='/p/${id}'`, null],

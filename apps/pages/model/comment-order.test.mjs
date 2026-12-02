@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { byCreated, createdOrder } from "./comment-order.mjs";
+import { byCreated, createdOrder } from "./comment-order.ts";
 
 test("messages order by the operation that created them, not by any field", () => {
   let doc = A.from({ messages: {} });

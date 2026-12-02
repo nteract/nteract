@@ -19,8 +19,8 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { textPath } from "../model/richtext.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
+import { textPath } from "../model/richtext.ts";
 import { expect } from "@playwright/test";
 import { eventually, plainPeer } from "./plain-peer.mjs";
 

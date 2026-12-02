@@ -1,9 +1,9 @@
-import { applyPageOperation } from "./page.mjs";
-import { nodeAddresses } from "./addresses.mjs";
+import { applyPageOperation } from "./page.ts";
+import { nodeAddresses } from "./addresses.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { textPath, blockMarkdown } from "./richtext.mjs";
+import { textPath, blockMarkdown } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
 
 function fixture(markdown, extra = { future: "opaque", enabled: false, count: 2, empty: null }) {

@@ -30,7 +30,7 @@ import {
   INLINE_SOURCE_MAX_BYTES,
   INLINE_SOURCE_MEDIA_TYPES,
 } from "./shared/sources.ts";
-import { richContentGuide, typedReadFields } from "./model/rich-content-guide.mjs";
+import { richContentGuide, typedReadFields } from "./model/rich-content-guide.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { searchIndexEnabled } from "./worker/search-gate.mjs";
 import { SEARCH_GUIDE_PATH, searchGuide, searchGuideIndex } from "./agent-search-guide.mjs";

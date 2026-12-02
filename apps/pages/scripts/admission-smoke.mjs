@@ -11,7 +11,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
 } from "./smoke-harness.ts";
-import { BUILD_FORMATS } from "../model/document-types.mjs";
+import { BUILD_FORMATS } from "../model/document-types.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-admission-browser" });
 const celldLog = process.env.PAGES_CELLD_LOG;

@@ -32,11 +32,11 @@ import {
   wordgardHistory,
   wordgardListStarts,
 } from "./wordgard-binding.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { orderedBlockIds } from "../model/order.mjs";
-import { textPath } from "../model/richtext.mjs";
-import { updateSpansConfig } from "../model/marks.mjs";
-import { stampSpans } from "../model/schema-features.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { orderedBlockIds } from "../model/order.ts";
+import { textPath } from "../model/richtext.ts";
+import { updateSpansConfig } from "../model/marks.ts";
+import { stampSpans } from "../model/schema-features.ts";
 import { PAGE_ID, pageTreeArbitrary, toWordgardTree } from "../test/random-page-tree.mjs";
 import { fuzzDepth, fuzzParameters as parameters } from "../test/fuzz-parameters.mjs";
 import { freeing } from "../test/free-docs.mjs";

@@ -6,9 +6,9 @@ import { GardState, GardSelection, Transaction } from "wordgard/state";
 import { Command, deleteUnit, enter, setTextblockType, toggleList } from "wordgard/command";
 import { history, undo } from "wordgard/history";
 import { blockquote, bulletList, code, codeBlock, heading, orderedList } from "wordgard/schema";
-import { textPath, blockMarkdown, validateRich } from "../model/richtext.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { projectComments } from "../model/comments.mjs";
+import { textPath, blockMarkdown, validateRich } from "../model/richtext.ts";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
+import { projectComments } from "../model/comments.ts";
 import { comment as addComment, newCommentsDoc } from "../model/comments-test-support.mjs";
 import {
   schema,

@@ -11,7 +11,7 @@ import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge
 import { PageSession } from "./session.ts";
 import { encodeSnapshot, listLocalPages, readLocalPage, writeLocalPage } from "./local-pages.ts";
 import { store } from "./local-catalog.ts";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const AGENT = "bb".repeat(16);

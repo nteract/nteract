@@ -36,7 +36,7 @@
 // whose answers it drops; the next hover after the release opens it again.
 //
 // A link whose text is formatted draws as one element in the editor
-// (PagesLink's rank, model/wordgard-doc.mjs) and in the preview
+// (PagesLink's rank, model/wordgard-doc.ts) and in the preview
 // (PagePreview.tsx). Should it ever draw as several sibling fragments, the
 // contiguous fragments with one href are one link here (linkRun): one
 // target, and crossing between them keeps the card.

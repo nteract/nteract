@@ -1,12 +1,12 @@
 // @ts-check
 import { cbor } from "../shared/cbor.ts";
-import { authorOf, boundedWriter } from "../model/author.mjs";
+import { authorOf, boundedWriter } from "../model/author.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesDurableObjectStorage} PagesDurableObjectStorage
  * @typedef {import("../types/pages.d.ts").PagesAgentAssertion} PagesAgentAssertion
- * @typedef {import("../model/author.mjs").AuthorIdentity} AuthorIdentity
- * @typedef {import("../model/author.mjs").StoredAuthor} StoredAuthor
+ * @typedef {import("../model/author.ts").AuthorIdentity} AuthorIdentity
+ * @typedef {import("../model/author.ts").StoredAuthor} StoredAuthor
  * @typedef {StoredAuthor & { via: "tool" | "sync" }} ResolvedWriter
  * @typedef {{ actor: string; author?: string | null }} DecodedChangeWriter
  * @typedef {{ principal?: string; displayName?: string; driver?: string } | null | undefined} ActorClaim
@@ -16,7 +16,7 @@ import { authorOf, boundedWriter } from "../model/author.mjs";
 // (worker/mutations.mjs) authors its change under a fresh host actor, the
 // Page host's persisted prefix and 8 random bytes, and sets the change's own
 // Automerge `author` to its writer id. The id names one record under
-// `plain/writer/<id>`: the authorOf shape (model/author.mjs) of the
+// `plain/writer/<id>`: the authorOf shape (model/author.ts) of the
 // authenticated account and the agent labels its client sent, bounded by
 // WRITER_LIMITS. The id is the first 8 bytes of the SHA-256 of that record,
 // so a writer is stored once however many edits it makes, and a retry

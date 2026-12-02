@@ -1,9 +1,9 @@
 // @ts-check
 // What an edit_page refusal adds to its answer: why it was refused and which
-// operation refused it (model/edit-refusals.mjs). errorResponse (auth.mjs)
+// operation refused it (model/edit-refusals.ts). errorResponse (auth.mjs)
 // spreads these fields into the answer it writes.
-import { ADDRESS_PATTERN, MAX_ADDRESS } from "../model/address-shape.mjs";
-import { refusalReason } from "../model/edit-refusals.mjs";
+import { ADDRESS_PATTERN, MAX_ADDRESS } from "../model/address-shape.ts";
+import { refusalReason } from "../model/edit-refusals.ts";
 
 /**
  * @typedef {{

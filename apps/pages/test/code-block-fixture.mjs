@@ -10,8 +10,8 @@ import { GardState, GardSelection, Transaction } from "wordgard/state";
 import { Command } from "wordgard/command";
 import { history } from "wordgard/history";
 import { codeBlock } from "wordgard/schema";
-import { textPath, blockMarkdown, validateRich } from "../model/richtext.mjs";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
+import { textPath, blockMarkdown, validateRich } from "../model/richtext.ts";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import { schema, decode, CodeBlockLanguage } from "../viewer/wordgard-model.ts";
 import { createWordgardBinding, wordgardCodeNewlines } from "../viewer/wordgard-binding.ts";
 

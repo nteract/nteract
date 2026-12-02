@@ -159,7 +159,7 @@ reads project `[Unsupported node: <type>]`.
 Ordered lists are stored without a start number, so every list starts at 1.
 A Markdown write whose list starts elsewhere keeps the items and renumbers
 them. The write's receipt carries a `list_numbers_reset` warning
-([list-start-warning.mjs](model/list-start-warning.mjs)): each such list's
+([list-start-warning.ts](model/list-start-warning.ts)): each such list's
 `start` and the start of its first item's text (`first_item`), capped at 32
 lists (`lists_truncated`). It covers `create_page`, `insert_markdown` and
 `replace_nodes`. The editor resets a typed start to 1 too
@@ -239,7 +239,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   `replace_match`, `format_match` and `set_node`, which work on native spans
   and block markers; Markdown is for reading, for writing whole blocks, and
   for `replacement_markdown`'s inline formatting.
-- **Agent guidance:** [`model/rich-content-guide.mjs`](model/rich-content-guide.mjs)
+- **Agent guidance:** [`model/rich-content-guide.ts`](model/rich-content-guide.ts)
   writes the rich-content paragraph in the MCP server instructions, the
   `markdown` parameter description and `/llms.txt` from `marks.json`,
   `features.json` and [`shared/code-languages.ts`](shared/code-languages.ts).
@@ -251,7 +251,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   A Page that uses one carries a stamp at its document root,
   `schema: { features: [...] }`, sorted and never shrinking. Unstamped Pages
   use only the baseline, so no Page10 document needs a migration.
-  [`model/schema-features.mjs`](model/schema-features.mjs) holds the rules:
+  [`model/schema-features.ts`](model/schema-features.ts) holds the rules:
 
   | Who | Rule |
   | --- | --- |
@@ -271,7 +271,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   Cmd/Ctrl+K edits. Incoming edits update or dismiss the link control, and URL
   policy applies both to stored content and navigation.
 - **Heading links:**
-  - *Anchors (`model/heading-anchors.mjs`):* computed on read from stored spans
+  - *Anchors (`model/heading-anchors.ts`):* computed on read from stored spans
     (nothing is stored, so no schema feature or migration is needed, and
     renaming a heading changes its anchor). Each slug lowercases visible text,
     drops punctuation and symbols, collapses whitespace runs to one hyphen,
@@ -317,7 +317,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     CSS draws glyphs (`::after` mask, empty alt, RTL-flipped), keeping widgets
     out of the editor so caret, selection, end-typing, and copy behave normally.
     `PagesLink` uses Wordgard's link rank and nests outside bold, italic,
-    strike, code, and highlight (`model/wordgard-doc.mjs`; stored spans keep
+    strike, code, and highlight (`model/wordgard-doc.ts`; stored spans keep
     their mark order), and `PagePreview.tsx` (`joinLinks`) joins host-rendered
     fragments so each link draws as one element with one glyph.
   - *Hover card (`viewer/PageLinkCard.tsx`, `viewer/page-link-card.ts`):*
@@ -394,7 +394,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   stay text; HTML takes the HTML path. Undo first takes the link off, then
   the text. Markdown reads a bare link as an autolink, `<url>`, and agents are
   told to write Page and Project links that way (`pageLinks` in
-  [`model/rich-content-guide.mjs`](model/rich-content-guide.mjs)). A bare
+  [`model/rich-content-guide.ts`](model/rich-content-guide.ts)). A bare
   link that `linkedTarget` accepts draws as a chit: the glyph, then the
   title this reader's session resolves, "Page unavailable" or "Project
   unavailable" ([`viewer/page-chits.ts`](viewer/page-chits.ts)). Nothing is
@@ -1737,7 +1737,7 @@ origin: comments are platform data, not part of the Page. The browser syncs it
 on the same socket as the Page; `/api/connect` returns `commentsDocumentId`.
 Trash, restore, permanent deletion and the purge preview cover both documents.
 
-Shape ([model/comments-doc.mjs](model/comments-doc.mjs)):
+Shape ([model/comments-doc.ts](model/comments-doc.ts)):
 `{ threads: { [id]: { target, author, createdAt, status, messages } } }`.
 A message's `author` is `{ principal, displayName, driver, agent? }`; `agent` is `{ name?, model? }`
 in the `_meta.agent` bounds, set when the message is created and admitted on any message.
@@ -1755,7 +1755,7 @@ Reactions aren't implemented; the shape leaves room for a per-thread
 One ACL governs both documents. `read` reads both, `comment` writes the
 comments document, and `edit` writes the Page. Owners and editors hold
 `comment`; the `commenter` relation grants `read` and `comment` only. Per
-author ([model/comment-rules.mjs](model/comment-rules.mjs)):
+author ([model/comment-rules.ts](model/comment-rules.ts)):
 
 | Action | Who |
 | --- | --- |
@@ -1767,9 +1767,9 @@ author ([model/comment-rules.mjs](model/comment-rules.mjs)):
 These rules hold at three layers. The viewer hides disallowed actions, tools
 enforce them in `applyComment`, and the host validates every incoming sync
 change before storing it ([sync/comments.ts](sync/comments.ts),
-[model/comment-authority.mjs](model/comment-authority.mjs)):
+[model/comment-authority.ts](model/comment-authority.ts)):
 
-- **Content & schema (`validateCommentSpans` in [model/comment-content.mjs](model/comment-content.mjs)):**
+- **Content & schema (`validateCommentSpans` in [model/comment-content.ts](model/comment-content.ts)):**
   requires non-whitespace text or a valid embed (image-only comments are valid),
   capped at 16,000 text characters and 64 KiB of spans. Every created or touched
   message (soft deletes included) must be rich text containing only `richText`,
@@ -1875,14 +1875,14 @@ consumers; search appears when more than one source is listed):
   reads (schema reads are fenced by immutable asset ID) and stops audio.
 
 A Page's named sources live in a third Automerge document, `pages.sources`
-format 1 ([model/sources-doc.mjs](model/sources-doc.mjs)), owned by the same
+format 1 ([model/sources-doc.ts](model/sources-doc.ts)), owned by the same
 Page Durable Object. Only the host writes it. Its root is `sources`, a map
 from `source_id` to `{ name, revision, current: { media_type, asset_id },
 producer: { kind, at, by }, history }`. `revision` is a decimal string the host
 mints, `"1"` and then one more per accepted write; `media_type` comes from the
 stored asset's record; `producer.kind` is `upload`. `producer.at` is the
 host's ISO 8601 time for the write, read once per batch, and `producer.by`
-the writer in a comment author's shape ([model/author.mjs](model/author.mjs)):
+the writer in a comment author's shape ([model/author.ts](model/author.ts)):
 the account `principal`, `displayName`, `driver`, and `agent` `{ name?,
 model? }` when the client asserted one. The asserted agent is part of the
 write's retry fingerprint, so a retry that changes it is `409
@@ -2122,7 +2122,7 @@ current and earlier assets stay stored until the Page is purged.
 ## Views
 
 A view is a chart or interactive ESM output, stored in its own Automerge document of type
-`pages.view` format 1 ([model/view-doc.mjs](model/view-doc.mjs)) and owned by
+`pages.view` format 1 ([model/view-doc.ts](model/view-doc.ts)) and owned by
 one Page. A Page holds up to 10. Only the host writes them. The document's
 root is:
 
@@ -2605,7 +2605,7 @@ the sources document's lookup machine
 whose document doesn't exist yet, such as one written while the tab is open,
 is looked up again once per look-again window while its embed holds it. The
 document is read with the host's reader
-([model/view-record.mjs](model/view-record.mjs) `readView`): a document with
+([model/view-record.ts](model/view-record.ts) `readView`): a document with
 no `revision` reads as not on this Page, and a record no host write produces
 reads as one that can't be read. At most 10 views have an open replica; a
 view named past that waits for a slot, and a view whose document is missing
@@ -3145,7 +3145,7 @@ loopback issuer's key still share pending promises across requests (#4567). Remo
 promises; [celld-context-probe.mjs](scripts/celld-context-probe.mjs) then exits 0.
 
 The current resource envelope is 16 MiB of aggregate history and 900 KiB per
-record ([model/limits.mjs](model/limits.mjs)). The host checks a tool edit
+record ([model/limits.ts](model/limits.ts)). The host checks a tool edit
 against them before it journals the intent, and SyncHost refuses a sync write
 past the history bound with `history_capacity`. These guards do not bound all
 decoded WASM state, runtime-owned outgoing queues, or total isolate memory.
@@ -3217,7 +3217,7 @@ stored:
    covers, and no other document can claim the actor meanwhile.
 5. The schema-feature gate and the 16 MiB history bound. Then, for the Page
    document, the block shape
-   ([model/block-shape.mjs](model/block-shape.mjs)). The blocks the changes
+   ([model/block-shape.ts](model/block-shape.ts)). The blocks the changes
    write come from their decoded ops and each object's `objInfo` path (at the
    change's own heads when the object is hidden). Every value at such a block
    id must be a map, and every value of its `position` a raw-string fractional
@@ -3284,7 +3284,7 @@ on every relay.
 A Page's host record (`host/document`) stores the format of each of its
 document types as `documentFormats`, `{ "pages.page": 3, "pages.comments":
 2 }`. Creation, registration and a Project's content document all stamp the
-formats the build writes ([model/document-types.mjs](model/document-types.mjs)),
+formats the build writes ([model/document-types.ts](model/document-types.ts)),
 the comments format included, since the comments document is created at
 boot. The host adds `"pages.sources": 1` once it creates the Page's sources
 document. It never adds `pages.view`: each view's format is stored with its
@@ -3352,7 +3352,7 @@ source write, and comment writes) records its writer
 ([worker/host-writers.mjs](worker/host-writers.mjs)). The writer is the
 `authorOf` shape comments and sources store: `{ principal, displayName,
 driver, agent? }`, its display name cut to `WRITER_LIMITS` as a source's is
-([model/author.mjs](model/author.mjs)). `agent` is the request's resolved
+([model/author.ts](model/author.ts)). `agent` is the request's resolved
 `{ name?, model? }`. A comment or source write fingerprints it, as before; an
 `edit_page` request's fingerprint leaves it out, so a retry under the same
 nonce with other labels replays the first attempt and keeps its writer, and a
@@ -3395,7 +3395,7 @@ recorded, and edits by an actor with no recorded claim. The response has
 `attribution: "block"`, a `writers` table, `written_by` on every content change and `title_written_by`
 beside a title change: indexes into `writers` of the authors of every change
 since the baseline that wrote that block or the title. Ops resolve to blocks
-as admission resolves them ([model/block-shape.mjs](model/block-shape.mjs)
+as admission resolves them ([model/block-shape.ts](model/block-shape.ts)
 `changeWrites`); a change that writes the blocks map itself writes every
 block. A node change names every writer of its block. The table holds only
 writers some reported change or the title names, and counts toward
@@ -3403,7 +3403,7 @@ writers some reported change or the title names, and counts toward
 
 More than `ATTRIBUTION_MAX_CHANGES` (10,000) changes between the baseline and
 the current heads is too many to attribute in one read
-([model/read-changes.mjs](model/read-changes.mjs)): the delta is returned
+([model/read-changes.ts](model/read-changes.ts)): the delta is returned
 whole, with `attribution: "unavailable"`, `attribution_reason:
 "too_many_changes"` and no writers. The read never fails for this. An agent
 that wants writers reads again from a newer baseline. Past the limit the read
@@ -3784,7 +3784,7 @@ and revocation use `/oauth/authorize`, `/oauth/token`, and `/oauth/revoke`.
 
 Every address an agent reads or sends is a `node_id`: the Automerge op id,
 `<counter>@<actor hex>`, of a block's map object, a top-level node's opening
-marker, or an image's embed ([model/addresses.mjs](model/addresses.mjs)). Op
+marker, or an image's embed ([model/addresses.ts](model/addresses.ts)). Op
 ids are unique in the document, so an id names its block too. The host resolves
 one by comparing it against the ids minted from the live document; it never
 hands a caller's id to Automerge. Each operation field takes the kinds it acts
@@ -3839,7 +3839,7 @@ Guards check the preparation snapshot; native changes can still merge during
 persistence. Tool mutations do not simulate typing or lock out peers.
 
 `replace_match` writes only the words that differ between the match and its
-replacement ([`textSplices`](model/replace-match.mjs)):
+replacement ([`textSplices`](model/replace-match.ts)):
 
 - **Grapheme-safe word diff:** runs a word-token diff over grapheme clusters
   (`Intl.Segmenter`), narrowing each changed run by its common prefix and suffix
@@ -3869,7 +3869,7 @@ replacement ([`textSplices`](model/replace-match.mjs)):
   and produce no warning.
 
 `replace_match` can take `replacement_markdown` instead of `replacement`: one
-line of inline Markdown ([`parseInlineMarkdown`](model/markdown-import.mjs)). The
+line of inline Markdown ([`parseInlineMarkdown`](model/markdown-import.ts)). The
 plain text goes through the same word diff, then the replaced range gets
 exactly the written marks plus marks that covered the whole match; other
 known marks are cleared from it and unknown ones kept. Written formatting is
@@ -3878,7 +3878,7 @@ spaces are kept outside the parse, since Markdown trims a paragraph.
 
 Every passage operation takes a one-based `occurrence`, counted among the
 matches context and `node_id` allow in the batch's starting snapshot.
-[`applyOperation`](model/page.mjs) captures each one as cursors before any
+[`applyOperation`](model/page.ts) captures each one as cursors before any
 operation runs, and the target-scope dry run follows the same cursors, so both
 scopes agree. An occurrence an earlier operation changed is refused.
 `format_match` also takes `all: true`: every non-overlapping match in the
@@ -3888,8 +3888,8 @@ each mark and each `replacement_markdown` run, refused before any mark is
 written. `set_node`'s receipt carries only `matched` and, for `align`,
 `cells`.
 
-[`set_node`](model/set-node.mjs) changes the node that holds `match_text`,
-as `{ type?, attrs? }` with the names [`model/node-registry.mjs`](model/node-registry.mjs)
+[`set_node`](model/set-node.ts) changes the node that holds `match_text`,
+as `{ type?, attrs? }` with the names [`model/node-registry.ts`](model/node-registry.ts)
 declares and `read_page` reports: `type` (`paragraph` or `heading`, the
 registry's `retype` group) and settable attrs (`level`, `language`, `checked`,
 `align`, the last scoped to the table column). A top-level `checked`,
@@ -3936,7 +3936,7 @@ and none throws. A marker's `parents` is a list, and two writers that
 change one marker's parents at once merge element by element into a list
 neither wrote: a container repeated (`["table", "table"]`), or one that
 can't hold what follows it. Every reader draws any `parents` by one rule (`nestIn` in
-[model/wordgard-doc.mjs](model/wordgard-doc.mjs)): each parent, then the
+[model/wordgard-doc.ts](model/wordgard-doc.ts)): each parent, then the
 node, nests in the nearest container before it that can hold it. A parent
 nothing before it can hold is dropped, and so is a known name that isn't a
 container (a rule, an image, a paragraph). A table row, cell or header nothing holds is
@@ -3944,14 +3944,14 @@ drawn inside the table (and row) it needs, which have no marker of their
 own. A node marker's parents that aren't a list read as none.
 
 Every reader converts a stored name, a type or a parent, through one total
-function (`markerName` in [model/node-registry.mjs](model/node-registry.mjs)):
+function (`markerName` in [model/node-registry.ts](model/node-registry.ts)):
 a string or ImmutableString is that name, and anything else (a map, whose
 `toString` a peer can shadow) is no name. A type that isn't a name reads
 as the notice with no name; a parent that isn't one reads as a container
 this build doesn't know.
 
 A mark is read the same way (`readMark` in
-[model/wordgard-doc.mjs](model/wordgard-doc.mjs)): a known mark whose stored
+[model/wordgard-doc.ts](model/wordgard-doc.ts)): a known mark whose stored
 value this build can't read, or must not render (a link to an unsafe URL, a
 highlight outside the registry's colors), is a mark it doesn't know. The
 editor keeps it as stored in `PagesForeignMarks` and encode writes it back;
@@ -3989,9 +3989,9 @@ the readable mark brings nothing back.
   ones.
 
 Reading is total; admission stays strict. Registration (`validateRich` in
-[model/richtext-spans.mjs](model/richtext-spans.mjs)) and comment admission
+[model/richtext-spans.ts](model/richtext-spans.ts)) and comment admission
 (`validateRichSpans` and `isEditorForm` in
-[model/comment-content.mjs](model/comment-content.mjs)) refuse a block or
+[model/comment-content.ts](model/comment-content.ts)) refuse a block or
 message whose decode is `newer` or lossy, and every mark value outside the
 registry, so nothing a reader would draw as a notice or as plain text is
 admitted. No host tool writes into a node this build can't read, in page
@@ -4001,7 +4001,7 @@ scope and as passage targets; each answers `newer_content` (409):
   node's own text (the text after its marker). A match never crosses a
   marker, and a notice is a marker, so the text's marker decides
   (`refuseUnreadableText` in
-  [model/richtext-spans.mjs](model/richtext-spans.mjs)).
+  [model/richtext-spans.ts](model/richtext-spans.ts)).
 - `set_node` when the node it would change is one, or when the marker it
   would write has attributes or parents this build can't read.
 - `set_image` when the image is one.
@@ -4025,7 +4025,7 @@ draws as before. Its Markdown is the
 notice (`[Unsupported node: aside]`) followed by its content.
 
 The Markdown serializer
-([model/markdown-serializer.mjs](model/markdown-serializer.mjs)) never
+([model/markdown-serializer.ts](model/markdown-serializer.ts)) never
 throws. A block node it has no renderer for reads like an aside: the
 notice, then its content. An inline leaf with no renderer reads as the
 notice inline, and a mark with no Markdown projection reads as its text,
@@ -4036,7 +4036,7 @@ text.
 A block whose only problem is adjusted nesting is repaired, because storing
 the drawn tree loses nothing a reader showed. Every host tool write to a
 block runs `repairBlockMarkers`
-([model/richtext-page.mjs](model/richtext-page.mjs)) first, in the same
+([model/richtext-page.ts](model/richtext-page.ts)) first, in the same
 change: each moved marker gets the parents it is drawn with, then unmarked
 text gets its markers. The tree, the Markdown and the order of top-level
 nodes stay as they were, and so does every `node_id` except a marker Automerge can't update in
@@ -4046,7 +4046,7 @@ container drawn with no marker of its own (a table around a row nothing
 held, or a container a merge deleted) stays without one.
 
 Every writer stores a block's spans through `updateSpansExactly`
-([model/richtext-format.mjs](model/richtext-format.mjs)). Automerge 3.5's
+([model/richtext-format.ts](model/richtext-format.ts)). Automerge 3.5's
 `updateSpans` diffs a marker's `parents` in place, and a rewrite that changes
 the parents of several markers can store a list other than the one given (a
 table row's parents become `["table", "table"]` when the list around the
@@ -4180,7 +4180,7 @@ the point of refusal:
 | `503 shared_page_unavailable` | Listing hit an unavailable shared Page (see [Request limits](#request-limits)) |
 
 An `invalid_edit_selector` refusal carries `error_reason`, one token from
-`EDIT_REFUSAL_REASONS` in [model/edit-refusals.mjs](model/edit-refusals.mjs):
+`EDIT_REFUSAL_REASONS` in [model/edit-refusals.ts](model/edit-refusals.ts):
 `match_zero`, `match_many`, `match_boundary`, `field_unexpected`,
 `field_invalid`, `set_node_needs_match`, `node_type_mismatch`,
 `target_scope_ops`, `revision_required`, `address_malformed`,
@@ -4222,7 +4222,7 @@ equivalent capability, and with it the same bytes reuse one asset.
 ### Agent carets
 
 API agents get presence derived from the calls the host already authorized
-([`model/agent-presence.mjs`](model/agent-presence.mjs)). A committed
+([`model/agent-presence.ts`](model/agent-presence.ts)). A committed
 `edit_page` publishes a caret where its last operation landed: a
 selection over the text a `replace_match` or `format_match` changed, which the
 browser fills for 600 ms before collapsing it to a caret, or a corner dot on a
@@ -4288,11 +4288,11 @@ still replay the recorded receipt; these guards run only for new intents.
   `insert_image`, and `insert_node` also accept a top-level node's `node_id`
   to insert directly after it inside the same block (after a list's or
   quote's last item) without creating a new block
-  ([model/insert-in-place.mjs](model/insert-in-place.mjs)).
+  ([model/insert-in-place.ts](model/insert-in-place.ts)).
 - **Inserts at the ends of the Page:** an omitted `after_node_id` writes after
   the last top-level node of the last block, and `null` before the first node
   of the first block, in place
-  ([model/flow-placement.mjs](model/flow-placement.mjs)). The batch repairs
+  ([model/flow-placement.ts](model/flow-placement.ts)). The batch repairs
   that block's markers first, and the receipt reports `block` and `nodes`. A
   blank edge block (a new Page's empty paragraph) takes the content in place
   of its empty paragraph. The insert makes a new block at that end instead
@@ -4329,11 +4329,11 @@ still replay the recorded receipt; these guards run only for new intents.
   4 s, or 7 moves between two 200 KB blocks in about 5.5 to 6 s; the
   Workers host is slower.
 - **Reads:** a batch reads each block once and keeps the read for its later
-  operations on that block ([model/block-reads.mjs](model/block-reads.mjs)).
+  operations on that block ([model/block-reads.ts](model/block-reads.ts)).
   An insert, move or node delete replaces the kept read with the read it
   checks its write with; a mark keeps the block's text runs, and a
   `replace_match` splice updates them. A target-scoped batch's guard
-  ([model/passage-edits.mjs](model/passage-edits.mjs)) keeps one read per
+  ([model/passage-edits.ts](model/passage-edits.ts)) keeps one read per
   block for each document it reads: the base revision, the current one and
   its dry run. Passage operations search a block of up to
   `MAX_PASSAGE_BLOCK_LENGTH` (262,144 UTF-16 units), set by the
@@ -4350,7 +4350,7 @@ still replay the recorded receipt; these guards run only for new intents.
   unchanged on retry.
 
 `move_nodes { node_id, through_node_id?, after_node_id }` moves a run of
-top-level nodes ([model/move-nodes.mjs](model/move-nodes.mjs)):
+top-level nodes ([model/move-nodes.ts](model/move-nodes.ts)):
 
 - **Addresses:** `node_id` through `through_node_id` (omitted: `node_id`
   alone) are top-level nodes of one block, in order. `after_node_id` is
@@ -4663,7 +4663,7 @@ location. Each owned entry stores `parent_id` and `position`. A root in a
 Project stores the Project's `space_id` with `parent_id: null`; the content
 document's entry stores `project_content` and no location; a sub-page's Project
 is derived by walking parents to its root with
-[model/location.mjs](model/location.mjs). The Catalog stamps its location shape
+[model/location.ts](model/location.ts). The Catalog stamps its location shape
 version (`LOCATION_SHAPE_VERSION`, now 2); this build reads only that shape.
 `create_page` writes the location
 into the pending Catalog entry in the same put as its journal intent, so a
@@ -4727,7 +4727,7 @@ descendants included, follows its root. The request is a state machine
 replays a completed receipt, settles the Page's and the parent's Trash or
 restore reservations within the lifecycle budget (`lifecycle_unsettled` when
 out of it), runs the shape pass like every queued write, then `planMove`
-([model/location.mjs](model/location.mjs)). A destination is a
+([model/location.ts](model/location.ts)). A destination is a
 `parent_id`, a `project_id` (the Project's top level, `parent_id: null`), or
 `project_id: null` (a root in Your items), and a Page moves within its
 container or across them: Your items into a Project, a Project out to Your
@@ -4889,9 +4889,9 @@ only a retry of the same request finishes it.
 
 A grid card shows a scaled, read-only rendering of the Page's first screen.
 The Page host builds a `card.v1` bundle from its document
-([page-card.mjs](model/page-card.mjs)): `{ v, card_hash, content_updated_at,
+([page-card.ts](model/page-card.ts)): `{ v, card_hash, content_updated_at,
 title, blocks, truncated, rich }`. `blocks` is
-[page-preview.mjs](model/page-preview.mjs)'s JSON from its own `renderNode`,
+[page-preview.ts](model/page-preview.ts)'s JSON from its own `renderNode`,
 never HTML, cut at 8 KiB serialized and 64 top-level nodes. A node that
 doesn't fit is clipped to its leading children and text (a table keeps whole
 rows), and the card ends there. A top-level node that shows nothing (no text, no
@@ -5476,7 +5476,7 @@ such as `2`, not the unset default.
 Pages that account owns and the Pages shared with it directly, in the object's
 SQLite storage ([user-search-index.mjs](worker/user-search-index.mjs)). It
 holds each Page's title and its body text cut into sections at headings
-([search-sections.mjs](model/search-sections.mjs)). Comments are not indexed.
+([search-sections.ts](model/search-sections.ts)). Comments are not indexed.
 A person who reaches a Page only through a Project or a link audience has no
 copy of it.
 
@@ -5722,7 +5722,7 @@ concern ([comment-inbox-writer.mjs](worker/comment-inbox-writer.mjs)):
   the Page's rows with it.
 - **Which message is newest.** The one written last, read from the comments
   document's own operation order
-  ([comment-order.mjs](model/comment-order.mjs)). A message's `created_at` is
+  ([comment-order.ts](model/comment-order.ts)). A message's `created_at` is
   its author's clock and is only shown.
 - **When.** Every change to the comments document asks for a pass: a new
   message, an edit, a deletion, a resolve or a reopen. So do access and
@@ -5921,7 +5921,7 @@ keeps no marks.
   unless the credential can't write. The Comments panel sends one when it
   shows a thread while the tab can be seen, and again when a new message
   arrives while it shows, naming the thread's newest message in the order
-  the host uses ([comment-order.mjs](model/comment-order.mjs)). A reply
+  the host uses ([comment-order.ts](model/comment-order.ts)). A reply
   that arrives while the tab is hidden is marked when the tab shows again,
   if its thread still shows. A message the person wrote from the browser
   needs none. Marks for one Page within half a second share a request

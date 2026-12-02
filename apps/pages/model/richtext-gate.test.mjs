@@ -10,10 +10,10 @@ import {
   parseMarkdown,
   richDoc,
   unsupportedMarkdown,
-} from "./richtext.mjs";
+} from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { readKind } from "./native-read.mjs";
-import { toMarks, PagesLink } from "./wordgard-doc.mjs";
+import { readKind } from "./native-read.ts";
+import { toMarks, PagesLink } from "./wordgard-doc.ts";
 
 const nodeNames = (doc) => {
   const names = [];

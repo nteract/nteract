@@ -1,7 +1,7 @@
 // The read-only Page the shell shows while the editor chunk, its WASM
 // runtimes and the first sync are still loading. The content comes from the
 // head script's /api/connect request (early-session.ts) as JSON built by
-// model/page-preview.mjs. This component builds elements from an allowlist of
+// model/page-preview.ts. This component builds elements from an allowlist of
 // tags and attributes; anything else keeps only its text. Its markup mirrors
 // the editor's (.wordgard-document, with .preview-content for wg-content), so
 // the editor's prose styles apply and the swap to the live editor doesn't move
@@ -69,13 +69,13 @@ const DATA = new Set([
   "data-task-checked",
   "data-align",
   "data-highlight",
-  // Cards (model/page-card.mjs): image and dataframe stand-ins, and a code
+  // Cards (model/page-card.ts): image and dataframe stand-ins, and a code
   // block's language.
   "data-card-placeholder",
   "data-language",
 ]);
 
-// Spaces and control characters, which no stored URL holds (model/marks.mjs).
+// Spaces and control characters, which no stored URL holds (model/marks.ts).
 
 const unsafeText = (value: unknown) =>
   typeof value !== "string" ||

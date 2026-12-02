@@ -3,7 +3,7 @@ import { asyncScheduler, timer } from "rxjs";
 import { isolateSetup } from "./isolate-setup.mjs";
 import { validPageId } from "./registration.mjs";
 import { migrateSchema } from "./d1-schema.mjs";
-import { EDIT_REFUSAL_REASONS } from "../model/edit-refusals.mjs";
+import { EDIT_REFUSAL_REASONS } from "../model/edit-refusals.ts";
 
 /**
  * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
@@ -130,7 +130,7 @@ export const USAGE_SCHEMA = Object.freeze([
  * still writes, leaving the column null. */
 export const USAGE_MIGRATIONS = Object.freeze([
   // Why an invalid_edit_selector refusal was refused: a listed reason
-  // (model/edit-refusals.mjs), null on every other row.
+  // (model/edit-refusals.ts), null on every other row.
   Object.freeze({
     version: 1,
     name: "failure_error_reason",

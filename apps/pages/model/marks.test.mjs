@@ -8,14 +8,14 @@ import {
   encodeMarkValue,
   formatAddSchema,
   updateSpansConfig,
-} from "./marks.mjs";
+} from "./marks.ts";
 import {
   createPageData,
   initializePage,
   applyPageOperation,
   orderedBlockIds,
   projectPage,
-} from "./page.mjs";
+} from "./page.ts";
 import {
   blockMarkdown,
   parseMarkdown,
@@ -23,9 +23,9 @@ import {
   textPath,
   unsupportedMarkdown,
   validateRich,
-} from "./richtext.mjs";
-import { blockAddress } from "./addresses.mjs";
-import { expand, fromMarks, toMarks, Paragraph, PagesHighlight } from "./wordgard-doc.mjs";
+} from "./richtext.ts";
+import { blockAddress } from "./addresses.ts";
+import { expand, fromMarks, toMarks, Paragraph, PagesHighlight } from "./wordgard-doc.ts";
 
 function fixture(markdown) {
   let doc = A.from(createPageData({ pageId: "page_fixture", title: "Marks" }));

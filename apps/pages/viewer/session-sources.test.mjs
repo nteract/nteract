@@ -17,8 +17,8 @@ import {
   viewDocumentId as hostViewDocumentId,
 } from "../shared/document-ids.ts";
 import { until } from "../sync/test-helpers.mjs";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { setSources, sourcesGenesis } from "../model/sources-doc.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));

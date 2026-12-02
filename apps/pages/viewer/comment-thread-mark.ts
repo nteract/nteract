@@ -1,11 +1,11 @@
 /**
  * Picks which message of an open Page thread a read mark names, using the
- * comments document's Automerge creation order (model/comment-order.mjs).
+ * comments document's Automerge creation order (model/comment-order.ts).
  * Kept separate from comment-inbox-marks.ts so the shell's InboxMarks sender
  * stays free of @automerge/automerge/slim on index routes.
  */
-import { isAgentAuthor } from "../model/comment-actor.mjs";
-import { byCreated, createdOrder } from "../model/comment-order.mjs";
+import { isAgentAuthor } from "../model/comment-actor.ts";
+import { byCreated, createdOrder } from "../model/comment-order.ts";
 
 export type Author = { principal?: string; driver?: string };
 export type ThreadMessage = { id: string; deletedAt?: unknown; author?: Author };
@@ -14,7 +14,7 @@ export type Thread = { id: string; messages: ThreadMessage[] };
 /**
  * The newest message of `thread` that is not deleted, as the Page host
  * picks it: by the operation that created it in the comments document
- * (model/comment-order.mjs), never by its author's clock. `sourceOf(id)` is
+ * (model/comment-order.ts), never by its author's clock. `sourceOf(id)` is
  * the stored message (session.commentMessage); one it can't find sorts
  * first.
  */

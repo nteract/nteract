@@ -1,7 +1,7 @@
 import { standardImports } from "../shared/widget-imports.ts";
 import { LIBRARY_CATALOG_REVISION } from "../shared/library-catalog.ts";
 
-import { hasNonce } from "../model/nonce.mjs";
+import { hasNonce } from "../model/nonce.ts";
 import * as A from "@automerge/automerge";
 import { generateAutomergeUrl, interpretAsDocumentId } from "../shared/automerge-url.ts";
 import { handleLocalOidcRequest } from "@nteract/local-oidc";
@@ -29,9 +29,9 @@ import {
   insertedAssets,
   insertedViews,
   orderedBlockIds,
-} from "../model/page.mjs";
-import { atOperation, refusingOperation, withRefusal } from "../model/edit-refusals.mjs";
-import { insertOperation } from "../model/node-registry.mjs";
+} from "../model/page.ts";
+import { atOperation, refusingOperation, withRefusal } from "../model/edit-refusals.ts";
+import { insertOperation } from "../model/node-registry.ts";
 import {
   documentFeatures,
   missingFeatures,
@@ -39,22 +39,22 @@ import {
   requireSupportedSchema,
   schemaUnsupported,
   unsupportedFeatures,
-} from "../model/schema-features.mjs";
-import { unsupportedMarkdown, unsupportedMarkdownError } from "../model/markdown-scan.mjs";
-import { isAgentAuthor } from "../model/comment-actor.mjs";
-import { commentThreads } from "../model/comments-doc.mjs";
+} from "../model/schema-features.ts";
+import { unsupportedMarkdown, unsupportedMarkdownError } from "../model/markdown-scan.ts";
+import { isAgentAuthor } from "../model/comment-actor.ts";
+import { commentThreads } from "../model/comments-doc.ts";
 import { authsuProfilePictures } from "./authsu-profile-pictures.mjs";
-import { applyComment, commentsMigrated } from "../model/comments.mjs";
-import { guardCommentIntent, passageComment } from "../model/comment-guard.mjs";
-import { authorOf } from "../model/author.mjs";
+import { applyComment, commentsMigrated } from "../model/comments.ts";
+import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
+import { authorOf } from "../model/author.ts";
 import {
   checkInlineBatchSize,
   checkSources,
   setSources,
   validateSourceBatch,
   readSource,
-} from "../model/sources-doc.mjs";
-import { checkViewBindings, readView, setView, validateViewOperation } from "../model/view-doc.mjs";
+} from "../model/sources-doc.ts";
+import { checkViewBindings, readView, setView, validateViewOperation } from "../model/view-doc.ts";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.mjs";
 import { inlineSourceArguments, storeInlineSources } from "./inline-sources.mjs";
 import { MAX_VIEWS, validViewId } from "../shared/views.ts";
@@ -78,10 +78,10 @@ import {
   parseDeclaredFormats,
   recordDocumentFormats,
   recordFormatsWritten,
-} from "../model/document-types.mjs";
-import { storedFormUnsupported } from "../model/stored-form.mjs";
-import { readTargets, writeTargets } from "../model/agent-presence.mjs";
-import { assertDocumentLimits, assertIntentSize } from "../model/limits.mjs";
+} from "../model/document-types.ts";
+import { storedFormUnsupported } from "../model/stored-form.ts";
+import { readTargets, writeTargets } from "../model/agent-presence.ts";
+import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 import { RECORD_STORAGE_MODES } from "../shared/record-storage.ts";
 import { handleMcp } from "../mcp.mjs";
@@ -143,15 +143,15 @@ import {
   handleProviderDocument,
   handleProviderSignIn,
 } from "./custom-providers.mjs";
-import { applyCommentRewrites, moveComments } from "../model/move-nodes.mjs";
+import { applyCommentRewrites, moveComments } from "../model/move-nodes.ts";
 import { signInCallbackOptions } from "./sign-in-failure.mjs";
 import { localOidcStore } from "./local-oidc-store.mjs";
 import { MISSING_EDITS_MESSAGE } from "../shared/receipts.ts";
-import { openingTitleWarning } from "../model/title-warning.mjs";
-import { listStartWarning } from "../model/list-start-warning.mjs";
-import { blockAddress, nodeAddresses } from "../model/addresses.mjs";
-import { pagePreview } from "../model/page-preview.mjs";
-import { pageCard } from "../model/page-card.mjs";
+import { openingTitleWarning } from "../model/title-warning.ts";
+import { listStartWarning } from "../model/list-start-warning.ts";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
+import { pagePreview } from "../model/page-preview.ts";
+import { pageCard } from "../model/page-card.ts";
 import {
   authenticate,
   accountIdentity,
@@ -303,7 +303,7 @@ import {
   validTime,
 } from "./content-activity.mjs";
 import { PAGE_CARD_KEY, PageCardWriter } from "./page-card-writer.mjs";
-import { pageSearchSections } from "../model/search-sections.mjs";
+import { pageSearchSections } from "../model/search-sections.ts";
 import { searchIndexEnabled, searchIndexEpoch } from "./search-gate.mjs";
 import { searchRecipients } from "./search-push.mjs";
 import {
@@ -408,7 +408,7 @@ import {
   takeAssetHints,
 } from "./dataset-copies.mjs";
 // The host check for each stored asset kind a node can name
-// (INSERT_OPERATIONS in model/node-registry.mjs).
+// (INSERT_OPERATIONS in model/node-registry.ts).
 const ASSET_CHECKS = Object.freeze({
   image: requireStoredImageAsset,
   dataset: requireStoredDatasetAsset,
@@ -455,7 +455,7 @@ import {
   planMove,
   subtreeOf,
   validPosition,
-} from "../model/location.mjs";
+} from "../model/location.ts";
 import {
   SPACE_LIMIT,
   projectContentMarkdown,
@@ -783,14 +783,14 @@ function requireReadableDocuments(declared, record) {
 const recordNamesSources = (record) =>
   Object.hasOwn(recordDocumentFormats(record ?? {}) ?? {}, SOURCES_MODULE.type);
 
-/** A sources document refusal (model/sources-doc.mjs) as the agent edge
+/** A sources document refusal (model/sources-doc.ts) as the agent edge
  * answers it, with its source_id and current source_revision. */
 const sourceRefusal = (error) =>
   Object.assign(
     new HttpError(error.status ?? 400, error.message, error.code ?? "invalid_source"),
     error.details && { details: error.details },
   );
-/** A view refusal (model/view-doc.mjs) as the agent edge answers it, with
+/** A view refusal (model/view-doc.ts) as the agent edge answers it, with
  * its view_id and current view_revision where it has them. */
 const viewRefusal = (error) =>
   Object.assign(
@@ -960,7 +960,7 @@ function commentHeadsCheck(commentsDoc, heads) {
 }
 const publicIdentity = ({ principal, displayName, driver }) => ({ principal, displayName, driver });
 /** A new Page's first block, as create_page reports it: the block's id and
- * its nodes' ids (model/addresses.mjs). */
+ * its nodes' ids (model/addresses.ts). */
 const firstBlockAddresses = (doc) => {
   const key = orderedBlockIds(doc)[0];
   return { node_id: blockAddress(doc, key), nodes: nodeAddresses(doc, key) };
@@ -1751,7 +1751,7 @@ const FAILURE_BODY_LIMIT = 64 * 1024;
  * read only when it is JSON and declares at most FAILURE_BODY_LIMIT bytes, or
  * declares no length. usageEvent keeps the code only when it is a code-shaped
  * token, and the body's `error_reason` only when it is a listed reason
- * (model/edit-refusals.mjs); nothing else from the body is kept. Phases come from the request's
+ * (model/edit-refusals.ts); nothing else from the body is kept. Phases come from the request's
  * own recorder, since `Server-Timing` is set on the answer after this runs. */
 async function failureDetail(response, timing) {
   const detail = { phases: timing.header() || undefined };
@@ -7539,7 +7539,7 @@ export class Page {
     await Promise.all(tasks);
   }
 
-  /** Open the Page's comments document (model/comments-doc.mjs) and finish
+  /** Open the Page's comments document (model/comments-doc.ts) and finish
    * any journaled write to it. Importing its deterministic genesis is a
    * no-op once it exists, so this also creates it the first time. */
   async loadComments() {
@@ -9096,7 +9096,7 @@ export class Page {
             "invalid_arguments",
           );
         if (sourceOps) return json(await this.writeSources(request, identity, body));
-        // Ops that create a node naming a stored asset (model/node-registry.mjs).
+        // Ops that create a node naming a stored asset (model/node-registry.ts).
         const inserts = ops.filter(
           (op) => insertOperation(op?.op) || op?.op === "set_image" || op?.op === "set_node",
         );
@@ -9533,7 +9533,7 @@ export class Page {
 
   /**
    * One edit_page batch of set_source operations, written to the sources
-   * document (model/sources-doc.mjs) through the journal. The caller holds
+   * document (model/sources-doc.ts) through the journal. The caller holds
    * edit access. The request names the Page `revision` it read, fenced like
    * any edit_page write, but a source write never conflicts with a Page
    * change: a Page revision that isn't current still writes. Each operation
@@ -9777,7 +9777,7 @@ export class Page {
   }
 
   /**
-   * One edit_page set_view: the view's document (model/view-doc.mjs),
+   * One edit_page set_view: the view's document (model/view-doc.ts),
    * written through the journal. The caller holds edit access. Like a source
    * write, it names the Page `revision` it read, fenced like any edit_page
    * write, and never conflicts with a Page change; the operation's

@@ -1,7 +1,7 @@
 // @ts-check
 // Grid card images: a raster of a Page's first screen, one per theme, drawn
 // by the owner's own browser (viewer/card-capture.ts) and shown in the
-// library grid in place of the JSON card (model/page-card.mjs) when both
+// library grid in place of the JSON card (model/page-card.ts) when both
 // were built from the same `card_hash`. The owner's library also redraws a
 // stored image larger than a capture and uploads it through the same route,
 // hash and theme (viewer/card-shrink.ts).
@@ -48,7 +48,7 @@
 // Worker. `page_cards` names an image only when the record's hash
 // is the stored JSON card's and both themes exist.
 import { authenticate, HttpError, errorResponse } from "./auth.mjs";
-import { cardKey } from "../model/page-card.mjs";
+import { cardKey } from "../model/page-card.ts";
 import { validPageId } from "./registration.mjs";
 import { setResponseHeaders } from "./response-headers.mjs";
 import { inspectImage, readImageBody } from "./image-assets.mjs";

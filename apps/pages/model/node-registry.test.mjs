@@ -16,10 +16,10 @@ import {
   nodeLabel,
   nodeType,
   validHeadingLevel,
-} from "./node-registry.mjs";
-import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode } from "./wordgard-doc.mjs";
-import { insertedAssets, insertedViews } from "./page.mjs";
-import { validateRichSpans } from "./richtext-spans.mjs";
+} from "./node-registry.ts";
+import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode } from "./wordgard-doc.ts";
+import { insertedAssets, insertedViews } from "./page.ts";
+import { validateRichSpans } from "./richtext-spans.ts";
 
 test("every stored block type has exactly one registry entry", () => {
   const declared = NODE_TYPES.map((type) => type.block).sort();
@@ -198,7 +198,7 @@ test("insertedAssets lists each stored asset a batch names, validated", () => {
 });
 
 test("set_node's attrs are the registry attrs marked settable", async () => {
-  const { NODE_ATTRS, REFUSED_FIELDS } = await import("./set-node.mjs");
+  const { NODE_ATTRS, REFUSED_FIELDS } = await import("./set-node.ts");
   const settable = new Set();
   for (const type of NODE_TYPES)
     for (const [name, attr] of Object.entries(type.attrs))

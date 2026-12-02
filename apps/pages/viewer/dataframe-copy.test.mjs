@@ -35,8 +35,8 @@ import {
 } from "./copy-registry.ts";
 import { captureImageInsertion } from "./image-upload.ts";
 import { createWordgardBinding } from "./wordgard-binding.ts";
-import { createPageData, initializePage, orderedBlockIds } from "../model/page.mjs";
-import { blockMarkdown } from "../model/richtext.mjs";
+import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
+import { blockMarkdown } from "../model/richtext.ts";
 import {
   CodeBlock,
   PagesDataframe,

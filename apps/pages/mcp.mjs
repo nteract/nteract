@@ -1,11 +1,11 @@
 // @ts-check
 import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
-import { hasNonce } from "./model/nonce.mjs";
+import { hasNonce } from "./model/nonce.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import { PRODUCT_NAME } from "./shared/product.ts";
-import { HIGHLIGHT_COLORS, MARK_NAMES, formatAddSchema } from "./model/marks.mjs";
-import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.mjs";
-import { richContentInstructions } from "./model/rich-content-guide.mjs";
+import { HIGHLIGHT_COLORS, MARK_NAMES, formatAddSchema } from "./model/marks.ts";
+import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.ts";
+import { richContentInstructions } from "./model/rich-content-guide.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "./shared/sources.ts";
 import { VIEW_FORMATS } from "./shared/views.ts";
 import { DATAFRAME_MEDIA_TYPES } from "./shared/dataset-assets.ts";
@@ -26,7 +26,7 @@ import {
 } from "@modelcontextprotocol/server";
 
 /**
- * @typedef {import("./model/node-registry.mjs").SettableAttrEntry} SettableAttrEntry
+ * @typedef {import("./model/node-registry.ts").SettableAttrEntry} SettableAttrEntry
  * @typedef {import("@modelcontextprotocol/server").Tool} McpTool
  * @typedef {Extract<NonNullable<McpTool["inputSchema"]["properties"]>[string], Record<string, unknown>>} JsonSchema
  * @typedef {{ NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string; PAGES_SEARCH_INDEX?: string; [key: string]: unknown }} McpEnv

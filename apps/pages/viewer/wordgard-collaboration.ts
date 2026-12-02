@@ -2,8 +2,8 @@ import * as A from "@automerge/automerge/slim";
 import { nativeBlock } from "./wordgard-binding.ts";
 import { Decoration } from "wordgard/editor";
 import { rangeHighlights } from "./range-highlights.ts";
-import { selectedEmbedLabel, selectionContext } from "../model/comments.mjs";
-import { resolvePeerSelection } from "../model/presence.mjs";
+import { selectedEmbedLabel, selectionContext } from "../model/comments.ts";
+import { resolvePeerSelection } from "../model/presence.ts";
 import {
   activityIdentity,
   agentKey,
@@ -19,11 +19,11 @@ export type ChangeSet = import("wordgard/doc").ChangeSet;
 export type GardSelection = import("wordgard/state").GardSelection;
 export type Wordgard = import("wordgard/editor").Wordgard;
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
-export type CommentPageDoc = import("../model/comments.mjs").CommentPageDoc;
-export type SelectionAnchor = import("../model/comments.mjs").SelectionAnchor;
-export type SelectionContext = import("../model/comments.mjs").SelectionContext;
-export type CommentAnchor = import("../model/comments-doc.mjs").CommentAnchor;
-export type PeerSelectionPayload = import("../model/presence.mjs").PeerSelectionPayload;
+export type CommentPageDoc = import("../model/comments.ts").CommentPageDoc;
+export type SelectionAnchor = import("../model/comments.ts").SelectionAnchor;
+export type SelectionContext = import("../model/comments.ts").SelectionContext;
+export type CommentAnchor = import("../model/comments-doc.ts").CommentAnchor;
+export type PeerSelectionPayload = import("../model/presence.ts").PeerSelectionPayload;
 export type ActivityAgentItem = import("./activity.ts").ActivityAgentItem;
 export type ActivityProgressItem = import("./activity.ts").ActivityProgressItem;
 export type ActivitySessionLike = import("./activity.ts").ActivitySessionLike;

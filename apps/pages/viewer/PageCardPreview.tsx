@@ -1,5 +1,5 @@
 // The body of a library grid card: a scaled, read-only rendering of the
-// Page's card (model/page-card.mjs), or a muted Page icon while
+// Page's card (model/page-card.ts), or a muted Page icon while
 // there is none to show. The body is decoration: the card's link text is
 // the Page title, so the body is aria-hidden and takes no pointer events.
 //

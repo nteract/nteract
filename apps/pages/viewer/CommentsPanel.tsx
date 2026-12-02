@@ -19,10 +19,10 @@ import {
   X,
 } from "lucide-react";
 import * as A from "@automerge/automerge/slim";
-import { decode } from "../model/wordgard-doc.mjs";
-import { commentDecision } from "../model/comment-rules.mjs";
+import { decode } from "../model/wordgard-doc.ts";
+import { commentDecision } from "../model/comment-rules.ts";
 import { sameSpans } from "./wordgard-binding.ts";
-import { commentDraftText } from "../model/comment-text.mjs";
+import { commentDraftText } from "../model/comment-text.ts";
 import { resolveCommentDraft } from "./comment-draft.ts";
 import { reloadGate } from "./build-freshness.ts";
 import { draftComment, draftRecord, draftText, hasDraftText } from "./comment-composer.ts";
@@ -60,7 +60,7 @@ export type CommentComposer = import("./comment-composer.ts").CommentComposer;
 export type CommentComposerSnapshot = import("./comment-composer.ts").CommentComposerSnapshot;
 export type CommentDraftBody = import("./comment-composer.ts").CommentDraftBody;
 export type RichCommentDraft = import("./comment-composer.ts").RichCommentDraft;
-export type CommentSpan = import("../model/comment-text.mjs").CommentSpan;
+export type CommentSpan = import("../model/comment-text.ts").CommentSpan;
 export type CommentAuthor = import("./CommentAvatar.tsx").CommentAuthor;
 export type ThreadLocation = import("./comment-thread-display.ts").ThreadLocation;
 export type ThreadMessage = import("./CommentThreadParts.tsx").ThreadMessage;
@@ -78,7 +78,7 @@ export type CommentThread = {
   id: string;
   state: CommentReviewQueue;
   messages: PanelMessage[];
-  target?: import("../model/comments-doc.mjs").CommentAnchor | null;
+  target?: import("../model/comments-doc.ts").CommentAnchor | null;
   selectionContext?: {
     status: string;
     text?: string;

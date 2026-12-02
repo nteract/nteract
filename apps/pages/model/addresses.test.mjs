@@ -4,19 +4,19 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { positionForInsertion } from "./order.mjs";
-import { textPath } from "./richtext.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { nodeIds } from "./node-ids.mjs";
-import { imageIds } from "./image-ids.mjs";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { positionForInsertion } from "./order.ts";
+import { textPath } from "./richtext.ts";
+import { projectReadContent } from "./read-content.ts";
+import { nodeIds } from "./node-ids.ts";
+import { imageIds } from "./image-ids.ts";
 import {
   ADDRESS_PATTERN,
   MAX_ADDRESS,
   addressIndex,
   blockAddress,
   resolveAddress,
-} from "./addresses.mjs";
+} from "./addresses.ts";
 
 const pageId = "66666666-6666-4666-8666-666666666666";
 const S = (value) => new A.ImmutableString(value);

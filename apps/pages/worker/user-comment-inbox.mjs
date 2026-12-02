@@ -30,7 +30,7 @@
  *
  * Unread. A row is unread for the account's person when its newest message
  * was written by anyone else, their own agent included
- * (model/comment-actor.mjs), and the person has not read far enough:
+ * (model/comment-actor.ts), and the person has not read far enough:
  *
  * - A thread the account takes part in (`participating`) notifies on every
  *   reply: it is unread until a read mark names its newest message.
@@ -61,8 +61,8 @@
  * shows one confirms the account's access with the Page host first, as
  * search does for a shared hit. This module confirms nothing.
  */
-import { WRITER_LIMITS } from "../model/author.mjs";
-import { isAgentAuthor } from "../model/comment-actor.mjs";
+import { WRITER_LIMITS } from "../model/author.ts";
+import { isAgentAuthor } from "../model/comment-actor.ts";
 import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 import { COMMENT_INBOX_BOUNDS, COMMENT_INBOX_SOURCES } from "./comment-inbox-push.mjs";
 import { migrateObjectSchema } from "./object-sql-schema.mjs";
@@ -201,7 +201,7 @@ export function migrateCommentInbox(storage, now) {
   });
 }
 
-/** The most characters of a thread id or a message id (model/comments.mjs
+/** The most characters of a thread id or a message id (model/comments.ts
  * bounds one at 256 UTF-8 bytes). */
 const ID_MAX = 256;
 const PRINCIPAL_MAX = 1024;
@@ -616,7 +616,7 @@ export function inboxHolds(storage, pageId) {
 /**
  * Record that this account's person has seen `marks`, `[{ thread_id,
  * message_id }]`, on one Page: for each thread, the newest message their
- * view displayed (model/comment-order.mjs). A mark joins the thread's
+ * view displayed (model/comment-order.ts). A mark joins the thread's
  * earlier ones and never replaces them, so a late request that names an
  * older message leaves the thread read.
  *

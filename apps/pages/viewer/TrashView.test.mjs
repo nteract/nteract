@@ -8,7 +8,7 @@ import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { createPageData, initializePage } from "../model/page.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
 import {
   decodeSnapshot,
   encodeSnapshot,

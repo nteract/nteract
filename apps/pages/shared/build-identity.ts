@@ -17,7 +17,7 @@
 // preserved block.
 // Protocol 3: comments are stored in the editor's span form with no `body`.
 // A protocol 2 viewer writes a Markdown `body` beside adapter-form spans,
-// which the host refuses (model/comment-authority.mjs).
+// which the host refuses (model/comment-authority.ts).
 export const VIEWER_PROTOCOL = 3;
 export const MIN_VIEWER_PROTOCOL = 3;
 

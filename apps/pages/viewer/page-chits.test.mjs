@@ -41,7 +41,7 @@ dom.window.Range.prototype.getBoundingClientRect = empty;
 const { Wordgard } = await import("wordgard/editor");
 const { Leaf } = await import("wordgard/doc");
 const { GardState, GardSelection, Transaction } = await import("wordgard/state");
-const { textPath } = await import("../model/richtext.mjs");
+const { textPath } = await import("../model/richtext.ts");
 const { richFromSource } = await import("../model/richtext-test-support.mjs");
 const { decode, schema } = await import("./wordgard-model.ts");
 const {

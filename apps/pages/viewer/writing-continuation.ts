@@ -1,8 +1,8 @@
 import { GardState } from "wordgard/state";
-import { applyPageOperation } from "../model/page.mjs";
-import { orderedBlockIds } from "../model/order.mjs";
-import { blockAddress } from "../model/addresses.mjs";
-import { isBlankBlock } from "../model/richtext-format.mjs";
+import { applyPageOperation } from "../model/page.ts";
+import { orderedBlockIds } from "../model/order.ts";
+import { blockAddress } from "../model/addresses.ts";
+import { isBlankBlock } from "../model/richtext-format.ts";
 import { elements } from "./wordgard-model.ts";
 import { createWordgardBinding } from "./wordgard-binding.ts";
 import { atContinuation, continueAtEnd } from "./wordgard-leave-block.ts";

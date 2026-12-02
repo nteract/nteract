@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.mjs";
-import { positionForInsertion } from "./order.mjs";
-import { blockAddress } from "./addresses.mjs";
+import { createPageData, initializePage, applyPageOperation, orderedBlockIds } from "./page.ts";
+import { positionForInsertion } from "./order.ts";
+import { blockAddress } from "./addresses.ts";
 
 function edit(doc, operations) {
   return A.change(doc, (draft) =>

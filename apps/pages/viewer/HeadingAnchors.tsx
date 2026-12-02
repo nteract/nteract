@@ -4,7 +4,7 @@
 // scroll position, and links in Page content to this app's
 // Pages open in place instead of in a new tab.
 //
-// Anchors are computed from the document (model/heading-anchors.mjs). The
+// Anchors are computed from the document (model/heading-anchors.ts). The
 // editor owns its DOM, so nothing here writes ids into it: a heading is
 // found by its block and its ordinal among the block's headings.
 import { useEffect, useRef, useState } from "react";
@@ -22,7 +22,7 @@ import {
   timer,
 } from "rxjs";
 import { Hash } from "lucide-react";
-import { pageHeadingAnchors } from "../model/heading-anchors.mjs";
+import { pageHeadingAnchors } from "../model/heading-anchors.ts";
 import {
   anchorFragment,
   isPlainNavigation,

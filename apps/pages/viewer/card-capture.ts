@@ -1,6 +1,6 @@
 // The owner's tab draws its Page's grid card images (worker/card-images.mjs).
 //
-// When the `card_hash` of the local document (model/page-card.mjs, the same
+// When the `card_hash` of the local document (model/page-card.ts, the same
 // code the Page host runs) differs from the stored image's, and the tab is
 // visible and has had no edit or input for CARD_CAPTURE_IDLE_MS, the tab renders the
 // card shell offscreen (card-shell.ts, loaded on first use with its
@@ -486,7 +486,7 @@ export function captureCards(
     fetch = globalThis.fetch?.bind(globalThis),
     scheduler,
     loadShell = () => import("./card-shell.ts"),
-    loadModel = () => import("../model/page-card.mjs"),
+    loadModel = () => import("../model/page-card.ts"),
   }: {
     browser?: CardCaptureBrowserLike;
     fetch?: typeof globalThis.fetch;
@@ -494,7 +494,7 @@ export function captureCards(
     loadShell?: () => Promise<{
       renderCardImages: typeof import("./card-shell.ts").renderCardImages;
     }>;
-    loadModel?: () => Promise<{ pageCard: typeof import("../model/page-card.mjs").pageCard }>;
+    loadModel?: () => Promise<{ pageCard: typeof import("../model/page-card.ts").pageCard }>;
   } = {},
 ): () => void {
   const document = browser.document;
@@ -514,7 +514,7 @@ export function captureCards(
 
   let lastVisible: boolean | null = null;
 
-  let model: { pageCard: typeof import("../model/page-card.mjs").pageCard } | undefined;
+  let model: { pageCard: typeof import("../model/page-card.ts").pageCard } | undefined;
 
   const hashOf = async (doc: PageAutomergeDoc): Promise<string | null> => {
     model ??= await loadModel();

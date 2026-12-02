@@ -1,12 +1,12 @@
 // @ts-check
 import * as A from "@automerge/automerge";
 import { documentIdToBinary } from "../shared/automerge-url.ts";
-import { BLOCK_KEYS, validBlockFields } from "../model/block-shape.mjs";
-import { assertDocumentLimits } from "../model/limits.mjs";
-import { validateRich } from "../model/richtext-spans.mjs";
-import { requireSupportedSchema } from "../model/schema-features.mjs";
-import { commentsMigrated } from "../model/comments.mjs";
-import { STORED_FORM_UNSUPPORTED, storedFormUnsupported } from "../model/stored-form.mjs";
+import { BLOCK_KEYS, validBlockFields } from "../model/block-shape.ts";
+import { assertDocumentLimits } from "../model/limits.ts";
+import { validateRich } from "../model/richtext-spans.ts";
+import { requireSupportedSchema } from "../model/schema-features.ts";
+import { commentsMigrated } from "../model/comments.ts";
+import { STORED_FORM_UNSUPPORTED, storedFormUnsupported } from "../model/stored-form.ts";
 import { HttpError } from "./auth.mjs";
 
 /**

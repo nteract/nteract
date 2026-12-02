@@ -3,13 +3,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage, orderedBlockIds, applyPageOperation } from "./page.mjs";
-import { blockMarkdown, textPath } from "./richtext.mjs";
-import { guardPassageEdits } from "./passage-edits.mjs";
-import { documentFeatures } from "./schema-features.mjs";
-import { decode, encode } from "./wordgard-doc.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { imageIds } from "./image-ids.mjs";
+import { createPageData, initializePage, orderedBlockIds, applyPageOperation } from "./page.ts";
+import { blockMarkdown, textPath } from "./richtext.ts";
+import { guardPassageEdits } from "./passage-edits.ts";
+import { documentFeatures } from "./schema-features.ts";
+import { decode, encode } from "./wordgard-doc.ts";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { imageIds } from "./image-ids.ts";
 import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 
 function fixture(markdown) {

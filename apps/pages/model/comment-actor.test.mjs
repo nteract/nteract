@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { actorKey, isAgentAuthor } from "./comment-actor.mjs";
+import { actorKey, isAgentAuthor } from "./comment-actor.ts";
 
 const principal = "user:fixture:olive";
 

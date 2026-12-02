@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Highlighter, Eraser } from "lucide-react";
 import { Command } from "wordgard/command";
-import { HIGHLIGHT_COLORS } from "../model/marks.mjs";
+import { HIGHLIGHT_COLORS } from "../model/marks.ts";
 import { clearHighlight, setHighlight } from "./highlight.ts";
 
 export type MenuPosition = { left: number; top: number };

@@ -1,18 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { ATTRIBUTION_MAX_CHANGES, changeHistory, projectReadChanges } from "./read-changes.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { setRichMarkdown, textPath } from "./richtext.mjs";
+import { ATTRIBUTION_MAX_CHANGES, changeHistory, projectReadChanges } from "./read-changes.ts";
+import { projectReadContent } from "./read-content.ts";
+import { setRichMarkdown, textPath } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
-import { stampFeatures } from "./schema-features.mjs";
-import { replaceMatch } from "./replace-match.mjs";
-import { applyComment as applyCommentTo } from "./comments.mjs";
+import { stampFeatures } from "./schema-features.ts";
+import { replaceMatch } from "./replace-match.ts";
+import { applyComment as applyCommentTo } from "./comments.ts";
 import { comment, newCommentsDoc } from "./comments-test-support.mjs";
-import { blockAddress, nodeAddresses } from "./addresses.mjs";
-import { nodeIds } from "./node-ids.mjs";
-import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.mjs";
-import { positionForInsertion } from "./order.mjs";
+import { blockAddress, nodeAddresses } from "./addresses.ts";
+import { nodeIds } from "./node-ids.ts";
+import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
+import { positionForInsertion } from "./order.ts";
 import { pageWithSpans, SHAPES } from "../test/address-inputs.mjs";
 
 const author = { principal: "user", displayName: "Collaborator", driver: "Browser" };

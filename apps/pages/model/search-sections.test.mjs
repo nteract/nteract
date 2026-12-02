@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { applyPageOperation, createPageData, initializePage } from "./page.mjs";
-import { pageHeadingAnchors } from "./heading-anchors.mjs";
-import { projectReadContent } from "./read-content.mjs";
+import { applyPageOperation, createPageData, initializePage } from "./page.ts";
+import { pageHeadingAnchors } from "./heading-anchors.ts";
+import { projectReadContent } from "./read-content.ts";
 import {
   SEARCH_MAX_ROWS,
   SEARCH_PATH_HEADING_MAX_BYTES,
   SEARCH_ROW_MAX_BYTES,
   pageSearchSections,
   splitBytes,
-} from "./search-sections.mjs";
+} from "./search-sections.ts";
 
 const pageId = "44444444-4444-4444-8444-444444444444";
 const asset = `/api/pages/${pageId}/assets/${"a".repeat(64)}`;

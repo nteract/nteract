@@ -1,5 +1,5 @@
 // Card previews for the library grid (Library.tsx PageGrid). Each card asks
-// for its Page's card (model/page-card.mjs) when it nears the viewport; the
+// for its Page's card (model/page-card.ts) when it nears the viewport; the
 // requests go out in batches of up to 24 through `page_cards`, which checks
 // access as list_pages does (worker/page-cards.mjs).
 //

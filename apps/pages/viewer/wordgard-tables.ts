@@ -4,7 +4,7 @@ import { KeyBinding, Decoration } from "wordgard/editor";
 import { addRow } from "wordgard/table";
 import { Table, TableRow, Cell, HeaderCell } from "wordgard/types";
 import { Alignment } from "./wordgard-model.ts";
-import { validAlignment } from "../model/node-registry.mjs";
+import { validAlignment } from "../model/node-registry.ts";
 
 export type PosPlot = import("wordgard/doc").Pos.Plot;
 export type GardState = import("wordgard/state").GardState;

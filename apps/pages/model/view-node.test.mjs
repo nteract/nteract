@@ -11,16 +11,16 @@ import {
   orderedBlockIds,
   projectPage,
   validateNodeInsertion,
-} from "./page.mjs";
-import { textPath, validateRich } from "./richtext.mjs";
-import { documentFeatures } from "./schema-features.mjs";
-import { decode, encode, PagesView } from "./wordgard-doc.mjs";
-import { blockAddress } from "./addresses.mjs";
-import { projectReadContent } from "./read-content.mjs";
-import { validateCommentSpans } from "./comment-content.mjs";
-import { pageCard } from "./page-card.mjs";
-import { pagePreview } from "./page-preview.mjs";
-import { markdownlessNode } from "./richtext-spans.mjs";
+} from "./page.ts";
+import { textPath, validateRich } from "./richtext.ts";
+import { documentFeatures } from "./schema-features.ts";
+import { decode, encode, PagesView } from "./wordgard-doc.ts";
+import { blockAddress } from "./addresses.ts";
+import { projectReadContent } from "./read-content.ts";
+import { validateCommentSpans } from "./comment-content.ts";
+import { pageCard } from "./page-card.ts";
+import { pagePreview } from "./page-preview.ts";
+import { markdownlessNode } from "./richtext-spans.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 // A view's Markdown line: bracketed text with no link, its brackets escaped

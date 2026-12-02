@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { createPageData, initializePage } from "../model/page.mjs";
-import { SEARCH_BUILDER_VERSION, pageSearchSections } from "../model/search-sections.mjs";
+import { createPageData, initializePage } from "../model/page.ts";
+import { SEARCH_BUILDER_VERSION, pageSearchSections } from "../model/search-sections.ts";
 import {
   SEARCH_PUSH_KEY,
   aheadRecord,

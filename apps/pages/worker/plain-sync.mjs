@@ -1,9 +1,9 @@
 // @ts-check
 import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.ts";
-import { WRITTEN_FORMATS } from "../model/document-types.mjs";
-import { BACKEND_LIMITS, assertStoredSize } from "../model/limits.mjs";
-import { BUILD_FEATURES, missingFeatures, schemaUnsupported } from "../model/schema-features.mjs";
+import { WRITTEN_FORMATS } from "../model/document-types.ts";
+import { BACKEND_LIMITS, assertStoredSize } from "../model/limits.ts";
+import { BUILD_FEATURES, missingFeatures, schemaUnsupported } from "../model/schema-features.ts";
 import { HostRepo, hostTreeOf } from "../sync/host-handle.ts";
 import { Refusal, SyncHost } from "../sync/host.ts";
 import { socketTransport } from "../sync/wire.ts";
