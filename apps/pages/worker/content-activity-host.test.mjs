@@ -4,6 +4,7 @@ import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import { CONTENT_ACTIVITY_KEY } from "./content-activity.ts";
 import { Page } from "./index.ts";
+import { treeOf } from "./plain-sync.ts";
 import { Storage } from "./trash-fixture.mjs";
 
 // Content activity on a real Page host: the plain-sync repository the host
@@ -205,6 +206,113 @@ test("an edit outside a request records a time, run by a live request rather tha
   assert.equal(page.contentActivity.state.name, "waiting");
   assert.equal(page.contentActivity.pending, true);
   assert.ok(page.contentActivity.value > value);
+});
+
+test("a second tool edit reaches the Catalog even when its window timer fires early", async (t) => {
+  const h = await host(t);
+  const page = await created(h);
+  let now = Date.now();
+  const timers = [];
+  page.contentActivity.now = () => now;
+  page.contentActivity.setTimer = (fire, delay) => {
+    timers.push({ fire, at: now + delay });
+    return { unref() {} };
+  };
+  page.contentActivity.clearTimer = () => {};
+  const read = await h.tool(page, "read_page", { comments: "none" });
+  const edit = async (revision, from, to) => {
+    const response = await h.tool(page, "edit_page", {
+      revision,
+      nonce: crypto.randomUUID(),
+      operations: [
+        {
+          op: "replace_match",
+          node_id: read.body.blocks[0].node_id,
+          match_text: from,
+          replacement: to,
+        },
+      ],
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    await h.settle();
+    return response.body.revision;
+  };
+  const revision = await edit(read.body.revision, "Friday", "Monday");
+  const first = h.ownerRow();
+  now += 1000;
+  await edit(revision, "Monday", "Tuesday");
+  const second = new Date(now).toISOString();
+  assert.equal(h.ownerRow(), first);
+  const timer = timers.shift();
+  now = timer.at - 1;
+  const heldBeforeEarlyFire = h.held.length;
+  timer.fire();
+  assert.equal(h.held.length, heldBeforeEarlyFire + 1, "the callback holds its successor");
+  const retryHold = h.held.at(-1);
+  let retryFinished = false;
+  void retryHold.then(() => {
+    retryFinished = true;
+  });
+  await h.settle();
+  assert.equal(retryFinished, false);
+  assert.equal(h.ownerRow(), first);
+  assert.equal(timers.length, 1, "the early callback scheduled the remaining millisecond");
+  const retry = timers.shift();
+  assert.equal(retry.at, timer.at);
+  now = retry.at;
+  const heldBeforeRetry = h.held.length;
+  retry.fire();
+  assert.equal(h.held.length, heldBeforeRetry + 1, "the retry holds the flush");
+  await Promise.all([retryHold, h.held.at(-1)]);
+  assert.equal(retryFinished, true);
+  assert.deepEqual(await h.storage.get(CONTENT_ACTIVITY_KEY), { content_updated_at: second });
+  assert.equal(h.ownerRow(), second);
+  assert.deepEqual(
+    h.contentReports().map(({ body }) => body.content_updated_at),
+    [first, second],
+  );
+});
+
+test("a hibernated content frame reports an edit admitted after the initial pump", async (t) => {
+  const h = await host(t);
+  const page = await created(h);
+  const socket = {};
+  const admission = Promise.withResolvers();
+  const storing = Promise.withResolvers();
+  const sync = page.plain.host;
+  const append = sync.store.append.bind(sync.store);
+  t.mock.method(sync.store, "append", async (...args) => {
+    storing.resolve();
+    await admission.promise;
+    return append(...args);
+  });
+  const doc = treeOf(page.metadata.documentId);
+  let apply;
+  page.hibernated.set(socket, {
+    controller: {
+      deliverMessage() {
+        apply = sync.mutate(doc, (draft) => {
+          draft.title = "Late socket edit";
+        });
+        return { t: "sync", doc };
+      },
+    },
+  });
+  const handled = page.webSocketMessage(socket, new ArrayBuffer(0));
+  await storing.promise;
+  await h.settle();
+  assert.equal(h.contentReports().length, 0);
+  admission.resolve();
+  await Promise.all([handled, apply]);
+  await h.settle();
+  const value = page.contentActivity.value;
+  assert.ok(value);
+  assert.deepEqual(await h.storage.get(CONTENT_ACTIVITY_KEY), { content_updated_at: value });
+  assert.equal(h.ownerRow(), value);
+  assert.deepEqual(
+    h.contentReports().map(({ body }) => body.content_updated_at),
+    [value],
+  );
 });
 
 test("the next request runs an outside edit's flush when no socket serves it", async (t) => {
