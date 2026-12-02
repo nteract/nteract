@@ -322,7 +322,7 @@ test("arguments are validated before anything is built", () => {
     ["delete", "email", "a@example.com", "--rows"],
     ["list", "--sql", "SELECT 1"],
     ["list", "--create-only=yes"],
-    ["list", "--target", "page12"],
+    ["list", "--target", "example"],
     ["list", "--dry-run"],
   ])
     assert.throws(() => parseArgs(argv), UsageError, JSON.stringify(argv));
