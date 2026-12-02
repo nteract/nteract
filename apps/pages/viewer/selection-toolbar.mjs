@@ -1,9 +1,27 @@
+// @ts-check
+/**
+ * @typedef {{ left: number; top: number; right: number; bottom: number }} RectBox
+ * @typedef {{ top: number; bottom: number }} VerticalBounds
+ * @typedef {{
+ *   start: { left: number; top: number; bottom: number };
+ *   end: { right: number; top: number; bottom: number };
+ *   width: number;
+ *   height: number;
+ *   viewport: RectBox;
+ *   block?: VerticalBounds | null;
+ * }} SelectionToolbarInput
+ * @typedef {{ left: number; top: number }} ToolbarPosition
+ */
+
 /** Place the existing toolbar beside a visible selection, or keep its normal row.
  *
  * `block` is the box of the code block that holds the selection. The toolbar
  * then sits outside that box, at the edge nearer the selection, so it never
  * covers the block's own controls or code the pointer may reach for next.
- * When neither edge has room it goes beside the selection as usual. */
+ * When neither edge has room it goes beside the selection as usual.
+ * @param {SelectionToolbarInput} input
+ * @returns {ToolbarPosition | null}
+ */
 export function selectionToolbarPosition({ start, end, width, height, viewport, block }) {
   const margin = 12;
   const gap = 10;
@@ -30,6 +48,7 @@ export function selectionToolbarPosition({ start, end, width, height, viewport, 
     selectionBottom > bottom
   )
     return null;
+  /** @param {number} y */
   const fits = (y) => Number.isFinite(y) && y >= top + margin && y + height <= bottom - margin;
   const outside = block ? [block.top - gap - height, block.bottom + gap] : [];
   if (block && selectionTop - block.top > block.bottom - selectionBottom) outside.reverse();
@@ -46,6 +65,7 @@ export function selectionToolbarPosition({ start, end, width, height, viewport, 
   };
 }
 
+/** @returns {RectBox} */
 export function visibleViewport() {
   const viewport = window.visualViewport;
   const left = viewport?.offsetLeft ?? 0,

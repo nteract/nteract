@@ -1,3 +1,4 @@
+// @ts-check
 // The modal shell and machine binding shared by the New Project, Move to… and
 // Connected agents dialogs. The machine (container-dialog-machine.mjs, or the
 // one a dialog passes) decides every step; this file only runs its effects
@@ -6,17 +7,48 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import * as containerMachine from "./container-dialog-machine.mjs";
 
+/**
+ * @template S, E, F
+ * @typedef {{
+ *   transition: (state: S, event: E) => { state: S; effects: F[] };
+ *   openingEffects: (state: S) => F[];
+ * }} DialogMachine
+ */
+
+/**
+ * @typedef {{
+ *   id: string;
+ *   title: string;
+ *   className?: string;
+ *   dispatch: (event: { type: "close" }) => void;
+ *   busy?: boolean;
+ *   returnFocus?: () => HTMLElement | null | undefined;
+ *   children?: import("react").ReactNode;
+ * }} ContainerDialogProps
+ */
+
 /** Run a dialog machine from `initial`. `run(effect, dispatch)` performs one
  * effect; events it dispatches after the dialog unmounts are dropped.
- * `machine` supplies `transition` and `openingEffects`. */
-export function useContainerDialog(initial, run, machine = containerMachine) {
+ * `machine` supplies `transition` and `openingEffects`.
+ * @template S
+ * @template [E = import("./container-dialog-machine.mjs").ContainerDialogEvent]
+ * @template [F = import("./container-dialog-machine.mjs").ContainerDialogEffect]
+ * @param {S} initial
+ * @param {(effect: F, dispatch: (event: E) => void) => void} run
+ * @param {DialogMachine<S, E, F>} [machine]
+ * @returns {[S, (event: E) => void]} */
+export function useContainerDialog(initial, run, machine) {
   const [state, setState] = useState(initial);
   const current = useRef(state);
   const runner = useRef(run);
   // A dialog's machine is fixed for its lifetime.
-  const steps = useRef(machine);
+  const defaultMachine = /** @type {DialogMachine<S, E, F>} */ (
+    /** @type {unknown} */ (containerMachine)
+  );
+  const steps = useRef(machine ?? defaultMachine);
   const mounted = useRef(true);
   runner.current = run;
+  /** @type {(event: E) => void} */
   const dispatch = useCallback((event) => {
     if (!mounted.current) return;
     const { state: next, effects } = steps.current.transition(current.current, event);
@@ -42,7 +74,8 @@ export function useContainerDialog(initial, run, machine = containerMachine) {
  * closes the dialog anyway (the native `close` event) while `busy`, it opens
  * again so the write's answer, a failure included, stays visible. When the
  * dialog goes away, focus returns to `returnFocus()`, the control that
- * opened it, as SharingControls' `returnFocus` does. */
+ * opened it, as SharingControls' `returnFocus` does.
+ * @param {ContainerDialogProps} props */
 export function ContainerDialog({
   id,
   title,
@@ -52,15 +85,18 @@ export function ContainerDialog({
   returnFocus,
   children,
 }) {
+  /** @type {import("react").RefObject<HTMLDialogElement | null>} */
   const dialog = useRef(null);
   const leaving = useRef(false);
   const state = useRef({ busy, dispatch, returnFocus });
   state.current = { busy, dispatch, returnFocus };
   useEffect(() => {
     const element = dialog.current;
+    if (!element) return;
     leaving.current = false;
     if (!element.open) element.showModal();
-    element.querySelector("input, select")?.focus();
+    const firstInput = /** @type {HTMLElement | null} */ (element.querySelector("input, select"));
+    firstInput?.focus();
     return () => {
       leaving.current = true;
       if (element.open) element.close();

@@ -1,3 +1,4 @@
+// @ts-check
 // The share dialog's organization member search: the owner types part of a
 // colleague's name and sees up to ten names and avatars from one of their
 // organizations (worker/organization-members.mjs). Picking one is a sharing
@@ -25,6 +26,33 @@ import {
 } from "rxjs";
 import { request } from "./request.mjs";
 
+/**
+ * @typedef {{ id: string; name: string; imageUrl: string | null; accountId?: string }} ShownMember
+ * @typedef {{ organizationId: string | null; query: string }} MemberSearchInput
+ * @typedef {(
+ *   | { name: "idle"; organizationId: string | null; query: string }
+ *   | { name: "waiting"; organizationId: string | null; query: string }
+ *   | { name: "searching"; organizationId: string | null; query: string }
+ *   | { name: "results"; organizationId: string | null; query: string; members: ShownMember[] }
+ *   | { name: "failed"; organizationId: string | null; query: string; rateLimited: boolean; unavailable: boolean }
+ *   | { name: "limited"; organizationId: string | null; query: string; retryAfterMs: number }
+ *   | { name: "signin"; organizationId: string | null; query: string }
+ *   | { name: "unavailable" }
+ * )} MemberSearchState
+ * @typedef {(
+ *   | { type: "typed"; organizationId: string | null; query: string }
+ *   | { type: "started"; organizationId: string | null; query: string }
+ *   | { type: "answered"; organizationId: string | null; query: string; members: ShownMember[] }
+ *   | { type: "failed"; organizationId: string | null; query: string; error: unknown }
+ *   | { type: "resumed" }
+ *   | { type: "reset" }
+ * )} MemberSearchEvent
+ * @typedef {(
+ *   input: { organizationId: string | null; query: string },
+ *   signal: AbortSignal,
+ * ) => import("rxjs").ObservableInput<unknown>} MemberSearchFn
+ */
+
 /** How long typing must pause before a search. */
 export const MEMBER_SEARCH_DEBOUNCE_MS = 250;
 /** A query's length after trimming, as the host takes it. */
@@ -37,11 +65,18 @@ const UNAVAILABLE = "member_search_unavailable";
 /** The owner's sign-in no longer proves the organization or carries a proof. */
 const PROOF_REQUIRED = "organization_proof_required";
 
-/** The state before anything is typed. */
+/** The state before anything is typed.
+ * @type {Readonly<MemberSearchState>} */
 export const MEMBER_SEARCH_IDLE = Object.freeze({ name: "idle", organizationId: null, query: "" });
 
+/** @param {unknown} query */
 const trimmed = (query) => (typeof query === "string" ? query.trim() : "");
+/** @param {string} query */
 const searchable = (query) => query.length >= MIN_MEMBER_QUERY && query.length <= MAX_MEMBER_QUERY;
+/**
+ * @param {Exclude<MemberSearchState, { name: "unavailable" }>} state
+ * @param {{ organizationId: string | null; query: string }} event
+ */
 const same = (state, event) =>
   state.organizationId === event.organizationId && state.query === event.query;
 
@@ -68,6 +103,9 @@ const same = (state, event) =>
  * (`members`) and `failed` (`error`), each naming the search it belongs to,
  * `resumed` when a wait ends, and `reset`. An event for any search but the current one changes nothing,
  * so a late answer can't replace a newer query's.
+ * @param {MemberSearchState} state
+ * @param {MemberSearchEvent} event
+ * @returns {MemberSearchState}
  */
 export function memberSearchTransition(state, event) {
   if (state.name === "unavailable") return state;
@@ -97,21 +135,27 @@ export function memberSearchTransition(state, event) {
       };
     case "failed": {
       if (!same(state, event) || state.name !== "searching") return state;
-      const { error } = event;
-      if (error?.status === 404) return { name: "unavailable" };
+      const err =
+        event.error !== null && typeof event.error === "object"
+          ? /** @type {{ status?: unknown; code?: unknown; retryAfterMs?: unknown }} */ (
+              event.error
+            )
+          : null;
+      if (err?.status === 404) return { name: "unavailable" };
       const base = { organizationId: state.organizationId, query: state.query };
-      if (error?.code === PROOF_REQUIRED) return { name: "signin", ...base };
+      if (err?.code === PROOF_REQUIRED) return { name: "signin", ...base };
       if (
-        error?.status === 429 &&
-        Number.isSafeInteger(error.retryAfterMs) &&
-        error.retryAfterMs > 0
+        err?.status === 429 &&
+        typeof err.retryAfterMs === "number" &&
+        Number.isSafeInteger(err.retryAfterMs) &&
+        err.retryAfterMs > 0
       )
-        return { name: "limited", ...base, retryAfterMs: error.retryAfterMs };
+        return { name: "limited", ...base, retryAfterMs: err.retryAfterMs };
       return {
         name: "failed",
         ...base,
-        rateLimited: error?.status === 429,
-        unavailable: error?.code === UNAVAILABLE,
+        rateLimited: err?.status === 429,
+        unavailable: err?.code === UNAVAILABLE,
       };
     }
     case "resumed":
@@ -127,19 +171,31 @@ export function memberSearchTransition(state, event) {
 }
 
 /** Only well-formed members reach the picker: `{ id, name, imageUrl }`, with
- * HTTPS pictures, or loopback pictures in local development. */
+ * HTTPS pictures, or loopback pictures in local development.
+ * @param {unknown} value
+ * @param {{ protocol?: string; hostname?: string } | null} [location]
+ * @returns {ShownMember[]} */
 export function shownMembers(value, location = globalThis.location) {
-  if (!Array.isArray(value?.members)) throw Error("The server returned an unexpected answer");
+  const rawMembers =
+    value !== null && typeof value === "object"
+      ? /** @type {{ members?: unknown }} */ (value).members
+      : undefined;
+  if (!Array.isArray(rawMembers)) throw Error("The server returned an unexpected answer");
+  /** @type {ShownMember[]} */
   const members = [];
-  for (const entry of value.members) {
-    if (typeof entry?.id !== "string" || !entry.id || typeof entry.name !== "string") continue;
+  for (const rawEntry of rawMembers) {
+    if (!rawEntry || typeof rawEntry !== "object") continue;
+    const entry = /** @type {Record<string, unknown>} */ (rawEntry);
+    if (typeof entry.id !== "string" || !entry.id || typeof entry.name !== "string") continue;
     const name = entry.name.trim();
     if (!name) continue;
+    /** @type {string | null} */
     let imageUrl = null;
     if (typeof entry.image_url === "string" && URL.canParse(entry.image_url)) {
       const url = new URL(entry.image_url);
       const local =
         location?.protocol === "http:" &&
+        typeof location.hostname === "string" &&
         isLoopbackHost(location.hostname) &&
         url.protocol === "http:" &&
         isLoopbackHost(url.hostname);
@@ -157,7 +213,10 @@ export function shownMembers(value, location = globalThis.location) {
 }
 
 /** Asks the host for `query`'s matches in `organizationId`, cancelled with
- * `signal`. The stream takes the first answer only. */
+ * `signal`. The stream takes the first answer only.
+ * @param {{ organizationId: string | null; query: string }} input
+ * @param {AbortSignal} signal
+ * @param {typeof request} [send] */
 export function searchMembers({ organizationId, query }, signal, send = request) {
   return send("/api/organization-members", {
     method: "POST",
@@ -168,7 +227,10 @@ export function searchMembers({ organizationId, query }, signal, send = request)
 }
 
 /** The search as an Observable: `search` may answer with a Promise or an
- * Observable, and unsubscribing before its first answer aborts it. */
+ * Observable, and unsubscribing before its first answer aborts it.
+ * @param {MemberSearchFn} search
+ * @param {MemberSearchInput} input
+ * @returns {Observable<unknown>} */
 const asked = (search, input) =>
   new Observable((subscriber) => {
     const controller = new AbortController();
@@ -201,17 +263,28 @@ const asked = (search, input) =>
  * names a wait holds searches until it ends. A newer search
  * or `dispose()` cancels the one in flight; an answer to any search but the
  * current one is ignored by the transition.
+ * @param {{
+ *   search?: MemberSearchFn;
+ *   debounceMs?: number;
+ *   scheduler?: import("rxjs").SchedulerLike;
+ * }} [options]
  */
 export function createMemberSearch({
   search = searchMembers,
   debounceMs = MEMBER_SEARCH_DEBOUNCE_MS,
   scheduler = asyncScheduler,
 } = {}) {
+  /** @type {BehaviorSubject<MemberSearchState>} */
   const state$ = new BehaviorSubject(MEMBER_SEARCH_IDLE);
+  /** @type {Subject<MemberSearchInput>} */
   const input$ = new Subject();
+  /** @type {Subscription | null} */
   let waits = null;
+  /** @type {Subscription | null} */
   let subscription = null;
+  /** @type {number | null} */
   let limitDeadline = null;
+  /** @param {number} delayMs */
   const scheduleWait = (delayMs) => {
     waits?.add(
       timer(delayMs, scheduler).subscribe(() => {
@@ -223,6 +296,7 @@ export function createMemberSearch({
       }),
     );
   };
+  /** @param {MemberSearchEvent} event */
   const dispatch = (event) => {
     const previous = state$.value;
     const next = memberSearchTransition(previous, event);
@@ -239,20 +313,29 @@ export function createMemberSearch({
     tap((input) => dispatch({ type: "typed", ...input })),
     debounceTime(debounceMs, scheduler),
     map(({ organizationId, query }) => ({ organizationId, query: trimmed(query) })),
-    filter((input) => state$.value.name === "waiting" && same(state$.value, input)),
+    filter((input) => {
+      const current = state$.value;
+      return current.name === "waiting" && same(current, input);
+    }),
     switchMap(({ organizationId, query }) =>
       defer(() => {
         dispatch({ type: "started", organizationId, query });
         return asked(search, { organizationId, query });
       }).pipe(
         take(1),
-        map((value) => ({
-          type: "answered",
-          organizationId,
-          query,
-          members: shownMembers(value),
-        })),
-        catchError((error) => [{ type: "failed", organizationId, query, error }]),
+        map(
+          /** @returns {MemberSearchEvent} */
+          (value) => ({
+            type: "answered",
+            organizationId,
+            query,
+            members: shownMembers(value),
+          }),
+        ),
+        catchError(
+          /** @returns {MemberSearchEvent[]} */
+          (error) => [{ type: "failed", organizationId, query, error }],
+        ),
       ),
     ),
   );
@@ -282,6 +365,10 @@ export function createMemberSearch({
   return {
     state$,
     getState: () => state$.value,
+    /**
+     * @param {string | null} organizationId
+     * @param {string} query
+     */
     type(organizationId, query) {
       input$.next({ organizationId, query });
     },

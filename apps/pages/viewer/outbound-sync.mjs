@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The interpreter for outbound-sync-machine.mjs: it holds what waits to go
  * out and runs the machine's timer on an RxJS scheduler.
@@ -11,16 +12,27 @@ import { EMPTY, Subject, asyncScheduler, switchMap, timer } from "rxjs";
 import { outboundSyncMachine } from "./outbound-sync-machine.mjs";
 
 export class OutboundSync {
+  /** @type {import("./outbound-sync-machine.mjs").OutboundSyncState} */
   #state = outboundSyncMachine.initial;
+  /** @type {import("rxjs").SchedulerLike} */
   #scheduler;
+  /** @type {(error: unknown) => void} */
   #onError;
+  /** @type {Map<unknown, () => void>} */
   #syncs = new Map();
+  /** @type {(() => void) | null} */
   #presence = null;
+  /** @type {Subject<number | null>} */
   #arm$ = new Subject();
+  /** @type {import("rxjs").Subscription} */
   #timer;
 
   /** `onError` hears a start or publish callback that threw; the rest of the
-   * send still runs. */
+   * send still runs.
+   * @param {{
+   *   scheduler?: import("rxjs").SchedulerLike;
+   *   onError?: (error: unknown) => void;
+   * }} [options] */
   constructor({ scheduler = asyncScheduler, onError = () => {} } = {}) {
     this.#scheduler = scheduler;
     this.#onError = onError;
@@ -35,13 +47,16 @@ export class OutboundSync {
   }
 
   /** SyncClient's `scheduleLocalSync` option. A tree's later request
-   * replaces its earlier one: either starts the same coalescing round. */
+   * replaces its earlier one: either starts the same coalescing round.
+   * @param {unknown} id
+   * @param {() => void} start */
   scheduleLocalSync = (id, start) => {
     this.#syncs.set(id, start);
     this.#request();
   };
 
-  /** Publish a caret with the next send. Only the newest publication goes. */
+  /** Publish a caret with the next send. Only the newest publication goes.
+   * @param {() => void} send */
   publish(send) {
     this.#presence = send;
     this.#request();
@@ -74,6 +89,7 @@ export class OutboundSync {
     this.#dispatch({ type: "request", at: this.#scheduler.now() });
   }
 
+  /** @param {import("./outbound-sync-machine.mjs").OutboundSyncEvent} event */
   #dispatch(event) {
     const result = outboundSyncMachine.step(this.#state, event);
     if (result.rejected) return;

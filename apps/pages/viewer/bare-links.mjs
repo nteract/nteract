@@ -1,3 +1,4 @@
+// @ts-check
 // A pasted URL becomes a bare link: the URL as text, with a link mark whose
 // href is that same text. Markdown projects a bare link as an autolink,
 // `<url>` (model/markdown-serializer.mjs isPlainURL), and a bare link to one
@@ -27,7 +28,9 @@ import { safeUrl } from "../model/marks.mjs";
 import { PagesLink } from "./wordgard-model.mjs";
 
 /** `text`, trimmed, when it is exactly one absolute http(s) URL that
- * passes safeUrl; otherwise null. */
+ * passes safeUrl; otherwise null.
+ * @param {unknown} text
+ * @returns {string | null} */
 export function bareUrl(text) {
   if (typeof text !== "string") return null;
   const url = text.trim();
@@ -39,14 +42,20 @@ export function bareUrl(text) {
   }
 }
 
-/** The link mark a bare link carries for `url`. */
+/** The link mark a bare link carries for `url`.
+ * @param {string} url */
 export const bareLink = (url) => PagesLink.of({ href: url, title: null });
 
 // Slices the text parser made, so the paste handler only takes those.
+/** @type {WeakSet<Slice>} */
 const parsed = new WeakSet();
 
 /** The slice a plain-text paste of `text` at `pos` should insert as a bare
- * link's text, or null when it stays ordinary text. */
+ * link's text, or null when it stays ordinary text.
+ * @param {string} text
+ * @param {import("wordgard/state").GardState} state
+ * @param {number} [pos]
+ * @returns {Slice | null} */
 export function bareUrlSlice(text, state, pos = state.selection.replacementRange.from) {
   const url = bareUrl(text);
   if (!url) return null;
@@ -59,11 +68,18 @@ export function bareUrlSlice(text, state, pos = state.selection.replacementRange
   return slice;
 }
 
-/** The text of `state`'s document between `from` and `to`. */
+/** The text of `state`'s document between `from` and `to`.
+ * @param {import("wordgard/state").GardState} state
+ * @param {number} from
+ * @param {number} to
+ * @returns {string} */
 const textBetween = (state, from, to) => Slice.of(state.doc.slice(from, to)).textContent();
 
 /** Insert `slice` (from bareUrlSlice) over the selection, then link it in a
- * second, separate undo step. False when `slice` isn't one of ours. */
+ * second, separate undo step. False when `slice` isn't one of ours.
+ * @param {Wordgard} wg
+ * @param {Slice} slice
+ * @returns {boolean} */
 export function pasteBareLink(wg, slice) {
   if (!parsed.has(slice)) return false;
   parsed.delete(slice);

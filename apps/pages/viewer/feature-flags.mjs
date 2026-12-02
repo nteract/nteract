@@ -1,9 +1,28 @@
+// @ts-check
 // Viewer experiments that are off unless this browser opts in. A flag reads
 // from the page URL first (`?glide=1`), then from this browser's localStorage
 // under `pages.<name>` (`localStorage["pages.glide"] = "1"`). Flags belong to
 // the browser, never the Page.
 
-/** The raw value of a flag, or null when neither source sets it. */
+/**
+ * @typedef {{
+ *   location?: { search?: string } | null;
+ *   localStorage?: { getItem(key: string): string | null } | null;
+ *   CSS?: { supports?: (property: string, value: string) => boolean } | null;
+ * }} FeatureFlagBrowserLike
+ * @typedef {Readonly<{
+ *   enabled: boolean;
+ *   durationMs: number;
+ *   easing: string;
+ *   maxJumpPx: number;
+ *   ghostFadeMs: number;
+ * }>} GlideSettings
+ */
+
+/** The raw value of a flag, or null when neither source sets it.
+ * @param {string} name
+ * @param {FeatureFlagBrowserLike | null | undefined} [browser]
+ * @returns {string | null} */
 export function readFlag(name, browser = globalThis) {
   try {
     const value = new URLSearchParams(browser?.location?.search ?? "").get(name);
@@ -19,20 +38,39 @@ export function readFlag(name, browser = globalThis) {
   }
 }
 
-const enabled = (value) => ["1", "true", "on", "yes"].includes(value?.trim().toLowerCase());
+/**
+ * @param {string | null | undefined} value
+ * @returns {boolean}
+ */
+const enabled = (value) => {
+  const normalized = value?.trim().toLowerCase();
+  return normalized !== undefined && ["1", "true", "on", "yes"].includes(normalized);
+};
 
+/**
+ * @param {string | null} value
+ * @param {number} fallback
+ * @param {number} max
+ * @returns {number}
+ */
 function integer(value, fallback, max) {
   if (value === null || value.trim() === "") return fallback;
   const number = Number(value);
   return Number.isInteger(number) && number >= 0 && number <= max ? number : fallback;
 }
 
+/**
+ * @param {string | null} value
+ * @param {string} fallback
+ * @param {FeatureFlagBrowserLike | null | undefined} browser
+ * @returns {string}
+ */
 function easing(value, fallback, browser) {
   const candidate = value?.trim();
   if (!candidate || candidate.length > 120) return fallback;
   const supports = browser?.CSS?.supports;
   if (typeof supports === "function")
-    return supports.call(browser.CSS, "transition-timing-function", candidate)
+    return supports.call(browser?.CSS, "transition-timing-function", candidate)
       ? candidate
       : fallback;
   return /^[a-z0-9\-().,\s]+$/i.test(candidate) ? candidate : fallback;
@@ -53,6 +91,7 @@ function easing(value, fallback, browser) {
  *
  * `prefers-reduced-motion: reduce` turns off the glide and the ghost.
  */
+/** @type {GlideSettings} */
 export const GLIDE_DEFAULTS = Object.freeze({
   enabled: false,
   durationMs: 280,
@@ -61,6 +100,10 @@ export const GLIDE_DEFAULTS = Object.freeze({
   ghostFadeMs: 600,
 });
 
+/**
+ * @param {FeatureFlagBrowserLike | null | undefined} [browser]
+ * @returns {GlideSettings}
+ */
 export function readGlideSettings(browser = globalThis) {
   if (!enabled(readFlag("glide", browser))) return GLIDE_DEFAULTS;
   return Object.freeze({
@@ -73,7 +116,9 @@ export function readGlideSettings(browser = globalThis) {
 }
 
 /** Whether the page's own address asks for grid cards (`?grid=1`). Without
- * this shortcut, the library uses the preference in display-mode.mjs. */
+ * this shortcut, the library uses the preference in display-mode.mjs.
+ * @param {FeatureFlagBrowserLike | null | undefined} [browser]
+ * @returns {boolean} */
 export function readGridRequest(browser = globalThis) {
   try {
     return enabled(new URLSearchParams(browser?.location?.search ?? "").get("grid"));
@@ -82,17 +127,21 @@ export function readGridRequest(browser = globalThis) {
   }
 }
 
+/** @type {boolean | null} */
 let tabGridRequest = null;
 /** Whether this tab's first address asked for the grid. Read once, like
- * glideSettings. */
+ * glideSettings.
+ * @returns {boolean} */
 export function gridRequested() {
   tabGridRequest ??= readGridRequest(globalThis);
   return tabGridRequest;
 }
 
+/** @type {GlideSettings | null} */
 let tabGlide = null;
 /** The glide settings this tab opened with. In-app navigation drops the query,
- * so the first read is kept; reload to pick up a localStorage change. */
+ * so the first read is kept; reload to pick up a localStorage change.
+ * @returns {GlideSettings} */
 export function glideSettings() {
   tabGlide ??= readGlideSettings(globalThis);
   return tabGlide;
@@ -102,12 +151,16 @@ export function glideSettings() {
  * Margin threads: comment cards beside their passages when the window is
  * wide enough, instead of only in the comments panel. `?margin=1` or
  * `localStorage["pages.margin"] = "1"`. Read once per tab, like glideSettings.
+ * @param {FeatureFlagBrowserLike | null | undefined} [browser]
+ * @returns {boolean}
  */
 export function readMarginRequest(browser = globalThis) {
   return enabled(readFlag("margin", browser));
 }
 
+/** @type {boolean | null} */
 let tabMargin = null;
+/** @returns {boolean} */
 export function marginRequested() {
   tabMargin ??= readMarginRequest(globalThis);
   return tabMargin;

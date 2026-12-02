@@ -1,3 +1,4 @@
+// @ts-check
 /** A deployment's authsu sign-in settings and the Pages identity an authsu
  * account stands for. The browser sign-in (authsu-signin.mjs) reads them here.
  *
@@ -13,9 +14,36 @@ import { issuerProfilePicture } from "@nteract/session";
 import { identityProvider } from "../identity-provider.mjs";
 import { isLoopbackHost } from "./http-safety.mjs";
 
-/** The principal namespace authsu accounts sign in under on this deployment. */
-export const authsuPrincipalNamespace = (env) =>
-  env?.PAGES_AUTHSU_PRINCIPAL_NAMESPACE?.trim() || "user:authsu";
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {import("@nteract/identity").AuthenticatedConnection} AuthenticatedConnection
+ * @typedef {{
+ *   issuer: string;
+ *   origin: string;
+ *   clientId: string;
+ *   callback: string;
+ *   resource: string;
+ *   namespace: string;
+ * }} AuthsuSignInConfig
+ * @typedef {{
+ *   sub: string;
+ *   name?: unknown;
+ *   picture?: unknown;
+ *   email?: unknown;
+ *   iat?: number;
+ *   extensionClaims?: Record<string, unknown>;
+ *   [key: string]: unknown;
+ * }} AuthsuClaims
+ */
+
+/** The principal namespace authsu accounts sign in under on this deployment.
+ * @param {PagesEnv | null | undefined} env
+ * @returns {string}
+ */
+export const authsuPrincipalNamespace = (env) => {
+  const value = env?.PAGES_AUTHSU_PRINCIPAL_NAMESPACE;
+  return (typeof value === "string" ? value.trim() : "") || "user:authsu";
+};
 
 /** Where Pages serves its client metadata document. authsu's client id is
  * this path on the Pages origin. */
@@ -40,17 +68,20 @@ export class AuthsuConfigError extends Error {}
  * `PAGES_AUTHSU_URL` turns it on and must be a bare `https:` origin; a
  * loopback `http:` origin is accepted only beside the local test issuer flag.
  * A set but unusable value throws, so a misconfigured deployment fails loudly
- * and never falls back to another sign-in. */
+ * and never falls back to another sign-in.
+ * @param {PagesEnv | null | undefined} env
+ * @returns {string | null}
+ */
 export function authsuIssuer(env) {
   const configured = env?.PAGES_AUTHSU_URL;
-  if (!configured || identityProvider(env).id !== "authsu") return null;
+  if (!configured || identityProvider(env ?? {}).id !== "authsu") return null;
   let issuer;
   try {
     issuer = new URL(String(configured));
   } catch {
     throw new AuthsuConfigError("PAGES_AUTHSU_URL must be a bare https origin");
   }
-  const local = env.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && isLoopbackHost(issuer.hostname);
+  const local = env?.NOTEBOOK_CLOUD_LOCAL_OIDC === "true" && isLoopbackHost(issuer.hostname);
   if (
     (issuer.protocol !== "https:" && !(local && issuer.protocol === "http:")) ||
     String(configured).replace(/\/$/, "") !== issuer.origin ||
@@ -68,9 +99,14 @@ export function authsuIssuer(env) {
  * that same origin. Any other value throws here, and `authsuConfigFailure`
  * turns that into a logged 500 at the Worker entry, so a stale override fails
  * at Pages and not at authsu. Session and OAuth-grant contexts read the variable
- * too, and an unset or equal value leaves them unchanged. */
+ * too, and an unset or equal value leaves them unchanged.
+ * @param {PagesEnv | null | undefined} env
+ * @param {string} origin
+ * @returns {string}
+ */
 export function authsuResource(env, origin) {
-  const configured = env?.PAGES_AUTHSU_RESOURCE?.trim();
+  const raw = env?.PAGES_AUTHSU_RESOURCE;
+  const configured = typeof raw === "string" ? raw.trim() : "";
   if (configured && configured !== origin)
     throw new AuthsuConfigError(
       "PAGES_AUTHSU_RESOURCE must be the Pages public origin (authsu accepts only that resource)",
@@ -81,11 +117,17 @@ export function authsuResource(env, origin) {
 /** This deployment's authsu sign-in settings, or null when it doesn't use
  * authsu. The resource is the Pages public origin (`authsuResource`). A set
  * but unusable value throws, so a misconfigured deployment fails loudly and
- * never falls back to another sign-in. */
+ * never falls back to another sign-in.
+ * @param {PagesEnv} env
+ * @param {Request} request
+ * @returns {AuthsuSignInConfig | null}
+ */
 export function authsuSignIn(env, request) {
   const issuer = authsuIssuer(env);
   if (!issuer) return null;
-  const origin = new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin;
+  const configuredOrigin =
+    typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string" ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN : "";
+  const origin = new URL(configuredOrigin || request.url).origin;
   const resource = authsuResource(env, origin);
   return {
     issuer,
@@ -108,11 +150,14 @@ export function authsuSignIn(env, request) {
  * names the setting. An error other than `AuthsuConfigError` (two sign-in
  * providers, an unparseable public origin) is left to the request that meets
  * it.
+ * @param {PagesEnv} env
+ * @returns {Response | null}
  */
 export function authsuConfigFailure(env) {
   try {
     if (!authsuIssuer(env)) return null;
-    const publicOrigin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN?.trim();
+    const rawOrigin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN;
+    const publicOrigin = typeof rawOrigin === "string" ? rawOrigin.trim() : "";
     if (publicOrigin) authsuResource(env, new URL(publicOrigin).origin);
     return null;
   } catch (error) {
@@ -130,14 +175,22 @@ export function authsuConfigFailure(env) {
   }
 }
 
-/** The same account must receive the same principal at sign-in and when picked from the directory. */
+/** The same account must receive the same principal at sign-in and when picked from the directory.
+ * @param {string} namespace
+ * @param {string} subject
+ * @returns {string}
+ */
 export const authsuPrincipal = (namespace, subject) =>
   `${namespace}:${encodeURIComponent(subject)}`;
 
 /** The identity an authsu account stands for: its id and, when authsu sent
  * them, its name and address. The address is reported as authsu reports it.
  * authsu doesn't verify addresses, so it is never marked verified here, and
- * the session carries no email proof (app-session.ts). */
+ * the session carries no email proof (app-session.ts).
+ * @param {Pick<AuthsuSignInConfig, "issuer" | "namespace">} config
+ * @param {AuthsuClaims} claims
+ * @returns {AuthenticatedConnection}
+ */
 export function authsuIdentity(config, claims) {
   const principal = authsuPrincipal(config.namespace, claims.sub);
   const name = typeof claims.name === "string" ? claims.name.trim() : "";
@@ -162,7 +215,9 @@ export function authsuIdentity(config, claims) {
 
 /** The client metadata document authsu fetches for this deployment: the
  * client's name and the one callback it may use. A public client, so no
- * secret and token endpoint authentication `none`. */
+ * secret and token endpoint authentication `none`.
+ * @param {Pick<AuthsuSignInConfig, "clientId" | "callback">} config
+ */
 export function authsuClientDocument(config) {
   return {
     client_id: config.clientId,

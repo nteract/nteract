@@ -1,3 +1,4 @@
+// @ts-check
 // One view embed's drawing: the interpreter for view-draw-machine.mjs. It
 // turns the view's projection (view-store.mjs) and the Page's sources
 // (page-source-store.mjs) into plans, loads each plan's tables through the
@@ -15,6 +16,41 @@ import { CSV_UNREADABLE } from "./sift-dataset.mjs";
 import { versionKey } from "./source-follow.mjs";
 import { viewDrawMachine } from "./view-draw-machine.mjs";
 
+/**
+ * @typedef {import("./view-store.mjs").ViewProjection} ViewProjection
+ * @typedef {import("./view-store.mjs").ProjectedView} ProjectedView
+ * @typedef {import("./page-source-store.mjs").SourceVersion} SourceVersion
+ * @typedef {import("./page-source-store.mjs").PageSourceStore} PageSourceStore
+ * @typedef {import("./page-source-store.mjs").SourcesAnswerState} SourcesAnswerState
+ * @typedef {import("./view-draw-machine.mjs").ViewDrawState} ViewDrawState
+ * @typedef {import("./view-draw-machine.mjs").ViewDrawEvent} ViewDrawEvent
+ * @typedef {import("./view-draw-machine.mjs").ViewDrawEffect} ViewDrawEffect
+ * @typedef {{ source_id: string; reason: string; revision?: string }} ViewProblem
+ * @typedef {{ name: string; version: SourceVersion | null }} ViewPlanEntry
+ * @typedef {{
+ *   key: string;
+ *   view: ProjectedView;
+ *   entries: ViewPlanEntry[];
+ *   note: string | null;
+ *   missing: boolean;
+ * }} ViewDrawPlan
+ * @typedef {{ dispose?: () => void }} DisposableTable
+ * @typedef {{
+ *   controller: AbortController;
+ *   plan: ViewDrawPlan;
+ *   owned: Record<string, DisposableTable | null | undefined> | null;
+ *   datasets: Record<string, unknown> | null;
+ * }} ActiveViewLoad
+ * @typedef {{
+ *   draw: (input: { view: ProjectedView; datasets: Record<string, unknown>; note: string | null }) => { destroy(): void };
+ *   show: (input: { state: ViewDrawState["name"]; sentence: string | null; note: string | null; title: string | null }) => void;
+ * }} ViewDrawRenderer
+ * @typedef {(
+ *   spec: unknown,
+ *   options: { datasets: string[] },
+ * ) => { ok: true; names: string[] } | { ok: false; error: string }} ChartSpecChecker
+ */
+
 /** What an embed says while its view or its tables load, when they fail
  * to, and when the chart itself can't be drawn. */
 export const VIEW_STATUS = Object.freeze({
@@ -24,6 +60,10 @@ export const VIEW_STATUS = Object.freeze({
   broken: "This chart couldn't be drawn.",
 });
 
+/**
+ * @param {readonly string[]} ids
+ * @returns {string}
+ */
 const quoted = (ids) =>
   ids.length === 1
     ? `"${ids[0]}"`
@@ -37,6 +77,8 @@ const quoted = (ids) =>
  * read, or null. `problems` lists `{ source_id, reason, revision? }`: a
  * source the Page doesn't hold (`missing`) or a pinned revision its history
  * doesn't hold (`revision`). Removed sources come first.
+ * @param {readonly ViewProblem[]} problems
+ * @returns {string | null}
  */
 export function viewNote(problems) {
   const gone = [
@@ -59,12 +101,21 @@ export function viewNote(problems) {
  * entry is `{ name, version }`, `version` null for data the Page can't
  * supply; that data draws as no rows. `missing` says whether a binding
  * names a source the Page's sources document doesn't hold.
+ * @param {ProjectedView} view
+ * @param {readonly string[]} names
+ * @param {PageSourceStore} sources
+ * @param {number} serial
+ * @returns {ViewDrawPlan}
  */
 export function viewPlan(view, names, sources, serial) {
+  /** @type {ViewPlanEntry[]} */
   const entries = [];
+  /** @type {ViewProblem[]} */
   const problems = [];
+  const data = view.data ?? {};
   for (const name of names) {
-    const binding = view.data[name];
+    const binding = data[name];
+    /** @type {SourceVersion | null} */
     let version = null;
     try {
       version = sources.resolve(binding);
@@ -91,6 +142,13 @@ export function viewPlan(view, names, sources, serial) {
   };
 }
 
+/** @type {Readonly<Extract<ViewDrawEvent, { type: "blocked" }>>} */
+const BROKEN = Object.freeze({ type: "blocked", sentence: VIEW_STATUS.broken });
+/** @type {Readonly<Extract<ViewDrawEvent, { type: "pending" }>>} */
+const PENDING = Object.freeze({ type: "pending" });
+/** @type {Readonly<Extract<ViewDrawEvent, { type: "unreachable" }>>} */
+const UNREACHABLE = Object.freeze({ type: "unreachable" });
+
 /**
  * Draw the view `view$` projects. Options:
  * - `sources`: the Page's source store.
@@ -108,11 +166,15 @@ export function viewPlan(view, names, sources, serial) {
  *   `{ destroy }`; `render.show({ state, sentence, note, title })` shows the
  *   embed's state after each step.
  * Returns `{ destroy, state }`.
+ * @param {{
+ *   view$: import("rxjs").Observable<ViewProjection>;
+ *   sources: PageSourceStore;
+ *   sourcesAnswer$?: import("rxjs").Observable<SourcesAnswerState>;
+ *   decode: (bytes: Uint8Array, limits: typeof import("./sift-dataset.mjs").DATAFRAME_LIMITS) => unknown;
+ *   checkChartSpec: ChartSpecChecker;
+ *   render: ViewDrawRenderer;
+ * }} options
  */
-const BROKEN = Object.freeze({ type: "blocked", sentence: VIEW_STATUS.broken });
-const PENDING = Object.freeze({ type: "pending" });
-const UNREACHABLE = Object.freeze({ type: "unreachable" });
-
 export function createViewDraw({
   view$,
   sources,
@@ -122,10 +184,14 @@ export function createViewDraw({
   render,
 }) {
   let model = viewDrawMachine.initial;
+  /** @type {ViewDrawPlan | null} */
   let latest = null;
+  /** @type {{ instance: { destroy(): void }; plan: ViewDrawPlan } | null} */
   let chart = null;
   let serial = 0;
+  /** @type {string | null} */
   let title = null;
+  /** @type {Map<number, ActiveViewLoad>} */
   const loads = new Map();
 
   const show = () => {
@@ -153,15 +219,19 @@ export function createViewDraw({
 
   // Events an effect raises (a chart that threw while mounting) wait until
   // the current step's effects have run.
+  /** @type {ViewDrawEvent[]} */
   const raised = [];
   let stepping = false;
+  /** @param {ViewDrawEvent} event */
   const step = (event) => {
     raised.push(event);
     if (stepping) return;
     stepping = true;
     try {
       while (raised.length) {
-        const result = viewDrawMachine.step(model, raised.shift());
+        const nextEvent = raised.shift();
+        if (!nextEvent) continue;
+        const result = viewDrawMachine.step(model, nextEvent);
         if (result.rejected) continue;
         model = result.state;
         for (const effect of result.effects) run(effect);
@@ -172,6 +242,7 @@ export function createViewDraw({
     }
   };
 
+  /** @param {Record<string, DisposableTable | null | undefined> | null | undefined} datasets */
   const free = (datasets) => {
     for (const table of Object.values(datasets ?? {})) table?.dispose?.();
   };
@@ -187,10 +258,12 @@ export function createViewDraw({
     } catch {}
   };
 
+  /** @param {ViewDrawEffect} effect */
   function run(effect) {
     switch (effect.type) {
       case "load":
-        return start(effect.generation, latest);
+        if (latest) return start(effect.generation, latest);
+        return;
       case "cancel": {
         const load = loads.get(effect.generation);
         loads.delete(effect.generation);
@@ -207,11 +280,12 @@ export function createViewDraw({
       case "draw": {
         const load = loads.get(effect.generation);
         loads.delete(effect.generation);
+        if (!load) return;
         try {
           tearDown();
           const instance = render.draw({
             view: load.plan.view,
-            datasets: load.datasets,
+            datasets: load.datasets ?? {},
             note: load.plan.note,
           });
           chart = { instance, plan: load.plan };
@@ -227,15 +301,19 @@ export function createViewDraw({
       case "clear":
         return tearDown();
     }
-    throw new Error(`unknown effect ${effect.type}`);
+    const unknownEffect = /** @type {{ type?: unknown }} */ (effect);
+    throw new Error(`unknown effect ${unknownEffect.type}`);
   }
 
   /** Load `plan`'s tables as load `generation`: each source version once,
-   * however many data names read it. */
+   * however many data names read it.
+   * @param {number} generation
+   * @param {ViewDrawPlan} plan */
   function start(generation, plan) {
     const controller = new AbortController();
     // `owned` holds each decoded table once, by version, to free;
     // `datasets` names them by data name, to draw.
+    /** @type {ActiveViewLoad} */
     const load = { controller, plan, owned: null, datasets: null };
     loads.set(generation, load);
     let resolver;
@@ -246,6 +324,7 @@ export function createViewDraw({
       queueMicrotask(() => step({ type: "loadFailed", generation }));
       return;
     }
+    /** @type {Map<string, Promise<DisposableTable | null | undefined>>} */
     const byVersion = new Map();
     for (const { version } of plan.entries) {
       if (!version) continue;
@@ -253,14 +332,24 @@ export function createViewDraw({
       if (!byVersion.has(id))
         byVersion.set(
           id,
-          resolver.load(version, { signal: controller.signal }).then((loaded) => loaded.table),
+          resolver
+            .load(version, { signal: controller.signal })
+            .then((loaded) => /** @type {DisposableTable | null | undefined} */ (loaded.table)),
         );
     }
     const ids = [...byVersion.keys()];
     Promise.allSettled(byVersion.values()).then((results) => {
+      /** @type {Record<string, DisposableTable | null | undefined>} */
       const owned = Object.fromEntries(
         results.flatMap((result, index) =>
-          result.status === "fulfilled" ? [[ids[index], result.value]] : [],
+          result.status === "fulfilled"
+            ? [
+                /** @type {[string, DisposableTable | null | undefined]} */ ([
+                  ids[index],
+                  result.value,
+                ]),
+              ]
+            : [],
         ),
       );
       if (controller.signal.aborted || loads.get(generation) !== load) return free(owned);
@@ -269,13 +358,25 @@ export function createViewDraw({
         load.owned = owned;
         // A CSV the converter refused says why: its plain reason, already
         // bounded (csv-arrow.mjs).
-        const unreadable = results.find(
-          (result) => result.status === "rejected" && result.reason?.name === CSV_UNREADABLE,
-        );
+        const unreadable = results.find((result) => {
+          if (result.status !== "rejected") return false;
+          const reason =
+            result.reason !== null && typeof result.reason === "object"
+              ? /** @type {{ name?: unknown }} */ (result.reason)
+              : null;
+          return reason?.name === CSV_UNREADABLE;
+        });
+        const unreadableMessage =
+          unreadable?.status === "rejected" &&
+          unreadable.reason !== null &&
+          typeof unreadable.reason === "object" &&
+          typeof (/** @type {{ message?: unknown }} */ (unreadable.reason).message) === "string"
+            ? /** @type {{ message: string }} */ (unreadable.reason).message
+            : "";
         return step({
           type: "loadFailed",
           generation,
-          ...(unreadable?.reason.message && { reason: unreadable.reason.message.slice(0, 240) }),
+          ...(unreadableMessage && { reason: unreadableMessage.slice(0, 240) }),
         });
       }
       load.owned = owned;
@@ -289,26 +390,32 @@ export function createViewDraw({
   const subscription = view$
     .pipe(
       switchMap((projection) => {
-        if (projection.status === "pending") return of({ type: "pending" });
+        if (projection.status === "pending")
+          return of(/** @type {ViewDrawEvent} */ ({ type: "pending" }));
         if (projection.status === "unavailable") {
           title = null;
-          return of({ type: "blocked", sentence: projection.sentence });
+          return of(
+            /** @type {ViewDrawEvent} */ ({ type: "blocked", sentence: projection.sentence }),
+          );
         }
         const { view } = projection;
         const number = ++serial;
-        title = view.title;
+        title = view.title ?? null;
         // A check or a plan that throws blocks this view with one sentence;
         // the stream lives on, so the view's next revision draws.
+        const viewData = view.data ?? {};
         let checked;
         try {
-          checked = checkChartSpec(view.spec, { datasets: Object.keys(view.data) });
+          checked = checkChartSpec(view.spec, { datasets: Object.keys(viewData) });
         } catch {
           return of(BROKEN);
         }
-        if (!checked.ok) return of({ type: "blocked", sentence: checked.error });
-        const ids = [...new Set(checked.names.map((name) => view.data[name].source_id))];
+        if (!checked.ok)
+          return of(/** @type {ViewDrawEvent} */ ({ type: "blocked", sentence: checked.error }));
+        const ids = [...new Set(checked.names.map((name) => viewData[name].source_id))];
         return combineLatest([sources.versions(ids), sourcesAnswer$]).pipe(
           map(([, answer]) => {
+            /** @type {ViewDrawPlan} */
             let plan;
             try {
               plan = viewPlan(view, checked.names, sources, number);
@@ -318,7 +425,7 @@ export function createViewDraw({
             if (plan.missing && answer === "unknown") return PENDING;
             if (plan.missing && answer === "unreachable") return UNREACHABLE;
             latest = plan;
-            return { type: "plan", key: latest.key };
+            return /** @type {ViewDrawEvent} */ ({ type: "plan", key: latest.key });
           }),
         );
       }),
@@ -327,11 +434,13 @@ export function createViewDraw({
   show();
 
   return {
+    /** @returns {ViewDrawState} */
     get state() {
       return model;
     },
     /** Loads this embed still holds a record of: running, or loaded and not
-     * yet drawn. */
+     * yet drawn.
+     * @returns {number} */
     get loads() {
       return loads.size;
     },

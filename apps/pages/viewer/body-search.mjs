@@ -1,3 +1,4 @@
+// @ts-check
 // Interprets body-search-machine.mjs for the Pages library: search_pages
 // asked beside the title search, and what the "In the text" section shows.
 //
@@ -26,6 +27,43 @@ import { BODY_SEARCH_MEMORY } from "./body-search-loader.mjs";
 import { Store } from "./store.mjs";
 import { hasSearchableChar, libraryRequest, pagePath } from "../shared/routes.mjs";
 
+/**
+ * @typedef {import("../shared/routes.mjs").LibraryAccess} LibraryAccess
+ * @typedef {import("../shared/routes.mjs").LibraryViewInput} LibraryViewInput
+ * @typedef {import("./body-search-machine.mjs").BodySearchRequest} BodySearchRequest
+ * @typedef {import("./body-search-machine.mjs").BodySearchState} BodySearchState
+ * @typedef {import("./body-search-machine.mjs").BodySearchEvent} BodySearchEvent
+ * @typedef {import("./body-search-machine.mjs").BodySearchEffect} BodySearchEffect
+ * @typedef {import("./body-search-machine.mjs").BodySearchAnswer} BodySearchAnswer
+ * @typedef {{
+ *   anchor: string | null;
+ *   trail: string[];
+ *   snippet: { text: string; marks: [number, number][] };
+ * }} BodySearchSectionMatch
+ * @typedef {{
+ *   page_id: string;
+ *   title: string;
+ *   source: "owned" | "shared";
+ *   content_updated_at: string | null;
+ *   sections: BodySearchSectionMatch[];
+ * }} BodySearchResult
+ * @typedef {{
+ *   results: BodySearchResult[];
+ *   partial: boolean;
+ *   pending: number;
+ * }} ParsedBodySearchAnswer
+ * @typedef {{
+ *   section: {
+ *     results: import("./body-search-machine.mjs").BodySearchResultItem[];
+ *     pending: number;
+ *     partial: boolean;
+ *     stale: boolean;
+ *   } | null;
+ *   available: boolean;
+ * }} BodySearchView
+ * @typedef {(operation: string, args?: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<unknown>} BodySearchCaller
+ */
+
 /** Results one library search asks for. */
 export const BODY_SEARCH_LIMIT = 10;
 /** Sections a result shows, search_pages' own most. */
@@ -35,9 +73,16 @@ export const SEARCH_UNAVAILABLE = "search_unavailable";
 /** search_pages' code for a Project the caller doesn't own. */
 export const SEARCH_SCOPE_UNAVAILABLE = "search_scope_unavailable";
 
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 const isText = (value) => typeof value === "string";
-/** Whether `id` is a Page ID a link can carry (pagePath's rule). */
+/** Whether `id` is a Page ID a link can carry (pagePath's rule).
+ * @param {unknown} id
+ * @returns {id is string} */
 function isPageId(id) {
+  if (typeof id !== "string") return false;
   try {
     pagePath(id);
     return true;
@@ -46,28 +91,41 @@ function isPageId(id) {
   }
 }
 
-/** One section as the section draws it, or null when it can't be drawn. */
+/** One section as the section draws it, or null when it can't be drawn.
+ * @param {unknown} section
+ * @returns {BodySearchSectionMatch | null} */
 function sectionOf(section) {
   if (!section || typeof section !== "object") return null;
-  const snippet = section.snippet;
-  if (!snippet || !isText(snippet.text) || !snippet.text) return null;
+  const record = /** @type {Record<string, unknown>} */ (section);
+  const rawSnippet =
+    record.snippet && typeof record.snippet === "object"
+      ? /** @type {Record<string, unknown>} */ (record.snippet)
+      : null;
+  if (!rawSnippet || !isText(rawSnippet.text) || !rawSnippet.text) return null;
   // search_pages' `heading_path` names the heading's ancestors; the trail a
   // match shows ends with the heading itself.
-  const path = Array.isArray(section.heading_path) ? section.heading_path : [];
+  const path = Array.isArray(record.heading_path) ? record.heading_path : [];
+  const trail = [...path, record.heading].filter(
+    /** @returns {part is string} */ (part) => isText(part) && Boolean(part.trim()),
+  );
+  const marks = Array.isArray(rawSnippet.marks)
+    ? rawSnippet.marks.filter(
+        /** @returns {mark is [number, number]} */
+        (mark) =>
+          Array.isArray(mark) &&
+          mark.length === 2 &&
+          typeof mark[0] === "number" &&
+          typeof mark[1] === "number" &&
+          Number.isSafeInteger(mark[0]) &&
+          Number.isSafeInteger(mark[1]),
+      )
+    : [];
   return {
-    anchor: isText(section.anchor) && section.anchor ? section.anchor : null,
-    trail: [...path, section.heading].filter((part) => isText(part) && part.trim()),
+    anchor: isText(record.anchor) && record.anchor ? record.anchor : null,
+    trail,
     snippet: {
-      text: snippet.text,
-      marks: Array.isArray(snippet.marks)
-        ? snippet.marks.filter(
-            (mark) =>
-              Array.isArray(mark) &&
-              mark.length === 2 &&
-              Number.isSafeInteger(mark[0]) &&
-              Number.isSafeInteger(mark[1]),
-          )
-        : [],
+      text: rawSnippet.text,
+      marks,
     },
   };
 }
@@ -77,15 +135,22 @@ function sectionOf(section) {
  * pending }`. Only results with a section stay; a title-only match is the
  * title listing's to show. A result the library can't link is dropped. An
  * answer without a results array is null, which counts as a failure.
+ * @param {unknown} raw
+ * @returns {ParsedBodySearchAnswer | null}
  */
 export function bodySearchAnswer(raw) {
-  if (!raw || typeof raw !== "object" || !Array.isArray(raw.results)) return null;
+  if (!raw || typeof raw !== "object") return null;
+  const record = /** @type {Record<string, unknown>} */ (raw);
+  if (!Array.isArray(record.results)) return null;
+  /** @type {BodySearchResult[]} */
   const results = [];
-  for (const result of raw.results) {
-    if (!result || typeof result !== "object" || !isPageId(result.page_id)) continue;
+  for (const item of record.results) {
+    if (!item || typeof item !== "object") continue;
+    const result = /** @type {Record<string, unknown>} */ (item);
+    if (!isPageId(result.page_id)) continue;
     const sections = (Array.isArray(result.sections) ? result.sections : [])
       .map(sectionOf)
-      .filter(Boolean)
+      .filter(/** @returns {s is BodySearchSectionMatch} */ (s) => Boolean(s))
       .slice(0, BODY_SEARCH_SECTIONS);
     if (!sections.length) continue;
     results.push({
@@ -96,17 +161,24 @@ export function bodySearchAnswer(raw) {
       sections,
     });
   }
-  const pending = raw.indexing?.pending;
+  const indexing =
+    record.indexing && typeof record.indexing === "object"
+      ? /** @type {Record<string, unknown>} */ (record.indexing)
+      : null;
+  const pending = indexing?.pending;
   return {
     results,
-    partial: raw.partial === true,
-    pending: Number.isSafeInteger(pending) && pending > 0 ? pending : 0,
+    partial: record.partial === true,
+    pending:
+      typeof pending === "number" && Number.isSafeInteger(pending) && pending > 0 ? pending : 0,
   };
 }
 
 /** What a library request asks search_pages: its query, Project and tab
  * (`access`). Null for no query, and for the shared tab in a Project, which
- * holds no shared Pages. */
+ * holds no shared Pages.
+ * @param {LibraryViewInput | null | undefined} params
+ * @returns {BodySearchRequest | null} */
 export function bodySearchRequest(params) {
   if (params?.access === "shared" && params?.projectId) return null;
   const { query, projectId, access } = libraryRequest(params);
@@ -123,14 +195,22 @@ export function bodySearchRequest(params) {
  *   A section with no results still draws while it has a status line.
  * - `available`: whether search_pages has answered for this account, so the
  *   library may say what search covers.
+ * @param {BodySearchState} state
+ * @param {LibraryAccess} [access]
+ * @returns {BodySearchView}
  */
 export function bodySearchView(state, access = null) {
   const answer = state.name === "shown" || state.name === "searching" ? state.answer : null;
   const available =
-    state.name === "shown" || state.name === "searching" || state.available === true;
+    state.name === "shown" ||
+    state.name === "searching" ||
+    ((state.name === "off" || state.name === "idle") && state.available === true);
   if (!answer) return { section: null, available };
   const results = access
-    ? answer.results.filter((result) => result.source === access)
+    ? answer.results.filter(
+        /** @param {import("./body-search-machine.mjs").BodySearchResultItem} result */
+        (result) => result.source === access,
+      )
     : answer.results;
   const shows = results.length > 0 || answer.pending > 0 || answer.partial;
   return {
@@ -147,16 +227,24 @@ export function bodySearchView(state, access = null) {
 }
 
 export class BodySearch {
+  /** @type {Store<BodySearchState>} */
   store;
+  /** @type {BodySearchCaller} */
   #call;
+  /** @type {Map<string, boolean>} */
   #memory;
+  /** @type {() => string} */
   #newKey;
+  /** @type {number} */
   #limit;
+  /** @type {Map<string, AbortController>} */
   #controllers = new Map();
   #connected = false;
+  /** @type {string | null} */
   #principal;
   /** The library request last shown while connected, asked again when the
-   * account becomes known. */
+   * account becomes known.
+   * @type {LibraryViewInput | null} */
   #params = null;
   /**
    * - call(operation, args, { signal }): the viewer's `tool` (request.mjs).
@@ -164,6 +252,12 @@ export class BodySearch {
    * - memory: the tab's BODY_SEARCH_MEMORY, which `remember` writes for the
    *   bound account.
    * - principal: the account the library shows, or null while unknown.
+   * @param {{
+   *   call: BodySearchCaller;
+   *   memory?: Map<string, boolean>;
+   *   principal?: string | null;
+   * }} config
+   * @param {{ newKey?: () => string; limit?: number }} [options]
    */
   constructor(
     { call, memory = BODY_SEARCH_MEMORY, principal = null },
@@ -176,13 +270,15 @@ export class BodySearch {
     this.#principal = principal;
     this.store = new Store(bodySearchStart(this.#remembered()));
   }
-  /** The account the section searches for. */
+  /** The account the section searches for.
+   * @returns {string | null} */
   get principal() {
     return this.#principal;
   }
   /** Ask while connected. Returns the disconnect, for a React effect's
    * cleanup: it aborts the request in flight and clears the section, so a
-   * reply after the screen is gone never reaches the store. */
+   * reply after the screen is gone never reaches the store.
+   * @returns {() => void} */
   connect() {
     this.#connected = true;
     return () => {
@@ -191,12 +287,15 @@ export class BodySearch {
       this.#params = null;
     };
   }
+  /** @returns {BodySearchState} */
   snapshot() {
     return this.store.snapshot();
   }
   /** Search for the account the library shows now. Another account clears
    * the section at once, abandons the request in flight, and asks the
-   * current request again for the new account. Returns whether it changed. */
+   * current request again for the new account. Returns whether it changed.
+   * @param {string | null | undefined} principal
+   * @returns {boolean} */
   bind(principal) {
     const next = principal || null;
     if (next === this.#principal) return false;
@@ -207,7 +306,9 @@ export class BodySearch {
   }
   /** Search for what library request `params` lists: its query in its
    * Project and tab. An empty query clears the section. Nothing is asked
-   * until the account is known. */
+   * until the account is known.
+   * @param {LibraryViewInput | null} params
+   * @returns {boolean} */
   show(params) {
     if (!this.#connected) return false;
     this.#params = params;
@@ -217,10 +318,12 @@ export class BodySearch {
       request ? { type: "query", key: this.#newKey(), request } : { type: "clear" },
     );
   }
-  /** What the tab knows about search_pages for the bound account. */
+  /** What the tab knows about search_pages for the bound account.
+   * @returns {boolean | null} */
   #remembered() {
     return this.#principal ? (this.#memory.get(this.#principal) ?? null) : null;
   }
+  /** @param {BodySearchEvent} event */
   #dispatch(event) {
     const result = bodySearchMachine.step(this.snapshot(), event);
     if (result.rejected) return false;
@@ -228,6 +331,7 @@ export class BodySearch {
     for (const effect of result.effects) this.#run(effect);
     return true;
   }
+  /** @param {BodySearchEffect} effect */
   #run(effect) {
     switch (effect.type) {
       case "fetch":
@@ -238,16 +342,19 @@ export class BodySearch {
         return;
       }
       case "remember":
-        this.#memory.set(this.#principal, effect.available);
+        if (this.#principal) this.#memory.set(this.#principal, effect.available);
         return;
     }
-    throw new Error(`unknown effect ${effect.type}`);
+    const unknownEffect = /** @type {{ type?: unknown }} */ (effect);
+    throw new Error(`unknown effect ${unknownEffect.type}`);
   }
+  /** @param {Extract<BodySearchEffect, { type: "fetch" }>} effect */
   #ask({ key, request }) {
     const principal = this.#principal;
     const controller = new AbortController();
     this.#controllers.set(key, controller);
     const { signal } = controller;
+    /** @type {Promise<unknown>} */
     let pending;
     try {
       pending = this.#call(
@@ -267,8 +374,12 @@ export class BodySearch {
       (raw) => {
         if (signal.aborted) return;
         this.#controllers.delete(key);
+        const record =
+          raw !== null && typeof raw === "object"
+            ? /** @type {{ principal?: unknown }} */ (raw)
+            : null;
         // Another account's answer, or one that names none, is never kept.
-        const answer = raw?.principal === principal ? bodySearchAnswer(raw) : null;
+        const answer = record?.principal === principal ? bodySearchAnswer(raw) : null;
         this.#dispatch(answer ? { type: "answered", key, answer } : { type: "failed", key });
       },
       (error) => {
@@ -280,10 +391,16 @@ export class BodySearch {
   }
 }
 
-/** The event a failed search_pages call settles as. */
+/** The event a failed search_pages call settles as.
+ * @param {unknown} error
+ * @returns {"failed" | "unavailable" | "outOfScope"} */
 function refusal(error) {
-  if (error?.status !== 404) return "failed";
-  if (error.code === SEARCH_UNAVAILABLE) return "unavailable";
-  if (error.code === SEARCH_SCOPE_UNAVAILABLE) return "outOfScope";
+  const err =
+    error !== null && typeof error === "object"
+      ? /** @type {{ status?: unknown; code?: unknown }} */ (error)
+      : null;
+  if (err?.status !== 404) return "failed";
+  if (err.code === SEARCH_UNAVAILABLE) return "unavailable";
+  if (err.code === SEARCH_SCOPE_UNAVAILABLE) return "outOfScope";
   return "failed";
 }

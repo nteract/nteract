@@ -1,3 +1,4 @@
+// @ts-check
 // A table that follows a source: each version the Page's source store
 // reports replaces the table, and the container records which version drew.
 // The renderer (sift-table.jsx) supplies `render`; this module owns the
@@ -6,8 +7,27 @@
 import { map, distinctUntilChanged } from "rxjs";
 import { SourceUnavailable, sameVersion } from "./page-source-store.mjs";
 
+/**
+ * @typedef {import("./page-source-store.mjs").SourceVersion} SourceVersion
+ * @typedef {import("./page-source-store.mjs").PageSourceStore} PageSourceStore
+ * @typedef {typeof import("./sift-dataset.mjs").DATAFRAME_LIMITS} DataframeLimits
+ * @typedef {{
+ *   binding: { source_id: string; revision?: string };
+ *   sources: PageSourceStore;
+ *   loadTableFile: (bytes: Uint8Array, limits: DataframeLimits) => unknown;
+ *   render: (
+ *     key: string,
+ *     load: (() => Promise<unknown>) | null,
+ *     version: SourceVersion | null,
+ *   ) => void;
+ *   onDrawn?: (version: SourceVersion) => void;
+ * }} FollowSourceOptions
+ */
+
 /** The `data-*` attributes a followed table carries for the version it drew:
- * `sourceId`, `assetId` and `sourceRevision`. */
+ * `sourceId`, `assetId` and `sourceRevision`.
+ * @param {HTMLElement | null | undefined} element
+ * @param {SourceVersion | null | undefined} version */
 export function markDrawnVersion(element, version) {
   if (!element?.dataset) return;
   if (!version) {
@@ -19,7 +39,9 @@ export function markDrawnVersion(element, version) {
   element.dataset.sourceRevision = version.revision ?? "";
 }
 
-/** The key a version draws under: a new key replaces the table. */
+/** The key a version draws under: a new key replaces the table.
+ * @param {SourceVersion | null | undefined} version
+ * @returns {string} */
 export const versionKey = (version) =>
   version ? `${version.asset_id}:${version.revision ?? ""}` : "missing";
 
@@ -33,10 +55,13 @@ export const versionKey = (version) =>
  * A version's load is aborted when a newer version replaces it or the
  * follow is destroyed; a table decoded after that is freed by the resolver.
  * Returns `{ destroy }`.
+ * @param {FollowSourceOptions} options
+ * @returns {{ destroy(): void }}
  */
 export function followSource({ binding, sources, loadTableFile, render, onDrawn }) {
   const id = binding.source_id;
   const resolver = sources.resolver(loadTableFile);
+  /** @type {AbortController | null} */
   let current = null;
   const subscription = sources
     .versions([id])
@@ -49,22 +74,24 @@ export function followSource({ binding, sources, loadTableFile, render, onDrawn 
           return null;
         }
       }),
-      distinctUntilChanged(sameVersion),
+      distinctUntilChanged((a, b) => sameVersion(a, b)),
     )
     .subscribe((version) => {
       current?.abort();
       const controller = new AbortController();
       current = controller;
-      const load = async () => {
-        const loaded = await resolver.load(version, { signal: controller.signal });
-        if (controller.signal.aborted) {
-          loaded.table.dispose?.();
-          throw new DOMException("Source load stopped", "AbortError");
-        }
-        onDrawn?.(version);
-        return loaded.table;
-      };
-      render(versionKey(version), version ? load : null, version);
+      const load = version
+        ? async () => {
+            const loaded = await resolver.load(version, { signal: controller.signal });
+            if (controller.signal.aborted) {
+              loaded.table.dispose?.();
+              throw new DOMException("Source load stopped", "AbortError");
+            }
+            onDrawn?.(version);
+            return loaded.table;
+          }
+        : null;
+      render(versionKey(version), load, version);
     });
   return {
     destroy() {

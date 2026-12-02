@@ -1,3 +1,4 @@
+// @ts-check
 // The renderer for Parquet and CSV dataframe nodes (wordgard-dataframes.mjs).
 // Only a Page that shows one loads this module, so the table code, its
 // stylesheet and its WASM stay out of the editor chunk. Sift decodes the
@@ -11,6 +12,17 @@ import { assetPath } from "./dataframe-binding.mjs";
 import { normalizedBytes } from "./normalized-bytes.mjs";
 import { DATAFRAME_LIMITS, ensureSiftStyles, fetchDataset } from "./sift-dataset.mjs";
 import { followSource, markDrawnVersion } from "./source-follow.mjs";
+
+/**
+ * @typedef {{ source_id?: string; revision?: string; asset_id?: string }} DataframeBinding
+ * @typedef {{
+ *   src?: string;
+ *   pageId: string;
+ *   binding?: DataframeBinding | null;
+ *   sources?: import("./page-source-store.mjs").PageSourceStore | null;
+ *   media_type?: string;
+ * }} MountOptions
+ */
 
 setWasmUrl(SIFT_WASM_URL);
 
@@ -28,6 +40,9 @@ export const SOURCE_MISSING = "This table's source isn't on this Page.";
  * follows the source: each new version replaces the table, and the
  * container's `data-source-id`, `data-asset-id` and `data-source-revision`
  * say which version it drew. Without a usable binding it draws `src`.
+ * @param {HTMLElement} container
+ * @param {MountOptions} options
+ * @returns {{ destroy: () => void }}
  */
 export function mount(
   container,
@@ -42,9 +57,10 @@ export function mount(
     return { destroy: () => root.unmount() };
   }
   if (binding?.source_id && sources) {
-    container.dataset.sourceId = binding.source_id;
+    const sourceBinding = { source_id: binding.source_id, revision: binding.revision };
+    container.dataset.sourceId = sourceBinding.source_id;
     const follow = followSource({
-      binding,
+      binding: sourceBinding,
       sources,
       loadTableFile,
       onDrawn: (version) => markDrawnVersion(container, version),
@@ -52,12 +68,15 @@ export function mount(
         if (!load) {
           markDrawnVersion(container, null);
           root.render(
-            <p className="wordgard-dataframe-missing">{`Source "${binding.source_id}"${binding.revision ? ` at revision ${binding.revision}` : ""} is unavailable.`}</p>,
+            <p className="wordgard-dataframe-missing">{`Source "${sourceBinding.source_id}"${sourceBinding.revision ? ` at revision ${sourceBinding.revision}` : ""} is unavailable.`}</p>,
           );
           return;
         }
         // Sift frees the table a load returns when this keyed table unmounts.
-        root.render(<SiftTable key={key} source={{ kind: "loader", load }} />);
+        const tableLoad = /** @type {() => Promise<Awaited<ReturnType<typeof loadTableFile>>>} */ (
+          load
+        );
+        root.render(<SiftTable key={key} source={{ kind: "loader", load: tableLoad }} />);
       },
     });
     return {
@@ -70,6 +89,7 @@ export function mount(
   const controller = new AbortController();
   const asset = assetPath(src, pageId, binding);
   const version = { media_type, asset_id: parseAssetPath(asset)?.assetId };
+  /** @type {{ kind: "loader"; load: () => Promise<Awaited<ReturnType<typeof loadTableFile>>> }} */
   const source = {
     kind: "loader",
     load: async () =>

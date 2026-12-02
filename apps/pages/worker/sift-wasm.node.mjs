@@ -1,3 +1,4 @@
+// @ts-check
 // Sift's WASM under Node, for tests and scripts, as `#sift-wasm` resolves
 // without the workerd condition. It compiles the same published binary the
 // Worker bundles (sift-wasm.workerd.mjs).

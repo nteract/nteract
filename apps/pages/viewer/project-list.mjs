@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * The signed-in account's Projects (list_projects' first page), shared by the
  * shell: the library's Project filter and Project labels, the Browse picker,
@@ -40,11 +41,46 @@ import { defineMachine, reject } from "../shared/machine.mjs";
 import { Store } from "./store.mjs";
 import { PROJECTS_PER_REQUEST } from "./listing.mjs";
 
+/**
+ * @typedef {(
+ *   | { name: "idle" }
+ *   | { name: "loading"; principal: string; key: string }
+ *   | { name: "ready"; principal: string; verified: boolean }
+ *   | { name: "refreshing"; principal: string; key: string; verified: boolean }
+ * )} ProjectListState
+ * @typedef {(
+ *   | { type: "request"; principal: string; key: string; fresh: boolean }
+ *   | { type: "loaded"; key: string; verified: boolean }
+ *   | { type: "failed"; key: string }
+ *   | { type: "reset" }
+ * )} ProjectListEvent
+ * @typedef {(
+ *   | { type: "fetch"; key: string }
+ *   | { type: "show"; key: string }
+ *   | { type: "clear" }
+ * )} ProjectListEffect
+ * @typedef {{ principal?: string; projects?: readonly Record<string, unknown>[]; [key: string]: unknown }} ProjectListAnswer
+ * @typedef {Readonly<{
+ *   principal: string | null;
+ *   projects: readonly Record<string, unknown>[];
+ *   ready: boolean;
+ * }>} ProjectListSnapshot
+ */
+
+/**
+ * @param {boolean} condition
+ * @param {string} message
+ */
 const check = (condition, message) => {
   if (!condition) throw new Error(message);
 };
+/** @param {unknown} value */
 const text = (value) => typeof value === "string" && value !== "";
-const shape = (head, keys) => (value) => {
+/**
+ * @param {string} head
+ * @param {readonly string[]} keys
+ */
+const shape = (head, keys) => /** @param {Record<string, unknown>} value */ (value) => {
   for (const key of Object.keys(value))
     check(key === head || keys.includes(key), `unexpected field ${key}`);
   if (keys.includes("verified"))
@@ -53,7 +89,9 @@ const shape = (head, keys) => (value) => {
   if (keys.includes("key")) check(text(value.key), "key is required");
   if (keys.includes("fresh")) check(typeof value.fresh === "boolean", "fresh is a boolean");
 };
+/** @param {...string} keys */
 const state = (...keys) => shape("name", keys);
+/** @param {...string} keys */
 const event = (...keys) => shape("type", keys);
 
 export const projectListSpec = Object.freeze({
@@ -92,15 +130,24 @@ export const REJECT = Object.freeze({
   stale: "A newer request superseded this one",
 });
 
+/**
+ * @param {ProjectListState} current
+ * @returns {current is Extract<ProjectListState, { name: "loading" | "refreshing" }>}
+ */
 const inFlight = (current) => current.name === "loading" || current.name === "refreshing";
 
+/**
+ * @param {ProjectListState} current
+ * @param {ProjectListEvent} input
+ * @returns {import("../shared/machine.mjs").TransitionResult<ProjectListState, ProjectListEffect>}
+ */
 function transition(current, input) {
   if (input.type === "reset") return { state: { name: "idle" }, effects: [{ type: "clear" }] };
   if (input.type === "request") {
-    const same = current.principal === input.principal;
-    if (same && inFlight(current) && !input.fresh) return reject(current, REJECT.joined);
-    if (same && current.name !== "idle") {
-      const state =
+    if (current.name !== "idle" && current.principal === input.principal) {
+      if (inFlight(current) && !input.fresh) return reject(current, REJECT.joined);
+      /** @type {ProjectListState} */
+      const next =
         current.name === "loading"
           ? { name: "loading", principal: input.principal, key: input.key }
           : {
@@ -109,14 +156,16 @@ function transition(current, input) {
               key: input.key,
               verified: current.verified,
             };
-      return { state, effects: [{ type: "fetch", key: input.key }] };
+      return { state: next, effects: [{ type: "fetch", key: input.key }] };
     }
+    /** @type {ProjectListEffect[]} */
+    const effects =
+      current.name === "idle"
+        ? [{ type: "fetch", key: input.key }]
+        : [{ type: "clear" }, { type: "fetch", key: input.key }];
     return {
       state: { name: "loading", principal: input.principal, key: input.key },
-      effects: [
-        ...(current.name === "idle" ? [] : [{ type: "clear" }]),
-        { type: "fetch", key: input.key },
-      ],
+      effects,
     };
   }
   if (!inFlight(current)) return reject(current, REJECT.idle);
@@ -136,10 +185,11 @@ function transition(current, input) {
 
 export const projectListMachine = defineMachine({
   ...projectListSpec,
-  initial: { name: "idle" },
+  initial: /** @type {ProjectListState} */ ({ name: "idle" }),
   transition,
 });
 
+/** @type {ProjectListSnapshot} */
 const EMPTY = Object.freeze({ principal: null, projects: Object.freeze([]), ready: false });
 
 /** Runs the machine against `call` (request.mjs `tool`). The store holds
@@ -147,33 +197,53 @@ const EMPTY = Object.freeze({ principal: null, projects: Object.freeze([]), read
  * first answer. `onOtherAccount()` hears the current request answered for
  * another account; a superseded one's answer says nothing. */
 export class ProjectList {
+  /** @type {Store<ProjectListSnapshot>} */
   store = new Store(EMPTY);
+  /** @type {ProjectListState} */
   #state = projectListMachine.initial;
+  /** @type {(operation: string, args?: Record<string, unknown>) => Promise<ProjectListAnswer> | ProjectListAnswer} */
   #call;
+  /** @type {() => string} */
   #newKey;
+  /** @type {() => void} */
   #onOtherAccount;
   // The request the machine's state names: { key, promise }.
+  /** @type {{ key: string; promise: Promise<ProjectListAnswer> } | null} */
   #flight = null;
+  /** @type {ProjectListAnswer | null} */
   #answer = null;
+  /**
+   * @param {{
+   *   call: (operation: string, args?: Record<string, unknown>) => Promise<ProjectListAnswer> | ProjectListAnswer;
+   *   newKey?: () => string;
+   *   onOtherAccount?: () => void;
+   * }} options
+   */
   constructor({ call, newKey = () => crypto.randomUUID(), onOtherAccount = () => {} }) {
     this.#call = call;
     this.#newKey = newKey;
     this.#onOtherAccount = onOtherAccount;
   }
+  /** @returns {ProjectListState} */
   get state() {
     return this.#state;
   }
   /** `principal`'s list_projects answer: the request in flight for that
-   * account, or a new one. `fresh` asks again even when one is in flight. */
+   * account, or a new one. `fresh` asks again even when one is in flight.
+   * @param {string | null | undefined} principal
+   * @param {{ fresh?: boolean }} [options]
+   * @returns {Promise<ProjectListAnswer>} */
   request(principal, { fresh = false } = {}) {
     if (!principal) return Promise.reject(new Error("Sign in to list Projects"));
     this.#dispatch({ type: "request", principal, key: this.#newKey(), fresh });
+    if (!this.#flight) return Promise.reject(new Error("No request is in flight"));
     return this.#flight.promise;
   }
   /** Forget the account's Projects: another account signed in, or none. */
   reset() {
     this.#dispatch({ type: "reset" });
   }
+  /** @param {ProjectListEvent} input */
   #dispatch(input) {
     const result = projectListMachine.step(this.#state, input);
     if (result.rejected) return false;
@@ -181,6 +251,7 @@ export class ProjectList {
     for (const effect of result.effects) this.#run(effect);
     return true;
   }
+  /** @param {ProjectListEffect} effect */
   #run(effect) {
     switch (effect.type) {
       case "clear":
@@ -190,11 +261,13 @@ export class ProjectList {
       case "show": {
         const projects = Array.isArray(this.#answer?.projects) ? this.#answer.projects : [];
         this.#answer = null;
-        this.store.update(() => ({ principal: this.#state.principal, projects, ready: true }));
+        const principal = this.#state.name === "idle" ? null : this.#state.principal;
+        this.store.update(() => ({ principal, projects, ready: true }));
         return;
       }
       case "fetch": {
         const { key } = effect;
+        /** @type {Promise<ProjectListAnswer>} */
         let promise;
         try {
           promise = Promise.resolve(this.#call("list_projects", { limit: PROJECTS_PER_REQUEST }));
@@ -204,12 +277,13 @@ export class ProjectList {
         this.#flight = { key, promise };
         promise.then(
           (answer) => {
-            if (answer?.principal && answer.principal !== this.#state.principal) {
+            const currentPrincipal = this.#state.name === "idle" ? null : this.#state.principal;
+            if (answer?.principal && answer.principal !== currentPrincipal) {
               if (this.#dispatch({ type: "failed", key })) this.#onOtherAccount();
               return;
             }
             this.#answer = answer;
-            const verified = answer?.principal === this.#state.principal;
+            const verified = answer?.principal === currentPrincipal;
             if (!this.#dispatch({ type: "loaded", key, verified })) this.#answer = null;
           },
           () => this.#dispatch({ type: "failed", key }),
@@ -217,6 +291,7 @@ export class ProjectList {
         return;
       }
     }
-    throw new Error(`unknown effect ${effect.type}`);
+    const unknownEffect = /** @type {{ type?: unknown }} */ (effect);
+    throw new Error(`unknown effect ${unknownEffect.type}`);
   }
 }

@@ -1,3 +1,4 @@
+// @ts-check
 import * as A from "@automerge/automerge/slim";
 import { orderedBlockIds } from "./order.mjs";
 import { projectReadComments } from "./read-comments.mjs";
@@ -18,34 +19,97 @@ import { blockMarkdown } from "./richtext-page.mjs";
 import { blockAddress } from "./addresses.mjs";
 import { changeWrites } from "./block-shape.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {import("../types/pages.d.ts").PageBlock} PageBlock
+ * @typedef {import("./comments-doc.mjs").CommentsDoc} CommentsDoc
+ * @typedef {import("./comments-doc.mjs").CommentThread} CommentThread
+ * @typedef {import("./read-comments.mjs").ReadCommentThread} ReadCommentThread
+ * @typedef {import("./native-read.mjs").ReadKind} ReadKind
+ * @typedef {"none" | "summary" | "all"} CommentsChangeMode
+ * @typedef {{
+ *   key: string;
+ *   node_id: string | null;
+ *   type: ReadKind | undefined;
+ *   heading_path: string[];
+ *   markdown: string;
+ *   fields: Record<string, unknown>;
+ *   fingerprint: string;
+ * }} NativeNodeEntry
+ * @typedef {{
+ *   block: PageBlock;
+ *   address: string;
+ *   pageId: string | undefined;
+ *   nodes: NativeNodeEntry[] | null;
+ * }} IndexedBlockEntry
+ * @typedef {Record<string, unknown> & { written_by?: string[] | number[] }} ChangeRecord
+ * @typedef {Readonly<Record<string, unknown>>} WriterRecord
+ * @typedef {{ tooMany: true; changes?: undefined } | { tooMany?: false; changes: A.DecodedChange[] }} ChangeHistoryResult
+ * @typedef {{
+ *   writerOf?: (change: A.DecodedChange) => WriterRecord | null | undefined;
+ *   history?: ChangeHistoryResult | null;
+ * }} ProjectReadChangesOptions
+ */
+
 export const CHANGE_READ_DEFAULT_BYTES = 128 * 1024;
 const encoder = new TextEncoder();
+/**
+ * @param {number} status
+ * @param {string} code
+ * @param {string} message
+ * @param {Record<string, unknown>} [details]
+ * @returns {never}
+ */
 const fail = (status, code, message, details) => {
   throw Object.assign(new Error(message), { status, code, ...(details ? { details } : {}) });
 };
+/**
+ * @param {string} message
+ * @returns {never}
+ */
 const invalid = (message) => fail(400, "invalid_change_selector", message);
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 const canonical = (value) =>
   JSON.stringify(value, (_key, item) => {
-    if (item && typeof item === "object" && !Array.isArray(item))
+    if (item && typeof item === "object" && !Array.isArray(item)) {
+      const record = /** @type {Record<string, unknown>} */ (item);
       return Object.fromEntries(
-        Object.keys(item)
+        Object.keys(record)
           .sort()
-          .map((key) => [key, item[key]]),
+          .map((key) => [key, record[key]]),
       );
+    }
     return item;
   });
 
+/**
+ * @param {unknown} args
+ * @returns {{
+ *   heads: A.Heads;
+ *   commentHeads: A.Heads | undefined;
+ *   comments: CommentsChangeMode;
+ *   maxBytes: number;
+ * }}
+ */
 function options(args) {
   if (!args || typeof args !== "object" || Array.isArray(args))
     invalid("Change arguments must be an object");
+  const record = /** @type {Record<string, unknown>} */ (args);
   if (
-    Object.keys(args).some(
+    Object.keys(record).some(
       (key) =>
         !["page_id", "since_heads", "since_comment_heads", "comments", "max_bytes"].includes(key),
     )
   )
     invalid("Unknown change argument");
-  const heads = args.since_heads;
+  const heads = record.since_heads;
+  /**
+   * @param {unknown} value
+   * @returns {value is A.Heads}
+   */
   const validHeads = (value) =>
     Array.isArray(value) &&
     value.length >= 1 &&
@@ -53,14 +117,19 @@ function options(args) {
     !Array.from(value).some((head) => typeof head !== "string" || !/^[a-f0-9]{64}$/.test(head)) &&
     new Set(value).size === value.length;
   if (!validHeads(heads)) invalid("since_heads must contain 1 to 128 unique Automerge heads");
-  const commentHeads = args.since_comment_heads;
+  const commentHeads = record.since_comment_heads;
   if (commentHeads !== undefined && !validHeads(commentHeads))
     invalid("since_comment_heads must contain 1 to 128 unique Automerge heads");
-  const comments = args.comments === undefined ? "summary" : args.comments;
-  if (!["none", "summary", "all"].includes(comments))
+  const comments = record.comments === undefined ? "summary" : record.comments;
+  if (comments !== "none" && comments !== "summary" && comments !== "all")
     invalid("comments must be none, summary or all");
-  const maxBytes = args.max_bytes === undefined ? CHANGE_READ_DEFAULT_BYTES : args.max_bytes;
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 4096 || maxBytes > 262144)
+  const maxBytes = record.max_bytes === undefined ? CHANGE_READ_DEFAULT_BYTES : record.max_bytes;
+  if (
+    typeof maxBytes !== "number" ||
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 4096 ||
+    maxBytes > 262144
+  )
     invalid("max_bytes must be an integer from 4096 to 262144");
   return {
     heads: [...heads],
@@ -77,19 +146,33 @@ function options(args) {
 // nodes have no ids (a marker the binding can't place) returns null and is
 // reported as a whole block: matching its nodes by index
 // could report the wrong one.
+/**
+ * @param {A.Doc<PageDoc>} doc
+ * @param {string} blockId
+ * @param {{ level: number; text: string }[]} headings
+ * @returns {NativeNodeEntry[] | null}
+ */
 function nativeNodes(doc, blockId, headings) {
   const block = doc.blocks[blockId],
     tree = nativeRead(block, doc.page_id),
-    objectId = A.getObjectId(block, "richText"),
-    entries = [];
+    objectId = A.getObjectId(block, "richText");
+  /** @type {NativeNodeEntry[]} */
+  const entries = [];
+  const idTree = /** @type {import("./node-ids.mjs").NodeIdTree} */ (/** @type {unknown} */ (tree));
   let ids;
   try {
-    ids = nodeIds(doc, blockId, tree);
+    ids = nodeIds(doc, blockId, idTree);
   } catch {
     return null;
   }
-  const imageIds = readableImageIds(doc, blockId, tree);
+  const imageTree =
+    /** @type {{ nodes: readonly import("wordgard/doc").Node[]; source: { get(node: import("wordgard/doc").Node): number | undefined } }} */ (
+      /** @type {unknown} */ (tree)
+    );
+  const imageIds = readableImageIds(doc, blockId, imageTree);
+  /** @type {Map<number, import("./table-rows.mjs").TableRowInfo[]> | undefined} */
   let tableRowsByIndex;
+  /** @type {Map<number, import("./list-items.mjs").ListItemInfo[]> | undefined} */
   let listItemsByIndex;
   if (tree.nodes.some((n) => readKind(n) === "table")) {
     try {
@@ -98,7 +181,12 @@ function nativeNodes(doc, blockId, headings) {
       tableRowsByIndex = undefined;
     }
   }
-  if (tree.nodes.some((n) => ["bullet-list", "ordered-list", "task-list"].includes(readKind(n)))) {
+  if (
+    tree.nodes.some((n) => {
+      const k = readKind(n);
+      return k === "bullet-list" || k === "ordered-list" || k === "task-list";
+    })
+  ) {
     try {
       listItemsByIndex = listItemsInBlock(doc, blockId).byList;
     } catch {
@@ -106,16 +194,25 @@ function nativeNodes(doc, blockId, headings) {
     }
   }
   tree.nodes.forEach((node, nodeIndex) => {
-    if (readKind(node) === "heading") {
-      while (headings.length && headings.at(-1).level >= node.tag.param) headings.pop();
+    if (readKind(node) === "heading" && node.isPlot) {
+      const level = Number(node.tag.param);
+      while (headings.length && headings[headings.length - 1].level >= level) headings.pop();
       headings.push({
-        level: node.tag.param,
+        level,
         text: readVisibleText(node),
       });
     }
     const nodeId = ids[nodeIndex].id;
     const tableRowIds = tableRowsByIndex?.get(nodeIndex)?.map((row) => row.id);
     const listItemIds = listItemsByIndex?.get(nodeIndex)?.map((item) => item.id);
+    const fieldOpts = {
+      pageId: doc.page_id,
+      maxItems: Infinity,
+      imageIds,
+      tableRowIds,
+      listItemIds,
+      metadata: tree.metadata,
+    };
     entries.push({
       // A paragraph of unmarked text has no id; its index stands in.
       key: `${objectId}:${nodeId ?? `unmarked:${nodeIndex}`}`,
@@ -123,13 +220,7 @@ function nativeNodes(doc, blockId, headings) {
       type: readKind(node),
       heading_path: headings.map((heading) => heading.text),
       markdown: readMarkdown([node]),
-      fields: nodeFields(node, {
-        pageId: doc.page_id,
-        imageIds,
-        tableRowIds,
-        listItemIds,
-        metadata: tree.metadata,
-      }),
+      fields: nodeFields(node, fieldOpts),
       fingerprint: canonical(readFingerprint(node, tree.metadata)),
     });
   });
@@ -139,13 +230,20 @@ function nativeNodes(doc, blockId, headings) {
   return entries;
 }
 
+/**
+ * @param {A.Doc<PageDoc>} doc
+ * @returns {Map<string, IndexedBlockEntry>}
+ */
 function index(doc) {
-  const headings = [],
-    blocks = new Map();
+  /** @type {{ level: number; text: string }[]} */
+  const headings = [];
+  /** @type {Map<string, IndexedBlockEntry>} */
+  const blocks = new Map();
   for (const id of orderedBlockIds(doc)) {
     const block = doc.blocks[id];
     const nodes = nativeNodes(doc, id, headings);
-    blocks.set(id, { block, address: blockAddress(doc, id), pageId: doc.page_id, nodes });
+    const addr = /** @type {string} */ (blockAddress(doc, id));
+    blocks.set(id, { block, address: addr, pageId: doc.page_id, nodes });
     // A block without node ids can contain headings, but has no native
     // identity. Do not invent a heading path across that boundary.
     if (!nodes) headings.length = 0;
@@ -163,12 +261,17 @@ function index(doc) {
  * that have ids never name the same successor, so a caller rebuilds the
  * order of the block's nodes that have ids from its baseline and these. A
  * paragraph of unmarked text has no id to track: the feed doesn't place it
- * among the others, and a caller reaches it through its block. */
+ * among the others, and a caller reaches it through its block.
+ * @param {string} block
+ * @param {NativeNodeEntry} entry
+ * @param {"deleted" | "inserted" | "updated" | "moved"} change
+ * @param {{ before?: string | null }} [placement]
+ */
 function address(block, entry, change, { before } = {}) {
   return {
     node_id: entry.node_id,
     block,
-    scope: "node",
+    scope: /** @type {const} */ ("node"),
     change,
     type: entry.type,
     ...(change !== "deleted" && { heading_path: entry.heading_path }),
@@ -176,10 +279,20 @@ function address(block, entry, change, { before } = {}) {
   };
 }
 /** The id of the first node after `index` in `entries` that has one, or
- * null. */
+ * null.
+ * @param {readonly NativeNodeEntry[]} entries
+ * @param {number} index
+ * @returns {string | null}
+ */
 const nextId = (entries, index) =>
   entries.slice(index + 1).find((entry) => entry.node_id !== null)?.node_id ?? null;
 
+/**
+ * @param {string} block
+ * @param {readonly NativeNodeEntry[]} before
+ * @param {readonly NativeNodeEntry[]} after
+ * @returns {ChangeRecord[]}
+ */
 function nodeChanges(block, before, after) {
   const previous = new Map(before.map((entry) => [entry.key, entry])),
     current = new Map(after.map((entry) => [entry.key, entry])),
@@ -188,14 +301,15 @@ function nodeChanges(block, before, after) {
     ),
     newOrder = new Map(
       after.filter((entry) => previous.has(entry.key)).map((entry, index) => [entry.key, index]),
-    ),
-    changes = [];
+    );
+  /** @type {ChangeRecord[]} */
+  const changes = [];
   for (const [index, entry] of before.entries())
     if (!current.has(entry.key))
       changes.push(address(block, entry, "deleted", { before: nextId(before, index) }));
   for (const [index, entry] of after.entries()) {
     const prior = previous.get(entry.key),
-      moved = prior && oldOrder.get(entry.key) !== newOrder.get(entry.key);
+      moved = Boolean(prior && oldOrder.get(entry.key) !== newOrder.get(entry.key));
     if (!prior || prior.fingerprint !== entry.fingerprint || moved)
       changes.push({
         ...address(
@@ -206,17 +320,28 @@ function nodeChanges(block, before, after) {
         ),
         markdown: entry.markdown,
         ...entry.fields,
-        ...(moved && prior.fingerprint !== entry.fingerprint ? { moved: true } : {}),
+        ...(moved && prior && prior.fingerprint !== entry.fingerprint ? { moved: true } : {}),
       });
   }
   return changes;
 }
 
+/**
+ * @param {A.Doc<PageDoc>} before
+ * @param {A.Doc<PageDoc>} after
+ * @param {((id: string) => string[]) | undefined} writtenBy
+ * @returns {ChangeRecord[]}
+ */
 function contentChanges(before, after, writtenBy) {
   const previous = index(before),
-    current = index(after),
-    changes = [];
+    current = index(after);
+  /** @type {ChangeRecord[]} */
+  const changes = [];
   // Each change names the writers of its block (attribution below).
+  /**
+   * @param {string} id
+   * @param {...ChangeRecord} entries
+   */
   const push = (id, ...entries) => {
     const by = writtenBy?.(id);
     changes.push(...(by ? entries.map((entry) => ({ ...entry, written_by: by })) : entries));
@@ -224,6 +349,7 @@ function contentChanges(before, after, writtenBy) {
   // An inserted or moved block's place: the id of the block after it at this
   // revision, null when it is last.
   const order = [...current.values()].map((entry) => entry.address);
+  /** @param {IndexedBlockEntry} entry */
   const placed = (entry) => ({ before_node_id: order[order.indexOf(entry.address) + 1] ?? null });
   // A block is named by its id; a deleted one by the id it had at the
   // baseline, which is the id it always had.
@@ -258,9 +384,16 @@ function contentChanges(before, after, writtenBy) {
 }
 
 /** Thread changes between two thread maps. `project(id, messages)` reads the
- * current projection of one thread. */
+ * current projection of one thread.
+ * @param {Record<string, CommentThread>} prior
+ * @param {Record<string, CommentThread>} current
+ * @param {CommentsChangeMode} mode
+ * @param {(id: string, messages: boolean) => ReadCommentThread} project
+ * @returns {Record<string, unknown>[]}
+ */
 function commentChanges(prior, current, mode, project) {
   if (mode === "none") return [];
+  /** @type {Record<string, unknown>[]} */
   const changes = [];
   for (const id of Object.keys(prior))
     if (!Object.hasOwn(current, id)) changes.push({ thread_id: id, change: "deleted" });
@@ -270,18 +403,22 @@ function commentChanges(prior, current, mode, project) {
       canonical(commentThreadState(prior[id])) === canonical(commentThreadState(current[id]))
     )
       continue;
-    const thread = project(id, mode === "all");
+    const thread = /** @type {ReadCommentThread & { removed_message_ids?: string[] }} */ (
+      project(id, mode === "all")
+    );
     if (mode === "all" && Object.hasOwn(prior, id)) {
       // Return only new/changed *current* messages. Removed/tombstoned messages
       // never expose old body or author values from the historical view.
-      thread.messages = thread.messages.filter(
+      const priorMessages = prior[id].messages ?? {};
+      const currentMessages = current[id].messages ?? {};
+      thread.messages = (thread.messages ?? []).filter(
         (message) =>
-          !Object.hasOwn(prior[id].messages ?? {}, message.id) ||
-          canonical(commentMessageState(prior[id].messages[message.id])) !==
-            canonical(commentMessageState(current[id].messages[message.id])),
+          !Object.hasOwn(priorMessages, message.id) ||
+          canonical(commentMessageState(priorMessages[message.id])) !==
+            canonical(commentMessageState(currentMessages[message.id])),
       );
-      thread.removed_message_ids = Object.keys(prior[id].messages ?? {}).filter(
-        (key) => !Object.hasOwn(current[id].messages ?? {}, key),
+      thread.removed_message_ids = Object.keys(priorMessages).filter(
+        (key) => !Object.hasOwn(currentMessages, key),
       );
     }
     changes.push({
@@ -294,8 +431,14 @@ function commentChanges(prior, current, mode, project) {
 }
 
 /** An owned historical view of `doc` at `heads`, or null when it can't be
- * opened. Free `owned` when done. */
+ * opened. Free `owned` when done.
+ * @template T
+ * @param {A.Doc<T>} doc
+ * @param {A.Heads} heads
+ * @returns {{ owned: A.Doc<T>; view: A.Doc<T> } | null}
+ */
 function historical(doc, heads) {
+  /** @type {A.Doc<T> | undefined} */
   let owned;
   try {
     // In the pinned SDK, rich-text paths and getObjectId(prop) resolve map fields
@@ -312,12 +455,22 @@ function historical(doc, heads) {
   }
 }
 
+/**
+ * @param {A.Heads} a
+ * @param {A.Heads} b
+ */
 const sameHeads = (a, b) => canonical([...a].sort()) === canonical([...b].sort());
 
 /** Comment changes from the comments document since `since`, its own heads.
  * Comments have their own history, so Page heads can't serve as their
  * baseline. Without `since` the delta is unknown: the result is a snapshot of
- * every current thread with `comments_snapshot: true`. */
+ * every current thread with `comments_snapshot: true`.
+ * @param {A.Doc<PageDoc>} page
+ * @param {A.Doc<CommentsDoc>} commentsDoc
+ * @param {A.Heads | undefined} since
+ * @param {CommentsChangeMode} mode
+ * @returns {{ comments: Record<string, unknown>[]; comments_snapshot?: true }}
+ */
 function commentsDocChanges(page, commentsDoc, since, mode) {
   if (mode === "none") return { comments: [] };
   // No comments baseline: a client from before the comments document, or one
@@ -348,13 +501,20 @@ function commentsDocChanges(page, commentsDoc, since, mode) {
       "The comments baseline cannot be opened. Read the Page or list_page_comments to establish a new comment_revision baseline.",
     );
   try {
+    /**
+     * @param {string} id
+     * @param {boolean} messages
+     */
     const project = (id, messages) =>
       projectReadComments(page, { thread_ids: [id], include_messages: messages }, commentsDoc)[0];
     return {
       comments: commentChanges(before.view.threads ?? {}, commentsDoc.threads ?? {}, mode, project),
     };
   } catch (error) {
-    if (error.code === "resync_required") throw error;
+    const err = /** @type {{ code?: string } | null} */ (
+      error && typeof error === "object" ? error : null
+    );
+    if (err?.code === "resync_required") throw error;
     fail(
       409,
       "resync_required",
@@ -376,6 +536,9 @@ export const ATTRIBUTION_MAX_CHANGES = 10_000;
  * document's history: the projection refuses that itself. `{ tooMany: true }`
  * when more than ATTRIBUTION_MAX_CHANGES changes follow `since`; nothing is
  * decoded then.
+ * @param {A.Doc<PageDoc>} doc
+ * @param {A.Heads} since
+ * @returns {ChangeHistoryResult | null}
  */
 export function changeHistory(doc, since) {
   if (!A.hasHeads(doc, since)) return null;
@@ -384,6 +547,7 @@ export function changeHistory(doc, since) {
   return { changes: bytes.map((change) => A.decodeChange(change)) };
 }
 
+/** @type {WriterRecord} */
 const UNRECORDED = Object.freeze({ recorded: false });
 
 /**
@@ -398,14 +562,28 @@ const UNRECORDED = Object.freeze({ recorded: false });
  * wrote anything in it, so a node change names everyone who wrote its block,
  * not only its node. A change that writes the blocks map itself
  * (`_root.blocks`) writes every block.
+ * @param {A.Doc<PageDoc>} doc
+ * @param {readonly A.DecodedChange[]} changes
+ * @param {(change: A.DecodedChange) => WriterRecord | null | undefined} writerOf
+ * @returns {{
+ *   writer(key: string): WriterRecord | undefined;
+ *   writtenBy(id: string): string[];
+ *   title: string[];
+ * }}
  */
 function attribution(doc, changes, writerOf) {
-  const backend = A.getBackend(doc),
-    paths = new Map(),
-    writers = new Map(),
-    blocks = new Map(),
-    everyBlock = new Set(),
-    title = new Set();
+  const backend = A.getBackend(doc);
+  /** @type {Map<string, A.Prop[] | null>} */
+  const paths = new Map();
+  /** @type {Map<string, WriterRecord>} */
+  const writers = new Map();
+  /** @type {Map<string, Set<string>>} */
+  const blocks = new Map();
+  /** @type {Set<string>} */
+  const everyBlock = new Set();
+  /** @type {Set<string>} */
+  const title = new Set();
+  /** @param {A.DecodedChange} change */
   const keyOf = (change) => {
     const writer = writerOf(change) ?? UNRECORDED;
     const key = canonical(writer);
@@ -418,8 +596,12 @@ function attribution(doc, changes, writerOf) {
     if (!touched.size && !replacesBlocks && !root.has("title")) continue;
     const key = keyOf(change);
     for (const id of touched) {
-      if (!blocks.has(id)) blocks.set(id, new Set());
-      blocks.get(id).add(key);
+      let set = blocks.get(id);
+      if (!set) {
+        set = new Set();
+        blocks.set(id, set);
+      }
+      set.add(key);
     }
     if (replacesBlocks) everyBlock.add(key);
     if (root.has("title")) title.add(key);
@@ -435,25 +617,33 @@ function attribution(doc, changes, writerOf) {
  * `changes` and the title's writer keys as indexes into one `writers` table
  * holding only the writers they name, numbered in the order first named. Each
  * change's indexes are sorted.
+ * @param {readonly ChangeRecord[]} changes
+ * @param {readonly string[] | false} title
+ * @param {(key: string) => WriterRecord | undefined} writerOf
  */
 function writerTable(changes, title, writerOf) {
-  const writers = [],
-    index = new Map();
+  /** @type {(WriterRecord | undefined)[]} */
+  const writers = [];
+  /** @type {Map<string, number>} */
+  const index = new Map();
+  /** @param {readonly string[]} keys */
   const indexes = (keys) =>
     keys
       .map((key) => {
-        if (!index.has(key)) {
-          index.set(key, writers.length);
+        let id = index.get(key);
+        if (id === undefined) {
+          id = writers.length;
+          index.set(key, id);
           writers.push(writerOf(key));
         }
-        return index.get(key);
+        return id;
       })
       .sort((a, b) => a - b);
   const named = changes.map(({ written_by, ...change }) => ({
     ...change,
-    written_by: indexes(written_by),
+    written_by: indexes(/** @type {readonly string[]} */ (written_by ?? [])),
   }));
-  return { writers, changes: named, title: title && indexes(title) };
+  return { writers, changes: named, title: title ? indexes(title) : undefined };
 }
 
 /** Bounded net changes between one known historical view and one captured
@@ -467,6 +657,10 @@ function writerTable(changes, title, writerOf) {
  * ATTRIBUTION_MAX_CHANGES the delta comes without writers, with
  * `attribution: "unavailable"` and `attribution_reason: "too_many_changes"`.
  * Without `writerOf`, `attribution: "unavailable"`.
+ * @param {A.Doc<PageDoc>} doc
+ * @param {unknown} args
+ * @param {A.Doc<CommentsDoc> | null} [commentsDoc]
+ * @param {ProjectReadChangesOptions} [opts]
  */
 export function projectReadChanges(doc, args, commentsDoc, { writerOf, history } = {}) {
   const settings = options(args),
@@ -479,8 +673,24 @@ export function projectReadChanges(doc, args, commentsDoc, { writerOf, history }
       "resync_required",
       "The baseline revision is unavailable. Read the current Page or outline to establish a new baseline.",
     );
-  history = writerOf ? (history ?? changeHistory(doc, settings.heads)) : undefined;
-  const attributed = !!history && !history.tooMany;
+  const resolvedHistory = writerOf ? (history ?? changeHistory(doc, settings.heads)) : undefined;
+  const attributed = Boolean(resolvedHistory && !resolvedHistory.tooMany);
+  /** @type {{
+   *   page_id: string | undefined;
+   *   since_heads: A.Heads;
+   *   heads: A.Heads;
+   *   title_changed: boolean;
+   *   title?: string;
+   *   title_written_by?: number[];
+   *   changes: ChangeRecord[];
+   *   comments: Record<string, unknown>[];
+   *   comments_mode: CommentsChangeMode;
+   *   comments_snapshot?: true;
+   *   comment_heads?: A.Heads;
+   *   attribution: "block" | "unavailable";
+   *   attribution_reason?: "too_many_changes";
+   *   writers?: (WriterRecord | undefined)[];
+   * }} */
   let payload = {
     page_id: doc.page_id,
     since_heads: settings.heads,
@@ -491,7 +701,9 @@ export function projectReadChanges(doc, args, commentsDoc, { writerOf, history }
     comments_mode: settings.comments,
     ...(commentsDoc && { comment_heads: A.getHeads(commentsDoc) }),
     attribution: attributed ? "block" : "unavailable",
-    ...(history?.tooMany && { attribution_reason: "too_many_changes" }),
+    ...(resolvedHistory?.tooMany && {
+      attribution_reason: /** @type {const} */ ("too_many_changes"),
+    }),
     ...(attributed && { writers: [] }),
   };
   if (commentsDoc)
@@ -509,9 +721,15 @@ export function projectReadChanges(doc, args, commentsDoc, { writerOf, history }
         "The baseline revision cannot be opened. Read the current Page or outline to establish a new baseline.",
       );
     try {
-      let changes, written;
+      /** @type {ChangeRecord[]} */
+      let changes;
+      /** @type {ReturnType<typeof attribution> | null} */
+      let written = null;
       try {
-        written = attributed && attribution(doc, history.changes, writerOf);
+        written =
+          attributed && writerOf && resolvedHistory?.changes
+            ? attribution(doc, resolvedHistory.changes, writerOf)
+            : null;
         changes = contentChanges(before.view, doc, written?.writtenBy);
       } catch {
         fail(
@@ -521,7 +739,9 @@ export function projectReadChanges(doc, args, commentsDoc, { writerOf, history }
         );
       }
       const titleChanged = before.view.title !== doc.title;
-      const table = written && writerTable(changes, titleChanged && written.title, written.writer);
+      const table = written
+        ? writerTable(changes, titleChanged && written.title, written.writer)
+        : null;
       payload = {
         ...payload,
         title_changed: titleChanged,

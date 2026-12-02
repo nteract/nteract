@@ -1,3 +1,4 @@
+// @ts-check
 // Delete Project…: preview consequences (or explain why the Project isn't empty
 // yet), then permanently delete on confirmation via delete_project.
 import { Trash2 } from "lucide-react";
@@ -6,23 +7,58 @@ import * as deleteProjectMachine from "./delete-project-machine.mjs";
 import { isUnansweredFailure } from "./request.mjs";
 import { purgeSummary } from "./trash.mjs";
 
+/**
+ * @typedef {import("./delete-project-machine.mjs").ProjectDeletePreview} ProjectDeletePreview
+ * @typedef {{
+ *   tool: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
+ *   projectId: string;
+ *   title?: string;
+ *   returnFocus?: () => HTMLElement | null | undefined;
+ *   onClose: () => void;
+ *   onDeleted: (projectId: string) => void;
+ * }} DeleteProjectDialogProps
+ */
+
+/** @param {unknown} error */
+function errorInfo(error) {
+  const rec =
+    error && typeof error === "object" ? /** @type {Record<string, unknown>} */ (error) : {};
+  return {
+    code: typeof rec.code === "string" ? rec.code : undefined,
+    message: typeof rec.message === "string" ? rec.message : undefined,
+    status: typeof rec.status === "number" ? rec.status : 0,
+  };
+}
+
+/** @param {DeleteProjectDialogProps} props */
 export function DeleteProjectDialog({ tool, projectId, title, returnFocus, onClose, onDeleted }) {
   const [state, dispatch] = useContainerDialog(
     deleteProjectMachine.initialDeleteProject(projectId),
     (effect, send) => {
       if (effect.type === "loadPreview") {
         tool("delete_project", { project_id: effect.projectId, action: "preview" }).then(
-          (preview) => send({ type: "previewLoaded", requestId: effect.requestId, preview }),
-          (error) =>
+          (preview) =>
+            send({
+              type: "previewLoaded",
+              requestId: effect.requestId,
+              preview: /** @type {ProjectDeletePreview} */ (preview),
+            }),
+          (error) => {
+            const info = errorInfo(error);
             send(
-              error?.code === "project_not_empty"
-                ? { type: "previewBlocked", requestId: effect.requestId, message: error.message }
+              info.code === "project_not_empty"
+                ? {
+                    type: "previewBlocked",
+                    requestId: effect.requestId,
+                    message: info.message || "Project isn't empty.",
+                  }
                 : {
                     type: "previewFailed",
                     requestId: effect.requestId,
-                    message: error?.message || "Couldn't check Project.",
+                    message: info.message || "Couldn't check Project.",
                   },
-            ),
+            );
+          },
         );
       } else if (effect.type === "confirmDelete") {
         tool("delete_project", {
@@ -33,23 +69,24 @@ export function DeleteProjectDialog({ tool, projectId, title, returnFocus, onClo
         }).then(
           () => send({ type: "succeeded" }),
           (error) => {
-            if (error?.code === "project_not_empty") {
-              send({ type: "confirmBlocked", message: error.message });
-            } else if (error?.code === "purge_preview_invalid") {
+            const info = errorInfo(error);
+            if (info.code === "project_not_empty") {
+              send({ type: "confirmBlocked", message: info.message || "Project isn't empty." });
+            } else if (info.code === "purge_preview_invalid") {
               send({
                 type: "confirmPreviewInvalid",
                 message:
-                  error?.message ||
+                  info.message ||
                   "This Project changed since the preview. Review the latest summary before deleting.",
               });
             } else {
               send({
                 type: "confirmFailed",
-                message: error?.message || "Couldn't delete Project.",
+                message: info.message || "Couldn't delete Project.",
                 keepNonce:
-                  error?.code === "outcome_unknown" ||
+                  info.code === "outcome_unknown" ||
                   isUnansweredFailure(error) ||
-                  (error?.status ?? 0) >= 500,
+                  info.status >= 500,
               });
             }
           },

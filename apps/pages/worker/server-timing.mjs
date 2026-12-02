@@ -1,3 +1,4 @@
+// @ts-check
 // Phase timings for the `Server-Timing` response header.
 //
 // A recorder collects named phases of one request: how long each took, how
@@ -19,6 +20,35 @@
 // internal answer in PHASE_TIMING_HEADER, in this same serialized form; the
 // gateway merges them under a `cat_` prefix and removes the header.
 
+/**
+ * @typedef {import("../types/pages.d.ts").PagesEnv} PagesEnv
+ * @typedef {{
+ *   dur: number;
+ *   n: number;
+ *   max: number;
+ *   active: number;
+ *   since: number;
+ *   timed: boolean;
+ * }} TimingMetric
+ * @typedef {{
+ *   name: string;
+ *   n: number;
+ *   dur?: number;
+ *   max?: number;
+ * }} TimingEntry
+ * @typedef {{
+ *   start: (name: string) => () => void;
+ *   measure: <T>(name: string, work: () => Promise<T> | T) => Promise<T>;
+ *   count: (name: string, amount?: number) => void;
+ *   merge: (
+ *     source: string | { entries: () => TimingEntry[] } | null | undefined,
+ *     options?: { prefix?: string },
+ *   ) => void;
+ *   entries: () => TimingEntry[];
+ *   header: () => string;
+ * }} ServerTimingRecorder
+ */
+
 /** Sent on a gateway request to the Catalog: record phases and return them. */
 export const TIMING_REQUEST_HEADER = "x-pages-timing";
 /** The Catalog's phases on its internal answer. The gateway always strips it. */
@@ -30,20 +60,44 @@ const METRIC_NAME = /^[a-z][a-z0-9_]{0,39}$/;
 export const SERVER_TIMING_MAX_LENGTH = 1536;
 
 /** Whether this deployment sends `Server-Timing`. On unless
- * PAGES_SERVER_TIMING is `off`, `false` or `0`. */
+ * PAGES_SERVER_TIMING is `off`, `false` or `0`.
+ * @param {PagesEnv | null | undefined} env
+ * @returns {boolean}
+ */
 export function serverTimingEnabled(env) {
   const value = env?.PAGES_SERVER_TIMING;
   if (typeof value !== "string") return true;
   return !["off", "false", "0"].includes(value.trim().toLowerCase());
 }
 
-const millis = (value) => (Number.isFinite(value) && value > 0 ? Math.round(value * 10) / 10 : 0);
-const wholeCount = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+/**
+ * @param {number | undefined} value
+ * @returns {number}
+ */
+const millis = (value) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.round(value * 10) / 10
+    : 0;
+/**
+ * @param {number | undefined} value
+ * @returns {number}
+ */
+const wholeCount = (value) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
 
-/** A recorder. `now` returns milliseconds; tests pass a fake clock. */
+/** A recorder. `now` returns milliseconds; tests pass a fake clock.
+ * @param {{ now?: () => number }} [options]
+ * @returns {ServerTimingRecorder}
+ */
 export function createTiming({ now = () => performance.now() } = {}) {
-  /** name -> { dur, n, max, active, since, timed } */
+  /** name -> { dur, n, max, active, since, timed }
+   * @type {Map<string, TimingMetric>}
+   */
   const metrics = new Map();
+  /**
+   * @param {string} name
+   * @returns {TimingMetric}
+   */
   const entry = (name) => {
     let metric = metrics.get(name);
     if (!metric) {
@@ -52,6 +106,7 @@ export function createTiming({ now = () => performance.now() } = {}) {
     }
     return metric;
   };
+  /** @type {ServerTimingRecorder} */
   const timing = {
     /** Start one run of `name`; call the returned function when it ends.
      * Ending twice counts once. An invalid name records nothing. */
@@ -124,13 +179,18 @@ export function createTiming({ now = () => performance.now() } = {}) {
 /** Entries as a `Server-Timing` value: `name;dur=12.3`, with `desc="n=4"`
  * and a `name_max` metric for the slowest run when a phase ran more than
  * once. Invalid names are dropped, and metrics stop before the value passes
- * SERVER_TIMING_MAX_LENGTH. */
+ * SERVER_TIMING_MAX_LENGTH.
+ * @param {readonly TimingEntry[]} entries
+ * @returns {string}
+ */
 export function serializeTiming(entries) {
+  /** @type {string[]} */
   const parts = [];
   let length = 0;
   for (const { name, dur, n, max } of entries) {
     if (!METRIC_NAME.test(name)) continue;
     const runs = wholeCount(n);
+    /** @type {string[]} */
     const metrics = [];
     if (dur === undefined) metrics.push(`${name};desc="n=${runs}"`);
     else {
@@ -149,13 +209,18 @@ export function serializeTiming(entries) {
 
 /** The entries of a value `serializeTiming` wrote. Anything else in it is
  * skipped: a metric whose name or parameters don't match this module's own
- * form contributes nothing. A `name_max` beside `name` becomes its `max`. */
+ * form contributes nothing. A `name_max` beside `name` becomes its `max`.
+ * @param {unknown} value
+ * @returns {TimingEntry[]}
+ */
 export function parseTiming(value) {
   if (typeof value !== "string" || value.length > SERVER_TIMING_MAX_LENGTH) return [];
+  /** @type {Map<string, TimingEntry>} */
   const parsed = new Map();
   for (const metric of value.split(",")) {
     const [name, ...params] = metric.trim().split(";");
     if (!METRIC_NAME.test(name)) continue;
+    /** @type {number | undefined} */
     let dur;
     let n = 1;
     let valid = true;
@@ -179,7 +244,9 @@ export function parseTiming(value) {
   return [...parsed.values()];
 }
 
-/** A recorder that records nothing, for requests that aren't timed. */
+/** A recorder that records nothing, for requests that aren't timed.
+ * @type {Readonly<ServerTimingRecorder>}
+ */
 export const NO_TIMING = Object.freeze({
   start: () => () => {},
   measure: async (_name, work) => work(),
@@ -189,22 +256,34 @@ export const NO_TIMING = Object.freeze({
   header: () => "",
 });
 
+/** @type {WeakMap<Request, ServerTimingRecorder>} */
 const requestTimings = new WeakMap();
 
 /** Time `request`'s phases in `timing`. Code that receives the request reads
- * it back with `timingFor`, so no signature has to carry it. */
+ * it back with `timingFor`, so no signature has to carry it.
+ * @param {Request} request
+ * @param {ServerTimingRecorder} timing
+ * @returns {Request}
+ */
 export function attachTiming(request, timing) {
   requestTimings.set(request, timing);
   return request;
 }
 
-/** The recorder attached to `request`, or NO_TIMING. */
+/** The recorder attached to `request`, or NO_TIMING.
+ * @param {Request} request
+ * @returns {ServerTimingRecorder}
+ */
 export function timingFor(request) {
   return requestTimings.get(request) ?? NO_TIMING;
 }
 
 /** `response` with `timing`'s `Server-Timing` value, when it has one. A
- * response whose headers refuse writes is copied first. */
+ * response whose headers refuse writes is copied first.
+ * @param {Response} response
+ * @param {ServerTimingRecorder} timing
+ * @returns {Response}
+ */
 export function withServerTiming(response, timing) {
   const value = timing.header();
   if (!value) return response;

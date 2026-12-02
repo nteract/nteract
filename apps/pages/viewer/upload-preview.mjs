@@ -1,20 +1,38 @@
+// @ts-check
 // A pending image upload shows where the image will land: an inline preview of
 // the chosen file at the insertion point. It's editor view state only; the
 // document gets the image once the upload finishes, at the same position.
 import { Decoration, Widget } from "wordgard/editor";
 import { GardState, Transaction } from "wordgard/state";
 
+/**
+ * @typedef {{
+ *   resolve: () => number;
+ *   src?: string | null;
+ *   name?: string;
+ *   message?: string;
+ *   onCancel?: () => void;
+ * }} UploadPreviewInput
+ * @typedef {UploadPreviewInput & { pos: number }} PlacedUploadPreview
+ */
+
 /** Set or clear the pending upload: `{ resolve, src, name, message, onCancel }`
  * or null. `src` is an image preview, empty for a dataset; `message` is the
  * status line, "Uploading image…" when empty. `resolve()` returns the editor position of the upload's native
  * Automerge cursor, or throws when that target is gone. It's the same
  * resolution the final insert uses, so the preview always marks the spot the
- * image will land, including in repeated text. */
+ * image will land, including in repeated text.
+ * @type {import("wordgard/state").Transaction.Effect.Type<UploadPreviewInput | null>} */
 export const setUploadPreview = Transaction.Effect.define();
 /** Re-resolve the pending preview against the native document, after a local
- * write has landed in Automerge. */
+ * write has landed in Automerge.
+ * @type {import("wordgard/state").Transaction.Effect.Type<null>} */
 export const resolveUploadPreview = Transaction.Effect.define();
 
+/**
+ * @param {UploadPreviewInput} value
+ * @returns {PlacedUploadPreview | null}
+ */
 function place(value) {
   try {
     const pos = value.resolve();
@@ -25,7 +43,8 @@ function place(value) {
   }
 }
 
-export const uploadPreview = GardState.Field.define({
+/** @type {import("wordgard/state").GardState.Field.Spec<PlacedUploadPreview | null>} */
+const uploadPreviewSpec = {
   create: () => null,
   update(value, transaction) {
     for (const effect of transaction.effects) {
@@ -42,9 +61,12 @@ export const uploadPreview = GardState.Field.define({
     const pos = transaction.changes.mapPos(value.pos, 1);
     return pos == null ? null : { ...value, pos };
   },
-});
+};
 
-const previewWidget = Widget.define({
+export const uploadPreview = GardState.Field.define(uploadPreviewSpec);
+
+/** @type {import("wordgard/editor").Widget.Spec<PlacedUploadPreview>} */
+const previewWidgetSpec = {
   eq: (a, b) => a.src === b.src && a.name === b.name && a.message === b.message,
   render({ src, name, message, onCancel }) {
     const host = document.createElement("span");
@@ -71,7 +93,9 @@ const previewWidget = Widget.define({
     return host;
   },
   propagateEvent: false,
-});
+};
+
+const previewWidget = Widget.define(previewWidgetSpec);
 
 export const uploadPreviews = [
   uploadPreview,

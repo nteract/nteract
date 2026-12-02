@@ -1,3 +1,4 @@
+// @ts-check
 import { matchingPages } from "./page-list.mjs";
 import {
   PROJECTS_PATH,
@@ -9,11 +10,37 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Boxes, Check, FileText, Files, Plus, Search, Trash2, X } from "lucide-react";
 
+/**
+ * @typedef {{ page_id: string; title?: string; [key: string]: unknown }} PickerPage
+ * @typedef {{ project_id: string; title?: string; [key: string]: unknown }} PickerProject
+ * @typedef {{
+ *   open: boolean;
+ *   pages: PickerPage[];
+ *   loading?: boolean;
+ *   currentId?: string | null;
+ *   subPages?: import("react").ReactNode;
+ *   onClose: () => void;
+ *   onOpen: (pageId: string, options?: { slug?: string | null }) => unknown;
+ *   onCreate: () => void;
+ *   onTrash?: () => void;
+ *   onOpenIndex?: (kind: "pages" | "projects") => void;
+ *   projects?: PickerProject[];
+ *   currentProjectId?: string | null;
+ *   onOpenProject?: (projectId: string) => void;
+ *   onCreateProject?: () => void;
+ *   createProject?: PickerProject | null;
+ *   onCreateInProject?: (projectId: string) => void;
+ *   creating?: boolean;
+ *   error?: string | null;
+ * }} PagePickerProps
+ */
+
 /** `createProject` (`{ project_id, title }`), when the current Page is in a
  * Project this account owns or edits, splits New Page into "In <Project>", which
  * calls `onCreateInProject(project_id)`, and "In Your items" (`onCreate`).
  * `loading` says the Pages are still on their way: rather than none, or,
- * while rows this tab remembered show, rather than all of them. */
+ * while rows this tab remembered show, rather than all of them.
+ * @param {PagePickerProps} props */
 export function PagePicker({
   open,
   pages,
@@ -34,24 +61,34 @@ export function PagePicker({
   creating,
   error,
 }) {
+  /** @type {import("react").RefObject<HTMLDialogElement | null>} */
   const dialog = useRef(null);
   const [query, setQuery] = useState("");
   useEffect(() => {
     const element = dialog.current;
+    if (!element) return;
     if (open && !element.open) {
       setQuery("");
       element.showModal();
       element.querySelector("input")?.focus();
     } else if (!open && element.open) element.close();
   }, [open]);
+  /** @type {PickerPage[]} */
   const matches = matchingPages(pages, query);
+  /** @type {PickerProject[]} */
+  const matchedProjects = matchingPages(projects, query);
+  /** @type {Array<{ kind: "pages" | "projects"; href: string; label: string; Icon: import("lucide-react").LucideIcon }>} */
+  const indexLinks = [
+    { kind: "pages", href: "/", label: "All Pages", Icon: Files },
+    { kind: "projects", href: PROJECTS_PATH, label: "All Projects", Icon: Boxes },
+  ];
   return (
     <dialog
       ref={dialog}
       className="page-picker"
       aria-labelledby="page-picker-title"
       onClose={() => {
-        if (!dialog.current.open) onClose();
+        if (!dialog.current?.open) onClose();
       }}
       onClick={(event) => {
         if (event.target === dialog.current) onClose();
@@ -66,10 +103,7 @@ export function PagePicker({
         </div>
         {onOpenIndex && (
           <nav className="picker-index" aria-label="Browse">
-            {[
-              { kind: "pages", href: "/", label: "All Pages", Icon: Files },
-              { kind: "projects", href: PROJECTS_PATH, label: "All Projects", Icon: Boxes },
-            ].map(({ kind, href, label, Icon }) => (
+            {indexLinks.map(({ kind, href, label, Icon }) => (
               <a
                 key={kind}
                 href={href}
@@ -175,7 +209,7 @@ export function PagePicker({
                 </button>
               )}
             </div>
-            {matchingPages(projects, query).map((project) => (
+            {matchedProjects.map((project) => (
               <a
                 className="picker-page"
                 href={projectPath(project.project_id)}

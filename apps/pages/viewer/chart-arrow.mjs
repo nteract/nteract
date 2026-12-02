@@ -1,3 +1,4 @@
+// @ts-check
 // A chart's view of a decoded Arrow table: Arrow's shape, with each value
 // converted on read to a plain form Vega reads (`decimalNumber`, `chartReader`,
 // and `chartTable`). Arrow only: no DOM, no WASM.
@@ -21,7 +22,19 @@
 // set an object's prototype instead of a field.
 import { DataType, TimeUnit } from "apache-arrow";
 
-/** Milliseconds per stored unit of a time-of-day column. */
+/**
+ * @typedef {{ length: number; get(row: number): unknown }} ChartColumn
+ * @typedef {Readonly<{
+ *   schema: Readonly<{ fields: import("apache-arrow").Field[] }>;
+ *   numRows: number;
+ *   numCols: number;
+ *   getChildAt: (index: number) => ChartColumn | null;
+ * }>} ChartTable
+ * @typedef {(value: unknown) => unknown} ChartValueReader
+ */
+
+/** Milliseconds per stored unit of a time-of-day column.
+ * @type {Record<number, number>} */
 const MS_PER = {
   [TimeUnit.SECOND]: 1000,
   [TimeUnit.MILLISECOND]: 1,
@@ -32,7 +45,10 @@ const MS_PER = {
 const DROPPED = "__proto__";
 
 /** A decimal's unscaled value `big` at `scale`, as a number. The whole and
- * fractional parts convert apart, so a wide decimal keeps its cents. */
+ * fractional parts convert apart, so a wide decimal keeps its cents.
+ * @param {bigint} big
+ * @param {number} scale
+ * @returns {number} */
 export function decimalNumber(big, scale) {
   if (scale <= 0) return Number(big) * 10 ** -scale;
   const unit = 10n ** BigInt(scale);
@@ -40,7 +56,9 @@ export function decimalNumber(big, scale) {
 }
 
 /** A decimal's stored words (32-bit, low first, two's complement) as the
- * signed BigInt they hold. */
+ * signed BigInt they hold.
+ * @param {ArrayLike<number>} words
+ * @returns {bigint} */
 const unscaled = (words) => {
   let big = 0n;
   for (let index = words.length - 1; index >= 0; index--) big = (big << 32n) | BigInt(words[index]);
@@ -53,7 +71,10 @@ const SAFE_HIGH = 2 ** 21;
 /** A decimal's value at `scale`. When its unscaled value is a safe integer
  * (every high word is the low two's sign) and 10 ** scale is exact, one
  * double division gives the nearest number; anything wider goes through
- * BigInt. */
+ * BigInt.
+ * @param {ArrayLike<number>} words
+ * @param {number} scale
+ * @returns {number} */
 const decimalValue = (words, scale) => {
   const high = words[1] | 0;
   const sign = high < 0 ? 0xffffffff : 0;
@@ -64,61 +85,89 @@ const decimalValue = (words, scale) => {
   return scale <= 0 ? whole * 10 ** -scale : whole / 10 ** scale;
 };
 
-/** Any BigInt in `value`, nested or not, as a number. */
+/** Any BigInt in `value`, nested or not, as a number.
+ * @param {unknown} value
+ * @returns {unknown} */
 const plain = (value) => {
   if (typeof value === "bigint") return Number(value);
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map(plain);
+  /** @type {Record<string, unknown>} */
   const out = Object.create(null);
   for (const [key, item] of Object.entries(value)) if (key !== DROPPED) out[key] = plain(item);
   return out;
 };
 
+/** @type {ChartValueReader} */
 const same = (value) => value;
-const nullable = (read) => (value) => (value === null || value === undefined ? null : read(value));
+/**
+ * @template T
+ * @param {(value: T) => unknown} read
+ * @returns {ChartValueReader}
+ */
+const nullable = (read) => (value) =>
+  value === null || value === undefined ? null : read(/** @type {T} */ (value));
 
-/** How to read one value of `type` as a chart reads it. */
+/** How to read one value of `type` as a chart reads it.
+ * @param {import("apache-arrow").DataType} type
+ * @returns {ChartValueReader} */
 export function chartReader(type) {
   if (DataType.isDictionary(type)) return chartReader(type.dictionary);
-  if (DataType.isDecimal(type)) return nullable((value) => decimalValue(value, type.scale));
+  if (DataType.isDecimal(type))
+    return nullable(
+      /** @param {ArrayLike<number>} value */ (value) => decimalValue(value, type.scale),
+    );
   if (DataType.isInt(type) && type.bitWidth === 64) return nullable(Number);
-  if (DataType.isTime(type)) return nullable((value) => Number(value) * MS_PER[type.unit]);
+  if (DataType.isTime(type))
+    return nullable(
+      /** @param {number | bigint} value */ (value) => Number(value) * MS_PER[type.unit],
+    );
   if (DataType.isDate(type) || DataType.isTimestamp(type)) return nullable(Number);
   if (DataType.isInterval(type) || DataType.isDuration(type)) return () => null;
   if (DataType.isList(type) || DataType.isFixedSizeList(type)) {
     const item = chartReader(type.children[0].type);
-    return nullable((list) =>
-      Array.from({ length: list.length }, (_, index) => item(list.get(index))),
+    return nullable(
+      /** @param {{ length: number; get(index: number): unknown }} list */
+      (list) => Array.from({ length: list.length }, (_, index) => item(list.get(index))),
     );
   }
   if (DataType.isStruct(type)) {
     // Fields are read by position through the row's iterator. Arrow's
     // StructRow resolves a name as its own member first, so `row.toJSON` is
     // a method even when a field has that name.
+    /** @type {[string, ChartValueReader][]} */
     const fields = type.children.map((field) => [field.name, chartReader(field.type)]);
-    return nullable((row) => {
-      const out = Object.create(null);
-      let index = 0;
-      for (const [, value] of row) {
-        const [name, read] = fields[index++];
-        if (name !== DROPPED) out[name] = read(value);
-      }
-      return out;
-    });
+    return nullable(
+      /** @param {Iterable<[string, unknown]>} row */
+      (row) => {
+        /** @type {Record<string, unknown>} */
+        const out = Object.create(null);
+        let index = 0;
+        for (const [, value] of row) {
+          const [name, read] = fields[index++];
+          if (name !== DROPPED) out[name] = read(value);
+        }
+        return out;
+      },
+    );
   }
   if (DataType.isMap(type)) {
     // A key is named by its stored value's own text (a BigInt's full
     // digits), so two keys a chart number can't tell apart stay apart. Only
     // values convert.
     const item = chartReader(type.children[0].type.children[1].type);
-    return nullable((map) => {
-      const out = Object.create(null);
-      for (const [key, value] of map) {
-        const name = String(key);
-        if (name !== DROPPED) out[name] = item(value);
-      }
-      return out;
-    });
+    return nullable(
+      /** @param {Iterable<[unknown, unknown]>} map */
+      (map) => {
+        /** @type {Record<string, unknown>} */
+        const out = Object.create(null);
+        for (const [key, value] of map) {
+          const name = String(key);
+          if (name !== DROPPED) out[name] = item(value);
+        }
+        return out;
+      },
+    );
   }
   if (DataType.isUnion(type)) return nullable(plain);
   return same;
@@ -128,6 +177,8 @@ export function chartReader(type) {
  * `table` as a chart table: Arrow's shape (`schema.fields`, `numRows`,
  * `getChildAt(index).get(row)`) with each value read as a chart reads it
  * (see above), converted when the renderer reads it.
+ * @param {import("apache-arrow").Table} table
+ * @returns {ChartTable}
  */
 export function chartTable(table) {
   const columns = table.schema.fields
@@ -135,13 +186,16 @@ export function chartTable(table) {
     .filter(({ field }) => field.name !== DROPPED)
     .map(({ field, vector }) => {
       const read = chartReader(field.type);
-      return {
-        field,
-        column:
-          read === same
-            ? vector
-            : { length: vector?.length ?? 0, get: (row) => read(vector?.get(row) ?? null) },
-      };
+      /** @type {ChartColumn | null} */
+      const column =
+        read === same
+          ? vector
+          : {
+              length: vector?.length ?? 0,
+              /** @param {number} row */
+              get: (row) => read(vector?.get(row) ?? null),
+            };
+      return { field, column };
     });
   return Object.freeze({
     schema: Object.freeze({ fields: columns.map(({ field }) => field) }),

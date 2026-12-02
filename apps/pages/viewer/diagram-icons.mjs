@@ -1,3 +1,4 @@
+// @ts-check
 // Wordgard owns the diagram DOM. Use the same small stroke icons as the React
 // toolbar (Lucide paths) without mounting a second React root inside an editor
 // decoration, a chart (vega-chart.mjs) or the expanded viewer.
@@ -23,7 +24,13 @@ const PATHS = {
   close: ["M18 6 6 18", "m6 6 12 12"],
 };
 
-/** A decorative 24×24 stroke icon; `kind` is a key of PATHS. */
+/** @typedef {keyof typeof PATHS} DiagramIconKind */
+
+/** A decorative 24×24 stroke icon; `kind` is a key of PATHS.
+ * @param {DiagramIconKind} kind
+ * @param {Document} [doc]
+ * @returns {SVGSVGElement}
+ */
 export function diagramIcon(kind, doc = document) {
   const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
   for (const [name, value] of Object.entries({
@@ -38,14 +45,20 @@ export function diagramIcon(kind, doc = document) {
   }))
     svg.setAttribute(name, value);
   for (const d of PATHS[kind]) {
-    const path = doc.createElementNS(svg.namespaceURI, "path");
+    const path = doc.createElementNS(svg.namespaceURI ?? "http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", d);
     svg.append(path);
   }
   return svg;
 }
 
-/** An icon button in a diagram's or chart's action group. */
+/** An icon button in a diagram's or chart's action group.
+ * @param {string} label
+ * @param {DiagramIconKind} icon
+ * @param {string} [className]
+ * @param {Document} [doc]
+ * @returns {HTMLButtonElement}
+ */
 export function diagramButton(label, icon, className = "", doc = document) {
   const button = doc.createElement("button");
   button.type = "button";
@@ -59,6 +72,9 @@ export function diagramButton(label, icon, className = "", doc = document) {
 /**
  * Maximize opens a rendered diagram or chart in the expanded viewer
  * (diagram-viewer.mjs). It stays hidden until there is a rendered SVG to show.
+ * @param {string} [label]
+ * @param {Document} [doc]
+ * @returns {HTMLButtonElement}
  */
 export function maximizeButton(label = "Maximize diagram", doc = document) {
   const button = diagramButton(label, "maximize", "wordgard-diagram-maximize", doc);

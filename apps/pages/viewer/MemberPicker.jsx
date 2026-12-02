@@ -1,19 +1,45 @@
+// @ts-check
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { ProfilePicture } from "./ProfilePicture.jsx";
 import { createMemberSearch, MAX_MEMBER_QUERY } from "./member-search.mjs";
 import { ROLE_LABELS } from "./sharing-roles.mjs";
 
-/** Up to two initials from a name, for a person without an avatar. */
+/**
+ * @typedef {"viewer" | "commenter" | "editor"} ShareRole
+ * @typedef {{ id: string; name: string }} OrganizationOption
+ * @typedef {{ id: string; name: string; accountId?: string | null; imageUrl?: string | null }} MemberResult
+ * @typedef {
+ *   | { name: "idle" | "waiting" | "searching" | "signin" | "unavailable"; organizationId: string | null; query: string }
+ *   | { name: "results"; organizationId: string | null; query: string; members: MemberResult[] }
+ *   | { name: "failed"; organizationId: string | null; query: string; rateLimited?: boolean; unavailable?: boolean }
+ *   | { name: "limited"; organizationId: string | null; query: string; retryAfterMs: number }
+ * } MemberSearchState
+ * @typedef {{
+ *   organizations: OrganizationOption[];
+ *   preferred?: string | null;
+ *   busy?: boolean;
+ *   onGrant: (grant: { organization_id: string; member_id: string; role: ShareRole }) => Promise<boolean> | boolean;
+ *   search?: NonNullable<Parameters<typeof createMemberSearch>[0]>["search"];
+ * }} MemberPickerProps
+ */
+
+/** Up to two initials from a name, for a person without an avatar.
+ * @param {string | null | undefined} name
+ * @returns {string} */
 export function initials(name) {
   const words = String(name ?? "")
     .trim()
     .split(/\s+/u)
     .filter(Boolean);
-  const letters = words.length > 1 ? [words[0], words.at(-1)] : words.slice(0, 1);
+  const last = words.at(-1);
+  const letters = words.length > 1 && last ? [words[0], last] : words.slice(0, 1);
   return letters.map((word) => [...word][0].toUpperCase()).join("");
 }
 
-/** What the status line says for a search state. */
+/** What the status line says for a search state.
+ * @param {MemberSearchState} state
+ * @param {string} organizationName
+ * @returns {string} */
 export function memberSearchStatus(state, organizationName) {
   if (state.name === "searching") return "Searching…";
   if (state.name === "results")
@@ -45,6 +71,7 @@ export function memberSearchStatus(state, organizationName) {
  * change runs. Renders nothing once the deployment turns out to have no
  * organization search, so sharing by email is what remains; a directory
  * outage only fails that search. `search` replaces the host request in tests.
+ * @param {MemberPickerProps} props
  */
 export function MemberPicker({ organizations, preferred, busy, onGrant, search }) {
   const id = useId();
@@ -53,27 +80,33 @@ export function MemberPicker({ organizations, preferred, busy, onGrant, search }
     picker.activate();
     return () => picker.dispose();
   }, [picker]);
+  /** @type {MemberSearchState} */
   const state = useSyncExternalStore((listener) => {
     const subscription = picker.state$.subscribe(listener);
     return () => subscription.unsubscribe();
   }, picker.getState);
   const [chosen, setChosen] = useState(() =>
-    organizations.some(({ id: value }) => value === preferred)
+    preferred && organizations.some(({ id: value }) => value === preferred)
       ? preferred
       : (organizations[0]?.id ?? ""),
   );
   const [query, setQuery] = useState("");
-  const [role, setRole] = useState("viewer");
-  const [granting, setGranting] = useState(null);
+  const [role, setRole] = useState(/** @type {ShareRole} */ ("viewer"));
+  const [granting, setGranting] = useState(/** @type {string | null} */ (null));
   const organization =
     organizations.find((candidate) => candidate.id === chosen) ?? organizations[0];
   if (!organization || state.name === "unavailable") return null;
+  /**
+   * @param {string} organizationId
+   * @param {string} value
+   */
   const type = (organizationId, value) => {
     setQuery(value);
     picker.type(organizationId, value);
   };
+  /** @param {MemberResult} member */
   async function grant(member) {
-    if (busy || granting) return;
+    if (busy || granting || !organization) return;
     setGranting(member.id);
     try {
       const done = await onGrant({
@@ -89,6 +122,7 @@ export function MemberPicker({ organizations, preferred, busy, onGrant, search }
       setGranting(null);
     }
   }
+  /** @type {MemberResult[]} */
   const members = state.name === "results" ? state.members : [];
   const status = memberSearchStatus(state, organization.name);
   return (
@@ -128,7 +162,10 @@ export function MemberPicker({ organizations, preferred, busy, onGrant, search }
         <select
           aria-label="Access for the person you add"
           value={role}
-          onChange={(event) => setRole(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (next === "viewer" || next === "commenter" || next === "editor") setRole(next);
+          }}
         >
           {Object.entries(ROLE_LABELS).map(([value, label]) => (
             <option key={value} value={value}>

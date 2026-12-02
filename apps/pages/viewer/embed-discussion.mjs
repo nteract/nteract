@@ -1,8 +1,24 @@
+// @ts-check
 import { diagramButton } from "./diagram-icons.mjs";
+
+/**
+ * @typedef {{
+ *   allowed(): boolean;
+ *   open(target?: unknown): void;
+ *   show?: (target?: unknown) => void;
+ *   count?: (target?: unknown) => number;
+ * }} EmbedComments
+ */
 
 export const COMMENT_ACCESS_EVENT = "pages-comment-access";
 
-/** The count opens an existing thread. The speech bubble starts a new one. */
+/** The count opens an existing thread. The speech bubble starts a new one.
+ * @param {HTMLElement} actions
+ * @param {string} kind
+ * @param {EmbedComments} comments
+ * @param {unknown} [target]
+ * @returns {HTMLButtonElement}
+ */
 export function embedDiscussion(actions, kind, comments, target) {
   const doc = actions.ownerDocument;
   const group = actions.appendChild(doc.createElement("span"));

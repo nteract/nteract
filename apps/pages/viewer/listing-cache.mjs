@@ -1,3 +1,4 @@
+// @ts-check
 // The first page of each library view this tab has shown, kept in memory so
 // a return visit (Back from a Page, a tab chosen again) paints it at once
 // while the Listing asks for it again (listing-machine.mjs `restore`).
@@ -54,6 +55,41 @@ import { LIBRARY_DEFAULTS, libraryRequest, sameLibraryRequest } from "../shared/
 import { libraryDevice } from "./library-device-cache.mjs";
 import { monotonicNow } from "./monotonic.mjs";
 
+/**
+ * @typedef {import("../shared/routes.mjs").LibraryViewInput} LibraryViewInput
+ * @typedef {import("../shared/routes.mjs").LibraryAccess} LibraryAccess
+ * @typedef {{ page_id: string; title?: string; [key: string]: unknown }} ListingCacheItem
+ * @typedef {{
+ *   principal: string;
+ *   access: LibraryAccess;
+ *   shownAt: number;
+ *   items: readonly ListingCacheItem[];
+ * }} ListingCacheEntry
+ * @typedef {{
+ *   read: (principal: string) => Promise<unknown>;
+ *   write: (principal: string, items: readonly ListingCacheItem[]) => unknown;
+ *   writeCards: (principal: string, entries: unknown) => unknown;
+ *   forget: (pageId: string) => unknown;
+ *   retitle: (pageId: string, title: string) => unknown;
+ *   clear: () => Promise<boolean>;
+ * }} LibraryDeviceCacheLike
+ * @typedef {{
+ *   read: (params?: LibraryViewInput | null) => readonly ListingCacheItem[] | null;
+ *   revision: () => number;
+ *   write: (
+ *     params: LibraryViewInput | null | undefined,
+ *     items: readonly ListingCacheItem[],
+ *     answeredBy: unknown,
+ *     revision: number | undefined,
+ *   ) => void;
+ *   deviceView: typeof deviceView;
+ *   device: {
+ *     read: () => Promise<unknown>;
+ *     cards: (entries: unknown) => void;
+ *   } | null;
+ * }} ListingCacheScope
+ */
+
 /** How many views one tab remembers; the least recently shown goes first. */
 export const LISTING_CACHE_LIMIT = 24;
 /** How long after it was shown an entry still paints. */
@@ -61,25 +97,43 @@ export const LISTING_CACHE_MAX_AGE_MS = 5 * 60_000;
 
 const DEFAULT_REQUEST = libraryRequest(LIBRARY_DEFAULTS);
 /** Whether `params` is the one view the device cache keeps: the library's
- * default. A search, a tab, a sort or a Project stays in memory only. */
+ * default. A search, a tab, a sort or a Project stays in memory only.
+ * @param {LibraryViewInput | null} [params]
+ * @returns {boolean} */
 export const deviceView = (params) => sameLibraryRequest(libraryRequest(params), DEFAULT_REQUEST);
 
+/**
+ * @param {string} principal
+ * @param {LibraryViewInput | null | undefined} params
+ * @returns {string}
+ */
 const keyOf = (principal, params) => {
   const { query, access, sort, projectId } = libraryRequest(params);
   return JSON.stringify([principal, query, access, sort, projectId]);
 };
 
 export class ListingCache {
+  /** @type {Map<string, ListingCacheEntry>} */
   #entries = new Map();
   #revision = 0;
+  /** @type {number} */
   #limit;
+  /** @type {number} */
   #maxAge;
+  /** @type {() => number} */
   #now;
+  /** @type {LibraryDeviceCacheLike | null} */
   #device;
   /** `now()` is a monotonic clock in milliseconds (monotonic.mjs), so a
    * system clock change can't stretch or cut short the age limit; tests pass
    * a virtual one. `device` is the library's device cache
-   * (library-device-cache.mjs), or null to keep everything in memory. */
+   * (library-device-cache.mjs), or null to keep everything in memory.
+   * @param {{
+   *   limit?: number;
+   *   maxAgeMs?: number;
+   *   now?: () => number;
+   *   device?: LibraryDeviceCacheLike | null;
+   * }} [options] */
   constructor({
     limit = LISTING_CACHE_LIMIT,
     maxAgeMs = LISTING_CACHE_MAX_AGE_MS,
@@ -92,7 +146,10 @@ export class ListingCache {
     this.#device = device;
   }
   /** The rows `principal` was shown on the first page of `params` within
-   * the age limit, or null. An expired entry is dropped. */
+   * the age limit, or null. An expired entry is dropped.
+   * @param {string | null | undefined} principal
+   * @param {LibraryViewInput | null} [params]
+   * @returns {readonly ListingCacheItem[] | null} */
   read(principal, params) {
     if (!principal) return null;
     const key = keyOf(principal, params);
@@ -107,7 +164,11 @@ export class ListingCache {
   /** Remember the first page `principal` was shown for `params`, from now.
    * An empty page forgets the view: there is nothing to paint. `revision` is
    * the one the page's request began under (`revision`); an older one, or
-   * none, writes nothing. */
+   * none, writes nothing.
+   * @param {string | null | undefined} principal
+   * @param {LibraryViewInput | null | undefined} params
+   * @param {readonly ListingCacheItem[]} items
+   * @param {{ revision?: number }} [options] */
   write(principal, params, items, { revision } = {}) {
     if (!principal || revision === undefined || revision !== this.#revision) return;
     const key = keyOf(principal, params);
@@ -120,13 +181,17 @@ export class ListingCache {
       shownAt: this.#now(),
       items: Object.freeze([...items]),
     });
-    while (this.#entries.size > this.#limit)
-      this.#entries.delete(this.#entries.keys().next().value);
+    while (this.#entries.size > this.#limit) {
+      const oldest = this.#entries.keys().next().value;
+      if (oldest !== undefined) this.#entries.delete(oldest);
+    }
   }
-  /** Moves with every patch. */
+  /** Moves with every patch.
+   * @returns {number} */
   get revision() {
     return this.#revision;
   }
+  /** @param {(items: readonly ListingCacheItem[]) => readonly ListingCacheItem[]} change */
   #patch(change) {
     this.#revision++;
     for (const [key, entry] of this.#entries) {
@@ -136,7 +201,8 @@ export class ListingCache {
       else this.#entries.delete(key);
     }
   }
-  /** Drop `pageId` from every remembered page (it moved to Trash). */
+  /** Drop `pageId` from every remembered page (it moved to Trash).
+   * @param {string} pageId */
   forget(pageId) {
     void this.#device?.forget(pageId);
     this.#patch((items) =>
@@ -146,7 +212,9 @@ export class ListingCache {
     );
   }
   /** Show `title` for `pageId` wherever it is remembered (this tab renamed
-   * it, or saw it renamed while it was open). */
+   * it, or saw it renamed while it was open).
+   * @param {string} pageId
+   * @param {unknown} title */
   retitle(pageId, title) {
     if (typeof title !== "string") return;
     void this.#device?.retitle(pageId, title);
@@ -174,7 +242,8 @@ export class ListingCache {
   /** `clear`, and remove the device cache's records for every account: the
    * account signed out or changed. Resolves once the removal committed or
    * gave up (LibraryDeviceCache.clear), so a sign-out can wait for it before
-   * it leaves the page. */
+   * it leaves the page.
+   * @returns {Promise<boolean>} */
   clearDevice() {
     this.clear();
     return this.#device ? this.#device.clear() : Promise.resolve(true);
@@ -189,7 +258,9 @@ export class ListingCache {
    * (`read()`, which never rejects) and keeps `page_cards` answers for its
    * rows (`cards(entries)`); `deviceView(params)` says whether `params` is
    * the view it keeps. A device read happens only through a scope, so only
-   * for an account the session named. */
+   * for an account the session named.
+   * @param {string | null | undefined} principal
+   * @returns {ListingCacheScope | null} */
   scope(principal) {
     if (!principal) return null;
     const device = this.#device;
@@ -207,6 +278,7 @@ export class ListingCache {
         : null,
     };
   }
+  /** @returns {number} */
   get size() {
     return this.#entries.size;
   }

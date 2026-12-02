@@ -1,3 +1,4 @@
+// @ts-check
 import MarkdownIt from "markdown-it";
 import { Leaf } from "wordgard/doc";
 import {
@@ -14,22 +15,62 @@ import { codeTextUnmarked, markerParents } from "./richtext-format.mjs";
 import { isKnownBlock, markerType } from "./node-registry.mjs";
 import { unknownNodeNotice } from "./richtext-notices.mjs";
 
+/**
+ * @typedef {import("@automerge/automerge/slim").Span} Span
+ * @typedef {import("@automerge/automerge/slim").MarkSet} MarkSet
+ * @typedef {import("wordgard/doc").Node} WordgardNode
+ * @typedef {import("./markdown-tokenizer.mjs").MarkdownToken} MarkdownToken
+ * @typedef {{ id: string; markdown: string }} ProjectedMarkdownBlock
+ * @typedef {{
+ *   id: string;
+ *   deletedAt?: string | number | null;
+ *   body?: string | null;
+ *   createdAt?: string | number | null;
+ *   author?: { displayName?: string | null } | null;
+ * }} ProjectedCommentMessage
+ * @typedef {{
+ *   id: string;
+ *   messages: readonly ProjectedCommentMessage[];
+ *   target?: { blockId?: string | null } | null;
+ *   selectionContext?: { status?: string; text?: string } | null;
+ * }} ProjectedCommentThread
+ * @typedef {{
+ *   title: string;
+ *   blocks: readonly ProjectedMarkdownBlock[];
+ *   comments?: readonly ProjectedCommentThread[];
+ * }} ProjectedPage
+ * @typedef {{
+ *   kind?: "comment" | "reply" | "edit" | string;
+ *   body?: string;
+ *   spans?: readonly unknown[];
+ *   quote?: string | null;
+ *   thread_id?: string | null;
+ *   message_id?: string | null;
+ * }} CommentDraftRecord
+ */
+
 const markdown = new MarkdownIt({ html: false });
 // Titles, names and passages are user input. `\s+` consumes a whole run per
 // match, and the other patterns match one character, so each pass is linear.
+/** @param {string} text */
 const singleLine = (text) => text.replace(/\s+/g, " ").trim();
+/** @param {string} title */
 const headingText = (title) =>
   title
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/[\\`*_[\]{}()#+.!|>-]/g, "\\$&");
 
-/** Export a current projectPage projection (session.markdownProjection), never raw import provenance. */
+/** Export a current projectPage projection (session.markdownProjection), never raw import provenance.
+ * @param {ProjectedPage | null | undefined} page
+ * @returns {string}
+ */
 export function pageMarkdown(page) {
   if (!page) throw Error("No Page to copy");
   const title = singleLine(page.title) || "Untitled";
   const body = page.blocks.map((block) => block.markdown).join("\n\n");
-  const [heading, inline] = markdown.parse(body, {});
+  const parsed = /** @type {MarkdownToken[]} */ (markdown.parse(body, {}));
+  const [heading, inline] = parsed;
   const leadingTitle = inline?.children
     ?.map((token) =>
       ["text", "code_inline", "image"].includes(token.type)
@@ -48,6 +89,7 @@ export function pageMarkdown(page) {
   return result.endsWith("\n") ? result : `${result}\n`;
 }
 
+/** @param {string} text */
 const quoted = (text) =>
   text
     .split("\n")
@@ -57,12 +99,18 @@ const quoted = (text) =>
 /** A Markdown section listing comment messages in `page` that `saved` lacks
  * (new messages, or bodies edited since). Both arguments are projectPage
  * projections; `saved` is the host-acknowledged state, or null when unknown,
- * in which case every comment is listed. Returns "" when nothing is unsent. */
+ * in which case every comment is listed. Returns "" when nothing is unsent.
+ * @param {ProjectedPage} page
+ * @param {ProjectedPage | null | undefined} saved
+ * @returns {string}
+ */
 export function unsentCommentsMarkdown(page, saved) {
   const savedThreads = new Map((saved?.comments ?? []).map((thread) => [thread.id, thread]));
+  /** @type {string[]} */
   const sections = [];
   for (const thread of page.comments ?? []) {
     const before = savedThreads.get(thread.id);
+    /** @type {string[]} */
     const lines = [];
     thread.messages.forEach((message, index) => {
       if (message.deletedAt) return;
@@ -94,20 +142,31 @@ export function unsentCommentsMarkdown(page, saved) {
 
 /** Read-only archive projection. Unknown ancestors need their own notices;
  * the editor decoder intentionally omits their wrappers. Native positions
- * here address only these temporary spans, never the stored document. */
+ * here address only these temporary spans, never the stored document.
+ * @param {readonly unknown[]} spans
+ * @returns {{ tree: { content: WordgardNode[] }; lossy: boolean }}
+ */
 function draftTree(spans) {
+  /** @type {Span[]} */
   const readable = [];
-  let parents = [],
-    code = false,
-    unsupported = false;
-  for (const span of spans) {
+  /** @type {string[]} */
+  let parents = [];
+  let code = false;
+  let unsupported = false;
+  for (const rawSpan of spans) {
+    const span = /** @type {{ type?: unknown; value?: unknown; marks?: MarkSet } | null} */ (
+      rawSpan && typeof rawSpan === "object" ? rawSpan : null
+    );
     if (span?.type !== "block") {
       if (span?.type !== "text" || typeof span.value !== "string")
         throw Error("Invalid draft text");
-      readable.push(span);
+      readable.push(/** @type {Span} */ (span));
       continue;
     }
-    const value = span.value;
+    const value =
+      /** @type {{ type?: unknown; parents?: unknown; attrs?: unknown; isEmbed?: unknown } | null} */ (
+        span.value && typeof span.value === "object" ? span.value : null
+      );
     if (
       !value ||
       typeof value.type !== "string" ||
@@ -133,20 +192,29 @@ function draftTree(spans) {
     if (!value.isEmbed) code = markerType(value) === "code-block";
     // An unknown embed stored in a code block reads as a notice there; one a
     // code block can't hold opens a paragraph after it (decode).
+    const mType = markerType(value);
     if (
       code &&
       value.isEmbed &&
-      !["hard-break", "image"].includes(markerType(value)) &&
-      codeHolds(markerType(value), next)
+      !["hard-break", "image"].includes(mType ?? "") &&
+      codeHolds(mType, next)
     ) {
       unsupported = true;
       readable.push({ type: "text", value: unknownNodeNotice(value.type), marks: {} });
-    } else readable.push({ ...span, value: { ...value, parents: next.filter(isKnownBlock) } });
+    } else {
+      const markerValue =
+        /** @type {Record<string, import("@automerge/automerge/slim").MaterializeValue>} */ ({
+          ...value,
+          parents: next.filter(isKnownBlock),
+        });
+      readable.push({ type: "block", value: markerValue });
+    }
   }
   const clean = codeTextUnmarked(readable);
   const decoded = decode(clean);
   // A newline stored as text is not a native hard-break marker. Preserve
   // its text and marks, including trailing newlines, for old archive spans.
+  /** @type {Map<number, MarkSet | undefined>} */
   const newlines = new Map();
   let native = 0;
   for (const span of clean) {
@@ -157,6 +225,11 @@ function draftTree(spans) {
     } else native++;
   }
   let position = 0;
+  /**
+   * @param {WordgardNode} node
+   * @param {boolean} [inCode]
+   * @returns {WordgardNode}
+   */
   const visit = (node, inCode = false) => {
     const at = position;
     if (node.isPlot) {
@@ -172,10 +245,16 @@ function draftTree(spans) {
       ? Leaf.text("\n", fromMarks(newlines.get(offset)))
       : node;
   };
-  const tree = { content: decoded.doc.content.map((node) => visit(node)) };
+  const tree = {
+    content: decoded.doc.content.map((/** @type {WordgardNode} */ node) => visit(node)),
+  };
   return { tree, lossy: decoded.lossy || decoded.newer || unsupported };
 }
 
+/**
+ * @param {readonly unknown[]} spans
+ * @returns {string}
+ */
 function draftSource(spans) {
   const source = JSON.stringify(spans, null, 2);
   let length = 3;
@@ -186,7 +265,10 @@ function draftSource(spans) {
 
 /** A draft's Markdown, or an explicit source fallback when its structure
  * cannot be decoded. The fallback keeps every span and asset reference in
- * order as inert JSON, rather than substituting a possibly stale body. */
+ * order as inert JSON, rather than substituting a possibly stale body.
+ * @param {CommentDraftRecord | null | undefined} draft
+ * @returns {string | undefined}
+ */
 function draftMarkdown(draft) {
   if (Array.isArray(draft?.spans))
     try {
@@ -206,11 +288,17 @@ function draftMarkdown(draft) {
 /** A Markdown section for comment drafts the person typed but never sent:
  * `{ kind: "comment" | "reply", body, quote?, thread_id? }`, as recovery
  * records keep them, with `spans` when the editor wrote them. Returns "" when
- * there are none. */
+ * there are none.
+ * @param {readonly CommentDraftRecord[] | null | undefined} drafts
+ * @returns {string}
+ */
 export function commentDraftsMarkdown(drafts) {
   const sections = (drafts ?? [])
     .map((draft) => ({ ...draft, body: draftMarkdown(draft) }))
-    .filter((draft) => typeof draft?.body === "string" && draft.body.trim())
+    .filter(
+      /** @returns {draft is CommentDraftRecord & { body: string }} */
+      (draft) => typeof draft?.body === "string" && draft.body.trim().length > 0,
+    )
     .map((draft) => {
       const anchor = singleLine(draft.quote ?? "").slice(0, 120);
       const heading = anchor ? `### On “${anchor}”` : "### On this Page";

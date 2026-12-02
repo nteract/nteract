@@ -1,7 +1,25 @@
+// @ts-check
 import { Decoration } from "wordgard/editor";
 import { selectedEmbedLabel } from "../model/comments.mjs";
 import { captureCommentDraft } from "./comment-draft.mjs";
 import { wordgardCommentSelection } from "./wordgard-collaboration.mjs";
+
+/**
+ * @typedef {{ anchor: number; head: number }} MobileSelectionPositions
+ * @typedef {{ wgToAm?: readonly number[] }} ProjectionPositionMap
+ * @typedef {{
+ *   contentDOM: Element;
+ *   posAtDOM: (node: Node, offset: number) => number;
+ *   state?: unknown;
+ * }} MobilePassageEditorLike
+ * @typedef {{ doc?: import("../types/pages.d.ts").PageDoc | null }} MobilePassageReplicaLike
+ * @typedef {{ draft: import("./comment-draft.mjs").CommentDraft; quote: string }} CapturedMobilePassage
+ * @typedef {{
+ *   editor: MobilePassageEditorLike;
+ *   commentable: (selection: MobileSelectionPositions | null | undefined) => boolean;
+ *   capture: (range: MobileSelectionPositions) => CapturedMobilePassage | null;
+ * }} MobilePassageEntry
+ */
 
 // Only installed while choosing a paragraph. Wordgard owns these attributes,
 // so they follow the paragraph when a collaborator changes the document.
@@ -11,9 +29,10 @@ const target = Decoration.Point.attributes({
   tabindex: "0",
 });
 export const paragraphTargets = Decoration.Point.source.of(({ doc }) => {
+  /** @type {[typeof target, number][]} */
   const points = [];
   doc.iterate((node, pos) => {
-    if (!node.isTextblock) return;
+    if (!node.isPlot || !node.isTextblock) return;
     if (node.textContent().replaceAll("\ufffc", "").trim()) points.push([target, pos]);
     return false;
   });
@@ -22,13 +41,31 @@ export const paragraphTargets = Decoration.Point.source.of(({ doc }) => {
 
 const MAX_COMMENT_OCCURRENCE = 10000;
 
+/**
+ * @param {readonly number[] | null | undefined} mapping
+ * @param {number} position
+ * @returns {number | null}
+ */
 const mapped = (mapping, position) => {
   const value = mapping?.[position];
-  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 };
 
+/** @type {WeakMap<Element, MobilePassageEntry>} */
 const passages = new WeakMap();
+
+/**
+ * @param {MobilePassageEditorLike} editor
+ * @param {MobilePassageReplicaLike} replica
+ * @param {string} id
+ * @param {() => ProjectionPositionMap | null | undefined} getMap
+ * @returns {() => boolean}
+ */
 export function registerMobilePassages(editor, replica, id, getMap) {
+  /**
+   * @param {MobileSelectionPositions | null | undefined} selection
+   * @returns {boolean}
+   */
   const commentable = (selection) => {
     const source = replica.doc?.blocks?.[id]?.richText;
     if (typeof source !== "string" || !selection) return false;
@@ -41,7 +78,10 @@ export function registerMobilePassages(editor, replica, id, getMap) {
     const to = Math.max(anchor, head);
     if (from === to) return false;
     const text = source.slice(from, to);
-    if (!text.replaceAll("\ufffc", "").trim() && !selectedEmbedLabel(replica.doc, id, from, to))
+    if (
+      !text.replaceAll("\ufffc", "").trim() &&
+      !(replica.doc && selectedEmbedLabel(replica.doc, id, from, to))
+    )
       return false;
     let occurrence = 0;
     let index = -1;
@@ -50,28 +90,40 @@ export function registerMobilePassages(editor, replica, id, getMap) {
     }
     return occurrence >= 1;
   };
+  /**
+   * @param {MobileSelectionPositions} range
+   * @returns {CapturedMobilePassage | null}
+   */
   const capture = (range) => {
     const selected = wordgardCommentSelection(replica, id, editor, getMap(), range);
-    return (
-      selected && {
-        draft: captureCommentDraft(replica.doc, id, selected),
-        quote: selected.label ?? selected.text.replaceAll("\ufffc", "\n"),
-      }
-    );
+    if (!selected || !replica.doc) return null;
+    return {
+      draft: captureCommentDraft(replica.doc, id, selected),
+      quote: selected.label ?? selected.text.replaceAll("\ufffc", "\n"),
+    };
   };
   passages.set(editor.contentDOM, { editor, commentable, capture });
   return () => passages.delete(editor.contentDOM);
 }
 
+/**
+ * @param {Element | null | undefined} article
+ * @returns {{
+ *   passage: MobilePassageEntry;
+ *   range: Range;
+ *   positions: MobileSelectionPositions;
+ * } | null}
+ */
 function resolveMobileTarget(article) {
   const selection = article?.ownerDocument.getSelection();
-  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  if (!article || !selection?.rangeCount || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
   const start = range.startContainer;
-  const content = (start.nodeType === 1 ? start : start.parentElement)?.closest("wg-content");
-  if (!passages.has(content) || !article.contains(content) || !content.contains(range.endContainer))
-    return null;
+  const startElement = start.nodeType === 1 ? /** @type {Element} */ (start) : start.parentElement;
+  const content = startElement?.closest("wg-content");
+  if (!content) return null;
   const passage = passages.get(content);
+  if (!passage || !article.contains(content) || !content.contains(range.endContainer)) return null;
   // A native selection can outlive the block or select text inside a widget
   // that has no corresponding range in the Page.
   try {
@@ -91,6 +143,10 @@ function resolveMobileTarget(article) {
 // Validate a native selection for positioning the floating Comment button
 // without capturing Automerge cursors, enforcing the same occurrence cap as
 // captureCommentDraft.
+/**
+ * @param {Element | null | undefined} article
+ * @returns {{ range: Range } | null}
+ */
 export function selectedMobileRange(article) {
   const target = resolveMobileTarget(article);
   if (!target) return null;
@@ -103,6 +159,10 @@ export function selectedMobileRange(article) {
 
 // Read Safari's native range before the Comment button takes focus. A
 // read-only Wordgard doesn't have to be focused or own this selection.
+/**
+ * @param {Element | null | undefined} article
+ * @returns {(CapturedMobilePassage & { range: Range }) | null}
+ */
 export function selectedMobilePassage(article) {
   const target = resolveMobileTarget(article);
   if (!target) return null;

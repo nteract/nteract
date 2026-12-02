@@ -1,3 +1,4 @@
+// @ts-check
 import { GardState } from "wordgard/state";
 import { applyPageOperation } from "../model/page.mjs";
 import { orderedBlockIds } from "../model/order.mjs";
@@ -7,9 +8,25 @@ import { elements } from "./wordgard-model.mjs";
 import { createWordgardBinding } from "./wordgard-binding.mjs";
 import { atContinuation, continueAtEnd } from "./wordgard-leave-block.mjs";
 
+/**
+ * @typedef {import("../types/pages.d.ts").PageDoc} PageDoc
+ * @typedef {{
+ *   alive: boolean;
+ *   canWrite: boolean;
+ *   doc: PageDoc;
+ *   change: (fn: (doc: PageDoc) => void) => void;
+ * }} ContinuationSessionLike
+ * @typedef {{
+ *   state: GardState;
+ *   dispatch: (spec: unknown) => void;
+ * }} ContinuationEditorLike
+ */
+
 /** Whether a Page document is still empty: one block with nothing a reader
  * would see, as a new Page starts. Such a Page opens with the caret in that
- * block. Reads the stored spans, not the Markdown projection. */
+ * block. Reads the stored spans, not the Markdown projection.
+ * @param {PageDoc | null | undefined} doc
+ * @returns {boolean} */
 export function isEmptyPage(doc) {
   if (!doc?.blocks) return false;
   const ids = orderedBlockIds(doc);
@@ -17,8 +34,11 @@ export function isEmptyPage(doc) {
 }
 
 /** A new empty block after the last one. An insert with no anchor writes
- * into the last block, so this names the last block's id. */
+ * into the last block, so this names the last block's id.
+ * @param {ContinuationSessionLike} session
+ * @returns {string | null} */
 function newBlock(session) {
+  /** @type {string | undefined} */
   let id;
   session.change((doc) => {
     const last = orderedBlockIds(doc).at(-1);
@@ -36,14 +56,18 @@ function newBlock(session) {
     });
     id = orderedBlockIds(doc).at(-1);
   });
-  return id;
+  return id ?? null;
 }
 
 /** Write continueAtEnd into block `id` with no editor on screen: the same
  * edit, committed through a binding as the block's editor would commit it.
  * Returns false for a block the editor would draw read-only (lossy: content
  * from a newer build, or a tree that differs from what is stored), and for
- * one this build can't decode at all, which the Page draws as a notice. */
+ * one this build can't decode at all, which the Page draws as a notice.
+ * @param {ContinuationSessionLike} session
+ * @param {string} id
+ * @param {boolean} blank
+ * @returns {boolean} */
 function continueInBlock(session, id, blank) {
   let binding;
   try {
@@ -59,7 +83,8 @@ function continueInBlock(session, id, blank) {
       config: [GardState.schemaElement.of(elements)],
     });
     const spec = continueAtEnd(state, { blank });
-    if (spec.changes) binding.applyEditorTransaction(state.update(spec));
+    if (spec && "changes" in spec && spec.changes)
+      binding.applyEditorTransaction(state.update(spec));
     return true;
   } finally {
     binding.destroy();
@@ -90,6 +115,12 @@ function continueInBlock(session, id, blank) {
  * this build draws lossily or can't decode, or `failed(id)` says the Page
  * shows a notice in its place because drawing it threw. A paragraph written
  * into a block with no editor on screen would have no caret to take.
+ * @param {ContinuationSessionLike | null | undefined} session
+ * @param {{
+ *   editorOf?: (id: string) => ContinuationEditorLike | null | undefined;
+ *   failed?: (id: string) => boolean;
+ * }} [options]
+ * @returns {string | null}
  */
 export function writingContinuation(session, { editorOf, failed } = {}) {
   if (!session?.alive || !session.canWrite) return null;
@@ -109,8 +140,9 @@ export function writingContinuation(session, { editorOf, failed } = {}) {
 }
 
 /** Put block `view`'s caret where writingContinuation left the paragraph, for
- * an editor that mounted after the write. Writes nothing. */
+ * an editor that mounted after the write. Writes nothing.
+ * @param {ContinuationEditorLike | null | undefined} view */
 export function placeContinuationCaret(view) {
   const spec = view && continueAtEnd(view.state, { blank: true });
-  if (spec && !spec.changes) view.dispatch(spec);
+  if (spec && !("changes" in spec && spec.changes)) view.dispatch(spec);
 }

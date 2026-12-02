@@ -1,3 +1,4 @@
+// @ts-check
 // A grid card's image (worker/card-images.mjs): the Page's first screen as
 // its owner's browser drew it, one per theme. Both <img> elements are in the
 // card; CSS (card-image.css) shows the one for the current theme, and a
@@ -16,6 +17,11 @@ import { useState, useSyncExternalStore } from "react";
 import { themeStore } from "./theme.mjs";
 import { CARD_PIXEL_HEIGHT, CARD_PIXEL_WIDTH } from "./card-raster.mjs";
 
+/**
+ * @typedef {{ card_hash: string; light: string; dark: string }} CardImageRef
+ */
+
+/** @type {readonly ("light" | "dark")[]} */
 const THEMES = ["light", "dark"];
 // The card's 4:3 box (style.css, .index-card-preview) at the size a capture
 // draws (card-raster.mjs). The attributes give the ratio before CSS applies;
@@ -23,10 +29,10 @@ const THEMES = ["light", "dark"];
 export const CARD_IMAGE_WIDTH = CARD_PIXEL_WIDTH;
 export const CARD_IMAGE_HEIGHT = CARD_PIXEL_HEIGHT;
 
-/** @param {{ image: { card_hash: string, light: string, dark: string }, priority?: boolean, onLoaded?: (image: { card_hash: string, light: string, dark: string }, width: number, height: number) => void }} props */
+/** @param {{ image: CardImageRef; priority?: boolean; onLoaded?: (image: CardImageRef, width: number, height: number) => void }} props */
 export function PageCardImage({ image, priority = false, onLoaded }) {
   // The hash whose images failed: a newer card tries again.
-  const [failed, setFailed] = useState(null);
+  const [failed, setFailed] = useState(/** @type {string | null} */ (null));
   const { resolved } = useSyncExternalStore(
     themeStore.subscribe,
     themeStore.getSnapshot,
@@ -59,13 +65,19 @@ export function PageCardImage({ image, priority = false, onLoaded }) {
   });
 }
 
-/** The card's image references, when they are this build's routes. */
+/** The card's image references, when they are this build's routes.
+ * @param {{ image?: unknown } | null | undefined} card
+ * @returns {CardImageRef | null} */
 export function cardImageOf(card) {
-  const image = card?.image;
-  if (!image || typeof image.card_hash !== "string") return null;
+  const raw = card?.image;
+  if (!raw || typeof raw !== "object") return null;
+  const image = /** @type {Record<string, unknown>} */ (raw);
+  if (typeof image.card_hash !== "string") return null;
   const route =
     /^\/api\/pages\/[0-9a-f-]{36}\/card-image\/[0-9a-f]{64}-(light|dark)\.(webp|png|jpg)$/;
-  return THEMES.every((theme) => typeof image[theme] === "string" && route.test(image[theme]))
-    ? image
-    : null;
+  const valid = THEMES.every((theme) => {
+    const url = image[theme];
+    return typeof url === "string" && route.test(url);
+  });
+  return valid ? /** @type {CardImageRef} */ (raw) : null;
 }

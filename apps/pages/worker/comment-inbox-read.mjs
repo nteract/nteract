@@ -66,7 +66,9 @@ export function inboxRefusal(error) {
   const status =
     error instanceof CommentInboxError
       ? 400
-      : error instanceof HttpError && INBOX_REFUSAL_CODES.includes(error.code)
+      : error instanceof HttpError &&
+          typeof error.code === "string" &&
+          INBOX_REFUSAL_CODES.includes(error.code)
         ? error.status
         : null;
   if (!status) return null;

@@ -1,3 +1,4 @@
+// @ts-check
 // The card shell: a Page's first screen drawn read-only with the editor's
 // own widgets (wordgard-page-config.mjs), offscreen, then rasterized into
 // one image per theme for the library grid (card-capture.mjs uploads them).
@@ -26,6 +27,12 @@ import { decode } from "./wordgard-model.mjs";
 import { readOnlyPageConfig } from "./wordgard-page-config.mjs";
 import { VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.mjs";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.mjs";
+
+/**
+ * @typedef {{ nodes: number; text: number }} ScreenBudget
+ * @typedef {{ id: string; spans: A.Span[] }} ShellBlock
+ * @typedef {"light" | "dark"} CardTheme
+ */
 
 /** Top-level nodes and text the shell renders: well past one screen. */
 const MAX_NODES = 24;
@@ -58,10 +65,19 @@ html, body { margin: 0; background: var(--card); }
  * `nodes` nodes or `text` characters, whichever comes first. A cut always
  * falls before a top-level block marker, so the prefix decodes as a valid
  * document; one long node is cut in its text at three times the budget.
+ * @param {readonly A.Span[]} spans
+ * @param {ScreenBudget} [budget]
+ * @returns {A.Span[]}
  */
 export function firstScreenSpans(spans, budget = { nodes: MAX_NODES, text: MAX_TEXT }) {
+  /** @type {A.Span[]} */
   const kept = [];
-  const topLevelBlock = (span) => span?.type === "block" && !(span.value?.parents?.length > 0);
+  /** @param {A.Span | undefined} span */
+  const topLevelBlock = (span) => {
+    if (span?.type !== "block") return false;
+    const parents = span.value?.parents;
+    return !(Array.isArray(parents) && parents.length > 0);
+  };
   // A block a merge left opening with unmarked text has a paragraph there.
   if (spans.length && !topLevelBlock(spans[0])) budget.nodes--;
   for (const span of spans) {
@@ -83,9 +99,12 @@ export function firstScreenSpans(spans, budget = { nodes: MAX_NODES, text: MAX_T
   return kept;
 }
 
-/** The blocks the card shows, as spans for the shell, in card order. */
+/** The blocks the card shows, as spans for the shell, in card order.
+ * @param {A.Doc<import("../types/pages.d.ts").PageDoc>} doc
+ * @returns {ShellBlock[]} */
 export function shellBlocks(doc) {
   const budget = { nodes: MAX_NODES, text: MAX_TEXT };
+  /** @type {ShellBlock[]} */
   const blocks = [];
   for (const { id } of cardContent(doc).blocks) {
     if (budget.nodes <= 0 || budget.text <= 0) break;
@@ -95,7 +114,10 @@ export function shellBlocks(doc) {
 }
 
 /** A hidden, same-origin iframe the size of the card, with the app's
- * stylesheets and the card's own. */
+ * stylesheets and the card's own.
+ * @param {Document} document
+ * @param {AbortSignal} signal
+ * @returns {Promise<HTMLIFrameElement>} */
 async function createFrame(document, signal) {
   const frame = document.createElement("iframe");
   // Out of focus, find-in-page and the accessibility tree, whatever loads in it.
@@ -117,6 +139,11 @@ async function createFrame(document, signal) {
   ].join(";");
   document.body.append(frame);
   const inner = frame.contentDocument;
+  if (!inner) {
+    frame.remove();
+    throw Error("Card frame has no document");
+  }
+  /** @type {Element[]} */
   const links = [];
   for (const node of document.querySelectorAll(
     'link[rel="stylesheet"], style, meta[name="pages-output-frame-url"], meta[name="pages-library-origin"]',
@@ -150,6 +177,7 @@ async function createFrame(document, signal) {
  * view, a chart, a download) only when its editor element disconnects.
  * Removing the iframe doesn't disconnect the elements inside it, so the
  * shell empties the body itself before each theme and before it goes.
+ * @param {HTMLIFrameElement} frame
  */
 function unmountShell(frame) {
   frame.contentDocument?.body?.replaceChildren();
@@ -157,9 +185,19 @@ function unmountShell(frame) {
 
 /** Draw `blocks` in `frame` under `theme`; returns the shell. The previous
  * theme's widgets disconnect before the root changes theme, so they don't
- * redraw for it. */
+ * redraw for it.
+ * @param {HTMLIFrameElement} frame
+ * @param {{
+ *   blocks: readonly ShellBlock[];
+ *   pageId: string;
+ *   theme: CardTheme;
+ *   views: unknown;
+ *   sources: unknown;
+ * }} options
+ * @returns {HTMLElement} */
 function mountShell(frame, { blocks, pageId, theme, views, sources }) {
   const inner = frame.contentDocument;
+  if (!inner) throw Error("Card frame has no document");
   unmountShell(frame);
   const root = inner.documentElement;
   root.classList.toggle("dark", theme === "dark");
@@ -169,6 +207,11 @@ function mountShell(frame, { blocks, pageId, theme, views, sources }) {
   const shell = inner.body.appendChild(inner.createElement("main"));
   shell.className = "workspace document card-shell";
   const article = shell.appendChild(inner.createElement("article"));
+  const rawReadOnlyConfig = /** @type {unknown} */ (readOnlyPageConfig);
+  const readOnlyConfig =
+    /** @type {(options: { pageId: string; eagerDataframes?: boolean; views?: unknown; sources?: unknown }) => import("wordgard/state").GardState.Extension[]} */ (
+      rawReadOnlyConfig
+    );
   for (const block of blocks) {
     const section = article.appendChild(inner.createElement("section"));
     section.className = "page-block";
@@ -178,7 +221,7 @@ function mountShell(frame, { blocks, pageId, theme, views, sources }) {
       parent: wrap,
       doc: decode(block.spans).doc,
       config: [
-        readOnlyPageConfig({ pageId, eagerDataframes: true, views, sources }),
+        readOnlyConfig({ pageId, eagerDataframes: true, views, sources }),
         Wordgard.editorAttributes.of({ class: "wordgard-document" }),
       ],
     });
@@ -186,6 +229,7 @@ function mountShell(frame, { blocks, pageId, theme, views, sources }) {
   return shell;
 }
 
+/** @param {Element} element */
 const onScreen = (element) => element.getBoundingClientRect().top < CARD_HEIGHT;
 
 /**
@@ -193,21 +237,27 @@ const onScreen = (element) => element.getBoundingClientRect().top < CARD_HEIGHT;
  * (vega-chart.mjs `data-chart-status` past "drawing", drawn or in its error
  * state), or it shows a sentence that stays: a blocked view or data that
  * couldn't load (view-draw.mjs), or a chart chunk that didn't load.
+ * @param {Element} embed
+ * @returns {boolean}
  */
 export function viewSettled(embed) {
   if (embed.querySelector("[data-widget-caption]")) return true;
-  const view = embed.querySelector(".pages-view");
+  const view = /** @type {HTMLElement | null} */ (embed.querySelector(".pages-view"));
   const state = view?.dataset.viewState;
   if (state === "blocked" || state === "failed") return true;
-  if (state === "drawn") {
-    const chart = view.querySelector(".pages-view-chart:not([hidden]) .pages-chart");
+  if (state === "drawn" && view) {
+    const chart = /** @type {HTMLElement | null} */ (
+      view.querySelector(".pages-view-chart:not([hidden]) .pages-chart")
+    );
     return !!chart && chart.dataset.chartStatus !== "drawing";
   }
   const status = embed.querySelector(":scope > .wordgard-view-status");
   return status?.textContent === VIEW_EMBED_UNAVAILABLE;
 }
 
-/** Whether every widget on the first screen has drawn or given up. */
+/** Whether every widget on the first screen has drawn or given up.
+ * @param {Element} shell
+ * @returns {boolean} */
 function widgetsDrawn(shell) {
   for (const embed of shell.querySelectorAll(".wordgard-view-embed"))
     if (onScreen(embed) && !viewSettled(embed)) return false;
@@ -223,15 +273,20 @@ function widgetsDrawn(shell) {
   for (const table of shell.querySelectorAll(".wordgard-dataframe-table")) {
     if (!onScreen(table)) continue;
     const canvas = table.querySelector(".wordgard-dataframe-canvas");
-    const status = table.querySelector(".wordgard-dataframe-body > p");
-    const failed = status && !status.hidden && /unavailable|can't show/i.test(status.textContent);
+    const status = /** @type {HTMLElement | null} */ (
+      table.querySelector(".wordgard-dataframe-body > p")
+    );
+    const failed =
+      status && !status.hidden && /unavailable|can't show/i.test(status.textContent ?? "");
     if (!failed && !canvas?.querySelector(".sift-row, [role=row]")) return false;
   }
   return true;
 }
 
 /** Wait (bounded) for the first screen's widgets and images. A widget still
- * drawing at the deadline is captured as it is. */
+ * drawing at the deadline is captured as it is.
+ * @param {Element} shell
+ * @param {AbortSignal} signal */
 async function widgetsReady(shell, signal) {
   await firstValueFrom(
     race(
@@ -252,9 +307,13 @@ async function widgetsReady(shell, signal) {
  * Inline an image at the size the card draws it. modern-screenshot asks this
  * for each image URL it embeds; a cross-origin URL gets a transparent pixel,
  * and so does an image below the first screen.
+ * @param {Element} shell
+ * @param {string} origin
+ * @returns {(url: string) => Promise<string | false>}
  */
 function cardImageFetch(shell, origin) {
   return async (url) => {
+    /** @type {URL} */
     let target;
     try {
       target = new URL(url, origin);
@@ -273,13 +332,16 @@ function cardImageFetch(shell, origin) {
     canvas.width = Math.max(1, Math.min(img.naturalWidth, Math.round(rect.width * CARD_SCALE)));
     canvas.height = Math.max(1, Math.min(img.naturalHeight, Math.round(rect.height * CARD_SCALE)));
     const context = canvas.getContext("2d");
+    if (!context) return TRANSPARENT;
     context.imageSmoothingQuality = "high";
     context.drawImage(img, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL("image/png");
   };
 }
 
-/** Run `work` when the main thread is idle, or after `ms` at the latest. */
+/** Run `work` when the main thread is idle, or after `ms` at the latest.
+ * @param {number} [ms]
+ * @returns {Promise<void>} */
 function whenIdle(ms = 2_000) {
   return new Promise((resolve) => {
     if (typeof requestIdleCallback === "function")
@@ -295,6 +357,15 @@ function whenIdle(ms = 2_000) {
  * aborts. Each rasterization is measured as `pages-card-capture`. `views`
  * and `sources` are the session's (session.mjs `views`, `pageSources`);
  * without them a view node draws as its inert figure.
+ * @param {{
+ *   doc: A.Doc<import("../types/pages.d.ts").PageDoc>;
+ *   pageId: string;
+ *   signal: AbortSignal;
+ *   views?: unknown;
+ *   sources?: unknown;
+ *   themes?: readonly CardTheme[];
+ * }} options
+ * @returns {Promise<{ theme: CardTheme; blob: Blob }[]>}
  */
 export async function renderCardImages({
   doc,
@@ -312,6 +383,7 @@ export async function renderCardImages({
   signal.throwIfAborted();
   const frame = await createFrame(document, signal);
   try {
+    /** @type {{ theme: CardTheme; blob: Blob }[]} */
     const images = [];
     for (const theme of themes) {
       const shell = mountShell(frame, { blocks, pageId, theme, views, sources });
@@ -319,15 +391,20 @@ export async function renderCardImages({
       await whenIdle();
       signal.throwIfAborted();
       const start = performance.now();
+      const backgroundColor = frame.contentWindow?.getComputedStyle(shell).backgroundColor;
       const canvas = await domToCanvas(shell, {
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
         scale: CARD_SCALE,
-        backgroundColor: frame.contentWindow.getComputedStyle(shell).backgroundColor,
+        backgroundColor,
         font: false,
         timeout: 5_000,
         fetchFn: cardImageFetch(shell, globalThis.location.origin),
-        filter: (node) => node.nodeType !== 1 || node.getBoundingClientRect().top < CARD_HEIGHT,
+        filter: (node) => {
+          if (node.nodeType !== 1) return true;
+          const element = /** @type {Element} */ (node);
+          return element.getBoundingClientRect().top < CARD_HEIGHT;
+        },
       });
       const blob = await encodeCard(canvas);
       performance.measure?.("pages-card-capture", {

@@ -1,3 +1,4 @@
+// @ts-check
 // Read-only previews of authenticated source bytes. Never import JavaScript or
 // attach source CSS to the Page; both are rendered as text.
 import { Observable, distinctUntilChanged, map, of, scan, switchMap } from "rxjs";
@@ -5,6 +6,35 @@ import { csvHeaderProblem } from "./csv-header.mjs";
 import { sameVersion } from "./page-source-store.mjs";
 import { fetchOutputAsset } from "./output-assets.mjs";
 import { Store } from "./store.mjs";
+
+/**
+ * @typedef {import("./page-source-store.mjs").SourceVersion} SourceVersion
+ * @typedef {(
+ *   | { kind: "json"; summary: string; fields: [string, string][]; more: number; text: string; truncated: boolean; size: number }
+ *   | { kind: "csv"; header: string[]; rows: string[][]; moreRows: number; moreColumns: number; size: number }
+ *   | { kind: "text"; text: string; truncated: boolean; size: number }
+ *   | { kind: "audio"; bytes: Uint8Array; size: number }
+ *   | { kind: "binary"; size: number; hex: string; truncated: boolean }
+ * )} SourcePreviewData
+ * @typedef {(
+ *   | { name: "loading"; version: SourceVersion | null }
+ *   | { name: "unavailable"; version: null }
+ *   | { name: "failed"; version: SourceVersion; message: string }
+ *   | { name: "ready"; version: SourceVersion; preview: SourcePreviewData }
+ * )} SourcePreviewState
+ * @typedef {(
+ *   | { type: "missing" }
+ *   | { type: "load"; version: SourceVersion }
+ *   | { type: "failed"; assetId: string; message: string }
+ *   | { type: "loaded"; assetId: string; preview: SourcePreviewData }
+ * )} SourcePreviewEvent
+ * @typedef {{
+ *   pageId: string;
+ *   pageSources: {
+ *     versions: (ids: Iterable<string>) => Observable<Record<string, SourceVersion | null>>;
+ *   };
+ * }} SourcePreviewSession
+ */
 
 export const TEXT_PREVIEW_LIMIT = 16000;
 // A CSV preview shows the header and at most this many rows and columns.
@@ -20,21 +50,39 @@ export const SOURCE_PREVIEW_TYPES = [
   "audio/wav",
   "application/octet-stream",
 ];
+/** @type {SourcePreviewState} */
 export const initialPreview = { name: "loading", version: null };
+
+/**
+ * @param {SourcePreviewState} state
+ * @param {SourcePreviewEvent} event
+ * @returns {SourcePreviewState}
+ */
 export function previewTransition(state, event) {
   if (event.type === "missing") return { name: "unavailable", version: null };
   if (event.type === "load") return { name: "loading", version: event.version };
   if (state.name !== "loading" || !state.version || state.version.asset_id !== event.assetId)
     return state;
-  if (event.type === "failed") return { ...state, name: "failed", message: event.message };
-  if (event.type === "loaded") return { ...state, name: "ready", preview: event.preview };
+  if (event.type === "failed")
+    return { name: "failed", version: state.version, message: event.message };
+  if (event.type === "loaded")
+    return { name: "ready", version: state.version, preview: event.preview };
   return state;
 }
 
+/**
+ * @param {{ bytes: Uint8Array; mediaType: string }} input
+ * @returns {SourcePreviewData}
+ */
 export function previewOf({ bytes, mediaType }) {
   if (mediaType === "application/json") {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    /** @type {unknown} */
     const value = JSON.parse(text);
+    /**
+     * @param {unknown} item
+     * @returns {string}
+     */
     const describe = (item) => {
       if (Array.isArray(item)) return item.length === 1 ? "1 item" : `${item.length} items`;
       if (item === null) return "null";
@@ -44,14 +92,15 @@ export function previewOf({ bytes, mediaType }) {
       }
       return typeof item;
     };
-    const keys =
+    const record =
       value !== null && typeof value === "object" && !Array.isArray(value)
-        ? Object.keys(value)
-        : [];
+        ? /** @type {Record<string, unknown>} */ (value)
+        : null;
+    const keys = record ? Object.keys(record) : [];
     return {
       kind: "json",
       summary: describe(value),
-      fields: keys.slice(0, 8).map((key) => [key, describe(value[key])]),
+      fields: keys.slice(0, 8).map((key) => [key, describe(record?.[key])]),
       more: Math.max(0, keys.length - 8),
       text: text.slice(0, TEXT_PREVIEW_LIMIT),
       truncated: text.length > TEXT_PREVIEW_LIMIT,
@@ -81,8 +130,11 @@ export function previewOf({ bytes, mediaType }) {
  * values a reader sees in the file, not the types a view reads. The whole
  * file is walked once, so a quote left open or a row with another number of
  * fields than the header is a plain error rather than a partial table. A
- * header csv-header.mjs refuses is an error here too, as it is for views. */
+ * header csv-header.mjs refuses is an error here too, as it is for views.
+ * @param {Uint8Array} bytes
+ * @returns {Extract<SourcePreviewData, { kind: "csv" }>} */
 function csvPreview(bytes) {
+  /** @param {string} why */
   const unreadable = (why) => Error(`This CSV can't be previewed: ${why}`);
   let text;
   try {
@@ -91,9 +143,11 @@ function csvPreview(bytes) {
     throw unreadable("it isn't UTF-8 text.");
   }
   if (text.startsWith("﻿")) text = text.slice(1);
+  /** @type {string[][]} */
   const records = [];
   let count = 0;
   let width = -1;
+  /** @type {string[]} */
   let fields = [];
   let field = "";
   let quoted = false;
@@ -154,7 +208,14 @@ function csvPreview(bytes) {
   };
 }
 
+/**
+ * @param {SourcePreviewSession} session
+ * @param {string} sourceId
+ * @param {typeof fetchOutputAsset} [read]
+ * @returns {{ store: Store<SourcePreviewState>; start: () => () => void }}
+ */
 export function sourcePreviewStore(session, sourceId, read = fetchOutputAsset) {
+  /** @type {Store<SourcePreviewState>} */
   const store = new Store(initialPreview);
   return {
     store,
@@ -166,31 +227,41 @@ export function sourcePreviewStore(session, sourceId, read = fetchOutputAsset) {
           distinctUntilChanged(sameVersion),
           switchMap((version) =>
             !version || !SOURCE_PREVIEW_TYPES.includes(version.media_type)
-              ? of({ type: "missing" })
-              : new Observable((subscriber) => {
-                  const controller = new AbortController();
-                  subscriber.next({ type: "load", version });
-                  Promise.resolve()
-                    .then(() => read(session.pageId, version, { signal: controller.signal }))
-                    .then((asset) => {
-                      if (controller.signal.aborted) return;
-                      subscriber.next({
-                        type: "loaded",
-                        assetId: version.asset_id,
-                        preview: previewOf(asset),
+              ? of(/** @type {SourcePreviewEvent} */ ({ type: "missing" }))
+              : new Observable(
+                  /** @param {import("rxjs").Subscriber<SourcePreviewEvent>} subscriber */
+                  (subscriber) => {
+                    const controller = new AbortController();
+                    subscriber.next({ type: "load", version });
+                    Promise.resolve()
+                      .then(() => read(session.pageId, version, { signal: controller.signal }))
+                      .then((asset) => {
+                        if (controller.signal.aborted) return;
+                        subscriber.next({
+                          type: "loaded",
+                          assetId: version.asset_id,
+                          preview: previewOf(asset),
+                        });
+                        subscriber.complete();
+                      })
+                      .catch((error) => {
+                        const message =
+                          error !== null &&
+                          typeof error === "object" &&
+                          "message" in error &&
+                          typeof (/** @type {{ message?: unknown }} */ (error).message) === "string"
+                            ? /** @type {{ message: string }} */ (error).message
+                            : "";
+                        subscriber.next({
+                          type: "failed",
+                          assetId: version.asset_id,
+                          message: message || "Couldn't load this source.",
+                        });
+                        subscriber.complete();
                       });
-                      subscriber.complete();
-                    })
-                    .catch((error) => {
-                      subscriber.next({
-                        type: "failed",
-                        assetId: version.asset_id,
-                        message: error.message || "Couldn't load this source.",
-                      });
-                      subscriber.complete();
-                    });
-                  return () => controller.abort();
-                }),
+                    return () => controller.abort();
+                  },
+                ),
           ),
           scan(previewTransition, initialPreview),
         )

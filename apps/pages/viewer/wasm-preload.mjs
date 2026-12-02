@@ -1,3 +1,4 @@
+// @ts-check
 // When the Page editor starts, and the preload for Automerge's WASM, which
 // the editor chunk awaits before a Page opens (scripts/browser-wasm.mjs).
 // The shell doesn't name the WASM: theme.js adds the preload in <head>, beside
@@ -27,6 +28,8 @@ export const AUTOMERGE_WASM_URL =
  * - Anything else waits until a Page opens: the index routes (/pages,
  *   /projects), which only list, and a missing route, which also covers the
  *   Worker's own pages that load theme.js (/connect, OAuth).
+ * @param {{ kind?: string } | null | undefined} route
+ * @returns {{ start: boolean; priority: "low" | null }}
  */
 export function editorBoot(route) {
   if (route?.kind === "page" || route?.kind === "project") return { start: true, priority: null };
@@ -36,7 +39,11 @@ export function editorBoot(route) {
 
 /** Add the WASM preload to `page`'s head unless it has one. Returns whether
  * it added one. `priority` sets `fetchpriority`; the chunk's fetch(url) still
- * reuses the preload, since priority isn't part of the match. */
+ * reuses the preload, since priority isn't part of the match.
+ * @param {Document | null | undefined} page
+ * @param {{ url?: string; priority?: "low" | "high" | null }} [options]
+ * @returns {boolean}
+ */
 export function preloadWasm(page, { url = AUTOMERGE_WASM_URL, priority = null } = {}) {
   const head = page?.head;
   if (!head) return false;

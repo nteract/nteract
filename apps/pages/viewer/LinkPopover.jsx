@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownRight, ExternalLink, Pencil, Unlink, X } from "lucide-react";
@@ -6,6 +7,20 @@ import { inAppLink } from "./heading-links.mjs";
 import { linkMenuOpened } from "./link-menu.mjs";
 import "./link-popover.css";
 
+/**
+ * @typedef {{ left: number; top: number; visibility?: "hidden" | "visible" }} PopoverPosition
+ * @typedef {{
+ *   getAnchorRect: () => DOMRect | { left: number; bottom: number } | null | undefined;
+ *   target: { attrs: { href: string; title?: string | null } };
+ *   editable: boolean;
+ *   editing: boolean;
+ *   onEdit: () => void;
+ *   onChange: (next: string | null) => boolean;
+ *   onClose: (refocus: boolean) => void;
+ * }} LinkPopoverProps
+ */
+
+/** @param {LinkPopoverProps} props */
 export function LinkPopover({
   getAnchorRect,
   target,
@@ -15,10 +30,13 @@ export function LinkPopover({
   onChange,
   onClose,
 }) {
+  /** @type {import("react").RefObject<HTMLDivElement | null>} */
   const element = useRef(null);
   const [href, setHref] = useState(target.attrs.href);
   const [error, setError] = useState("");
-  const [position, setPosition] = useState({ left: 12, top: 12, visibility: "hidden" });
+  /** @type {PopoverPosition} */
+  const initialPosition = { left: 12, top: 12, visibility: "hidden" };
+  const [position, setPosition] = useState(initialPosition);
   const destination = linkDestination(target.attrs.href, location.href);
   // A link to this app opens in place (HeadingAnchors follows the click);
   // one to a heading on this Page reads as going there.
@@ -33,13 +51,20 @@ export function LinkPopover({
   }, [target.attrs.href]);
   useLayoutEffect(() => {
     if (!positioned) return;
-    const control = element.current?.querySelector(
-      editing ? "input" : ".link-popover-actions a, .link-popover-actions button",
+    const control = /** @type {HTMLElement | null | undefined} */ (
+      element.current?.querySelector(
+        editing ? "input" : ".link-popover-actions a, .link-popover-actions button",
+      )
     );
     control?.focus({ preventScroll: true });
-    if (editing) control?.select();
+    if (editing) {
+      const input = /** @type {HTMLInputElement | null | undefined} */ (control);
+      input?.select();
+    }
   }, [editing, positioned]);
   useLayoutEffect(() => {
+    const node = element.current;
+    if (!node) return;
     const place = () => {
       const anchor = getAnchorRect();
       if (!element.current || !anchor) return;
@@ -55,7 +80,7 @@ export function LinkPopover({
       });
     };
     const observer = new ResizeObserver(place);
-    observer.observe(element.current);
+    observer.observe(node);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     window.visualViewport?.addEventListener("resize", place);
@@ -70,17 +95,20 @@ export function LinkPopover({
     };
   }, [getAnchorRect]);
   useEffect(() => {
+    /** @param {PointerEvent} event */
     const outside = (event) => {
-      if (!element.current?.contains(event.target)) onClose(false);
+      const eventTarget = /** @type {Node | null} */ (event.target);
+      if (!element.current?.contains(eventTarget)) onClose(false);
     };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
   }, [onClose]);
+  /** @param {string | null} next */
   function change(next) {
     try {
       if (onChange(next)) onClose(true);
     } catch (problem) {
-      setError(problem.message);
+      setError(problem instanceof Error ? problem.message : String(problem));
     }
   }
   return createPortal(

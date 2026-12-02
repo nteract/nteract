@@ -1,4 +1,64 @@
+// @ts-check
 import { PREVIEW_LAYOUTS } from "../shared/preview-layouts.mjs";
+
+/**
+ * @typedef {"loading" | "ready" | "rendering" | "render_failed" | "uploading_cover" | "uploading" | "publishing" | "unpublishing" | "failed"} PreviewStateName
+ * @typedef {"caption" | "fill"} PreviewLayout
+ * @typedef {{ asset_id: string; name?: string; [key: string]: unknown }} PreviewCoverRef
+ * @typedef {{
+ *   title: string;
+ *   description: string;
+ *   author?: string;
+ *   visual: string;
+ *   cover?: PreviewCoverRef | null;
+ *   layout?: PreviewLayout;
+ *   file?: File;
+ * }} PreviewDraft
+ * @typedef {{
+ *   blob: Blob;
+ *   url?: string;
+ *   sourceFile?: File;
+ * }} PreparedPreview
+ * @typedef {{
+ *   title: string;
+ *   description: string;
+ *   author?: string;
+ *   cover?: PreviewCoverRef | null;
+ *   layout?: string;
+ *   [key: string]: unknown;
+ * }} PreviewSnapshot
+ * @typedef {{
+ *   snapshot?: PreviewSnapshot | null;
+ *   [key: string]: unknown;
+ * }} PreviewServerValue
+ * @typedef {{
+ *   name: PreviewStateName;
+ *   value?: PreviewServerValue | null;
+ *   draft: PreviewDraft;
+ *   prepared: PreparedPreview | null;
+ *   edited?: boolean;
+ *   error: unknown;
+ *   message?: string | null;
+ *   nonce?: string;
+ *   asset?: unknown;
+ * }} PreviewEditorState
+ * @typedef {(
+ *   | { type: "loaded"; value: PreviewServerValue }
+ *   | { type: "edit"; patch: Partial<PreviewDraft> }
+ *   | { type: "prepare" }
+ *   | { type: "choose_cover"; file?: File | null }
+ *   | { type: "choose_visual"; visual?: unknown }
+ *   | { type: "choose_layout"; layout?: unknown }
+ *   | { type: "prepared"; draft: PreviewDraft; prepared: PreparedPreview }
+ *   | { type: "publish"; nonce: string }
+ *   | { type: "cover_uploaded"; cover: PreviewCoverRef }
+ *   | { type: "uploaded"; asset: unknown }
+ *   | { type: "unpublish"; nonce: string }
+ *   | { type: "saved"; value: PreviewServerValue }
+ *   | { type: "failed"; error: unknown; draft?: PreviewDraft }
+ *   | { type: "reload" }
+ * )} PreviewEditorEvent
+ */
 
 export const PREVIEW_STATES = [
   "loading",
@@ -28,9 +88,18 @@ export const PREVIEW_EVENTS = [
   "reload",
 ];
 
+/**
+ * @param {unknown} layout
+ * @returns {layout is PreviewLayout}
+ */
+const isPreviewLayout = (layout) => typeof layout === "string" && PREVIEW_LAYOUTS.includes(layout);
+
 /** The draft and prepared image are local UI state. Only the server's value
  * reports publication. While rendering edits, retain the last image for display
- * but block publication until the new image is ready. */
+ * but block publication until the new image is ready.
+ * @param {PreviewEditorState} state
+ * @param {PreviewEditorEvent} event
+ * @returns {PreviewEditorState} */
 export function previewEditorTransition(state, event) {
   switch (event.type) {
     case "loaded":
@@ -112,7 +181,7 @@ export function previewEditorTransition(state, event) {
     case "choose_layout":
       return ["ready", "rendering", "render_failed"].includes(state.name) &&
         state.draft.visual === "upload" &&
-        PREVIEW_LAYOUTS.includes(event.layout) &&
+        isPreviewLayout(event.layout) &&
         event.layout !== (state.draft.layout ?? "caption")
         ? {
             ...state,
@@ -149,7 +218,7 @@ export function previewEditorTransition(state, event) {
         ? { ...state, name: "publishing", asset: event.asset }
         : state;
     case "unpublish":
-      return state.name === "ready" && state.value.snapshot
+      return state.name === "ready" && state.value?.snapshot
         ? { ...state, name: "unpublishing", nonce: event.nonce }
         : state;
     case "saved":

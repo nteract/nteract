@@ -1,3 +1,4 @@
+// @ts-check
 import { useEffect, useRef, useState } from "react";
 import { FileText, RotateCcw, Trash2 } from "lucide-react";
 import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.mjs";
@@ -12,21 +13,44 @@ import {
   trashedDate,
 } from "./trash.mjs";
 
+/**
+ * @typedef {{
+ *   page_id: string;
+ *   title?: string;
+ *   trashed_at?: string | null;
+ *   [key: string]: unknown;
+ * }} TrashedPage
+ * @typedef {import("./trash.mjs").PurgePreview & { title?: string }} TrashPurgePreview
+ * @typedef {{
+ *   tool: import("./trash.mjs").ToolCaller;
+ *   principal: string;
+ *   identity: Parameters<typeof purgeGrant>[0];
+ *   onOpen: (pageId: string, options?: { slug?: string | null }) => unknown;
+ *   onRestored: (pageId: string) => Promise<void> | void;
+ *   onPurged: (pageId: string) => Promise<void> | void;
+ *   onBack: () => void;
+ * }} TrashViewProps
+ */
+
+/** @param {unknown} cause */
+const errorMessage = (cause) => (cause instanceof Error ? cause.message : String(cause));
+
 /** Owner-only Trash. Opening a trashed Page shows a read-only preview.
- * `identity` is the signed-in account whose local copies a purge archives. */
+ * `identity` is the signed-in account whose local copies a purge archives.
+ * @param {TrashViewProps} props */
 export function TrashView({ tool, principal, identity, onOpen, onRestored, onPurged, onBack }) {
-  const [pages, setPages] = useState(null);
+  const [pages, setPages] = useState(/** @type {TrashedPage[] | null} */ (null));
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(null);
-  const [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState(/** @type {string | null} */ (null));
+  const [preview, setPreview] = useState(/** @type {TrashPurgePreview | null} */ (null));
   const generation = useRef(0);
   const load = async () => {
     const revision = ++generation.current;
     try {
       const listed = await listTrash(tool);
-      if (revision === generation.current) setPages(listed);
+      if (revision === generation.current) setPages(/** @type {TrashedPage[]} */ (listed));
     } catch (cause) {
-      if (revision === generation.current) setError(cause.message);
+      if (revision === generation.current) setError(errorMessage(cause));
     }
   };
   useEffect(() => {
@@ -35,17 +59,22 @@ export function TrashView({ tool, principal, identity, onOpen, onRestored, onPur
       generation.current++;
     };
   }, [principal]);
+  /**
+   * @param {string} pageId
+   * @param {() => Promise<void>} action
+   */
   async function run(pageId, action) {
     setBusy(pageId);
     setError("");
     try {
       await action();
     } catch (cause) {
-      setError(cause.message);
+      setError(errorMessage(cause));
     } finally {
       setBusy(null);
     }
   }
+  /** @param {TrashedPage} page */
   const restore = (page) =>
     run(page.page_id, async () => {
       await restorePage(tool, page.page_id, principal);
@@ -53,18 +82,22 @@ export function TrashView({ tool, principal, identity, onOpen, onRestored, onPur
       await onRestored(page.page_id);
       await load();
     });
+  /** @param {TrashedPage} page */
   const review = (page) =>
     run(page.page_id, async () => {
       setPreview(await previewPurge(tool, page.page_id, principal));
     });
-  const purge = () =>
-    run(preview.page_id, async () => {
-      const pageId = preview.page_id;
+  const purge = () => {
+    if (!preview) return;
+    const currentPreview = preview;
+    return run(currentPreview.page_id, async () => {
+      const pageId = currentPreview.page_id;
       const grant = await purgeGrant(identity, pageId);
-      await confirmPurge(tool, preview, principal);
+      await confirmPurge(tool, currentPreview, principal);
       setPreview(null);
       // The host's copy is gone; this browser's copy moves to the recovery
       // archive. A failed archive is reported after the listing refreshes.
+      /** @type {unknown} */
       let kept;
       try {
         await retirePurgedPage(identity, pageId, grant);
@@ -75,9 +108,10 @@ export function TrashView({ tool, principal, identity, onOpen, onRestored, onPur
       await load();
       if (kept)
         throw Error(
-          `The Page was deleted, but this browser couldn't move its copy to the recovery archive: ${kept.message}`,
+          `The Page was deleted, but this browser couldn't move its copy to the recovery archive: ${errorMessage(kept)}`,
         );
     });
+  };
   return (
     <main className="page-library trash-view">
       <div className="library-heading">
@@ -112,7 +146,7 @@ export function TrashView({ tool, principal, identity, onOpen, onRestored, onPur
             >
               <FileText size={19} aria-hidden="true" />
               <span className="page-card-title">{page.title || "Untitled"}</span>
-              <span className="page-card-meta">Trashed {trashedDate(page.trashed_at)}</span>
+              <span className="page-card-meta">Trashed {trashedDate(page.trashed_at ?? "")}</span>
             </a>
             <button
               className="subtle-button"
@@ -128,7 +162,7 @@ export function TrashView({ tool, principal, identity, onOpen, onRestored, onPur
             >
               <Trash2 size={16} aria-hidden="true" /> Delete permanently
             </button>
-            {preview?.page_id === page.page_id && (
+            {preview && preview.page_id === page.page_id && (
               <div className="access-notice purge-confirmation" role="alertdialog">
                 <p>
                   <strong>Delete “{preview.title || "Untitled"}” permanently?</strong> This cannot

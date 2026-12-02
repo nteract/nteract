@@ -1,4 +1,14 @@
+// @ts-check
 // The dispatcher shows the same frame while it learns which renderer a view needs.
+/**
+ * @param {HTMLElement} root
+ * @returns {{
+ *   placeholder: HTMLElement;
+ *   header: HTMLElement;
+ *   title: HTMLSpanElement;
+ *   message: HTMLParagraphElement;
+ * }}
+ */
 export function viewPlaceholder(root) {
   const doc = root.ownerDocument;
   const placeholder = root.appendChild(doc.createElement("figure"));

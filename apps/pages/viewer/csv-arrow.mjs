@@ -1,3 +1,4 @@
+// @ts-check
 // A CSV file as Arrow IPC: the one conversion every CSV reader on a Page
 // goes through, called by normalized-bytes.mjs once per asset from the
 // source store's byte cache. A module view's csv(), a chart and a dataframe
@@ -23,6 +24,10 @@ import { RecordBatchReader } from "apache-arrow";
 import { csvHeaderProblem } from "./csv-header.mjs";
 import { CSV_UNREADABLE } from "./sift-dataset.mjs";
 
+/**
+ * @param {string} why
+ * @returns {Error}
+ */
 const unreadable = (why) => {
   const error = Error(`This file can't be read as CSV: ${why}`.slice(0, 240));
   error.name = CSV_UNREADABLE;
@@ -32,8 +37,13 @@ const unreadable = (why) => {
 /** CSV `bytes` as one Arrow IPC stream, within `limits` (sift-dataset.mjs
  * DATAFRAME_LIMITS: maxBytes, maxRows, maxColumns, maxDecodedBytes). A file
  * that does not parse, or crosses a limit, rejects with a CsvUnreadable
- * error whose message says why. */
+ * error whose message says why.
+ * @param {Uint8Array} bytes
+ * @param {import("./sift-dataset.mjs").DataframeLimits} limits
+ * @returns {Promise<Uint8Array>}
+ */
 export async function csvArrow(bytes, { maxBytes, maxRows, maxColumns, maxDecodedBytes }) {
+  /** @type {Uint8Array} */
   let ipc;
   try {
     ipc = await csvToArrowIpc(bytes, {

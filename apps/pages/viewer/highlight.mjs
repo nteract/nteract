@@ -1,15 +1,25 @@
+// @ts-check
 import { GardSelection } from "wordgard/state";
 import { DEFAULT_HIGHLIGHT, normalizeHighlight } from "../model/marks.mjs";
 import { PagesHighlight } from "./wordgard-model.mjs";
 
+/**
+ * @typedef {import("wordgard/state").GardState} GardState
+ * @typedef {{ state: GardState }} CommandTarget
+ * @typedef {{ color: string | null; colors: string[] }} SelectionHighlight
+ */
+
 /** The highlight state of the current selection: `color` when every selected
- * character has the same highlight, `colors` for every value present. */
+ * character has the same highlight, `colors` for every value present.
+ * @param {GardState} state
+ * @returns {SelectionHighlight} */
 export function selectionHighlight(state) {
   const { selection, doc } = state;
   if (selection instanceof GardSelection.Text && selection.empty) {
     const mark = PagesHighlight.isInSet(selection.marks || state.sel.head.marks());
     return { color: mark?.value ?? null, colors: mark ? [mark.value] : [] };
   }
+  /** @type {Set<string>} */
   const colors = new Set();
   let text = 0,
     highlighted = 0;
@@ -31,7 +41,9 @@ export function selectionHighlight(state) {
 }
 
 /** Wordgard command: highlight the selection in one color, replacing any
- * other highlight in it. A collapsed selection sets the color for typing. */
+ * other highlight in it. A collapsed selection sets the color for typing.
+ * @param {CommandTarget} target
+ * @param {string | null} [color] */
 // Command.dispatch passes null when no value is given, so default explicitly.
 export const setHighlight = ({ state }, color) => {
   if (state.readOnly) return false;
@@ -55,7 +67,8 @@ export const setHighlight = ({ state }, color) => {
   };
 };
 
-/** Wordgard command: clear every highlight color from the selection. */
+/** Wordgard command: clear every highlight color from the selection.
+ * @param {CommandTarget} target */
 export const clearHighlight = ({ state }) => {
   if (state.readOnly) return false;
   const { selection } = state;
@@ -89,7 +102,9 @@ export const clearHighlight = ({ state }) => {
 };
 
 /** Wordgard command for the keyboard shortcut: clear a uniform highlight,
- * otherwise apply the given color. */
+ * otherwise apply the given color.
+ * @param {CommandTarget} target
+ * @param {string | null} [color] */
 export const toggleHighlight = (target, color) =>
   selectionHighlight(target.state).color
     ? clearHighlight(target)

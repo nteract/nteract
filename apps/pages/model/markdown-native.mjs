@@ -1,3 +1,4 @@
+// @ts-check
 // Markdown-it tokens become the same Wordgard tree the editor writes.
 import { Leaf, Mark } from "wordgard/doc";
 import {
@@ -30,16 +31,67 @@ import {
 import { normalizeSource } from "./markdown-scan.mjs";
 import { imageAlt } from "./markdown-tokenizer.mjs";
 
+/**
+ * @typedef {import("wordgard/doc").Node} WordgardNode
+ * @typedef {{
+ *   type: string;
+ *   tag?: string;
+ *   nesting?: number;
+ *   info?: string;
+ *   content: string;
+ *   children: readonly ParseToken[] | null;
+ *   attrGet(name: string): string | boolean | null;
+ * }} ParseToken
+ * @typedef {import("wordgard/doc").Plot.Doc} PlotDoc
+ * @typedef {import("wordgard/doc").Plot.Tag<unknown>} PlotTag
+ * @typedef {{ tag?: PlotTag; children: WordgardNode[] }} ParseFrame
+ */
+
+/** @type {Readonly<Record<string, Mark.Type<unknown>>>} */
+const INLINE_MARK_TYPES = {
+  strong: Strong.type,
+  em: Emphasis.type,
+  s: Strikethrough.type,
+  link: PagesLink,
+  pages_highlight: PagesHighlight,
+};
+
+/** @type {Readonly<Record<string, PlotTag>>} */
+const BLOCK_TAGS = {
+  paragraph: Paragraph,
+  blockquote: Blockquote,
+  bullet_list: BulletList,
+  task_list: TaskList,
+  table: Table,
+  tr: TableRow,
+  th: HeaderCell,
+  td: Cell,
+};
+
+/**
+ * @param {readonly ParseToken[]} tokens
+ * @returns {PlotDoc}
+ */
 export function parseTokens(tokens) {
+  /** @type {ParseFrame[]} */
   const stack = [{ children: [] }];
   let marks = Mark.none;
-  const append = (node) => stack.at(-1).children.push(node);
+  /** @param {WordgardNode} node */
+  const append = (node) => {
+    const top = stack.at(-1);
+    if (top) top.children.push(node);
+  };
+  /**
+   * @param {string} value
+   * @param {Mark.Set} [set]
+   */
   const text = (value, set = marks) => {
     value.split("\n").forEach((part, index) => {
       if (index) append(LineBreak);
       if (part) append(Leaf.text(part, set));
     });
   };
+  /** @param {readonly ParseToken[]} list */
   const walk = (list) => {
     for (const token of list) {
       const type = token.type;
@@ -95,13 +147,7 @@ export function parseTokens(tokens) {
         continue;
       }
       const name = type.replace(/_(open|close)$/, "");
-      const markType = {
-        strong: Strong.type,
-        em: Emphasis.type,
-        s: Strikethrough.type,
-        link: PagesLink,
-        pages_highlight: PagesHighlight,
-      }[name];
+      const markType = Object.hasOwn(INLINE_MARK_TYPES, name) ? INLINE_MARK_TYPES[name] : undefined;
       if (markType) {
         if (type.endsWith("_close")) marks = markType.removeFromSet(marks);
         else {
@@ -110,46 +156,50 @@ export function parseTokens(tokens) {
               ? PagesLink.of({ href: token.attrGet("href"), title: token.attrGet("title") || null })
               : name === "pages_highlight"
                 ? PagesHighlight.of(token.attrGet("color"))
-                : { strong: Strong, em: Emphasis, s: Strikethrough }[name];
+                : name === "strong"
+                  ? Strong
+                  : name === "em"
+                    ? Emphasis
+                    : Strikethrough;
           marks = mark.addToSet(marks);
         }
         continue;
       }
       if (token.nesting === -1) {
         const frame = stack.pop();
+        if (!frame || !frame.tag) throw Error(`Unmatched closing Pages token: ${type}`);
         // A block-first list's Markdown label creates a placeholder paragraph.
         // The list-item marker itself already owns that opening boundary.
         if (
           frame.tag.type === ListItem.type &&
           frame.children.length > 1 &&
+          frame.children[0].isPlot &&
           frame.children[0].type === Paragraph.type &&
           !frame.children[0].content.length
         )
           frame.children.shift();
-        if ([ListItem.type, Blockquote.type].includes(frame.tag.type) && !frame.children.length)
+        if (
+          (frame.tag.type === ListItem.type || frame.tag.type === Blockquote.type) &&
+          !frame.children.length
+        )
           frame.children.push(Paragraph.create([]));
         append(frame.tag.create(frame.children));
         continue;
       }
-      const align = /^text-align:(left|center|right)$/.exec(token.attrGet("style") ?? "")?.[1];
-      let tag = {
-        paragraph: Paragraph,
-        blockquote: Blockquote,
-        bullet_list: BulletList,
-        task_list: TaskList,
-        table: Table,
-        tr: TableRow,
-        th: HeaderCell,
-        td: Cell,
-      }[name];
-      if (name === "heading") tag = Heading.of(Number(token.tag.slice(1)));
+      const style = token.attrGet("style");
+      const align = /^text-align:(left|center|right)$/.exec(
+        typeof style === "string" ? style : "",
+      )?.[1];
+      /** @type {PlotTag | undefined} */
+      let tag = Object.hasOwn(BLOCK_TAGS, name) ? BLOCK_TAGS[name] : undefined;
+      if (name === "heading") tag = Heading.of(Number((token.tag ?? "h1").slice(1)));
       if (name === "ordered_list") tag = OrderedList.of(1);
-      if (name === "list_item")
-        tag =
-          token.attrGet("checked") == null
-            ? ListItem
-            : ListItem.withMarks([TaskChecked.of(token.attrGet("checked"))]);
-      if ((name === "th" || name === "td") && align) tag = tag.withMarks([Alignment.of(align)]);
+      if (name === "list_item") {
+        const checked = token.attrGet("checked");
+        tag = checked == null ? ListItem : ListItem.withMarks([TaskChecked.of(checked)]);
+      }
+      if ((name === "th" || name === "td") && align && tag)
+        tag = tag.withMarks([Alignment.of(align)]);
       if (!tag) throw Error(`Unsupported Pages token: ${type}`);
       stack.push({ tag, children: [] });
     }
@@ -159,6 +209,10 @@ export function parseTokens(tokens) {
   return schema.doc(nodes.length ? nodes : [Paragraph.create([])]);
 }
 
+/**
+ * @param {string} source
+ * @returns {PlotDoc}
+ */
 export function literalDoc(source) {
   const paragraphs = normalizeSource(source)
     .split(/\n[ \t]*\n/)
