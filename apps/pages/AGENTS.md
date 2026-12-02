@@ -16,7 +16,9 @@ The gate workflow is `authenticated-automerge-spike.yml` ("Pages experiment").
 Pages is a product.
 
 The required `Pages typecheck` check runs in the root `build.yml`, gated on the
-`pages` path filter there. That lane is `tsc` only: install, `setup`, typecheck.
+`pages` path filter there. That lane is install, `setup`, typecheck and build,
+with no tests. It is the one Pages lane the merge queue runs, so the build's own
+rules, such as the home route's size ceiling, gate the merge there.
 The native suite and the release package check stay in the gate workflow. The
 browser E2E runs in `pages-browser-e2e.yml`.
 
@@ -111,7 +113,8 @@ issuer; `cargo xtask dev` doesn't start it.
    `.ts`/`.tsx` files and `.mjs` files marked `// @ts-check` are strictly
    checked by `tsconfig.typecheck.json`; add `// @ts-check` or migrate to `.ts`
    when touching boundary modules. The required `Pages typecheck` check runs the
-   same `pnpm run typecheck`, so a type error fails the pull request.
+   same `pnpm run typecheck` and `pnpm run build`, so a type error or a failed
+   build fails the pull request.
 3. Browser changes: run the relevant E2E suites and check wide and narrow
    widths ([Verify changes](README.md#verify-changes)).
 4. From the repo root, before committing: `cargo xtask lint --fix`.

@@ -139,7 +139,7 @@ const longBody = (topic) =>
 
 try {
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(page.locator(".account-actions")).toBeVisible();
   const markdown = Array.from({ length: 40 }, (_, index) =>
     index === 18
       ? "The first passage for review sits here."

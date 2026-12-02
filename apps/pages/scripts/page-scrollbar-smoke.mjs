@@ -86,7 +86,7 @@ const measure = () =>
 
 try {
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(page.locator(".account-actions")).toBeVisible();
   const created = await mutate("create_page", {
     title: "Page scrollbar QA",
     markdown: "One short paragraph.",

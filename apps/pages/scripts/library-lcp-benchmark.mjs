@@ -141,7 +141,7 @@ try {
     const authorize = new URL(begin.headers().location);
     authorize.searchParams.set("login_hint", "dev@localhost");
     await owner.goto(authorize.href, { waitUntil: "domcontentloaded" });
-    await expect(owner.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+    await expect(owner.locator(".account-actions")).toBeVisible({
       timeout: 60000,
     });
   }

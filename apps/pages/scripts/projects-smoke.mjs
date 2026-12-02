@@ -280,7 +280,7 @@ try {
   const authorize = new URL(begin.headers().location);
   authorize.searchParams.set("login_hint", "dev@localhost");
   await owner.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(owner.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(owner.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
   // A link from before the Project name opens the Project at its own path.
@@ -552,7 +552,7 @@ try {
         const body = document.querySelector(".library-body");
         const first = [...body.children].find((child) => !child.classList.contains("sr-only"));
         return JSON.stringify({
-          header: box(document.querySelector(".library-header")),
+          header: box(document.querySelector(".library-workspace-bar")),
           controls: box(document.querySelector(".library-controls")),
           tabs: [...document.querySelectorAll(".library-tab")].map(box),
           menus: [...document.querySelectorAll(".library-menu-button")].map(box),
@@ -573,7 +573,7 @@ try {
           const first = [...body.children].find((child) => !child.classList.contains("sr-only"));
           window.__frames.push(
             JSON.stringify({
-              header: box(document.querySelector(".library-header")),
+              header: box(document.querySelector(".library-workspace-bar")),
               controls: box(document.querySelector(".library-controls")),
               tabs: [...document.querySelectorAll(".library-tab")].map(box),
               menus: [...document.querySelectorAll(".library-menu-button")].map(box),
@@ -720,10 +720,7 @@ try {
     "Search narrowed /pages, a row opened its Page with an agent's caret, and Back returned to the search",
   );
 
-  await phone
-    .getByRole("navigation", { name: "Browse" })
-    .getByRole("link", { name: "Projects" })
-    .tap();
+  await phone.goto(`${origin}/projects`);
   await expect(phone).toHaveURL(`${origin}/projects`);
   const projectList = phone.getByRole("list", { name: "Projects" });
   const projectRow = projectList
@@ -863,7 +860,7 @@ try {
   const aliceAuthorize = new URL(aliceLogin.headers().location);
   aliceAuthorize.searchParams.set("login_hint", "alice@localhost");
   await alice.goto(aliceAuthorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(alice.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(alice.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
   const documentActions = (tab) =>
@@ -1045,14 +1042,22 @@ try {
       .filter({ has: alice.getByRole("link", { name: "Roadmap", exact: true }) })
       .locator(".index-row-shared"),
   ).toHaveText("Shared");
-  await expect(menu("Project")).toHaveAttribute("aria-disabled", "true");
+  const projectChit = (label) =>
+    alice
+      .getByRole("region", { name: "Projects" })
+      .getByRole("button", { name: label, exact: true });
+  const groupControl = (label) =>
+    alice
+      .getByRole("group", { name: "Group by" })
+      .getByRole("button", { name: label, exact: true });
+  await expect(projectChit(aliceProject.title)).toHaveAttribute("aria-disabled", "true");
   await tabButton("Your items").click();
   await expect(alice).toHaveURL(at("?show=owned"));
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await expect(rowLink("Roadmap")).toHaveCount(0);
   complete("The library's tabs list everything, Your items and Pages shared with you");
 
-  await choose("Project", aliceProject.title);
+  await projectChit(aliceProject.title).click();
   await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
   await expect(rowLink("Alpha survey")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
@@ -1063,8 +1068,8 @@ try {
   await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
   await expect(tabButton("Your items")).toHaveAttribute("aria-pressed", "true");
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
-  await expect(menu("Project")).toHaveAttribute("aria-label", `Project: ${aliceProject.title}`);
-  await choose("Project", "Any project");
+  await expect(projectChit(aliceProject.title)).toHaveAttribute("aria-pressed", "true");
+  await projectChit(aliceProject.title).click();
   await tabButton("All").click();
   await expect(alice).toHaveURL(at(""));
   complete("A Project filter lists Your items in it, and Back restores it");
@@ -1079,17 +1084,11 @@ try {
     titles.indexOf("Alpha survey") < titles.indexOf("Zeta loose note"),
     `title order: ${titles}`,
   );
-  await menu("Group").click();
-  await expect(alice.getByRole("menuitemradio", { name: /^Date/ })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-  await alice.keyboard.press("Escape");
-  await expect(menu("Group")).toBeFocused();
+  await expect(groupControl("By date")).toHaveAttribute("aria-disabled", "true");
   await choose("Sort", "Last activity");
   await expect(alice).toHaveURL(at(""));
-  await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Date");
-  await choose("Group", "Project");
+  await expect(groupControl("By date")).toHaveAttribute("aria-pressed", "true");
+  await groupControl("By Project").click();
   await expect(alice).toHaveURL(at("?group=project"));
   const heading = (name) => alice.getByRole("heading", { level: 2, name: new RegExp(`^${name}`) });
   await expect(heading(aliceProject.title).getByRole("link")).toHaveAttribute(
@@ -1173,19 +1172,12 @@ try {
   await expect(groupToggle("Your items")).toHaveAttribute("aria-expanded", "true", {
     timeout: 60000,
   });
-  // Fold all and Unfold all, from the Group menu.
-  await menu("Group").click();
-  await alice.getByRole("menuitem", { name: "Fold all", exact: true }).click();
-  await expect(menu("Group")).toBeFocused();
+  // Fold all and Unfold all, from the toolbar fold toggle.
+  await alice.getByRole("button", { name: "Fold all", exact: true }).click();
   for (const name of [aliceProject.title, "Shared with you", "Your items"])
     await expect(groupToggle(name)).toHaveAttribute("aria-expanded", "false");
   await expect(alice.locator(".library-results .index-row")).toHaveCount(0);
-  await menu("Group").click();
-  await expect(alice.getByRole("menuitem", { name: "Fold all", exact: true })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-  await alice.getByRole("menuitem", { name: "Unfold all", exact: true }).click();
+  await alice.getByRole("button", { name: "Unfold all", exact: true }).click();
   for (const name of [aliceProject.title, "Shared with you", "Your items"])
     await expect(groupToggle(name)).toHaveAttribute("aria-expanded", "true");
   await expect(rowLink("Alpha survey")).toBeVisible();
@@ -1194,33 +1186,33 @@ try {
   );
   await alice.reload();
   await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
-  await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Project");
+  await expect(groupControl("By Project")).toHaveAttribute("aria-pressed", "true");
   await alice.goBack();
   await expect(alice).toHaveURL(at(""));
-  await expect(menu("Group")).toHaveAttribute("aria-label", "Group: Date");
+  await expect(groupControl("By date")).toHaveAttribute("aria-pressed", "true");
   await expect(heading("Today")).toBeVisible();
   await alice.goForward();
   await expect(alice).toHaveURL(at("?group=project"));
   await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
   complete("Sort by title, then group by Project; the address survives reload, Back and Forward");
 
-  await choose("Group", "None");
+  await groupControl("By Project").click();
   await expect(alice).toHaveURL(at("?group=none"));
   await expect(alice.locator(".library-group")).toHaveCount(0);
-  await choose("Group", "Date");
+  await groupControl("By date").click();
   await expect(alice).toHaveURL(at(""));
   await expect(heading("Today")).toBeVisible();
   // Back and Forward over a grouping: the mounted library regroups the rows
-  // it has, with nothing on the wire, and focus stays on the menu.
+  // it has, with nothing on the wire, and focus stays on the control.
   const groupMark = toolCalls.length;
-  await menu("Group").focus();
+  await groupControl("By date").focus();
   await alice.goBack();
   await expect(alice).toHaveURL(at("?group=none"));
   await expect(alice.locator(".library-group")).toHaveCount(0);
   await alice.goForward();
   await expect(alice).toHaveURL(at(""));
   await expect(heading("Today")).toBeVisible();
-  await expect(menu("Group")).toBeFocused();
+  await expect(groupControl("By date")).toBeFocused();
   assert.deepEqual(
     await listingsSince(groupMark),
     { list_pages: 0, list_projects: 0 },
@@ -1249,7 +1241,7 @@ try {
   await alice.reload();
   await expect(alice.locator("html")).toHaveClass(/dark/);
   await expect(heading("Today")).toBeVisible({ timeout: 60000 });
-  await choose("Group", "Project");
+  await groupControl("By Project").click();
   await expect(heading("Shared with you")).toBeVisible();
   await alice.screenshot({ path: `${shots}/library-desktop-dark.png` });
   await alice.emulateMedia({ colorScheme: "light" });
@@ -1440,7 +1432,7 @@ try {
     const authorizeMember = new URL(login.headers().location);
     authorizeMember.searchParams.set("login_hint", email);
     await tab.goto(authorizeMember.href, { waitUntil: "domcontentloaded", timeout: 60000 });
-    await expect(tab.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+    await expect(tab.locator(".account-actions")).toBeVisible({
       timeout: 60000,
     });
     await tab.goto(`${origin}/project/${team.project_id}`);
@@ -1520,19 +1512,9 @@ try {
   await fresh.goBack();
   await expect(fresh).toHaveURL(`${origin}/projects`);
   await fresh.goto(`${origin}/`);
-  const browseNav = fresh.getByRole("navigation", { name: "Browse" });
-  await expect(browseNav.getByRole("link", { name: "Pages", exact: true })).toHaveAttribute(
-    "href",
-    "/",
-  );
-  await expect(browseNav.getByRole("link", { name: "Pages", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  await expect(browseNav.getByRole("link", { name: "Projects" })).toHaveAttribute(
-    "href",
-    "/projects",
-  );
+  await expect(fresh.locator(".index-nav")).toHaveCount(0);
+  await expect(fresh.locator(".pages-trigger")).toHaveCount(0);
+  await expect(fresh.getByRole("searchbox", { name: "Search Pages" })).toBeVisible();
   await oneLineButton(fresh, "New Page", "Pages library");
   await oneLineButton(fresh, "Trash", "Pages library");
   await fresh.screenshot({ path: `${output}/pages-library-mobile.png` });
@@ -1892,7 +1874,7 @@ try {
   const memberAuthorize = new URL(memberLogin.headers().location);
   memberAuthorize.searchParams.set("login_hint", "alice@localhost");
   await member.goto(memberAuthorize.href, { waitUntil: "domcontentloaded" });
-  await expect(member.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(member.locator(".account-actions")).toBeVisible();
   // The app shell can paint before the signed-in browser has listed its Projects.
   // Opening the invitation's Project waits for the normal claim on Project access.
   await member.goto(`${origin}/project/${leaseProject.project_id}`);

@@ -140,7 +140,7 @@ try {
   for (const page of [a, b]) {
     page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
     await page.goto(origin + "/api/auth/login");
-    await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(page.locator(".account-actions")).toBeVisible();
   }
 
   stage = "Markdown import renders native checked and unchecked tasks in two peers";

@@ -184,14 +184,17 @@ jobs:
               - "python/**"
               - "scripts/**/*.py"
               - "pyproject.toml"
-            # What `apps/pages` typechecks: its own tree, the workspace
-            # packages it resolves through `tsconfig.typecheck.json` `paths`,
-            # and the lockfile and workspace manifest that decide those
-            # versions. Mirrors the `paths:` filter on
+            # What `apps/pages` typechecks and builds: its own tree, the
+            # workspace packages it resolves through `tsconfig.typecheck.json`
+            # `paths`, and the lockfile and workspace manifest that decide
+            # those versions. Mirrors the `paths:` filter on
             # authenticated-automerge-spike.yml, plus this workflow so a change
-            # to the lane below runs it.
+            # to the lane below runs it, and the root `package.json`, which
+            # pins the pnpm the lane installs and is part of the build's
+            # source fingerprint.
             pages:
               - ".github/workflows/build.yml"
+              - "package.json"
               - ".github/workflows/authenticated-automerge-spike.yml"
               - "apps/pages/**"
               - "packages/identity/**"
@@ -390,10 +393,13 @@ jobs:
   # `apps/pages` has its own workflows, so `source_changed` is false for a
   # Pages-only change and no lane here typechecks it: `vp check` in `lint` is
   # format and lint only, and `apps/pages` is not in the root tsconfig. This
-  # lane is the fast half of that gap — tsc over the modules carrying
-  # `// @ts-check`, with no build and no tests. The native suite and the
-  # release package check stay in authenticated-automerge-spike.yml, and the
-  # browser E2E in pages-browser-e2e.yml.
+  # lane is the fast half of that gap: tsc over the modules carrying
+  # `// @ts-check`, then the Pages build, with no tests. The build is here
+  # because it holds checks that only a bundle can answer, such as the home
+  # route's size ceiling (`CRITICAL_PATH_CEILING`), and this is the one Pages
+  # lane the merge queue runs. The native suite and the release package check
+  # stay in authenticated-automerge-spike.yml, and the browser E2E in
+  # pages-browser-e2e.yml.
   pages-typecheck:
     name: Pages typecheck
     needs: [changes]
@@ -439,6 +445,9 @@ jobs:
 
       - name: Typecheck Pages
         run: pnpm --dir apps/pages run typecheck
+
+      - name: Build Pages
+        run: pnpm --dir apps/pages run build
 
   # Pull requests with source changes always run two of the branch-protection
   # checks: Lint & Format and JS Tests & Benchmarks. The third, Build shared UI

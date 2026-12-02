@@ -1,7 +1,9 @@
 // @ts-check
 import { useEffect, useRef, useState } from "react";
-import { FileText, RotateCcw, Trash2 } from "lucide-react";
+import { FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.mjs";
+import { LIBRARY_TABS } from "./Library.jsx";
+import { ProjectFilterBar } from "./ProjectFilterBar.jsx";
 import {
   confirmPurge,
   listTrash,
@@ -25,10 +27,17 @@ import {
  *   tool: import("./trash.mjs").ToolCaller;
  *   principal: string;
  *   identity: Parameters<typeof purgeGrant>[0];
+ *   projects?: { project_id: string; title?: string; description?: string }[];
+ *   creating?: boolean;
  *   onOpen: (pageId: string, options?: { slug?: string | null }) => unknown;
  *   onRestored: (pageId: string) => Promise<void> | void;
  *   onPurged: (pageId: string) => Promise<void> | void;
  *   onBack: () => void;
+ *   onSelectTab?: (access: string | null) => void;
+ *   onSelectProject?: (projectId: string) => void;
+ *   onOpenProject?: (projectId: string) => void;
+ *   onCreate?: () => void;
+ *   onCreateProject?: () => void;
  * }} TrashViewProps
  */
 
@@ -38,7 +47,22 @@ const errorMessage = (cause) => (cause instanceof Error ? cause.message : String
 /** Owner-only Trash. Opening a trashed Page shows a read-only preview.
  * `identity` is the signed-in account whose local copies a purge archives.
  * @param {TrashViewProps} props */
-export function TrashView({ tool, principal, identity, onOpen, onRestored, onPurged, onBack }) {
+export function TrashView({
+  tool,
+  principal,
+  identity,
+  projects,
+  creating = false,
+  onOpen,
+  onRestored,
+  onPurged,
+  onBack,
+  onSelectTab,
+  onSelectProject,
+  onOpenProject,
+  onCreate,
+  onCreateProject,
+}) {
   const [pages, setPages] = useState(/** @type {TrashedPage[] | null} */ (null));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(/** @type {string | null} */ (null));
@@ -113,14 +137,64 @@ export function TrashView({ tool, principal, identity, onOpen, onRestored, onPur
     });
   };
   return (
-    <main className="page-library trash-view">
-      <div className="library-heading">
-        <h1>Trash</h1>
-        <button className="subtle-button" onClick={onBack}>
-          Back to pages
-        </button>
-      </div>
-      <p className="muted">
+    <main className="page-library index-view library-view trash-view">
+      {onSelectTab ? (
+        <>
+          <h1 className="sr-only">Trash</h1>
+          <div className="library-workspace-bar">
+            <ProjectFilterBar
+              projects={projects}
+              selectedProjectId={null}
+              onSelect={(/** @type {string | null} */ projectId) => {
+                if (projectId) onSelectProject?.(projectId);
+                else onSelectTab(null);
+              }}
+              onOpenProject={onOpenProject}
+              onCreateProject={onCreateProject}
+            />
+            {onCreate && (
+              <div className="library-actions">
+                <button
+                  className="primary library-create-button"
+                  onClick={onCreate}
+                  disabled={creating}
+                >
+                  <Plus size={18} aria-hidden="true" />
+                  <span className="library-create-label">New Page</span>
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="library-controls">
+            <div className="library-tabs">
+              <div className="library-tabs-primary" role="group" aria-label="Show">
+                {LIBRARY_TABS.map(({ access, label }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="library-tab"
+                    onClick={() => onSelectTab(access)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="library-tabs-sep" aria-hidden="true" />
+              <span className="library-tab library-tab-trash" aria-current="page">
+                <Trash2 size={15} aria-hidden="true" /> Trash
+              </span>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="library-heading">
+          <h1>Trash</h1>
+          <button className="subtle-button" onClick={onBack}>
+            Back to pages
+          </button>
+        </div>
+      )}
+      <p className="muted trash-intro">
         Pages in Trash are hidden from collaborators. Restore a Page to bring it back with its
         comments and sharing. Pages stay here until you restore or delete them.
       </p>

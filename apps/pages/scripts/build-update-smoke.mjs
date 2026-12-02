@@ -457,7 +457,7 @@ try {
     await owner.goto(`${origin}/p/${pageId}`);
     await expect(banner(owner)).toContainText(expected, { timeout: 30000 });
     await expect(banner(owner)).toHaveAttribute("role", "alert");
-    await expect(owner.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(owner.locator(".account-actions")).toBeVisible();
     await expect(content(owner)).toHaveCount(0);
     await owner.screenshot({
       path: `${output}/editor-unavailable-${stale ? "stale" : "same"}.png`,

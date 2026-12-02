@@ -328,15 +328,19 @@ test("/inbox renders from the shell, keeps its filter in the address, and the li
     await act(() => [...document.querySelectorAll('[role="tab"]')][2].click());
     await settle();
     assert.equal(location.pathname + location.search, "/inbox?view=open");
-    await act(() => document.querySelector(".index-nav a").click());
+    await act(() => document.querySelector("header a.brand").click());
     await settle();
     assert.equal(location.pathname, "/");
-    const link = document.querySelector("a.library-inbox");
+    const link = document.querySelector("header a.library-inbox");
     assert.equal(link?.getAttribute("aria-label"), "Inbox, 1 waiting on you");
     await act(() => link.click());
     await settle();
     assert.equal(location.pathname + location.search, "/inbox");
     assert.equal(document.querySelector("main h1")?.textContent, "Inbox");
+    assert.equal(
+      document.querySelector("header a.library-inbox")?.getAttribute("aria-current"),
+      "page",
+    );
     assert.deepEqual(app.banners(), []);
   } finally {
     history.replaceState(null, "", "/");
@@ -360,7 +364,7 @@ test("an inbox found unavailable from /inbox hides the library's Inbox without a
       "The comment inbox is not available here.",
     );
     const asked = app.requests.filter((name) => name === "list_comment_inbox").length;
-    await act(() => document.querySelector(".index-nav a").click());
+    await act(() => document.querySelector("header a.brand").click());
     await settle();
     assert.equal(location.pathname, "/");
     assert.equal(document.querySelector("a.library-inbox"), null);
@@ -374,16 +378,18 @@ test("an inbox found unavailable from /inbox hides the library's Inbox without a
   }
 });
 
-test("Home is the Pages library and starts the editor import at boot", async () => {
+test("Home is the Pages library with header search, Inbox corner, Trash tab, and no Browse pill", async () => {
   history.replaceState(null, "", "/");
   const before = globalThis.__editorImports ?? 0;
   await boot(signedIn, catalog);
   await settle();
   assert.equal(document.querySelector("main h1")?.textContent, "Pages");
   assert.equal(globalThis.__editorImports, before + 1);
-  const nav = [...document.querySelectorAll(".index-nav a")].map((link) => link.textContent);
-  assert.deepEqual(nav, ["Pages", "Projects"]);
-  assert.equal(document.querySelector(".index-nav [aria-current=page]")?.textContent, "Pages");
+  assert.equal(document.querySelector(".index-nav"), null, "no floating Pages/Projects pill nav");
+  assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on the dashboard");
+  assert.ok(document.querySelector('header input[type="search"]'), "omni search lives in header");
+  assert.ok(document.querySelector("header a.library-inbox"), "Inbox sits in the header corner");
+  assert.ok(document.querySelector(".library-tab-trash"), "Trash sits in the dashboard tabs");
   assert.ok(document.querySelector('[role="group"][aria-label="Display"]'), "no flag needed");
   assert.equal(
     document.querySelector('[aria-label="List view"]').getAttribute("aria-pressed"),
@@ -593,18 +599,14 @@ test("Back and Forward over a grouping ask for nothing", async () => {
   const app = await boot(signedIn, gatedCatalog({}));
   await settle();
   const from = app.requests.length;
-  const pickGroup = async (label) => {
-    await click(document.querySelector('button[aria-label^="Group: "]'));
-    await click(
-      [...document.querySelectorAll('[role="menuitemradio"]')].find(
-        (item) => item.querySelector(".library-menu-label").textContent === label,
-      ),
+  const groupButton = (label) =>
+    [...document.querySelectorAll('[role="group"][aria-label="Group by"] button')].find(
+      (item) => item.textContent === label,
     );
-    await settle();
-  };
-  await pickGroup("Project");
+  await click(groupButton("By Project"));
+  await settle();
   assert.equal(location.pathname + location.search, "/?group=project");
-  const control = document.querySelector('button[aria-label^="Group: "]');
+  const control = groupButton("By Project");
   control.focus();
   history.back();
   await settle();
@@ -622,7 +624,8 @@ test("Back and Forward over a grouping ask for nothing", async () => {
     "items",
     "the Project groups come back",
   );
-  await pickGroup("None");
+  await click(groupButton("By Project"));
+  await settle();
   assert.equal(location.pathname + location.search, "/?group=none");
   assert.equal(markup(".library-group"), null);
   history.back();
@@ -2233,27 +2236,26 @@ test("a rename shows when Back returns to the library", async (t) => {
   await settle();
 });
 
-test("Back and Forward between library addresses close the Browse picker", async (t) => {
+test("Back from an open Page closes the switcher picker and hides it on the dashboard", async (t) => {
   cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
   history.replaceState(null, "", "/");
-  await boot(signedIn, gatedCatalog({}));
+  await boot(signedIn, { ...gatedCatalog({}), read_page: { breadcrumbs: [] } });
   await settle();
-  await click(
-    [...document.querySelectorAll('[role="group"][aria-label="Show"] button')].find(
-      (element) => element.textContent === "Shared with you",
-    ),
-  );
+  assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on /");
+  await click(document.querySelector(".index-row-link"));
   await settle();
-  assert.equal(location.search, "?show=shared");
-  const browse = document.querySelector('button[aria-label="Browse, switch page"]');
-  await click(browse);
+  const switcher = document.querySelector("button.pages-trigger.document-switcher");
+  assert.ok(switcher, "switcher chevron appears on an open Page");
+  await click(switcher);
   await settle();
-  assert.equal(browse.getAttribute("aria-expanded"), "true");
+  assert.equal(switcher.getAttribute("aria-expanded"), "true");
   assert.ok(document.querySelector("dialog.page-picker[open]"));
   history.back();
   await settle();
   assert.equal(location.pathname + location.search, "/");
-  assert.equal(browse.getAttribute("aria-expanded"), "false");
+  assert.equal(document.querySelector(".pages-trigger"), null);
   assert.equal(markup("dialog.page-picker[open]"), null);
 });
 
@@ -2352,15 +2354,16 @@ test("a library answer for another account sets no quota and checks the session"
   }
 });
 
-test("closing the Browse picker aborts its walk, whose late 401 starts no recovery", async (t) => {
+test("closing the switcher picker aborts its walk, whose late 401 starts no recovery", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   const gate = {};
   const app = await boot(signedIn, {
     ...catalog,
+    read_page: { breadcrumbs: [] },
     list_pages: async (args) => {
-      // The library's first page answers; the picker's walk waits, then is
-      // refused as signed out.
       if (args.limit !== 100)
         return {
           pages: [{ page_id: ROADMAP, title: "Roadmap" }],
@@ -2375,7 +2378,7 @@ test("closing the Browse picker aborts its walk, whose late 401 starts no recove
   const sessions = sessionRequests(app);
   const projects = toolCalls(app, "list_projects");
   Object.assign(gate, closed());
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   await settle();
   assert.ok(document.querySelector("dialog.page-picker[open]"), "the walk is in flight");
   await click(document.querySelector('button[aria-label="Close Pages"]'));
@@ -2384,7 +2387,6 @@ test("closing the Browse picker aborts its walk, whose late 401 starts no recove
   await settle();
   assert.equal(sessionRequests(app), sessions, "the cancelled walk's 401 checks no session");
   assert.equal(toolCalls(app, "list_projects"), projects, "and asks for no Projects");
-  assert.deepEqual(rows(), ["Roadmap"], "nothing was forgotten");
 });
 
 test("a list_projects answer for another account checks the session, and stops at the cap", async (t) => {
@@ -2408,20 +2410,17 @@ test("a list_projects answer for another account checks the session, and stops a
   for (let i = 0; i < 4; i++) await settle();
   assert.equal(sessionRequests(app), sessions, "and then it stops");
   assert.equal(toolCalls(app, "list_projects"), projects);
-  const menu = document.querySelector('button[aria-haspopup="menu"][aria-label^="Project: "]');
-  if (menu) {
-    await click(menu);
-    await settle();
-  }
-  const choices = [...document.querySelectorAll('[role="menuitemradio"] .library-menu-label')].map(
+  const choices = [...document.querySelectorAll(".project-filter-bar .project-chit-label")].map(
     (label) => label.textContent,
   );
   assert.equal(choices.includes("His"), false, `Bob's Projects never show: ${choices.join(", ")}`);
 });
 
-test("the Browse picker never repaints a walk past the age limit or after a 401", async (t) => {
+test("the switcher picker never repaints a walk past the age limit or after a 401", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   const gate = {};
   const walk = [
     { page_id: ROADMAP, title: "Roadmap" },
@@ -2429,6 +2428,7 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
   ];
   await boot(signedIn, {
     ...gatedCatalog(gate),
+    read_page: { breadcrumbs: [] },
     list_pages: async (args) => {
       if (gate.promise) await gate.promise;
       if (gate.refuse)
@@ -2436,7 +2436,6 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
           { error: "Sign in required", code: "unauthenticated" },
           { status: 401 },
         );
-      // The library's first page holds Roadmap; the picker's walk finds both.
       return {
         pages: args.limit === 100 ? walk : walk.slice(0, 1),
         next_cursor: null,
@@ -2445,7 +2444,7 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
     },
   });
   await settle();
-  const browse = document.querySelector('button[aria-label="Browse, switch page"]');
+  const switcher = () => document.querySelector("button.pages-trigger.document-switcher");
   const picked = () =>
     [...document.querySelectorAll("dialog.page-picker .picker-page span")].map(
       (span) => span.textContent,
@@ -2456,10 +2455,10 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
     await click(document.querySelector('button[aria-label="Close Pages"]'));
     await settle();
     Object.assign(gate, closed());
-    await click(browse);
+    await click(switcher());
     await settle();
   };
-  await click(browse);
+  await click(switcher());
   await settle();
   assert.deepEqual(picked(), ["Roadmap", "Their plan"]);
 
@@ -2477,6 +2476,8 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
   // A tool call refused as signed out, while the picker is closed.
   await click(document.querySelector('button[aria-label="Close Pages"]'));
   await settle();
+  await click(document.querySelector("header a.brand"));
+  await settle();
   delete gate.promise;
   gate.refuse = true;
   await click(
@@ -2486,8 +2487,12 @@ test("the Browse picker never repaints a walk past the age limit or after a 401"
   );
   await settle();
   gate.refuse = false;
+  await click(button("Try again"));
+  await settle();
+  await click(document.querySelector(".index-row-link"));
+  await settle();
   Object.assign(gate, closed());
-  await click(browse);
+  await click(switcher());
   await settle();
   assert.deepEqual(picked(), [], "no rows from before the 401");
   assert.equal(pickerStatus(), "Loading…");
@@ -2519,10 +2524,12 @@ test("leaving a Page the host deleted or stopped sharing forgets it", async (t) 
   await settle();
 });
 
-test("a 401 with the Browse picker open stops, says why while signed in, and closes once signed out", async (t) => {
+test("a 401 with the switcher picker open stops, says why while signed in, and closes once signed out", async (t) => {
   cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
   for (const signsOut of [false, true]) {
-    history.replaceState(null, "", "/");
+    history.replaceState(null, "", `/p/${ROADMAP}`);
     const server = { refuse: false, signedIn: true, refusals: 0 };
     // After 20 refusals the server answers 500 instead, which breaks a loop
     // so the count below fails the test rather than hanging the file.
@@ -2536,6 +2543,7 @@ test("a 401 with the Browse picker open stops, says why while signed in, and clo
           ? signedIn()
           : Response.json({ error: "Sign in required", code: "unauthenticated" }, { status: 401 }),
       {
+        read_page: { breadcrumbs: [] },
         list_pages: () =>
           server.refuse
             ? refused()
@@ -2554,8 +2562,8 @@ test("a 401 with the Browse picker open stops, says why while signed in, and clo
     server.refuse = true;
     server.signedIn = !signsOut;
     const from = app.requests.length;
-    const browse = document.querySelector('button[aria-label="Browse, switch page"]');
-    await click(browse);
+    const switcher = document.querySelector("button.pages-trigger.document-switcher");
+    await click(switcher);
     // Two seconds of real time: a loop would make hundreds of requests.
     for (let i = 0; i < 20; i++) await settle();
     const made = listings(app.requests, from);
@@ -2569,7 +2577,7 @@ test("a 401 with the Browse picker open stops, says why while signed in, and clo
     );
     if (signsOut) {
       assert.equal(markup("dialog.page-picker[open]"), null, `${label}: closed`);
-      assert.equal(document.querySelector("h1")?.textContent, "A place to write together.");
+      assert.equal(document.querySelector(".account-actions"), null, `${label}: signed out`);
     } else {
       // Still signed in: the picker stays open, lists nothing and says why.
       assert.ok(document.querySelector("dialog.page-picker[open]"), `${label}: open`);
@@ -2584,13 +2592,14 @@ test("a 401 with the Browse picker open stops, says why while signed in, and clo
   }
 });
 
-test("a Browse walk answered for another account says to retry once the session is the same", async (t) => {
+test("a switcher walk answered for another account says to retry once the session is the same", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
-  // The library's own first page answers for this account; every walk of the
-  // picker answers for Bob, while the session check keeps saying this account.
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   const app = await boot(signedIn, {
     ...catalog,
+    read_page: { breadcrumbs: [] },
     list_pages: (args) => ({
       pages: [{ page_id: ROADMAP, title: args.limit === 100 ? "Bob's" : "Roadmap" }],
       next_cursor: null,
@@ -2600,7 +2609,7 @@ test("a Browse walk answered for another account says to retry once the session 
   await settle();
   const from = app.requests.length;
   const sessions = sessionRequests(app);
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   const error = () => document.querySelector("dialog.page-picker .picker-error")?.textContent;
   assert.ok(markup("dialog.page-picker[open]"), "the picker stays open");
@@ -2611,7 +2620,7 @@ test("a Browse walk answered for another account says to retry once the session 
   // Reopening is the retry: one more walk.
   await click(document.querySelector('button[aria-label="Close Pages"]'));
   await settle();
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   assert.equal(listings(app.requests, from).list_pages, 2);
   assert.equal(error(), SAME_ACCOUNT_MESSAGE);
@@ -2619,14 +2628,15 @@ test("a Browse walk answered for another account says to retry once the session 
   await settle();
 });
 
-test("a Browse walk's session check that answers counts, even when the Projects request after it fails", async (t) => {
+test("a switcher walk's session check that answers counts, even when the Projects request after it fails", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
-  // The session keeps saying this account. Once the picker opens, every
-  // list_projects fails on the server.
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   const server = { projectsFail: false };
   const app = await boot(signedIn, {
     ...catalog,
+    read_page: { breadcrumbs: [] },
     list_pages: (args) => ({
       pages: [{ page_id: ROADMAP, title: args.limit === 100 ? "Bob's" : "Roadmap" }],
       next_cursor: null,
@@ -2640,7 +2650,7 @@ test("a Browse walk's session check that answers counts, even when the Projects 
   await settle();
   server.projectsFail = true;
   const from = app.requests.length;
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   assert.ok(listings(app.requests, from).list_projects >= 1, "the check asked for the Projects");
   assert.equal(
@@ -2651,10 +2661,11 @@ test("a Browse walk's session check that answers counts, even when the Projects 
   await settle();
 });
 
-test("a Browse walk answered for another account says so when the session check fails", async (t) => {
+test("a switcher walk answered for another account says so when the session check fails", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/");
-  // The first session check answers; every later one fails on the server.
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
   let sessions = 0;
   const session = () =>
     sessions++ === 0
@@ -2662,6 +2673,7 @@ test("a Browse walk answered for another account says so when the session check 
       : Response.json({ error: "Service unavailable" }, { status: 500 });
   const app = await boot(session, {
     ...catalog,
+    read_page: { breadcrumbs: [] },
     list_pages: (args) => ({
       pages: [{ page_id: ROADMAP, title: args.limit === 100 ? "Bob's" : "Roadmap" }],
       next_cursor: null,
@@ -2670,7 +2682,7 @@ test("a Browse walk answered for another account says so when the session check 
   });
   await settle();
   const from = app.requests.length;
-  await click(document.querySelector('button[aria-label="Browse, switch page"]'));
+  await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   const error = () => document.querySelector("dialog.page-picker .picker-error")?.textContent;
   assert.ok(markup("dialog.page-picker[open]"), "the picker stays open");
@@ -2714,15 +2726,69 @@ test("a 401 during recovery still ends with the account's Projects shown", async
   await settle();
   await settle();
   assert.equal(toolCalls(app, "list_projects"), projects + 3, "Back, recovery, and its rerun");
-  const menu = await until(() =>
-    document.querySelector('button[aria-haspopup="menu"][aria-label^="Project: "]'),
+  await until(() =>
+    [...document.querySelectorAll(".project-filter-bar .project-chit-label")].some(
+      (label) => label.textContent === "Launch",
+    ),
   );
-  await click(menu);
-  await settle();
-  const choices = [...document.querySelectorAll('[role="menuitemradio"] .library-menu-label')].map(
+  const choices = [...document.querySelectorAll(".project-filter-bar .project-chit-label")].map(
     (label) => label.textContent,
   );
   assert.ok(choices.includes("Launch"), `the Projects show: ${choices.join(", ")}`);
+});
+
+test("dashboard Trash tab and header omni search transition cleanly within the unified shell", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/");
+  await boot(signedIn, {
+    ...catalog,
+    list_pages: (args) => {
+      if (args.in_trash)
+        return {
+          pages: [{ page_id: PLAN, title: "Old draft", trashed_at: new Date().toISOString() }],
+          next_cursor: null,
+          principal: "one",
+        };
+      const all = [{ page_id: ROADMAP, title: "Roadmap" }];
+      const q = (args.query || "").toLowerCase();
+      return {
+        pages: q ? all.filter((p) => p.title.toLowerCase().includes(q)) : all,
+        next_cursor: null,
+        principal: "one",
+      };
+    },
+    list_projects: {
+      projects: [{ project_id: PROJECT, title: "Launch", document_id: PLAN }],
+      next_cursor: null,
+      principal: "one",
+    },
+  });
+  await settle();
+  assert.equal(document.querySelector(".pages-trigger"), null);
+  // Pressing / focuses the header omni search on dashboard screens.
+  await act(() =>
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "/", bubbles: true })),
+  );
+  assert.equal(document.activeElement, document.querySelector('header input[type="search"]'));
+
+  await click(document.querySelector(".library-tab-trash"));
+  await settle();
+  assert.equal(document.querySelector("main h1")?.textContent, "Trash");
+  assert.ok(document.querySelector("main.index-view.library-view.trash-view"));
+  assert.equal(document.querySelector(".library-tab-trash")?.getAttribute("aria-current"), "page");
+  assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill in Trash");
+
+  // Typing in header Omni Search from Trash transitions directly back to the library with the query.
+  const search = document.querySelector('header input[type="search"]');
+  assert.ok(search);
+  const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  await act(() => {
+    set.call(search, "road");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await settle();
+  assert.equal(document.querySelector("main h1")?.textContent, "Pages");
+  assert.equal(document.querySelector('header input[type="search"]').value, "road");
 });
 
 test("Move to… opens nothing if the account changed while read_page was asked", async (t) => {

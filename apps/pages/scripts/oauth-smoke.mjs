@@ -508,7 +508,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     const loginUrl = new URL(login.headers().location);
     loginUrl.searchParams.set("login_hint", "alice@localhost");
     await collaborator.goto(loginUrl.href, { waitUntil: "domcontentloaded" });
-    await expect(collaborator.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+    await expect(collaborator.locator(".account-actions")).toBeVisible();
     const identity = (await sessionApi(collaborator, "/api/auth/session")).body.identity;
     assert.ok(identity?.principal);
     const collaboratorGrant = await startGrant(collaborator, fullScope);

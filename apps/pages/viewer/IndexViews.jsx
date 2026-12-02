@@ -1,11 +1,11 @@
 // @ts-check
-// The index nav, /projects, and the pieces the Pages library (Library.jsx)
-// shares with it. Both screens render from the shell chunk; nothing here
-// imports the editor. Each runs one Listing (listing.mjs); its rows and
-// request state live in that store, and React keeps only local UI state.
+// /projects and the pieces the Pages library (Library.jsx) shares with it.
+// Both screens render from the shell chunk; nothing here imports the editor.
+// Each runs one Listing (listing.mjs); its rows and request state live in
+// that store, and React keeps only local UI state.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Boxes, Plus } from "lucide-react";
-import { PROJECTS_PATH, isPlainNavigation } from "../shared/routes.mjs";
+import { ArrowLeft, Boxes, Plus } from "lucide-react";
+import { isPlainNavigation } from "../shared/routes.mjs";
 import { Listing, listingView, projectRow, projectsRequest } from "./listing.mjs";
 import { useStore } from "./store.mjs";
 import { timeCell } from "./relative-time.mjs";
@@ -26,15 +26,6 @@ import { ProjectCreator } from "./ProjectCreator.jsx";
  * @typedef {{ load: (params?: LibraryRequest) => unknown; more: () => unknown }} ListingControl
  * @typedef {{ id: string; href: string; title: string; description?: string }} ProjectIndexRow
  */
-
-/** Where the index nav leads. `kind` is what onNavigate receives. The Pages
- * library's canonical address is /; /pages shows the same screen.
- * @type {readonly { kind: IndexKind; href: string; label: string }[]} */
-export const INDEX_LINKS = Object.freeze([
-  { kind: "pages", href: "/", label: "Pages" },
-  { kind: "projects", href: PROJECTS_PATH, label: "Projects" },
-]);
-
 /** Plain clicks on an in-app link run `action`; modified clicks keep the
  * browser's own behavior (new tab, copy link).
  * @param {() => void} action
@@ -63,25 +54,6 @@ export function ActivityTime({ value, now }) {
     </time>
   ) : (
     <span className="index-time">{content}</span>
-  );
-}
-
-/** Pages and Projects, at the top of each listing screen.
- * @param {{ current: IndexKind; onNavigate: (kind: IndexKind) => void }} props */
-export function IndexNav({ current, onNavigate }) {
-  return (
-    <nav className="index-nav" aria-label="Browse">
-      {INDEX_LINKS.map(({ kind, href, label }) => (
-        <a
-          key={kind}
-          href={href}
-          aria-current={kind === current ? "page" : undefined}
-          onClick={follow(() => onNavigate(kind))}
-        >
-          {label}
-        </a>
-      ))}
-    </nav>
   );
 }
 
@@ -192,13 +164,18 @@ export function ProjectsIndex({
 
   return (
     <main className="page-library index-view">
-      <IndexNav current="projects" onNavigate={onNavigate} />
       <div className="library-heading">
         <h1>Projects</h1>
-        <button className="primary" onClick={() => setCreating(true)}>
-          <Plus size={18} aria-hidden="true" />
-          New Project
-        </button>
+        <div className="inbox-heading-actions">
+          {onNavigate && (
+            <button type="button" className="subtle-button" onClick={() => onNavigate("pages")}>
+              <ArrowLeft size={16} aria-hidden="true" /> Back to Pages
+            </button>
+          )}
+          <button className="primary" onClick={() => setCreating(true)}>
+            <Plus size={18} aria-hidden="true" /> New Project
+          </button>
+        </div>
       </div>
       <ListingStatus
         view={view}

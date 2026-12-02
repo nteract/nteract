@@ -52,9 +52,17 @@ async function unopen(pageId) {
 const listed = async (page, pageId, args = {}) =>
   (await tool(page, "list_pages", args)).body.pages.some((entry) => entry.page_id === pageId);
 async function openTrash(page) {
-  await page.getByRole("button", { name: /, switch page$/ }).click();
-  await page.getByRole("dialog", { name: "Pages" }).getByRole("button", { name: "Trash" }).click();
-  await expect(page.getByRole("heading", { name: "Trash" })).toBeVisible();
+  const switcher = page.getByRole("button", { name: /, switch page$/ });
+  if (await switcher.isVisible()) {
+    await switcher.click();
+    await page
+      .getByRole("dialog", { name: "Pages" })
+      .getByRole("button", { name: "Trash" })
+      .click();
+  } else {
+    await page.getByRole("button", { name: "Trash", exact: true }).click();
+  }
+  await expect(page.locator(".trash-view")).toBeVisible();
 }
 /** This browser's local catalog entries for a Page: whether each is
  * pending and whether it records the Page as in Trash. */

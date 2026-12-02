@@ -297,7 +297,7 @@ const paragraph =
   "Anyone with access can join from another window and see each change as it lands.";
 try {
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible();
+  await expect(page.locator(".account-actions")).toBeVisible();
   const created = await mutate("create_page", {
     title: "Comments layout QA",
     markdown: [paragraph, paragraph, "A passage for discussion sits here.", paragraph].join("\n\n"),

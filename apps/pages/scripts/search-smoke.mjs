@@ -307,7 +307,7 @@ try {
 
   // The same browser, after a reload, on a deployment without body search.
   await reader.page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
-  await expect(reader.page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(reader.page.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
   const before = reader.searched.length;

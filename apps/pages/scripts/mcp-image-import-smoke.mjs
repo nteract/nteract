@@ -145,7 +145,7 @@ async function signIn(email) {
   const url = new URL(begin.headers().location);
   url.searchParams.set("login_hint", email);
   await page.goto(url.href, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("button", { name: /, switch page$/ })).toBeVisible({
+  await expect(page.locator(".account-actions")).toBeVisible({
     timeout: 30000,
   });
   return page;
