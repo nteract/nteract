@@ -16,7 +16,7 @@ import {
 } from "@nteract/session";
 import worker from "./index.mjs";
 import { handleOAuth, mcpAuthChallenge } from "./oauth.mjs";
-import { cloudflareConfig, structuralConfig } from "../scripts/cloudflare-stage.mjs";
+import { structuralConfig } from "../scripts/cloudflare-stage.mjs";
 import { metadataFetchTimeouts } from "./oauth-clients.mjs";
 import { FAVICON_LINK } from "../shared/favicon.mjs";
 import { readAccessToken } from "./oauth-store.mjs";
@@ -660,20 +660,11 @@ test("unknown harnesses complete OAuth with hosted and variable loopback callbac
   assert.equal(calls.length, 2);
 });
 
-test("an existing Cloudflare profile upgrades with fresh known and unknown client sign-ins", async (t) => {
-  const config = cloudflareConfig({
-    name: "pages-dev",
-    workers_dev: false,
-    d1: {
-      auth: { database_name: "auth", database_id: "11111111-1111-4111-8111-111111111111" },
-      usage: { database_name: "usage", database_id: "22222222-2222-4222-8222-222222222222" },
-    },
-    r2_bucket: "pages-dev-assets",
-    // An existing profile: no egress or arbitrary-client opt-in.
-    vars: { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin },
-  });
+test("an existing Cloudflare deployment upgrades with fresh known and unknown client sign-ins", async (t) => {
+  const config = structuralConfig();
   assert.deepEqual(config.compatibility_flags, ["global_fetch_strictly_public"]);
-  const env = fixture(t, config.vars);
+  // An existing deployment's own vars: no egress or arbitrary-client opt-in.
+  const env = fixture(t, { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, ...config.vars });
   const login = await session(env);
   const ids = [
     metadataUrl,
