@@ -296,8 +296,11 @@ async fn upload_archive(prepared: &PreparedArchive) -> Result<DiagnosticsUploadR
         ));
     }
 
+    let tls = notebook_cloud_transport::cloud_rustls_client_config()
+        .map_err(|e| format!("Failed to configure diagnostics upload TLS: {e}"))?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
+        .use_preconfigured_tls(tls)
         .build()
         .map_err(|e| format!("Failed to create diagnostics upload client: {e}"))?;
 

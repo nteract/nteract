@@ -57,7 +57,7 @@ chrono = { workspace = true, features = ["std", "clock"] }
 dirs = { workspace = true }
 rfd = "0.17"  # Native dialogs for pre-window error display
 flate2 = { workspace = true }
-reqwest = { workspace = true, features = ["json"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls-manual-roots-no-provider"] }
 tar = { workspace = true }
 fontdb = "0.23.0"
 
