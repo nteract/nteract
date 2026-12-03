@@ -22,7 +22,7 @@
       ]
     },
     "shell:default",
-    "updater:default",
+    "updater:allow-check",
     "window-state:default",
     "log:default"
   ]

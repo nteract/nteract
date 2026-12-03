@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { check } from "@tauri-apps/plugin-updater";
 import { AlertTriangle, Check, Circle, Link2, Loader2, Notebook, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -326,15 +325,13 @@ export default function App() {
     setSteps((prev) => prev.map((s, i) => (i === 0 ? { ...s, status: "in_progress" } : s)));
 
     try {
-      const update = await check();
-      if (!update) {
-        throw new Error(
-          "The update is no longer available. Please close this window and check for updates again.",
-        );
-      }
-
       let downloaded = 0;
-      await update.downloadAndInstall((event) => {
+      const unlisten = await listen<
+        | { event: "Started"; data: { contentLength: number | null } }
+        | { event: "Progress"; data: { chunkLength: number } }
+        | { event: "Finished" }
+      >("upgrade:download-progress", (ev) => {
+        const event = ev.payload;
         switch (event.event) {
           case "Started":
             setDownloadProgress({
@@ -353,6 +350,12 @@ export default function App() {
             break;
         }
       });
+
+      try {
+        await invoke("download_and_install_update");
+      } finally {
+        unlisten();
+      }
 
       // Mark download as completed
       setSteps((prev) => prev.map((s, i) => (i === 0 ? { ...s, status: "completed" } : s)));

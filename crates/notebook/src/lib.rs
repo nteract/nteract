@@ -12,6 +12,7 @@ pub mod session;
 pub mod settings;
 pub mod shell_env;
 pub mod typosquat;
+pub mod updater_verify;
 
 extern crate runtimed_client as runtimed;
 pub use runtimed::runtime::Runtime;
@@ -5902,6 +5903,7 @@ pub fn run(
             begin_upgrade,
             get_upgrade_notebook_status,
             abort_kernel_for_upgrade,
+            updater_verify::download_and_install_update,
             run_upgrade,
             detect_cli_migration,
             migrate_cli_to_symlink,
