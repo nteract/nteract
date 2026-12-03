@@ -85,6 +85,10 @@ export function needsMathCodeFence(tex: string): boolean {
   );
 }
 
+function blockLine(state: BlockState, n: number): string {
+  return state.src.slice(state.bMarks[n] + state.tShift[n], state.eMarks[n]);
+}
+
 export function installMathRules(md: MarkdownIt) {
   md.inline.ruler.before("escape", "pages_inline_math", (state: InlineState, silent: boolean) => {
     if (state.env.commentBody) return false;
@@ -133,9 +137,7 @@ export function installMathRules(md: MarkdownIt) {
     "pages_display_math",
     (state: BlockState, start: number, end: number, silent: boolean) => {
       if (state.env.commentBody && !state.env.scanEquations) return false;
-      const line = (n: number) =>
-        state.src.slice(state.bMarks[n] + state.tShift[n], state.eMarks[n]).trimEnd();
-      const first = line(start);
+      const first = blockLine(state, start).trimEnd();
       if (!first.startsWith("$$") || state.sCount[start] - state.blkIndent >= 4) return false;
       let last = start;
       let tex = first.slice(2);
@@ -147,7 +149,7 @@ export function installMathRules(md: MarkdownIt) {
         // markdown-it adjusts line offsets as it enters quotes and list items.
         // Look for the next delimiter in this block's current view of the source.
         for (last = start + 1; last < end; last++) {
-          const inner = line(last);
+          const inner = blockLine(state, last).trimEnd();
           if (!inner) continue;
           if (state.sCount[last] < state.blkIndent || CODE_FENCE_OPEN.test(inner)) return false;
           if (inner === "$$") break;
@@ -176,9 +178,7 @@ export function installMathRules(md: MarkdownIt) {
     "pages_jupyter_display_math",
     (state: BlockState, start: number, end: number, silent: boolean) => {
       if (state.env.commentBody || state.sCount[start] - state.blkIndent >= 4) return false;
-      const line = (n: number) =>
-        state.src.slice(state.bMarks[n] + state.tShift[n], state.eMarks[n]);
-      const firstTrimmed = line(start).trim();
+      const firstTrimmed = blockLine(state, start).trim();
       const envMatch = BARE_TEX_OPEN.exec(firstTrimmed);
       const isBracket = !envMatch && firstTrimmed === "\\[";
       if (!envMatch && !isBracket) return false;
@@ -197,14 +197,18 @@ export function installMathRules(md: MarkdownIt) {
       if (isBracket) {
         let found = -1;
         for (let i = start + 1; i < end; i++) {
-          const trimmed = line(i).trim();
+          const trimmed = blockLine(state, i).trim();
           if (!trimmed) continue;
           if (state.sCount[i] < state.blkIndent || CODE_FENCE_OPEN.test(trimmed)) {
             rememberFailure(i);
             return false;
           }
           if (trimmed === "\\]") {
-            if (i + 1 < end && line(i + 1).trim() && state.sCount[i + 1] >= state.blkIndent)
+            if (
+              i + 1 < end &&
+              blockLine(state, i + 1).trim() &&
+              state.sCount[i + 1] >= state.blkIndent
+            )
               return false;
             found = i;
             break;
@@ -242,7 +246,7 @@ export function installMathRules(md: MarkdownIt) {
           // Reject mixed prose continuing on the next line without a blank break.
           if (
             start + 1 < end &&
-            line(start + 1).trim() &&
+            blockLine(state, start + 1).trim() &&
             state.sCount[start + 1] >= state.blkIndent
           )
             return false;
@@ -252,7 +256,7 @@ export function installMathRules(md: MarkdownIt) {
           if (depth <= 0) return false;
           let found = -1;
           for (let i = start + 1; i < end; i++) {
-            const trimmed = line(i).trim();
+            const trimmed = blockLine(state, i).trim();
             if (!trimmed) continue;
             if (state.sCount[i] < state.blkIndent || CODE_FENCE_OPEN.test(trimmed)) {
               rememberFailure(i);
@@ -262,7 +266,11 @@ export function installMathRules(md: MarkdownIt) {
             if (depth <= 0) {
               if (!trimmed.endsWith(closing)) return false;
               // Mixed prose immediately following `\end{...}` keeps the block a paragraph.
-              if (i + 1 < end && line(i + 1).trim() && state.sCount[i + 1] >= state.blkIndent)
+              if (
+                i + 1 < end &&
+                blockLine(state, i + 1).trim() &&
+                state.sCount[i + 1] >= state.blkIndent
+              )
                 return false;
               found = i;
               break;
