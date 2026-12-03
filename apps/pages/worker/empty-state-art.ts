@@ -9,28 +9,23 @@ export async function emptyStateArt(request: Request, url: URL, env: LibraryCata
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
 
-  const selected = env.PAGES_EMPTY_STATE_ART;
-  if (
-    !url.searchParams.has("default") &&
-    typeof selected === "string" &&
-    selected.split(",").some((item) => item.trim() === state) &&
-    env.PAGES_ASSETS
-  ) {
-    const key = `brand/empty-states/${state}.webp`;
-    try {
-      const head = request.method === "HEAD";
-      const object = head ? await env.PAGES_ASSETS.head(key) : await env.PAGES_ASSETS.get(key);
-      if (object)
-        return new Response(head ? null : object.body, {
-          headers: {
-            "Content-Type": "image/webp",
-            "Cache-Control": "public, max-age=300",
-            "X-Content-Type-Options": "nosniff",
-          },
-        });
-    } catch {
-      // Branded artwork is optional even during a bucket outage.
-    }
+  const configured = env[`PAGES_EMPTY_STATE_${state.toUpperCase()}_URL`];
+  if (!url.searchParams.has("default") && typeof configured === "string") {
+    const asset = URL.parse(configured);
+    if (
+      asset?.protocol === "https:" &&
+      !asset.username &&
+      !asset.password &&
+      !(asset.origin === url.origin && paths.has(asset.pathname))
+    )
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: asset.href,
+          "Cache-Control": "public, max-age=300",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
   }
   return env.ASSETS.fetch(request);
 }

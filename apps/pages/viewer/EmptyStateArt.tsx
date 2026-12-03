@@ -6,6 +6,7 @@ export function EmptyStateArt({ state }: { state: EmptyState }) {
     <img
       className="empty-state-art"
       src={src}
+      referrerPolicy="no-referrer"
       alt=""
       width={176}
       height={112}
