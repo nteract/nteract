@@ -1,9 +1,9 @@
 /* Pages styling for the shared SharingPanel with native form primitives.
    Scope every rule to this host; notebook hosts own their own appearance. */
 .page-sharing-popover .sharing-panel {
-  --sharing-line: var(--line, #e8e8e8);
+  --sharing-line: var(--border, #e8e8e8);
   --sharing-muted: var(--muted-foreground, #737373);
-  --sharing-surface: var(--surface, #fff);
+  --sharing-surface: var(--popover, #fff);
   font:
     14px/1.45 ui-sans-serif,
     system-ui,
@@ -71,14 +71,14 @@
   padding: 6px;
 }
 .page-sharing-popover .sharing-panel button:hover:not(:disabled) {
-  background: var(--accent-soft, #f5f5f5);
+  background: var(--accent, #f5f5f5);
 }
 .page-sharing-popover .sharing-panel button:disabled {
   opacity: 0.45;
   cursor: default;
 }
 .page-sharing-popover .sharing-panel :is(button, input, select):focus-visible {
-  outline: 2px solid var(--focus, #707070);
+  outline: 2px solid var(--ring, #707070);
   outline-offset: 2px;
 }
 .page-sharing-popover .sharing-panel [data-sharing-copy-compact] {

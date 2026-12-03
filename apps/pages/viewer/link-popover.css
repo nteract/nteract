@@ -5,17 +5,12 @@
   width: max-content;
   max-width: min(400px, calc(100vw - 24px));
   padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--foreground);
-  box-shadow: 0 6px 24px #00000014;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
   font-size: 13px;
-}
-:root.dark .link-popover {
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.5),
-    0 0 0 1px color-mix(in srgb, var(--foreground) 8%, transparent);
 }
 .link-popover-header,
 .link-popover-actions {
@@ -52,10 +47,10 @@
 }
 .link-popover button:hover,
 .link-popover a:hover {
-  background: var(--accent-soft);
+  background: var(--accent);
 }
 .link-popover :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 .link-popover label {
@@ -68,8 +63,8 @@
   width: 100%;
   min-width: 0;
   padding: 9px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   font: inherit;
 }
 .link-popover-actions {
