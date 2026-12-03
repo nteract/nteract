@@ -50,7 +50,6 @@ after(async () => {
 // jsdom can't follow a link. Modified clicks reach here only after React's
 // handlers have left them alone, so stopping them here keeps that check real.
 document.addEventListener("click", (event) => event.preventDefault());
-const require = createRequire(import.meta.url);
 const bundle = await build({
   stdin: {
     contents:

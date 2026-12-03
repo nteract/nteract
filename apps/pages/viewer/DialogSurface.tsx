@@ -36,7 +36,7 @@ export default function DialogSurface({
         {...(role ? { role } : {})}
         aria-describedby={describedBy}
         className={cn(
-          "container-dialog z-[200] max-h-[min(76dvh,660px)] w-[min(520px,calc(100vw-2rem))] max-w-none gap-0 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-0 text-popover-foreground shadow-[var(--shadow-modal)]",
+          "container-dialog z-[200] max-h-[min(76dvh,660px)] w-[calc(100vw-2rem)] max-w-[520px] gap-0 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-0 text-popover-foreground shadow-[var(--shadow-modal)]",
           className,
         )}
         onEscapeKeyDown={(event) => {
