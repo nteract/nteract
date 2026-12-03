@@ -7,7 +7,7 @@ import { applyComment, projectComments } from "../model/comments.ts";
 import { commentsGenesis } from "../model/comments-doc.ts";
 import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
 import { textPath } from "../model/richtext.ts";
-import { blockAddress } from "../model/addresses.ts";
+import { blockAddress, nodeAddresses } from "../model/addresses.ts";
 import { COMMENTS_DOC, documentMutation, PAGE_DOC } from "./mutations.ts";
 import { headsFor } from "./revisions.ts";
 
@@ -250,6 +250,22 @@ test("occurrence counts copies at the read revision, not the current one", async
   await documentMutation(f.context(args));
   const [thread] = f.comments();
   assert.equal(thread.selectionContext.start.offsetUtf16, f.text().indexOf("apple two"));
+});
+
+test("omitted occurrence must be unique inside the node at the read revision", async (t) => {
+  const f = fixture(t, "aaaa\n\naa");
+  const [first, second] = nodeAddresses(f.page(), f.id);
+  const input = { action: "add", selected_text: "aa", body: "Look" };
+  const ambiguous = await f.args({ ...input, node_id: first });
+  const unique = await f.args({ ...input, node_id: second });
+  f.type("aaaa", "a");
+  await assert.rejects(documentMutation(f.context(ambiguous)), {
+    code: "invalid_comment_selector",
+    details: { match_count: 3 },
+  });
+  assert.equal(f.applications(), 0);
+  await documentMutation(f.context(unique));
+  assert.equal(f.comments()[0].selectionContext.start.offsetUtf16, f.text().lastIndexOf("aa"));
 });
 
 test("a passage deleted after the read returns edit_conflict without recording", async (t) => {

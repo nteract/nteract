@@ -298,7 +298,13 @@ test("native comment anchors follow edits and choose active or narrower overlapp
       ["narrow", "first", "passage"],
       ["other", "second", "passage"],
     ])
-      ids[name] = applyComment(d, { action: "add", block_id, selected_text, body: name }).thread_id;
+      ids[name] = applyComment(d, {
+        action: "add",
+        block_id,
+        selected_text,
+        occurrence: 1,
+        body: name,
+      }).thread_id;
   });
   const h = harness(doc);
   const range = () =>
@@ -349,6 +355,7 @@ test("revealing a comment preserves selection, reply focus, read-only state, and
       action: "add",
       block_id: "first",
       selected_text: "passage",
+      occurrence: 1,
       body: "Look here",
     }).thread_id;
   });

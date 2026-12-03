@@ -938,6 +938,10 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
         Array.isArray(details?.view_ids) && {
           view_ids: details.view_ids.slice(0, 10).map((id) => String(id).slice(0, 64)),
         }),
+      ...(code === "invalid_comment_selector" &&
+        Number.isSafeInteger(details?.match_count) && {
+          match_count: details?.match_count,
+        }),
       // A thread batch is bounded to 100 IDs of at most 256 bytes each.
       ...(code === "invalid_comment_selector" &&
         Array.isArray(details?.not_found_thread_ids) && {

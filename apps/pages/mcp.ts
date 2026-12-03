@@ -495,7 +495,11 @@ export const tools: McpToolDescriptor[] = [
       body: string,
       body_format: choice("plain", "markdown"),
       selected_text: string,
-      occurrence: integer,
+      occurrence: {
+        ...integer,
+        description:
+          "One-based. Required when selected_text has multiple matches in the addressed node or block.",
+      },
     },
     ["page_id", "nonce", "action"],
     WRITE,

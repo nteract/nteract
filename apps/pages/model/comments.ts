@@ -81,12 +81,12 @@ export function selectedEmbedLabel(
   return null;
 }
 
-// The text object and final selected character must both survive. Repeated
-// quotes never cause an old comment to silently attach to a different passage.
+// Resolve the stored character identities, even when the same quote occurs elsewhere.
 
 export function selectionContext(
   doc: CommentPageDoc,
   target: CommentAnchor | null | undefined,
+  { requireOriginalEnd = false } = {},
 ): SelectionContext | undefined {
   if (target?.kind !== "selection") return undefined;
   const page = doc as PageDoc;
@@ -100,9 +100,17 @@ export function selectionContext(
     if ([a, b].some((p) => A.getObjectId(block, "richText") !== String(p.textObjectId)))
       return { status: "detached" };
     const from = A.getCursorPosition(doc, path, atob(String(a.relativePositionBase64)));
-    const last = A.getCursorPosition(doc, path, atob(String(b.relativePositionBase64)));
-    if (A.getCursor(doc, path, last) !== atob(String(b.relativePositionBase64)))
-      return { status: "detached" };
+    const head = atob(String(b.relativePositionBase64));
+    let last = A.getCursorPosition(doc, path, head);
+    if (A.getCursor(doc, path, last) !== head) {
+      // The stored cursor moves right on deletion. If both ends now resolve
+      // to that boundary, the entire selection has gone.
+      if (requireOriginalEnd || last <= from) return { status: "detached" };
+      // Automerge encodes a move-before cursor as "-" and the same operation
+      // ID. Resolve that character to the left to exclude replacement text.
+      // This also works for the forward cursors saved in existing threads.
+      last = A.getCursorPosition(doc, path, `-${head}`);
+    }
     const point = block.richText.codePointAt(last);
     if (point === undefined) return { status: "detached" };
     const to = last + (point > 0xffff ? 2 : 1);
@@ -175,32 +183,51 @@ export function projectComments(page: CommentPageDoc, commentsDoc: unknown) {
 export const resolvedCommentTarget = Symbol("resolvedCommentTarget");
 
 /**
- * Capture cursors for the occurrence-th copy of `selected` in a block's raw
- * text, or only in its range `within` (`{ start, end }`, one top-level node's
- * text) when given. `doc` may be a historical view: cursors name characters,
- * so the target resolves in any later revision that still holds its final
- * character.
+ * Capture the unique match, or the requested one-based occurrence, in a
+ * block's raw text. A top-level node's `within` range scopes the search. `doc` may be a historical view: cursors name characters,
+ * so the target follows the surviving range through later edits.
  */
 export function captureSelectionTarget(
   doc: CommentPageDoc,
   id: string,
   selected: string,
-  occurrence: number = 1,
+  occurrence?: number,
   within?: { start: number; end: number },
 ): SelectionAnchor {
   const page = doc as PageDoc;
   const block = page.blocks[id];
   if (!Object.hasOwn(page.blocks, id) || !block) throw Error("Comment block not found");
-  if (!Number.isSafeInteger(occurrence) || occurrence < 1 || occurrence > 10000)
+  if (
+    occurrence !== undefined &&
+    (!Number.isSafeInteger(occurrence) || occurrence < 1 || occurrence > 10000)
+  )
     throw Error("Invalid selection occurrence");
   const name = "richText";
-  const end = within ? within.end : block[name].length;
-  let start = within ? within.start - 1 : -1;
-  for (let i = 0; i < occurrence; i++) {
-    start = block[name].indexOf(selected, start + 1);
-    if (start < 0 || start + selected.length > end)
-      throw Error("Selected passage changed; select it again");
+  const source = block[name];
+  const end = within?.end ?? source.length;
+  let start = -1;
+  let count = 0;
+  if (!selected) throw Error("Select a non-empty passage");
+  for (let at = within?.start ?? 0; at <= end - selected.length; ) {
+    const match = source.indexOf(selected, at);
+    if (match < 0 || match + selected.length > end) break;
+    count++;
+    if (count === 1 || count === occurrence) start = match;
+    if (count === occurrence) break;
+    at = match + 1; // Overlapping copies count, as in the browser's draft selector.
   }
+  if (!count) throw selectorError("Selected passage changed; select it again", { match_count: 0 });
+  if (occurrence !== undefined && count < occurrence)
+    throw selectorError(
+      `Selected passage has ${count} matches; occurrence ${occurrence} is out of range`,
+      {
+        match_count: count,
+      },
+    );
+  if (occurrence === undefined && count > 1)
+    throw selectorError(`Selected passage has ${count} matches; supply a one-based occurrence`, {
+      match_count: count,
+    });
 
   const endpoint = (offset: number): CommentEndpoint => ({
     blockId: id,
@@ -367,7 +394,7 @@ export function applyComment(
       target = input[resolvedCommentTarget];
       if (target.anchor?.blockId !== id) throw Error("Selected passage changed; select it again");
     } else if (input.selected_text)
-      target = captureSelectionTarget(page, id, String(input.selected_text), input.occurrence ?? 1);
+      target = captureSelectionTarget(page, id, String(input.selected_text), input.occurrence);
     if (target.kind === "selection") {
       const ctx = selectionContext(page, target);
       const text = ctx?.status === "attached" ? ctx.text : undefined;

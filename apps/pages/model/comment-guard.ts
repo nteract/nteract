@@ -119,10 +119,12 @@ export function guardCommentIntent(
         base,
         key,
         String(args.selected_text),
-        (args.occurrence ?? 1) as number,
+        args.occurrence as number | undefined,
         within,
       );
     } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "invalid_comment_selector")
+        throw error;
       fail(400, error instanceof Error ? error.message : String(error), "invalid_comment_selector");
     }
     if (selectionContext(current, target)?.status !== "attached")

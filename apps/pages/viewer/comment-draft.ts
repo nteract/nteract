@@ -96,8 +96,7 @@ export function resolveCommentDraft(doc: PageDoc, draft: CommentDraft): Resolved
     path = ["blocks", draft.blockId, field],
     context = selectionContext(doc, draft.target);
   if (context?.status !== "attached") throw changedPassage();
-  // Existing published comments may contract when their first character goes
-  // away. A draft must instead ask the writer to choose its passage again.
+  // Published comments may contract when either endpoint goes away. A draft must instead ask the writer to choose its passage again.
   for (const endpoint of [draft.target.anchor, draft.target.head]) {
     const cursor = atob(
       endpoint.relativePositionBase64,
