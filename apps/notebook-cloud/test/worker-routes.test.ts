@@ -259,6 +259,7 @@ describe("Worker artifact routes", () => {
       jwks: "pinned",
       audience: "explicit",
       principal_namespace: "configured",
+      signing_algorithms: "default",
     });
     assert.doesNotMatch(
       JSON.stringify(body),
@@ -327,6 +328,7 @@ describe("Worker artifact routes", () => {
       jwks: "none",
       audience: "none",
       principal_namespace: "default",
+      signing_algorithms: "default",
     });
   });
 

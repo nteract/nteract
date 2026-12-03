@@ -1918,3 +1918,36 @@ test("the directory route takes exchanged tokens only, never the app token", asy
   assert.equal((await ask(subject)).status, 401);
   assert.equal((await ask("susu_at_unknown")).status, 401);
 });
+
+test("PAGES_AUTHSU_SIGNING_ALGORITHMS validates eagerly and enforces algorithm policy", async (t) => {
+  const f = await fixture(t);
+  for (const invalid of ["", "ES384", "RS256,none", "HS256"]) {
+    const env = { ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: invalid };
+    assert.throws(() => authsuSignIn(env, f.request("/")), AuthsuConfigError, invalid);
+    const failed = authsuConfigFailure(env);
+    assert.equal(failed?.status, 500, invalid);
+  }
+  assert.equal(
+    authsuConfigFailure({ ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: "RS256,ML-DSA-65" }),
+    null,
+  );
+  // Requiring ML-DSA-65 fails closed with 503 on runtimes without ML-DSA-65
+  // Web Crypto, or rejects the local RS256 fixture ID token during callback.
+  const pqEnv = { ...f.env, PAGES_AUTHSU_SIGNING_ALGORITHMS: "ML-DSA-65" };
+  const startResponse = await handleAuthsuSignIn(
+    f.request("/api/auth/login?return_to=%2Fpages"),
+    pqEnv,
+  );
+  if (startResponse.status === 503) {
+    assert.equal(reasons(f.lines).at(-1)?.reason, "signing_algorithm_unavailable");
+    return;
+  }
+  assert.equal(startResponse.status, 302);
+  const done = await callback(
+    { ...f, env: pqEnv },
+    await throughAuthsu(startResponse.headers.get("location")),
+    startResponse.headers.getSetCookie()[0].split(";", 1)[0],
+  );
+  assert.equal(done.status, 403);
+  assert.equal(reasons(f.lines).at(-1)?.reason, "id_token_invalid");
+});

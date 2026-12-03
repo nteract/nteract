@@ -87,6 +87,9 @@ export type {
 export * from "./settled-lookup.ts";
 export {
   AuthError,
+  DEFAULT_OIDC_SIGNING_ALGORITHM,
+  MAX_OIDC_JWT_LENGTH,
+  assertOidcSigningAlgorithmsSupported,
   decodeBase64Url,
   evictOidcMetadata,
   IDENTITY_SUBJECT_MAX_LENGTH,
@@ -94,10 +97,13 @@ export {
   loadOidcMetadata,
   OIDC_DISCOVERY_ATTEMPT_MS,
   OIDC_JWKS_ATTEMPT_MS,
+  parseOidcSigningAlgorithms,
+  resetOidcSigningAlgorithmSupportCache,
   verifyOidcIdTokenClaims,
   verifyOidcJwtSignature,
   type JwtPayload,
   type OidcIdTokenVerificationOptions,
+  type OidcSigningAlgorithm,
   type VerifiedOidcIdTokenClaims,
 } from "./oidc-token.ts";
 export {

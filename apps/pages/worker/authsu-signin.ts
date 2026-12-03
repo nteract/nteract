@@ -30,9 +30,11 @@
  * authsu reports an address but doesn't verify it, so the identity carries
  * the address without a verification proof (authsu-config.ts). */
 import {
+  assertOidcSigningAlgorithmsSupported,
   createServerSession,
   issuerProfilePicture,
   evictOidcMetadata,
+  parseOidcSigningAlgorithms,
   loadOidcMetadata,
   ServerSessionGrantRejected,
   verifyOidcIdTokenClaims,
@@ -363,6 +365,13 @@ async function beginLogin(
     request.headers.get("sec-fetch-site") === "cross-site"
   )
     return noStore(new Response("Start sign-in from this Pages site.", { status: 403 }));
+  try {
+    await assertOidcSigningAlgorithmsSupported(
+      parseOidcSigningAlgorithms(config.signingAlgorithms),
+    );
+  } catch {
+    return signInFailed(503, "signing_algorithm_unavailable");
+  }
   let endpoints;
   try {
     endpoints = await authsuEndpoints(config, fetcher);
@@ -618,6 +627,13 @@ async function completeLogin(
   // RFC 9207: a response that names another issuer is a mix-up attempt.
   if (params.has("iss") && params.get("iss") !== config.issuer)
     return signInFailed(400, "issuer_mismatch");
+  try {
+    await assertOidcSigningAlgorithmsSupported(
+      parseOidcSigningAlgorithms(config.signingAlgorithms),
+    );
+  } catch {
+    return signInFailed(503, "signing_algorithm_unavailable");
+  }
   const now = Math.floor(Date.now() / 1000);
   const db = env.DB as PagesD1Database;
   const sessionEnv = env as unknown as ServerSessionEnvironment;
@@ -707,13 +723,20 @@ async function completeLogin(
       // A bad ID token (signature, issuer, audience, nonce) is a refusal of the
       // sign-in, not an outage.
       const authErr =
-        error && typeof error === "object" ? (error as { name?: unknown; status?: unknown }) : null;
+        error && typeof error === "object"
+          ? (error as { name?: unknown; status?: unknown; message?: unknown })
+          : null;
       if (
         authErr?.name === "AuthError" &&
         typeof authErr.status === "number" &&
         authErr.status >= 500
-      )
-        return finish(signInFailed(503, "authsu_unavailable", returnTo));
+      ) {
+        const reason =
+          authErr.message === "OIDC signing algorithm is unavailable in this runtime"
+            ? "signing_algorithm_unavailable"
+            : "authsu_unavailable";
+        return finish(signInFailed(503, reason, returnTo));
+      }
       if (authErr?.name === "AuthError")
         return finish(signInFailed(403, "id_token_invalid", returnTo));
       throw error;
@@ -799,6 +822,9 @@ export function authsuSessionProvider(
       const sentAt = Date.now();
       let tokens;
       try {
+        await assertOidcSigningAlgorithmsSupported(
+          parseOidcSigningAlgorithms(config.signingAlgorithms),
+        );
         const endpoints = await authsuEndpoints(config, fetcher);
         tokens = await exchange(
           fetcher,
@@ -830,17 +856,23 @@ export function authsuSessionProvider(
             nonce: bundleNonce,
             allowMissingNonce: true,
           }).catch((error) => {
-            // Only a token that fails a check names someone else. A key set
-            // that couldn't be fetched (a 5xx AuthError, a timeout) is an
-            // outage: the renewal is retried, and the session isn't ended.
+            // Only a token that fails identity/claim checks names someone else.
+            // Runtime capability is checked before the token exchange; if a
+            // signing-policy mismatch still surfaces here, treat it as
+            // retryable rather than immediately ending non-rotating sessions.
             const authErr =
               error && typeof error === "object"
-                ? (error as { name?: unknown; status?: unknown })
+                ? (error as { name?: unknown; status?: unknown; message?: unknown })
                 : null;
+            const policyRolloutError =
+              authErr?.message === "OIDC token signing algorithm is not allowed" ||
+              authErr?.message === "OIDC signing key identifier is required" ||
+              authErr?.message === "OIDC token exceeds maximum length";
             if (
               authErr?.name === "AuthError" &&
               typeof authErr.status === "number" &&
-              authErr.status < 500
+              authErr.status < 500 &&
+              !policyRolloutError
             )
               throw new ServerSessionGrantRejected();
             throw new AuthsuUnavailable();
