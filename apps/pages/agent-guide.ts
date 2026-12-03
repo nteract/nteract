@@ -1739,7 +1739,8 @@ an existing block where they can go. For move_nodes, after_node_id is required:
 a top-level node's id, or null for the start of the Page.
 For a comment, use action add with a block's node_id and body. Add
 selected_text to anchor it to a passage in that block; a node's id instead finds
-selected_text in that node. occurrence is one-based and defaults to 1. Replies use thread_id and body;
+selected_text in that node. A unique match needs no occurrence. For repeated text, supply its one-based occurrence;
+an ambiguous selection returns invalid_comment_selector and match_count. Replies use thread_id and body;
 editing or deleting a message also uses message_id. Comment author labels are
 editable document content, not an audit log.
 

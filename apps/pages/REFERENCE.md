@@ -4270,6 +4270,11 @@ Comment and progress anchors are native cursors, so they skip the exact-revision
 guard. Comments are written to the comments document, so a comment never
 changes the Page's revision: the receipt's `revision` is the Page's, unchanged,
 and `comment_revision` names the comments document's new revision.
+When selected text occurs more than once in the addressed block or node, supply
+its one-based `occurrence`. An ambiguous selection returns `invalid_comment_selector`
+with `match_count`. A saved comment shrinks when an edit removes part of the
+selected text and detaches when the whole range is gone.
+
 `manage_page_comment` `add` with `selected_text` requires a known
 `revision`, finds the passage (and `occurrence`) at that revision, and anchors
 its cursors there. It returns `edit_conflict` only when the passage no longer

@@ -216,7 +216,8 @@ export function resolveProgressTargets(
   anchors: readonly ProgressAnchor[] | null | undefined,
 ): ResolvedProgressTarget[] {
   return (anchors ?? []).slice(0, 3).map((anchor) => {
-    const context = anchor?.target && selectionContext(doc, anchor.target);
+    const context =
+      anchor?.target && selectionContext(doc, anchor.target, { requireOriginalEnd: true });
 
     const base: ResolvedProgressTarget = { block_id: anchor?.block_id, status: "detached" };
     if (context?.status !== "attached" || context.start.blockId !== anchor.block_id) return base;

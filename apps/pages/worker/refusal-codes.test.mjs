@@ -284,6 +284,27 @@ test("a receipt for edits the native gate refused answers schema_unsupported at 
   assert.equal(malformed.status, 400);
 });
 
+test("a repeated passage returns the match count until an occurrence is chosen", async (t) => {
+  const f = await fixture(t);
+  const args = {
+    revision: await f.revision(),
+    action: "add",
+    node_id: f.block,
+    selected_text: "i",
+    body: "Here",
+  };
+  const refused = await f.tool("owner", "manage_page_comment", { ...args, nonce: "ambiguous" });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.code, "invalid_comment_selector");
+  assert.equal(refused.body.match_count, 2);
+  const added = await f.tool("owner", "manage_page_comment", {
+    ...args,
+    occurrence: 2,
+    nonce: "disambiguated",
+  });
+  assert.equal(added.status, 200);
+});
+
 test("a thread batch names unknown threads, refuses readers, and applies for editors", async (t) => {
   const f = await fixture(t);
   const [threadId] = Object.keys(f.commentsDoc().threads);
