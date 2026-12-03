@@ -64,19 +64,21 @@ test("tailwindSourceFiles follows @/components/ui/* transitively and skips tests
   write("apps/pages/viewer/Dialog.test.tsx", 'export const x = "skew-y-12";');
   write(
     "apps/pages/viewer/helper.ts",
-    'export const load = () => import("@/components/ui/badge");',
+    'import "@/components/ui/../../secret";\nexport const load = () => import("@/components/ui/badge");',
   );
+  write("src/secret.ts", 'export const leaked = "skew-y-12";');
   write("src/components/ui/command.tsx", 'import { Dialog } from "./dialog";');
-  write("src/components/ui/dialog.tsx", 'export const Dialog = () => "rounded-lg";');
+  write("src/components/ui/dialog/index.tsx", 'export const Dialog = () => "rounded-lg";');
   write("src/components/ui/badge.tsx", 'export const Badge = () => "rounded-md";');
   write("src/components/ui/unused.tsx", 'export const Unused = () => "skew-y-12";');
 
   const files = tailwindSourceFiles(fakeApp, root).map((f) => path.relative(root, f));
   assert.deepEqual(files, [
     "apps/pages/viewer/Dialog.tsx",
+    "apps/pages/viewer/helper.ts",
     "src/components/ui/badge.tsx",
     "src/components/ui/command.tsx",
-    "src/components/ui/dialog.tsx",
+    "src/components/ui/dialog/index.tsx",
   ]);
 
   const candidates = new Set();

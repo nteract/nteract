@@ -100,6 +100,10 @@ to load the renderer packages’ JavaScript entry points.
   `scripts/browser-tailwind.mjs` compiles only the Tailwind v4 utilities
   referenced by `apps/pages/viewer/` and imported `src/components/ui/*` files
   into `app.css` without preflight, so Wordgard prose styles are untouched.
+  Element resets in `viewer/style.css` sit in `@layer base` below Tailwind's
+  `@layer utilities`; existing unlayered viewer classes still outrank
+  `@layer utilities`, so migrate an element to Tailwind/shadcn rather than
+  layering utility classes onto a legacy unlayered class selector.
 - **Design Law**: Pages chrome follows the ratified Design Law in
   [src/components/ui/AGENTS.md](../../src/components/ui/AGENTS.md#design-law-ratified-2026-07-07)
   (`rounded-md` controls/menus, `rounded-lg` dialogs, `1px` `--ring` focus with

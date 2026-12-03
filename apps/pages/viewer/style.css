@@ -140,6 +140,11 @@ mark[data-highlight] {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+/* Element resets live in @layer base so Tailwind @layer utilities (used by
+   shared @/components/ui/* primitives) override them cleanly. Existing
+   unlayered rules in viewer CSS sit above both @layer base and @layer
+   utilities, so do not combine Tailwind utility classes with legacy unlayered
+   class selectors on the same element. */
 @layer base {
   * {
     box-sizing: border-box;

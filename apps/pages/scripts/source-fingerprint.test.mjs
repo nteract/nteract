@@ -115,26 +115,32 @@ test("fingerprint follows aliased shared UI primitives and notebook-tokens.css",
   for (const name of ["package.json", "patch-wordgard.mjs", "setup.mjs", "UPSTREAM.md"])
     write("apps/pages/" + name, name.endsWith(".json") ? "{}" : "");
   write("src/styles/notebook-tokens.css", ":root { --radius: 0.625rem; }");
+  write("src/styles/brand-override.css", ":root { --primary: #111; }");
+  write(
+    "apps/pages/viewer/tailwind.css",
+    '@import "../../../src/styles/notebook-tokens.css";\n@import "../../../src/styles/brand-override.css";\n',
+  );
   write("src/lib/utils.ts", "export const cn = (...xs) => xs.join(' ');");
   write(
-    "src/components/ui/button.tsx",
+    "src/components/ui/button/index.tsx",
     'import { cn } from "@/lib/utils"; export const Button = () => cn("rounded-md");',
   );
   write("apps/pages/viewer/sample.tsx", 'export { Button } from "@/components/ui/button";');
 
   const first = sourceFingerprint(app, { root });
   assert.ok(first.files["src/styles/notebook-tokens.css"]);
-  assert.ok(first.files["src/components/ui/button.tsx"]);
+  assert.ok(first.files["src/styles/brand-override.css"]);
+  assert.ok(first.files["src/components/ui/button/index.tsx"]);
   assert.ok(first.files["src/lib/utils.ts"]);
 
   write(
-    "src/components/ui/button.tsx",
+    "src/components/ui/button/index.tsx",
     'import { cn } from "@/lib/utils"; export const Button = () => cn("rounded-lg");',
   );
   const second = sourceFingerprint(app, { root });
   assert.notEqual(second.sha256, first.sha256);
 
-  write("src/styles/notebook-tokens.css", ":root { --radius: 0.5rem; }");
+  write("src/styles/brand-override.css", ":root { --primary: #222; }");
   assert.notEqual(sourceFingerprint(app, { root }).sha256, second.sha256);
 });
 

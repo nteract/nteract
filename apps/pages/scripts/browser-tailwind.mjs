@@ -9,57 +9,51 @@ const IMPORT_SPECIFIER =
 const STRING_LITERAL =
   /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|`([^`\\]*(?:\\.[^`\\]*)*)`/g;
 const TOKEN_SEPARATOR = /[\s"'`{};,<>]+/;
-const TSX_FILE = /\.tsx$/;
-const TS_OR_TSX_FILE = /\.tsx?$/;
+const VIEWER_SOURCE_FILE = /\.[jt]sx?$/;
 const TEST_FILE = /\.test\./;
+const EXTENSIONS = ["", ".tsx", ".ts", ".jsx", ".js", ".mjs"];
 
 /** Resolve an `@/components/ui/*` specifier (or relative import within `src/components/ui/`)
- * to an existing file under `src/components/ui/`.
+ * to an existing file strictly inside `src/components/ui/`.
  * @param {string} root
  * @param {string} fromFile
  * @param {string} specifier
  */
 function resolveSharedUiFile(root, fromFile, specifier) {
-  const uiRoot = path.join(root, "src/components/ui");
+  const uiRoot = path.resolve(root, "src/components/ui");
   let base;
   if (specifier.startsWith("@/components/ui/")) {
-    base = path.join(uiRoot, specifier.slice("@/components/ui/".length));
+    base = path.resolve(uiRoot, specifier.slice("@/components/ui/".length));
   } else if (specifier.startsWith(".") && fromFile.startsWith(uiRoot + path.sep)) {
     base = path.resolve(path.dirname(fromFile), specifier);
-    if (!base.startsWith(uiRoot + path.sep)) return undefined;
   } else {
     return undefined;
   }
-  return [
-    base,
-    `${base}.tsx`,
-    `${base}.ts`,
-    path.join(base, "index.tsx"),
-    path.join(base, "index.ts"),
-  ].find((candidate) => existsSync(candidate) && lstatSync(candidate).isFile());
+  if (!base.startsWith(uiRoot + path.sep)) return undefined;
+  const candidates = [
+    ...EXTENSIONS.map((ext) => `${base}${ext}`),
+    ...EXTENSIONS.slice(1).map((ext) => path.join(base, `index${ext}`)),
+  ];
+  return candidates.find((candidate) => existsSync(candidate) && lstatSync(candidate).isFile());
 }
 
-/** Collect all `.tsx` files in `apps/pages/viewer` (excluding tests) and any
- * `src/components/ui/*` files transitively imported from `apps/pages/viewer/*.{ts,tsx}`.
+/** Collect all non-test source files in `apps/pages/viewer` and any
+ * `src/components/ui/*` files they transitively import.
  * @param {string} app
  * @param {string} root
  */
 export function tailwindSourceFiles(app, root) {
   const viewerDir = path.join(app, "viewer");
   /** @type {Set<string>} */
-  const candidateFiles = new Set();
-  /** @type {Set<string>} */
-  const visited = new Set();
+  const files = new Set();
   /** @type {string[]} */
   const queue = [];
 
-  /** @param {string} file
-   * @param {boolean} collectCandidates */
-  const enqueue = (file, collectCandidates) => {
+  /** @param {string} file */
+  const enqueue = (file) => {
     const resolved = path.resolve(file);
-    if (collectCandidates) candidateFiles.add(resolved);
-    if (visited.has(resolved)) return;
-    visited.add(resolved);
+    if (files.has(resolved)) return;
+    files.add(resolved);
     queue.push(resolved);
   };
 
@@ -70,8 +64,8 @@ export function tailwindSourceFiles(app, root) {
       const entry = path.join(dir, name);
       const stat = lstatSync(entry);
       if (stat.isDirectory()) walk(entry);
-      else if (stat.isFile() && TS_OR_TSX_FILE.test(name) && !TEST_FILE.test(name))
-        enqueue(entry, TSX_FILE.test(name));
+      else if (stat.isFile() && VIEWER_SOURCE_FILE.test(name) && !TEST_FILE.test(name))
+        enqueue(entry);
     }
   };
   walk(viewerDir);
@@ -83,10 +77,10 @@ export function tailwindSourceFiles(app, root) {
       const specifier = match[1] ?? match[2];
       if (!specifier) continue;
       const resolved = resolveSharedUiFile(root, file, specifier);
-      if (resolved) enqueue(resolved, true);
+      if (resolved) enqueue(resolved);
     }
   }
-  return [...candidateFiles].sort();
+  return [...files].sort();
 }
 
 /** Extract candidate Tailwind utility tokens from string and template literals.

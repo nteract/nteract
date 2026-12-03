@@ -28,6 +28,8 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const repository = (app) =>
   execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: app, encoding: "utf8" }).trim();
 
+const CSS_IMPORT = /@import\s+(?:url\(\s*)?["'](\.[^"']+)["']/g;
+
 /** Hash only the Pages app, the workspace manifests, and imported local source.
  * @param {string} app
  */
@@ -60,6 +62,17 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
       throw new Error("Source input must be a regular file: " + relative);
     if (inputs.has(file)) return;
     inputs.add(file);
+    if (file.endsWith(".css")) {
+      for (const match of readFileSync(file, "utf8").matchAll(CSS_IMPORT)) {
+        const target = path.resolve(path.dirname(file), match[1]);
+        if (!existsSync(target) || !lstatSync(target).isFile())
+          throw new Error(
+            "Unresolved CSS import: " + match[1] + " in " + path.relative(root, file),
+          );
+        add(target);
+      }
+      return;
+    }
     if (!/\.[cm]?[jt]sx?$/.test(file)) return;
     const source = ts.createSourceFile(
       file,
@@ -105,8 +118,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
           const resolved = [
             base,
             ...[".ts", ".tsx", ".mjs", ".js", ".jsx"].map((ext) => base + ext),
-            path.join(base, "index.ts"),
-            path.join(base, "index.js"),
+            ...[".ts", ".tsx", ".mjs", ".js", ".jsx"].map((ext) => path.join(base, `index${ext}`)),
           ].find((candidate) => existsSync(candidate) && lstatSync(candidate).isFile());
           if (!resolved)
             throw new Error(
