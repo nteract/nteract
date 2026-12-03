@@ -183,9 +183,8 @@ export function projectComments(page: CommentPageDoc, commentsDoc: unknown) {
 export const resolvedCommentTarget = Symbol("resolvedCommentTarget");
 
 /**
- * Capture cursors for the occurrence-th copy of `selected` in a block's raw
- * text, or only in its range `within` (`{ start, end }`, one top-level node's
- * text) when given. `doc` may be a historical view: cursors name characters,
+ * Capture the unique match, or the requested one-based occurrence, in a
+ * block's raw text. A top-level node's `within` range scopes the search. `doc` may be a historical view: cursors name characters,
  * so the target follows the surviving range through later edits.
  */
 export function captureSelectionTarget(
@@ -217,7 +216,14 @@ export function captureSelectionTarget(
     if (count === occurrence) break;
     at = match + 1; // Overlapping copies count, as in the browser's draft selector.
   }
-  if (count < (occurrence ?? 1)) throw Error("Selected passage changed; select it again");
+  if (!count) throw selectorError("Selected passage changed; select it again", { match_count: 0 });
+  if (occurrence !== undefined && count < occurrence)
+    throw selectorError(
+      `Selected passage has ${count} matches; occurrence ${occurrence} is out of range`,
+      {
+        match_count: count,
+      },
+    );
   if (occurrence === undefined && count > 1)
     throw selectorError(`Selected passage has ${count} matches; supply a one-based occurrence`, {
       match_count: count,

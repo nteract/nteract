@@ -297,6 +297,13 @@ test("a repeated passage returns the match count until an occurrence is chosen",
   assert.equal(refused.status, 400);
   assert.equal(refused.body.code, "invalid_comment_selector");
   assert.equal(refused.body.match_count, 2);
+  const missing = await f.tool("owner", "manage_page_comment", {
+    ...args,
+    occurrence: 3,
+    nonce: "out-of-range",
+  });
+  assert.equal(missing.status, 400);
+  assert.equal(missing.body.match_count, 2);
   const added = await f.tool("owner", "manage_page_comment", {
     ...args,
     occurrence: 2,

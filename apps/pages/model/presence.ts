@@ -216,6 +216,7 @@ export function resolveProgressTargets(
   anchors: readonly ProgressAnchor[] | null | undefined,
 ): ResolvedProgressTarget[] {
   return (anchors ?? []).slice(0, 3).map((anchor) => {
+    // A progress indicator marks the agent's exact target and disappears when its end is gone.
     const context =
       anchor?.target && selectionContext(doc, anchor.target, { requireOriginalEnd: true });
 

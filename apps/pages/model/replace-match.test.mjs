@@ -145,6 +145,12 @@ test("removing the tail of a commented passage shrinks it to surviving text", ()
     replacement: " repaired",
   });
   assert.equal(emoji.context.text, "🌈 ");
+
+  const blockEnd = anchorAfter("Start 🌈broken", "🌈broken", {
+    match_text: "broken",
+    replacement: "new",
+  });
+  assert.equal(blockEnd.context.text, "🌈");
 });
 
 test("a typo fix inside a commented word keeps the anchor on the characters it had", () => {
