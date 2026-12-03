@@ -12,11 +12,8 @@
   top: auto;
 }
 
-/* Surface, border, tint, and severity icon color come from @/components/ui/notice.
+/* Surface, hairline border, and tinted icon badge come from @/components/ui/notice.
    This file owns only the BuildUpdate strip's inner layout and compact controls. */
-.build-update-icon {
-  height: 1.75rem;
-}
 .build-update-body {
   display: flex;
   flex-direction: column;

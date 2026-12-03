@@ -34,17 +34,25 @@ class DialogChunkBoundary extends Component<
   override render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <Notice tone="warning" role="alert" className="my-3">
+      <Notice
+        tone="warning"
+        role="alert"
+        className="my-3"
+        actions={
+          <>
+            <button type="button" onClick={this.props.onClose}>
+              Dismiss
+            </button>
+            <button type="button" className="primary" onClick={() => location.reload()}>
+              Reload
+            </button>
+          </>
+        }
+      >
         <p>
           Couldn&apos;t load the {this.props.title} dialog. Reload the page to pick up the latest
           version.
         </p>
-        <button type="button" className="primary" onClick={() => location.reload()}>
-          Reload
-        </button>
-        <button type="button" onClick={this.props.onClose}>
-          Dismiss
-        </button>
       </Notice>
     );
   }

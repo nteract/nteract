@@ -100,29 +100,27 @@
   --sev-ok: var(--live-ink, #4ade80);
 }
 
-/* Shared Design-Law Notice surface tokens (1px tinted border, <=8% background
-   tint mixed into --background so sticky strips stay opaque over scrolled
-   content, severity carried by the icon). */
+/* Shared Notice chrome: neutral surface with a 1px hairline border, severity
+   carried inside a tinted icon badge, and single-row right-aligned actions. */
 [data-slot="notice"] {
   --notice-accent: var(--muted-foreground);
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  font-size: 0.875rem;
-  line-height: 1.5;
+  font-size: 0.84375rem;
+  line-height: 1.45;
   color: var(--foreground);
   border-style: solid;
   border-color: var(--border);
-  background: var(--muted);
+  background: color-mix(in oklab, var(--muted) 55%, var(--background));
 }
 [data-slot="notice"][data-variant="card"] {
   border-width: 1px;
   border-radius: var(--radius-md);
-  padding: 0.75rem 0.9rem;
+  padding: 0.625rem 0.75rem;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
 }
 [data-slot="notice"][data-variant="strip"] {
-  border-width: 1px 0;
-  padding: 0.5rem 1.5rem;
+  border-width: 0 0 1px;
+  padding: 0.5rem 1.25rem;
 }
 @media (max-width: 600px) {
   [data-slot="notice"][data-variant="strip"] {
@@ -141,20 +139,48 @@
 [data-slot="notice"][data-tone="success"] {
   --notice-accent: var(--sev-ok);
 }
-[data-slot="notice"]:not([data-tone="neutral"]) {
-  border-color: color-mix(in oklab, var(--notice-accent) 28%, var(--border));
-  background: color-mix(in oklab, var(--notice-accent) 7%, var(--background));
-}
-[data-slot="notice"] > [data-slot="notice-icon"] {
+[data-slot="notice"] > [data-slot="notice-inner"] {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+}
+[data-slot="notice"][data-variant="strip"] > [data-slot="notice-inner"] {
+  max-width: 46rem;
+  margin-inline: auto;
+}
+[data-slot="notice-main"] {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+[data-slot="notice-icon"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  height: 1.5rem;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--notice-accent) 14%, transparent);
   color: var(--notice-accent);
 }
-[data-slot="notice"] > [data-slot="notice-body"] {
+[data-slot="notice"][data-tone="neutral"] [data-slot="notice-icon"] {
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+[data-slot="notice-body"] {
   min-width: 0;
   flex: 1;
+}
+[data-slot="notice-actions"] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  flex-shrink: 0;
 }
 
 @keyframes queue-breathe {

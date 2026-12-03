@@ -107,12 +107,16 @@ to load the renderer packages’ JavaScript entry points.
 - **Design Law**: Pages chrome follows the ratified Design Law in
   [src/components/ui/AGENTS.md](../../src/components/ui/AGENTS.md#design-law-ratified-2026-07-07)
   (`rounded-md` controls/menus, `rounded-lg` dialogs, `1px` `--ring` focus with
-  no offset, ≤8% banner tints with a 1px tinted border and severity icon, and
-  skeleton-first loading). Use semantic tokens from `src/styles/notebook-tokens.css`
-  (`--background`, `--card`, `--popover`, `--border`, `--accent`, `--ring`,
-  `--radius-sm/md/lg`, `--shadow-sm/popover/modal`, `--sev-*`). Do not add new
-  hardcoded hex colors, light-only shadows, or legacy aliases (`--surface`,
-  `--canvas`, `--paper`, `--line`, `--accent-soft`, `--focus`).
+  no offset, and skeleton-first loading). Page-level banners render in
+  `.status-stack` via `@/components/ui/notice` (`variant="strip"`) as full-bleed
+  monochrome chrome strips with a 1px bottom hairline, a tinted `--sev-*` icon
+  badge carrying severity, and single-row right-aligned actions so chrome stays
+  visually distinct from document prose. Use semantic tokens from
+  `src/styles/notebook-tokens.css` (`--background`, `--card`, `--popover`,
+  `--border`, `--accent`, `--ring`, `--radius-sm/md/lg`,
+  `--shadow-sm/popover/modal/sheet`, `--sev-*`). Do not add new hardcoded hex
+  colors, light-only shadows, or legacy aliases (`--surface`, `--canvas`,
+  `--paper`, `--line`, `--accent-soft`, `--focus`).
 
 When adding a shared source directory, include all three items in one pull
 request:

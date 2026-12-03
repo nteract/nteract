@@ -39,10 +39,12 @@ test("Notice defaults role and Design Law attributes per tone and variant", () =
     className: "root-cls",
     iconClassName: "icon-cls",
     bodyClassName: "body-cls",
+    actions: createElement("button", { type: "button" }, "Undo"),
   });
   assert.equal(custom.className, "root-cls");
   assert.equal(custom.querySelector('[data-slot="notice-icon"]')?.className, "icon-cls");
   assert.equal(custom.querySelector('[data-slot="notice-body"]')?.className, "body-cls");
+  assert.equal(custom.querySelector('[data-slot="notice-actions"] button')?.textContent, "Undo");
 
   const strip = render({ tone: "info", variant: "strip", role: "alert", icon: null });
   assert.equal(strip.getAttribute("data-variant"), "strip");
