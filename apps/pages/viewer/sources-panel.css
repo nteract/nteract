@@ -14,7 +14,7 @@
   align-items: center;
   gap: 0.5rem;
   color: var(--muted-foreground);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   padding-bottom: 0.5rem;
 }
 .sources-search input {
@@ -74,7 +74,7 @@
 }
 .source-row:hover,
 .source-use:hover {
-  background: var(--accent-soft);
+  background: var(--accent);
 }
 .source-inspector {
   padding: 0 1rem;
@@ -136,7 +136,7 @@
 .source-sections {
   display: flex;
   gap: 1rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   margin-top: 1.25rem;
 }
 .source-sections button {
@@ -163,7 +163,7 @@
 }
 .source-use {
   border-radius: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 .source-history {
   list-style: none;
@@ -171,7 +171,7 @@
   padding: 0;
 }
 .source-history li {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   padding: 0.8rem 0;
 }
 .source-history strong {
@@ -248,8 +248,8 @@
 }
 
 .source-schema {
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   padding: 0.25rem 0 0.5rem;
 }
 .source-schema > p,
@@ -269,7 +269,7 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 0.65rem 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   font-size: 0.8rem;
 }
 .source-schema strong {
@@ -304,7 +304,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 0.75rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 0.4rem;
   font-size: 0.75rem;
   line-height: 1.5;
@@ -317,7 +317,7 @@
 .source-csv-scroll {
   max-height: 18rem;
   overflow: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 0.4rem;
   margin-bottom: 0.4rem;
 }
@@ -330,7 +330,7 @@
 .source-csv-preview td {
   max-width: 14rem;
   padding: 0.3rem 0.55rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
   white-space: pre-wrap;
@@ -339,7 +339,7 @@
 .source-csv-preview th {
   position: sticky;
   top: 0;
-  background: var(--surface);
+  background: var(--background);
   font-weight: 600;
 }
 .source-csv-preview small {

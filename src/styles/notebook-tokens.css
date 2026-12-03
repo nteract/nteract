@@ -59,6 +59,7 @@
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 6%);
   --shadow-popover: 0 8px 24px -4px rgb(0 0 0 / 12%), 0 2px 6px -2px rgb(0 0 0 / 6%);
   --shadow-modal: 0 20px 52px -12px rgb(0 0 0 / 22%), 0 4px 12px -4px rgb(0 0 0 / 10%);
+  --shadow-sheet: 0 -12px 36px -6px rgb(0 0 0 / 16%), 0 -2px 8px -2px rgb(0 0 0 / 8%);
   --sev-info: var(--k-start, #3b82f6);
   --sev-warn: var(--k-exec, #f59e0b);
   --sev-ok: var(--live-ink, #16a34a);
@@ -95,6 +96,7 @@
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 35%);
   --shadow-popover: 0 12px 32px -4px rgb(0 0 0 / 55%), 0 0 0 1px oklch(1 0 0 / 8%);
   --shadow-modal: 0 24px 68px -12px rgb(0 0 0 / 70%), 0 0 0 1px oklch(1 0 0 / 10%);
+  --shadow-sheet: 0 -16px 48px -6px rgb(0 0 0 / 60%), 0 0 0 1px oklch(1 0 0 / 8%);
   --sev-ok: var(--live-ink, #4ade80);
 }
 

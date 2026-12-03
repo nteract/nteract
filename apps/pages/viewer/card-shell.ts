@@ -41,9 +41,9 @@ const TRANSPARENT =
 
 // Card mode: no diagram or zoom controls, no scrollbars, no motion. The
 // shell paints the grid card's background (`--card`) where the Page paints
-// its own (`--surface`), so an image matches the JSON card it replaces.
+// its own (`--background`), so an image matches the JSON card it replaces.
 const CARD_CSS = `
-:root { --surface: var(--card); --canvas: var(--card); }
+:root { --background: var(--card); }
 html, body { margin: 0; background: var(--card); }
 .card-shell { box-sizing: border-box; width: ${CARD_WIDTH}px; height: ${CARD_HEIGHT}px;
   max-width: none; margin: 0; padding: 22px 30px; overflow: hidden; background: var(--card);

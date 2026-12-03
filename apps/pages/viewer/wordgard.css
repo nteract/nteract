@@ -1185,9 +1185,9 @@
   overflow-y: auto;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--popover);
-  box-shadow: 0 8px 28px #00000014;
+  box-shadow: var(--shadow-popover);
   color: var(--popover-foreground);
   font:
     13px/1.4 ui-sans-serif,
@@ -1263,9 +1263,9 @@
   gap: 4px;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--popover);
-  box-shadow: 0 8px 28px #00000014;
+  box-shadow: var(--shadow-popover);
   color: var(--popover-foreground);
 }
 .pages-highlight-menu button {
@@ -1580,14 +1580,11 @@ div.pages-equation .pages-equation-rendered {
   z-index: 100;
   max-width: min(360px, calc(100vw - 24px));
   padding: 6px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--foreground);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
-}
-:root.dark .math-preview-pill {
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
 }
 .math-preview-pill.is-conflict {
   border-color: var(--destructive);
@@ -1611,8 +1608,8 @@ div.pages-equation .pages-equation-rendered {
   box-sizing: border-box;
   margin-top: 8px;
   padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   background: var(--background);
   color: var(--foreground);
   font-family: var(--output-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
@@ -1626,5 +1623,5 @@ div.pages-equation .pages-equation-rendered {
   gap: 8px;
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }

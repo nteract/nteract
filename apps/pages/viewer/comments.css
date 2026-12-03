@@ -20,7 +20,7 @@
   background: color-mix(in oklab, var(--muted) 45%, transparent);
 }
 .comments .thread.thread-active {
-  border-color: var(--line);
+  border-color: var(--border);
   background: var(--card);
   box-shadow: none;
 }
@@ -212,7 +212,7 @@ button.anchor-chip:hover {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 1.5px solid var(--surface);
+  border: 1.5px solid var(--background);
   background: var(--foreground);
   color: var(--background);
   font-size: 7px;
@@ -225,7 +225,7 @@ button.anchor-chip:hover {
   height: 14px;
   right: -4px;
   bottom: -4px;
-  background: var(--surface);
+  background: var(--background);
   color: var(--foreground);
   border-color: var(--border);
 }
@@ -267,7 +267,7 @@ button.anchor-chip:hover {
   margin-left: 0;
   justify-content: flex-start;
   padding: 0.25rem 0.7rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 999px;
   text-align: left;
 }
@@ -334,7 +334,7 @@ button.anchor-chip:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 0.15rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   padding-bottom: 0.25rem;
 }
 .comment-formatting .toolbar-button {
@@ -444,10 +444,10 @@ button.anchor-chip:hover {
   padding: 0.6rem 0.75rem 0.65rem;
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--surface);
-  color: var(--foreground);
-  box-shadow: 0 8px 28px #0000001f;
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
   font-size: 0.875rem;
 }
 /* One scroller: the draft. The popover and its form are flex columns whose
@@ -501,13 +501,13 @@ button.anchor-chip:hover {
   max-height: min(70dvh, 560px);
   border: 0;
   border-top: 1px solid var(--border);
-  border-radius: 1rem 1rem 0 0;
-  box-shadow: 0 -12px 48px #00000026;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  box-shadow: var(--shadow-sheet);
   padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
 }
 .comments .comment-kept-draft {
   padding: 1rem 0 0.9rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 .comments .comment-kept-draft-label {
   margin: 0 0 0.4rem;
@@ -538,9 +538,9 @@ button.anchor-chip:hover {
   display: grid;
   gap: 0.2rem;
   padding: 0.5rem 0.65rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 0.6rem;
-  background: var(--surface);
+  background: var(--background);
   font-size: 0.8rem;
   line-height: 1.35;
   cursor: pointer;
@@ -607,7 +607,7 @@ button.anchor-chip:hover {
 }
 .comments-split .comments-list-pane {
   flex: 0 0 300px;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--border);
 }
 .comments.comments-expanded[open] {
   width: min(760px, calc(100vw - 32px));
@@ -623,7 +623,7 @@ button.anchor-chip:hover {
   flex: 1;
   display: flex;
   padding: 2px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: color-mix(in oklab, var(--muted) 45%, transparent);
 }
@@ -642,7 +642,7 @@ button.anchor-chip:hover {
   cursor: pointer;
 }
 .comments-filter[aria-selected="true"] {
-  background: var(--surface);
+  background: var(--background);
   color: var(--foreground);
   box-shadow:
     0 1px 2px #0000004d,
@@ -678,7 +678,7 @@ button.anchor-chip:hover {
   gap: 7px;
   margin: 0 -6px;
   padding: 12px 16px 5px;
-  background: var(--surface);
+  background: var(--background);
   font-size: 0.72rem;
   font-weight: 500;
   color: var(--muted-foreground);
@@ -694,7 +694,7 @@ button.anchor-chip:hover {
   content: "";
   flex: 1;
   height: 1px;
-  background: var(--line);
+  background: var(--border);
 }
 .comments-group-block:first-child .comments-group {
   padding-top: 4px;
@@ -849,7 +849,7 @@ button.anchor-chip:hover {
   margin-left: -5px;
 }
 .thread-row-avatars .comment-avatar {
-  box-shadow: 0 0 0 1.5px var(--surface);
+  box-shadow: 0 0 0 1.5px var(--background);
 }
 .thread-row-avatars .comment-avatar-badge {
   display: none;
@@ -875,7 +875,7 @@ button.anchor-chip:hover {
   width: calc(100% - 8px);
   margin: 14px 4px 0;
   padding: 11px 10px 4px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   font-size: 0.75rem;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -1182,7 +1182,7 @@ button.anchor-chip:hover {
   padding: 0 14px;
   min-height: 36px;
   flex: none;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   font-size: 0.72rem;
   color: var(--muted-foreground);
 }
@@ -1201,7 +1201,7 @@ button.anchor-chip:hover {
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 4px;
   background: color-mix(in oklab, var(--muted) 60%, transparent);
   font: 500 0.66rem/1 var(--font-sans, system-ui);
@@ -1288,7 +1288,7 @@ button.anchor-chip:hover {
 .thread-passage {
   margin-top: 14px;
   padding: 9px 12px 11px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 10px;
   background: color-mix(in oklab, var(--muted) 35%, transparent);
 }
@@ -1378,7 +1378,7 @@ button.anchor-chip:hover {
   content: "";
   flex: 1;
   height: 1px;
-  background: var(--line);
+  background: var(--border);
 }
 .comments .thread-view .message-run + .message-run {
   margin-top: 14px;
@@ -1386,7 +1386,7 @@ button.anchor-chip:hover {
 .thread-composer {
   flex: none;
   padding: 10px 12px 12px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 .comments .thread-composer .comment-reply-form {
   margin: 0;
@@ -1459,7 +1459,7 @@ button.anchor-chip:hover {
   max-height: none;
   flex-direction: column;
   z-index: 20;
-  box-shadow: 0 16px 48px #00000040;
+  box-shadow: var(--shadow-modal);
 }
 /* The Page behind review holds still. Wheel and touch over the workspace's
    unscrollable parts or the margins around it would otherwise scroll the
@@ -1529,13 +1529,13 @@ button.anchor-chip:hover {
   min-height: 0;
 }
 .review-navigator {
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--border);
 }
 .review-navigator .comments-list {
   padding-top: 6px;
 }
 .review-conversation {
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--border);
 }
 .review-column-head {
   display: flex;
@@ -1543,7 +1543,7 @@ button.anchor-chip:hover {
   gap: 4px;
   min-height: 44px;
   padding: 0 10px 0 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   flex: none;
 }
 .review-column-head .comments-position {
@@ -1604,7 +1604,7 @@ button.anchor-chip:hover {
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   flex: none;
 }
 .review-resolve-next {
@@ -1825,10 +1825,11 @@ button.anchor-chip:hover {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  background: var(--surface);
+  background: var(--popover);
+  color: var(--popover-foreground);
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  box-shadow: 0 2px 10px #0002;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
 }
 .reading-comment-action {
   right: 1rem;
@@ -1866,7 +1867,8 @@ body:has(.mobile-bar) :is(.reading-comment-action, .selection-comment-action) {
   margin: auto;
   padding: 1rem;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--surface);
-  color: var(--foreground);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-modal);
 }
