@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
@@ -110,6 +111,61 @@ async function sessionOf(env, response) {
   if (!cookie) return null;
   return readServerAppSession(env, request("/", { cookie }), Math.floor(Date.now() / 1000));
 }
+
+test("scoped callbacks keep invalid attempts from consuming the browser handoff", async (t) => {
+  const serviceBearer = "local.scoped.fixture";
+  let mintCount = 0;
+  const { env, kilo } = await fixture(t, {
+    PAGES_KILO_SCOPED_EXCHANGE: "true",
+    STS: {
+      async mintTokens({ tokens }) {
+        mintCount++;
+        const [claim] = tokens;
+        if (tokens.length !== 1 || claim.audience !== "web" || claim.scope !== "web:pages-auth.exchange")
+          return { status: "invalid_request" };
+        return { status: "ok", tokens: [{ ...claim, status: "issued", token: serviceBearer }] };
+      },
+    },
+  });
+  const started = await begin(env);
+  const enter = new URL(started.enter);
+  const state = enter.searchParams.get("state");
+  const challenge = enter.searchParams.get("challenge");
+  assert.match(state, /^s1_[A-Za-z0-9_-]{43}$/);
+  assert.match(challenge, /^[A-Za-z0-9_-]{43}$/);
+  const address = new URL(await throughKilo(started.enter));
+  assert.deepEqual([...address.searchParams.keys()].sort(), ["code", "state"]);
+  const wrongOrigin = new URL(address);
+  wrongOrigin.port = "9478";
+  assert.equal((await callback(env, wrongOrigin.href, started.cookie)).status, 400);
+  assert.equal((await callback(env, address.href)).status, 400);
+  assert.equal(mintCount, 0);
+  assert.equal(rows(env).length, 1);
+
+  kilo.respond((_req, res) => res.writeHead(400).end());
+  assert.equal((await callback(env, address.href, started.cookie)).status, 400);
+  assert.equal(rows(env).length, 1);
+
+  const validCode = address.searchParams.get("code");
+  kilo.respond((req, res, body) => {
+    const accepted =
+      req.headers.authorization === `Bearer ${serviceBearer}` &&
+      body.code === validCode && body.audience === audience && body.origin === origin &&
+      body.state === state &&
+      createHash("sha256").update(body.verifier).digest("base64url") === challenge;
+    res.writeHead(accepted ? 200 : 400).end(JSON.stringify({
+      user: { id: user.id, name: user.name },
+      organizations: [{ id: "org-one", name: "One" }],
+    }));
+  });
+  const response = await callback(env, address.href, started.cookie);
+  assert.equal(response.status, 303);
+  assert.ok(await sessionOf(env, response));
+  assert.deepEqual(rows(env), []);
+  const replay = await callback(env, address.href, started.cookie);
+  assert.equal(replay.status, 400);
+  assert.equal(mintCount, 2);
+});
 
 test("a sign-in that starts and ends in one browser makes a session without an email", async (t) => {
   const { env, kilo, lines } = await fixture(t);

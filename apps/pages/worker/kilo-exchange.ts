@@ -96,10 +96,10 @@ export class KiloProtocolError extends Error {
  */
 export function kiloEnterUrl(
   appUrl: string | URL,
-  { audience, state }: { audience: string; state: string },
+  { audience, state, challenge }: { audience: string; state: string; challenge?: string },
 ): string {
   const url = new URL(KILO_ENTER_PATH, appUrl);
-  url.search = new URLSearchParams({ audience, state }).toString();
+  url.search = new URLSearchParams({ audience, state, ...(challenge ? { challenge } : {}) }).toString();
   return url.href;
 }
 
@@ -172,6 +172,49 @@ export function exchangeKiloCode(
   ) as Promise<KiloCodeExchangeResult>;
 }
 
+
+export async function exchangeScopedKiloCode(
+  fetcher: KiloFetcher,
+  binding: unknown,
+  { appUrl, code, audience, state, origin, verifier }: {
+    appUrl: string;
+    code: string;
+    audience: string;
+    state: string;
+    origin: string;
+    verifier: string;
+  },
+): Promise<KiloCodeExchangeResult> {
+  const scope = "web:pages-auth.exchange";
+  if (!binding || typeof binding !== "object" || !("mintTokens" in binding) ||
+      typeof binding.mintTokens !== "function") throw new KiloUnavailable();
+  let token: string;
+  try {
+    const result: unknown = await binding.mintTokens({ tokens: [{ audience: "web", scope }] });
+    try {
+      if (!result || typeof result !== "object" || !("status" in result) ||
+          result.status !== "ok" || !("tokens" in result) || !Array.isArray(result.tokens) ||
+          result.tokens.length !== 1) throw new KiloUnavailable();
+      const entry: unknown = result.tokens[0];
+      if (!entry || typeof entry !== "object" || !("status" in entry) ||
+          entry.status !== "issued" || !("scope" in entry) || entry.scope !== scope ||
+          !("audience" in entry) || entry.audience !== "web" || !("token" in entry) ||
+          typeof entry.token !== "string" || !/^[A-Za-z0-9._-]+$/.test(entry.token))
+        throw new KiloUnavailable();
+      token = entry.token;
+    } finally {
+      if (result && typeof result === "object" && Symbol.dispose in result &&
+          typeof result[Symbol.dispose] === "function") result[Symbol.dispose]();
+    }
+  } catch {
+    throw new KiloUnavailable();
+  }
+  return exchange(
+    fetcher,
+    { appUrl, secret: token, body: { code, audience, state, origin, verifier }, timeoutMs: DEFAULT_TIMEOUT_MS },
+    "code",
+  ) as Promise<KiloCodeExchangeResult>;
+}
 /**
  * Trades a token Kilo minted for an agent for the person it names, at the
  * same endpoint as `exchangeKiloCode`. Kilo signs the token with a key Pages

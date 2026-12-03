@@ -7,18 +7,10 @@
  * callback takes the stored row, trades the code for the person it names,
  * and starts a Pages session.
  *
- * The first callback that names a `state` takes its row, and a session follows
- * only if that callback also carries the cookie the sign-in started with. A
- * link to Kilo's page or to the callback that is opened in another browser
- * therefore signs nobody in, and it ends that sign-in: a code that reached the
- * wrong browser can't be carried back to the right one. Kilo never sees the
- * landing path, so it can't be made to send a person anywhere but the fixed
- * callback.
- *
- * A sign-in has one stored step. The callback removes the row before it calls
- * Kilo, and nothing is kept afterwards, so a request that dies or a Kilo that
- * doesn't answer is not resumed: the person starts again, which costs one
- * redirect while they are signed in at Kilo.
+ * Legacy handoffs take the stored row on the first callback naming its state.
+ * Scoped handoffs check the browser and complete the one-use exchange first;
+ * a wrong browser or an invalid exchange does not take the stored row.
+ * Kilo never sees the landing path and redirects only to the fixed callback.
  *
  * Pages is given an account id, a name, the account's primary email address
  * when Kilo holds proof the account controls it, and the account's
@@ -56,6 +48,7 @@ import {
 } from "./organization-memberships.ts";
 import {
   exchangeKiloCode,
+  exchangeScopedKiloCode,
   KILO_CALLBACK_PATH,
   kiloEnterUrl,
   KiloProtocolError,
@@ -82,6 +75,9 @@ const SESSION_SECONDS = 8 * 60 * 60;
 const MAX_CODE_LENGTH = 2048;
 // The shape `randomSecret` gives a state and a binding.
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
+const SCOPED_STATE_PREFIX = "s1_";
+const SCOPED_STATE = /^s1_[A-Za-z0-9_-]{43}$/;
+const codeVerifier = (binding: string, state: string) => secretHash(`pages-handoff:${binding}:${state}`);
 
 const MIGRATIONS = Object.freeze([
   Object.freeze({
@@ -180,8 +176,10 @@ async function beginHandoff(
   )
     return noStore(new Response("Start sign-in from this Pages site.", { status: 403 }));
   const returnTo = safeReturnTo(new URL(request.url).searchParams.get("return_to"), config.origin);
-  const state = randomSecret();
+  const scoped = env.PAGES_KILO_SCOPED_EXCHANGE === "true";
+  const state = `${scoped ? SCOPED_STATE_PREFIX : ""}${randomSecret()}`;
   const binding = bindingOf(request) ?? randomSecret();
+  const challenge = scoped ? await secretHash(await codeVerifier(binding, state)) : undefined;
   const now = Math.floor(Date.now() / 1000);
   const db = env.DB as PagesD1Database & { batch: NonNullable<PagesD1Database["batch"]> };
   await db.batch([
@@ -201,7 +199,7 @@ async function beginHandoff(
     new Response(null, {
       status: 302,
       headers: {
-        Location: kiloEnterUrl(config.appUrl, { audience: config.audience, state }),
+        Location: kiloEnterUrl(config.appUrl, { audience: config.audience, state, challenge }),
         "Set-Cookie": `${BINDING_COOKIE}=${binding}; Path=/; Max-Age=${HANDOFF_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
       },
     }),
@@ -242,25 +240,32 @@ async function completeHandoff(
   const params = new URL(request.url).searchParams;
   const state = params.get("state");
   const code = params.get("code");
+  const scoped = state !== null && SCOPED_STATE.test(state);
   if (params.has("error")) return signInFailed(400, "provider_error");
   if (
     !state ||
-    !SECRET.test(state) ||
+    (!SECRET.test(state) && !scoped) ||
     !code ||
     code.length > MAX_CODE_LENGTH ||
     params.getAll("state").length !== 1 ||
     params.getAll("code").length !== 1
   )
     return signInFailed(400, "callback_malformed");
+  if (
+    scoped &&
+    (env.PAGES_KILO_SCOPED_EXCHANGE !== "true" || new URL(request.url).origin !== config.origin)
+  )
+    return signInFailed(400, "callback_malformed");
   const now = Math.floor(Date.now() / 1000);
   const db = env.DB as PagesD1Database;
-  // One statement takes the row, whichever browser the callback reached, so a
-  // state is good for one callback and of two that carry it one goes on.
+  const stateHash = await secretHash(state);
   const row = (await db
     .prepare(
-      "DELETE FROM kilo_handoffs WHERE state_hash = ? RETURNING binding_hash, return_to, expires_at",
+      scoped
+        ? "SELECT binding_hash, return_to, expires_at FROM kilo_handoffs WHERE state_hash = ?"
+        : "DELETE FROM kilo_handoffs WHERE state_hash = ? RETURNING binding_hash, return_to, expires_at",
     )
-    .bind(await secretHash(state))
+    .bind(stateHash)
     .first()) as KiloHandoffRow | null;
   if (!row) {
     // A repeated redirect or a restored tab delivers a callback whose sign-in
@@ -284,13 +289,14 @@ async function completeHandoff(
   let account;
   const sentAt = Date.now();
   try {
-    account = await exchangeKiloCode(fetch, {
-      appUrl: config.appUrl,
-      secret: config.secret,
-      code,
-      audience: config.audience,
-      state,
-    });
+    const input = { appUrl: config.appUrl, code, audience: config.audience, state };
+    account = scoped
+      ? await exchangeScopedKiloCode(fetch, env.STS, {
+          ...input,
+          origin: config.origin,
+          verifier: await codeVerifier(binding, state),
+        })
+      : await exchangeKiloCode(fetch, { ...input, secret: config.secret });
   } catch (error) {
     if (error instanceof KiloUnavailable) return signInFailed(503, "kilo_unavailable", returnTo);
     if (error instanceof KiloProtocolError)
@@ -301,6 +307,14 @@ async function completeHandoff(
   if (account.refused === "account") return signInFailed(403, "exchange_refused_account", returnTo);
   if (account.refused) return signInFailed(400, "exchange_refused_code", returnTo);
   const identity = kiloIdentity(config, account);
+  if (
+    scoped &&
+    !(await db
+      .prepare("DELETE FROM kilo_handoffs WHERE state_hash = ? AND expires_at > ? RETURNING state_hash")
+      .bind(stateHash, Math.floor(Date.now() / 1000))
+      .first())
+  )
+    return signInFailed(400, "handoff_missing");
   // A session is created only over a stored answer: a session over a failed
   // write would read an older listing, one this answer may have removed
   // organizations from.

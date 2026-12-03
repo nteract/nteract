@@ -168,7 +168,7 @@ export async function startLocalKiloHandoff({
       if (override) {
         const answer = override;
         override = null;
-        return answer(req, res);
+        return answer(req, res, body);
       }
       if (
         !body ||
