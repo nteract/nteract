@@ -363,7 +363,12 @@ test("a member finds a restored Page after a restart interrupted its title proje
   assert.equal(await restoreDiscovery(t, { interrupt: true }), true);
 });
 
-for (const recovery of ["exact retry", "fresh nonce", "Catalog reconciliation"]) {
+for (const recovery of [
+  "exact retry",
+  "fresh nonce",
+  "Catalog reconciliation",
+  "member Catalog check",
+]) {
   test(`a failed member title delivery resumes on ${recovery}`, async (t) => {
     const h = await host(await suite(t));
     await walk(h, 0);
@@ -397,14 +402,17 @@ for (const recovery of ["exact retry", "fresh nonce", "Catalog reconciliation"])
     assert.equal(await f.storage.get("host/title-projection/pending"), true);
     const original = await f.storage.get("host/title-projection");
     refused.mock.restore();
-    const retry =
-      recovery === "Catalog reconciliation"
-        ? await f.page.fetch(new Request("https://pages.internal/internal/lifecycle-state"))
-        : await f.catalogCall(
-            "owner",
-            "restore_page",
-            recovery === "fresh nonce" ? { ...restore, nonce: "retry-delivery-fresh" } : restore,
-          );
+    let retry;
+    if (recovery === "Catalog reconciliation")
+      retry = await f.page.fetch(new Request("https://pages.internal/internal/lifecycle-state"));
+    else if (recovery === "member Catalog check")
+      retry = await f.pageCall("member", "/internal/catalog");
+    else
+      retry = await f.catalogCall(
+        "owner",
+        "restore_page",
+        recovery === "fresh nonce" ? { ...restore, nonce: "retry-delivery-fresh" } : restore,
+      );
     assert.equal(retry.status, 200);
     await settle(h);
     assert.deepEqual(await f.storage.get("host/title-projection"), original);

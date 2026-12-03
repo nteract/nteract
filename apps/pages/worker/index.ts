@@ -4784,6 +4784,8 @@ export class Page {
     | undefined;
   declare titleProjection: import("./title-projection.ts").TitleProjectionState | undefined;
   declare titleStorageTail: Promise<unknown> | undefined;
+  /** Last stored edit time for title delivery while no content recorder is open. */
+  declare projectionContentTime?: string | null;
   declare indexedReaders: Map<string, string | null> | undefined;
   declare indexReportPending: boolean | undefined;
   declare indexTail: Promise<unknown> | undefined;
@@ -7196,14 +7198,13 @@ export class Page {
   async deliverTitleProjection() {
     // A host still booting, or one that cannot open the document format,
     // has no recorder. Preserve the last edit time on every delivery attempt.
-    if (this.contentActivity) {
-      this.cacheTitle();
-      return;
+    if (!this.contentActivity) {
+      const activity = await this.ctx.storage.get<{ content_updated_at?: string }>(
+        CONTENT_ACTIVITY_KEY,
+      );
+      this.projectionContentTime = acceptedTime(activity?.content_updated_at);
     }
-    const activity = await this.ctx.storage.get<{ content_updated_at?: string }>(
-      CONTENT_ACTIVITY_KEY,
-    );
-    this.cacheTitle(undefined, { contentUpdatedAt: acceptedTime(activity?.content_updated_at) });
+    this.cacheTitle();
   }
 
   /** Advance before effects. Local writes run in order, including clears:
@@ -7242,13 +7243,7 @@ export class Page {
   /** Project this Page's title to the Catalogs that list it, and report its
    * row to the index. `observe` marks a new observation of an unchanged
    * title: an ACL commit or a restore. */
-  cacheTitle(
-    identity?: Partial<CompactIdentity> | null,
-    {
-      observe = false,
-      contentUpdatedAt = this.contentActivity?.value ?? null,
-    }: { observe?: boolean; contentUpdatedAt?: string | null } = {},
-  ) {
+  cacheTitle(identity?: Partial<CompactIdentity> | null, { observe = false } = {}) {
     // A trashed Page must not relist itself in owner or member catalogs.
     if (pageState(this.metadata) !== "active") return;
     // A Page whose documents this host doesn't open sends the title it last
@@ -7284,6 +7279,11 @@ export class Page {
     const record = loadedPageValue(this.titleProjection?.record, "observed title");
     const observedAt = fanout ? record.observed_at : new Date().toISOString();
     const keepTime = fanout ? record.keep !== false : false;
+    // A failed delivery can resume from any caller, including a member's
+    // Catalog check before this host can open the document format.
+    const contentUpdatedAt = this.contentActivity
+      ? this.contentActivity.value
+      : (this.projectionContentTime ?? null);
     const projections = recipients.map((principal) =>
       withTimeout(
         this.env.CATALOGS.getByName(principal).fetch(
