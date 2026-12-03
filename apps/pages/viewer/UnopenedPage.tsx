@@ -85,25 +85,27 @@ export function UnopenedPage({
             {state.message}
           </p>
         )}
-        {action === "trash" && (
-          <button
-            type="button"
-            className="danger"
-            disabled={state.name === "trashing"}
-            onClick={() => dispatch({ type: "trash", nonce: crypto.randomUUID() })}
-          >
-            <Trash2 size={15} aria-hidden="true" />{" "}
-            {state.name === "trashing" ? "Moving to Trash…" : "Move to Trash"}
+        <div className="notice-actions">
+          {action === "trash" && (
+            <button
+              type="button"
+              className="primary danger-action"
+              disabled={state.name === "trashing"}
+              onClick={() => dispatch({ type: "trash", nonce: crypto.randomUUID() })}
+            >
+              <Trash2 size={15} aria-hidden="true" />{" "}
+              {state.name === "trashing" ? "Moving to Trash…" : "Move to Trash"}
+            </button>
+          )}
+          {action === "trashView" && (
+            <button type="button" className="subtle-button" onClick={onOpenTrash}>
+              <Trash2 size={15} aria-hidden="true" /> Open Trash
+            </button>
+          )}
+          <button type="button" className="subtle-button" onClick={onHome}>
+            Back to your Pages
           </button>
-        )}
-        {action === "trashView" && (
-          <button type="button" onClick={onOpenTrash}>
-            <Trash2 size={15} aria-hidden="true" /> Open Trash
-          </button>
-        )}
-        <button type="button" className="subtle-button" onClick={onHome}>
-          Back to your Pages
-        </button>
+        </div>
       </div>
     </main>
   );

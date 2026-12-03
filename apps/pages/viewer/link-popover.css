@@ -12,6 +12,11 @@
   box-shadow: 0 6px 24px #00000014;
   font-size: 13px;
 }
+:root.dark .link-popover {
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.5),
+    0 0 0 1px color-mix(in srgb, var(--foreground) 8%, transparent);
+}
 .link-popover-header,
 .link-popover-actions {
   display: flex;

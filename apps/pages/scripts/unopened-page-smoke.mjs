@@ -241,7 +241,7 @@ try {
   const review = owner.locator(".purge-confirmation");
   await expect(review).toContainText("Its comments will be deleted.");
   await expect(review).toContainText("1 collaborator will lose access");
-  await review.getByRole("button", { name: "Delete permanently" }).click();
+  await review.getByRole("button", { name: "Delete permanently", exact: true }).click();
   await expect(owner.getByText("Page deleted permanently")).toBeVisible({ timeout: 30000 });
   assert.equal(await listed(owner, pageId, { in_trash: true }), false);
   complete("Restore and Delete permanently work for it from Trash");

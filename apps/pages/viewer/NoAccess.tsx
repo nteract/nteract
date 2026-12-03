@@ -19,14 +19,16 @@ export function NoAccess({ kind, accountName, onHome }: NoAccessProps) {
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
   return (
     <main className="welcome no-access" data-kind={kind}>
-      <div className="access-notice retired-notice">
+      <div className="access-notice">
         <h1 ref={heading} tabIndex={-1} aria-describedby={message}>
           {NO_ACCESS_HEADING}
         </h1>
         <p id={message}>{noAccessMessage(kind, accountName)}</p>
-        <a className="primary" href="/" onClick={onHome}>
-          Go to your Pages
-        </a>
+        <div className="notice-actions">
+          <a className="primary" href="/" onClick={onHome}>
+            Go to your Pages
+          </a>
+        </div>
       </div>
     </main>
   );

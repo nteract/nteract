@@ -186,7 +186,7 @@ try {
   await expect(review).toContainText("1 comment will be deleted.");
   await expect(review).toContainText("1 collaborator will lose access");
   await owner.screenshot({ path: `${output}/trash-purge-review.png` });
-  await review.getByRole("button", { name: "Delete permanently" }).click();
+  await review.getByRole("button", { name: "Delete permanently", exact: true }).click();
   await expect(owner.getByText("Page deleted permanently")).toBeVisible();
   await expect(owner.getByText("Trash is empty.")).toBeVisible();
   assert.equal((await tool(owner, "read_page", { page_id: pageId })).status, 404);

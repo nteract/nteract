@@ -2,6 +2,7 @@ import { exceptionMessage } from "./error-message.ts";
 import { useEffect, useRef, useState } from "react";
 import { FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { pageLinkPath, pageTitleSlug, isPlainNavigation } from "../shared/routes.ts";
+import { ContainerDialog } from "./ContainerDialog.tsx";
 import { LIBRARY_TABS } from "./Library.tsx";
 import { ProjectFilterBar } from "./ProjectFilterBar.tsx";
 import {
@@ -61,8 +62,11 @@ export function TrashView({
 }: TrashViewProps) {
   const [pages, setPages] = useState(null as TrashedPage[] | null);
   const [error, setError] = useState("");
+  const [purgeError, setPurgeError] = useState("");
   const [busy, setBusy] = useState(null as string | null);
   const [preview, setPreview] = useState(null as TrashPurgePreview | null);
+  const returnFocus = useRef(null as HTMLElement | null);
+  const headingRef = useRef(null as HTMLHeadingElement | null);
   const generation = useRef(0);
   const load = async () => {
     const revision = ++generation.current;
@@ -100,40 +104,80 @@ export function TrashView({
       await load();
     });
 
-  const review = (page: TrashedPage) =>
-    run(page.page_id, async () => {
+  const review = (page: TrashedPage, trigger?: HTMLElement | null) => {
+    returnFocus.current = trigger ?? null;
+    setPurgeError("");
+    return run(page.page_id, async () => {
       setPreview(await previewPurge(tool, page.page_id, principal));
     });
+  };
+  const closePreview = () => {
+    if (preview && busy === preview.page_id) return;
+    setPurgeError("");
+    setPreview(null);
+  };
   const purge = () => {
-    if (!preview) return;
+    if (!preview || busy === preview.page_id) return;
     const currentPreview = preview;
-    return run(currentPreview.page_id, async () => {
-      const pageId = currentPreview.page_id;
-      const grant = await purgeGrant(identity, pageId);
-      await confirmPurge(tool, currentPreview, principal);
-      setPreview(null);
-      // The host's copy is gone; this browser's copy moves to the recovery
-      // archive. A failed archive is reported after the listing refreshes.
-
-      let kept: unknown;
+    const pageId = currentPreview.page_id;
+    setBusy(pageId);
+    setPurgeError("");
+    setError("");
+    return (async () => {
+      let confirmed = false;
       try {
-        await retirePurgedPage(identity, pageId, grant);
+        const grant = await purgeGrant(identity, pageId);
+        await confirmPurge(tool, currentPreview, principal);
+        confirmed = true;
+        // The trashed row will be removed by load(); hand focus to the Trash
+        // heading so closing the dialog does not leave focus on a removed row.
+        returnFocus.current = null;
+        setPreview(null);
+        // The host's copy is gone; this browser's copy moves to the recovery
+        // archive. A failed archive is reported after the listing refreshes.
+        let kept: unknown;
+        try {
+          await retirePurgedPage(identity, pageId, grant);
+        } catch (cause) {
+          kept = cause;
+        }
+        await onPurged(pageId);
+        await load();
+        if (kept)
+          setError(
+            `The Page was deleted, but this browser couldn't move its copy to the recovery archive: ${exceptionMessage(kept)}`,
+          );
       } catch (cause) {
-        kept = cause;
+        if (confirmed) {
+          setError(exceptionMessage(cause));
+        } else if (
+          cause &&
+          typeof cause === "object" &&
+          (cause as { code?: unknown }).code === "purge_preview_invalid"
+        ) {
+          try {
+            setPreview(await previewPurge(tool, pageId, principal));
+            setPurgeError(
+              "This Page changed since you opened this dialog. Review the updated summary and confirm again.",
+            );
+          } catch (refreshCause) {
+            setPurgeError(exceptionMessage(refreshCause));
+          }
+        } else {
+          setPurgeError(exceptionMessage(cause));
+        }
+      } finally {
+        setBusy(null);
       }
-      await onPurged(pageId);
-      await load();
-      if (kept)
-        throw Error(
-          `The Page was deleted, but this browser couldn't move its copy to the recovery archive: ${exceptionMessage(kept)}`,
-        );
-    });
+    })();
   };
   return (
     <main className="page-library index-view library-view trash-view">
       {onSelectTab ? (
         <>
-          <h1 className="sr-only">Trash</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="sr-only">
+            Trash
+          </h1>
           <div className="library-workspace-bar">
             <ProjectFilterBar
               projects={projects}
@@ -181,7 +225,9 @@ export function TrashView({
         </>
       ) : (
         <div className="library-heading">
-          <h1>Trash</h1>
+          <h1 ref={headingRef} tabIndex={-1}>
+            Trash
+          </h1>
           <button className="subtle-button" onClick={onBack}>
             Back to pages
           </button>
@@ -225,30 +271,64 @@ export function TrashView({
             <button
               className="subtle-button danger"
               disabled={busy === page.page_id}
-              onClick={() => review(page)}
+              onClick={(event) => review(page, event.currentTarget)}
             >
               <Trash2 size={16} aria-hidden="true" /> Delete permanently
             </button>
-            {preview && preview.page_id === page.page_id && (
-              <div className="access-notice purge-confirmation" role="alertdialog">
-                <p>
-                  <strong>Delete “{preview.title || "Untitled"}” permanently?</strong> This cannot
-                  be undone.
-                </p>
-                <ul>
-                  {purgeSummary(preview).map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-                <button className="danger" disabled={busy === page.page_id} onClick={purge}>
-                  Delete permanently
-                </button>
-                <button onClick={() => setPreview(null)}>Cancel</button>
-              </div>
-            )}
           </li>
         ))}
       </ul>
+      {preview && (
+        <ContainerDialog
+          id="purge-page-dialog-title"
+          title={`Delete “${preview.title || "Untitled"}”`}
+          className="purge-confirmation"
+          role="alertdialog"
+          describedBy="purge-page-dialog-desc"
+          busy={busy === preview.page_id}
+          returnFocus={() =>
+            returnFocus.current?.isConnected ? returnFocus.current : headingRef.current
+          }
+          dispatch={({ type }) => {
+            if (type === "close") closePreview();
+          }}
+        >
+          <div className="container-form">
+            <p id="purge-page-dialog-desc" className="dialog-lead">
+              Delete <strong>“{preview.title || "Untitled"}”</strong> permanently? This cannot be
+              undone.
+            </p>
+            <ul className="dialog-impact-list">
+              {purgeSummary(preview).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            {purgeError && (
+              <p role="alert" className="error">
+                {purgeError}
+              </p>
+            )}
+            <div className="container-actions">
+              <button
+                type="button"
+                className="subtle-button"
+                disabled={busy === preview.page_id}
+                onClick={closePreview}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary danger-action"
+                disabled={busy === preview.page_id}
+                onClick={purge}
+              >
+                {busy === preview.page_id ? "Deleting…" : "Delete permanently"}
+              </button>
+            </div>
+          </div>
+        </ContainerDialog>
+      )}
     </main>
   );
 }

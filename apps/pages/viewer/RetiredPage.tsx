@@ -49,7 +49,7 @@ export function RetiredPage({
       : RETIRING_COPY;
   return (
     <main className="welcome retired-page">
-      <div className="access-notice retired-notice" role={failed ? "alert" : "status"}>
+      <div className="access-notice" role={failed ? "alert" : "status"}>
         <h1>{session.deleted ? "This Page was deleted" : "You no longer have access"}</h1>
         <p>
           {session.deleted
@@ -58,20 +58,26 @@ export function RetiredPage({
         </p>
         {copies > 0 && <p>{status}</p>}
         {failed && session.retireProblem && <p className="muted">{session.retireProblem}</p>}
-        {failed && (
-          <button type="button" onClick={onRetry}>
-            Try again
+        <div className="notice-actions">
+          {failed && (
+            <button type="button" className="primary" onClick={onRetry}>
+              Try again
+            </button>
+          )}
+          {copies > 0 && (
+            <button
+              type="button"
+              className="subtle-button"
+              onClick={() => onDownload(undefined, { bundle: true })}
+            >
+              <Download size={15} aria-hidden="true" />
+              {copies === 1 ? "Download local copy" : `Download ${copies} local copies`}
+            </button>
+          )}
+          <button type="button" className="subtle-button" onClick={onHome}>
+            Back to your Pages
           </button>
-        )}
-        {copies > 0 && (
-          <button type="button" onClick={() => onDownload(undefined, { bundle: true })}>
-            <Download size={15} aria-hidden="true" />
-            {copies === 1 ? "Download local copy" : `Download ${copies} local copies`}
-          </button>
-        )}
-        <button type="button" className="subtle-button" onClick={onHome}>
-          Back to your Pages
-        </button>
+        </div>
       </div>
     </main>
   );
