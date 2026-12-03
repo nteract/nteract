@@ -9,7 +9,7 @@ import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mj
 import { authenticate } from "./auth.ts";
 import worker, { Page } from "./index.ts";
 import { kiloIdentity, kiloSignIn } from "./kilo-config.ts";
-import { exchangeKiloToken, KILO_EXCHANGE_PATH } from "./kilo-exchange.ts";
+import { exchangeKiloToken, KILO_EXCHANGE_PATH, MAX_BODY_BYTES } from "./kilo-exchange.ts";
 import { kiloToken, MAX_KILO_TOKEN_LENGTH, unverifiedClaims } from "./kilo-token.ts";
 import { receiptKey } from "./operation-journal.ts";
 import { plainStub } from "./plain-stub.mjs";
@@ -116,6 +116,7 @@ test("only a token for this deployment's audience and purpose goes to Kilo", asy
     "a.!!!.c",
     `x.${Buffer.from("{").toString("base64url")}.y`,
     "z".repeat(5000),
+    "z".repeat(MAX_KILO_TOKEN_LENGTH + 1),
   ])
     await assert.rejects(authenticate(request(token), env), { status: 401 });
   // The prefixes Pages issues keep their own branches.
@@ -151,6 +152,10 @@ test("only a Pages-dev UTS tools token is forwarded, and only Kilo's answer conf
     [token({ scope: "pages-dev:profile.read" }), env],
     [token({}, { ...header, typ: "JWT" }), env],
     [token({}, { ...header, alg: "HS256" }), env],
+    [token({}, { ...header, alg: "none" }), env],
+    [token({}, { ...header, alg: "RS256" }), env],
+    [token({}, { ...header, alg: "ES256" }), env],
+    [token({}, { typ: "at+jwt" }), env],
   ]) {
     await assert.rejects(authenticate(request(bearer), deploymentEnv), {
       status: 401,
@@ -194,6 +199,29 @@ test("only a Pages-dev UTS tools token is forwarded, and only Kilo's answer conf
   const nearExpiry = token({ iat: exp - 300, exp });
   kilo.respond(accept);
   assert.equal((await authenticate(request(nearExpiry), env)).expiresAt, exp * 1000);
+
+  // ML-DSA-65 (4,412-char signature) and ML-DSA-87 (6,170-char signature) UTS
+  // tokens exceed 4,096 chars and are forwarded to Kilo's exchange.
+  for (const [alg, sigLen] of [
+    ["ML-DSA-65", 4412],
+    ["ML-DSA-87", 6170],
+  ]) {
+    const pqToken = token({}, { alg, typ: "at+jwt" }, "A".repeat(sigLen));
+    assert.ok(pqToken.length > 4096 && pqToken.length <= MAX_KILO_TOKEN_LENGTH, alg);
+    const selected = kiloToken(env, request(pqToken), pqToken);
+    assert.equal(selected?.uts, true, alg);
+    kilo.respond(accept);
+    const pqIdentity = await authenticate(request(pqToken), env);
+    assert.equal(pqIdentity.principal, `user:kilo:${encodeURIComponent(holder.id)}`, alg);
+    assert.equal(kilo.exchanges().at(-1)?.token, pqToken, alg);
+  }
+
+  // Exact MAX_KILO_TOKEN_LENGTH boundary: accepted at 16,384 chars, refused at 16,385.
+  const pqPrefix = `${encode({ alg: "ML-DSA-87", typ: "at+jwt" })}.${encode(claims)}.`;
+  const exactCapToken = `${pqPrefix}${"A".repeat(MAX_KILO_TOKEN_LENGTH - pqPrefix.length)}`;
+  assert.equal(exactCapToken.length, MAX_KILO_TOKEN_LENGTH);
+  assert.equal(kiloToken(env, request(exactCapToken), exactCapToken)?.uts, true);
+  assert.equal(kiloToken(env, request(`${exactCapToken}A`), `${exactCapToken}A`), null);
 });
 
 test("on a deployment without Kilo sign-in a Kilo token is an API key, as before", async (t) => {
@@ -437,7 +465,10 @@ test("Kilo's refusals reach the caller as codes, and nothing of the token or Kil
     ["410", json(410, { error: "invalid_token" }), 503, "sign_in_unavailable"],
     [
       "400 over the size limit",
-      json(400, { error: "invalid_token", detail: leak.repeat(1000) }),
+      json(400, {
+        error: "invalid_token",
+        detail: leak.repeat(Math.ceil(MAX_BODY_BYTES / leak.length) + 1),
+      }),
       503,
       "sign_in_unavailable",
     ],
@@ -459,7 +490,9 @@ test("Kilo's refusals reach the caller as codes, and nothing of the token or Kil
     ["not json", (req, res) => res.writeHead(200).end(leak), 503, "sign_in_unavailable"],
     [
       "over the size limit",
-      json(200, { user: { id: "x", name: leak.repeat(1000) } }),
+      json(200, {
+        user: { id: "x", name: leak.repeat(Math.ceil(MAX_BODY_BYTES / leak.length) + 1) },
+      }),
       503,
       "sign_in_unavailable",
     ],

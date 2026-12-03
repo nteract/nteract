@@ -13,7 +13,12 @@ import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mj
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import { authenticate } from "./auth.ts";
 import { companyViewDomains, verifiedCompanyDomains } from "./domain-access.ts";
-import { exchangeKiloCode, exchangeKiloToken, KiloProtocolError } from "./kilo-exchange.ts";
+import {
+  exchangeKiloCode,
+  exchangeKiloToken,
+  KiloProtocolError,
+  MAX_BODY_BYTES,
+} from "./kilo-exchange.ts";
 import { handleKiloSignIn } from "./kilo-handoff.ts";
 import { handleOAuth } from "./oauth.ts";
 import { quotaEvidence } from "./page-quota.ts";
@@ -444,7 +449,7 @@ test("an address that lowercases past the limit is no address, and matches no in
 });
 
 test("an answer over the body limit is refused whatever field makes it large", async (t) => {
-  const MAX_BODY_BYTES = 16 * 1024;
+  assert.equal(MAX_BODY_BYTES, 32 * 1024);
   // An answer of exactly `bytes` bytes whose verified_email is unusable.
   const sized = (bytes) => {
     const shape = (filler) => ({

@@ -58,8 +58,14 @@ export type KiloTokenAccount = Readonly<{
 
 /** The `tokenPurpose` Kilo gives a token minted for an agent. */
 export const KILO_TOKEN_PURPOSE = "delegated-workload";
-/** The longest token Kilo mints. A longer bearer is not a Kilo token. */
-export const MAX_KILO_TOKEN_LENGTH = 4096;
+/** The longest token Kilo mints (fits ML-DSA-65/87 JWTs). A longer bearer is not a Kilo token. */
+export const MAX_KILO_TOKEN_LENGTH = 16 * 1024;
+/** Asymmetric signing algorithms accepted by the UTS `at+jwt` classifier. */
+export const UTS_SIGNING_ALGORITHMS: ReadonlySet<string> = new Set([
+  "EdDSA",
+  "ML-DSA-65",
+  "ML-DSA-87",
+]);
 const JWT = /^[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+$/;
 const UTS_AUDIENCE = "pages-dev";
 const UTS_SCOPE = "pages-dev:tools.use";
@@ -134,7 +140,10 @@ export function kiloToken(
     claims.aud === UTS_AUDIENCE && claims.scope === UTS_SCOPE
       ? unverifiedJsonObject(token.slice(0, token.indexOf(".")))
       : null;
-  const uts = header?.alg === "EdDSA" && header.typ === "at+jwt";
+  const uts =
+    typeof header?.alg === "string" &&
+    UTS_SIGNING_ALGORITHMS.has(header.alg) &&
+    header.typ === "at+jwt";
   if (!uts && claims.tokenPurpose !== KILO_TOKEN_PURPOSE) return null;
   const config = kiloSignIn(env, request);
   if (!config || claims.aud !== config.audience) return null;
