@@ -304,6 +304,7 @@ const D3_STUB_RUNTIME = [
 function stubModule(specifier) {
   const isPlot = specifier === "@observablehq/plot";
   const isD3 = specifier === "d3";
+  const isPlotly = specifier === "plotly.js";
   const lines = [
     "function makePlotFigure() {",
     "  if (!globalThis.document) return makeProxy('@observablehq/plot.figure');",
@@ -336,6 +337,40 @@ function stubModule(specifier) {
     lines.push(
       "const _plotOverrides = { plot: () => makePlotFigure() };",
       "const p = new Proxy(baseProxy, { get(t, prop) { return Object.prototype.hasOwnProperty.call(_plotOverrides, prop) ? _plotOverrides[prop] : t[prop]; } });",
+    );
+  } else if (isPlotly) {
+    lines.push(
+      "function _resolvePlotlyTarget(target) {",
+      "  if (typeof target === 'string') return globalThis.document?.getElementById?.(target) ?? null;",
+      "  return target ?? null;",
+      "}",
+      "function _mountPlotly(target) {",
+      "  const host = _resolvePlotlyTarget(target);",
+      "  if (host && globalThis.document) {",
+      "    if (!host.querySelector?.('.js-plotly-plot')) {",
+      "      const plotDiv = globalThis.document.createElement('div');",
+      "      plotDiv.className = 'js-plotly-plot';",
+      "      host.appendChild?.(plotDiv);",
+      "    }",
+      "  }",
+      "  return Promise.resolve(host ?? target);",
+      "}",
+      "function _purgePlotly(target) {",
+      "  const host = _resolvePlotlyTarget(target);",
+      "  if (host?.querySelectorAll) {",
+      "    for (const node of [...host.querySelectorAll('.js-plotly-plot')]) node.remove?.();",
+      "  }",
+      "}",
+      "const _plotlyOverrides = {",
+      "  newPlot: (target) => _mountPlotly(target),",
+      "  react: (target) => _mountPlotly(target),",
+      "  restyle: (target) => Promise.resolve(_resolvePlotlyTarget(target) ?? target),",
+      "  relayout: (target) => Promise.resolve(_resolvePlotlyTarget(target) ?? target),",
+      "  update: (target) => Promise.resolve(_resolvePlotlyTarget(target) ?? target),",
+      "  purge: (target) => _purgePlotly(target),",
+      "  Plots: { resize: (target) => Promise.resolve(_resolvePlotlyTarget(target) ?? target) },",
+      "};",
+      "const p = new Proxy(baseProxy, { get(t, prop) { return Object.prototype.hasOwnProperty.call(_plotlyOverrides, prop) ? _plotlyOverrides[prop] : t[prop]; } });",
     );
   } else {
     lines.push("const p = baseProxy;");

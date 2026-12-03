@@ -469,16 +469,28 @@ export function validateSourceOperation(op: unknown): SourceOperation {
   if (!isMap(op) || (op.op !== "set_source" && op.op !== "delete_source"))
     fail("invalid_source", "Not a source operation");
   const fields = op.op === "delete_source" ? DELETE_FIELDS : FIELDS;
-  const unknown = Object.keys(op).find((field) => !fields.includes(field));
-  if (unknown) {
-    if (op.op === "set_source" && unknown === "type")
-      fail(
-        "invalid_source",
-        "set_source uses media_type (e.g. text/csv, text/javascript), not type",
-      );
-    if (op.op === "set_source" && unknown === "title")
-      fail("invalid_source", "set_source uses name, not title");
-    fail("invalid_source", `${op.op} does not take ${String(unknown).slice(0, 64)}`);
+  const unknowns = Object.keys(op).filter((field) => !fields.includes(field));
+  if (unknowns.length > 0) {
+    if (op.op === "set_source") {
+      if (unknowns.length === 1 && unknowns[0] === "type")
+        fail(
+          "invalid_source",
+          "set_source uses media_type (e.g. text/csv, text/javascript), not type",
+        );
+      if (unknowns.length === 1 && unknowns[0] === "title")
+        fail("invalid_source", "set_source uses name, not title");
+      if (unknowns.length > 1)
+        fail(
+          "invalid_source",
+          `set_source does not take ${unknowns
+            .slice(0, 6)
+            .map((k) => String(k).slice(0, 64))
+            .join(
+              ", ",
+            )}; only pass op, source_id, name?, source_revision?, and either text + media_type or asset_id`,
+        );
+    }
+    fail("invalid_source", `${op.op} does not take ${String(unknowns[0]).slice(0, 64)}`);
   }
   if (!validSourceId(op.source_id))
     fail(

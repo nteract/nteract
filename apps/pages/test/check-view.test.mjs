@@ -378,6 +378,30 @@ test("check-view.mjs offline stubs cover Plot and d3 named exports and DOM-backe
   const d3Report = JSON.parse(rD3.stdout);
   assert.equal(d3Report.ok, true, JSON.stringify(d3Report));
   assert.deepEqual(d3Report.warnings, []);
+
+  // Plotly: newPlot/react mount a child into el, relayout handles theme updates, and purge cleans up.
+  const plotlyEntry = path.join(dir, "plotly-view.mjs");
+  writeFileSync(
+    plotlyEntry,
+    `import Plotly from "plotly.js";
+     export async function render({ el, signal, host }) {
+       await Plotly.newPlot(el, [{ type: "bar", x: ["a", "b"], y: [1, 2] }], { title: "Demo" });
+       if (!el.querySelector(".js-plotly-plot")) throw new Error("Expected Plotly.newPlot to mount into el");
+       const off = host.onContextChange(({ theme }) => {
+         Plotly.relayout(el, { paper_bgcolor: theme === "dark" ? "#111" : "#fff" });
+       });
+       signal.addEventListener("abort", () => {
+         off();
+         Plotly.purge(el);
+       });
+     }`,
+  );
+  const rPlotly = await runChecker(checker, [plotlyEntry, "--json"]);
+  assert.equal(rPlotly.code, 0, rPlotly.stderr + rPlotly.stdout);
+  const plotlyReport = JSON.parse(rPlotly.stdout);
+  assert.equal(plotlyReport.ok, true, JSON.stringify(plotlyReport));
+  assert.equal(plotlyReport.themeSwitched, true);
+  assert.deepEqual(plotlyReport.warnings, []);
 });
 
 test("the offline checker exposes the pinned optional libraries' ESM exports", async (t) => {
