@@ -248,6 +248,9 @@ test("the exchange keeps a usable proof and signs in without one it can't use", 
       { ...client, code: "code", state: "state" },
     );
   assert.equal((await exchanged(PROOF)).memberSearchProof, PROOF);
+  // A ~7 KB ML-DSA-sized proof fits within MAX_PROOF_LENGTH and MAX_BODY_BYTES.
+  const pqProof = "p".repeat(7000);
+  assert.equal((await exchanged(pqProof)).memberSearchProof, pqProof);
   for (const unusable of [
     undefined,
     null,

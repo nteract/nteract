@@ -1002,7 +1002,7 @@ A Kilo deployment differs in three ways:
   holds proof the account controls it. Pages keeps it only when an invitation
   could name it (the check inviting by email uses); any other value is
   treated as absent and the sign-in still succeeds. The exception is size:
-  Pages refuses any exchange answer over 16 KiB before reading a field, so an
+  Pages refuses any exchange answer over 32 KiB before reading a field, so an
   answer made that large by `verified_email` fails the browser sign-in
   (`kilo_protocol_error`) and the token exchange (503
   `sign_in_unavailable`). Without a usable address, invitations by email
@@ -1040,9 +1040,12 @@ Kilo's agent harness (a CLI or cloud agent with a Kilo session and no browser)
 gets a token from Kilo (`POST /api/auth/resource-token` with this deployment's
 audience) and sends it as `Authorization: Bearer <token>`. The token is an
 HS256 JWT that Kilo signs with a key Pages never holds. It lives five minutes,
-is at most 4,096 characters, and its claims are `version`, `kiloUserId`, `env`,
+is at most 16,384 characters, and its claims are `version`, `kiloUserId`, `env`,
 `aud` (the deployment's audience), `iat`, `exp`,
-`tokenPurpose: "delegated-workload"` and `credentialExchange: false`.
+`tokenPurpose: "delegated-workload"` and `credentialExchange: false`. On
+`pages-dev`, the classifier also forwards UTS `at+jwt` tokens with
+`scope: "pages-dev:tools.use"` whose protected header `alg` is in
+`EdDSA`, `ML-DSA-65`, or `ML-DSA-87`.
 
 A deployment needs nothing new: the same three `PAGES_KILO_*` settings. Pages
 treats a bearer as a Kilo token when it is a three-part JWT whose unverified

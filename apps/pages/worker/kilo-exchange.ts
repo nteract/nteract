@@ -18,7 +18,7 @@
  * invitation address (inviteEmail in invite-email.ts) is treated as absent
  * and the sign-in goes ahead without one: an unusable value in the field
  * never locks a person out. The one exception is size: an answer over
- * `MAX_BODY_BYTES` (16 KiB) is refused before any field is read, whatever
+ * `MAX_BODY_BYTES` (32 KiB) is refused before any field is read, whatever
  * makes it large. `organizations` is read the same way: entries Pages can't
  * use are dropped and never fail a sign-in (`kiloOrganizations`).
  * `member_search_proof` is optional too: Kilo's signed statement that this
@@ -59,12 +59,12 @@ export const KILO_CALLBACK_PATH = "/api/auth/kilo/callback";
 /** Where Pages trades a code for the person it names. */
 export const KILO_EXCHANGE_PATH = "/api/pages-auth/exchange";
 
-const MAX_BODY_BYTES = 16 * 1024;
+export const MAX_BODY_BYTES = 32 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_ID_LENGTH = 255;
 const MAX_NAME_LENGTH = 200;
-/** The longest member search proof Pages keeps, as long as Kilo accepts. */
-export const MAX_PROOF_LENGTH = 4096;
+/** The longest member search proof Pages keeps (fits ML-DSA-65/87 proofs). */
+export const MAX_PROOF_LENGTH = 16 * 1024;
 /** The most organizations Pages keeps from one answer, in Kilo's order. */
 export const MAX_ORGANIZATIONS = 50;
 
