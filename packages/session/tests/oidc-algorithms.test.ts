@@ -347,7 +347,60 @@ describe("OIDC signing algorithm policy", () => {
     }
   });
 
-  it("maps cross-realm NotSupportedError to 503 and fails server OIDC before spending refresh tokens", async () => {
+  it("enforces AKP JWK selection rules on any Node version without skipping", async () => {
+    resetOidcSigningAlgorithmSupportCache();
+    const fakeKey = {} as CryptoKey;
+    const importSpy = vi.spyOn(crypto.subtle, "importKey").mockResolvedValue(fakeKey);
+    const verifySpy = vi.spyOn(crypto.subtle, "verify").mockResolvedValue(false);
+    try {
+      const token = `${b64(JSON.stringify({ alg: "ML-DSA-65", kid: "pq-1" }))}.${b64(JSON.stringify(idTokenClaims()))}.${b64("sig")}`;
+      const noKidToken = `${b64(JSON.stringify({ alg: "ML-DSA-65" }))}.${b64(JSON.stringify(idTokenClaims()))}.${b64("sig")}`;
+      const validAkp = { kty: "AKP", alg: "ML-DSA-65", pub: "A".repeat(2603), kid: "pq-1" };
+      const secondAkp = { kty: "AKP", alg: "ML-DSA-65", pub: "B".repeat(2603), kid: "pq-2" };
+
+      for (const badKey of [
+        { kty: "AKP", pub: "A".repeat(2603), kid: "pq-1" },
+        { kty: "AKP", alg: "ML-DSA-87", pub: "A".repeat(2603), kid: "pq-1" },
+        { kty: "AKP", alg: "ML-DSA-65", pub: "", kid: "pq-1" },
+        { kty: "AKP", alg: "ML-DSA-65", pub: "A".repeat(2603), priv: "secret", kid: "pq-1" },
+        { kty: "RSA", alg: "ML-DSA-65", n: "abc", e: "AQAB", kid: "pq-1" },
+      ]) {
+        await assert.rejects(
+          verifyOidcJwtSignature(token, {
+            issuer: ISSUER,
+            clientId: CLIENT_ID,
+            jwksJson: JSON.stringify({ keys: [badKey] }),
+            signingAlgorithms: "ML-DSA-65",
+          }),
+          (error: unknown) =>
+            error instanceof AuthError &&
+            error.status === 401 &&
+            error.message === "OIDC signing key was not found",
+        );
+      }
+
+      // Multi-key AKP JWKS without `kid` fails with 401 before calling verify.
+      await assert.rejects(
+        verifyOidcJwtSignature(noKidToken, {
+          issuer: ISSUER,
+          clientId: CLIENT_ID,
+          jwksJson: JSON.stringify({ keys: [validAkp, secondAkp] }),
+          signingAlgorithms: "ML-DSA-65",
+        }),
+        (error: unknown) =>
+          error instanceof AuthError &&
+          error.status === 401 &&
+          error.message === "OIDC signing key identifier is required",
+      );
+      assert.equal(verifySpy.mock.calls.length, 0);
+    } finally {
+      importSpy.mockRestore();
+      verifySpy.mockRestore();
+      resetOidcSigningAlgorithmSupportCache();
+    }
+  });
+
+  it("maps NotSupportedError and DataError probes to 503 and fails server OIDC before spending refresh tokens", async () => {
     resetOidcSigningAlgorithmSupportCache();
     const originalImportKey = crypto.subtle.importKey.bind(crypto.subtle);
     const originalFetch = globalThis.fetch;
@@ -364,6 +417,11 @@ describe("OIDC signing algorithm policy", () => {
         err.name = "NotSupportedError";
         throw err;
       }
+      if (algorithm === "ML-DSA-87") {
+        const err = new Error("AKP JWK format rejected");
+        err.name = "DataError";
+        throw err;
+      }
       return originalImportKey(
         format as "jwk",
         keyData as JsonWebKey,
@@ -374,21 +432,25 @@ describe("OIDC signing algorithm policy", () => {
     }) as typeof crypto.subtle.importKey);
 
     try {
-      const fakePqToken = `${b64(JSON.stringify({ alg: "ML-DSA-65", kid: "pq-1" }))}.${b64(JSON.stringify(idTokenClaims()))}.${b64("sig")}`;
-      await assert.rejects(
-        verifyOidcJwtSignature(fakePqToken, {
-          issuer: ISSUER,
-          clientId: CLIENT_ID,
-          jwksJson: JSON.stringify({
-            keys: [{ kty: "AKP", alg: "ML-DSA-65", pub: "A".repeat(2603), kid: "pq-1" }],
+      for (const alg of ["ML-DSA-65", "ML-DSA-87"] as const) {
+        const pubLen = alg === "ML-DSA-65" ? 2603 : 3456;
+        const fakePqToken = `${b64(JSON.stringify({ alg, kid: "pq-1" }))}.${b64(JSON.stringify(idTokenClaims()))}.${b64("sig")}`;
+        await assert.rejects(
+          verifyOidcJwtSignature(fakePqToken, {
+            issuer: ISSUER,
+            clientId: CLIENT_ID,
+            jwksJson: JSON.stringify({
+              keys: [{ kty: "AKP", alg, pub: "A".repeat(pubLen), kid: "pq-1" }],
+            }),
+            signingAlgorithms: alg,
           }),
-          signingAlgorithms: "ML-DSA-65",
-        }),
-        (error: unknown) =>
-          error instanceof AuthError &&
-          error.status === 503 &&
-          error.message === "OIDC signing algorithm is unavailable in this runtime",
-      );
+          (error: unknown) =>
+            error instanceof AuthError &&
+            error.status === 503 &&
+            error.message === "OIDC signing algorithm is unavailable in this runtime",
+          alg,
+        );
+      }
 
       let fetchCalls = 0;
       globalThis.fetch = (async () => {

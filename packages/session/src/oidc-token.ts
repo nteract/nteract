@@ -128,8 +128,9 @@ function errorName(error: unknown): string | undefined {
   return undefined;
 }
 
-function isNotSupportedError(error: unknown): boolean {
-  return errorName(error) === "NotSupportedError";
+function isUnsupportedAlgorithmError(error: unknown): boolean {
+  const name = errorName(error);
+  return name === "NotSupportedError" || name === "DataError";
 }
 
 /**
@@ -174,15 +175,9 @@ export async function assertOidcSigningAlgorithmsSupported(
       );
       algorithmSupportCache.set(alg, true);
     } catch (error) {
-      if (isNotSupportedError(error)) {
+      if (isUnsupportedAlgorithmError(error)) {
         algorithmSupportCache.set(alg, false);
         throw new AuthError("OIDC signing algorithm is unavailable in this runtime", 503);
-      }
-      // DataError means the runtime recognizes the algorithm and AKP format but
-      // rejected the zero-byte probe key material.
-      if (errorName(error) === "DataError") {
-        algorithmSupportCache.set(alg, true);
-        continue;
       }
       throw error;
     }
@@ -313,16 +308,26 @@ export async function verifyOidcJwtSignature(
   }
   await assertOidcSigningAlgorithmsSupported([alg]);
 
-  let jwks = await loadOidcJwks(config);
+  const jwks = await loadOidcJwks(config);
   let keys = selectJwks(jwks, header, alg);
   if (keys.length === 0 && !config.jwksJson?.trim()) {
     const now = Date.now();
     const lastRefresh = jwksRefreshCooldown.get(config.issuer) ?? 0;
     if (now - lastRefresh >= JWKS_MISS_REFRESH_COOLDOWN_MS) {
       jwksRefreshCooldown.set(config.issuer, now);
-      jwksLookup.evict(config.issuer, jwks);
-      jwks = await loadOidcJwks(config);
-      keys = selectJwks(jwks, header, alg);
+      // Fetch before evicting so a transient JWKS outage on an unknown `kid`
+      // never drops a healthy cached key set.
+      try {
+        const fresh = await fetchRemoteOidcJwks(config.issuer);
+        jwksLookup.evict(config.issuer, jwks);
+        await jwksLookup.get(config.issuer, async (_signal, startedAt) => ({
+          value: fresh,
+          expiresAt: startedAt + JWKS_CACHE_TTL_MS,
+        }));
+        keys = selectJwks(fresh, header, alg);
+      } catch {
+        // Leave the existing cache intact and fail this token with key-not-found.
+      }
     }
   }
   if (keys.length === 0) {
@@ -366,26 +371,28 @@ function decodeJwt(
   };
 }
 
+async function fetchRemoteOidcJwks(issuer: string): Promise<JsonWebKeySet> {
+  const document = await loadOidcMetadata(issuer);
+  try {
+    const jwksUrl = oidcJwksUrl(document.jwks_uri, issuer);
+    return parseJwks(await fetchOidcDocument(jwksUrl, "JWKS"), "OIDC");
+  } catch (error) {
+    // The key URL came from this document; rediscover on the next attempt.
+    discoveryLookup.evict(issuer, document);
+    throw error;
+  }
+}
+
 async function loadOidcJwks(config: OidcClient): Promise<JsonWebKeySet> {
   if (config.jwksJson?.trim()) {
     return parseJwks(config.jwksJson, "OIDC");
   }
 
   // Both JWT verification and optional UserInfo enrichment share discovery.
-  return jwksLookup.get(config.issuer, async (_signal, startedAt) => {
-    const document = await loadOidcMetadata(config.issuer);
-    try {
-      const jwksUrl = oidcJwksUrl(document.jwks_uri, config.issuer);
-      return {
-        value: parseJwks(await fetchOidcDocument(jwksUrl, "JWKS"), "OIDC"),
-        expiresAt: startedAt + JWKS_CACHE_TTL_MS,
-      };
-    } catch (error) {
-      // The key URL came from this document; rediscover on the next attempt.
-      discoveryLookup.evict(config.issuer, document);
-      throw error;
-    }
-  });
+  return jwksLookup.get(config.issuer, async (_signal, startedAt) => ({
+    value: await fetchRemoteOidcJwks(config.issuer),
+    expiresAt: startedAt + JWKS_CACHE_TTL_MS,
+  }));
 }
 
 export function loadOidcMetadata(issuer: string): Promise<OidcMetadata> {

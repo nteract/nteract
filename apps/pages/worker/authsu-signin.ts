@@ -734,9 +734,7 @@ async function completeLogin(
         const reason =
           authErr.message === "OIDC signing algorithm is unavailable in this runtime"
             ? "signing_algorithm_unavailable"
-            : authErr.message === "OIDC signing algorithm configuration is invalid"
-              ? "signing_algorithm_config_invalid"
-              : "authsu_unavailable";
+            : "authsu_unavailable";
         return finish(signInFailed(503, reason, returnTo));
       }
       if (authErr?.name === "AuthError")
@@ -859,8 +857,9 @@ export function authsuSessionProvider(
             allowMissingNonce: true,
           }).catch((error) => {
             // Only a token that fails identity/claim checks names someone else.
-            // A 5xx AuthError, timeout, or signing-policy mismatch during
-            // rollout is treated as an outage rather than ending the session.
+            // Runtime capability is checked before the token exchange; if a
+            // signing-policy mismatch still surfaces here, treat it as
+            // retryable rather than immediately ending non-rotating sessions.
             const authErr =
               error && typeof error === "object"
                 ? (error as { name?: unknown; status?: unknown; message?: unknown })

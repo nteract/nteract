@@ -34,7 +34,8 @@ typecheck, build, and tests resolve the same package source through the
 
 ## OIDC signing algorithms
 
-OIDC ID and access token verification defaults to `RS256`. Set
+OIDC ID and access token verification defaults to `RS256` and rejects JWTs
+longer than 16,384 characters (`MAX_OIDC_JWT_LENGTH`). Set
 `NOTEBOOK_CLOUD_OIDC_SIGNING_ALGORITHMS` to a comma-separated list of
 `RS256`, `ML-DSA-65`, and `ML-DSA-87` for an issuer migrating to post-quantum
 signatures (Pages' `authsu` adapter reads `PAGES_AUTHSU_SIGNING_ALGORITHMS`):
