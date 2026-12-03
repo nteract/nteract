@@ -7195,6 +7195,11 @@ export class Page {
     if (pending && pageState(this.metadata) === "active") await this.deliverTitleProjection();
   }
 
+  /** One edit time for the Catalog row, the member's check and D1 repair. */
+  catalogContentTime() {
+    return this.contentActivity ? this.contentActivity.value : (this.projectionContentTime ?? null);
+  }
+
   async deliverTitleProjection() {
     // A host still booting, or one that cannot open the document format,
     // has no recorder. Preserve the last edit time on every delivery attempt.
@@ -7281,9 +7286,7 @@ export class Page {
     const keepTime = fanout ? record.keep !== false : false;
     // A failed delivery can resume from any caller, including a member's
     // Catalog check before this host can open the document format.
-    const contentUpdatedAt = this.contentActivity
-      ? this.contentActivity.value
-      : (this.projectionContentTime ?? null);
+    const contentUpdatedAt = this.catalogContentTime();
     const projections = recipients.map((principal) =>
       withTimeout(
         this.env.CATALOGS.getByName(principal).fetch(
@@ -7400,7 +7403,7 @@ export class Page {
         title,
         observedAt: record.observed_at,
         keepTime: record.keep !== false,
-        contentUpdatedAt: this.contentActivity?.value ?? null,
+        contentUpdatedAt: this.catalogContentTime(),
       })
         .catch((error) => logFailure(error, "catalog-index-repair"))
         .finally(() => {
@@ -8107,7 +8110,7 @@ export class Page {
                 at: observation?.observed_at,
                 keep: observation?.keep !== false,
               },
-              contentUpdatedAt: this.contentActivity?.value ?? null,
+              contentUpdatedAt: this.catalogContentTime(),
               formats: formatsReported(this.env),
             },
           ),

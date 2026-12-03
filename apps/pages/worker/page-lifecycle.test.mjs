@@ -414,6 +414,12 @@ for (const recovery of [
         recovery === "fresh nonce" ? { ...restore, nonce: "retry-delivery-fresh" } : restore,
       );
     assert.equal(retry.status, 200);
+    if (recovery === "member Catalog check")
+      assert.equal(
+        retry.body.content_updated_at,
+        contentTime,
+        "the check agrees with the relisted row",
+      );
     await settle(h);
     assert.deepEqual(await f.storage.get("host/title-projection"), original);
     assert.equal(await f.storage.get("host/title-projection/pending"), undefined);
