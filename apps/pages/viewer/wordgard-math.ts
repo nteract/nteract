@@ -181,17 +181,14 @@ const mathEditorEffect = Transaction.Effect.define<MathEditorEvent>();
 function exactInlineMathAt(
   doc: GardState["doc"],
   pos: number,
-): { pos: number; tex: string; display: false } | null {
+): { pos: number; tex: string } | null {
   if (pos < 0 || pos >= doc.length) return null;
   const node = doc.resolve(pos).nodeAfter;
   if (!node?.isLeaf || node.type !== InlineMath) return null;
-  return { pos, tex: String(node.param), display: false };
+  return { pos, tex: String(node.param) };
 }
 
-function inlineMathNear(
-  doc: GardState["doc"],
-  pos: number,
-): { pos: number; tex: string; display: false } | null {
+function inlineMathNear(doc: GardState["doc"], pos: number): { pos: number; tex: string } | null {
   return exactInlineMathAt(doc, pos) ?? exactInlineMathAt(doc, pos - 1);
 }
 
@@ -199,8 +196,8 @@ function findInPlaceInlineReplacement(
   changes: ChangeSet,
   oldPos: number,
   doc: GardState["doc"],
-): { pos: number; tex: string; display: false } | null {
-  let replacement: { pos: number; tex: string; display: false } | null = null;
+): { pos: number; tex: string } | null {
+  let replacement: { pos: number; tex: string } | null = null;
   changes.iterChanges((fromA, toA, fromB, toB) => {
     if (fromA === oldPos && toA === oldPos + 1 && toB - fromB === 1) {
       replacement = exactInlineMathAt(doc, fromB);
@@ -261,7 +258,7 @@ const inlineWidgetEditors = new WeakMap<HTMLElement, Wordgard>();
 /** Return the mounted anchor and live-preview DOM nodes for the active inline equation. */
 export function activeInlineMathTarget(wg: Wordgard): MountedInlineTarget | null {
   const state = wg.state.field(mathEditorField, false);
-  if (!state || !isActiveMathEditor(state) || state.display) return null;
+  if (!state || !isActiveMathEditor(state)) return null;
   const target = activeInlineTargets.get(wg);
   if (!target || target.session !== state.session || !target.anchorEl.isConnected) return null;
   return target;
@@ -352,7 +349,6 @@ export function openMathEditor(
       session: nextMathSession++,
       pos: found.pos,
       tex: found.tex,
-      display: false,
       entrySide: options.entrySide ?? "end",
     }),
     annotations: Transaction.addToHistory.of(false),
@@ -1026,11 +1022,7 @@ export function wordgardMathEditing(): GardState.Extension[] {
 
       // Active inline equation highlight + live preview target.
       const inlineEditing = state.field(mathEditorField);
-      if (
-        isActiveMathEditor(inlineEditing) &&
-        !inlineEditing.display &&
-        inlineEditing.pos !== null
-      ) {
+      if (isActiveMathEditor(inlineEditing) && inlineEditing.pos !== null) {
         entries.push([
           Decoration.Point.shape(
             Elt.mk("span", { class: "pages-equation pages-equation-inline is-editing" }, [

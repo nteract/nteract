@@ -379,7 +379,6 @@ test("inline math mounts active preview target, updates draft live, and commits 
 
     const state = editor.state.field(mathEditorField);
     assert.equal(state.name, "editing");
-    assert.equal(state.display, false);
     const target = activeInlineMathTarget(editor);
     assert.ok(target, "inline active preview target is registered");
 
@@ -462,7 +461,6 @@ test("MathPopover ignores IME composition keys and reserves forceOverwrite for t
       pos: 5,
       originalTex: "x^2",
       draft: "\\text{日本}",
-      display: false,
       entrySide: "end",
       error: null,
       remoteTex: null,

@@ -12,7 +12,6 @@ test("open, edit, and commit an inline equation", () => {
     session: 1,
     pos: 12,
     tex: "x^2",
-    display: false,
   });
   assert.equal(opened.name, "editing");
   assert.equal(opened.pos, 12);
@@ -26,7 +25,6 @@ test("open, edit, and commit an inline equation", () => {
       session: 2,
       pos: 12,
       tex: "x^2",
-      display: false,
     }),
     opened,
   );
@@ -41,7 +39,6 @@ test("open, edit, and commit an inline equation", () => {
     action: "commit",
     pos: 12,
     tex: "x^3",
-    display: false,
   });
 });
 
@@ -51,7 +48,6 @@ test("entrySide is preserved for future caret handoff", () => {
     session: 1,
     pos: 4,
     tex: "\\pi",
-    display: false,
     entrySide: "start",
   });
   assert.equal(opened.name, "editing");
@@ -64,7 +60,6 @@ test("empty draft reverts on blur and fails validation on explicit commit", () =
     session: 1,
     pos: 8,
     tex: "a+b",
-    display: false,
   });
   const cleared = transitionMathEditor(opened, { type: "input", draft: "   " });
 
@@ -74,35 +69,17 @@ test("empty draft reverts on blur and fails validation on explicit commit", () =
   assert.match(explicit.message, /inline equation/);
 });
 
-test("multiline inline draft is rejected while multiline display draft is allowed", () => {
+test("multiline draft is rejected for inline equations", () => {
   const inline = transitionMathEditor(
     transitionMathEditor(initialMathEditor, {
       type: "open",
       session: 1,
       pos: 5,
       tex: "a",
-      display: false,
     }),
     { type: "input", draft: "a\nb" },
   );
   assert.equal(decideMathCommit(inline).action, "invalid");
-
-  const display = transitionMathEditor(
-    transitionMathEditor(initialMathEditor, {
-      type: "open",
-      session: 2,
-      pos: 5,
-      tex: "a",
-      display: true,
-    }),
-    { type: "input", draft: "a \\\\\nb" },
-  );
-  assert.deepEqual(decideMathCommit(display), {
-    action: "commit",
-    pos: 5,
-    tex: "a \\\\\nb",
-    display: true,
-  });
 });
 
 test("unrelated doc changes remap pos without losing draft or flipping to conflict", () => {
@@ -112,7 +89,6 @@ test("unrelated doc changes remap pos without losing draft or flipping to confli
       session: 1,
       pos: 10,
       tex: "x^2",
-      display: true,
     }),
     { type: "input", draft: "x^3" },
   );
@@ -138,7 +114,6 @@ test("remote edit to an untouched equation adopts the new source", () => {
     session: 1,
     pos: 10,
     tex: "x^2",
-    display: false,
   });
   const adopted = transitionMathEditor(opened, {
     type: "docChanged",
@@ -158,7 +133,6 @@ test("remote edit to a dirty equation enters conflict and supports explicit over
       session: 1,
       pos: 10,
       tex: "x^2",
-      display: true,
     }),
     { type: "input", draft: "x^3" },
   );
@@ -180,7 +154,6 @@ test("remote edit to a dirty equation enters conflict and supports explicit over
     action: "commit",
     pos: 10,
     tex: "x^3",
-    display: true,
   });
 });
 
@@ -190,7 +163,6 @@ test("remote deletion closes untouched editor and flags conflict with null pos w
     session: 1,
     pos: 10,
     tex: "x^2",
-    display: false,
   });
   assert.deepEqual(
     transitionMathEditor(untouched, { type: "docChanged", nextPos: null, currentTex: null }),
@@ -216,7 +188,6 @@ test("readOnly true closes active editing state", () => {
     session: 1,
     pos: 10,
     tex: "x^2",
-    display: true,
   });
   assert.equal(transitionMathEditor(opened, { type: "readOnly", readOnly: false }), opened);
   assert.deepEqual(
@@ -231,7 +202,6 @@ test("implicit commit rejects a syntax error when dirty, but closes if unchanged
     session: 1,
     pos: 10,
     tex: "\\frac{1}{2}",
-    display: true,
   });
   const broken = transitionMathEditor(opened, { type: "input", draft: "\\frac{" });
   assert.deepEqual(
@@ -250,7 +220,7 @@ test("implicit commit rejects a syntax error when dirty, but closes if unchanged
       syntaxError: "Expected '}', got 'EOF'",
       rejectSyntaxError: false,
     }),
-    { action: "commit", pos: 10, tex: "\\frac{", display: true },
+    { action: "commit", pos: 10, tex: "\\frac{" },
   );
 
   // Opening an already-broken equation and clicking away without edits closes cleanly.
@@ -259,7 +229,6 @@ test("implicit commit rejects a syntax error when dirty, but closes if unchanged
     session: 2,
     pos: 10,
     tex: "\\frac{",
-    display: true,
   });
   assert.deepEqual(
     decideMathCommit(preBroken, {

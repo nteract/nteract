@@ -1,13 +1,10 @@
-// Pure state machine for editing an inline or display LaTeX equation leaf.
+// Pure state machine for editing an inline LaTeX equation leaf (`$…$`).
 //
 // States:
-//   idle      no equation is open for editing
-//   editing   one equation leaf at `pos` is open; `draft` holds the local source
+//   idle      no inline equation is open for editing
+//   editing   one inline equation leaf at `pos` is open; `draft` holds the local source
 //   conflict  a remote or external edit changed or removed the open equation
 //             while `draft` had unsaved local edits
-//
-// Both the hybrid editor (in-place display card + anchored inline popover) and
-// a future inline source-reveal editor share this lifecycle and `entrySide`.
 import { validEquation } from "../model/math-nodes.ts";
 
 export type MathEntrySide = "start" | "end";
@@ -22,7 +19,6 @@ export type ActiveMathEditorState = Readonly<{
   pos: number | null;
   originalTex: string;
   draft: string;
-  display: boolean;
   entrySide: MathEntrySide;
   error: string | null;
   remoteTex: string | null;
@@ -36,7 +32,6 @@ export type MathEditorEvent =
       session: number;
       pos: number;
       tex: string;
-      display: boolean;
       entrySide?: MathEntrySide;
     }
   | { type: "input"; draft: string }
@@ -46,7 +41,7 @@ export type MathEditorEvent =
   | { type: "close" };
 
 export type MathCommitDecision =
-  | { action: "commit"; pos: number; tex: string; display: boolean }
+  | { action: "commit"; pos: number; tex: string }
   | { action: "close" }
   | { action: "invalid"; message: string }
   | { action: "conflict" };
@@ -57,8 +52,8 @@ export function isActiveMathEditor(state: MathEditorState): state is ActiveMathE
   return state.name !== "idle";
 }
 
-export function invalidEquationMessage(display: boolean): string {
-  return display ? "Enter a LaTeX equation." : "Enter an inline equation on one line.";
+export function invalidEquationMessage(): string {
+  return "Enter an inline equation on one line.";
 }
 
 export function transitionMathEditor(
@@ -70,12 +65,7 @@ export function transitionMathEditor(
   switch (event.type) {
     case "open": {
       const entrySide: MathEntrySide = event.entrySide ?? "end";
-      if (
-        state.name === "editing" &&
-        state.pos === event.pos &&
-        state.originalTex === event.tex &&
-        state.display === event.display
-      ) {
+      if (state.name === "editing" && state.pos === event.pos && state.originalTex === event.tex) {
         return state;
       }
       return {
@@ -84,7 +74,6 @@ export function transitionMathEditor(
         pos: event.pos,
         originalTex: event.tex,
         draft: event.tex,
-        display: event.display,
         entrySide,
         error: null,
         remoteTex: null,
@@ -208,15 +197,15 @@ export function decideMathCommit(
   if (!state.draft.trim()) {
     return allowEmptyRevert
       ? { action: "close" }
-      : { action: "invalid", message: invalidEquationMessage(state.display) };
+      : { action: "invalid", message: invalidEquationMessage() };
   }
 
   if (state.name === "editing" && state.draft === state.originalTex) {
     return { action: "close" };
   }
 
-  if (!validEquation(state.draft, !state.display)) {
-    return { action: "invalid", message: invalidEquationMessage(state.display) };
+  if (!validEquation(state.draft, true)) {
+    return { action: "invalid", message: invalidEquationMessage() };
   }
 
   if (rejectSyntaxError && syntaxError) {
@@ -227,6 +216,5 @@ export function decideMathCommit(
     action: "commit",
     pos: state.pos,
     tex: state.draft,
-    display: state.display,
   };
 }
