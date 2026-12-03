@@ -12,11 +12,13 @@ export async function emptyStateArt(request: Request, url: URL, env: LibraryCata
   const configured = env[`PAGES_EMPTY_STATE_${state.toUpperCase()}_URL`];
   if (!url.searchParams.has("default") && typeof configured === "string") {
     const asset = URL.parse(configured);
+    const origin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN;
+    const publicOrigin = typeof origin === "string" ? URL.parse(origin)?.origin : undefined;
     if (
       asset?.protocol === "https:" &&
       !asset.username &&
       !asset.password &&
-      !(asset.origin === url.origin && paths.has(asset.pathname))
+      !(paths.has(asset.pathname) && (asset.origin === url.origin || asset.origin === publicOrigin))
     )
       return new Response(null, {
         status: 302,

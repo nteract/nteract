@@ -894,7 +894,11 @@ test("a new view keeps the results in place: no status line above them, and one 
   assert.equal(body.querySelector(".sr-only[role=status]").textContent, "");
   const empty = body.querySelector(".library-state .library-empty");
   assert.equal(empty.textContent, "Nothing is shared with you yet.");
-  assert.equal(body.querySelector(".empty-state-art").getAttribute("src"), "/empty-shared.webp");
+  const art = body.querySelector(".empty-state-art");
+  assert.equal(art.getAttribute("src"), "/empty-shared.webp");
+  assert.equal(art.getAttribute("referrerpolicy"), "no-referrer");
+  art.dispatchEvent(new window.Event("error"));
+  assert.equal(art.getAttribute("src"), "/empty-shared.webp?default");
 
   // Back to All: nothing to dim, so Loading… takes the empty message's box.
   await click(tab(host, "All"));
