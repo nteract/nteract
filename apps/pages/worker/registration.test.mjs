@@ -844,3 +844,12 @@ test("an interrupted Dashboard asset write leaves quota available for another st
   const focus = await tool("create_page", { starter: "focus", nonce: "choose-focus" });
   assert.equal(focus.status, 200, await focus.text());
 });
+
+test("registration rejects the create-only starter argument before reserving a Page", async (t) => {
+  const f = await fixture(t);
+  const { args } = registration();
+  const response = await f.send({ ...args, starter: "focus" });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, "invalid_arguments");
+  assert.equal(f.pages.size, 0);
+});

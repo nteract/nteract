@@ -1313,6 +1313,8 @@ export class Catalog {
           );
       }
       if (registering) {
+        if (args.starter !== undefined)
+          throw new HttpError(400, "Only create_page accepts a starter", "invalid_arguments");
         requireRegistrationAccount(args, identity);
         // A retry of a registration this Catalog already recorded resends the
         // bytes the browser saved with the draft, which this build may no
