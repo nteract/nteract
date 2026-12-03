@@ -310,7 +310,12 @@ test("a trashed Page retries D1 retirement on boot and remembers the acknowledge
   await boot(h, { type: "boot" }, { check: false });
   assert.equal(await h.f.storage.get(ackKey), undefined);
   batch.mock.restore();
-  await boot(h, { type: "boot" }, { check: false });
+  // The D1 projection can recover even if the document repository cannot.
+  const restarting = h.f.build(await h.f.storage.get("host/document"));
+  restarting.initializeRepo = async () => {
+    throw Error("repository unavailable");
+  };
+  await assert.rejects(restarting.bootHost(), /repository unavailable/);
   assert.deepEqual(row(), { state: "trashed", lifecycle_revision: 1 });
   assert.deepEqual(await h.f.storage.get(ackKey), { epoch: "lifecycle-drive", revision: 1 });
   const writes = t.mock.method(h.db, "batch");

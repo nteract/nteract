@@ -4963,6 +4963,12 @@ export class Page {
     // Looking up an unknown page must not create plain storage or a repo.
     if (!this.metadata && !creation) return;
     if (creation && this.metadata) logCreationIntentConflict(creation.metadata, this.metadata);
+    // Trash retirement needs only the durable record. A document or comment
+    // repository that cannot open must not leave the index listing it active.
+    if (this.metadata && pageState(this.metadata) === "trashed") {
+      await this.retireCatalogIndex(this.metadata);
+      this.assertNotAbandoned();
+    }
     await this.initializeRepo(this.metadata ?? creation?.metadata);
     this.assertNotAbandoned();
     // The commit phase lived only in memory: the durable record and any
@@ -4973,8 +4979,6 @@ export class Page {
       creation: creation ? recordOf(creation.metadata) : null,
     });
     await this.applyLifecycle(effects, { intent: creation });
-    if (this.metadata && pageState(this.metadata) === "trashed")
-      await this.retireCatalogIndex(this.metadata);
   }
 
   /** Wait until the host is booted, starting the boot if nothing has. Throws
