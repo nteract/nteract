@@ -1,3 +1,4 @@
+import { EmptyStateArt } from "./EmptyStateArt.tsx";
 import { exceptionMessage } from "./error-message.ts";
 import { useEffect, useRef, useState } from "react";
 import { FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
@@ -233,17 +234,24 @@ export function TrashView({
           </button>
         </div>
       )}
-      <p className="muted trash-intro">
-        Pages in Trash are hidden from collaborators. Restore a Page to bring it back with its
-        comments and sharing. Pages stay here until you restore or delete them.
-      </p>
+      {pages?.length !== 0 && (
+        <p className="muted trash-intro">
+          Pages in Trash are hidden from collaborators. Restore a Page to bring it back with its
+          comments and sharing. Pages stay here until you restore or delete them.
+        </p>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
       {pages === null && !error && <p role="status">Loading…</p>}
-      {pages?.length === 0 && <p className="muted">Trash is empty.</p>}
+      {pages?.length === 0 && !error && (
+        <p className="muted illustrated-empty" role="status">
+          <EmptyStateArt state="trash" />
+          Trash is empty.
+        </p>
+      )}
       <ul className="page-list page-cards" aria-label="Pages in Trash">
         {(pages ?? []).map((page) => (
           <li className="page-row trash-row" key={page.page_id}>

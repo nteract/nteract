@@ -4544,3 +4544,21 @@ a.library-matching-project-link:hover {
   overflow: auto;
   overscroll-behavior: contain;
 }
+
+.empty-state-art {
+  display: block;
+  width: min(11rem, 100%);
+  height: 7rem;
+  object-fit: contain;
+  margin: 0 auto 0.5rem;
+}
+
+.illustrated-empty {
+  text-align: center;
+  padding: 1rem;
+}
+
+.comments-empty .empty-state-art {
+  width: min(7rem, 100%);
+  height: 4.5rem;
+}

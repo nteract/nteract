@@ -189,6 +189,18 @@ try {
   await review.getByRole("button", { name: "Delete permanently", exact: true }).click();
   await expect(owner.getByText("Page deleted permanently")).toBeVisible();
   await expect(owner.getByText("Trash is empty.")).toBeVisible();
+  const art = owner.locator('img[src="/empty-trash.webp"]');
+  for (const width of [390, 1280]) {
+    await owner.setViewportSize({ width, height: 820 });
+    await expect(art).toBeInViewport();
+    assert.ok(
+      await art.evaluate(async (img) => {
+        await img.decode();
+        return img.naturalWidth > 0 && img.getBoundingClientRect().right <= innerWidth;
+      }),
+    );
+    await owner.screenshot({ path: `${output}/trash-empty-${width}.png` });
+  }
   assert.equal((await tool(owner, "read_page", { page_id: pageId })).status, 404);
   assert.equal(await listed(owner, { in_trash: true }), false);
   report.cleaned = true;

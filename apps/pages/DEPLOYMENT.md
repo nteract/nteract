@@ -1801,6 +1801,20 @@ built-in card for five minutes, and the isolate logs
 `site.social_card_unavailable` with the key and `missing` or `read_failed`.
 Unset the variable to go back to the built-in card.
 
+## Empty-state illustrations
+
+Pages includes illustrations for `search`, `trash`, `project`, `shared`,
+`unread`, and `comments`. To replace one, upload a transparent WebP to
+`brand/empty-states/<state>.webp` in the deployment’s `PAGES_ASSETS` bucket.
+For example, to replace the search illustration, upload
+`brand/empty-states/search.webp` and set `"PAGES_EMPTY_STATE_ART": "search"`
+in the deployment’s Wrangler vars. Separate multiple state names with commas.
+Each view fits the artwork inside a 176 × 112 CSS pixel box, smaller in the
+comments panel. Keep text out of the image so the viewer can supply it.
+
+Unlisted states and missing objects use the bundled artwork. Browsers can
+cache a custom image for five minutes after an operator replaces or removes it.
+
 ## Copying a Project to a new target
 
 Deployment never copies data. When a new target needs a Project from an older

@@ -1,3 +1,4 @@
+import { EmptyStateArt } from "./EmptyStateArt.tsx";
 // The comment inbox, at /inbox: the account's comment threads across Pages,
 // grouped by Page, drawn with the Comments panel's rows (comments.css). It is
 // its own chunk, loaded from the shell when /inbox shows, and nothing it
@@ -271,6 +272,9 @@ export function Inbox({
         )}
         {view.complete && groups.length === 0 && view.unlisted === 0 && !view.unsettled && (
           <p className="muted index-status inbox-state">
+            {chosen === "unread" && !view.partial && !view.refreshing && (
+              <EmptyStateArt state="unread" />
+            )}
             {INBOX_EMPTY[chosen]}
             {chosen === "waiting" && view.unread > view.waiting && (
               <>

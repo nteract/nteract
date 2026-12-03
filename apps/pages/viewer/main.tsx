@@ -2814,7 +2814,7 @@ function App() {
                 {placement?.project_id && placement.kind === "project" && (
                   <ProjectPages
                     title={placementProject?.title}
-                    pages={projectPagesList}
+                    pages={projectPagesShown ? projectPagesList : null}
                     onOpen={open}
                     onCreate={
                       addsToProject
