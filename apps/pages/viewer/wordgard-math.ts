@@ -1,7 +1,8 @@
 // Inline and display LaTeX math in Wordgard:
 //
-// - Inline math (`$…$`): atomic `InlineMath` leaf edited through the anchored
-//   `MathPopover` backed by `mathEditorField` (`math-editor-machine.ts`).
+// - Inline math (`$…$`): atomic `InlineMath` leaf that reveals raw `$<input>$`
+//   inline in prose flow with a floating KaTeX MathML preview pill (`MathPopover`)
+//   and `ArrowLeft` / `ArrowRight` caret handoff backed by `mathEditorField`.
 // - Display math (`$$…$$` / `$$$` / `$$` + Enter): realtime `DisplayMath`
 //   textblock with character-level Automerge CRDT edits, native local and
 //   remote cursors, a live KaTeX MathML preview header + footer bar while
@@ -249,13 +250,16 @@ export const mathEditorField = GardState.Field.define<MathEditorState>({
 type MountedInlineTarget = {
   session: number;
   anchorEl: HTMLElement;
-  previewEl: HTMLElement;
+  inputEl: HTMLInputElement;
+  sync: (state: MathEditorState) => void;
 };
+
+export type MathExitSide = "before" | "after";
 
 const activeInlineTargets = new WeakMap<Wordgard, MountedInlineTarget>();
 const inlineWidgetEditors = new WeakMap<HTMLElement, Wordgard>();
 
-/** Return the mounted anchor and live-preview DOM nodes for the active inline equation. */
+/** Return the mounted anchor and input DOM nodes for the active inline equation. */
 export function activeInlineMathTarget(wg: Wordgard): MountedInlineTarget | null {
   const state = wg.state.field(mathEditorField, false);
   if (!state || !isActiveMathEditor(state)) return null;
@@ -264,29 +268,31 @@ export function activeInlineMathTarget(wg: Wordgard): MountedInlineTarget | null
   return target;
 }
 
-function restoreSelectionAfterInline(wg: Wordgard, pos: number | null, selectNode: boolean) {
+/** Refocus the inline reveal `<input>` (e.g. when click-away rejects a syntax error). */
+export function focusInlineMathInput(wg: Wordgard): void {
+  activeInlineMathTarget(wg)?.inputEl.focus({ preventScroll: true });
+}
+
+function restoreSelectionAfterInline(
+  wg: Wordgard,
+  pos: number | null,
+  exitSide: MathExitSide = "after",
+) {
   if (pos === null) {
     wg.focus();
     return;
   }
   const doc = wg.state.doc;
   const found = exactInlineMathAt(doc, pos);
-  if (selectNode && found) {
-    const node = doc.resolve(found.pos).nodeAfter;
-    if (node) {
-      wg.dispatch({
-        selection: GardSelection.node(found.pos, node),
-        annotations: Transaction.addToHistory.of(false),
-      });
-      wg.focus();
-      return;
-    }
-  }
-  const targetPos = Math.min((found ? found.pos : pos) + 1, doc.length);
+  const basePos = found ? found.pos : pos;
+  const targetPos = Math.max(
+    0,
+    Math.min(exitSide === "before" ? basePos : basePos + 1, doc.length),
+  );
   const resolved = doc.resolve(targetPos);
   const selection = resolved.textblockParent
     ? GardSelection.cursor(targetPos)
-    : GardSelection.near(wg.state, targetPos, 1);
+    : GardSelection.near(wg.state, targetPos, exitSide === "before" ? -1 : 1);
   wg.dispatch({
     selection,
     annotations: Transaction.addToHistory.of(false),
@@ -356,28 +362,20 @@ export function openMathEditor(
   return true;
 }
 
-export function updateMathDraft(
-  wg: Wordgard,
-  draft: string,
-  onAsyncError?: (error: string | null) => void,
-): string | null {
+export function updateMathDraft(wg: Wordgard, draft: string): string | null {
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current)) return null;
   wg.dispatch({
     effects: mathEditorEffect.of({ type: "input", draft }),
     annotations: Transaction.addToHistory.of(false),
   });
-  const target = activeInlineMathTarget(wg);
-  if (target) {
-    return renderMathPreview(target.previewEl, draft, false, {
-      keepLastValid: true,
-      onAsyncError,
-    });
-  }
   return validateMathSyntax(draft, false);
 }
 
-export function closeMathEditor(wg: Wordgard, options: { returnFocus?: boolean } = {}): void {
+export function closeMathEditor(
+  wg: Wordgard,
+  options: { returnFocus?: boolean; exitSide?: MathExitSide } = {},
+): void {
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current)) return;
   const { pos } = current;
@@ -386,7 +384,7 @@ export function closeMathEditor(wg: Wordgard, options: { returnFocus?: boolean }
     annotations: Transaction.addToHistory.of(false),
   });
   if (options.returnFocus) {
-    restoreSelectionAfterInline(wg, pos, true);
+    restoreSelectionAfterInline(wg, pos, options.exitSide ?? "after");
   }
 }
 
@@ -397,6 +395,7 @@ export function commitMathEditor(
     forceOverwrite?: boolean;
     rejectSyntaxError?: boolean;
     returnFocus?: boolean;
+    exitSide?: MathExitSide;
   } = {},
 ): boolean {
   const {
@@ -404,6 +403,7 @@ export function commitMathEditor(
     forceOverwrite = false,
     rejectSyntaxError = false,
     returnFocus = false,
+    exitSide = "after",
   } = options;
   const current = wg.state.field(mathEditorField, false);
   if (!current || !isActiveMathEditor(current)) return false;
@@ -424,7 +424,7 @@ export function commitMathEditor(
   }
   if (decision.action === "conflict") return false;
   if (decision.action === "close") {
-    closeMathEditor(wg, { returnFocus });
+    closeMathEditor(wg, { returnFocus, exitSide });
     return true;
   }
 
@@ -443,7 +443,7 @@ export function commitMathEditor(
     userEvent: "input.math",
   });
   if (returnFocus) {
-    restoreSelectionAfterInline(wg, found.pos, false);
+    restoreSelectionAfterInline(wg, found.pos, exitSide);
   }
   return true;
 }
@@ -944,28 +944,184 @@ const displayEquationWidget = Widget.define<{ tex: string; readOnly: boolean }>(
   },
 });
 
-const inlineMathActiveWidget = Widget.define<{ session: number; initialTex: string }>({
+const inlineRevealControllers = new WeakMap<
+  HTMLElement,
+  {
+    wg: Wordgard;
+    inputEl: HTMLInputElement;
+    entrySide: MathEntrySide;
+    sync: (s: MathEditorState) => void;
+  }
+>();
+
+const inlineMathRevealWidget = Widget.define<{
+  session: number;
+  initialTex: string;
+  entrySide: MathEntrySide;
+}>({
   eq: (a, b) => a.session === b.session,
-  render({ session, initialTex }, wg) {
+  propagateEvent: false,
+  editable: true,
+  render({ session, initialTex, entrySide }, wg) {
     const doc = wg.dom.ownerDocument ?? document;
-    const span = doc.createElement("span");
-    span.className = "pages-equation-rendered pages-equation-active";
-    span.dataset.mathSession = String(session);
+    const wrap = doc.createElement("span");
+    wrap.className = "pages-equation-reveal";
+    wrap.dataset.mathSession = String(session);
+
+    const openDelim = doc.createElement("span");
+    openDelim.className = "pages-equation-delim";
+    openDelim.setAttribute("aria-hidden", "true");
+    openDelim.textContent = "$";
+
+    const sizer = doc.createElement("span");
+    sizer.className = "pages-equation-reveal-sizer";
+
+    const input = doc.createElement("input");
+    input.type = "text";
+    input.className = "pages-equation-reveal-input";
+    input.setAttribute("aria-label", "LaTeX equation");
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.autocapitalize = "off";
+
     const current = wg.state.field(mathEditorField, false);
-    const tex =
+    const startTex =
       current && isActiveMathEditor(current) && current.session === session
         ? current.draft
         : initialTex;
-    renderMathPreview(span, tex, false, { keepLastValid: true });
-    inlineWidgetEditors.set(span, wg);
-    return span;
+    input.value = startTex;
+    sizer.dataset.value = startTex;
+
+    const closeDelim = doc.createElement("span");
+    closeDelim.className = "pages-equation-delim";
+    closeDelim.setAttribute("aria-hidden", "true");
+    closeDelim.textContent = "$";
+
+    sizer.append(input);
+    wrap.append(openDelim, sizer, closeDelim);
+
+    input.addEventListener("input", () => {
+      sizer.dataset.value = input.value;
+      updateMathDraft(wg, input.value);
+    });
+
+    input.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMathEditor(wg, { returnFocus: true, exitSide: "after" });
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        commitMathEditor(wg, {
+          allowEmptyRevert: false,
+          forceOverwrite: false,
+          returnFocus: true,
+          exitSide: "after",
+        });
+        return;
+      }
+      if (event.key === "Tab") {
+        // In conflict mode, leave Tab free to reach Discard / Overwrite in the pill.
+        const st = wg.state.field(mathEditorField, false);
+        if (st?.name === "conflict") return;
+        event.preventDefault();
+        event.stopPropagation();
+        commitMathEditor(wg, {
+          allowEmptyRevert: true,
+          rejectSyntaxError: true,
+          returnFocus: true,
+          exitSide: event.shiftKey ? "before" : "after",
+        });
+        return;
+      }
+      if (event.key === "Backspace" && input.value === "") {
+        const st = wg.state.field(mathEditorField, false);
+        if (st && st.name !== "conflict") {
+          event.preventDefault();
+          event.stopPropagation();
+          deleteMathEditorNode(wg);
+        }
+        return;
+      }
+      if (
+        event.key === "ArrowLeft" &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        input.selectionStart === 0 &&
+        input.selectionEnd === 0
+      ) {
+        const st = wg.state.field(mathEditorField, false);
+        if (st?.name === "conflict") return;
+        event.preventDefault();
+        event.stopPropagation();
+        commitMathEditor(wg, {
+          allowEmptyRevert: true,
+          rejectSyntaxError: true,
+          returnFocus: true,
+          exitSide: "before",
+        });
+        return;
+      }
+      if (
+        event.key === "ArrowRight" &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        input.selectionStart === input.value.length &&
+        input.selectionEnd === input.value.length
+      ) {
+        const st = wg.state.field(mathEditorField, false);
+        if (st?.name === "conflict") return;
+        event.preventDefault();
+        event.stopPropagation();
+        commitMathEditor(wg, {
+          allowEmptyRevert: true,
+          rejectSyntaxError: true,
+          returnFocus: true,
+          exitSide: "after",
+        });
+      }
+    });
+
+    const sync = (state: MathEditorState) => {
+      if (!isActiveMathEditor(state) || state.session !== session) return;
+      wrap.classList.toggle("is-conflict", state.name === "conflict");
+      if (
+        state.name === "editing" &&
+        state.draft === state.originalTex &&
+        input.value !== state.draft
+      ) {
+        input.value = state.draft;
+        sizer.dataset.value = state.draft;
+      }
+    };
+
+    sync(current ?? initialMathEditor);
+    inlineWidgetEditors.set(wrap, wg);
+    inlineRevealControllers.set(wrap, { wg, inputEl: input, entrySide, sync });
+    return wrap;
   },
   connect({ session }, dom) {
     if (!(dom instanceof HTMLElement)) return;
-    const wg = inlineWidgetEditors.get(dom);
-    if (!wg) return;
+    const ctrl = inlineRevealControllers.get(dom);
+    if (!ctrl) return;
     const anchorEl = (dom.closest(".pages-equation") as HTMLElement | null) ?? dom;
-    activeInlineTargets.set(wg, { session, anchorEl, previewEl: dom });
+    activeInlineTargets.set(ctrl.wg, {
+      session,
+      anchorEl,
+      inputEl: ctrl.inputEl,
+      sync: ctrl.sync,
+    });
+    ctrl.inputEl.focus({ preventScroll: true });
+    const offset = ctrl.entrySide === "start" ? 0 : ctrl.inputEl.value.length;
+    ctrl.inputEl.setSelectionRange(offset, offset);
   },
   disconnect({ session }, dom) {
     if (!(dom instanceof HTMLElement)) return;
@@ -1020,15 +1176,16 @@ export function wordgardMathEditing(): GardState.Extension[] {
     Decoration.Point.source.of((state) => {
       const entries: [Decoration.Point, number][] = [];
 
-      // Active inline equation highlight + live preview target.
+      // Active inline equation revealed in prose flow as `$<input>$`.
       const inlineEditing = state.field(mathEditorField);
       if (isActiveMathEditor(inlineEditing) && inlineEditing.pos !== null) {
         entries.push([
           Decoration.Point.shape(
             Elt.mk("span", { class: "pages-equation pages-equation-inline is-editing" }, [
-              inlineMathActiveWidget.of({
+              inlineMathRevealWidget.of({
                 session: inlineEditing.session,
                 initialTex: inlineEditing.originalTex,
+                entrySide: inlineEditing.entrySide,
               }),
             ]),
           ),
@@ -1073,6 +1230,8 @@ export function wordgardMathEditing(): GardState.Extension[] {
       return entries.length ? Decoration.Point.set(entries) : Decoration.Point.none;
     }),
     Wordgard.updateListener.of((update) => {
+      const inlineTarget = activeInlineTargets.get(update.editor);
+      if (inlineTarget) inlineTarget.sync(update.state.field(mathEditorField));
       const mounts = liveDisplayMounts.get(update.editor);
       if (!mounts?.size) return;
       const openMap = update.state.field(editingDisplayMath);
@@ -1088,6 +1247,32 @@ export function wordgardMathEditing(): GardState.Extension[] {
           : validateMathSyntax(source, true);
         entry.bar?.(pos, source, err);
       });
+    }),
+    KeyBinding.of({
+      key: "ArrowRight",
+      allowDefault: true,
+      run: (wg) => {
+        if (wg.state.readOnly || !wg.state.sel.selection.isCursor) return false;
+        const pos = wg.state.sel.head.pos;
+        const after = wg.state.doc.resolve(pos).nodeAfter;
+        if (after?.isLeaf && after.type === InlineMath) {
+          return openMathEditor(wg, pos, { entrySide: "start" });
+        }
+        return false;
+      },
+    }),
+    KeyBinding.of({
+      key: "ArrowLeft",
+      allowDefault: true,
+      run: (wg) => {
+        if (wg.state.readOnly || !wg.state.sel.selection.isCursor) return false;
+        const pos = wg.state.sel.head.pos;
+        const before = wg.state.doc.resolve(pos).nodeBefore;
+        if (before?.isLeaf && before.type === InlineMath) {
+          return openMathEditor(wg, pos - 1, { entrySide: "end" });
+        }
+        return false;
+      },
     }),
     KeyBinding.of({
       key: "Enter",

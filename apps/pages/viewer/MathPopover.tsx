@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ActiveMathEditorState } from "./math-editor-machine.ts";
+import { renderMathPreview } from "./wordgard-math.ts";
 
 export type MathPopoverPosition = {
   left: number;
@@ -11,27 +12,29 @@ export type MathPopoverPosition = {
 export type MathPopoverProps = {
   state: ActiveMathEditorState;
   getAnchorRect: () => DOMRect | null | undefined;
-  onDraftChange: (draft: string, onAsyncError?: (error: string | null) => void) => string | null;
   onCommit: (options: {
     allowEmptyRevert: boolean;
     forceOverwrite: boolean;
     rejectSyntaxError?: boolean;
     returnFocus: boolean;
   }) => boolean;
-  onDelete: () => void;
   onCancel: (returnFocus: boolean) => void;
+  onRefocus: () => void;
 };
 
+/**
+ * Floating KaTeX MathML preview pill anchored above the inline `$<input>$`
+ * reveal chip, plus error/syntax feedback and conflict resolution actions.
+ */
 export function MathPopover({
   state,
   getAnchorRect,
-  onDraftChange,
   onCommit,
-  onDelete,
   onCancel,
+  onRefocus,
 }: MathPopoverProps) {
   const element = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
   const [syntaxHint, setSyntaxHint] = useState<string | null>(null);
   const [position, setPosition] = useState<MathPopoverPosition>({
     left: 12,
@@ -39,21 +42,29 @@ export function MathPopover({
     visibility: "hidden",
   });
 
-  const positioned = position.visibility !== "hidden";
   const isConflict = state.name === "conflict";
+  const isDeletedConflict = isConflict && state.pos === null;
 
   useEffect(() => {
     setSyntaxHint(null);
   }, [state.session]);
 
   useLayoutEffect(() => {
-    if (!positioned) return;
-    const control = inputRef.current;
-    if (!control) return;
-    control.focus({ preventScroll: true });
-    const offset = state.entrySide === "start" ? 0 : control.value.length;
-    control.setSelectionRange(offset, offset);
-  }, [positioned, state.session, state.entrySide]);
+    const target = previewRef.current;
+    if (!target) return;
+    if (!state.draft.trim()) {
+      target.classList.add("is-empty");
+      target.textContent = "Empty equation";
+      setSyntaxHint(null);
+      return;
+    }
+    target.classList.remove("is-empty");
+    const err = renderMathPreview(target, state.draft, false, {
+      keepLastValid: true,
+      onAsyncError: (asyncErr) => setSyntaxHint(asyncErr),
+    });
+    setSyntaxHint(err);
+  }, [state.draft, state.session]);
 
   useLayoutEffect(() => {
     const node = element.current;
@@ -81,12 +92,14 @@ export function MathPopover({
         return;
       }
 
-      const belowTop = anchor.bottom + 8;
-      const fitsBelow = belowTop + bounds.height <= viewBottom;
-      const preferredTop = fitsBelow ? belowTop : anchor.top - bounds.height - 8;
+      // Prefer floating above the inline `$...$` source so prose below stays unobstructed.
+      const aboveTop = anchor.top - bounds.height - 8;
+      const fitsAbove = aboveTop >= viewTop;
+      const preferredTop = fitsAbove ? aboveTop : anchor.bottom + 8;
+      const centeredLeft = anchor.left + (anchor.width - bounds.width) / 2;
 
       setPosition({
-        left: Math.max(viewLeft, Math.min(anchor.left, viewRight - bounds.width)),
+        left: Math.max(viewLeft, Math.min(centeredLeft, viewRight - bounds.width)),
         top: Math.max(viewTop, Math.min(preferredTop, viewBottom - bounds.height)),
       });
     };
@@ -105,12 +118,26 @@ export function MathPopover({
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
     };
-  }, [getAnchorRect, state.session, state.pos]);
+  }, [getAnchorRect, state.session, state.pos, state.draft]);
 
   useEffect(() => {
+    let suppressClick: ((event: MouseEvent) => void) | null = null;
+    let clearTimer: number | null = null;
+    const clearSuppressor = () => {
+      if (suppressClick) {
+        document.removeEventListener("click", suppressClick, true);
+        suppressClick = null;
+      }
+      if (clearTimer !== null) {
+        clearTimeout(clearTimer);
+        clearTimer = null;
+      }
+    };
     const outside = (event: PointerEvent) => {
       const eventTarget = event.target as Element | null;
-      if (!eventTarget || element.current?.contains(eventTarget)) return;
+      if (!eventTarget) return;
+      if (element.current?.contains(eventTarget)) return;
+      if (eventTarget.closest?.(".pages-equation-reveal")) return;
       // Clicking another equation lets its click handler commit and switch cleanly.
       if (eventTarget.closest?.(".pages-equation")) return;
       if (isConflict) return;
@@ -122,63 +149,42 @@ export function MathPopover({
       });
       if (!committed) {
         event.preventDefault();
-        inputRef.current?.focus({ preventScroll: true });
+        // Swallow the paired click so a rejected click-away on a toolbar button
+        // doesn't trigger that button while focus returns to the equation.
+        clearSuppressor();
+        suppressClick = (clickEvent: MouseEvent) => {
+          clickEvent.preventDefault();
+          clickEvent.stopImmediatePropagation();
+          clearSuppressor();
+        };
+        document.addEventListener("click", suppressClick, true);
+        clearTimer = window.setTimeout(clearSuppressor, 400);
+        onRefocus();
       }
     };
     document.addEventListener("pointerdown", outside, true);
-    return () => document.removeEventListener("pointerdown", outside, true);
-  }, [isConflict, onCommit]);
-
-  const handleChange = (nextDraft: string) => {
-    const err = onDraftChange(nextDraft, (asyncErr) => setSyntaxHint(asyncErr));
-    setSyntaxHint(err);
-  };
-
-  const handleKeyDown = (event: import("react").KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onCancel(true);
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      event.stopPropagation();
-      onCommit({
-        allowEmptyRevert: false,
-        forceOverwrite: false,
-        returnFocus: true,
-      });
-      return;
-    }
-    if (event.key === "Backspace" && state.draft === "" && !isConflict) {
-      event.preventDefault();
-      event.stopPropagation();
-      onDelete();
-    }
-  };
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      clearSuppressor();
+    };
+  }, [isConflict, onCommit, onRefocus]);
 
   const statusText = isConflict
-    ? state.pos === null
+    ? isDeletedConflict
       ? "Equation removed by another edit. Copy your LaTeX before closing."
       : "Equation changed while you were editing. Overwrite it or discard."
-    : (state.error ?? syntaxHint ?? "↵ Done · Esc Cancel");
+    : (state.error ?? syntaxHint);
 
   const statusClass =
-    isConflict || state.error
-      ? "pages-equation-status is-error"
-      : syntaxHint
-        ? "pages-equation-status is-hint"
-        : "pages-equation-status";
+    isConflict || state.error ? "pages-equation-status is-error" : "pages-equation-status is-hint";
 
   return createPortal(
     <div
       ref={element}
-      className={`math-popover${isConflict ? " is-conflict" : ""}`}
+      className={`math-preview-pill${isConflict ? " is-conflict" : ""}`}
       style={position}
-      role="dialog"
-      aria-label="Edit equation"
+      role={isConflict ? "dialog" : "status"}
+      aria-label={isConflict ? "Equation edit conflict" : "Equation preview"}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
@@ -188,50 +194,48 @@ export function MathPopover({
         }
       }}
     >
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-        }}
-      >
+      <div ref={previewRef} className="math-preview-pill-math" />
+      {isDeletedConflict && (
         <input
-          ref={inputRef}
           type="text"
-          className="math-popover-input"
-          aria-label="LaTeX equation"
-          placeholder="e^{i\pi} + 1 = 0"
+          readOnly
+          className="math-preview-pill-copy"
+          aria-label="Unsaved LaTeX equation"
           value={state.draft}
-          onChange={(event) => handleChange(event.target.value)}
-          onKeyDown={handleKeyDown}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
+          onFocus={(event) => event.currentTarget.select()}
         />
-        <div className="math-popover-footer">
-          <span className={statusClass} aria-live="polite">
-            {statusText}
-          </span>
-          <div className="pages-equation-card-actions">
-            <button type="button" className="pages-equation-btn" onClick={() => onCancel(true)}>
-              {isConflict ? (state.pos === null ? "Close" : "Discard") : "Cancel"}
-            </button>
-            {(!isConflict || state.pos !== null) && (
-              <button
-                type="button"
-                className="pages-equation-btn pages-equation-btn-primary"
-                onClick={() =>
-                  onCommit({
-                    allowEmptyRevert: false,
-                    forceOverwrite: isConflict,
-                    returnFocus: true,
-                  })
-                }
-              >
-                {isConflict ? "Overwrite" : "Done"}
+      )}
+      {(statusText || isConflict) && (
+        <div className="math-preview-pill-foot">
+          {statusText && (
+            <span className={statusClass} aria-live="polite">
+              {statusText}
+            </span>
+          )}
+          {isConflict && (
+            <div className="pages-equation-card-actions">
+              <button type="button" className="pages-equation-btn" onClick={() => onCancel(true)}>
+                {isDeletedConflict ? "Close" : "Discard"}
               </button>
-            )}
-          </div>
+              {!isDeletedConflict && (
+                <button
+                  type="button"
+                  className="pages-equation-btn pages-equation-btn-primary"
+                  onClick={() =>
+                    onCommit({
+                      allowEmptyRevert: false,
+                      forceOverwrite: true,
+                      returnFocus: true,
+                    })
+                  }
+                >
+                  Overwrite
+                </button>
+              )}
+            </div>
+          )}
         </div>
-      </form>
+      )}
     </div>,
     document.body,
   );

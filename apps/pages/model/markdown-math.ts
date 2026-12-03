@@ -166,9 +166,11 @@ export function installMathRules(md: MarkdownIt) {
     { alt: ["paragraph", "reference", "blockquote", "list"] },
   );
 
-  // Jupyter / nteract parity: standalone `\begin{Env}...\end{Env}` paragraphs
-  // and fenced `\[\n...\n\]` blocks import as display math blocks. Single-line
-  // `\[...\]` stays CommonMark escaped brackets (e.g. `\[view: daily\]`).
+  // Jupyter / nteract parity: standalone `\begin{Env}...\end{Env}` blocks and
+  // fenced `\[\n...\n\]` blocks import as display math blocks, allowing blank
+  // lines inside them (matching `pages_display_math`). Unclosed openers never
+  // swallow the rest of the document, and single-line `\[...\]` stays
+  // CommonMark escaped brackets (e.g. `\[view: daily\]`).
   md.block.ruler.before(
     "paragraph",
     "pages_jupyter_display_math",
@@ -181,21 +183,102 @@ export function installMathRules(md: MarkdownIt) {
       const isBracket = !envMatch && firstTrimmed === "\\[";
       if (!envMatch && !isBracket) return false;
 
-      let last = start + 1;
-      while (last < end && line(last).trim() && state.sCount[last] >= state.blkIndent) last++;
+      const env = state.env as { jupyterNoCloser?: Map<string, { from: number; limit: number }> };
+      const cacheKey = `${isBracket ? "\\[" : envMatch![1]}:${state.blkIndent}:${end}`;
+      const failed = env.jupyterNoCloser?.get(cacheKey);
+      if (failed && start >= failed.from && start < failed.limit) return false;
+      const rememberFailure = (limit: number) => {
+        (env.jupyterNoCloser ??= new Map()).set(cacheKey, { from: start, limit });
+      };
 
-      const raw = state.getLines(start, last, state.blkIndent, false);
-      const trimmed = raw.trim();
+      let last = start;
       let tex: string | null = null;
-      if (envMatch) {
-        const closing = `\\end{${envMatch[1]}}`;
-        if (trimmed.endsWith(closing) && trimmed.length > envMatch[0].length + closing.length) {
-          tex = trimmed;
+
+      if (isBracket) {
+        let found = -1;
+        for (let i = start + 1; i < end; i++) {
+          const trimmed = line(i).trim();
+          if (!trimmed) continue;
+          if (state.sCount[i] < state.blkIndent || CODE_FENCE_OPEN.test(trimmed)) {
+            rememberFailure(i);
+            return false;
+          }
+          if (trimmed === "\\]") {
+            if (i + 1 < end && line(i + 1).trim() && state.sCount[i + 1] >= state.blkIndent)
+              return false;
+            found = i;
+            break;
+          }
         }
-      } else if (last > start + 2 && line(last - 1).trim() === "\\]") {
-        const inner = state.getLines(start + 1, last - 1, state.blkIndent, false);
-        if (inner.trim()) tex = inner;
+        if (found === -1) {
+          rememberFailure(end);
+          return false;
+        }
+        const inner = state.getLines(start + 1, found, state.blkIndent, false);
+        if (!inner.trim()) return false;
+        tex = inner;
+        last = found + 1;
+      } else {
+        const envName = envMatch![1];
+        const opening = `\\begin{${envName}}`;
+        const closing = `\\end{${envName}}`;
+        const countOccurrences = (text: string, needle: string) => {
+          let count = 0;
+          for (
+            let at = text.indexOf(needle);
+            at !== -1;
+            at = text.indexOf(needle, at + needle.length)
+          )
+            count++;
+          return count;
+        };
+        let depth =
+          countOccurrences(firstTrimmed, opening) - countOccurrences(firstTrimmed, closing);
+        if (
+          depth === 0 &&
+          firstTrimmed.endsWith(closing) &&
+          firstTrimmed.length > opening.length + closing.length
+        ) {
+          // Reject mixed prose continuing on the next line without a blank break.
+          if (
+            start + 1 < end &&
+            line(start + 1).trim() &&
+            state.sCount[start + 1] >= state.blkIndent
+          )
+            return false;
+          tex = firstTrimmed;
+          last = start + 1;
+        } else {
+          if (depth <= 0) return false;
+          let found = -1;
+          for (let i = start + 1; i < end; i++) {
+            const trimmed = line(i).trim();
+            if (!trimmed) continue;
+            if (state.sCount[i] < state.blkIndent || CODE_FENCE_OPEN.test(trimmed)) {
+              rememberFailure(i);
+              return false;
+            }
+            depth += countOccurrences(trimmed, opening) - countOccurrences(trimmed, closing);
+            if (depth <= 0) {
+              if (!trimmed.endsWith(closing)) return false;
+              // Mixed prose immediately following `\end{...}` keeps the block a paragraph.
+              if (i + 1 < end && line(i + 1).trim() && state.sCount[i + 1] >= state.blkIndent)
+                return false;
+              found = i;
+              break;
+            }
+          }
+          if (found === -1) {
+            rememberFailure(end);
+            return false;
+          }
+          const raw = state.getLines(start, found + 1, state.blkIndent, false).trim();
+          if (raw.length <= opening.length + closing.length) return false;
+          tex = raw;
+          last = found + 1;
+        }
       }
+
       if (!tex) return false;
       if (silent) return true;
       const token = state.push("pages_display_math", "", 0);

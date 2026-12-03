@@ -1357,8 +1357,70 @@ span.pages-equation:has([role="button"]):hover {
   background: var(--accent);
 }
 span.pages-equation.is-editing {
-  background: var(--accent);
-  box-shadow: 0 0 0 1.5px var(--ring);
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* Inline source reveal (`$<input>$`) in prose flow. */
+.pages-equation-reveal {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border: 1px solid var(--ring);
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--foreground);
+  font-family: var(--output-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.9em;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+.pages-equation-reveal:focus-within {
+  box-shadow: 0 0 0 1px var(--ring);
+}
+.pages-equation-reveal.is-conflict {
+  border-color: var(--destructive);
+}
+.pages-equation-delim {
+  color: var(--muted-foreground);
+  user-select: none;
+  flex: none;
+}
+.pages-equation-reveal-sizer {
+  display: inline-grid;
+  align-items: center;
+  min-width: 1ch;
+  max-width: min(36ch, calc(100% - 2ch));
+}
+.pages-equation-reveal-sizer::after {
+  content: attr(data-value) "\200b";
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: pre;
+  padding: 0 1px;
+  font: inherit;
+}
+.pages-equation-reveal-input {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 1ch;
+  padding: 0 1px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  outline: none;
+  box-sizing: border-box;
+}
+.pages-equation-reveal-input:focus-visible {
+  outline: none;
 }
 div.pages-equation {
   position: relative;
@@ -1512,47 +1574,57 @@ div.pages-equation .pages-equation-rendered {
   background: var(--primary);
 }
 
-/* Anchored inline equation popover (matches LinkPopover surface and tokens). */
-.math-popover {
+/* Floating MathML preview pill above the inline `$...$` source reveal. */
+.math-preview-pill {
   position: fixed;
   z-index: 100;
-  width: min(360px, calc(100vw - 24px));
-  padding: 10px;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 6px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--foreground);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
-:root.dark .math-popover {
+:root.dark .math-preview-pill {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
-.math-popover.is-conflict {
+.math-preview-pill.is-conflict {
   border-color: var(--destructive);
+  padding: 10px 12px;
 }
-.math-popover-input {
+.math-preview-pill-math {
+  text-align: center;
+  overflow-x: auto;
+  min-height: 1.4em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.math-preview-pill-math.is-empty {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.math-preview-pill-copy {
   display: block;
   width: 100%;
   box-sizing: border-box;
-  padding: 7px 9px;
+  margin-top: 8px;
+  padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--background);
   color: var(--foreground);
   font-family: var(--output-mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 13px;
-  line-height: 1.45;
-  resize: none;
+  font-size: 12px;
 }
-.math-popover-input:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-.math-popover-footer {
+.math-preview-pill-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
 }

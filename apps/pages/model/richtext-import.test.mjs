@@ -148,7 +148,13 @@ for (const [source, expected] of [
   ["$$x^2$$", "display-math"],
   ["```math\n\\frac{a}{b}\n\ny\n```", "display-math"],
   ["\\begin{aligned}\nx &= 2 \\\\\nd &= 32\n\\end{aligned}", "display-math"],
+  ["\\begin{aligned}\nx &= 2 \\\\\n\nd &= 32\n\\end{aligned}", "display-math"],
+  [
+    "\\begin{aligned}\n\\begin{aligned}\nx &= 1\n\\end{aligned} \\\\\ny &= 2\n\\end{aligned}",
+    "display-math",
+  ],
   ["\\[\n\\frac{a}{b}\n\\]", "display-math"],
+  ["\\[\na = 1\n\nb = 2\n\\]", "display-math"],
   ["$`x^2`$2", "inline-math"],
   ["$a$$b$", "inline-math"],
   ["It costs $5 ($x$ per unit).", "inline-math"],
@@ -210,6 +216,28 @@ test("GFM/Jupyter display math rules handle blank lines, unclosed fences, and mi
   const emptyMath = parseAgentMarkdown("```math\n```");
   assert.ok(kinds(emptyMath).includes("display-math"));
   assert.equal(exportMarkdown(emptyMath), "```math\n```");
+
+  // Unclosed Jupyter `\[` or `\begin{aligned}` with blank lines never swallows following prose,
+  // and a closer inside a fenced code block cannot close an earlier opener.
+  for (const unclosedJupyter of [
+    "\\[\na = 1\n\nb = 2",
+    "\\begin{aligned}\nx &= 1\n\nFollowing prose",
+    "\\[\na\n```\n\\]\n```\nc",
+    "\\begin{aligned}\nx &= 1\n```\n\\end{aligned}\n```\nc",
+    "\\[\n\n\\]",
+    "\\[\nx\n\\]\ntrailing prose",
+    "\\begin{aligned}\nx &= 1\n\\end{aligned}\ntrailing prose",
+  ]) {
+    const parsed = parseMarkdown(unclosedJupyter);
+    assert.ok(!kinds(parsed).includes("display-math"), unclosedJupyter);
+  }
+
+  // Adversarial unclosed `\[` / `\begin{aligned}` runs (with and without trailing code fence) stay linear.
+  const t0 = performance.now();
+  parseMarkdown("\\[\n".repeat(2000));
+  parseMarkdown("\\begin{aligned}\n".repeat(2000));
+  parseMarkdown("\\[\nx\n\n".repeat(1000) + "```\n\\]\n```");
+  assert.ok(performance.now() - t0 < 500, "unclosed Jupyter openers stay linear");
 });
 
 test("display math finds its closing delimiter in the current Markdown block", () => {
