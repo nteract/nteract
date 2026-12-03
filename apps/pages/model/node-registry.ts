@@ -171,6 +171,12 @@ export const NODE_TYPES = Object.freeze([
     feature: "horizontal-rule",
     label: "a horizontal rule",
   }),
+  entry("footnote-ref", {
+    kind: "embed",
+    feature: "footnotes",
+    label: "a footnote reference",
+    attrs: { note_id: { type: "string", required: true } },
+  }),
   entry("inline-math", {
     kind: "embed",
     feature: "latex-math",

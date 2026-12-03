@@ -1,3 +1,4 @@
+import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
 import { orderedBlockIds } from "../model/order.ts";
 import { agentBlock, projectReadContent } from "../model/read-content.ts";
@@ -415,10 +416,12 @@ export async function readTool(
       legacy = true;
       const blocks = orderedBlockIds(doc).map((key) => agentBlock(doc, key));
       const presence = activePresence(blocks);
+      const notes = footnoteDefinitions(doc, referencedFootnotes(doc));
       payload = {
         page_id: doc.page_id,
         title: doc.title,
         blocks,
+        ...(notes.length ? { footnotes: notes } : {}),
         comments: projectReadComments(doc, { state: "all" }, commentsDoc),
         ...(presence && { presence }),
       };
@@ -432,6 +435,7 @@ export async function readTool(
         page_id: doc.page_id,
         title: doc.title,
         blocks: content.blocks,
+        ...(content.footnotes && { footnotes: content.footnotes }),
         ...(content.image_asset_ids && { image_asset_ids: content.image_asset_ids }),
         ...(content.nodes ? { nodes: content.nodes } : {}),
         outline: outline(),

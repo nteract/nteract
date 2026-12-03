@@ -363,3 +363,26 @@ test("the check's cost per keystroke follows the change, not the number of block
     `3 blocks: ${small.toFixed(1)} µs, 300: ${large.toFixed(1)} µs`,
   );
 });
+
+test("admission checks keyed note bodies on existing Pages", () => {
+  const base = page(1),
+    key = "footnote:" + crypto.randomUUID();
+  assert.equal(
+    judge(base, (d) => {
+      d[key] = { richText: "Note." };
+    }),
+    null,
+  );
+  assert.equal(
+    judge(base, (d) => {
+      d[key] = { richText: new A.RawString("Note.") };
+    }).code,
+    INVALID_BLOCK,
+  );
+  assert.equal(
+    judge(base, (d) => {
+      d["footnote:invalid"] = { richText: "Note." };
+    }).code,
+    INVALID_BLOCK,
+  );
+});

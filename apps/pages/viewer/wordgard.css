@@ -1625,3 +1625,58 @@ div.pages-equation .pages-equation-rendered {
   padding-top: 6px;
   border-top: 1px solid var(--border);
 }
+
+wg-content sup[data-footnote-id] {
+  cursor: pointer;
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2rem;
+  min-height: 1.5rem;
+  font-size: 0;
+  vertical-align: super;
+}
+wg-content sup[data-footnote-id]::after {
+  content: "*";
+  font-size: 0.75rem;
+  padding-inline: 0.12em;
+  text-decoration: underline;
+}
+.page-footnotes {
+  margin-block: 2rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+.page-footnotes ol {
+  list-style: decimal;
+  padding-inline-start: 1.5em;
+}
+.page-footnotes li {
+  margin-block: 0.4em;
+}
+.page-footnotes a {
+  text-decoration: underline;
+}
+.page-footnote-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  width: min(22rem, calc(100vw - 1rem));
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+}
+.page-footnote-popup footer {
+  margin-top: 0.6rem;
+  display: flex;
+  gap: 1rem;
+}
+.page-footnote-popup button {
+  min-height: 2.75rem;
+  cursor: pointer;
+}

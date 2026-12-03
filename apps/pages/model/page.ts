@@ -1,4 +1,5 @@
 import * as A from "@automerge/automerge/slim";
+import { setFootnote, referencedFootnotes, footnoteDefinitions } from "./footnotes.ts";
 import { textPath, updateSpansExactly } from "./richtext-format.ts";
 import { newerContent, readableMarker } from "./richtext-spans.ts";
 import { readKind } from "./native-read.ts";
@@ -131,6 +132,7 @@ export function projectPage(doc: Doc, commentsDoc?: unknown) {
     page_id: doc.page_id,
     title: doc.title,
     blocks: orderedBlockIds(doc).map((id) => projectedBlock(doc, id)),
+    footnotes: footnoteDefinitions(doc, referencedFootnotes(doc)),
     comments: projectComments(doc, commentsDoc),
   };
 }
@@ -346,6 +348,7 @@ const PASSAGE_OPS = new Set(["replace_match", "format_match", "set_node"]);
 // attribute to use.
 const LOCATOR = ["node_id", "match_text", "context_before", "context_after", "occurrence"];
 const EDIT_FIELDS = new Map([
+  ["set_footnote", ["note_id", "markdown"]],
   ["set_title", ["title"]],
   ["insert_markdown", ["markdown", "after_node_id"]],
   ["delete_node", ["node_id", "through_node_id"]],
@@ -535,6 +538,7 @@ const withListWarning = <T extends object>(result: T, markdown: unknown) => {
 // unchanged. `touched` collects the keys of the blocks an operation wrote,
 // added, moved or deleted, which the caller's address index forgets.
 function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...context }: EditContext) {
+  if (op.op === "set_footnote") return setFootnote(doc, op.note_id, op.markdown);
   if (op.op === "set_title") {
     // null clears an image's title; a Page always has a title, "" included.
     if (typeof op.title !== "string")
@@ -586,10 +590,14 @@ function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...contex
         nodes,
       };
     }
-    const spans = markdownSpans(markdown);
+    const spans = markdownSpans(markdown, doc);
+    const write = (draft: Doc, key: string) => {
+      updateSpansExactly(draft, textPath(key), spans, updateSpansConfig);
+      stampSpans(draft, spans);
+    };
     const anchor = insertAnchor(doc, op, at, spans, context);
     if (anchor && "blank" in anchor) {
-      const placed = writeBlank(doc, anchor.key, (d, k) => setRichMarkdown(d, k, markdown), {
+      const placed = writeBlank(doc, anchor.key, write, {
         trace,
         touched,
       });
@@ -606,7 +614,7 @@ function applyEdit(doc: Doc, op: Input, at: Targets, { trace, touched, ...contex
     }
     const key = crypto.randomUUID();
     doc.blocks[key] = block(positionForInsertion(doc, afterKey(at.after_node_id)));
-    setRichMarkdown(doc, key, markdown);
+    write(doc, key);
     touched.push(key);
     trace?.push({ type: "block", block_id: key });
     return withListWarning(insertedBlock(doc, "insert_markdown", key), markdown);

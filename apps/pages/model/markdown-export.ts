@@ -34,6 +34,7 @@ export type ProjectedCommentThread = {
 };
 export type ProjectedPage = {
   title?: string;
+  footnotes?: readonly { note_id: string; markdown: string | null }[];
   blocks: readonly ProjectedMarkdownBlock[];
   comments?: readonly ProjectedCommentThread[];
 };
@@ -64,7 +65,12 @@ const headingText = (title: string) =>
 export function pageMarkdown(page: ProjectedPage | null | undefined): string {
   if (!page) throw Error("No Page to copy");
   const title = singleLine(page.title ?? "") || "Untitled";
-  const body = page.blocks.map((block) => block.markdown).join("\n\n");
+  const body = [
+    ...page.blocks.map((block) => block.markdown),
+    ...(page.footnotes ?? [])
+      .filter((note) => note.markdown != null)
+      .map((note) => "[^" + note.note_id + "]: " + note.markdown),
+  ].join("\n\n");
   const parsed = markdown.parse(body, {}) as MarkdownToken[];
   const [heading, inline] = parsed;
   const leadingTitle = inline?.children

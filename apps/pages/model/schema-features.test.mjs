@@ -85,6 +85,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
     "comments-doc",
     "dataframe",
     "dataframe-source",
+    "footnotes",
     "horizontal-rule",
     "image-theme-variants",
     "latex-math",
@@ -100,6 +101,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
   assert.deepEqual(
     [...FEATURE_REGISTRY.blocks],
     [
+      ["footnote-ref", "footnotes"],
       ["inline-math", "latex-math"],
       ["display-math", "latex-math"],
       ["horizontal-rule", "horizontal-rule"],

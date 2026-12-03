@@ -1,3 +1,4 @@
+import { FootnoteRef } from "./footnote-ref.ts";
 // Markdown-it tokens become the same Wordgard tree the editor writes.
 import { InlineMath, DisplayMath, mathTextChildren } from "./math-nodes.ts";
 import { Leaf, Mark } from "wordgard/doc";
@@ -110,6 +111,10 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
       }
       if (type === "code_inline") {
         text(token.content, Code.addToSet(marks));
+        continue;
+      }
+      if (type === "pages_footnote") {
+        append(FootnoteRef.of(token.content));
         continue;
       }
       if (type === "pages_inline_math") {

@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as A from "@automerge/automerge";
+import { initializePage, createPageData, applyPageOperation, projectPage } from "./page.ts";
+import { footnoteDefinitions, referencedFootnotes, noteBody } from "./footnotes.ts";
+import { projectReadContent } from "./read-content.ts";
+import { pageMarkdown } from "./markdown-export.ts";
+import { FootnoteRef } from "./footnote-ref.ts";
+import { decode, encode } from "./wordgard-doc.ts";
+import { textPath } from "./richtext-format.ts";
+
+function page() {
+  return A.change(A.from(createPageData({ pageId: crypto.randomUUID(), title: "Results" })), (d) =>
+    initializePage(d, "# Results\n\nWarm cache.", "main"),
+  );
+}
+function edit(doc, operations) {
+  return A.change(A.clone(doc), (draft) =>
+    applyPageOperation(draft, { operation: "edit_page", arguments: { operations } }),
+  );
+}
+function append(doc, id, section, markdown) {
+  return edit(doc, [
+    { op: "set_footnote", note_id: id, markdown },
+    { op: "insert_markdown", markdown: "# " + section + "\n\nSee result.[^" + id + "]" },
+  ]);
+}
+
+test("first notes on offline replicas merge on an existing Page and retain their own marked bodies", () => {
+  const doc = page(),
+    a = crypto.randomUUID(),
+    b = crypto.randomUUID();
+  const left = append(doc, a, "First", "Read [timings](https://example.org).");
+  const right = append(doc, b, "Last", "Three runs.");
+  const merged = A.merge(left, right);
+  assert.deepEqual(new Set(referencedFootnotes(merged)), new Set([a, b]));
+  assert.equal(
+    projectReadContent(merged, { section: "First" }).footnotes[0].markdown,
+    "Read [timings](https://example.org).",
+  );
+  assert.equal(projectReadContent(merged, { section: "Last" }).footnotes[0].note_id, b);
+  assert.match(pageMarkdown(projectPage(merged)), /\]: Three runs\./);
+  const spans = A.spans(merged, textPath("main"));
+  const tree = decode(spans).doc;
+  assert.equal(FootnoteRef.spec.selectable, true);
+  assert.equal(
+    encode(tree).filter((s) => s.type === "block" && String(s.value.type) === "footnote-ref")
+      .length,
+    2,
+  );
+});
+
+test("deleting a section leaves the earlier note and preserves an offline edit to the removed note", () => {
+  const a = crypto.randomUUID(),
+    b = crypto.randomUUID();
+  const doc = append(append(page(), a, "First", "A."), b, "Last", "B.");
+  const ids = projectReadContent(doc, { section: "Last" }).blocks[0].nodes;
+  const deleted = edit(doc, [{ op: "delete_node", node_id: ids[0], through_node_id: ids.at(-1) }]);
+  const peer = edit(doc, [{ op: "set_footnote", note_id: b, markdown: "B revised." }]);
+  const merged = A.merge(deleted, peer);
+  assert.deepEqual(referencedFootnotes(merged), [a]);
+  assert.equal(noteBody(merged, b).richText, "B revised.");
+  const restored = edit(merged, [{ op: "insert_markdown", markdown: "See again.[^" + b + "]" }]);
+  assert.equal(footnoteDefinitions(restored, [b])[0].markdown, "B revised.");
+});
+
+test("escaped references and code stay literal; repeated references share one definition", () => {
+  const id = crypto.randomUUID(),
+    ref = "[^" + id + "]";
+  const doc = edit(page(), [
+    { op: "set_footnote", note_id: id, markdown: "One." },
+    { op: "insert_markdown", markdown: "# Examples\n\n\\" + ref + " and `" + ref + "`." },
+  ]);
+  assert.deepEqual(referencedFootnotes(doc), []);
+  const twice = edit(doc, [{ op: "insert_markdown", markdown: ref + " then " + ref }]);
+  assert.deepEqual(projectReadContent(twice, {}).footnotes, [{ note_id: id, markdown: "One." }]);
+});
+
+test("ordinary Markdown notes import, export and re-import with their stable IDs", () => {
+  const markdown = "Time.[^timing] Again.[^timing]\n\n[^timing]: Read the [method](/method).";
+  const doc = edit(page(), [{ op: "insert_markdown", markdown }]);
+  const [id] = referencedFootnotes(doc);
+  assert.ok(id);
+  assert.deepEqual(projectReadContent(doc, {}).footnotes, [
+    { note_id: id, markdown: "Read the [method](/method)." },
+  ]);
+  const copy = A.change(A.from(createPageData({ pageId: crypto.randomUUID() })), (d) =>
+    initializePage(d, pageMarkdown(projectPage(doc))),
+  );
+  assert.deepEqual(referencedFootnotes(copy), [id]);
+  assert.deepEqual(projectReadContent(copy, {}).footnotes, projectReadContent(doc, {}).footnotes);
+});
+
+test("changing only a note body appears in the agent change feed", async () => {
+  const { projectReadChanges } = await import("./read-changes.ts");
+  const id = crypto.randomUUID(),
+    base = append(page(), id, "First", "Initial.");
+  const after = edit(base, [{ op: "set_footnote", note_id: id, markdown: "Revised." }]);
+  assert.deepEqual(projectReadChanges(after, { since_heads: A.getHeads(base) }).changes, [
+    { scope: "footnote", change: "updated", note_id: id, markdown: "Revised." },
+  ]);
+});

@@ -1,6 +1,7 @@
 // Page block writers and readers: a block's Markdown projection, and the
 // writes that replace a block's rich text from Markdown, an image or a node.
 import * as A from "@automerge/automerge/slim";
+import { setFootnote } from "./footnotes.ts";
 import { updateSpansConfig } from "./marks.ts";
 import { stampSpans } from "./schema-features.ts";
 import { DATAFRAME_BLOCK, dataframeAttrs } from "../shared/dataset-assets.ts";
@@ -50,7 +51,7 @@ export function setRichMarkdown(
   source: string,
   { literal = false }: { literal?: boolean } = {},
 ): void {
-  const spans = literal ? pageSpans(parseMarkdown(source)) : markdownSpans(source);
+  const spans = literal ? pageSpans(parseMarkdown(source)) : markdownSpans(source, doc);
   updateSpansExactly(doc, textPath(id), spans, updateSpansConfig);
   stampSpans(doc, spans);
 }
@@ -58,7 +59,13 @@ export function setRichMarkdown(
 /**
  * The encoded spans of agent-written Markdown.
  */
-export const markdownSpans = (source: string): A.Span[] => pageSpans(parseAgentMarkdown(source));
+export const markdownSpans = (source: string, doc?: PageDoc): A.Span[] =>
+  pageSpans(
+    parseAgentMarkdown(
+      source,
+      doc ? { defineFootnote: (id, body) => setFootnote(doc, id, body) } : {},
+    ),
+  );
 
 /**
  * The encoded spans of one paragraph holding one image. Alt text is

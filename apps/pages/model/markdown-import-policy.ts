@@ -20,10 +20,13 @@ export type LostContent =
 
 export function agentTokens(
   source: string,
-  { commentBody = false } = {},
+  options: Pick<
+    import("./markdown-tokenizer.ts").PagesTokenizerEnv,
+    "commentBody" | "defineFootnote"
+  > = {},
 ): { text: string; tokens: MarkdownToken[] } {
   const text = normalizeSource(source),
-    env = { commentBody };
+    env = { ...options };
   const tokens = tokenizer.parse(text, env);
   const found = firstUnsupported(text, tokens, env);
   if (found) throw unsupportedMarkdownError(found);

@@ -36,6 +36,10 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ["blockquote", "> quotes"],
   ["table", "pipe tables (the first row is the header; |:---:| aligns a column)"],
   ["horizontal-rule", "--- rules"],
+  [
+    "footnote-ref",
+    "Write Result.[^timing] with a separate one-line definition [^timing]: Note text. Pages assigns the note a stable UUID. To address it directly, generate a lowercase UUID v4 and use edit_page set_footnote with that note_id and one paragraph of inline Markdown. Insert its reference with insert_markdown or replace_nodes in the same batch. Reuse the ID to revise or cite the same note.",
+  ],
   ["inline-math", "$x^2$ inline LaTeX"],
   ["display-math", "$$ on separate lines around display LaTeX"],
   ["code-block", "fenced code blocks with a language"],
@@ -103,7 +107,7 @@ export function markdownSyntax() {
  * sentences. The MCP server instructions carry this; the full syntax list
  * stays in /llms.txt. */
 export function markdownRules() {
-  return `Pages Markdown: highlights ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join(", ")} or #rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, heading links [text](#anchor), and Page/Project autolinks <https://…/p/<id>> or <https://…/project/<id>> (shown as live title chips; don't label with title). Use $x^2$ for inline math or $$ on separate lines for display math. Raw HTML fails with unsupported_markdown; escape literal $ or < with \\.`;
+  return `Pages Markdown: highlights ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join(", ")} or #rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, heading links [text](#anchor), and Page/Project autolinks <https://…/p/<id>> or <https://…/project/<id>> (shown as live title chips; don't label with title). Use [^label] with a separate [^label]: note line for a footnote. Use $x^2$ for inline math or $$ on separate lines for display math. Raw HTML fails with unsupported_markdown; escape literal $ or < with \\.`;
 }
 
 /** The typed fields read_page's outline entries and read_page_changes'

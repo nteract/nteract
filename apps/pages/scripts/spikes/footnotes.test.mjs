@@ -1,4 +1,4 @@
-// Run from apps/pages: pnpm exec tsx --tsconfig tsconfig.runtime.json --test scripts/spikes/footnotes.mjs
+// Run from apps/pages: pnpm exec tsx --tsconfig tsconfig.runtime.json --test scripts/spikes/footnotes.test.mjs
 // Storage experiment. Uses native Automerge markers and the existing Pages section
 // reader and delete operation. The production Wordgard schema doesn't know these markers.
 import assert from "node:assert/strict";

@@ -22,6 +22,7 @@ export { MarginThreads } from "./MarginThreads.tsx";
 export { CommentComposer, draftRecord, hasDraftText } from "./comment-composer.ts";
 export { SourcesPanel } from "./SourcesPanel.tsx";
 export { SourcesLine } from "./SourcesLine.tsx";
+export { PageFootnotes } from "./PageFootnotes.tsx";
 export { HeadingAnchors } from "./HeadingAnchors.tsx";
 export { CommentPopover } from "./CommentPopover.tsx";
 export { SaveStatus } from "./SaveStatus.tsx";

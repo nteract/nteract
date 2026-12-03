@@ -1,4 +1,5 @@
 import * as A from "@automerge/automerge/slim";
+import { NOTE_ID } from "./footnote-ref.ts";
 import { generateKeyBetween } from "fractional-indexing";
 
 export type BlockShapeRefusal = { code: typeof INVALID_BLOCK; message: string; block?: string };
@@ -98,7 +99,8 @@ export function changeWrites(
 function touchedBlocks(
   backend: ReturnType<typeof A.getBackend>,
   fresh: readonly Uint8Array[],
-): { blocks: boolean; touched: Set<string> } {
+): ChangeWrites {
+  const root = new Set<string>();
   const touched: Set<string> = new Set();
 
   const paths: Map<string, A.Prop[] | null> = new Map();
@@ -106,9 +108,10 @@ function touchedBlocks(
   for (const bytes of fresh) {
     const writes = changeWrites(backend, A.decodeChange(bytes), paths);
     blocks ||= writes.blocks;
+    for (const key of writes.root) root.add(key);
     for (const id of writes.touched) touched.add(id);
   }
-  return { blocks, touched };
+  return { blocks, touched, root };
 }
 
 /**
@@ -134,6 +137,28 @@ function blockObjectRefusal(
   return null;
 }
 
+/** A note is a Page-owned rich text object. Check every live conflict value,
+ * just as for blocks, so a later merge cannot expose an ill-typed body. */
+export function noteShapeRefusal(backend: ReturnType<typeof A.getBackend>, keys: Iterable<string>) {
+  for (const key of keys) {
+    if (!key.startsWith("footnote:")) continue;
+    if (!NOTE_ID.test(key.slice("footnote:".length))) return refusal("Invalid footnote ID");
+    for (const [kind, id] of backend.getAll("_root", key)) {
+      if (kind !== "map") return refusal("A footnote must contain richText");
+      const fields = backend.keys(id);
+      const texts = backend.getAll(id, "richText");
+      if (
+        fields.length !== 1 ||
+        fields[0] !== "richText" ||
+        !texts.length ||
+        texts.some(([type]) => type !== "text")
+      )
+        return refusal("A footnote holds one richText text object");
+    }
+  }
+  return null;
+}
+
 /**
  * The block shape after a peer's `fresh` changes, judged on the blocks they
  * write. `after` is the admitted document with the changes
@@ -156,7 +181,9 @@ export function blockChangeRefusal(
   fresh: readonly Uint8Array[],
 ): BlockShapeRefusal | null {
   const backend = A.getBackend(after);
-  const { blocks, touched } = touchedBlocks(backend, fresh);
+  const { blocks, touched, root } = touchedBlocks(backend, fresh);
+  const invalidNote = noteShapeRefusal(backend, root);
+  if (invalidNote) return invalidNote;
   if (!blocks) return null;
   const maps = backend.getAll("_root", "blocks");
   if (!maps.length || maps.some(([type]) => type !== "map"))

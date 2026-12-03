@@ -181,7 +181,7 @@ export function replaceNodes(
 
   spendInPlaceRead(budget, doc, id, REPLACE_BUDGET, "node_id");
 
-  const spans = markdownSpans(op.markdown);
+  const spans = markdownSpans(op.markdown, doc);
   if (spans[0]?.type !== "block") throw Error("New content opens with a node marker");
   const expected = nativeReadSpans(spans, doc.page_id);
   const added = expected.nodes.length;

@@ -1,3 +1,4 @@
+import { FootnoteRef, NOTE_ID } from "./footnote-ref.ts";
 import { dataframeValue } from "../shared/dataset-assets.ts";
 import { InlineMath, DisplayMath, validEquation } from "./math-nodes.ts";
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause); see
@@ -469,6 +470,7 @@ export const elements = [
   TaskList,
   TaskChecked,
   HorizontalRule,
+  FootnoteRef,
   InlineMath,
   DisplayMath,
   PagesImage,
@@ -644,6 +646,13 @@ export function unreadableMarker(raw: unknown) {
     attrs = strings(value.attrs);
   if (type === null) return true;
   try {
+    if (type === "footnote-ref")
+      return (
+        !value.isEmbed ||
+        typeof attrs.note_id !== "string" ||
+        !NOTE_ID.test(attrs.note_id) ||
+        Object.keys(attrs).length !== 1
+      );
     if (type === "inline-math")
       return !value.isEmbed || !validEquation(attrs.tex, true) || Object.keys(attrs).length !== 1;
     if (type === "display-math") return !!value.isEmbed || Object.keys(attrs).length !== 0;
@@ -744,7 +753,7 @@ export const TABLE_PART_OUTER: Record<string, string[]> = {
  * embed stored in a paragraph that was deleted) can't continue it. */
 export function codeHolds(type: string | null, parents: readonly unknown[]) {
   if (type === "hard-break") return true;
-  if (type === "image" || type === "inline-math") return false;
+  if (type === "footnote-ref" || type === "image" || type === "inline-math") return false;
   const parent = markerName(parents.at(-1));
   return parent === "code-block" || parent === "display-math";
 }
@@ -916,6 +925,7 @@ export function decode(spans: readonly A.Span[]) {
       if (inCode() && !codeHolds(type, value.parents)) close();
       ensureText();
       if (type === "hard-break") leaf(LineBreak);
+      else if (type === "footnote-ref" && !unreadable) leaf(FootnoteRef.of(String(attrs.note_id)));
       else if (type === "inline-math" && !unreadable) leaf(InlineMath.of(String(attrs.tex)));
       else if (type === "image") {
         // An image this build can't read, or whose src it must not render.
@@ -1117,6 +1127,8 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     else if (node.type === LineBreak.type) {
       if (code) spans.push({ type: "text", value: "\n", marks: toMarks(node.marks) });
       else marker("hard-break", parents, {}, true);
+    } else if (node.type === FootnoteRef) {
+      marker("footnote-ref", parents, { note_id: String(node.tag.param) }, true);
     } else if (node.type === InlineMath) {
       marker("inline-math", parents, { tex: String(node.tag.param) }, true);
     } else if (node.type === PagesImage) {

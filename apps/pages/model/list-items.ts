@@ -113,14 +113,14 @@ export function listItemsInBlock(
  * list. Refuses non-list Markdown, multi-block Markdown, or mismatched list
  * kinds with 400 `invalid_edit_selector` (`field_invalid`).
  */
-export function parseInsertedListItems(markdown: string, expectedKind: ListKind) {
+export function parseInsertedListItems(markdown: string, expectedKind: ListKind, doc?: PageDoc) {
   if (typeof markdown !== "string" || !markdown.trim())
     throw refused(
       "field_invalid",
       `insert_markdown after a ${expectedKind} item requires one or more ${expectedKind} items`,
       "markdown",
     );
-  const spans = markdownSpans(markdown);
+  const spans = markdownSpans(markdown, doc);
   const parsed = blockAddresses(spans);
   if (!parsed.placed || parsed.tree.content.length !== 1)
     throw refused(
@@ -178,7 +178,7 @@ export function insertListItems(
     });
 
   const beforeIds = beforeItems.map((item) => item.id);
-  const { spans, itemCount } = parseInsertedListItems(markdown, anchor.listKind);
+  const { spans, itemCount } = parseInsertedListItems(markdown, anchor.listKind, doc);
 
   const path = textPath(key);
   const start = beforeItems[anchor.itemIndex].end;

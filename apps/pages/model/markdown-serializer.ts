@@ -1,3 +1,4 @@
+import { FootnoteRef } from "./footnote-ref.ts";
 import { dataframeLine } from "../shared/dataset-assets.ts";
 // Pages Markdown from the Wordgard editor tree: the projection for reads and
 // exports. DOM-free and ProseMirror-free, so the Worker and the browser share
@@ -255,13 +256,15 @@ function kind(node: WordgardNode): string {
 const leafKind = (node: WordgardNode) =>
   node.type === LineBreak.type
     ? "hard_break"
-    : node.type === InlineMath
-      ? "inline_math"
-      : node.type === PagesImage
-        ? "image"
-        : node.type === PagesUnknownEmbed
-          ? "unknownLeaf"
-          : node.name;
+    : node.type === FootnoteRef
+      ? "footnote_ref"
+      : node.type === InlineMath
+        ? "inline_math"
+        : node.type === PagesImage
+          ? "image"
+          : node.type === PagesUnknownEmbed
+            ? "unknownLeaf"
+            : node.name;
 /**
  * A textblock's inline content: text runs with the same projected marks
  * joined (a mark this build doesn't know projects as nothing), and leaves.
@@ -689,6 +692,10 @@ function renderList(
   }
 }
 
+const footnoteRef: InlineRenderer = (state, item) => {
+  if (!item.isText) state.write("[^" + String(item.node.tag.param) + "]");
+};
+
 const inlineMath: InlineRenderer = (state, item, items, index) => {
   if (item.isText || !item.node.isLeaf) return;
   const next = items[index + 1];
@@ -706,6 +713,7 @@ const CELL_INLINES: Record<string, InlineRenderer> = {
   text: (state, item) => {
     if (item.isText) state.text(item.text, !state.inAutolink);
   },
+  footnote_ref: footnoteRef,
   inline_math: inlineMath,
   image,
   hard_break: (state) => state.write("<br>"),
@@ -804,6 +812,7 @@ const INLINE_NODES: Record<string, InlineRenderer> = {
         return;
       }
   },
+  footnote_ref: footnoteRef,
   inline_math: inlineMath,
   image,
   unknownLeaf,

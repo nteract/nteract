@@ -2753,6 +2753,14 @@ function App() {
                     />
                   )}
                 />
+                {session.doc && editorModule.PageFootnotes && (
+                  <editorModule.PageFootnotes
+                    key={session.pageId}
+                    doc={session.doc}
+                    editable={session.canWrite}
+                    article={article}
+                  />
+                )}
                 {/* Blank space below the last block: a click there puts the
                     caret in an empty paragraph at the end of the last block,
                     inside it (writing-continuation.ts). Its label shows

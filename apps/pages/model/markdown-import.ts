@@ -76,7 +76,10 @@ export function lostContent(
  */
 export function parseAgentMarkdown(
   source: string,
-  options: { commentBody?: boolean } = {},
+  options: Pick<
+    import("./markdown-tokenizer.ts").PagesTokenizerEnv,
+    "commentBody" | "defineFootnote"
+  > = {},
 ): ReturnType<typeof parseTokens> {
   const { text, tokens } = agentTokens(source, options);
   const doc = parseTokens(tokens);
