@@ -26,6 +26,7 @@ export { HeadingAnchors } from "./HeadingAnchors.tsx";
 export { CommentPopover } from "./CommentPopover.tsx";
 export { SaveStatus } from "./SaveStatus.tsx";
 export { PageControls } from "./PageControls.tsx";
+export { PageNotices } from "./PageNotices.tsx";
 export { captureCards } from "./card-capture.ts";
 export {
   TITLE_IDLE,

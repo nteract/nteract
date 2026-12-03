@@ -11,6 +11,7 @@ export interface NoticeProps {
   variant?: NoticeVariant;
   /** Default icon for the tone when omitted; pass `null` to render no icon. */
   icon?: ReactNode;
+  actions?: ReactNode;
   role?: "alert" | "status" | "note";
   className?: string;
   iconClassName?: string;
@@ -30,6 +31,7 @@ export function Notice({
   tone = "neutral",
   variant = "card",
   icon,
+  actions,
   role,
   className,
   iconClassName,
@@ -37,7 +39,7 @@ export function Notice({
   children,
 }: NoticeProps) {
   const ToneIcon = TONE_ICON[tone];
-  const resolvedIcon = icon === undefined ? <ToneIcon size={16} /> : icon;
+  const resolvedIcon = icon === undefined ? <ToneIcon size={14} /> : icon;
   return (
     <div
       data-slot="notice"
@@ -46,13 +48,18 @@ export function Notice({
       role={role ?? (tone === "warning" || tone === "error" ? "alert" : "status")}
       className={className}
     >
-      {resolvedIcon !== null && (
-        <span data-slot="notice-icon" className={iconClassName} aria-hidden="true">
-          {resolvedIcon}
-        </span>
-      )}
-      <div data-slot="notice-body" className={bodyClassName}>
-        {children}
+      <div data-slot="notice-inner">
+        <div data-slot="notice-main">
+          {resolvedIcon !== null && (
+            <span data-slot="notice-icon" className={iconClassName} aria-hidden="true">
+              {resolvedIcon}
+            </span>
+          )}
+          <div data-slot="notice-body" className={bodyClassName}>
+            {children}
+          </div>
+        </div>
+        {actions != null && <div data-slot="notice-actions">{actions}</div>}
       </div>
     </div>
   );

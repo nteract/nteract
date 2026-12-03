@@ -29,7 +29,6 @@ import {
   Unplug,
   X,
 } from "lucide-react";
-import { Notice } from "@/components/ui/notice";
 import { useCommentAuthorPictures } from "./comment-author-pictures.ts";
 import { sharingAvailable } from "./sharing-access.ts";
 import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
@@ -117,7 +116,6 @@ import "./formatting-toolbar.css";
 import "./card-image.css";
 import { focusCreatedPageTitle, titleHandsOffToBody } from "./title-navigation.ts";
 import { BuildUpdate, buildMonitor } from "./BuildUpdate.tsx";
-import { SchemaNotice } from "./SchemaNotice.tsx";
 import { RetiredPage } from "./RetiredPage.tsx";
 import { UnopenedPage } from "./UnopenedPage.tsx";
 import { formatRefused, sessionFormatStopped, trashArguments } from "./unopened-page.ts";
@@ -2458,7 +2456,7 @@ function App() {
           )}
         </div>
       </header>
-      {/* Sticks under the header: the pinned toolbar, then the reload banner. */}
+      {/* Sticks under the header: the pinned toolbar, reload strip, and page-level chrome banners. */}
       <div className="status-stack">
         {page && <div id="page-formatting" className="toolbar-host" ref={setToolbar} />}
         <BuildUpdate
@@ -2467,6 +2465,18 @@ function App() {
           onOpenPage={(id) => void open(id)}
           editorUnavailable={editorUnavailable && !!account}
         />
+        {account && hasDocument(session) && page && editorModule?.PageNotices && (
+          <editorModule.PageNotices
+            session={session}
+            recoveryState={recoveryState}
+            onDownloadDraft={(record) => downloadDraft(record)}
+            onReloadAccess={() => reloadAccess()}
+            onSaveRecoveryCopy={saveRecoveryCopy}
+            onRestoreCurrent={restoreCurrent}
+            onShowTrash={showTrash}
+            onSchemaReload={() => reloadGate.reload({ acceptCheckpoints: true })}
+          />
+        )}
       </div>
       {banners.map((message) => (
         <p key={message} role="alert" className="error app-error">
@@ -2622,102 +2632,6 @@ function App() {
                     onOpenPage={open}
                   />
                 )}
-                {session.authRequired && (
-                  <Notice tone="error" role="alert" className="my-3">
-                    <p>
-                      {session.authProblem}{" "}
-                      <a href="/api/auth/login" target="_blank" rel="noopener noreferrer">
-                        Sign in
-                      </a>
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => session.retryConnection({ retryReceipt: true })}
-                    >
-                      Retry connection
-                    </button>
-                  </Notice>
-                )}
-                {session.accessProblem && (
-                  <Notice tone="warning" role="status" className="my-3 mb-6">
-                    <p>{session.accessProblem}</p>
-                    <button type="button" onClick={() => downloadDraft()}>
-                      Download local draft
-                    </button>
-                    {session.accessReloadRequired && (
-                      <button type="button" onClick={() => reloadAccess()}>
-                        Reload current Page
-                      </button>
-                    )}
-                  </Notice>
-                )}
-                {(session.refusalEvidence || session.recoveryCapture?.state.name !== "idle") &&
-                  session.recoveryCapture && (
-                    <Notice tone="warning" role="status" className="my-3 mb-6">
-                      {session.refusalEvidence && (
-                        <p>
-                          Sync returned {session.refusalEvidence.code}. This does not identify an
-                          offending change. Your local copy is unchanged.
-                        </p>
-                      )}
-                      <p>
-                        A recovery copy keeps this tab's native Page, comments and available drafts
-                        in this browser. Asset files and unfinished input composition are not
-                        included.
-                      </p>
-                      {session.recoveryCapture.state.name === "archived" ? (
-                        <p>
-                          Recovery copy saved in this browser, not to the host. Later edits are not
-                          included.
-                        </p>
-                      ) : session.recoveryCapture.state.name === "failed" ? (
-                        <p>
-                          Recovery copy was not confirmed saved. Your active copy is unchanged.
-                          Retry keeps the same captured copy.
-                        </p>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={saveRecoveryCopy}
-                        disabled={["capturing", "persisting"].includes(
-                          session.recoveryCapture.state.name,
-                        )}
-                      >
-                        {session.recoveryCapture.state.name === "failed"
-                          ? "Retry saving recovery copy"
-                          : "Save recovery copy"}
-                      </button>
-                      {recoveryState?.name === "archived" && (
-                        <button type="button" onClick={() => downloadDraft(recoveryState.record)}>
-                          Download recovery copy
-                        </button>
-                      )}
-                    </Notice>
-                  )}
-                {!!session.trash && (
-                  <Notice
-                    tone="neutral"
-                    icon={<Trash2 size={16} />}
-                    role="status"
-                    className="trash-notice my-3 mb-6"
-                  >
-                    <p>This Page is in Trash. It is read-only and hidden from collaborators.</p>
-                    {session.canRestore && (
-                      <button type="button" className="primary" onClick={restoreCurrent}>
-                        Restore
-                      </button>
-                    )}
-                    <button type="button" onClick={showTrash}>
-                      Open Trash
-                    </button>
-                  </Notice>
-                )}
-                {/* Edits the host refuses can only wait in this browser's checkpoint;
-                    the notice's Reload accepts that. */}
-                <SchemaNotice
-                  gate={session.schemaGate}
-                  reload={() => reloadGate.reload({ acceptCheckpoints: true })}
-                />
                 <input
                   ref={titleInput}
                   className="document-title"
