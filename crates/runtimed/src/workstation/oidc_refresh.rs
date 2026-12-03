@@ -982,10 +982,13 @@ impl OidcRefreshClient {
         request_timeout: Duration,
         lock_wait: Duration,
     ) -> io::Result<Self> {
+        let tls = notebook_cloud_transport::cloud_rustls_client_config()
+            .map_err(|e| io::Error::other(format!("configure oidc TLS: {e}")))?;
         let http = reqwest::Client::builder()
             .connect_timeout(connect_timeout)
             .timeout(request_timeout)
             .redirect(reqwest::redirect::Policy::none())
+            .use_preconfigured_tls(tls)
             .build()
             .map_err(|e| io::Error::other(format!("build oidc http client: {e}")))?;
         Ok(Self {

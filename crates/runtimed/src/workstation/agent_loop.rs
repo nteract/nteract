@@ -37,7 +37,7 @@ use runtime_doc::WorkstationAcceleratorState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use tokio_tungstenite::connect_async;
+use tokio_tungstenite::connect_async_tls_with_config;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{HeaderValue, AUTHORIZATION};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -521,8 +521,11 @@ struct CloudApi {
 
 impl CloudApi {
     fn new(cloud_url: &str, token: String) -> Result<Self> {
+        let tls = notebook_cloud_transport::cloud_rustls_client_config()
+            .context("configure cloud TLS")?;
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(30))
+            .use_preconfigured_tls(tls)
             .build()
             .context("build HTTP client")?;
         Ok(Self {
@@ -582,42 +585,47 @@ impl CloudApi {
         })?;
         request.headers_mut().insert(AUTHORIZATION, auth);
 
-        let (ws, _response) = match connect_async(request).await {
-            Ok(ok) => ok,
-            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
-                let status = response.status().as_u16();
-                let retry_after_header = response
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_string);
-                let body = response
-                    .into_body()
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                    .map(|text| parse_response_body(&text))
-                    .unwrap_or_else(|| json!({}));
-                let snippet: String = serde_json::to_string(&body)
-                    .unwrap_or_default()
-                    .chars()
-                    .take(500)
-                    .collect();
-                return Err(AgentHttpError {
-                    message: format!("connect workstation events failed: HTTP {status} {snippet}"),
-                    retry_after_ms: retry_after_ms_for_statuses(
-                        status,
-                        retry_after_header.as_deref(),
-                        &[404, 410, 429, 503],
-                    ),
-                    status: Some(status),
-                    body,
-                });
-            }
-            Err(error) => {
-                return Err(AgentHttpError::local(format!(
-                    "connect workstation events failed: {error}"
-                )));
-            }
-        };
+        let connector = notebook_cloud_transport::cloud_ws_connector()
+            .map_err(|e| AgentHttpError::local(format!("configure cloud websocket TLS: {e}")))?;
+        let (ws, _response) =
+            match connect_async_tls_with_config(request, None, false, Some(connector)).await {
+                Ok(ok) => ok,
+                Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+                    let status = response.status().as_u16();
+                    let retry_after_header = response
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_string);
+                    let body = response
+                        .into_body()
+                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                        .map(|text| parse_response_body(&text))
+                        .unwrap_or_else(|| json!({}));
+                    let snippet: String = serde_json::to_string(&body)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(500)
+                        .collect();
+                    return Err(AgentHttpError {
+                        message: format!(
+                            "connect workstation events failed: HTTP {status} {snippet}"
+                        ),
+                        retry_after_ms: retry_after_ms_for_statuses(
+                            status,
+                            retry_after_header.as_deref(),
+                            &[404, 410, 429, 503],
+                        ),
+                        status: Some(status),
+                        body,
+                    });
+                }
+                Err(error) => {
+                    return Err(AgentHttpError::local(format!(
+                        "connect workstation events failed: {error}"
+                    )));
+                }
+            };
 
         let (mut write, mut read) = ws.split();
         loop {
