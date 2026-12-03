@@ -39,11 +39,6 @@ export type BodySearchOpenHandler = (
 export const BODY_SEARCH_HEADING = "In the text";
 export const SHARED_CHIP = "Shared with you";
 export const PARTIAL_NOTE = "Some shared Pages could not be checked.";
-/** What search covers, under an empty search's message while body search
- * is available. */
-export const SEARCH_COVERAGE =
-  "Search covers titles, and text in Pages you own or that are shared with you directly.";
-
 /**
  * The status line for Pages the index is still filling.
  */

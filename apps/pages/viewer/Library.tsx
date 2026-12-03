@@ -1,4 +1,4 @@
-import { EmptyStateArt } from "./EmptyStateArt.tsx";
+import { ListingEmptyState } from "./EmptyStateArt.tsx";
 // The Pages library, at / and /pages: every Page the account can open, with
 // tabs for All, Your items and Shared with you, a Project filter, a sort, and
 // group sections over the rows it has loaded. It renders from the shell
@@ -869,15 +869,13 @@ export function Library({
           </p>
         )}
         {empty && (
-          <div className="library-state library-empty-state">
-            {illustration && !view.canLoadMore && !view.refreshing && (
-              <EmptyStateArt state={illustration} />
-            )}
-            <p className="muted index-status library-empty">{emptyMessage(params)}</p>
-            {params.query && body.available && textModule && (
-              <p className="muted library-empty-note">{textModule.SEARCH_COVERAGE}</p>
-            )}
-          </div>
+          <ListingEmptyState
+            state={view.canLoadMore || view.refreshing ? null : illustration}
+            className="library-state"
+            captionClassName="library-empty"
+          >
+            {emptyMessage(params)}
+          </ListingEmptyState>
         )}
         {visibleRows.length > 0 && (
           <section aria-labelledby={showTitlesHeading ? titlesHeadingId : undefined}>

@@ -4096,18 +4096,6 @@ a.library-matching-project-link:hover {
   color: #fde68a;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, #fbd452 38%, transparent);
 }
-/* An empty search's message, and under it what search covers. */
-.library-empty-state {
-  flex-direction: column;
-  gap: 0.4rem;
-}
-.library-empty-state > p {
-  margin: 0;
-}
-.library-empty-note {
-  max-width: 34rem;
-  font-size: 0.85rem;
-}
 .library-filter-notice .subtle-button {
   min-height: 36px;
   border: 1px solid var(--border);
@@ -4558,6 +4546,31 @@ a.library-matching-project-link:hover {
   height: 7rem;
   object-fit: contain;
   margin: 0 auto 0.5rem;
+}
+
+.pages-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  text-align: center;
+}
+
+.pages-empty[data-illustrated] {
+  padding: clamp(2rem, 7vh, 5rem) 1rem 2rem;
+}
+
+.pages-empty .empty-state-art {
+  width: min(20rem, 72vw, 100%);
+  height: auto;
+  max-height: 10rem;
+  margin: 0;
+}
+
+.pages-empty-caption {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .illustrated-empty {

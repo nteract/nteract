@@ -5602,8 +5602,8 @@ The Your items and Shared with you tabs send `access`, so the server filters
 before it ranks, and a tab change is a new request; the section also drops any
 result from another source.
 Status lines say when Pages are still indexing or shared Pages could not be
-checked. When neither search finds anything, the empty message adds what
-search covers. Nothing shows for a title-only hit (the rows list it), a
+checked. When neither search finds anything, the search illustration appears above
+a single caption naming the query. Nothing shows for a title-only hit (the rows list it), a
 Project the person does not own, or a failed request. Until `search_pages`
 has answered for the account, one request is in flight at a time and a newer
 query waits for it instead of aborting it. So a deployment that answers

@@ -3,4 +3,4 @@
 // imports this module or the modules it re-exports;
 // scripts/viewer-chunks.mjs criticalPath refuses a build where it does.
 export { BodySearch, bodySearchView } from "./body-search.ts";
-export { BodySearchSection, SEARCH_COVERAGE } from "./BodySearchSection.tsx";
+export { BodySearchSection } from "./BodySearchSection.tsx";

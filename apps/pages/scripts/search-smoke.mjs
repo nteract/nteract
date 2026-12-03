@@ -19,7 +19,7 @@
 // - The library: a signed-in browser types a body word into the search box
 //   and sees the "In the text" section with the word marked; a match opens
 //   the Page at its heading. A word that matches nothing shows the empty
-//   message with what search covers. Screenshots at 1280 and 390 px wide.
+//   message with the search illustration. Screenshots at 1280 and 390 px wide.
 //   With search off, typing asks search_pages once for the tab and the
 //   library shows nothing of it.
 //
@@ -283,16 +283,14 @@ try {
   await reader.page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
   await typeSearch(reader.page, "qzxwvy");
   await expect(reader.page.getByText("No Pages match “qzxwvy”.")).toBeVisible({ timeout: 15000 });
-  await expect(
-    reader.page.getByText(
-      "Search covers titles, and text in Pages you own or that are shared with you directly.",
-    ),
-  ).toBeVisible();
+  const empty = reader.page.locator(".pages-empty");
+  await expect(empty).toHaveText("No Pages match “qzxwvy”.");
+  await expect(empty.locator("img")).toBeVisible();
   await expect(textSection).toHaveCount(0);
   await shoot(reader.page, WIDE, "search-empty-1280.png");
   await shoot(reader.page, NARROW, "search-empty-390.png");
   await reader.page.setViewportSize(WIDE);
-  complete("a search with no match says what search covers");
+  complete("a completed search with no match shows its illustration and a single caption");
 
   // Backfill: Pages made while search is off.
   await restartCelld({ PAGES_SEARCH_INDEX: "false" });
@@ -321,7 +319,6 @@ try {
   await reader.page.waitForTimeout(1000);
   assert.equal(reader.searched.length - before, 1, JSON.stringify(reader.searched.slice(before)));
   await expect(reader.page.getByRole("region", { name: "In the text" })).toHaveCount(0);
-  await expect(reader.page.getByText(/^Search covers titles/)).toHaveCount(0);
   await reader.page.screenshot({ path: path.join(output, "search-gate-off-1280.png") });
   complete("with search set to false, the library asks search_pages once and shows nothing of it");
   // Back on under a new label: every Page the owner's index already held is

@@ -190,7 +190,7 @@ export function bodySearchRequest(
  *   `pending`, `partial` and `stale`, or null when there is none to draw.
  *   A section with no results still draws while it has a status line.
  * - `available`: whether search_pages has answered for this account, so the
- *   library may say what search covers.
+ *   library can identify a completed body search.
  */
 export function bodySearchView(
   state: BodySearchState,
