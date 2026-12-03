@@ -4784,6 +4784,8 @@ export class Page {
     | undefined;
   declare titleProjection: import("./title-projection.ts").TitleProjectionState | undefined;
   declare titleStorageTail: Promise<unknown> | undefined;
+  /** Last stored edit time for title delivery while no content recorder is open. */
+  declare projectionContentTime?: string | null;
   declare indexedReaders: Map<string, string | null> | undefined;
   declare indexReportPending: boolean | undefined;
   declare indexTail: Promise<unknown> | undefined;
@@ -7183,12 +7185,31 @@ export class Page {
   /** Read the title this host last projected and when it observed it. Call
    * once the serving document is loaded, before the first projection. */
   async restoreTitleProjection() {
-    const stored = storedTitleProjection(
-      await this.ctx.storage.get<import("./page-startup.ts").StoredTitleProjection>(
-        TITLE_PROJECTION_KEY,
-      ),
-    );
-    this.advanceTitleProjection({ type: "restore", record: stored });
+    const [stored, pending] = await Promise.all([
+      this.ctx.storage.get<import("./page-startup.ts").StoredTitleProjection>(TITLE_PROJECTION_KEY),
+      this.ctx.storage.get<boolean>(PROJECTION_PENDING),
+    ]);
+    this.advanceTitleProjection({ type: "restore", record: storedTitleProjection(stored) });
+    // A member whose listing dropped this Page in Trash cannot discover it
+    // to trigger a repair. Resume its owed delivery as soon as the host boots.
+    if (pending && pageState(this.metadata) === "active") await this.deliverTitleProjection();
+  }
+
+  /** One edit time for the Catalog row, the member's check and D1 repair. */
+  catalogContentTime() {
+    return this.contentActivity ? this.contentActivity.value : (this.projectionContentTime ?? null);
+  }
+
+  async deliverTitleProjection() {
+    // A host still booting, or one that cannot open the document format,
+    // has no recorder. Preserve the last edit time on every delivery attempt.
+    if (!this.contentActivity) {
+      const activity = await this.ctx.storage.get<{ content_updated_at?: string }>(
+        CONTENT_ACTIVITY_KEY,
+      );
+      this.projectionContentTime = acceptedTime(activity?.content_updated_at);
+    }
+    this.cacheTitle();
   }
 
   /** Advance before effects. Local writes run in order, including clears:
@@ -7263,7 +7284,9 @@ export class Page {
     const record = loadedPageValue(this.titleProjection?.record, "observed title");
     const observedAt = fanout ? record.observed_at : new Date().toISOString();
     const keepTime = fanout ? record.keep !== false : false;
-    const contentUpdatedAt = this.contentActivity?.value ?? null;
+    // A failed delivery can resume from any caller, including a member's
+    // Catalog check before this host can open the document format.
+    const contentUpdatedAt = this.catalogContentTime();
     const projections = recipients.map((principal) =>
       withTimeout(
         this.env.CATALOGS.getByName(principal).fetch(
@@ -7380,7 +7403,7 @@ export class Page {
         title,
         observedAt: record.observed_at,
         keepTime: record.keep !== false,
-        contentUpdatedAt: this.contentActivity?.value ?? null,
+        contentUpdatedAt: this.catalogContentTime(),
       })
         .catch((error) => logFailure(error, "catalog-index-repair"))
         .finally(() => {
@@ -7714,6 +7737,16 @@ export class Page {
       this.searchPush?.pump();
       this.commentInbox?.pump();
       flushUsage(this.env, this.ctx);
+      // Both an owner retry and Catalog reconciliation can be the next request
+      // after a member Catalog refused delivery. Retry the current observation
+      // without disturbing a newer transition or sending a settled title.
+      if (
+        (url.pathname === "/internal/restore" || url.pathname === "/internal/lifecycle-state") &&
+        !this.pendingLifecycle &&
+        pageState(this.metadata) === "active" &&
+        this.titleProjection?.name === "pending"
+      )
+        await this.deliverTitleProjection();
       // Host-only routes for the owner's Catalog. The gateway never forwards
       // /internal/* paths, so only the host namespace reaches them.
       if (url.pathname === "/internal/lifecycle-state") {
@@ -8077,7 +8110,7 @@ export class Page {
                 at: observation?.observed_at,
                 keep: observation?.keep !== false,
               },
-              contentUpdatedAt: this.contentActivity?.value ?? null,
+              contentUpdatedAt: this.catalogContentTime(),
               formats: formatsReported(this.env),
             },
           ),
@@ -9677,9 +9710,9 @@ export class Page {
         this.activity?.prune();
         return;
       case "projectTitle":
-        // A restore is a lifecycle observation: listings move it now, and
-        // the readers' search indexes take the Page back.
-        this.cacheTitle(undefined, { observe: true });
+        // The restore commit already recorded the observation. Deliver it
+        // with its original time, including after a retry or a restart.
+        await this.deliverTitleProjection();
         this.searchPush?.request();
         this.searchPush?.pump();
         this.commentInbox?.request();
@@ -9920,9 +9953,28 @@ export class Page {
    */
   async commitLifecycle(key: string, record: LifecycleJournalEntry, metadata?: PageHostRecord) {
     const storage = this.ctx.storage;
+    const at = await journalTime(storage, record.at);
+    const restoredTitle =
+      metadata && record.operation === "restore_page" && record.receipt.restored
+        ? {
+            title: catalogTitle(record.receipt.title),
+            observed_at: new Date(at).toISOString(),
+            keep: false,
+          }
+        : undefined;
+    if (restoredTitle) {
+      // Supersede older observations before waiting for any issued write.
+      // Their queued writes and late Catalog acknowledgments are token-fenced.
+      this.titleProjection = titleProjection(undefined, {
+        type: "restore",
+        record: restoredTitle,
+      }).state;
+      await this.titleStorageTail;
+    }
     await storage.put({
-      [lifecycleReceiptKey(key)]: { ...record, at: await journalTime(storage) },
+      [lifecycleReceiptKey(key)]: { ...record, at },
       ...(metadata && { "host/document": metadata }),
+      ...(restoredTitle && { [TITLE_PROJECTION_KEY]: restoredTitle, [PROJECTION_PENDING]: true }),
     });
     const records = await storage.list<LifecycleJournalEntry>({ prefix: "host/lifecycle/" });
     if (records.size <= LIFECYCLE_RECEIPT_LIMIT) return;
