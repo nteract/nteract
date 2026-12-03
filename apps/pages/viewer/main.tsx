@@ -1,5 +1,5 @@
 import { browserSessionResponse, sharingAccessResponse } from "./response-values.ts";
-import "../../../src/styles/notebook-tokens.css";
+import "./tailwind.css";
 import React, {
   Suspense,
   lazy,

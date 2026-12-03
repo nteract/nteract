@@ -1,0 +1,9 @@
+/* Compiled at build time by scripts/browser-tailwind.mjs with Tailwind v4:
+   theme scale, shared semantic tokens from src/styles/notebook-tokens.css, and
+   only the utility classes referenced by apps/pages/viewer and its imported
+   @/components/ui/* primitives. Preflight is omitted so Wordgard prose styles
+   stay untouched. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "../../../src/styles/notebook-tokens.css";
+@import "tailwindcss/utilities.css" layer(utilities);

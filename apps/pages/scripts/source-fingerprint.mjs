@@ -28,6 +28,8 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const repository = (app) =>
   execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: app, encoding: "utf8" }).trim();
 
+const CSS_IMPORT = /@import\s+(?:url\(\s*)?["'](\.[^"']+)["']/g;
+
 /** Hash only the Pages app, the workspace manifests, and imported local source.
  * @param {string} app
  */
@@ -60,6 +62,17 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
       throw new Error("Source input must be a regular file: " + relative);
     if (inputs.has(file)) return;
     inputs.add(file);
+    if (file.endsWith(".css")) {
+      for (const match of readFileSync(file, "utf8").matchAll(CSS_IMPORT)) {
+        const target = path.resolve(path.dirname(file), match[1]);
+        if (!existsSync(target) || !lstatSync(target).isFile())
+          throw new Error(
+            "Unresolved CSS import: " + match[1] + " in " + path.relative(root, file),
+          );
+        add(target);
+      }
+      return;
+    }
     if (!/\.[cm]?[jt]sx?$/.test(file)) return;
     const source = ts.createSourceFile(
       file,
@@ -93,7 +106,11 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
                       ? path.join(root, "packages/sharing-panel/src/index.ts")
                       : name === "@nteract/mermaid-renderer"
                         ? path.join(root, "packages/mermaid-renderer/src/index.ts")
-                        : undefined;
+                        : name.startsWith("@/components/ui/")
+                          ? path.join(root, "src/components/ui", name.slice(16))
+                          : name === "@/lib/utils"
+                            ? path.join(root, "src/lib/utils.ts")
+                            : undefined;
         // An import into a generated directory, such as the frame runtime in
         // .output-dist, is not source: the files that generate it are.
         if (base && generated(base)) base = undefined;
@@ -101,8 +118,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
           const resolved = [
             base,
             ...[".ts", ".tsx", ".mjs", ".js", ".jsx"].map((ext) => base + ext),
-            path.join(base, "index.ts"),
-            path.join(base, "index.js"),
+            ...[".ts", ".tsx", ".mjs", ".js", ".jsx"].map((ext) => path.join(base, `index${ext}`)),
           ].find((candidate) => existsSync(candidate) && lstatSync(candidate).isFile());
           if (!resolved)
             throw new Error(
@@ -169,6 +185,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "scripts/licenses/katex-fonts.txt",
+    "src/styles/notebook-tokens.css",
   ])
     if (existsSync(path.join(root, name))) add(path.join(root, name));
   const files = Object.fromEntries(

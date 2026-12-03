@@ -323,8 +323,9 @@ test("purge_preview_invalid refreshes the preview token in place so a second con
   );
   assert.match(dialog.textContent, /2 comments will be deleted\./);
   await click(button(host, "Delete permanently", dialog));
-  await settle();
+  for (let i = 0; i < 40 && !/Trash is empty/.test(host.textContent ?? ""); i++) await settle();
   assert.equal(host.querySelector("dialog.purge-confirmation"), null);
+  assert.match(host.textContent, /Trash is empty/);
   assert.deepEqual(confirmTokens, ["token-1", "token-2"]);
   await act(() => root.unmount());
 });

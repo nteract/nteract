@@ -162,6 +162,7 @@ for (const fails of [true, false])
           readFileSync(new URL("./browser-mermaid.mjs", import.meta.url), "utf8"),
         );
         for (const name of [
+          "browser-tailwind.mjs",
           "browser-wasm.mjs",
           "browser-sift.mjs",
           "viewer-chunks.mjs",
