@@ -56,6 +56,8 @@ export type CoreState = {
 export type InlineState = {
   src: string;
   pos: number;
+  posMax: number;
+  pending: string;
   env: PagesTokenizerEnv;
   tokens: MarkdownToken[];
   push(type: string, tag: string, nesting: number): MarkdownToken;
@@ -83,6 +85,22 @@ export const tokenizer = new MarkdownIt("commonmark", {
   linkify: false,
 }).enable(["table", "strikethrough"]);
 installMathRules(tokenizer);
+
+// Only the final '<' in a run can open an autolink or tag. Accumulate the
+// literal prefix as text and let the usual rules handle the last character.
+tokenizer.inline.ruler.before(
+  "autolink",
+  "pages_literal_angles",
+  (state: InlineState, silent: boolean) => {
+    const start = state.pos;
+    if (!state.src.startsWith("<<", start) || start + 1 >= state.posMax) return false;
+    let last = start + 1;
+    while (last + 1 < state.posMax && state.src[last + 1] === "<") last++;
+    if (!silent) state.pending += state.src.slice(start, last);
+    state.pos = last;
+    return true;
+  },
+);
 // A destination Pages can't render stays literal text, so import never writes
 // a link or image that validation would then refuse.
 const defaultValidateLink = tokenizer.validateLink;

@@ -113,6 +113,15 @@ test("a bare mark tag is yellow and a line may start with one", () => {
   assert.deepEqual(spans.at(-1), ["x", { highlight: "#abcdef" }]);
 });
 
+test("literal angle brackets before a highlight stay outside the mark", () => {
+  const { doc, id } = fixture("<<<mark>word</mark><<");
+  assert.deepEqual(textMarks(doc, id), [
+    ["<<", {}],
+    ["word", { highlight: "yellow" }],
+    ["<<", {}],
+  ]);
+});
+
 test("unbalanced, nested and unknown-color mark tags stay literal text", () => {
   for (const [source, text] of [
     ["open <mark>only", "open <mark>only"],
