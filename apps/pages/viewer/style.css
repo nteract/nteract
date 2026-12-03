@@ -697,23 +697,27 @@ details.document-actions > div button {
   font-size: 0.75rem;
 }
 .document {
+  --document-bottom-padding: 6rem;
+  --article-bottom-padding: 3rem;
   max-width: 1056px;
   margin: 1rem auto 0;
-  padding: 0 1.5rem 6rem;
+  padding: 0 1.5rem var(--document-bottom-padding);
 }
 .document article {
   position: relative;
   min-width: 0;
   min-height: 68vh;
   background: var(--background);
-  padding: 1rem 1.5rem 3rem;
+  padding: 1rem 1.5rem var(--article-bottom-padding);
 }
 /* Give the continuation target the rest of the writing column, including
-   the bottom padding that would otherwise leave an unclickable strip. */
-.document:has(> article > .writing-continuation) {
+   the bottom padding that would otherwise leave an unclickable strip. Keep
+   that padding inside the target so end passages can still scroll into view.
+   A Project's Page list follows its editor and keeps its normal spacing. */
+.document:has(> article > .writing-continuation:last-child) {
   padding-bottom: 0;
 }
-.document article:has(> .writing-continuation) {
+.document article:has(> .writing-continuation:last-child) {
   display: flex;
   flex-direction: column;
   min-height: calc(100dvh - var(--page-header-height) - 1rem);
@@ -1020,7 +1024,6 @@ details.document-actions > div button {
 .writing-continuation {
   display: flex;
   align-items: flex-start;
-  flex: 1 0 7rem;
   width: 100%;
   min-height: 7rem;
   margin-top: 0.25rem;
@@ -1032,6 +1035,11 @@ details.document-actions > div button {
   font: inherit;
   text-align: left;
   cursor: text;
+}
+.writing-continuation:last-child {
+  flex: 1 0 auto;
+  min-height: calc(7rem + var(--article-bottom-padding) + var(--document-bottom-padding));
+  padding-bottom: calc(4rem + var(--article-bottom-padding) + var(--document-bottom-padding));
 }
 .writing-continuation:hover:not(:disabled) {
   background: transparent;
@@ -1436,18 +1444,19 @@ span.unknown-node {
   }
   .document,
   .document.with-comments {
+    --document-bottom-padding: 4rem;
     margin: 0 auto;
-    padding: 0 0 4rem;
+    padding: 0 0 var(--document-bottom-padding);
     max-width: 960px;
   }
   .document article {
     min-height: calc(100dvh - var(--page-header-height));
     border: 0;
     border-radius: 0;
-    padding: 1rem 1.2rem 3rem;
+    padding: 1rem 1.2rem var(--article-bottom-padding);
     box-shadow: none;
   }
-  .document article:has(> .writing-continuation) {
+  .document article:has(> .writing-continuation:last-child) {
     min-height: calc(100dvh - var(--page-header-height));
   }
   .document-meta {
@@ -1540,7 +1549,7 @@ span.unknown-node {
     border: 0;
     box-shadow: none;
   }
-  .document article:has(> .writing-continuation) {
+  .document article:has(> .writing-continuation:last-child) {
     display: block;
     min-height: 0;
   }
